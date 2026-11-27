@@ -174,6 +174,8 @@ Pleiad Plus にログインしていれば、自分の OpenRouter のキーが�
 
 `/v1/auth/config` の `billing.revenuecat` から各ストアの公開キーと商品 ID、Offering を受け取る。その端末の設定が揃った場合に購入・復元が利用でき、購入は `billing.canPurchase.store` が許可するときだけ表示する。SDK のアカウントは Plus の uid に結び付け、ログアウトと切り替えで前の表示を消す。利用権は `GET /v1/account` の `status` で判断する。購入・復元後は `POST /v1/billing/refresh` のあとアカウントを読み直す。契約の確認中は利用者が確認をやり直せる。
 
+ストアが購入を保留にした場合は、`POST /v1/billing/refresh` に `storePending: { source: "ios" }` または `{ source: "android" }` を渡す。購入操作が取り消されたり失敗したりした場合は `storePending: null` を渡す。購入状況を確認する操作ではこの項目を省く。サーバーが返す `billing.state: pending` を「購入を確認中」と表示し、端末を再起動してもサーバーの保留記録が残る最大 72 時間は確認できる。退会の受付番号と契約ごとの案内はアカウントサイトに表示される。
+
 ## ID トークンの検証（`core/plus/verify.mjs`）
 
 `createIdTokenVerifier({ jwksUrl, projectId, now, fetchFn })` → `verify(token)` → `{ uid, email }`。合わなければ `PlusError({ code: 'bad_token' })`。

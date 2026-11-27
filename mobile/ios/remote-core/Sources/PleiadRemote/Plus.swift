@@ -296,6 +296,18 @@ public enum PlusHttp {
     }
 }
 
+public enum PlusStorePending {
+    case unchanged, reported, cleared
+
+    public var payload: JSON {
+        switch self {
+        case .unchanged: return .object([:])
+        case .reported: return .object(["storePending": .object(["source": .string("ios")])])
+        case .cleared: return .object(["storePending": .null])
+        }
+    }
+}
+
 public enum PlusApi {
     /// The admission mark (docs/plus.md "Tickets"): every request to the Plus api says this client takes tickets.
     /// Not sent to the token refresh endpoint (not the Plus api).

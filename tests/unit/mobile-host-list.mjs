@@ -177,9 +177,16 @@ export default async function (t) {
     t.ok(`${platform}: サーバーが許可すると購入と復元を表示`, !!control(purchase) && !!control('billing.restore'));
     control(purchase)?.onclick();
     t.ok(`${platform}: ストアにログイン中の uid を渡す`, request?.uid === 'fake-1' && request?.action === 'purchase');
-    completeAction?.({ result: 'pending' }); await settle();
+    completeAction?.({ result: 'waiting' }); await settle();
     t.ok(`${platform}: 購入結果だけでは契約状態を変えず確認を案内`,
       !!control('billing.none') && !!control('billing.confirm') && !control(purchase));
+    const pending = { ...free, billing: { ...free.billing, state: 'pending', source: platform, contracts: [] } };
+    change(pending);
+    t.ok(`${platform}: サーバーの保留を表示し、購入が許可されていれば入口を残す`,
+      !!control('billing.pending') && !!control('billing.confirm') && !!control(purchase));
+    change(free);
+    t.ok(`${platform}: 保留が消えたら確認ボタンも消える`, !!control('billing.none') && !control('billing.confirm'));
+    change(pending);
     control('billing.confirm')?.onclick();
     change({ ...free, uid: 'fake-2', storeConfigured: false });
     completeAction?.({ result: 'pending' }); await settle();
@@ -190,5 +197,9 @@ export default async function (t) {
     change({ ...free, uid: 'fake-2', status: 'plus', billing: { state: 'invited' } });
     t.ok(`${platform}: 招待に購入と復元を表示しない`,
       !!control('billing.invitedPlan') && !control(purchase) && !control('billing.restore'));
+    r = await run({ hosts: [] }, [], {}, { platform, plus: { state: async () => pending, addListener: () => {} } });
+    openPlan();
+    t.ok(`${platform}: 起動時にサーバーが保留を返せば確認を案内する`,
+      !!control('billing.pending') && !!control('billing.confirm'));
   }
 }

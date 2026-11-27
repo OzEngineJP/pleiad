@@ -156,7 +156,6 @@ final class PleiadPlusPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPr
                 switch (error as NSError).asErrorCode {
                 case .purchaseCancelledError: result = "canceled"
                 case .receiptAlreadyInUseError, .receiptInUseByOtherSubscriberError: result = "other"
-                case .paymentPendingError: result = await reconcile(plus, uid, restoring: false, waiting: true)
                 default: result = "failed"
                 }
             }
@@ -179,15 +178,29 @@ final class PleiadPlusPlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenticationPr
             $0.storeProduct.productIdentifier == cfg.product
         }) else { return "failed" }
         guard store.appUserID == uid, plus.storeBilling() == cfg, plus.allowsStoreAction(uid, purchase: true) else { return "canceled" }
-        let result = try await store.purchase(package: pkg)
-        return result.userCancelled ? "canceled" : await reconcile(plus, uid, restoring: false, waiting: true)
+        do {
+            let result = try await store.purchase(package: pkg)
+            if !result.userCancelled { return await reconcile(plus, uid, restoring: false, waiting: true) }
+        } catch {
+            if (error as NSError).asErrorCode == .paymentPendingError {
+                return await reconcile(plus, uid, restoring: false, waiting: false, pending: .reported)
+            }
+            _ = await reconcile(plus, uid, restoring: false, waiting: false, pending: .cleared)
+            throw error
+        }
+        _ = await reconcile(plus, uid, restoring: false, waiting: false, pending: .cleared)
+        return "canceled"
     }
 
-    private func reconcile(_ plus: PlusManager, _ uid: String, restoring: Bool, waiting: Bool) async -> String {
-        let state: String? = await withCheckedContinuation { next in plus.refreshBilling(uid) { next.resume(returning: $0) } }
+    private func reconcile(_ plus: PlusManager, _ uid: String, restoring: Bool, waiting: Bool,
+                           pending: PlusStorePending = .unchanged) async -> String {
+        let state: String? = await withCheckedContinuation {
+            next in plus.refreshBilling(uid, pending: pending) { next.resume(returning: $0) }
+        }
         if uid != plus.currentUid() { return "canceled" }
         if state == "restored" { return restoring ? "restored" : "updated" }
-        if state == "pending" || (waiting && (state == nil || state == "none")) { return "pending" }
+        if state == "pending" { return "pending" }
+        if waiting && (state == nil || state == "none") { return "waiting" }
         if state == nil { return "failed" }
         return restoring ? "noPurchase" : "updated"
     }

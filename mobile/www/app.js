@@ -383,7 +383,7 @@
       if (!$('plusPlan').hidden) show('list');
     }
     pstate = next;
-    if (contractStates.includes(next.billing?.state)) billingWaiting = false;
+    if (next.billing?.state === 'pending' || contractStates.includes(next.billing?.state)) billingWaiting = false;
     paintPlus();
     if (!$('acctSheet').hidden) acctSheet(true);
     paintPlan();
@@ -444,7 +444,8 @@
     if (!invited && (state === 'pending' || billingWaiting)) {
       text('p', t('billing.confirmHint'), 'weak');
       button(t('billing.confirm'), () => runBilling('refresh'));
-    } else if (!invited && state === 'none' && s.storeConfigured) {
+    }
+    if (!invited && !billingWaiting && ['none', 'pending'].includes(state) && s.storeConfigured) {
       if (report === 'other') {
         text('p', t('billing.otherHint'), 'weak');
         if (s.billingSupport) button(t('billing.support'), () => openBilling());
@@ -503,7 +504,7 @@
     try {
       const { result } = await Plus.billingAction(req);
       if (billingRequest !== req) return;
-      if (result === 'pending') billingWaiting = !contractStates.includes(pstate.billing?.state);
+      if (result === 'waiting') billingWaiting = !['pending', ...contractStates].includes(pstate.billing?.state);
       if (['restored', 'noPurchase', 'other', 'failed'].includes(result)) billingFeedback = result;
     } catch {
       if (billingRequest === req) billingFeedback = 'failed';

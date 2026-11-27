@@ -189,18 +189,18 @@ final class PlusManager {
         return !purchase || billing["canPurchase"]?["store"]?.bool == true
     }
 
-    func refreshBilling(_ uid: String, done: @escaping (String?) -> Void) {
+    func refreshBilling(_ uid: String, pending: PlusStorePending, done: @escaping (String?) -> Void) {
         worker.async { [self] in
             defer { emit() }
             guard uid == currentUid(), let token = idToken() else { return done(nil) }
             func reconcile(_ token: String) throws {
                 _ = try PlusApi.postAuthed(apiBase, idToken: token, clientTag: clientTag,
-                                           path: "/v1/billing/refresh", payload: .object([:]))
+                                           path: "/v1/billing/refresh", payload: pending.payload)
             }
             do {
                 do { try reconcile(token) }
                 catch let e as PlusApiError where e.status == 401 {
-                    guard let token = currentIdToken() else { return done(nil) }
+                    guard let token = currentIdToken(), uid == currentUid() else { return done(nil) }
                     try reconcile(token)
                 }
             } catch { return done(nil) }

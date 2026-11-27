@@ -2,6 +2,14 @@
 import XCTest
 @testable import PleiadRemote
 
+final class PlusBillingTests: XCTestCase {
+    func testStorePendingPayloadDistinguishesReportingClearingAndOrdinaryRefresh() {
+        XCTAssertEqual(PlusStorePending.reported.payload, .object(["storePending": .object(["source": .string("ios")])]))
+        XCTAssertEqual(PlusStorePending.cleared.payload, .object(["storePending": .null]))
+        XCTAssertEqual(PlusStorePending.unchanged.payload, .object([:]))
+    }
+}
+
 final class PlusAuthTests: XCTestCase {
     func testChallengeMatchesRfc7636AppendixB() {
         // RFC 7636 appendix B: this verifier must yield this challenge

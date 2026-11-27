@@ -12,6 +12,7 @@ import dev.pleiad.app.plus.PlusApiError
 import dev.pleiad.app.plus.PlusAuth
 import dev.pleiad.app.plus.PlusConfig
 import dev.pleiad.app.plus.PlusSession
+import dev.pleiad.app.plus.PlusStorePending
 import dev.pleiad.app.plus.PlusTicket
 import dev.pleiad.app.plus.PlusTicketIssuer
 import dev.pleiad.app.plus.PlusTickets
@@ -182,17 +183,18 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
             (!purchase || billing.optJSONObject("canPurchase")?.opt("store") == true)
     }
 
-    fun refreshBilling(uid: String, done: (String?) -> Unit) {
+    fun refreshBilling(uid: String, pending: PlusStorePending, done: (String?) -> Unit) {
         worker.execute {
             if (uid != currentUid()) return@execute done(null)
             val result = runCatching {
                 val token = idToken() ?: return@runCatching null
                 try {
-                    PlusApi.postAuthed(Http.client, apiBase, token, clientTag, "/v1/billing/refresh", JSONObject())
+                    PlusApi.postAuthed(Http.client, apiBase, token, clientTag, "/v1/billing/refresh", pending.payload())
                 } catch (e: PlusApiError) {
                     if (e.status != 401) throw e
                     val again = currentIdToken() ?: return@runCatching null
-                    PlusApi.postAuthed(Http.client, apiBase, again, clientTag, "/v1/billing/refresh", JSONObject())
+                    if (uid != currentUid()) return@runCatching null
+                    PlusApi.postAuthed(Http.client, apiBase, again, clientTag, "/v1/billing/refresh", pending.payload())
                 }
                 fetchAccount()
                 if (uid != currentUid() || session.error == "unreachable") return@runCatching null

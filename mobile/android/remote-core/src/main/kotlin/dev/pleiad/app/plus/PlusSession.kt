@@ -76,6 +76,16 @@ data class TokenBundle(
 /** An HTTP error from the api (or the token refresh endpoint); `error.message`/`error.code` from the body when present. */
 class PlusApiError(val status: Int, val code: String, val detail: String = "") : Exception("http $status $code")
 
+enum class PlusStorePending {
+    UNCHANGED, REPORTED, CLEARED;
+
+    fun payload(): JSONObject = when (this) {
+        UNCHANGED -> JSONObject()
+        REPORTED -> JSONObject().put("storePending", JSONObject().put("source", "android"))
+        CLEARED -> JSONObject().put("storePending", JSONObject.NULL)
+    }
+}
+
 object PlusApi {
     // The admission mark (docs/plus.md "Tickets"): every request to the Plus api says this client takes tickets.
     // Not sent to the token refresh endpoint (not the Plus api).

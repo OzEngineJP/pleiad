@@ -23,6 +23,7 @@ import com.revenuecat.purchases.awaitOfferings
 import com.revenuecat.purchases.awaitPurchase
 import com.revenuecat.purchases.awaitRestore
 import com.revenuecat.purchases.models.GoogleStoreProduct
+import dev.pleiad.app.plus.PlusStorePending
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -140,7 +141,6 @@ class PleiadPlusPlugin : Plugin() {
                     e is PurchasesTransactionException && e.userCancelled -> "canceled"
                     e.error.code == PurchasesErrorCode.PurchaseCancelledError -> "canceled"
                     e.error.code == PurchasesErrorCode.ReceiptAlreadyInUseError -> "other"
-                    e.error.code == PurchasesErrorCode.PaymentPendingError -> reconcile(uid, false, true)
                     else -> "failed"
                 }
                 call.resolve(JSObject().put("result", result))
@@ -169,16 +169,27 @@ class PleiadPlusPlugin : Plugin() {
         } ?: return "failed"
         val host = activity ?: return "failed"
         if (store.appUserID != uid || plus.storeBilling() != cfg || !plus.allowsStoreAction(uid, true)) return "canceled"
-        store.awaitPurchase(PurchaseParams.Builder(host, pkg).build())
+        try {
+            store.awaitPurchase(PurchaseParams.Builder(host, pkg).build())
+        } catch (e: PurchasesException) {
+            if (e.error.code == PurchasesErrorCode.PaymentPendingError) {
+                return reconcile(uid, false, false, PlusStorePending.REPORTED)
+            }
+            reconcile(uid, false, false, PlusStorePending.CLEARED)
+            throw e
+        }
         return reconcile(uid, false, true)
     }
 
-    private suspend fun reconcile(uid: String, restoring: Boolean, waiting: Boolean): String {
-        val state = suspendCancellableCoroutine<String?> { next -> plus.refreshBilling(uid) { next.resume(it) } }
+    private suspend fun reconcile(
+        uid: String, restoring: Boolean, waiting: Boolean, pending: PlusStorePending = PlusStorePending.UNCHANGED,
+    ): String {
+        val state = suspendCancellableCoroutine<String?> { next -> plus.refreshBilling(uid, pending) { next.resume(it) } }
         if (uid != plus.currentUid()) return "canceled"
         return when {
             state == "restored" -> if (restoring) "restored" else "updated"
-            state == "pending" || (waiting && state in listOf(null, "none")) -> "pending"
+            state == "pending" -> "pending"
+            waiting && (state == null || state == "none") -> "waiting"
             state == null -> "failed"
             restoring -> "noPurchase"
             else -> "updated"
