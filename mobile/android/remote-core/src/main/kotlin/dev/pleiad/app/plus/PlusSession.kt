@@ -46,7 +46,8 @@ data class SessionRecord(
     }
 }
 
-data class PlusAccount(val email: String, val provider: String?, val status: String?, val devicesPerHost: Int?) {
+data class PlusAccount(val email: String, val provider: String?, val status: String?, val devicesPerHost: Int?,
+    val billing: JSONObject? = null, val plan: JSONObject? = null, val limits: JSONObject? = null) {
     companion object {
         fun fromJson(o: JSONObject): PlusAccount {
             val limits = o.optJSONObject("limits")
@@ -55,6 +56,7 @@ data class PlusAccount(val email: String, val provider: String?, val status: Str
                 o.optString("provider").ifEmpty { null },
                 o.optString("status").ifEmpty { null },
                 limits?.let { if (it.has("devicesPerHost")) it.optInt("devicesPerHost") else null },
+                o.optJSONObject("billing"), o.optJSONObject("plan"), limits,
             )
         }
     }
@@ -305,11 +307,13 @@ class PlusSession(
         var t = idToken(refreshUrl) ?: run { account = null; return }
         try {
             account = PlusApi.fetchAccount(client, apiBase, t, clientTag)
+            error = null
         } catch (e: PlusApiError) {
             if (e.status == 401) {
                 t = idToken(refreshUrl, force = true) ?: run { signOut(); return }
                 try {
                     account = PlusApi.fetchAccount(client, apiBase, t, clientTag)
+                    error = null
                     return
                 } catch (e2: PlusApiError) {
                     if (e2.status == 401) { signOut(); return }

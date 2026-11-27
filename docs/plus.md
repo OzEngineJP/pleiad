@@ -164,20 +164,15 @@ Pleiad Plus にログインしていれば、自分の OpenRouter のキーが�
 - 登録から外された PC の行には「この PC を登録し直す」を置く。ほかの PC から始め直しの申請があり、この PC で止められるときは「止める」を出す。容量の上限のときは「同期をリセット」と確認の窓を出す。
 - 届いた skill・指示ファイルがあれば、同期のまとまりの末尾の「届いた変更」から確認できる。
 - この PC の行は `host.state` が `taken`（「つなぎ直す」→ 確かめの窓 → `plusHostRebind`）・`limit`・`removed`（利用者が外した。「この PC を登録し直す」→ `plus.hostReregister` 操作）のときと、`host.notice === 'reregistered'`（「この PC の登録が外れていたので、登録し直しました」）のときだけ。ほかは出さない。`plusHostRebind` は後の段階が作る。知らないコマンドが返ったら何も出さない
-- 「Pleiad Plus にする」は `urls.account` のオリジンの `/plus`（`new URL('/plus', urls.account)`。`urls.account` は `/account` のようなパスを持つ）を、「アカウントを管理」は `urls.account` を外のブラウザーで開く。「ログアウト」は `plusLogout`
+- 課金の状態、購入元、次回更新日・利用終了日・猶予期間と今月の利用はサーバーが返した値を表示する。日付は日本時間で表示する。
+- 未契約の「Pleiad Plus にする」は `/v1/auth/config` の `billing.web.plansUrl` に uid と表示言語を渡す。プラン管理は購入元のページを既定のブラウザーで開く。申し込みと管理で開くのは許可された HTTPS URL。ブラウザーから戻ったら `GET /v1/account` を読み直す。
+- 購入を確認中の「購入状況を確認」は `POST /v1/billing/refresh` のあと `GET /v1/account` を読む。招待は無料で、購入・プラン管理・終了日の表示は無い。
 
-### モバイルの殻で隠すもの（Android・iOS 共通。ADR 0263 決定 5）
+### iOS と Android のプラン画面
 
-印は `inMobileShell()`（`web/remote-badge.mjs`。殻が `plyRemote` に付ける `shell: 'mobile'`）だけで、OS では分けない。
-隠すのは購入への誘導だけ:
+[ADR 0369](adr/0369-plus-in-app-billing.md) に基づき、端末のホスト一覧で右上のアカウントを押し、「Pleiad Plus」からプランと契約の状態を確認できる。購入・復元は各ストアの RevenueCat SDK で行う。管理は購入元のページを開く。ホストに接続して開いた設定画面では、モバイル向けプロフィールをアカウント管理に使う。
 
-- 設定 › Pleiad Plus: `free` のときの「Pleiad Plus にする」を出さない。「アカウントを管理」と同期の説明の
-  「アカウントを管理」は `urls.account` ではなく `urls.profile`（プランと支払いを含まないページ）を開く。
-  `urls.profile` が無ければボタンを出さない
-- リモート › 「この PC へ」の Plus のまとまりと「つなぐ」の段: `free` のときは「Pleiad Plus にする」の代わりに
-  「このアカウントでは公式の中継を使えません」と、`urls.profile` があれば「アカウントを管理」
-- それ以外（ログイン・ログアウト・アカウントの行・プランの名前・今月の利用・同期・ホストの一覧と接続）は両 OS で出す。
-  リモートの「Pleiad Plus」の面（`web/remote-hosts.mjs`）はデスクトップのローカルの窓だけ
+`/v1/auth/config` の `billing.revenuecat` から各ストアの公開キーと商品 ID、Offering を受け取る。その端末の設定が揃った場合に購入・復元が利用でき、購入は `billing.canPurchase.store` が許可するときだけ表示する。SDK のアカウントは Plus の uid に結び付け、ログアウトと切り替えで前の表示を消す。利用権は `GET /v1/account` の `status` で判断する。購入・復元後は `POST /v1/billing/refresh` のあとアカウントを読み直す。契約の確認中は利用者が確認をやり直せる。
 
 ## ID トークンの検証（`core/plus/verify.mjs`）
 
@@ -631,7 +626,7 @@ K は手元の `plus:syncAccountKey`（`{ keyId, key }`）に置く。保管は 
 - 右上の丸を押すとアカウントのシート（下から出る）: 丸とメールアドレス、`provider` が `google.com` なら
   「Google でログイン」、`apple.com` なら「Apple でログイン」、ほかは出さない。「アカウントを管理」は
   `urls.profile` を Custom Tabs で開く。「ログアウト」は確かめずにログアウトしてシートを閉じる
-- ログインの方法のボタン（Google・Apple など）はアプリに置かない。購入・プラン・支払いへの道も置かない
+- ログインの方法のボタン（Google・Apple など）はアプリに置かない
 
 ### Android のホスト一覧と接続
 
@@ -668,11 +663,7 @@ K は手元の `plus:syncAccountKey`（`{ keyId, key }`）に置く。保管は 
 `PlusManager`（Android の `PlusManager.kt` と同じ仕事）・`PleiadPlusPlugin`（画面の橋 `PleiadPlus`）で、
 どれも Android の同名のものと同じ形。
 
-**モバイルは OS で差を作らない**。分けるのはストアの規則がはっきり求める所だけ: 購入・支払い・プランや
-購入への誘導（値段・プランの案内・購入画面へのリンク・「アップグレード」の入口）は Android・iOS のどちらにも
-置かない（課金は Web だけ。App Store の 3.1.3(f)。[ADR 0263](adr/0263-accounts-and-hosted-relay.md) 決定 5）。
-それ以外——ログイン・アカウントの管理・ホストの一覧と接続——は両 OS で同じだけ出す。web 側が見る印は
-`shell: 'mobile'`（`web/remote-badge.mjs` の `inMobileShell()`）だけで、OS を分ける `platform` の印は置かない。
+購入・復元・管理は iOS と Android で同じ流れを使う。ストアとのやり取りは iOS 用 RevenueCat SDK が担う（[ADR 0369](adr/0369-plus-in-app-billing.md)）。
 
 ### ログイン（ASWebAuthenticationSession + PKCE）
 
@@ -711,7 +702,7 @@ K は手元の `plus:syncAccountKey`（`{ keyId, key }`）に置く。保管は 
   `PlusManager.currentIdToken()` からネイティブ側だけで使う
 - 「アカウントを管理」は `urls.profile`（プランと支払いを含まないプロフィールのページ）を
   `SFSafariViewController` ではなく既定のブラウザーで開く。アカウントの削除はそのページから
-  （Apple 5.1.1(v)。Android と同じく、購入・プラン・支払いへの道は置かない）
+  （Android と同じ）
 
 ### iOS のホスト一覧と接続
 

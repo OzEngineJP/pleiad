@@ -11658,6 +11658,8 @@ wss.on("connection", (ws, req) => {
         // Pleiad Plus（docs/plus.md）。状態は plus.status 操作を通し、ログイン・取り消し・ログアウトは人だけ（HUMAN_ONLY のアカウント）
         case 'plusStatus':
           return await viaOp('plus.status');
+        case 'plusBillingRefresh':
+          return reply(true, await plusSession.billingRefresh({ reconcile: msg.args?.reconcile === true }));
         case 'plusLogin':
           return reply(true, await plusSession.login());
         case 'plusLoginCancel':

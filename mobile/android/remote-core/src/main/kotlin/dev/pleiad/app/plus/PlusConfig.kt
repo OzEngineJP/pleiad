@@ -18,6 +18,7 @@ data class PlusConfig(
     val minClientAndroid: String?,
     // 受け入れの版（1 | 2）。数なら券を出す api（docs/plus.md「券」）。欄が無ければ券の口が無い前の版の api
     val admission: Int? = null,
+    val billing: JSONObject? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("state", state)
@@ -33,6 +34,7 @@ data class PlusConfig(
                 .put("refresh", refreshUrl),
         )
         .put("minClient", JSONObject().put("android", minClientAndroid))
+        .put("billing", billing)
         .apply { if (admission != null) put("admission", admission) }
 
     companion object {
@@ -51,6 +53,7 @@ data class PlusConfig(
                 relayUrl = urls.optString("relay"),
                 refreshUrl = urls.optString("refresh"),
                 minClientAndroid = minClient.optString("android").ifEmpty { null },
+                billing = o.optJSONObject("billing"),
                 admission = (o.opt("admission") as? Number)?.toInt(),
             )
         }

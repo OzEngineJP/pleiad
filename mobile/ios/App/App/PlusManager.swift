@@ -68,7 +68,7 @@ final class PlusManager {
             foreground = on
             if on {
                 refreshConfig()
-                if session.signedIn() && now() - lastAccountAt > Self.ACCOUNT_MIN_INTERVAL_MS { fetchAccount() }
+                if session.signedIn() && (session.account?.billing?.object != nil || now() - lastAccountAt > Self.ACCOUNT_MIN_INTERVAL_MS) { fetchAccount() }
                 emit()
             }
         }
@@ -164,6 +164,85 @@ final class PlusManager {
         }
     }
 
+    struct StoreBilling: Equatable {
+        let key: String
+        let offering: String
+        let product: String
+        let entitlement: String
+    }
+
+    func storeBilling() -> StoreBilling? {
+        guard let rc = config?.billing?["revenuecat"],
+              let key = rc["ios"]?["apiKey"]?.string, !key.isEmpty,
+              let offering = rc["offering"]?.string, !offering.isEmpty,
+              let product = rc["products"]?["ios"]?.string, !product.isEmpty,
+              let entitlement = rc["entitlement"]?.string, !entitlement.isEmpty else { return nil }
+        return StoreBilling(key: key, offering: offering, product: product, entitlement: entitlement)
+    }
+
+    func allowsStoreAction(_ uid: String, purchase: Bool) -> Bool {
+        let state = stateJson()
+        guard uid == currentUid(), state["plus"]?.string == "on", state["login"]?.string == "in",
+              let account = session.account, let billing = account.billing, billing.object != nil,
+              account.status != "disabled", account.plan?["id"]?.string != "internal",
+              billing["state"]?.string != "invited", storeBilling() != nil else { return false }
+        return !purchase || billing["canPurchase"]?["store"]?.bool == true
+    }
+
+    func refreshBilling(_ uid: String, done: @escaping (String?) -> Void) {
+        worker.async { [self] in
+            defer { emit() }
+            guard uid == currentUid(), let token = idToken() else { return done(nil) }
+            func reconcile(_ token: String) throws {
+                _ = try PlusApi.postAuthed(apiBase, idToken: token, clientTag: clientTag,
+                                           path: "/v1/billing/refresh", payload: .object([:]))
+            }
+            do {
+                do { try reconcile(token) }
+                catch let e as PlusApiError where e.status == 401 {
+                    guard let token = currentIdToken() else { return done(nil) }
+                    try reconcile(token)
+                }
+            } catch { return done(nil) }
+            fetchAccount()
+            guard uid == currentUid(), session.error != "unreachable", let billing = session.account?.billing else { return done(nil) }
+            let restored = billing["contracts"]?.array?.contains { contract in
+                guard let state = contract["state"]?.string else { return false }
+                return contract["source"]?.string == "ios" && ["active", "canceling", "past_due"].contains(state)
+            } ?? false
+            done(restored ? "restored" : billing["state"]?.string)
+        }
+    }
+
+    func refreshAccount() {
+        worker.async { [self] in if session.signedIn() { fetchAccount(); emit() } }
+    }
+
+    func billingLink(_ index: Int?) -> URL? {
+        guard session.signedIn(), let cfg = config, let account = session.account,
+              let billing = account.billing else { return nil }
+        let contract = index.flatMap { index in
+            billing["contracts"]?.array.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+        }
+        let manage = contract?["manage"]
+        let raw = index == nil ? cfg.billing?["supportUrl"]?.string : manage?["url"]?.string
+        guard let raw, let url = URL(string: raw), url.scheme == "https", url.host != nil,
+              url.user == nil, url.password == nil else { return nil }
+        if index == nil { return url }
+        guard account.plan?["id"]?.string != "internal", billing["state"]?.string != "invited" else { return nil }
+        switch (contract?["source"]?.string, manage?["kind"]?.string) {
+        case ("web", "stripe_portal"):
+            guard let site = URL(string: cfg.accountUrl), site.scheme == "https", site.host == url.host,
+                  site.port == url.port, url.path == "/billing/manage" else { return nil }
+        case ("ios", "app_store"):
+            guard url.host == "apps.apple.com", url.port == nil, url.path == "/account/subscriptions" else { return nil }
+        case ("android", "google_play"):
+            guard url.host == "play.google.com", url.port == nil, url.path == "/store/account/subscriptions" else { return nil }
+        default: return nil
+        }
+        return url
+    }
+
     func profileUrl() -> String? { config.flatMap { $0.profileUrl.isEmpty ? nil : $0.profileUrl } }
 
     /// Kotlin の呼び出し側（公式の中継）が使う ID トークン。画面には出さない。
@@ -191,7 +270,11 @@ final class PlusManager {
     /// hostId へこの端末の鍵でつなぐための中継の券と受け入れの券。api に券が無ければ nil（ID トークンを使う）。
     /// PlusApiError（426: アプリを更新）・PairError("plus-signed-out") を投げる。ワーカーで呼ぶ（ブロックする）。
     func deviceTicket(_ hostId: String, keyPair: KeyPair) throws -> PlusTicket? {
-        try tickets.issue(PlusTickets.PURPOSE_DEVICE, keyPair, hostId)
+        do { return try tickets.issue(PlusTickets.PURPOSE_DEVICE, keyPair, hostId) }
+        catch let error as PlusApiError {
+            if error.status == 403 && ["not_plus", "account_disabled"].contains(error.code) { refreshAccount() }
+            throw error
+        }
     }
 
     /// [read]: [hosts] はいま読んだ台帳（PlusHostList.combine の ledgerRead）。失敗時は最後に取れた一覧。
@@ -286,6 +369,13 @@ final class PlusManager {
         return [
             "plus": .string(plus),
             "login": .string(login),
+            "uid": session.record().map { .string($0.uid) } ?? .null,
+            "billing": account?.billing ?? .null,
+            "plan": account?.plan ?? .null,
+            "limits": account?.limits ?? config?.billing?["plan"]?["limits"] ?? .null,
+            "price": config?.billing?["plan"]?["price"] ?? .null,
+            "storeConfigured": .bool(storeBilling() != nil),
+            "billingSupport": .bool(billingLink(nil) != nil),
             "status": account?.status.map { .string($0) } ?? .null,
             "email": (account?.email).map { .string($0) } ?? session.record().map { .string($0.email) } ?? .null,
             "provider": (account?.provider).map { .string($0) } ?? .null,

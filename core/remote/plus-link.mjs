@@ -281,7 +281,11 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
     onClose(code, reason) {
       controlAuth = null;
       if (code === 4401 && reason === 'update required') return { error: updateError() };
-      if (code === 4401 && reason === 'account') return hold();
+      if (code === 4401 && reason === 'account') {
+        const result = hold();
+        void session.billingRefresh?.().catch(() => {});
+        return result;
+      }
       if (code === 4429 && reason === 'account limit') return { error: { code: 'limit', message: t('remote.plus.closed.limit') } };
       if (code === 4401 && reason === 'host') return hostLost();
       if (code === 4401 && reason === 'plus unavailable') return { retry: unavailableError() };

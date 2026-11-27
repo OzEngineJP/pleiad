@@ -123,3 +123,8 @@ textarea:focus { outline: 2px solid var(--lineb); outline-offset: 0; }
 .sw:disabled { opacity: .5; }
 .link { background: none; border: 0; padding: 0; color: var(--fill); text-decoration: underline; cursor: pointer; font-size: inherit; }
 @media (prefers-reduced-motion: reduce) { .sw, .sw i { transition: none; } }
+
+.plan-details { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; font-size: 14px; margin: 12px 0 0; }
+.plan-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.plan-details.limits { margin: 0 0 16px; }
+#plusLimitsLabel { margin-top: 16px; }

@@ -14,7 +14,6 @@ import {
   button, groupHead, listRow, detailHead, keyValues, waitLine, confirmCode, createWizard, field, textInput,
   installPcBody, methodOptions, doneBody, errorLine, switchButton, rmIcon, deviceIcon,
 } from './remote-parts.mjs';
-import { openExternalLink } from './link-open.mjs';
 
 const STATES = ['connected', 'connecting', 'offline', 'host-offline', 'revoked', 'reapprove', 'unpaired', 'closed', 'stopped', 'blocked', 'limit', 'paused', 'readmit', 'update', 'removed'];
 
@@ -200,12 +199,9 @@ export function setupRemoteHosts({ onChange, cmd, page }) {
         plusSec.append(groupHead(t('settings.remote.groups.plus')));
         plusSec.append(listRow({
           icon: 'user',
-          name: t('settings.remote.groups.plusUpgrade'),
-          key: 'plus-upgrade',
-          onclick: () => {
-            const u = plus.urls?.account ? new URL('/plus', plus.urls.account).href : 'https://pleiad.dev/plus';
-            openExternalLink(u);
-          },
+          name: t('settings.remote.groups.plusSettings'),
+          key: 'plus-settings',
+          onclick: () => page?.('plus'),
         }));
         out.push(plusSec);
       } else if (plus.status === 'disabled') {

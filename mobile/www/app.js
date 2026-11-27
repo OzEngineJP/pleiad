@@ -2,7 +2,7 @@
 // (mobile/android/.../PleiadRemotePlugin.kt) and the ML Kit barcode plugin. Plugins come from Capacitor's global proxy
 // (no bundler): window.Capacitor.Plugins.X.
 (function () {
-  const { t, apply, ago } = window.shellI18n;
+  const { t, apply, ago, lang } = window.shellI18n;
   const $ = id => document.getElementById(id);
   const Plugins = window.Capacitor?.Plugins ?? {};
   const Remote = Plugins.PleiadRemote;
@@ -20,6 +20,7 @@
     $('list').hidden = view !== 'list';
     $('pair').hidden = view !== 'pair';
     $('notify').hidden = view !== 'notify';
+    $('plusPlan').hidden = view !== 'plusPlan';
   }
 
   function toast(text) {
@@ -362,6 +363,162 @@
 
   let pstate = null;
 
+  const platform = window.Capacitor?.getPlatform?.() === 'ios' ? 'ios' : 'android';
+  const contractStates = ['active', 'canceling', 'past_due'];
+  const dateKeys = { active: 'renewsAt', canceling: 'endsAt', past_due: 'graceEndsAt' };
+  let billingFeedback = null;
+  let billingWaiting = false;
+  let billingRequest = null;
+
+  function hasPlan(s) {
+    return s.plus === 'on' && s.status !== 'disabled' && (s.billing || s.plan?.id === 'internal');
+  }
+
+  function setPlusState(next) {
+    if (pstate?.uid !== next.uid || next.login !== 'in') {
+      billingFeedback = null;
+      billingWaiting = false;
+      billingRequest = null;
+      acctSheet(false);
+      if (!$('plusPlan').hidden) show('list');
+    }
+    pstate = next;
+    if (contractStates.includes(next.billing?.state)) billingWaiting = false;
+    paintPlus();
+    if (!$('acctSheet').hidden) acctSheet(true);
+    paintPlan();
+    refresh();
+  }
+
+  function descriptionList(list, rows) {
+    list.replaceChildren();
+    for (const [label, value] of rows) {
+      const term = document.createElement('dt');
+      term.textContent = t('billing.' + label);
+      const description = document.createElement('dd');
+      description.textContent = value;
+      list.append(term, description);
+    }
+  }
+
+  function paintPlan() {
+    if ($('plusPlan').hidden) return;
+    const s = pstate;
+    if (s?.login !== 'in' || !hasPlan(s)) { show('list'); return; }
+    const card = $('plusPlanCard');
+    card.replaceChildren();
+    const billing = s.billing;
+    const invited = billing?.state === 'invited' || s.plan?.id === 'internal';
+    const state = invited ? 'invited' : billing?.state;
+    const store = t('billing.' + platform);
+    const num = new Intl.NumberFormat(lang);
+    const text = (tag, value, className = '') => {
+      const el = document.createElement(tag);
+      el.className = className;
+      el.textContent = value;
+      card.append(el);
+      return el;
+    };
+    const button = (label, action, primary = false) => {
+      const el = text('button', label, primary ? 'btn fill' : 'btn');
+      el.type = 'button';
+      el.disabled = !!billingRequest;
+      el.onclick = action;
+    };
+    if (invited) text('strong', t('billing.invitedPlan'));
+    text('p', s.email || '', 'weak');
+    const price = s.price;
+    if (invited || (price?.currency === 'JPY' && price.interval === 'month' && price.taxIncluded && Number.isFinite(price.amount))) {
+      const p = text('p', '');
+      const strong = document.createElement('strong');
+      strong.textContent = invited ? t('billing.free') : t('billing.monthlyStore', { amount: num.format(price.amount) });
+      p.append(strong);
+    }
+    if (['none', 'pending', ...contractStates, 'invited'].includes(state)) {
+      text('p', t('billing.' + state), state === 'past_due' ? 'error' : 'weak').setAttribute('role', 'status');
+    }
+    const report = billingFeedback;
+    if (!invited && report) {
+      text('p', t('billing.' + report), ['other', 'failed'].includes(report) ? 'error' : 'weak').setAttribute('role', 'status');
+    }
+    if (!invited && (state === 'pending' || billingWaiting)) {
+      text('p', t('billing.confirmHint'), 'weak');
+      button(t('billing.confirm'), () => runBilling('refresh'));
+    } else if (!invited && state === 'none' && s.storeConfigured) {
+      if (report === 'other') {
+        text('p', t('billing.otherHint'), 'weak');
+        if (s.billingSupport) button(t('billing.support'), () => openBilling());
+      } else if (!billingRequest && billing.canPurchase?.store === true) {
+        text('p', t('billing.renewal', { store }), 'weak');
+        button(t('billing.buyStore', { store }), () => runBilling('purchase'), true);
+      }
+      button(t(billingRequest?.action === 'restore' ? 'billing.restoring' : 'billing.restore'), () => runBilling('restore'));
+    }
+    if (!invited && Array.isArray(billing?.contracts)) {
+      billing.contracts.forEach((contract, index) => {
+        if (!['pending', ...contractStates].includes(contract?.state) || !['web', 'ios', 'android'].includes(contract.source)) return;
+        const source = t('billing.' + contract.source);
+        const rows = [['source', source]];
+        if (billing.contracts.length > 1) rows.push(['state', t('billing.' + contract.state)]);
+        const key = dateKeys[contract.state];
+        const date = new Date(contract[key] ?? NaN);
+        if (Number.isFinite(date.getTime())) {
+          const withTime = key === 'graceEndsAt';
+          const value = new Intl.DateTimeFormat(lang, {
+            timeZone: 'Asia/Tokyo', year: 'numeric', month: 'long', day: 'numeric',
+            ...(withTime ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } : {}),
+          }).format(date);
+          rows.push([key, withTime ? t('billing.jst', { date: value }) : value]);
+        }
+        descriptionList(text('dl', '', 'plan-details'), rows);
+        if (contract.manage) {
+          const label = contract.source === 'web' ? t('billing.manageWeb') :
+            t(contract.state === 'past_due' ? 'billing.paymentStore' : 'billing.manageStore', { store: source });
+          button(label, () => openBilling(index), true);
+        }
+      });
+    }
+    const limits = [];
+    for (const key of ['hosts', 'devicesPerHost', 'creditsPerMonth', 'syncBytes']) {
+      const value = s.limits?.[key];
+      if (!Number.isFinite(value)) continue;
+      const count = num.format(value);
+      const formatted = {
+        hosts: () => t('billing.hostsValue', { count }),
+        devicesPerHost: () => t('billing.devicesValue', { count }),
+        syncBytes: () => num.format(value / 1048576) + ' MiB',
+      };
+      limits.push([key, formatted[key]?.() ?? count]);
+    }
+    descriptionList($('plusLimits'), limits);
+    $('plusLimits').hidden = $('plusLimitsLabel').hidden = !limits.length;
+  }
+
+  async function runBilling(action) {
+    if (!pstate?.uid || billingRequest) return;
+    const req = { uid: pstate.uid, action };
+    billingFeedback = null;
+    billingRequest = req;
+    paintPlan();
+    try {
+      const { result } = await Plus.billingAction(req);
+      if (billingRequest !== req) return;
+      if (result === 'pending') billingWaiting = !contractStates.includes(pstate.billing?.state);
+      if (['restored', 'noPurchase', 'other', 'failed'].includes(result)) billingFeedback = result;
+    } catch {
+      if (billingRequest === req) billingFeedback = 'failed';
+    } finally {
+      if (billingRequest === req) { billingRequest = null; paintPlan(); }
+    }
+  }
+
+  function openBilling(index) {
+    const uid = pstate?.uid;
+    if (!uid) return;
+    Plus.openBilling(index === undefined ? { uid } : { uid, index })
+      .catch(() => { if (pstate?.uid === uid) toast(t('billing.failed')); });
+  }
+
   function paintPlus() {
     const box = $('plus');
     const circle = $('plusAccount');
@@ -408,7 +565,7 @@
     if (s.error === 'unreachable') msg('plus.unreachable', 'error');
     if (s.login === 'out') btn('plus.signin', 'add', signIn);
     else if (s.login === 'pending') msg('plus.signingIn', 'weak');
-    else if (s.status === 'free' || s.status === 'disabled') {
+    else if ((s.status === 'free' && s.billing?.state !== 'pending') || s.status === 'disabled') {
       msg('plus.noRelay', 'weak');
       btn('plus.manage', 'btn', () => { Plus?.openAccount().catch(() => {}); });
     }
@@ -418,7 +575,8 @@
   function acctSheet(open) {
     const s = pstate;
     if (open) {
-      if (!s) return;
+      if (s?.login !== 'in') return;
+      $('acctPlus').hidden = !hasPlan(s);
       $('acctAvatar').textContent = (s.email || '?').charAt(0).toUpperCase();
       $('acctEmail').textContent = s.email || '';
       const prov = s.provider === 'google.com' ? t('plus.google') : s.provider === 'apple.com' ? t('plus.apple') : '';
@@ -432,6 +590,8 @@
 
   $('plusAccount').onclick = () => acctSheet(true);
   $('acctBack').onclick = () => acctSheet(false);
+  $('acctPlus').onclick = () => { acctSheet(false); show('plusPlan'); paintPlan(); };
+  $('plusPlanBack').onclick = () => { show('list'); acctSheet(true); };
   $('acctManage').onclick = () => { acctSheet(false); Plus?.openAccount().catch(() => {}); };
   $('acctLogout').onclick = () => { acctSheet(false); Plus?.logout().catch(() => {}); };
 
@@ -446,6 +606,7 @@
   Plugins.App?.addListener?.('backButton', () => {
     if (!$('acctSheet').hidden) acctSheet(false);
     else if (!$('pair').hidden) { cancelPair(); show('list'); }
+    else if (!$('plusPlan').hidden) $('plusPlanBack').click();
     else if (!$('notify').hidden) show('list');
     else Plugins.App.minimizeApp?.();
   });
@@ -474,8 +635,9 @@
     refresh().then(takeLink);
   }
   if (Plus) {
-    Plus.addListener('state', s => { pstate = s; paintPlus(); refresh(); });
-    Plus.state().then(s => { pstate = s; paintPlus(); refresh(); }).catch(() => {});
+    let sawEvent = false;
+    Plus.addListener('state', s => { sawEvent = true; setPlusState(s); });
+    Plus.state().then(s => { if (!sawEvent) setPlusState(s); }).catch(() => {});
   }
   show('list');
 })();

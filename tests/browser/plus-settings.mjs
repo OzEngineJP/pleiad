@@ -137,7 +137,7 @@ try {
 
   // ---- 3. free ----
   await signInAs({ ...BASE_ACCOUNT, status: 'free', plan: null, limits: null, usage: null, sync: null });
-  ok('free: 「無料」と「Pleiad Plus にする」', (await panelText(page)).includes('無料') && (await panelText(page)).includes('Pleiad Plus にする'));
+  ok('free: 課金設定が無い場合は「無料」のみ', (await panelText(page)).includes('無料') && !(await panelText(page)).includes('Pleiad Plus にする'));
   await shots(page, 'free');
 
   // ---- 4. ログアウト → もとに戻る ----

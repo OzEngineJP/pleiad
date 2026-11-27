@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B17400000000000000000101 /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = C17400000000000000000101; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
 		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
@@ -79,6 +80,7 @@ A17400000000000000000305 = {isa = PBXFileReference; explicitFileType = wrapper.c
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
 				B17400000000000000000100 /* PleiadRemote in Frameworks */,
+				B17400000000000000000101 /* RevenueCat in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -152,6 +154,7 @@ A17400000000000000000305,
 			packageProductDependencies = (
 				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
 				C17400000000000000000100 /* PleiadRemote */,
+				C17400000000000000000101 /* RevenueCat */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
@@ -171,6 +174,9 @@ E17400000000000000000300 /* AppTests */ = {isa = PBXNativeTarget; buildConfigura
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
 						ProvisioningStyle = Automatic;
+						SystemCapabilities = {
+							com.apple.InAppPurchase = {enabled = 1; };
+						};
 					};
 				};
 			};
@@ -185,6 +191,7 @@ E17400000000000000000300 /* AppTests */ = {isa = PBXNativeTarget; buildConfigura
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
+				D17400000000000000000101 /* purchases-ios-spm */,
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
 				D17400000000000000000100 /* remote-core */,
 			);
@@ -439,7 +446,12 @@ E17400000000000000000303 = {isa = XCConfigurationList; buildConfigurations = (E1
 		D17400000000000000000100 = {isa = XCLocalSwiftPackageReference; relativePath = "../remote-core"; };
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		D17400000000000000000101 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/RevenueCat/purchases-ios-spm.git"; requirement = {kind = exactVersion; version = 5.90.2; }; };
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		C17400000000000000000101 = {isa = XCSwiftPackageProductDependency; package = D17400000000000000000101; productName = RevenueCat; };
 		4D22ABE82AF431CB00220026 /* CapApp-SPM */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */;

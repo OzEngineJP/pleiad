@@ -66,7 +66,7 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
             worker.execute {
                 refreshConfig()
                 // re-read the account when the app comes back, at most once a minute
-                if (session.signedIn() && now() - lastAccountAt > ACCOUNT_MIN_INTERVAL_MS) fetchAccount()
+                if (session.signedIn() && (session.account?.billing != null || now() - lastAccountAt > ACCOUNT_MIN_INTERVAL_MS)) fetchAccount()
                 emit()
             }
         }
@@ -159,6 +159,87 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         }
     }
 
+    data class StoreBilling(val key: String, val offering: String, val product: String, val entitlement: String)
+
+    fun storeBilling(): StoreBilling? {
+        val rc = config?.billing?.optJSONObject("revenuecat") ?: return null
+        val key = rc.optJSONObject("android")?.opt("apiKey") as? String ?: return null
+        val offering = rc.opt("offering") as? String ?: return null
+        val product = rc.optJSONObject("products")?.opt("android") as? String ?: return null
+        val entitlement = rc.opt("entitlement") as? String ?: return null
+        return StoreBilling(key, offering, product, entitlement).takeIf {
+            listOf(key, offering, product, entitlement).all(String::isNotBlank)
+        }
+    }
+
+    fun allowsStoreAction(uid: String, purchase: Boolean): Boolean {
+        val account = session.account ?: return false
+        val billing = account.billing ?: return false
+        val state = stateJson()
+        return uid == currentUid() && state.optString("plus") == "on" && state.optString("login") == "in" &&
+            account.status != "disabled" && account.plan?.optString("id") != "internal" &&
+            billing.optString("state") != "invited" && storeBilling() != null &&
+            (!purchase || billing.optJSONObject("canPurchase")?.opt("store") == true)
+    }
+
+    fun refreshBilling(uid: String, done: (String?) -> Unit) {
+        worker.execute {
+            if (uid != currentUid()) return@execute done(null)
+            val result = runCatching {
+                val token = idToken() ?: return@runCatching null
+                try {
+                    PlusApi.postAuthed(Http.client, apiBase, token, clientTag, "/v1/billing/refresh", JSONObject())
+                } catch (e: PlusApiError) {
+                    if (e.status != 401) throw e
+                    val again = currentIdToken() ?: return@runCatching null
+                    PlusApi.postAuthed(Http.client, apiBase, again, clientTag, "/v1/billing/refresh", JSONObject())
+                }
+                fetchAccount()
+                if (uid != currentUid() || session.error == "unreachable") return@runCatching null
+                val billing = session.account?.billing ?: return@runCatching null
+                val contracts = billing.optJSONArray("contracts")
+                if (contracts != null && (0 until contracts.length()).any {
+                        val contract = contracts.optJSONObject(it)
+                        contract != null && contract.optString("source") == "android" &&
+                            contract.optString("state") in setOf("active", "canceling", "past_due")
+                    }) "restored" else billing.optString("state")
+            }
+            emit()
+            done(result.getOrNull())
+        }
+    }
+
+    fun refreshAccount() {
+        worker.execute { if (session.signedIn()) { fetchAccount(); emit() } }
+    }
+
+    fun billingLink(index: Int?): String? {
+        if (!session.signedIn()) return null
+        val cfg = config ?: return null
+        val account = session.account ?: return null
+        val billing = account.billing ?: return null
+        val contract = index?.let { billing.optJSONArray("contracts")?.optJSONObject(it) }
+        val manage = contract?.optJSONObject("manage")
+        val raw = if (index == null) cfg.billing?.opt("supportUrl") as? String else manage?.opt("url") as? String
+        val url = raw?.let { runCatching { java.net.URI(it) }.getOrNull() } ?: return null
+        if (url.scheme != "https" || url.userInfo != null || url.host == null) return null
+        if (index == null) return raw
+        if (account.plan?.optString("id") == "internal" || billing.optString("state") == "invited") return null
+        val allowed = when (contract?.optString("source")) {
+            "web" -> {
+                val site = runCatching { java.net.URI(cfg.accountUrl) }.getOrNull()
+                manage?.optString("kind") == "stripe_portal" && site?.scheme == "https" &&
+                    site.host == url.host && site.port == url.port && url.path == "/billing/manage"
+            }
+            "ios" -> manage?.optString("kind") == "app_store" && url.host == "apps.apple.com" &&
+                url.port == -1 && url.path == "/account/subscriptions"
+            "android" -> manage?.optString("kind") == "google_play" && url.host == "play.google.com" &&
+                url.port == -1 && url.path == "/store/account/subscriptions"
+            else -> false
+        }
+        return raw.takeIf { allowed }
+    }
+
     fun profileUrl(): String? = config?.profileUrl?.ifEmpty { null }
 
     /** The ID token for Kotlin callers (the official relay). Never exposed to the shell page. */
@@ -187,7 +268,12 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
      * no tickets yet (use the ID token). Throws PlusApiError (426: update the app) or PairError("plus-signed-out").
      * Blocking: call from a worker.
      */
-    fun deviceTicket(hostId: String, keyPair: KeyPair): PlusTicket? = tickets.issue(PlusTickets.PURPOSE_DEVICE, keyPair, hostId)
+    fun deviceTicket(hostId: String, keyPair: KeyPair): PlusTicket? = try {
+        tickets.issue(PlusTickets.PURPOSE_DEVICE, keyPair, hostId)
+    } catch (e: PlusApiError) {
+        if (e.status == 403 && (e.code == "not_plus" || e.code == "account_disabled")) refreshAccount()
+        throw e
+    }
 
     /** [read]: [hosts] is the ledger read just now, not the last known list (PlusHostList.combine's ledgerRead). */
     data class HostsResult(val hosts: List<PlusHost>, val error: String? = null, val read: Boolean = false)
@@ -267,6 +353,13 @@ class PlusManager(context: Context, private val log: (String) -> Unit = {}) {
         return JSONObject()
             .put("plus", plus)
             .put("login", login)
+            .put("uid", session.record()?.uid ?: JSONObject.NULL)
+            .put("billing", account?.billing ?: JSONObject.NULL)
+            .put("plan", account?.plan ?: JSONObject.NULL)
+            .put("limits", account?.limits ?: cfg?.billing?.optJSONObject("plan")?.optJSONObject("limits") ?: JSONObject.NULL)
+            .put("price", cfg?.billing?.optJSONObject("plan")?.optJSONObject("price") ?: JSONObject.NULL)
+            .put("storeConfigured", storeBilling() != null)
+            .put("billingSupport", billingLink(null) != null)
             .put("status", account?.status ?: JSONObject.NULL)
             .put("email", account?.email ?: session.record()?.email ?: JSONObject.NULL)
             .put("provider", account?.provider ?: JSONObject.NULL)
