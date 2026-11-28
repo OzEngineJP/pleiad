@@ -22,6 +22,8 @@ export function createHostSessionSearch({
   let status = emptyStatus;
   const refreshes = new Map();
   const deleted = new Set();
+  // id -> { version, messages } read by loadSession, until the worker uses them.
+  const opened = new Map();
 
   // Adapters that need a host connection can supply bounded pages. Omit tool
   // results, attachments, and other data the index will never use.
@@ -34,7 +36,11 @@ export function createHostSessionSearch({
     if (!full) return null;
     const backend = await resolveBackend(id);
     if (backend?.searchTranscript) return { ref, side, rewind, backend: backend.searchTranscript };
-    const messages = await backend?.getMessages?.(id) ?? [];
+    // Opening a conversation already read its history. Reading it again in
+    // parallel doubles the load on the backend (Codex pages shrink to 1 row).
+    const kept = opened.get(id);
+    if (kept) opened.delete(id);
+    const messages = kept?.messages ?? await backend?.getMessages?.(id) ?? [];
     const token = ++sequence;
     if (active === state) state.pages.set(token, messages);
     return { token, side };
@@ -100,6 +106,7 @@ export function createHostSessionSearch({
       if (refreshes.get(id) === version) refreshes.delete(id);
     }, error => report(id, error)).finally(() => {
       if (state.refreshes.get(id) === version) state.refreshes.delete(id);
+      if (opened.get(id)?.version === version) opened.delete(id);
     });
   }
 
@@ -163,10 +170,12 @@ export function createHostSessionSearch({
     catch (error) { report(null, error); return fallback; }
   }
 
-  function refresh(id) {
+  function refresh(id, messages) {
     if (!id || stopped || deleted.has(id)) return;
     const version = ++sequence;
     refreshes.set(id, version);
+    if (Array.isArray(messages)) opened.set(id, { version, messages });
+    else opened.delete(id);
     if (active) setImmediate(() => { if (active && refreshes.get(id) === version) sendRefresh(active, id, version); });
     else open();
   }
@@ -185,7 +194,7 @@ export function createHostSessionSearch({
       status = await read('idle', [], emptyStatus, 0);
     },
     refresh,
-    ingest(id) { refresh(id); return !!id && !stopped && !deleted.has(id); },
+    ingest(id, messages) { refresh(id, messages); return !!id && !stopped && !deleted.has(id); },
     async outline(id) {
       if (deleted.has(id)) return null;
       const result = await read('outline', [id], null);
@@ -199,6 +208,7 @@ export function createHostSessionSearch({
       if (!id || stopped) return;
       deleted.add(id);
       refreshes.delete(id);
+      opened.delete(id);
       if (active) rpc(active, 'remove', [id]).catch(error => report(id, error));
       else open();
     },

@@ -81,6 +81,15 @@ search.refresh("native");
 await search.idle();
 assert.equal(await ids("gamma"), "native", "refresh で読み直した本文に当たる");
 assert.equal(await ids("beta"), "", "置き換えた古い本文には当たらない");
+// 会話を開いたとき（loadSession）は、読んだ履歴を渡す。記録を自分で読めない相手（Codex）の履歴をもう一度読まない
+const before = reads.length;
+search.refresh("native", [{ role: "user", uuid: "n1", text: "opened-epsilon" }]);
+await search.idle();
+assert.equal(await ids("opened-epsilon"), "native", "渡した履歴で写しを置き換える");
+assert.equal(reads.length, before, "渡した履歴があれば getMessages を読まない");
+search.refresh("native");
+await search.idle();
+assert.equal(await ids("gamma"), "native", "渡さない refresh は読み直す（前に渡した履歴を使い回さない）");
 let release;
 gate = new Promise(resolve => { release = resolve; });
 const reading = new Promise(resolve => { entered = resolve; });

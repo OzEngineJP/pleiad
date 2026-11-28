@@ -12664,7 +12664,8 @@ wss.on("connection", (ws, req) => {
             const { compactSummaries, ...data } = await timing.run('transcript', () => history.loadTranscript(sessionId, backend, { timing: timing.add }));
             // 会話を開いたら、検索用のワーカーにも読み直しを頼む。
             const decorating = performance.now();
-            if (!msg.args?.outline) sessionSearch.refresh(sessionId);
+            // 読んだ履歴を渡し、Codex のように記録を自分で読めない相手の履歴をもう一度読ませない。
+            if (!msg.args?.outline) sessionSearch.refresh(sessionId, data.messages);
             // 入力欄の `!`: Pleiad が走らせた分の終了コードを付け、まだ渡していない分・走っている分を末尾に足す（ADR 0054）。
             // 渡さなかった分は、次の人の発言の前に差す（ADR 0055）
             data.messages = msg.args?.outline ? shellRuns.decorate(data.messages, sidecar, backend)
