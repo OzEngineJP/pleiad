@@ -161,7 +161,7 @@ export default async function (t) {
     t.ok('起動で段の無い約束（user 層・bot の層とも）は archive になる', after(oldPromise.id).tier === 'archive' && after(botPromise.id).tier === 'archive');
     t.ok('updatedAt・by・本文は動かさない（AI も通さない）', after(oldPromise.id).updatedAt === oldPromise.updatedAt && after(oldPromise.id).by.kind === 'human' && !after(oldPromise.id).origBy
       && after(oldPromise.id).text === oldPromise.text && after(botPromise.id).by.botId === BOT && after(botPromise.id).updatedAt === botPromise.updatedAt);
-    t.ok('約束は以前の段に関わらず archive、未分類の記憶は standard', after(keep.id).tier === 'standard' && after(plainOld.id).tier === 'standard' && after(placed.id).tier === 'archive');
+    t.ok('約束は以前の段に関わらず archive、未分類の記憶は段なしのまま', !after(keep.id).tier && !after(plainOld.id).tier && after(placed.id).tier === 'archive');
     const logOf = (service, id) => service.store.recordsSince(0).filter((r) => r.id === id && r.op === 'edit');
     const rec = logOf(mig, oldPromise.id);
     t.ok('変更記録に「システムが archive にした」と前後（place）・移行の名前（migration）が残る', rec.length === 1 && rec[0].migration === PROMISE_ARCHIVE_MIGRATION && rec[0].by.kind === 'system'

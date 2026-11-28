@@ -18,8 +18,8 @@ export const RELATED_MAX = 5;
 /** 核の写しの 1 層あたりのトークンの目安（新しいものから入れ、残りは件数だけ）。段の無い既存の記憶に使う */
 export const CORE_LAYER_TOKENS = 1200;
 /** 段の付いた記憶の核の写しの目安。「いつも」と、今の作業場所の「この作業場所で」で分ける */
-export const CORE_ALWAYS_TOKENS = 400;
-export const CORE_WORKSPACE_TOKENS = 800;
+export const CORE_ALWAYS_TOKENS = 6000;
+export const CORE_WORKSPACE_TOKENS = 3000;
 /** 関係する記憶の 1 件の上限と、末尾 1 回の合計の上限（トークン）。件数は RELATED_MAX */
 export const RELATED_ITEM_TOKENS = 150;
 export const RELATED_TOTAL_TOKENS = 2000;
