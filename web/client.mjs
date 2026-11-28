@@ -9095,6 +9095,11 @@ const channelsUi = setupChannels({
     renderSessions();
   },
   quota: (backend) => usageSource.load(backend),
+  composerUsage: ({ chip, column, onVisibility }) => {
+    const pop = el('div', 'pop usage-pop');
+    pop.id = chip.id.replace(/Chip$/, 'Pop'); pop.setAttribute('role', 'dialog'); pop.hidden = true;
+    return setupComposerUsage({ chip, pop, column, onVisibility, hideWithoutBackend: true });
+  },
   usageOf: (backend) => usageSource.get(backend),
   agentView: (id) => { const b = state.backends.find((x) => x.id === id); return b ? agentRows.condensed(rowAgent(b)) : null; },
   recentCwds: () => cwdOptions(),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧）
@@ -12138,18 +12143,21 @@ function watchRemoteReason() {
 }
 usageSource.onResult(() => { if (controls.panels.model.open) controls.paint(); });
 // 使用量の認可が済んでいないアカウントの「使用量の表示を認可」。アカウントの画面を開いて、そのまま認可を始める
-const usageLogin = accountId => claudeAccounts.open({ usageLogin: accountId });
-const usageAccountName = (backend, id) => {
+function usageLogin(accountId) { claudeAccounts.open({ usageLogin: accountId }); }
+function usageAccountName(backend, id) {
   const accounts = accountList(backend);
   return id ? accounts.find(a => a.id === id)?.name : accounts.length ? t('conn.cliLogin') : '';
-};
-const headerUsage = setupHeaderUsage({ $, source: usageSource, getBackends: () => state.backends, onUsageLogin: usageLogin, accountName: usageAccountName,
-  openSettings: () => { onboarding.open('usage'); $('usageTab').click(); }, onVisibility: syncStripVisible });
-// 子の会話のモーダルの入力欄の使用量のチップ。同じ部品の 2 つ目で、見せる値は子のもの。ポップはモーダルの中に置く（body に置くと下に隠れる）
+}
+function setupComposerUsage(options) {
+  return setupHeaderUsage({ $, source: usageSource, getBackends: () => state.backends, onUsageLogin: usageLogin, accountName: usageAccountName,
+    openSettings: () => { onboarding.open('usage'); $('usageTab').click(); }, ...options });
+}
+const headerUsage = setupComposerUsage({ onVisibility: syncStripVisible });
+// 子の会話のモーダルには子の使用量を出す。詳細もモーダルの中に置く（body に置くと下に隠れる）
 {
   const pop = el('div', 'pop usage-pop');
   pop.id = 'wkUsagePop'; pop.setAttribute('role', 'dialog'); pop.hidden = true;
-  workUsage = setupHeaderUsage({ $, source: usageSource, getBackends: () => state.backends, onUsageLogin: usageLogin, accountName: usageAccountName,
+  workUsage = setupComposerUsage({
     openSettings: () => { $('workDialog').close(); onboarding.open('usage'); $('usageTab').click(); },
     onVisibility: () => workComposer?.syncStrip(), chip: workComposer.els.usageChip, pop, host: $('workDialog'), column: $('workDialog') });
   syncWorkUsage();

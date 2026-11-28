@@ -123,8 +123,11 @@ export function createThread(host) {
       try { return (await host.cmd('suggestTitle', { sessionId }))?.title ?? null; }
       catch (err) { composer.say(t('session.titleSuggestFailed', { error: err?.message ?? String(err) }), true); return null; }
     } });
-  const { strip: subs, entry: subsButton } = composer.work;
+  const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip } = composer.work;
   const subsChip = createBackgroundChip(subsButton);
+  subsWrap.hidden = true;
+  const syncComposerStrip = () => { subs.hidden = subsWrap.hidden && usageChip.hidden; };
+  const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: syncComposerStrip });
   root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
@@ -372,18 +375,23 @@ export function createThread(host) {
   }
   function paintPlaceholder() {
     voiceView?.refresh();
+    const to = receiver();
+    syncUsage(to);
     // 狭い画面は短く「スレッドに返信」だけ
     if (window.matchMedia?.('(max-width: 700px)').matches) { composer.setPlaceholder(t('channels:thread.composer.placeholder')); composer.refresh(); return; }
     const live = liveBots();
     // 送信の近道は、指で使う画面には出さない（Chats の入力欄と同じ）
     const keys = window.matchMedia?.('(pointer:coarse)').matches ? '' : ` · ${t('channels:feed.composer.sendKeys')}`;
     // 受ける bot に追従する: その bot が作業中なら「作業中でも届きます」、そうでなければ「〜に届きます」
-    const to = receiver();
     const text = to && live.some((b) => b.id === to.id) ? t('channels:thread.composer.working', { name: to.name })
       : to ? t('channels:thread.composer.to', { name: to.name })
         : live.length === 1 ? t('channels:thread.composer.working', { name: live[0].name }) : t('channels:thread.composer.placeholder');
     composer.setPlaceholder(text + keys);
     composer.refresh();
+  }
+
+  function syncUsage(bot = receiver()) {
+    usage?.show(S.ready && S.threadId && document.body.classList.contains('channels') && deck.state !== 'feed' ? bot ?? {} : {});
   }
 
   /**
@@ -439,7 +447,8 @@ export function createThread(host) {
   function paintSubs() {
     const items = S.threadId && host.background ? host.background.items(scope) : [];
     subsChip.update(items, S.threadId);
-    subs.hidden = !items.length;
+    subsWrap.hidden = !items.length;
+    syncComposerStrip();
   }
   host.background?.subscribe(paintSubs);
   /** このスレッドの bot の会話が変わった（委譲の子の行を読む範囲）。変わっていなければ何もしない */
@@ -629,6 +638,7 @@ export function createThread(host) {
     nav.reset(); toc.reset();
     todo?.load(null);
     readSent = 0;
+    usage?.show({});
     host.background?.watch([]);
     paintSubs();
   }
@@ -1183,6 +1193,7 @@ export function createThread(host) {
     todo?.load(null);
     S.seq++;
     S.threadId = null;
+    usage?.show({});
     composer.nextActions.refresh();
     syncWatch();   // 閉じたら書きかけの流しを外す
     streams.forget();
@@ -1206,7 +1217,7 @@ export function createThread(host) {
       S.channelId = view.id;
       void composer.nextActions.load();
     },
-    hide() { composer.nextActions.refresh(); }, // スレッドは開いたまま
+    hide() { usage?.show({}); composer.nextActions.refresh(); }, // スレッドは開いたまま
     onEvent(ev, replay = false) {
       // 会話を読み直したときの流し直し（replay）の書きかけは使わない。スレッドの枠の返事の写しが、同じ分を重ならずに渡す
       if (replay && STREAM_TYPES.has(ev?.type)) return;
@@ -1220,7 +1231,7 @@ export function createThread(host) {
       if (!anchor?.closest?.('#chThread')) return null;
       return { sessionId: activeSession(), at: undefined };
     },
-    sideTabChanged() { syncWatch(); void composer.nextActions.load(); },
+    sideTabChanged() { syncUsage(); syncWatch(); void composer.nextActions.load(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },
   };

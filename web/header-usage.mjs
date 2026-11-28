@@ -6,7 +6,7 @@ import { dismissPopup } from './dismiss-popup.mjs';
 // 取得は設定の「使用量」と同じ口（web/usage.mjs の createUsageSource）。同じエージェントの取得が走っていれば相乗りする。
 // サーバーも 1 分はキャッシュを返す（core/server.mjs の providerQuota）ので、何度呼んでも各サービスへの問い合わせは増えない。
 // 更新: 5 分ごと（見えている間）・ターンが終わった直後（そのエージェントの分）・一覧を開いたとき・↻。
-// 取得に失敗したら直前の値を薄く出し、いつの値かを添える。（アカウントの行だけ読めなかったときは、その行の前回の枠を薄くせず出す。web/usage.mjs の carryQuota）
+// 取得に失敗したら直前の値を薄く出し、いつの値かを添える。アカウントごとの取得失敗でも同じ扱い（web/usage.mjs の carryQuota）。
 import { el } from './dom.mjs';
 import { createConversationSheet } from './conversation-usage.mjs';
 import { fmt, t } from './i18n.mjs';
@@ -211,7 +211,7 @@ export function usagePopBounds(chip, column, viewport, titleBottom = 0) {
  * chip / pop で渡し、ポップを置く先（モーダルの最前面の中。body に置くとダイアログの下に隠れる）を host、
  * 吹き出しを収める枠を column で渡して、もう 1 つ作る
  */
-export function setupHeaderUsage({ $, source, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main') }) {
+export function setupHeaderUsage({ $, source, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
   const mobile = globalThis.matchMedia?.('(max-width:700px)') ?? { matches: false, addEventListener() {} };
   let sheet = null, anchor = chip;
   host?.append(pop);
@@ -281,13 +281,9 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
   // 取得そのものが失敗した（前の値を薄く出す）か、アカウントの行だけ読めずサーバーが前回の値を残した（行の staleSince）
   const staleNote = (entry, row) => (entry?.failed || entry?.quota?.stale) && entry.quota?.checkedAt ? t('usage.header.stale', { when: fmt.relative(entry.quota.checkedAt) })
     : row?.staleSince ? t('usage.header.stale', { when: fmt.relative(row.staleSince) }) : '';
-  const unavailable = (entry, row, account) =>
-    (account || entry?.quota?.accounts?.length) && (!row || entry?.failed || row.reason);
-
   function currentRow() {
     const entry = data.get(shown.backend);
     const account = quotaOf(entry?.quota, shown.account);
-    if (unavailable(entry, account, shown.account) && !needsAuth(account)) return null;
     if (needsAuth(account)) return { ...account, windows: [] };
     const base = Array.isArray(account?.connections) ? connectionOf(account, shown.model) : account;
     return shown.endpoint ? null : base?.windows?.length ? { ...base, windows: windowsForModel(base.windows, shown.model) } : base;
@@ -304,7 +300,7 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     onVisibility();
     const agent = [labelOf(shown.backend), connectionName(base?.provider)].filter(Boolean).join(' '), stale = shown.endpoint ? '' : staleNote(entry, base);
     // 短い間隔の上限で止まっている枠は、日次・週次の率（0% のこともある）より先に出す
-    const held = shown.endpoint || unavailable(entry, account, shown.account) || needsAuth(account) ? null : heldSlotOf(entry?.held, shown);
+    const held = shown.endpoint || needsAuth(account) ? null : heldSlotOf(entry?.held, shown);
     if (held) {
       const time = held.until ? heldTime(held.until) : null;
       // 5 時間・週の枠（window）で止まったものは、枠の上限の札と同じ言い方にする（短い間隔の上限とは言わない）
@@ -394,7 +390,7 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
       return section;
     }
     // 「この会話」の節はモデルに合う枠だけに絞り、残ったグループ・接続先は「ほか N グループ」にまとめる
-    const all = current && (unavailable(entry, row, shown.account) || needsAuth(row)) ? [] : row?.windows ?? [];
+    const all = current && needsAuth(row) ? [] : row?.windows ?? [];
     const filtered = current ? windowsForModel(all, shown.model) : all;
     const shownSet = new Set(filtered);
     const rest = all.filter(w => !shownSet.has(w));
@@ -510,6 +506,11 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     body.scrollTop = scroll;
   }
   function paint() {
+    if (hideWithoutBackend && !shown.backend) {
+      close();
+      if (!chip.hidden) { chip.hidden = true; onVisibility(); }
+      return;
+    }
     paintChip(); paintPop();
     const row = quotaOf(data.get(shown.backend)?.quota, shown.account);
     if (!shown.endpoint && quotaFetchState(row, source.state?.(shown.backend)) === 'pending') {

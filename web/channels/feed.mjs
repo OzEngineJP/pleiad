@@ -76,6 +76,18 @@ export function createFeed(host) {
     backendLabel: (id) => host.state?.backends?.find((b) => b.id === id)?.label ?? id,
     onSend: (draft) => post(draft),
   });
+  const usageStrip = el('div', 'context-strip');
+  usageStrip.id = 'chFeedContextStrip';
+  usageStrip.hidden = true;
+  const usageChip = el('button', 'usage-chip');
+  usageChip.id = 'chFeedUsageChip';
+  usageChip.type = 'button';
+  usageChip.hidden = true;
+  usageChip.setAttribute('aria-haspopup', 'dialog');
+  usageChip.setAttribute('aria-expanded', 'false');
+  usageStrip.append(usageChip);
+  composer.el.querySelector('.ch-box').before(usageStrip);
+  const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => { usageStrip.hidden = usageChip.hidden; } });
   root.append(log, jump, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
@@ -186,11 +198,17 @@ export function createFeed(host) {
   }
   window.matchMedia?.('(max-width: 700px)').addEventListener?.('change', paintPlaceholder);
 
+  const syncUsage = () => {
+    const bot = !root.hidden && document.body.classList.contains('channels') && S.channel?.kind === 'dm' ? S.bots.get(S.channel.botId) : null;
+    usage?.show(bot ?? {});
+  };
+
   function paintHead() {
     const ch = S.channel;
     top.classList.toggle('ch-top', Boolean(ch));
     for (const n of top.querySelectorAll('.ch-head-x')) n.remove();
     syncTodo();
+    syncUsage();
     if (!ch) return;
     title.removeAttribute('data-i18n');
     const dmBot = ch.kind === 'dm' ? S.bots.get(ch.botId) : null;
@@ -230,6 +248,7 @@ export function createFeed(host) {
   }
 
   function clearHead() {
+    usage?.show({});
     top.classList.remove('ch-top');
     for (const n of top.querySelectorAll('.ch-head-x')) n.remove();
     todo?.load(null);
@@ -655,7 +674,7 @@ export function createFeed(host) {
       if (emptyNote) emptyNote.hidden = false;
     },
     onEvent(ev) { events[ev?.type]?.(ev); },
-    sideTabChanged(tab) { if (tab === 'channels' && S.ready) markRead(); },
+    sideTabChanged(tab) { syncUsage(); if (tab === 'channels' && S.ready) markRead(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
     reconnected() { todo?.reconnected(); void composer.nextActions.load(); },
   };

@@ -182,6 +182,27 @@ export default async function(t) {
     documentEvents.keydown({ key: 'Escape', isComposing: false });
     t.ok('5 時間・週の枠の上限は札に枠の名前で出し、「この会話」の一覧には会話のアカウントの枠だけを 1 行で出す', true);
     await tick();
+    const cached = { ...quota(91), accountId: 'private', reason: 'timeout', staleSince: Date.now() - 60_000 };
+    replies.set('current', () => Promise.resolve({
+      label: 'Current', quota: { accounts: [{ ...quota(33), accountId: null }, cached,
+        { ...quota(100), accountId: 'work', reason: 'timeout', staleSince: cached.staleSince }] },
+      held: [{ model: null, account: 'work', reason: 'recently_limited', until: fiveUntil, window: 'five_hour' }],
+    }));
+    ui.turnEnded('current'); await tick();
+    ui.show({ backend: 'current', account: 'private' });
+    assert.match(chip.textContent, /91%/, 'A timeout must not hide a retained account quota');
+    assert.ok(chip.classList.contains('dim'));
+    open();
+    assert.match(sections()[0].textContent, /91%/);
+    documentEvents.keydown({ key: 'Escape', isComposing: false });
+    ui.show({ backend: 'current', account: 'work' });
+    assert.equal(chip.querySelector('.lb').textContent, tr('usage.held.windows.five_hour'));
+    ui.show({ backend: 'current', account: 'missing' }); unknownChip();
+    ui.show({ backend: 'other' }); assert.match(chip.textContent, /38%/);
+    ui.show({ backend: 'current' });
+    assert.match(chip.textContent, /33%/, 'Switching back must restore the CLI account quota');
+    t.ok('アカウントごとの時間切れでも前回の値と上限を表示し、切り替え先の枠と混ぜない', true);
+    await tick();
     const expired = { label: '5h', usedPercent: 96, resetsAt: new Date(Date.now() - 1000).toISOString() };
     const weekly = { label: 'week', usedPercent: 27, resetsAt: new Date(Date.now() + 7 * 86400_000).toISOString() };
     const staleResult = { label: 'Current', quota: { windows: [expired, weekly] }, held: [] };

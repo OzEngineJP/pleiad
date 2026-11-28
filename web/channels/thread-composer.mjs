@@ -20,7 +20,7 @@ import { createNextActions } from './next-actions.mjs';
 const PREFIX = 'th';
 const SAVE_WAIT_MS = 400;
 /** スレッドではまだ使わない部品（段ごとに開ける） */
-const UNUSED = ['armedChip', 'draftSaved', 'resume', 'contextMeterWrap', 'contextStripStatus', 'usageChip', 'nextSettings',
+const UNUSED = ['armedChip', 'draftSaved', 'resume', 'contextMeterWrap', 'contextStripStatus', 'nextSettings',
   'resumeNote', 'armedNote', 'draftFail', 'connNote', 'cwdChip', 'modelChip'];
 
 /**
@@ -361,7 +361,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   return {
     el: form,
     nextActions,
-    work: { strip: els.contextStrip, entry: els.workEntryButton },
+    work: { strip: els.contextStrip, entry: els.workEntryButton, wrap: els.workEntry, usageChip: els.usageChip },
     input,
     editor: c.editor,
     attach: att,
