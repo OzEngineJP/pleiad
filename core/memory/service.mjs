@@ -78,7 +78,6 @@ const withStrength = (entry, at) => {
 const visibleIn = (here) => (entry) => entry.kind !== 'promise' && (
   (entry.tier === 'always' && !entry.workspace) || (entry.tier === 'workspace' && sameWorkspace(entry.workspace, here))
 );
-const durable = (quote) => /(?:今後|次回以降|常に|毎回|原則|恒久|標準|既定|デフォルト|\b(?:always|never|by default|from now on|going forward|every time)\b)/iu.test(quote);
 
 export function createMemoryService({ dataDir, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace } = {}) {
   const dir = path.join(dataDir, 'memory');
@@ -285,7 +284,6 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const clean = checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf });
       const note = why == null || why === '' ? undefined : checkText(why, { human, isTombstoned: null }).slice(0, 300);
       const proven = await verified(sources, author, ctx);
-      if (!human && !proven.humanQuotes.some(durable)) throw rejected('durableSource');
       const effectiveTier = human || tier === 'always' || tier === 'workspace' ? tier : 'standard';
       const place = workspace ?? (effectiveTier === 'standard' && !human ? await hereOf(ctx) : undefined);
       const placement = await newPlacement({ tier: effectiveTier, workspace: place }, ctx);
@@ -317,12 +315,12 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const clean = text === undefined ? undefined : checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf });
       const note = why === undefined ? undefined : why === '' ? '' : checkText(why, { human, isTombstoned: null }).slice(0, 300);
       // AI が本文を変えるときは、新しく書くときと同じく人の発言の根拠が要る
+      // sources は今回追加する分だけ照合し、store.edit が保存済みの出どころを残したまま追記する
       const proven = clean !== undefined && clean !== old.text ? await verified(sources, author, ctx) : { sources: [], humanQuotes: [] };
       if (clean !== undefined && clean !== old.text) {
         const fp = fingerprintOf(clean);
         if (store.entries(old.layer).some((e) => e.id !== id && fingerprintOf(e.text) === fp)) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
       }
-      if (!human && changing && !proven.humanQuotes.some(durable)) throw rejected('durableSource');
       const cappedWeight = capWeight(weight, { human, kind: kind ?? old.kind ?? null, humanQuotes: proven.humanQuotes });
       // 段・作業場所だけの依頼で何も変わらないときは、記録も updatedAt も動かさない
       const others = [clean, note, kind, cappedWeight, status].some((v) => v !== undefined) || proven.sources.length > 0;

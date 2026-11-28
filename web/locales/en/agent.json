@@ -2039,7 +2039,7 @@
         "status": "State of a promise (open or done).",
         "tier": "Tier (same as write's tier). An AI changing the tier of a line a person wrote needs approval.",
         "workspace": "Workspace (same as write's workspace).",
-        "sources": "Grounds for changing the text (same as write's sources).",
+        "sources": "New grounds for changing the text (up to 8). Include at least one human quote; the server retains saved sources.",
         "confirm": "An AI is rewriting a memory that a person wrote."
       },
       "coreFit": {
@@ -2147,7 +2147,6 @@
       "related": "Memory related to this conversation:"
     },
     "reason": {
-      "durableSource": "Quote a person explicitly saying this should apply in the future.",
       "empty": "The text is empty.",
       "tooLong": "The text can be 300 characters at most.",
       "markup": "The text contains memory markup or tags.",
