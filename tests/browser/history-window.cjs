@@ -6,6 +6,7 @@
 // 種を入れた fake サーバーを別ポート・別のデータ置き場で立ててから流す（実データには向けない）:
 //   node tests/browser/history-window-seed.mjs <空のデータ置き場> <作業ディレクトリ>
 //   AGENT_HOST_BACKENDS=fake AGENT_HOST_FAKE_SUBAGENTS=<データ置き場>/fake-subagents.json AGENT_HOST_DATA=<データ置き場> AGENT_HOST_PORT=7434 AGENT_HOST_TOKEN=history-window-test AGENT_HOST_LOCALE=ja node core/server.mjs
+// 起動した fake ホストに authLogin { backend: 'fake' } と completeSetup { backend: 'fake' } を送ってから流す（child-open-routes.mjs と同じ準備）。
 async (page) => {
   const HOME = 'http://127.0.0.1:7434/?token=history-window-test';
   const ID = 'history-window';
@@ -22,8 +23,7 @@ async (page) => {
   const open = async () => {
     await page.goto(HOME);
     await page.locator(`.row[data-session="${ID}"]`).waitFor();
-    await page.waitForTimeout(300);
-    if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
+    await page.locator('html[data-agent-gate="off"]').waitFor();
     await page.locator(`.row[data-session="${ID}"]`).click();
     await page.waitForFunction(() => document.querySelectorAll('#thread > .mw').length > 20);
     // 手前を足す仕事（C1）と実寸の確定が落ち着くまで待つ

@@ -232,9 +232,8 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
   mobile.addEventListener('change', () => { close(); onVisibility(); });
   // エージェントごとの最後の値。{ label, quota, failed }。failed は直前の取得に失敗した（quota はその前の値）
   const data = new Map();
-  // asked は一度でも取りに行ったエージェント（あとから有効にしたエージェントを、次の 5 分を待たずに取るため）
-  const asked = new Set();
-  let shown = { backend: null, account: '', endpoint: '', model: '' }, lastRefresh = 0;
+  const refreshedAt = new Map();
+  let shown = { backend: null, account: '', endpoint: '', model: '' };
   // リセットと held の解除は共通 source が一度だけ取り直し、表示も同期する。
 
   // 枠・認可のどちらかを持つ結果だけを値として覚える。持たない（取得の失敗・未対応）ときは前の値を残す
@@ -253,12 +252,12 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
   const labelOf = id => data.get(id)?.label ?? getBackends().find(b => b.id === id)?.label ?? id;
   const ids = () => getBackends().map(b => b.id);
 
-  async function refresh(list = ids(), { force = false } = {}) {
+  async function refresh(list = ids(), { force = false, reuse = false } = {}) {
     if (!list.length) return;
     paint();
-    if (list.length === ids().length) lastRefresh = Date.now();
-    for (const id of list) asked.add(id);
-    await Promise.all(list.map(id => source.load(id, { force }).catch(() => {
+    const at = Date.now();
+    for (const id of list) refreshedAt.set(id, at);
+    await Promise.all(list.map(id => (reuse ? source.ensure(id) : source.load(id, { force })).catch(() => {
       const prev = data.get(id);
       data.set(id, { ...prev, failed: true });
       paint();
@@ -594,10 +593,15 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
   dismissPopup({ isOpen: () => !pop.hidden && !sheet, surfaces: () => [pop],
     opener: () => anchor, close: () => close(true) });
 
-  // 5 分ごと。隠れている間は取らず、見えたときに古ければ取る
-  const due = () => !document.hidden && Date.now() - lastRefresh >= EVERY - 1000;
-  const timer = setInterval(() => { if (due()) refresh(); }, 60_000);
-  document.addEventListener('visibilitychange', () => { source.resume?.(); paint(); if (due()) refresh(); });
+  // 5 分ごとに、表示中の札と開いている明細の分を取り直す。
+  function refreshVisible() {
+    if (document.hidden) return;
+    const visible = !pop.hidden ? ids() : shown.backend ? [shown.backend] : [];
+    const due = visible.filter(id => Date.now() - (refreshedAt.get(id) ?? 0) >= EVERY - 1000);
+    if (due.length) refresh(due);
+  }
+  const timer = setInterval(refreshVisible, 60_000);
+  document.addEventListener('visibilitychange', () => { source.resume?.(); paint(); refreshVisible(); });
   window.addEventListener('pagehide', () => { stopFollowing(); clearInterval(timer); source.dispose?.(); }, { once: true });
 
   return {
@@ -606,10 +610,14 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     /** 今の会話のエージェント・アカウント・互換の接続先・モデル。client.mjs の syncTopbar が呼ぶ */
     show(next) {
       shown = { backend: next.backend ?? null, account: next.account ?? '', endpoint: next.endpoint ?? '', model: next.model || next.models?.['']?.resolvesTo || '' };
-      if (shown.backend && getBackends().length && (!lastRefresh || !asked.has(shown.backend))) refresh(lastRefresh ? [shown.backend] : ids());
+      if (shown.backend && getBackends().length && !refreshedAt.has(shown.backend)) refresh([shown.backend], { reuse: true });
       else paint();
     },
-    /** どこかの会話のターンが終わった。そのエージェントの分だけ取り直す */
-    turnEnded(backend) { refresh(backend ? [backend] : ids()); },
+    turnEnded(backend) {
+      source.refreshKnown(backend).catch(() => {
+        data.set(backend, { ...data.get(backend), failed: true });
+        paint();
+      });
+    },
   };
 }

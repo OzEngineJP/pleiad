@@ -47,8 +47,10 @@ export function restoredSession(id, sessions) {
  */
 export function createOpenGate() {
   let gen = 0;
+  const checkpoint = () => { const mine = gen; return { stale: () => mine !== gen }; };
   return {
-    begin() { const mine = ++gen; return { stale: () => mine !== gen }; },
+    begin() { gen++; return checkpoint(); },
+    checkpoint,
     interrupt() { gen++; },
   };
 }

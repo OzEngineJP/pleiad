@@ -4,6 +4,7 @@
 // サーバーを起動して量を測る確認は tests/unit/server-history-diff.mjs
 import fs from "node:fs/promises";
 import vm from "node:vm";
+import { createSessionStore } from "../../web/session-store.mjs";
 import { syncRequest, serveFrom, joinReply, messageSig, presentSig, TAIL, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
 
 export const name = "history-sync";
@@ -117,7 +118,8 @@ export default async function (t) {
         return serve(clone(remote), args);
       },
     });
-    vm.runInContext(`${cut("loadHistory")}\n${cut("syncHistory")}\nthis.syncHistory = syncHistory; this.loadHistory = loadHistory;`, context);
+    context.loadHistory = createSessionStore({ cmd: context.cmd }).loadHistory;
+    vm.runInContext(`${cut("syncHistory")}\nthis.syncHistory = syncHistory;`, context);
     return { state, calls, context, reloaded: () => reloaded };
   };
 
@@ -143,5 +145,5 @@ export default async function (t) {
 
   // 静かな読み直しの経路も同じ関数を通る（loadAndPaint は quiet のときだけ prev を渡す。tests/unit/session-stream.mjs が全量の経路を見ている）
   t.ok("loadAndPaint は静かな読み直しのときだけ、持っている履歴を渡して頼む",
-    /loadHistory\(\{ sessionId: id, live: true, watch: true \},\n\s+quiet && state\.messages\.length \? \{ messages: state\.messages, presents: state\.presents, base: state\.base, presentBase: state\.presentBase \} : null, \{ window: true, bulk: true \}\)/.test(source));
+    /loadHistory\(\{ sessionId: id, live: true, watch: true \},\s+quiet && state\.messages\.length .*? : null,\s+\{ window: true, bulk: true/.test(source));
 }

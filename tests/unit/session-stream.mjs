@@ -6,6 +6,7 @@ import path from "node:path";
 import { createLoadTiming } from '../../core/load-timing.mjs';
 import { liveSnapshot } from '../../core/live-snapshot.mjs';
 import { createSessionLoads } from "../../web/session-stream.mjs";
+import { createSessionStore } from "../../web/session-store.mjs";
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createCompletionNotifications } from '../../web/notifications.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
@@ -18,7 +19,7 @@ export const title = "途中で開いたセッションを履歴と受信イベ�
 
 export default async function (t) {
   const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
-  const functions = ["onEvent", "applyWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "loadHistory", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
+  const functions = ["onEvent", "applyWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
   const noop = () => {};
   const notices = [];
   const completionNotifications = createCompletionNotifications({ host: { plyDesktop: { notifyCompletion: notice => notices.push(notice) } }, openSession: noop });
@@ -26,7 +27,7 @@ export default async function (t) {
   const renderedPermissions = [];
   const historyTimers = new Map();
   let timerId = 0;
-  const state = { current: "other", sessions: [], drafts: new Map(), runningIds: new Set(["target"]), stopping: new Set(), waitingCards: new Map() };
+  const state = { current: "other", sessions: [], auth: new Map(), git: { fetchKey: null }, drafts: new Map(), runningIds: new Set(["target"]), stopping: new Set(), waitingCards: new Map() };
   const shownUpTo = new Map();
   let failHistory = null;
   const loads = createSessionLoads();
@@ -61,7 +62,7 @@ export default async function (t) {
     // 狭い画面の引き出し（client.mjs の setDrawer）。会話を開くと閉じる。このテストの対象外
     setDrawer: noop,
     // 起動で前回の会話を先に取っておく仕組み（client.mjs の startBootPrefetch）と、つなぎ中の骨組み。このテストの対象外（先取りは無い）
-    takeBootPrefetch: () => null, bootSkeleton: false, paintHistorySkeleton: noop, bootHold: null,
+    bootSkeleton: false, paintHistorySkeleton: noop, bootHold: null,
     // 入力欄の待ち（web/composer-wait.mjs）。tests/unit/composer-wait.mjs が見る。このテストの対象外
     composerWait: { busy: noop, idle: noop, failed: noop, cancel: noop, queued: false }, freshSessionId: null,
     promptPlaceholder: () => "chat.composer.placeholder",
@@ -82,7 +83,7 @@ export default async function (t) {
     spine: noop, branchSnapshots: () => [], localStorage: { setItem: noop },
     // 系譜は待たずに描く（paintSession）。届くのは描いた後
     branches: { load: () => new Promise(r => { releaseBranches = r; }), reset: noop, has: () => false }, scrollToEnd: noop,
-    $: () => ({}), syncRunState: noop, syncTopbar: noop, syncWorkEntry: noop, refreshGit: async () => {}, gitPanel: null, restorePastSubagents: noop, log: { scrollTop: 0, scrollHeight: 0 },
+    $: () => ({}), syncRunState: noop, syncTopbar: async () => {}, syncWorkEntry: noop, refreshGit: async () => {}, gitPanel: null, restorePastSubagents: noop, log: { scrollTop: 0, scrollHeight: 0 },
     loadDraft: noop, saveDraft: async () => {}, settingsFailure: null, syncSettingsHold: noop, sys: noop,
     paintHistory: () => [], placeJunctions: () => [], isRunningHere: () => false, behindHere: () => null, backgroundCounts: () => ({ live: 0, ended: 0 }),
     relayoutBranches: noop, relayout: noop, branchIsFresh: () => false, setUuid: noop,
@@ -92,6 +93,8 @@ export default async function (t) {
     syncHistory: () => { syncs++; }, refresh: async () => {},
     // 委譲の行（会話の分）を一緒に読む（web/task-cards.mjs）。このテストの対象外
     loadTaskCards: async () => {},
+    repaintTasks: noop, browserEmbedded: false, rightPane: { isOpen: () => false },
+    taskChromeRows: new Map(), chromeWindowRows: [],
     cmd: () => new Promise((r, j) => { releaseHistory = r; failHistory = j; }),
     // 文言（web/i18n.mjs の t と client.mjs の html.t・ACTIVITY_LABEL）。このテストは文言を見ない
     t: key => key, html: { t: key => key }, ACTIVITY_LABEL: {},
@@ -110,6 +113,7 @@ export default async function (t) {
     // createHistoryPane が主の会話から受ける値（clearThread が使う）
     toolCardMap: () => state.toolCards,
   });
+  context.loadHistory = createSessionStore({ cmd: context.cmd }).loadHistory;
   context.loadBranches = (id) => context.branches.load(id);   // client.mjs の const loadBranches（窓の先頭を添えて系譜を読む）
   bindLiveState(state, context);
   vm.runInContext(`${liveTurnStateDecl()}\n${functions}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
