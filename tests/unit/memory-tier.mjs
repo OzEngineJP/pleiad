@@ -344,30 +344,30 @@ export default async function (t) {
     t.ok('差分: 別の作業場所の記憶を忘れても、その場所の外の会話には出さない（中の会話には「忘れた」が届く）', lacks(fMain, 'OTHERRULE', 'OTHEREDIT', '忘れた') && has(fOther, '忘れた'), `${fMain}\n---\n${fOther}`);
     svc3.stop();
 
-    // 入りきらない記憶: always は 400・workspace は 800 トークンまで。段ごとの件数を返す
+    // 入りきらない記憶: always は 6000・workspace は 3000 トークンまで。段ごとの件数を返す
     const svc4 = createMemoryService({ dataDir: path.join(root, 'overflow'), channels, now: tick() });
     await svc4.start();
-    const big = (i) => `${String.fromCharCode(0x3042 + 2 * i)}${'い'.repeat(299)}`;   // 300 トークン（+3）= 303。always は1件・workspace は2件まで
+    const big = (i) => `${String.fromCharCode(0x3042 + 2 * i)}${'い'.repeat(299)}`;   // 本文 300 トークンに行の書式が加わる。always は 19 件・workspace は 9 件まで
     for (let i = 0; i < 25; i++) await svc4.write({ layer: 'user', text: big(i), tier: 'always' }, HUMAN, {});
     for (let i = 0; i < 12; i++) await svc4.write({ layer: 'user', text: big(30 + i), tier: 'workspace', workspace: mainSlash }, HUMAN, {});
     const ov = await svc4.turnContext({ bot: ownerBot, session: START, cwd: sub, now: 100_000, locale: 'ja' });
-    t.ok('入りきらない件数: always 25 件のうち1件・workspace 12 件のうち2件が入り、残りを段ごとに omitted で返す',
-      JSON.stringify(ov.omitted) === JSON.stringify({ untiered: 0, always: 24, workspace: 10 }) && ov.delivered.length === 1 + 2, JSON.stringify({ omitted: ov.omitted, n: ov.delivered.length }));
+    t.ok('入りきらない件数: always 25 件のうち 19 件・workspace 12 件のうち 9 件が入り、残りを段ごとに omitted で返す',
+      JSON.stringify(ov.omitted) === JSON.stringify({ untiered: 0, always: 6, workspace: 3 }) && ov.delivered.length === 19 + 9, JSON.stringify({ omitted: ov.omitted, n: ov.delivered.length }));
     const ovNone = await svc4.turnContext({ bot: ownerBot, session: START, cwd: null, now: 100_000, locale: 'ja' });
-    t.ok('cwd の無い会話は workspace を受けないので、入りきらない件数にも数えない', ovNone.omitted.workspace === 0 && ovNone.omitted.always === 24 && ovNone.delivered.length === 1);
+    t.ok('cwd の無い会話は workspace を受けないので、入りきらない件数にも数えない', ovNone.omitted.workspace === 0 && ovNone.omitted.always === 6 && ovNone.delivered.length === 19);
     t.ok('始まり以外のターンは omitted を返さない', !('omitted' in await svc4.turnContext({ bot: ownerBot, session: FRESH(svc4.rev()), cwd: sub, now: 100_000, locale: 'ja' })));
     const fitAll = await svc4.coreFit({ layer: 'user' });
-    t.ok('coreFit: 作業場所を省くと、作業場所ごとに見て入りきらなかった数の合計', fitAll.layer === 'user' && fitAll.workspace === null && JSON.stringify(fitAll.omitted) === JSON.stringify({ untiered: 0, always: 24, workspace: 10 }) && fitAll.total === 34 && fitAll.inactiveWorkspace === 0, JSON.stringify(fitAll));
+    t.ok('coreFit: 作業場所を省くと、作業場所ごとに見て入りきらなかった数の合計', fitAll.layer === 'user' && fitAll.workspace === null && JSON.stringify(fitAll.omitted) === JSON.stringify({ untiered: 0, always: 6, workspace: 3 }) && fitAll.total === 9 && fitAll.inactiveWorkspace === 0, JSON.stringify(fitAll));
     const fitHere = await svc4.coreFit({ layer: 'user', workspace: `${mainSlash}/` });
     const fitElsewhere = await svc4.coreFit({ layer: 'user', workspace: otherSlash });
     t.ok('coreFit: 作業場所を渡すとその場所で見る（場所は正規化。合わない場所の workspace は inactiveWorkspace に数える）',
-      fitHere.workspace === mainSlash && fitHere.omitted.workspace === 10 && fitHere.inactiveWorkspace === 0 && fitElsewhere.omitted.workspace === 0 && fitElsewhere.inactiveWorkspace === 12 && fitElsewhere.total === 24, JSON.stringify({ fitHere, fitElsewhere }));
+      fitHere.workspace === mainSlash && fitHere.omitted.workspace === 3 && fitHere.inactiveWorkspace === 0 && fitElsewhere.omitted.workspace === 0 && fitElsewhere.inactiveWorkspace === 12 && fitElsewhere.total === 6, JSON.stringify({ fitHere, fitElsewhere }));
     const fitBot = await svc4.coreFit({ layer: BOT });
-    t.ok('coreFit: bot の層は user 層と合わせて見る', fitBot.layer === BOT && fitBot.omitted.always === 24);
+    t.ok('coreFit: bot の層は user 層と合わせて見る', fitBot.layer === BOT && fitBot.omitted.always === 6);
     t.ok('coreFit: 正しくない層は MEMORY_REJECTED', (await code(() => svc4.coreFit({ layer: 'nope!' }))) !== null);
     const depsFit = { ...deps, memory: svc4 };
     const opsFit = await registry.invoke(UI, 'memory.coreFit', { layer: 'user' }, depsFit);
-    t.ok('memory.coreFit（画面）: 入りきらない件数が返る', opsFit.ok === true && opsFit.result.omitted.always === 24 && opsFit.result.total === 34, JSON.stringify(opsFit));
+    t.ok('memory.coreFit（画面）: 入りきらない件数が返る', opsFit.ok === true && opsFit.result.omitted.always === 6 && opsFit.result.total === 9, JSON.stringify(opsFit));
     const opsFitBot = await registry.invoke(agentP('sbot'), 'memory.coreFit', {}, depsFit);
     t.ok('memory.coreFit（bot の会話）: 層を省くと自分の層', opsFitBot.ok === true && opsFitBot.result.layer === BOT, JSON.stringify(opsFitBot));
     svc4.stop();

@@ -1,7 +1,7 @@
 // 夜の整理（ADR 0363 段階 2 の単位 5）の、AI にもファイルにも触れない部分。走らせる側は core/memory/learn.mjs（process・applyTierChanges）。
 //
 // 役目を「全件を渡して増やす」から「上限内で選び直す」へ変える。
-//   ・AI へ渡す既存の記憶は選んだ分だけ。保存だけ（archive）・約束は渡さない。「いつも」を配る枠（CORE_ALWAYS_TOKENS）の中で先に入れ、
+//   ・AI へ渡す既存の記憶は選んだ分だけ。保存だけ（archive）・約束は渡さない。夜の整理で「いつも」に使う枠（400 トークン）の中で先に入れ、
 //     次に、読む会話の作業場所の「この作業場所で」・段の無い記憶を入れる。並びは配るときと同じ（tail.mjs の tieredOrder。重みは使わない）。
 //     記憶の分は 12,000 トークンまで。会話の分（本文 2.4 万字）と指示を足して 1 回の入力が約 40,000 トークンに収まるよう、残りの分だけに絞る
 //   ・AI は新しい記憶に加えて、渡した記憶の段を付け直す候補（tiers）を返せる。付ける段・作業場所はコードが決める（decideNightlyTier）。
@@ -9,11 +9,13 @@
 //   ・同じ文・忘れた記憶かどうかは、渡した分ではなく全件（保存だけ・忘れた記憶を含む）を使ってコードが調べる（memory.write の検査。ここは触れない）
 import { estimateTokens } from '../../web/token-estimate.mjs';
 import { MEMORY_TIERS, oneLine } from './store.mjs';
-import { CORE_ALWAYS_TOKENS, sameWorkspace, tieredOrder } from './tail.mjs';
+import { sameWorkspace, tieredOrder } from './tail.mjs';
 import { SORT_REASON_MAX, workspaceNameOf } from './sort.mjs';
 
 /** 1 回の呼び出しに渡す既存の記憶の合計の上限（トークン） */
 export const NIGHTLY_MEMORY_TOKENS = 12_000;
+/** 作業場所に合う記憶にも枠を残すための「いつも」の上限（トークン） */
+const NIGHTLY_ALWAYS_TOKENS = 400;
 /** 1 回の呼び出しの入力全体の目安（トークン。指示・人の発言・既存の記憶の合計）。記憶の分はこの残りに収める */
 export const NIGHTLY_INPUT_TOKENS = 40_000;
 /** 1 回の実行（呼び出しは 5 回まで）で付け直せる記憶の数の上限 */
@@ -42,10 +44,10 @@ export const nightlyMemoryBudget = (otherTokens) => Math.max(0, Math.min(NIGHTLY
 /**
  * 夜の整理で AI へ渡す既存の記憶を選ぶ。
  *   entries … 全層の記憶（保存だけ・約束は入れない）。workspaces … 今回読む会話の正規の作業場所の配列。layers … 見る層（user と、読む会話の bot の id）
- *   budget … 記憶の合計の上限（トークン。既定は 12,000）。alwaysBudget … 「いつも」へ使う分（既定は配るときの枠）
+ *   budget … 記憶の合計の上限（トークン。既定は 12,000）。alwaysBudget … 「いつも」へ使う分（既定は 400 トークン）
  * 返りは { entries（渡す記憶。「いつも」が先）, tokens（見積もり）, omitted（候補にあって渡さなかった数）, total（保存だけ・約束を除いた全部の数） }
  */
-export function selectNightlyCandidates(entries, { workspaces = [], layers = null, budget = NIGHTLY_MEMORY_TOKENS, alwaysBudget = CORE_ALWAYS_TOKENS, includePromises = false } = {}) {
+export function selectNightlyCandidates(entries, { workspaces = [], layers = null, budget = NIGHTLY_MEMORY_TOKENS, alwaysBudget = NIGHTLY_ALWAYS_TOKENS, includePromises = false } = {}) {
   const live = entries.filter((e) => e.kind === 'promise' ? includePromises && e.status === 'open' : e.tier !== 'archive');
   const here = (e) => workspaces.some((w) => sameWorkspace(e.workspace, w));
   const inLayer = (e) => !layers || layers.includes(e.layer);

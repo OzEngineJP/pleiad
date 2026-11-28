@@ -44,8 +44,8 @@ export default async function (t) {
       byRecent([heavy('x', 1, 10), heavy('y', 5, 20)]) === 'y,x' && byRecent([heavy('x', 5, 10), heavy('y', 1, 20)]) === 'y,x');
     const crowd = Array.from({ length: 400 }, (_, i) => e(`c_${String(i).padStart(3, '0')}`, { tier: 'always', text: `長い記憶 ${i} ${'あ'.repeat(200)}`, updatedAt: 1000 + i }));
     const limited = selectNightlyCandidates(crowd, { workspaces: [], layers: ['user'] });
-    t.ok(`記憶の分は ${NIGHTLY_MEMORY_TOKENS} トークンまで（残りは渡さない）。新しい順に入る`,
-      limited.tokens <= NIGHTLY_MEMORY_TOKENS && limited.entries.length > 0 && limited.entries.length < 400 && limited.omitted === 400 - limited.entries.length && limited.entries[0].id === 'c_399'
+    t.ok(`記憶の分は ${NIGHTLY_MEMORY_TOKENS} トークンまで。「いつも」は 400 トークンまでで、新しい順に入る`,
+      limited.tokens <= 400 && limited.entries.length > 0 && limited.entries.length < 400 && limited.omitted === 400 - limited.entries.length && limited.entries[0].id === 'c_399'
       && estimateTokens(JSON.stringify(limited.entries.map(nightlyItemOf))) <= NIGHTLY_MEMORY_TOKENS, JSON.stringify({ n: limited.entries.length, tokens: limited.tokens }));
     t.ok('予算を絞ると渡す分も減る・0 なら空', selectNightlyCandidates(crowd, { layers: ['user'], budget: 1000 }).tokens <= 1000 && selectNightlyCandidates(crowd, { layers: ['user'], budget: 0 }).entries.length === 0);
     const item = nightlyItemOf(e('m_1', { tier: 'workspace', workspace: '/repo/alpha', weight: 5, strength: 3, why: '理由', sources: [{ kind: 'message' }], kind: 'pref' }));

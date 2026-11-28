@@ -79,21 +79,21 @@ export default async function (t) {
   // ---- 段 2 単位 3: 段と作業場所で配送する（pickTieredCore・fitEntries・coreFitCounts・関係する記憶の上限）
   const ent = (id, extra = {}) => ({ id, layer: 'user', text: 'あ'.repeat(40), by: HUMAN, at: 1, updatedAt: 1, sources: [], ...extra });
   const WS = 'D:/dev/app', WS_OTHER = 'D:/dev/other';
-  t.ok('配送の上限: 全体 400・この作業場所 800 トークン', CORE_ALWAYS_TOKENS === 400 && CORE_WORKSPACE_TOKENS === 800);
+  t.ok('配送の上限: 全体 6000・この作業場所 3000 トークン', CORE_ALWAYS_TOKENS === 6000 && CORE_WORKSPACE_TOKENS === 3000);
   t.ok('pickTieredCore: 段の無い記憶は自動配送の対象外', (() => {
     const list = Array.from({ length: 30 }, (_, i) => ent(`m_${i}`, { text: `${'長い記憶 '.repeat(20)}${i}`, at: i, updatedAt: i }));
     const tiered = pickTieredCore(list, []);
     return tiered.ids.length === 0 && tiered.omitted === 0;
   })());
-  t.ok('pickTieredCore: 全体は400トークンまで・今の作業場所は800トークンまで・保存だけ（archive）は入れない', (() => {
+  t.ok('pickTieredCore: 全体は6000トークンまで・今の作業場所は3000トークンまで・保存だけ（archive）は入れない', (() => {
     const list = [
-      ...Array.from({ length: 3 }, (_, i) => ent(`m_a${i}`, { tier: 'always', text: 'あ'.repeat(170), updatedAt: 10 + i })),
-      ...Array.from({ length: 2 }, (_, i) => ent(`m_w${i}`, { tier: 'workspace', workspace: WS, text: 'い'.repeat(450), updatedAt: 10 + i })),
+      ...Array.from({ length: 21 }, (_, i) => ent(`m_a${i}`, { tier: 'always', text: 'あ'.repeat(290), updatedAt: 10 + i })),
+      ...Array.from({ length: 11 }, (_, i) => ent(`m_w${i}`, { tier: 'workspace', workspace: WS, text: 'い'.repeat(290), updatedAt: 10 + i })),
       ent('m_arc', { tier: 'archive', updatedAt: 99 }),
     ];
     const core = pickTieredCore(list, [], { workspace: WS, now: 100 });
     const ids = core.ids;
-    return ids.filter((id) => id.startsWith('m_a') && id !== 'm_arc').length === 2 && ids.filter((id) => id.startsWith('m_w')).length === 1 && !ids.includes('m_arc')
+    return ids.filter((id) => id.startsWith('m_a') && id !== 'm_arc').length === 20 && ids.filter((id) => id.startsWith('m_w')).length === 10 && !ids.includes('m_arc')
       && core.omittedByTier.always === 1 && core.omittedByTier.workspace === 1 && core.omittedByTier.untiered === 0 && core.omitted === 2;
   })());
   t.ok('pickTieredCore: 上限を超えるときは 人が書いた・直したもの → 新しい更新の順', (() => {
@@ -129,11 +129,11 @@ export default async function (t) {
   })());
   t.ok('coreFitCounts: 入りきらなかった数を段ごとに返す（作業場所を省くと作業場所ごとの合計。保存だけは数えない）', (() => {
     const mk = (n, ws, i0) => Array.from({ length: n }, (_, i) => ent(`m_${ws}_${i0 + i}`, { tier: 'workspace', workspace: ws, text: 'あ'.repeat(450), updatedAt: i0 + i }));
-    const list = [...mk(2, WS, 0), ...mk(3, WS_OTHER, 10), ent('m_arc', { tier: 'archive' })];
+    const list = [...mk(7, WS, 0), ...mk(8, WS_OTHER, 10), ent('m_arc', { tier: 'archive' })];
     const all = coreFitCounts(list, [], { now: 100 });
     const here = coreFitCounts(list, [], { workspace: WS, now: 100 });
     return all.omitted.workspace === 1 + 2 && all.omitted.always === 0 && all.omitted.untiered === 0 && all.total === 3 && all.inactiveWorkspace === 0
-      && here.omitted.workspace === 1 && here.inactiveWorkspace === 3 && here.total === 1;
+      && here.omitted.workspace === 1 && here.inactiveWorkspace === 8 && here.total === 1;
   })());
   t.ok('fitEntries: 件数・1 件・合計の上限（1 件は切る・合計を超える件から後は出さない・順位は保つ）', (() => {
     const list = [{ id: 'a', text: 'あ'.repeat(400) }, { id: 'b', text: 'い'.repeat(100) }, { id: 'c', text: 'う'.repeat(100) }, { id: 'd', text: 'え'.repeat(10) }];

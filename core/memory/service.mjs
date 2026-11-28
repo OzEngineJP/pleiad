@@ -42,7 +42,7 @@
 //       … bot は Bot（id）、session は sidecar の SessionBot（memRev・snapshotDue・delivered）。notes は memoryCoreEnvelope（snapshotDue のときだけ）と
 //         turnContextEnvelope（毎ターン）の並び。返りの memRev・delivered・snapshotDue を dispatch が sidecar に書き戻す。dispatch.turnExtras がこれを返す
 //       … cwd は会話の cwd。その git の本体（canonicalWorkspace）が今の作業場所で、無ければ「この作業場所で」の記憶は渡さない。
-//         核の写し（snapshotDue）は tail.mjs の pickTieredCore（いつも 400・この作業場所で 800 トークン）。入りきらなかった件数は返りの omitted。
+//         核の写し（snapshotDue）は tail.mjs の pickTieredCore（いつも 6000・この作業場所で 3000 トークン）。入りきらなかった件数は返りの omitted。
 //         そのほかのターンでは、時刻と対象の記憶の差分を渡す。
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
