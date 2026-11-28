@@ -24,15 +24,16 @@ import { parsePairingPayload, relayWsUrl, cleanLabel, PAIRING_TTL_MS } from './p
 import { openRelaySocket, DeviceLink } from './device-link.mjs';
 import { DeviceProxy } from './device-proxy.mjs';
 import { AgentLink } from './agent-link.mjs';
+import { AGENT_READY_WAIT_MS } from './agent-protocol.mjs';
 import { readJson, writeJson } from './devices.mjs';
 import { t } from '../i18n.mjs';
 
 const HOST_ID = /^[a-z2-7]{26}$/;
-/** AI の線だけ: ホストが居ない（host-offline）間の張り直しの上限を 5 分に延ばす。張り直しのたびに中継の券を Plus の api へ取り直すので、オフラインのままのホストへの取り直しの頻度を下げる */
+/** 窓を開いていない間: ホストが居ない（host-offline）間の張り直しの上限を 5 分に延ばす。張り直しのたびに中継の券を Plus の api へ取り直すので、オフラインのままのホストへの取り直しの頻度を下げる */
 const AGENT_LINK_OFFLINE_MAX_MS = 300_000;
 /**
- * AI の線だけ: 券の 503（Plus が止まっている → paused）と、一時的なこともある 404・403 host_removed（→ removed）は止めずに待って張り直す
- * （上限は同じ 5 分。ホスト側の plus-link と同じ扱い）。窓の線は人が「再試行」を押す前提なので今まで通り止める
+ * 券の 503（Plus が止まっている → paused）と、一時的なこともある 404・403 host_removed（→ removed）は止めずに待って張り直す
+ * （上限は同じ 5 分、窓を開いている間は maxMs。ホスト側の plus-link と同じ扱い）。窓と AI の口が同じ線なので、窓だけのときも止めない
  */
 const AGENT_LINK_RETRY_STATES = Object.freeze(['paused', 'removed']);
 const secretKeyOf = (hostId, via = 'own') => via === 'plus' ? `host-plus:${hostId}` : `host:${hostId}`;
@@ -44,7 +45,7 @@ const keyText = k => Buffer.from(k).toString('base64url');
  * 同じ hostId に自分の中継（own）と Pleiad Plus（plus）の両方の記録があるとき、どちらでつなぐか（docs/remote.md §4.5「端末の線」）。
  * own を先にする: 自分の中継は Plus のサインイン・中継の券に頼らないので、Plus を使わない設定やサインインが切れた間もつながる。
  * 使えない記録（usable が false。取り消し済み・Plus を使えない間の plus など）は飛ばし、残った方を使う。
- * via を指定しない窓（desktop/remote-windows.cjs の createHostWindow）と AI の線（agentOpen）が同じ規則で選ぶ
+ * 選ぶのはここだけ（ensureLink）。窓も AI の口もその線を使う
  */
 export function pickHostRecord(records, hostId, { usable = () => true } = {}) {
   const mine = records.filter(h => h.hostId === hostId && usable(h));
@@ -368,9 +369,11 @@ export async function admitWithHost({ hostId, hostPublicKey, relayUrl, keyPair, 
 export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name = '', platform = 'desktop', proxyOptions = {}, plusAuth = null, log = () => {}, logAgentState = log }) {
   const store = createDeviceStore({ dir, cipher });
   const events = new EventEmitter();
-  const proxies = new Map();   // hostId -> Promise<DeviceProxy>
-  const agents = new Map();    // hostId -> { via, link: DeviceLink, agent: AgentLink }。この PC の AI からホストへ任せる線（取り消されていないホストすべて。窓を開かなくても持つ）
-  const agentOpening = new Map();   // hostId -> Promise（同じホストへ二重に張らない）
+  const proxies = new Map();   // hostId -> Promise<DeviceProxy>。窓の口。線は links のものを借りる（閉じても線は止めない）
+  // hostId -> { hostId, via, link: DeviceLink, agent: AgentLink, report, agentSince, offlineMaxMs }。ホストへの線は 1 ホスト 1 本で、
+  // 窓の HTTP・/ws と AI の口（/agent）が同じチャネルに載る（取り消されていないホストすべて。窓を開かなくても持つ）
+  const links = new Map();
+  const linkOpening = new Map();   // hostId -> Promise（同じホストへ二重に張らない）
 
   /** ホストごとの画面の殻の束（docs/remote.md §8.6）。忘れたホストの分は remove で消す */
   const staticCacheFile = hostId => path.join(dir, 'static', `${hostId}.bin`);
@@ -380,148 +383,201 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     return Promise.all(hosts.map(async h => {
       const px = proxies.has(h.hostId) ? await proxies.get(h.hostId).catch(() => null) : null;
       const st = px?.status;
-      const entry = agents.get(h.hostId);
+      const entry = links.get(h.hostId);
       const ag = entry && entry.via === (h.via ?? 'own') ? entry : null;   // 線は 1 ホスト 1 本。張った方の記録にだけ状態を付ける
       return { ...h, open: Boolean(px), state: st?.state ?? (h.revokedAt ? 'revoked' : h.reapproveAt ? 'reapprove' : 'closed'), ...(st?.hostName ? { hostName: st.hostName } : {}),
         ...(ag ? { agent: ag.agent.status, agentLinkState: ag.link.state } : {}) };
     }));
   }
 
-  async function open(hostId, { via = 'own', relayUrl = null, getIdToken = null, getTicket = null, onReadmit = null } = {}) {
+  /** 窓が開いている間は、ホストが居ない間の待ちの上限を窓の線の前の上限（maxMs）にする。閉じたら AI の線の 5 分に戻す */
+  const fitBackoff = entry => { entry.link.backoff.offlineMaxMs = proxies.has(entry.hostId) ? entry.link.backoff.maxMs : entry.offlineMaxMs; };
+
+  /** 窓の口を今のホストの線へ移す（開いている間に ensureLink が線を張り替えたとき） */
+  const adopt = px => { const cur = links.get(px.hostId); if (cur && !px.closed && px.link !== cur.link) px.useLink(cur.link); };
+
+  /** 窓の口を開く。線は ensureLink の 1 本を借り、張り直しを待っていれば待たずにつなぐ。経路は pickHostRecord だけが決める */
+  async function open(hostId) {
     if (proxies.has(hostId)) return proxies.get(hostId);
     const run = (async () => {
-      const creds = await store.credentials(hostId, via);
-      if (!creds) throw Object.assign(new Error(t('remote.device.unknownHost')), { code: 'unknown-host' });
-      const activeRelayUrl = (via === 'plus' && relayUrl && creds.relayUrl !== relayUrl) ? relayUrl : creds.relayUrl;
-      const activeCreds = { ...creds, relayUrl: activeRelayUrl, via };
-      const keyPair = await store.keyFor(hostId, via);
-      const px = new DeviceProxy({
-        creds: activeCreds, keyPair, port: creds.port, app, name, shell: platform === 'desktop' ? 'desktop' : 'mobile', log,
-        staticCacheFile: staticCacheFile(hostId), via, getIdToken, getTicket, onReadmit, ...proxyOptions,
-      });
-      px.on('status', s => {
-        if (s.state === 'connected') {
-          const patch = { lastConnectedAt: new Date().toISOString(), revokedAt: null, reapproveAt: null, ...(s.hostName ? { hostName: cleanLabel(s.hostName) } : {}) };
-          if (via === 'plus' && creds.relayUrl !== activeRelayUrl) patch.relayUrl = activeRelayUrl;
-          store.updateHost(hostId, patch, via).catch(() => {});
-        }
-        if (s.state === 'revoked') store.updateHost(hostId, { revokedAt: new Date().toISOString() }, via).catch(() => {});
-        if (s.state === 'reapprove') store.updateHost(hostId, { reapproveAt: new Date().toISOString() }, via).catch(() => {});
-        events.emit('status', { hostId, ...s });
-      });
+      // 取り消された PC も窓は開き、取り消しの案内を出す（線に使える記録が無ければ、窓のためだけに選び直す）
+      if (!(await ensureLink(hostId))) await ensureLink(hostId, { forWindow: true });
+      const via = links.get(hostId)?.via;
+      const rec = via ? await store.host(hostId, via) : null;
+      const entry = links.get(hostId);
+      if (!entry || !rec) throw Object.assign(new Error(t('remote.device.unknownHost')), { code: 'unknown-host' });
+      // proxyOptions.staticCacheFile: null は束を持たない窓（試験で古いアプリの代わり。前の版の ...proxyOptions と同じく上書きできる）
+      const px = new DeviceProxy({ link: entry.link, port: rec.port, log,
+        staticCacheFile: 'staticCacheFile' in proxyOptions ? proxyOptions.staticCacheFile : staticCacheFile(hostId),
+        ...(proxyOptions.requestWaitMs ? { requestWaitMs: proxyOptions.requestWaitMs } : {}) });
+      px.hostId = hostId;
       await px.start();
-      if (px.port !== creds.port) await store.updateHost(hostId, { port: px.port }, via);
+      if (proxies.get(hostId) !== run) { await px.close(); throw Object.assign(new Error(t('remote.device.unknownHost')), { code: 'unknown-host' }); }
+      adopt(px);
+      fitBackoff(links.get(hostId) ?? entry);
+      // 張り直しを待っている線は待たずにつなぐ。止まっていた線は ensureLink がもうつなぎ直したので、そこで止まり直した線（blocked など）は張り直さない
+      if (px.link.running) px.link.retryNow();
+      if (px.port !== rec.port) await store.updateHost(hostId, { port: px.port }, entry.via);
       return px;
     })();
     proxies.set(hostId, run);
-    run.catch(() => proxies.delete(hostId));
+    run.catch(() => { if (proxies.get(hostId) === run) proxies.delete(hostId); });
     return run;
   }
 
-  // ---- この PC の AI からホストへ任せる線（docs/remote.md §4.5、ADR 0146）。端末の main が持ち、ローカルのサーバーとは parentPort の橋で話す
+  // ---- ホストへの線（docs/remote.md §4.5、ADR 0146）。窓の口と、この PC の AI からホストへ任せる口（端末の main が持ち、ローカルのサーバーとは parentPort の橋で話す）が同じ線を使う
 
   /** Plus 経由の線に要るもの（無ければ null。Plus を使えない間） */
   const plusAuthFor = hostId => (plusAuth ? plusAuth(hostId) ?? null : null);
-  /** AI の線に使える記録か。取り消し済みは使わない。plus は Plus を使える間だけ */
-  const agentUsable = h => !h.revokedAt && ((h.via ?? 'own') === 'own' || Boolean(plusAuthFor(h.hostId)));
+  /** 線に使える記録か。取り消し済みは使わない。plus は Plus を使える間だけ */
+  const linkUsable = h => !h.revokedAt && ((h.via ?? 'own') === 'own' || Boolean(plusAuthFor(h.hostId)));
+
+  /** 線を作る（まだつながない）。状態の記録（lastConnectedAt など）はここ 1 か所で書く */
+  function newLink(hostId, via, creds, keyPair) {
+    const auth = via === 'plus' ? plusAuthFor(hostId) ?? {} : {};
+    const link = new DeviceLink({ creds: { ...creds, via }, keyPair, app, name, shell: platform === 'desktop' ? 'desktop' : 'mobile', log, via,
+      getIdToken: auth.getIdToken ?? null, getTicket: auth.getTicket ?? null, onReadmit: auth.onReadmit ?? null,
+      backoff: { offlineMaxMs: AGENT_LINK_OFFLINE_MAX_MS, ...proxyOptions.backoff }, retryStates: AGENT_LINK_RETRY_STATES,
+      ...(proxyOptions.channelOptions ? { channelOptions: proxyOptions.channelOptions } : {}),
+      ...(proxyOptions.connectTimeoutMs ? { connectTimeoutMs: proxyOptions.connectTimeoutMs } : {}) });
+    const agent = new AgentLink({ link, ...(proxyOptions.agentRequestTimeoutMs ? { requestTimeoutMs: proxyOptions.agentRequestTimeoutMs } : {}) });
+    const logged = new Set();
+    let lastState;
+    let suppressed = 0;
+    // 再試行で状態が行き来しても、復帰するまでは同じ状態・許可・理由を繰り返し記録しない（線の状態と retryAt は行に添えるだけで鍵に入れない）。
+    // エラー本文・中継の理由文・ホストの表示名は記録しない。
+    const report = ({ state, allowed }, reason) => {
+      let summary = '';
+      if (state === 'ready' && lastState !== 'ready') {
+        if (suppressed) summary = ` suppressed=${suppressed}`;
+        logged.clear();
+        suppressed = 0;
+      }
+      lastState = state;
+      const key = `state=${state} allowed=${allowed} reason=${reason}`;
+      if (logged.has(key)) { suppressed++; return; }
+      logged.add(key);
+      const retryAt = link.status.retryAt;
+      logAgentState(`remote agent host=${HOST_ID.test(hostId) ? hostId : '[invalid]'} via=${via === 'plus' ? 'plus' : 'own'} ${key} link=${link.state}${retryAt ? ` retryAt=${retryAt}` : ''}${summary}`);
+    };
+    const entry = { hostId, via, link, agent, report, agentSince: new Date().toISOString(), offlineMaxMs: link.backoff.offlineMaxMs };
+    agent.on('state', (st, reason) => {
+      if (reason) report(st, reason);
+      entry.agentSince = new Date().toISOString();
+      events.emit('agent-state', { hostId, ...st });
+    });
+    link.on('status', s => {
+      if (s.state === 'connected') store.updateHost(hostId, { lastConnectedAt: new Date().toISOString(), revokedAt: null, reapproveAt: null, ...(s.hostName ? { hostName: cleanLabel(s.hostName) } : {}) }, via).catch(() => {});
+      if (s.state === 'revoked') store.updateHost(hostId, { revokedAt: new Date().toISOString() }, via).catch(() => {});
+      if (s.state === 'reapprove') store.updateHost(hostId, { reapproveAt: new Date().toISOString() }, via).catch(() => {});
+      if (s.diagnostic) report(agent.status, s.diagnostic);
+      if (links.get(hostId) === entry) events.emit('status', { hostId, ...s });
+    });
+    return entry;
+  }
 
   /**
-   * ホストの線を張る（窓のプロキシとは別のチャネル）。記録は pickHostRecord で選び、その via の資格と鍵を使う。
-   * 張ってある線の via が選んだ記録と違えば張り直す（Plus だけだった PC を自分の中継でもペアリングしたときなど）。
-   * 使える記録が無ければ閉じて null。張った AgentLink を返す
+   * ホストの線を張る。記録は pickHostRecord で選び、その via の資格と鍵を使う。
+   * 張ってある線の via が選んだ記録と違えば張り直し、開いている窓も新しい線へ移す（Plus だけだった PC を自分の中継でもペアリングしたときなど）。
+   * 使える記録が無ければ閉じて null（窓が開いている間は、取り消しの案内を出し続けるよう線を残す）。張った AgentLink を返す。
+   * forWindow: 窓を開くときだけ、使える記録が無ければ取り消し済みの記録でも張る（つないで取り消しを知り、止まる）
    */
-  function agentOpen(hostId) {
-    if (agentOpening.has(hostId)) return agentOpening.get(hostId);
+  function ensureLink(hostId, { forWindow = false } = {}) {
+    if (linkOpening.has(hostId)) return linkOpening.get(hostId);
     const run = (async () => {
-      const rec = pickHostRecord(await store.hosts(), hostId, { usable: agentUsable });
+      const rows = await store.hosts();
+      const rec = pickHostRecord(rows, hostId, { usable: linkUsable }) ?? (forWindow ? pickHostRecord(rows, hostId) : null);
       const via = rec?.via ?? 'own';
-      const cur = agents.get(hostId);
+      const cur = links.get(hostId);
       if (cur && rec && cur.via === via) {
         // 止まった線（取り消し以外の「張り直さない」状態）は使い回さず張り直す。hosts・refresh・resync のたびにここを通る
         if (!cur.link.running) cur.link.retryNow();
         return cur.agent;
       }
-      if (cur) await agentClose(hostId);
-      if (!rec) return null;
-      const creds = await store.credentials(hostId, via);
-      if (!creds) return null;
-      const keyPair = await store.keyFor(hostId, via);
-      const auth = via === 'plus' ? plusAuthFor(hostId) ?? {} : {};
-      const link = new DeviceLink({ creds: { ...creds, via }, keyPair, app, name, shell: platform === 'desktop' ? 'desktop' : 'mobile', log, via,
-        getIdToken: auth.getIdToken ?? null, getTicket: auth.getTicket ?? null, onReadmit: auth.onReadmit ?? null,
-        backoff: { offlineMaxMs: AGENT_LINK_OFFLINE_MAX_MS, ...proxyOptions.backoff }, retryStates: AGENT_LINK_RETRY_STATES,
-        ...(proxyOptions.connectTimeoutMs ? { connectTimeoutMs: proxyOptions.connectTimeoutMs } : {}) });
-      const agent = new AgentLink({ link, ...(proxyOptions.agentRequestTimeoutMs ? { requestTimeoutMs: proxyOptions.agentRequestTimeoutMs } : {}) });
-      const logged = new Set();
-      let lastState;
-      let suppressed = 0;
-      // 再試行で状態が行き来しても、復帰するまでは同じ状態・許可・理由を繰り返し記録しない（線の状態と retryAt は行に添えるだけで鍵に入れない）。
-      // エラー本文・中継の理由文・ホストの表示名は記録しない。
-      const report = ({ state, allowed }, reason) => {
-        let summary = '';
-        if (state === 'ready' && lastState !== 'ready') {
-          if (suppressed) summary = ` suppressed=${suppressed}`;
-          logged.clear();
-          suppressed = 0;
-        }
-        lastState = state;
-        const key = `state=${state} allowed=${allowed} reason=${reason}`;
-        if (logged.has(key)) { suppressed++; return; }
-        logged.add(key);
-        const retryAt = link.status.retryAt;
-        logAgentState(`remote agent host=${HOST_ID.test(hostId) ? hostId : '[invalid]'} via=${via === 'plus' ? 'plus' : 'own'} ${key} link=${link.state}${retryAt ? ` retryAt=${retryAt}` : ''}${summary}`);
-      };
-      link.on('status', s => {
-        if (s.state === 'connected') store.updateHost(hostId, { lastConnectedAt: new Date().toISOString(), revokedAt: null, reapproveAt: null, ...(s.hostName ? { hostName: cleanLabel(s.hostName) } : {}) }, via).catch(() => {});
-        if (s.state === 'revoked') store.updateHost(hostId, { revokedAt: new Date().toISOString() }, via).catch(() => {});
-        if (s.state === 'reapprove') store.updateHost(hostId, { reapproveAt: new Date().toISOString() }, via).catch(() => {});
-      });
-      const entry = { via, link, agent, report, agentSince: new Date().toISOString() };
-      agent.on('state', (st, reason) => {
-        if (reason) report(st, reason);
-        entry.agentSince = new Date().toISOString();
-        events.emit('agent-state', { hostId, ...st });
-      });
-      agents.set(hostId, entry);
-      agent.start();
-      link.on('status', s => {
-        if (s.diagnostic) report(agent.status, s.diagnostic);
-      });
-      link.start();
-      return agent;
-    })().finally(() => agentOpening.delete(hostId));
-    agentOpening.set(hostId, run);
+      const creds = rec ? await store.credentials(hostId, via) : null;
+      const keyPair = creds ? await store.keyFor(hostId, via) : null;
+      if (!creds || !keyPair) {
+        if (cur && !proxies.has(hostId)) linkClose(cur);
+        return null;
+      }
+      const entry = newLink(hostId, via, creds, keyPair);
+      links.set(hostId, entry);
+      // 開いている窓を新しい線へ移す（開いている最中の窓は open が開き終えてから移る。ここで待つと open と待ち合って止まる）
+      proxies.get(hostId)?.then(adopt, () => {});
+      fitBackoff(entry);
+      if (cur) linkClose(cur);
+      entry.agent.start();
+      entry.link.start();
+      return entry.agent;
+    })().finally(() => linkOpening.delete(hostId));
+    linkOpening.set(hostId, run);
     return run;
   }
 
-  async function agentClose(hostId) {
-    const entry = agents.get(hostId);
-    if (!entry) return;
-    agents.delete(hostId);
+  function linkClose(entry) {
+    if (links.get(entry.hostId) === entry) links.delete(entry.hostId);
     const previous = entry.agent.status;
     entry.agent.stop();
     entry.link.stop();
     const st = { state: 'offline', allowed: false, hostName: '' };
     if (previous.state !== st.state || previous.allowed !== st.allowed) entry.report(st, 'agent-stopped');
-    events.emit('agent-state', { hostId, ...st });
+    events.emit('agent-state', { hostId: entry.hostId, ...st });
   }
 
   /** hosts.json のホストに合わせて線を張る・閉じる・張り直す（起動のとき・ホストが増減したとき）。任せられるかはホストの許可が決める（ADR 0239） */
   async function agentSync() {
     const hosts = await store.hosts();
     const ids = new Set(hosts.map(h => h.hostId));
-    for (const id of [...agents.keys()]) if (!ids.has(id)) await agentClose(id);
-    for (const id of ids) await agentOpen(id).catch(e => log(`remote agent: ${e.message}`));
+    for (const id of [...links.keys()]) if (!ids.has(id)) { await close(id); const e = links.get(id); if (e) linkClose(e); }
+    for (const id of ids) await ensureLink(id).catch(e => log(`remote agent: ${e.message}`));
   }
 
-  /** 窓の「再試行」と同じ: そのホストの AI の線を今すぐ張り直す（止まっていればつなぎ始め、待っていれば待たずに）。線が無ければ何もしない */
-  function agentRetry(hostId) {
-    agents.get(hostId)?.link.retryNow();
+  /** 「再試行」: そのホストの線を今すぐ張り直す（止まっていればつなぎ始め、待っていれば待たずに）。線が無ければ何もしない */
+  function retry(hostId) {
+    links.get(hostId)?.link.retryNow();
   }
 
-  /** 張ってある AI の線の状態（ホストごと）。経路・線（link）の状態・AI の口（agent）の状態・最後に変わった時刻・次の張り直しの時刻 */
+  /**
+   * 線がつなぎ直している最中か、deadline までに張り直す予定か。ホストが居ない（host-offline）・止まった線は false。
+   * つながっていて AI の口だけがまだ（ハンドシェイクの途中・開き直し）なら true
+   */
+  function linkPending(entry, deadline) {
+    const { link, agent } = entry;
+    if (!link.running) return false;
+    if (link.state === 'connecting') return true;
+    if (link.state === 'connected') return agent.state === 'connecting' || agent.state === 'offline';
+    return link.state === 'offline' && Date.parse(link.status.retryAt ?? '') <= deadline;
+  }
+
+  /**
+   * 委譲の直前の短い待ち: 線が張り直し・ハンドシェイクの最中なら、使えるようになるまで最大 ms 待って AgentLink を返す。
+   * ホストが居ない・止まった・待ち切れないときは待たずに（待った後に）今の AgentLink を返す（使えなければ request がすぐ断る）。
+   * 送るのは呼び側で 1 回だけ（ここは何も送らない）
+   */
+  async function agentReady(hostId, { ms = AGENT_READY_WAIT_MS, signal } = {}) {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const entry = links.get(hostId);
+      if (!entry || entry.agent.usable || signal?.aborted || Date.now() >= deadline || !linkPending(entry, deadline)) return entry?.agent ?? null;
+      await new Promise(resolve => {
+        const done = () => {
+          clearTimeout(timer);
+          entry.agent.off('state', done);
+          entry.link.off('status', done);
+          signal?.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = setTimeout(done, deadline - Date.now());
+        entry.agent.on('state', done);
+        entry.link.on('status', done);
+        signal?.addEventListener('abort', done, { once: true });
+      });
+    }
+  }
+
+  /** 張ってある線の状態（ホストごと）。経路・線（link）の状態・AI の口（agent）の状態・最後に変わった時刻・次の張り直しの時刻 */
   function agentLines() {
-    return [...agents].map(([hostId, e]) => {
+    return [...links].map(([hostId, e]) => {
       const ls = e.link.status;
       const as = e.agent.status;
       return {
@@ -532,24 +588,23 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     });
   }
 
-  /** 資格を作り直したホストの、開いているプロキシと線（どちらも同じ via のもの）を新しい資格と鍵で張り直す */
+  /** 資格を作り直したホストの線（同じ via のもの）を新しい資格と鍵で張り直す。開いている窓も同じ線なのでつなぎ直る */
   async function reconnect(hostId, via, keyPair) {
     const creds = await store.credentials(hostId, via);
     if (!creds) return;
-    if (proxies.has(hostId)) {
-      const px = await proxies.get(hostId).catch(() => null);
-      if (px && px.link.via === via) px.retryNow({ ...creds, via }, keyPair);
-    }
-    const entry = agents.get(hostId);
+    const entry = links.get(hostId);
     if (entry && entry.via === via) entry.link.retryNow({ ...creds, via }, keyPair);
   }
 
+  /** 窓の口を閉じる。線は止めない（AI の口が使い続ける） */
   async function close(hostId) {
     const run = proxies.get(hostId);
     if (!run) return;
     proxies.delete(hostId);
     const px = await run.catch(() => null);
     await px?.close();
+    const entry = links.get(hostId);
+    if (entry) fitBackoff(entry);
   }
 
   return {
@@ -560,7 +615,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     list,
     /**
      * ペアリングして保存する。鍵はペアリングのたびに作る（取り消された鍵は QR でも入れず、QR は一度きりなのでやり直せない）。
-     * 開いているプロキシ・線は新しい資格と鍵で張り直す
+     * 張ってある線（開いている窓も同じ線）は新しい資格と鍵で張り直す
      */
     async pair(payload, { onCode, signal, timeoutMs } = {}) {
       const keyPair = generateKeyPair();
@@ -577,7 +632,8 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     /** ペアリングを忘れる（ホストの端末一覧からは消えない。ホストで取り消す）。 */
     async remove(hostId, via = 'own') {
       await close(hostId);
-      if (agents.get(hostId)?.via === via) await agentClose(hostId);
+      const entry = links.get(hostId);
+      if (entry?.via === via) linkClose(entry);
       const remaining = (await store.hosts()).filter(h => h.hostId === hostId && (h.via ?? 'own') !== via);
       if (!remaining.length) {
         await fs.rm(staticCacheFile(hostId), { force: true }).catch(() => {});
@@ -620,18 +676,21 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
       if (mode === 'pair') await reconnect(hostId, 'plus', used);
       return rec;
     },
-    /** その via の窓のプロキシと AI の線だけを閉じる（記録は残す。Plus を使わない設定にしたとき。desktop/remote-windows.cjs） */
+    /** その via の線と、それを使う窓の口を閉じる（記録は残す。Plus を使わない設定にしたとき。desktop/remote-windows.cjs） */
     async disconnect(hostId, via) {
-      const px = proxies.has(hostId) ? await proxies.get(hostId).catch(() => null) : null;
-      if (px && px.link.via === via) await close(hostId);
-      if (agents.get(hostId)?.via === via) await agentClose(hostId);
+      const entry = links.get(hostId);
+      if (entry?.via !== via) return;
+      await close(hostId);
+      linkClose(entry);
     },
-    async closeAll() { await Promise.all([...proxies.keys()].map(close)); await Promise.all([...agents.keys()].map(agentClose)); },
+    async closeAll() { await Promise.all([...proxies.keys()].map(close)); for (const e of [...links.values()]) linkClose(e); },
     agentSync,
-    agentRetry,
+    retry,
     agentLines,
-    pickHostRecord,
-    /** 張ってある線（無ければ null） */
-    agent: hostId => agents.get(hostId)?.agent ?? null,
+    agentReady,
+    /** 線が張り直し・ハンドシェイクの最中で、委譲の直前に少し待つ価値があるか（agentReady が待つ間） */
+    agentPending: hostId => { const e = links.get(hostId); return Boolean(e && !e.agent.usable && linkPending(e, Date.now() + AGENT_READY_WAIT_MS)); },
+    /** 張ってある線の AI の口（無ければ null） */
+    agent: hostId => links.get(hostId)?.agent ?? null,
   };
 }

@@ -948,7 +948,8 @@ export default async function (t) {
         on() {},
         async list() { return recs; },
         pickHostRecord(rows, id) { return rows.find(r => r.hostId === id) || null; },
-        async open() { return { port: proxyState.port, url: proxyUrl(), status: { state: 'connected' } }; },
+        // 窓はホストの線（AI の口と同じ 1 本）を持つ。経路は線の via
+        async open() { return { port: proxyState.port, url: proxyUrl(), link: { via: 'own' }, status: { state: 'connected' } }; },
         async proxy(id) { return id === hostId || id === hostId2 ? { url: proxyUrl() } : null; },
         async close() {},
       };

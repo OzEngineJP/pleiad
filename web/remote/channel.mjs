@@ -218,6 +218,8 @@ export class Stream extends EventEmitter {
   /** 受け取った n バイトの窓を返す関数を作る。1 回だけ効く。 */
   _releaser(n) {
     this.unreleased += n;
+    this.channel.held += n;
+    this.channel._topUp();
     let done = false;
     return () => {
       if (done) return;
@@ -268,7 +270,7 @@ export class Channel extends EventEmitter {
     streamWindow = STREAM_WINDOW, channelWindow = CHANNEL_WINDOW, maxStreams = MAX_STREAMS,
     recvStreamWindow = RECV_STREAM_WINDOW, recvChannelWindow = RECV_CHANNEL_WINDOW,
     pingIntervalMs = PING_INTERVAL_MS, pingMisses = PING_MISSES,
-    bufferedAmount = null, maxBuffered = MAX_BUFFERED, maxWsMessage = MAX_WS_MESSAGE,
+    bufferedAmount = null, maxBuffered = MAX_BUFFERED, maxWsMessage = MAX_WS_MESSAGE, reserveWindow = 0,
   }) {
     super();
     if (role !== 'device' && role !== 'host') throw new TypeError("role must be 'device' or 'host'");
@@ -291,6 +293,10 @@ export class Channel extends EventEmitter {
 
     this.sendWindow = channelWindow;
     this.recvWindow = channelWindow;
+    // 受けたまま下流が返していない量（held）と、その分の前貸し（advanced ≤ held）。_topUp を見る
+    this.reserveWindow = reserveWindow;
+    this.held = 0;
+    this.advanced = 0;
     this.streams = new Map();
     this.nextId = role === 'device' ? 1 : 2;
     this.lastPeerId = 0;
@@ -429,14 +435,35 @@ export class Channel extends EventEmitter {
     this._sendNow(T.WINDOW, stream ? stream.id : 0, u32(extra));
   }
 
-  _returnCredit(stream, n) {
+  _returnCredit(stream, n, held = true) {
     if (n <= 0 || this.closed) return;
     if (stream && !stream.destroyed && !stream.remoteDone) {
       stream.recvWindow += n;
       this._sendNow(T.WINDOW, stream.id, u32(n));
     }
-    this.recvWindow += n;
-    this._sendNow(T.WINDOW, 0, u32(n));
+    // 前貸しした分は、返ってきた held から差し引いて二重に渡さない
+    let back = 0;
+    if (held) {
+      this.held -= n;
+      back = Math.max(0, this.advanced - this.held);
+      this.advanced -= back;
+    }
+    if (n <= back) return;
+    this.recvWindow += n - back;
+    this._sendNow(T.WINDOW, 0, u32(n - back));
+  }
+
+  /**
+   * 下流が受け取ったまま返さない分（止まった大きい転送）でチャネルの窓が reserveWindow を切ったら、
+   * その分だけ前貸しして残りを reserveWindow に戻す。ほかのストリーム（AI の /agent）が窓を待ち続けない。
+   * 前貸しは held を超えないので、通り道に溜まる量はチャネルの窓のまま。手元に溜まる量はストリームの窓の和まで。
+   */
+  _topUp() {
+    const add = Math.min(this.reserveWindow - this.recvWindow, this.held - this.advanced);
+    if (add <= 0 || this.closed) return;
+    this.advanced += add;
+    this.recvWindow += add;
+    this._sendNow(T.WINDOW, 0, u32(add));
   }
 
   _forget(stream) {
@@ -524,7 +551,7 @@ export class Channel extends EventEmitter {
     if (!s) {
       // 捨てた直後に行き違いで届いたもの。窓だけ返して読み捨てる
       this.#checkKnown(id);
-      if (flow) this._returnCredit(null, flow);
+      if (flow) this._returnCredit(null, flow, false);
       return;
     }
     if (flow) s._onFlow(flow);

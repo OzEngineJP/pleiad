@@ -427,7 +427,7 @@ function createRemoteWindows(deps) {
   function focus(win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 
   /** sessionId を渡すと、その会話を開く（承認の中継のカードの「子の会話を見る」。docs/remote.md §4.5）。開いている窓へは IPC、新しい窓は URL の ?open= */
-  async function openHost(hostId, { sessionId = null, via = null } = {}) {
+  async function openHost(hostId, { sessionId = null } = {}) {
     if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
     const wanted = typeof sessionId === 'string' && sessionId && sessionId.length <= 200 ? sessionId : null;
     const existing = windows.get(hostId);
@@ -437,22 +437,19 @@ function createRemoteWindows(deps) {
       return;
     }
     if (opening.has(hostId)) return opening.get(hostId);
-    const run = createHostWindow(hostId, wanted, via).finally(() => opening.delete(hostId));
+    const run = createHostWindow(hostId, wanted).finally(() => opening.delete(hostId));
     opening.set(hostId, run);
     return run;
   }
 
-  async function createHostWindow(hostId, sessionId = null, preferredVia = null) {
+  async function createHostWindow(hostId, sessionId = null) {
     const d = await device();
     // まだ許可されていない Plus の PC は、画面が確認コードを出して相手の PC の承認を待つ流れ（ply:hosts-admit）を先に通す
-    // つなぎ方を指定しないときは、AI の線と同じ規則で選ぶ（own を先に。core/remote/device.mjs の pickHostRecord）
-    const rows = await d.list();
-    const rec = preferredVia ? rows.find(h => h.hostId === hostId && h.via === preferredVia) : d.pickHostRecord(rows, hostId);
-    if (!rec) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
-
-    const via = rec.via ?? 'own';
-    const { getIdToken = null, getTicket = null, onReadmit = null } = (via === 'plus' ? plusAuthFor(hostId) : null) ?? {};
-    const proxy = await d.open(hostId, { via, relayUrl: rec.relayUrl, getIdToken, getTicket, onReadmit });
+    // 窓はそのホストの線（AI の口と同じ 1 本。経路は core/remote/device.mjs の pickHostRecord だけが選ぶ）を使う
+    const proxy = await d.open(hostId);
+    const via = proxy.link.via;
+    const rec = (await d.list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via);
+    if (!rec) { await d.close(hostId).catch(() => {}); throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' }); }
     const name = displayName(rec);
     const origin = `http://127.0.0.1:${proxy.port}`;
     const ses = session.fromPartition(partitionFor(hostId));
@@ -574,10 +571,8 @@ function createRemoteWindows(deps) {
     });
     ipcMain.handle('ply:remote-retry', async event => {
       const { hostId } = trust.check(event, ['remote']);
-      const d = await device();
-      (await d.proxy(hostId))?.retryNow();
-      // 同じホストの AI の線も張り直す（止まっていればつなぎ始め、待っていれば待たずに）。線が無い・経路が替わったなら refresh が張る
-      d.agentRetry?.(hostId);
+      // 窓と AI の口が使う 1 本の線を張り直す（止まっていればつなぎ始め、待っていれば待たずに）。線が無い・経路が替わったなら refresh が張る
+      (await device()).retry(hostId);
       await agentBridge?.refresh();
     });
     ipcMain.on('ply:remote-close', event => { trust.find(event, ['remote'])?.window.close(); });

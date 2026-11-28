@@ -42,6 +42,8 @@ export function createRemoteAgentService({ getDevice, post, log = () => {} }) {
       return {
         hostId: h.hostId, name: displayName(h), hostName: h.hostName ?? '',
         state: status?.state ?? 'offline', allowed: status?.allowed === true, view: status?.view === true, features: status?.features ?? null,
+        // 線が張り直し・ハンドシェイクの最中（委譲は送る直前に少し待つ。core/remote-delegation.mjs の findHost）
+        pending: d.agentPending?.(h.hostId) === true,
       };
     }));
   }
@@ -92,12 +94,13 @@ export function createRemoteAgentService({ getDevice, post, log = () => {} }) {
           return await withHosts(hosts => post({ type: 'remote-agent', id, ok: true, hosts }));
         }
         case 'request': {
-          const agent = d.agent(message.hostId);
-          if (!agent) throw new AgentError('OFFLINE', 'the host is not available');
-          listen(message.hostId, agent);
           const ac = new AbortController();
           aborts.set(id, ac);
           try {
+            // 線が張り直し・ハンドシェイクの最中なら少しだけ待つ（device.mjs の agentReady。ホストが居なければ待たない）。送るのは下の 1 回だけ
+            const agent = d.agentReady ? await d.agentReady(message.hostId, { signal: ac.signal }) : d.agent(message.hostId);
+            if (!agent) throw new AgentError('OFFLINE', 'the host is not available');
+            listen(message.hostId, agent);
             const result = await agent.request(String(message.op), message.args ?? {}, message.requester ?? null, { signal: ac.signal, ...(Number.isFinite(message.timeoutMs) ? { timeoutMs: message.timeoutMs } : {}) });
             return post({ type: 'remote-agent', id, ok: true, result });
           } finally { aborts.delete(id); }

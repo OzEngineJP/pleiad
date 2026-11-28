@@ -276,13 +276,8 @@ export default async function (t) {
       ends(agentLog.at(-1), 'state=unsupported allowed=false reason=agent-handshake-rejected') &&
       agentLog.every(line => line.includes(`host=${hostId} via=plus`) && !line.includes(ticketSecret) && !line.includes('private-query') && !line.includes('://')), agentLog.join('\n'));
 
-    // ---- プロキシ起動と 4ヘッダー接続 ----
-    let readmitCalled = 0;
-    const px = await device.open(hostId, {
-      via: 'plus',
-      getIdToken: async () => plus.issueIdToken(UID),
-      onReadmit: async () => { readmitCalled++; },
-    });
+    // ---- プロキシ起動と 4ヘッダー接続（窓は AI の口と同じ線を使う。券の取り方は device の plusAuth） ----
+    const px = await device.open(hostId);
     t.ok('open でプロキシが生成される', Boolean(px && px.port));
 
     const connectedState = await waitState(device, hostId, s => s === 'connected', 10_000, '端末の接続');
@@ -299,14 +294,9 @@ export default async function (t) {
     const firstMsg = JSON.parse(await wsRes.next());
     t.ok('ホストから ready メッセージを受信する', firstMsg?.kind === 'ready');
 
-    // ---- リレー URL 更新の動作 ----
-    // 別のリレー URL を指定して open を呼ぶ
+    // ---- 窓を閉じて開き直す（線は止まらず、開き直した窓もつながる） ----
     await device.close(hostId);
-    const px2 = await device.open(hostId, {
-      via: 'plus',
-      relayUrl: officialUrl,
-      getIdToken: async () => plus.issueIdToken(UID),
-    });
+    await device.open(hostId);
     const connectedAgain = await waitState(device, hostId, s => s === 'connected', 10_000, '再接続');
     t.ok('再接続後も connected になる', connectedAgain?.state === 'connected');
 
