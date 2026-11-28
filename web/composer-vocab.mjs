@@ -36,7 +36,11 @@ export function createEffortsLoader({ cmd }) {
   return {
     get generation() { return generation; },
     load: (selection) => requests.get(effortsKeyOf(selection)),
-    invalidate: () => { generation += 1; requests.invalidate(); },
+    invalidate(matches) {
+      generation += 1;
+      if (!matches) requests.invalidate();
+      else for (const key of requests.keys()) if (matches(JSON.parse(key))) requests.invalidate(key);
+    },
   };
 }
 

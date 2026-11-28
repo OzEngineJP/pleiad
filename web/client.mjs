@@ -33,7 +33,7 @@ setupCodeCopy();
 import { setupUpdates } from './updates.mjs';
 import { setupCliSetup } from './cli-setup.mjs';
 import { setupRemoteBadge, remoteInfo } from './remote-badge.mjs';
-import { setupUsage, createUsageSource } from './usage.mjs';
+import { setupUsage } from './usage.mjs';
 import { setupHeaderUsage, weekUsage } from './header-usage.mjs';
 import { contextMetrics, conversationMenuItems, menuMeter, createConversationSheet, renderContextUsage } from './conversation-usage.mjs';
 import { setupOnboarding } from "./onboarding.mjs";
@@ -45,7 +45,7 @@ import { createRecheck } from "./agent-recheck.mjs";
 import { setupMemorySettings } from "./memory-settings.mjs";
 import { createBotEnablement } from "./bot-enablement.mjs";
 import { setupClaudeAccounts } from './claude-accounts.mjs';
-import { setupAgentAccounts, createAccountRequestCache, composerAccount } from './agent-accounts.mjs';
+import { setupAgentAccounts, composerAccount } from './agent-accounts.mjs';
 import { setupCompatEndpoints } from './compat-endpoints.mjs';
 import { setupRemote } from './remote.mjs';
 import { setupPlusSettings } from './plus-settings.mjs';
@@ -97,7 +97,7 @@ import { paintTaskChrome, closeRiskOf, confirmCloseWindow } from './task-chrome.
 import { createBackgroundChip } from './background-chip.mjs';
 import { overlaySessions, revertFailed, currentRows } from './pending-sidebar.mjs';
 import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
-import { vocabKey, vocabReady, defaultModelOf, modelsRequest, createEffortsLoader, createEffortsView } from './composer-vocab.mjs';
+import { vocabKey, vocabReady, defaultModelOf, createEffortsView } from './composer-vocab.mjs';
 import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
 import { behindOfTasks, liveTasksOf, threadActivity } from './work-status.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER } from './channels/thread-folders.mjs';
@@ -115,7 +115,8 @@ import { setupApiKeysSettings } from "./api-keys-settings.mjs";
 import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
-import { retainPlan, syncRequest, joinReply, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS, WINDOW_MESSAGES, WINDOW_BYTES } from "./history-sync.mjs";
+import { createSessionStore } from './session-store.mjs';
+import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
 import { browserHandoffView, settledLine as handoffSettledLine, handoffMark } from "./browser-handoff-card.mjs";
@@ -497,13 +498,16 @@ let ws = null;
 let seq = 0;
 const pending = new Map();
 
+const sessionStore = createSessionStore({ cmd, browserEmbedded });
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
   // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
   switched: null,
   threadIndex: { threads: [], totals: {} },   // bot のスレッドの索引（channels.threads。脇の置き場所の木）
-  current: null,      // 選択中の sessionId（null = 新規）
-  loadingSession: null,
+  get current() { return sessionStore.current; },
+  set current(id) { sessionStore.current = id; },
+  get loadingSession() { return sessionStore.loadingSession; },
+  set loadingSession(id) { sessionStore.loadingSession = id; },
   homeDir: "",
   serverStartedAt: null,   // サーバーの起動時刻（ready の startedAt）
   osActions: false,   // サーバーのある PC の画面から見ているか（エクスプローラー・ブラウザーで開くを出す）。hostCapabilities で知る
@@ -531,7 +535,7 @@ const state = {
   prefs: {},           // 新しいセッションを始めるときの既定
   awaitingSession: false,  // 新規セッションの id 待ち（自分が送った直後だけ真）
   attached: [],        // 次の送信で渡す添付（{name, path, kind}）
-  drafts: new Map(),   // 書きかけ: sessionId（新規は ""）-> { text, attached }
+  drafts: sessionStore.drafts,
   askedFor: new Set(), // 一覧に無いセッションのために取り直した記録（取り直しの繰り返しを防ぐ）
   work: { count: 0, turns: [], permissions: [], subagents: [], background: [] },
   runningIds: new Set(),   // いま走っているセッション（サーバの running が正）
@@ -3475,7 +3479,7 @@ function onEvent(ev, replay = false) {
     // Process completion for every session, before filtering events to the open conversation.
     state.runningIds.delete(ev.sessionId);
     // ターンを回した分だけ使用量が動く。ヘッダーのチップをそのエージェントの分だけ取り直す（読み直しの再生では取らない）
-    if (!replay && !ev.requeued) { headerUsage.turnEnded(s?.backend); workUsage?.turnEnded(s?.backend); }
+    if (!replay && !ev.requeued) headerUsage.turnEnded(s?.backend);
     renderSessions();
     if (ev.sessionId !== state.current) scheduleRefresh();
   }
@@ -3547,7 +3551,13 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'plusSyncStatus') { plusSettings.event(ev); paintSideFoot(); return; }
   // worktree が増えた・消えた。開いている右パネルの「残っている worktree」を取り直す
   // 委譲の子の worktree が片付くと、カードの「未取り込み」の印が変わる（worktree.live）
-  if (ev.type === 'worktreesChanged') { gitPanel?.changed(); loadTaskCards(state.current).then(repaintTasks).catch(() => {}); return; }
+  if (ev.type === 'worktreesChanged') {
+    gitPanel?.changed();
+    sessionStore.invalidateWorktrees();
+    refreshWorktree().catch(() => {});
+    if (state.current) loadTaskCards(state.current).then(repaintTasks).catch(() => {});
+    return;
+  }
   // 委譲の振り分けの設定・キー・使用量が変わった。設定 › 委譲を開いていれば取り直す
   if (ev.type === 'delegationRoutingChanged') { delegationSettings.event(ev); return; }
   // 使用枠の正本に新しい値が届いた・無効化した（backend が無ければ全部）。購読している面へ結果を配る
@@ -3623,6 +3633,7 @@ function onEvent(ev, replay = false) {
     case "turnResult":
       if (!replay && ev.outcome === 'error' && ev.sessionId === state.current && state.endpoint?.startsWith('chatgpt-')) {
         compatEndpoints.invalidate();
+        sessionStore.invalidateHeader();
         for (const b of state.backends.filter(chatGptAvailable)) connAsked.delete(b.id);
         syncTopbar().catch(() => {}); renderAuth();
       }
@@ -3648,23 +3659,23 @@ function onEvent(ev, replay = false) {
     }
     case 'claudeAccountsChanged':
       claudeAccounts.invalidate();
-      vocabRequests.invalidate();
-      effortsLoader.invalidate();
-      syncTopbar().catch(() => {});
+      forgetVocab(claudeAccounts.agent);
       delegationSettings.event({ change: 'accounts' });
       window.dispatchEvent(new CustomEvent('ply:claude-accounts-changed'));
       connAsked.clear(); renderAuth();
       try { channelsUi.connChanged(); } catch {}
       break;
     case 'agentAccountsChanged':
-      agentAccounts.invalidate(); vocabRequests.invalidate(); effortsLoader.invalidate();
+      agentAccounts.invalidate(ev.backend);
+      forgetVocab(ev.backend);
       delegationSettings.event({ change: 'accounts' });
-      syncTopbar().catch(() => {});
       connAsked.clear(); renderAuth();
       try { channelsUi.connChanged(); } catch {}
       break;
     case 'compatEndpointsChanged':
       compatEndpoints.invalidate();
+      effortsLoader.invalidate(selection => Boolean(selection.endpoint));
+      sessionStore.invalidateHeader();
       syncTopbar().catch(() => {});
       // 数と既定の印は取り直した一覧で描く（askConnLists が読み終えてから描き直す）
       connAsked.clear(); renderAuth();
@@ -3790,7 +3801,11 @@ function onEvent(ev, replay = false) {
     case "turnEnd":
       mainView.apply(ev, replay);
       // git の状態（ブランチ・変更の数）はターンの終わりに取り直す。開いている git パネルも（ADR 0085）
-      if (ev.sessionId && ev.sessionId === state.current) { refreshGit({ force: true }).catch(() => {}); gitPanel?.changed(); }
+      if (ev.sessionId && ev.sessionId === state.current) {
+        state.git.fetchKey = null;
+        refreshGit({ force: gitPanel?.isOpen() === true }).catch(() => {});
+        gitPanel?.changed();
+      }
       // 右パネルの Hooks の「発火の記録」はターンの終わりに会話へ残る。開いていれば取り直す
       if (ev.sessionId && ev.sessionId === state.current && sessionContext.isOpen()) sessionContext.refresh();
       return refresh();
@@ -3799,7 +3814,9 @@ function onEvent(ev, replay = false) {
 
 /** running イベント / running コマンドの戻り。走っているもの・待っているものを一覧と稼働表示へ */
 function applyRunning(work) {
+  const previous = state.work.turns ?? [];
   state.work = work ?? { count: 0, turns: [], permissions: [], subagents: [], background: [] };
+  worktreeTurnsChanged(previous, state.work.turns ?? []);
   syncTaskCards();
   const running = new Set((state.work.turns ?? []).map((t) => t.sessionId).filter(Boolean));
   const waiting = new Set((state.work.permissions ?? []).map((p) => p.sessionId).filter(Boolean));
@@ -3847,7 +3864,7 @@ function applyRunning(work) {
   syncRunState();
   activity.sync();
   paintSettingsNotice();
-  if (changed) { renderSessions(); refreshWorktree().catch(() => {}); }
+  if (changed) renderSessions();
   // バックグラウンドはこの会話の分だけ稼働表示に出す。他所の分は一覧の行に付く
   syncWorkEntry();
   restorePastSubagents(state.current);
@@ -3958,19 +3975,7 @@ async function loadBackends(early = null) {
   return state.backends;
 }
 
-/** そのエージェントの語彙（承認モード / モデル）。値の意味はこちらでは解釈しない。
- *  モデルの一覧は作業場所で変わりうる（Claude はその場所のプロジェクト設定が行を変える）ので、鍵に場所を入れる */
-async function readVocab(id, account = '', cwd = '') {
-  const [modes, models] = await Promise.all([
-    cmd('modes', { backend: id }).catch(() => ({})),
-    cmd('models', modelsRequest({ backend: id, account, cwd })).catch(() => ({})),
-  ]);
-  return { modes: modes ?? {}, models: models ?? {} };
-}
-const usableVocab = v => Object.keys(v.modes).length > 0 && Object.keys(v.models).length > 0;
-const vocabRequests = createAccountRequestCache({ read: key => readVocab(...JSON.parse(key)), accept: usableVocab });
-/** エフォートの段。エージェント・アカウント・接続先・作業場所・モデルが同じなら取得中も取得済みも使い回す */
-const effortsLoader = createEffortsLoader({ cmd });
+const { vocab: vocabRequests, efforts: effortsLoader, loadHistory } = sessionStore;
 const effortsView = createEffortsView({ loader: effortsLoader });
 const noEfforts = () => ({ '': { label: t('chat.next.useDefault') } });
 const vocabCache = (id, account, cwd) => JSON.stringify([id, account ?? '', cwd ?? '']);
@@ -3996,7 +4001,7 @@ async function loadVocab(id, account = '', cwd = '') {
 }
 
 async function fetchVocab(id, account = '', cwd = '') {
-  const v = await vocabRequests.get(vocabCache(id, account, cwd), { force: true }) ?? { modes: {}, models: {} };
+  const v = await sessionStore.refreshVocab(id, account, cwd) ?? { modes: {}, models: {} };
   state.vocab.set(id, v);
   return v;
 }
@@ -4011,17 +4016,21 @@ function revalidateVocab(id, account = '', cwd = '') {
   const before = vocabRequests.cache.get(key);
   fetchVocab(id, account, cwd).then((v) => {
     if (vocabRequests.cache.get(key) !== v || JSON.stringify(before) === JSON.stringify(v)) return;
-    effortsLoader.invalidate();
+    effortsLoader.invalidate(selection => selection.backend === id);
+    sessionStore.invalidateHeader();
     syncTopbar().catch(() => {});
   }).catch(() => {});
 }
 
 /** ログイン・ログアウトの後。使えるモデルはアカウントで変わるので、そのエージェントの覚えた語彙を捨てて描き直す */
 function forgetVocab(id) {
-  for (const key of vocabRequests.keys()) { if (JSON.parse(key)[0] === id) vocabRequests.invalidate(key); }
-  state.vocab.delete(id);
-  effortsLoader.invalidate();
-  syncTopbar().catch(() => {});
+  sessionStore.invalidateVocab(id);
+  if (id) state.vocab.delete(id);
+  else state.vocab.clear();
+  if (!id || id === composerSelection().backend) {
+    sessionStore.invalidateHeader();
+    syncTopbar().catch(() => {});
+  }
 }
 
 // ---------------------------------------------------------------- エージェントの認証
@@ -4976,7 +4985,7 @@ function reserveSettings(patch, targetId = state.current) {
   if (!id) return;
   const entry = { patch };
   inflightNext.set(id, [...(inflightNext.get(id) ?? []), entry]);
-  syncResume();
+  if (state.current === id) syncTopbar().catch(() => {});
   const release = () => {
     const rest = (inflightNext.get(id) ?? []).filter((e) => e !== entry);
     if (rest.length) inflightNext.set(id, rest); else inflightNext.delete(id);
@@ -5244,16 +5253,16 @@ function cwdOptions() {
 }
 
 // Claude のアカウントの設定（web/claude-accounts.mjs）。入力欄のチップが候補を引くので、controls より先に作る
-const claudeAccounts = setupClaudeAccounts({ cmd,
+const claudeAccounts = setupClaudeAccounts({ cmd, requests: sessionStore.connections.claude,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
-  onChange: () => { vocabRequests.invalidate(); effortsLoader.invalidate(); syncTopbar().catch(() => {}); delegationSettings.event({ change: 'accounts' }); connAsked.clear(); renderAuth(); },
+  onChange: () => { forgetVocab(claudeAccounts.agent); delegationSettings.event({ change: 'accounts' }); connAsked.clear(); renderAuth(); },
   isDefault: (id) => connIsDefault(claudeAccounts.agent, 'account', id),
   makeDefault: (id) => setConnDefault(claudeAccounts.agent, { account: id }),
   onAddEnd: () => connAddEnd() });
 // Claude 以外のエージェントのアカウントの設定（web/agent-accounts.mjs。ADR 0222）
-const agentAccounts = setupAgentAccounts({ cmd, labelOf,
+const agentAccounts = setupAgentAccounts({ cmd, labelOf, requests: sessionStore.connections.accounts,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
-  onChange: () => { vocabRequests.invalidate(); effortsLoader.invalidate(); syncTopbar().catch(() => {}); connAsked.clear(); renderAuth(); },
+  onChange: backend => { forgetVocab(backend); connAsked.clear(); renderAuth(); },
   isDefault: (bid, id) => connIsDefault(bid, 'account', id),
   makeDefault: (bid, id) => setConnDefault(bid, { account: id }),
   onAddEnd: () => connAddEnd() });
@@ -5374,7 +5383,7 @@ function paintConnWarning(part, text) {
 /** 入力欄のアカウントの出し分け。登録が無く、選んでもいない会話には、モデルの面にアカウントの節を出さない */
 async function syncAccount(s, bid, { value = composerSelection().account, visible = true, current = () => true } = {}) {
   const supported = Boolean(capsOf(bid).accounts);
-  const list = supported && visible ? await loadAccounts(bid) : [];
+  const list = supported && visible && !browserEmbedded ? await loadAccounts(bid) : [];
   if (!current()) return;
   state.accountShown = visible && supported && (list.length > 0 || Boolean(value));
   const chosen = list.find((a) => a.id === value);
@@ -5385,10 +5394,10 @@ async function syncAccount(s, bid, { value = composerSelection().account, visibl
 }
 
 // 互換の接続先の設定（web/compat-endpoints.mjs）。入力欄の面が候補を引くので、controls より先に作る
-const compatEndpoints = setupCompatEndpoints({ cmd,
+const compatEndpoints = setupCompatEndpoints({ cmd, requests: sessionStore.connections.endpoints,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
   openPage: name => $(`${name}Tab`)?.click(),
-  onChange: () => { effortsLoader.invalidate(); syncTopbar().catch(() => {}); renderAuth(); },
+  onChange: () => { effortsLoader.invalidate(selection => Boolean(selection.endpoint)); sessionStore.invalidateHeader(); syncTopbar().catch(() => {}); renderAuth(); },
   onAddEnd: () => connAddEnd() });
 // 管理の面が開きたいとき、面をそのエージェントのカードの「接続先」の一覧の中へ移す
 claudeAccounts.onOpen(() => mountPanel(claudeAccounts.agent, 'accounts', claudeAccounts.panel));
@@ -5409,7 +5418,7 @@ function endpointOf(s) {
 /** 入力欄の接続先の出し分け。選べないエージェントでは節を出さない。消えた・確認に失敗した接続先は入力欄の上に一文 */
 async function syncEndpoint(s, bid, { value: selected = endpointOf(s), visible = Boolean(s), current = () => true } = {}) {
   const supported = Boolean(capsOf(bid).compatEndpoints);
-  const list = supported ? await compatEndpoints.load().catch(() => []) : [];
+  const list = supported && !browserEmbedded ? await compatEndpoints.load().catch(() => []) : [];
   if (!current()) return;
   const value = supported ? selected : '';
   state.endpointShown = visible && supported;
@@ -5509,15 +5518,15 @@ function syncAttachButton() {
 
 /** モデルの一覧・エフォートの段が見る作業場所。会話があればその次のターンの場所、まだ無い草稿では選んでいる場所。
  *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える（作ったばかりの会話は予約が届くまで下書きの場所） */
-function vocabCwd(s) {
-  if (s) return (justCreated() && state.draft.cwd) || s.nextSettings?.cwd || s.cwd || '';
+function vocabCwd(s, choice = null) {
+  if (s) return (justCreated() && state.draft.cwd) || choice?.cwd || s.nextSettings?.cwd || s.cwd || '';
   return state.draft.cwd || state.cwd || '';
 }
 /** いま入力欄で選んでいるものの、エフォートの段の問い合わせ（モデル・作業場所・接続先まで。表示の鍵と取得の鍵は同じ） */
 function effortSelection() {
   const s = state.sessions.find(x => x.id === state.current);
   const choice = composerSelection();
-  return { backend: state.shownBackend ?? activeBackendId(), account: choice.account, endpoint: choice.endpoint, model: state.model, cwd: vocabCwd(s) };
+  return { backend: state.shownBackend ?? activeBackendId(), account: choice.account, endpoint: choice.endpoint, model: state.model, cwd: vocabCwd(s, choice.draft) };
 }
 /**
  * これから選ぶ値（予約の保存はまだ）のエフォートの段を、裏で取っておく。予約が書けたあとの描き直しは、同じ鍵の取得に相乗りする。
@@ -5557,7 +5566,7 @@ function warmAgentChoices(backend) {
 
 // 使用量の取得は設定の「使用量」とヘッダーのチップで共有する（同じエージェントの取得が走っていれば相乗り）。
 // 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
-const usageSource = createUsageSource(cmd);
+const usageSource = sessionStore.usage;
 // i18n-dynamic: channels:side.botState.
 const controls = chatComposer.useControls({
   cmd,
@@ -5566,7 +5575,7 @@ const controls = chatComposer.useControls({
     // 切り替えた直後は、前のエージェントのモデル・エフォートの一覧を出さない（取れたら syncTopbar が鍵を合わせる）
     const choice = composerSelection();
     const wanted = vocabKey({ backend: bid, account: choice.account, endpoint: choice.endpoint,
-      cwd: vocabCwd(state.sessions.find(x => x.id === state.current)) });
+      cwd: vocabCwd(choice.session, choice.draft) });
     const modelsReady = vocabReady(state.vocabKey, wanted), effortsReady = modelsReady && effortsView.ready(effortSelection());
     return {
       cwd: state.cwd, recent: cwdOptions(),
@@ -6337,9 +6346,10 @@ function closeChildChromeWindow(row, anchor) {
   confirmCloseWindow({ risk: closeRiskOf({ state: live.state, waiting: live.waiting === true || handoffWaiting(id) }), run, anchor, t,
     showMenu: (x, y, items, title) => showMenu(x, y, items, title) });
 }
-async function refreshTaskChromeWindows(sessionId = state.current) {
+async function refreshTaskChromeWindows({ opening = false } = {}) {
+  const sessionId = state.current;
   const request = ++taskChromeRequest;
-  if (!sessionId) return;
+  if (!sessionId || browserEmbedded || (!opening && !rightPane.isOpen() && !$('workDialog').open)) return;
   const rows = await cmd('invoke', { op: 'browser.chromeWindows', args: { sessionId } }).catch(() => []);
   if (request !== taskChromeRequest || state.current !== sessionId) return;
   taskChromeRows.clear();
@@ -6369,22 +6379,17 @@ function mergedTasks() {
 }
 const allTasks = () => mergedTasks().list;
 const taskById = (id) => (id ? mergedTasks().byId.get(id) : undefined);
-/** その会話の分（子孫まで）を読む。読めなければ null */
-async function readTaskCards(sessionId) {
-  if (!sessionId) return null;
-  const rows = await cmd('agentTasks', { sessionId, tree: true }).catch(() => null);
-  return Array.isArray(rows) ? rows : null;
-}
 /** 会話を開いた・つなぎ直した・作業場所が変わった。その会話の分を読み直す（読めなければ今の分のまま） */
 async function loadTaskCards(sessionId) {
-  if (sessionId !== taskCards.sessionId) { taskChromeRows.clear(); chromeWindowRows = []; }
-  const rows = await readTaskCards(sessionId);
-  if (rows && state.current === sessionId) setTaskCards(sessionId, rows);
-  if (state.current === sessionId) refreshTaskChromeWindows(sessionId);
+  if (!sessionId) return;
+  const load = state.displayLoad;
+  const rows = await sessionStore.taskTree(sessionId).catch(() => null);
+  if (Array.isArray(rows) && state.current === sessionId && state.displayLoad === load) setTaskCards(sessionId, rows);
 }
 function setTaskCards(sessionId, rows) {
+  const previous = taskCards.sessionId === sessionId ? taskCards.rows : new Map();
   taskCards.sessionId = sessionId;
-  taskCards.rows = new Map(rows.map(r => [r.taskId, r]));
+  taskCards.rows = new Map(rows.map(r => [r.taskId, isOlderTask(r, previous.get(r.taskId)) ? previous.get(r.taskId) : r]));
   taskCards.ver++;
   taskCards.asked.clear();
   const stale = staleTasks(rows, state.work.tasks);
@@ -6395,7 +6400,7 @@ async function fetchTaskCards(ids, { again = true } = {}) {
   const sessionId = taskCards.sessionId;
   const rows = [];
   for (let i = 0; i < ids.length; i += 100) {
-    const part = await cmd('agentTasks', { taskIds: ids.slice(i, i + 100) }).catch(() => null);
+    const part = await sessionStore.tasks(ids.slice(i, i + 100)).catch(() => null);
     if (!Array.isArray(part) || taskCards.sessionId !== sessionId) return;
     rows.push(...part);
   }
@@ -6444,7 +6449,7 @@ function watchSessions(ids, { force = false } = {}) {
   for (const id of watched.sessions) {
     if (watched.loaded.has(id)) continue;
     watched.loaded.add(id);
-    readTaskCards(id).then((rows) => {
+    sessionStore.taskTree(id).then((rows) => {
       if (!rows) { watched.loaded.delete(id); return; }
       for (const r of rows) if (!isOlderTask(r, watched.rows.get(r.taskId))) watched.rows.set(r.taskId, r);
       taskCards.ver++;
@@ -6458,6 +6463,7 @@ function watchSessions(ids, { force = false } = {}) {
 function repaintTasks() {
   paintDelegateCards();
   syncWorkEntry();
+  activity.sync();
   restoreChildSubagents();
   if ($('workDialog').open) renderBackground();
 }
@@ -6529,18 +6535,29 @@ const bg = { scope: null, selected: null, extra: new Map(), history: new Map(), 
  * Past native subagents no longer appear in runningWork; resolve their tool IDs from the loaded history.
  * 窓の手前の分（state.earlierCalls）も同じに引く。窓の外の子が過去の一覧から消えない
  */
+function pastSubagentCalls() {
+  const backend = activeBackendId();
+  return [...(state.earlierCalls ?? []), ...subagentCalls(state.messages ?? [], 0, (state.messages ?? []).length, id => subagentToolsOf(id ?? backend))];
+}
+
 function restorePastSubagents(sessionId) {
-  if (!sessionId || state.current !== sessionId) return;
+  if (browserEmbedded || !$('workDialog').open || !sessionId || state.current !== sessionId) return;
   if (isRunningHere()) return;
   const backend = activeBackendId();
   const liveOrigins = new Set(subagentsHere().map(a => a.origin));
-  for (const call of [...(state.earlierCalls ?? []), ...subagentCalls(state.messages ?? [], 0, (state.messages ?? []).length, (id) => subagentToolsOf(id ?? backend))]) {
+  for (const call of pastSubagentCalls()) {
     if (liveOrigins.has(call.id)) continue;
     const lookup = `${sessionId}:${call.id}`;
     if ((bg.history.has(lookup) && !subagentLive(bg.history.get(lookup))) || bg.finding.has(lookup) || bg.notFound.has(lookup)) continue;
     bg.finding.add(lookup);
     cmd('findSubagent', { sessionId, toolId: call.id }).then(({ agentId, status, startedAt, endedAt }) => {
-      if (!agentId) { if (call.done) bg.notFound.add(lookup); return; }
+      if (!agentId) {
+        if (call.done) {
+          bg.notFound.add(lookup);
+          if (state.current === sessionId) syncWorkEntry();
+        }
+        return;
+      }
       bg.history.set(lookup, { id: agentId, sessionId, backend, origin: call.id,
         description: call.said || agentId,
         status: status ?? (call.failed ? 'failed' : 'completed'), startedAt: startedAt ?? call.at ?? null,
@@ -6583,10 +6600,11 @@ const childNatives = (task) => {
  * 終わった委譲の子の会話が生んだサブエージェントを、子の会話ごとに 1 回だけ読む（ターンが終わると配信から外れるため）。
  * 子の履歴のメッセージを読まず、サーバーの sessions.subagents（listSubagents・origin・状態・見出し）だけで済ませる。
  * 読み直すのは、子が次のターンで更新された（updatedAt が変わった）とき・走っている孫が残っていそうなときだけ。
- * 一覧を開いていない間は、直近 1 日に更新された子だけ（古い委譲の数だけ読み出しが増えない）。同時に 4 つまで
+ * 作業ダイアログを開いている間に同時に 4 つまで読む。
  */
 function restoreChildSubagents() {
-  const open = $('workDialog').open, now = Date.now();
+  if (browserEmbedded || !$('workDialog').open) return;
+  const now = Date.now();
   const trees = [...plyTasksHere(), ...(bg.scope ? [...bg.scope.sessions()].flatMap(id => taskTree(allTasks(), id)) : [])];
   for (const { task } of trees) {
     const id = task.sessionId;
@@ -6594,7 +6612,6 @@ function restoreChildSubagents() {
     const held = bg.childHistory.get(id);
     if (held && held.updatedAt === (task.updatedAt ?? null)
       && !(held.failed && now - held.at > 30000) && !(held.rows.some(subagentLive) && now - held.at > 15000)) continue;
-    if (!held && !open && now - timeOf(task.updatedAt) > 86400000) continue;
     if (bg.childFinding.size >= 4) break;
     bg.childFinding.add(id);
     cmd('invoke', { op: 'sessions.subagents', args: { sessionId: id, limit: CHILD_SUBS_MAX } }).then((r) => {
@@ -6689,6 +6706,14 @@ function backgroundCounts() {
 const workChip = createBackgroundChip($('workEntryButton'));
 function syncWorkEntry() {
   const items = backgroundItems();
+  if (state.current && !state.loadingSession && !browserEmbedded && !isRunningHere()) {
+    const known = new Set(items.filter(item => item.source === 'native').map(item => item.origin));
+    for (const call of pastSubagentCalls()) {
+      if (known.has(call.id) || bg.notFound.has(`${state.current}:${call.id}`)) continue;
+      items.push({ group: 'agent', live: false });
+      known.add(call.id);
+    }
+  }
   const { live, ended } = backgroundTotals(items);
   $('workEntry').hidden = !live && !ended;
   workChip.update(items, state.current);
@@ -6923,6 +6948,8 @@ function openWork(key, scope = null) {
   // 先に開く。詳細の読み込みは開いているときだけ走る
   if (!$('workDialog').open) workSide.begin();
   $('workDialog').showModal();
+  restorePastSubagents(state.current);
+  refreshTaskChromeWindows();
   renderBackground();
   restoreChildSubagents();
   // 配信の間に始まって終わった子孫の委譲も一覧に出すため、会話の分を読み直す
@@ -8857,6 +8884,7 @@ const rightPane = {
   close() { if (chromePanel?.isOpen()) chromePanel.close(); },
   open(anchor) {
     const id = state.current; if (!id) return;
+    refreshTaskChromeWindows({ opening: true });
     loadBrowserUnify().then(unify => {
       if (state.current !== id) return;
       // 入口を押したときの規則（inapp-browser.md 32 行）: 操作中・依頼待ち・あなたが操作中なら Chrome のタブ、それ以外は最後に見た方
@@ -8951,7 +8979,10 @@ browserEntry = setupBrowserEntry({ button: $('browserEntry'),
   // スマホは窓のアイコンでなくタブの数の四角（承認済み 2026-11-08）。押すと人の操作中・最後に見たタブを全画面で開く（数が 0 でもファイル・フォルダー・git の入口として出す）
   mobile: () => phoneEntryView.matches,
   tabs: id => browserUnifyUi?.tabsOf(id) ?? (chromeWindows.has(id) ? [{ targetId: 'window' }] : []),
-  openEntry: id => { loadBrowserUnify().then(ui => ui.openEntry(id)).catch(error => notify(error?.message || t('tabs:address.failed'))); },
+  openEntry: id => {
+    refreshTaskChromeWindows({ opening: true });
+    loadBrowserUnify().then(ui => ui.openEntry(id)).catch(error => notify(error?.message || t('tabs:address.failed')));
+  },
   panelClose: () => document.querySelector('#filePreview .bu-panel-close:not([hidden])'),
   blocked: () => document.body.classList.contains('settings') || !!document.querySelector('dialog[open]') });
 phoneEntryView.addEventListener('change', () => { browserEntry?.paint(); modalEntry?.paint(); });
@@ -9701,7 +9732,8 @@ function rowMenu(s, x, y, lead = []) {
   setTimeout(() => { waitingVisible = true; repaint(); }, 150);
   const bid = s.nextSettings?.backend ?? s.backend;
   (async () => { try { vocab = await loadVocab(bid, s.nextSettings?.account ?? s.claudeAccount ?? '', s.nextSettings?.cwd || s.cwd || ''); } catch { vocab = { modes: {}, models: {} }; } repaint(); })();
-  cmd("efforts", { backend: bid, account: s.nextSettings?.account ?? s.claudeAccount ?? '', model: s.nextSettings?.model ?? s.model ?? "", cwd: s.nextSettings?.cwd || s.cwd || undefined })
+  effortsLoader.load({ backend: bid, account: s.nextSettings?.account ?? s.claudeAccount ?? '', endpoint: endpointOf(s),
+    model: s.nextSettings?.model ?? s.model ?? "", cwd: s.nextSettings?.cwd || s.cwd || '' })
     .then(value => { efforts = value; repaint(); }).catch(() => { efforts = {}; repaint(); });
   rowConnItems(s).then(value => { conns = value; repaint(); });
 }
@@ -9824,7 +9856,7 @@ async function refreshContextInfo({ force = false } = {}) {
   if (!id) {
     state.contextInfo = null;
     state.contextInfoId = null;
-  } else if (force || state.contextInfoId !== id) {
+  } else if (!browserEmbedded && (force || state.contextInfoId !== id)) {
     const request = ++contextInfoRequest;
     const pending = { ...(state.contextInfoId === id ? state.contextInfo : null), pending: true, error: false };
     state.contextInfo = pending;
@@ -9854,11 +9886,12 @@ async function refreshContextInfo({ force = false } = {}) {
 let gitPanel = null;
 async function refreshGit({ force = false } = {}) {
   const sessionId = state.current ?? null;
+  const cwd = state.cwd;
   const s = state.sessions.find(x => x.id === sessionId);
   // 次のターンから別の作業場所へ変える予約があるときは、その場所（使ったことのある場所だけサーバーが通す）
   const reserved = Boolean(s && state.cwd && s.cwd && state.cwd !== s.cwd);
-  const key = `${sessionId ?? ''}${String.fromCharCode(10)}${reserved || !sessionId ? state.cwd ?? '' : ''}`;
-  if (!force && state.git.fetchKey === key) return;
+  const key = JSON.stringify([sessionId, cwd, reserved]);
+  if (browserEmbedded || !state.cwd || !force && state.git.fetchKey === key) return;
   // 作業場所（scope）が同じなら、会話の id が変わっただけ（新しい会話ができた）では消さず、静かに取り直す。
   // 別の会話へ移るときは面だけ畳む（面の中身は会話ごと）。作業場所が変われば前の場所の値を捨てる
   const previous = state.git.scope, switched = Boolean(state.git.sessionId && sessionId && state.git.sessionId !== sessionId);
@@ -9867,7 +9900,8 @@ async function refreshGit({ force = false } = {}) {
   state.git.fetchKey = key; state.git.sessionId = sessionId;
   const result = await cmd('gitStatus', { ...(reserved || !sessionId ? { cwd: state.cwd } : { sessionId }), fresh: force })
     .then((res) => ({ ok: true, data: res?.git ?? null }), () => ({ ok: false }));
-  if (!settleAux(state.git, ticket, result)) return;
+  if (sessionId !== state.current || cwd !== state.cwd || !settleAux(state.git, ticket, result)) return;
+  if (result.ok) sessionStore.rememberGitRoot(cwd, result.data?.root);
   paintGit();
 }
 function paintGit() { paintMoreEntry(); controls.paint(); }
@@ -9875,40 +9909,41 @@ function paintGit() { paintMoreEntry(); controls.paint(); }
 // ---------------------------------------------------------------- worktree（ADR 0089）
 const normDir = (p) => String(p ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
 const insideDir = (dir, parent) => { const d = normDir(dir), p = normDir(parent); return Boolean(d && p) && (d === p || d.startsWith(`${p}/`)); };
+function worktreeTurnsChanged(before, after) {
+  const key = turn => JSON.stringify([turn.sessionId, turn.cwd, turn.mode, turn.backend]);
+  const old = new Set(before.map(key)), next = new Set(after.map(key));
+  const changed = [...before.filter(turn => !next.has(key(turn))), ...after.filter(turn => !old.has(key(turn)))];
+  if (!changed.length) return;
+  let refreshCurrent = false;
+  sessionStore.invalidateWorktrees((args, result, root) => {
+    const affected = changed.some(turn => turn.sessionId !== args.sessionId &&
+      (insideDir(turn.cwd, root || args.cwd) || insideDir(args.cwd, turn.cwd) ||
+        result?.conflicts?.some(conflict => conflict.sessionId && conflict.sessionId === turn.sessionId)));
+    if (affected && args.sessionId === state.current && args.cwd === state.cwd) refreshCurrent = true;
+    return affected;
+  });
+  if (refreshCurrent) refreshWorktree().catch(() => {});
+}
 /** 次のターンの予約の行の文。予約が worktree なら「worktree（短い名前）」、そうでなければ null（作業ディレクトリのパスのまま） */
 function worktreeNextText(cwd) {
   const current = state.worktree.data?.current;
   return current && insideDir(cwd, current.path) ? t('worktree.next', { path: shortPath(current.path) }) : null;
 }
-/** チップと面の元になる worktreeCheck を取り直す（続けて呼ばれたら 1 回にまとめる） */
-let worktreeTimer = 0;
-function refreshWorktree() {
-  clearTimeout(worktreeTimer);
-  // 待っている 120ms の間も、前の作業場所の値は出さない（作業場所が変わっていれば、ここで確認中に変える）
-  beginWorktreeCheck();
-  return new Promise((resolve) => { worktreeTimer = setTimeout(() => resolve(runWorktreeCheck()), 120); });
-}
-/** 補足情報の対象（作業場所・エージェント・モード）。会話の id は含めない（草稿からできた会話で、同じ作業場所の値を消さない） */
-const worktreeScope = () => [state.cwd ?? '', state.shownBackend ?? activeBackendId() ?? '', state.mode ?? ''].join(String.fromCharCode(10));
-/** 取り直しを始める。値が変わったら（確認中に戻る・捨てる）描き直す。返すのは応答を載せる番号（作業場所が無ければ null） */
-function beginWorktreeCheck() {
-  const owner = state.current ?? '';
-  const before = [state.worktree.scope, auxState(state.worktree, owner)].join();
-  let ticket = null;
-  if (state.cwd) ticket = beginAux(state.worktree, { scope: worktreeScope(), owner });
-  else clearAux(state.worktree, owner);
-  if (before !== [state.worktree.scope, auxState(state.worktree, owner)].join()) paintWorktree();
-  return ticket;
-}
-async function runWorktreeCheck() {
-  const sessionId = state.current ?? null;
-  const ticket = beginWorktreeCheck();
-  if (ticket === null) return;
-  const result = await cmd('worktreeCheck', { ...(sessionId ? { sessionId } : {}), cwd: state.cwd, backend: state.shownBackend ?? activeBackendId(), mode: state.mode })
-    .then((res) => ({ ok: true, data: res?.git ? res : null }), () => ({ ok: false }));
-  if (!settleAux(state.worktree, ticket, result)) return;
+/** 会話・場所・エージェント・モードが同じ確認はストアで共有する。 */
+async function refreshWorktree() {
+  const sessionId = state.current;
+  const cwd = state.cwd;
+  const backend = state.shownBackend ?? activeBackendId();
+  const mode = state.mode;
+  const owner = sessionId ?? '';
+  if (!cwd || browserEmbedded) { clearAux(state.worktree, owner); paintWorktree(); return; }
+  const ticket = beginAux(state.worktree, { scope: JSON.stringify([cwd, backend, mode]), owner });
   paintWorktree();
+  const result = await sessionStore.worktree({ ...(sessionId ? { sessionId } : {}), cwd, backend, mode })
+    .then(res => res === undefined ? null : { ok: true, data: res?.git ? res : null }, () => ({ ok: false }));
+  if (result && state.current === sessionId && settleAux(state.worktree, ticket, result)) paintWorktree();
 }
+
 function paintWorktree() { controls.paint(); paintSettingsNotice(); paintWorktreeLines(); }
 /** ほかの会話が同じリポジトリに書き込み中なら、チップと面に知らせる。確認中・取得失敗は「書き込み中」とも「なし」とも扱わない（worktreeCheckState） */
 function worktreeBusyPlan() {
@@ -10068,7 +10103,6 @@ function useGitText(text) {
 
 // ---------------------------------------------------------------- 上部と入力欄の同期
 
-let topbarVersion = 0;
 /**
  * 右クリックメニューの「接続先（次のターン）」（入力欄と同じ並び: CLI のログイン → アカウント → 互換。ADR 0359）。
  * 選べる先が CLI のログインだけで、それを選んでいれば出さない
@@ -10158,43 +10192,51 @@ function readBootTitle() {
 }
 async function syncTopbar() {
   syncRemoteOriginLine();
-  const version = ++topbarVersion;
   const s = state.sessions.find((x) => x.id === state.current);
   if (s?.title && s.title !== "(no title)") rememberTitle(s.id, s.title);
   const held = !s && bootHold && (!state.current || bootHold.id === state.current) ? bootHold.title : null;
-  const on = Boolean(state.current);
   const id = state.current;
   // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
   // 流している途中に来た一覧の読み直しは書く前の予約を持つことがあり、そのまま見せるとチップが一瞬戻る（chooseSettings）
   const { draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel } = composerSelection();
   syncResume();
   paintContextStrip();
-  const current = () => state.current === id && version === topbarVersion;
-  const caps = capsOf(activeBackendId());
-
   $("titleEdit").value = s?.title === "(no title)" ? "" : (s?.title ?? held ?? "");
   syncTitleControls();
 
+  // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
+  if (id && !s && !listLoaded.sessions) return;
+  const prefs = (state.prefs.backends ? state.prefs.backends[bid] : state.prefs) ?? {};
+  const cwd = s ? ((justCreated() && state.draft.cwd) || (chosen?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? state.homeDir ?? ''))
+    : state.draft.cwd || state.homeDir || state.cwd;
+  const workingDirectory = vocabCwd(s, chosen);
+  const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
+    chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
+    s?.effort, s?.nextSettings?.effort, prefs.mode, prefs.model, capsOf(bid).accounts, capsOf(bid).compatEndpoints,
+    state.switched?.sessionId === id ? state.switched?.model : null, document.documentElement.lang]);
+  return sessionStore.updateHeader(key, current => paintComposerHeader({
+    s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current,
+  }));
+}
+
+async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current }) {
   if (bid) state.shownBackend = bid;
   state.account = selectedAccount;
   // 帯の使用量の札は、この会話（予約があれば次のターン）のエージェントとアカウントの枠を出す
   headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
 
-  // 予約があれば次のターンの作業場所を表示する。
-  if (s) state.cwd = (justCreated() && state.draft.cwd) || (chosen?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? state.homeDir ?? "");
-  else if (state.draft.cwd) state.cwd = state.draft.cwd;
-  else if (state.homeDir) state.cwd = state.homeDir;
+  state.cwd = cwd;
   controls.paint();
   refreshGit().catch(() => {});
 
   // 語彙はエージェントごとに違う。切り替えたら取り直す。互いに待たない問い合わせ（語彙・接続先・アカウント）は一緒に出す
-  const wanted = vocabKey({ backend: bid, account: selectedAccount, endpoint: selectedEndpoint, cwd: vocabCwd(s) });
-  const vocabRequest = loadVocab(bid, selectedEndpoint ? '' : selectedAccount, vocabCwd(s));
+  const wanted = vocabKey({ backend: bid, account: selectedAccount, endpoint: selectedEndpoint, cwd: workingDirectory });
+  const vocabRequest = loadVocab(bid, selectedEndpoint ? '' : selectedAccount, workingDirectory);
   const endpointRequest = syncEndpoint(s, bid, { value: selectedEndpoint, visible: Boolean(s), current });
   const accountRequest = syncAccount(s, bid, { value: selectedAccount, visible: true, current });
   endpointRequest.catch(() => {}); accountRequest.catch(() => {});
   const { modes, models } = await vocabRequest;
-  if (state.current !== id || version !== topbarVersion) return;
+  if (!current()) return;
   state.modes = modes;
   state.models = models;
   if (s) { state.mode = s.mode ?? "default"; state.model = selectedModel; }
@@ -10202,20 +10244,20 @@ async function syncTopbar() {
   state.mode = selectedMode(s, bid, modes, chosen);
   refreshWorktree().catch(() => {});   // 作業場所・モードが決まったら始める（接続先・エフォート・アカウントの取得を待たない）
   await endpointRequest;
-  if (state.current !== id || version !== topbarVersion) return;
+  if (!current()) return;
   // 互換の接続先のモデルは接続先の一覧＋自由入力なので、公式の一覧に無くても戻さない
   if (!state.endpoint && !(state.model in models)) state.model = defaultModelOf(models);
   // モデルの一覧が揃ったらすぐ描く（エフォートの段を待たない）。エフォートは取れるまで「読み込み中」
   state.vocabKey = wanted;
   controls.paint();
   const adopted = await adoptEfforts();
-  if (state.current !== id || version !== topbarVersion) return;
+  if (!current()) return;
   if (adopted) {
     state.effort = chosen?.effort ?? (chosen?.reset ? '' : s?.nextSettings?.effort ?? s?.effort) ?? '';
     controls.paint();
   }
   await accountRequest;
-  if (state.current !== id || version !== topbarVersion) return;
+  if (!current()) return;
   controls.paint();
   // 確定したモデルで使用量の札をもう一度絞り直す（先の呼び出し時点ではモデルが未確定のことがある）
   headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (state.switched?.sessionId === state.current ? state.switched.model : '') || state.model, models: state.models });
@@ -10244,15 +10286,12 @@ function scheduleRefresh() {
 function refresh({ sharePending = false, listedOnly = false } = {}) {
   const run = startRefresh(sharePending);
   if (!listedOnly) return run;
-  run.catch(() => {});   // 本体（補足の取り直しまで）の失敗は、一覧だけを待つ呼び手が受けない。握らないと unhandled rejection になる
+  run.catch(() => {});   // 一覧だけを待つ呼び手は通信の失敗を受けない。
   return run.listed;
 }
 /**
  * refresh の本体。返す約束には、一覧・状態を載せ終えた時点の約束（listed）が付く。
- * 補足の取り直し（syncTopbar: 語彙・エフォート・アカウント）まで待たなくてよい呼び手（新しい会話の作成）は listed だけを待つ。
  * listed は失敗しても拒否せず終える（呼び手は一覧が古いままでも先へ進む）。
- * 次の取り直しが待つのも一覧を載せ終えるまで（refreshRun は一覧を取っている間だけ持つ）。載せ終えた前の分が補足の遅い取得中でも、
- * 新しい呼び出しはそれを待たずに一覧を取り直す（補足の取得は互いに待たない。syncTopbar は後の版が先の版を上書きする）
  */
 function startRefresh(sharePending) {
   // 起動時の重複だけは未受信の写しを共有する。出来事や自分の操作後は新しい写しを取り直す。
@@ -10281,6 +10320,7 @@ function startRefresh(sharePending) {
 }
 
 let refreshVersion = 0;
+let openRecentOnList = null;
 // 一覧は前に受けた写しからの差分で受ける（web/session-list-sync.mjs。ADR 0179）
 const sessionListSync = createSessionListSync();
 async function listSessions(wait) {
@@ -10296,7 +10336,12 @@ async function runRefresh(listed) {
   const wait = { timeoutMs: REFRESH_REPLY_TIMEOUT_MS };
   // 互いに待たない問い合わせ（エージェントの一覧・走っている作業）も最初に一緒に出す。順に待つと中継を通るスマホでは往復の数だけ遅くなる
   const [sessions, statuses, prefs, backends, running] = await Promise.all([
-    listSessions(wait),
+    listSessions(wait).then(sessions => {
+      const open = openRecentOnList;
+      openRecentOnList = null;
+      open?.(sessions);
+      return sessions;
+    }),
     cmd("listStatuses", {}, wait).catch(() => []),
     cmd("prefs", {}, wait).catch(() => ({})),
     state.backends.length ? null : cmd("backends").catch(() => []),
@@ -10325,11 +10370,10 @@ async function runRefresh(listed) {
   // 走っている作業の印は、最初の一覧を描く前に載せる（描いた後に印が足されて行が変わらないように）
   if (running) applyRunning(running);
   // 最初の一覧は、スレッドの索引も届いていればここで描く（まだなら索引が届いたときに描く。loadThreadIndex）
-  const firstList = !listLoaded.sessions;
   listLoaded.sessions = true;
-  if (firstList && listLoaded.threads) renderSessions();
+  if (listLoaded.threads) renderSessions();
   listed();
-  await syncTopbar();
+  syncTopbar().catch(() => {});
 }
 
 // ---------------------------------------------------------------- 履歴と枝（web/branches.mjs）
@@ -10446,29 +10490,6 @@ function placeJunctions({ snapshots = branchSnapshots() } = {}) {
 }
 
 /**
- * loadSession。prev（今持っている { messages, presents }）を渡すと、その先頭の続きだけを頼む（web/history-sync.mjs、ADR 0062）。
- * 差分が返れば先頭につないで全量の形にし、全量が返った（古いサーバー・先頭が合わない）ときはそのまま、
- * 差分の印と件数が食い違うときは全量を取り直す。どの場合も、呼び出し側が受け取る形は同じ。
- * bulk は中継越しで返事が大きいとき、WS の外（HTTP の /bulk/<id>・gzip）で受ける（ADR 0179）。返事が出来事より後になるので、
- * 読む間の出来事を取り置く呼び出し（sessionLoads。会話を開く・枝の切り替え）にだけ付ける
- */
-async function loadHistory(args, prev = null, { window = false, bulk = false } = {}) {
-  // 会話を開く読み込み（window）は、末尾の窓だけを頼み、大きい提示の本文は印にしてもらう（ADR 0182）。
-  // この仕組みを知らないサーバーは窓の頼みを無視して全量を返す（応答に base が無い）ので、base 0・本文付きの提示として扱う
-  // lazyInput は、ツールの入力の大きい文字列も頭だけにして運んでもらう（ADR 0335）。知らないサーバーは無視して全文を返す（その形のまま持つ）
-  const extra = window ? { lazy: true, lazyInput: true, tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES } : {};
-  const request = prev ? syncRequest(prev.messages, prev.presents, { base: prev.base ?? 0, presentBase: prev.presentBase ?? 0 }) : null;
-  const opened = (data) => ({ ...data, base: Number.isInteger(data?.base) ? data.base : 0, presentBase: Number.isInteger(data?.presentBase) ? data.presentBase : 0 });
-  const data = await cmd("loadSession", { ...args, ...extra, ...request }, { bulk });
-  if (!request) return opened(data);
-  const joined = joinReply(prev, data, request);
-  if (joined === null) return opened(data);
-  if (joined === false) return opened(await cmd("loadSession", { ...args, ...extra }, { bulk }));
-  const { from, total, presentFrom, presentTotal, ...rest } = data;
-  return { ...rest, ...joined };
-}
-
-/**
  * セッションを開く。keepUpTo を渡すと、その添字より前の発言は画面に残したまま続きだけ描く
  * （枝の切り替え。共通部分は動かさない）。
  * reload は同じ会話の読み直し（つなぎ直したとき）。今の表示・入力欄・引き出しはそのままにして裏で読み、
@@ -10495,14 +10516,15 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     // （後で作る別の会話に紛れ込まない。届いたら "" の下書きに積む）
     if (state.current === null && !fresh && !creatingSession) chatAttach.adoptOwner(null, "");
     state.current = id;
+    taskChromeRows.clear(); chromeWindowRows = [];
     if (fresh) adoptUploads(id);
     state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
     state.rebuilds = []; state.rebuildPhase = null; state.closedQuestions = [];
     paintContextStrip();
     try { localStorage.setItem("agent-host-current", id); } catch {}
     if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
-    syncWorkEntry();
     state.loadingSession = id;
+    syncWorkEntry();
     if (fresh) freshSessionId = id;
     // 前の会話の下書きで上書きするまで、書いた字は保てない。disabled にはしない（打鍵が黙って捨てられ、キーボードが閉じる）。
     // readonly + aria-busy にして、150ms を越えたら欄の中に「履歴を読み込み中…」を出す（web/composer-wait.mjs）
@@ -10512,7 +10534,7 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     state.awaitingSession = false;
     state.submitting = false;
     syncRunState();
-    syncTopbar();
+    syncTopbar().catch(() => {});
     clearThread();
     if (!fresh) loadDraft();
     chatRecall.reset();
@@ -10557,13 +10579,29 @@ async function openConversation(id, { jump = null, keepDrawer = false } = {}) {
     return select(id, { jump, keepDrawer });
   }
   if (narrowView.matches && !keepDrawer) setDrawer(false);
+  const byId = new Map(state.sessions.map(s => [s.id, s]));
+  const taskIds = [];
+  for (let child = id; child !== route.root; ) {
+    const delegation = byId.get(child).delegation;
+    if (delegation.taskId && taskById(delegation.taskId)?.sessionId !== child) taskIds.push(delegation.taskId);
+    child = delegation.parentSessionId;
+  }
+  const requested = sessionStore.tasks(taskIds).catch(() => []);
   if (state.current !== route.root) {
     if (dialog.open) dialog.close();   // 別の根の会話のモーダルを残さない
     await select(route.root, { keepDrawer, viaOpen: true });
     if (ticket.stale() || state.current !== route.root) return;
   }
   if (!route.taskId) return;
-  await loadTaskCards(route.root).catch(() => {});
+  const rows = await requested;
+  if (ticket.stale() || state.current !== route.root) return;
+  if (rows.length) {
+    if (taskCards.sessionId !== route.root) setTaskCards(route.root, []);
+    for (const row of rows) {
+      if (!isOlderTask(row, taskById(row.taskId))) taskCards.rows.set(row.taskId, row);
+    }
+    taskCards.ver++;
+  }
   const key = `t:${route.taskId}`;
   // 上書きされた古い会話（タスクが今の子として指す会話が別）・まだ行が無い子は開けない。根の会話だけを開いたままにする
   if (ticket.stale() || state.current !== route.root || taskById(route.taskId)?.sessionId !== id || !backgroundItems().some(x => x.key === key)) return;
@@ -10668,38 +10706,18 @@ function paintBootSkeleton() {
   $("titleEdit").value = held.title;
   paintHistorySkeleton();
 }
-// 起動の先読み（ready の直後に、前に開いていた会話の履歴を一覧の返事を待たずに頼む）。開く会話が同じなら、その返事と取り置いた出来事を使う
-let bootPrefetch = null, bootPrefetched = false;
 /** 一覧に出る会話（委譲の子・bot の会話ではない）のうち、いちばん最近動いたもの。無ければ null */
-function mostRecentSession() {
+function mostRecentSession(sessions = state.sessions) {
   const at = (s) => new Date(s.lastModified ?? 0).getTime() || 0;
   let best = null;
-  for (const s of state.sessions) if (!s.bot && !s.delegation && !s.unsent && (!best || at(s) > at(best))) best = s;
+  for (const s of sessions) if (!s.bot && !s.delegation && !s.unsent && (!best || at(s) > at(best))) best = s;
   return best;
 }
-function startBootPrefetch(id) {
-  const args = { sessionId: id, live: true, watch: true };
-  const load = sessionLoads.begin(id);
-  // 開くときと同じく末尾の窓だけを頼む（loadAndPaint が引き取る返事は窓の形でなければならない。ADR 0182）
-  const reply = loadHistory(args, null, { window: true, bulk: true });
-  reply.catch(() => {});
-  bootPrefetch = { id, load, reply, args };
-}
-/** 先読みを引き取る。開く会話が違う・静かな読み直し・切り替え（keepUpTo）なら捨てる */
-function takeBootPrefetch(id, adoptable) {
-  const pre = bootPrefetch;
-  bootPrefetch = null;
-  if (!pre) return null;
-  if (pre.id !== id || !adoptable) { sessionLoads.cancel(pre.load); return null; }
-  return pre;
-}
-
 async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   sessionLoads.cancel(state.displayLoad);
   // 開き直し・枝の切り替えは描き終えるまで「表示した」と言わない（静かな読み直しの間は、今の表示が映している位置のまま）
   if (!quiet) shownUpTo.delete(id);
-  const pre = takeBootPrefetch(id, keepUpTo === undefined && !quiet && !fresh);
-  const load = pre?.load ?? sessionLoads.begin(id);
+  const load = sessionLoads.begin(id);
   state.displayLoad = load;
   // 起動で骨組みを出していたなら（paintBootSkeleton）、select が空にした直後に同じ手で出し直す（150ms 空にならない）
   if (bootSkeleton && keepUpTo === undefined && !quiet && !fresh) paintHistorySkeleton();
@@ -10711,12 +10729,9 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   let data;
   try {
     // 静かな読み直し（つなぎ直したとき）は、今持っている履歴の続きだけを頼む
-    // 委譲カード・バックグラウンドの一覧の行（会話の分）も一緒に読み、描く前に揃える
-    const cards = loadTaskCards(id);
-    data = pre ? await pre.reply.catch(() => loadHistory(pre.args, null, { window: true, bulk: true }))
-      : await loadHistory({ sessionId: id, live: true, watch: true },
-        quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null, { window: true, bulk: true });
-    await cards;
+    data = await loadHistory({ sessionId: id, live: true, watch: true },
+        quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
+        { window: true, bulk: true, current: () => state.displayLoad === load });
   } catch (e) {
     clearTimeout(historyTimer);
     sessionLoads.cancel(load);
@@ -10755,14 +10770,14 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
  * 続きだけ描く。タイトル・一覧の選択・入力欄もここで一緒に切り替わる（= 描画の最終コマと同じタイミング）。
  * transition は選択前のノード座標。本文の高さを畳まず、ノードを横移動する。
  */
-async function paintSession(id, data, { keepUpTo, transition, loaded = false, load, quiet = false, fresh = false, plan = null } = {}) {
+async function paintSession(id, data, { keepUpTo, transition, load, quiet = false, fresh = false, plan = null } = {}) {
   mainView.prepare({ keepUpTo, plan });
   filePreview.sessionChanged(id);
   const snapshots = branchSnapshots();
   if (keepUpTo !== undefined) saveDraft().catch(() => {});
+  if (state.current !== id) { taskChromeRows.clear(); chromeWindowRows = []; }
   state.current = id;
   bootHold = null;
-  syncWorkEntry();
   if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
   paintOutbox();
   refreshOutbox(id).catch(() => {});
@@ -10788,15 +10803,10 @@ async function paintSession(id, data, { keepUpTo, transition, loaded = false, lo
   state.closedQuestions = data?.closedQuestions ?? [];
   restoreSwitched(id, data?.messages);
   paintContextStrip();
-  restorePastSubagents(id);
   // 系譜（lineage）は待たずに本文を先に描き、分岐点の印は届いてから付ける（下の family）。
   // 系譜はサーバーが全エージェントの一覧から組むので、待つと開くたびに 1〜3 秒止まっていた。
   // 別の家族の会話へ移ったなら、前の家族で分岐点を描かないように先に忘れる
-  let family = null;
-  if (!loaded) {
-    if (!branches.has(id)) branches.reset();
-    family = loadBranches(id).catch(() => null);
-  }
+  if (!branches.has(id)) branches.reset();
   if (state.current !== id || load && state.displayLoad !== load) return;
   // 読み込み中の再生が終わるまで、送信や読み足しは始めない。
 
@@ -10806,12 +10816,13 @@ async function paintSession(id, data, { keepUpTo, transition, loaded = false, lo
     id, load, keepUpTo, transition, quiet, plan,
     beforeFirstPaint: () => { if (!keepComposer) loadDraft(); },
   });
-  if (!res) return;
+  if (!res || state.current !== id || load && state.displayLoad !== load) return;
   state.loadingSession = null;
   $("prompt").disabled = false;
   composerWait.idle();
   syncRunState();
-  syncTopbar();
+  syncTopbar().catch(() => {});
+  syncWorkEntry();
   // まだ答えていない承認は本文の後（＝稼働表示の手前）に出す。届いたときに取りこぼしていても、
   // loadSession が返す保留中の一覧から拾える
   // 片付いた承認・版の古い中身は当てない（応答を待つ間に別の窓で答えた・中身が替わった。ADR 0347 第 3 段）
@@ -10819,9 +10830,9 @@ async function paintSession(id, data, { keepUpTo, transition, loaded = false, lo
   paintPendingPerms(id);
   paintComputerWait();
   // 中断した会話は末尾に「■ 中断しました」（保存された状態から。読み直しても消えない）。loadSession の値が一覧より新しい
-  const opened = state.sessions.find(s => s.id === id);
-  if (opened && data && 'interrupted' in data) opened.interrupted = data.interrupted ?? null;
-  paintInterruptLine();
+  const opened = state.sessions.find(s => s.id === id) ?? { id };
+  if (data && 'interrupted' in data) opened.interrupted = data.interrupted ?? null;
+  paintInterruptLine(!isRunningHere() && isInterrupted(opened) ? opened.interrupted : undefined);
   acknowledgeDisplayed(id, Math.max(data?.completedAt ?? 0, isInterrupted(opened) ? interruptReadPoint(opened) : 0) || data?.completedAt);
   noteShown(id, data?.shownAt);   // 描き終えた。次の閲覧状況の報告（1 秒ごとに見比べる）でホストへ届く
   const groups = placeJunctions({ snapshots });
@@ -10829,9 +10840,11 @@ async function paintSession(id, data, { keepUpTo, transition, loaded = false, lo
   if (transition) {
     for (const node of res.added) node.animate([{ opacity: .15 }, { opacity: 1 }], { duration: motionDuration(420), easing: EASING });
   }
-  // この会話が読み込んだ記録。取り直しは待たない（固定された会話では今のファイルとの突き合わせが入る）
-  refreshContextInfo({ force: true }).catch(() => {});
-  refreshGit({ force: true }).catch(() => {});
+  if (sessionContext.isOpen()) refreshContextInfo().catch(() => {});
+  if (rightPane.isOpen() || $('workDialog').open) refreshTaskChromeWindows();
+  loadTaskCards(id).then(() => {
+    if (state.current === id && (!load || state.displayLoad === load)) repaintTasks();
+  }).catch(() => {});
   thread.classList.toggle("branched", branches.has(id));   // 枝があるとき、筋は「今いる枝」として青く太い
   if (isRunningHere()) activity.show(activity.text && activity.text !== t('pending.historyLoading') ? activity.text : ACTIVITY_LABEL.running);   // 走っている会話を開いたら末尾に弧
   else if (behindHere() || backgroundCounts().live) activity.show(t("activity.waitingBackground"));     // ターンは終わったが裏の子が残っている会話は衛星（待てないものだけなら印なし）
@@ -10842,15 +10855,17 @@ async function paintSession(id, data, { keepUpTo, transition, loaded = false, lo
   if (retired) { sys(escText(retired)); $("prompt").disabled = true; $("prompt").placeholder = retired; }
   syncResume();
   mainView.finish(res, { keepUpTo, quiet });
-  if (family) family.then(() => {
+  restorePastSubagents(id);
+  if (!browserEmbedded) loadBranches(id).then(() => {
     if (state.current !== id || load && state.displayLoad !== load) return;
     if (state.busy) { pendingBranchReload = true; return; }
     const stick = atBottom();
+    thread.classList.toggle("branched", branches.has(id));
     placeJunctions();
     if (!retired) $("prompt").placeholder = branchIsFresh(id) ? t("chat.composer.firstMessage", { name: branches.nameOf(id) }) : promptPlaceholder();
     syncResume();
     if (stick) scrollToEnd();
-  });
+  }).catch(() => {});
   if (moving) await moving.promote(transition.snapshot);
   if (load?.syncHistory && state.current === id && state.displayLoad === load) void syncHistory();
 }
@@ -11006,7 +11021,7 @@ async function changeBranch(id, row) {
   state.displayLoad = load;
   let painted = false;
   try {
-    const [data, cards] = await Promise.all([loadHistory({ sessionId: id, live: true, watch: true }, null, { window: true, bulk: true }), readTaskCards(id)]);
+    const data = await loadHistory({ sessionId: id, live: true, watch: true }, null, { window: true, bulk: true });
     const target = data?.messages ?? [];
     // 窓のときは通し番号がずれるので、共通の行を残さず描き直す
     let keep = state.base || data.base ? 0 : commonPrefix(state.messages, target);
@@ -11016,10 +11031,8 @@ async function changeBranch(id, row) {
     const retainedIndex = anchor?.dataset.key?.startsWith('m:') ? Number(anchor.dataset.key.slice(2)) : -1;
     keep = Math.min(keep, retainedIndex + 1);
     const transition = row ? { key: row.dataset.key, snapshot: row.snapshot() } : null;
-    await branches.load(id, target, { base: data.base });
     if (state.current !== source) return;
-    if (cards) setTaskCards(id, cards);
-    await paintSession(id, data, { keepUpTo: keep, transition, loaded: true, load });
+    await paintSession(id, data, { keepUpTo: keep, transition, load });
     painted = true;
   } finally {
     sessionLoads.cancel(load);
@@ -11123,7 +11136,7 @@ const submitVoiceText = createChatVoiceSender({
   captureSettings: (id) => {
     if (state.current !== id || state.busy || state.loadingSession) return undefined;
     const settings = captureSendSettings();
-    return typeof settings.worktreePending === 'boolean' ? settings : undefined;
+    return typeof settings?.worktreePending === 'boolean' ? settings : undefined;
   },
   place: (sessionId, messageId, text) => {
     if (messageRow(messageId)) return;
@@ -11152,17 +11165,19 @@ const chatSender = createSender({
 
 function captureSendSettings() {
   const { session, draft, backend, account, endpoint } = composerSelection();
+  // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
+  if (state.current && !session) return undefined;
   const prefs = (state.prefs.backends ? state.prefs.backends[backend] : state.prefs) ?? {};
-  const vocab = vocabRequests.cache.get(vocabCache(backend, endpoint ? '' : account, vocabCwd(session, null)));
+  const vocab = vocabRequests.cache.get(vocabCache(backend, endpoint ? '' : account, vocabCwd(session, draft)));
   const mode = draft?.mode ?? (draft?.reset ? undefined : session?.nextSettings?.mode)
     ?? (session?.backend === backend ? session.mode : prefs.mode);
   return {
     backend,
     account: account ?? '',
     endpoint: endpoint ?? '',
-    cwd: state.cwd.trim(),
-    model: draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model ?? state.model ?? prefs.model ?? ''),
-    effort: draft?.effort ?? (draft?.reset ? '' : session?.nextSettings?.effort ?? session?.effort ?? state.effort ?? prefs.effort ?? ''),
+    cwd: (draft?.cwd ?? session?.nextSettings?.cwd ?? session?.cwd ?? state.cwd).trim(),
+    model: draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model ?? (session ? '' : state.model ?? prefs.model ?? '')),
+    effort: draft?.effort ?? (draft?.reset ? '' : session?.nextSettings?.effort ?? session?.effort ?? (session ? '' : state.effort ?? prefs.effort ?? '')),
     mode: mode ?? (vocab ? selectedMode(session, backend, vocab.modes, draft) : ''),
     worktreePending: session ? Boolean(session.worktreePending) : null,
   };
@@ -11202,7 +11217,7 @@ async function submit({ at = armedSends.get(state.current), retry = false } = {}
   const revision = draftRevision;
   const settings = pending ? pending.settings : captureSendSettings();
   const input = pending ? null : { text, ordered, at, agentLang: state.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
-    inDoc: composerEditor.attachmentKeys(), attachedKey, attachmentLine, cwd: settings.cwd, mode: settings.mode, settings, revision };
+    inDoc: composerEditor.attachmentKeys(), attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
   const compact = !pending && text.trim() === '/compact' && !ordered.length;
   if (compact && !canCompactHere()) {
     sys(t('compaction.agentManaged', { agent: labelOf(selectedBackend()) }));
@@ -11397,25 +11412,44 @@ function connect() {
       // 切れていた間の出来事は届いていない。見ている子の詳細を 1 回読み直す
       if (bg.view?.liveChild) { if (modalChild && modalChild.owner === bg.view) openLiveChild(bg.view); }   // 見張りを先に張り直し、窓を読み直す（取り置いた出来事の流し直しまで）
       else bg.view?.follow?.poke({ urgent: true });
-      // 前に開いていた会話の履歴は、一覧の返事を待たずに一緒に頼む（開くのは一覧が届いてからだが、読むのは並べる）
+      // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
+      sessionStore.reconnect();
       let saved;
       try { saved = localStorage.getItem("agent-host-current"); } catch {}
-      if (!bootPrefetched && !state.current && saved && !new URLSearchParams(location.search).get("open")) startBootPrefetch(saved);
-      bootPrefetched = true;
+      const wanted = mobileNotify.takeOpenRequest();
+      const restore = state.current ?? saved;
+      const restored = restore && restoredSession(restore, state.sessions);
+      let opened = wanted ? openNotificationTarget(wanted, { keepDrawer: true })
+        : restored ? select(restored, { reload: restored === state.current, keepDrawer: true }) : null;
+      opened?.catch(() => {});
+      const bootSelection = state.current;
+      const ticket = wanted && channelNoticeAddress(wanted) ? null : openGate.checkpoint();
+      openRecentOnList = !opened && inMobileShell() ? sessions => {
+        if (ticket?.stale() || state.current) return;
+        const recent = mostRecentSession(sessions);
+        if (recent) {
+          opened = select(recent.id, { keepDrawer: true });
+          opened.catch(() => {});
+        }
+      } : null;
       loadThreadIndex();
-      return refresh({ sharePending: true }).then(async () => {
-        // スマホの通知を押して開いた会話（殻が ?open= で渡す）。起動・つなぎ直しで自動に開くので、利用者が開いた脇のパネルは閉じない
-        const wanted = mobileNotify.takeOpenRequest();
-        if (wanted) return openNotificationTarget(wanted, { keepDrawer: true });
-        // 子の会話はメインに出さない（ADR 0318）。覚えていた id が子なら、その根の会話を開く（開いていたモーダルは戻さない。ダイアログは開き直しで閉じる他のダイアログと同じ）
-        if (state.current) return select(restoredSession(state.current, state.sessions), { reload: true, keepDrawer: true });
-        // 一覧は件数で切れるので、前の会話がそこに無くても、読めた（先読みが返った）なら開く。読めないなら無い会話
-        const savedOpen = saved && restoredSession(saved, state.sessions);
-        const known = savedOpen && (state.sessions.some(s => s.id === savedOpen) || await bootPrefetch?.reply.then(() => bootPrefetch?.id === savedOpen, () => false));
-        if (known) await select(savedOpen, { keepDrawer: true });
-        else {
-          if (bootPrefetch) { sessionLoads.cancel(bootPrefetch.load); bootPrefetch = null; }   // 外れた先読み（無い会話）を捨てる
-          // 殻（スマホのアプリ）で前の会話が無いときは、新しい会話ではなく、いちばん最近動いた会話を開く（端末の代理のポートが変わると覚えが消える）
+      return refresh({ sharePending: true, listedOnly: true }).then(async () => {
+        if (opened) {
+          // 初回だけ、一覧で委譲の親が判明することがある。
+          const mayReroute = () => ticket && !ticket.stale() && state.current === bootSelection;
+          const child = mayReroute() && childRoute(wanted ?? restore, state.sessions);
+          if (child && bootSelection !== child.root) {
+            if (wanted) await openNotificationTarget(wanted, { keepDrawer: true });
+            else await select(child.root, { keepDrawer: true });
+          } else {
+            await opened;
+            if (mayReroute() && !wanted && composerWait.mode === 'failed' && !state.sessions.some(s => s.id === restored)) {
+              const recent = inMobileShell() ? mostRecentSession() : null;
+              if (recent) await select(recent.id, { keepDrawer: true });
+              else await startNew({ keepDrawer: true });
+            }
+          }
+        } else if (!ticket?.stale() && !state.current) {
           const recent = inMobileShell() ? mostRecentSession() : null;
           if (recent) await select(recent.id, { keepDrawer: true });
           else await startNew({ keepDrawer: true });

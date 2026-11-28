@@ -14,6 +14,7 @@
 import { t } from './i18n.mjs';
 import { patch, flash, ms } from './dom-patch.mjs';
 import { defaultBadgeHtml } from './conn-card.mjs';
+import { createAccountRequestCache } from './agent-accounts.mjs';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // パスワード管理の拡張・ブラウザーに保存や補完を促されないための印（コード・表示名の欄）
@@ -34,14 +35,14 @@ const AGENT = 'claude';   // backend-allow: この面は Claude のアカウン�
 
 // isDefault(id) / makeDefault(id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ。ADR 0359）。
 // onAddEnd: 追加のカードを閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す）
-export function setupClaudeAccounts({ cmd, openSettings, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
+export function setupClaudeAccounts({ cmd, openSettings, requests = createAccountRequestCache({ read: () => cmd('claudeAccounts') }), onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
   const panel = document.createElement('section');
   // 面の中の要素は面の中で探す。面はカードの枠へ移り、カードの描き直しで文書から外れることがある（そのときも例外で止めない）
   const $ = s => panel.querySelector(s);
   panel.className = 'mp-panel'; panel.id = 'claudeAccountsPanel'; panel.hidden = true;
   document.getElementById('agentControls').append(panel);
 
-  let accounts = [], loaded = null, envKey = false;
+  let accounts = [], envKey = false;
   let openId = '';                 // 開いているカード（追加のカードは draftId）
   let confirmId = '';              // 削除の確認を出しているカード
   let removing = '';               // 畳んで消えていくカード
@@ -63,9 +64,9 @@ export function setupClaudeAccounts({ cmd, openSettings, onChange = () => {}, is
 
   /** 一覧を取り直す。force でなければ前回の結果を使い回す */
   async function load(force = false) {
-    if (!loaded || force) loaded = cmd('claudeAccounts').then(r => { accounts = r.accounts ?? []; envKey = Boolean(r.envApiKey); return accounts; })
-      .catch(e => { loaded = null; throw e; });
-    return loaded;
+    const info = await requests.get(AGENT, { force });
+    if (info) { accounts = info.accounts ?? []; envKey = Boolean(info.envApiKey); }
+    return accounts;
   }
   const entries = () => {
     // 認可の途中でサーバーに登録されたアカウントは、追加のカードのまま見せる（別のカードに分かれて見えないように）
@@ -448,6 +449,6 @@ export function setupClaudeAccounts({ cmd, openSettings, onChange = () => {}, is
     agent: AGENT,
     /** open() が呼ばれた（カードの「接続」の面を開く合図。web/client.mjs が受ける） */
     onOpen(fn) { onOpen = fn; },
-    invalidate: () => { loaded = null; if (!panel.hidden) load(true).then(() => draw()).catch(() => {}); },
+    invalidate: () => { requests.invalidate(AGENT); if (!panel.hidden) load().then(() => draw()).catch(() => {}); },
   };
 }

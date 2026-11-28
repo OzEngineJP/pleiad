@@ -45,12 +45,17 @@ presents.push({
   reference: `visualize{"path":"${cwd}/late-chart.html","title":"late-chart"}`, by: "agent", content: "<!doctype html><html><body><h1>late-chart</h1></body></html>",
 });
 const info = { sessionId: ID, title: "History window", cwd, createdAt: start, lastModified: Date.parse(messages.at(-1).at) };
+const other = 'session-open-other';
+const otherInfo = { ...info, sessionId: other, title: 'Other conversation' };
 fs.writeFileSync(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
+fs.writeFileSync(path.join(dir, "conversations", `${other}.json`), JSON.stringify({ messages: [{ ...messages[0], text: 'Other conversation message' }] }));
 fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify({
   [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: `n-${ID}`, base: messages.length },
+  [other]: { segments: [{ backend: "fake", nativeId: `n-${other}` }], info: otherInfo, backend: "fake", nativeId: `n-${other}`, base: 1 },
 }));
 fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({
   [ID]: { backend: "fake", title: info.title, cwd, createdAt: info.createdAt, lastModified: info.lastModified },
+  [other]: { backend: "fake", title: otherInfo.title, cwd, createdAt: start, lastModified: info.lastModified - 1 },
 }));
 fs.writeFileSync(path.join(dir, "presents", `${ID}.jsonl`), presents.map(p => JSON.stringify(p)).join("\n") + "\n");
 fs.writeFileSync(path.join(dir, "fake-subagents.json"), JSON.stringify({

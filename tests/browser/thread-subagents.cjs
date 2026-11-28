@@ -3,9 +3,16 @@
 // 入力欄の上のチップ（子がいなければ出さない）・押すと bot ごとに子を並べる一覧・子の会話を開ける・作業ログの委譲カードが Chats と同じ形。
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (port 7438, token thread-subagents-test):
 //   AGENT_HOST_BACKENDS=fake AGENT_HOST_FAKE_USAGE=1 AGENT_HOST_WORKTREES=off AGENT_HOST_LOCALE=ja AGENT_HOST_TOKEN=thread-subagents-test AGENT_HOST_PORT=7438 AGENT_HOST_DATA=<一時の置き場> node core/server.mjs
+// 起動後に authLogin { backend: 'fake' } と completeSetup { backend: 'fake' } を送る（child-open-routes.mjs と同じ準備）。
 // Never run against live data. bot・チャンネル・スレッドは本物の操作（bots.create・channels.post ほか）で作り、fake の bot が ply_delegate を呼び、fake の子が走る。
 async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', capture = async () => {} } = {}) => {
   const results = [];
+  const watchedThreads = new Set();
+  page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
+    if (typeof payload !== 'string' || !payload.includes('"watchSession"')) return;
+    const { command, args } = JSON.parse(payload);
+    if (command === 'watchSession' && args.slot === 'thread' && args.threadId) watchedThreads.add(args.threadId);
+  }));
   const check = (ok, label, detail) => { if (!ok) throw Error(label + (detail === undefined ? '' : ' ' + JSON.stringify(detail))); results.push(label); };
   const sleep = (ms) => page.waitForTimeout(ms);
   const until = async (fn, label, ms = 40000) => {
@@ -43,11 +50,12 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
     });
   });
   await page.goto(url);
-  await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 4000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && document.getElementById('channelsView'));
+  await page.locator('html[data-agent-gate="off"]').waitFor();
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
 
   // ---- 準備: bot 2 体・チャンネル・スレッド（bot が fake の子を 3 つ委譲する。2 つは動いたまま、1 つは終わる）
+  await rpc('settings.set', { key: 'botEnabled', value: true });
   const bots = (await rpc('bots.list')).bots ?? [];
   const owl = bots.find((b) => b.name === 'Owl') ?? await rpc('bots.create', { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' });
   const lynx = bots.find((b) => b.name === 'Lynx') ?? await rpc('bots.create', { name: 'Lynx', icon: '🐺', backend: 'fake', persona: '負荷試験が得意' });
@@ -68,7 +76,9 @@ async (page, { url = 'http://127.0.0.1:7438/?token=thread-subagents-test', captu
   const open = async (id) => {
     await page.locator(`#chFeed .post[data-post-id="${id}"] .thread-summary`).click();
     await page.locator('#chThread .post').first().waitFor();
+    await until(() => watchedThreads.has(id), 'watch the opened thread');
     await sleep(2500);
+    await page.locator('#chThread .th-log').evaluate(log => { log.scrollTop = log.scrollHeight; });
   };
 
   // ================================================================ 子のいるスレッド

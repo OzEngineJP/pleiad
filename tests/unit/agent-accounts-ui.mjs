@@ -37,7 +37,8 @@ export default async function test(t) {
   globalThis.window = { open: () => { const popup = { location: { href: '' }, closed: 0, close() { this.closed++; } }; popups.push(popup); return popup; } };
   const { setupAgentAccounts, createAccountRequestCache, composerAccount } = await import('../../web/agent-accounts.mjs');
   const { paintAuthFailure } = await import('../../web/auth-expired.mjs');
-  const { vocabKey, vocabReady, defaultModelOf, modelsRequest, createEffortsLoader, createEffortsView } = await import('../../web/composer-vocab.mjs');
+  const { vocabKey, vocabReady, defaultModelOf, createEffortsLoader, createEffortsView } = await import('../../web/composer-vocab.mjs');
+  const { createSessionStore } = await import('../../web/session-store.mjs');
   const { t: tr } = i18n;
   const $ = id => nodes.get(id);
   const account = (id, name = id) => ({ id, name, hasCredential: false });
@@ -231,7 +232,8 @@ export default async function test(t) {
       const effortCmd = async (op, args) => { assert.equal(op, 'efforts'); effortReads.push(args); return { '': {} }; };
       const effortsLoader = createEffortsLoader({ cmd: effortCmd });
       const effortsView = createEffortsView({ loader: effortsLoader });
-      const sandbox = vm.createContext({ state, composerAccount, topbarVersion: 0, bootHold: null,
+      const sessionStore = createSessionStore({ cmd: effortCmd });
+      const sandbox = vm.createContext({ state, composerAccount, sessionStore, browserEmbedded: false, bootHold: null, document: globalThis.document,
         vocabKey, vocabReady, defaultModelOf, effortsLoader, effortsView, noEfforts: () => ({ '': {} }),
         justCreated: () => false, activeBackendId: () => 'codex',
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),
@@ -244,7 +246,7 @@ export default async function test(t) {
         loadAccounts: backend => { const response = deferred(); accountReads.push({ backend, ...response }); return response.promise; },
         compatEndpoints: { load: async () => [] }, connWarnings: { account: '', endpoint: '' }, connWarning: '',
       });
-      vm.runInContext(['draftView', 'endpointOf', 'composerSelection', 'paintConnWarning', 'syncEndpoint', 'syncAccount', 'vocabCwd', 'effortSelection', 'adoptEfforts', 'syncTopbar'].map(functionSource).join('\n'), sandbox);
+      vm.runInContext(['draftView', 'endpointOf', 'composerSelection', 'paintConnWarning', 'syncEndpoint', 'syncAccount', 'vocabCwd', 'effortSelection', 'adoptEfforts', 'syncTopbar', 'paintComposerHeader'].map(functionSource).join('\n'), sandbox);
       const old = sandbox.syncTopbar(); await tick();
       assert.equal(accountReads.length, 1);
       state.prefs.backends.codex.account = 'default-B';
@@ -256,25 +258,52 @@ export default async function test(t) {
       assert.equal(effortReads[1].account, 'default-B'); assert.equal(headers[1].account, 'default-B');
       check('real client synchronization uses the same effective account for header/models/efforts, discards stale account-list continuation');
 
-      const modelReads = [], modelState = { vocab: new Map() };
-      let refreshed = 0;
-      const vocabSandbox = vm.createContext({ state: modelState, createAccountRequestCache, createEffortsLoader, createEffortsView, modelsRequest,
+      const modelReads = [];
+      const store = createSessionStore({
         cmd: async (operation, args) => {
           if (operation === 'modes') return { ask: {} };
           assert.equal(operation, 'models'); const response = deferred(); modelReads.push({ args, ...response }); return response.promise;
-        }, syncTopbar: async () => { refreshed++; },
+        },
       });
-      const vocabStart = source.indexOf('async function readVocab');
-      const vocabEnd = source.indexOf('// ----------------------------------------------------------------', vocabStart);
-      vm.runInContext(source.slice(vocabStart, vocabEnd) + '\nglobalThis.vocabCaches = { vocabRequests };', vocabSandbox);
-      const older = vocabSandbox.loadVocab('codex', 'A'); await tick();
-      vocabSandbox.revalidateVocab('codex', 'A'); await tick();
+      const key = vocabKey({ backend: 'codex', account: 'A' });
+      const older = store.vocab.get(key); await tick();
+      const shared = store.refreshVocab('codex', 'A'); await tick();
+      assert.equal(modelReads.length, 1);
+      modelReads[0].resolve({ initial: {} });
+      await Promise.all([older, shared]);
+      const newer = store.refreshVocab('codex', 'A'); await tick();
+      const sameRefresh = store.refreshVocab('codex', 'A'); await tick();
+      assert.equal(modelReads.length, 2);
       modelReads[1].resolve({ latest: {} }); await tick();
-      modelReads[0].resolve({ obsolete: {} }); await older;
-      assert.deepEqual([...vocabSandbox.vocabCaches.vocabRequests.cache.values()].map(v => Object.keys(v.models)), [['latest']]);
-      assert.equal(Object.keys(modelState.vocab.get('codex').models)[0], 'latest'); assert.equal(refreshed, 1);
+      assert.deepEqual(Object.keys((await newer).models), ['latest']);
+      assert.deepEqual(Object.keys((await sameRefresh).models), ['latest']);
+      assert.deepEqual([...store.vocab.cache.values()].map(v => Object.keys(v.models)), [['latest']]);
       assert.ok(modelReads.every(r => r.args.account === 'A'));
-      check('real client model revalidation refreshes only the selected account catalog and rejects older late model results');
+      check('model revalidation is scoped to the selected account and joins concurrent model requests');
+    }
+    {
+      const asks = [];
+      const store = createSessionStore({ cmd: async (command, args) => { asks.push({ command, args }); return { git: true }; } });
+      const first = { sessionId: 'first', cwd: 'D:/first', backend: 'codex', mode: 'default' };
+      const second = { ...first, sessionId: 'second', cwd: 'D:/second' };
+      await Promise.all([store.worktree(first), store.worktree(first), store.worktree(second)]);
+      await store.worktree(first);
+      assert.deepEqual(asks.map(({ args }) => args), [first, second]);
+      store.invalidateWorktrees(args => args.cwd === first.cwd);
+      await Promise.all([store.worktree(first), store.worktree(second)]);
+      assert.deepEqual(asks.map(({ args }) => args), [first, second, first]);
+      check('worktree checks share in-flight and completed replies and invalidate only the affected directory');
+    }
+    {
+      const asks = [];
+      const store = createSessionStore({ browserEmbedded: true, cmd: async (command) => { asks.push(command); return {}; } });
+      await Promise.all([
+        store.worktree({ sessionId: 'example' }), store.taskTree('example'), store.tasks(['task-example']),
+        store.connections.claude.get('claude'), store.connections.accounts.get('codex'), store.connections.endpoints.get('all'),
+        store.usage.load('claude'), store.loadHistory({ sessionId: 'example' }, null, { window: true }),
+      ]);
+      assert.deepEqual(asks, ['loadSession']);
+      check('Pleiad Plus loads conversation history within its permitted commands');
     }
     {
       let opened = 0, signedIn = 0;

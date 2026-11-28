@@ -299,6 +299,8 @@ export function createUsageSource(cmd, { now = Date.now, setTimer = setTimeout, 
   }
   return {
     load, changed, resume,
+    ensure: backend => pending.get(backend)?.task ?? (accepted.has(backend) ? Promise.resolve(last.get(backend)) : load(backend)),
+    refreshKnown: backend => backend && (states.has(backend) || accepted.has(backend)) ? changed(backend) : Promise.resolve(),
     state: backend => states.get(backend) ?? { pending: false, failed: false },
     onState: listener => stateListeners.add(listener),
     dispose() { disposed = true; clearTimer(timer); },
