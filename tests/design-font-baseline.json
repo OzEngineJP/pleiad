@@ -1,9 +1,5 @@
 [
   "core/auth/oauth-page.mjs | .details | font-family: var(--font-mono)",
-  "core/auth/oauth-page.mjs | body | font-family: var(--font-sans)",
-  "core/remote/device-proxy.mjs | body | font: 14px/1.6 system-ui,sans-serif",
-  "mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/remote/DeviceProxy.kt | body | font: 16px/1.6 system-ui,sans-serif",
-  "mobile/ios/remote-core/Sources/PleiadRemote/DeviceProxy.swift | body | font: 16px/1.6 system-ui,sans-serif",
   "mobile/www/style.css | .mono | font-family: ui-monospace, Consolas, \"Roboto Mono\", monospace",
   "mobile/www/style.css | textarea | font: 16px/1.4 ui-monospace, Consolas, \"Roboto Mono\", monospace",
   "web/api-keys.css | .ak-k | font-family: var(--font-mono)",
@@ -88,7 +84,5 @@
   "web/tools.css | .tc-files .tc-main | font-family: var(--font-mono)",
   "web/tools.css | .tc-files | font: var(--fs-s)/1.7 var(--font-mono)",
   "web/tools.css | .tc-kv .v | font-family: var(--font-mono)",
-  "web/visualize-document.mjs | body | font: 14px/1.5 var(--font-sans)",
-  "web/voice.css | .vc-debug | font: var(--fs-xs) var(--font-mono)",
   "web/worktree.css | .wt-files | font: var(--fs-xs)/1.7 var(--font-mono)"
 ]

@@ -19,8 +19,10 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-// 画面の用途を確認するまで、調査前からあった宣言を値まで記録する。別の宣言は追加しない。
-const FONT_BASELINE = JSON.parse(readFileSync(new URL('./design-font-baseline.json', import.meta.url), 'utf8'));
+// 機械の文字列として許可する既存の書体指定を宣言単位で固定する。
+const MACHINE_STRING_FONTS = JSON.parse(readFileSync(new URL('./design-font-baseline.json', import.meta.url), 'utf8'));
+const DEFAULT_UI_FONT = readFileSync(new URL('../packages/design-tokens/tokens.css', import.meta.url), 'utf8')
+  .match(/^\s*--font:\s*([^;]+);/m)[1].trim();
 
 /* -------------------- しきい値。ここを動かすと判定が変わるので理由を残す -------------------- */
 /* 面の彩度。旧 style.css の札の面は C≈0.026–0.029、新デザインの面は C≈0.005–0.014。
@@ -591,7 +593,7 @@ function findLiterals(value) {
 }
 
 /* ==================== 書体（font-family） ====================
-   既定以外の書体は、コードそのものを描くセレクターだけに許す。 */
+   既定以外の書体はコード表示と、機械の文字列として許可した既存の宣言に限る。 */
 const FONT_CODE = {
   'web/style.css': ['code', '.src-body', '.m.user.cmd .cmd-text', '.m.user.cmd .cmd-fold>summary .first', '.m.user.cmd .cmd-out', '.md-b.md-code',
     ':is(#prompt,#thPrompt,#wkPrompt) code', '.cbox.shell :is(#prompt,#thPrompt,#wkPrompt)'],
@@ -614,13 +616,16 @@ function uiFont(prop, value) {
   return parts.length > 1 && parts[parts.length - 1] === 'var(--font)';
 }
 function fontViolations(rules, observed = new Set()) {
-  const baseline = new Set(FONT_BASELINE);
+  const machineStrings = new Set(MACHINE_STRING_FONTS);
   const out = [];
   for (const rule of rules) for (const declaration of rule.decls) {
     const { line, value } = declaration;
     const prop = declaration.prop.toLowerCase();
     if (declaration.prop === '--font') {
-      if (!['web/tokens.css', 'mobile/www/tokens.css'].includes(relativeFile(rule.file))) {
+      const file = relativeFile(rule.file);
+      const standalone = FONT_PAGES.includes(file) || file === 'web/visualize-document.mjs';
+      const matchesSharedFont = standalone && rule.selector === ':root' && value === DEFAULT_UI_FONT;
+      if (!matchesSharedFont && !['web/tokens.css', 'mobile/www/tokens.css'].includes(file)) {
         out.push(fontIssue(rule.file, line, `${rule.selector} { --font: ${value} }`));
       }
       continue;
@@ -635,7 +640,7 @@ function fontViolations(rules, observed = new Set()) {
       continue;
     }
     const key = `${target} | ${prop}: ${value}`;
-    if (baseline.delete(key)) {
+    if (machineStrings.delete(key)) {
       observed.add(key);
       continue;
     }
@@ -687,7 +692,7 @@ export function lintFonts(files) {
   const observed = new Set();
   const violations = [...fontViolations(cssRules(files), observed), ...fontSourceViolations(files)];
   const allowed = Object.entries(FONT_CODE).flatMap(([file, selectors]) => selectors.map(s => `${file} | ${s}`));
-  const unused = [...allowed, ...FONT_BASELINE].filter(key => !observed.has(key));
+  const unused = [...allowed, ...MACHINE_STRING_FONTS].filter(key => !observed.has(key));
   return { violations, unused };
 }
 
@@ -757,7 +762,10 @@ export function selftest(log = console.log) {
       [{ name: 'web/sample.html', text: '<div class="font-mono"></div>\n<div style=\'font-family: serif\'></div>' },
        { name: 'web/sample.mjs', text: 'node.style.fontFamily = "Arial";\nnode.style.fontFamily = "var(--font)";\nconst css = `body{font:14px serif}`;' }], {},
       V => V.filter(v => v.rule === 'font-family').map(v => `${v.file}:${v.line}`).sort().join(',') === 'web/sample.html:1,web/sample.html:2,web/sample.mjs:1,web/sample.mjs:3'],
-    ['用途の判断を保留した既存の指定があっても、同じ指定の追加や別の値を落とす',
+    ['独立ページに埋め込む --font は共通トークンと同じ値だけを許す',
+      [{ name: 'web/visualize-document.mjs', text: '<style>:root{--font:' + DEFAULT_UI_FONT + '}\nbody{font:14px/1.5 var(--font)}\n:root{--font:serif}</style>' }], {},
+      V => V.filter(v => v.rule === 'font-family').map(v => v.line).join(',') === '3'],
+    ['機械の文字列として許可した宣言でも、同じ宣言の重複や別の書体を落とす',
       [{ name: 'web/style.css', text: '.cw-host{font-family:var(--font-mono)}\n.cw-host{font-family:var(--font-mono)}\n.cw-host{font-family:serif}' }], {},
       V => V.filter(v => v.rule === 'font-family').map(v => v.line).join(',') === '2,3'],
   ];

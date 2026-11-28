@@ -51,6 +51,6 @@ export default function (t) {
     ...FONT_PAGES.map((file) => path.join(ROOT, file))]);
   const { violations, unused } = lintFonts(ui);
   for (const v of violations.slice(0, 30)) t.note(`${path.relative(ROOT, v.file)}:${v.line}  [${v.rule}]  ${v.message}`);
-  t.ok("UI が既定の書体を使う（別の書体はコード表示だけ）", violations.length === 0, `${violations.length} 件`);
-  t.ok("書体の許可と保留の一覧に、使われなくなった項目が無い", unused.length === 0, unused.join(", "));
+  t.ok("UI が既定の書体を使う（例外はコード表示と機械の文字列）", violations.length === 0, `${violations.length} 件`);
+  t.ok("書体の許可一覧に、使われなくなった項目が無い", unused.length === 0, unused.join(", "));
 }
