@@ -120,5 +120,5 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
       show('stopped');
     }
   });
-  window.parent.postMessage({ type: 'pleiad:loader' }, origin);
+  window.parent.postMessage({ type: 'pleiad:loader', canClearBundles: true }, origin);
 }

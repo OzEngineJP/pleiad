@@ -172,7 +172,7 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
       worker.terminate();
       for (const finish of proofs.values()) finish({ error: true });
       proofs.clear();
-      if (invalidate) await clearBrowserHostCache({ hostOrigin, account, hostId });
+      if (invalidate) return clearBrowserHostCache({ hostOrigin, account, hostId });
     },
   };
 }
@@ -186,18 +186,21 @@ export function clearBrowserHostCache({ hostOrigin, account, hostId, workspace }
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.hidden = true;
-    function finish(error) {
+    function finish(error, cleared) {
       clearTimeout(timer);
       window.removeEventListener('message', bind);
       frame.remove();
       if (error) reject(error);
-      else resolve();
+      else resolve(cleared);
     }
     const timer = setTimeout(() => finish(new Error('host cache removal timed out')), 10_000);
     function bind(event) {
       if (event.origin !== origin || event.source !== frame.contentWindow) return;
-      if (event.data?.type === 'pleiad:loader') event.source.postMessage({ type: 'pleiad:clear-bundles', host, workspace }, origin);
-      if (event.data?.type === 'pleiad:bundles-cleared') finish(event.data.ok ? null : new Error('host cache removal failed'));
+      if (event.data?.type === 'pleiad:loader') {
+        if (!event.data.canClearBundles) finish(null, false);
+        else event.source.postMessage({ type: 'pleiad:clear-bundles', host, workspace }, origin);
+      }
+      if (event.data?.type === 'pleiad:bundles-cleared') finish(event.data.ok ? null : new Error('host cache removal failed'), true);
     }
     window.addEventListener('message', bind);
     frame.src = new URL(LOADER_PATH, origin).href;
