@@ -850,6 +850,14 @@
       "cliSetup": {
         "summary": "Return how to start pleiad mcp from an outside AI (the MCP config JSON and the claude mcp add command)."
       },
+      "cpuProfile": {
+        "summary": "Start a host CPU profile or check its result by profile ID. Sampling adds a small load to the host.",
+        "seconds": "Seconds to sample, from 1 to 300. Defaults to 60.",
+        "profileId": "Profile ID to check. Omit the duration when checking a result.",
+        "chooseInput": "Specify either the profile ID or the duration.",
+        "unknown": "No result is available for this profile ID.",
+        "busy": "A host CPU profile is already running."
+      },
       "reportSlow": {
         "summary": "Append client-side slow-command and submit-wait diagnostic entries to the server log.",
         "entries": "Diagnostic entries to append.",
