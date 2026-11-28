@@ -24,7 +24,7 @@ const SNAPSHOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '
 
 // T4: ply_control が毎ターン文脈に載せる文（指示 + tools/list。直に出すツール・list_ops・call_op の定義）の上限。ja・en それぞれ。上限を変えるのは ADR の範囲（docs/design.md「操作の一覧」）
 const CONTROL_TOKEN_LIMIT = 1800;
-const ERROR_CODES = ['NOT_FOUND', 'HOST_SCREEN_ONLY', 'INVALID', 'READ_ONLY_MODE', 'NEEDS_UI', 'NEEDS_APPROVAL', 'INVALID_RISK', 'INVALID_PRINCIPAL', 'SESSION_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'CHANNEL_NOT_FOUND', 'POST_NOT_FOUND', 'NOT_YOUR_POST', 'CHANNEL_NAME_TAKEN', 'CHANNEL_ARCHIVED', 'SETTING_NOT_FOUND', 'TASK_NOT_FOUND', 'SETTING_READ_ONLY', 'MASKED', 'DENIED', 'STALE', 'sessionRequired', 'badCursor', 'BOT_NOT_FOUND', 'BOT_NAME_TAKEN', 'BOT_SEND_DISABLED', 'BOT_SEND_TARGET', 'MEMORY_SOURCE', 'MEMORY_REJECTED', 'MEMORY_NOT_FOUND'];
+const ERROR_CODES = ['NOT_FOUND', 'HOST_SCREEN_ONLY', 'INVALID', 'READ_ONLY_MODE', 'NEEDS_UI', 'NEEDS_APPROVAL', 'INVALID_RISK', 'INVALID_PRINCIPAL', 'SESSION_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'CHANNEL_NOT_FOUND', 'POST_NOT_FOUND', 'NOT_YOUR_POST', 'CHANNEL_NAME_TAKEN', 'CHANNEL_ARCHIVED', 'SETTING_NOT_FOUND', 'TASK_NOT_FOUND', 'SETTING_READ_ONLY', 'MASKED', 'DENIED', 'STALE', 'sessionRequired', 'badCursor', 'BOT_NOT_FOUND', 'BOT_NAME_TAKEN', 'BOT_SEND_DISABLED', 'MEMORY_SOURCE', 'MEMORY_REJECTED', 'MEMORY_NOT_FOUND'];
 const CONTROL_KEYS = ['instructions', 'listOps', 'listOpsId', 'listOpsPrefix', 'callOp', 'callOpOp', 'callOpArgs'];
 
 const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 12);
@@ -279,7 +279,7 @@ export default async function (t) {
       threads: { get: async () => ({ sessions: { b_1: 's1' } }) },
     },
     bots: { get: async ({ botId }) => ({ id: botId, name: 'Owl', icon: '🦉', pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' } }), overview: async ({ botId } = {}) => [{ id: botId ?? 'b_1', name: 'Owl', icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default',
-      folders: [], sendToOthers: true, sendTargets: [], pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', dmSessionId: null, createdAt: 0, updatedAt: 0,
+      folders: [], sendToOthers: true, pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', dmSessionId: null, createdAt: 0, updatedAt: 0,
       state: 'idle', ...secret }] },   // S2
     memory: {       // S3
       list: async () => [{ id: 'm_x', layer: 'user', text: 'PR は小さく', sources: [], at: 1, updatedAt: 1, by: { kind: 'human' }, ...secret }],

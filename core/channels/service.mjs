@@ -8,7 +8,6 @@
 //     posted(post, channel, extra) … 投稿を保存した後（待たない）。誰を起こすかは S4（dispatch.onPosted）が決める。extra は post の hold・origin
 //                                    （hold があれば「承認の要る宛先を ops が決め済み」＝ checked。hold に入れた bot は起こさない）。
 //                                    botPost が返したターンの投稿に返事を入れたときも呼ぶ（extra.filled: true）
-//     edited(post, channel)     … 人の本文の編集後。送れる会話の参照を解決する（bot は起こさない）
 //     removed(post, channel)    … 投稿の削除後。エピソード要約を更新する（bot は起こさない）
 //     reacted(post, channel, { emoji, on, by }) … リアクションを付けた・外した後（待たない）。bot の投稿なら、その bot へ渡すか・起こすかを S4（dispatch.onReacted）が決める
 //     stopThread(args, author)    … [止める]（待つ。投げたら stopThread も投げる）。走っているターンを止めるのは S4（dispatch.stopThread）
@@ -656,7 +655,6 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (typeof failure === 'string' && post.turn) op.failure = failure.slice(0, FAILURE_MAX);
       const saved = await store.append(channelId, op);
       emitEdit(channelId, saved);
-      if (text !== undefined && saved.author.kind === 'human') await hooks.edited?.(clone(saved), clone(await need(channelId)));
       return saved;
     },
     /** 投稿を取り下げる（送り直し。channels.resend）。出来事は op 'withdraw'（画面は消す） */

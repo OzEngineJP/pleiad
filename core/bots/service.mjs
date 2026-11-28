@@ -14,7 +14,7 @@
 //   list(): Promise<Bot[]>・get({ botId }): Promise<Bot|null>
 //   byName(name): Promise<Bot|null>               … @ の解析（core/channels/mentions.mjs）が使う。名前はチャンネルを通して一意（NFKC・大小を区別しない）
 //   create({ name, icon?, persona?, backend?, model?, effort? }, author): Promise<Bot>
-//   update({ botId, name?, icon?, persona?, backend?, model?, effort?, folders?, sendToOthers?, sendTargets?, pulse? }, author): Promise<Bot>
+//   update({ botId, name?, icon?, persona?, backend?, model?, effort?, folders?, sendToOthers?, pulse? }, author): Promise<Bot>
 //                                                 … フォルダー・送る先を広げる向き・心拍を入れる／間隔を縮める向きは ops が guarded にする（riskOf。planUpdate().loosens）。
 //                                                   pulse は渡した欄だけ変わる（{ on?, everyMin?, backend?, model?, channelId? }。ADR 0126）
 //   planUpdate(input): Promise<{ bot, next, loosens, rows }>   … update の検査と、承認カードに出す前後。riskOf・confirm・update が同じ結果を使う
@@ -46,9 +46,8 @@ import { newId } from '../channels/types.mjs';
 import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
 import { parseCandidate } from '../delegation-routing.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
-import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, FOLDERS_MAX, SEND_TARGETS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
+import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
 import { createBotSessions, defaultMode, botTurnSetup, botInstructions } from './sessions.mjs';
-import { referencedSessions, shownTo } from './send-targets.mjs';
 import { looserThanDefault } from './approval.mjs';
 import { agentT } from '../i18n.mjs';
 
@@ -256,7 +255,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         const t = now();
         const bot = await store.put({
           id: newId('bot', t), plain: true, name: 'Agent', icon: '✦', iconImage: '', persona: '', backend: backendId, model: '', effort: '', account: '', endpoint: '',
-          mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true, sendTargets: [],
+          mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true,
           dmChannelId: '', dmSessionId: null, createdAt: t, updatedAt: t,
         });
         send({ type: 'botsChanged', bot });
@@ -269,32 +268,6 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     async get({ botId }) { return store.get(botId); },
     async byName(name) { return store.byName(name); },
 
-    /** Trusted host path only; ops callers change the effective list through bots.update. */
-    async addSendTargets({ botId, sessionIds, source }) {
-      requireStore();
-      const current = getBot(botId);
-      const fresh = sessionIds.filter((id) => !Object.hasOwn(current.sendTargetSources ?? {}, id) && !current.sendTargets.includes(id));
-      if (!fresh.length || current.sendTargets.length >= SEND_TARGETS_MAX) return current;
-      const bot = await store.update(botId, (b) => {
-        const sendTargets = [...b.sendTargets], sendTargetSources = { ...b.sendTargetSources };
-        for (const id of fresh) {
-          if (Object.hasOwn(sendTargetSources, id) || sendTargets.includes(id) || sendTargets.length >= SEND_TARGETS_MAX) continue;
-          sendTargets.push(id); sendTargetSources[id] = source;
-        }
-        return { ...b, sendTargets, sendTargetSources, updatedAt: now() };
-      });
-      send({ type: 'botsChanged', bot });
-      return bot;
-    },
-
-    async noteShown(post, channel) {
-      const recipients = await shownTo(post, channel, channels);
-      if (!recipients.length || !host?.store?.getAll) return;
-      const rows = Object.entries(await host.store.getAll()).map(([id, row]) => ({ ...row, id }));
-      const sessionIds = referencedSessions(post.text, rows);
-      if (!sessionIds.length) return;
-      for (const botId of recipients) if (store.get(botId)) await service.addSendTargets({ botId, sessionIds, source: 'shown' });
-    },
     modesOf,
     /** 指示（人格）が会話の始めにしか効かないエージェントか（traits.instructionsAtStart。core/bots/dispatch.mjs が人格を渡し直す） */
     instructionsAtStart: (id) => Boolean(backendOf(id)?.traits?.instructionsAtStart),
@@ -338,7 +311,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         await host?.botEnablement?.requireEnabled();
         bot = await store.put({
           id, name, icon, iconImage, persona, color, backend: backendId, model: input?.model ?? '', effort: input?.effort ?? '', account: '', endpoint: '',
-          mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true, sendTargets: [],
+          mode: backend ? defaultMode(backend.modes()) : '', folders: [], sendToOthers: true,
           dmChannelId: '', dmSessionId: null, createdAt: t, updatedAt: t,
         });
       } catch (e) { await removeIcon(iconImage); throw e; }
@@ -419,13 +392,6 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         if (input.sendToOthers === true) reasons.push('sendToOthers');
         row('sendToOthers', String(bot.sendToOthers), String(next.sendToOthers));
       }
-      if (input.sendTargets !== undefined) {
-        const targets = [...new Set(input.sendTargets)].slice(0, SEND_TARGETS_MAX);
-        if (input.sendTargets.length > SEND_TARGETS_MAX) throw invalid(`sendTargets: at most ${SEND_TARGETS_MAX}`);
-        next.sendTargets = targets;
-        if (targets.some((id) => !bot.sendTargets.includes(id))) reasons.push('sendTargets');
-        if (targets.join() !== bot.sendTargets.join()) row('sendTargets', bot.sendTargets.join(', ') || '-', targets.join(', ') || '-');
-      }
       if (input.pulse !== undefined) {
         const p = input.pulse && typeof input.pulse === 'object' && !Array.isArray(input.pulse) ? input.pulse : null;
         if (!p) throw invalid('pulse: object');
@@ -447,7 +413,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
         bot, next, rows, reasons, loosens: reasons.length > 0, changed: rows.length > 0,
         // 受領証の元（承認のあとに読み直して、承認した変更と同じか確かめる）
         before: { name: bot.name, icon: bot.icon, iconImage: bot.iconImage, persona: bot.persona, color: bot.color, backend: bot.backend, model: bot.model, effort: bot.effort, mode: bot.mode, account: bot.account, endpoint: bot.endpoint,
-          folders: bot.folders, sendToOthers: bot.sendToOthers, sendTargets: bot.sendTargets, pulse: bot.pulse },
+          folders: bot.folders, sendToOthers: bot.sendToOthers, pulse: bot.pulse },
       };
     },
 
@@ -461,12 +427,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       if (Object.hasOwn(patch, 'iconImage') && patch.iconImage) patch.iconImage = await makeIcon(patch.iconImage, plan.bot.id);
       let bot;
       try { bot = await store.update(plan.bot.id, (b) => {
-        const sendTargetSources = { ...b.sendTargetSources };
-        if (input.sendTargets !== undefined) {
-          for (const id of b.sendTargets) sendTargetSources[id] ??= 'manual';
-          for (const id of input.sendTargets) if (!b.sendTargets.includes(id)) sendTargetSources[id] = 'manual';
-        }
-        return updateBotRouting(b, { ...patch, sendTargetSources, updatedAt: now() });
+        return updateBotRouting(b, { ...patch, updatedAt: now() });
       }); } catch (e) { if (patch.iconImage && patch.iconImage !== oldIcon) await removeIcon(patch.iconImage); throw e; }
       if (bot.iconImage !== oldIcon) await removeIcon(oldIcon);
       send({ type: 'botsChanged', bot });
@@ -581,9 +542,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       const states = host?.runtime ? await stateByBot() : new Map();
       // restingUntil: 使用量の上限で休憩中なら解除の時刻（ms）。画面は作業中・あなた待ちを優先し、それ以外を「休憩中」と出す（ADR 0119）
       return Promise.all(bots.map(async (bot) => ({ ...bot, state: states.get(bot.id) ?? 'idle', restingUntil: host?.restingUntil?.(bot) ?? null,
-        ...(botId ? { deletion: await service.deletionInfo({ botId }) } : {}),
-        sendTargetDetails: await Promise.all(bot.sendTargets.map(async (sessionId) => ({ sessionId,
-          title: (await host?.store?.get?.(sessionId))?.title || sessionId, source: bot.sendTargetSources?.[sessionId] ?? 'manual' }))) })));
+        ...(botId ? { deletion: await service.deletionInfo({ botId }) } : {}) })));
     },
 
     async deletionInfo({ botId }) {
@@ -647,7 +606,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
     },
     instructions: botInstructions,
   };
-  for (const name of ['update', 'setMode', 'setAccount', 'setRouting', 'addSendTargets']) {
+  for (const name of ['update', 'setMode', 'setAccount', 'setRouting']) {
     if (!service[name]) continue;
     const fn = service[name];
     service[name] = (args, ...rest) => withActivity(args.botId, () => fn(args, ...rest));

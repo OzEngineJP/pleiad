@@ -130,6 +130,7 @@ async page => {
   await slider.press('Escape');
   const sw = page.locator('#botSendSwitch');
   check(await sw.isVisible() && await sw.getAttribute('aria-checked') === 'true', '他の会話に送るは既定で ON');
+  check(await page.getByText('送れる会話', { exact: true }).count() === 0, '他の会話に送る設定に宛先一覧は出ない');
   await sw.click();
   await waitBot('Owl2', b => b.sendToOthers === false, '他の会話に送るを切ると保存される');
   await page.waitForFunction(() => document.querySelector('#botSendSwitch')?.getAttribute('aria-checked') === 'false');

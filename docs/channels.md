@@ -99,7 +99,7 @@ id は `<領域>.<動詞>`（ドットは 1 つ）。human-only は承認モー�
 | `channels.stopThread` | write・`modeGate: false` | `stopped.by` に止めた主体を残す。bot が自分のスレッドから流れへ `@` を書いて起こした先のスレッド（`ThreadState.origin` で結ばれたもの。孫も）も止める |
 | `bots.list` / `get` | read | `state`・`account`（bot のエージェントのアカウントの id。`''` = CLI のログイン。名前は画面が登録の一覧から引く）と `endpoint`（互換の接続先の id。`''` = 公式）を付ける |
 | `bots.create` | write（AI は `riskOf` で guarded） | `{ name, icon?, iconImage?, persona?, backend?, model?, effort?, reason? }`。`iconImage` は元画像のパス。backend の既定のモード（作業場所に書けて毎回聞く、いちばん弱いもの。無ければ語彙の先頭。agy は作業場所に限るモードが無いので先頭の `default`（都度確認））・フォルダーなし・DM のチャンネルを作る。AI が作るときの承認カードに、**作られる承認モードの行**を出し、弱くない（範囲・自律が `workspace`・`ask` より上の）モードなら `loosens` |
-| `bots.update` | write（範囲を広げる向き・心拍を入れる／間隔を縮める向き（`pulse`）・AI が人格か画像アイコンを変えるのは `riskOf` で guarded） | 名前・絵文字の `icon`・画像の `iconImage`（元画像のパス。`null` で画像を外して絵文字に戻す）・人格（AI が変えるのは bot 自身の人格も承認。外から来た文に押された bot が自分の人格を書き換える足場を作らない）・backend（次の新しい会話から。モデル・エフォートは既定に戻り、承認モードは同じ id があれば保つ）・モデル・エフォート・`folders`（置き換え）・`sendToOthers`・`sendTargets`（置き換え）。広げる向き = フォルダーを足す・`ro` を `rw` にする・送る先を足す・`sendToOthers` を ON にする・承認モードが強くなる backend へ変える |
+| `bots.update` | write（範囲を広げる向き・心拍を入れる／間隔を縮める向き（`pulse`）・AI が人格か画像アイコンを変えるのは `riskOf` で guarded） | 名前・絵文字の `icon`・画像の `iconImage`（元画像のパス。`null` で画像を外して絵文字に戻す）・人格（AI が変えるのは bot 自身の人格も承認。外から来た文に押された bot が自分の人格を書き換える足場を作らない）・backend（次の新しい会話から。モデル・エフォートは既定に戻り、承認モードは同じ id があれば保つ）・モデル・エフォート・`folders`（置き換え）・`sendToOthers`。広げる向き = フォルダーを足す・`ro` を `rw` にする・`sendToOthers` を ON にする・承認モードが強くなる backend へ変える |
 | `bots.setMode` | human-only | 承認モード（`mode`）だけ |
 | `bots.setAccount` | human-only・画面だけ（MCP・CLI の口なし） | `{ botId, account, endpoint? }` → `bots.get` と同じ形。bot の接続先（アカウントは `account`、`''` = CLI のログイン。互換の接続先は `endpoint`、`''` = 公式）だけ。`endpoint` を渡さなければ今のまま。そのエージェントに登録の無い id・使えない（ログインの無い）アカウント・互換を持てないエージェントへの `endpoint` は `INVALID`。接続先を変えるとモデルとエフォートは既定（`''`）へ戻る。`bots.update` では変わらない。[ADR 0224](adr/0224-bot-account.md)・[ADR 0359](adr/0359-connections-unify.md) |
 | `bots.delete` | guarded | 専用記憶・活動メモ・予約を消し、ルーティンは一時停止。会話本文は閲覧用として一時チャットに保持し、DM は archive。実行・承認待ち・通常投稿の配送待ちは拒否（承認済み 2026-11-06、[ADR 0293](adr/0293-bot-deletion-readonly.md)） |
@@ -125,23 +125,13 @@ id は `<領域>.<動詞>`（ドットは 1 つ）。human-only は承認モー�
 | `routines.pause` | write | 狭める向き |
 | `routines.resume` / `run` / `delete` | guarded | `run` は `{ routineId, dryRun? }`（一時停止中でも手では走らせられる。`dryRun` でも承認。`dryRun` は走り終えるまで待って `state`・`summary?` を返す）。`delete` は消す操作で、実行の履歴のスレッドは残る |
 | `routines.rotateSecret` | human-only | `{ routineId }` → `{ secret }`。保存済みの webhook の秘密を作り直し、新しい値を人の画面へ一度だけ返す。AI・CLI へは出さない |
-| `sessions.send` | write（宛先が強いと guarded） | 定義は `core/ops/conversations.mjs`（[ADR 0104](adr/0104-send-to-another-conversation.md)）。主体が bot に束縛された会話のときだけ、強さの比べ方の後で `sendToOthers`・`sendTargets` を追加で確かめ、送り手の `sentBy` に bot の `name`・`icon` を足す（[ADR 0114](adr/0114-send-on-your-behalf.md)） |
+| `sessions.send` | write（宛先が強いと guarded） | 定義は `core/ops/conversations.mjs`（[ADR 0104](adr/0104-send-to-another-conversation.md)）。主体が bot に束縛された会話のときだけ、強さの比べ方の後で `sendToOthers` を追加で確かめ、送り手の `sentBy` に bot の `name`・`icon` を足す（[ADR 0114](adr/0114-send-on-your-behalf.md)） |
 
 記憶のサービス（`createMemoryService`）の `turnContext({ bot, session, sessionId?, incomingText, now?, locale? })` は `{ notes, memRev, delivered, snapshotDue }` を返す。dispatch は返りを sidecar の `bot.memRev`・`bot.delivered`・`bot.snapshotDue` に書き戻す（`snapshotDue` は核の写しを渡したら false）。`sessionId` を渡すと、その会話が自分で書いた記憶（履歴に tool の結果がある）を差分で繰り返さない。途中送信（steer）では呼ばない。失敗の code は `MEMORY_SOURCE`・`MEMORY_REJECTED`・`MEMORY_NOT_FOUND`、理由は辞書 `agent:memory.reason.*`。索引は `node:sqlite` を読み込めない・壊れているときはメモリ上の走査に切り替わる（`AGENT_HOST_MEMORY_NO_SQLITE=1` で読み込めない状態を作れる）。核の写しは段で選ぶ。`tier` の無い既存の記憶は従来どおり層ごとの目安（1200 トークン）の中で、**強さ（下の「記憶の強さ」）の強い順**に入れる。段の付いた記憶は `always` を 6000 トークンまで、今の作業場所（会話の cwd の git 本体）の `workspace` を 3000 トークンまで入れ、`archive` は入れない。入りきらないときは人が書いた・直したもの → 止めたもの → 新しく更新した順に残し、入らなかった件数を段ごとに `memory.coreFit` へ返す。写しの中は種類の順に並べ、行の頭に種類を書く（`- [約束] …`）。`log.jsonl` の追記は、最後の行が改行で終わっていなければ先に改行を足す（壊れた最後の行の後ろに次の記録をつなげて失わない。チャンネルの `.jsonl` と同じ）。同じ文の同時の書き込みは `store.add` の直列化の中でも重複を確かめる。出どころの検査が効くのは `memory.write` を通る書き込みだけで、データ置き場の `memory/*.md` をファイルとして直接書ける bot（全部自動のモード）には効かない（`sync` が「人の変更」として記録する。[ADR 0110](adr/0110-bot-memory.md)）。
 
 ## bot が別の会話へ送る
 
-`sessions.send` は既存の自己送信・委譲の親子・連鎖・頻度の検査と宛先の承認の強さの比較を先に行い、主体の会話が bot に束縛されているときだけ `sendToOthers` と `sendTargets` を検査する。承認カードの前と送信直前の両方で検査し、OFF（削除済みの bot を含む）は `BOT_SEND_DISABLED`、一覧にない宛先は `BOT_SEND_TARGET` と辞書の文で断り、既存の `opRefused` の記録に残す。宛先が強いときの承認は省かない。
-
-送れる会話の正本は `Bot.sendTargets`（最大 100 件）。自動追加も `bots.update { sendTargets }` による置き換えも同じ一覧を使う。
-
-- 人の投稿・編集の本文にある会話 ID（リンク内も含む）か、一意な題を `「…」`・`『…』`・二重引用符・バッククォートで囲んだ名指しを解決する。ID は部分一致せず、同名の会話は題から選ばない。曖昧な自然文を AI に解釈させて許可を広げることはしない。
-- チャンネルの流れと DM はその場のメンバー、スレッドは参加中の bot、および本文で @ した bot へ追加する。bot・ほかの AI・webhook 由来の投稿は根拠にしない。過去の投稿全体の遡及走査は行わない。
-- bot に束縛された会話が `sessions.new`・`sessions.fork` で作った会話を追加する。委譲の親子への送信は引き続き既存の検査で断る。
-- 任意の保存欄 `sendTargetSources` は会話 ID ごとの `shown`・`created`・`manual`。外した先の出どころも残し、再提示や再起動で自動復活させない。戻すには `bots.update` で明示して追加する。設定を AI が広げるときは既存の guarded。
-- `BotService.addSendTargets({ botId, sessionIds, source })` と `noteShown(post, channel)` はホスト内部の口。操作の入力から出どころを指定することはできない。
-
-`bots.list/get/create/update/setMode/setAccount` の返りに任意の `sendTargetDetails: { sessionId, title, source }[]` を足す。bot ページは「他の会話に送る」の下に題・出どころ・［外す］を出し、題を押すと会話を開く。OFF でも一覧は保つ。［外す］は `bots.update` を通る。
+「他の会話に送る」が ON の bot は別の会話を宛先に指定できる。`sessions.send` は既存の自己送信・委譲の親子・連鎖・件数の上限と宛先の承認モードの比較を行う。主体が bot の会話のときは、承認カードの前と送信直前にスイッチを確かめる。OFF または削除済みの bot の場合は `BOT_SEND_DISABLED` で断り、送り手の変更の記録に理由を残す（[ADR 0114](adr/0114-send-on-your-behalf.md)）。
 
 送り手は既存の `sentBy` に `botId`・`name`・`icon` を足し、流れと履歴の両方で「🦉 Owl があなたの代わりに送信」と出す。保存は既存の `relayed` で、別の記録や送信経路は作らない。
 
