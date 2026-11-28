@@ -134,6 +134,7 @@ try {
     await screenshot(page, 'impl-conversation-' + width + '-' + theme);
     if (width === 1280 && theme === 'light') {
       await add.click();
+      assert.equal(await option('Plus に新しいボードを作る').count(), 0);
       await option('Plus のボード').click();
       await panel.getByText('Plus にログインしてください。').waitFor();
       await screenshot(page, 'impl-plus-sign-in-1280-light');
@@ -196,7 +197,9 @@ try {
     await until(async () => await recents.count() === 3 && (await recents.first().innerText()).startsWith(title), 'recent order');
     assert.deepEqual((await recents.allInnerTexts()).map(line => line.split('\n')[0]), [title, '今週の確認', 'リリース準備']);
     const menu = panel.locator('.td-tab-options > button');
-    assert.deepEqual(await menu.allTextContents(), ['新規 ToDo リスト', '既存の ToDo リスト', 'Plus のボード']);
+    assert.deepEqual(await menu.allTextContents(), [
+      '新規 ToDo リスト', '既存の ToDo リスト', 'Plus のボード', 'Plus に新しいボードを作る',
+    ]);
     await screenshot(page, 'impl-picker-' + width + '-' + theme);
     await page.keyboard.press('Escape');
     assert.equal(await add.evaluate(el => el === document.activeElement), true);
@@ -265,6 +268,67 @@ try {
       await restoredBoard.click();
       await reopened.locator('.td-board-group').first().waitFor();
     }
+    const catalogPath = '/v1/todo-boards';
+    const catalog = plus.state.proxy[catalogPath];
+    const primary = { tenantId, workspaceId, workspaceName: 'Design Team' };
+    const second = { tenantId: uuid(20), workspaceId: uuid(21), workspaceName: 'Product Team' };
+    const multiTarget = width === 360;
+    const location = multiTarget ? second : primary;
+    const targets = multiTarget ? [primary, second] : [primary];
+    const targetsPath = catalogPath + '/targets';
+    const name = '公開前チェック';
+    const newBoard = { ...location, databaseId: uuid(22), viewId: uuid(23), title: name, viewName };
+    const newPath = catalogPath + '/' + [location.tenantId, location.workspaceId, newBoard.databaseId, newBoard.viewId].join('/');
+    let failCreate = width === 1280 && theme === 'light';
+    const submitted = [];
+    plus.state.proxy[catalogPath] = (req, body) => {
+      if (req.method === 'GET') return catalog;
+      submitted.push(JSON.parse(body));
+      if (failCreate) return { status: 403, body: { error: { code: 'forbidden' } } };
+      plus.state.proxy[newPath] = { body: { ...board, title: name,
+        url: new URL('/?page=' + newBoard.databaseId + '&view=' + newBoard.viewId, plus.url).href, rows: [] } };
+      return { status: 201, body: newBoard };
+    };
+    const startCreate = async () => {
+      await add.click();
+      await option('Plus に新しいボードを作る').press('Enter');
+    };
+    if (failCreate) {
+      plus.state.proxy[targetsPath] = { body: { targets: [] } };
+      await startCreate();
+      await panel.getByText('ボードを作成できるワークスペースはありません。').waitFor();
+      assert.equal(await option('作成').count(), 0);
+      await page.keyboard.press('Escape');
+    }
+    plus.state.proxy[targetsPath] = { body: { targets } };
+    await startCreate();
+    const boardName = panel.getByRole('textbox', { name: 'ボード名' });
+    const targetPicker = panel.getByRole('combobox', { name: '作成先' });
+    await boardName.waitFor();
+    assert.equal(await targetPicker.count(), multiTarget ? 1 : 0);
+    const firstField = multiTarget ? targetPicker : boardName;
+    await until(() => firstField.evaluate(el => el === document.activeElement), 'creation field focus');
+    if (multiTarget) await targetPicker.selectOption({ label: second.workspaceName });
+    await boardName.fill(' ' + name + ' ');
+    await screenshot(page, 'impl-create-board-' + width + '-' + theme);
+    await boardName.press('Enter');
+    if (failCreate) {
+      await panel.getByText('このワークスペースにボードを作成する権限がありません。').waitFor();
+      assert.equal(await boardName.inputValue(), ' ' + name + ' ');
+      failCreate = false;
+      await boardName.press('Enter');
+    }
+    await panel.getByRole('tab', { name, selected: true }).waitFor();
+    await panel.getByRole('button', { name: 'Plus で開く' }).waitFor();
+    assert.equal(await panel.getByRole('button', { name: 'ToDo を追加' }).count(), 0);
+    await screenshot(page, 'impl-created-board-' + width + '-' + theme);
+    const args = { tenantId: location.tenantId, workspaceId: location.workspaceId, title: name };
+    assert.deepEqual(submitted, width === 1280 && theme === 'light' ? [args, args] : [args]);
+    plus.state.proxy[catalogPath] = { body: { boards: [...catalog.body.boards, newBoard] } };
+    await add.click();
+    await until(async () => (await recents.first().innerText()).startsWith(name), 'new board is the most recent');
+    await screenshot(page, 'impl-created-recent-' + width + '-' + theme);
+    plus.state.proxy[catalogPath] = catalog;
     await context.close();
     console.log(width, theme, 'passed');
   }

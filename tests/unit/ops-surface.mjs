@@ -259,6 +259,9 @@ export default async function (t) {
       listName: (id) => id === todoList.id ? todoList.name : undefined,
     },
     todoBoards: {
+      targets: async () => ({ targets: [{
+        tenantId: todoBoardRef.tenantId, workspaceId: todoBoardRef.workspaceId, workspaceName: 'Design Team', ...secret,
+      }], ...secret }),
       catalog: async () => ({ boards: [{ ...todoBoardRef, title: 'Release', viewName: 'Tasks', workspaceName: 'Pleiad', ...secret }], ...secret }),
       board: async () => ({
         title: 'Release', viewName: 'Tasks', url: 'https://example.invalid/board',

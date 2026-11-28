@@ -2689,8 +2689,12 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-tab-chevron{color:var(--ink-weak);flex:none}
 .td-tab-state{color:var(--ink-weak);font-size:var(--fs-ui);margin:8px 0;overflow-wrap:anywhere}
 .td-native-status{padding:0 12px}
-.td-tab-form{display:grid;gap:8px;margin:12px 0}
-.td-tab-form input{display:block;width:100%;margin:4px 0 0}
+.td-tab-form{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:12px 0}
+.td-tab-form :is(input,select){display:block;width:100%;margin:4px 0 0}
+.td-tab-form select{min-height:var(--td-hit);border:0;border-radius:var(--r-s);padding:5px 10px;background:var(--surface-1);color:var(--ink);font:inherit}
+.td-tab-options > .td-tab-state:empty{margin:0}
+.td-tab-form-actions{display:flex;justify-content:flex-end;gap:8px}
+.td-tab-form-actions .btn{min-height:var(--td-hit)}
 .td-tab-action,.td-board-link{min-height:var(--td-hit);padding:0 8px;background:transparent;color:var(--ink);font-weight:600;cursor:pointer}
 .td-tab-action{justify-self:start;background:var(--surface-1);border-radius:var(--r-pill);padding:0 14px}
 .td-tab-action:hover,.td-board-link:hover{background:var(--surface-2)}

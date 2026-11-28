@@ -716,6 +716,13 @@
       "ifRev": "The rev from todoLists.list. If the list changed since, the call is refused with TODO_CONFLICT."
     },
     "todoBoards": {
+      "targets": { "summary": "List workspaces where a Plus board can be created." },
+      "create": {
+        "summary": "Create a new board in Plus.",
+        "tenantId": "Destination organization ID",
+        "workspaceId": "Destination workspace ID",
+        "title": "Name of the new board"
+      },
       "catalog": {"summary": "List available Plus boards"},
       "read": {
         "summary": "Read the columns and rows of a Plus board. Find the board ids in todoBoards.catalog.",

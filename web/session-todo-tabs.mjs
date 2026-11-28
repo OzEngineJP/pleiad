@@ -62,6 +62,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
 
   let sessionId, tabRefs = [], active = conversation, mode = '', opener = null;
   let chooserEpoch = 0, boardEpoch = 0, boardData, plusIdentity = null;
+  let plusAccount = null;
   let rememberBoard = false;
   let titles = new Map();
   let requestFocus = false;
@@ -229,6 +230,74 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     if (error?.code === 'TODO_BOARDS_FORBIDDEN') return [status('noAccess')];
     return [status('unavailable'), button('td-tab-action', label('retry'), retry)];
   }
+  function createForm(content, stillHere, targets) {
+    const isBoard = targets !== undefined;
+    const form = el('form', 'td-tab-form');
+    const field = el('label', '', label(isBoard ? 'boardName' : 'listName'));
+    const input = el('input', 'field');
+    input.required = true;
+    input.maxLength = isBoard ? 100 : 80;
+    input.autocomplete = 'off';
+    field.append(input);
+
+    let select;
+    if (targets?.length > 1) {
+      const targetField = el('label', '', label('boardTarget'));
+      select = el('select', 'field');
+      select.required = true;
+      const placeholder = new Option(label('selectWorkspace'), '', true, true);
+      placeholder.disabled = true;
+      select.append(placeholder, ...targets.map(({ workspaceName }, index) => new Option(workspaceName, String(index))));
+      targetField.append(select);
+      form.append(targetField);
+    }
+    form.append(field);
+    const submit = button(isBoard ? 'btn btn-primary' : 'td-tab-action', label('create'), null);
+    submit.type = 'submit';
+    const error = status(isBoard ? 'boardCreateFailed' : 'createFailed');
+    error.textContent = '';
+    if (isBoard) {
+      const cancel = button('btn', label('cancel'), () => showChooser('add'));
+      const actions = el('div', 'td-tab-form-actions');
+      actions.append(cancel, submit);
+      form.append(actions);
+    } else form.append(submit);
+    content.replaceChildren(form, error);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const name = input.value.trim();
+      const account = plusAccount;
+      const place = targets?.[select?.value ?? 0];
+      if (!name || submit.disabled || (isBoard && (!account || !place))) return;
+      submit.disabled = input.readOnly = true;
+      if (select) select.disabled = true;
+      error.textContent = '';
+      try {
+        if (isBoard) {
+          const { tenantId, workspaceId } = place;
+          const info = await invoke('todoBoards.create', { tenantId, workspaceId, title: name });
+          if (account !== plusAccount) return;
+          const ref = boardRef(info);
+          remember(ref);
+          if (stillHere()) {
+            titles.set(ref.key, info);
+            activate(ref, { focus: true, record: false });
+          }
+        } else {
+          const ref = listRef(await invoke('todoLists.create', { name }));
+          if (stillHere()) choose(ref);
+        }
+      } catch (failure) {
+        if (stillHere()) error.textContent = label(!isBoard ? 'createFailed'
+          : failure?.code === 'TODO_BOARDS_FORBIDDEN' ? 'boardCreateForbidden' : 'boardCreateFailed');
+      } finally {
+        submit.disabled = input.readOnly = false;
+        if (select) select.disabled = false;
+        if (stillHere() && document.activeElement === document.body) input.focus({ preventScroll: true });
+      }
+    };
+    return select ?? input;
+  }
   function showChooser(next) {
     mode = next;
     const epoch = ++chooserEpoch;
@@ -278,6 +347,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
         option(label('newList'), () => showChooser('newList'), '', true),
         option(label('existing'), () => showChooser('existing'), '', true),
         option(label('board'), () => showChooser('board'), '', true));
+      if (plusAccount) content.append(option(label('newBoard'), () => showChooser('newBoard'), '', true));
       const refs = saved().recent;
       const lists = new Map();
       const boards = new Map();
@@ -311,34 +381,23 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
         }).catch(() => {});
       }
     } else if (next === 'newList') {
-      const form = el('form', 'td-tab-form');
-      const field = el('label', '', label('listName'));
-      const input = el('input', 'field');
-      input.required = true;
-      input.maxLength = 80;
-      const submit = button('td-tab-action', label('create'), null);
-      submit.type = 'submit';
-      const error = status('createFailed');
-      error.hidden = true;
-      field.append(input);
-      form.append(field, submit, error);
-      content.append(form);
-      form.onsubmit = async event => {
-        event.preventDefault();
-        const name = input.value.trim();
-        if (!name || submit.disabled) return;
-        submit.disabled = input.readOnly = true;
-        try {
-          const ref = listRef(await invoke('todoLists.create', { name }));
-          if (stillHere()) choose(ref);
-        } catch {
-          if (stillHere()) error.hidden = false;
-        } finally {
-          submit.disabled = input.readOnly = false;
-        }
-      };
-      input.focus({ preventScroll: true });
+      createForm(content, stillHere).focus({ preventScroll: true });
       return;
+    } else if (next === 'newBoard') {
+      content.append(status('loading'));
+      void invoke('todoBoards.targets').then(({ targets }) => {
+        if (!stillHere()) return;
+        if (!targets.length) {
+          content.replaceChildren(status('noBoardTargets'));
+          return;
+        }
+        const focus = createForm(content, stillHere, targets);
+        if (document.activeElement === title) focus.focus({ preventScroll: true });
+      }).catch(error => {
+        if (!stillHere()) return;
+        content.replaceChildren(...(error?.code === 'TODO_BOARDS_FORBIDDEN'
+          ? [status('noBoardTargets')] : boardError(error, () => showChooser(next))));
+      });
     } else {
       const isBoard = next === 'board';
       content.append(status('loading'));
@@ -463,6 +522,11 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     const key = JSON.stringify([state?.signedIn, state?.uid, state?.available, state?.reachable]);
     if (key === plusIdentity) return;
     plusIdentity = key;
+    const accountChanged = plusAccount?.uid !== (state?.signedIn ? state.uid : undefined);
+    if (accountChanged) {
+      plusAccount = state?.signedIn ? { uid: state.uid } : null;
+      if (mode === 'newBoard') closeChooser();
+    }
     titles = new Map();
     boardData = null;
     alternate.replaceChildren();

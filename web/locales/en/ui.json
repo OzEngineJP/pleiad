@@ -1,5 +1,13 @@
 {
   "todoTabs": {
+    "newBoard": "Create a new board in Plus",
+    "boardName": "Board name",
+    "boardTarget": "Create in",
+    "selectWorkspace": "Select a workspace",
+    "cancel": "Cancel",
+    "noBoardTargets": "No workspaces where you can create a board.",
+    "boardCreateFailed": "Could not create the Plus board.",
+    "boardCreateForbidden": "You don’t have permission to create a board in this workspace.",
     "lists": "To-do lists",
     "conversation": "This conversation",
     "addTab": "Add tab",

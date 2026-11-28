@@ -1,5 +1,13 @@
 {
   "todoTabs": {
+    "newBoard": "Plus に新しいボードを作る",
+    "boardName": "ボード名",
+    "boardTarget": "作成先",
+    "selectWorkspace": "ワークスペースを選ぶ",
+    "cancel": "取り消す",
+    "noBoardTargets": "ボードを作成できるワークスペースはありません。",
+    "boardCreateFailed": "Plus のボードを作成できませんでした。",
+    "boardCreateForbidden": "このワークスペースにボードを作成する権限がありません。",
     "lists": "ToDo リスト",
     "conversation": "この会話",
     "addTab": "タブを追加",
