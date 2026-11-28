@@ -165,6 +165,15 @@ export async function readStoredMessages(id) {
   }
 }
 
+/** ファイルを開く前に、検索が読む保存分と実行区間を決める。 */
+export async function searchHistoryReference(id) {
+  const records = await all();
+  if (!Object.hasOwn(records, id)) return null;
+  const record = records[id];
+  const { nativeId, base, forkIds, injected, original } = record;
+  return { file: sessionFilePath(id), nativeId, base, forkIds, injected, original };
+}
+
 export async function conversation(id) {
   const entries = await all();
   if (!Object.hasOwn(entries, id)) return null;
@@ -394,7 +403,7 @@ function restoreHandoff(record, text) {
 }
 
 // ホスト記録の無いネイティブの会話の発言から、記録に重ねるときだけ使う印（ACP の mapper。送った全文・再生の印・ライブの uuid）を外す
-const nativeView = (messages) => messages.map(({ sent, positional, liveUuid, ...m }) => m);
+export const nativeView = (messages) => messages.map(({ sent, positional, liveUuid, ...m }) => m);
 const nativeEvent = ({ liveUuid, ...event }) => event;
 // 改行コードの違い（CRLF / LF）だけは同じ本文として扱う。空白は詰めない（コードの字下げなど、空白だけが違う別の本文を取り違えない）
 const lf = (text) => String(text ?? "").replace(/\r\n/g, "\n");

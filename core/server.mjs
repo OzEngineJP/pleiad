@@ -5073,11 +5073,11 @@ const opsApp = {
       .filter((r) => !before || r.lastModified < before).sort((a, b) => b.lastModified - a.lastModified);
     const page = rows.slice(0, Math.min(limit, ROOTS_MAX));
     return {
-      roots: page.map((r) => {
-        const o = sessionSearch.outline(r.id);
+      roots: await Promise.all(page.map(async (r) => {
+        const o = await sessionSearch.outline(r.id);
         return { sessionId: r.id, title: r.title && r.title !== '(no title)' ? r.title : '', lastModified: r.lastModified, createdAt: r.createdAt ?? null,
           first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: o.first.text.slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
-      }),
+      })),
       nextBefore: rows.length > page.length ? page.at(-1).lastModified : null,
     };
   },
@@ -12492,9 +12492,9 @@ wss.on("connection", (ws, req) => {
             const interrupted = runtime.turns.has(sessionId) ? null : interruptedOf((await store.get(sessionId)).interrupted);
             const readStarted = Date.now();
             const { compactSummaries, ...data } = await timing.run('transcript', () => history.loadTranscript(sessionId, backend, { timing: timing.add }));
-            // 読んだ履歴をそのまま検索の写しにも入れる（追加の読み込みは要らない）。outline は本文が縮めてあるので入れない
+            // 会話を開いたら、検索用のワーカーにも読み直しを頼む。
             const decorating = performance.now();
-            if (!msg.args?.outline) sessionSearch.ingest(sessionId, data.messages, { sig: readStarted });
+            if (!msg.args?.outline) sessionSearch.refresh(sessionId);
             // 入力欄の `!`: Pleiad が走らせた分の終了コードを付け、まだ渡していない分・走っている分を末尾に足す（ADR 0054）。
             // 渡さなかった分は、次の人の発言の前に差す（ADR 0055）
             data.messages = msg.args?.outline ? shellRuns.decorate(data.messages, sidecar, backend)
@@ -13190,6 +13190,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     try { store.flushNow(); } catch (e) { console.error('session store shutdown save failed:', e?.code ?? e?.message ?? e); }
     // 待ち受けと main との口を先に閉じる（Windows の名前付きパイプは持ち主が消えるまで同じ名前で立てられない）。新しいサーバーは同じポート・同じパイプで立つ
     server.close();
+    await sessionSearch.stop().catch(() => {});
     server.closeAllConnections?.();
     // ファイルのページと隔離のリスナーも放す（新しいサーバーが同じ port を取る）
     if (pageListeners) await Promise.race([pageListeners.close(), new Promise(resolve => setTimeout(resolve, 1000))]).catch(() => {});

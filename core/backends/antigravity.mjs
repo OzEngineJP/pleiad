@@ -1267,6 +1267,7 @@ export const backend = {
     return record ? transcript.toRow(record) : null;
   },
 
+  searchTranscript: 'antigravity',
   async getMessages(sessionId, options) {
     return transcript.getMessages(sessionId, options ?? {});
   },

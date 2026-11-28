@@ -148,31 +148,58 @@ export function openSearchIndex({ file = ":memory:" } = {}) {
     if (role !== "shell") stmt("INSERT INTO fts (rowid, body, tool) VALUES (?, ?, ?)").run(lastInsertRowid, body, toolBody);
   };
 
+  function compare(id, msgs) {
+    const stored = stmt("SELECT id, idx, uuid, role, at, text, tool FROM msg WHERE conv = ? AND role <> 'shell' ORDER BY idx").all(id);
+    let keep = 0;
+    while (keep < stored.length && keep < msgs.length && sameMsg(stored[keep], msgs[keep])) keep++;
+    return { from: stored[keep]?.idx, keep };
+  }
+
+  function commit(id, sig, from, entries, shells) {
+    transaction(db, () => {
+      if (from !== undefined) {
+        stmt("DELETE FROM fts WHERE rowid IN (SELECT id FROM msg WHERE conv = ? AND role <> 'shell' AND idx >= ?)").run(id, from);
+        stmt("DELETE FROM msg WHERE conv = ? AND role <> 'shell' AND idx >= ?").run(id, from);
+      }
+      for (const [m, body, toolBody] of entries) insertMsg(id, m.role, m.index, m.uuid, m.at, m.text, m.tool, body, toolBody);
+      stmt("DELETE FROM msg WHERE conv = ? AND role = 'shell'").run(id);
+      shells.forEach((s, i) => insertMsg(id, "shell", i, s.uuid, s.at, s.text, null, "", ""));
+      stmt("INSERT INTO conv (id, sig) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET sig = excluded.sig").run(id, sig);
+    });
+    sigs.set(id, sig);
+  }
+
+  const tokenize = m => [m, bigrams(m.folded), bigrams(m.toolFolded)];
+
   return {
     sigs,
 
     /** msgs は extractMessages の結果、shells は extractShellCommands の結果。1 会話 = 1 トランザクション */
     write(id, sig, msgs, shells) {
       guard(() => {
-        const stored = stmt("SELECT id, idx, uuid, role, at, text, tool FROM msg WHERE conv = ? AND role <> 'shell' ORDER BY idx").all(id);
-        let keep = 0;
-        while (keep < stored.length && keep < msgs.length && sameMsg(stored[keep], msgs[keep])) keep++;
-        transaction(db, () => {
-          if (keep < stored.length) {
-            const from = stored[keep].idx;
-            stmt("DELETE FROM fts WHERE rowid IN (SELECT id FROM msg WHERE conv = ? AND role <> 'shell' AND idx >= ?)").run(id, from);
-            stmt("DELETE FROM msg WHERE conv = ? AND role <> 'shell' AND idx >= ?").run(id, from);
-          }
-          for (let i = keep; i < msgs.length; i++) {
-            const m = msgs[i];
-            insertMsg(id, m.role, m.index, m.uuid, m.at, m.text, m.tool, bigrams(m.folded), bigrams(m.toolFolded));
-          }
-          stmt("DELETE FROM msg WHERE conv = ? AND role = 'shell'").run(id);
-          shells.forEach((s, i) => insertMsg(id, "shell", i, s.uuid, s.at, s.text, null, "", ""));
-          stmt("INSERT INTO conv (id, sig) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET sig = excluded.sig").run(id, sig);
-        });
-        sigs.set(id, sig);
+        const { from, keep } = compare(id, msgs);
+        commit(id, sig, from, msgs.slice(keep).map(tokenize), shells);
       });
+    },
+
+    // Yield between indexing slices. The final transaction publishes one
+    // complete conversation at a time, including its source signature.
+    async writeAsync(id, sig, msgs, shells, isCurrent) {
+      const connection = db;
+      const { from, keep } = guard(() => compare(id, msgs));
+      const entries = [];
+      let start = performance.now();
+      for (let i = keep; i < msgs.length; i++) {
+        entries.push(tokenize(msgs[i]));
+        if (performance.now() - start >= 20) {
+          await new Promise(resolve => setImmediate(resolve));
+          if (!isCurrent()) return false;
+          start = performance.now();
+        }
+      }
+      if (!isCurrent() || db !== connection) return false;
+      guard(() => commit(id, sig, from, entries, shells));
+      return true;
     },
 
     remove(id) {

@@ -226,8 +226,8 @@ export default async function (t) {
     // 旧内部会話の境界（core/internal-conversation.mjs）。この試験の会話は通常の会話
     isInternalSessionId: async () => false,
     history: { loadTranscript: () => new Promise(r => { resolveTranscript = r; }) },
-    // 読んだ履歴を検索の写しへ入れる口（core/session-search.mjs）。このテストの対象外
-    sessionSearch: { ingest: () => true },
+    // 検索の索引の更新を頼む口。このテストの対象外
+    sessionSearch: { refresh: () => {} },
     reply: (ok, data) => data, streamSequence: 3,
   });
   const placeBotStartFailures = cutFunction(serverSource, "placeBotStartFailures");
