@@ -55,6 +55,46 @@ export default async function (t) {
     index.close();
   }
 
+  {
+    const { DatabaseSync } = loadSqlite();
+    const probe = new DatabaseSync(':memory:');
+    const prototype = Object.getPrototypeOf(probe.prepare('SELECT 1'));
+    const all = prototype.all;
+    let comparisons = 0;
+    const index = openSearchIndex();
+    prototype.all = function (...args) {
+      if (this.sourceSQL.startsWith('SELECT id, idx, uuid, role, at, text, tool FROM msg')) comparisons++;
+      return all.apply(this, args);
+    };
+    try {
+      const first = msg('user', 'previous');
+      const middle = msg('assistant', 'original');
+      const last = msg('user', 'originaltail');
+      const added = msg('assistant', 'newtail');
+      const shell = { role: 'user', kind: 'shell', uuid: 'cmd', command: 'ls', text: '! ls', at: NOW };
+      const write = (sig, raw, current = () => true) => index.writeAsync('a', sig, extractMessages(raw), extractShellCommands(raw), current);
+      await write(1, [first, middle, last, shell]);
+      comparisons = 0;
+      await write(2, [first, middle, last, shell, added]);
+      t.ok('追記では全発言の SELECT をせず、シェル履歴も重複しない', comparisons === 0 && convs(index, termQuery('newtail')) === 'a'
+        && [...index.sentRows({ role: 'shell', ids: ['a'] })].length === 1, comparisons);
+      const replaced = { ...middle, text: 'replaced' };
+      await write(3, [first, replaced, last, shell, added, msg('user', 'more')]);
+      t.ok('先頭と末尾が同じでも途中の置換を検出する', comparisons === 1 && convs(index, termQuery('replaced')) === 'a'
+        && index.messagesOf('a')[1].text === 'replaced');
+      await write(4, [first]);
+      t.ok('切り詰めで本文とシェル履歴を除く', comparisons === 2 && index.messagesOf('a').length === 1
+        && convs(index, termQuery('newtail')) === '' && [...index.sentRows({ role: 'shell', ids: ['a'] })].length === 0);
+      index.remove('a');
+      await write(5, [first, added], () => false);
+      t.ok('破棄された更新は削除した行を復活させない', !index.sigs.has('a') && convs(index, termQuery('previous')) === '');
+    } finally {
+      prototype.all = all;
+      index.close();
+      probe.close();
+    }
+  }
+
   // ------------------------------------------------------------ ファイル: 持ち越し・壊れた・形式が違う
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ply-search-index-"));
   try {
