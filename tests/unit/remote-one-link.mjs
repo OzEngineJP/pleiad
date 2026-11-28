@@ -150,15 +150,33 @@ export default async function (t) {
       proxyOptions: { backoff: { minMs: 6000, maxMs: 6000, stableMs: 500 }, connectTimeoutMs: 5000, agentRequestTimeoutMs: 15_000 }, log: () => {} });
     closers.push({ close: () => dev.closeAll() });
     await dev.store.saveHost({ hostId, hostPublicKey: Buffer.from(identity.publicKey, 'base64url'), relayUrl: delay.url, deviceId: deviceRecord.id, token: devToken.toString('base64url'), keyPair: devKey });
+    const updateHost = dev.store.updateHost.bind(dev.store);
+    let connectionWrites = 0;
+    let connectionWrite;
+    dev.store.updateHost = (id, patch, via) => {
+      const written = updateHost(id, patch, via);
+      if (Object.hasOwn(patch, 'lastConnectedAt')) {
+        connectionWrites++;
+        connectionWrite = written;
+      }
+      return written;
+    };
     await dev.agentSync();
     const agent = dev.agent(hostId);
     await until(() => agent?.usable, 15_000, 'AI の口が ready');
+    await connectionWrite;
+    const beforeOpen = (await dev.list()).find(h => h.hostId === hostId);
+    t.ok('窓を開く前から一覧は線の接続を示す', beforeOpen.state === 'connected', JSON.stringify(beforeOpen));
+    t.ok('窓を開く前に線が最後の接続日時を 1 回記録する',
+      connectionWrites === 1 && Number.isFinite(Date.parse(beforeOpen.lastConnectedAt)));
 
     // ---- 1 ホスト 1 本
     const px = await dev.open(hostId);
     await until(() => px.status.state === 'connected', 15_000, '窓の線がつながる');
     await sleep(300);
     const n = await connections();
+    t.ok('同じ線で窓と委譲を使っても最後の接続日時は変わらない',
+      connectionWrites === 1 && (await dev.store.host(hostId)).lastConnectedAt === beforeOpen.lastConnectedAt);
     t.ok('窓を開いても、ホストへの線は 1 本（ホストの数える接続が 1。窓と AI の口が同じ DeviceLink）', n === 1 && px.link === agent.link,
       JSON.stringify({ connections: n, sameLink: px.link === agent.link }));
 
@@ -189,6 +207,7 @@ export default async function (t) {
     await dev.close(hostId);
     await sleep(300);
     const afterClose = await timed(list);
+    t.ok('窓を閉じた後も一覧は接続を示す', (await dev.list()).find(h => h.hostId === hostId)?.state === 'connected');
     t.ok('窓を閉じても線は止まらず（接続 1 のまま）、AI の口は使える', afterClose.ok && agent.usable && (await connections()) === 1 && agent.link.running,
       JSON.stringify({ afterClose, state: agent.link.state, running: agent.link.running }));
 

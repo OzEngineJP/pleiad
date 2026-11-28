@@ -45,7 +45,8 @@ export function hostLine(host, { plusState = null } = {}) {
       else sub = t('settings.remote.groups.plusUnavailable');
     } else if (state === 'connecting' || state === 'readmit') {
       sub = t('settings.remote.wizard.connecting');
-    } else if (state === 'offline' || state === 'host-offline' || host?.plusOnline === false) {
+    } else if (state === 'offline' || state === 'host-offline' || state === 'closed' || state === 'stopped'
+      || (state === 'unpaired' && host.plusOnline === false)) {
       sub = t('settings.remote.offline');
     }
   } else {

@@ -15,11 +15,11 @@
 //   'revoked'       この端末は取り消された・資格が合わない（4401・GOAWAY revoked）。張り直さない
 //   'reapprove'     （Plus）ホストの PC の画面でもう一度の許可が要る（受け入れのやり直しを reapprove で断られた）。張り直さない
 //   'blocked'       （Plus）このアカウントでは公式の中継を使えない（4401 account・券の発行が 403 account_disabled・not_plus）。張り直さない
-//   'paused'        （Plus）Plus が止まっている（4401 plus unavailable・券の発行が 503）。張り直さない
-//   'removed'       （Plus）ホストの PC が Plus のアカウントから外された（4401 host・券の発行が 403 host_removed・404）。張り直さない
+//   'paused'        （Plus）Plus が止まっている（4401 plus unavailable・券の発行が 503）
+//   'removed'       （Plus）ホストの PC が Plus のアカウントから外された（4401 host・券の発行が 403 host_removed・404）
 //   'stopped'       stop() した
 //
-// 「張り直さない」状態のうち retryStates に渡したもの（AI の線は 'paused'・'removed'）は、止めずに offlineMaxMs を上限に待って張り直す。
+// retryStates に渡した状態は止めずに待って張り直す。removed は removedMaxMs があればその上限を使う。
 // 張り直しは 0.5 秒から 30 秒まで倍々（±25% の揺らぎ）。10 秒つながり続けたら初めからに戻す。
 // host-offline（ホストが居ない）が続く間だけは、backoff.offlineMaxMs で別の上限を付けられる
 // （張り直しのたびに券を取り直す線が、オフラインのままのホストへ短い間隔で取り直し続けるのを延ばす。既定は maxMs と同じ）。
@@ -161,12 +161,12 @@ export class DeviceLink extends EventEmitter {
   /**
    * creds: { hostId, hostPublicKey (Buffer), relayUrl, deviceId, token, via? }
    * keyPair: 端末の静的鍵 { publicKey, privateKey }
-   * backoff: { minMs, maxMs, stableMs, offlineMaxMs }（試験で縮める。offlineMaxMs は host-offline が続く間の上限。無ければ maxMs）
+   * backoff: { minMs, maxMs, stableMs, offlineMaxMs, removedMaxMs }（removedMaxMs の既定は offlineMaxMs）
    * connectTimeoutMs: 中継への接続・ハンドシェイク・HELLO のそれぞれの待ちの上限
    */
   constructor({ creds, keyPair, app = '', name = '', shell = 'desktop', backoff = {}, connectTimeoutMs = 15_000, channelOptions = {}, log = () => {}, via = null, getIdToken = null, getTicket = null, onReadmit = null, retryStates = [] }) {
     super();
-    /** 止めずに待って張り直す状態（既定は無し。AI の線は 'paused'・'removed' を渡す。上限は backoff.offlineMaxMs） */
+    /** 止めずに待って張り直す状態（既定は無し） */
     this.retryStates = new Set(retryStates);
     this.creds = creds;
     this.via = via ?? creds.via ?? 'own';
@@ -305,8 +305,8 @@ export class DeviceLink extends EventEmitter {
       });
       return;
     }
-    // host-offline と、止めずに待つと選んだ状態（retryStates）の間だけ offlineMaxMs まで延ばす。ほかの理由（通信の断・中継の作り直しなど）はいつもの上限に戻る
-    const cap = state === 'host-offline' || waits ? this.backoff.offlineMaxMs : this.backoff.maxMs;
+    let cap = state === 'host-offline' || waits ? this.backoff.offlineMaxMs : this.backoff.maxMs;
+    if (state === 'removed') cap = this.backoff.removedMaxMs ?? cap;
     const base = Math.min(cap, this.backoff.minMs * 2 ** this.attempt);
     const delay = delayOverride != null ? delayOverride : Math.round(base * (0.75 + Math.random() * 0.5));
     this.attempt++;

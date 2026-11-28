@@ -80,10 +80,10 @@ function publicStatus(status, connectedAt = null) {
 /** ほかのホストにつなぐ窓の一覧の 1 行。device.list() の行から、秘密でも内部でもないものだけ */
 function hostRow(rec, { windowOpen = false } = {}) {
   return { hostId: rec.hostId, name: displayName(rec), hostName: rec.hostName ?? '', label: rec.label ?? '',
-    relay: relayLabel(rec.relayUrl), state: rec.revokedAt && rec.state !== 'connected' ? 'revoked' : rec.state ?? 'closed',
+    relay: relayLabel(rec.relayUrl), state: rec.state ?? 'closed',
     lastConnectedAt: rec.lastConnectedAt ?? null, pairedAt: rec.pairedAt ?? null, windowOpen,
     via: rec.via ?? 'own',
-    plusOnline: rec.plusOnline ?? false,
+    ...(rec.state === 'unpaired' ? { plusOnline: rec.plusOnline } : {}),
     platform: rec.platform ?? 'desktop',
     // この PC の AI から任せられるか（docs/remote.md §4.5）: ホスト側の許可（線がつながっているときの ready の allowed）と線の状態。
     // つながっていて受けないのは、端末ごとの許可があった古い版のホスト（詳しい画面に「更新すると使えます」）
@@ -295,7 +295,7 @@ function createRemoteWindows(deps) {
       const before = entry.state;
       entry.state = s.state;
       entry.win.webContents.send('ply:remote-status-changed', publicStatus(s, connectedAt.get(s.hostId) ?? null));
-      // 取り消された・ホストの PC が Plus から外されたら張り直さない。画面は /ws を叩き続けるだけになるので、読み直してプロキシの案内を出す
+      // 取り消しや Plus からの除外で /ws が切れたら、読み直してプロキシの案内を出す
       if ((s.state === 'revoked' || s.state === 'removed') && before !== s.state) entry.win.webContents.reload();
     }
     pushHosts();
@@ -355,18 +355,8 @@ function createRemoteWindows(deps) {
     for (const rec of localHosts) {
       const isPlus = rec.via === 'plus';
       if (isPlus && !plusUse) continue;
-      let ph = null;
-      if (isPlus && plusRes?.hosts) {
-        ph = plusRes.hosts.find(h => h.hostId === rec.hostId);
-      }
-      const merged = {
-        ...rec,
-        plusOnline: ph ? Boolean(ph.online) : false,
-        platform: ph?.platform || rec.platform || 'desktop',
-        lastSeenAt: ph?.lastSeenAt || rec.lastSeenAt,
-      };
       seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
-      result.push(hostRow(merged, { windowOpen: windows.has(rec.hostId) }));
+      result.push(hostRow(rec, { windowOpen: windows.has(rec.hostId) }));
     }
 
     if (plusUse && plusRes?.hosts) {
@@ -383,7 +373,6 @@ function createRemoteWindows(deps) {
           state: 'unpaired',
           plusOnline: Boolean(ph.online),
           platform: ph.platform || 'desktop',
-          lastSeenAt: ph.lastSeenAt,
           pairedAt: null,
           lastConnectedAt: null,
           via: 'plus',
