@@ -200,7 +200,8 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
 
     // ID トークンを確かめ、state.proxy で試験が応答を決める。
     const isProxy = url.pathname.startsWith('/v1/proxy/') && req.method === 'POST';
-    const isBoard = /^\/v1\/todo-boards(?:\/|$)/.test(url.pathname) && req.method === 'GET';
+    const isBoard = (req.method === 'GET' && /^\/v1\/todo-boards(?:\/|$)/.test(url.pathname))
+      || (req.method === 'POST' && url.pathname === '/v1/todo-boards');
     if (isProxy || isBoard) {
       if (!uidOf(req)) return json(res, 401, { error: { code: 'unauthenticated', message: 'no token' } });
       const custom = state.proxy[url.pathname];

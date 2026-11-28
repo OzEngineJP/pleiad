@@ -5475,6 +5475,21 @@
       "input": "25c7d85c859a"
     },
     {
+      "id": "todoBoards.create",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "136f3265d809"
+    },
+    {
       "id": "todoBoards.read",
       "risk": "read",
       "riskOf": false,
@@ -5488,6 +5503,21 @@
       },
       "legacyCommand": null,
       "input": "279f8c66d59a"
+    },
+    {
+      "id": "todoBoards.targets",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
     },
     {
       "id": "todoLists.add",

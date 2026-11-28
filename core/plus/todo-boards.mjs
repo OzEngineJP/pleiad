@@ -4,8 +4,14 @@ import { defineOp, OpError } from '../ops/registry.mjs';
 const ref = z.object({
   tenantId: z.uuid(), workspaceId: z.uuid(), databaseId: z.uuid(), viewId: z.uuid(),
 });
-const catalog = z.object({
-  boards: z.array(ref.extend({ title: z.string(), viewName: z.string(), workspaceName: z.string().nullable() })),
+const entry = ref.extend({ title: z.string(), viewName: z.string(), workspaceName: z.string().nullable() });
+const catalog = z.object({ boards: z.array(entry) });
+const target = ref.pick({ tenantId: true, workspaceId: true });
+const targets = z.object({ targets: z.array(target.extend({ workspaceName: z.string() })) });
+const createInput = target.extend({
+  tenantId: target.shape.tenantId.describe('agent:ops.todoBoards.create.tenantId'),
+  workspaceId: target.shape.workspaceId.describe('agent:ops.todoBoards.create.workspaceId'),
+  title: z.string().trim().min(1).max(100).describe('agent:ops.todoBoards.create.title'),
 });
 const board = z.object({
   title: z.string(), viewName: z.string(),
@@ -19,14 +25,14 @@ const board = z.object({
   })),
 });
 const base = '/v1/todo-boards';
-const unavailable = () => new OpError('TODO_BOARDS_UNAVAILABLE', 'Could not read the Plus board');
+const unavailable = () => new OpError('TODO_BOARDS_UNAVAILABLE', 'Could not reach the Plus board service');
 
 export function createTodoBoards(session) {
-  async function read(path, schema, isBoard = false) {
+  async function request(method, path, schema, { body, isBoard = false } = {}) {
     const state = session.snapshot();
     if (!state.signedIn) throw new OpError(state.available ? 'TODO_BOARDS_SIGN_IN' : 'TODO_BOARDS_UNAVAILABLE', 'Plus sign-in is required');
     try {
-      const value = await session.client.request('GET', path, { redirect: 'error' });
+      const value = await session.client.request(method, path, { body, redirect: 'error' });
       const latest = session.snapshot();
       // A response from the previous account must never reach the current screen.
       if (!latest.signedIn || latest.uid !== state.uid) throw unavailable();
@@ -41,13 +47,26 @@ export function createTodoBoards(session) {
   }
 
   return {
-    catalog: () => read(base, catalog),
+    catalog: () => request('GET', base, catalog),
+    targets: () => request('GET', `${base}/targets`, targets),
+    create: args => request('POST', base, entry, { body: args }),
     board: ({ tenantId, workspaceId, databaseId, viewId, offset }) =>
-      read(`${base}/${tenantId}/${workspaceId}/${databaseId}/${viewId}?offset=${offset}`, board, true),
+      request('GET', `${base}/${tenantId}/${workspaceId}/${databaseId}/${viewId}?offset=${offset}`, board, { isBoard: true }),
   };
 }
 
 export const todoBoardOps = [
+  defineOp({
+    id: 'todoBoards.targets', summary: 'agent:ops.todoBoards.targets.summary', risk: 'read',
+    input: z.object({}), output: targets, surfaces: { ui: true, mcp: false, cli: false },
+    handler: ctx => ctx.todoBoards.targets(),
+  }),
+  defineOp({
+    id: 'todoBoards.create', summary: 'agent:ops.todoBoards.create.summary', risk: 'write',
+    riskReason: 'The signed-in user explicitly submits the new board form; creation leaves existing boards intact.',
+    input: createInput, output: entry, surfaces: { ui: true, mcp: false, cli: false },
+    handler: (ctx, args) => ctx.todoBoards.create(args),
+  }),
   defineOp({
     id: 'todoBoards.catalog', summary: 'agent:ops.todoBoards.catalog.summary', risk: 'read',
     input: z.object({}), output: catalog, surfaces: { ui: true, mcp: false, cli: false },

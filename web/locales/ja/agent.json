@@ -715,6 +715,13 @@
       "ifRev": "todoLists.list で読んだ rev。その後にリストが変わっていたら TODO_CONFLICT で止まる。"
     },
     "todoBoards": {
+      "targets": { "summary": "Plus のボードを作成できるワークスペースを一覧する。" },
+      "create": {
+        "summary": "Plus に新しいボードを作る。",
+        "tenantId": "作成先の組織の id",
+        "workspaceId": "作成先のワークスペースの id",
+        "title": "新しいボードの名前"
+      },
       "catalog": {"summary": "Plus のボードの一覧を表示"},
       "read": {
         "summary": "Plus のボードの列と行を読む。ボードの id は todoBoards.catalog で確認できる。",
