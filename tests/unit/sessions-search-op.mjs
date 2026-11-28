@@ -19,6 +19,19 @@ export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-sessions-search-')));
   const dataDir = path.join(scratch, 'data');
   seedSearchData(dataDir, path.join(scratch, 'cwd'));
+  const indexFile = path.join(dataDir, 'conversations.json');
+  const sessionFile = path.join(dataDir, 'sessions.json');
+  const saved = JSON.parse(await fs.readFile(indexFile, 'utf8'));
+  const sessions = JSON.parse(await fs.readFile(sessionFile, 'utf8'));
+  for (const id of ['ss-rebuilding-1', 'ss-rebuilding-2']) {
+    sessions[id] = { ...sessions['ss-search'], title: id, lastModified: Date.now() };
+    saved[id] = { ...saved['ss-search'], info: { ...sessions[id], sessionId: id } };
+    const text = 'rebuild repetition '.repeat(100);
+    const messages = Array.from({ length: 2400 }, (_, i) => ({ role: 'user', uuid: `${id}-${i}`, text }));
+    await fs.writeFile(path.join(dataDir, 'conversations', `${id}.json`), JSON.stringify({ messages }));
+  }
+  await fs.writeFile(indexFile, JSON.stringify(saved));
+  await fs.writeFile(sessionFile, JSON.stringify(sessions));
   const server = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake' }, dataDir, timeoutMs: 30_000 });
   const c = await open({ port: server.port, token: server.token });
   const search = (args) => c.cmd('invoke', { op: 'sessions.search', args });
@@ -28,6 +41,13 @@ export default async function (t) {
     throw new Error('partial のまま');
   };
   try {
+    const during = await search({ query: 'rebuilding', filters: { sessionIds: ['ss-rebuilding-1', 'ss-rebuilding-2'] } });
+    t.ok('再構築中の検索は途中結果を返す', during.partial === true);
+    const { sessionId } = await c.cmd('newSession', { backend: 'fake', cwd: scratch });
+    const from = c.mark();
+    await c.cmd('sendMessage', { sessionId, messageId: 'search-rebuild-send-1', prompt: 'echo:rebuild-received' });
+    const sent = await c.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { from, ms: 10000 });
+    t.ok('再構築中も会話の作成と送信を受け付ける', sent.outcome === 'ok');
     const gw = await settled({ query: 'gateway' });
     const ids = gw.sessions.map((s) => s.sessionId);
     t.ok('本文の語で当たる（題に無い会話も）', ids.includes('ss-paid') && ids.includes('ss-gateway'), ids.join());

@@ -18,6 +18,7 @@
 //   close() }
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { loadSqlite, transaction } from './db.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
 
@@ -119,10 +120,29 @@ const sameMsg = (row, m) => row.idx === m.index && row.uuid === m.uuid && row.ro
 /** SQLite に入れられる形にする（時刻は文字か数。ほかは文字にし、有限でない数は無いことにする） */
 const atOf = (at) => (typeof at === "string" ? at : typeof at === "number" && Number.isFinite(at) ? at : at == null ? null : String(at));
 
+// A checkpoint covers every indexed field in order. A matching tail or file
+// size cannot establish that the earlier rows are still the same.
+const messageFields = m => [m.index, m.uuid, m.role, atOf(m.at), m.text, m.tool || null];
+const shellFields = m => [m.uuid, atOf(m.at), m.text];
+const MAX_CHECKPOINTS = 256;
+
+function checkpoint(rows, previous, fields) {
+  const hash = createHash('sha256');
+  let prefix;
+  for (let i = 0; i < rows.length; i++) {
+    if (i === previous?.count) prefix = hash.copy().digest('hex');
+    hash.update(JSON.stringify(fields(rows[i])) + '\n');
+  }
+  const digest = hash.digest('hex');
+  if (rows.length === previous?.count) prefix = digest;
+  return { count: rows.length, digest, extendsPrevious: previous !== undefined && prefix === previous.digest };
+}
+
 export function openSearchIndex({ file = ":memory:" } = {}) {
   let db = openDb(file);
   let statements = new Map();
   const sigs = new Map();
+  const checkpoints = new Map();
 
   const stmt = (sql) => { let s = statements.get(sql); if (!s) statements.set(sql, s = db.prepare(sql)); return s; };
   const loadSigs = () => { sigs.clear(); for (const r of stmt("SELECT id, sig FROM conv").iterate()) sigs.set(r.id, r.sig); };
@@ -138,6 +158,7 @@ export function openSearchIndex({ file = ":memory:" } = {}) {
         removeFiles(file);
         db = openDb(file);
         sigs.clear();
+        checkpoints.clear();
       }
       throw e;
     }
@@ -155,15 +176,18 @@ export function openSearchIndex({ file = ":memory:" } = {}) {
     return { from: stored[keep]?.idx, keep };
   }
 
-  function commit(id, sig, from, entries, shells) {
+  function commit(id, sig, from, entries, shells, shellOffset = 0, append = false) {
     transaction(db, () => {
       if (from !== undefined) {
         stmt("DELETE FROM fts WHERE rowid IN (SELECT id FROM msg WHERE conv = ? AND role <> 'shell' AND idx >= ?)").run(id, from);
         stmt("DELETE FROM msg WHERE conv = ? AND role <> 'shell' AND idx >= ?").run(id, from);
       }
       for (const [m, body, toolBody] of entries) insertMsg(id, m.role, m.index, m.uuid, m.at, m.text, m.tool, body, toolBody);
-      stmt("DELETE FROM msg WHERE conv = ? AND role = 'shell'").run(id);
-      shells.forEach((s, i) => insertMsg(id, "shell", i, s.uuid, s.at, s.text, null, "", ""));
+      if (!append) stmt("DELETE FROM msg WHERE conv = ? AND role = 'shell'").run(id);
+      for (let i = shellOffset; i < shells.length; i++) {
+        const s = shells[i];
+        insertMsg(id, "shell", i, s.uuid, s.at, s.text, null, "", "");
+      }
       stmt("INSERT INTO conv (id, sig) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET sig = excluded.sig").run(id, sig);
     });
     sigs.set(id, sig);
@@ -177,6 +201,7 @@ export function openSearchIndex({ file = ":memory:" } = {}) {
     /** msgs は extractMessages の結果、shells は extractShellCommands の結果。1 会話 = 1 トランザクション */
     write(id, sig, msgs, shells) {
       guard(() => {
+        checkpoints.delete(id);
         const { from, keep } = compare(id, msgs);
         commit(id, sig, from, msgs.slice(keep).map(tokenize), shells);
       });
@@ -186,7 +211,11 @@ export function openSearchIndex({ file = ":memory:" } = {}) {
     // complete conversation at a time, including its source signature.
     async writeAsync(id, sig, msgs, shells, isCurrent) {
       const connection = db;
-      const { from, keep } = guard(() => compare(id, msgs));
+      const previous = checkpoints.get(id);
+      const messages = checkpoint(msgs, previous?.messages, messageFields);
+      const commands = checkpoint(shells, previous?.commands, shellFields);
+      const append = messages.extendsPrevious && commands.extendsPrevious;
+      const { from, keep } = append ? { keep: previous.messages.count } : guard(() => compare(id, msgs));
       const entries = [];
       let start = performance.now();
       for (let i = keep; i < msgs.length; i++) {
@@ -198,12 +227,16 @@ export function openSearchIndex({ file = ":memory:" } = {}) {
         }
       }
       if (!isCurrent() || db !== connection) return false;
-      guard(() => commit(id, sig, from, entries, shells));
+      guard(() => commit(id, sig, from, entries, shells, append ? previous.commands.count : 0, append));
+      checkpoints.delete(id);
+      checkpoints.set(id, { messages, commands });
+      if (checkpoints.size > MAX_CHECKPOINTS) checkpoints.delete(checkpoints.keys().next().value);
       return true;
     },
 
     remove(id) {
       guard(() => {
+        checkpoints.delete(id);
         transaction(db, () => {
           stmt("DELETE FROM fts WHERE rowid IN (SELECT id FROM msg WHERE conv = ? AND role <> 'shell')").run(id);
           stmt("DELETE FROM msg WHERE conv = ?").run(id);

@@ -423,6 +423,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   const foreground = new Map(); // 開いている会話やターン終了時の更新
   const queues = [foreground, priority, waiting];
   const deleted = new Set();
+  const invalidated = new Set();
   const inflight = new Map();   // id -> Promise（読んでいる最中）
   let rows = [];                // 最後に見た一覧
   let updatedAt = null;
@@ -463,7 +464,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     let raw = null;
     if (!full && !open().sigs.has(id)) raw = await readStored(id);
     raw ??= await readFull(id);
-    const current = () => !queued(id) && isCurrent(id, sig);
+    const current = () => !invalidated.has(id) && !queued(id) && isCurrent(id, sig);
     if (yieldBeforeWrite) {
       await new Promise(resolve => setImmediate(resolve));
       if (current() && await open().writeAsync(id, sig, extractMessages(raw), extractShellCommands(raw), current)) written(id);
@@ -485,6 +486,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
         try { await load(id, full); }
         catch (e) { failed.set(id, now()); onError(id, e); }
       })().finally(() => {
+        invalidated.delete(id);
         inflight.delete(id); running--;
         // 事を一度ほどいて、JSON を解く間に止まっていた入出力を通す
         setImmediate(() => { pump(); settleIdle(); });
@@ -562,6 +564,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   function remove(id, permanent = true) {
     if (!id) return;
     if (permanent) deleted.add(id);
+    if (inflight.has(id)) invalidated.add(id);
     for (const queue of queues) queue.delete(id);
     failed.delete(id);
     absent.delete(id);

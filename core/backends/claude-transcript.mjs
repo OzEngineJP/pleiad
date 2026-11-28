@@ -6,6 +6,7 @@
 // フィールドだけ）で、返す履歴は蒸留した message を行から読み直して戻す。
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { createSessionParser, SLIM_MARK } from './claude-normalize.mjs';
 
 export const TRANSCRIPT_CACHE_BYTES = 320 * 1024 * 1024;
@@ -37,7 +38,22 @@ export async function readAppendedText(io, file, stat, prev) {
     const got = await handle.read(chunk, 0, chunk.length, prev.windowStart);
     if (got.bytesRead !== chunk.length) return null;
     if (!chunk.subarray(0, prev.window.length).equals(prev.window)) return null;
-    return { chunk };
+    if (!prev.digest) return { chunk };
+
+    // Search must also detect changes between the head and tail windows.
+    const hash = createHash('sha256');
+    const buffer = Buffer.alloc(256 * 1024);
+    for (let offset = 0; offset < prev.windowStart;) {
+      const size = Math.min(buffer.length, prev.windowStart - offset);
+      const { bytesRead } = await handle.read(buffer, 0, size, offset);
+      if (bytesRead !== size) return null;
+      hash.update(buffer.subarray(0, size));
+      offset += size;
+    }
+    hash.update(chunk.subarray(0, prev.size - prev.windowStart));
+    if (hash.copy().digest('hex') !== prev.digest || stamp(await handle.stat()) !== stamp(stat)) return null;
+    hash.update(chunk.subarray(prev.size - prev.windowStart));
+    return { chunk, digest: hash.digest('hex') };
   } finally {
     await handle.close().catch(() => {});
   }
@@ -173,7 +189,7 @@ export function slimLeak(entries) {
 export function createTranscriptReader({ projects, selectMessages, onUnreadable = async () => {},
   onSlimLeak = async () => {},
   io = fs, maxBytes = TRANSCRIPT_CACHE_BYTES, maxEntries = TRANSCRIPT_CACHE_ENTRIES,
-  sliceMs = TRANSCRIPT_PARSE_SLICE_MS }) {
+  sliceMs = TRANSCRIPT_PARSE_SLICE_MS, verifyAppend = false }) {
   const files = new Map(), recent = new Map(), pending = new Map(), busy = new Map();
   let bytes = 0;
   const discard = file => {
@@ -239,20 +255,22 @@ export function createTranscriptReader({ projects, selectMessages, onUnreadable 
           const p = createSessionParser();
           await feedBufferLines(p, buf, { offsets, sliceMs });
           timing?.('transcript.extras', performance.now() - parsing);
-          return { parser: p, tracked: trackTail(buf), head: trackHead(buf) };
+          const digest = verifyAppend ? createHash('sha256').update(buf).digest('hex') : null;
+          return { parser: p, tracked: trackTail(buf), head: trackHead(buf), digest };
         };
 
-        let parser, tracked, head;
+        let parser, tracked, head, digest;
         const delta = await readAppendedText(io, file, stat, cached);
         if (delta && feedAppended(cached.parser,
             delta.chunk.subarray(cached.tailStart - cached.windowStart), cached.tailStart)) {
           parser = cached.parser;
           tracked = trackTailAfterAppend(cached, stat.size, delta.chunk, parser.tail);
           head = cached.head;
+          digest = delta.digest;
         } else {
           // 追記ではない・途中が書き換わった・解釈済みの末尾が化けた → 全部読み直し
           discard(file);
-          ({ parser, tracked, head } = await parseWhole(true));
+          ({ parser, tracked, head, digest } = await parseWhole(true));
         }
         const { entries, ...extras } = parser.finish();
         const selecting = performance.now();
@@ -281,7 +299,7 @@ export function createTranscriptReader({ projects, selectMessages, onUnreadable 
           discard(file);
           while (recent.size && (recent.size >= maxEntries || bytes + est > maxBytes)) discard(recent.keys().next().value);
           recent.set(file, { stamp: version, bytes: est, size: stat.size, ino: stat.ino, dev: stat.dev,
-            head, ...tracked, parser, value });
+            head, digest, ...tracked, parser, value });
           bytes += est;
         } else if (cached && cached.parser === parser) {
           // 進めた parser を記録に載せないまま残すと、次の差分の基準（tail・窓）が実態とずれる → 捨てる

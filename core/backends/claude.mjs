@@ -798,7 +798,7 @@ const readSessionTranscript = createTranscriptReader({
 });
 
 export function createClaudeSearchReader() {
-  const read = createTranscriptReader(transcriptSource);
+  const read = createTranscriptReader({ ...transcriptSource, verifyAppend: true });
   return (id, options) => readClaudeMessages(id, options, read);
 }
 
