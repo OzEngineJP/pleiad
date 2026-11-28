@@ -402,14 +402,18 @@ export default async function (t) {
       await device.disconnect(st.hostId, 'plus');
 
       // 外された PC（券の発行が 403 host_removed・404）は removed、Plus が止まっている（503）は paused。
-      // 線は窓と AI の口が共有する 1 本で、AI の線と同じく止めずに待って張り直す（device.mjs の AGENT_LINK_RETRY_STATES）。オフラインとは言わない
+      // 窓と /agent が共有する線はどちらの状態でも待って張り直す。
       for (const [status, code, want] of [[403, 'host_removed', 'removed'], [404, 'not_found', 'removed'], [503, 'unavailable', 'paused']]) {
         let calls = 0;
-        await openWith({ getTicket: async () => { calls++; throw Object.assign(new Error(code), { status, code }); } });
+        const proxy = await openWith({ getTicket: async () => { calls++; throw Object.assign(new Error(code), { status, code }); } });
         const got = await until(async () => { const s = await deviceState(); return s && s !== 'connecting' ? s : null; }, 10_000, `端末の線が ${status} ${code} で待つ`);
         const again = await until(() => calls >= 2, 10_000, `${status} ${code} の後に券を取り直す`).then(() => true, () => false);
         t.ok(`E: 券の発行が ${status} ${code} なら、端末の線は ${want} を出して待ち、張り直す`, got === want && again && device.agent(st.hostId) != null,
           JSON.stringify({ got, now: await deviceState(), calls }));
+        if (want === 'removed') {
+          t.ok('E: Plus から外された PC の再試行は、窓が開いていても 5 分まで待てる',
+            proxy.link.backoff.removedMaxMs === 300_000 && proxy.link.backoff.offlineMaxMs === 30_000);
+        }
         await device.disconnect(st.hostId, 'plus');
       }
 

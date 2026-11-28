@@ -380,14 +380,15 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
 
   async function list() {
     const hosts = await store.hosts();
-    return Promise.all(hosts.map(async h => {
-      const px = proxies.has(h.hostId) ? await proxies.get(h.hostId).catch(() => null) : null;
-      const st = px?.status;
+    return hosts.map(h => {
       const entry = links.get(h.hostId);
-      const ag = entry && entry.via === (h.via ?? 'own') ? entry : null;   // 線は 1 ホスト 1 本。張った方の記録にだけ状態を付ける
-      return { ...h, open: Boolean(px), state: st?.state ?? (h.revokedAt ? 'revoked' : h.reapproveAt ? 'reapprove' : 'closed'), ...(st?.hostName ? { hostName: st.hostName } : {}),
-        ...(ag ? { agent: ag.agent.status, agentLinkState: ag.link.state } : {}) };
-    }));
+      const active = entry?.via === (h.via ?? 'own') ? entry : null;
+      const status = active?.link.status;
+      return { ...h, open: proxies.has(h.hostId),
+        state: status?.state ?? (h.revokedAt ? 'revoked' : h.reapproveAt ? 'reapprove' : 'closed'),
+        ...(status?.hostName ? { hostName: status.hostName } : {}),
+        ...(active ? { agent: active.agent.status } : {}) };
+    });
   }
 
   /** 窓が開いている間は、ホストが居ない間の待ちの上限を窓の線の前の上限（maxMs）にする。閉じたら AI の線の 5 分に戻す */
@@ -437,7 +438,7 @@ export function createRemoteDevice({ dir, cipher = plainCipher, app = '', name =
     const auth = via === 'plus' ? plusAuthFor(hostId) ?? {} : {};
     const link = new DeviceLink({ creds: { ...creds, via }, keyPair, app, name, shell: platform === 'desktop' ? 'desktop' : 'mobile', log, via,
       getIdToken: auth.getIdToken ?? null, getTicket: auth.getTicket ?? null, onReadmit: auth.onReadmit ?? null,
-      backoff: { offlineMaxMs: AGENT_LINK_OFFLINE_MAX_MS, ...proxyOptions.backoff }, retryStates: AGENT_LINK_RETRY_STATES,
+      backoff: { offlineMaxMs: AGENT_LINK_OFFLINE_MAX_MS, removedMaxMs: AGENT_LINK_OFFLINE_MAX_MS, ...proxyOptions.backoff }, retryStates: AGENT_LINK_RETRY_STATES,
       ...(proxyOptions.channelOptions ? { channelOptions: proxyOptions.channelOptions } : {}),
       ...(proxyOptions.connectTimeoutMs ? { connectTimeoutMs: proxyOptions.connectTimeoutMs } : {}) });
     const agent = new AgentLink({ link, ...(proxyOptions.agentRequestTimeoutMs ? { requestTimeoutMs: proxyOptions.agentRequestTimeoutMs } : {}) });
