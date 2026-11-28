@@ -20,14 +20,14 @@
 //         workspace を省くと、作業場所ごとに見て入りきらなかった数の合計
 //   write({ layer, text, why?, sources, kind?, weight?, status?, tier?, workspace? }, author, ctx): Promise<MemoryEntry>   … 出どころの検査（MEMORY_SOURCE・MEMORY_REJECTED）はここ。
 //       kind・weight・status は記憶の種類・重み・状態（strength.mjs。ADR 0118）。AI の重み 3 は guard.capWeight が根拠を見て 2 に抑える
-//       tier・workspace は段と作業場所（store.mjs）。省いたときの既定: 人は always。bot・AI は ctx.sessionCwd（会話の cwd）に git の本体があれば
-//       workspace + その場所、無ければ always。tier=workspace で場所が決まらなければ MEMORY_REJECTED（workspaceUnknown）。workspace だけ渡せば tier は workspace
+//       tier・workspace は段と作業場所（store.mjs）。既定は standard。AI の通常の記憶にも会話の作業場所を記録する。
+//       人が場所だけ指定すると workspace の段になる。tier=workspace で場所を決められなければ MEMORY_REJECTED（workspaceUnknown）。
 //   edit({ id, text?, why?, sources?, kind?, weight?, status?, tier?, workspace? }, author, ctx): Promise<MemoryEntry>・forget({ id }, author, ctx): Promise<MemoryEntry>・unforget({ id }, author, ctx): Promise<MemoryEntry>
 //       … edit の workspace は null で外せる。tier・workspace だけの直しは updatedAt を進めない
 //       … 人も AI も使える（edit は write、forget は guarded）。誰がしたかは log.jsonl の by に残す。無い id は MEMORY_NOT_FOUND
 //       … 約束（kind = promise）は人以外は書けない（write・直した結果が約束になる edit は MEMORY_REJECTED: promiseTodo / promiseLoop。ctx.hasTodos が真なら ToDo へ、
 //         偽なら気がかりへ置くよう返す。service は断るだけで、実際に置くのは core/ops/memory.mjs の memory.write（redirectPromise）。
-//         段だけ archive へ寄せる直しは通す）。段の無い既存の約束は、最初の読み込みでコードが保存だけ（archive）にする
+//         段だけ archive へ寄せる直しは通す）。既存の約束は、最初の読み込みでコードが保存だけ（archive）にする
 //         （archiveLegacyPromises。AI なし・updatedAt 据え置き・記録に migration を残す・段を外しても再度は行わない）
 //   place({ id, tier?, workspace?, reason?, migration?, expect?, by?, unlessHumanPlaced? }): Promise<{ placed, entry?, reason? }>
 //       … コードが段・作業場所だけを付け替える（夜の整理の最後の振り分けとその取り消し。core/memory/learn.mjs の sortNight・sortUndo）。null・省略で外す。
@@ -37,13 +37,13 @@
 //   archiveLegacyPromises(): Promise<string[]>・placements(migration): Promise<{ id, from, to }[]>
 //       … 前者は上の約束の移行を今すぐもう一度行う（何度でも同じ。振り分けの最初に呼ぶ）。後者は一括移行が変えた段・作業場所の前後（取り消しの材料）
 //   rev(): number                                                 … log.jsonl の最後の rev
-//   turnContext({ bot, session, sessionId?, incomingText, cwd?, now?, locale? }):
+//   turnContext({ bot, session, sessionId?, channelId?, cwd?, now?, locale? }):
 //       Promise<{ notes: string[], memRev: number, delivered: string[], snapshotDue: boolean, omitted?: { untiered, always, workspace } }>
 //       … bot は Bot（id）、session は sidecar の SessionBot（memRev・snapshotDue・delivered）。notes は memoryCoreEnvelope（snapshotDue のときだけ）と
 //         turnContextEnvelope（毎ターン）の並び。返りの memRev・delivered・snapshotDue を dispatch が sidecar に書き戻す。dispatch.turnExtras がこれを返す
 //       … cwd は会話の cwd。その git の本体（canonicalWorkspace）が今の作業場所で、無ければ「この作業場所で」の記憶は渡さない。
-//         核の写し（snapshotDue）は tail.mjs の pickTieredCore（いつも 6000・この作業場所で 3000・段なしは従来の層ごと 1200 トークン）。入りきらなかった件数は返りの omitted
-//         （核の写しを作ったターンだけ）。差分は 20 件まで（保存だけ・ほかの作業場所は出さない）。関係する記憶は 5 件・各 150・合計 2000 トークンまで
+//         核の写し（snapshotDue）は tail.mjs の pickTieredCore（いつも 400・この作業場所で 800 トークン）。入りきらなかった件数は返りの omitted。
+//         そのほかのターンでは、時刻と対象の記憶の差分を渡す。
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
 import { canonicalWorkspace, slashPath } from '../git-root.mjs';
@@ -61,6 +61,7 @@ export const RESULT_TOKENS = 150;
 const DELIVERED_MAX = 400;
 /** 既存の約束を保存だけ（archive）にする一括移行の名前（store.edit の migration。記録に残り、同じ id にはやり直さない） */
 export const PROMISE_ARCHIVE_MIGRATION = 'promise-archive';
+const IMPORTANCE_REVERT_MIGRATION = 'memory-importance-revert';
 /** 保存だけの記憶か（会話・検索・夜の整理の AI へ渡さない。一覧には出る） */
 const archived = (entry) => entry?.tier === 'archive';
 /** bot が 1 ターンに user 層へ書ける件数（全 bot が読む層なので、暴走・汚染の幅を抑える。超えたら MEMORY_REJECTED:userWriteLimit） */
@@ -85,6 +86,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
   const store = createMemoryStore({ dir, now, titleOf });
   const index = createMemoryIndex({ file: path.join(dir, 'index.sqlite'), ...(loadSqlite ? { loadSqlite } : {}), log });
   let started = false;
+  let starting = null;
   let indexed = null;   // 索引に渡した正本の印（store.hash）
   const userWrites = new Map();   // bot の会話の sessionId（会話の外なら bot:<id>）→ このターンに user 層へ書いた件数。ターンの始まり（turnContext）で 0 に戻す
 
@@ -95,32 +97,42 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
    * updatedAt は進めず、変更記録に「システムが段を付けた（migration）」と前後を残す。段を外せば元に戻り、外した後の起動でもやり直さない（記録にある id は飛ばす）。
    * ToDo・気がかりへは写さない。返りは変えた層
    */
-  async function archiveLegacy({ promisesOnly = false } = {}) {
+  async function archiveLegacy() {
     const done = store.migrated(PROMISE_ARCHIVE_MIGRATION);
-    const classified = store.migrated('memory-importance');
     const layers = new Set();
     for (const entry of store.entries()) {
-      if (promisesOnly && entry.kind !== 'promise') continue;
-      if (entry.tier === 'archive' || done.has(entry.id) || classified.has(entry.id)) continue;
-      const human = (store.lastPlacedBy(entry.id) ?? entry.by)?.kind === 'human';
-      const verified = entry.sources.some((source) => source.author?.kind === 'human' && durable(source.quote ?? ''));
-      const important = (entry.tier === 'workspace' && entry.workspace && (human || verified))
-        || (entry.tier === 'always' && !entry.workspace && (human || verified));
-      const tier = entry.kind === 'promise' ? 'archive' : important ? entry.tier : 'standard';
-      if (tier === entry.tier) continue;
-      const migration = entry.kind === 'promise' ? PROMISE_ARCHIVE_MIGRATION : 'memory-importance';
-      if (await store.edit({ id: entry.id, tier, by: { kind: 'system' }, migration, runId: 'memory-migration-v1', reason: tier === 'archive' ? 'legacyPromise' : 'unconfirmedImportance' })) layers.add(entry.layer);
+      if (entry.kind !== 'promise' || entry.tier === 'archive' || done.has(entry.id)) continue;
+      if (await store.edit({ id: entry.id, tier: 'archive', by: { kind: 'system' }, migration: PROMISE_ARCHIVE_MIGRATION,
+        runId: 'memory-migration-v1', reason: 'legacyPromise' })) layers.add(entry.layer);
     }
     return [...layers];
+  }
+
+  async function restoreImportance() {
+    const layers = new Set();
+    for (const [id, { from, to }] of store.placementsToRevert('memory-importance', IMPORTANCE_REVERT_MIGRATION)) {
+      if (to.tier !== 'standard' || (from.tier !== 'always' && from.tier !== 'workspace')) continue;
+      const restored = await store.edit({
+        id, tier: from.tier, workspace: from.workspace ?? null, by: { kind: 'system' },
+        migration: IMPORTANCE_REVERT_MIGRATION, runId: IMPORTANCE_REVERT_MIGRATION, reason: 'restorePreviousPlacement',
+        ifCurrent: (entry) => entry.kind !== 'promise' && entry.tier === to.tier && entry.workspace === to.workspace,
+      });
+      if (restored) layers.add(restored.entry.layer);
+    }
+    return layers;
   }
 
   /** 人が markdown を直接直していたら記録に足して配る。変わった層の数 */
   async function catchUp() {
     if (!started) {
-      await store.init();
-      const moved = await archiveLegacy();   // 失敗したら started にしない（次の呼び出しでやり直す）
-      started = true;
-      for (const layer of moved) announce(layer);
+      starting ??= (async () => {
+        await store.init();
+        const archivedLayers = await archiveLegacy();
+        const restoredLayers = await restoreImportance();
+        started = true;
+        for (const layer of new Set([...archivedLayers, ...restoredLayers])) announce(layer);
+      })().finally(() => { starting = null; });
+      await starting;
     }
     const changed = await store.sync();
     for (const layer of changed) announce(layer);
@@ -274,7 +286,9 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const note = why == null || why === '' ? undefined : checkText(why, { human, isTombstoned: null }).slice(0, 300);
       const proven = await verified(sources, author, ctx);
       if (!human && !proven.humanQuotes.some(durable)) throw rejected('durableSource');
-      const placement = await newPlacement({ tier: human ? tier : 'standard', workspace: workspace ?? (!human ? await hereOf(ctx) : undefined) }, ctx);
+      const effectiveTier = human || tier === 'always' || tier === 'workspace' ? tier : 'standard';
+      const place = workspace ?? (effectiveTier === 'standard' && !human ? await hereOf(ctx) : undefined);
+      const placement = await newPlacement({ tier: effectiveTier, workspace: place }, ctx);
       const fp = fingerprintOf(clean);
       if (store.entries(layer).some((e) => fingerprintOf(e.text) === fp)) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
       const tags = { kind, weight: capWeight(weight, { human, kind, humanQuotes: proven.humanQuotes }), status, ...placement };
@@ -351,10 +365,10 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       return [...store.migrations(migration)].map(([id, { from, to }]) => ({ id, from, to }));
     },
 
-    /** 段の無い既存の約束を保存だけにする移行（冒頭の archiveLegacy）。起動の最初の読み込みで済んでいるが、振り分けの最初にもう一度呼ぶ（何度呼んでも同じ）。変えた層の配列 */
+    /** 既存の約束を保存だけにする移行（冒頭の archiveLegacy）。振り分けの最初にも呼ぶ。変えた層の配列 */
     async archiveLegacyPromises() {
       await catchUp();
-      const moved = await archiveLegacy({ promisesOnly: true });
+      const moved = await archiveLegacy();
       for (const layer of moved) announce(layer);
       return moved;
     },

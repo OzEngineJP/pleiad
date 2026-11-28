@@ -121,7 +121,11 @@ export default async function (t) {
     t.ok('git の外・cwd なしの bot の新規は standard（場所なし）', b3.tier === 'standard' && !('workspace' in b3) && b4.tier === 'standard' && !('workspace' in b4));
     const ag = await svc.write({ layer: 'user', text: '別の会話の AI も cwd で決まる', sources: grounds }, { kind: 'agent', sessionId: 'sx' }, { sessions, botOfSession, sessionId: 'sx', sessionCwd: sub });
     t.ok('bot でない AI の新規も同じ規則', ag.tier === 'standard' && ag.workspace === mainSlash);
-    t.ok('AI の指定は standard、人が選んだ作業場所が不明ならエラー', (await svc.write({ layer: BOT, text: '場所が決まらない行', sources: grounds, tier: 'workspace' }, BOT_AUTHOR, botCtx(plain, 5))).tier === 'standard'
+    const botAlways = await svc.write({ layer: BOT, text: 'bot が明示した全会話の記憶', sources: grounds, tier: 'always' }, BOT_AUTHOR, botCtx(sub, 5));
+    const botWorkspace = await svc.write({ layer: BOT, text: 'bot が明示した作業場所の記憶', sources: grounds, tier: 'workspace' }, BOT_AUTHOR, botCtx(sub, 6));
+    t.ok('根拠のある bot の新規記憶は always・workspace を明示できる', botAlways.tier === 'always' && !botAlways.workspace
+      && botWorkspace.tier === 'workspace' && botWorkspace.workspace === mainSlash);
+    t.ok('人も bot も明示した作業場所が不明ならエラー', await code(() => svc.write({ layer: BOT, text: '場所が決まらない行', sources: grounds, tier: 'workspace' }, BOT_AUTHOR, botCtx(plain, 5))) === 'MEMORY_REJECTED:workspaceUnknown'
       && await code(() => svc.write({ layer: 'user', text: '人が場所なしで workspace を選ぶ' , tier: 'workspace' }, HUMAN, {})) === 'MEMORY_REJECTED:workspaceUnknown');
     t.ok('断られた書き込みは何も書かない', !svc.store.entries().some((e) => e.text === '人が場所なしで workspace を選ぶ'));
     const explicit = await svc.write({ layer: 'user', text: '場所を渡した行です', tier: 'workspace', workspace: 'D:\\dev\\other\\' }, HUMAN, {});
@@ -161,6 +165,63 @@ export default async function (t) {
     t.ok('段を戻すとまた search に出て、最新の段が付く', (await svc.search({ query: '場所を渡した行', layer: 'user' })).find((e) => e.id === explicit.id)?.tier === 'workspace');
     svc.stop();
 
+    // ---- 起動時に 11/28 の移行だけを戻す
+    const migrationDir = path.join(root, 'migration');
+    const seed = createMemoryStore({ dir: path.join(migrationDir, 'memory'), now: () => ++clock });
+    await seed.init();
+    const system = { kind: 'system' };
+    const oldMigration = 'memory-importance';
+    const revert = 'memory-importance-revert';
+    const addOld = async (text, tags) => (await seed.add({ layer: BOT, text, by: BOT_AUTHOR, ...tags })).entry;
+    const demote = async (entry, fields = {}) => seed.edit({ id: entry.id, tier: 'standard', by: system, migration: oldMigration, ...fields });
+    const keepAlways = await addOld('移行履歴の無い全会話の記憶', { tier: 'always' });
+    const keepWorkspace = await addOld('移行履歴の無い作業場所の記憶', { tier: 'workspace', workspace: mainSlash });
+    const global = await addOld('戻す全会話の記憶', { tier: 'always' });
+    await demote(global);
+    const local = await addOld('戻す作業場所の記憶', { tier: 'workspace', workspace: mainSlash });
+    await demote(local, { workspace: null });
+    const editedText = (await seed.edit({ id: local.id, text: '降格後に本文だけ直した記憶', by: HUMAN })).entry;
+    const changed = await addOld('降格後に段を選び直した記憶', { tier: 'always' });
+    await demote(changed);
+    await seed.edit({ id: changed.id, tier: 'workspace', workspace: mainSlash, by: BOT_AUTHOR });
+    await seed.edit({ id: changed.id, tier: 'standard', workspace: null, by: HUMAN });
+    const forgotten = await addOld('降格後に忘れた記憶', { tier: 'always' });
+    await demote(forgotten);
+    await seed.forget({ id: forgotten.id, by: HUMAN });
+    const promise = await addOld('約束は復元しない', { tier: 'always', kind: 'promise' });
+    await demote(promise);
+    const unplaced = await addOld('移行前に段が無かった記憶', {});
+    await demote(unplaced);
+    seed.close();
+
+    const restored = createMemoryService({ dataDir: migrationDir, now: () => ++clock });
+    const [snapshot] = await Promise.all([
+      restored.turnContext({ bot: { id: BOT }, session: { snapshotDue: true }, cwd: sub }),
+      restored.start(),
+    ]);
+    const entries = new Map((await restored.list({ layer: BOT })).map(entry => [entry.id, entry]));
+    t.ok('起動で出どころのない bot の always と workspace を降格させない',
+      entries.get(keepAlways.id)?.tier === 'always' && entries.get(keepWorkspace.id)?.tier === 'workspace');
+    t.ok('以前の段・作業場所に戻し、本文・更新時刻はそのまま',
+      entries.get(global.id)?.tier === 'always' && entries.get(global.id)?.updatedAt === global.updatedAt
+      && entries.get(local.id)?.tier === 'workspace' && entries.get(local.id)?.workspace === mainSlash
+      && entries.get(local.id)?.text === editedText.text && entries.get(local.id)?.updatedAt === editedText.updatedAt);
+    const changes = restored.store.recordsSince(0).filter(record => record.migration === revert);
+    t.ok('復元記録は対象の 2 件だけ。システムによる段の前後を残す',
+      changes.length === 2 && changes.every(record => record.by.kind === 'system' && record.place.from.tier === 'standard')
+      && entries.get(changed.id)?.tier === 'standard' && entries.get(unplaced.id)?.tier === 'standard'
+      && !entries.has(forgotten.id) && entries.get(promise.id)?.tier === 'archive');
+    const noWorkspace = await restored.turnContext({ bot: { id: BOT }, session: { snapshotDue: true } });
+    t.ok('会話開始時に復元済みの記憶が作業場所に応じて選ばれる',
+      snapshot.delivered.includes(global.id) && snapshot.delivered.includes(local.id)
+      && noWorkspace.delivered.includes(global.id) && !noWorkspace.delivered.includes(local.id));
+    const restoredRev = restored.rev();
+    restored.stop();
+    const restarted = createMemoryService({ dataDir: migrationDir });
+    await restarted.start();
+    t.ok('二度目の起動で復元記録は増えない', restarted.rev() === restoredRev);
+    restarted.stop();
+
     // ---- ops: memory.edit の承認・memory.write の既定・memory.list の出力
     const svc2 = createMemoryService({ dataDir: path.join(root, 'ops'), channels });
     await svc2.start();
@@ -191,8 +252,11 @@ export default async function (t) {
     t.ok('memory.write: bot の会話の cwd（ctx.sessionCwd）から standard + 本体の場所が既定になる', written.ok === true && written.result.tier === 'standard' && written.result.workspace === mainSlash, JSON.stringify(written));
     const humanWrite = await registry.invoke(UI, 'memory.write', { layer: 'user', text: '画面から人が書く行です' }, deps);
     t.ok('memory.write: 人（画面）の既定は standard', humanWrite.ok === true && humanWrite.result.tier === 'standard');
-    const rejected = await registry.invoke(agentP('sbot'), 'memory.write', { layer: 'self', text: '場所が決まらない ops の行です', sources: grounds, tier: 'workspace' }, { ...deps, sessionCwd: async () => plain });
-    t.ok('memory.write: AI が作業場所を指定しても重要にはならない', rejected.ok && rejected.result.tier === 'standard');
+    const placedOps = await registry.invoke(agentP('sbot'), 'memory.write', {
+      layer: 'self', text: '段と場所を明示した ops の行です', sources: grounds, tier: 'workspace', workspace: mainSlash,
+    }, deps);
+    t.ok('memory.write: AI が明示した段と作業場所を保存できる',
+      placedOps.ok && placedOps.result.tier === 'workspace' && placedOps.result.workspace === mainSlash);
     const listedOps = await registry.invoke(UI, 'memory.list', { layer: 'user' }, deps);
     t.ok('memory.list の行に tier / workspace が出る（出力の形に入っている）', listedOps.ok === true && listedOps.result.some((e) => e.tier === 'always') && listedOps.result.every((e) => e.tier === undefined || ['standard', 'always', 'workspace', 'archive'].includes(e.tier)));
     const searchedOps = await registry.invoke(UI, 'memory.search', { query: '画面から人が書く', layer: 'user' }, deps);
