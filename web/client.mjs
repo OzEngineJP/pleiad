@@ -3554,6 +3554,7 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'worktreesChanged') {
     gitPanel?.changed();
     sessionStore.invalidateWorktrees();
+    sessionStore.invalidateTaskTrees();
     refreshWorktree().catch(() => {});
     if (state.current) loadTaskCards(state.current).then(repaintTasks).catch(() => {});
     return;
@@ -3564,7 +3565,13 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'usageChanged') { ev.backend ? usageSource.changed(ev.backend).catch(() => {}) : usageSource.reload(); return; }
   // 依頼元が委譲の子の設定を替えた（ADR 0134）。持っている行なら読み直す（終わったタスクは running に載らないため）
   // Channels のスレッドの入れ物（watched.rows）にだけある行も読み直す（ADR 0347 第 3 段）
-  if (ev.type === 'agentTaskChanged') { if (taskCards.rows.has(ev.taskId) || watched.rows.has(ev.taskId)) fetchTaskCards([ev.taskId]).catch(() => {}); return; }
+  if (ev.type === 'agentTaskChanged') {
+    sessionStore.invalidateTaskTrees(ev);
+    if (taskCards.rows.has(ev.taskId) || watched.rows.has(ev.taskId)) fetchTaskCards([ev.taskId]).catch(() => {});
+    return;
+  }
+  if (ev.type === 'fork' || (ev.type === 'sessionsChanged' && ev.deleted)) sessionStore.invalidateLineage();
+  if (!replay && ev.sessionId && (ev.type === 'rewind' || ev.type === 'turnEnd')) sessionStore.invalidateLineageHistory(ev.sessionId);
   // コンピューターの操作の状態（別の会話が操作中で待っている）。全部の会話の分が届くので、開いている会話の分だけ行に出す
   if (ev.type === 'computer.state') { onComputerState(ev); return; }
   // エージェントのブラウザー（PC の Chrome）への接続の状態。ホストの画面だけに届く（設定 › ブラウザー）
@@ -6420,6 +6427,14 @@ function isOlderTask(r, have) {
 /** running が届いた。この会話の木の新しい委譲と、終わって running から外れたものを読む */
 function syncTaskCards() {
   const live = state.work.tasks ?? [];
+  const nextLive = new Map(live.map(r => [r.taskId, r]));
+  for (const r of live) {
+    const old = taskCards.live.get(r.taskId);
+    if (!old || old.updatedAt !== r.updatedAt || old.status !== r.status) sessionStore.invalidateTaskTrees(r);
+  }
+  for (const r of taskCards.live.values()) {
+    if (!nextLive.has(r.taskId)) sessionStore.invalidateTaskTrees(r);
+  }
   const ids = taskCards.sessionId === state.current
     ? tasksToFetch({ cards: taskCards.rows, live, prevLive: taskCards.live, sessionId: state.current }) : [];
   // Channels のスレッドが見ている会話の分も、同じ規則で（持っている行は Chats の分と合わせて引く）
@@ -6427,7 +6442,7 @@ function syncTaskCards() {
     const cards = new Map([...watched.rows, ...taskCards.rows]);
     for (const sessionId of watched.sessions) ids.push(...tasksToFetch({ cards, live, prevLive: taskCards.live, sessionId }));
   }
-  taskCards.live = new Map(live.map(r => [r.taskId, r]));
+  taskCards.live = nextLive;
   if (ids.length) fetchTaskCards([...new Set(ids)]).catch(() => {});
 }
 /** 読んだ行のうち、Channels のスレッドが見ている会話の木に入るものを、その分の入れ物にも置く。置いたものがあれば true */
@@ -10380,6 +10395,7 @@ async function runRefresh(listed) {
 
 const branches = createBranches({
   cmd,
+  lineageOf: sessionStore.lineage,
   // 枝の名前は一覧のタイトル。refresh() が保つものを読むだけで、筋の側に写しは持たない
   titleOf: (id) => state.sessions.find((x) => x.id === id)?.title ?? null,
 });
@@ -11419,7 +11435,22 @@ function connect() {
       const wanted = mobileNotify.takeOpenRequest();
       const restore = state.current ?? saved;
       const restored = restore && restoredSession(restore, state.sessions);
-      let opened = wanted ? openNotificationTarget(wanted, { keepDrawer: true })
+      const notification = openGate.checkpoint();
+      async function openWanted() {
+        if (!channelNoticeAddress(wanted) && !listLoaded.sessions) {
+          // A cold notification contains only an ID. Open confirmed roots without
+          // the sidebar, and let the sidebar resolve delegated sessions and their parents.
+          const delegated = sessionStore.isDelegated(wanted).catch(() => undefined);
+          const listed = Promise.resolve().then(() => listing);
+          if (await Promise.race([delegated, listed]) !== false) {
+            await listed;
+            if (!listLoaded.sessions) throw Error(t('app.disconnected'));
+          }
+          if (notification.stale()) return;
+        }
+        await openNotificationTarget(wanted, { keepDrawer: true });
+      }
+      let opened = wanted ? openWanted()
         : restored ? select(restored, { reload: restored === state.current, keepDrawer: true }) : null;
       opened?.catch(() => {});
       const bootSelection = state.current;
@@ -11433,14 +11464,14 @@ function connect() {
         }
       } : null;
       loadThreadIndex();
-      return refresh({ sharePending: true, listedOnly: true }).then(async () => {
+      const listing = refresh({ sharePending: true, listedOnly: true });
+      return listing.then(async () => {
         if (opened) {
           // 初回だけ、一覧で委譲の親が判明することがある。
           const mayReroute = () => ticket && !ticket.stale() && state.current === bootSelection;
-          const child = mayReroute() && childRoute(wanted ?? restore, state.sessions);
+          const child = !wanted && mayReroute() && childRoute(restore, state.sessions);
           if (child && bootSelection !== child.root) {
-            if (wanted) await openNotificationTarget(wanted, { keepDrawer: true });
-            else await select(child.root, { keepDrawer: true });
+            await select(child.root, { keepDrawer: true });
           } else {
             await opened;
             if (mayReroute() && !wanted && composerWait.mode === 'failed' && !state.sessions.some(s => s.id === restored)) {

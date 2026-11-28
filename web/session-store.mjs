@@ -33,7 +33,8 @@ export function createSessionStore({ cmd, browserEmbedded = false }) {
   };
   const worktrees = createAccountRequestCache({ read: key => cmd('worktreeCheck', JSON.parse(key)) });
   const gitRoots = new Map();
-  const taskTrees = createAccountRequestCache({ read: id => cmd('agentTasks', { sessionId: id, tree: true }), accept: () => false });
+  const taskTrees = createAccountRequestCache({ read: id => cmd('agentTasks', { sessionId: id, tree: true }), accept: Array.isArray });
+  const lineages = createAccountRequestCache({ read: id => cmd('lineage', { sessionId: id }), accept: result => Boolean(result) });
   let current = null;
   let loadingSession = null;
   let header = null;
@@ -87,7 +88,7 @@ export function createSessionStore({ cmd, browserEmbedded = false }) {
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
     invalidateHeader() { header = null; },
-    reconnect() { header = null; modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitRoots.clear(); },
+    reconnect() { header = null; modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitRoots.clear(); taskTrees.invalidate(); lineages.invalidate(); },
     connections,
     worktree: args => browserEmbedded ? Promise.resolve(null) : worktrees.get(JSON.stringify(args)),
     rememberGitRoot(cwd, root) { if (root) gitRoots.set(cwd, root); else gitRoots.delete(cwd); },
@@ -98,6 +99,26 @@ export function createSessionStore({ cmd, browserEmbedded = false }) {
       }
     },
     taskTree: id => browserEmbedded ? Promise.resolve(null) : taskTrees.get(id),
+    invalidateTaskTrees(task) {
+      if (!task) return taskTrees.invalidate();
+      for (const id of taskTrees.keys()) {
+        if (id === task.parentSessionId || taskTrees.cache.get(id)?.some(row =>
+          row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) taskTrees.invalidate(id);
+      }
+    },
     tasks: async ids => browserEmbedded || !ids.length ? [] : await cmd('agentTasks', { taskIds: ids }) ?? [],
+    lineage: id => browserEmbedded ? Promise.resolve(null) : lineages.get(id),
+    invalidateLineage: () => lineages.invalidate(),
+    invalidateLineageHistory(id) {
+      lineages.invalidate(id);
+      for (const [key, family] of lineages.cache) {
+        if (family.sessions?.some(row => row.id === id)) lineages.invalidate(key);
+      }
+    },
+    async isDelegated(id) {
+      if (browserEmbedded) return false;
+      const row = await cmd('invoke', { op: 'sessions.get', args: { sessionId: id } });
+      return row?.delegated;
+    },
   };
 }

@@ -41,7 +41,7 @@ export function nodeKeys(junctions, messageCount) {
   return out;
 }
 
-export function createBranches({ cmd, titleOf }) {
+export function createBranches({ cmd, lineageOf = sessionId => cmd('lineage', { sessionId }), titleOf }) {
   const cache = new Map();     // sessionId -> { lastModified, messages }
   let family = null;           // { rootId, rows: Map<id, { id, title, parent, createdAt, messages, k }> }
   let revision = 0;
@@ -78,7 +78,7 @@ export function createBranches({ cmd, titleOf }) {
   async function load(currentId, currentMessages, { base = 0 } = {}) {
     const request = ++revision;
     if (!currentId) { family = null; return null; }
-    const lin = await cmd("lineage", { sessionId: currentId }).catch(() => null);
+    const lin = await lineageOf(currentId).catch(() => null);
     if (request !== revision) return null;
     if (!lin) { if (!family?.rows.has(currentId)) family = null; return family; }
     if ((lin.sessions ?? []).length < 2) { family = null; return null; }

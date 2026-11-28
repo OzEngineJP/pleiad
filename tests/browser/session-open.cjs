@@ -2,7 +2,7 @@
 // playwright-cli run-code --filename=tests/browser/session-open.cjs
 async (page) => {
   const url = 'http://127.0.0.1:7434/?token=history-window-test';
-  const saved = 'history-window', other = 'session-open-other';
+  const saved = 'history-window', other = 'session-open-other', child = 'session-open-child';
   const candidateCommands = new Set(['models', 'modes', 'providerUsage', 'worktreeCheck', 'efforts']);
   const sent = [];
   const held = new Map();
@@ -15,7 +15,13 @@ async (page) => {
     for (let i = 0; i < 50 && !sent.some(m => m.command === command); i++) await page.waitForTimeout(100);
     check(sent.some(m => m.command === command), `${command} was not sent`);
   }
-  await page.addInitScript(id => localStorage.setItem('agent-host-current', id), saved);
+  await page.addInitScript(id => {
+    localStorage.setItem('agent-host-current', id);
+    window.childPaintedInMain = false;
+    new MutationObserver(() => {
+      if (document.getElementById('thread')?.textContent.includes('Delegated conversation message')) window.childPaintedInMain = true;
+    }).observe(document, { childList: true, subtree: true });
+  }, saved);
   await page.routeWebSocket(/\/ws/, ws => {
     const upstream = ws.connectToServer();
     ws.onMessage(raw => {
@@ -56,6 +62,29 @@ async (page) => {
     check(queries.length === 1, `${command} was sent ${queries.length} times for the same conversation`);
   }
   release('cards');
+  await waitForCommand('lineage');
+  await row(other).click();
+  await ready('Other conversation message');
+  await row(saved).click();
+  await ready('質問 159');
+  for (const command of ['agentTasks', 'lineage']) {
+    const count = sent.filter(m => m.command === command && m.args.sessionId === saved).length;
+    check(count === 1, `${command} was sent ${count} times for the same conversation`);
+  }
+
+  sent.length = 0;
+  held.set('list', []);
+  await page.goto(`${url}&open=${child}`);
+  await waitForCommand('listSessions');
+  const routeQuery = () => sent.some(m => m.command === 'invoke' && m.args.op === 'sessions.get' && m.args.args.sessionId === child);
+  for (let i = 0; i < 50 && !routeQuery(); i++) await page.waitForTimeout(100);
+  check(routeQuery(), 'child notification checks its route while the list is held');
+  await page.waitForTimeout(400);
+  check(!sent.some(m => m.command === 'loadSession' && m.args.sessionId === child && m.args.watch),
+    'the child notification never loads the child in the main conversation');
+  release('list');
+  await ready('質問 159');
+  check(!await page.evaluate(() => window.childPaintedInMain), 'only the requester is painted in the main conversation');
 
   held.set('list', []);
   await page.goto(`${url}&open=${other}`);

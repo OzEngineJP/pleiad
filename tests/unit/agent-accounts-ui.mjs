@@ -296,12 +296,51 @@ export default async function test(t) {
     }
     {
       const asks = [];
+      const store = createSessionStore({ cmd: (command, args) => new Promise(resolve => asks.push({ command, args, resolve })) });
+      for (const [read, command, args, reply] of [
+        [store.taskTree, 'agentTasks', { sessionId: 'parent', tree: true }, []],
+        [store.lineage, 'lineage', { sessionId: 'parent' }, { ancestors: [] }],
+      ]) {
+        const count = asks.length;
+        const pending = [read('parent'), read('parent')];
+        await tick();
+        assert.equal(asks.length, count + 1);
+        assert.equal(asks[count].command, command);
+        assert.deepEqual(asks[count].args, args);
+        asks[count].resolve(reply);
+        assert.deepEqual(await Promise.all(pending), [reply, reply]);
+        assert.deepEqual(await read('parent'), reply);
+        assert.equal(asks.length, count + 1);
+        store.reconnect();
+        const afterReconnect = read('parent');
+        await tick();
+        assert.equal(asks.length, count + 2);
+        asks[count + 1].resolve(reply);
+        await afterReconnect;
+      }
+      check('the task tree and lineage share pending and completed requests until reconnect');
+    }
+    {
+      const asks = [];
+      const store = createSessionStore({ cmd: async (command, args) => {
+        asks.push(args.sessionId);
+        return args.sessionId === 'parent' ? [{ taskId: 'first', sessionId: 'child' }] : [];
+      } });
+      await Promise.all([store.taskTree('parent'), store.taskTree('other')]);
+      store.invalidateTaskTrees({ taskId: 'nested', parentSessionId: 'child' });
+      await Promise.all([store.taskTree('parent'), store.taskTree('other')]);
+      assert.deepEqual(asks, ['parent', 'other', 'parent']);
+      check('a nested delegation invalidates the containing task tree only');
+    }
+    {
+      const asks = [];
       const store = createSessionStore({ browserEmbedded: true, cmd: async (command) => { asks.push(command); return {}; } });
       await Promise.all([
-        store.worktree({ sessionId: 'example' }), store.taskTree('example'), store.tasks(['task-example']),
+        store.worktree({ sessionId: 'example' }), store.taskTree('example'), store.tasks(['task-example']), store.lineage('example'),
         store.connections.claude.get('claude'), store.connections.accounts.get('codex'), store.connections.endpoints.get('all'),
         store.usage.load('claude'), store.loadHistory({ sessionId: 'example' }, null, { window: true }),
       ]);
+      assert.equal(await store.isDelegated('example'), false);
       assert.deepEqual(asks, ['loadSession']);
       check('Pleiad Plus loads conversation history within its permitted commands');
     }
