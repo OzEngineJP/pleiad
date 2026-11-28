@@ -1,4 +1,5 @@
-import { LOADER_PATH, TAB_PARAM } from './browser-wire.mjs';
+import { BUNDLE_PATH, exactOrigin, LOADER_PATH, staticAssetPath, TAB_PARAM } from './browser-wire.mjs';
+import { checkBundle, clearBundles } from './browser-static-bundle.mjs';
 
 const pending = new Map();
 const bound = new Map();
@@ -6,9 +7,18 @@ const bindings = new Map();
 const bootstrap = new Set([
   LOADER_PATH, '/_pleiad-remote/loader.mjs', '/_pleiad-remote/browser-loader.mjs',
   '/_pleiad-remote/browser-service-worker.mjs', '/_pleiad-remote/browser-wire.mjs',
-  '/_pleiad-remote/browser-recover.mjs',
+  '/_pleiad-remote/browser-recover.mjs', '/_pleiad-remote/browser-static-bundle.mjs',
 ]);
 const denied = () => new Response('Host view is unavailable', { status: 403 });
+const entry = path => path === '/' || path === '/index.html';
+const liveRoute = route => bindings.get(route.id) === route && route.ready;
+
+function removeRoute(route) {
+  bindings.delete(route.id);
+  pending.delete(route.marker);
+  route.port.close();
+  for (const [id, view] of bound) if (view.route === route) bound.delete(id);
+}
 
 function requestRecovery(client) {
   if (client && new URL(client.url).searchParams.has(TAB_PARAM)) client.postMessage({ type: 'pleiad:recover' });
@@ -20,27 +30,41 @@ self.addEventListener('message', event => {
   const source = event.source;
   if (!source?.id || new URL(source.url).origin !== location.origin) return;
   const [port, reply] = event.ports;
-  if (event.data?.type === 'bind' && new URL(source.url).pathname === LOADER_PATH && reply) {
+  const loader = new URL(source.url).pathname === LOADER_PATH;
+  if (event.data?.type === 'bind' && loader && port && reply) {
     event.waitUntil((async () => {
       const live = new Set((await self.clients.matchAll({ type: 'window' })).map(client => client.id));
       for (const [id, route] of bindings) {
-        if (id === source.id || !live.has(id)) {
-          route.port.close();
-          bindings.delete(id);
-          pending.delete(route.marker);
-        }
+        if (id === source.id || !live.has(id)) removeRoute(route);
       }
-      for (const [id, route] of bound) if (!live.has(id) || !bindings.has(route.id) || route.id === source.id) bound.delete(id);
+      for (const id of bound.keys()) if (!live.has(id)) bound.delete(id);
       const marker = crypto.randomUUID();
-      const route = { id: source.id, marker, port, expires: Date.now() + 15_000 };
+      const { host, workspace, shellOrigin } = event.data;
+      const route = { id: source.id, marker, port, host, workspace: shellOrigin && workspace,
+        shellOrigin: shellOrigin && exactOrigin(shellOrigin),
+        ready: true, expires: Date.now() + 15_000 };
       bindings.set(source.id, route);
       pending.set(marker, route);
       reply.postMessage(marker);
       reply.close();
     })());
+  } else if (event.data?.type === 'route-state' && loader) {
+    const route = bindings.get(source.id);
+    if (route && event.data.workspace === route.workspace) route.ready = event.data.ready;
+  } else if (event.data?.type === 'clear-bundles' && loader && port) {
+    const { host, workspace } = event.data;
+    for (const route of bindings.values()) {
+      if (route.host === host && (!workspace || route.workspace === workspace)) {
+        const notify = self.clients.get(route.id).then(client => client?.postMessage({ type: 'pleiad:invalidate', workspace: route.workspace }));
+        event.waitUntil(notify);
+        removeRoute(route);
+      }
+    }
+    const reply = ok => { port.postMessage(ok); port.close(); };
+    event.waitUntil(clearBundles(host, workspace).then(() => reply(true), () => reply(false)));
   } else if (event.data?.type === 'ws' && port) {
-    const route = bound.get(source.id);
-    if (route && bindings.get(route.id) === route) route.port.postMessage(event.data, [port]);
+    const route = bound.get(source.id)?.route;
+    if (route && liveRoute(route)) route.port.postMessage(event.data, [port]);
     else {
       requestRecovery(source);
       port.postMessage({ type: 'reset', reason: 'host view disconnected' });
@@ -49,7 +73,7 @@ self.addEventListener('message', event => {
   }
 });
 
-function request(route, source, path) {
+function request(route, source, path, headers = Object.fromEntries(source.headers)) {
   return new Promise((resolve, reject) => {
     const { port1: port, port2 } = new MessageChannel();
     let controller, ended = false, failed, waiting = false;
@@ -110,24 +134,60 @@ function request(route, source, path) {
       pull();
     };
     route.port.postMessage({ type: 'http', head: {
-      method: source.method, path, headers: Object.fromEntries(source.headers),
+      method: source.method, path, headers,
     } }, [port2]);
   });
+}
+
+async function serve(view, previous, source, url) {
+  const { route } = view;
+  const navigation = source.mode === 'navigate' && entry(url.pathname);
+  if (navigation && route.host && route.workspace && source.method === 'GET' && !source.headers.has('range')) {
+    if (!liveRoute(route)) return denied();
+    view.checking = checkBundle({
+      host: route.host, workspace: route.workspace, previous,
+      isActive: () => liveRoute(route),
+      fetchBundle: have => request(route, source, BUNDLE_PATH + '?have=' + have,
+        typeof DecompressionStream === 'function' ? { 'accept-encoding': 'gzip' } : {}),
+    }).catch(() => null);
+    view.bundle = await view.checking;
+    view.checking = null;
+  }
+  if (!liveRoute(route)) return denied();
+  if (!source.headers.has('range') && (navigation || !url.search && staticAssetPath(url.pathname))) {
+    const bundle = view.bundle ?? await view.checking;
+    if (!liveRoute(route)) return denied();
+    const file = bundle?.files.get(navigation ? '/index.html' : url.pathname);
+    if (file) {
+      const headers = { 'content-type': file.type, 'content-length': file.body.length,
+        'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff' };
+      if (navigation) headers['content-security-policy'] = `frame-ancestors 'self' ${route.shellOrigin}`;
+      return new Response(source.method === 'HEAD' ? null : file.body, { headers });
+    }
+  }
+  return request(route, source, url.pathname + url.search);
 }
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin || bootstrap.has(url.pathname)) return;
   const marker = url.searchParams.get(TAB_PARAM);
-  let route = bound.get(event.clientId);
+  let view = bound.get(event.clientId);
+  let previous;
   if (event.request.mode === 'navigate') {
-    route ??= bound.get(event.replacesClientId);
-    if (marker && !route && ['/', '/index.html'].includes(url.pathname)) {
+    view ??= bound.get(event.replacesClientId);
+    let route = view?.route;
+    previous = view?.bundle;
+    if (marker && !route && entry(url.pathname)) {
       const grant = pending.get(marker);
       pending.delete(marker);
       if (grant?.expires > Date.now()) route = grant;
     }
-    if (route && event.resultingClientId) bound.set(event.resultingClientId, route);
+    if (route) {
+      view = { route };
+      if (event.replacesClientId) bound.delete(event.replacesClientId);
+      if (event.resultingClientId) bound.set(event.resultingClientId, view);
+    }
     // Firefox can omit both old client IDs on iframe reload. Ask the verified
     // loader to issue a new single-use grant. This document grants no access.
     if (!route && marker && event.request.destination === 'iframe') {
@@ -136,6 +196,7 @@ self.addEventListener('fetch', event => {
       return;
     }
   }
+  const route = view?.route;
   if (!route || bindings.get(route.id) !== route || !['GET', 'HEAD'].includes(event.request.method)) {
     if (!route && event.clientId && event.request.mode !== 'navigate') {
       event.waitUntil(self.clients.get(event.clientId).then(requestRecovery));
@@ -144,6 +205,6 @@ self.addEventListener('fetch', event => {
     return;
   }
   url.searchParams.delete(TAB_PARAM);
-  event.respondWith(request(route, event.request, url.pathname + url.search)
+  event.respondWith(serve(view, previous, event.request, url)
     .catch(() => new Response('Host connection unavailable', { status: 502 })));
 });

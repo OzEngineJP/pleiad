@@ -13,9 +13,11 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
   if (window.parent === window || origin === location.origin) throw new Error('host loader requires a separate shell');
   const target = new URL(entry, location.origin);
   if (target.origin !== location.origin || !['/', '/index.html'].includes(target.pathname)) throw new TypeError('invalid host entry');
-  let requests, updates, active, state, binding;
+  let requests, updates, active, state, binding, host, workspace;
 
-  function show(value) {
+  function show(value, nextWorkspace) {
+    const previous = workspace;
+    if (nextWorkspace !== undefined) workspace = nextWorkspace;
     state = value;
     view.hidden = value === 'stopped';
     if (status) {
@@ -23,7 +25,29 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
       const key = value === 'waiting' || value === 'stopped' ? value : 'connecting';
       status.textContent = messages[key] ?? STATUS_MESSAGES[key];
     }
+    navigator.serviceWorker.controller?.postMessage({ type: 'route-state', workspace: previous, ready: value === 'ready' && previous === workspace });
+    if (previous && workspace !== previous) {
+      active?.close();
+      active = null;
+      void clear(host, previous).catch(console.error);
+    }
     if (value === 'ready' && !active) void open();
+  }
+
+  async function clear(cacheHost, cacheWorkspace) {
+    if (!cacheHost) return;
+    const sw = await activeWorker();
+    await new Promise((resolve, reject) => {
+      const { port1, port2 } = new MessageChannel();
+      const timer = setTimeout(() => { port1.close(); reject(new Error('host cache removal timed out')); }, 4_000);
+      port1.onmessage = ({ data }) => {
+        clearTimeout(timer);
+        port1.close();
+        if (data) resolve();
+        else reject(new Error('host cache removal failed'));
+      };
+      sw.postMessage({ type: 'clear-bundles', host: cacheHost, workspace: cacheWorkspace }, [port2]);
+    });
   }
 
   async function activeWorker() {
@@ -37,6 +61,7 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
   async function open() {
     if (binding || state !== 'ready') return;
     binding = true;
+    const openingWorkspace = workspace;
     try {
       const sw = await activeWorker();
       const streams = new MessageChannel();
@@ -49,8 +74,12 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
           resolve(data);
         };
         streams.port1.onmessage = ({ data, ports }) => requests.postMessage(data, ports);
-        sw.postMessage({ type: 'bind' }, [streams.port2, reply.port2]);
+        sw.postMessage({ type: 'bind', host, workspace: openingWorkspace, shellOrigin: origin }, [streams.port2, reply.port2]);
       });
+      if (state !== 'ready' || openingWorkspace !== workspace) {
+        streams.port1.close();
+        return;
+      }
       active?.close();
       active = streams.port1;
       target.searchParams.set(TAB_PARAM, marker);
@@ -60,6 +89,7 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
       show('stopped');
     } finally {
       binding = false;
+      if (openingWorkspace !== workspace && state === 'ready') void open();
     }
   }
 
@@ -68,12 +98,27 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
       updates?.close();
       requests?.close();
       [updates, requests] = event.ports;
-      updates.onmessage = ({ data }) => { if (data.type === 'status') show(data.state); };
-      show(event.data.state);
+      host = event.data.host;
+      const update = data => {
+        show(data.state, data.workspace);
+        if (data.invalidate) void clear(host, data.invalidate === 'workspace' ? data.workspace : undefined).catch(console.error);
+      };
+      updates.onmessage = ({ data }) => { if (data.type === 'status') update(data); };
+      update(event.data);
+    } else if (event.origin === origin && event.source === window.parent && event.data?.type === 'pleiad:clear-bundles') {
+      const reply = ok => window.parent.postMessage({ type: 'pleiad:bundles-cleared', ok }, origin);
+      void clear(event.data.host, event.data.workspace).then(() => reply(true), () => reply(false));
     } else if (event.origin === location.origin && event.source === view.contentWindow && event.data?.type === 'pleiad:recover') {
       void open();
     }
   });
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (active) void open(); });
+  navigator.serviceWorker.addEventListener('message', ({ data, source }) => {
+    if (source === navigator.serviceWorker.controller && data?.type === 'pleiad:invalidate' && data.workspace === workspace) {
+      active?.close();
+      active = null;
+      show('stopped');
+    }
+  });
   window.parent.postMessage({ type: 'pleiad:loader' }, origin);
 }

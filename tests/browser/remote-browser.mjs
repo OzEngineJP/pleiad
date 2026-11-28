@@ -29,6 +29,8 @@ const bytes = Buffer.from(Uint8Array.from({ length: 2 * 1024 * 1024 + 7 }, (_, i
 const uid = 'user-1';
 const personalTenant = '07e2684e-5f8e-4a90-831a-2f63cc0d9823';
 const organizationTenant = '1578ef5a-fc6c-4aee-bc55-c3eeb486f724';
+const bundleCacheNames = () => caches.keys().then(names => names.filter(name => name.startsWith('pleiad-static-bundle-v1:')));
+const bundleCacheKey = async (_, name) => (await (await caches.open(name)).match('/static-bundle'))?.headers.get('x-pleiad-bundle-key');
 const taskLinks = new Map();
 const stops = [];
 const send = (res, body, type = 'text/html', headers = {}) =>
@@ -234,7 +236,8 @@ try {
       });
       await page.goto(shellOrigin);
       await page.evaluate(async () => {
-        const { mountBrowserHost } = await import('/_pleiad-remote/browser-shell.mjs');
+        const { mountBrowserHost, clearBrowserHostCache } = await import('/_pleiad-remote/browser-shell.mjs');
+        window.clearHostCache = options => clearBrowserHostCache({ ...options, account: 'fixture' });
         window.events = {};
         window.mounts = {};
         window.mount = (options, wrongOrigin = false) => {
@@ -336,6 +339,13 @@ try {
 
       const [desk, cloud] = mounted;
       const [view, second] = views;
+      const deskCaches = await view.locator('html').evaluate(bundleCacheNames);
+      const cloudCaches = await second.locator('html').evaluate(bundleCacheNames);
+      assert.equal(deskCaches.length, 1);
+      assert.equal(cloudCaches.length, 1);
+      assert.notEqual(deskCaches[0], cloudCaches[0]);
+      assert.match(await view.locator('html').evaluate(bundleCacheKey, deskCaches[0]), /^[a-f0-9]{64}$/);
+      assert.match(await second.locator('html').evaluate(bundleCacheKey, cloudCaches[0]), /^[a-f0-9]{64}$/);
       const requestId = randomUUID();
       const link = { hostId: desk.hostId, token: randomUUID(), updates: [] };
       taskLinks.set(requestId, link);
@@ -521,6 +531,10 @@ try {
       }, options(desk));
       await state('desk', 'ready');
       await view.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 });
+      const orgWorkspace = await page.evaluate(() => window.events['desk-org'].find(status => status.state === 'ready').workspace);
+      assert.equal((await view.locator('html').evaluate(bundleCacheNames)).length, 2);
+      await page.evaluate(options => window.clearHostCache(options), { ...options(desk), workspace: orgWorkspace });
+      assert.deepEqual(await view.locator('html').evaluate(bundleCacheNames), deskCaches);
       const [personalList, personalOpen] = await execute(view, [
         ['listSessions', {}], ['loadSession', { sessionId: orgSession }],
       ]);
@@ -595,8 +609,11 @@ try {
       await state(desk.name, 'stopped');
       assert.equal(await page.evaluate(() => window.events.desk.at(-1).reason), 'revoked');
       assert.equal(issued.get(desk.hostId).length, atRevocation);
-      assert.equal((await view.locator('html').evaluate(async () => (await fetch('/auth-check')).status)), 502);
+      const loaderFrame = page.frameLocator('#desk').locator('html');
+      await until(async () => (await loaderFrame.evaluate(bundleCacheNames)).length === 0, 'revoked host cache removed');
+      assert.ok([403, 502].includes(await view.locator('html').evaluate(async () => (await fetch('/auth-check')).status)));
       assert.equal((await second.locator('html').evaluate(async () => (await fetch('/auth-check')).status)), 204);
+      assert.deepEqual(await second.locator('html').evaluate(bundleCacheNames), cloudCaches);
       assert.ok((await desk.pc.cmd('remoteStatus')).revoked.some(device => device.key === claims.devicePub && device.platform === 'browser'));
       await page.evaluate(value => window.mount(value), { ...options(desk), name: 'desk-revoked' });
       await state('desk-revoked', 'stopped');
@@ -604,6 +621,14 @@ try {
       assert.equal(issued.get(desk.hostId).length, atRevocation + 1);
       assert.equal(issued.get(desk.hostId).at(-1).devicePub, claims.devicePub);
       scenarios.push('revocation cuts one host without affecting the other');
+      await page.evaluate(async hostOrigin => {
+        await window.mounts.cloud.close({ invalidate: true });
+        document.getElementById('cloud').src = hostOrigin + '/_pleiad-remote/loader';
+      }, cloud.hostOrigin);
+      const cleared = page.frameLocator('#cloud').locator('html');
+      await until(async () => cleared.evaluate(async html => html.ownerDocument.location.protocol !== 'about:' &&
+        (await caches.keys()).every(name => !name.startsWith('pleiad-static-bundle-v1:'))), 'logout cache removed');
+      scenarios.push('scoped permission change and logout delete saved bundles');
       assert.deepEqual(errors, []);
       console.log(engine + ' ' + browser.version() + ' PASS: ' + scenarios.length + ' scenarios (' + scenarios.join(', ') + ')');
     } finally { await browser.close(); }

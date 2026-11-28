@@ -1,7 +1,7 @@
 import { Handshake, prologueFor } from './noise.mjs';
 import { Channel } from './channel.mjs';
 import { browserIdentity, confirmationCode, ticketProof } from './browser-identity.mjs';
-import { RELAY_PROTOCOL, b64url, encode, decode } from './browser-wire.mjs';
+import { RELAY_PROTOCOL, b64url, encode, decode, sha256, unbase64 } from './browser-wire.mjs';
 
 const MAX_ACTIVE = 24;
 const MAX_QUEUED = 512;
@@ -134,9 +134,16 @@ function attempt(url, tickets, options, device, isInteractive, onReady) {
           hello: { shell: 'browser' },
         });
         timeout(20_000);
-        channel.once('hello', () => {
-          clearTimeout(deadline);
-          onReady(channel, { deviceId: message.deviceId, hostName: message.hostName });
+        channel.once('hello', async () => {
+          // The host has accepted this admission ticket on the authenticated
+          // channel. Take the workspace from that ticket, not the iframe URL.
+          try {
+            const claims = JSON.parse(decode.decode(unbase64(tickets.admission.split('.')[1])));
+            const workspace = await sha256(json([claims.uid, claims.tenantId, claims.workspaceKind]));
+            if (channel.closed) return;
+            clearTimeout(deadline);
+            onReady(channel, { deviceId: message.deviceId, hostName: message.hostName, workspace });
+          } catch { socket.close(); }
         });
         channel.once('goaway', ({ code }) => {
           if (code === 'revoked') terminal = 'revoked';

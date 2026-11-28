@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { BUNDLE_PATH, staticAssetPath } from '../../web/remote/browser-wire.mjs';
 
 export const BROWSER_SCOPE_HEADER = 'x-pleiad-browser-scope';
 const pending = new Map();
@@ -43,9 +44,7 @@ export function browserCommandTarget(command, args) {
 export function browserHttpResource(pathname) {
   if (['/present-body', '/tool-input', '/local-file'].includes(pathname)) return 'conversation';
   if (pathname === '/' || pathname === '/index.html' || pathname === '/auth-check' ||
-      pathname === '/static-bundle' || /^\/bulk\/[a-f0-9]{32}$/.test(pathname)) return 'application';
-  if (/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.(?:m?js|css|json|svg|png|webp|ico|woff2?|bcmap|wasm|ttf|otf)$/.test(pathname)) {
-    return 'application';
-  }
+      pathname === BUNDLE_PATH || /^\/bulk\/[a-f0-9]{32}$/.test(pathname)) return 'application';
+  if (staticAssetPath(pathname)) return 'application';
   return null;
 }
