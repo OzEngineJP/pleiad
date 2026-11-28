@@ -36,7 +36,6 @@ export const NAME_MAX = 32;
 const NAME_RX = /^[^\s@<>"'`.,;:!?、。，．！？：；()（）[\]{}「」『』]+$/u;
 export const PERSONA_MAX_CHARS = 6000;   // 人格は 1.5k トークンまで（estimateTokens の上限の目安。日本語は 1 字 ≒ 1 トークン弱なので字数でも抑える）
 export const FOLDERS_MAX = 20;
-export const SEND_TARGETS_MAX = 100;
 /** 心拍の間隔（分）。既定 10。下限 5 はコードで持つ（bot が決めても 5 分より短くしない。ADR 0126） */
 export const PULSE_MIN_MINUTES = 5;
 export const PULSE_MAX_MINUTES = 60;
@@ -106,9 +105,6 @@ export function normalizeBot(raw, now = Date.now()) {
     ...(routing ? { routing } : {}),
     folders: normalizeFolders(raw.folders),
     sendToOthers: raw.sendToOthers !== false,
-    sendTargets: [...new Set((Array.isArray(raw.sendTargets) ? raw.sendTargets : []).filter((s) => typeof s === 'string' && s))].slice(0, SEND_TARGETS_MAX),
-    // Keep origins even after removal: later human references must not silently re-grant access.
-    sendTargetSources: Object.fromEntries(Object.entries(raw.sendTargetSources ?? {}).filter(([id, source]) => id && ['shown', 'created', 'manual'].includes(source))),
     pulse: normalizePulse(raw.pulse),
     dmChannelId: str(raw.dmChannelId), dmSessionId: typeof raw.dmSessionId === 'string' && raw.dmSessionId ? raw.dmSessionId : null,
     createdAt: num(raw.createdAt, now), updatedAt: num(raw.updatedAt, num(raw.createdAt, now)),

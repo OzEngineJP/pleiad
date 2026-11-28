@@ -293,7 +293,7 @@ export default async function (t) {
 
       const vocabCalls = [];
       const invokeOrder = [];
-      let row = { id: 'b_1', name: 'MythosBot', color: 2, backend: 'claude', account: '', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true, sendTargets: [] };
+      let row = { id: 'b_1', name: 'MythosBot', color: 2, backend: 'claude', account: '', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true };
       const pageHost = {
         state: {
           backend: 'claude', backendId: 'claude', cwd: '/w', account: '', sessions: [],
@@ -330,7 +330,7 @@ export default async function (t) {
           if (op === 'bots.list') return { bots: [row] };
           if (op === 'channels.list') return { channels: [] };
           if (op === 'bots.get') return { ...row };
-          if (op === 'bots.create') return { id: 'b_new_1', name: args.name, color: args.color, backend: args.backend, persona: args.persona ?? '', dmChannelId: 'c_dm_new', account: '', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true, sendTargets: [] };
+          if (op === 'bots.create') return { id: 'b_new_1', name: args.name, color: args.color, backend: args.backend, persona: args.persona ?? '', dmChannelId: 'c_dm_new', account: '', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true };
           if (op === 'bots.routing') return botRoutingView(row);
           if (op === 'bots.setRouting') { row = { ...row, ...routingPrimary(args.settings) }; return { ...row }; }
           if (op === 'bots.update') { row = { ...row, ...args }; delete row.botId; return { ...row }; }
@@ -448,7 +448,7 @@ export default async function (t) {
         document.getElementById = (id) => ({ channelsBody: body, channelsPageTitle: title })[id] ?? null;
         return body;
       };
-      const botRow = (over = {}) => ({ id: 'b_ep', name: 'EpBot', icon: '', backend: 'claude', account: '', endpoint: '', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true, sendTargets: [], ...over });
+      const botRow = (over = {}) => ({ id: 'b_ep', name: 'EpBot', icon: '', backend: 'claude', account: '', endpoint: '', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true, ...over });
       const makeHost = (initial) => {
         let stored = initial;
         const calls = [];

@@ -48,9 +48,8 @@ async function botSendGuard(ctx, targetId) {
   const binding = ctx.actor.sessionId ? await ctx.botOfSession?.(ctx.actor.sessionId) : null;
   if (!binding?.botId) return null;
   const bot = await ctx.bots.get({ botId: binding.botId });
-  const code = !bot || bot.sendToOthers === false ? 'BOT_SEND_DISABLED'
-    : !bot.sendTargets.includes(targetId) ? 'BOT_SEND_TARGET' : null;
-  if (code) {
+  if (!bot || bot.sendToOthers === false) {
+    const code = 'BOT_SEND_DISABLED';
     await Promise.resolve(ctx.conversations.refused?.({ actor: ctx.actor, op: ctx.op.id, sessionId: targetId, code })).catch(() => {});
     throw new OpError(code, agentT(ctx.locale, `ops.errors.${code}`, { id: targetId }));
   }
@@ -156,10 +155,7 @@ export const conversationOps = [
     legacyCommand: 'newSession',
     handler: async (ctx, args) => {
       humanOnlyFields(ctx, args, ['mode', 'endpoint']);
-      const binding = ctx.actor.sessionId ? await ctx.botOfSession?.(ctx.actor.sessionId) : null;
-      const made = await fromHost(() => ctx.conversations.create(args));
-      if (binding?.botId) await ctx.bots.addSendTargets({ botId: binding.botId, sessionIds: [made.sessionId], source: 'created' });
-      return made;
+      return fromHost(() => ctx.conversations.create(args));
     },
   }),
 

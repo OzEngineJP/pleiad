@@ -246,13 +246,7 @@
       "inputLabel": "足すフォルダーのパス（Enter で足す）"
     },
     "send": {
-      "label": "他の会話に送る",
-      "targets": "送れる会話",
-      "shown": "あなたが示した会話",
-      "created": "この bot が作った会話",
-      "manual": "設定で追加した会話",
-      "remove": "外す",
-      "removeLabel": "「{{title}}」を送れる会話から外す"
+      "label": "他の会話に送る"
     },
     "fold": {
       "none": "なし",

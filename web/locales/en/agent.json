@@ -1167,7 +1167,6 @@
       "MEMORY_NOT_FOUND": "Memory \"{{id}}\" was not found. Look it up with memory.list.",
       "MASKED": "{{path}} has a masked value (••••) that does not match what was read, so it cannot be restored. Write the value, or pass it back exactly as read.",
       "BOT_SEND_DISABLED": "This bot cannot send because sending to other conversations is turned off.",
-      "BOT_SEND_TARGET": "{{id}} is not a conversation this bot can send to. Check its send targets on the bot page.",
       "SEND_SELF": "You cannot send to your own conversation.",
       "DELETE_SELF": "You cannot delete your own conversation.",
       "SEND_TO_CHILD": "Conversation {{id}} is a child this conversation delegated to. Send further instructions with ply_task_send.",
@@ -1895,7 +1894,7 @@
         "reason": "Why you are creating it (shown on the approval card)."
       },
       "update": {
-        "summary": "Change a bot's name, icon, persona, agent, model, effort, folders it may touch, or send-to-others settings. Adding folders or send targets, and an AI changing a persona (the bot's own included), need approval. The approval mode cannot be changed here.",
+        "summary": "Change a bot's name, icon, persona, agent, model, effort, folders it may touch, or send-to-others settings. Adding folders or turning on sending to other conversations, and an AI changing a persona (the bot's own included), need approval. The approval mode cannot be changed here.",
         "botId": "The bot id.",
         "name": "New name.",
         "icon": "A single emoji. Empty means unset (kept for compatibility; the UI only shows the colored face).",
@@ -1909,7 +1908,7 @@
         "folderPath": "Absolute path of the folder.",
         "folderAccess": "rw (can write; default) or ro (read only).",
         "sendToOthers": "Whether the bot may send messages to other conversations.",
-        "sendTargets": "All conversation ids the bot may send to (replaces the list).",
+        "sendTargets": "Deprecated. Accepted for compatibility and ignored.",
         "pulse": "Heartbeat settings (only the fields you pass change). on defaults to true. When an AI asks to turn it on or make it more frequent, it needs approval (the bot then acts by itself).",
         "pulseOn": "Turn the heartbeat on (true) or off (false).",
         "pulseEveryMin": "The default heartbeat interval in minutes (5-60, default 10).",

@@ -135,9 +135,8 @@ export function createBotHost(deps) {
     hooks: { withPost, requireEnabled: enablement.requireEnabled, requirePost,
       posted: async (...args) => withPost(args[0], args[0].author, async () => {
         if (!await enablement.allowed()) return;
-        noteBrain(args[0], args[1]); await bots.noteShown(...args); return dispatch.onPosted(...args);
+        noteBrain(args[0], args[1]); return dispatch.onPosted(...args);
       }),
-      edited: (...args) => bots.noteShown(...args),
       reacted: lazy(() => dispatch.onReacted), stopThread: lazy(() => dispatch.stopThread), botPost: lazy(() => dispatch.claimPost) },
   });
   // ---- 頭の中（思考の流れ・気がかり。ADR 0126）
