@@ -277,6 +277,7 @@
 | ルーティン（時刻・間隔・イベント・webhook で起こす定期の仕事） | routine |
 | 記憶（bot が覚えていること。「あなたについて」と「この bot だけ」の 2 層） | memory |
 | 代わりに送る（bot がユーザーの代わりに他の会話へ送る） | send on your behalf |
+| （顔）が考えている（スレッドで返事を書き出す前の bot。前に bot の顔を並べ、主語にする） | (faces) thinking |
 | 止める（スレッドの作業を止める） | Stop |
 | 同期をリセット（Pleiad Plus の同期。ボタン・操作名） | Reset sync |
 | 同期のリセット（同上の名詞形） | sync reset / reset sync |

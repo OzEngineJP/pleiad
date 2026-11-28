@@ -9,11 +9,18 @@
    クラスの組み合わせ（el('button', 'btn-quiet on') など）を拾うためだけに読む。トークンの定義は渡された全ファイルから
    集めるので、tokens.css を一緒に渡さないと var(--ink) が unknown-token になる。
    これは意図した動作。「解決できない色は判定できない」を黙って見逃さないため。
+   書体（font-family）の規則は常に掛かる。lintFonts() はトークン無しでこの規則だけを回す。
 
    npm test からは tests/unit/design-lint.mjs が lint() と selftest() を直接呼ぶ。 */
 
+import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+// 画面の用途を確認するまで、調査前からあった宣言を値まで記録する。別の宣言は追加しない。
+const FONT_BASELINE = JSON.parse(readFileSync(new URL('./design-font-baseline.json', import.meta.url), 'utf8'));
 
 /* -------------------- しきい値。ここを動かすと判定が変わるので理由を残す -------------------- */
 /* 面の彩度。旧 style.css の札の面は C≈0.026–0.029、新デザインの面は C≈0.005–0.014。
@@ -217,7 +224,7 @@ function htmlToCss(text) {
   const mask = text.replace(/[^\n]/g, ' ').split('');
   const put = (at, s) => { for (let i = 0; i < s.length; i++) mask[at + i] = s[i]; };
   for (const m of text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) put(m.index + m[0].indexOf('>') + 1, m[1]);
-  for (const m of text.matchAll(/\sstyle\s*=\s*"([^"]*)"/gi)) put(m.index, `[style]{${m[1]}}`.padEnd(m[0].length).slice(0, m[0].length));
+  for (const m of text.matchAll(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) put(m.index, `[style]{${m[1] ?? m[2]}}`.padEnd(m[0].length).slice(0, m[0].length));
   return mask.join('');
 }
 
@@ -236,7 +243,7 @@ function parseCss(src, file) {
   };
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
-    if (ch === '\n') { line++; buf += ch; continue; }
+    if (ch === '\n') { line++; if (buf) buf += ch; continue; }
     if (quote) { buf += ch; if (ch === quote) quote = null; continue; }
     if (ch === '"' || ch === "'") { quote = ch; buf += ch; continue; }
     if (ch === '(') depth++; else if (ch === ')') depth = Math.max(0, depth - 1);
@@ -256,7 +263,10 @@ function parseCss(src, file) {
       if (blk && !blk.group) rules.push({ ...blk, file, selector: blk.prelude, theme: themeOf(stack, blk.prelude) });
       continue;
     }
-    if (!buf.trim() && /\S/.test(ch)) bufLine = line;
+    if (!buf) {
+      if (!/\S/.test(ch)) continue;
+      bufLine = line;
+    }
     buf += ch;
   }
   return rules;
@@ -463,6 +473,9 @@ export function lint(files, opts) {
   /* --- G: quiet-blue（--strict。無彩色の面のボタンに青い字） --- */
   if (opts.strict) for (const v of quietBlue(rules, files, scripts, blueLines)) add(v.file, v.line, 'quiet-blue', v.message);
 
+  /* --- H: font-family（常に。アプリが書く字は UI の書体） --- */
+  V.push(...fontViolations(rules), ...fontViolations(cssRules(scripts)), ...fontSourceViolations([...files, ...scripts]));
+
   const order = new Map(files.map((f, i) => [f.name, i]));
   V.sort((a, b) => (order.get(a.file) - order.get(b.file)) || a.line - b.line || a.rule.localeCompare(b.rule));
   return V;
@@ -577,6 +590,127 @@ function findLiterals(value) {
   return [...new Set(out)];
 }
 
+/* ==================== 書体（font-family） ====================
+   既定以外の書体は、コードそのものを描くセレクターだけに許す。 */
+const FONT_CODE = {
+  'web/style.css': ['code', '.src-body', '.m.user.cmd .cmd-text', '.m.user.cmd .cmd-fold>summary .first', '.m.user.cmd .cmd-out', '.md-b.md-code',
+    ':is(#prompt,#thPrompt,#wkPrompt) code', '.cbox.shell :is(#prompt,#thPrompt,#wkPrompt)'],
+  'web/tools.css': ['.tc-term', '.tc-diff', '.tc-appr .ln .tc-main', '.cu-ap .ap-chg code'],
+  'web/git.css': ['.gp .code', '.gp .dx'],
+  'web/file-preview.css': ['.file-preview-source'],
+  'web/channels-feed.css': ['.ch-input code'],
+  'web/agent-row.css': ['.ar2-cmd code'],
+  'web/context.css': ['.hk-cmd', '.hk-input.mono', '.mcp-field textarea'],
+  'web/pages/pages.css': ['.file-preview-document code', '.source'],
+};
+const normSel = s => s.replace(/\s+/g, ' ').replace(/\s*([,>+~])\s*/g, '$1').trim();
+const relativeFile = file => (path.isAbsolute(file) ? path.relative(ROOT, file) : file).replace(/\\/g, '/');
+/* UI の書体のままか。font-family は var(--font) か継承の語だけ。font の一括指定は最後の語（書体の部分）が var(--font)。 */
+function uiFont(prop, value) {
+  const v = value.replace(/!important\s*$/i, '').trim();
+  if (v === 'var(--font)' || /^(inherit|unset)$/i.test(v)) return true;
+  if (prop === 'font-family') return false;
+  const parts = splitTop(v);
+  return parts.length > 1 && parts[parts.length - 1] === 'var(--font)';
+}
+function fontViolations(rules, observed = new Set()) {
+  const baseline = new Set(FONT_BASELINE);
+  const out = [];
+  for (const rule of rules) for (const declaration of rule.decls) {
+    const { line, value } = declaration;
+    const prop = declaration.prop.toLowerCase();
+    if (declaration.prop === '--font') {
+      if (!['web/tokens.css', 'mobile/www/tokens.css'].includes(relativeFile(rule.file))) {
+        out.push(fontIssue(rule.file, line, `${rule.selector} { --font: ${value} }`));
+      }
+      continue;
+    }
+    if (prop !== 'font-family' && prop !== 'font') continue;
+    if (uiFont(prop, value)) continue;
+    const file = relativeFile(rule.file);
+    const selector = normSel(rule.selector);
+    const target = `${file} | ${selector}`;
+    if (FONT_CODE[file]?.includes(selector)) {
+      observed.add(target);
+      continue;
+    }
+    const key = `${target} | ${prop}: ${value}`;
+    if (baseline.delete(key)) {
+      observed.add(key);
+      continue;
+    }
+    out.push(fontIssue(rule.file, line, `${selector} { ${prop}: ${value} }`));
+  }
+  return out;
+}
+function fontIssue(file, line, assignment) {
+  return { file, line, rule: 'font-family', message: `${assignment}：アプリが書く字は UI の書体（var(--font)）。数字の幅は font-variant-numeric:tabular-nums でそろえる` };
+}
+function cssRules(files) {
+  const rules = [];
+  for (const { name, text } of files) {
+    if (name.endsWith('.css')) {
+      rules.push(...parseCss(stripComments(text), name));
+      continue;
+    }
+    if (/<style\b|\sstyle\s*=/i.test(text)) rules.push(...parseCss(stripComments(htmlToCss(text)), name));
+    if (!SCRIPT_FILE.test(name)) continue;
+    // 可視化のように CSS を定数に置いて、後から <style> へ埋め込む箇所。
+    for (const match of text.matchAll(/^\s*const\s+\w+\s*=\s*`(\s*(?::root|[.#]?[\w-]+)\s*\{[^`]+)`/gm)) {
+      const start = match.index + match[0].indexOf('`') + 1;
+      const padding = text.slice(0, start).replace(/[^\n]/g, '');
+      rules.push(...parseCss(padding + stripComments(match[1]), name));
+    }
+  }
+  return rules;
+}
+function fontSourceViolations(files) {
+  const out = [];
+  for (const { name, text } of files) {
+    if (!/\.(?:html|mjs|cjs|js)$/.test(name)) continue;
+    const lines = text.split('\n');
+    for (const [index, line] of lines.entries()) {
+      if (/^\s*(?:\/\/|\/\*|\*)/.test(line)) continue;
+      const utility = line.match(/(?:^|[\s"'\x60:])font-(?:mono|serif|sans|\[(?:family-name:[^\]]+|[a-zA-Z_'"][^\]]*)\])(?=[\s"'\x60]|$)/);
+      const assignment = line.match(/(?:\.style\s*\.\s*(fontFamily|font)\s*=|\b(fontFamily)\s*:|\.style\s*\.\s*setProperty\(\s*['"](font-family|font)['"]\s*,)\s*(?:['"](.*?)['"])?/);
+      if (utility) out.push(fontIssue(name, index + 1, utility[0].trim()));
+      if (assignment) {
+        const prop = (assignment[1] ?? assignment[2] ?? assignment[3]) === 'font' ? 'font' : 'font-family';
+        if (!uiFont(prop, assignment[4] ?? '')) out.push(fontIssue(name, index + 1, assignment[0].trim()));
+      }
+    }
+  }
+  return out;
+}
+/* 書体の規則だけを回す（トークンを読まない別の窓にも掛ける）。 */
+export function lintFonts(files) {
+  const observed = new Set();
+  const violations = [...fontViolations(cssRules(files), observed), ...fontSourceViolations(files)];
+  const allowed = Object.entries(FONT_CODE).flatMap(([file, selectors]) => selectors.map(s => `${file} | ${s}`));
+  const unused = [...allowed, ...FONT_BASELINE].filter(key => !observed.has(key));
+  return { violations, unused };
+}
+
+export const FONT_ROOTS = ['web', 'desktop', 'mobile/www'];
+export const FONT_PAGES = [
+  'core/auth/oauth-page.mjs',
+  'core/remote/device-proxy.mjs',
+  'mobile/android/remote-core/src/main/kotlin/dev/pleiad/app/remote/DeviceProxy.kt',
+  'mobile/ios/remote-core/Sources/PleiadRemote/DeviceProxy.swift',
+];
+export function isFontSource(file) {
+  const name = relativeFile(file);
+  if (FONT_PAGES.includes(name)) return true;
+  return FONT_ROOTS.some(root => name.startsWith(root + '/')) && /\.(css|html|mjs|cjs|js)$/.test(name)
+    && !name.split('/').some(dir => dir.startsWith('.') || ['vendor', 'locales', 'node_modules'].includes(dir));
+}
+
+function stagedFontFiles() {
+  const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  return git('diff', '--cached', '--name-only', '--diff-filter=ACMRT', '-z', '--').split('\0')
+    .filter(isFontSource).map(name => ({ name, text: git('show', `:${name}`) }));
+}
+
 /* ==================== 出力 ==================== */
 export function report(V, files, opts) {
   if (opts.json) { console.log(JSON.stringify(V, null, 2)); return V.length ? 1 : 0; }
@@ -616,6 +750,16 @@ export function selftest(log = console.log) {
       [{ name: 'h.css', text: ':root{--surface-2:#eef0f6;--ink:#1c2247;--ink-blue:#3a499e}\n.btn-quiet{background:var(--surface-2);color:var(--ink)}\n.on{color:var(--ink-blue)}\n.link{background:var(--surface-2);color:var(--ink-blue)} /* allow-blue: リンク */' },
        { name: 'h.mjs', text: "el('button', 'btn-quiet on');\nel('span', 'on');\nel('a', 'link');" }], { strict: true },
       V => V.filter(v => v.rule === 'quiet-blue').map(v => `${v.file}:${v.line}`).join() === 'h.css:3'],
+    ['UI の書体以外（等幅・独自の書体）を落とし、var(--font)・継承・コード表示の一覧は通す',
+      [{ name: 'web/git.css', text: '.a{font-family:var(--font-mono)}\n.b{font:600 12px/1.5 var(--font-mono)}\n.c{font-family:"Segoe UI",sans-serif}\n.d{font:12px/1.5 var(--font);font-variant-numeric:tabular-nums}\n.e{font-family:inherit}\n.gp .code{font-family:var(--font-mono)}' }], {},
+      V => V.filter(v => v.rule === 'font-family').map(v => v.line).join(',') === '1,2,3'],
+    ['画面の HTML と JavaScript に書いた別の書体も落とす',
+      [{ name: 'web/sample.html', text: '<div class="font-mono"></div>\n<div style=\'font-family: serif\'></div>' },
+       { name: 'web/sample.mjs', text: 'node.style.fontFamily = "Arial";\nnode.style.fontFamily = "var(--font)";\nconst css = `body{font:14px serif}`;' }], {},
+      V => V.filter(v => v.rule === 'font-family').map(v => `${v.file}:${v.line}`).sort().join(',') === 'web/sample.html:1,web/sample.html:2,web/sample.mjs:1,web/sample.mjs:3'],
+    ['用途の判断を保留した既存の指定があっても、同じ指定の追加や別の値を落とす',
+      [{ name: 'web/style.css', text: '.cw-host{font-family:var(--font-mono)}\n.cw-host{font-family:var(--font-mono)}\n.cw-host{font-family:serif}' }], {},
+      V => V.filter(v => v.rule === 'font-family').map(v => v.line).join(',') === '2,3'],
   ];
   let ok = true;
   for (const [name, files, opt, check] of cases) {
@@ -642,6 +786,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const opts = { strict: argv.includes('--strict'), json: argv.includes('--json') };
   const paths = argv.filter(a => !a.startsWith('--'));
   if (argv.includes('--selftest')) process.exit(selftest());
+  else if (argv.includes('--staged-fonts')) {
+    const files = stagedFontFiles();
+    process.exit(report(lintFonts(files).violations, files, opts));
+  }
   else if (!paths.length) {
     console.log(`使い方: node tests/lint-design.mjs <file...> [--strict] [--json] [--selftest]
 
@@ -652,9 +800,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     --strict    族の検査（family / fill-without-on-fill / token-outside-root / border-use / quiet-blue）も行う
     --json      {file,line,rule,message} の配列で出す
     --selftest  内蔵のテストを走らせる
+    --staged-fonts  コミットに含まれる UI ファイルの書体を検査する
 
   規則: color-literal / same-hue-pair / tinted-surface / paired-token / one-sided-line / family
-        fill-without-on-fill / token-outside-root / border-use / quiet-blue / unknown-token`);
+        fill-without-on-fill / token-outside-root / border-use / quiet-blue / unknown-token / font-family`);
     process.exit(0);
   } else {
     let files;
