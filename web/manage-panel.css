@@ -384,7 +384,7 @@ button.rm-row.inx-h:disabled:hover { background:none; }
 .rm-dialog h2 { margin:0 0 4px; font-size:var(--fs-xl); overflow-wrap:anywhere; }
 .rm-dialog-meta { color:var(--ink-weak); font-size:var(--fs-s); }
 .rm-dialog .rm-dialog-label { margin-top:18px; color:var(--ink-weak); font-size:var(--fs-s); }
-.rm-dialog-code { font-family:var(--font-mono); font-size:34px; font-weight:600; letter-spacing:.08em; color:var(--ink-strong); font-variant-numeric:tabular-nums; }
+.rm-dialog-code { font-size:34px; font-weight:600; letter-spacing:.08em; color:var(--ink-strong); font-variant-numeric:tabular-nums; }
 .rm-dialog .rm-dialog-hint { margin-top:10px; color:var(--ink-weak); font-size:var(--fs-s); line-height:1.6; }
 .rm-dialog .mp-state { margin-top:10px; color:var(--ink-strong); overflow-wrap:anywhere; }
 .rm-dialog .mp-state:empty { display:none; }

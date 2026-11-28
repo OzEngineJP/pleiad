@@ -104,6 +104,8 @@
     "state": {
       "working": "Working",
       "thinking": "Thinking",
+      "botsThinking": "thinking",
+      "moreBots": "Also {{names}}",
       "writing": "Writing",
       "waiting": "Waiting for you",
       "done": "Done",

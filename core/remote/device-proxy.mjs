@@ -76,7 +76,7 @@ export function unavailablePage({ state, hostName = '' }) {
   return `<!doctype html>
 <html lang="${escapeHtml(currentLocale())}"><head><meta charset="utf-8">${revoked ? '' : '<meta http-equiv="refresh" content="5">'}
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
-<style>body{font:14px/1.6 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;color:#333;background:#f6f6f4}
+<style>:root{--font:"Segoe UI",-apple-system,BlinkMacSystemFont,"Yu Gothic UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif}body{font:14px/1.6 var(--font);margin:0;display:grid;place-items:center;min-height:100vh;color:#333;background:#f6f6f4}
 main{max-width:28rem;padding:24px}h1{font-size:16px;margin:0 0 8px}p{margin:0;color:#666}
 @media (prefers-color-scheme:dark){body{color:#ddd;background:#1c1c1c}p{color:#aaa}}</style></head>
 <body><main data-remote-state="${escapeHtml(state)}"><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p>${hostName ? `<p>${escapeHtml(hostName)}</p>` : ''}</main></body></html>

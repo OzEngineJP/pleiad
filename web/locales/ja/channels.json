@@ -101,6 +101,8 @@
     "state": {
       "working": "作業中",
       "thinking": "考えている",
+      "botsThinking": "が考えている",
+      "moreBots": "ほか {{names}}",
       "writing": "書いている",
       "waiting": "あなた待ち",
       "done": "終了",

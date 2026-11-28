@@ -32,7 +32,7 @@ function renderPage({ title, heading, message, details }) {
       --text: #fafafa;
       --text-dim: #a1a1aa;
       --page-bg: #09090b;
-      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+      --font: "Segoe UI",-apple-system,BlinkMacSystemFont,"Yu Gothic UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif;
       --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
     }
     * { box-sizing: border-box; }
@@ -46,7 +46,7 @@ function renderPage({ title, heading, message, details }) {
       padding: 24px;
       background: var(--page-bg);
       color: var(--text);
-      font-family: var(--font-sans);
+      font-family: var(--font);
       text-align: center;
     }
     main { width: 100%; max-width: 560px; display: flex; flex-direction: column; align-items: center; }

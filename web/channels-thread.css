@@ -96,7 +96,7 @@
 .th-sys{display:flex;align-items:baseline;gap:8px;margin:4px 10px 4px 52px;font-size:var(--fs-s);color:var(--ink-weak)}
 .th-sys-mark{flex:none;width:14px;text-align:center}
 .th-sys-sq{align-self:center;margin:0 2px}
-.th-sys-when{font-family:var(--font-mono);font-size:11px}
+.th-sys-when{font-family:var(--font);font-size:11px}
 
 /* bot の返事の中: 道具の行・チェックリスト・提示・［会話を開く →］ */
 .th-tools{margin:4px 0 2px}

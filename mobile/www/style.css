@@ -18,7 +18,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100dvh; background: var(--surface-0); }
 body {
-  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+  font-family: var(--font); font-variant-numeric: tabular-nums;
   color: var(--ink); font-size: 16px; line-height: 1.5;
   background-image: radial-gradient(var(--line-faint) 1px, transparent 1.2px); background-size: 24px 24px;
   -webkit-tap-highlight-color: transparent;
@@ -44,7 +44,7 @@ button { font: inherit; color: inherit; }
 .host { display: flex; align-items: center; gap: 4px; border-radius: var(--r-m); min-height: 60px; }
 .host .open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 10px; border-radius: var(--r-m); cursor: pointer; }
 .host .open:active { background: var(--surface-1); }
-.host .nm { font-weight: 600; font-size: 16px; font-family: ui-monospace, Consolas, "Roboto Mono", monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.host .nm { font-weight: 600; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .host .st { font-size: 13px; color: var(--weak); }
 .host .st.warn { color: var(--ink-mark); }
 .host .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; border: 1.5px solid var(--ink); }
@@ -69,7 +69,7 @@ textarea {
   background: var(--surface-1); border: 1px solid transparent; border-radius: 12px; padding: 10px 12px; resize: vertical;
 }
 textarea:focus { outline: 2px solid var(--lineb); outline-offset: 0; }
-.code { font: 600 32px ui-monospace, Consolas, "Roboto Mono", monospace; letter-spacing: .08em; text-align: center; margin: 12px 0 6px; font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.code { font: 600 32px var(--font); letter-spacing: .08em; text-align: center; margin: 12px 0 6px; font-variant-numeric: tabular-nums; min-height: 1.2em; }
 .error { color: var(--ink-mark); margin: 12px 4px 0; font-size: 14px; }
 .foot { margin-top: auto; padding: 16px 4px 0; font-size: 13px; }
 .legal { padding: 0 4px; font-size: 13px; }

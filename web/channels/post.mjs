@@ -236,10 +236,12 @@ function watchClock(node) {
 }
 
 /** 状態の行（bot のターンの投稿・ルーティンの実行の根）。成功を緑の ✓ で見せない（終了は文字だけ） */
-function workingLine(since, writing) {
+function workingLine(since, writing, faces = null) {
   const row = el('div', 'post-state working');
-  row.append(runMark(t('channels:feed.state.working')), el('span', 'post-state-text',
-    t(writing ? 'channels:feed.state.writing' : 'channels:feed.state.thinking')));
+  row.append(runMark(t('channels:feed.state.working')));
+  // 顔を並べたときは顔が主語になる（「<顔> が考えている」）
+  if (faces) row.append(faces, el('span', 'post-state-text', t('channels:feed.state.botsThinking')));
+  else row.append(el('span', 'post-state-text', t(writing ? 'channels:feed.state.writing' : 'channels:feed.state.thinking')));
   if (Number.isFinite(since)) {
     const clock = el('span', 'post-state-clock');
     clock.dataset.since = String(since);
@@ -257,14 +259,57 @@ export function unrepresentedActivity(thread, posts) {
     .map(([botId, state]) => ({ botId, state, since: thread.liveSince?.[botId] }));
 }
 
+const FACE_MAX = 3;
+
+/** 動いている bot の顔を少し重ねて並べる（3 つまで、残りは「+N」）。顔ごとに名前を読み上げとホバーに出す */
+function botFaces(bots) {
+  const stack = el('span', 'post-state-faces');
+  for (const bot of bots.slice(0, FACE_MAX)) {
+    const face = botIcon(bot, 'post-state-face', 16);
+    face.setAttribute('role', 'img');
+    face.setAttribute('aria-label', bot.name);
+    face.title = bot.name;
+    stack.append(face);
+  }
+  const rest = bots.slice(FACE_MAX);
+  if (rest.length) {
+    const more = el('span', 'post-state-more', `+${rest.length}`);
+    const names = t('channels:feed.state.moreBots', { names: fmt.list(rest.map((bot) => bot.name)) });
+    more.setAttribute('role', 'img');
+    more.setAttribute('aria-label', names);
+    more.title = names;
+    stack.append(more);
+  }
+  return stack;
+}
+
+/**
+ * 投稿の無い bot の動き（返事を書き出す前）。考えている bot は 1 行にまとめ「<顔> が考えている · 12 秒」（時間は一番早く始めた bot から）。
+ * 一覧に無い bot（消した bot など）は顔を出せないので、その分は顔の無い行にする
+ */
 export function paintActivity(slot, thread, posts, ctx) {
-  const activity = unrepresentedActivity(thread, posts);
-  slot.replaceChildren(...activity.map(({ botId, state, since }) => {
-    const row = state === 'working' ? workingLine(since, false) : stateLine({ state });
-    const name = ctx.bots.get(botId)?.name;
-    if (name) row.append(el('span', 'post-state-dot', '·'), el('span', null, name));
-    return row;
-  }));
+  const activity = unrepresentedActivity(thread, posts).map((entry) => ({ ...entry, bot: ctx.bots.get(entry.botId) }));
+  const thinking = activity.filter(({ state, bot }) => state === 'working' && bot?.name);
+  const rows = [];
+  let groupShown = false;
+  for (const { bot, state, since } of activity) {
+    const name = bot?.name;
+    if (state === 'working') {
+      if (!name) rows.push(workingLine(since, false));
+      else if (!groupShown) {
+        const starts = thinking.map((a) => a.since).filter(Number.isFinite);
+        rows.push(workingLine(Math.min(...starts), false, botFaces(thinking.map((a) => a.bot))));
+        groupShown = true;
+      }
+    } else {
+      const row = stateLine({ state });
+      if (row) {
+        if (name) row.append(el('span', 'post-state-dot', '·'), el('span', null, name));
+        rows.push(row);
+      }
+    }
+  }
+  slot.replaceChildren(...rows);
   return activity.length > 0;
 }
 
