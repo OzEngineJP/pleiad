@@ -3486,7 +3486,8 @@
       "valueText": "{{level}} ({{k}} of {{n}}{{def}})",
       "defMark": ", default",
       "none": "Not available for this model",
-      "loading": "Loading…"
+      "loading": "Loading…",
+      "failed": "Couldn't get effort options"
     },
     "mode": {
       "dangerTitle": "Approval mode: no confirmation, no restrictions",

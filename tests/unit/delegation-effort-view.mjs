@@ -81,7 +81,7 @@ export default async function (t) {
 
   // ---- 設定 › 委譲の面
   const candidates = [
-    { candidate: 'claude:sonnet', backend: 'claude', model: 'sonnet', tiers: ['t2'], usable: true, windows: [], effort: SONNET },
+    { candidate: 'claude:sonnet', backend: 'claude', model: 'sonnet', tiers: ['t2'], usable: true, windows: [] },
     { candidate: 'claude:haiku', backend: 'claude', model: 'haiku', tiers: ['t1'], usable: true, windows: [], effort: NONE },
     { candidate: 'antigravity:gemini-3.8-flash-high', backend: 'antigravity', model: 'gemini-3.8-flash-high', tiers: ['t1', 't2'], usable: true, windows: [], effort: FIXED },
     { candidate: 'codex:gpt-6-luna', backend: 'codex', model: 'gpt-6-luna', tiers: ['t2'], usable: false, reason: 'unavailable', windows: [] },
@@ -91,9 +91,13 @@ export default async function (t) {
     tiers, efforts: { t1: { '*': 'low' }, t2: { '*': 'medium' } } });
   let stored = structuredClone(defaults);
   const sent = [];
+  const effortCalls = [];
   const state = () => structuredClone({ settings: stored, defaults, candidates, warnings: [], accounts: {},
     conversationEfforts: { claude: 'high', codex: '', antigravity: '' }, key: { hasKey: true, via: 'key', keyRef: 'key-x', plus: null }, storage: { encrypted: true } });
   const cmd = async (name, args) => {
+    if (name === 'efforts') effortCalls.push(args);
+    if (name === 'efforts') return args.model === 'sonnet'
+      ? { '': { resolvesTo: 'medium' }, low: {}, medium: {}, high: {}, max: {} } : {};
     if (name === 'setDelegationRouting') {
       sent.push(args.settings);
       const { efforts, ...rest } = args.settings;
@@ -109,14 +113,14 @@ export default async function (t) {
   N.prototype.focus = function () { if (!this.disabled) document.activeElement = this; };
   const restoreGeometry = stubPickerGeometry();
   try {
-    const ui = setupDelegationSettings({ cmd, page() {},
+    const ui = setupDelegationSettings({ cmd, page() {}, workingDirectory: () => 'D:\\workspace',
       showMenu: (_x, _y, items) => {   // 見出しの pill のメニューを root の中へ出す身代わり（context-menu は使わない）
         const pop = el('div', 'pop');
         for (const it of items) { const b = el('button', 'li'); b.append(el('span', 'lbl', it.label)); b.onclick = () => { pop.remove(); it.onClick?.(); }; pop.append(b); }
         root.append(pop);
       },
       labelOf: id => id, logo: () => el('span'),
-      modelsOf: async () => ({}), modelName: (_b, m) => ({ sonnet: 'Sonnet', haiku: 'Haiku' })[m] ?? m });
+      modelsOf: async () => ({ sonnet: { label: 'Sonnet', efforts: ['low', 'medium', 'high', 'max'], defaultEffort: 'medium' }, haiku: { label: 'Haiku', efforts: [] } }), modelName: (_b, m) => ({ sonnet: 'Sonnet', haiku: 'Haiku' })[m] ?? m });
     await ui.refresh();
     const tierOf = () => root.querySelector('.rt-tier');
     const head = () => tierOf().querySelector('.rt-tier-head');
@@ -162,6 +166,8 @@ export default async function (t) {
     const sonnetBtn = chipOf(tierOf().querySelectorAll('.rt-cand-row')[2]);
     toggle(sonnetBtn);
     await wait();
+    t.ok('保存済み候補に effort 情報が無くても、モデル一覧の段からスライダーを表示し、作業フォルダーを付けて問い合わせる', Boolean(pop().querySelector('.eslider'))
+      && effortCalls.some(args => args.model === 'sonnet' && args.cwd === 'D:\\workspace'));
     const slider = () => pop().querySelector('.eslider');
     const press = key => slider().dispatchEvent({ type: 'keydown', key, preventDefault() {} });
     t.ok('候補の面にはモデルが持つ段とレベルの既定の点', slider().children.length === 4

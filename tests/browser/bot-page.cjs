@@ -129,8 +129,10 @@ async page => {
   // エフォートは 1 段目の棒の行（role=slider）。既定でない端の段へ Home / End で移ると保存される
   if (!await page.locator(candidatePop).count()) await page.locator(candidateChip).click();
   const slider = page.locator(`${candidatePop} [data-key="effort"]`);
+  await slider.waitFor();
   const bars = await slider.locator('i').evaluateAll(n => n.map(x => x.classList.contains('def')));
   check(bars.length >= 2 && bars.includes(false), 'エフォートの段が出る');
+  await shot('02-effort-picker');
   await slider.focus();
   await page.keyboard.press(bars[0] ? 'End' : 'Home');
   const level = (await slider.getAttribute('aria-valuetext')).split(/[（(]/)[0].trim();
