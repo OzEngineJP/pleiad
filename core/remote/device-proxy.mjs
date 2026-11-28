@@ -19,7 +19,6 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import { RESET_CODE } from './frames.mjs';
-import { DeviceLink } from './device-link.mjs';
 import { StaticCache } from './static-cache.mjs';
 import { isIsolatedPagePath, pageResponseLimit } from './forward.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
@@ -86,16 +85,15 @@ main{max-width:28rem;padding:24px}h1{font-size:16px;margin:0 0 8px}p{margin:0;co
 
 /**
  * ホスト 1 台のプロキシ。
- *   creds: { hostId, hostPublicKey, relayUrl, deviceId, token, hostName? }、keyPair: 端末の静的鍵
+ *   link: そのホストへの DeviceLink（core/remote/device.mjs が持つ 1 本。AI の口と共有するので、プロキシは張りも止めもしない）
  *   port: 覚えているポート（塞がっていれば空きポート）。0 なら空きポート
  *   requestWaitMs: つないでいる最中に来た要求を待たせる上限
  *   staticCacheFile: 画面の殻の束を保存する場所（§8.6）。無ければ静的ファイルも 1 本ずつホストへ流す
  * 出来事: 'status'（DeviceLink の状態 + { port }）
  */
 export class DeviceProxy extends EventEmitter {
-  constructor({ creds, keyPair, port = 0, app = '', name = '', shell = 'desktop', backoff, connectTimeoutMs, requestWaitMs = 10_000, staticCacheFile = null, channelOptions, log = () => {}, via, getIdToken, getTicket, onReadmit }) {
+  constructor({ link, port = 0, requestWaitMs = 10_000, staticCacheFile = null, log = () => {} }) {
     super();
-    this.creds = creds;
     this.wantPort = Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : 0;
     this.port = 0;
     this.isolatedPort = 0;
@@ -103,8 +101,9 @@ export class DeviceProxy extends EventEmitter {
     this.token = crypto.randomBytes(32).toString('base64url');
     this.requestWaitMs = requestWaitMs;
     this.log = log;
-    this.link = new DeviceLink({ creds, keyPair, app, name, shell, backoff, connectTimeoutMs, channelOptions, log, via: via ?? creds.via, getIdToken, getTicket, onReadmit });
-    this.link.on('status', s => this.emit('status', { ...s, port: this.port, isolatedPort: this.isolatedPort }));
+    this.onLinkStatus = s => this.emit('status', { ...s, port: this.port, isolatedPort: this.isolatedPort });
+    this.link = null;
+    this.useLink(link);
     this.staticCache = staticCacheFile ? new StaticCache({ file: staticCacheFile, log }) : null;
     this.staticCheck = null;   // 最後の読み込みで確かめた束（Promise<束 | null>）。読み込みの後の静的ファイルはこれを使う
     this.server = http.createServer((req, res) => this.#onRequest(req, res));
@@ -120,7 +119,14 @@ export class DeviceProxy extends EventEmitter {
   /** 窓が開く URL（トークン付き。記録やログに出さない）。 */
   get url() { return `http://127.0.0.1:${this.port}/?token=${this.token}`; }
 
-  /** 待ち受けを始め、ホストへつなぎ始める。 */
+  /** 使う線を差し替える（経路や資格が変わって device.mjs が線を張り替えたとき）。 */
+  useLink(link) {
+    this.link?.off('status', this.onLinkStatus);
+    this.link = link;
+    link.on('status', this.onLinkStatus);
+  }
+
+  /** 待ち受けを始める（つなぐのは線の持ち主）。 */
   async start() {
     const listen = port => new Promise((resolve, reject) => {
       const onError = e => { this.server.off('listening', onListen); reject(e); };
@@ -150,17 +156,14 @@ export class DeviceProxy extends EventEmitter {
         break;
       }
     }
-    this.link.start();
     return this;
   }
 
-  /** つなぎ直す（「再試行」）。creds を渡せば資格を差し替える。 */
-  retryNow(creds, keyPair) { if (creds) this.creds = creds; this.link.retryNow(creds, keyPair); }
-
+  /** 待ち受けを閉じる（線は止めない。AI の口が使い続ける）。 */
   async close() {
     if (this.closed) return;
     this.closed = true;
-    this.link.stop();
+    this.link.off('status', this.onLinkStatus);
     for (const ws of this.wss.clients) ws.terminate();
     for (const s of this.sockets) s.destroy();
     this.server.closeAllConnections?.();
@@ -205,7 +208,7 @@ export class DeviceProxy extends EventEmitter {
     const wantsHtml = req.method === 'GET' && /text\/html/.test(String(req.headers.accept ?? ''));
     if (wantsHtml) {
       res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-pleiad-remote-state': state });
-      return res.end(unavailablePage({ state, hostName: this.creds.hostName ?? '' }));
+      return res.end(unavailablePage({ state, hostName: this.link.creds?.hostName ?? '' }));
     }
     res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-pleiad-remote-state': state });
     res.end(err?.message ?? t('remote.device.hostOffline'));

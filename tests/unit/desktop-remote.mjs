@@ -422,16 +422,15 @@ ${emitSource}`, context);
       const fakeDevice = {
         on() {},
         async list() { return records.filter(r => !removed.has(r.hostId)); },
-        pickHostRecord(rows, id) { return rows.find(r => r.hostId === id) || null; },
         async open(id) {
           const port = portOf(id);
-          return { port, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' } };
+          return { port, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' }, link: { via: 'plus' } };
         },
         async proxy(id) {
           const port = portOf(id);
-          return { url: `http://127.0.0.1:${port}/?token=tok-${id}`, retryNow: () => retries.push({ line: 'window', id }) };
+          return { url: `http://127.0.0.1:${port}/?token=tok-${id}` };
         },
-        agentRetry(id) { retries.push({ line: 'agent', id }); },
+        retry(id) { retries.push({ line: 'link', id }); },
         async close() {},
         async disconnect() {},
         async remove(id) { removed.add(id); },
@@ -517,16 +516,15 @@ ${emitSource}`, context);
       } finally { h.cleanup(); }
     }
 
-    // 窓の「再試行」(ply:remote-retry) は、窓の線だけでなく同じホストの AI の線も張り直す
+    // 窓の「再試行」(ply:remote-retry) は、窓と AI の口が使うそのホストの 1 本の線を張り直す
     {
       const h = setupHarness();
       try {
         await h.rwInstance.openHost(hostId1);
         const w1 = h.createdWindows[0];
         await h.invokeIpc('ply:remote-retry', w1);
-        t.ok('窓の再試行で、窓の線と同じホストの AI の線の両方を張り直す',
-          h.retries.some(r => r.line === 'window' && r.id === hostId1) && h.retries.some(r => r.line === 'agent' && r.id === hostId1)
-          && !h.retries.some(r => r.id === hostId2),
+        t.ok('窓の再試行で、そのホストの線（窓と AI の口が共有する 1 本）を 1 回だけ張り直す',
+          h.retries.length === 1 && h.retries[0].line === 'link' && h.retries[0].id === hostId1,
           JSON.stringify(h.retries));
       } finally { h.cleanup(); }
     }

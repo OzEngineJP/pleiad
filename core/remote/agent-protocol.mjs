@@ -11,6 +11,8 @@ export const AGENT_OPS = Object.freeze(['delegate', 'status', 'wait', 'send', 'c
 export const AGENT_LIMITS = Object.freeze({ active: 8, perMinute: 20, messageBytes: 256 * 1024, pending: 32, portsPerDevice: 4, pendingPerDevice: 64, viewsPerConn: 4 });
 /** 完了した便りに載せる結果の長さ（ply_task_status の 1 ページと同じ） */
 export const RESULT_PAGE = 16_000;
+/** 端末: 委譲を送る直前、線が張り直し・ハンドシェイクの最中なら待つ上限（ホストが居ない host-offline は待たずに失敗する） */
+export const AGENT_READY_WAIT_MS = 3000;
 /** ホストが ready で名乗る機能の印（口の版 AGENT_PROTO は上げず、追加の能力はここに足す。古い端末は知らない項目を無視する） */
 export const AGENT_FEATURES = Object.freeze({
   instructionAnchor: true,   // 経過の読み出しが、追加の指示の受付位置（anchor・taskInstruction の印の行）を運ぶ

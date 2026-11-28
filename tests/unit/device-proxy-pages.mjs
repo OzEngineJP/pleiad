@@ -18,10 +18,13 @@ function request(port, path, { host = '127.0.0.1', authority = `127.0.0.1:${port
   });
 }
 
+/** プロキシに渡す線の代わり（device.mjs の DeviceLink。プロキシは張りも止めもしない） */
+const fakeLink = () => Object.assign(new EventEmitter(), { creds: {}, state: 'connected', status: { state: 'connected' } });
+
 export default async function(t) {
   const heads = [];
   let releases = 0, resets = 0;
-  const proxy = new DeviceProxy({ creds: {}, keyPair: {} });
+  const proxy = new DeviceProxy({ link: fakeLink() });
   proxy.link.start = () => {};
   proxy.link.stop = () => {};
   proxy.link.ready = async () => ({ openHttp(head) {
@@ -105,7 +108,7 @@ export default async function(t) {
   } finally { await proxy.close(); }
   const originalListen = http.Server.prototype.listen;
   const makeProxy = () => {
-    const p = new DeviceProxy({ creds: {}, keyPair: {} });
+    const p = new DeviceProxy({ link: fakeLink() });
     p.link.start = () => {}; p.link.stop = () => {}; p.link.ready = proxy.link.ready;
     return p;
   };

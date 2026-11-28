@@ -36,6 +36,8 @@ const RELAY_MAX_PAYLOAD = 70_000;
 /** 受け入れのやり直しの失敗（err.code）→ 状態。ここに無いもの（つながらない等）は 'revoked'。unknown-host は外された PC */
 const READMIT_STATES = { reapprove: 'reapprove', revoked: 'revoked', blocked: 'blocked', limit: 'limit', unavailable: 'paused', update: 'update', 'unknown-host': 'removed' };
 export const LINK_BACKOFF = Object.freeze({ minMs: 500, maxMs: 30_000, stableMs: 10_000 });
+/** 窓の転送が止まってチャネルの窓を食い切っても、AI の /agent の 1 通（AGENT_LIMITS.messageBytes）が通る分を残す（Channel の reserveWindow）。 */
+const RESERVE_WINDOW = 256 * 1024;
 
 /**
  * 中継の券が取れなかったとき（getTicket の誤り）の状態。中継の切断の理由と同じに決める:
@@ -417,7 +419,7 @@ export class DeviceLink extends EventEmitter {
 
     const ch = new Channel({
       role: 'device', transport, send: b => sock.ws.send(b), hello: { app: this.app, shell: this.shell },
-      bufferedAmount: () => sock.ws.bufferedAmount, ...this.channelOptions,
+      bufferedAmount: () => sock.ws.bufferedAmount, reserveWindow: RESERVE_WINDOW, ...this.channelOptions,
     });
     let goaway = null;
     let settled = false;

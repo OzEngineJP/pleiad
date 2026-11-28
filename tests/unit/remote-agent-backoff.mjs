@@ -131,8 +131,10 @@ export default async function (t) {
       ownLink?.backoff.offlineMaxMs === 300_000 && plusLink?.backoff.offlineMaxMs === 300_000 && ownLink.backoff.maxMs === 30_000,
       JSON.stringify([ownLink?.backoff, plusLink?.backoff]));
     const px = await wiring.open(ownRec.hostId);
-    t.ok('人が開く窓の線（DeviceProxy）は変わらない（オフライン用の上限は maxMs と同じ）',
-      px.link.backoff.offlineMaxMs === px.link.backoff.maxMs, JSON.stringify(px.link.backoff));
+    t.ok('窓は同じ線を使い、開いている間はホストが居ない間の上限が maxMs（前の窓の線と同じ）',
+      px.link === ownLink && px.link.backoff.offlineMaxMs === px.link.backoff.maxMs, JSON.stringify(px.link.backoff));
+    await wiring.close(ownRec.hostId);
+    t.ok('窓を閉じると、線は止めずに上限を 5 分へ戻す', ownLink.running && ownLink.backoff.offlineMaxMs === 300_000, JSON.stringify(ownLink.backoff));
     await wiring.closeAll();
     await closeRelay2.close();
 

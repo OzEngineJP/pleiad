@@ -213,11 +213,11 @@ export default async function (t) {
     t.ok('止まった AI の線は agentSync（hosts・refresh・resync の道）で張り直されて ready に戻る', stopped1 && reopened,
       JSON.stringify({ stopped1, agent: flaky.agent(hostId)?.status, link: flaky.agent(hostId)?.link.status }));
 
-    // ---- 窓の「再試行」と同じ口（agentRetry）でも、止まった AI の線が張り直される
-    const stopped2 = await stopLine('agentRetry');
-    await flaky.agentRetry?.(hostId);
-    const retriedNow = await until(() => flaky.agent(hostId)?.status?.state === 'ready', 15_000, 'agentRetry の後の ready').then(() => true, () => false);
-    t.ok('agentRetry で止まった AI の線が張り直されて ready に戻る', stopped2 && typeof flaky.agentRetry === 'function' && retriedNow,
+    // ---- 窓の「再試行」と同じ口（retry）でも、止まった線が張り直される
+    const stopped2 = await stopLine('retry');
+    await flaky.retry?.(hostId);
+    const retriedNow = await until(() => flaky.agent(hostId)?.status?.state === 'ready', 15_000, 'retry の後の ready').then(() => true, () => false);
+    t.ok('retry で止まった線が張り直されて ready に戻る', stopped2 && typeof flaky.retry === 'function' && retriedNow,
       JSON.stringify({ stopped2, agent: flaky.agent(hostId)?.status, link: flaky.agent(hostId)?.link.status }));
 
     // ---- 線の状態を読む口（remote.status の delegation に載せるもの）: 経路・link の状態・agent の状態・since・retryAt

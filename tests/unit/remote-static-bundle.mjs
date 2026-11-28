@@ -211,7 +211,7 @@ export default async function (t) {
         last.path === `/static-bundle?have=${hostBundle.key}` && last.status === 304 && reload.status === 200, JSON.stringify(last));
 
       // ---- ポートが変わっても（新しいプロキシ・新しいトークン）、保存した束を使う
-      await within(device.close(hostId), 5000, 'プロキシを閉じる');
+      await within(device.closeAll(), 5000, 'アプリを閉じる（線も止める）');
       await device.store.updateHost(hostId, { port: 0 });
       const device2 = newDevice(deviceDir);
       const proxy2 = await within(device2.open(hostId), 10_000, '開き直す');
@@ -224,7 +224,7 @@ export default async function (t) {
 
       // ---- 版が変わったら必ず取り直す（保存した束が別の版）
       const stale = encodeBundle([{ path: '/index.html', type: MIME['.html'], body: Buffer.from('old ui') }, { path: '/client.mjs', type: MIME['.mjs'], body: Buffer.from('old') }]);
-      await within(device2.close(hostId), 5000, 'プロキシを閉じる');
+      await within(device2.closeAll(), 5000, 'アプリを閉じる（線も止める）');
       await fs.writeFile(saved, stale.body);
       const device3 = newDevice(deviceDir);
       const proxy3 = await within(device3.open(hostId), 10_000, '開き直す');
@@ -237,7 +237,7 @@ export default async function (t) {
         && asset3.body.equals(clientFile) && decodeBundle(await fs.readFile(saved)).key === hostBundle.key, JSON.stringify(seen3));
 
       // ---- 保存が壊れていたら使わない（取り直す）
-      await within(device3.close(hostId), 5000, 'プロキシを閉じる');
+      await within(device3.closeAll(), 5000, 'アプリを閉じる（線も止める）');
       const broken = Buffer.from(await fs.readFile(saved)); broken[broken.length - 1] ^= 0xff;
       await fs.writeFile(saved, broken);
       const device4 = newDevice(deviceDir);
@@ -248,7 +248,7 @@ export default async function (t) {
       t.ok('保存した束が壊れていれば持っていないものとして取り直す', seen4[0]?.path === '/static-bundle?have=' && seen4[0].status === 200 && root4.status === 200, JSON.stringify(seen4));
 
       // ---- 新しいアプリ × 古いホスト（束の口が無く 404）: 今までどおり 1 本ずつ流す
-      await within(device4.close(hostId), 5000, 'プロキシを閉じる');
+      await within(device4.closeAll(), 5000, 'アプリを閉じる（線も止める）');
       const device5 = newDevice(deviceDir);
       const proxy5 = await within(device5.open(hostId), 10_000, '開き直す');
       await waitConnected(device5, hostId);
@@ -261,7 +261,7 @@ export default async function (t) {
         && root5.status === 200 && asset5.body.equals(clientFile), JSON.stringify(seen5));
 
       // ---- 古いアプリ（束を持たないプロキシ）× 新しいホスト: 今までどおり
-      await within(device5.close(hostId), 5000, 'プロキシを閉じる');
+      await within(device5.closeAll(), 5000, 'アプリを閉じる（線も止める）');
       const device6 = newDevice(deviceDir, { staticCacheFile: null });
       const proxy6 = await within(device6.open(hostId), 10_000, '開き直す');
       await waitConnected(device6, hostId);

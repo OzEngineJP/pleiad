@@ -237,10 +237,12 @@ export default async function (t) {
       t.ok(`読み手が止まったままの応答（${i + 1} 回目）も欠けずに届く`, stalled.status === 200 && stalled.body.equals(worker), `${stalled.status} ${stalled.body.length}/${worker.length}`);
     }
     const channel = proxy.link.channel;
-    const settled = () => channel.recvWindow === RECV_CHANNEL_WINDOW && channel.streams.size === 0;
+    // 同じ線に AI の口（/agent）のストリームが 1 本開いている。それ以外が残らないこと
+    const leftover = () => [...channel.streams.values()].filter(s => s !== device.agent(hostId)?.stream).length;
+    const settled = () => channel.recvWindow === RECV_CHANNEL_WINDOW && leftover() === 0;
     for (let i = 0; i < 100 && !settled(); i++) await sleep(50);
     t.ok('書き込みが詰まった応答を 2 回取った後、端末側チャネルの受け窓が元（広げた RECV_CHANNEL_WINDOW）に戻る',
-      channel.recvWindow === RECV_CHANNEL_WINDOW && channel.streams.size === 0, `受け窓 ${channel.recvWindow} / ${RECV_CHANNEL_WINDOW}、ストリーム ${channel.streams.size} 本`);
+      settled(), `受け窓 ${channel.recvWindow} / ${RECV_CHANNEL_WINDOW}、ストリーム ${leftover()} 本（/agent を除く）`);
 
     // ---- /ws
     const w = await openWs(`ws://127.0.0.1:${port}/ws?token=${proxy.token}`);

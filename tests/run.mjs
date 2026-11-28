@@ -1067,6 +1067,8 @@ const SUITES = [
   './unit/remote-close-classify.mjs',
   // AI の線（agentOpen）の張り直し: ホストが居ない間だけ待ちの上限を延ばす（ほかの切断・窓の線・既定値は今のまま）
   './unit/remote-agent-backoff.mjs',
+  // 端末の線は 1 ホスト 1 本: 窓と AI の口が同じ線・流量（/agent が窓の転送で詰まらない）・窓を閉じても委譲できる・再試行・委譲の直前の短い待ち
+  './unit/remote-one-link.mjs',
   './unit/remote-device-plus.mjs',
   // 画面の殻を端末に持つ（ADR 0181）: 束の形と検証・ホストの /static-bundle・端末の保存と配り・ポートが変わったとき・古いホストと古いアプリ
   './unit/remote-static-bundle.mjs',
