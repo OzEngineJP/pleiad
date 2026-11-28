@@ -35,7 +35,7 @@ function fileFor(conversationId) {
   return path.join(dir(), `${safe}.json`);
 }
 
-async function read(conversationId) {
+async function read(conversationId, { strict = false } = {}) {
   try {
     const raw = JSON.parse(await fs.readFile(fileFor(conversationId), "utf8"));
     // 控えの形をしていないものは「控えが無い」と同じに扱う。
@@ -49,7 +49,8 @@ async function read(conversationId) {
       messages: raw.messages,
       turnResults: Array.isArray(raw.turnResults) ? raw.turnResults : [],
     };
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return null;   // 無い・壊れている。どちらも「控えが無い」と同じ
   }
 }
@@ -143,21 +144,45 @@ export async function getMessages(conversationId, { fullResults = false } = {}) 
 }
 
 /** 控えのある会話を新しい順に返す。 */
-export async function listRecords({ limit = 100 } = {}) {
+const listRows = new Map();
+export async function listRecords({ limit = 100, strict = false } = {}) {
+  const directory = dir();
   let names;
   try {
-    names = await fs.readdir(dir());
-  } catch {
+    const files = await fs.readdir(directory, { withFileTypes: true });
+    names = files.filter(file => (file.isFile() || file.isSymbolicLink()) && file.name.endsWith('.json')).map(file => file.name);
+  } catch (error) {
+    if (strict && (error?.code !== 'ENOENT' || listRows.size)) throw error;
     return [];
   }
   const rows = [];
   for (const name of names) {
-    if (!name.endsWith(".json")) continue;
-    const record = await read(name.slice(0, -".json".length));
+    const id = name.slice(0, -".json".length);
+    if (strict) {
+      const file = path.join(directory, name);
+      const { mtimeMs, ctimeMs, size, ino } = await fs.stat(file);
+      const stamp = `${mtimeMs}:${ctimeMs}:${size}:${ino}`;
+      let cached = listRows.get(file);
+      if (cached?.stamp !== stamp) {
+        const record = await read(id, { strict: true });
+        const row = record?.messages.length ? toRow(record) : null;
+        // 一覧に載っていた控えが途中までしか読めないときは、削除として扱わない。
+        if (!row && cached?.row) throw new Error('Incomplete Antigravity conversation record');
+        cached = { stamp, row };
+        listRows.set(file, cached);
+      }
+      if (cached.row) rows.push(cached.row);
+      continue;
+    }
+    const record = await read(id);
     // 発言の無い控え（最初のターンを agy が何も実行せずに断った会話）は出さない。引き継ぎの送り直しで起こした会話なら
     // 採用も戻っている（conversations.mjs）ので、一覧に別の会話として出てしまう。Pleiad で始めた会話は sidecar の行で出る
     if (!record || !record.messages.length) continue;
     rows.push(toRow(record));
+  }
+  if (strict) {
+    const present = new Set(names);
+    for (const file of listRows.keys()) if (path.dirname(file) === directory && !present.has(path.basename(file))) listRows.delete(file);
   }
   return rows
     .sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0))

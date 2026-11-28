@@ -4,6 +4,7 @@
 // - 接続ごとに、送った一覧の写し（行の順と、行ごとの中身の指紋）を新しい順にいくつか持ち、画面が「since（前に受けた写しの番号）」を
 //   添えて頼んだら、変わった行・消えた行・並びの直しだけを返す。写しが無い（つなぎ直した・古すぎる・ホストが起動し直した）なら全部を返す
 import crypto from 'node:crypto';
+import { maskOutput } from './ops/registry.mjs';
 
 /** 一覧の 1 行から、画面が使わない委譲・振り分けの詳しい中身を外す。元の行は変えない。 */
 export function slimRow(row) {
@@ -20,7 +21,29 @@ export function slimRow(row) {
   return out;
 }
 
-const fingerprint = (row) => crypto.createHash('sha1').update(JSON.stringify(row)).digest('base64');
+// The host's published rows are replaced on change. Reuse work across connections.
+const presentations = new WeakMap();
+const publishedRows = new WeakSet();
+export function sessionListPresentation(row) {
+  let slim = presentations.get(row);
+  if (!slim) {
+    // Compare what the client can see, after the same masking as other operations.
+    slim = maskOutput(slimRow(row));
+    presentations.set(row, slim);
+    publishedRows.add(slim);
+  }
+  return slim;
+}
+
+const fingerprints = new WeakMap();
+function fingerprint(row) {
+  let value = fingerprints.get(row);
+  if (!value) {
+    value = crypto.createHash('sha1').update(JSON.stringify(row)).digest('base64');
+    if (publishedRows.has(row)) fingerprints.set(row, value);
+  }
+  return value;
+}
 
 /**
  * 並びの直し。画面は「front を先頭に、残りは前の並び（消えた行と front を除く）のまま」で組み立てる。

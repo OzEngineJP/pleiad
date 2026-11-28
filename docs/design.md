@@ -299,6 +299,14 @@ Codex は `model/list` の `supportedReasoningEfforts` を候補として `turn/
 - **会話に差し込む内部の発言**（`runTurn({ internal: true })`。接続先からの通知・待機応答など）は別物で変えない。**Claude のターンの中の候補**（`promptSuggestions: 'native'`）も内部呼び出しではないので従来どおり
 - **旧内部会話の除外**: 以前 learner・pulse が作った隠れた会話は、確かな印（`meta.bot.kind` が `learner`・`pulse` で `channelId`・`threadId` が null。題・文頭の prefix では判定しない）のあるものだけを、一覧・検索・最近の場所・通常の `sessions.get`/`sessions.read` から外す（`core/internal-conversation.mjs`）。データは残す（消さない）。診断用に `sessions.get`/`sessions.read` の `includeInternal` で読める
 
+## 会話の一覧（2026-11-29）
+
+ホストは会話 ID ごとに一覧行をメモリに持つ。起動時に保存済みの補助記録と会話の分岐記録を読み、エージェントのネイティブ一覧との和集合を作る。正本とタイトル・状態の優先順位は [ADR 0005](adr/0005-source-of-truth-for-sessions.md) に従う。補助記録だけの会話や、対応を終えたエージェントで開いた会話も一覧に含め、削除済みの会話と内部会話は通常の一覧から除く。
+
+ホストで会話を更新するときは、保存が完了してから、該当する行とその並びを更新する。作業場所が同じ行はディレクトリの存在確認を共有する。外部のエージェントで更新された会話は、稼働中におよそ 10 秒ごとに照合し、変更のあった行を更新する。取得に失敗したときと、取得結果の完全性を判断できないときは、既知の行を保持する。この一覧は再起動時に保存済みの正本から再構築される。[ADR 0270](adr/0270-server-may-die-anytime.md) に従う。
+
+`listSessions`・`sessions.list` と、系譜などの一覧を利用する操作は、合成済みの行を読む。画面向けの一覧と接続ごとの差分の形式は従来どおり。[ADR 0179](adr/0179-remote-throughput-and-list-size.md) に従う。
+
 ## セッション検索（2026-10-03）
 
 会話の題だけでなく本文まで探す core の関数 `search(input) → SearchResult`（`core/session-search.mjs`。[ADR 0349](adr/0349-session-search-disk-index.md)。検索の形は [ADR 0080](adr/0080-session-fulltext-search.md)）。画面・MCP・CLI は `core/ops/sessions.mjs` の操作 `sessions.search`（risk: read。画面・MCP 直・CLI `sessions search <query>`）から同じものを呼ぶ。画面は脇の検索で、WS の汎用 `invoke` から呼ぶ（新しい WS コマンドは足さない。見た目は design-system.md §4.1「検索」、[ADR 0084](adr/0084-sidebar-fulltext-search-ui.md)）。MCP は直に出すツール `search_sessions`（ply_control・`pleiad mcp`）、CLI は `pleiad sessions search <query>`。hit の `uuid` を `sessions.read` の `messageId` に渡すと、その発言の前後を読める。

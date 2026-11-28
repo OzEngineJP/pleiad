@@ -2266,8 +2266,9 @@ const backend = {
 
   // ---- セッション管理 -----------------------------------------------------
 
-  async listSessions({ limit = 100 } = {}) {
-    const rows = await listThreads(rpc, { limit, sortDirection: "desc" });
+  nativeListReliable: true,
+  async listSessions({ limit = 100, strict = false } = {}) {
+    const rows = await listThreads(rpc, { limit, strict, sortDirection: "desc" });
     return rows.map(toRow).filter(Boolean);
   },
 

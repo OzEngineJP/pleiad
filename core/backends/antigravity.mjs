@@ -1258,8 +1258,9 @@ export const backend = {
   //
   // `agy` に一覧も履歴も無い（サブコマンドを実機で確認）。Pleiad の控えが唯一の情報源。
 
-  async listSessions({ limit = 100 } = {}) {
-    return transcript.listRecords({ limit });
+  nativeListReliable: true,
+  async listSessions({ limit = 100, strict = false } = {}) {
+    return transcript.listRecords({ limit, strict });
   },
 
   async getSession(sessionId) {

@@ -33,6 +33,18 @@ const deletedNatives = new Map();
 let deletedTable = null;
 const isDeletedNative = (backend, nativeId) => Boolean(deletedNatives.get(backend)?.has(nativeId));
 const indexOf = ({ messages, presents, _dirty, ...meta }) => JSON.stringify(meta);
+const indexListeners = new Set();
+
+// The persisted index has the conversation metadata without loading its transcript.
+export async function subscribeConversationIndex(listener) {
+  await all();
+  for (const [id, json] of indexSaved) listener(id, JSON.parse(json));
+  indexListeners.add(listener);
+}
+
+function conversationIndexSaved(id, json) {
+  for (const listener of indexListeners) listener(id, json ? JSON.parse(json) : null);
+}
 
 /** 引き継ぎの文（HISTORY）が指す、履歴の写しのファイル（会話ごとに 1 つ。次の引き継ぎで書き直す） */
 const handoffPath = id => path.join(store.dataDir, `handoff-${crypto.createHash("sha256").update(id).digest("hex")}.json`);
@@ -132,6 +144,8 @@ async function save(additions = {}) {
       }
       for (const [id, json] of upserts) indexSaved.set(id, json);
       for (const id of removals) indexSaved.delete(id);
+      for (const [id, json] of upserts) conversationIndexSaved(id, json);
+      for (const id of removals) conversationIndexSaved(id, null);
     }
   });
   writes = next.catch(() => {});
@@ -290,6 +304,7 @@ export async function deleteConversation(id, nativeBackend = null) {
   if (rows.length) {
     deletedTable.add(rows, id);
     for (const [backend, nativeId] of rows) noteDeleted(backend, nativeId);
+    for (const listener of indexListeners) listener(id, undefined, rows.map(([, nativeId]) => nativeId));
   }
   if (!r) return false;
   delete records[id];
@@ -590,6 +605,11 @@ function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
 
 export function wrapBackend(native) {
   const wrapped = { ...native, capabilities: { ...native.capabilities, fork: true, forkMessage: true } };
+  wrapped.listNativeSessions = async (limit) => {
+    await all();
+    return native.listSessions({ limit, strict: true });
+  };
+  wrapped.isDeletedNative = id => isDeletedNative(native.id, id);
   wrapped.getPresents = async id => [
     ...structuredClone((await conversation(id))?.presents ?? []), ...await readPresents(id, { strict: true }),
   ];

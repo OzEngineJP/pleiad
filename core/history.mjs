@@ -377,7 +377,7 @@ export async function forgetPresents(sessionId) {
  *   sidecar history         … いつ変えたかが分かる。同じ状態を何度使ったかも数えられる
  *   バックエンドの tag       … 公式 CLI など agent-host の外で付けたものも拾える
  *                              （ネイティブに tag を持てるバックエンドだけ）
- * list はネイティブ一覧の読み方。サーバーは使い回しの一覧（core/server.mjs の nativeSessions）を渡す
+ * list はネイティブ一覧の読み方。サーバーは照合済みの一覧（core/session-list.mjs の statusRows）を渡す
  */
 export async function listStatuses(backends = [], { list = (b, limit) => b.listSessions({ limit }), extra = [] } = {}) {
   const [side, entries, ...lists] = await Promise.all([
