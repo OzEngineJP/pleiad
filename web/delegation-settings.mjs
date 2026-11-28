@@ -68,7 +68,7 @@ const newId = prefix => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
  * @param agents     候補に足せるエージェント（有効なエージェントの id。() -> string[]）
  * @param openConns  エージェント設定のそのエージェントの接続先の一覧を開く（候補の面の「接続先を管理…」。backend -> void）
  */
-export function setupDelegationSettings({ cmd, page, showMenu, labelOf, modelsOf, modelName, openPage = () => {}, openAccount = () => {}, agents = () => [], openConns = null }) {
+export function setupDelegationSettings({ cmd, page, showMenu, labelOf, modelsOf, modelName, openPage = () => {}, openAccount = () => {}, agents = () => [], openConns = null, workingDirectory = () => '' }) {
   const $ = id => document.getElementById(id);
   const root = $('delegationPanel');
   let data = null, committed = null, message = '', registering = false, keyList = null, confirmingReset = false, refreshing = false;
@@ -116,7 +116,7 @@ export function setupDelegationSettings({ cmd, page, showMenu, labelOf, modelsOf
   const announceOrder = text => { orderStatus.textContent = text; };
   root.append(head, stateLine, effective, judges, keys, advanced, reset, orderStatus);
   const routingLevels = createRoutingLevels({ root, advancedBody, getData: () => data, paintAdvanced, save, showMenu,
-    labelOf, modelsOf, modelName, agents, openConns, openAccount, cmd, announceOrder, needsRepaint: () => advancedDirty, refreshUsage: async () => {
+    labelOf, modelsOf, modelName, agents, openConns, openAccount, cmd, workingDirectory, announceOrder, needsRepaint: () => advancedDirty, refreshUsage: async () => {
     try {
       const latest = await cmd('delegationRouting');
       if (data) { data.candidates = latest.candidates; data.endpoints = latest.endpoints; data.warnings = latest.warnings; }
