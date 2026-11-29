@@ -741,7 +741,13 @@ Chrome の映像と入力は、既存の暗号化された WebSocket の道を�
 
 殻は `web/remote/` のブラウザー用部品を版を固定して配る。殻と各ホストの画面にはそれぞれ別のオリジンを使う。殻のオリジンから `mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey, relayUrl, name, getTickets, onStatus })` を呼ぶ。`account` はアカウントごとの保存領域を分ける識別子で、`hostKey` はホストの X25519 公開鍵。通信 Worker は、秘密鍵を取り出せない `CryptoKey` と固定したホスト公開鍵を、殻の IndexedDB にアカウント・ホストごとに保存する。`getTickets({ hostId, devicePub, origin, prove })` は券の発行と殻の認証を担当し、`prove(challenge)` で鍵の所持証明を得る。取得に失敗した場合は `{ error, retry }` を返せる。`onStatus` の `waiting` には表示用の `code` が入り、`stopped` には終了の `reason` が入る。ホストの表示を外すときは `mountBrowserHost` が返した `close()` を呼ぶ。
 
-ホスト専用のオリジンの `/_pleiad-remote/loader` は殻から開く iframe を返す。そのページのモジュール `/_pleiad-remote/loader.mjs` から `startHostLoader({ shellOrigin, view, status })` を呼ぶ。`view` はその中に置く画面用 iframe。`/_pleiad-remote/` に `browser-loader.mjs`、`browser-service-worker.mjs`、`browser-wire.mjs`、`browser-recover.mjs` を配り、Service Worker の応答に `Service-Worker-Allowed: /` を付ける。ローダーを埋め込める出どころは殻の正確なオリジンに制限する。ホスト側の公開 HTTP はこの起動用ファイルだけを配り、アプリの画面やファイルの要求にはアクセスを許さない。
+ホスト専用のオリジンの `/_pleiad-remote/loader` は殻から開く iframe を返す。そのページのモジュール `/_pleiad-remote/loader.mjs` から `startHostLoader({ shellOrigin, view, status })` を呼ぶ。`view` はその中に置く画面用 iframe。`/_pleiad-remote/` に `browser-loader.mjs`、`browser-service-worker.mjs`、`browser-wire.mjs`、`browser-recover.mjs`、`browser-static-bundle.mjs` を配り、Service Worker の応答に `Service-Worker-Allowed: /` を付ける。ローダーを埋め込める出どころは殻の正確なオリジンに制限する。ホスト側の公開 HTTP はこの起動用ファイルだけを配り、アプリの画面やファイルの要求にはアクセスを許さない。
+
+ブラウザーの画面を開くたびに、ホスト専用オリジンの Service Worker が承認済みの接続を使って `/static-bundle?have=<保存済みの版>` を 1 回確かめる。版が同じなら 304 の後、§8.6 と同じ束から HTML・JavaScript・CSS などを返す。初回と更新時は gzip で取得し、対応するブラウザーでは `DecompressionStream` で展開する。束はホストのオリジン上でアカウント・ホスト・接続券のワークスペースごとに最新の 1 版を持つ。版と内容が合わないときは保存分を消して取り直し、束が使えなければ個別の要求に戻る。会話やファイルなどの動的な要求は、ホストの権限確認を通して毎回取得する（`no-store`）。 [ADR 0377](adr/0377-browser-remote-static-bundle.md)
+
+ブラウザーの保存分は、接続の取り消しや接続の終端で画面の許可とともに取り消す。同じ接続でワークスペースが切り替わったときは以前のワークスペース分を消す。Plus の殻はログアウトの際、開いている接続を `close({ invalidate: true })` で閉じ、画面を閉じたホストも `clearBrowserHostCache({ hostOrigin, account, hostId })` で消す。権限変更を受けた際も同じ関数を呼べる。`onStatus` の `ready` に含まれる `workspace` を渡すと対象のワークスペースだけを消す。権限を再確認したうえで開き直すと、新しい接続で画面を取得する。
+
+ホストと殻は別々に更新できる。どちらか一方が束に対応する前の版なら、画面は静的ファイルを 1 件ずつ取得する。`clearBrowserHostCache` と、開いている接続への `close({ invalidate: true })` は、削除を確認すると `true`、旧版のローダーが削除に未対応なら `false` を返す。削除の失敗や応答の期限切れはエラーになる。
 
 Service Worker は、ローダーから渡された一回限りの目印で画面のタブを割り当てる。割り当てたタブのナビゲーションと同じオリジンの GET・HEAD を、タブ専用の `MessagePort` から暗号チャネルに流す。再読み込みで割り当てを引き継げない場合は、ローダーが画面のタブを照合し、新しい目印で開き直す。画面の `/ws` は同じチャネル上の仮想 WebSocket を使い、会話一覧などの脇を隠す。ダウンロードはチャネルでファイルを取得してからブラウザーの保存機能に渡す。ファイルの取得はホストのサイズ制限に従う。
 

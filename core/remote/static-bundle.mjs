@@ -13,12 +13,9 @@
 //   （/bulk/ の大きい返事と同じ決まり。core/bulk-replies.mjs、ADR 0179）。応答ヘッダー x-pleiad-bundle-key は今の key
 //   この口が無い古いホストは 404 を返す。端末はそのとき今までどおり 1 本ずつホストへ流す
 import crypto from 'node:crypto';
+import { BUNDLE_FORMAT } from '../../web/remote/browser-wire.mjs';
 
-export const BUNDLE_PATH = '/static-bundle';
-export const BUNDLE_FORMAT = 1;
-export const BUNDLE_KEY_HEADER = 'x-pleiad-bundle-key';
-/** 束の上限（縮めた後も戻した後も）。ホストの web/ は 5 MB ほど */
-export const BUNDLE_MAX_BYTES = 64 * 1024 * 1024;
+export { BUNDLE_PATH, BUNDLE_FORMAT, BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES } from '../../web/remote/browser-wire.mjs';
 const MAGIC = Buffer.from('PLSB', 'latin1');
 const KEY_RE = /^[0-9a-f]{64}$/;
 const PATH_RE = /^\/[A-Za-z0-9._\-/]+$/;

@@ -13,11 +13,15 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
     throw new TypeError('expected separate host origin and a relay WebSocket URL');
   }
   const worker = new Worker(new URL('./browser-worker.mjs', import.meta.url), { type: 'module' });
+  const storageHost = JSON.stringify([account, hostId]);
   const proofs = new Map();
   const readyListeners = new Set();
   let binding, closed = false, status = { type: 'status', state: 'connecting' };
+  let workspace;
   let detachFrame;
   let proofId = 0;
+  const viewStatus = () => ({ state: status.state, workspace,
+    invalidate: status.state === 'stopped' && (status.reason === 'revoked' ? 'host' : workspace && 'workspace') });
   const bindRequests = (port) => {
     const requestsId = crypto.randomUUID();
     worker.postMessage({ type: 'bind', requestsId }, [port]);
@@ -26,11 +30,12 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
   worker.onmessage = async ({ data }) => {
     if (data.type === 'status') {
       status = data;
+      if (data.state === 'ready') workspace = data.workspace;
       if (data.state === 'ready' || data.state === 'stopped') {
         for (const listener of readyListeners) listener(data.state);
       }
       // Approval details belong to the shell, which displays the matching code.
-      binding?.postMessage({ type: 'status', state: data.state });
+      binding?.postMessage({ type: 'status', ...viewStatus() });
       onStatus(data);
     } else if (data.type === 'proof') {
       proofs.get(data.proofId)?.(data);
@@ -65,7 +70,7 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
     status = { type: 'status', state: 'stopped', reason: 'browser communication worker failed' };
     for (const listener of readyListeners) listener(status.state);
     for (const cancel of requests) cancel();
-    binding?.postMessage({ type: 'status', state: status.state });
+    binding?.postMessage({ type: 'status', ...viewStatus() });
     onStatus(status);
   };
   worker.postMessage({ account, hostId, hostKey, relayUrl: relay.href, name, interactive });
@@ -83,12 +88,14 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
     };
     const bind = event => {
       if (event.origin !== origin || event.source !== frame.contentWindow || event.data?.type !== 'pleiad:loader') return;
+      if (closed || detachFrame !== detach) return;
       release();
       const { port1, port2 } = new MessageChannel();
       const requests = new MessageChannel();
       binding = port1;
       unbindRequests = bindRequests(requests.port1);
-      event.source.postMessage({ type: 'pleiad:bind', state: status.state }, origin, [port2, requests.port2]);
+      event.source.postMessage({ type: 'pleiad:bind', host: storageHost, ...viewStatus() },
+        origin, [port2, requests.port2]);
     };
     window.addEventListener('message', bind);
     // The host Service Worker passes the bootstrap route through to the origin.
@@ -156,7 +163,8 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
         else readyListeners.add(send);
       });
     },
-    close() {
+    async close({ invalidate = false } = {}) {
+      if (closed) return;
       closed = true;
       detachFrame?.();
       for (const cancel of requests) cancel();
@@ -164,6 +172,38 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
       worker.terminate();
       for (const finish of proofs.values()) finish({ error: true });
       proofs.clear();
+      if (invalidate) return clearBrowserHostCache({ hostOrigin, account, hostId });
     },
   };
+}
+
+// Pleiad Plus calls this for the affected host origin even when no host view
+// is mounted. The loader is the bridge into that origin's Cache Storage.
+export function clearBrowserHostCache({ hostOrigin, account, hostId, workspace }) {
+  const origin = exactOrigin(hostOrigin);
+  if (origin === location.origin) throw new TypeError('expected separate host origin');
+  const host = JSON.stringify([account, hostId]);
+  return new Promise((resolve, reject) => {
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    function finish(error, cleared) {
+      clearTimeout(timer);
+      window.removeEventListener('message', bind);
+      frame.remove();
+      if (error) reject(error);
+      else resolve(cleared);
+    }
+    const timer = setTimeout(() => finish(new Error('host cache removal timed out')), 10_000);
+    function bind(event) {
+      if (event.origin !== origin || event.source !== frame.contentWindow) return;
+      if (event.data?.type === 'pleiad:loader') {
+        if (!event.data.canClearBundles) finish(null, false);
+        else event.source.postMessage({ type: 'pleiad:clear-bundles', host, workspace }, origin);
+      }
+      if (event.data?.type === 'pleiad:bundles-cleared') finish(event.data.ok ? null : new Error('host cache removal failed'), true);
+    }
+    window.addEventListener('message', bind);
+    frame.src = new URL(LOADER_PATH, origin).href;
+    document.body.append(frame);
+  });
 }

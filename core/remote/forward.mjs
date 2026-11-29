@@ -12,6 +12,7 @@ import { RESET_CODE } from './frames.mjs';
 import { AGENT_PATH } from './agent-protocol.mjs';
 import { LOCALHOST_MARK } from '../isolated-origins.mjs';
 import { BROWSER_SCOPE_HEADER, forwardBrowserScope } from './browser-workspace.mjs';
+import { BUNDLE_PATH } from './static-bundle.mjs';
 
 const COOKIE_NAME = 'agent_host_token';
 /** 端末から通す要求のヘッダー（小文字）。これ以外は捨てる。 */
@@ -129,7 +130,7 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
     if ((isolated || limit) && !validPort(pagePorts?.isolated)) return stream.reset(RESET_CODE.FORBIDDEN);
     if (isolated && !isIsolatedPagePath(checked.path)) return stream.reset(RESET_CODE.FORBIDDEN);
     const headers = requestHeaders(head.headers);
-    if (scope) delete headers['accept-encoding'];
+    if (scope && checked.pathname !== BUNDLE_PATH) delete headers['accept-encoding'];
     if (limit) headers['accept-encoding'] = 'identity';
     // このヘッダーは端末の HTTP 要求からは通さず、認証済みチャネルの頭からだけ作る。
     // ファイルページの api/env と CSP を端末の origin にするための情報（ADR 0295 §5）。
