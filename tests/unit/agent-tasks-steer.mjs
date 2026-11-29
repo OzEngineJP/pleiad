@@ -342,6 +342,50 @@ export default async function(t) {
       } finally { unblock?.(); await isolated.close(); }
     }
 
+    // ---- 今は受けられない（steer が 'wait'）が続く: すぐには送り直さず間を延ばし、送れなかった往復では一覧の変化を知らせない。
+    // 受けられるようになった合図（入力が開いた）・新しい指示・ターンの終わりでは、今までどおり待たずに渡す
+    {
+      let waitOutcome = 'wait', unblock, changes = 0;
+      const tries = [];
+      const isolated = await createAgentTasks({
+        dataDir: await fs.mkdtemp(path.join(os.tmpdir(), 'ply-steer-wait-')), log: () => {}, silenceMinutes: 0, commandMinutes: 0,
+        prepare: async () => ({ sessionId: 'wait-child', backend: 'fake' }),
+        execute: async (task, prompt, signal) => {
+          if (prompt === 'wait-hold') {
+            await new Promise(resolve => { unblock = resolve; signal.addEventListener('abort', resolve, { once: true }); });
+            await isolated.settleSteers(task.sessionId);
+          }
+          return { outcome: 'ok', text: prompt };
+        },
+        deliver: async () => 'ok', childSteerable: async () => true, changed: () => { changes++; },
+        steer: async (_task, batch) => { tries.push([Date.now(), batch.text]); return waitOutcome; },
+      });
+      try {
+        const task = await isolated.call('p', 'ply_delegate', { backend: 'fake', task: 'wait-hold' });
+        await until(() => unblock && isolated.get(task.taskId).status === 'running');
+        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'wait-one' });
+        t.ok('受けられなかった指示は待機のまま', tries.length === 1 && isolated.instructions(task.taskId).instructions[0].state === 'queued');
+        const changesAfterSend = changes;
+        await sleep(3200);
+        const gaps = tries.slice(1).map((x, i) => x[0] - tries[i][0]);
+        t.ok('すぐには送り直さず、間を延ばす（500 ms ごとに送り直さない）', tries.length >= 2 && tries.length <= 4 && gaps.at(-1) >= 900, JSON.stringify({ tries: tries.length, gaps }));
+        t.ok('送れなかった往復では一覧の変化を知らせない（touched を呼ばない）', changes === changesAfterSend, JSON.stringify({ changes, changesAfterSend }));
+        waitOutcome = 'delivered';
+        const before = tries.length;
+        await isolated.sendQueued('wait-child');
+        t.ok('入力が開いた合図では待たずに渡す', tries.length === before + 1 && isolated.instructions(task.taskId).instructions[0].state === 'delivered' && changes > changesAfterSend);
+        waitOutcome = 'wait';
+        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'wait-two' });
+        await sleep(600);
+        const second = tries.length;
+        await isolated.call('p', 'ply_task_send', { taskId: task.taskId, message: 'wait-three' });
+        t.ok('新しい指示は待ちの間でも待たずに試す', tries.length === second + 1 && tries.at(-1)[1] === 'wait-two\n\nwait-three');
+        unblock();
+        await until(() => isolated.get(task.taskId).status === 'completed' && isolated.instructions(task.taskId).instructions.every(i => i.state === 'delivered'));
+        t.ok('ターンの終わりに次のターンで渡す（今までどおり）', isolated.get(task.taskId).result === 'wait-two\n\nwait-three');
+      } finally { unblock?.(); await isolated.close(); }
+    }
+
     // ---- 走っていない（完了済み）タスクへは途中送信しない
     {
       outcome = 'delivered'; steered.length = 0;

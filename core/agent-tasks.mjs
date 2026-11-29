@@ -113,7 +113,7 @@ export function finalReply(messages) {
 // childSteerable は「走っている子のターンへ追加指示を今すぐ渡せるか」、steer(task, { id, text }) はその途中送信。
 // 'delivered'（受理。合図の無いバックエンドは渡ったものとして扱う）/ 'pending'（受理。渡った合図を steered() で待つ）/
 // 'requeue'（受理されない。待機のまま次のターンで）/ 'wait'（今は渡せないが、このターンで受けられるかもしれない。
-// 準備中・送信待ちの消化など。待機のまま残し、次の kick や ready の通知でまた試す）/ 'error'（結果不明。送り直さない）を返す（ADR 0065）。
+// 準備中・送信待ちの消化など。待機のまま残し、ready の通知・次の指示でまた試す。kick からは間を延ばして試す）/ 'error'（結果不明。送り直さない）を返す（ADR 0065）。
 // accepted は指示を受け付けて保存できた直後に 1 回だけ呼ぶ口（呼ぶ側は表示位置を確定させる）。
 // anchorProbe(sessionId) は受け付けた時点で「直前に見えていたもの」の印を返す口（保存される instruction.anchor になる。
 // 読み直し後の表示位置をその位置へ戻すための永続の錨）。Promise を返してよい（呼び出し側で await する）
@@ -241,6 +241,16 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   const steers = new Map();
   // RPC の送信順だけを直列化する。配送確認は次の送信を止めない。
   const instructionSends = new Map(), deferredInstructions = new Set(), settlingInstructions = new Set();
+  // 今は受けられない（steer が 'wait'）と返った待機の先頭の指示（taskId → { head, failures, at }）。メモリだけ。
+  // kick は at まで送り直さない。待ちは保存のやり直しと同じく 500ms から倍にして retryMax まで
+  // （受けない子へ kick ごとに送り直すと、そのたびに台帳を 2 回書く。入力が開いた合図・新しい指示・次のターンでは待たずに渡す）
+  const steerWaits = new Map();
+  const steerWaiting = r => {
+    const w = steerWaits.get(r.taskId);
+    if (!w) return false;
+    if (w.head !== r.queue[0]?.instructionId) { steerWaits.delete(r.taskId); return false; }
+    return now() < w.at;
+  };
   const noticeRetryAt = new WeakMap(), noticeFailureShown = new Set();
   const live = new Map(), notices = new Set(), noticeOwners = new Set(), waited = new Map(), silenceNotices = new Set(), silenceWaiting = new Map(), listeners = new Set();
   // 外から起きた子のターン（人の送信・Chrome を戻した続き・再開・別の会話からの送信。ADR 0355）。
@@ -500,13 +510,15 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   const idsOf = value => Array.isArray(value) ? value : [value];
   // nextTurn=false は一時的な未受信（このターンでまだ受けられるかもしれない）。待機へ戻すが deferred にしないので、
   // 次の kick や子の ready の通知でもう一度途中送信を試す。true はこのターンでは渡せないもの（明示的拒否・ターンの終わり）→ 次のターンで送る
-  function unclaim(taskId, instructionIds, { nextTurn = true } = {}) {
+  // quiet: 同じ送信で付けた送信中の印を、知らせる前に外すだけ（状態は元に戻るだけなので、一覧の変化を知らせない）
+  function unclaim(taskId, instructionIds, { nextTurn = true, quiet = false } = {}) {
     return serial(async () => {
       const row = records[taskId], claims = steers.get(taskId);
       if (!row || !claims) return;
       const ids = idsOf(instructionIds).filter(id => claims.delete(id));
       if (!ids.length) return;
       if (!claims.size) steers.delete(taskId);
+      let restored = false;
       if (['cancelling', 'cancelled', 'interrupted'].includes(row.status)) {
         for (const id of ids) setInstruction(row, id, 'dropped');
       } else {
@@ -517,9 +529,11 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         const order = new Map(row.instructions.map((instruction, index) => [instruction.id, index]));
         row.queue.sort((a, b) => (order.get(a.instructionId) ?? -1) - (order.get(b.instructionId) ?? -1));
         if (!ACTIVE.has(row.status)) { row.status = 'queued'; resetNotice(row); }
+        else restored = true;
       }
       row.updatedAt = Date.now();
-      await persist('send.steer.requeue', taskId); touched();
+      await persist('send.steer.requeue', taskId);
+      if (!(quiet && restored)) touched();
     });
   }
   function resolveClaim(taskId, instructionIds, state, { nativeId = null } = {}) {
@@ -571,18 +585,25 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           catch (e) { restore(r, before); failed(e, 'send.steer', r.taskId); throw e; }
           const claims = steers.get(r.taskId) ?? new Set();
           for (const id of ids) claims.add(id);
-          steers.set(r.taskId, claims); touched();
+          // 一覧の変化は、渡せたか分かってから知らせる（渡せなければ元に戻るだけ）
+          steers.set(r.taskId, claims);
           return { id: ids[0], ids, text, nextTurn: Boolean(r.instructions?.find(i => i.id === ids[0])?.nextTurn) };
         });
         if (!batch) break;
         const outcome = await steer(structuredClone(r), batch).catch(() => 'error');
+        if (outcome === 'wait') {
+          // 今は受けられない。kick はすぐには送り直さず、間を延ばして待つ（入力が開いた合図・新しい指示・次のターンでは待たない）
+          const failures = steerWaits.get(r.taskId)?.head === batch.id ? steerWaits.get(r.taskId).failures + 1 : 1;
+          steerWaits.set(r.taskId, { head: batch.id, failures, at: now() + Math.min(retryMax, 500 * 2 ** (failures - 1)) });
+        } else steerWaits.delete(r.taskId);
         if (outcome === 'delivered') await resolveClaim(r.taskId, batch.ids, 'delivered');
         else if (outcome === 'error') {
           await resolveClaim(r.taskId, batch.ids, 'dropped');
           for (const id of batch.ids) if (r.instructions.find(i => i.id === id)?.state === 'dropped') unknown.add(id);
         }
-        else if (outcome === 'wait') { await unclaim(r.taskId, batch.ids, { nextTurn: false }); break; }
-        else if (outcome !== 'pending') { await unclaim(r.taskId, batch.ids); break; }
+        else if (outcome === 'pending') touched();
+        else if (outcome === 'wait') { await unclaim(r.taskId, batch.ids, { nextTurn: false, quiet: true }); break; }
+        else { await unclaim(r.taskId, batch.ids, { quiet: true }); break; }
       }
       return unknown;
     })();
@@ -1079,7 +1100,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         }
       }
       if (r.status === 'running') {
-        if (r.queue.length && !instructionSends.has(r.taskId)) spawn(steerInstructions(r).catch(e => report({ event: 'unexpected', operation: 'steer', taskId: r.taskId, code: e?.code ?? null })));
+        if (r.queue.length && !instructionSends.has(r.taskId) && !steerWaiting(r)) spawn(steerInstructions(r).catch(e => report({ event: 'unexpected', operation: 'steer', taskId: r.taskId, code: e?.code ?? null })));
         // 承認待ちとロック待ちは、どちらも「子が黙っている」ことに数えない（待ちが終わったら数え直す）
         const isWaiting = waitingOf(r) || lockWaiting(r.sessionId);
         if (isWaiting) {
