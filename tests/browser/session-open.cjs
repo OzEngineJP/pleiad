@@ -35,7 +35,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
       const group = command === 'invoke' && args.op === 'channels.threads' && args.args.all ? 'threadIndex'
         : command === 'invoke' && args.op === 'settings.get' && args.args.key === 'botEnabled' ? 'botSetting'
         : command === 'listSessions' ? 'list' : command === 'agentTasks' && args.tree ? 'cards'
-        : candidateCommands.has(command) ? 'header' : command === 'loadSession' && args.sessionId === saved && !args.older ? 'savedHistory' : null;
+        : command === 'lineage' ? 'lineage' : candidateCommands.has(command) ? 'header' : command === 'loadSession' && args.sessionId === saved && !args.older ? 'savedHistory' : null;
       if (held.has(group)) pending.set(msg.id, group);
       upstream.send(raw);
     });
@@ -54,7 +54,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const row = id => page.locator(`.row[data-session="${id}"]`);
   const check = (condition, reason) => { if (!condition) throw Error(reason); };
   await page.setViewportSize({ width: 1536, height: 900 });
-  for (const group of ['list', 'cards', 'header', 'threadIndex']) held.set(group, []);
+  for (const group of ['list', 'cards', 'lineage', 'header', 'threadIndex']) held.set(group, []);
   await page.goto(url);
   await ready('質問 159');
   await waitForHeld('list');
@@ -65,6 +65,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const threadIndexWait = page.locator('#groups [data-side-key="thread-index-wait"]');
   await threadIndexWait.waitFor();
   await waitForHeld('cards');
+  await waitForHeld('lineage');
   await waitForHeld('header');
   await ready('質問 159');
   check(!sent.some(m => ['findSubagent', 'sessionContext', 'gitPanel'].includes(m.command) ||
@@ -78,7 +79,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
     check(queries.length === 1, `${command} was sent ${queries.length} times for the same conversation`);
   }
   release('cards');
-  await waitForCommand('lineage');
+  release('lineage');
   await row(other).click();
   await ready('Other conversation message');
   await waitForHeld('threadIndex');
@@ -103,6 +104,13 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await page.waitForFunction(() => document.getElementById('faceChats').getAttribute('aria-pressed') === 'true');
   check(!sent.some(m => m.command === 'invoke' && m.args.op === 'settings.set' && m.args.args.key === 'botEnabled'),
     'dismissing the prompt keeps bots disabled');
+  await page.locator('#faceChannels').click();
+  await page.locator('#botEnableDialog').waitFor();
+  await page.locator('#botEnableConfirm').click();
+  await page.locator('#channelsBody:not([inert])').waitFor();
+  const writes = sent.filter(m => m.command === 'invoke' && m.args.op === 'settings.set' && m.args.args.key === 'botEnabled');
+  check(writes.length === 1 && writes[0].args.args.value === true, 'choosing Enable writes the setting once');
+  await page.locator('#faceChats').click();
   await row(saved).click();
   await ready('質問 159');
   for (const command of ['agentTasks', 'lineage']) {

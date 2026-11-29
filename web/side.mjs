@@ -2045,6 +2045,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       render();
       for (const fn of rendered) fn();
     },
+    clearThreadIndexWait() {
+      last.threadsPending = false;
+      root.querySelector(':scope > [data-side-key="thread-index-wait"]')?.remove();
+    },
     /** 一覧を描き直したら呼ぶ（Channels のタブの点を数え直す）。外す関数を返す */
     onRender(fn) { rendered.add(fn); return () => rendered.delete(fn); },
     /** Chats の側に、あなたを待っている会話・未読の会話があるか（脇のタブの点。web/channels/sidebar.mjs） */

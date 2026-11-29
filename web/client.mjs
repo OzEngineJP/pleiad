@@ -5756,9 +5756,11 @@ async function loadThreadIndex() {
   const request = ++threadIndexRequest;
   const index = await transport.request('invoke', { op: 'channels.threads', args: { all: true } }).catch(() => null);
   if (request !== threadIndexRequest || (listLoaded.threads && !index)) return;
+  const hasRows = state.threadIndex.threads.length || index?.threads.length;
   if (index) state.threadIndex = index;
   listLoaded.threads = true;
-  renderSessions();
+  if (hasRows) renderSessions();
+  else side.clearThreadIndexWait();
 }
 function loadThreadIndexSoon() {
   clearTimeout(threadIndexTimer);
