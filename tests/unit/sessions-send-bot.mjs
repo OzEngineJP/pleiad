@@ -27,14 +27,13 @@ export default async function (t) {
   const registry = createRegistry({ ops: conversationOps });
   const sent = [], refused = [], order = [];
   let approval;
-  let relayHops = 0;
   const deps = {
     locale: 'ja', modeOf: async (id) => modes[id] ?? ASK,
     sessions: { get: async (id) => rows[id] ? { row: rows[id] } : null },
     botOfSession: async (id) => id === 'bot-send-sender' ? binding : null,
     bots,
     conversations: {
-      modesOf: async (id) => { order.push('mode'); return [modes[id] ?? ASK]; }, relayHops: () => relayHops,
+      modesOf: async (id) => { order.push('mode'); return [modes[id] ?? ASK]; },
       refused: async (r) => refused.push(r),
       send: async (args) => { sent.push(args); return { id: `msg-${sent.length}`, status: 'queued' }; },
     },
@@ -46,7 +45,7 @@ export default async function (t) {
   try {
     const delivered = await send('target');
     t.ok('ON なら事前に共有していない別の会話に送れる', delivered.ok && !delivered.pending, JSON.stringify(delivered));
-    t.ok('既存の sentBy に bot の名前・アイコンを載せる', sent[0]?.sentBy.name === 'Owl' && sent[0].sentBy.icon === '🦉' && sent[0].sentBy.botId === bot.id && sent[0].sentBy.hops === 1);
+    t.ok('既存の sentBy に bot の名前・アイコンを載せる', sent[0]?.sentBy.name === 'Owl' && sent[0].sentBy.icon === '🦉' && sent[0].sentBy.botId === bot.id && !('hops' in sent[0].sentBy));
     await update({ sendToOthers: false });
     t.ok('OFF なら送れず、拒否の理由を変更記録へ渡す', (await send('target')).code === 'BOT_SEND_DISABLED' && refused.at(-1)?.code === 'BOT_SEND_DISABLED');
     t.ok('共通の検査は bot の検査より先（自身への送信）', (await send('bot-send-sender')).code === 'SEND_SELF');
@@ -68,11 +67,6 @@ export default async function (t) {
     t.ok('ON でも自分自身への送信は断る', (await send(actor.sessionId)).code === 'SEND_SELF');
     t.ok('委譲した子への送信は断る', (await send('child')).code === 'SEND_TO_CHILD');
     t.ok('委譲元の親への送信は断る', (await send('parent')).code === 'SEND_TO_PARENT');
-    relayHops = 2;
-    t.ok('連鎖の 3 回目は送れる', (await send('target')).ok && sent.at(-1).sentBy.hops === 3);
-    relayHops = 3;
-    t.ok('連鎖の 4 回目は断る', (await send('target')).code === 'RELAY_LIMIT');
-    relayHops = 0;
     for (let count = sent.length; count < 20; count++) await send('target');
     t.ok('10 分以内の 20 件目までは送れる', sent.length === 20);
     t.ok('10 分以内の 21 件目は断る', (await send('target')).code === 'SEND_RATE' && sent.length === 20);

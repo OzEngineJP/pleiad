@@ -2,13 +2,13 @@
 // サーバーを立てずに、偽の依存を渡した invoke で確かめる（サーバー越しの検査は server-ops-send）。
 //   - 強さの比べ方: 宛先の承認の強さ（範囲・自律のどちらか）が送り手より上なら guarded、同じか弱い方へは write
 //   - bypass の送り手は確認なし、読み取り専用の会話は READ_ONLY_MODE、束縛なしは NEEDS_UI
-//   - 歯止め: 自分自身・委譲の親子・連鎖の上限・回数の上限。断ったら送り手の会話の記録に残す
+//   - 歯止め: 自分自身・委譲の親子・回数の上限。断ったら送り手の会話の記録に残す
 //   - 宛先の履歴に出す送り手（sentBy）と、承認モードを渡さないこと
 import { createRegistry } from '../../core/ops/registry.mjs';
-import { conversationOps, createSendLimiter, strongerMode, RELAY_HOPS_MAX, SEND_RATE } from '../../core/ops/conversations.mjs';
+import { conversationOps, createSendLimiter, strongerMode, SEND_RATE } from '../../core/ops/conversations.mjs';
 
 export const name = 'ops-send';
-export const title = '別の会話への送信（sessions.send）: 強さの比べ方・bypass・読み取り専用・自分自身と委譲の親子・連鎖と回数の上限・送り手の印、messageAction・markRead';
+export const title = '別の会話への送信（sessions.send）: 強さの比べ方・bypass・読み取り専用・自分自身と委譲の親子・回数の上限・送り手の印、messageAction・markRead';
 
 const ASK = { scope: 'workspace', autonomy: 'ask', label: '都度確認' };
 const NEVER = { scope: 'workspace', autonomy: 'never', label: 'auto' };
@@ -37,11 +37,10 @@ export default async function (t) {
   const registry = createRegistry({ ops: conversationOps });
   const row = (id, over = {}) => ({ id, title: `会話 ${id}`, backend: 'fake', delegation: null, ...over });
   const rows = {
-    ask: row('ask'), never: row('never'), plan: row('plan'), bypass: row('bypass'), relayed: row('relayed'), busy: row('busy'),
+    ask: row('ask'), never: row('never'), plan: row('plan'), bypass: row('bypass'), busy: row('busy'),
     child: row('child', { delegation: { parentSessionId: 'ask' } }),
   };
-  const modes = { ask: ASK, never: NEVER, plan: PLAN, bypass: BYPASS, relayed: ASK, busy: ASK, child: ASK };
-  const hops = { relayed: RELAY_HOPS_MAX };
+  const modes = { ask: ASK, never: NEVER, plan: PLAN, bypass: BYPASS, busy: ASK, child: ASK };
   let sent = [], refused = [], audits = [], approvals = [], reads = [], actions = [];
   const outbox = { never: [{ id: 'q1', status: 'failed', args: { prompt: 'x' } }], ask: [{ id: 'q2', status: 'queued', args: { prompt: 'y' } }] };
   const deps = ({ approve } = {}) => ({
@@ -52,7 +51,6 @@ export default async function (t) {
     sessions: { get: async (id) => (rows[id] ? { row: rows[id], children: [], history: [] } : null) },
     conversations: {
       modesOf: async (id) => (modes[id] ? [modes[id]] : []),
-      relayHops: (id) => hops[id] ?? 0,
       refused: async (x) => { refused.push(x); },
       send: async (x) => { sent.push(x); return { id: `send-${sent.length}`, status: 'queued' }; },
       outbox: async (id) => structuredClone(outbox[id] ?? []),
@@ -65,9 +63,9 @@ export default async function (t) {
   // ---- 強さと承認
   const same = await send('ask', 'busy', { reason: '調べた結果を渡す' });
   t.ok('同じ強さの会話へは write で送れる（承認なし）', same.ok && !same.pending && same.result.messageId === 'send-1' && same.result.status === 'queued', JSON.stringify(same));
-  t.ok('送り手の印: by・via・送り手の会話の id・題・エージェント・連鎖の数。承認モードは渡さない（宛先のモードで走る）',
+  t.ok('送り手の印: by・via・送り手の会話の id・題・エージェント。承認モードは渡さない（宛先のモードで走る）',
     sent[0].sentBy.by === 'agent' && sent[0].sentBy.via === 'mcp' && sent[0].sentBy.sessionId === 'ask' && sent[0].sentBy.title === '会話 ask'
-      && sent[0].sentBy.backend === 'fake' && sent[0].sentBy.hops === 1 && !('mode' in sent[0]) && sent[0].reason === '調べた結果を渡す', JSON.stringify(sent[0]));
+      && sent[0].sentBy.backend === 'fake' && !('hops' in sent[0].sentBy) && !('mode' in sent[0]) && sent[0].reason === '調べた結果を渡す', JSON.stringify(sent[0]));
   t.ok('記録: 送り手の会話に op の記録（write）', audits.some((e) => e.op === 'sessions.send' && e.risk === 'write' && e.actor.sessionId === 'ask'));
   t.ok('弱い会話へは write（never → ask）', (await send('never', 'ask')).ok === true);
   const weakToStrong = await send('ask', 'never');
@@ -93,11 +91,6 @@ export default async function (t) {
   t.ok('断った理由を送り手の会話の記録に残す', refused.some((r) => r.code === 'SEND_SELF' && r.actor.sessionId === 'ask' && r.op === 'sessions.send' && r.sessionId === 'ask'));
   t.ok('自分が委譲した子へは断る（ply_task_send へ誘導）', (await send('ask', 'child')).code === 'SEND_TO_CHILD');
   t.ok('委譲の子から依頼元へは断る（結果は自動で届く）', (await send('child', 'ask')).code === 'SEND_TO_PARENT');
-  const chained = await send('relayed', 'ask');
-  t.ok(`連鎖の上限: 別の会話からの発言で始まったターン（連鎖 ${RELAY_HOPS_MAX}）からは送れない（RELAY_LIMIT）`, !chained.ok && chained.code === 'RELAY_LIMIT' && chained.error.includes(String(RELAY_HOPS_MAX)), JSON.stringify(chained));
-  hops.relayed = RELAY_HOPS_MAX - 1;
-  const last = sent.length;
-  t.ok('連鎖の上限の 1 つ手前までは送れ、連鎖の数を 1 つ足して渡す', (await send('relayed', 'ask')).ok && sent[last].sentBy.hops === RELAY_HOPS_MAX);
   t.ok('無い会話は SESSION_NOT_FOUND（承認カードの前）', (await send('ask', 'nothing')).code === 'SESSION_NOT_FOUND');
   t.ok('空の本文は INVALID', (await send('ask', 'busy', { text: '  ' })).code === 'INVALID');
   // 回数の上限（送り手ごと）。ask はここまでに送った分も数える

@@ -1186,7 +1186,6 @@
       "DELETE_SELF": "You cannot delete your own conversation.",
       "SEND_TO_CHILD": "Conversation {{id}} is a child this conversation delegated to. Send further instructions with ply_task_send.",
       "SEND_TO_PARENT": "Conversation {{id}} is the one that delegated to this conversation. Your result reaches it automatically when you finish, so do not send to it.",
-      "RELAY_LIMIT": "Sends between conversations have continued {{max}} times, so no more can be sent. Ask the user whether to go on.",
       "SEND_RATE": "This conversation has sent more than {{max}} messages in {{minutes}} minutes. Wait a while, or ask the user.",
       "WAKE_CONVERSATION": "A reservation can only be made from a bot's own thread or DM conversation (you wake in that conversation).",
       "WAKE_TIME": "Choose a time between {{min}} minute(s) and {{maxDays}} days from now.",
