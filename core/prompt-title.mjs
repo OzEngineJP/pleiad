@@ -33,7 +33,11 @@ export function promptTitle(text, { limit = TITLE_LIMIT } = {}) {
   const parts = [];
   let firstAttachment = '';
   let fence = null;
-  scan: for (const raw of String(text ?? '').replace(/\r\n?/g, '\n').split('\n')) {
+  let length = 0;
+  const source = String(text ?? '');
+  const line = /([^\r\n]*)(?:\r\n?|\n|$)/g;
+  scan: while (line.lastIndex < source.length) {
+    const [, raw] = line.exec(source);
     const f = FENCE.exec(raw);
     if (fence) {
       if (f && f[1][0] === fence[0] && f[1].length >= fence.length && raw.trim() === f[1]) fence = null;
@@ -55,7 +59,14 @@ export function promptTitle(text, { limit = TITLE_LIMIT } = {}) {
       continue;
     }
     const s = plainLine(raw);
-    if (s) parts.push(s);
+    if (s) {
+      parts.push(s);
+      const normalized = s.replace(/\s+/g, ' ').trim();
+      if (normalized) {
+        length += [...normalized].length + (length ? 1 : 0);
+        if (limit > 0 && length >= limit) break scan;
+      }
+    }
   }
   const title = parts.join(' ').replace(/\s+/g, ' ').trim();
   return [...(title || firstAttachment)].slice(0, limit).join('');

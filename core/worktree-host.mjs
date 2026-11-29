@@ -15,7 +15,7 @@ const TASK_START_MS = 120_000;
 /** 書き込みの範囲（読むだけより上）か。モードの宣言から */
 export const writesScope = (entry) => scopeRank(modePosition(entry).scope) > scopeRank('readonly');
 
-export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => [], tasks = () => [], background = () => new Map(), emit = () => {},
+export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => [], activeTasks = () => [], getTask = () => null, background = () => new Map(), emit = () => {},
   reason = () => ({}), now = Date.now, log = () => {}, worktreeOptions = {},
   // 消す直前に、その中を cwd に持つプロセス（外部 MCP など）を畳む（server.mjs が contextBridge・mcpLedger を結線。Issue #142）
   unhold = async () => {} }) {
@@ -41,9 +41,9 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
     const busy = [], attached = [];
     for (const turn of turns().values()) if (insideDir(turn.info?.cwd, entry.path)) busy.push(`turn:${turn.info.sessionId ?? turn.key}`);
     for (const cwd of shellCwds()) if (insideDir(cwd, entry.path)) busy.push('shell');
-    for (const task of tasks()) if (!ignoring.has(task.taskId) && (ACTIVE.has(task.status) || task.pendingMessages > 0) && insideDir(task.cwd, entry.path)) busy.push(`task:${task.taskId}`);
+    for (const task of activeTasks()) if (!ignoring.has(task.taskId) && insideDir(task.cwd, entry.path)) busy.push(`task:${task.taskId}`);
     // 子の作業場所を作った後、委譲の台帳に子が載る前（準備の途中）は、使っているものとして数える
-    if (entry.purpose === 'task' && entry.taskId && !ignoring.has(entry.taskId) && now() - entry.createdAt < TASK_START_MS && !tasks().some((r) => r.taskId === entry.taskId)) busy.push(`task:${entry.taskId}`);
+    if (entry.purpose === 'task' && entry.taskId && !ignoring.has(entry.taskId) && now() - entry.createdAt < TASK_START_MS && !getTask(entry.taskId)) busy.push(`task:${entry.taskId}`);
     const all = snapshot ?? await store.getAll();
     for (const [id, s] of Object.entries(all ?? {})) {
       const here = insideDir(s?.cwd, entry.path), reserved = insideDir(s?.nextSettings?.cwd, entry.path);
@@ -194,14 +194,24 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
    * 残りは使っているものがあれば残す（worktrees.sweep）
    */
   async function sweep({ root = null, repoDir = null } = {}) {
-    const rows = tasks();
-    for (const e of await worktrees.list()) {
-      if (e.purpose !== 'task' || e.state !== 'ready' || e.kept || (root && !sameDir(e.root, root)) || (repoDir && !sameDir(e.repoDir, repoDir)) || now() - e.createdAt < (worktreeOptions.graceMs ?? 60_000)) continue;
-      const row = rows.find((r) => r.taskId === e.taskId);
-      if (row && (ACTIVE.has(row.status) || row.pendingMessages > 0)) continue;
-      await worktrees.settle(e.id, { release: row?.sessionId ? [row.sessionId] : [], auto: true });
-    }
-    return worktrees.sweep({ root, repoDir });
+    // 点検中に会話が新設されたり、予約が変わったりしても、削除前の確認に反映する。
+    const changes = new Map();
+    let snapshot;
+    const update = (id, session) => { if (session) snapshot[id] = session; else delete snapshot[id]; };
+    const unsubscribe = store.onSessionSaved?.((id, session) => {
+      if (snapshot) update(id, session);
+      else changes.set(id, session);
+    });
+    try {
+      // getAll は更新してよい一覧のコピーを返す。
+      snapshot = Object.setPrototypeOf(await store.getAll() ?? {}, null);
+      for (const [id, session] of changes) update(id, session);
+      changes.clear();
+      return await worktrees.sweep({ root, repoDir, snapshot, releaseFor: (entry) => {
+        const task = entry.purpose === 'task' && entry.taskId ? getTask(entry.taskId) : null;
+        return task?.sessionId && !ACTIVE.has(task.status) && !(task.pendingMessages > 0) ? [task.sessionId] : [];
+      } });
+    } finally { unsubscribe?.(); }
   }
 
   /** 委譲の準備に失敗した。作ったばかりの子の作業場所を、準備中の印を外して片付ける（変更が無ければ消える） */

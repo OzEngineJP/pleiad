@@ -343,10 +343,17 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // ids の行（と、前に書けなかった行）のうち、最後に書けた JSON から変わったものだけを書く。ids が無ければ全部の行を見る。
   // 保存障害の間は、変わった行が無くても書き込みを試す（書けるようになったかを確かめる）
   const unsaved = new Set();
+  const worktreeUsers = new Set();
+  const updateWorktreeUser = (id) => {
+    const row = records[id];
+    if (row && (ACTIVE.has(row.status) || (row.host ? row.hostPendingMessages > 0 : row.instructions?.some(x => x.state === 'queued')))) worktreeUsers.add(id);
+    else worktreeUsers.delete(id);
+  };
   const write = async ids => {
     const targets = new Set([...(ids === undefined ? Object.keys(records) : ids), ...unsaved]);
     const rows = [];
     for (const id of targets) {
+      updateWorktreeUser(id);
       if (!records[id]) continue;
       const json = JSON.stringify(records[id]);
       if (saved.get(id) !== json) rows.push([id, json]);
@@ -469,7 +476,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     return { workspace: state ? { branch: state.branch ?? r.worktree.branch, path: state.path ?? r.worktree.path, origin: r.worktree.origin, state: state.state, files: state.files ?? 0 } : undefined,
       workspaceSummary: workspaceLine(locale, r.worktree, state) };
   }
-  const restore = (r, before) => { for (const key of Object.keys(r)) delete r[key]; Object.assign(r, before); };
+  const restore = (r, before) => { for (const key of Object.keys(r)) delete r[key]; Object.assign(r, before); updateWorktreeUser(r.taskId); };
   /**
    * ホストの子を止める。届かなければ（オフライン・許可切れ・応答なし）止める予定（cancelPending）として行に残し、つながり直したとき送り直す
    * （ホストの便りで running に戻さない。mirror）。待つのは CANCEL_HOST_MS まで
@@ -1151,6 +1158,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     },
     get busy() { return live.size > 0 || notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || Object.values(records).some(r => (ACTIVE.has(r.status) && !r.host) || r.notification === 'pending'); },
     list(owner) { return Object.values(records).filter(r => !owner || r.parentSessionId === owner).map(r => view(r)); },
+    worktreeUsers() { return [...worktreeUsers].map(taskId => ({ taskId, cwd: records[taskId].cwd })); },
     /** sessionIds の会話が作った行と、その子孫の行の view（ホストに任された子の下の孫を数える・止める。docs/remote.md §4.5） */
     descendants(sessionIds) {
       const roots = new Set(sessionIds.filter(Boolean));
@@ -1510,7 +1518,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         // 最初から終わっている（すぐ終わった・すぐ失敗した）依頼は、結果を ply_delegate の戻りで渡すので、完了通知は送らない
         if (!ACTIVE.has(full.status) && full.status !== 'stopUnconfirmed') full.notification = 'read';
         records[full.taskId] = full;
-        try { await write([full.taskId]); } catch (e) { delete records[full.taskId]; failed(e, 'adopt', full.taskId); throw refused(locale); }
+        try { await write([full.taskId]); } catch (e) { delete records[full.taskId]; updateWorktreeUser(full.taskId); failed(e, 'adopt', full.taskId); throw refused(locale); }
         for (const target of full.routing?.limitSwitches ?? []) queueLimitSwitch(full.taskId, target);
         touched();
         return view(full);
@@ -1585,7 +1593,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           records[taskId] = row; bySession.set(row.sessionId, row);
           try { await write([taskId]); } catch (e) { failed(e, 'delegate', taskId); throw refused(locale); }
           touched(); return view(row);
-          } catch (e) { delete records[taskId]; bySession.delete(prepared.sessionId); await rollback(prepared); throw e; }
+          } catch (e) { delete records[taskId]; updateWorktreeUser(taskId); bySession.delete(prepared.sessionId); await rollback(prepared); throw e; }
         });
         kick(); return row;
       }

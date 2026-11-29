@@ -50,6 +50,12 @@ export default async function (t) {
     t.ok('adopt: 手元のタスクと同じ ID は受けない', Boolean(await rejects(manager.adopt({ taskId: local.taskId, parentSessionId: 'parent', host: { hostId: 'h1', name: 'd' }, status: 'running' }, 'ja'))));
     await adopt(2, { status: 'completed', result: 'done' });
     t.ok('adopt: 最初から終わっている行は完了通知を送らない（read）', manager.get(ID(2)).notification === 'read');
+    const worktreeUser = n => manager.worktreeUsers().some(row => row.taskId === ID(n));
+    t.ok('worktree の使用中判定には、実行中のタスクだけが載る', worktreeUser(1) && !worktreeUser(2));
+    await manager.mirror(ID(2), { hostPendingMessages: 1 });
+    t.ok('終了したタスクも、未送信のメッセージがあれば worktree を使っている', worktreeUser(2));
+    await manager.mirror(ID(2), { hostPendingMessages: 0 });
+    t.ok('未送信のメッセージがなくなれば使用中の一覧から外れる', !worktreeUser(2));
 
     // ---- mirror: 終わったら完了通知の対象に
     await adopt(3);

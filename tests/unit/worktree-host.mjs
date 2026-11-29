@@ -31,8 +31,16 @@ export default async function (t) {
 
     // ---- 台所の身代わり
     const sessions = new Map([['s-title', { title: 'リリースノートの下書き' }], ['s-child', { title: '子', delegation: { taskId: 'x' } }]]);
+    const listeners = new Set();
+    const save = (id, session) => {
+      if (session) sessions.set(id, session);
+      else sessions.delete(id);
+      for (const listener of listeners) listener(id, session);
+    };
+    let allReads = 0;
     const store = {
-      getAll: async () => Object.fromEntries(sessions),
+      getAll: async () => { allReads++; return Object.fromEntries(sessions); },
+      onSessionSaved: listener => { listeners.add(listener); return () => listeners.delete(listener); },
       get: async (id) => sessions.get(id) ?? {},
       recordChange: async (id, change) => { const s = sessions.get(id) ?? {}; sessions.set(id, { ...s, cwd: change.to, history: [...(s.history ?? []), change] }); },
       setSessionData: async (id, key, value) => { sessions.set(id, { ...(sessions.get(id) ?? {}), [key]: value }); },
@@ -40,8 +48,15 @@ export default async function (t) {
     const turns = new Map();
     let taskRows = [];
     const emitted = [];
-    const host = createWorktreeHost({ dataDir: `${scratch}/data`, store, turns: () => turns, tasks: () => taskRows, emit: (e) => emitted.push(e),
-      reason: (key) => ({ reasonKey: key }), worktreeOptions: { graceMs: 0, retryMs: [1] } });
+    let beforeGuard;
+    const io = { ...fs, writeFile: async (file, data, options) => {
+      if (beforeGuard && Object.values(JSON.parse(data).entries).some(row => row.state === 'removing')) beforeGuard();
+      return fs.writeFile(file, data, options);
+    } };
+    const host = createWorktreeHost({ dataDir: `${scratch}/data`, store, turns: () => turns,
+      activeTasks: () => taskRows.filter(r => ['queued', 'running', 'cancelling'].includes(r.status) || r.pendingMessages > 0),
+      getTask: id => taskRows.find(r => r.taskId === id), emit: (e) => emitted.push(e),
+      reason: (key) => ({ reasonKey: key }), worktreeOptions: { graceMs: 0, retryMs: [1], io } });
 
     t.ok('書き込みの範囲の判定: workspace 以上だけ（読むだけは違う）', writesScope(modes.default) && writesScope(modes.full) && !writesScope(modes.plan));
 
@@ -123,9 +138,34 @@ export default async function (t) {
     taskRows = [{ taskId: 'task-1', status: 'running', cwd: prepared.cwd, sessionId: 'child-1', pendingMessages: 0 }];
     t.ok('走っているものがあれば出さない', (await host.leftovers({ cwd: repo })).length === 0);
     taskRows = [{ taskId: 'task-1', status: 'completed', cwd: prepared.cwd, sessionId: 'child-1', pendingMessages: 0 }];
+    const trace = `${scratch}/sweep-git.log`;
+    const prevTrace = process.env.GIT_TRACE;
+    process.env.GIT_TRACE = trace;
+    try {
+      for (const pass of ['first', 'repeat']) {
+        allReads = 0;
+        await fs.writeFile(trace, '');
+        const result = await host.sweep();
+        const commands = (await fs.readFile(trace, 'utf8')).split('\n').filter(line => line.includes('built-in: git ') && !line.includes('for-each-ref'));
+        const counts = JSON.stringify({ pass, allReads, git: commands.length });
+        t.ok('片付けは会話一覧を一度読む', allReads === 1, counts);
+        t.ok('片付けは項目ごとに一度だけ判定する', result.filter(row => row.id === prepared.entry.id).length === 1 && result.find(row => row.id === prepared.entry.id)?.kind === 'unmerged', JSON.stringify(result.map(({ id, kind, why }) => ({ id, kind, why }))));
+        if (pass === 'repeat') {
+          t.ok('変わっていない未取り込みの場所を点検し直さない', commands.length === 0, counts);
+        }
+      }
+    } finally {
+      if (prevTrace === undefined) delete process.env.GIT_TRACE;
+      else process.env.GIT_TRACE = prevTrace;
+    }
     // 取り込んだ（元のブランチへ）→ 掃除で消え、子の会話の cwd は元の場所に戻る
     await fs.rm(`${prepared.cwd}/w2.txt`);
     sh(repo, 'merge', '-q', '--no-ff', '-m', 'merge', prepared.entry.branch);
+    beforeGuard = () => save('new-session', { nextSettings: { cwd: prepared.cwd } });
+    const reserved = (await host.sweep()).find(row => row.id === prepared.entry.id);
+    t.ok('点検のあとで新しい会話に予約された作業場所は消さない', reserved?.why === 'attached' && await exists(prepared.entry.path));
+    beforeGuard = null;
+    save('new-session');
     await host.sweep();
     t.ok('取り込み済みなら、掃除で消える（終わったタスクの子の会話の cwd を元の場所へ戻してから）', !(await exists(prepared.entry.path)) && !(await host.worktrees.get(prepared.entry.id)) && sessions.get('child-1').cwd === repo);
     // 準備に失敗した子: 片付ける
@@ -151,10 +191,10 @@ export default async function (t) {
     t.ok('作り直しは退避の ref だけ（ほかの ref は断る）', (await host.restore({ cwd: repo, ref: 'refs/heads/main' })).ok === false);
     await host.archive(back.entry.id);
 
-    // ---- 消せない子の作業場所: 掃除（終わったタスクの分と台帳全体の 2 つの段）が、失敗した直後のものを試し直さない
+    // ---- 消せない子の作業場所: 失敗した直後のものを試し直さない
     let removeCalls = 0;
     const heldRows = [];
-    const heldHost = createWorktreeHost({ dataDir: `${scratch}/data-held`, store, turns: () => new Map(), tasks: () => heldRows,
+    const heldHost = createWorktreeHost({ dataDir: `${scratch}/data-held`, store, turns: () => new Map(), getTask: id => heldRows.find(r => r.taskId === id),
       worktreeOptions: { graceMs: 0, retryMs: [], remove: async () => { removeCalls++; return { ok: false, busy: true, error: 'probe: EPERM' }; } } });
     const stuck = await heldHost.createForTask({ cwd: repo, owner: 'owner', taskId: 'task-held' });
     heldRows.push({ taskId: 'task-held', status: 'completed', cwd: stuck.cwd, sessionId: 'child-held', pendingMessages: 0 });
