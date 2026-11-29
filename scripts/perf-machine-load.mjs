@@ -9,20 +9,47 @@ const browserProcess = /^(chrome[-_]headless(?:[-_]shell)?|headless_shell)(?:\.e
 const testScript = /(?:^|[ /\\"])(tests[/\\](?:(?:run|e2e)\.mjs|(?:browser|desktop)[/\\][\w.-]+\.[cm]?js)|playwright(?:-core|-cli)?|vitest(?:\.mjs)?|compare-react-perf\.mjs)(?=$|[ /\\"])/i;
 const viteBuild = /[/\\]vite[/\\]bin[/\\]vite\.js"?\s+build(?:\s|$)/i;
 
-function processList() {
+function heavyProcesses() {
   if (process.platform === 'win32') {
-    const script = "Get-CimInstance Win32_Process | Select-Object Name,ProcessId,CommandLine | ConvertTo-Json -Compress";
+    // Filter in PowerShell so diagnostics never contain unrelated command lines.
+    const script = `
+      $ErrorActionPreference = 'Stop'
+      $detected = foreach ($proc in Get-CimInstance Win32_Process -Property Name,ProcessId,CommandLine) {
+        $name = $proc.Name
+        $command = $proc.CommandLine
+        if ($name -match '${browserProcess.source}' -or ($name -eq 'chrome.exe' -and $command -match '\\s--headless(?:[=\\s]|$)')) {
+          $kind = $name
+        } elseif ($name -match '${testProcess.source}' -and $command -match '${testScript.source}') {
+          $kind = $Matches[1]
+        } elseif ($name -match '${testProcess.source}' -and $command -match '${viteBuild.source}') {
+          $kind = 'vite build'
+        } else {
+          continue
+        }
+        @{pid = $proc.ProcessId; name = $name; kind = $kind}
+      }
+      ConvertTo-Json -InputObject @($detected | Where-Object { $_ }) -Compress
+    `;
     const processes = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+      encoding: 'utf8', windowsHide: true,
     }));
-    return processes.map(({ Name, ProcessId, CommandLine }) => [ProcessId, Name, CommandLine ?? '']);
+    return processes.filter(item => item.pid !== process.pid);
   }
-  const output = execFileSync('ps', ['-eo', 'stat=,pid=,comm=,args='], { encoding: 'utf8' });
+  let output;
+  try {
+    output = execFileSync('ps', ['-eo', 'stat=,pid=,comm=,args='], { encoding: 'utf8' });
+  } catch {
+    throw new Error('Could not inspect running processes with ps');
+  }
   return output.trim().split('\n').flatMap(line => {
     const match = line.match(/^\s*(\S+)\s+(\d+)\s+(\S+)\s+(.*)$/);
     if (!match) return [];
-    const [, state, pid, name, command] = match;
-    return state.startsWith('Z') ? [] : [[Number(pid), name, command]];
+    const [, state, id, name, command] = match;
+    const pid = Number(id);
+    if (state.startsWith('Z') || pid === process.pid) return [];
+    const headless = browserProcess.test(name) || name === 'chrome' && /\s--headless(?:[=\s]|$)/.test(command);
+    const kind = headless ? name : testProcess.test(name) && (command.match(testScript)?.[1] || (viteBuild.test(command) ? 'vite build' : null));
+    return kind ? [{ pid, name, kind }] : [];
   });
 }
 
@@ -35,13 +62,7 @@ function cpuTimes() {
 }
 
 async function sample() {
-  const processes = processList().flatMap(([pid, name, command]) => {
-    if (pid === process.pid) return [];
-    const headless = browserProcess.test(name) || /^chrome(?:\.exe)?$/i.test(name) && /\s--headless(?:[=\s]|$)/.test(command);
-    const kind = headless ? name : testProcess.test(name) && (command.match(testScript)?.[1] || (viteBuild.test(command) ? 'vite build' : null));
-    // Command lines can contain secrets. Persist only the matched program name.
-    return kind ? [{ pid, name, kind }] : [];
-  });
+  const processes = heavyProcesses();
   const start = cpuTimes();
   await setTimeout(500);
   const end = cpuTimes();
