@@ -436,7 +436,8 @@ delete process.env.AGENT_BROWSER_SESSION;
 addCliToPath(process.env);
 // このサーバーが起動した時刻。ready で配る。画面は、これより前の更新による中断だけを「更新の後」とみなす（web/interrupt.mjs の updateInterrupted）
 const SERVER_STARTED_AT = Date.now();
-const WEB = path.join(HERE, "..", "web");
+const WEB = process.env.AGENT_HOST_WEB_DIR
+  ? path.resolve(process.env.AGENT_HOST_WEB_DIR) : path.join(HERE, "..", "web");
 // 画面の言語（設定値と解決後）。起動時と設定を変えたときに決め直す。ready と prefs イベントで配る（docs/design.md「多言語対応」）。
 // main が渡した OS の言語（AGENT_HOST_SYSTEM_LOCALE）は process.env から外したので、写しを重ねて見る
 const localeEnv = () => ({ ...process.env, ...BOOT_ENV });
@@ -2763,9 +2764,15 @@ const MIME = {
 };
 
 /** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/zero-downtime-update/design.md §8） */
-const stampBuild = body => Buffer.from(String(body).replace('<meta name="pleiad-build" content="">', `<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ''}">`));
+const publishedWebFile = rel => !/^(ui|generated\/\.vite)(\/|$)/.test(rel);
+async function stampBuild(body) {
+  const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
+  return Buffer.from(String(body)
+    .replace('<meta name="pleiad-build" content="">', `<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ''}">`)
+    .replace('<!-- pleiad-react-styles -->', () => styles));
+}
 const staticBundle = createStaticBundle({
-  webDir: WEB, mime: MIME,
+  webDir: WEB, mime: MIME, include: publishedWebFile,
   extra: () => [{ path: '/vendor/i18next.mjs', file: fileURLToPath(import.meta.resolve('i18next')), type: MIME['.mjs'] }],
   transform: (p, body) => (p === '/index.html' ? stampBuild(body) : body),
 });
@@ -3178,10 +3185,10 @@ const server = http.createServer(async (req, res) => {
     }
     const rel = path.normalize(name).split(path.sep).filter(Boolean).join(path.sep);
     const file = path.join(WEB, rel);
-    if (!file.startsWith(WEB)) throw new Error("outside web/");
+    if (!file.startsWith(WEB + path.sep) || !publishedWebFile(rel.split(path.sep).join('/'))) throw new Error("outside published web/");
     let body = await fs.readFile(file);
     // 画面を配った版（stampBuild）
-    if (rel === 'index.html') body = stampBuild(body);
+    if (rel === 'index.html') body = await stampBuild(body);
     const headers = { "content-type": MIME[path.extname(file)] ?? "application/octet-stream" };
     if (tokenOk(viaQuery)) {
       // HttpOnly なので JS からは読めない。SameSite=Strict で他サイトからは送られない
