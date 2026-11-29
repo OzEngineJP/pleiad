@@ -34,7 +34,7 @@ export default async function (t) {
   const server = await startServer({ dataDir: scratch, env: {
     AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests/lib/fake-agy.mjs')}"`,
     AGENT_HOST_FAKE_GATE_DIR: gateDir, AGENT_HOST_WORKTREES: 'on', AGENT_HOST_WORKTREE_GRACE_MS: '0',
-    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high',
+    FAKE_AGY_EXTRA_MODELS: 'gemini-3.8-flash-high,gemini-3.8-pro-high,gemini-3.8-mini-high,gemini-3.8-nano-high,gemini-3.8-turbo-high,gemini-3.8-after-reply,claude-opus-4-6-thinking,gemini-3.8-iso-high,gemini-3.8-keep-high,gemini-3.8-text-high',
     AGENT_HOST_ROUTING_USAGE: 'on' } });
   // 承認カード（子の承認の中継・親より強い子の引き上げの確認）が出たら許して進める。引き上げは server-agent-tasks・server-delegation-settings が数える
   const c = await open({ port: server.port, token: server.token, onEvent: async (ev, api) => {
@@ -290,6 +290,19 @@ export default async function (t) {
       followed?.status === 'completed' && followed.sessionId === follow.data.sessionId && followed.result.includes('original request marker')
       && followed.result.includes('limit-no-reply') && status.data?.routing?.target?.backend === 'fake'
       && status.data.routing.attempts.at(-1).continued, JSON.stringify(status.data?.routing));
+
+    // 本文の断りだけで締めた agy の回（ACP のエラーでなく end_turn で届く。2026-11-29 の実物）も、同じ子のまま次の候補で続け、その枠だけを止める
+    await setTiers(['antigravity:gemini-3.8-text-high', 'fake:fast']);
+    const textLimited = await delegate(sid, { kind: 'trivial', task: 'limit-text' });
+    const textDone = await settle(textLimited.data.taskId);
+    t.ok('本文の断りで締めた子も、次の候補（fake:fast）が同じ子の会話で引き継いで完了する', textDone?.status === 'completed'
+      && textDone.backend === 'fake' && textDone.sessionId === textLimited.data.sessionId
+      && textDone.routing?.attempts?.[0]?.target?.model === 'gemini-3.8-text-high' && textDone.routing.attempts[0].outcome === 'limited',
+      JSON.stringify({ s: textDone?.status, b: textDone?.backend, at: textDone?.routing?.attempts }));
+    const textHeld = ((await c.cmd('providerUsage', { backend: 'antigravity' })).held ?? []).filter(x => x.model === 'gemini-3.8-text-high');
+    t.ok('本文の断りで止まった枠は、そのモデルだけを解除の時刻つきで止める（アカウント全体は止めない）', textHeld.length === 1
+      && textHeld[0].reason === 'recently_limited' && Boolean(textHeld[0].resetsAt)
+      && !((await c.cmd('providerUsage', { backend: 'antigravity' })).held ?? []).some(x => x.model == null), JSON.stringify(textHeld));
 
     await setTiers(['antigravity:gemini-3.8-nano-high', 'antigravity:gemini-3.8-turbo-high']);
     const exhaustedLimit = await delegate(sid, { kind: 'trivial', task: 'limit-no-reply' });

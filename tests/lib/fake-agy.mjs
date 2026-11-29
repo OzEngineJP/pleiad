@@ -687,6 +687,15 @@ async function runAcp() {
         if (text === "error-after-tool") startTool("read_file", { path: "x" });
         throw acpError(-32000, text === "error-after-reply" || text === "error-after-tool" ? "後続処理が失敗" : "Individual quota reached. Resets in 3h.");
       }
+      // 上限の断りを本文の 1 行で返し、end_turn で締める（2026-11-29 の実物の形。道具を使った後に来ることもある）。
+      // quota-mention は、子の返事が上限に触れているだけの対照
+      const textLimit = wire.split("\n").find(line => line === "limit-text" || line === "limit-text-after-tool");
+      if (textLimit) {
+        if (textLimit === "limit-text-after-tool") endTool(startTool("read_file", { path: "x" }), "completed", "x");
+        say("\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h53m58s.\n");
+        return finish();
+      }
+      if (text === "quota-mention") { say("前の子は ⚠ Third-party quota reached. Resets in 1h. で止まっていた。\n続きを仕上げた。"); return finish(); }
 
       // 組織の管理ポリシーで確認の要るコマンドを、ヘッドレスの agy が黙って拒否したターン（ツールは失敗で終わり、拒否は _meta に載る）
       if (text === "admin-denied" || text === "admin-denied-reply") {
