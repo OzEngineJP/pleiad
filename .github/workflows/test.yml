@@ -109,6 +109,7 @@ jobs:
           PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: npm run build:web
       - run: node tests/browser/react-stage1-drafts.mjs
+      - run: node tests/browser/session-open.mjs
       - run: npm run compare:web
       - name: Upload UI measurements
         if: always()

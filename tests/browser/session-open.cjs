@@ -1,7 +1,6 @@
 // Use the isolated fake server and fixtures described in history-window.cjs.
 // playwright-cli run-code --filename=tests/browser/session-open.cjs
-async (page) => {
-  const url = 'http://127.0.0.1:7434/?token=history-window-test';
+async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const saved = 'history-window', other = 'session-open-other', child = 'session-open-child';
   const candidateCommands = new Set(['models', 'modes', 'providerUsage', 'worktreeCheck', 'efforts']);
   const sent = [];
@@ -10,6 +9,10 @@ async (page) => {
     const sends = held.get(group);
     held.delete(group);
     for (const send of sends ?? []) send();
+  }
+  async function waitForHeld(group) {
+    for (let i = 0; i < 50 && !held.get(group).length; i++) await page.waitForTimeout(100);
+    check(held.get(group).length > 0, `no ${group} response was held`);
   }
   async function waitForCommand(command) {
     for (let i = 0; i < 50 && !sent.some(m => m.command === command); i++) await page.waitForTimeout(100);
@@ -24,6 +27,7 @@ async (page) => {
   }, saved);
   await page.routeWebSocket(/\/ws/, ws => {
     const upstream = ws.connectToServer();
+    const pending = new Map();
     ws.onMessage(raw => {
       const msg = JSON.parse(raw);
       const { command, args } = msg;
@@ -32,8 +36,15 @@ async (page) => {
         : command === 'invoke' && args.op === 'settings.get' && args.args.key === 'botEnabled' ? 'botSetting'
         : command === 'listSessions' ? 'list' : command === 'agentTasks' && args.tree ? 'cards'
         : candidateCommands.has(command) ? 'header' : command === 'loadSession' && args.sessionId === saved && !args.older ? 'savedHistory' : null;
-      if (held.has(group)) held.get(group).push(() => upstream.send(raw));
-      else upstream.send(raw);
+      if (held.has(group)) pending.set(msg.id, group);
+      upstream.send(raw);
+    });
+    upstream.onMessage(raw => {
+      const msg = JSON.parse(raw);
+      const group = msg.kind === 'response' ? pending.get(msg.id) : undefined;
+      if (group) pending.delete(msg.id);
+      if (held.has(group)) held.get(group).push(() => ws.send(raw));
+      else ws.send(raw);
     });
   });
   const ready = (text) => page.waitForFunction(text => {
@@ -46,12 +57,15 @@ async (page) => {
   for (const group of ['list', 'cards', 'header', 'threadIndex']) held.set(group, []);
   await page.goto(url);
   await ready('質問 159');
-  check(held.get('list').length > 0 && sent.some(m => m.command === 'loadSession' && m.args.sessionId === saved),
+  await waitForHeld('list');
+  check(sent.some(m => m.command === 'loadSession' && m.args.sessionId === saved),
     'saved history is painted and editable while the session list is held');
   release('list');
   await row(other).waitFor();
-  await page.waitForTimeout(400);
-  check(held.get('cards').length > 0 && held.get('header').length > 0, 'task cards and header requests can remain outstanding');
+  const threadIndexWait = page.locator('#groups [data-side-key="thread-index-wait"]');
+  await threadIndexWait.waitFor();
+  await waitForHeld('cards');
+  await waitForHeld('header');
   await ready('質問 159');
   check(!sent.some(m => ['findSubagent', 'sessionContext', 'gitPanel'].includes(m.command) ||
     (m.command === 'invoke' && ['sessions.subagents', 'browser.chromeWindows'].includes(m.args.op))),
@@ -67,14 +81,15 @@ async (page) => {
   await waitForCommand('lineage');
   await row(other).click();
   await ready('Other conversation message');
-  check(held.get('threadIndex').length > 0, 'the conversation list opens other history with the thread index held');
+  await waitForHeld('threadIndex');
   release('threadIndex');
+  await threadIndexWait.waitFor({ state: 'hidden' });
   held.set('botSetting', []);
   await page.locator('#faceChannels').click();
   await page.locator('#channelsView').waitFor({ state: 'visible' });
   await page.locator('#channelsBody[inert][aria-busy="true"]').waitFor();
   await page.waitForFunction(() => document.getElementById('faceChannels').getAttribute('aria-pressed') === 'true');
-  check(held.get('botSetting').length > 0, 'Channels is visible with the setting held');
+  await waitForHeld('botSetting');
   await page.locator('#faceChats').click();
   release('botSetting');
   await page.waitForTimeout(250);
@@ -82,6 +97,12 @@ async (page) => {
     !await page.locator('#botEnableDialog').isVisible() &&
     !sent.some(m => m.command === 'invoke' && m.args.op === 'settings.set' && m.args.args.key === 'botEnabled'),
     'a late setting response neither changes tabs nor enables bots');
+  await page.locator('#faceChannels').click();
+  await page.locator('#botEnableDialog').waitFor();
+  await page.locator('#botEnableCancel').click();
+  await page.waitForFunction(() => document.getElementById('faceChats').getAttribute('aria-pressed') === 'true');
+  check(!sent.some(m => m.command === 'invoke' && m.args.op === 'settings.set' && m.args.args.key === 'botEnabled'),
+    'dismissing the prompt keeps bots disabled');
   await row(saved).click();
   await ready('質問 159');
   for (const command of ['agentTasks', 'lineage']) {
@@ -106,14 +127,14 @@ async (page) => {
   held.set('list', []);
   await page.goto(`${url}&open=${other}`);
   await ready('Other conversation message');
-  check(held.get('list').length > 0, 'notification history is painted and editable while the session list is held');
+  await waitForHeld('list');
   release('list');
   await row(saved).waitFor();
   held.set('savedHistory', []);
   await row(saved).click();
   await row(other).click();
   await ready('Other conversation message');
-  check(held.get('savedHistory').length > 0, 'an earlier selection is still waiting for history');
+  await waitForHeld('savedHistory');
   release('savedHistory');
   await page.waitForTimeout(500);
   await ready('Other conversation message');

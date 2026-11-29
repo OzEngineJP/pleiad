@@ -1,4 +1,4 @@
-import { createCandidateQueries } from './ui/data/candidate-queries.mjs';
+import { createCandidateQueries } from './candidate-queries.mjs';
 import { createAccountRequestCache } from './agent-accounts.mjs';
 import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.mjs';
 import { syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
