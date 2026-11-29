@@ -17,37 +17,39 @@ export default async function (t) {
   t.ok('viaOp は操作が投げたときも返事をする', /catch \(err\)[\s\S]*reply\(false/.test(viaOpBody));
 
   const client = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const start = client.indexOf('function cmd(command');
-  const code = client.slice(start, client.indexOf('\n}\n', start) + 3);
+  const code = (await fs.readFile(new URL('../../web/transport.mjs', import.meta.url), 'utf8')).replace('export function', 'function');
   const sent = [], timers = new Map();
   let timerSeq = 0;
+  const socket = { readyState: 1, send: raw => sent.push(JSON.parse(raw)) };
   const context = vm.createContext({
-    seq: 0, pending: new Map(), t: (key) => key, WebSocket: { OPEN: 1 },
-    ws: { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)) },
+    WebSocket: { OPEN: 1 },
     setTimeout: (fn, ms) => { const id = ++timerSeq; timers.set(id, { fn, ms }); return id; },
     clearTimeout: (id) => timers.delete(id),
   });
-  vm.runInContext(`${code}\nthis.cmd = cmd;`, context);
-  const pending = context.pending;
+  vm.runInContext(`${code}\nthis.create = createTransport;`, context);
+  const wire = context.create({ message: key => `app.${key}`, canSend: () => true });
+  wire.attach(socket, { open() {}, close() {} });
+  const reply = result => socket.onmessage({ data: JSON.stringify({ kind: 'response', id: sent.at(-1).id, ok: true, result }) });
 
-  const late = context.cmd('listSessions', {}, { timeoutMs: 60_000 });
+  const late = wire.request('listSessions', {}, { timeoutMs: 60_000 });
   assert.equal(timers.size, 1);
   assert.equal([...timers.values()][0].ms, 60_000);
   const [[firstId, first]] = timers;
   timers.delete(firstId);
   first.fn();
   await assert.rejects(late, /app\.noReply/);
-  t.ok('時間内に返事が無ければ失敗にし、待ちの記録を消す', pending.size === 0);
+  reply(['late']);
+  t.ok('時間内に返事が無ければ失敗にし、その後の返事を無視する', timers.size === 0);
 
-  const answered = context.cmd('listSessions', {}, { timeoutMs: 60_000 });
-  const entry = pending.get(sent.at(-1).id);
-  pending.delete(sent.at(-1).id);   // 返事を受けた側（ws.onmessage）と同じく消してから解く
-  entry.res(['row']);
+  const answered = wire.request('listSessions', {}, { timeoutMs: 60_000 });
+  reply(['row']);
   assert.deepEqual(await answered, ['row']);
   t.ok('返事が来れば時間切れの見張りを外す', timers.size === 0);
 
-  context.cmd('setStatus', {});
-  t.ok('timeoutMs を渡さないコマンドは今までどおり待つ（見張りを付けない）', timers.size === 0 && pending.size === 1);
+  const untimed = wire.request('setStatus', {});
+  const withoutTimer = timers.size === 0;
+  reply(true);
+  t.ok('timeoutMs を渡さないコマンドは今までどおり待つ（見張りを付けない）', withoutTimer && await untimed);
 
   const refresh = client.slice(client.indexOf('async function runRefresh('), client.indexOf('refreshSnapshotReady = true;'));
   // 一覧は差分で受ける口（listSessions(wait)）を通す。その口も同じ時間切れで cmd を呼ぶ（ADR 0179）

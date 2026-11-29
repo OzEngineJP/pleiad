@@ -13,6 +13,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
 import { enabledRoutineCount, residentSignal } from '../../core/remote/resident.mjs';
+import * as protocol from '../../core/protocol.mjs';
 import { createMainPort } from '../../core/main-port.mjs';
 import { hostLine } from '../../web/remote-hosts.mjs';
 
@@ -317,7 +318,7 @@ export default async function (t) {
       locale: { lang: 'ja' }, enabledRoutineCount, residentSignal,
       LIST_NEUTRAL_EVENTS: new Set(), invalidateSessionLists() {}, streamEvents: new Set(), voiceHost: { onEvent() {} },   // 通話の読み上げ（emitGlobal の先頭）。このテストの対象外
       secretStream: { process: event => [event] },   // 秘密情報の伏せ（core/secret-mask.mjs）。このテストの対象外
-      runtime: { turns: new Map() }, P: { EVENT: 'event' }, sendTo: () => true,
+      runtime: { turns: new Map() }, P: protocol, sendTo: () => true,
     });
     vm.runInContext(`let residentLast = '', residentStatus = null, residentWork = null, residentSeq = 0;
 ${postSource}
