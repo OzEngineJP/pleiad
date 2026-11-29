@@ -3,8 +3,10 @@
 *
 !package.json
 !package-lock.json
+!vite.config.mjs
 !core
 !web
+web/generated
 !assets
 !skills
 !deploy/review-host/entrypoint.sh
