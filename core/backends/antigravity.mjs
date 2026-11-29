@@ -21,6 +21,7 @@ import { AGY_LEVELS, agyTarget, buildAgyModels, defaultLabelFromLog, parseAgyMod
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { writeAtomic } from "../atomic-file.mjs";
 import { undelivered } from "./undelivered.mjs";
+import { antigravityRefusal } from "./antigravity-limit.mjs";
 import { agyComputerName, computerFailed, computerPrompt, computerResult, computerToolInput } from "./computer-delivery.mjs";
 import { createHeldAcp, heldAcpPlan, sweepIdleAcp } from "./acp-held.mjs";
 import { createAcpSteer } from "./acp-steer.mjs";
@@ -710,6 +711,7 @@ export const backend = {
     let replyTextSinceTool = '';
     const toolCalls = [];
     let failed = null;
+    let refusal = null;   // 本文の 1 行で上限を断って end_turn で締めた回（antigravityRefusal）
     let retracted = false;         // agy が何も実行せずに断った（thought signature）。発言を控えから外す
     let resultTrace = null;
     const started = new Map();     // tool id -> { name, input, computer }
@@ -1169,7 +1171,10 @@ export const backend = {
       } else if (local.signal.aborted || stopReason === 'cancelled') outcome = 'aborted';
       else if (['max_tokens', 'max_turn_requests'].includes(stopReason)) outcome = 'limited';
       else if (stopReason !== 'end_turn') { outcome = 'error'; failed = new Error(t('antigravity.errors.endedWith', { status: stopReason ?? t('antigravity.errors.unknownStatus') })); }
+      // 上限の断りが ACP のエラーでなく、最後の道具の後の本文 1 行で届いた（2026-11-29 の実物）: ACP のエラーの上限と同じ limited にする
+      else if ((refusal = antigravityRefusal(replyTextSinceTool))) outcome = 'limited';
       resultTrace = { source: 'result', status: String(stopReason ?? '').slice(0, 100), outcome, ...(failed ? { error: String(failed.message).slice(0, 1000) } : {}),
+        ...(refusal ? { error: refusal.message.slice(0, 1000) } : {}),
         ...(denials.length ? { denied: denials.length } : {}), ...(total && (counted || usageFresh) ? { usage: total } : {}) };
     } catch (e) {
       error = fatal ?? e;
@@ -1225,7 +1230,8 @@ export const backend = {
     else emit({ type: 'turnResult', outcome, turns: 1, ...(conversationId ? { sessionId: conversationId } : {}),
       ...(outcome === 'error' ? { error: String(failed?.message ?? error?.message ?? t('antigravity.errors.unknownStatus')) } : {}),
       ...(modelRejected ? { kind: 'model', pristine: !sent2 } : {}),
-      ...(outcome === 'limited' && error?.acpLimit ? { error: String(error.message), resetsAt: error.acpLimit.resetsAt, window: null } : {}) });
+      ...(outcome === 'limited' && error?.acpLimit ? { error: String(error.message), resetsAt: error.acpLimit.resetsAt, window: null } : {}),
+      ...(outcome === 'limited' && refusal ? { error: refusal.message, resetsAt: refusal.resetsAt, window: null } : {}) });
     if (outcome === 'error') {
       const thrown = failed ?? error;
       if (nativeInjected && thrown && typeof thrown === 'object') thrown.nativeInjected = nativeInjected;
