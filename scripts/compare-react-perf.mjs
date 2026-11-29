@@ -8,6 +8,8 @@ import { monitorPerfLoad } from './perf-machine-load.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const initial = '6a840fad1';
+const blocksPerVersion = 6;
+const iterationsPerBlock = process.env.PLEIAD_PERF_ITERATIONS ?? '10';
 const [reference = initial, directory = 'temporary/react-perf/comparison'] = process.argv.slice(2);
 const output = path.resolve(root, directory);
 mkdirSync(output, { recursive: true });
@@ -35,7 +37,10 @@ async function measure(name, commit, distribution = root) {
   const file = path.join(output, name + '.json');
   try {
     run(process.execPath, ['tests/browser/react-migration-perf.mjs', file], {
-      env: { ...process.env, PLEIAD_PERF_ROOT: distribution, PLEIAD_PERF_COMMIT: commit },
+      env: {
+        ...process.env, PLEIAD_PERF_ROOT: distribution, PLEIAD_PERF_COMMIT: commit,
+        PLEIAD_PERF_ITERATIONS: iterationsPerBlock,
+      },
     });
   } finally {
     await monitor.after(name);
@@ -64,10 +69,10 @@ await monitor.after('prepare');
 const baselines = [];
 const references = [];
 const candidates = [];
-for (const trial of [1, 2]) {
-  baselines.push(await measure(`baseline-${trial}`, baseline.commit, baseline.directory));
-  if (previous !== baseline) references.push(await measure(`previous-${trial}`, previous.commit, previous.directory));
-  candidates.push(await measure(`candidate-${trial}`, candidateCommit));
+for (let block = 1; block <= blocksPerVersion; block++) {
+  baselines.push(await measure(`baseline-${block}`, baseline.commit, baseline.directory));
+  if (previous !== baseline) references.push(await measure(`previous-${block}`, previous.commit, previous.directory));
+  candidates.push(await measure(`candidate-${block}`, candidateCommit));
 }
 
 const result = compareResults(baselines, references, candidates);

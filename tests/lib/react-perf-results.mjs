@@ -27,8 +27,12 @@ export function summarize(samples) {
 }
 
 export function compareResults(baselines, previous, candidates) {
-  const [first, second] = baselines;
-  for (const result of [second, ...previous, ...candidates]) {
+  const [first] = baselines;
+  const middle = baselines.length / 2;
+  assert(Number.isInteger(middle) && middle > 0, 'expected two equal baseline groups');
+  assert.equal(candidates.length, baselines.length, 'different baseline and candidate block counts');
+  if (previous.length) assert.equal(previous.length, baselines.length, 'different previous version block count');
+  for (const result of [...baselines.slice(1), ...previous, ...candidates]) {
     for (const key of ['node', 'platform', 'chromium', 'viewport', 'iterations', 'listSize', 'historyDelay', 'script', 'fixture']) {
       assert.deepEqual(result[key], first[key], `different measurement condition: ${key}`);
     }
@@ -36,6 +40,8 @@ export function compareResults(baselines, previous, candidates) {
   }
   const reference = previous.length ? previous : baselines;
   const pooled = runs => summarize(runs.flatMap(run => run.raw));
+  const firstBaseline = pooled(baselines.slice(0, middle));
+  const secondBaseline = pooled(baselines.slice(middle));
   const baseline = pooled(baselines);
   const before = reference === baselines ? baseline : pooled(reference);
   const current = pooled(candidates);
@@ -50,8 +56,8 @@ export function compareResults(baselines, previous, candidates) {
     check({ name, current, threshold, noise });
   }
   for (const [operation, actual] of Object.entries(current)) {
-    const a = first.summary[operation];
-    const b = second.summary[operation];
+    const a = firstBaseline[operation];
+    const b = secondBaseline[operation];
     const referenceOperation = before[operation];
     for (const [key, time] of Object.entries(actual.times)) {
       const noise = Math.abs(a.times[key].p95 - b.times[key].p95);
@@ -65,8 +71,8 @@ export function compareResults(baselines, previous, candidates) {
     check({ name: `${operation}.stops`, current: actual.stops, threshold: referenceOperation.stops });
   }
   const bundles = { baseline: first.sizes, candidate: candidates[0].sizes };
-  assert.deepEqual(second.sizes, first.sizes, 'baseline startup assets differ between runs');
-  assert.deepEqual(candidates[1].sizes, candidates[0].sizes, 'candidate startup assets differ between runs');
+  for (const run of baselines.slice(1)) assert.deepEqual(run.sizes, bundles.baseline, 'baseline startup assets differ between runs');
+  for (const run of candidates.slice(1)) assert.deepEqual(run.sizes, bundles.candidate, 'candidate startup assets differ between runs');
   if (bundles.candidate.initialJs - bundles.baseline.initialJs > 100 * 1024) failures.push({ name: 'initial JS gzip increment', ...bundles });
   if (bundles.candidate.staticGzip > bundles.baseline.staticGzip * 1.1) failures.push({ name: 'static bundle gzip increment', ...bundles });
   return {
