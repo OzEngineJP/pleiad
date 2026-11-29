@@ -82,6 +82,12 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   release('lineage');
   await row(other).click();
   await ready('Other conversation message');
+  const title = page.locator('#titleEdit');
+  await title.fill('Stage 2 conversation title');
+  await title.press('Enter');
+  await waitForCommand('setTitle');
+  check(sent.some(m => m.command === 'setTitle' && m.args.sessionId === other && m.args.title === 'Stage 2 conversation title'),
+    'editing the React title saves the selected conversation');
   await waitForHeld('threadIndex');
   release('threadIndex');
   await threadIndexWait.waitFor({ state: 'hidden' });
