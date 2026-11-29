@@ -5450,7 +5450,6 @@ async function deleteSessionOf(sessionId) {
     await deleteConversation(sessionId, backend.id);
     await store.removeSession(sessionId);
     deleted = true;
-    relayHops.delete(sessionId);
     completionNotices.forget(sessionId);
     sessionCommands?.forget(sessionId);
     pushNotifier.viewed(sessionId);
@@ -5713,19 +5712,11 @@ const senderMark = args => args?.byHuman ? { sentByHuman: true } : args?.byHando
  * 人の送信（human）は数で出すので、ここでは種類だけ返す。依頼元の追加の指示（ply_task_send）は送信待ちを通らない
  */
 const wakeKind = args => args?.byHandoff ? 'handoff' : args?.byResume ? 'resume' : args?.byHuman ? 'human' : args?.sentBy ? 'relay' : null;
-/** 画面と履歴に出す送り手（連鎖の数は内部の歯止めなので出さない）。bot の会話は name・icon を足す */
+/** 画面と履歴に出す送り手。旧版で送信待ちに積んだ発言に残る連鎖の数は取り除く */
 const publicSender = (sentBy) => {
   if (!sentBy) return null;
   const { hops, ...shown } = sentBy;
   return shown;
-};
-// 会話ごとの、送信の連鎖の数（sessions.send の歯止め。ADR 0104）。送信待ちから始まったターンで決め直す（人の発言は 0、
-// 別の会話からの発言はその送信の数）。途中送信で渡った分は大きい方を残す。保存しない（再起動で 0 に戻る）
-const relayHops = new Map();
-const noteRelayHops = (sessionId, args, { steered = false } = {}) => {
-  if (!sessionId) return;
-  const hops = Number.isInteger(args?.sentBy?.hops) ? args.sentBy.hops : 0;
-  relayHops.set(sessionId, steered ? Math.max(relayHops.get(sessionId) ?? 0, hops) : hops);
 };
 
 /** 完了を確認した印（readAt）を付け、変わった分を全画面へ知らせる（WS の markRead・sessions.markRead） */
@@ -5775,7 +5766,7 @@ const opsConversations = {
     await recordRelayed(sessionId, text, sentBy);
     const item = await acceptMessage(sessionId, messageId, { prompt: text, sentBy });
     await store.recordChange(sessionId, { ...changeBy(actor), field: 'message', to: messageId, reason: reason ?? null });
-    console.log(`  別の会話から送信: ${sentBy?.sessionId ?? '(束縛なし)'} → ${sessionId}（連鎖 ${sentBy?.hops ?? 1}）`);
+    console.log(`  別の会話から送信: ${sentBy?.sessionId ?? '(束縛なし)'} → ${sessionId}`);
     return item;
   },
   // 宛先で次に走るときの承認モード（走っているターンのモードと、次のターンのモード。予約があれば予約の分）。sessions.send が送り手と比べる
@@ -5788,8 +5779,7 @@ const opsConversations = {
     if (backend) out.push(backend.modes()[await resolveMode(sessionId, reserved ? reserved.mode : undefined, backend)]);
     return out.filter(Boolean);
   },
-  relayHops: (sessionId) => relayHops.get(sessionId) ?? 0,
-  // sessions.send の歯止めで断った（自分自身・委譲の親子・連鎖・回数）。送り手の会話の変更の記録に残す
+  // sessions.send の歯止めで断った（自分自身・委譲の親子・回数）。送り手の会話の変更の記録に残す
   refused: async ({ actor, op, sessionId, code }) => {
     console.log(`  ${op} を断った: ${code}（${actor?.sessionId ?? '(束縛なし)'} → ${sessionId}）`);
     if (actor?.sessionId) await store.recordChange(actor.sessionId, { ...changeBy(actor), field: 'opRefused', to: op, reason: code });
@@ -8507,7 +8497,6 @@ const outbox = createMessageQueue({
     if (recovered) emitGlobal({ type: 'userMessage.delivered', sessionId, messageId: item.id });
     // 渡った合図を出せないバックエンドは受理した時点で渡ったとみなす。合図を後から出すバックエンドは、その合図で台帳に載せる（nativeId も一緒に）
     if (!turn.control.steerConfirms || recovered) await recordHumanDelivery(sessionId, item.id, null, item);
-    noteRelayHops(sessionId, item.args, { steered: true });
     if (item.args.attachments?.length) {
       (turn.steeredAttachments ??= []).push({ key: item.id, prompt: item.args.prompt });
       touchCard(turn);
@@ -9956,8 +9945,6 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const abortFromTask = () => turn.ac.abort();
   hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
   runtime.turns.set(turn.key, turn);
-  // 送信待ちから始まったターン（人の発言・別の会話からの発言）で、送信の連鎖の数を決め直す（sessions.send の歯止め）
-  if (args.messageId) noteRelayHops(sessionId, args);
   for (const read of liveReads) if (read.sessionId === sessionId) read.turn = turn;
   // worktree を使うターン。会話の id が決まったら台帳に控える
   turn.worktreeId = worktreeEntry?.id ?? null;

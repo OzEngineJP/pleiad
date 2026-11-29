@@ -143,7 +143,6 @@
 | M9 | `freeWaiters` | 5390 | `notifyFree` 5391・`waitFree` 5394 | 捨てる | 待つ側（`execute` 4579・圧縮の予約 5380）が付け直しで待ち直す |
 | M10 | `resuming`・`autoResuming` | 5644・5801 | `resumeSession` 5657、`resumeFromLimit` 5816 | 捨てる | 受け付けの最中の印 |
 | M11 | `queuedCompactions`（走っている会話に頼まれた手動の圧縮） | 5363 | 5376-5384、会話の削除 2786 | 捨てる | **人が頼んだ圧縮が 1 回欠ける**（終わりを待っている鎖ごと消える）。札にするほどではない。2d で欠けたことを会話に出すかを決める |
-| M12 | `relayHops`（会話ごとの送信の連鎖の数。ADR 0104） | 3008 | `noteRelayHops` 3009、読む 3066・消す 2846 | 札 | 今は「保存しない（再起動で 0 に戻る）」。引き継ぎのたびに 0 に戻ると歯止めが緩むので、預かり物に置く（小さい） |
 | M13 | `settingCards` | 3632 | 3651-3674 | 捨てる | カードは台帳（A4）から出し直す |
 | M14 | `liveReads` | 1909 | `loadSession` 6408・6464、付け替え 2165・4926 | 捨てる | WS の読み出しの最中だけ |
 | M15 | `streamSequence` | 1910 | 1917、`loadSession` 6459・6463 | 捨てる | サーバーごとの番号。画面は読み直しのたびに `streamCursor` を受け取る（`web/session-stream.mjs:31`） |

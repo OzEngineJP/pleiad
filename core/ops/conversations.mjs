@@ -21,8 +21,6 @@ export const OUTBOX_CHARS = 500;
 export const SEND_TEXT_MAX = 100_000;
 /** 承認カードに出す本文の字数 */
 const CARD_TEXT = 300;
-/** 送信の連鎖の上限。人の発言から始まった会話どうしの送信が、この回数を超えて続いたら断る（会話どうしの往復が止まらないのを防ぐ） */
-export const RELAY_HOPS_MAX = 3;
 /** 同じ送り手（会話）からの送信の上限。windowMs の間に max 件まで */
 export const SEND_RATE = Object.freeze({ max: 20, windowMs: 10 * 60_000 });
 
@@ -60,7 +58,7 @@ const delegationParentOf = (row) => row?.delegation?.parentSessionId ?? null;
 
 /**
  * sessions.send の歯止め。承認カードを出す前（riskOf）と送る直前（handler）の 2 回確かめる。
- * 断るときは送り手の会話の変更の記録に残す（ctx.conversations.refused）。返り値は { found: 宛先, hops: この送信の連鎖の数 }
+ * 断るときは送り手の会話の変更の記録に残す（ctx.conversations.refused）
  */
 async function sendGuard(ctx, targetId) {
   const sender = ctx.actor.sessionId ?? null;
@@ -76,10 +74,7 @@ async function sendGuard(ctx, targetId) {
     if (delegationParentOf(found.row) === sender) throw await refuse('SEND_TO_CHILD');
     if (delegationParentOf((await ctx.sessions.get(sender))?.row) === targetId) throw await refuse('SEND_TO_PARENT');
   }
-  const hops = (sender ? await ctx.conversations.relayHops(sender) : 0) + 1;
-  if (hops > RELAY_HOPS_MAX) throw await refuse('RELAY_LIMIT', { max: RELAY_HOPS_MAX });
   if (!sendLimiter.allowed(sender ?? '')) throw await refuse('SEND_RATE', { max: SEND_RATE.max, minutes: SEND_RATE.windowMs / 60_000 });
-  return { found, hops };
 }
 
 /**
@@ -379,7 +374,7 @@ export const conversationOps = [
     id: 'sessions.send',
     summary: 'agent:ops.sessions.send.summary',
     risk: 'write',
-    riskReason: 'The message runs under the target conversation\'s own approval mode, the same as when a person types it there; it is queued like the screen\'s send and the target\'s history marks it as sent on the user\'s behalf by the sender. When the target\'s approval mode is stronger than the caller\'s (scope or autonomy higher), riskOf raises it to guarded so an agent cannot borrow a stronger conversation. Sending to itself, across a delegation (parent and child), past a relay chain of 3 or over 20 sends in 10 minutes is refused',
+    riskReason: 'The message runs under the target conversation\'s own approval mode, the same as when a person types it there; it is queued like the screen\'s send and the target\'s history marks it as sent on the user\'s behalf by the sender. When the target\'s approval mode is stronger than the caller\'s (scope or autonomy higher), riskOf raises it to guarded so an agent cannot borrow a stronger conversation. Sending to itself, across a delegation (parent and child), or over 20 sends in 10 minutes is refused',
     riskOf: async (ctx, { sessionId: id }) => {
       await sendGuard(ctx, id);
       const risk = await sendRisk(ctx, id);
@@ -397,12 +392,12 @@ export const conversationOps = [
     output: z.object({ sessionId: z.string(), messageId: z.string(), status: z.string() }),
     surfaces: { ui: false, mcp: 'catalog', cli: { path: ['sessions', 'send'], positional: ['sessionId', 'text'] } },
     handler: async (ctx, { sessionId: id, text, reason }) => {
-      const { hops } = await sendGuard(ctx, id);
+      await sendGuard(ctx, id);
       const bot = await botSendGuard(ctx, id);
       const own = ctx.actor.sessionId ? (await ctx.sessions.get(ctx.actor.sessionId))?.row : null;
       // 宛先の履歴に出す送り手。bot の会話は name・icon を足す（送り手の表示）
       const sentBy = { by: ctx.actor.by, ...(ctx.actor.via ? { via: ctx.actor.via } : {}),
-        ...(own ? { sessionId: own.id, title: own.title ?? '', backend: own.backend ?? null } : {}), ...(bot ? { botId: bot.id, name: bot.name, icon: bot.icon } : {}), hops };
+        ...(own ? { sessionId: own.id, title: own.title ?? '', backend: own.backend ?? null } : {}), ...(bot ? { botId: bot.id, name: bot.name, icon: bot.icon } : {}) };
       sendLimiter.note(ctx.actor.sessionId ?? '');
       const item = await fromHost(() => ctx.conversations.send({ sessionId: id, text, sentBy, reason: reason ?? null, actor: ctx.actor }));
       return { sessionId: id, messageId: item.id, status: item.status };
