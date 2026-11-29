@@ -1,4 +1,4 @@
-# ADR 0369: Pleiad Plus の月額購入を iOS と Android に追加する
+# ADR 0380: Pleiad Plus の月額購入を iOS と Android に追加する
 
 - 状態: 採用
 - [ADR 0263](0263-accounts-and-hosted-relay.md) の決定 5 と、段階 1 の購入経路を更新する。

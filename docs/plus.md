@@ -170,7 +170,7 @@ Pleiad Plus にログインしていれば、自分の OpenRouter のキーが�
 
 ### iOS と Android のプラン画面
 
-[ADR 0369](adr/0369-plus-in-app-billing.md) に基づき、端末のホスト一覧で右上のアカウントを押し、「Pleiad Plus」からプランと契約の状態を確認できる。購入・復元は各ストアの RevenueCat SDK で行う。管理は購入元のページを開く。ホストに接続して開いた設定画面では、モバイル向けプロフィールをアカウント管理に使う。
+[ADR 0380](adr/0380-plus-in-app-billing.md) に基づき、端末のホスト一覧で右上のアカウントを押し、「Pleiad Plus」からプランと契約の状態を確認できる。購入・復元は各ストアの RevenueCat SDK で行う。管理は購入元のページを開く。ホストに接続して開いた設定画面では、モバイル向けプロフィールをアカウント管理に使う。
 
 `/v1/auth/config` の `billing.revenuecat` から各ストアの公開キーと商品 ID、Offering を受け取る。その端末の設定が揃った場合に購入・復元が利用でき、購入は `billing.canPurchase.store` が許可するときだけ表示する。SDK のアカウントは Plus の uid に結び付け、ログアウトと切り替えで前の表示を消す。利用権は `GET /v1/account` の `status` で判断する。購入・復元後は `POST /v1/billing/refresh` のあとアカウントを読み直す。契約の確認中は利用者が確認をやり直せる。
 
@@ -665,7 +665,7 @@ K は手元の `plus:syncAccountKey`（`{ keyId, key }`）に置く。保管は 
 `PlusManager`（Android の `PlusManager.kt` と同じ仕事）・`PleiadPlusPlugin`（画面の橋 `PleiadPlus`）で、
 どれも Android の同名のものと同じ形。
 
-購入・復元・管理は iOS と Android で同じ流れを使う。ストアとのやり取りは iOS 用 RevenueCat SDK が担う（[ADR 0369](adr/0369-plus-in-app-billing.md)）。
+購入・復元・管理は iOS と Android で同じ流れを使う。ストアとのやり取りは iOS 用 RevenueCat SDK が担う（[ADR 0380](adr/0380-plus-in-app-billing.md)）。
 
 ### ログイン（ASWebAuthenticationSession + PKCE）
 
