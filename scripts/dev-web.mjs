@@ -1,8 +1,10 @@
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { scrubInheritedEnv } from '../tests/lib/inherited-env.mjs';
 import { ROOT, startServer } from '../tests/lib/server.mjs';
 
+scrubInheritedEnv();
 const dataDir = await mkdtemp(path.join(os.tmpdir(), 'pleiad-react-dev-'));
 const host = await startServer({
   dataDir,

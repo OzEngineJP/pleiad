@@ -80,7 +80,7 @@
     "legacy-command web/client.mjs fork": 2,
     "legacy-command web/client.mjs gitStatus": 1,
     "legacy-command web/client.mjs hostCapabilities": 1,
-    "legacy-command web/client.mjs invoke": 17,
+    "legacy-command web/client.mjs invoke": 16,
     "legacy-command web/client.mjs lineage": 1,
     "legacy-command web/client.mjs listMessages": 1,
     "legacy-command web/client.mjs listSessions": 1,

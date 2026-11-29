@@ -172,7 +172,7 @@ const slowClient = createSlowClient({
   isConnected: () => transport.connected,
   sendBatch: (entries) => {
     if (!transport.connected) return Promise.reject(new Error('not connected'));
-    return cmd('invoke', { op: 'app.reportSlow', args: { entries } });
+    return transport.request('invoke', { op: 'app.reportSlow', args: { entries } });
   },
 });
 const submittingMessages = new Set();

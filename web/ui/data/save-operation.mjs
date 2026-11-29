@@ -15,6 +15,11 @@ export function createSaveOperation(initial, apply) {
   let tail = Promise.resolve();
   const remove = id => store.setState(state => ({ operations: state.operations.filter(item => item.id !== id) }));
 
+  /**
+   * @param {T} value
+   * @param {number | null} version
+   * @param {string | null} operationId
+   */
   function confirm(value, version = null, operationId = null) {
     store.setState(state => {
       const operations = operationId === null ? state.operations : state.operations.filter(item => item.id !== operationId);
@@ -26,7 +31,10 @@ export function createSaveOperation(initial, apply) {
   return {
     store, confirm,
     value(state = store.getState()) { return state.operations.reduce((value, item) => apply(value, item.patch), state.confirmed); },
-    /** Resolve after a targeted read or notification has established the outcome. */
+    /**
+     * Resolve after a targeted read or notification has established the outcome.
+     * @param {string} id
+     */
     settle(id) { remove(id); },
     /**
      * @param {string} id
