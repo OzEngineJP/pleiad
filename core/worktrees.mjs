@@ -8,6 +8,8 @@
 //     消す前にフォルダーを一時の名前へ rename して戻し、掴まれていない（cwd が中に無い）ことを確かめてから git を呼ぶ。
 //     Windows で掴まれたまま `git worktree remove` を呼ぶと、中身と登録を消してから落ちてフォルダーとブランチだけ残るので、
 //     登録が外れていれば続きを自分で消しきる。フォルダーだけ残ったら台帳に leftover の印を付け、settle のたびに消し直す。
+//     消せなかったら台帳に失敗の回数（removeFailures）と次に試す時刻（retryAt）を残し、自動の片付け（sweep・起動時の reconcile）は
+//     間を延ばしながら（REMOVE_BACKOFF_MS）待ち、使い切ったら（retryAt: null）もう試さない。人が頼んだ片付け（settle を直接呼ぶ経路）は今までどおり試す。
 //     片付けの失敗（試した回数ごとのエラー）とブランチの残りは <データ置き場>/worktrees.log（追記）と台帳の lastError・removeAttempts に残す。
 //     強制の削除（--force・branch -D）は使わない。例外は「退避して消す」だけ（退避の隠し ref を撮って検証した後。archive）
 import fs from 'node:fs/promises';
@@ -40,6 +42,13 @@ const PROBE_SUFFIX = '.ply-removing';
 const LOG_MAX_BYTES = 64 * 1024;
 /** 台帳に残す、消す呼び出し 1 回分のエラーの数 */
 const ATTEMPTS_KEEP = 5;
+/**
+ * 消すのに失敗した後、自動の片付け（sweep）が次に試すまでの待ち（n 回目の失敗の後に [n-1]）。使い切ったら（この数 + 1 回の失敗で）自動ではやめ、
+ * 人が頼んだ片付け（discard・退避・子の完了など settle を直接呼ぶ経路）だけが試す。掴んでいるもの（開いたままのエディター・端末）が
+ * 閉じられるのを、パネルの片付けの間隔（5 分）→ 同じ作業の間（1 時間）→ 同じ日（6 時間）→ 翌日（24 時間）で待つ。それでも消えないものは
+ * 長く掴まれたままで、試すたびに git などを十数回起こして主スレッドを止める（Windows の CreateProcess は同期）だけになる
+ */
+export const REMOVE_BACKOFF_MS = [5 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 * 60 * 60_000];
 
 /** 退避の時刻の印（ref の名前に使う。20261003T031500Z） */
 export const archiveStamp = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -111,7 +120,7 @@ export const publicEntry = (e) => ({
  * @param {boolean} [o.disabled] 作らない（create は reason: 'disabled'）。テストのサーバーが開発中のリポジトリに作業場所を残さないため（AGENT_HOST_WORKTREES=off）
  */
 export function createWorktrees({ dataDir, users = async () => ({ busy: [], attached: [] }), release = async () => {}, unhold = async () => {}, now = Date.now, io = fs,
-  disabled = false, retryMs = REMOVE_RETRY_MS, graceMs = NEW_GRACE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), archiveKeepMs = ARCHIVE_KEEP_MS, log = () => {},
+  disabled = false, retryMs = REMOVE_RETRY_MS, backoffMs = REMOVE_BACKOFF_MS, graceMs = NEW_GRACE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), archiveKeepMs = ARCHIVE_KEEP_MS, log = () => {},
   // 消す git の呼び出し（テストが「掴まれている」を差し込む）
   remove = wt.worktreeRemove, removeForced = wt.worktreeRemoveForced } = {}) {
   const file = path.join(dataDir, 'worktrees.json');
@@ -206,7 +215,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     await io.rm(entry.path, { recursive: true, force: true }).catch(() => {});
     if (await exists(entry.path)) {
       await finishRemoval(entry, container, { keepEntry: true });
-      await setState(entry.id, 'ready', { leftover: 'folder' });
+      await setState(entry.id, 'ready', { leftover: 'folder', ...failedMark(entry) });
       await writeLog({ ev: 'leftover', id: entry.id });
       return { action: 'kept', why: 'leftover' };
     }
@@ -343,6 +352,13 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   }
 
   const setState = (id, state, extra = {}) => mutate((all) => { if (all[id]) Object.assign(all[id], { state }, extra); });
+  /** 消すのに失敗した印（台帳に残るので再起動の後も効く）。retryAt が null なら自動の片付けではもう試さない */
+  const failedMark = (entry) => {
+    const n = (entry.removeFailures ?? 0) + 1;
+    return { removeFailures: n, retryAt: n <= backoffMs.length ? now() + backoffMs[n - 1] : null };
+  };
+  /** 自動の片付けで試してよいか（消すのに失敗していない・待ちが明けた） */
+  const due = (entry) => !(entry.removeFailures > 0) || (entry.retryAt != null && now() >= entry.retryAt);
 
   /** worktree remove をやり直し付きで。busy（掴まれている）は数回待つ */
   async function removeWithRetry(entry, doRemove) {
@@ -378,7 +394,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     if (!owned(entry)) return { action: 'kept', why: 'unowned' };
     const attempts = [];
     const revert = async (why, error) => {
-      await setState(entry.id, 'ready', { ...(error ? { lastError: String(error).slice(0, 300) } : {}), ...(attempts.length ? { removeAttempts: attempts.slice(-ATTEMPTS_KEEP) } : {}) });
+      await setState(entry.id, 'ready', { ...(error ? { lastError: String(error).slice(0, 300) } : {}), ...(attempts.length ? { removeAttempts: attempts.slice(-ATTEMPTS_KEEP) } : {}), ...failedMark(entry) });
       if (error || attempts.length) await writeLog({ ev: 'remove-failed', id: entry.id, why, error: error ?? null, attempts });
       return { action: 'failed', why, ...(error ? { error } : {}) };
     };
@@ -419,12 +435,14 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   /**
    * 片付け。状態を見て、変更なし・取り込み済みなら消し、未取り込み・分からない・使っているものがあれば残す。
    * release: 消してよい会話（その cwd を元の場所へ戻してから消す。委譲の子が終わったとき・人が元の場所へ戻したとき）
+   * auto: 自動の片付け（sweep）から。消すのに失敗した後の待ち（REMOVE_BACKOFF_MS）の間は試さない（why: 'backoff'）
    * 戻り: { action: 'removed' | 'kept' | 'failed' | 'skip', kind?, why?, info? }
    */
-  async function settle(id, { release: releasing = [] } = {}) {
+  async function settle(id, { release: releasing = [], auto = false } = {}) {
     await load();
     const entry = entries[id];
     if (!entry || entry.state !== 'ready' || busyIds.has(id)) return { action: 'skip' };
+    if (auto && !due(entry)) return { action: 'skip', why: 'backoff' };
     busyIds.add(id);
     try {
       // フォルダーだけ残ったもの（登録は外れている）を消し直す
@@ -512,7 +530,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
         report.dropped.push(entry.id);
       } else if (!registered) {
         if (entry.leftover === 'folder') {
-          // 前の回でフォルダーだけ残った（自分が付けた印。登録は外れている）→ 消し直す
+          // 前の回でフォルダーだけ残った（自分が付けた印。登録は外れている）→ 消し直す（自動の片付けと同じく、失敗の後の待ちの間は試さない）
+          if (!due(entry)) continue;
           const r = await cleanupLeftovers(entry, await containerFor(entry));
           if (r.action === 'removed') report.dropped.push(entry.id);
           continue;
@@ -538,7 +557,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     const inScope = (e) => (!root || sameDir(e.root, root)) && (!repoDir || sameDir(e.repoDir, repoDir));
     for (const entry of Object.values(entries)) {
       if (entry.state !== 'ready' || entry.kept || !inScope(entry) || now() - entry.createdAt < graceMs) continue;
-      out.push({ id: entry.id, ...(await settle(entry.id)) });
+      out.push({ id: entry.id, ...(await settle(entry.id, { auto: true })) });
     }
     const roots = new Set(Object.values(entries).filter((e) => e.state === 'ready' && inScope(e)).map((e) => e.root));
     for (const r of roots) wt.pruneArchiveRefs(r, archiveKeepMs, now()).catch(() => {});
