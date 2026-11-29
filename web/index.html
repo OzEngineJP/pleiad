@@ -11,6 +11,7 @@
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/style.css">
+<!-- pleiad-react-styles -->
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/tree.css">
 <link rel="stylesheet" href="/context.css">
@@ -239,7 +240,7 @@
     <div class="notify-band" id="notifyBand" role="region" data-i18n-aria-label="settings.nav.notify" hidden></div>
     <!-- 稼働表示（考えている・経過時間）は会話の筋の末尾の節として client.mjs が描く。固定の帯は置かない -->
     <!-- 会話を包む入れ物。最新へ・地図（web/conversation-nav-view.mjs）を #log の外に重ねる -->
-    <div class="log-frame" id="logFrame"><div id="noAgent" hidden></div><div id="log"><div class="thread" id="thread"></div></div></div>
+    <div class="log-frame" id="logFrame"><div id="noAgent" hidden></div><div id="log"><div id="historyWait"></div><div class="thread" id="thread"></div></div></div>
 
     <p id="deletedBotNotice" class="deleted-bot-notice" role="status" hidden></p>
     <form class="composer" id="composer">

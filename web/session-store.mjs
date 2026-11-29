@@ -3,7 +3,12 @@ import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.m
 import { syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
 import { createUsageSource } from './usage.mjs';
 
-export function createSessionStore({ cmd, browserEmbedded = false }) {
+function localSelection() {
+  let value = { current: null, loadingSession: null };
+  return { getState: () => value, setState: patch => { value = { ...value, ...patch }; } };
+}
+
+export function createSessionStore({ cmd, browserEmbedded = false, selection = localSelection() }) {
   const modes = createAccountRequestCache({ read: backend => cmd('modes', { backend }) });
   const models = createAccountRequestCache({
     read: key => {
@@ -35,8 +40,6 @@ export function createSessionStore({ cmd, browserEmbedded = false }) {
   const gitRoots = new Map();
   const taskTrees = createAccountRequestCache({ read: id => cmd('agentTasks', { sessionId: id, tree: true }), accept: Array.isArray });
   const lineages = createAccountRequestCache({ read: id => cmd('lineage', { sessionId: id }), accept: result => Boolean(result) });
-  let current = null;
-  let loadingSession = null;
   let header = null;
 
   function invalidateVocab(backend) {
@@ -81,10 +84,10 @@ export function createSessionStore({ cmd, browserEmbedded = false }) {
   }
 
   return {
-    get current() { return current; },
-    set current(value) { if (current !== value) { current = value; header = null; } },
-    get loadingSession() { return loadingSession; },
-    set loadingSession(value) { loadingSession = value; },
+    get current() { return selection.getState().current; },
+    set current(value) { if (selection.getState().current !== value) { selection.setState({ current: value }); header = null; } },
+    get loadingSession() { return selection.getState().loadingSession; },
+    set loadingSession(value) { selection.setState({ loadingSession: value }); },
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
     invalidateHeader() { header = null; },
