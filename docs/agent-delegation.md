@@ -28,7 +28,7 @@ Claude・Codex の会話から、`ply_agents` MCP の `ply_delegate` で別の�
 - 記録: 子の会話の変更の記録（`backend`・`model`・`effort`・`account`。by: `agent`・via・bySession、理由「依頼元の AI が変更」。`account` は内部の id ではなく伏せた見出しで残す）。タスクの `backend`・`model`・`effort`（替えたなら `mode`）を新しい値にし、`routing.target` を新しい委譲先（Claude なら `account`・`accountLabel` も）に、`routing.changed`（`{ by: 'parent', at, from, count }`。`from` は最初の委譲先で、Claude なら `account`・`accountLabel` も）を足す（今と同じ値なら書かず、最初の委譲先へ戻したら印を外す）。`ply_task_status` の値は子の次のターンからのもの。子のターンが始まるときは、タスクの記録を子が実際に走る値に合わせる（`agentTasks.sync`。人が子の予約を取り消した・替えたとき）。画面へは `agentTaskChanged { taskId }` で知らせ、委譲カードは新しい委譲先と「依頼元が変更（元: …）」を出す
 
 `ply_usage` は重い委譲・並列委譲の前に、使用率の高いバックエンドを避けるために呼ぶ。読むだけなので、読み取り・計画モードの会話からも呼べる（`ply_delegate` / `ply_task_send` だけが `DELEGATING_TOOLS` として制限される）。
-取得は設定の「使用量」（`providerUsage`）と同じ `quotaCache` を通すので、値は最大60秒古く、何度呼んでも各サービスへの問い合わせは増えない。リセット時刻を過ぎた枠の `usedPercent` は、画面と同じく今の値ではないので `null`（不明）にする。
+取得は設定の「使用量」（`providerUsage`）と同じ `quotaStore` を通す。手元に値があればすぐに返し、必要に応じて裏で取り直す。値がないときだけ取得を待つ。取得時刻は `checkedAt` で確認できる。リセット時刻を過ぎた枠の `usedPercent` は、画面と同じく今の値ではないので `null`（不明）にする。
 ローカルの使用実績（トークン数・参考費用）は返さない。Claude でアカウントを登録していれば `accounts` にアカウントごとの枠を並べ、表示名にメールアドレスが含まれる場合はローカル部を1文字残して伏せる。各行の `account` は `account` に書ける名前（ログイン中のアカウントは `login`、登録したアカウントは内部の id `acct-…`）で、トークンが無い行には `runnable: false`、段に入っているかを `inTiers` で付ける。内部の id は登録のたびに作る乱数で、資格情報ではない（トークンは id を鍵に別に暗号化して保存する）。資格情報・メールアドレスは返さない（[ADR 0205](adr/0205-ai-chooses-claude-account.md)）。
 
 **Claude のアカウントを選ぶ**（`ply_delegate` / `ply_task_send` の `account`。[ADR 0205](adr/0205-ai-chooses-claude-account.md)。`core/server.mjs` の `requestedAccount`）:

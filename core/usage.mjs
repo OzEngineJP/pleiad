@@ -331,7 +331,7 @@ export function compactQuota(quota, now = Date.now(), { tokens } = {}) {
  * endpoints(b) はそのエージェントの互換の接続先（[{ id, name, kind, models, ready, inTiers, held? }]。ADR 0361）。
  * 使用量は読めないので usage: 'not_reported' を付ける。キーの値は渡さない
  */
-export async function agentUsage({ backend, list, get, read, locale, accounts, held, inTiers, endpoints }) {
+export async function agentUsage({ backend, list, get, read, latest, locale, accounts, held, inTiers, endpoints }) {
   let targets;
   if (backend === undefined) targets = list().filter(b => b.usage);
   else {
@@ -342,7 +342,12 @@ export async function agentUsage({ backend, list, get, read, locale, accounts, h
   }
   const backends = await Promise.all(targets.map(async b => {
     let quota;
-    try { quota = await read(b); }
+    try {
+      quota = latest?.(b);
+      const refresh = Promise.resolve().then(() => read(b));
+      if (quota) refresh.catch(() => {}); // 前回値をすぐ返す。通常の取得間隔と同時取得の共有はストアが守る
+      else quota = await refresh;
+    }
     catch (e) { quota = { windows: [], checkedAt: null, reason: quotaFailure(e), message: agentT(locale, 'usage.failed') }; }
     const rows = accounts && b.capabilities?.accounts ? await accounts(b).catch(() => []) : [];
     const tokens = rows.length ? new Map(rows.map(a => [a.id, Boolean(a.ready)])) : null;

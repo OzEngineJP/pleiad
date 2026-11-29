@@ -199,7 +199,7 @@ export default async function(t) {
     await time.advance(131_000); assert.equal(calls, 3);
     assert.equal(source.get('agent').quota.accounts[0].windows[0].usedPercent, 4); source.dispose();
   });
-  await check('設定の使用量は表示中に 60 秒更新し、非表示・別ページでは取らず復帰時に同期', async () => {
+  await check('設定の使用量は表示中に 5 分ごとに更新し、非表示・別ページでは取らず復帰時に同期', async () => {
     const saved = { document: globalThis.document, window: globalThis.window, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
     let periodic, delay, opened = true, reads = 0;
     const events = {}, els = new Map(), $ = id => els.get(id) ?? (els.set(id, new N('div')), els.get(id));
@@ -211,7 +211,7 @@ export default async function(t) {
       globalThis.window = { addEventListener() {} };
       $('usagePanel').hidden = false;
       setupUsage({ $, source, getBackends: () => [{ id: 'agent' }], page() {}, isOpen: () => opened });
-      assert.equal(delay, 60_000);
+      assert.equal(delay, 5 * 60_000);
       periodic(); await tick(); assert.equal(reads, 1);
       document.hidden = true; periodic(); await tick(); assert.equal(reads, 1);
       document.hidden = false; $('usagePanel').hidden = true; periodic(); await tick(); assert.equal(reads, 1);
