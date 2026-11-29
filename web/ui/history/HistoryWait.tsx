@@ -22,6 +22,7 @@ export function HistoryWait({ store, translations }: { store: ReturnType<typeof 
       <div className="m history-skeleton">
         <div className="history-lines"><span className="history-line" /><span className="history-line" /><span className="history-line" /></div>
       </div>
+      <p className="history-wait-label">{label}</p>
     </div>
   </DelayedWait>;
 }

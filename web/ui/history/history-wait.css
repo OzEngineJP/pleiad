@@ -2,6 +2,7 @@
 .history-lines{display:flex;flex-direction:column;gap:10px}
 .history-skeleton:first-child .history-line:first-child{width:42%}
 .history-skeleton:first-child .history-line:last-child{width:62%;height:42px;border-radius:var(--r-m)}
-.history-skeleton:last-child .history-line:first-child{width:35%}
-.history-skeleton:last-child .history-line:nth-child(2){width:78%}
-.history-skeleton:last-child .history-line:last-child{width:54%}
+.history-skeleton:nth-child(2) .history-line:first-child{width:35%}
+.history-skeleton:nth-child(2) .history-line:nth-child(2){width:78%}
+.history-skeleton:nth-child(2) .history-line:last-child{width:54%}
+.history-wait-label{margin:0 14px;color:var(--ink-weak);font-size:var(--fs-s)}

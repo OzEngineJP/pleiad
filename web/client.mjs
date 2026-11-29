@@ -10567,7 +10567,8 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     if (!fresh) loadDraft();
     const row = state.sessions.find(session => session.id === id);
     const editable = fresh || Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
-    if (!fresh) openingDraft = { id, editable, revision: draftRevision, dirty: editedBeforeRetry || state.drafts.get(id)?.dirty };
+    const localDraft = state.drafts.get(id);
+    if (!fresh) openingDraft = { id, editable, revision: draftRevision, localDraft, dirty: editedBeforeRetry || localDraft?.dirty };
     if (editable) { $("prompt").disabled = false; composerWait.idle(); }
     else composerWait.busy('access');
     chatRecall.reset();
@@ -10827,7 +10828,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
     beforeFirstPaint: () => {
       if (quiet || fresh || draftAtOpen && (openingDraft !== draftAtOpen || draftRevision !== draftAtOpen.revision)) return;
       const local = state.drafts.get(id);
-      if (!local?.dirty && !draftAtOpen?.dirty) {
+      if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
         const draft = data?.draft ?? { text: "", attached: [] };
         const attached = (draft.attached ?? []).map(a => ({ ...a, dataUri: local?.attached?.find(old => old.path === a.path)?.dataUri }));
         state.drafts.set(id, { ...draft, attached });
