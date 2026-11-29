@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   afterMap, isFlowGraph, materialize, topoOrder, normalizeAfter, reaches, kindOf, leaves,
-  changesFor, layoutList, layoutFlow, linkParts, linkInput,
+  changesFor, layoutList, layoutFlow, flowViewport, linkParts, linkInput,
 } from '../../web/session-todo-model.mjs';
 
 export const name = 'session-todo-model';
@@ -20,8 +20,13 @@ export default async function (t) {
   assert.equal(isFlowGraph([it('a'), it('b', ['a']), it('c', ['b'])]), false, '並びどおりの 1 本道はリスト');
   assert.equal(isFlowGraph([it('a'), it('b', ['a']), it('c', ['a'])]), true, '枝分かれはフロー');
   assert.equal(isFlowGraph([it('a'), it('b'), it('c', ['a', 'b'])]), true, '合流はフロー');
+  assert.equal(isFlowGraph([it('a'), it('b', ['a']), it('c')]), false, '依存 1 本と単独の項目はリスト');
+  assert.equal(isFlowGraph([it('a', [], 'done'), it('b', ['a']), it('c', ['a'])]), false, '完了を起点とする枝分かれはリスト');
+  assert.equal(isFlowGraph([it('a', [], 'done'), it('b'), it('c', ['a', 'b'])]), false, '合流には未完了の依存元が 2 件必要');
+  assert.equal(isFlowGraph([it('a'), it('b', ['a'], 'done'), it('c', ['a'])]), false, '枝分かれには未完了の行き先が 2 件必要');
+  assert.equal(isFlowGraph([it('a', [], 'doing'), it('b', ['a']), it('c', ['a'])]), true, '進行中は未完了に含める');
   assert.equal(isFlowGraph([it('a'), it('b', ['x'])]), false, '無い項目への依存は数えない');
-  t.ok('依存が無い・1 本道はリスト、枝分かれ・合流はフロー', true);
+  t.ok('未完了の項目どうしの枝分かれ・合流だけフローを自動で開く', true);
 
   // 依存の表
   const am = afterMap([it('a', ['a', 'zz']), it('b', ['a', 'a'])]);
@@ -29,6 +34,8 @@ export default async function (t) {
   assert.deepEqual(am.get('b'), ['a']);
   const chainMap = materialize([it('a'), it('b'), it('c')]);
   assert.deepEqual([...chainMap.values()], [[], ['a'], ['b']], 'リストは並びの 1 本道');
+  assert.deepEqual([...materialize([it('a', [], 'done'), it('b', ['a']), it('c', ['a'])]).values()],
+    [[], ['a'], ['a']], '完了を起点とする枝分かれも編集時は依存を保つ');
   t.ok('依存の表は今ある項目だけ・自分と重なりを外し、リストは並びの 1 本道として扱う', true);
 
   // 先に終える順
@@ -80,11 +87,11 @@ export default async function (t) {
   const diamond = [it('a'), it('b', ['a']), it('c', ['a']), it('d', ['b', 'c'])];
   const height = ({ id }) => id === 'b' ? 61 : 37;
   const flow = (items, width = 344, expand = false) => layoutFlow(items, afterMap(items), width, K, height, expand);
-  const linearFlow = flow(base);
-  assert.deepEqual([...linearFlow.R.values()].map(r => r.y), [0, 37 + K.GY, 37 + 61 + 2 * K.GY]);
-  assert.equal(new Set([...linearFlow.R.values()].map(r => r.x)).size, 1);
-  assert.deepEqual(linearFlow.E, []);
-  t.ok('依存が無い項目のフローは並びの順に縦一列で、線を引かない', true);
+  const grid = flow(base);
+  assert.deepEqual([...grid.R.keys()], ['a', 'b', 'c']);
+  assert.deepEqual([...grid.R.values()].map(r => r.y), [0, 0, 61 + K.GX]);
+  assert.equal(grid.R.get('a').x, grid.R.get('c').x, '最後の行は左から詰める');
+  assert.deepEqual(grid.E, []);
   const F = flow(diamond);
   assert.equal(F.R.get('a').y, 0);
   assert.equal(F.R.get('b').y, F.R.get('c').y, '同じ段');
@@ -100,6 +107,33 @@ export default async function (t) {
   assert.equal(structured.R.get('b').w, 324);
   t.ok('リストは分岐で字下げし、合流で元に戻す。フローは合流の入口を分ける', true);
   assert.ok(F.R.get('b').x < F.R.get('c').x, '段の中は並びの順');
+  const singleItems = Array.from({ length: 12 }, (_, i) => it(`single-${i}`));
+  const mixed = [singleItems[0], ...diamond, ...singleItems.slice(1)];
+  for (const [width, columns] of [[344, 2], [624, 3], [850, 4], [1024, 5], [1570, 6]]) {
+    const model = flow(mixed, width);
+    const firstRowY = model.R.get(singleItems[0].id).y;
+    assert.ok(firstRowY > model.R.get('d').y + model.R.get('d').h);
+    assert.equal(model.CW, width);
+    assert.deepEqual(model.E.map(e => e.key), F.E.map(e => e.key));
+    const positions = singleItems.map(({ id }) => model.R.get(id));
+    assert.equal(positions.filter(r => r.y === firstRowY).length, columns);
+    for (const [i, r] of positions.entries()) {
+      assert.equal(r.x, positions[i % columns].x);
+      if (i >= columns) assert.ok(r.y > positions[i - columns].y);
+    }
+  }
+  const siblings = singleItems.map(({ id }) => it(id, ['a']));
+  const wideBranch = flow([it('a'), ...siblings, it('join', siblings.map(i => i.id)), it('alone')]);
+  assert.equal(new Set(siblings.map(({ id }) => wideBranch.R.get(id).y)).size, 1, 'つながった同じ段の項目は折り返さない');
+  assert.ok(wideBranch.CW > 344);
+  assert.equal(wideBranch.E.length, siblings.length * 2);
+  t.ok('単独の項目は幅に応じて折り返し、同じ段の枝は横一列に置く', true);
+  const bounds = { x0: 20, x1: 1020, y0: 0, y1: 800 };
+  assert.deepEqual(flowViewport(bounds, 344, 350, 0.25), { x: -348, y: 0, z: 1 });
+  assert.deepEqual(flowViewport(bounds, 1024, 400, 0.25), { x: -8, y: 0, z: 1 });
+  assert.deepEqual(flowViewport(bounds, 1024, 400, 0.25, true), { x: 252, y: 0, z: 0.5 });
+  assert.equal(flowViewport(bounds, 200, 150, 0.25, true).z, 0.25);
+  t.ok('フローは狭い面でも広い面でも等倍で開き、全体を表示するときだけ縮める', true);
   const skip = [it('a'), it('b', ['a']), it('c', ['b']), it('d', ['a', 'c'])];
   const S = flow(skip);
   assert.equal(S.E.find(e => e.key === 'a>d').via.length, 2, '段を跨ぐ線は見えない点を通る');
@@ -125,6 +159,10 @@ export default async function (t) {
   const I = flow(independent);
   assert.deepEqual([...I.stacks], [['#done', 6]]);
   assert.deepEqual(I.E.map(e => e.key), ['#done>n9', 'n8>n9']);
+  const expandedIndependent = flow(independent, 344, true);
+  assert.equal(expandedIndependent.R.get('n1').y, expandedIndependent.R.get('n2').y);
+  assert.ok(expandedIndependent.R.get('n3').y > expandedIndependent.R.get('n2').y);
+  assert.deepEqual(expandedIndependent.E.map(e => e.key), ['n0>n9', 'n5>n9', 'n8>n9']);
   assert.equal(flow(independent.slice(0, 8), 344, true).canFold, false);
   t.ok('10 件のうち依存の無い完了 6 件をまとめる。8 件では畳むボタンも出さない', true);
 

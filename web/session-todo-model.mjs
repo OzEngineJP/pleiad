@@ -1,6 +1,6 @@
 // 会話の ToDo の面の、DOM に触れない計算（承認済みのモック temporary/mockups/session-todo.html の配置の式を移したもの。ADR 0342）。
 // 項目は core/todos.mjs の形（{ id, text, status, waiting, after, links, ... }。並び = 先に終える順）。
-// - 初期表示は依存（after）が無い・並びどおりの 1 本道ならリスト、枝分かれ・合流があればフロー
+// - 初期表示は、未完了の項目どうしに枝分かれ・合流があればフロー、それ以外はリスト
 // - 画面の編集は、依存の表（id → 先に終える id の配列）を組み替えて正規化し、todos.update の差分へ直す
 
 /** id → 先に終える id（今ある項目だけ。自分と重なりは外す） */
@@ -17,16 +17,30 @@ function isOrderChain(items, deps) {
   });
 }
 
-/** 初期表示にフローを使うか。依存が無い、または並びどおりの 1 本道ならリスト */
-export function isFlowGraph(items) {
+/** 依存の編集が必要な並びか。依存の無い並びや並びどおりの 1 本道は順番だけで表せる */
+export function hasFlowDependencies(items) {
   if (items.length < 2) return false;
   const deps = afterMap(items);
   if (![...deps.values()].some(d => d.length)) return false;
   return !isOrderChain(items, deps);
 }
 
-/** 依存の表。フローなら after、リストなら並びの 1 本道 */
-export function materialize(items, flow = isFlowGraph(items)) {
+/** 初期表示にフローを使うのは、未完了の項目どうしに分岐か合流があるときだけ */
+export function isFlowGraph(items) {
+  const deps = afterMap(items.filter(it => it.status !== 'done'));
+  const parents = new Set();
+  for (const ids of deps.values()) {
+    if (ids.length > 1) return true;
+    for (const id of ids) {
+      if (parents.has(id)) return true;
+      parents.add(id);
+    }
+  }
+  return false;
+}
+
+/** 編集用の依存の表。依存のある並びなら after、それ以外なら並びの 1 本道 */
+export function materialize(items, flow = hasFlowDependencies(items)) {
   if (flow) return afterMap(items);
   return new Map(items.map((it, i) => [it.id, i ? [items[i - 1].id] : []]));
 }
@@ -170,35 +184,15 @@ function completedStacks(order, deps) {
   return { stacks, folded };
 }
 
-/** フローを最長路で段に分け、段を跨ぐ線には見えない点を置き、親の位置の平均で段の中を並べる。 */
-export function layoutFlow(items, deps, W, K, rowH, expand = false) {
-  const R = new Map(), E = [];
-  const depsOf = id => deps.get(id) ?? [];
-  const order = topoOrder(items, deps);
-  const { stacks, folded } = completedStacks(order, deps);
-  const canFold = stacks.size > 0;
-  if (expand) {
-    stacks.clear();
-    folded.clear();
-  }
-  const nodes = [], seen = new Set();
-  for (const it of order) {
-    const id = folded.get(it.id) ?? it.id;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    nodes.push({ id, deps: id === '#done' ? [] : [...new Set(depsOf(it.id).map(d => folded.get(d) ?? d))] });
-  }
+/** つながった項目を最長路で段に分け、親の位置の平均で段の中を並べる */
+function dependencyRows(nodes, W, K, cardHeight, stacks, edges) {
   const lay = new Map();
-  if (order.every(it => depsOf(it.id).length === 0)) {
-    nodes.forEach((n, i) => lay.set(n.id, i));
-  } else {
-    for (const n of nodes) lay.set(n.id, n.deps.length ? 1 + Math.max(...n.deps.map(d => lay.get(d) ?? 0)) : 0);
-  }
+  for (const n of nodes) lay.set(n.id, n.deps.length ? 1 + Math.max(...n.deps.map(d => lay.get(d) ?? 0)) : 0);
   const nL = Math.max(0, ...lay.values()) + 1, Ls = Array.from({ length: nL }, () => []), par = new Map();
   for (const n of nodes) { par.set(n.id, []); Ls[lay.get(n.id)].push({ id: n.id }); }
   for (const n of nodes) for (const [index, d] of n.deps.entries()) {
     const e = { key: `${d}>${n.id}`, a: d, b: n.id, via: [], index, inputs: n.deps.length };
-    E.push(e);
+    edges.push(e);
     let prev = d;
     for (let k = lay.get(d) + 1; k < lay.get(n.id); k++) { const id = `~${e.key}:${k}`; par.set(id, [prev]); Ls[k].push({ id, dummy: e }); prev = id; }
     par.get(n.id).push(prev);
@@ -211,8 +205,7 @@ export function layoutFlow(items, deps, W, K, rowH, expand = false) {
     }
     L.forEach((n, i) => pos.set(n.id, (i + 0.5) / L.length));
   });
-  const byId = new Map(items.map(it => [it.id, it]));
-  const rows = Ls.map(L => {
+  return Ls.map(L => {
     const gaps = K.GX * Math.max(0, L.length - 1);
     const fixed = n => n.dummy ? 10 : stacks.has(n.id) ? K.SW : 0;
     const available = W - gaps - L.reduce((sum, n) => sum + fixed(n), 0);
@@ -221,11 +214,39 @@ export function layoutFlow(items, deps, W, K, rowH, expand = false) {
     const cells = L.map(n => ({
       ...n,
       w: fixed(n) || width,
-      h: n.dummy ? 0 : stacks.has(n.id) ? K.SH : rowH(byId.get(n.id), width),
+      h: n.dummy ? 0 : cardHeight(n.id, width),
     }));
     return { cells, w: cells.reduce((sum, n) => sum + n.w, gaps), h: Math.max(0, ...cells.map(n => n.h)) };
   });
-  const cross = Math.max(...rows.map(row => row.w)), CW = Math.max(W, cross), ox = (CW - cross) / 2;
+}
+
+/** 依存のある流れの下に、単独の項目を元の順で折り返して並べる */
+export function layoutFlow(items, deps, W, K, rowH, expand = false) {
+  const R = new Map(), E = [];
+  const order = topoOrder(items, deps);
+  const { stacks, folded } = completedStacks(order, deps);
+  const canFold = stacks.size > 0;
+  if (expand) {
+    stacks.clear();
+    folded.clear();
+  }
+  const nodes = new Map();
+  for (const { id: itemId } of order) {
+    const id = folded.get(itemId) ?? itemId;
+    if (nodes.has(id)) continue;
+    const parents = id === '#done' ? [] : (deps.get(itemId) ?? []).map(d => folded.get(d) ?? d);
+    nodes.set(id, { id, deps: [...new Set(parents)] });
+  }
+  const connected = new Set();
+  for (const { id, deps: parents } of nodes.values()) {
+    for (const parent of parents) { connected.add(id); connected.add(parent); }
+  }
+  const byId = new Map(items.map(it => [it.id, it]));
+  const cardHeight = (id, w) => stacks.has(id) ? K.SH : rowH(byId.get(id), w);
+  const linked = [...nodes.values()].filter(n => connected.has(n.id));
+  const rows = linked.length ? dependencyRows(linked, W, K, cardHeight, stacks, E) : [];
+  const graphWidth = Math.max(0, ...rows.map(row => row.w));
+  const CW = Math.max(W, graphWidth);
   let y = 0;
   for (const row of rows) {
     let x = (CW - row.w) / 2;
@@ -236,13 +257,56 @@ export function layoutFlow(items, deps, W, K, rowH, expand = false) {
     }
     y += row.h + K.GY;
   }
-  const H = y - K.GY;
+  if (rows.length) y -= K.GY;
   for (const edge of E) {
     edge.inlet = (edge.index - (edge.inputs - 1) / 2)
       * Math.min(14, (R.get(edge.b).w - 24) / Math.max(1, edge.inputs - 1));
   }
+  const separateStacks = [...stacks.keys()].filter(id => !connected.has(id));
+  for (const id of separateStacks) {
+    if (R.size) y += K.GY;
+    R.set(id, { x: (CW - K.SW) / 2, y, w: K.SW, h: K.SH, o: 1 });
+    y += K.SH;
+  }
+  const independent = items.filter(({ id }) => !folded.has(id) && !connected.has(id));
+  if (independent.length) {
+    if (R.size) y += K.GY + 4;
+    const idealWidth = W < 420 ? K.NW : 178;
+    const columns = Math.max(1, Math.min(6, independent.length, Math.floor((W + K.GX) / (idealWidth + K.GX))));
+    const gaps = (columns - 1) * K.GX;
+    const w = Math.max(K.NW, Math.min(K.MAXW, Math.floor((W - gaps) / columns)));
+    const x0 = (CW - columns * w - gaps) / 2;
+    for (let i = 0; i < independent.length; i += columns) {
+      let rowHeight = 0;
+      for (const [col, { id }] of independent.slice(i, i + columns).entries()) {
+        const h = cardHeight(id, w);
+        R.set(id, { x: x0 + col * (w + K.GX), y, w, h, o: 1 });
+        rowHeight = Math.max(rowHeight, h);
+      }
+      y += rowHeight + K.GX;
+    }
+    y -= K.GX;
+  }
+  const visible = [...R.values()];
   for (const [id, key] of folded) R.set(id, { ...R.get(key), o: 0 });
-  return { R, E, H, CW, stacks, canFold, B: { x0: ox, x1: ox + cross, y0: 0, y1: H } };
+  const B = {
+    x0: visible.length ? Math.min((CW - graphWidth) / 2, ...visible.map(r => r.x)) : 0,
+    x1: visible.length ? Math.max((CW + graphWidth) / 2, ...visible.map(r => r.x + r.w)) : 0,
+    y0: 0, y1: y,
+  };
+  return { R, E, H: y, CW, stacks, canFold, B };
+}
+
+/** フローの先頭を等倍で開く。「全体を表示」を選んだときだけ収まる倍率を求める。 */
+export function flowViewport(bounds, width, height, minZoom, fit = false) {
+  const contentWidth = bounds.x1 - bounds.x0, contentHeight = bounds.y1 - bounds.y0;
+  if (fit && (contentWidth <= 0 || contentHeight <= 0)) return { x: 0, y: 0, z: 1 };
+  const z = fit ? Math.max(minZoom, Math.min(1, width / contentWidth, height / contentHeight)) : 1;
+  return {
+    x: (width - (bounds.x0 + bounds.x1) * z) / 2,
+    y: z < 1 ? Math.max(0, (height - contentHeight * z) / 2) : 0,
+    z,
+  };
 }
 
 /** 成果物の 1 件を、名前と場所に分ける（ファイルのリンク .file-where と同じ分け方） */

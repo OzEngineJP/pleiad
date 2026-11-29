@@ -12,8 +12,8 @@ import { t } from './i18n.mjs';
 import { reducedMotion, solveSpring, springPreset } from './motion.mjs';
 import { expandIcon, collapseIcon, linkIcon, chevRightIcon, moreIcon } from './icons.mjs';
 import {
-  isFlowGraph, materialize, normalizeAfter, reaches, kindOf, leaves, changesFor,
-  layoutList, layoutFlow, linkParts, linkInput, afterMap,
+  isFlowGraph, hasFlowDependencies, materialize, normalizeAfter, reaches, kindOf, leaves, changesFor,
+  layoutList, layoutFlow, flowViewport, linkParts, linkInput, afterMap,
 } from './session-todo-model.mjs';
 
 /* ---- 動き: web/motion.mjs のばね（smooth・snappy）を 0→1 の進みにして、1 本の rAF で回す ---- */
@@ -158,7 +158,7 @@ export function createSessionTodo(o) {
   root.dataset.mode = 'view';
 
   /* ---- 状態 ---- */
-  const S = { session: null, rev: -1, items: [], flow: false, view: 'auto', expand: false, L: null, loading: 0 };
+  const S = { session: null, rev: -1, items: [], hasDependencies: false, autoFlow: false, view: 'auto', expand: false, L: null, loading: 0 };
   let conversationId = null, conversationRev = -1, conversationStats = { done: 0, n: 0 }, boardActive = false;
   const listScope = key => key?.startsWith('list:');
   const nativeCall = (verb, key, args = {}) => listScope(key)
@@ -189,8 +189,8 @@ export function createSessionTodo(o) {
   let mapBox = null, mapOn = false;
 
   const byId = (id) => S.items.find((i) => i.id === id);
-  const flowView = () => S.items.length > 0 && (S.view === 'auto' ? S.flow : S.view === 'flow');
-  const deps = () => materialize(S.items, S.flow);
+  const flowView = () => S.items.length > 0 && (S.view === 'auto' ? S.autoFlow : S.view === 'flow');
+  const deps = () => materialize(S.items, S.hasDependencies);
   const depsOf = (id) => deps().get(id) ?? [];
   const MB = () => (flowView() ? (mapOn ? Math.max(K().MB, K().MAPH + 12) : K().MB) : 0);
 
@@ -254,7 +254,7 @@ export function createSessionTodo(o) {
   const layout = (W, flow) => {
     const height = (it, width) => itemHeight(it, width, flow);
     if (flow) return layoutFlow(S.items, afterMap(S.items), W, K(), height, S.expand);
-    return layoutList(S.items, W, height, gapNow(), S.flow ? deps() : undefined);
+    return layoutList(S.items, W, height, gapNow(), S.hasDependencies ? deps() : undefined);
   };
   function setRect(node, r) {
     node._r = r;
@@ -307,22 +307,15 @@ export function createSessionTodo(o) {
     const [xl, xh] = rng(OX + B.x0 * z, OX + B.x1 * z, MX, vp.w - MX), [yl, yh] = rng(OY + B.y0 * z, OY + bottom * z, OY, vp.h - MB());
     return { x: clamp(v.x, xl, xh), y: clamp(v.y, yl, yh), z };
   }
-  function fitV(vp) {
-    const B = S.L.B, bw = B.x1 - B.x0, bh = B.y1 - B.y0, aw = vp.w - 2 * MX, ah = vp.h - OY - MB();
-    if (bw <= 0 || bh <= 0) return { x: 0, y: 0, z: 1 };
-    const z = clamp(Math.min(aw / bw, ah / bh), ZMIN, 1);
-    return { x: MX + (aw - bw * z) / 2 - OX - B.x0 * z, y: z < 1 ? Math.max(0, (ah - bh * z) / 2) : 0, z };
-  }
-  function homeV(vp) {
-    const B = S.L.B;
-    if (B.x1 - B.x0 <= vp.w - 2 * MX + 0.5 && B.y1 - B.y0 <= vp.h - OY - MB() + 0.5) return { x: 0, y: 0, z: 1 };
-    const it = S.items.find((i) => i.status === 'doing'), r = it && S.L.R.get(it.id);
-    return clampV({ x: vp.w / 2 - OX - (r ? r.x + r.w / 2 : (B.x0 + B.x1) / 2), y: r ? (vp.h - MB()) / 2 - OY - (r.y + r.h / 2) : 0, z: 1 }, vp);
+  function viewportV(vp, fit = false) {
+    const target = flowViewport(S.L.B, vp.w - 2 * MX, vp.h - OY - MB(), ZMIN, fit);
+    target.x += MX - OX;
+    return fit ? target : clampV(target, vp);
   }
   function targetV(vp, base) {
     if (!flowView()) return { x: 0, y: 0, z: 1 };
-    if (V.mode === 'fit' || (V.mode === 'home' && isMax)) return fitV(vp);
-    if (V.mode === 'home') return homeV(vp);
+    if (V.mode === 'fit') return viewportV(vp, true);
+    if (V.mode === 'home') return viewportV(vp);
     return clampV(base, vp);
   }
   function reflowV({ view: base, layout: from, width, height }, to) {
@@ -361,7 +354,7 @@ export function createSessionTodo(o) {
   const zoomAt = (b, px, py, z1) => { z1 = clamp(z1, ZMIN, ZMAX); const cx = (px - OX - b.x) / b.z, cy = (py - OY - b.y) / b.z; return { x: px - OX - cx * z1, y: py - OY - cy * z1, z: z1 }; };
   function zoomBy(f) { const vp = liveVp(), b = Vgoal || V; animV(clampV(zoomAt(b, vp.w / 2, (vp.h - MB()) / 2, b.z * f), vp), spr().snappy, 'user'); }
   function panBy(dx, dy) { const b = Vgoal || V; animV(clampV({ x: b.x + dx, y: b.y + dy, z: b.z }, liveVp()), spr().snappy, 'user'); }
-  function fitNow() { animV(fitV(liveVp()), spr().smooth, 'fit'); }
+  function fitNow() { animV(viewportV(liveVp(), true), spr().smooth, 'fit'); }
   zIn.onclick = () => { if (zIn.getAttribute('aria-disabled') !== 'true') zoomBy(1.25); };
   zOut.onclick = () => { if (zOut.getAttribute('aria-disabled') !== 'true') zoomBy(0.8); };
   zFit.onclick = fitNow;
@@ -497,7 +490,7 @@ export function createSessionTodo(o) {
       }
       else { body.removeAttribute('tabindex'); body.removeAttribute('role'); body.removeAttribute('aria-label'); }
     }
-    root.dataset.drag = !S.flow && !fv ? 'on' : 'off';
+    root.dataset.drag = !S.hasDependencies && !fv ? 'on' : 'off';
     root.style.setProperty('--td-mb', `${MB()}px`);
     const W = canvasW();
     if (W <= 0) return;
@@ -588,7 +581,7 @@ export function createSessionTodo(o) {
     } else apply(false);
   }
   function paint(it) {
-    const node = els.get(it.id), p = node._p, kind = kindOf(it, S.flow);
+    const node = els.get(it.id), p = node._p, kind = kindOf(it, S.hasDependencies);
     if (node.dataset.kind !== kind) {
       node.classList.toggle('just', kind === 'done' && !!node.dataset.kind);
       node.dataset.kind = kind; p.mark.innerHTML = markSvg(kind);
@@ -647,7 +640,8 @@ export function createSessionTodo(o) {
     S.rev = rev;
     if (S.session === conversationId) updateConversationStats(S.items, rev);
     if (!S.items.length) S.view = 'auto';
-    S.flow = isFlowGraph(S.items);
+    S.hasDependencies = hasFlowDependencies(S.items);
+    S.autoFlow = isFlowGraph(S.items);
     for (const id of [...badges.keys()]) if (!byId(id)) badges.delete(id);
     for (const id of [...unseen]) if (!byId(id)) unseen.delete(id);
   }
@@ -691,7 +685,7 @@ export function createSessionTodo(o) {
   async function setStatus(it, status) { await send('todos.update', { items: [{ id: it.id, status }] }, [it.id]); refresh(); }
   async function renameItem(it, text) { await send('todos.update', { items: [{ id: it.id, text }] }, [it.id]); refresh(true, spr().snappy); }
   async function addItem(text) {
-    const after = S.flow ? leaves(S.items, afterMap(S.items)) : undefined;
+    const after = S.hasDependencies ? leaves(S.items, afterMap(S.items)) : undefined;
     await send('todos.add', { items: [{ text, ...(after ? { after } : {}) }] });
     refresh(true, spr().snappy);
   }
@@ -706,7 +700,7 @@ export function createSessionTodo(o) {
     // 消す項目を待っていた項目は、消す項目が待っていた項目を待つようにつなぎ直す。
     // つなぎ直しは押した時の並びで決め、消すのと同じ 1 回の todos.remove（同じ会話・同じ版）で送る
     let items;
-    if (S.flow) {
+    if (S.hasDependencies) {
       const d = deps(), rest = S.items.filter((x) => x.id !== it.id), next = new Map();
       for (const x of rest) { const own = d.get(x.id) ?? []; next.set(x.id, own.includes(it.id) ? [...new Set([...own.filter((y) => y !== it.id), ...(d.get(it.id) ?? [])])] : own); }
       const { order, after } = normalizeAfter(rest, next);
@@ -814,7 +808,7 @@ export function createSessionTodo(o) {
     const node = e.target.closest('.td-item');
     if (!node || e.button) return;
     if (flowView()) { if (edit && e.target.closest('.td-port')) startLink(e, node); return; }
-    if (!edit || S.flow) return;
+    if (!edit || S.hasDependencies) return;
     if (!e.target.closest('.td-grip') && (e.pointerType !== 'mouse' || e.target.closest('button,input'))) return;
     const it = byId(node.dataset.id), y0 = e.clientY, r0 = { ...node._r }, start = S.items.map((x) => x.id);
     let moved = false;
@@ -910,7 +904,7 @@ export function createSessionTodo(o) {
       li(m, t('todo.menu.rename'), () => { closeMenu(); startRename(cur); });
       li(m, t('todo.menu.deps'), sub);
       li(m, t('todo.menu.links'), () => { const p = els.get(cur.id)._p; closeMenu(); openLinks(cur, cur.links.length ? p.badge : p.more); });
-      if (!S.flow && !flowView()) {
+      if (!S.hasDependencies && !flowView()) {
         const i = S.items.findIndex((x) => x.id === cur.id);
         li(m, t('todo.menu.up'), () => { closeMenu(); moveTo(cur, S.items[i - 1].id); }, { off: i === 0 });
         li(m, t('todo.menu.down'), () => { closeMenu(); moveTo(cur, S.items[i + 2]?.id ?? null); }, { off: i === S.items.length - 1 });
@@ -1228,7 +1222,7 @@ export function createSessionTodo(o) {
     if (rename) rename(false);
     if (edit) setEdit(false, false, false);
     badges.clear(); unseen.clear(); expandedText = null; flowCamera = null;
-    S.items = []; S.rev = -1; S.flow = false; S.view = 'auto'; S.expand = false; S.L = null;
+    S.items = []; S.rev = -1; S.hasDependencies = S.autoFlow = false; S.view = 'auto'; S.expand = false; S.L = null;
     for (const node of els.values()) node.remove();
     els.clear();
     for (const p of edgeEls.values()) p.remove();

@@ -254,8 +254,8 @@ try {
   assert.equal(await panel(mobileDark).getAttribute('data-view'), 'flow');
   const firstBox = await first.boundingBox();
   const secondBox = await second.boundingBox();
-  assert.equal(firstBox.x, secondBox.x);
-  assert.ok(firstBox.y < secondBox.y);
+  assert.equal(firstBox.y, secondBox.y);
+  assert.ok(firstBox.x < secondBox.x);
   assert.equal(await panel(mobileDark).locator('.td-edge').count(), 0);
   const { items: independent } = await invoke('todos.list', {});
   assert.deepEqual(independent.map(item => item.after), [[], []]);
