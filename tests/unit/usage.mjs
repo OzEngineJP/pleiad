@@ -111,7 +111,7 @@ async function japaneseCases(t) {
     { id: 'fake', label: 'Fake' },
   ];
   const quotaOf = b => b.usage ? shared.refresh(b.id, () => { fetched[b.id] = (fetched[b.id] ?? 0) + 1; return b.usage(); }) : { windows: [], message: '未対応' };
-  const deps = { list: () => agents, get: id => agents.find(b => b.id === id) ?? null, read: quotaOf };
+  const deps = { list: () => agents, get: id => agents.find(b => b.id === id) ?? null, read: quotaOf, latest: b => shared.get(b.id) };
   const all = await agentUsage(deps);
   assert.deepEqual(all.backends.map(b => b.backend), ['claude', 'codex']);
   const claude = all.backends[0];
@@ -143,6 +143,28 @@ async function japaneseCases(t) {
   assert.equal(compactQuota({ windows: [usageWindow('5時間', 90, 1000, 300)] }, 2000).windows[0].usedPercent, null);
   assert.equal(compactQuota({ windows: [usageWindow('5時間', 90, 3000, 300)] }, 2000).windows[0].usedPercent, 90);
   t.ok('ply_usage は backend 指定・不明名を扱い、画面と同じキャッシュを共有する', true);
+
+  const nextQuota = Promise.withResolvers();
+  now += 61_000;
+  let refreshed = 0;
+  const background = { ...deps, backend: 'claude', read: b => shared.refresh(b.id, () => {
+    refreshed++;
+    return nextQuota.promise;
+  }) };
+  const replies = [];
+  const requests = [agentUsage(background), agentUsage(background)].map(p => p.then(result => replies.push(result)));
+  await new Promise(resolve => setImmediate(resolve));
+  try {
+    assert.equal(replies.length, 2, '取得中でも前回値をすぐ返す');
+    assert.equal(replies[0].backends[0].checkedAt, claude.checkedAt);
+    assert.equal(refreshed, 1, '取り直しは共有する');
+  } finally {
+    nextQuota.resolve(await agents[0].usage());
+    await Promise.all(requests);
+    await background.read(agents[0]);
+  }
+  assert.notEqual((await agentUsage(background)).backends[0].checkedAt, claude.checkedAt);
+  t.ok('ply_usage は期限を過ぎたキャッシュも先に返し、裏で一度だけ取り直す', true);
 
   // 短い間隔の上限で止まっている枠（Issue #111）。日次・週次の率とは別に held で返し、画面は 0% の枠の上に一行出す
   const heldUntil = new Date(Date.now() + 3 * 60_000).toISOString();
