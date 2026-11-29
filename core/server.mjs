@@ -153,7 +153,7 @@ import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
 import { createRemoteHost } from './remote/connector.mjs';
-import { createTaskLinkHandler } from './remote/task-links.mjs';
+import { cloudTaskLinkAccess, createTaskLinkHandler } from './remote/task-links.mjs';
 import { createAgentPort } from './remote/agent-port.mjs';
 import { viewAnswer, viewInstructions, pickDescendants } from './remote/agent-view.mjs';
 import { streamMessages } from '../web/stream-messages.mjs';
@@ -944,12 +944,23 @@ const remoteAgentPort = createAgentPort({
 });
 // remote の状態の便りは、emitGlobal が使う定義を初期化し終えた announce() から送る。
 let remoteEmitReady = false;
+// クラウドのホスト（AGENT_HOST_KIND=cloud）の起動の情報。Plus にはログインせず、ランナーが渡した利用者・ワークスペース・資格情報で動く
+const cloudRuntime = {
+  uid: BOOT_ENV.PLEIAD_CLOUD_UID,
+  tenantId: BOOT_ENV.PLEIAD_CLOUD_TENANT_ID,
+  cloudHostId: BOOT_ENV.PLEIAD_CLOUD_HOST_ID,
+  generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION),
+  token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
+};
 const taskLinks = createTaskLinkHandler({
   create: (args, scope) => createSession(args, browserWorkspaceKey(scope)), lookup: conversationForCreation,
   read: store.get, list: store.getAll,
   save: (id, status) => store.setSessionData(id, 'taskLinkStatus', status, { durable: true }),
   request: (...args) => plusSession.client.request(...args),
-  identity: ({ uid, hostId }) => plusSession.snapshot().uid === uid && plusHost.host()?.hostId === hostId,
+  // クラウドのホストは PC として登録されない。この起動の利用者・ワークスペースと、自分の中継の id で確かめる（ADR 0378）
+  ...managedBackendIds
+    ? { access: cloudTaskLinkAccess(cloudRuntime, () => remote.hostInfo()?.hostId) }
+    : { identity: ({ uid, hostId }) => plusSession.snapshot().uid === uid && plusHost.host()?.hostId === hostId },
 });
 const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, token: TOKEN, appVersion: APP_VERSION,
   taskLink: taskLinks.handle,
@@ -9581,12 +9592,7 @@ function makeBotHost() {
 // codex（バックグラウンド端末）が使う
 const pleiadAgentPlus = createPlusModelConnection({
   apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
-  runtime: {
-    tenantId: BOOT_ENV.PLEIAD_CLOUD_TENANT_ID,
-    cloudHostId: BOOT_ENV.PLEIAD_CLOUD_HOST_ID,
-    generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION),
-    token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
-  },
+  runtime: cloudRuntime,
 });
 for (const b of listBackends()) {
   b.attachHost?.({

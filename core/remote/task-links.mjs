@@ -1,11 +1,35 @@
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const runtimeToken = /^[A-Za-z0-9_-]{43}$/;
 export const TASK_LINK_PATH = '/_remote/task-link';
 
-export function createTaskLinkHandler({ create, lookup, read, save, list, request, identity }) {
+/**
+ * A cloud host has no Plus sign-in. The runner gives this start its user, workspace, and runtime credential.
+ * The host serves only that user and workspace, and only through its own relay identity.
+ * Without a complete configuration it refuses every link.
+ */
+export function cloudTaskLinkAccess({ uid, tenantId, cloudHostId, generation, token }, relayHostId) {
+  const ready = typeof uid === 'string' && uid.length > 0 && uuid.test(tenantId ?? '') && uuid.test(cloudHostId ?? '') &&
+    Number.isSafeInteger(generation) && generation > 0 && runtimeToken.test(token ?? '');
+  return {
+    identity: (link) => {
+      const hostId = ready ? relayHostId() : null;
+      return ready && typeof hostId === 'string' && hostId.length > 0 &&
+        link?.uid === uid && link.tenantId === tenantId && link.hostId === hostId;
+    },
+    ticket: (request, link) => request('POST', '/v1/cloud-runtime/task-link-tickets', {
+      auth: false, redirect: 'error', headers: { authorization: 'Bearer ' + token },
+      body: { tenantId: link.tenantId, requestId: link.requestId, hostId: link.hostId, cloudHostId, generation },
+    }),
+  };
+}
+
+export function createTaskLinkHandler({ create, lookup, read, save, list, request, identity, access }) {
+  if (access) identity = access.identity;
   const pending = new Map();
   const delivered = new Map();
   const path = (link) => '/v1/task-links/' + link.tenantId + '/' + link.requestId;
-  const ticket = (link) => request('POST', path(link) + '/ticket', { body: { hostId: link.hostId } });
+  const ticket = access ? (link) => access.ticket(request, link)
+    : (link) => request('POST', path(link) + '/ticket', { body: { hostId: link.hostId } });
 
   async function publish(sessionId) {
     if (pending.has(sessionId)) return pending.get(sessionId);

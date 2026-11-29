@@ -227,9 +227,12 @@ try {
       const response403 = [];
       page.on('response', response => { if (response.status() === 403 && response.url().includes('__pleiad_remote=')) response403.push(response.url()); });
       const issued = new Map();
+      // While set, the shell cannot reconnect. This holds a host in reconnection.
+      let ticketGate = null;
       await page.exposeFunction('challenge', (hostId, publicKey) =>
         ticketRequest('/challenge', { purpose: 'device', publicKey, hostId }));
       await page.exposeFunction('tickets', async (hostId, challengeId, proof, origin, wrongOrigin, tenantId) => {
+        await ticketGate?.promise;
         assert.equal(origin, shellOrigin);
         const issuedTickets = await ticketRequest('', { challengeId, proof });
         const claims = claimsOf(issuedTickets.admission);
@@ -626,6 +629,43 @@ try {
       assert.equal((await desk.pc.cmd('remoteStatus')).pairing.requests.length, 0);
       scenarios.push('reconnect with a fresh ticket and the same key');
 
+      // A deploy: the host connection drops, and the updated worker forgets the view's route while the
+      // shell is still reconnecting. The view must not read the drop as a passing token check.
+      const authCheck = () => view.locator('html').evaluate(async () => {
+        try { return (await fetch('/auth-check', { method: 'HEAD', cache: 'no-store' })).status; } catch { return 0; }
+      });
+      const deskLoader = page.frameLocator('#desk').locator('html');
+      const beforeDrop = await view.locator('html').evaluate(() => location.href);
+      ticketGate = Promise.withResolvers();
+      authz.handle.closeTag('k:' + hostIdFor(Buffer.from(claims.devicePub, 'base64url')), 1013, 'deploy');
+      await until(async () => await authCheck() === 503, 'held route reports the host as away');
+      // Keep the view's own socket retries from asking again after reconnection. The request made
+      // while reconnecting must be enough. The view document, and this patch, end with the rebind.
+      await view.locator('html').evaluate(() => {
+        const post = ServiceWorker.prototype.postMessage;
+        ServiceWorker.prototype.postMessage = function (data, ...rest) {
+          if (data?.type !== 'ws') return post.call(this, data, ...rest);
+        };
+      });
+      await deskLoader.evaluate(async () => {
+        const worker = (await navigator.serviceWorker.ready).active;
+        const streams = new MessageChannel();
+        const reply = new MessageChannel();
+        await new Promise(resolve => {
+          reply.port1.onmessage = resolve;
+          worker.postMessage({ type: 'bind', host: 'restarted-worker' }, [streams.port2, reply.port2]);
+        });
+      });
+      assert.equal(await authCheck(), 503, 'a lost route reports the host as away and asks for recovery');
+      ticketGate.resolve();
+      ticketGate = null;
+      await state(desk.name, 'ready', 3);
+      await until(async () => await view.locator('html').evaluate(() => location.href).catch(() => beforeDrop) !== beforeDrop,
+        'loader binds the view again after reconnection');
+      await view.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 });
+      await until(async () => await authCheck() === 204, 'rebound view reaches the host');
+      scenarios.push('recovery requested while reconnecting after the worker lost the route');
+
       const atRevocation = issued.get(desk.hostId).length;
       await desk.pc.cmd('remoteRevoke', { id: desk.deviceId });
       await state(desk.name, 'stopped');
@@ -633,7 +673,7 @@ try {
       assert.equal(issued.get(desk.hostId).length, atRevocation);
       const loaderFrame = page.frameLocator('#desk').locator('html');
       await until(async () => (await loaderFrame.evaluate(bundleCacheNames)).length === 0, 'revoked host cache removed');
-      assert.ok([403, 502].includes(await view.locator('html').evaluate(async () => (await fetch('/auth-check')).status)));
+      assert.ok([403, 502, 503].includes(await view.locator('html').evaluate(async () => (await fetch('/auth-check')).status)));
       assert.equal((await second.locator('html').evaluate(async () => (await fetch('/auth-check')).status)), 204);
       assert.deepEqual(await second.locator('html').evaluate(bundleCacheNames), cloudCaches);
       assert.ok((await desk.pc.cmd('remoteStatus')).revoked.some(device => device.key === claims.devicePub && device.platform === 'browser'));

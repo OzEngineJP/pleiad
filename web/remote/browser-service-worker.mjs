@@ -10,8 +10,15 @@ const bootstrap = new Set([
   '/_pleiad-remote/browser-recover.mjs', '/_pleiad-remote/browser-static-bundle.mjs',
 ]);
 const denied = () => new Response('Host view is unavailable', { status: 403 });
+// A bound view whose route is not live. 503 tells the page that the host is away, not that its token failed.
+const disconnected = () => new Response('Host view is disconnected',
+  { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '1' } });
+// The document asks the verified loader to issue a new single-use grant. It grants no access itself.
+const recoverDocument = () => new Response('<!doctype html><script type="module" src="/_pleiad-remote/browser-recover.mjs"></script>',
+  { headers: { 'content-type': 'text/html', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
 const entry = path => path === '/' || path === '/index.html';
 const liveRoute = route => bindings.get(route.id) === route && route.ready;
+const embeddedView = client => Boolean(client) && new URL(client.url).searchParams.has(TAB_PARAM);
 
 function removeRoute(route) {
   bindings.delete(route.id);
@@ -20,9 +27,23 @@ function removeRoute(route) {
   for (const [id, view] of bound) if (view.route === route) bound.delete(id);
 }
 
+// Only for a view whose route this worker no longer holds (it restarted after an update, or the loader
+// bound again). The loader binds again when the host is ready. A held route returns with the host.
+const lost = route => !route || bindings.get(route.id) !== route;
+
 function requestRecovery(client) {
-  if (client && new URL(client.url).searchParams.has(TAB_PARAM)) client.postMessage({ type: 'pleiad:recover' });
+  if (embeddedView(client)) client.postMessage({ type: 'pleiad:recover' });
 }
+
+async function unbound(clientId) {
+  const client = clientId ? await self.clients.get(clientId) : null;
+  if (!embeddedView(client)) return denied();
+  requestRecovery(client);
+  return disconnected();
+}
+
+// A navigation cannot receive a message yet. Its document asks the loader instead.
+const notLive = source => source.mode === 'navigate' ? recoverDocument() : disconnected();
 
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
@@ -66,7 +87,7 @@ self.addEventListener('message', event => {
     const route = bound.get(source.id)?.route;
     if (route && liveRoute(route)) route.port.postMessage(event.data, [port]);
     else {
-      requestRecovery(source);
+      if (lost(route)) requestRecovery(source);
       port.postMessage({ type: 'reset', reason: 'host view disconnected' });
       port.close();
     }
@@ -143,7 +164,7 @@ async function serve(view, previous, source, url) {
   const { route } = view;
   const navigation = source.mode === 'navigate' && entry(url.pathname);
   if (navigation && route.host && route.workspace && source.method === 'GET' && !source.headers.has('range')) {
-    if (!liveRoute(route)) return denied();
+    if (!liveRoute(route)) return notLive(source);
     view.checking = checkBundle({
       host: route.host, workspace: route.workspace, previous,
       isActive: () => liveRoute(route),
@@ -153,10 +174,10 @@ async function serve(view, previous, source, url) {
     view.bundle = await view.checking;
     view.checking = null;
   }
-  if (!liveRoute(route)) return denied();
+  if (!liveRoute(route)) return notLive(source);
   if (!source.headers.has('range') && (navigation || !url.search && staticAssetPath(url.pathname))) {
     const bundle = view.bundle ?? await view.checking;
-    if (!liveRoute(route)) return denied();
+    if (!liveRoute(route)) return notLive(source);
     const file = bundle?.files.get(navigation ? '/index.html' : url.pathname);
     if (file) {
       const headers = { 'content-type': file.type, 'content-length': file.body.length,
@@ -190,17 +211,18 @@ self.addEventListener('fetch', event => {
     }
     // Firefox can omit both old client IDs on iframe reload. Ask the verified
     // loader to issue a new single-use grant. This document grants no access.
-    if (!route && marker && event.request.destination === 'iframe') {
-      event.respondWith(new Response('<!doctype html><script type="module" src="/_pleiad-remote/browser-recover.mjs"></script>',
-        { headers: { 'content-type': 'text/html', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } }));
+    // A route the loader has replaced needs the same new grant.
+    if (lost(route) && marker && event.request.destination === 'iframe') {
+      event.respondWith(recoverDocument());
       return;
     }
   }
   const route = view?.route;
-  if (!route || bindings.get(route.id) !== route || !['GET', 'HEAD'].includes(event.request.method)) {
-    if (!route && event.clientId && event.request.mode !== 'navigate') {
-      event.waitUntil(self.clients.get(event.clientId).then(requestRecovery));
-    }
+  if (lost(route)) {
+    event.respondWith(event.request.mode === 'navigate' ? denied() : unbound(event.clientId));
+    return;
+  }
+  if (!['GET', 'HEAD'].includes(event.request.method)) {
     event.respondWith(denied());
     return;
   }
