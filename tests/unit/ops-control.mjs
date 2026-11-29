@@ -16,6 +16,7 @@ import { open } from '../lib/ws-client.mjs';
 import { controlFilePath, removeControlFile, writeControlFile, CONTROL_VERSION } from '../../core/control-file.mjs';
 import { registry } from '../../core/ops/index.mjs';
 import { HUMAN_ONLY_COMMANDS, HUMAN_ONLY_SETTINGS } from '../../core/ops/policy.mjs';
+import { main as runCli } from '../../bin/pleiad.mjs';
 
 export const name = 'ops-control';
 export const title = '操作の一覧をサーバー越しに: control.json・HTTP の認証・会話への束縛・権限の配線・記録・伏せ字';
@@ -217,6 +218,27 @@ export default async function (t) {
     const ofFive = (o) => o.risk === 'human-only' || HUMAN_ONLY_COMMANDS.has(registry.get(o.id)?.legacyCommand);
     t.ok('5 つ（承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリング）に当たる操作は、どの agent の一覧にも無い', !boundOps.some(ofFive) && !listedOps.some(ofFive));
     const callCode = async (op, args = {}) => JSON.parse((await api(bound(bypass), 'POST', '/mcp/control', { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'call_op', arguments: { op, args } } })).body.result.content[0].text).code;
+    const profileOp = '/api/ops/app.cpuProfile';
+    t.ok('CPU プロファイルの上限は 300 秒', (await api(cli, 'POST', profileOp, { seconds: 301 })).body.code === 'INVALID');
+    const profileStart = await api(bound(bypass), 'POST', '/mcp/control', { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'call_op', arguments: { op: 'app.cpuProfile', args: { seconds: 1 } } } });
+    const { profileId, state } = JSON.parse(profileStart.body.result.content[0].text);
+    t.ok('ply_control から CPU プロファイルを開始できる', state === 'running' && typeof profileId === 'string');
+    let profileResult;
+    for (let i = 0; i < 100; i++) {
+      profileResult = (await api(cli, 'POST', profileOp, { profileId })).body.result;
+      if (profileResult?.state !== 'running') break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    let cliOutput = '';
+    const cliExit = await runCli(['app', 'cpu-profile', '--profile-id', profileId, '--json'], {
+      env: { AGENT_HOST_DATA: dataDir },
+      stdout: { write: (text) => { cliOutput += text; } },
+      stderr: { write: (text) => t.note(text) },
+    });
+    t.ok('pleiad app cpu-profile で同じ CPU プロファイルを取得できる',
+      cliExit === 0 && JSON.parse(cliOutput).profileId === profileId && profileResult?.state === 'completed'
+      && path.dirname(profileResult.path) === path.join(dataDir, 'diagnostics', 'cpu-profiles')
+      && !cliOutput.includes(MARKER), cliOutput);
     t.ok('5 つのコマンドの名前で call_op を呼んでも NOT_FOUND（setMode・resolvePermission・claudeAccounts・remoteDevices・compatEndpointDefault・setRemoteSettings・compatEndpointSave）',
       (await Promise.all(['setMode', 'resolvePermission', 'claudeAccounts', 'remoteDevices', 'compatEndpointDefault', 'setRemoteSettings', 'compatEndpointSave'].map((n) => callCode(n)))).every((code) => code === 'NOT_FOUND'));
     // ---- 画面の中だけ（ui-internal）から移した操作（ADR 0105）

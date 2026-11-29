@@ -1,6 +1,13 @@
 // app.*: Pleiad 全体の状態とデスクトップの更新・再起動。
 import { z } from 'zod';
-import { defineOp } from './registry.mjs';
+import { createCpuProfiler, DEFAULT_PROFILE_SECONDS, MAX_PROFILE_SECONDS } from '../cpu-profile.mjs';
+import { agentT } from '../i18n.mjs';
+import { dataDir } from '../store.mjs';
+import { defineOp, OpError } from './registry.mjs';
+
+const cpuProfiler = createCpuProfiler(dataDir);
+const profileId = z.uuid().describe('agent:ops.app.cpuProfile.profileId');
+const profileFrame = z.object({ functionName: z.string(), location: z.string().nullable(), caller: z.string().optional(), selfMs: z.number() });
 
 const requestId = z.uuid().describe('agent:ops.app.lifecycle.requestId');
 const targetVersion = z.string().min(1).max(64).describe('agent:ops.app.lifecycle.targetVersion');
@@ -113,6 +120,41 @@ export const appOps = [
     surfaces: { ui: true, mcp: false, cli: false },
     hostScreenOnly: true,
     handler: (ctx) => ctx.app.cliSetup(),
+  }),
+
+  defineOp({
+    id: 'app.cpuProfile',
+    summary: 'agent:ops.app.cpuProfile.summary',
+    risk: 'write',
+    riskReason: 'Starts a time-bounded diagnostic with small host overhead and keeps only three profiles containing execution samples and source locations',
+    input: z.object({
+      seconds: z.number().min(1).max(MAX_PROFILE_SECONDS).optional().describe('agent:ops.app.cpuProfile.seconds'),
+      profileId: profileId.optional(),
+    }),
+    output: z.discriminatedUnion('state', [
+      z.object({ profileId, state: z.enum(['running', 'failed']) }),
+      z.object({
+        profileId, state: z.literal('completed'), path: z.string(),
+        summary: z.object({
+          startedAt: z.iso.datetime(), durationMs: z.number(),
+          topSelf: z.array(profileFrame), likelySync: z.array(profileFrame),
+          stalls: z.array(z.object({ at: z.iso.datetime(), ms: z.number() })),
+        }),
+      }),
+    ]),
+    surfaces: surfaces('cpu-profile'),
+    handler: (ctx, { seconds, profileId }) => {
+      const error = (code, key) => new OpError(code, agentT(ctx.locale, key));
+      if (profileId !== undefined) {
+        if (seconds !== undefined) throw error('INVALID', 'ops.app.cpuProfile.chooseInput');
+        const result = cpuProfiler.get(profileId);
+        if (!result) throw error('NOT_FOUND', 'ops.app.cpuProfile.unknown');
+        return result;
+      }
+      const result = cpuProfiler.start(seconds ?? DEFAULT_PROFILE_SECONDS);
+      if (!result) throw error('CPU_PROFILE_BUSY', 'ops.app.cpuProfile.busy');
+      return result;
+    },
   }),
 
   defineOp({

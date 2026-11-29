@@ -279,6 +279,26 @@
       "input": "25c7d85c859a"
     },
     {
+      "id": "app.cpuProfile",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": false,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "app",
+            "cpu-profile"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "dc910172aaa4"
+    },
+    {
       "id": "app.reportSlow",
       "risk": "write",
       "riskOf": false,
@@ -6549,6 +6569,11 @@
     {
       "id": "apiKeys.list",
       "path": "apikeys list",
+      "positional": []
+    },
+    {
+      "id": "app.cpuProfile",
+      "path": "app cpu-profile",
       "positional": []
     },
     {

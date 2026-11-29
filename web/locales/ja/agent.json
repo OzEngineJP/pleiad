@@ -856,6 +856,14 @@
       "cliSetup": {
         "summary": "外の AI から pleiad mcp を起動する設定（MCP の設定の JSON と claude mcp add のコマンド）を返す。"
       },
+      "cpuProfile": {
+        "summary": "ホストの CPU プロファイル採取を開始するか、採取 ID で結果を取得する。採取中はホストの負荷が少し増える。",
+        "seconds": "採取する秒数。1〜300 秒、既定 60 秒。",
+        "profileId": "結果を取得する採取 ID。秒数と同時には指定しない。",
+        "chooseInput": "採取 ID または秒数のどちらか一方を指定してください。",
+        "unknown": "この採取 ID の結果はありません。",
+        "busy": "ホストで既に CPU プロファイルを採取しています。"
+      },
       "reportSlow": {
         "summary": "画面側から見た遅い命令や送信待ちの記録をサーバーの診断ログへ追記する。",
         "entries": "記録する診断エントリの配列。",
