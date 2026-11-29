@@ -1,8 +1,10 @@
 import { cleanupTestData } from '../lib/test-env.mjs';
 import assert from 'node:assert/strict';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 export const name = 'antigravity-account-login';
@@ -98,12 +100,33 @@ export default async function run(t) {
     await fs.rm(process.env.FAKE_AGY_ACP_LOG, { force: true });
     const bound = await backend.forAccount(account);
     assert.deepEqual(await bound.accountStatus(), { hasCredential: true, label: '仕事用' });
-    const turn = await bound.runTurn({ prompt: 'hello', cwd: work, mode: 'default', emit: e => turnEvents.push(e), sessionId: 'agy-acct-turn-1' });
+    // 前の agy が保持する最古のログを消せない Windows の状態を再現する。
+    const oldLogs = Array.from({ length: 5 }, (_, i) => path.join(profile.logsDir, `agy-100000000000${i}-1-1.log`));
+    await Promise.all(oldLogs.map(file => fs.writeFile(file, '')));
+    const removeLog = fsSync.rmSync;
+    let denied = false;
+    const locked = mock.method(fsSync, 'rmSync', (file, options) => {
+      if (file === oldLogs[0]) {
+        denied = true;
+        throw Object.assign(new Error('Log is open'), { code: 'EPERM' });
+      }
+      return removeLog(file, options);
+    });
+    try {
+      await bound.runTurn({ prompt: 'hello', cwd: work, mode: 'default', emit: e => turnEvents.push(e), sessionId: 'agy-acct-turn-1' });
+    } finally {
+      locked.mock.restore();
+    }
+    assert.ok(denied && fsSync.existsSync(oldLogs[0]), 'the open log was skipped and preserved');
+    assert.ok(!fsSync.existsSync(oldLogs[1]), 'other old logs are still pruned');
     assert.ok(turnEvents.length > 0, 'the turn produced events');
     const turnMethods = await sent();
     assert.ok(turnMethods.indexOf('session/prompt') > turnMethods.indexOf('session/new'), 'prompt follows session/new');
     assert.equal(await fs.stat(keychain).catch(() => null), null, 'the keychain stand-in is still untouched after a turn');
     await bound.accountDispose();
+    acp.prepareAgyLogs(acp.agyLaunchProfile({ account }));
+    assert.ok(!fsSync.existsSync(oldLogs[0]), 'the log can be pruned after it is closed');
+    t.ok('A second account starts a turn when an earlier log cannot be deleted and prunes it later', true);
     // ---- 使用量とモデル一覧もアカウントごと: トークン（ファイル）の残りで 1 つ目と別の値になり、一覧の写しはアカウントの名前のファイル
     await fs.writeFile(path.join(account.dir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token'), JSON.stringify({ fake: true, remaining: 0.25 }));
     const usage = await bound.usage();

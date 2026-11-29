@@ -53,7 +53,14 @@ export function prepareAgyLogs(profile) {
   if (!profile?.logsDir) return;
   fs.mkdirSync(profile.logsDir, { recursive: true, mode: 0o700 });
   const names = fs.readdirSync(profile.logsDir).filter(n => /^agy-.*\.log$/.test(n) && n !== path.basename(profile.logFile)).sort();
-  for (const name of names.slice(0, Math.max(0, names.length - (KEEP_LOGS - 1)))) fs.rmSync(path.join(profile.logsDir, name), { force: true });
+  for (const name of names.slice(0, Math.max(0, names.length - (KEEP_LOGS - 1)))) {
+    try {
+      fs.rmSync(path.join(profile.logsDir, name), { force: true });
+    } catch (error) {
+      // Windows では別の agy が開いているログを消せない。次の片付けに回し、新しい起動は続ける。
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+    }
+  }
 }
 
 /**
