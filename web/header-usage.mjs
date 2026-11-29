@@ -10,11 +10,11 @@ import { dismissPopup } from './dismiss-popup.mjs';
 import { el } from './dom.mjs';
 import { createConversationSheet } from './conversation-usage.mjs';
 import { fmt, t } from './i18n.mjs';
-import { isExpired, heldTexts, heldSlotName, heldTime, heldWindowName, heldGuess, quotaFetchState, expiredText, connectionOf, connectionName, connectionLabel, renderConnections } from './usage.mjs';
+import { isExpired, isStaleUsage, heldTexts, heldSlotName, heldTime, heldWindowName, heldGuess, quotaFetchState, expiredText, connectionOf, connectionName, connectionLabel, renderConnections } from './usage.mjs';
+import { REFRESH_MS } from './usage-timing.mjs';
 
 /** これ以上の使用率は強い見た目にする（帯の札・入力欄と bot のページのアカウントの行） */
 export const HIGH = 80;
-const EVERY = 5 * 60_000;
 const DAY = 24 * 3600_000;
 
 /** 今の使用率。時刻を過ぎた枠は今の値ではないので不明（null） */
@@ -279,8 +279,10 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     svg.append(path); return svg;
   };
   // 取得そのものが失敗した（前の値を薄く出す）か、アカウントの行だけ読めずサーバーが前回の値を残した（行の staleSince）
-  const staleNote = (entry, row) => (entry?.failed || entry?.quota?.stale) && entry.quota?.checkedAt ? t('usage.header.stale', { when: fmt.relative(entry.quota.checkedAt) })
-    : row?.staleSince ? t('usage.header.stale', { when: fmt.relative(row.staleSince) }) : '';
+  const staleNote = (entry, row) => {
+    const at = row?.staleSince ?? (entry?.failed || entry?.quota?.stale ? row?.checkedAt ?? entry.quota?.checkedAt : null);
+    return isStaleUsage(at) ? t('usage.header.stale', { when: fmt.relative(at) }) : '';
+  };
   function currentRow() {
     const entry = data.get(shown.backend);
     const account = quotaOf(entry?.quota, shown.account);
@@ -598,7 +600,7 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
   function refreshVisible() {
     if (document.hidden) return;
     const visible = !pop.hidden ? ids() : shown.backend ? [shown.backend] : [];
-    const due = visible.filter(id => Date.now() - (refreshedAt.get(id) ?? 0) >= EVERY - 1000);
+    const due = visible.filter(id => Date.now() - (refreshedAt.get(id) ?? 0) >= REFRESH_MS - 1000);
     if (due.length) refresh(due);
   }
   const timer = setInterval(refreshVisible, 60_000);

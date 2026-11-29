@@ -9,9 +9,8 @@
 
 import { maskEmail } from './usage.mjs';
 
-export const REFRESH_MS = 5 * 60_000;
-/** これを超えて古い値は usage_stale（core/delegation-routing.mjs の checkCandidate）。取得間隔の 3 倍 */
-export const STALE_MS = REFRESH_MS * 3;
+import { REFRESH_MS, STALE_MS } from '../web/usage-timing.mjs';
+export { REFRESH_MS, STALE_MS };
 /** 一覧の確かめ直し（warm）を繰り返さない間隔。確かめたら、その間は同じバックエンドをもう一度確かめない */
 export const WARM_MS = 30 * 60_000;
 

@@ -93,6 +93,19 @@ async function japaneseCases(t, tmp) {
     { id: 'acct-dddddddddddd', name: '予備', configDir: registered.ok, usageLogin: true },
   ];
   let quota;
+  await check(t, 'Claude の使用量はログイン中から順に読み、途中で失敗しても残りを読む', async () => {
+    const events = [];
+    const result = await claudeUsage.readClaudeAccountsUsage({ accounts, read: async ({ configDir } = {}) => {
+      events.push(['start', configDir]);
+      await new Promise(resolve => setImmediate(resolve));
+      events.push(['end', configDir]);
+      if (configDir === registered.emptyToken) throw Object.assign(new Error('timeout'), { reason: 'timeout' });
+      return { windows: [week(7)] };
+    } });
+    assert.deepEqual(events, [undefined, ...accounts.map(a => a.configDir)].flatMap(dir => [['start', dir], ['end', dir]]));
+    assert.equal(result.accounts[1].reason, 'timeout');
+    assert.equal(result.accounts[3].windows[0].usedPercent, 7);
+  });
   await check(t, 'トークンが空・項目が無い: 汎用の「取得できません」ではなく「再ログインが必要です」（理由 no-login）', async () => {
     quota = await claudeUsage.readClaudeAccountsUsage({ accounts, loginLabel: 'ログイン中のアカウント', read });
     const [login, work, personal, spare] = quota.accounts;
@@ -167,7 +180,7 @@ async function japaneseCases(t, tmp) {
     assert.equal(headerUsage.chipState(headerUsage.quotaOf(quota, '')).kind, 'auth');
   });
 
-  await check(t, '読めなかったら前回の値を空の結果で上書きせず残し、「◯分前の値」を添える（前回が無ければ理由の文だけ）', async () => {
+  await check(t, '取得に失敗しても前回値を残し、15 分を超えたらその値の時刻と失敗を表示する', async () => {
     // 画面の「◯分前」は実際の時計で数えるので、前回の値は今の 5 分前に読んだことにする
     let now = Date.now() - 5 * MIN;
     const store = usage.createQuotaStore({ now: () => now });
@@ -189,7 +202,13 @@ async function japaneseCases(t, tmp) {
       getBackends: () => [{ id: 'codex', label: 'Codex' }], page: () => {}, isOpen: () => true });
     $('usageTab').onclick();
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
-    assert.ok($('usageCards').shown.includes(note), $('usageCards').shown);
+    const shown = $('usageCards').shown;
+    assert.match(shown, /40%/);
+    assert.ok(!shown.includes(note) && !shown.includes(failed.message), shown);
+    const old = new N('div'), staleSince = Date.now() - 16 * MIN;
+    webUsage.renderQuota(old, { ...failed, staleSince });
+    assert.ok(old.shown.includes(tr('usage.staleValue', { when: fmt.relative(staleSince) })), old.shown);
+    assert.ok(old.shown.includes(failed.message), old.shown);
     // ply_usage にも理由と何分前か
     const compact = usage.compactQuota(failed, now);
     assert.equal(compact.reason, 'rate-limited'); assert.equal(compact.staleMinutes, 5);
@@ -199,6 +218,9 @@ async function japaneseCases(t, tmp) {
     const none = await fresh.refresh('codex', async () => { throw new Error('boom'); });
     assert.deepEqual(none.windows, []); assert.equal(none.staleSince, undefined); assert.equal(none.reason, 'error');
     assert.ok(none.message);
+    const firstFailure = new N('div');
+    webUsage.renderQuota(firstFailure, none);
+    assert.ok(firstFailure.shown.includes(none.message));
   });
 
   await check(t, 'アカウントの行ごと: 読めなかった行だけ前回の値を残し、ほかの行は新しい値。ply_usage の行に reason と staleSince', async () => {

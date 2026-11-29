@@ -21,6 +21,17 @@ export default async function (t) {
   eq("空なら空", "", "");
   eq("80 字まで（字数は文字単位）", "あ".repeat(100), "あ".repeat(80));
   eq("サロゲートペアを割らない", "😀".repeat(90), "😀".repeat(80));
+  const sentinel = "この行は題が埋まった後にある";
+  const exec = RegExp.prototype.exec;
+  let scanned = false;
+  try {
+    RegExp.prototype.exec = function (input) {
+      if (input === sentinel) scanned = true;
+      return exec.call(this, input);
+    };
+    eq("改行と空白を詰めた後の 80 字で題を切る", "😀".repeat(78) + "\r\n X\r" + sentinel, "😀".repeat(78) + " X");
+  } finally { RegExp.prototype.exec = exec; }
+  t.ok("題が埋まった後は次の行を解析しない", !scanned);
 
   t.ok("LLM に渡す本文は、印の行をファイル名の括弧に替える", textForTitleModel("a\n[添付] C:\\x\\y.png\nb") === "a\n[y.png]\nb");
   t.ok("印の無い本文はそのまま", textForTitleModel("# x\ntext") === "# x\ntext");

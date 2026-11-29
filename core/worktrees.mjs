@@ -15,6 +15,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import * as git from './git-info.mjs';
 import * as wt from './git-worktree.mjs';
 import { writeAtomic } from './atomic-file.mjs';
@@ -32,6 +33,7 @@ export const insideDir = (dir, parent) => {
 
 /** 退避を残す期間（隠し ref。ADR 0089） */
 export const ARCHIVE_KEEP_MS = 90 * 24 * 60 * 60 * 1000;
+const ARCHIVE_SWEEP_MS = 24 * 60 * 60 * 1000;
 const REMOVE_RETRY_MS = [200, 500, 1000, 2000];
 const LINK_WALK_LIMIT_MS = 120_000;
 /** 作ったばかりのものを、使われていない（予約の前）と見て自動で消さない時間 */
@@ -122,12 +124,16 @@ export const publicEntry = (e) => ({
 export function createWorktrees({ dataDir, users = async () => ({ busy: [], attached: [] }), release = async () => {}, unhold = async () => {}, now = Date.now, io = fs,
   disabled = false, retryMs = REMOVE_RETRY_MS, backoffMs = REMOVE_BACKOFF_MS, graceMs = NEW_GRACE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), archiveKeepMs = ARCHIVE_KEEP_MS, log = () => {},
   // 消す git の呼び出し（テストが「掴まれている」を差し込む）
-  remove = wt.worktreeRemove, removeForced = wt.worktreeRemoveForced } = {}) {
+  remove = wt.worktreeRemove, removeForced = wt.worktreeRemoveForced, pruneArchives = wt.pruneArchiveRefs } = {}) {
   const file = path.join(dataDir, 'worktrees.json');
   const logFile = path.join(dataDir, 'worktrees.log');
   let entries = null;          // id -> entry
   let chain = Promise.resolve();
   const busyIds = new Set();   // 作成・片付けの途中の id（同じものを二重に動かさない）
+  const retained = new Map();
+  const archiveSweptAt = new Map();
+  const archiveQueued = new Set();
+  let archiveQueue = Promise.resolve();
 
   /** 台帳の読み書きを 1 本に並べる */
   const serial = (work) => { const next = chain.then(work, work); chain = next.catch(() => {}); return next; };
@@ -298,26 +304,74 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
 
   // ---------------------------------------------------------------- 状態
 
+  /** Git を起こさずに、先端と取り込み先を変えうるファイルの更新を調べる。通常の files 形式だけを扱う。 */
+  async function retainedStamp(entry) {
+    if (typeof entry.repoDir !== 'string' || !entry.repoDir) return null;
+    if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR || process.env.GIT_NAMESPACE || process.env.GIT_WORK_TREE) return null;
+    const common = path.resolve(entry.repoDir, '.git');
+    async function gitDir(cwd) {
+      const marker = path.join(cwd, '.git');
+      if ((await io.stat(marker)).isDirectory()) return marker;
+      const match = /^gitdir: (.+)$/.exec((await io.readFile(marker, 'utf8')).trim());
+      if (!match) throw new Error('gitdir');
+      const dir = path.resolve(cwd, match[1]);
+      const shared = path.resolve(dir, (await io.readFile(path.join(dir, 'commondir'), 'utf8')).trim());
+      if (!sameDir(shared, common)) throw new Error('commondir');
+      return dir;
+    }
+    const optional = work => work.catch(e => { if (e.code === 'ENOENT') return null; throw e; });
+    const stat = file => optional(io.stat(file, { bigint: true }));
+    try {
+      const [child, root, reftable] = await Promise.all([gitDir(entry.path), gitDir(entry.root), stat(path.join(common, 'reftable'))]);
+      if (reftable || !insideDir(child, path.join(common, 'worktrees'))) return null;
+      const heads = await Promise.all([child, root].map(dir => io.readFile(path.join(dir, 'HEAD'), 'utf8')));
+      const refs = new Set([...heads.map(head => /^ref: (.+)$/.exec(head.trim())?.[1]), entry.baseBranch && `refs/heads/${entry.baseBranch}`].filter(Boolean));
+      const refFiles = [...refs];
+      if (refFiles.some(ref => !ref.startsWith('refs/heads/') || ref.includes('..') || ref.includes('\\'))) return null;
+      const files = [path.join(child, 'index'), ...[child, root].map(dir => path.join(dir, 'config.worktree')),
+        ...['packed-refs', 'config', 'shallow', 'info/grafts'].map(file => path.join(common, file))];
+      const [tips, stats, replacements] = await Promise.all([
+        Promise.all(refFiles.map(ref => optional(io.readFile(path.join(common, ref), 'utf8')))),
+        Promise.all(files.map(stat)), optional(io.readdir(path.join(common, 'refs/replace'))),
+      ]);
+      // 別の参照に転送するブランチや置換コミットは、ここで追う範囲から外す。
+      if (tips.some(tip => tip && !/^[0-9a-f]{40}(?:[0-9a-f]{24})?\s*$/.test(tip)) || replacements?.length) return null;
+      const stamps = stats.map(s => s ? `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : '-');
+      return JSON.stringify([child, root, ...heads, ...tips, ...stamps]);
+    } catch { return null; }
+  }
+
   /**
    * 状態。{ exists, ok, dirty（未コミット・未追跡のファイル数）, ahead（ベースからの新しいコミット）, merged, tip, files（ベースとの差のファイル数。files: true のとき）, at }
    * ok: false は分からない（git が応答しない・壊れている）
    */
-  async function inspect(entry, { files = false } = {}) {
+  async function inspect(entry, { files = false, auto = false } = {}) {
     if (!await exists(entry.path)) return { exists: false, ok: true, dirty: 0, ahead: 0, merged: false, tip: null };
-    // 互いに依らない git の呼び出しは並べて走らせる（右パネルを開いたときの待ちを縮める。1 回が数十 ms かかる）
-    const [status, tip] = await Promise.all([git.readStatus(entry.path), git.headCommit(entry.path)]);
+    // 自動の片付けでは、主スレッドを止める Git の起動を連続させない。右パネルの点検は並列のまま。
+    const run = async (checks) => {
+      if (!auto) return Promise.all(checks.map(check => check()));
+      const results = [];
+      for (const check of checks) results.push(await check());
+      return results;
+    };
+    const [status, tip] = await run([() => git.readStatus(entry.path), () => git.headCommit(entry.path)]);
     if (!status || !tip) return { exists: true, ok: false };
-    const [ahead, baseTip, rootHead] = await Promise.all([wt.countCommits(entry.root, entry.base, tip),
-      entry.baseBranch ? wt.branchTip(entry.root, entry.baseBranch) : null, git.headCommit(entry.root)]);
+    const [ahead, baseTip, rootHead] = await run([() => wt.countCommits(entry.root, entry.base, tip),
+      () => entry.baseBranch ? wt.branchTip(entry.root, entry.baseBranch) : null, () => git.headCommit(entry.root)]);
     if (ahead == null) return { exists: true, ok: false };
     let merged = ahead === 0;
+    let unmergedVerified = false;
     if (!merged) {
       const targets = [baseTip, rootHead].filter(Boolean);
-      merged = (await Promise.all(targets.map((target) => wt.isAncestor(entry.root, tip, target)))).some((r) => r === true);
+      const ancestors = await run(targets.map(target => () => wt.isAncestor(entry.root, tip, target)));
+      merged = ancestors.some(r => r === true);
+      unmergedVerified = Boolean(rootHead && (!entry.baseBranch || baseTip)) && ancestors.every(r => r === false);
     }
     const out = { exists: true, ok: true, dirty: status.dirty, ahead, merged, tip, branch: status.branch, at: entry.createdAt };
+    if (auto) out.unmergedVerified = unmergedVerified;
     if (!(out.dirty === 0 && merged)) {
-      const [last, tree] = await Promise.all([ahead > 0 ? git.readGit(entry.root, ['log', '-1', '--format=%ct', tip]) : null, files ? git.snapshotTree(entry.path) : null]);
+      const [last, tree] = await run([() => ahead > 0 ? git.readGit(entry.root, ['log', '-1', '--format=%ct', tip]) : null,
+        () => files ? git.snapshotTree(entry.path) : null]);
       if (last) {
         const ms = Number(last.stdout.trim()) * 1000;
         if (last.ok && Number.isFinite(ms)) out.at = Math.max(out.at, ms);
@@ -343,8 +397,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   // ---------------------------------------------------------------- 消す
 
   /** 消す前の最後の確かめ。使っているもの（走っているターン・シェル・委譲の子）があれば止める。releasing 以外の会話が居ても止める */
-  async function guard(entry, releasing) {
-    const u = await users(entry).catch(() => null);
+  async function guard(entry, releasing, snapshot) {
+    const u = await users(entry, snapshot).catch(() => null);
     if (!u) return 'unknown';
     if (u.busy.length) return 'busy';
     if (u.attached.some((a) => !releasing.includes(a.sessionId))) return 'attached';
@@ -380,6 +434,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       branchLeft = !ok;
       if (branchLeft) await writeLog({ ev: 'branch-left', id: entry.id, branch: entry.branch, tip, container });
     }
+    retained.delete(entry.id);
     if (!keepEntry) await mutate((all) => { delete all[entry.id]; });
     await io.rmdir(path.dirname(entry.path)).catch(() => {});
     log(`worktree removed ${entry.id}`);
@@ -390,7 +445,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    * 消す。kind は classify の結果（'empty' | 'merged'）。archive は退避の撮影の結果（退避して消すとき）。
    * 戻り: { action: 'removed' | 'kept' | 'failed', why? }。失敗したら台帳は ready に戻し、フォルダーはそのまま
    */
-  async function removeEntry(entry, { kind, release: releasing = [], archived = null }) {
+  async function removeEntry(entry, { kind, release: releasing = [], archived = null, snapshot }) {
     if (!owned(entry)) return { action: 'kept', why: 'unowned' };
     const attempts = [];
     const revert = async (why, error) => {
@@ -399,7 +454,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       return { action: 'failed', why, ...(error ? { error } : {}) };
     };
     await setState(entry.id, 'removing');
-    const g = await guard(entry, releasing);
+    const g = await guard(entry, releasing, snapshot);
     if (g) { await setState(entry.id, 'ready'); return { action: 'kept', why: g }; }
     // 前の回の rename の確かめで残った一時名を先に戻す（戻せなければまだ掴まれている）
     const restored = await restoreProbe(entry);
@@ -438,7 +493,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    * auto: 自動の片付け（sweep）から。消すのに失敗した後の待ち（REMOVE_BACKOFF_MS）の間は試さない（why: 'backoff'）
    * 戻り: { action: 'removed' | 'kept' | 'failed' | 'skip', kind?, why?, info? }
    */
-  async function settle(id, { release: releasing = [], auto = false } = {}) {
+  async function settle(id, { release: releasing = [], auto = false, snapshot } = {}) {
     await load();
     const entry = entries[id];
     if (!entry || entry.state !== 'ready' || busyIds.has(id)) return { action: 'skip' };
@@ -448,17 +503,23 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       // フォルダーだけ残ったもの（登録は外れている）を消し直す
       if (entry.leftover === 'folder') {
         if (entry.kept) return { action: 'kept', why: 'kept' };
-        const g = await guard(entry, releasing);
+        const g = await guard(entry, releasing, snapshot);
         if (g) return { action: 'kept', why: g };
         return cleanupLeftovers(entry, await containerFor(entry));
       }
       // 前の回の rename の確かめで残った一時名を先に戻す
       const restored = await restoreProbe(entry);
       if (!restored.ok) return { action: 'kept', why: 'busy' };
-      const g = await guard(entry, releasing);
+      const g = await guard(entry, releasing, snapshot);
       if (g) return { action: 'kept', why: g };
-      const info = await inspect(entry);
+      const stamp = auto ? await retainedStamp(entry) : null;
+      if (stamp && retained.get(id) === stamp) return { action: 'kept', kind: 'unmerged' };
+      retained.delete(id);
+      const info = await inspect(entry, { auto });
       const kind = classify(info);
+      // コミットが未取り込みなら、未ステージのファイルだけが変わっても削除対象にはならない。
+      // 作業ファイルの差分だけで残したものや、判定できなかったものは次も点検する。
+      if (stamp && info.unmergedVerified && stamp === await retainedStamp(entry)) retained.set(id, stamp);
       if (kind === 'missing') {
         if (!owned(entry)) return { action: 'kept', why: 'unowned' };
         await finishRemoval(entry, await containerFor(entry)).catch(() => {});
@@ -471,7 +532,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
         if (list && !list.some((w) => sameDir(w.path, entry.path)) && !await hasGitDir(entry.path)) return cleanupLeftovers(entry, await containerFor(entry));
       }
       if (kind !== 'empty' && kind !== 'merged') return { action: 'kept', kind, info };
-      const result = await removeEntry(entry, { kind, release: releasing });
+      const result = await removeEntry(entry, { kind, release: releasing, snapshot });
       return { ...result, kind };
     } finally { busyIds.delete(id); }
   }
@@ -551,16 +612,25 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
    * 全部の片付け（使っているものは残る）。起動の後・ターンの終わり・パネルを開いたときに呼ぶ。
    * root はその作業場所から作ったものだけ、repoDir はそのリポジトリ（同じ .git）から作ったものだけ（パネルを開いたときは、開いたリポジトリだけ）
    */
-  async function sweep({ root = null, repoDir = null } = {}) {
+  async function sweep({ root = null, repoDir = null, snapshot, releaseFor = () => [] } = {}) {
     await load();
     const out = [];
     const inScope = (e) => (!root || sameDir(e.root, root)) && (!repoDir || sameDir(e.repoDir, repoDir));
     for (const entry of Object.values(entries)) {
       if (entry.state !== 'ready' || entry.kept || !inScope(entry) || now() - entry.createdAt < graceMs) continue;
-      out.push({ id: entry.id, ...(await settle(entry.id, { auto: true })) });
+      out.push({ id: entry.id, ...(await settle(entry.id, { release: releaseFor(entry), auto: true, snapshot })) });
     }
-    const roots = new Set(Object.values(entries).filter((e) => e.state === 'ready' && inScope(e)).map((e) => e.root));
-    for (const r of roots) wt.pruneArchiveRefs(r, archiveKeepMs, now()).catch(() => {});
+    for (const entry of Object.values(entries)) {
+      if (entry.state !== 'ready' || !inScope(entry)) continue;
+      const key = fold(entry.repoDir ?? entry.root);
+      if (archiveQueued.has(key) || now() - (archiveSweptAt.get(key) ?? -Infinity) < ARCHIVE_SWEEP_MS) continue;
+      archiveQueued.add(key);
+      archiveQueue = archiveQueue.then(async () => {
+        await yieldToEventLoop();
+        archiveSweptAt.set(key, now());
+        await pruneArchives(entry.root, archiveKeepMs, now());
+      }).catch(() => {}).finally(() => archiveQueued.delete(key));
+    }
     return out;
   }
 

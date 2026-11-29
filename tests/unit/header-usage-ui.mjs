@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
 import { setupHeaderUsage, usagePopBounds } from '../../web/header-usage.mjs';
 import { createUsageSource } from '../../web/usage.mjs';
-import { t as tr } from '../../web/i18n.mjs';
+import { fmt, t as tr } from '../../web/i18n.mjs';
 import { dismissPopup } from '../../web/dismiss-popup.mjs';
 
 export const name = 'header-usage-ui';
@@ -192,8 +192,19 @@ export default async function(t) {
     ui.show({ backend: 'current', account: 'private' });
     assert.match(chip.textContent, /91%/, 'A timeout must not hide a retained account quota');
     assert.ok(chip.classList.contains('dim'));
+    const freshNote = tr('usage.header.stale', { when: fmt.relative(cached.staleSince) });
+    assert.ok(!chip.getAttribute('title').includes(freshNote));
     open();
     assert.match(sections()[0].textContent, /91%/);
+    assert.ok(!sections()[0].textContent.includes(freshNote));
+    documentEvents.keydown({ key: 'Escape', isComposing: false });
+    await tick();
+    cached.staleSince = Date.now() - 16 * 60_000;
+    ui.turnEnded('current'); await tick();
+    const staleNote = tr('usage.header.stale', { when: fmt.relative(cached.staleSince) });
+    assert.ok(chip.getAttribute('title').includes(staleNote), chip.getAttribute('title'));
+    open();
+    assert.ok(sections()[0].textContent.includes(staleNote), sections()[0].textContent);
     documentEvents.keydown({ key: 'Escape', isComposing: false });
     ui.show({ backend: 'current', account: 'work' });
     assert.equal(chip.querySelector('.lb').textContent, tr('usage.held.windows.five_hour'));

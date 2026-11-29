@@ -1,5 +1,8 @@
 import { el } from './dom.mjs';
 import { fmt, has, t } from './i18n.mjs';
+import { REFRESH_MS, STALE_MS } from './usage-timing.mjs';
+
+export const isStaleUsage = (at, now = Date.now()) => at != null && now - new Date(at).getTime() > STALE_MS;
 
 export const connectionName = provider => ({ 'opencode-go': 'Go', openai: 'ChatGPT', 'github-copilot': 'GitHub Copilot' })[provider] ?? '';
 export const connectionOf = (row, model = '') => row?.connections?.find(c => c.provider === String(model).split('/')[0])
@@ -145,8 +148,10 @@ export function renderQuota(parent, quota, onUsageLogin, request, options = {}) 
     parent.append(row);
   }
   // 読めなかった行は、サーバーが前回の値を残して staleSince（その値の時刻）を添える（core/usage.mjs の createQuotaStore）
-  if (quota.staleSince && !expired) parent.append(el('p', 'usage-note', t('usage.staleValue', { when: fmt.relative(quota.staleSince) })));
-  if (quota.message && (!expired || quota.needsUsageLogin || quota.reauth || quota.reason === 'no-login')) parent.append(el('p', 'usage-note', quota.message));
+  const stale = isStaleUsage(quota.staleSince);
+  if (stale && !expired) parent.append(el('p', 'usage-note', t('usage.staleValue', { when: fmt.relative(quota.staleSince) })));
+  const auth = quota.needsUsageLogin || quota.reauth || quota.reason === 'no-login';
+  if (quota.message && (auth || (!expired && (quota.staleSince == null || stale)))) parent.append(el('p', 'usage-note', quota.message));
   // 登録したアカウントの使用量は、アカウントごとに「使用量の表示を認可」が済んでから読める（core/backends/claude-usage.mjs）
   if ((quota.needsUsageLogin || quota.reauth) && quota.accountId && onUsageLogin) {
     const button = el('button', 'btn', quota.needsUsageLogin ? t('accounts.authorizeUsage') : t('accounts.redoUsage'));
@@ -368,7 +373,7 @@ export function setupUsage({ $, cmd, source = createUsageSource(cmd), getBackend
   $('usageTab').onclick = () => { page('usage'); refresh(); };
   $('refreshUsage').onclick = () => refresh({ force: true });
   const visible = () => !document.hidden && isOpen() && !$('usagePanel').hidden;
-  const timer = setInterval(() => { if (visible()) refresh(); }, 60_000);
+  const timer = setInterval(() => { if (visible()) refresh(); }, REFRESH_MS);
   timer.unref?.();
   document.addEventListener?.('visibilitychange', () => { source.resume?.(); if (visible()) refresh(); });
   globalThis.window?.addEventListener('pagehide', () => clearInterval(timer), { once: true });

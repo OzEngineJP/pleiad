@@ -43,7 +43,8 @@ async function readClaudeUsageNow({ configDir } = {}) {
   try {
     result = await Promise.race([
       q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET(),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(t('claude.usage.timeout')), { reason: 'timeout' })), 20_000); }),
+      // 1 回の実測は最長 31 秒（2026-11-30、Windows、CLI 2.1.328・SDK 0.3.288）。約 2 倍の余裕を取る。
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error(t('claude.usage.timeout')), { reason: 'timeout' })), 60_000); }),
     ]);
   } finally { clearTimeout(timer); release(); q.close(); }
   return claudeUsageQuota(result, { configDir });
@@ -183,6 +184,8 @@ export async function readClaudeAccountsUsage({ accounts = [], loginLabel = t('c
         message: auth ? t('claude.usage.failedReauth', { message: errorText(e) }) : t('claude.usage.failed', { message: errorText(e) }) };
     }
   };
-  const rows = await Promise.all([login(), ...accounts.map(one)]);
+  // CLI を同時に起動すると互いに遅くなり時間切れになるので、アカウントを順に読む。
+  const rows = [await login()];
+  for (const account of accounts) rows.push(await one(account));
   return { windows: [], accounts: rows, message: null };
 }

@@ -1364,6 +1364,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   if (!(name === 'ply_delegate' && args.host !== undefined)) assertBackendAllowed(args.backend);
   // 使用枠は読むだけなので、読み取り・計画モードでも答える。providerUsage と同じキャッシュを通す
   if (name === 'ply_usage') return agentUsage({ backend: args.backend, list: listBackends, get: getBackend, read: providerQuota, locale: lng,
+    latest: b => quotaStore.get(b.id),
     accounts: async b => accountRows(b), held: b => heldSlots(b.id), inTiers: b => tierAccounts(routingSettingsCache, b.id), endpoints: usageEndpoints });
   const mutation = DELEGATING_TOOLS.includes(name);
   if (mutation && !canDelegate(turn.backend.modes()[turn.info.mode])) throw new Error(agentT(lng, 'delegation.readOnly'));
@@ -3824,7 +3825,8 @@ const prReader = createPrReader();
 // worktree（ADR 0089）。台帳・作成・片付けと、ぶつかり・委譲の判定。使っているもの（走っているターン・シェル・委譲の子）を見てから消す
 const worktreeHost = createWorktreeHost({
   dataDir: store.dataDir, store,
-  turns: () => runtime.turns, shellCwds: () => [...shellRuns.cwds(), ...shellBridge.cwds()], tasks: () => agentTasks?.list() ?? [], background: () => runtime.background,
+  turns: () => runtime.turns, shellCwds: () => [...shellRuns.cwds(), ...shellBridge.cwds()],
+  activeTasks: () => agentTasks?.worktreeUsers() ?? [], getTask: id => agentTasks?.get(id), background: () => runtime.background,
   emit: event => emitGlobal(event), reason: (key, params) => savedReason(key, params),
   // worktree を消す直前に、その中を cwd に持つプロセスを畳む（Issue #142。外部 MCP の接続と台帳・保持役の子・Pleiad が起こした子と子孫）
   unhold: async entry => {
