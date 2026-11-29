@@ -96,6 +96,16 @@ let handle = null;
 let table = null;
 let cards = null;
 let cache = null;
+const sessionListeners = new Set();
+
+export function onSessionSaved(listener) {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+function sessionSaved(id, entry, patch) {
+  for (const listener of sessionListeners) listener(id, entry, patch);
+}
 
 function open() {
   if (!handle) {
@@ -138,11 +148,12 @@ function save(changes) {
   } catch (e) {
     if (e instanceof GoneError) {
       delete cache[e.message];
+      sessionSaved(e.message);
       throw new Error(`The conversation was removed from the data store by something else, so it was not written: ${e.message}`);
     }
     throw e;
   }
-  return plans.map(p => {
+  const saved = plans.map(p => {
     if (!p.live) { delete p.merged[ON_DEMAND_FIELD]; return (cache[p.id] = p.merged); }
     for (const [key, value] of Object.entries(p.patch)) {
       if (key === ON_DEMAND_FIELD) continue;   // DB に書いた分だけ。cache には載せない
@@ -150,6 +161,8 @@ function save(changes) {
     }
     return p.live;
   });
+  plans.forEach((p, i) => sessionSaved(p.id, saved[i], p.live ? p.patch : null));
+  return saved;
 }
 const saveOne = (id, patch) => save([[id, patch]])[0];
 
@@ -721,5 +734,6 @@ export async function removeSession(sessionId) {
     if (!all[sessionId]) return;
     table.remove(sessionId);   // DB を先に。書けなければ投げて、メモリは変えない
     delete all[sessionId];
+    sessionSaved(sessionId);
   });
 }

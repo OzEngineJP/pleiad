@@ -1084,6 +1084,7 @@ export const backend = {
     },
   }),
 
+  nativeListReliable: true,
   async listSessions({ limit = 100 } = {}) {
     return [...sessions.values()]
       .sort((a, b) => b.lastModified - a.lastModified)

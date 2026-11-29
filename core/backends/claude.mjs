@@ -1648,10 +1648,12 @@ export const backend = {
   // ---- セッション管理 -----------------------------------------------------
 
   // SDK を取っていないうちは空（読めないことで起動・一覧を止めない。取った後の一覧で出る）
-  async listSessions({ limit = 100 } = {}) {
-    const api = await loadClaudeSdk().catch((err) => { if (isClaudeSdkMissing(err)) return null; throw err; });
+  // SDK は読めないディレクトリや会話を一覧から黙って落とすため、欠落を削除の根拠にできない。
+  async listSessions({ limit = 100, strict = false } = {}) {
+    const api = await loadClaudeSdk().catch((err) => { if (!strict && isClaudeSdkMissing(err)) return null; throw err; });
     if (!api) return [];
     const rows = await api.listSessions({ limit });
+    if (strict && (!Array.isArray(rows) || rows.some(row => !row?.sessionId))) throw new Error('Incomplete Claude session list');
     return rows.map(toRow).filter(Boolean);
   },
 

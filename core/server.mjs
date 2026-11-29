@@ -92,7 +92,8 @@ import { normalizeCompactionSettings, delegatedCompactPlan, validContextBase } f
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
-import { slimRow, createListDeltas } from './session-list-delta.mjs';
+import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
+import { createSessionList, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
@@ -217,7 +218,7 @@ import { streamEvents } from "../web/session-stream.mjs";
 import { serveHistory, subagentToolSet, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
 import { hash53 } from "../web/hash53.mjs";
 import { digestOf } from "../web/outline.mjs";
-import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation } from "./conversations.mjs";
+import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
 import { rebuildEnabled, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
@@ -941,9 +942,7 @@ const remoteAgentPort = createAgentPort({
   },
   log: line => console.log(`  ${line}`),
 });
-// remote の状態の便りを送ってよいか。立ち上げの途中（announce() の前）は、emitGlobal が読む定義（LIST_NEUTRAL_EVENTS など）が
-// まだ初期化されていない。remote.setPlusProvider() が積んだ状態の便りが、モジュールの評価の途中で動いて
-// 「remote status: Cannot access 'LIST_NEUTRAL_EVENTS' before initialization」で落ちていた。announce() で立ててから remote.start() する
+// remote の状態の便りは、emitGlobal が使う定義を初期化し終えた announce() から送る。
 let remoteEmitReady = false;
 const taskLinks = createTaskLinkHandler({
   create: (args, scope) => createSession(args, browserWorkspaceKey(scope)), lookup: conversationForCreation,
@@ -3246,8 +3245,10 @@ function withWorktree(row) {
   if (row.place) row.place = entry.origin;
   return row;
 }
-function sessionRow(b, s, extra = {}) {
+function sessionRow(b, s, extra = {}, compactionAt = null) {
   const nativeTitle = b.capabilities?.title;
+  const nativeModified = toMs(s?.lastModified);
+  const savedModified = toMs(extra.lastModified);
   return {
     id: s?.sessionId ?? extra.id,
     backend: b.id,
@@ -3257,7 +3258,7 @@ function sessionRow(b, s, extra = {}) {
     statusChangedAt: extra.statusChangedAt ?? null,
     completedAt: extra.completedAt ?? null,
     contextWindow: extra.contextWindow ?? null,
-    compactionAt: compactionScheduler.get(s?.sessionId ?? extra.id),
+    compactionAt,
     compacted: Boolean(extra.compacted),
     autoCompactionOff: Boolean(extra.autoCompactionOff),
     // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null（docs/design.md「中断と再開」）
@@ -3295,7 +3296,8 @@ function sessionRow(b, s, extra = {}) {
     // 最近の場所の候補（ユーザーが Pleiad で使った場所。委譲の子会話やネイティブのみの会話は除外）
     // 隠れた bot の会話（夜の整理・心拍。cwd はホーム）は利用者が選んだ場所ではないので、候補に入れない（ADR 0127）
     place: (extra.delegation || HIDDEN_BOT_KINDS.has(extra.bot?.kind) || typeof extra.cwd !== 'string' || !extra.cwd.trim()) ? null : extra.cwd.trim(),
-    lastModified: toMs(s?.lastModified) ?? toMs(extra.lastModified),
+    // Pleiad で保存したターンは次のネイティブ照合を待たずに並び順へ反映する。
+    lastModified: nativeModified === null || (savedModified !== null && savedModified > nativeModified) ? savedModified : nativeModified,
     createdAt: s?.createdAt ?? extra.createdAt ?? null,
   };
 }
@@ -3331,105 +3333,57 @@ async function isExistingDirectory(dirPath) {
   try { return await Promise.race([stat, timeout]); } finally { clearTimeout(timer); }
 }
 
-/**
- * エージェントごとのネイティブ一覧を使い回す。読むのに時間がかかり（Codex の thread/list は 1 秒前後）、
- * 一覧・系譜（lineage）・他の会話の出来事のたびの取り直しで同じものを何度も読んでいた。
- * 一覧に効く出来事（emitGlobal のうち LIST_NEUTRAL_EVENTS 以外）で捨てる。Pleiad の外（CLI）で動いた分は
- * NATIVE_LIST_TTL_MS で読み直す。同時に来た読み出しは 1 回にまとまる。sidecar（store）はメモリにあるので毎回読む
- */
-const NATIVE_LIST_TTL_MS = 10_000;
-const nativeLists = new Map();   // `${backend.id}\0${limit}` -> { at, generation, rows: Promise<Array> }
-let nativeListGeneration = 0;
-function nativeSessions(b, limit) {
-  const key = `${b.id}\0${limit}`;
-  const hit = nativeLists.get(key);
-  if (hit && hit.generation === nativeListGeneration && Date.now() - hit.at < NATIVE_LIST_TTL_MS) return hit.rows;
-  const entry = { at: Date.now(), generation: nativeListGeneration, rows: null };
-  // 読めなかった分は覚えない（次の呼び出しで読み直す）
-  entry.rows = b.listSessions({ limit }).catch(() => { if (nativeLists.get(key) === entry) nativeLists.delete(key); return []; });
-  nativeLists.set(key, entry);
-  return entry.rows;
-}
-function invalidateSessionLists() { nativeListGeneration++; }
+const sessionView = createSessionList({
+  backends: listBackends(),
+  backendOf: sessionBackend,
+  compose: (backend, native, meta, id) => withWorktree(sessionRow(backend, native, { ...meta, id }, savedCompactionTimes.get(id))),
+  isInternal: isInternalConversationMeta,
+  checkPlace: isExistingDirectory,
+  onExternalChange: () => emitGlobal({ type: 'sessionsChanged', sessionId: null }),
+});
 
-/**
- * 1 つの会話の題。一覧の行と同じ決め方（ネイティブの題と sidecar の題。sessionRow）で、スマホへの通知の見出しに使う。無ければ ''。
- * ネイティブ一覧は使い回しを使う（毎回は読み直さない）
- */
+const LIST_FIELDS = new Set([
+  'backend', 'title', 'status', 'statusChangedAt', 'completedAt', 'contextWindow', 'compacted', 'autoCompactionOff',
+  'interrupted', 'readAt', 'parent', 'ungrouped', 'delegation', 'routing', 'mode', 'model', 'effort', 'nextSettings',
+  'worktreePending', 'claudeAccount', 'compatEndpoint', 'agentLocale', 'unsent', 'bot', 'deletedBot', 'draft',
+  'history', 'cwd', 'lastModified', 'createdAt',
+]);
+store.onSessionSaved((id, meta, patch) => {
+  if (!patch || Object.keys(patch).some(key => LIST_FIELDS.has(key))) sessionView.saved(id, meta);
+});
+
+let sessionViewReady;
+function startSessionView() {
+  sessionViewReady ??= store.getAll().then(all => sessionView.initialize(all, subscribeConversationIndex));
+  return sessionViewReady;
+}
+
+async function refreshSessionView() {
+  await startSessionView();
+  await sessionView.reconcile();
+}
+
+/** 通知の見出しも同じ一覧行を使う。一覧の範囲外の会話だけ元の記録を引く。 */
 async function conversationTitleOf(sessionId) {
   try {
+    await startSessionView();
+    const cached = sessionView.get(sessionId);
+    if (cached) return cached.title === '(no title)' ? '' : cached.title;
     const side = await store.get(sessionId);
-    const b = await resolveBackendForSession(sessionId);
-    if (!b) return side.title ?? '';
-    const native = (await nativeSessions(b, 100)).find(s => s.sessionId === sessionId) ?? null;
-    const title = sessionRow(b, native, { ...side, id: sessionId }).title;
-    return title && title !== '(no title)' ? title : '';
+    const backend = await resolveBackendForSession(sessionId);
+    if (!backend) return side.title ?? '';
+    const row = sessionRow(backend, await backend.getSession(sessionId).catch(() => null), { ...side, id: sessionId });
+    return row.title === '(no title)' ? '' : row.title;
   } catch { return ''; }
 }
 
-/**
- * 全エージェントのネイティブ一覧と sidecar を1つに合わせる（docs/multi-backend.md §2.1）。
- * ネイティブ一覧に出ないセッション（sidecar にしか無いもの）も落とさずに足す。
- */
-// 確実な旧内部会話（bot.kind が learner/pulse で channel・thread に紐づかないもの。Issue #180）は
-// 通常の一覧・get・read・検索・場所からは返さない。診断用に見るときだけ includeInternal を立てる
-// everyTag: 状態を会話の側（tag）に持つエージェントは、ネイティブ一覧を件数で切らずに全部読む。
-// 状態のグループの名前替え・削除（renameStatusGroup）が、古くて上位 limit 件に入らない会話の tag を取りこぼさないため。
-// tag を持たないエージェントの状態は sidecar にあり、sidecar の行は件数に関わらず全部足すので limit のままでよい
-const EVERY_NATIVE = Number.MAX_SAFE_INTEGER;
 async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null } = {}) {
-  const backends = listBackends();
-  const [side, ...lists] = await Promise.all([
-    store.getAll().catch(() => ({})),
-    ...backends.map((b) => nativeSessions(b, everyTag && b.capabilities?.tag && b.setTag ? EVERY_NATIVE : limit)),
-  ]);
-
-  const rows = new Map();
-  const inWorkspace = browserScope ? await conversationWorkspaceAccess(browserWorkspaceKey(browserScope)) : () => true;
-
-  // ネイティブの一覧にだけ出る旧内部会話（Pleiad の記録はネイティブ id を segments に持つ）も、
-  // host 側の印を見て外す（Issue #180。id の prefix では判定しない）
-  const owners = includeInternal ? null : await nativeOwnerIndex();
-  const hiddenNative = (nativeId) => {
-    const host = owners.get(nativeId);
-    return host ? isInternalConversationMeta(side[host]) : false;
-  };
-  backends.forEach((b, i) => {
-    // 欠けた行（sessionId の無いもの）は飛ばす。1 行のせいで一覧全体を失敗させない
-    for (const s of lists[i]) if (s?.sessionId && inWorkspace(s.sessionId) && (includeInternal || (!isInternalConversationMeta(side[s.sessionId]) && !hiddenNative(s.sessionId))))
-      rows.set(s.sessionId, withWorktree(sessionRow(b, s, side[s.sessionId])));
+  await startSessionView();
+  const rows = everyTag ? await sessionView.everyTag() : sessionView.list({
+    limit, includeInternal, workspaceId: browserScope ? browserWorkspaceKey(browserScope) : undefined,
   });
-
-  // sidecar にしか無い行。どのエージェントのものか分からないもの（v1 から引き継いだ行で
-  // まだ一度も触っていないもの）は出さない。出しても開けないので一覧を濁すだけ。
-  // 対応を終えたエージェントの会話は出す（読めるが続けられない。sessionBackend の retired）
-  for (const [id, extra] of Object.entries(side)) {
-    if (!inWorkspace(id)) continue;
-    if (!includeInternal && (isInternalConversationMeta(extra) || hiddenNative(id))) continue;
-    const b = rows.has(id) || !extra.backend ? null : sessionBackend(extra.backend);
-    if (!b) continue;
-    const managed = b.retired ? await b.getSession(id).catch(() => null) : null;
-    rows.set(id, withWorktree(sessionRow(b, managed, { ...extra, id })));
-  }
-
-  const places = new Set();
-  for (const row of rows.values()) {
-    if (row.place) places.add(row.place);
-  }
-  if (places.size > 0) {
-    const verified = new Map();
-    await Promise.all([...places].map(async (p) => {
-      verified.set(p, await isExistingDirectory(p).catch(() => false));
-    }));
-    for (const row of rows.values()) {
-      if (row.place && !verified.get(row.place)) {
-        row.place = null;
-      }
-    }
-  }
-
-  if (track) for (const row of rows.values()) if (row.cwd) workspaceRoots.add(row.cwd);
-  return [...rows.values()].sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0));
+  if (track) for (const row of rows) if (row.cwd) workspaceRoots.add(row.cwd);
+  return rows;
 }
 
 /**
@@ -3751,24 +3705,6 @@ function giveUp() {
   console.log(`  host が ${seconds} 秒戻らなかったので中断した`);
 }
 
-// 会話の一覧の行を変えない、数の多い出来事。これ以外の出来事ではネイティブ一覧の使い回しを捨てる（nativeSessions）
-const LIST_NEUTRAL_EVENTS = new Set([
-  "text.delta", "text.end", "thinking.start", "thinking.delta", "tool.start", "tool.result", "activity",
-  "userMessage.delivered", "running", "permission", "questionsClosed", "outbox", "mcpAuth", "claudeLogin", "computer.state",
-  "contextWindow", "compaction", "compactionSchedule", "autoCompactionSettings", "conversationAutoCompaction", "settingsChanged", "settingApproval", "modelSwitch",
-  // 入力欄の `!`（core/shell-runs.mjs）。一覧の行は変わらない
-  "shell.start", "shell.output", "shell.done", "shell.skip", "shell.handed",
-  // チャンネル・bot・記憶・ルーティンの出来事。会話の一覧の行は変わらない（bot の会話の行の変化は sessionsChanged が伝える）
-  "channelsChanged", "channelPost", "channelReaction", "channelThread", "channelRead", "botNextActionsChanged", "botsChanged", "memoryChanged", "routinesChanged", "channelEvent", "voiceChanged", "apiKeysChanged", "secretsChanged",
-  // 通知の一覧の件数（ベルのボタン。ADR 0149）。会話の一覧の行は変わらない
-  "notificationsChanged",
-  // 会話の ToDo（ADR 0342）。会話の一覧の行は変わらない
-  "todosChanged",
-  "todoListChanged",
-  // 会話の Chrome のプロフィールが替わった（core/chrome/profile-choice.mjs）。一覧の行は変わらない
-  "chromeProfile",
-]);
-
 // 接続ごとに、いま開いている会話（loadSession の watch）。宣言した接続には、流れの出来事（streamEvents）を
 // その会話の分だけ送る。画面は開いていない会話の流れを捨てていたが、全部の会話の文字の流れが全端末へ届き、
 // 中継を通るスマホでは通信と処理の重さになっていた（ADR 0024）。
@@ -3992,7 +3928,6 @@ function emitOne(event) {
   if (event.type === 'routinesChanged') void postResident();
   // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ（ADR 0149）
   if (event.type === 'channelPost' || event.type === 'channelRead' || event.type === 'channelsChanged') void inboxSources.observe(event);
-  if (!LIST_NEUTRAL_EVENTS.has(event.type)) invalidateSessionLists();
   if (streamEvents.has(event.type)) event = { ...event, streamSeq: ++streamSequence };
   const live = runtime.turns.get(event.sessionId);
   if (live && streamEvents.has(event.type)) live.stream.events.push(event);
@@ -4149,6 +4084,7 @@ async function applyStatus(backend, sessionId, status, why, actor) {
   // ネイティブに持てるなら**そこが正本**。持てなくても sidecar には必ず残る
   if (backend.capabilities?.tag && backend.setTag) await backend.setTag(sessionId, status);
   await store.recordChange(sessionId, { ...who, field: "status", to: status, ...reason, backend });
+  if (backend.capabilities?.tag && backend.setTag) sessionView.nativeEdit(backend, sessionId, { tag: status });
   emitGlobal({ type: "status", sessionId, status, by: who.by, ...reason });
 }
 
@@ -4833,6 +4769,11 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
       await store.setMeta(child, { backend: backend.id, lastModified: Date.now() });
     }
     await store.recordChange(child, { ...changeBy(actor), field: "parent", to: parent, reason: reason ?? "fork", backend });
+    if (!persisted) {
+      // ネイティブで作った分岐の題なども、次の一覧の照合を待たずに出す。
+      const native = await backend.getSession(child).catch(() => null);
+      if (native) sessionView.nativeEdit(backend, child, native);
+    }
     // 枝は親と同じ状態で始まる。そうでないと生まれた瞬間に親のグループから外れる（§4.1）
     const inherited = (await sessionList().catch(() => [])).find((r) => r.id === sessionId)?.status ?? null;
     if (inherited) await applyStatus(backend, child, inherited, "fork").catch(() => {});
@@ -5151,6 +5092,7 @@ async function changeTitle(backend, sessionId, title, { actor, reason } = {}) {
   const who = changeBy(actor);
   if (backend.capabilities?.title && backend.setTitle) await backend.setTitle(sessionId, title);
   await store.recordChange(sessionId, { ...who, field: "title", to: title, ...reason, backend });
+  if (backend.capabilities?.title && backend.setTitle) sessionView.nativeEdit(backend, sessionId, { title });
   emitGlobal({ type: "title", sessionId, title, by: who.by, ...reason });
 }
 
@@ -5186,13 +5128,13 @@ const opsSessions = {
     if (owner && !includeInternal) return null;
     id = owner ?? id;
     const rows = await sessionList({ limit: 500, track: false, includeInternal });
-    let row = rows.find((r) => r.id === id);
+    let row = sessionView.get(id);
     const side = await store.get(id).catch(() => ({}));
     if (!row) {
       // 一覧の上限より古い会話。バックエンドに直に聞く
       const backend = await resolveBackendForSession(id);
       if (!backend) return null;
-      row = withWorktree(sessionRow(backend, await backend.getSession(id).catch(() => null), { ...side, id }));
+      row = withWorktree(sessionRow(backend, await backend.getSession(id).catch(() => null), { ...side, id }, savedCompactionTimes.get(id)));
     }
     return { row, children: rows.filter((r) => parentIdOf(r) === id).map((r) => r.id), history: side.history ?? [] };
   },
@@ -5665,13 +5607,13 @@ async function renameStatusGroup(args, actor) {
   let done = 0;
   for (const x of hit) {
     const backend = getBackend(x.backend);
-    if (backend?.capabilities?.tag && backend.setTag) {
-      await backend.setTag(x.id, next || null).catch(() => {});
-    }
+    const nativeSaved = backend?.capabilities?.tag && backend.setTag
+      && await backend.setTag(x.id, next || null).then(() => true, () => false);
     await store.recordChange(x.id, {
       ...changeBy(actor), field: "status", from, to: next || null, backend,
       ...(next ? savedReason('renameStatus', { to: next }) : savedReason('deleteGroup')),
     });
+    if (nativeSaved) sessionView.nativeEdit(backend, x.id, { tag: next || null });
     emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total: hit.length });
   }
   // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
@@ -5964,8 +5906,11 @@ const opsStatuses = {
   create: createStatusGroup,
   // 既出の状態一覧。事前定義ではなく補完候補（設計メモ §6）
   // スレッドの状態（channels.setThreadStatus）も同じ器に数える
-  list: async () => history.listStatuses(listBackends(), { list: nativeSessions,
-    extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) }),
+  list: async () => {
+    await startSessionView();
+    return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend),
+    extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) });
+  },
   rename: (from, to, actor) => renameStatusGroup({ from, to }, actor),
 };
 
@@ -6001,6 +5946,7 @@ const opsWorktrees = {
   archive: async (id) => {
     const entry = await worktreeEntry(id);
     const result = await worktreeHost.archive(entry.id);
+    sessionView.refreshWorktree(cwd => insideDir(cwd, entry.path));
     emitGlobal({ type: 'worktreesChanged', sessionId: null });
     return result;
   },
@@ -6009,6 +5955,7 @@ const opsWorktrees = {
     if (!cwd) throw worktreeFailure('not-git');
     const made = await worktreeHost.restore({ cwd, ref: String(args?.ref ?? '') });
     if (!made.ok) throw worktreeFailure(made.reason, made.error);
+    sessionView.refreshWorktree(cwd => insideDir(cwd, made.entry.path));
     emitGlobal({ type: 'worktreesChanged', sessionId: null });
     return { worktree: made.entry, cwd: made.cwd };
   },
@@ -11291,6 +11238,7 @@ const COMPACTION_SCHEDULE_FILE = path.join(store.dataDir, 'compaction-schedule.j
 // 見えている予約をファイルに写す。同じティック内の連続変更は 1 回にまとめ、書き込みは順に行う（ADR 0069）
 let compactionSaveTimer = null;
 let compactionSaveChain = Promise.resolve();
+let savedCompactionTimes = new Map();
 function saveCompactionSchedule() {
   if (compactionSaveTimer) return;
   compactionSaveTimer = setTimeout(() => {
@@ -11300,6 +11248,14 @@ function saveCompactionSchedule() {
       for (const { sessionId, at, backendId, usedTokens } of compactionScheduler.entries())
         entries[sessionId] = { at, backend: backendId, usedTokens };
       await writeAtomic(COMPACTION_SCHEDULE_FILE, JSON.stringify({ version: 1, entries }, null, 2));
+      const previous = savedCompactionTimes;
+      savedCompactionTimes = new Map(Object.entries(entries).map(([id, { at }]) => [id, at]));
+      for (const sessionId of new Set([...previous.keys(), ...savedCompactionTimes.keys()])) {
+        const at = savedCompactionTimes.get(sessionId) ?? null;
+        if (at === (previous.get(sessionId) ?? null)) continue;
+        sessionView.update(sessionId);
+        emitGlobal({ type: 'compactionSchedule', sessionId, at });
+      }
     }).catch(err => console.error('  自動圧縮の予約を保存できませんでした:', String(err?.message ?? err)));
   }, 0);
 }
@@ -11318,13 +11274,15 @@ async function restoreCompactionSchedule() {
     const backend = await compactionBackend(id).catch(() => null);
     if (backend?.id === saved.backend) revived.push([id, saved]);
   }
-  for (const [id, saved] of revived)
+  for (const [id, saved] of revived) {
     compactionScheduler.schedule(id, saved.backend, Math.max(0, saved.at - compactionScheduler.now()),
       undefined, Number.isFinite(saved.usedTokens) ? saved.usedTokens : null);
+    savedCompactionTimes.set(id, saved.at);
+  }
   saveCompactionSchedule();
 }
 const compactionScheduler = createCompactionScheduler({
-  changed: (sessionId, at) => { emitGlobal({ type: 'compactionSchedule', sessionId, at }); saveCompactionSchedule(); },
+  changed: saveCompactionSchedule,
   canRun: async (id, expectedBackend) => {
     // 圧縮のターンは runTurn 経由なので、切り替えの予約があれば次のエージェントで走る。可否はそのエージェントで見る
     const [meta, backend, queued] = await Promise.all([store.get(id), compactionBackend(id), outbox.list(id)]);
@@ -12245,13 +12203,11 @@ wss.on("connection", (ws, req) => {
         case "listSessions": {
           const { delta, since, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
           return await viaOp('sessions.list', args === undefined ? undefined : input, {
-            withDeps: deps => browserScope ? { ...deps, sessions: {
-              ...deps.sessions, rows: () => sessionList({ track: false, browserScope }),
-            } } : deps,
-            shape: (rows) => {
-              const slim = rows.map(slimRow);
+            withDeps: deps => ({ ...deps, sessions: { ...deps.sessions, rows: async () => {
+              const rows = browserScope ? await sessionList({ track: false, browserScope }) : await deps.sessions.rows();
+              const slim = rows.map(sessionListPresentation);
               return delta === true ? listDeltas.reply(ws, slim, { since }) : slim;
-            },
+            } } }),
           });
         }
 
@@ -13428,6 +13384,9 @@ async function announce() {
   if (adopting.length) console.log(`  起動で拾ったターン ${adopting.length} 件（付け直しは待ち受けの後）`);
   mainPort.postMessage(readyMessage);
   remoteEmitReady = true;
+  void refreshSessionView().catch(console.error);
+  setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
+  setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();
   remote.start().catch(() => {});
   taskLinks.start();
   // 更新のあとの最初の起動で、既存のアカウントの専用フォルダを準備する（共有へのリンク・退避。作れなければ理由を画面に出す。前の版のトークンも消す）。
