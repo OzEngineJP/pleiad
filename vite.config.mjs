@@ -42,7 +42,10 @@ export default defineConfig(({ mode }) => {
         }
         for (const [name, key] of Object.entries(entries)) {
           collect(key);
-          await writeFile(path.join(outDir, name + '.mjs'), `export * from './${manifest[key].file}';\n`);
+          const stableFile = name + '.mjs';
+          if (manifest[key].file !== stableFile) {
+            await writeFile(path.join(outDir, stableFile), `export * from './${manifest[key].file}';\n`);
+          }
         }
         const styles = [...css].map(file => `<link rel="stylesheet" href="/generated/${file}">`).join('\n');
         await writeFile(path.join(outDir, 'styles.links'), styles);
@@ -63,7 +66,9 @@ export default defineConfig(({ mode }) => {
       input: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, path.join(root, file)])),
       preserveEntrySignatures: 'strict',
       output: {
-        entryFileNames: 'assets/[name]-[hash].mjs',
+        // The client imports the store at boot. Serve its entry directly so
+        // Chromium can fetch it without a second module request.
+        entryFileNames: ({ name }) => name === 'store' ? 'store.mjs' : 'assets/[name]-[hash].mjs',
         chunkFileNames: 'assets/[name]-[hash].mjs',
       },
     },
