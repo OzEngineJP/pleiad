@@ -10720,6 +10720,14 @@ function flashMessage(m, mark) {
 }
 
 let historyWaitId = 0;
+let historyWaitRoot;
+function beginHistoryWait(wait) {
+  uiStore.setState({ historyWait: wait });
+  if (wait) historyWaitRoot ??= import('./generated/react.mjs').then(({ mountHistoryWait }) => {
+    const unmount = mountHistoryWait($("historyWait"), uiStore, { subscribe: onLanguageChange, historyLoading: () => t('pending.historyLoading') });
+    addEventListener('pagehide', event => { if (!event.persisted) unmount(); });
+  });
+}
 /** 一覧に出る会話（委譲の子・bot の会話ではない）のうち、いちばん最近動いたもの。無ければ null */
 function mostRecentSession(sessions = state.sessions) {
   const at = (s) => new Date(s.lastModified ?? 0).getTime() || 0;
@@ -10737,7 +10745,7 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   const previousWait = uiStore.getState().historyWait;
   const wait = keepUpTo === undefined && !quiet && !fresh
     ? { id: ++historyWaitId, sessionId: id, startedAt: previousWait?.sessionId === null ? previousWait.startedAt : performance.now() } : null;
-  uiStore.setState({ historyWait: wait });
+  beginHistoryWait(wait);
   const clearWait = () => { if (uiStore.getState().historyWait === wait) uiStore.setState({ historyWait: null }); };
   let data;
   try {
@@ -12198,12 +12206,8 @@ composerWait.busy("connect");
 bootHold = inMobileShell() ? readBootTitle() : null;
 if (bootHold) {
   $("titleEdit").value = bootHold.title;
-  uiStore.setState({ historyWait: { id: ++historyWaitId, sessionId: null, startedAt: performance.now() } });
+  beginHistoryWait({ id: ++historyWaitId, sessionId: null, startedAt: performance.now() });
 }
-import('./generated/react.mjs').then(({ mountHistoryWait }) => {
-  const unmount = mountHistoryWait($("historyWait"), uiStore, { subscribe: onLanguageChange, historyLoading: () => t('pending.historyLoading') });
-  addEventListener('pagehide', event => { if (!event.persisted) unmount(); });
-});
 side.skeleton();   // 会話とスレッドの一覧が届くまでの骨組み（renderSessions が揃うまで置き続ける）
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
 transport.subscribe(onHostMessage);
