@@ -12,7 +12,11 @@ Node.js 22.16.0 で `npm ci` を実行する。ソース版を確認するには
 
 画面の型、部品のタイマー、書き方、通信と保存の試験は `npm run test:web` で実行する。履歴を止めて下書きを調べる試験は、画面の生成と固定 Chromium の導入後に `node tests/browser/react-stage1-drafts.mjs` を実行する。固定 Chromium は `node node_modules/playwright-core/cli.js install --only-shell chromium` で導入する。Linux の CI では `--with-deps` を加える。
 
-操作の前後比較は `npm run compare:web` で実行する。移行前の版を 2 回、現在の版を 1 回、ウォームアップ後に各操作 30 回ずつ同じ Chromium で順に測る。後の段で直前の通過版を指定するには `node scripts/compare-react-perf.mjs <通過コミット>` を使う。6,933 件の一覧、履歴の種類、200 ms の応答遅延、画面サイズと実行環境、各回の記録と集計は `temporary/react-perf/comparison/*.json` に残る。
+操作の前後比較は `npm run compare:web` で実行する。基準版と現在の版を交互に 2 回ずつ起動し、各回のウォームアップ後に 30 試行を同じ Chromium で測る。各版の 60 試行から中央値、95 パーセンタイル、最大と停止件数を集計する。後の段で直前の通過版を指定するには `npm run compare:web -- <通過コミット>` を使う。この場合も移行前の版を 2 回測り、従来どおり揺れ幅を求める。6,933 件の一覧、履歴の種類、200 ms の応答遅延、画面サイズと実行環境、各回の記録と集計は `temporary/react-perf/comparison/*.json` に残る。
+
+各回の前後に CPU 使用率とテスト・ビルド・ヘッドレス Chromium のプロセスを `machine-load.json` に記録する。先に動いている試験がある場合は最大 30 分待ち、続いている場合はその負荷も記録して計測する。原因調査では `PLEIAD_PERF_TRACE=1` と `PLEIAD_PERF_ITERATIONS` を指定して `node tests/browser/react-migration-perf.mjs <出力先.json>` を実行すると、Chromium のトレースとホスト通信の時刻を別ファイルに保存する。
+
+起動の最初の一覧表示はそのまま測り、その後にできる最初の会話が選ばれて一覧と本文が落ち着いてから、通常履歴を開く。各履歴の本文が見えた後、行の追加と高さの確定が落ち着いてから次の操作へ進む。表示までの時間と、その操作中に重なった長い主スレッド処理を集計する。
 
 ### ツールの表示
 

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES, decodeBundle } from '../../core/remote/static-bundle.mjs';
+import { summarize } from '../lib/react-perf-results.mjs';
+import { startPerfTrace } from '../lib/react-perf-trace.mjs';
 
 process.env.PW_CORE ??= 'playwright-core';
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -19,9 +21,11 @@ assert(Number.isSafeInteger(iterations) && iterations > 0);
 const listSize = 6933;
 const historyDelay = 200;
 const output = path.resolve(process.argv[2] ?? 'temporary/react-perf/run.json');
+const trace = process.env.PLEIAD_PERF_TRACE === '1';
 const raw = [];
 let initialPaths = [];
 let sizes;
+if (trace) await mkdir(path.dirname(output), { recursive: true });
 const rig = await startRig({
   tag: 'react-perf', viewport, executablePath: process.env.PW_CHROMIUM ?? null,
   env: { AGENT_HOST_LOCALE: 'en' },
@@ -41,6 +45,12 @@ try {
     const context = await rig.browser.newContext({ viewport, locale: 'en-US', reducedMotion: 'reduce' });
     try {
       const page = await context.newPage();
+      const recordTrace = trace && iteration >= 0;
+      const saveTrace = recordTrace ? await startPerfTrace(context, page) : null;
+      const wire = [];
+      const traceWire = (step, command, id) => {
+        if (recordTrace) wire.push({ step, command, id, at: performance.timeOrigin + performance.now() });
+      };
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       let lastStatus;
@@ -52,7 +62,10 @@ try {
         let synthetic = [];
         socket.onMessage(raw => {
           const message = JSON.parse(raw);
-          if (['listSessions', 'loadSession', 'setStatus'].includes(message.command)) requests.set(message.id, message);
+          if (['listSessions', 'loadSession', 'setStatus'].includes(message.command) || (recordTrace && message.kind === 'command')) {
+            requests.set(message.id, message);
+            traceWire('sent', message.command === 'invoke' ? message.args.op : message.command, message.id);
+          }
           host.send(raw);
         });
         host.onMessage(raw => {
@@ -60,9 +73,14 @@ try {
           const request = requests.get(response.id);
           if (response.kind !== 'response' || !request) return socket.send(raw);
           requests.delete(response.id);
+          traceWire('received', request.command === 'invoke' ? request.args.op : request.command, response.id);
           if (request.command === 'setStatus') lastStatus = response;
           if (request.command === 'loadSession') {
-            setTimeout(() => { if (!page.isClosed()) socket.send(raw); }, historyDelay);
+            setTimeout(() => {
+              if (page.isClosed()) return;
+              traceWire('released', request.command, response.id);
+              socket.send(raw);
+            }, historyDelay);
             return;
           }
           if (request.command === 'listSessions' && response.ok) {
@@ -88,15 +106,19 @@ try {
         });
       });
 
-      await page.addInitScript(() => {
+      await page.addInitScript(recordTrace => {
         localStorage.setItem('agent-host-lang', 'en');
         performance.setResourceTimingBufferSize(2000);
         window.perfTasks = [];
         new PerformanceObserver(list => window.perfTasks.push(...list.getEntries().map(task => ({
           start: task.startTime, duration: task.duration,
         })))).observe({ type: 'longtask', buffered: true });
-        window.perfWatch = (checks, navigation = false) => {
-          const start = navigation ? 0 : performance.now();
+        window.perfWatch = (operation, checks) => {
+          const start = operation === 'startup' ? 0 : performance.now();
+          const mark = (label, startTime) => {
+            if (recordTrace) performance.mark(`perf:${operation}:${label}`, { startTime });
+          };
+          mark('begin', start);
           window.perfResult = new Promise(resolve => {
             const times = {};
             function frame() {
@@ -104,7 +126,11 @@ try {
                 const node = document.querySelector(selector);
                 if (times[label] === undefined && node?.getClientRects().length &&
                     (!editable || (!node.readOnly && !node.disabled && !node.closest('[inert]'))) &&
-                    (!content || node.textContent.includes(content))) times[label] = performance.now() - start;
+                    (!content || node.textContent.includes(content))) {
+                  const at = performance.now();
+                  times[label] = at - start;
+                  mark(label, at);
+                }
               }
               if (Object.keys(times).length !== Object.keys(checks).length) return requestAnimationFrame(frame);
               const end = performance.now();
@@ -115,8 +141,8 @@ try {
             requestAnimationFrame(frame);
           });
         };
-        window.perfWatch({ first: { selector: '#groups .row[data-session]' } }, true);
-      });
+        window.perfWatch('startup', { first: { selector: '#groups .row[data-session]' } });
+      }, recordTrace);
       const collect = async operation => {
         const result = await page.evaluate(() => Promise.race([
           window.perfResult,
@@ -127,6 +153,14 @@ try {
       };
       await page.goto(rig.url);
       await collect('startup');
+      await page.evaluate(() => {
+        const dialog = document.getElementById('onboardingDialog');
+        if (dialog.open) dialog.close();
+      });
+      // The first list paint can precede creation and selection of the initial
+      // empty conversation. Measure later clicks from the prepared screen.
+      await page.locator('#groups .row.sel[data-session]:not([data-session^="pending-"])').waitFor({ state: 'visible' });
+      await settle('#groups', '#thread');
       if (iteration === -1) {
         // Size the startup graph once its background imports are also complete.
         await page.waitForLoadState('networkidle');
@@ -134,28 +168,27 @@ try {
           .map(entry => new URL(entry.name)).filter(url => url.origin === location.origin && /\.m?js$/.test(url.pathname))
           .map(url => url.pathname))].sort());
       }
-      await page.evaluate(() => {
-        const dialog = document.getElementById('onboardingDialog');
-        if (dialog.open) dialog.close();
-      });
       for (const [id, content, operation] of messages) {
         const selector = `#groups .row[data-session="${id}"]`;
-        await page.locator(selector).evaluate((node, { selector, content }) => {
-          window.perfWatch({
+        await page.locator(selector).evaluate((node, { selector, content, operation }) => {
+          window.perfWatch(operation, {
             first: { selector: selector + '.sel' },
             editable: { selector: '#prompt', editable: true },
             body: { selector: '#thread', content },
           });
           node.click();
-        }, { selector, content });
+        }, { selector, content, operation });
         await collect(operation);
+        // Prior history can still be adding or sizing rows after its body is
+        // visible. Let that work finish before timing the next click.
+        await settle('#thread');
       }
 
       for (const [id, operation] of [['faceChannels', 'switchToBot'], ['faceChats', 'switchToChat']]) {
-        await page.locator('#' + id).evaluate(node => {
-          window.perfWatch({ first: { selector: '#' + node.id + '[aria-pressed="true"]' } });
+        await page.locator('#' + id).evaluate((node, operation) => {
+          window.perfWatch(operation, { first: { selector: '#' + node.id + '[aria-pressed="true"]' } });
           node.click();
-        });
+        }, operation);
         await collect(operation);
       }
 
@@ -165,12 +198,44 @@ try {
       const statusInput = page.getByPlaceholder('New status', { exact: true });
       await statusInput.fill(status);
       await statusInput.evaluate((node, selector) => {
-        node.addEventListener('keydown', () => window.perfWatch({ first: { selector } }), { capture: true, once: true });
+        node.addEventListener('keydown', () => window.perfWatch('changeStatus', { first: { selector } }), { capture: true, once: true });
       }, `[data-side-key="group:${status}"] .row[data-session="${ordinary}"]`);
       await statusInput.press('Enter');
       await collect('changeStatus');
       await expectStatus();
       assert.deepEqual(errors, []);
+      if (saveTrace) {
+        const origin = await page.evaluate(() => performance.timeOrigin);
+        const prefix = output.replace(/\.json$/, '') + '-' + iteration;
+        await saveTrace(prefix + '.trace.json.gz');
+        await writeFile(prefix + '.wire.json', JSON.stringify({ origin, wire }, null, 2));
+      }
+      async function settle(...selectors) {
+        await page.evaluate(selectors => new Promise((resolve, reject) => {
+          let timer;
+          const delay = 120;
+          const observer = new MutationObserver(schedule);
+          const timeout = setTimeout(() => {
+            observer.disconnect();
+            clearTimeout(timer);
+            reject(new Error(`screen did not settle: ${selectors.join(', ')}`));
+          }, 10000);
+          function schedule() {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+              clearTimeout(timeout);
+              observer.disconnect();
+              requestAnimationFrame(() => resolve());
+            }, delay);
+          }
+          for (const selector of selectors) {
+            observer.observe(document.querySelector(selector), {
+              childList: true, subtree: true, ...(selector === '#thread' && { attributeFilter: ['class'] }),
+            });
+          }
+          schedule();
+        }), selectors);
+      }
       async function expectStatus() {
         for (let n = 0; n < 100 && !lastStatus; n++) await new Promise(resolve => setTimeout(resolve, 20));
         assert(lastStatus?.ok, 'host did not accept the status change');
@@ -214,26 +279,7 @@ try {
 } finally {
   const chromium = rig.browser.version();
   await rig.close();
-  const stats = numbers => {
-    const sorted = [...numbers].sort((a, b) => a - b);
-    const middle = Math.floor(sorted.length / 2);
-    return {
-      median: sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2,
-      p95: sorted[Math.ceil(sorted.length * 0.95) - 1],
-      max: sorted.at(-1),
-    };
-  };
-  const summary = {};
-  for (const operation of new Set(raw.map(sample => sample.operation))) {
-    const samples = raw.filter(sample => sample.operation === operation);
-    const tasks = samples.flatMap(sample => sample.tasks);
-    summary[operation] = {
-      times: Object.fromEntries(Object.keys(samples[0].times).map(key => [key, stats(samples.map(row => row.times[key]))])),
-      longTasks: tasks.length, stops: tasks.filter(task => task.duration >= 100).length,
-      longestTask: Math.max(0, ...tasks.map(task => task.duration)),
-      fullLists: samples.reduce((count, sample) => count + sample.fullLists, 0),
-    };
-  }
+  const summary = summarize(raw);
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify({
     commit: process.env.PLEIAD_PERF_COMMIT ?? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: target, encoding: 'utf8' }).trim(),

@@ -10569,8 +10569,10 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     const editable = fresh || Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
     const localDraft = state.drafts.get(id);
     if (!fresh) openingDraft = { id, editable, revision: draftRevision, localDraft, dirty: editedBeforeRetry || localDraft?.dirty };
-    if (editable) { $("prompt").disabled = false; composerWait.idle(); }
-    else composerWait.busy('access');
+    if (editable) {
+      $("prompt").disabled = false;
+      if (composerWait.mode !== null) composerWait.idle();
+    } else composerWait.busy('access');
     chatRecall.reset();
     chatSuggestion.set(suggestions.get(id) ?? null);
   }
@@ -10720,13 +10722,23 @@ function flashMessage(m, mark) {
 }
 
 let historyWaitId = 0;
-let historyWaitRoot;
+let historyWaitModule;
+let historyWaitMounted = false;
+function loadHistoryWaitModule() {
+  return historyWaitModule ??= import('./generated/react.mjs').catch(error => {
+    historyWaitModule = null;
+    throw error;
+  });
+}
 function beginHistoryWait(wait) {
   uiStore.setState({ historyWait: wait });
-  if (wait) historyWaitRoot ??= import('./generated/react.mjs').then(({ mountHistoryWait }) => {
+  if (!wait || historyWaitMounted) return;
+  loadHistoryWaitModule().then(({ mountHistoryWait }) => {
+    if (historyWaitMounted || !uiStore.getState().historyWait) return;
     const unmount = mountHistoryWait($("historyWait"), uiStore, { subscribe: onLanguageChange, historyLoading: () => t('pending.historyLoading') });
+    historyWaitMounted = true;
     addEventListener('pagehide', event => { if (!event.persisted) unmount(); });
-  });
+  }).catch(error => console.error('Could not load the history waiting display', error));
 }
 /** 一覧に出る会話（委譲の子・bot の会話ではない）のうち、いちばん最近動いたもの。無ければ null */
 function mostRecentSession(sessions = state.sessions) {
@@ -10745,14 +10757,15 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   const previousWait = uiStore.getState().historyWait;
   const wait = keepUpTo === undefined && !quiet && !fresh
     ? { id: ++historyWaitId, sessionId: id, startedAt: previousWait?.sessionId === null ? previousWait.startedAt : performance.now() } : null;
-  beginHistoryWait(wait);
   const clearWait = () => { if (uiStore.getState().historyWait === wait) uiStore.setState({ historyWait: null }); };
   let data;
   try {
-    // 静かな読み直し（つなぎ直したとき）は、今持っている履歴の続きだけを頼む
-    data = await loadHistory({ sessionId: id, live: true, watch: true },
+    // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
+    const history = loadHistory({ sessionId: id, live: true, watch: true },
         quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
         { window: true, bulk: true, current: () => state.displayLoad === load });
+    beginHistoryWait(wait);
+    data = await history;
   } catch (e) {
     clearWait();
     sessionLoads.cancel(load);
@@ -10849,8 +10862,8 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   if (openingDraft === draftAtOpen) openingDraft = null;
   state.loadingSession = null;
   $("prompt").disabled = false;
-  composerWait.idle();
-  syncRunState();
+  if (composerWait.mode === null) syncRunState();
+  else composerWait.idle();
   syncTopbar();
   // 現在の待ちカードを本文の後に描く。
   for (const row of waitingRows) {
@@ -10904,6 +10917,12 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   }).catch(() => {});
   if (moving) await moving.promote(transition.snapshot);
   if (load?.syncHistory && state.current === id && state.displayLoad === load) void syncHistory();
+  // 空の新規会話を描いたあとの空き時間で、次に履歴を開くための部品だけを読む。
+  if (fresh && !historyWaitModule) {
+    (globalThis.requestIdleCallback ?? (callback => setTimeout(callback, 150)))(() => {
+      if (!state.loadingSession) loadHistoryWaitModule().catch(() => {});
+    });
+  }
 }
 
 /**
