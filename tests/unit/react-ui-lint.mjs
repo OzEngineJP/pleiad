@@ -12,7 +12,7 @@ export const title = 'React の部品は共通部品と画面のデータ層を�
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const baselinePath = 'tests/fixtures/react-ui-baseline.json';
 const controls = ['button', 'input', 'select', 'textarea', 'dialog'];
-const transport = /(^|\/)(transport|client|browser-view|browser-wire|bulk-replies)(\.[cm]?[jt]sx?)?$/;
+const transport = /(^|\/)(transport|client|browser-view|browser-wire|bulk-replies)(\.[cm]?[jt]sx?)?(?:[?#].*)?$/;
 const property = node => node?.name ?? node?.value;
 
 const screenRules = {
@@ -123,7 +123,8 @@ export default function (t) {
     if (comparison) {
       const previous = JSON.parse(git('show', `${ref}:${baselinePath}`));
       const grew = Object.keys(before.counts).filter(key => before.counts[key] > (previous.counts[key] ?? 0));
-      t.ok('既存違反の基準は削減のみ', grew.length === 0, grew.join('\n'));
+      const raisedCaps = ['clientLines', 'callSites', 'callFiles'].filter(key => before[key] > previous[key]);
+      t.ok('既存違反の基準は削減のみ', grew.length === 0 && raisedCaps.length === 0, [...grew, ...raisedCaps].join('\n'));
     }
   }
 }
