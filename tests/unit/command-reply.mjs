@@ -43,7 +43,7 @@ export default async function (t) {
 
   const answered = wire.request('listSessions', {}, { timeoutMs: 60_000 });
   reply(['row']);
-  assert.deepEqual(await answered, ['row']);
+  assert.deepEqual(Array.from(await answered), ['row']);
   t.ok('返事が来れば時間切れの見張りを外す', timers.size === 0);
 
   const untimed = wire.request('setStatus', {});
