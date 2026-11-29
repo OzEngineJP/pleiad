@@ -313,6 +313,22 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   // ---- 描画 --------------------------------------------------------------
 
   // 骨組みを置いている間 true。本物の一覧が渡された（render が呼ばれた）時点で false（隠れた引き出しで呼ばれても、開いたときの redraw が描く）
+  function sideSkeleton(key) {
+    const list = el('div', 'side-skeleton');
+    if (key) keyed(list, key);
+    list.setAttribute('aria-hidden', 'true');
+    const widths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
+    for (const pair of key ? widths.slice(0, 3) : widths) {
+      const row = el('div', 'side-skel-row');
+      for (const width of pair) {
+        const line = el('span', 'history-line');
+        line.style.width = `${width}%`;
+        row.append(line);
+      }
+      list.append(row);
+    }
+    return list;
+  }
   let skeletal = false;
   function render() {
     skeletal = false;
@@ -325,6 +341,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const wanted = document.createElement('div');
     nextRows = new Map();
     buildPlaces(wanted);
+    if (last.threadsPending) wanted.append(sideSkeleton('thread-index-wait'));
 
     const old = new Map([...root.querySelectorAll('[data-side-key]')].map((n) => [n.dataset.sideKey, n]));
     // ルーティンとチャンネル名の入力欄は web/channels/sidebar.mjs で描く。開いた入力欄は一覧を描き直しても再利用する。
@@ -1953,7 +1970,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 骨組みの間は描き直さない（古い空の一覧で骨組みを消さない）。次の render が置き換える
     redraw() { if (dirty && isVisible() && !skeletal) render(); },
     /**
-     * 会話とスレッドの一覧がまだ揃っていない間の骨組み（片方だけの一覧を見せない）。
+     * 会話一覧が届くまでの骨組み。
      * 見えていなくても置く（数本の行だけで軽い）。次の render が行に置き換える
      */
     skeleton() {
@@ -1962,14 +1979,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       root.dataset.loading = "1";
       root.setAttribute("aria-busy", "true");
       dirty = true;
-      const list = el("div", "side-skeleton");
-      list.setAttribute("aria-hidden", "true");
-      for (const widths of [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]]) {
-        const rowEl = el("div", "side-skel-row");
-        for (const width of widths) { const line = el("span", "history-line"); line.style.width = `${width}%`; rowEl.append(line); }
-        list.append(rowEl);
-      }
-      root.replaceChildren(list);
+      root.replaceChildren(sideSkeleton());
     },
     /** 検索欄へ移る（Ctrl+Shift+F）。語が入っていれば全選択 */
     focusSearch() { searchBox.focus(); searchBox.select(); },
@@ -2026,6 +2036,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         pendingNew: o.pendingNew ?? null,
         // bot のスレッドの行（会話に似た形: id "thread:<チャンネル>:<根>"・thread・bot・title・status・lastModified）
         threads: o.threads ?? [],
+        threadsPending: o.threadsPending ?? false,
       };
       // 使われなくなった仮のグループは捨てる。使われ始めたものは statuses 側に移る
       for (const k of made) if (sessions.some((s) => statusKey(s) === k)) made.delete(k);

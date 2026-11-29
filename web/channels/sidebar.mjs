@@ -333,8 +333,9 @@ export function createSidebar(host, getTabs) {
 
   // bot の面で、まだ何も開いていない: 最初の bot の DM、bot が 0 なら初めての bot の段（ADR 0362）
   let wantDefault = false;
-  async function openDefault({ refresh = false } = {}) {
+  async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels' } = {}) {
     if (refresh) await load();
+    if (!current()) return;
     if (!S.loaded) { wantDefault = true; return; }
     wantDefault = false;
     const first = S.bots.find((b) => !b.plain);

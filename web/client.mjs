@@ -5745,18 +5745,16 @@ const side = createSide({
 // ---- 脇のスレッドの行（channels.threads の索引。web/side.mjs の置き場所の木）
 const THREAD_INDEX_EVENTS = new Set(['channelThread', 'channelPost', 'channelsChanged', 'channelRead', 'botsChanged']);
 let threadIndexTimer = 0;
-// 起動の最初の一覧は、会話（listSessions）とスレッド（この索引）の両方が届いてから 1 度だけ描く。それまでは骨組み（web/side.mjs の skeleton）。
-// 片方だけの一覧を見せると、行が入れ替わって見え、開いた直後のパネルが空に見える
-const listLoaded = { sessions: false, threads: false };async function loadThreadIndex() {
+let threadIndexRequest = 0;
+const listLoaded = { sessions: false, threads: false };
+async function loadThreadIndex() {
   clearTimeout(threadIndexTimer);
-  try {
-    state.threadIndex = await cmd('invoke', { op: 'channels.threads', args: { all: true } });
-    listLoaded.threads = true;
-    renderSessions();
-  } catch {
-    /* 読めなければ前の索引のまま（接続し直したら読み直す） */
-    if (!listLoaded.threads) { listLoaded.threads = true; renderSessions(); }
-  }
+  const request = ++threadIndexRequest;
+  const index = await transport.request('invoke', { op: 'channels.threads', args: { all: true } }).catch(() => null);
+  if (request !== threadIndexRequest || (listLoaded.threads && !index)) return;
+  if (index) state.threadIndex = index;
+  listLoaded.threads = true;
+  renderSessions();
 }
 function loadThreadIndexSoon() {
   clearTimeout(threadIndexTimer);
@@ -5874,7 +5872,7 @@ function renderSessions() {
     busyIds: new Set([...state.runningIds, ...state.bgWaiting.keys()]) });
   paintOpenSidebars(lastAttention, t);
   paintSideChrome();
-  if (!(listLoaded.sessions && listLoaded.threads)) side.skeleton();
+  if (!listLoaded.sessions && surface() !== 'channels') side.skeleton();
   else side.render(listed, {
     statuses: state.statuses,
     currentId,
@@ -5883,6 +5881,7 @@ function renderSessions() {
     chromeWaitIds: state.chromeWaitIds,
     answerWaitIds: state.answerWaitIds,
     threads: threadRows,
+    threadsPending: !listLoaded.threads,
     bgWaiting,
     unreadIds,
     // 中断した会話（注意の三角）。未読は --ink、既読は --ink-weak（web/interrupt.mjs）
@@ -9063,7 +9062,7 @@ const viewAddress = createViewAddress({ storage: localStorage,
   openChannels: (detail) => document.dispatchEvent(new CustomEvent('channels:show', { detail })) });
 // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
 const voiceUi = setupVoice({ token, invoke: async (op, args = {}) => cmd('invoke', { op, args }), openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
-const botEnablement = createBotEnablement((op, args) => cmd('invoke', { op, args }));
+const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
   botEnablement,
@@ -10397,9 +10396,8 @@ async function runRefresh(listed) {
   if (version !== refreshVersion) return;
   // 走っている作業の印は、最初の一覧を描く前に載せる（描いた後に印が足されて行が変わらないように）
   if (running) applyRunning(running);
-  // 最初の一覧は、スレッドの索引も届いていればここで描く（まだなら索引が届いたときに描く。loadThreadIndex）
   listLoaded.sessions = true;
-  if (listLoaded.threads) renderSessions();
+  renderSessions();
   listed();
   syncTopbar().catch(() => {});
 }
@@ -12227,7 +12225,7 @@ if (bootHold) {
   $("titleEdit").value = bootHold.title;
   beginHistoryWait({ id: ++historyWaitId, sessionId: null, startedAt: performance.now() });
 }
-side.skeleton();   // 会話とスレッドの一覧が届くまでの骨組み（renderSessions が揃うまで置き続ける）
+side.skeleton();
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
 transport.subscribe(onHostMessage);
 connect();

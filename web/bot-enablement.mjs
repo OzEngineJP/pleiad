@@ -5,6 +5,7 @@ export function createBotEnablement(invoke) {
   const read = async () => (await invoke('settings.get', { key })).value;
   const write = async (value) => (await invoke('settings.set', { key, value })).value;
   let checking;
+  let decisionPending;
 
   async function confirm(anchor) {
     const dialog = document.getElementById('botEnableDialog');
@@ -61,13 +62,24 @@ export function createBotEnablement(invoke) {
     }
   }
 
+  async function check(anchor, current = () => true) {
+    let on;
+    try { on = await read(); }
+    catch {
+      await new Promise(resolve => setTimeout(resolve, 300));
+      if (!current()) return false;
+      on = await read();
+    }
+    if (!current() || typeof on !== 'boolean') return false;
+    if (on) return 'on';
+    decisionPending ??= confirm(anchor).finally(() => { decisionPending = null; });
+    return await decisionPending ? 'enabled' : 'cancelled';
+  }
+
   return {
-    read, write,
+    read, write, check,
     request(anchor = document.activeElement) {
-      checking ??= read().catch(async () => {
-        await new Promise(resolve => setTimeout(resolve, 300));
-        return read();
-      }).then(async on => on === true ? 'on' : on === false && await confirm(anchor) ? 'enabled' : false)
+      checking ??= check(anchor).then(answer => answer === 'cancelled' ? false : answer)
         .catch(() => false).finally(() => { checking = null; });
       return checking;
     },
