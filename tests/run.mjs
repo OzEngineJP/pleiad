@@ -481,6 +481,8 @@ const SUITES = [
   './unit/remote-noise.mjs',
   './unit/remote-browser-shell.mjs',
   './unit/remote-browser-static-bundle.mjs',
+  // タスクから会話を始める口: PC とクラウドのホストの本人確認・券の頼み先（ADR 0378）
+  './unit/remote-task-links.mjs',
   './unit/remote-pairing-vectors.mjs',
   // ペアリングの QR の読み書き（Kotlin・Swift と同じベクトル）と、アプリの入れ方の QR を読んだときの言い分け
   './unit/remote-pairing-payloads.mjs',

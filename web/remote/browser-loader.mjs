@@ -13,7 +13,12 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
   if (window.parent === window || origin === location.origin) throw new Error('host loader requires a separate shell');
   const target = new URL(entry, location.origin);
   if (target.origin !== location.origin || !['/', '/index.html'].includes(target.pathname)) throw new TypeError('invalid host entry');
-  let requests, updates, active, state, binding, host, workspace;
+  // lost: the worker no longer holds the view's route (it was updated, or the view asked to recover).
+  // Bind again when the host is ready, even if that happened while the host was reconnecting.
+  let requests, updates, active, state, binding, host, workspace, lost = false;
+  // Firefox can leave this loader without a controller. The registration's active worker holds the route.
+  let worker;
+  const current = () => navigator.serviceWorker.controller ?? worker;
 
   function show(value, nextWorkspace) {
     const previous = workspace;
@@ -25,13 +30,13 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
       const key = value === 'waiting' || value === 'stopped' ? value : 'connecting';
       status.textContent = messages[key] ?? STATUS_MESSAGES[key];
     }
-    navigator.serviceWorker.controller?.postMessage({ type: 'route-state', workspace: previous, ready: value === 'ready' && previous === workspace });
+    current()?.postMessage({ type: 'route-state', workspace: previous, ready: value === 'ready' && previous === workspace });
     if (previous && workspace !== previous) {
       active?.close();
       active = null;
       void clear(host, previous).catch(console.error);
     }
-    if (value === 'ready' && !active) void open();
+    if (value === 'ready' && (!active || lost)) void open();
   }
 
   async function clear(cacheHost, cacheWorkspace) {
@@ -55,7 +60,8 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
     // A remounted loader can register its route with an already active worker.
     // The worker controls the nested view when that view navigates into scope.
     const registration = await navigator.serviceWorker.ready;
-    return registration.active;
+    worker = registration.active;
+    return worker;
   }
 
   async function open() {
@@ -82,6 +88,7 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
       }
       active?.close();
       active = streams.port1;
+      lost = false;
       target.searchParams.set(TAB_PARAM, marker);
       view.src = target.href;
     } catch (error) {
@@ -109,12 +116,17 @@ export function startHostLoader({ shellOrigin, view, status, entry = '/', messag
       const reply = ok => window.parent.postMessage({ type: 'pleiad:bundles-cleared', ok }, origin);
       void clear(event.data.host, event.data.workspace).then(() => reply(true), () => reply(false));
     } else if (event.origin === location.origin && event.source === view.contentWindow && event.data?.type === 'pleiad:recover') {
+      lost = true;
       void open();
     }
   });
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (active) void open(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!active) return;
+    lost = true;
+    void open();
+  });
   navigator.serviceWorker.addEventListener('message', ({ data, source }) => {
-    if (source === navigator.serviceWorker.controller && data?.type === 'pleiad:invalidate' && data.workspace === workspace) {
+    if (source && source === current() && data?.type === 'pleiad:invalidate' && data.workspace === workspace) {
       active?.close();
       active = null;
       show('stopped');

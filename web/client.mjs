@@ -11376,7 +11376,8 @@ async function checkToken() {
     const res = await fetch(`/auth-check?token=${encodeURIComponent(token)}`,
       { method: "HEAD", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(5000) });
     if (res.status === 401) return "denied";
-    return res.status >= 500 ? "unreachable" : "ok";
+    // サーバーは 204 か 401 だけを返す。ほかの値（ブラウザーのリモートの SW の 403・503 など）は、ホストまで届いていない
+    return res.ok || res.status === 304 ? "ok" : "unreachable";
   } catch { return "unreachable"; }
 }
 
