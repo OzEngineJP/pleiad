@@ -306,6 +306,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
 
   /** Git を起こさずに、先端と取り込み先を変えうるファイルの更新を調べる。通常の files 形式だけを扱う。 */
   async function retainedStamp(entry) {
+    if (typeof entry.repoDir !== 'string' || !entry.repoDir) return null;
     if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR || process.env.GIT_NAMESPACE || process.env.GIT_WORK_TREE) return null;
     const common = path.resolve(entry.repoDir, '.git');
     async function gitDir(cwd) {

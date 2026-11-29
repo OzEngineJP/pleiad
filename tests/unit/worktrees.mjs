@@ -277,6 +277,13 @@ export default async function (t) {
     await fs.writeFile(ledgerPath, JSON.stringify(l6));
     wts = make();
     t.ok('台帳のパスが決めた形でなければ触らない（unowned）', (await wts.archive(w6.id)).why === 'unowned' && (await exists(`${scratch}/important/data.txt`)));
+    const missingRepoDir = `${scratch}/missing-repo-dir`;
+    await fs.mkdir(missingRepoDir);
+    const entryWithoutRepoDir = { ...l6.entries[w6.id], repoDir: undefined };
+    await fs.writeFile(`${missingRepoDir}/worktrees.json`, JSON.stringify({ entries: { [w6.id]: entryWithoutRepoDir } }));
+    const legacySweep = await make({ dataDir: missingRepoDir, graceMs: 0, pruneArchives: async () => {} }).sweep();
+    t.ok('台帳にリポジトリの場所がない項目も、自動の片付けを止めずに残す',
+      legacySweep.some(result => result.id === w6.id && result.action === 'kept') && await exists(`${scratch}/important/data.txt`));
     l6.entries[w6.id].path = w6.path;
     await fs.writeFile(ledgerPath, JSON.stringify(l6));
     wts = make();
