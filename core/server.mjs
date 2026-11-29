@@ -61,6 +61,8 @@ import os from "node:os";
 import { readLocalFile } from "./local-files.mjs";
 import { createStaticBundle } from './static-bundle.mjs';
 import { BUNDLE_PATH } from './remote/static-bundle.mjs';
+import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
+  browserCommandTarget, browserHttpResource } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
 import { windowShotGuard } from './chrome/window-shots.mjs';
@@ -90,12 +92,12 @@ import { normalizeCompactionSettings, delegatedCompactPlan, validContextBase } f
 import { agentOf, idleCompactionKey, rebuildIdleMinutes } from './backends/agents.mjs';
 import { createContextBases } from './context-bases.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from './compaction-history.mjs';
-import { slimRow, createListDeltas } from './session-list-delta.mjs';
+import { sessionListPresentation, createListDeltas } from './session-list-delta.mjs';
+import { createSessionList, SESSION_LIST_RECONCILE_MS } from './session-list.mjs';
 import { createBulkReplies } from './bulk-replies.mjs';
 import { createContextSettings } from './context-settings.mjs';
 import { CONNECTOR_TTL_MS, connectorList, createConnectorReader, readClaudePlugins } from './context-claude-extras.mjs';
 import { createClaudeConnectorsCache } from './claude-connectors.mjs';
-import { probeClaudeConnectors } from './backends/claude.mjs';
 import { claudeLoginPresent, logoutClaudeOwnDir, macKeychainAuthFailure, sweepClaudeOwnDirArchives } from './claude-own-dir.mjs';
 import { connectorListProbe, createClaudeConnectorsWiring } from './claude-connectors-auth.mjs';
 import { shouldMarkUsageExpired } from './backends/claude-usage.mjs';
@@ -119,6 +121,7 @@ import { secretsPrompt } from './secrets-prompt.mjs';
 import { sweepClaudeEnvFiles } from './claude-env-file.mjs';
 import { sweepClaudeMcpFiles } from './claude-mcp-file.mjs';
 import { createSecretFill } from './secret-fill.mjs';
+import { createPlusModelConnection } from './plus/model-connection.mjs';
 import { createCompatEndpoints, sweepClaudeFlagSettings, isModelId, redactSecret, CheckError, delegatedEndpoint } from './compat-endpoints.mjs';
 import { createClaudeAccounts, newAccountId } from './claude-accounts.mjs';
 import { createAgentAccounts } from './agent-accounts.mjs';
@@ -129,6 +132,7 @@ import { opencodeRelay, OPENCODE_RELAY_PATH } from './opencode-relay.mjs';
 import { redactForPeer } from './redact.mjs';
 import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createPlusConfig } from './plus/config.mjs';
+import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
@@ -149,6 +153,7 @@ import { createHooksAgents } from './hooks-agents.mjs';
 import { prepareHooksTurn, unifyPreview, importCandidate } from './hooks-unify.mjs';
 import { deliverable, classifyNativeRun } from './hooks-plan.mjs';
 import { createRemoteHost } from './remote/connector.mjs';
+import { cloudTaskLinkAccess, createTaskLinkHandler } from './remote/task-links.mjs';
 import { createAgentPort } from './remote/agent-port.mjs';
 import { viewAnswer, viewInstructions, pickDescendants } from './remote/agent-view.mjs';
 import { streamMessages } from '../web/stream-messages.mjs';
@@ -162,6 +167,7 @@ import { createNotifications } from './notifications.mjs';
 import { normalizeEditingState } from '../web/md-editing-state.mjs';
 import { createDrafts } from './drafts.mjs';
 import { createTodos } from './todos.mjs';
+import { createTodoBoards } from './plus/todo-boards.mjs';
 import { todoContext } from './brain/inner.mjs';
 import { createNotificationSources } from './notification-sources.mjs';
 import { createNotifySettings } from './notify/settings.mjs';
@@ -209,14 +215,18 @@ import { validBrowserPref } from '../web/browser-confirm-policy.mjs';
 import { computerUsePrefs, validComputerUse } from '../web/computer-prefs.mjs';
 import { computerUseCapability } from './computer-use-capability.mjs';
 import { streamEvents } from "../web/session-stream.mjs";
-import { serveHistory, subagentToolSet } from "../web/history-sync.mjs";
+import { serveHistory, subagentToolSet, LAZY_MIN, INPUT_HEAD } from "../web/history-sync.mjs";
+import { hash53 } from "../web/hash53.mjs";
 import { digestOf } from "../web/outline.mjs";
-import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation } from "./conversations.mjs";
+import { switchBackend, createConversation, conversationForCreation, deleteUnsentConversation, deleteHiddenConversation, deleteConversation, pendingHandoff, conversation, subscribeConversationIndex } from "./conversations.mjs";
 import { rebuildEnabled, REBUILD_LIMITS } from "./context-rebuild.mjs";
 import { familyOf } from "./lineage.mjs";
 import {
   getBackend, sessionBackend, listBackends, defaultBackend, describeBackends, resolveBackendForSession as rawBackendForSession, backendForAccount, accountUnavailableBackend,
 } from "./backends/index.mjs";
+import { chatGptConnections } from './backends/pleiad-agent.mjs';
+import { chatGptEndpoint } from './backends/pleiad-agent-chatgpt.mjs';
+import { assertBackendAllowed, backendAllowed, managedBackendIds } from './backends/host-policy.mjs';
 import { takeBootEnv } from './boot-env.mjs';
 import { isReviewMode, prepareReviewHost, reviewWorkDir, commandAllowed } from './review-mode.mjs';
 import { startReviewPlusLogin } from './review-plus-login.mjs';
@@ -228,6 +238,7 @@ import { onExit, holderRootFor } from './process.mjs';
 const BOOT_ENV = takeBootEnv(process.env);
 // 画面・リモートへ送る前に、秘密情報の値と一致する部分を伏せる（core/secret-mask.mjs。ADR 0217）。emitGlobal・sendTo が使うので、どの出来事より先に作る
 const secretMasker = createSecretMasker();
+let waitingInputs = new WeakMap();
 const secretStream = createStreamMasker(secretMasker);
 
 // 保存（DB への書き込み）の失敗は例外として返る（ADR 0115）。待たずに呼んで受けていない箇所が残っていると、Node の既定
@@ -462,7 +473,7 @@ import { channelEventRows, HIDDEN_BOT_KINDS, innerEnvelope, isInternalConversati
 import { textForTitleModel } from './prompt-title.mjs';
 import { createInternalCalls, INTERNAL_UNAVAILABLE } from './internal-call.mjs';
 import { internalConversationOwner, isInternalSessionId } from './internal-conversation.mjs';
-import { nativeOwnerIndex } from './conversations.mjs';
+import { nativeOwnerIndex, conversationWorkspaceAccess, conversationWorkspaceId } from './conversations.mjs';
 import { capabilityValue } from './backends/capability-marks.mjs';
 import { startBrowserUnifyListeners } from './browser-unify-listeners.mjs';
 import { createBrowserUnifyWs, isBrowserUnifyCommand } from './browser-unify-ws.mjs';
@@ -575,7 +586,8 @@ const plyMcp = createPlyMcp({ dataDir: store.dataDir, secrets: mcpSecrets });
 mcpSecrets.migrate().catch(() => {});
 // Claude のアカウント（会話ごとに選ぶ。アカウントごとの専用フォルダの claude.ai のログイン。ADR 0353。core/claude-accounts.mjs）
 // 子の claude CLI の起動の形（ログインとアカウントの削除の logout で同じものを使う）
-const claudeCliCommand = () => cliCommand('claude');
+const claudeBackendId = 'claude'; // 既存のアカウント・ログイン API は Claude 専用（ADR 0353）
+const claudeCliCommand = () => backendAllowed(claudeBackendId) ? cliCommand(claudeBackendId) : null;
 const claudeAccounts = createClaudeAccounts({ dataDir: store.dataDir,
   // macOS だけ、アカウントを消す前に同じ CLAUDE_CONFIG_DIR で claude auth logout を呼ぶ（ADR 0351。ほかの OS は何もしない）
   logout: dir => logoutClaudeOwnDir(dir, { command: claudeCliCommand }) });
@@ -771,7 +783,7 @@ const apiKeys = createApiKeys({
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => apiKeysChanged(change),
 });
-const compatEndpoints = createCompatEndpoints({ dataDir: store.dataDir, secrets: compatSecrets, apiKeys });
+const compatEndpoints = createCompatEndpoints({ dataDir: store.dataDir, secrets: compatSecrets, apiKeys, managed: Boolean(managedBackendIds), chatGpt: chatGptConnections });
 // 秘密情報と変数（設定 › 秘密情報と変数。core/secrets.mjs、ADR 0217）。登録しただけでは渡さず、使い道（環境変数・サイトでの入力）を選んだものだけを使う。
 // 値は secret-values.json（API キー・MCP と同じ暗号化）。API キーの使い道（環境変数）も台帳の keyUses に id で持つ
 const secretValueStore = createSecretStore({ file: path.join(store.dataDir, 'secret-values.json'), cipher: secretCipher });
@@ -788,7 +800,10 @@ const secrets = createSecrets({
 // 伏せる値の一覧は変わるたびに読み直す（送る口は待てない）。伏せる口（secretMasker・secretStream）はファイルの頭で作る
 let maskRefresh = Promise.resolve();
 function refreshSecretMask() {
-  maskRefresh = maskRefresh.then(() => secrets.maskValues()).then(values => secretMasker.set(values)).catch(e => console.error('  secrets: 伏せる値を読めなかった:', String(e?.code ?? e?.message ?? e)));
+  maskRefresh = maskRefresh.then(() => secrets.maskValues()).then(values => {
+    secretMasker.set(values);
+    waitingInputs = new WeakMap();
+  }).catch(e => console.error('  secrets: 伏せる値を読めなかった:', String(e?.code ?? e?.message ?? e)));
   return maskRefresh;
 }
 secrets.init().then(refreshSecretMask).catch(() => {});
@@ -927,11 +942,28 @@ const remoteAgentPort = createAgentPort({
   },
   log: line => console.log(`  ${line}`),
 });
-// remote の状態の便りを送ってよいか。立ち上げの途中（announce() の前）は、emitGlobal が読む定義（LIST_NEUTRAL_EVENTS など）が
-// まだ初期化されていない。remote.setPlusProvider() が積んだ状態の便りが、モジュールの評価の途中で動いて
-// 「remote status: Cannot access 'LIST_NEUTRAL_EVENTS' before initialization」で落ちていた。announce() で立ててから remote.start() する
+// remote の状態の便りは、emitGlobal が使う定義を初期化し終えた announce() から送る。
 let remoteEmitReady = false;
+// クラウドのホスト（AGENT_HOST_KIND=cloud）の起動の情報。Plus にはログインせず、ランナーが渡した利用者・ワークスペース・資格情報で動く
+const cloudRuntime = {
+  uid: BOOT_ENV.PLEIAD_CLOUD_UID,
+  tenantId: BOOT_ENV.PLEIAD_CLOUD_TENANT_ID,
+  cloudHostId: BOOT_ENV.PLEIAD_CLOUD_HOST_ID,
+  generation: Number(BOOT_ENV.PLEIAD_CLOUD_GENERATION),
+  token: BOOT_ENV.PLEIAD_CLOUD_RUNTIME_TOKEN,
+};
+const taskLinks = createTaskLinkHandler({
+  create: (args, scope) => createSession(args, browserWorkspaceKey(scope)), lookup: conversationForCreation,
+  read: store.get, list: store.getAll,
+  save: (id, status) => store.setSessionData(id, 'taskLinkStatus', status, { durable: true }),
+  request: (...args) => plusSession.client.request(...args),
+  // クラウドのホストは PC として登録されない。この起動の利用者・ワークスペースと、自分の中継の id で確かめる（ADR 0378）
+  ...managedBackendIds
+    ? { access: cloudTaskLinkAccess(cloudRuntime, () => remote.hostInfo()?.hostId) }
+    : { identity: ({ uid, hostId }) => plusSession.snapshot().uid === uid && plusHost.host()?.hostId === hostId },
+});
 const remote = createRemoteHost({ dataDir: store.dataDir, cipher: secretCipher, token: TOKEN, appVersion: APP_VERSION,
+  taskLink: taskLinks.handle,
   reviewPlusUid: () => reviewPlusLogin?.uid() ?? null,
   agent: {
     attach: (stream, device) => remoteAgentPort.attach(stream, device),
@@ -1022,6 +1054,7 @@ plusSync.onChange(status => emitGlobal({ type: 'plusSyncStatus', status, session
 let plusDevicesNow = 0;
 const plusLink = createPlusLink({
   session: plusSession, verifier: plusVerifier, issuer: plusTickets, ticketVerifier: plusTicketVerifier, remote,
+  browserOrigin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN,
   onAdmitted: () => { void plusHost.syncDeviceCount(); },
   // 中継の 4401 host（この PC の登録が外れた）→ 同期の 403 host と同じく台帳を見直す
   onHostLost: () => { void plusHost.recheck(); },
@@ -1113,8 +1146,12 @@ const inbox = createNotifications({ dataDir: store.dataDir, emit: event => emitG
 // スレッドの入力欄の書きかけのサーバーの写し（drafts.*。ADR 0157 の F35）
 const threadDrafts = createDrafts({ dataDir: store.dataDir });
 // 会話の ToDo（ADR 0342）。書いたら全部の画面へ配る（開いている会話の ToDo のパネル・入口の未読の点）
+const todoBoards = createTodoBoards(plusSession);
 const sessionTodos = createTodos({ dataDir: store.dataDir, taskOf: id => agentTasks?.todoState(id),
-  onChange: ({ scope, rev, items, changed, by }) => { if (scope.kind === 'session') emitGlobal({ type: 'todosChanged', sessionId: scope.id, rev, items, changed, by }); } });
+  onChange: ({ scope, rev, items, changed, by }) => {
+    if (scope.kind === 'session') emitGlobal({ type: 'todosChanged', sessionId: scope.id, rev, items, changed, by });
+    if (scope.kind === 'list') emitGlobal({ type: 'todoListChanged', listId: scope.id, rev });
+  } });
 const inboxSources = createNotificationSources({
   // 最初から既読で載せるのは、その会話を描き終えて見ている画面があるときだけ（読み込みに失敗した画面には映っていない。ADR 0347 第 3 段）
   inbox, store, viewing: sessionId => notifyPresence.showing(sessionId), titleOf: sessionId => conversationTitleOf(sessionId),
@@ -1323,6 +1360,7 @@ async function callAgentOp(owner, name, args, { locale } = {}) {
   const turn = runtime.turns.get(owner);
   const lng = turn?.agentLocale ?? locale;
   if (!turn || turn.ac.signal.aborted) throw new Error(agentT(lng, 'delegation.notRunning'));
+  if (!(name === 'ply_delegate' && args.host !== undefined)) assertBackendAllowed(args.backend);
   // 使用枠は読むだけなので、読み取り・計画モードでも答える。providerUsage と同じキャッシュを通す
   if (name === 'ply_usage') return agentUsage({ backend: args.backend, list: listBackends, get: getBackend, read: providerQuota, locale: lng,
     accounts: async b => accountRows(b), held: b => heldSlots(b.id), inTiers: b => tierAccounts(routingSettingsCache, b.id), endpoints: usageEndpoints });
@@ -1395,7 +1433,11 @@ function mcpApprovalByHost(backend, modeId) {
 }
 
 async function callRemoteDelegate(owner, turn, args, lng) {
-  if (!remoteDelegation.enabled) throw new Error(agentT(lng, 'delegation.remote.unavailable'));
+  if (!remoteDelegation.enabled) {
+    const error = new Error(agentT(lng, 'delegation.remote.unavailable'));
+    if (managedBackendIds) error.code = 'HOST_UNAVAILABLE';
+    throw error;
+  }
   if (mcpApprovalByHost(turn.backend, turn.info.mode)) {
     const answer = await askPermission({ toolName: 'ply_delegate', input: args, sessionId: owner, signal: turn.ac.signal, kind: 'tool', canAlways: false, locale: lng });
     if (!answer.allow) throw new Error(agentT(lng, 'delegation.denied'));
@@ -1777,7 +1819,10 @@ async function remoteDelegate({ device, requester, args, signal, lng, owner, val
   if (clean.isolate !== undefined && typeof clean.isolate !== 'boolean') throw new Error(agentT(lng, 'tasks.isolateInvalid'));
   // 作業場所はホストのパスとホストの規則で解釈する（省けばホストのホーム）。端末の cwd は使わない
   const cwd = path.resolve(os.homedir(), typeof clean.cwd === 'string' && clean.cwd.trim() ? clean.cwd : '.');
-  const routed = await routeDelegation(clean, lng, cwd);
+  const routed = await routeDelegation(clean, lng, cwd).catch(err => {
+    if (err.code === 'MANAGED_BACKEND_DENIED') throw new AgentError(err.code, err.message);
+    throw err;
+  });
   const child = getBackend(routed.backend);
   if (!child) throw new Error(agentT(lng, 'delegation.backendDisabled'));
   // 子の承認モードは依頼元（端末の会話）の位置まで継ぐ。手元の委譲と同じ resolveDelegatedMode（上限はホスト側に持たない）
@@ -1885,14 +1930,17 @@ const agentOpIds = {
   ply_task_send: 'delegation.taskSend', ply_task_cancel: 'delegation.taskCancel', ply_task_list: 'delegation.taskList', ply_usage: 'delegation.usage',
 };
 const agentBridge = createAgentBridge({ call: async (owner, name, args, { locale } = {}) => {
+  const recordDelegate = name === 'ply_delegate' ? runtime.turns.get(owner)?.control.recordDelegate : null;
   const result = await opsRegistry.invoke({ by: 'agent', via: 'mcp', sessionId: owner }, agentOpIds[name], args, opsDeps(locale));
   if (!result.ok) throw new Error(result.error);
+  recordDelegate?.(args, result.result);
   return result.result;
 },
 // ply_delegate の host に書けるホスト（端末側・ホスト側の両方がオンのもの。オフラインの印つき）。無ければ host の引数自体を出さない
 hosts: () => remoteDelegation?.describe() ?? [],
 // backend に書けるエージェントは、有効なもの（AGENT_HOST_BACKENDS）
 backends: () => listBackends().map(b => b.id),
+managed: managedBackendIds !== null,
 // ply_delegate の kind に書ける作業の種類（設定 › 委譲で利用者が直せるので、都度設定から引く）
 kinds: () => routingSettingsCache.kinds,
 // 委譲先の自動選択が有効か。無効なら instructions とツールの説明を「backend を必ず書く」文にする（都度設定から引く）
@@ -1902,7 +1950,12 @@ routing: () => routingSettingsCache.enabled });
 // 設定は prefs.json の delegationRouting（未設定の項目は既定値）。自動選択に使うキーは設定 › API キー（core/api-keys.mjs）で選んだもの
 // （uses の judge:routing。判定のモデルは OpenRouter でキーは 1 つ）で、画面へは hasKey と選んだキーの id（keyRef）だけ返す。選ぶまでは何も送らない
 // 前の版の判定の項目（judgeByKind・escalateToQwen・escalateToCerebras）とクリエイティブの段（tv）は読むときに今の形へ直し、次に保存するときに書き直す
-let routingSettingsCache = normalizeSettings((await store.getPrefs()).delegationRouting);
+function managedRoutingSettings(settings) {
+  if (!managedBackendIds) return settings;
+  return { ...settings, tiers: Object.fromEntries(Object.entries(settings.tiers).map(([tier, candidates]) =>
+    [tier, candidates.filter(candidate => backendAllowed(parseCandidate(candidate)?.backend))])) };
+}
+let routingSettingsCache = managedRoutingSettings(normalizeSettings((await store.getPrefs()).delegationRouting));
 // Pleiad の指示（core/ply-instructions.mjs）。prefs.json の plyInstructions。まだ無ければ前の版の addedContext（委譲の指示のスイッチ）から作る
 let plyInstructionsCache = await (async () => { const prefs = await store.getPrefs(); return normalizePlyInstructions(prefs.plyInstructions, prefs.addedContext, currentLocale()); })();
 /** 設定 › コンテキストの「Pleiad の指示」。文は画面の言語。委譲と連動の項目は今の委譲先の自動選択の有無を反映する */
@@ -1983,6 +2036,7 @@ const ROUTING_USAGE_AUTO = process.env.AGENT_HOST_ROUTING_USAGE !== 'off';
  * cwd は委譲先の作業場所（モデルの一覧は場所の設定で変わりうるので、選んだモデルをそこで確かめ直す）
  */
 async function routeDelegation(args, lng, cwd) {
+  assertBackendAllowed(args.backend);
   const settings = routingSettingsCache;
   if (!kindOrder(settings).includes(args.kind)) throw new Error(agentT(lng, 'routing.kindRequired', { kinds: kindList(lng, settings.kinds) }));
   // 依頼元が名指しした互換の接続先（ADR 0361）。account とは一緒に書けない。backend を省けば接続先のエージェント。
@@ -1991,6 +2045,7 @@ async function routeDelegation(args, lng, cwd) {
     if (args.account !== undefined) throw new Error(agentT(lng, 'delegation.endpointWithAccount'));
     if (args.backend !== undefined && typeof args.backend !== 'string') throw new Error(agentT(lng, 'delegation.backendDisabled'));
     const chosen = await requestedEndpoint(args.endpoint, lng, args.backend);
+    assertBackendAllowed(chosen.agent);
     if (!getBackend(chosen.agent)) throw new Error(agentT(lng, 'delegation.backendDisabled'));
     return { ...args, backend: chosen.agent, endpoint: chosen.endpoint,
       routing: pinnedRouting({ kind: args.kind, backend: chosen.agent, model: args.model, endpoint: chosen.endpoint, endpointLabel: chosen.label }) };
@@ -2251,6 +2306,7 @@ async function retryAgentTask({ taskId, candidate, account, stop, approved } = {
   if (original.host) throw new Error(t('delegation.retryRemote'));
   let parsed = parseCandidate(candidate);
   if (!parsed) throw new Error(t('routing.retry.badCandidate'));
+  assertBackendAllowed(parsed.backend);
   // 候補はアカウントまで含む（ADR 0264）。account を別に書いた呼び出し（前の版の画面）は候補に畳む
   if (parsed.account == null && typeof account === 'string' && account) {
     candidate = candidateId(parsed.backend, parsed.model, account);
@@ -2878,7 +2934,8 @@ const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports:
   // 残ったタブの URL の張り直し。Pleiad だったことの分かる port（このプロセスで替わる前・前回の起動のもの）だけを触る
   movedUrl: url => movedPageUrl(url, { from: earlierPagePorts, to: pagePorts, secret: pageSecrets.key, htmlKeys }),
   mask: message => secretMasker.json(message),
-  clients: () => runtime.sockets, watching: client => watching.get(client), watchingModal: client => watchingModal.get(client),
+  clients: () => new Set([...runtime.sockets].filter(client => !browserConnections.has(client))),
+  watching: client => watching.get(client), watchingModal: client => watchingModal.get(client),
   watchingThread: client => {
     const slot = watchingThread.get(client);
     return slot ? (botHost?.threadSessions?.(slot.channelId, slot.threadId) ?? []) : [];
@@ -2932,8 +2989,29 @@ async function startPageListeners() {
 const AGY_RELAY_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH];
 watchMcpContacts();
 const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH];
+const browserConnections = new WeakMap();
+
+async function browserCanUseSession(scope, id) {
+  return (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
+}
+
+async function browserAttachment(sessionId, file) {
+  if (typeof file !== 'string' || !file || !path.isAbsolute(file)) return null;
+  if (!await resolveBackendForSession(sessionId)) return null;
+  const { dir } = attachTarget(sessionId);
+  if (path.dirname(path.resolve(file)) !== dir) return null;
+  return fs.realpath(file).then(async real => {
+    const root = await fs.realpath(UPLOAD_DIR);
+    return path.dirname(real) === path.join(root, path.basename(dir)) ? real : null;
+  }).catch(() => null);
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
+  const browserScope = browserHandle === undefined ? null : takeBrowserScope(browserHandle);
+  const browserResource = browserScope && browserHttpResource(url.pathname);
+  if (browserHandle !== undefined && !browserResource) return sendStatus(req, res, 404, 'not found');
   // 審査モード（ADR 0172）: エージェントの MCP・CLI の口・webhook は閉じる（fake の台本は ply_* のツールを使えないが、口そのものも無い）
   if (isReviewMode() && REVIEW_CLOSED_PATHS.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) { res.writeHead(404); return res.end(); }
   // agy が中継を起こしたか（組織の管理ポリシーで MCP が止められたことに気づく。core/mcp-contact.mjs）
@@ -2949,7 +3027,7 @@ const server = http.createServer(async (req, res) => {
   // CLI の口。画面のトークンは受けず、CLI 用トークンか会話の接続のトークンだけを受ける（core/ops/surfaces/http.mjs）
   if (url.pathname === OPS_PATH || url.pathname.startsWith(`${OPS_PATH}/`)) return opsHttp(req, res, url);
   // webhook の受け口（P3。/hooks/<id>。画面のトークンの前。ADR 0113）。自分の要求でなければ false
-  if (!isReviewMode() && await botHost?.handleHttp(req, res)) return;
+  if (!browserScope && !isReviewMode() && await botHost?.handleHttp(req, res)) return;
   // Pleiad のページの本体の入口（画面の iframe。ADR 0295 の 2 の 3）。本体の Cookie だけで認証し、?token= は受けない
   if (url.pathname.startsWith(PAGES_PATH)) {
     for (const [key, value] of Object.entries(COMMON_HEADERS)) res.setHeader(key, value);
@@ -2968,6 +3046,10 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(401, { "content-type": "text/plain; charset=utf-8" });
     return res.end(t('auth.tokenRequired'));
   }
+  if (browserResource === 'conversation' &&
+      !(await browserCanUseSession(browserScope, url.searchParams.get('sessionId')).catch(() => false))) {
+    return sendStatus(req, res, 404, 'not found');
+  }
   // 画面が「このページのトークンがまだ通るか」を確かめる口（web/connection-status.mjs）。通れば 204、通らなければ上の 401。本文は返さない
   if (url.pathname === "/auth-check") {
     res.writeHead(204, { "cache-control": "no-store" });
@@ -2976,11 +3058,11 @@ const server = http.createServer(async (req, res) => {
   // 画面の殻の束（端末のプロキシが版ごとに保存して自分で配る。docs/remote.md §8.6、ADR 0181）
   if (url.pathname === BUNDLE_PATH) return staticBundle.handle(req, res, url);
   // WS の外で渡す大きい返事（core/bulk-replies.mjs。ADR 0179）。トークンの認証は上で済んでいる
-  if (await bulkReplies.handle(req, res, url)) return;
+  if (await bulkReplies.handle(req, res, url, browserPartition(browserScope))) return;
 
   // コンピューターの操作のスクリーンショット（core/computer-use/shots.mjs）。id は 32 桁の hex だけ。トークンの認証は上で済んでいる（/local-file は使わない。ADR 0075）
   const computerShot = /^\/computer-shot\/([0-9a-f]{32})\.jpg$/.exec(url.pathname)?.[1];
-  if (computerShot) {
+  if (computerShot && !browserScope) {
     const body = await computerShots.read(computerShot);
     if (!body) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store' }); return res.end('not found'); }
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-length': body.length });
@@ -3010,7 +3092,10 @@ const server = http.createServer(async (req, res) => {
           return res.end(JSON.stringify({ error:failure, path:resolved?.path ?? url.searchParams.get('path') }));
         }
       }
-      const { body, headers } = await readLocalFile(url.searchParams.get("path"), access, { download:url.searchParams.get('download') === '1' });
+      const requested = url.searchParams.get('path');
+      const file = browserScope ? await browserAttachment(url.searchParams.get('sessionId'), requested) : requested;
+      if (!file && browserScope) return sendStatus(req, res, 404, 'not found');
+      const { body, headers } = await readLocalFile(file, access, { download: Boolean(browserScope) || url.searchParams.get('download') === '1' });
       res.writeHead(200, headers);
       return res.end(body);
     }
@@ -3045,8 +3130,20 @@ const server = http.createServer(async (req, res) => {
       const sessionId = url.searchParams.get('sessionId'), id = url.searchParams.get('id'), sigRaw = url.searchParams.get('sig');
       const sig = sigRaw !== null && /^\d{1,16}$/.test(sigRaw) ? Number(sigRaw) : null;
       const valid = Boolean(sessionId) && Boolean(id) && id.length <= 512 && sig !== null;
+      const waiting = url.searchParams.get('waiting') === '1';
       let found = null;
-      if (valid) {
+      if (valid && waiting) {
+        const w = runtime.waiting.get(id);
+        const payload = w?.payload;
+        const target = payload?.targetSessionId, handoff = payload?.browserHandoff;
+        if (payload?.sessionId === sessionId &&
+            (!browserScope || await browserCanSeeCard(browserScope, { ...payload, remote: w.remote })) &&
+            runtime.waiting.get(id) === w && w.payload === payload &&
+            payload.targetSessionId === target && payload.browserHandoff === handoff &&
+            waitingInput(w)?.lazyInput.sig === sig) {
+          found = secretMasker.json(JSON.stringify(payload.input));
+        }
+      } else if (valid) {
         const turn = runtime.turns.get(sessionId);
         // 走っているターンの、まだ記録に載っていない呼び出し（畳んだ発言。loadSession の窓の発言と同じ並び）
         const extra = turn ? [...turn.stream.messages, ...liveSnapshot(turn.stream, { backend: turn.backend?.id ?? null, model: turn.info?.model || null }).messages] : [];
@@ -3056,8 +3153,8 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(valid ? 404 : 400, { 'content-type':'text/plain; charset=utf-8', 'cache-control':'private, no-store', 'x-content-type-options':'nosniff' });
         return res.end('not found');
       }
-      let buf = Buffer.from(JSON.stringify(found), 'utf8');
-      const headers = { 'content-type':'application/json; charset=utf-8', 'cache-control':'private, max-age=31536000, immutable', 'x-content-type-options':'nosniff',
+      let buf = Buffer.from(waiting ? found : JSON.stringify(found), 'utf8');
+      const headers = { 'content-type':'application/json; charset=utf-8', 'cache-control': waiting ? 'private, no-store' : 'private, max-age=31536000, immutable', 'x-content-type-options':'nosniff',
         'content-security-policy':"sandbox; default-src 'none'", vary:'Accept-Encoding' };
       // 数 MiB の文字列は縮むので、受け手が gzip を受けるなら縮めて返す（中継越しの画面に効く。core/bulk-replies.mjs と同じ）
       if (/\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))) { buf = await gzipAsync(buf, { level: 6 }); headers['content-encoding'] = 'gzip'; }
@@ -3159,8 +3256,10 @@ function withWorktree(row) {
   if (row.place) row.place = entry.origin;
   return row;
 }
-function sessionRow(b, s, extra = {}) {
+function sessionRow(b, s, extra = {}, compactionAt = null) {
   const nativeTitle = b.capabilities?.title;
+  const nativeModified = toMs(s?.lastModified);
+  const savedModified = toMs(extra.lastModified);
   return {
     id: s?.sessionId ?? extra.id,
     backend: b.id,
@@ -3170,7 +3269,7 @@ function sessionRow(b, s, extra = {}) {
     statusChangedAt: extra.statusChangedAt ?? null,
     completedAt: extra.completedAt ?? null,
     contextWindow: extra.contextWindow ?? null,
-    compactionAt: compactionScheduler.get(s?.sessionId ?? extra.id),
+    compactionAt,
     compacted: Boolean(extra.compacted),
     autoCompactionOff: Boolean(extra.autoCompactionOff),
     // 中断したまま次のターンが始まっていない印 { at, reason }。無ければ null（docs/design.md「中断と再開」）
@@ -3208,7 +3307,8 @@ function sessionRow(b, s, extra = {}) {
     // 最近の場所の候補（ユーザーが Pleiad で使った場所。委譲の子会話やネイティブのみの会話は除外）
     // 隠れた bot の会話（夜の整理・心拍。cwd はホーム）は利用者が選んだ場所ではないので、候補に入れない（ADR 0127）
     place: (extra.delegation || HIDDEN_BOT_KINDS.has(extra.bot?.kind) || typeof extra.cwd !== 'string' || !extra.cwd.trim()) ? null : extra.cwd.trim(),
-    lastModified: toMs(s?.lastModified) ?? toMs(extra.lastModified),
+    // Pleiad で保存したターンは次のネイティブ照合を待たずに並び順へ反映する。
+    lastModified: nativeModified === null || (savedModified !== null && savedModified > nativeModified) ? savedModified : nativeModified,
     createdAt: s?.createdAt ?? extra.createdAt ?? null,
   };
 }
@@ -3244,103 +3344,57 @@ async function isExistingDirectory(dirPath) {
   try { return await Promise.race([stat, timeout]); } finally { clearTimeout(timer); }
 }
 
-/**
- * エージェントごとのネイティブ一覧を使い回す。読むのに時間がかかり（Codex の thread/list は 1 秒前後）、
- * 一覧・系譜（lineage）・他の会話の出来事のたびの取り直しで同じものを何度も読んでいた。
- * 一覧に効く出来事（emitGlobal のうち LIST_NEUTRAL_EVENTS 以外）で捨てる。Pleiad の外（CLI）で動いた分は
- * NATIVE_LIST_TTL_MS で読み直す。同時に来た読み出しは 1 回にまとまる。sidecar（store）はメモリにあるので毎回読む
- */
-const NATIVE_LIST_TTL_MS = 10_000;
-const nativeLists = new Map();   // `${backend.id}\0${limit}` -> { at, generation, rows: Promise<Array> }
-let nativeListGeneration = 0;
-function nativeSessions(b, limit) {
-  const key = `${b.id}\0${limit}`;
-  const hit = nativeLists.get(key);
-  if (hit && hit.generation === nativeListGeneration && Date.now() - hit.at < NATIVE_LIST_TTL_MS) return hit.rows;
-  const entry = { at: Date.now(), generation: nativeListGeneration, rows: null };
-  // 読めなかった分は覚えない（次の呼び出しで読み直す）
-  entry.rows = b.listSessions({ limit }).catch(() => { if (nativeLists.get(key) === entry) nativeLists.delete(key); return []; });
-  nativeLists.set(key, entry);
-  return entry.rows;
-}
-function invalidateSessionLists() { nativeListGeneration++; }
+const sessionView = createSessionList({
+  backends: listBackends(),
+  backendOf: sessionBackend,
+  compose: (backend, native, meta, id) => withWorktree(sessionRow(backend, native, { ...meta, id }, savedCompactionTimes.get(id))),
+  isInternal: isInternalConversationMeta,
+  checkPlace: isExistingDirectory,
+  onExternalChange: () => emitGlobal({ type: 'sessionsChanged', sessionId: null }),
+});
 
-/**
- * 1 つの会話の題。一覧の行と同じ決め方（ネイティブの題と sidecar の題。sessionRow）で、スマホへの通知の見出しに使う。無ければ ''。
- * ネイティブ一覧は使い回しを使う（毎回は読み直さない）
- */
+const LIST_FIELDS = new Set([
+  'backend', 'title', 'status', 'statusChangedAt', 'completedAt', 'contextWindow', 'compacted', 'autoCompactionOff',
+  'interrupted', 'readAt', 'parent', 'ungrouped', 'delegation', 'routing', 'mode', 'model', 'effort', 'nextSettings',
+  'worktreePending', 'claudeAccount', 'compatEndpoint', 'agentLocale', 'unsent', 'bot', 'deletedBot', 'draft',
+  'history', 'cwd', 'lastModified', 'createdAt',
+]);
+store.onSessionSaved((id, meta, patch) => {
+  if (!patch || Object.keys(patch).some(key => LIST_FIELDS.has(key))) sessionView.saved(id, meta);
+});
+
+let sessionViewReady;
+function startSessionView() {
+  sessionViewReady ??= store.getAll().then(all => sessionView.initialize(all, subscribeConversationIndex));
+  return sessionViewReady;
+}
+
+async function refreshSessionView() {
+  await startSessionView();
+  await sessionView.reconcile();
+}
+
+/** 通知の見出しも同じ一覧行を使う。一覧の範囲外の会話だけ元の記録を引く。 */
 async function conversationTitleOf(sessionId) {
   try {
+    await startSessionView();
+    const cached = sessionView.get(sessionId);
+    if (cached) return cached.title === '(no title)' ? '' : cached.title;
     const side = await store.get(sessionId);
-    const b = await resolveBackendForSession(sessionId);
-    if (!b) return side.title ?? '';
-    const native = (await nativeSessions(b, 100)).find(s => s.sessionId === sessionId) ?? null;
-    const title = sessionRow(b, native, { ...side, id: sessionId }).title;
-    return title && title !== '(no title)' ? title : '';
+    const backend = await resolveBackendForSession(sessionId);
+    if (!backend) return side.title ?? '';
+    const row = sessionRow(backend, await backend.getSession(sessionId).catch(() => null), { ...side, id: sessionId });
+    return row.title === '(no title)' ? '' : row.title;
   } catch { return ''; }
 }
 
-/**
- * 全エージェントのネイティブ一覧と sidecar を1つに合わせる（docs/multi-backend.md §2.1）。
- * ネイティブ一覧に出ないセッション（sidecar にしか無いもの）も落とさずに足す。
- */
-// 確実な旧内部会話（bot.kind が learner/pulse で channel・thread に紐づかないもの。Issue #180）は
-// 通常の一覧・get・read・検索・場所からは返さない。診断用に見るときだけ includeInternal を立てる
-// everyTag: 状態を会話の側（tag）に持つエージェントは、ネイティブ一覧を件数で切らずに全部読む。
-// 状態のグループの名前替え・削除（renameStatusGroup）が、古くて上位 limit 件に入らない会話の tag を取りこぼさないため。
-// tag を持たないエージェントの状態は sidecar にあり、sidecar の行は件数に関わらず全部足すので limit のままでよい
-const EVERY_NATIVE = Number.MAX_SAFE_INTEGER;
-async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false } = {}) {
-  const backends = listBackends();
-  const [side, ...lists] = await Promise.all([
-    store.getAll().catch(() => ({})),
-    ...backends.map((b) => nativeSessions(b, everyTag && b.capabilities?.tag && b.setTag ? EVERY_NATIVE : limit)),
-  ]);
-
-  const rows = new Map();
-
-  // ネイティブの一覧にだけ出る旧内部会話（Pleiad の記録はネイティブ id を segments に持つ）も、
-  // host 側の印を見て外す（Issue #180。id の prefix では判定しない）
-  const owners = includeInternal ? null : await nativeOwnerIndex();
-  const hiddenNative = (nativeId) => {
-    const host = owners.get(nativeId);
-    return host ? isInternalConversationMeta(side[host]) : false;
-  };
-  backends.forEach((b, i) => {
-    // 欠けた行（sessionId の無いもの）は飛ばす。1 行のせいで一覧全体を失敗させない
-    for (const s of lists[i]) if (s?.sessionId && (includeInternal || (!isInternalConversationMeta(side[s.sessionId]) && !hiddenNative(s.sessionId))))
-      rows.set(s.sessionId, withWorktree(sessionRow(b, s, side[s.sessionId])));
+async function sessionList({ limit = 100, track = true, includeInternal = false, everyTag = false, browserScope = null } = {}) {
+  await startSessionView();
+  const rows = everyTag ? await sessionView.everyTag() : sessionView.list({
+    limit, includeInternal, workspaceId: browserScope ? browserWorkspaceKey(browserScope) : undefined,
   });
-
-  // sidecar にしか無い行。どのエージェントのものか分からないもの（v1 から引き継いだ行で
-  // まだ一度も触っていないもの）は出さない。出しても開けないので一覧を濁すだけ。
-  // 対応を終えたエージェントの会話は出す（読めるが続けられない。sessionBackend の retired）
-  for (const [id, extra] of Object.entries(side)) {
-    if (!includeInternal && (isInternalConversationMeta(extra) || hiddenNative(id))) continue;
-    const b = rows.has(id) || !extra.backend ? null : sessionBackend(extra.backend);
-    if (!b) continue;
-    const managed = b.retired ? await b.getSession(id).catch(() => null) : null;
-    rows.set(id, withWorktree(sessionRow(b, managed, { ...extra, id })));
-  }
-
-  const places = new Set();
-  for (const row of rows.values()) {
-    if (row.place) places.add(row.place);
-  }
-  if (places.size > 0) {
-    const verified = new Map();
-    await Promise.all([...places].map(async (p) => {
-      verified.set(p, await isExistingDirectory(p).catch(() => false));
-    }));
-    for (const row of rows.values()) {
-      if (row.place && !verified.get(row.place)) {
-        row.place = null;
-      }
-    }
-  }
-
-  if (track) for (const row of rows.values()) if (row.cwd) workspaceRoots.add(row.cwd);
-  return [...rows.values()].sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0));
+  if (track) for (const row of rows) if (row.cwd) workspaceRoots.add(row.cwd);
+  return rows;
 }
 
 /**
@@ -3414,6 +3468,7 @@ async function providerQuota(backend, { force = false } = {}) {
  *   新規 … クライアントの指定。1つしか有効になっていなければそれに落とす
  */
 async function pickBackend(sessionId, given) {
+  assertBackendAllowed(given);
   if (sessionId) {
     // 対応を終えたエージェントの会話もここで引ける（retired を持つ）。続ける操作は refuseRetired で断る
     const current = await resolveBackendForSession(sessionId);
@@ -3536,7 +3591,7 @@ async function sendModel(sessionId, given, backend, endpointId = '') {
 }
 
 /** 接続先を選べるエージェントか（Claude Code・Codex） */
-const endpointCapable = backend => Boolean(backend?.capabilities?.compatEndpoints);
+const endpointCapable = backend => !managedBackendIds && Boolean(backend?.capabilities?.compatEndpoints);
 /** 一覧の行（キー無し）。effortOptions に渡す。'' なら null */
 const endpointRow = async id => id ? await compatEndpoints.get(id) : null;
 
@@ -3661,23 +3716,6 @@ function giveUp() {
   console.log(`  host が ${seconds} 秒戻らなかったので中断した`);
 }
 
-// 会話の一覧の行を変えない、数の多い出来事。これ以外の出来事ではネイティブ一覧の使い回しを捨てる（nativeSessions）
-const LIST_NEUTRAL_EVENTS = new Set([
-  "text.delta", "text.end", "thinking.start", "thinking.delta", "tool.start", "tool.result", "activity",
-  "userMessage.delivered", "running", "permission", "permissionSettled", "questionsClosed", "permissionUpdate", "outbox", "mcpAuth", "claudeLogin", "computer.state",
-  "contextWindow", "compaction", "compactionSchedule", "autoCompactionSettings", "conversationAutoCompaction", "settingsChanged", "settingApproval", "modelSwitch",
-  // 入力欄の `!`（core/shell-runs.mjs）。一覧の行は変わらない
-  "shell.start", "shell.output", "shell.done", "shell.skip", "shell.handed",
-  // チャンネル・bot・記憶・ルーティンの出来事。会話の一覧の行は変わらない（bot の会話の行の変化は sessionsChanged が伝える）
-  "channelsChanged", "channelPost", "channelReaction", "channelThread", "channelRead", "botsChanged", "memoryChanged", "routinesChanged", "channelEvent", "voiceChanged", "apiKeysChanged", "secretsChanged",
-  // 通知の一覧の件数（ベルのボタン。ADR 0149）。会話の一覧の行は変わらない
-  "notificationsChanged",
-  // 会話の ToDo（ADR 0342）。会話の一覧の行は変わらない
-  "todosChanged",
-  // 会話の Chrome のプロフィールが替わった（core/chrome/profile-choice.mjs）。一覧の行は変わらない
-  "chromeProfile",
-]);
-
 // 接続ごとに、いま開いている会話（loadSession の watch）。宣言した接続には、流れの出来事（streamEvents）を
 // その会話の分だけ送る。画面は開いていない会話の流れを捨てていたが、全部の会話の文字の流れが全端末へ届き、
 // 中継を通るスマホでは通信と処理の重さになっていた（ADR 0024）。
@@ -3718,18 +3756,42 @@ function threadStreamFor(channelId, threadId) {
 }
 
 /** つながっている host 全部に送る（開いている会話を宣言した接続には、その会話の流れだけ）。1つでも届けば true。 */
-function sendTo(frame) {
+function sendTo(frame, waiting) {
   // 秘密情報の値（エージェントがシェルで表示したものなど）は、画面・リモートへ出す前に伏せる（ADR 0217）
   const text = secretMasker.json(JSON.stringify(frame));
   const event = frame.kind === P.EVENT ? frame.event : null;
   let sent = false;
+  const scoped = [];
   for (const ws of runtime.sockets) {
     if (ws.readyState !== ws.OPEN) continue;
+    if (browserConnections.has(ws)) {
+      if (event?.sessionId && wanted(ws, event)) scoped.push(ws);
+      continue;
+    }
     // 見ていない会話の分は送らないが、届け先が居たことにする（誰も居ないときだけ溜める）
     sent = true;
     if (!event || wanted(ws, event)) ws.send(text);
   }
-  return sent;
+  if (scoped.length) {
+    const card = waiting && { ...waiting.payload, remote: waiting.remote };
+    const scopedText = waiting
+      ? secretMasker.json(JSON.stringify({ kind: P.EVENT, event: permissionNotice(event.id, card, true) }))
+      : text;
+    void Promise.all(scoped.map(async ws => {
+      const scope = browserConnections.get(ws);
+      const visible = waiting
+        ? await browserCanSeeCard(scope, card)
+        : await browserCanUseSession(scope, event.sessionId);
+      if (visible && ws.readyState === ws.OPEN && browserConnections.get(ws) === scope && wanted(ws, event) &&
+          (!waiting || (runtime.waiting.get(event.id) === waiting && waiting.remote === card.remote &&
+            waiting.payload.remoteOrigin === card.remoteOrigin && waiting.payload.targetSessionId === card.targetSessionId &&
+            waiting.payload.browserHandoff === card.browserHandoff))) {
+        ws.send(scopedText);
+        if (waiting) waiting.notified = true;
+      }
+    })).catch(error => console.error('Could not route browser conversation event:', error.message));
+  }
+  return sent || (!waiting && scoped.length > 0);
 }
 // 入力欄の `!`（シェルの行。ADR 0054）。走っている子のプロセスはサーバーの終わりに止める。保持役があれば保持役の子に載せ、引き継ぎで渡す（無停止の更新 段階 3）
 const shellHolder = createShellHolder({ dataDir: store.dataDir, root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY ?? '', appVersion: APP_VERSION });
@@ -3850,6 +3912,8 @@ const completionNotices = createCompletionNotices({
 
 /** 保存した既定を全画面に通知する。セッション閲覧では既定を書き換えない。 */
 async function savePref(key, value, backendId, { quiet = false } = {}) {
+  assertBackendAllowed(backendId);
+  if (key === 'backend') assertBackendAllowed(value);
   const prefs = await store.setPref(key, value, backendId);   // ops-allow-setpref: prefs.json への書き込みの出口（設定の一覧 core/ops/settings.mjs と、既定の記憶だけがここを通る）
   locale = localeInfo(prefs, localeEnv());
   setLocale(locale.lang);
@@ -3875,7 +3939,6 @@ function emitOne(event) {
   if (event.type === 'routinesChanged') void postResident();
   // 通知の一覧: 人以外の投稿の @あなた・チャンネルの既読・アーカイブ（ADR 0149）
   if (event.type === 'channelPost' || event.type === 'channelRead' || event.type === 'channelsChanged') void inboxSources.observe(event);
-  if (!LIST_NEUTRAL_EVENTS.has(event.type)) invalidateSessionLists();
   if (streamEvents.has(event.type)) event = { ...event, streamSeq: ++streamSequence };
   const live = runtime.turns.get(event.sessionId);
   if (live && streamEvents.has(event.type)) live.stream.events.push(event);
@@ -3902,7 +3965,7 @@ chromeConnection?.onChange(state => {
  */
 const chromeControlSend = event => {
   const text = JSON.stringify({ kind: P.EVENT, event });
-  for (const ws of runtime.sockets) if (ws.readyState === ws.OPEN) ws.send(text);
+  for (const ws of runtime.sockets) if (ws.readyState === ws.OPEN && !browserConnections.has(ws)) ws.send(text);
 };
 chromeControl?.onChange(state => chromeControlSend({ type: 'chromeControl', ...state }));
 // The protected desktop pill needs only window refs and the control state. No page content is sent.
@@ -3966,7 +4029,7 @@ function sendChromeWindow(ids) {
     if (last ? JSON.stringify(last) === JSON.stringify(summary) : !summary.windows) continue;
     if (summary.windows) chromeWindowSent.set(id, summary); else chromeWindowSent.delete(id);
     const text = JSON.stringify(chromeWindowFrame(id, summary));
-    for (const ws of runtime.sockets) if (ws.readyState === ws.OPEN) ws.send(text);
+    for (const ws of runtime.sockets) if (ws.readyState === ws.OPEN && !browserConnections.has(ws)) ws.send(text);
   }
 }
 chromeRelay?.view.onChange((sessionId, kind, from) => sendChromeWindow(kind === 'rebind' ? [from, sessionId] : [sessionId]));
@@ -4032,6 +4095,7 @@ async function applyStatus(backend, sessionId, status, why, actor) {
   // ネイティブに持てるなら**そこが正本**。持てなくても sidecar には必ず残る
   if (backend.capabilities?.tag && backend.setTag) await backend.setTag(sessionId, status);
   await store.recordChange(sessionId, { ...who, field: "status", to: status, ...reason, backend });
+  if (backend.capabilities?.tag && backend.setTag) sessionView.nativeEdit(backend, sessionId, { tag: status });
   emitGlobal({ type: "status", sessionId, status, by: who.by, ...reason });
 }
 
@@ -4604,10 +4668,18 @@ async function applyContextRebuild(enabled) {
 async function applyRoutingSettings(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(t('routing.settings.notObject', { key: 'settings' }));
   const raw = { ...migrateLegacySettings((await store.getPrefs()).delegationRouting ?? {}).raw };
-  for (const [key, value] of Object.entries(migrateLegacySettings(patch).raw)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
+  const changes = migrateLegacySettings(patch).raw;
+  for (const [key, value] of Object.entries(changes)) { if (value === null) delete raw[key]; else raw[key] = structuredClone(value); }
   for (const key of RETIRED_KEYS) delete raw[key];
   let settings;
   try { settings = normalizeSettings(raw, { strict: true }); } catch (e) { throw routingSettingsError(e); }
+  if (managedBackendIds) {
+    for (const candidates of Object.values(changes.tiers ?? {})) {
+      for (const candidate of candidates) assertBackendAllowed(parseCandidate(candidate)?.backend);
+    }
+    settings = managedRoutingSettings(settings);
+    if (raw.tiers) raw.tiers = settings.tiers;
+  }
   // 段から外した候補の上書きは保存しない（外して入れ直したときに前の上書きが付かない）
   const efforts = pruneEfforts(raw.efforts, settings);
   if (efforts) raw.efforts = efforts; else delete raw.efforts;
@@ -4708,6 +4780,11 @@ async function forkWritableConversation({ sessionId, upToMessageId, beforeMessag
       await store.setMeta(child, { backend: backend.id, lastModified: Date.now() });
     }
     await store.recordChange(child, { ...changeBy(actor), field: "parent", to: parent, reason: reason ?? "fork", backend });
+    if (!persisted) {
+      // ネイティブで作った分岐の題なども、次の一覧の照合を待たずに出す。
+      const native = await backend.getSession(child).catch(() => null);
+      if (native) sessionView.nativeEdit(backend, child, native);
+    }
     // 枝は親と同じ状態で始まる。そうでないと生まれた瞬間に親のグループから外れる（§4.1）
     const inherited = (await sessionList().catch(() => [])).find((r) => r.id === sessionId)?.status ?? null;
     if (inherited) await applyStatus(backend, child, inherited, "fork").catch(() => {});
@@ -4816,6 +4893,8 @@ const settingsTraces = new Map();
 const preparingSends = new Set();
 
 async function consumeSendReservation(sessionId, snapshot) {
+  // 適用中に始まった書き込みも、送信と一致する分まで引き取る。
+  await settingsWrites.get(sessionId)?.catch(() => {});
   const consumed = await store.consumeNextSettings(sessionId, next => Object.entries(next).every(([key, value]) => (
     key === 'cwd' && snapshot.cwd ? path.resolve(value) === path.resolve(snapshot.cwd) : value === snapshot[key]
   )));
@@ -4865,7 +4944,7 @@ async function stopTurnForSettings(sessionId, turn, { wait = true } = {}) {
  * 委譲の子は止めると委譲タスクが終わってしまうので、その場で効かないなら次のターンへ回す
  */
 async function applyReservedNow(sessionId, { via = 'button', snapshot } = {}) {
-  if (!snapshot) await settingsWrites.get(sessionId)?.catch?.(() => {});
+  await settingsWrites.get(sessionId)?.catch(() => {});
   const turn = runtime.turns.get(sessionId);
   const meta = { ...(await store.get(sessionId)) };
   const next = snapshot ?? meta.nextSettings;
@@ -4977,11 +5056,11 @@ const opsApp = {
       .filter((r) => !before || r.lastModified < before).sort((a, b) => b.lastModified - a.lastModified);
     const page = rows.slice(0, Math.min(limit, ROOTS_MAX));
     return {
-      roots: page.map((r) => {
-        const o = sessionSearch.outline(r.id);
+      roots: await Promise.all(page.map(async (r) => {
+        const o = await sessionSearch.outline(r.id);
         return { sessionId: r.id, title: r.title && r.title !== '(no title)' ? r.title : '', lastModified: r.lastModified, createdAt: r.createdAt ?? null,
           first: o?.first ? { uuid: o.first.uuid, at: o.first.at ?? null, text: o.first.text.slice(0, ROOT_TEXT_MAX) } : null, count: o?.count ?? null };
-      }),
+      })),
       nextBefore: rows.length > page.length ? page.at(-1).lastModified : null,
     };
   },
@@ -4997,9 +5076,9 @@ const opsApp = {
   // 外の AI の MCP の設定に貼る pleiad mcp（app.cliSetup。core/cli-launcher.mjs）
   cliSetup: () => mcpSetup({ dataDir: store.dataDir }),
   // 遅い命令・イベントループ・送信待ちの診断ログ（slow-commands.log）
-  reportSlow: (entries) => slowLog.recordClientBatch(entries),
-  // 画面が読む走っている作業の全量（turns・permissions・tasks・subagents・background・count）
-  runningWork: () => runningWork(),
+  reportSlow: (entries) => slowLog.recordClientBatch(waitingTrace ? entries : entries.filter(e => e.kind !== 'waiting-card')),
+  // 画面が読む作業の状態。待ちカードは waitingCards で配信する。
+  runningWork: async () => screenWork(await runningWork()),
   // いま走っている作業の要約（app.running）。会話のターン・委譲の子・承認待ちの数
   running: async () => {
     const work = await runningWork();
@@ -5024,6 +5103,7 @@ async function changeTitle(backend, sessionId, title, { actor, reason } = {}) {
   const who = changeBy(actor);
   if (backend.capabilities?.title && backend.setTitle) await backend.setTitle(sessionId, title);
   await store.recordChange(sessionId, { ...who, field: "title", to: title, ...reason, backend });
+  if (backend.capabilities?.title && backend.setTitle) sessionView.nativeEdit(backend, sessionId, { title });
   emitGlobal({ type: "title", sessionId, title, by: who.by, ...reason });
 }
 
@@ -5059,13 +5139,13 @@ const opsSessions = {
     if (owner && !includeInternal) return null;
     id = owner ?? id;
     const rows = await sessionList({ limit: 500, track: false, includeInternal });
-    let row = rows.find((r) => r.id === id);
+    let row = sessionView.get(id);
     const side = await store.get(id).catch(() => ({}));
     if (!row) {
       // 一覧の上限より古い会話。バックエンドに直に聞く
       const backend = await resolveBackendForSession(id);
       if (!backend) return null;
-      row = withWorktree(sessionRow(backend, await backend.getSession(id).catch(() => null), { ...side, id }));
+      row = withWorktree(sessionRow(backend, await backend.getSession(id).catch(() => null), { ...side, id }, savedCompactionTimes.get(id)));
     }
     return { row, children: rows.filter((r) => parentIdOf(r) === id).map((r) => r.id), history: side.history ?? [] };
   },
@@ -5084,22 +5164,23 @@ const opsSessions = {
 
 /** 新しい会話を作る（sessions.new。WS の newSession の中身）。まだ送っていない（unsent）下書きの会話ができる */
 const sessionCreations = new Map();
-async function createSession(args) {
-  if (!args?.requestId) return initializeSession(args);
+async function createSession(args, workspaceId = null) {
+  if (!args?.requestId) return initializeSession(args, undefined, workspaceId);
   const { requestId, ...input } = args;
-  const fingerprint = sha256(JSON.stringify(input));
+  const fingerprint = sha256(JSON.stringify(workspaceId === null ? input : [workspaceId, input]));
   const pending = sessionCreations.get(requestId);
   if (pending) {
     if (pending.fingerprint !== fingerprint) throw new Error(t('queue.idConflict'));
     return pending.work;
   }
-  const work = initializeSession(input, { requestId, fingerprint });
+  const work = initializeSession(input, { requestId, fingerprint }, workspaceId);
   sessionCreations.set(requestId, { fingerprint, work });
   try { return await work; }
   finally { sessionCreations.delete(requestId); }
 }
 
-async function initializeSession(args, creation) {
+async function initializeSession(args, creation, workspaceId) {
+  assertBackendAllowed(args?.backend);
   const existing = creation && await conversationForCreation(creation.requestId);
   if (existing) {
     if (existing.creation.fingerprint !== creation.fingerprint) throw new Error(t('queue.idConflict'));
@@ -5128,7 +5209,9 @@ async function initializeSession(args, creation) {
   const now = Date.now();
   // 既定のタイトルは保存しない（空）。画面が今の言語で既定名を出す（web/style.css の .row-t:empty など）。過去の記録には「新しいセッション」が残っている
   const info = { title: "", cwd, tag: status, createdAt: now, lastModified: now };
-  const sessionId = existing?.id ?? await createConversation(backend, { ...info, ...(creation ? { creation } : {}) });
+  const sessionId = existing?.id ?? await createConversation(backend, {
+    ...info, ...(workspaceId === null ? {} : { workspaceId }), ...(creation ? { creation } : {}),
+  });
   try {
     await store.setMeta(sessionId, { backend: backend.id, ...info, status, unsent: true });
     // 互換の接続先（決定 2・3）: 同じエージェントの引き継ぎなら元の会話の接続先（予約中ならそれ）を継ぐ。
@@ -5177,14 +5260,16 @@ async function initializeSession(args, creation) {
     if (Object.keys(selectedSettings).length) await store.setSessionData(sessionId, 'selectedSettings', selectedSettings);
     if (draft) await store.setSessionData(sessionId, "draft", { text: draft, attached: [] }, { durable: true });
     await chromeProfiles?.startNew(sessionId);
+    if (args?.taskLink) await store.setSessionData(sessionId, 'taskLink', args.taskLink, { durable: true });
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
   } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
-  emitGlobal({ type: "sessionsChanged", sessionId: null });
+  emitGlobal({ type: "sessionsChanged", sessionId });
   return { sessionId };
 }
 
 /** 次のターンの設定を予約する（sessions.setTurnSettings。WS の setTurnSettings の中身）。予約は nextSettings。返り値は予約（取り消しは null） */
 async function reserveTurnSettings(args, { delegated = false, limitSwitch = false } = {}) {
+  assertBackendAllowed(args?.backend);
   const { sessionId, cwd: requestedCwd, cancel } = args ?? {};
   const explicit = { ...args };
   if (!sessionId) throw new Error(t('session.required'));
@@ -5235,7 +5320,6 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
     let selectedEndpoint = !endpointCapable(target) ? ''
       : endpoint ?? (target.id === previousSelection ? previousEndpoint : target.id === source.id ? currentEndpoint : await compatEndpoints.defaultFor(target.id));
     if (!cancel && endpoint && !(await compatEndpoints.has(endpoint, target.id))) throw new Error(t('settings.endpointNotRegistered'));
-    const endpointChanged = selectedEndpoint !== currentEndpoint;
     const previousBackend = current.nextSettings?.backend ?? source.id;
     // アカウント（'' = ログイン中のアカウント。ADR 0222）。モデルと同じく次のターンから効く。
     // エージェントを替えたとき、今のアカウントが替えた先のものでなければ、替えた先のログイン中のアカウントにする
@@ -5243,7 +5327,6 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
     const carried = current.nextSettings?.account ?? current.claudeAccount ?? '';
     const selectedAccount = account ?? (target.id === previousBackend || !carried || await accountHas(target, carried) ? carried : '');
     if (!cancel && account && !(await accountHas(target, account))) throw new Error(t('settings.accountNotRegistered'));
-    const accountChanged = selectedAccount !== (current.claudeAccount ?? '');
     if (!cancel && !selectedEndpoint && selectedAccount) target = await backendForAccount(target, await accountResolve(target, selectedAccount));
     // 接続先を変えたらモデルは接続先の既定（メインのモデル）に戻す（公式のモデル名を互換の先へ送らない）
     let selectedModel = model ?? (target.id === previousSelection && selectedEndpoint === previousEndpoint ? current.nextSettings?.model ?? current.model ?? "" : "");
@@ -5266,11 +5349,25 @@ async function reserveTurnSettings(args, { delegated = false, limitSwitch = fals
       const own = (current.history ?? []).some(h => h?.field === "cwd") ? current.cwd ?? info?.cwd : info?.cwd ?? current.cwd;
       if (own && path.resolve(own) === selectedCwd) selectedCwd = undefined;
     }
+    // 検証の間に送信が設定を効かせることがあるので、保存は直前の会話の値と比べる。
+    const latest = await store.get(sessionId);
+    const latestBackend = latest.backend ?? source.id;
+    const accountChanged = selectedAccount !== (latest.claudeAccount ?? '');
+    const endpointChanged = selectedEndpoint !== (latest.compatEndpoint ?? '');
+    if (selectedCwd && latest.cwd && path.resolve(latest.cwd) === path.resolve(selectedCwd)) selectedCwd = undefined;
     // A pending send can still apply its captured settings. Keep an explicit
-    // selection even when it equals the settings currently applied.
-    const hasCapturedSend = (await store.get(sessionId)).outbox?.some(item => item.args.settings && ['queued', 'sending'].includes(item.status));
-    const preserveChoice = hasCapturedSend && ['backend', 'model', 'effort', 'mode', 'cwd', 'account', 'endpoint'].some(key => explicit[key] !== undefined);
-    const next = cancel || (!preserveChoice && source.id === target.id && (current.model ?? "") === selectedModel && (selectedMode === undefined || selectedMode === current.mode) && (current.effort ?? "") === selectedEffort && !selectedCwd && !accountChanged && !endpointChanged)
+    // selection if the send can change the current settings. A live change may
+    // already be applied while its message is still queued for delivery.
+    const hasPendingChange = latest.outbox?.some(item => {
+      const snapshot = item.args.settings;
+      return snapshot && item.status === 'queued' && (
+        settingsDiff({ ...latest, backend: latestBackend }, snapshot).length > 0
+        || snapshot.account !== (latest.claudeAccount ?? '') || snapshot.endpoint !== (latest.compatEndpoint ?? '')
+        || snapshot.worktreePending || Boolean(snapshot.cwd && (!latest.cwd || path.resolve(snapshot.cwd) !== path.resolve(latest.cwd)))
+      );
+    });
+    const preserveChoice = hasPendingChange && ['backend', 'model', 'effort', 'mode', 'cwd', 'account', 'endpoint'].some(key => explicit[key] !== undefined);
+    const next = cancel || (!preserveChoice && latestBackend === target.id && (latest.model ?? "") === selectedModel && (selectedMode === undefined || selectedMode === latest.mode) && (latest.effort ?? "") === selectedEffort && !selectedCwd && !accountChanged && !endpointChanged)
       ? null : { backend: target.id, model: selectedModel, effort: selectedEffort, ...(selectedMode !== undefined ? { mode: selectedMode } : {}), ...(selectedCwd || preserveChoice && requestedCwd ? { cwd: selectedCwd ?? path.resolve(requestedCwd) } : {}), ...(accountChanged || preserveChoice && account !== undefined ? { account: selectedAccount } : {}), ...(endpointChanged || preserveChoice && endpoint !== undefined ? { endpoint: selectedEndpoint } : {}) };
     await store.setSessionData(sessionId, "nextSettings", next, { durable: true });
     if (current.unsent && pendingWorktree !== current.worktreePending) await store.setSessionData(sessionId, 'worktreePending', pendingWorktree);
@@ -5364,7 +5461,6 @@ async function deleteSessionOf(sessionId) {
     await deleteConversation(sessionId, backend.id);
     await store.removeSession(sessionId);
     deleted = true;
-    relayHops.delete(sessionId);
     completionNotices.forget(sessionId);
     sessionCommands?.forget(sessionId);
     pushNotifier.viewed(sessionId);
@@ -5495,6 +5591,7 @@ async function suggestWritableTitleOf(args) {
     const prompt = typeof backend.titlePrompt === 'function' ? await backend.titlePrompt(lng) : agentT(lng, 'title.internal');
     // 共通の内部呼出し（Issue #180。usage は internalTask 欄付きで記録。kind 'title'）。外側の返りは従来どおり文字列
     const out = await internalCalls.call({ kind: 'title', backend, prompt: prompt + NL + NL + gist, locale: lng,
+      ...backend.internalCallSettings?.(saved),
       endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? '') });
     if (out?.aborted) throw new Error('aborted');
     title = String(out?.text ?? "");
@@ -5520,13 +5617,13 @@ async function renameStatusGroup(args, actor) {
   let done = 0;
   for (const x of hit) {
     const backend = getBackend(x.backend);
-    if (backend?.capabilities?.tag && backend.setTag) {
-      await backend.setTag(x.id, next || null).catch(() => {});
-    }
+    const nativeSaved = backend?.capabilities?.tag && backend.setTag
+      && await backend.setTag(x.id, next || null).then(() => true, () => false);
     await store.recordChange(x.id, {
       ...changeBy(actor), field: "status", from, to: next || null, backend,
       ...(next ? savedReason('renameStatus', { to: next }) : savedReason('deleteGroup')),
     });
+    if (nativeSaved) sessionView.nativeEdit(backend, x.id, { tag: next || null });
     emitGlobal({ type: 'statusProgress', from, to: next, done: ++done, total: hit.length });
   }
   // statuses.json の器（アイコン・作った時刻）も一緒に移す。削除なら捨てる（空のグループはこれで消える）
@@ -5626,19 +5723,11 @@ const senderMark = args => args?.byHuman ? { sentByHuman: true } : args?.byHando
  * 人の送信（human）は数で出すので、ここでは種類だけ返す。依頼元の追加の指示（ply_task_send）は送信待ちを通らない
  */
 const wakeKind = args => args?.byHandoff ? 'handoff' : args?.byResume ? 'resume' : args?.byHuman ? 'human' : args?.sentBy ? 'relay' : null;
-/** 画面と履歴に出す送り手（連鎖の数は内部の歯止めなので出さない）。bot の会話は name・icon を足す */
+/** 画面と履歴に出す送り手。旧版で送信待ちに積んだ発言に残る連鎖の数は取り除く */
 const publicSender = (sentBy) => {
   if (!sentBy) return null;
   const { hops, ...shown } = sentBy;
   return shown;
-};
-// 会話ごとの、送信の連鎖の数（sessions.send の歯止め。ADR 0104）。送信待ちから始まったターンで決め直す（人の発言は 0、
-// 別の会話からの発言はその送信の数）。途中送信で渡った分は大きい方を残す。保存しない（再起動で 0 に戻る）
-const relayHops = new Map();
-const noteRelayHops = (sessionId, args, { steered = false } = {}) => {
-  if (!sessionId) return;
-  const hops = Number.isInteger(args?.sentBy?.hops) ? args.sentBy.hops : 0;
-  relayHops.set(sessionId, steered ? Math.max(relayHops.get(sessionId) ?? 0, hops) : hops);
 };
 
 /** 完了を確認した印（readAt）を付け、変わった分を全画面へ知らせる（WS の markRead・sessions.markRead） */
@@ -5653,6 +5742,14 @@ async function markReads(reads) {
 }
 
 // 会話の操作（sessions.new・abort・compact など。core/ops/conversations.mjs）の本体。画面の WS コマンドの中身を移したもの
+const workspaceOperations = createWorkspaceOperations({
+  session: plusSession,
+  async workspaceOf(id) {
+    if (!await resolveBackendForSession(id)) return null;
+    return await conversationWorkspaceId(id) ?? 'personal';
+  },
+});
+
 const opsConversations = {
   create: (args) => createSession(args),
   deleteUnsent: (sessionId) => deleteUnsentSessionOf({ sessionId }),
@@ -5680,7 +5777,7 @@ const opsConversations = {
     await recordRelayed(sessionId, text, sentBy);
     const item = await acceptMessage(sessionId, messageId, { prompt: text, sentBy });
     await store.recordChange(sessionId, { ...changeBy(actor), field: 'message', to: messageId, reason: reason ?? null });
-    console.log(`  別の会話から送信: ${sentBy?.sessionId ?? '(束縛なし)'} → ${sessionId}（連鎖 ${sentBy?.hops ?? 1}）`);
+    console.log(`  別の会話から送信: ${sentBy?.sessionId ?? '(束縛なし)'} → ${sessionId}`);
     return item;
   },
   // 宛先で次に走るときの承認モード（走っているターンのモードと、次のターンのモード。予約があれば予約の分）。sessions.send が送り手と比べる
@@ -5693,8 +5790,7 @@ const opsConversations = {
     if (backend) out.push(backend.modes()[await resolveMode(sessionId, reserved ? reserved.mode : undefined, backend)]);
     return out.filter(Boolean);
   },
-  relayHops: (sessionId) => relayHops.get(sessionId) ?? 0,
-  // sessions.send の歯止めで断った（自分自身・委譲の親子・連鎖・回数）。送り手の会話の変更の記録に残す
+  // sessions.send の歯止めで断った（自分自身・委譲の親子・回数）。送り手の会話の変更の記録に残す
   refused: async ({ actor, op, sessionId, code }) => {
     console.log(`  ${op} を断った: ${code}（${actor?.sessionId ?? '(束縛なし)'} → ${sessionId}）`);
     if (actor?.sessionId) await store.recordChange(actor.sessionId, { ...changeBy(actor), field: 'opRefused', to: op, reason: code });
@@ -5811,8 +5907,11 @@ const opsStatuses = {
   create: createStatusGroup,
   // 既出の状態一覧。事前定義ではなく補完候補（設計メモ §6）
   // スレッドの状態（channels.setThreadStatus）も同じ器に数える
-  list: async () => history.listStatuses(listBackends(), { list: nativeSessions,
-    extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) }),
+  list: async () => {
+    await startSessionView();
+    return history.listStatuses(listBackends(), { list: backend => sessionView.statusRows(backend),
+    extra: ((await botHost?.opsDeps().channels?.threads.list().catch(() => [])) ?? []).filter((th) => th.status).map((th) => ({ status: th.status, at: th.updatedAt })) });
+  },
   rename: (from, to, actor) => renameStatusGroup({ from, to }, actor),
 };
 
@@ -5848,6 +5947,7 @@ const opsWorktrees = {
   archive: async (id) => {
     const entry = await worktreeEntry(id);
     const result = await worktreeHost.archive(entry.id);
+    sessionView.refreshWorktree(cwd => insideDir(cwd, entry.path));
     emitGlobal({ type: 'worktreesChanged', sessionId: null });
     return result;
   },
@@ -5856,6 +5956,7 @@ const opsWorktrees = {
     if (!cwd) throw worktreeFailure('not-git');
     const made = await worktreeHost.restore({ cwd, ref: String(args?.ref ?? '') });
     if (!made.ok) throw worktreeFailure(made.reason, made.error);
+    sessionView.refreshWorktree(cwd => insideDir(cwd, made.entry.path));
     emitGlobal({ type: 'worktreesChanged', sessionId: null });
     return { worktree: made.entry, cwd: made.cwd };
   },
@@ -5887,6 +5988,8 @@ const opsCompat = {
   get: (id) => compatEndpoints.get(String(id ?? '')),
   deleteNote: (e) => t('compat.deleteConfirm', { name: e?.name ?? e?.id ?? '' }),
   recheck: async (id) => {
+    const endpoint = managedBackendIds ? await opsCompat.get(id) : null;
+    if (endpoint) assertOpBackendAllowed(endpoint.agent);
     let result;
     try { result = await compatEndpoints.recheck(String(id ?? '')); }
     catch (e) { if (e instanceof CheckError) throw new OpError('ENDPOINT_NOT_FOUND', e.message); throw e; }
@@ -6069,6 +6172,12 @@ const opsHooks = {
 // 設定 › 外部 MCP に出す、Claude だけにある MCP（プラグイン・claude.ai のコネクター。ADR 0327）。コネクターは最後に読めた一覧を覚えておく
 // 読み取りは、新しい会話の既定の Claude のアカウント（無ければログイン中）で起こす。コネクターの入口がオンのアカウントは会話と同じ組み立てで読み、
 // 止める条件に当たれば読めなかった扱いにする（ログイン中のアカウントで読み直さない・覚えの一覧を書かない。ADR 0340）
+async function probeClaudeConnectors(args) {
+  assertBackendAllowed(claudeBackendId);
+  const { probeClaudeConnectors: probe } = await import('./backends/claude.mjs');
+  return probe(args);
+}
+
 const claudeConnectors = createConnectorReader({ file: path.join(store.dataDir, 'claude-connectors.json'),
   probe: connectorListProbe({
     defaultId: () => defaultAccount('claude'), // backend-allow: コネクターの一覧は Claude の既定のアカウントで読む（ADR 0327・0340）
@@ -6962,6 +7071,7 @@ const opsShell = {
 const opsSessionWork = {
   // 切り替えの見込み: 今のエージェントと承認モード、切り替え先と、切り替えたときの承認モード（切り替え先の最初のモード。core/conversations.mjs の switchBackend）
   switchPlan: async (sessionId, targetId) => {
+    assertBackendAllowed(targetId);
     const source = await resolveBackendForSession(sessionId).catch(() => null);
     if (!source) return null;
     const mode = await resolveMode(sessionId, undefined, source).catch(() => Object.keys(source.modes())[0] ?? 'default');
@@ -6972,6 +7082,7 @@ const opsSessionWork = {
   },
   switchBackend: (sessionId, targetId) => withWritableSession(sessionId, () => opsSessionWork.switchWritableBackend(sessionId, targetId)),
   switchWritableBackend: async (sessionId, targetId) => {
+    assertBackendAllowed(targetId);
     if (runtime.turns.has(sessionId) || switching.has(sessionId) || forking.has(sessionId)) throw new Error(t('session.finishBeforeSwitch'));
     compactionScheduler.cancel(sessionId);
     switching.add(sessionId);
@@ -7075,7 +7186,8 @@ async function subagentStateOf(backend, sessionId, id) {
 
 // リモート（core/ops/remote.mjs）の本体。秘密・トークンは返さない（core/remote/connector.mjs）
 const opsRemote = {
-  status: () => remoteStatus(),
+  // agentLines: この PC の AI からほかの PC へ任せる線の、ホストごとの状態（main が持つ。デスクトップ版の外では null）
+  status: async () => ({ ...(await remoteStatus()), agentLines: await remoteAgentLinesNow() }),
   setResident: async (patch) => {
     await residentPrefs.set({ keepRunning: patch.keepRunning, sleep: patch.sleep });
     const status = await remoteStatus();
@@ -7092,7 +7204,7 @@ const clipValue = (value) => { const text = JSON.stringify(value) ?? 'null'; ret
 const settingCards = new Map();
 
 // ---- 承認・質問のカードの控え（ADR 0270 段 3 の ②） ------------------------------------------------
-// runtime.waiting は写し。正本は DB の waiting_cards の行（core/store.mjs の loadWaitingCards・putWaitingCard・removeWaitingCards）。
+// 現在の一覧は runtime.waiting。DB の waiting_cards の行は再起動後の復元に使う。
 // 起動で行を読み、付け直したターンが同じ id で出し直したカードは拾い、拾わなかった行は取り下げを会話へ届ける（core/waiting-cards.mjs）
 const waitingCards = createWaitingCards({
   load: () => store.loadWaitingCards(),
@@ -7291,6 +7403,35 @@ async function routeSettingNotice(notice) {
   return { sessionId: delegation.parentSessionId, via: { taskId: task.taskId, title: task.title ?? null, status: task.status } };
 }
 
+function assertOpBackendAllowed(backend) {
+  try {
+    assertBackendAllowed(backend);
+  } catch (err) {
+    if (err.code === 'MANAGED_BACKEND_DENIED') throw new OpError(err.code, err.message);
+    throw err;
+  }
+}
+
+function validateManagedOpInput(id, input) {
+  if (id === 'delegation.delegate' && input.host !== undefined) return;
+  assertOpBackendAllowed(input.backend);
+  if (id === 'settings.set' && input.key === 'backend') assertOpBackendAllowed(input.value);
+  if (id === 'settings.set' && input.key === 'delegationRouting') {
+    for (const candidates of Object.values(input.value?.tiers ?? {})) {
+      if (Array.isArray(candidates)) for (const candidate of candidates) assertOpBackendAllowed(parseCandidate(candidate)?.backend);
+    }
+  }
+  if (id === 'bots.update') assertOpBackendAllowed(input.pulse?.backend);
+  if (id === 'bots.setRouting') {
+    for (const candidates of Object.values(input.settings.tiers)) {
+      for (const candidate of candidates) assertOpBackendAllowed(parseCandidate(candidate, { allowDefault: true })?.backend);
+    }
+  }
+  if (id.startsWith('mcp.native')) assertOpBackendAllowed(input.format);
+  if (id === 'mcp.import') for (const { format } of input.items) assertOpBackendAllowed(format);
+  if (id === 'endpoints.list' || id.startsWith('context.') || id.startsWith('hooks.')) assertOpBackendAllowed(input.agent);
+}
+
 /**
  * 操作の一覧（registry.invoke）へ渡す依存。locale は呼び出し元の言語（会話の言語・PC の言語）。
  * modeOf は束縛された会話の承認モード（引けなければ undefined。policy は弱い側に倒す）。audit は書く操作の記録（by: 'agent'・via・sessionId）
@@ -7298,6 +7439,7 @@ async function routeSettingNotice(notice) {
 function opsDeps(lng = currentLocale()) {
   return {
     locale: lng,
+    validateInput: managedBackendIds ? validateManagedOpInput : undefined,
     withSessionWrite: withWritableSession,
     app: opsApp,
     sessions: opsSessions,
@@ -7347,6 +7489,7 @@ function opsDeps(lng = currentLocale()) {
       },
       providerUsage: (id, { force } = {}) => providerUsageOf({ backend: id }, { force }) },
     conversations: opsConversations,
+    workspace: workspaceOperations,
     agents: opsAgents,
     accounts: {
       ...accountManager,
@@ -7367,6 +7510,7 @@ function opsDeps(lng = currentLocale()) {
     // 入力欄の書きかけのサーバーの写し（drafts.*。ADR 0157 の F35）
     drafts: threadDrafts,
     todos: sessionTodos,
+    todoBoards,
     memoryTodoSessions: async botId => Object.entries(await store.getAll())
       .filter(([, row]) => !row.unsent && !row.deletedBot && !isInternalConversationMeta(row)
         && (row.bot?.botId ?? null) === botId)
@@ -7514,13 +7658,137 @@ function remoteHostsNow() {
 }
 
 /**
- * 承認の中身を差し替えるたびに進める版（payload.rev。最初の配信は 0）。permissionUpdate と、loadSession・つなぎ直しが返す保留中の承認に載る。
- * 画面は同じ承認の id で版の古い中身を当てない（遅れて届いた履歴の応答で新しい中身を戻さない。ADR 0347 第 3 段）
+ * この PC の AI からほかの PC へ任せる線の、ホストごとの状態（remote.status の agentLines。読むだけで張り直さない）。
+ * 経路（via）・線の状態（link.state）・AI の口の状態（agent.state）・最後に変わった時刻（since）・次の張り直し（retryAt）。
+ * main との口が無い起動（デスクトップ版でない）と、main が答えない間（更新の引き継ぎ中など）は null
  */
-function bumpPermissionRev(w) {
-  w.payload.rev = (w.payload.rev ?? 0) + 1;
-  return w.payload.rev;
+async function remoteAgentLinesNow() {
+  if (!remoteAgentBridge) return null;
+  const names = new Map((remoteAgentBridge.hosts ?? []).map((h) => [h.hostId, h.name]));
+  try {
+    return (await remoteAgentBridge.lines()).map((l) => ({ ...l, name: names.get(l.hostId) ?? null }));
+  } catch {
+    return null;
+  }
 }
+
+const hostInstance = crypto.randomUUID();
+let waitingRevision = 0;
+let blockingWaiting = new Set();
+const waitingConnections = new WeakMap();
+const waitingTrace = BOOT_ENV.AGENT_HOST_WAITING_TRACE === '1';
+
+function waitingInput(w) {
+  const source = w.payload.input;
+  const cached = waitingInputs.get(w);
+  if (cached && cached.source === source) return cached.preview;
+  const json = JSON.stringify(source);
+  const masked = json?.length >= LAZY_MIN ? secretMasker.json(json) : null;
+  const preview = masked === null ? null : {
+    inputPreview: masked.slice(0, INPUT_HEAD) + '…',
+    lazyInput: { sig: hash53(masked) },
+  };
+  waitingInputs.set(w, { source, preview });
+  return preview;
+}
+
+function waitingSnapshot(resolutions = []) {
+  const cards = [...runtime.waiting].map(([id, w]) => {
+    const { kind, sessionId, targetSessionId, toolName, input, toolUseID, title, conversationTitle,
+      canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
+      browserHandoff, chromeWait, remoteOrigin } = w.payload;
+    const remote = w.remote && {
+      hostId: w.remote.hostId, hostName: w.remote.hostName, taskId: w.remote.taskId,
+      childSessionId: w.remote.childSessionId, online: w.remote.online, hostOnly: w.remote.hostOnly,
+    };
+    return {
+      id, kind, sessionId, targetSessionId, toolName, toolUseID, title, conversationTitle,
+      canAlways, questions, editableField, browserSite, computerApp, settingChange, secretRequest,
+      browserHandoff, chromeWait, remoteOrigin, remote, relay: Boolean(w.relay), detached: Boolean(w.detached),
+      outlivesTurn: Boolean(w.outlivesTurn), blocking: blocksTurn(w), askedAt: w.askedAt,
+      ...(waitingInput(w) ?? { input }),
+    };
+  });
+  return { type: 'waitingCards', hostInstance, revision: waitingRevision, cards, resolutions };
+}
+
+async function browserCanSeeCard(scope, card) {
+  // Delegated titles and shared Chrome targets are also conversation data.
+  const ids = [card.sessionId, card.targetSessionId, card.browserHandoff?.targetSessionId];
+  return Boolean(card.sessionId) && !card.remote && !card.remoteOrigin
+    && (await Promise.all([...new Set(ids.filter(Boolean))].map(id => browserCanUseSession(scope, id)))).every(Boolean);
+}
+
+async function sendWaitingCards(ws, snapshot = structuredClone(waitingSnapshot())) {
+  const connection = waitingConnections.get(ws);
+  if (!connection || ws.readyState !== ws.OPEN) return;
+  const scope = browserConnections.get(ws);
+  let { cards, resolutions } = snapshot;
+  if (scope) {
+    cards = (await Promise.all(cards.map(async card => {
+      if (!await browserCanSeeCard(scope, card)) return null;
+      if (!card.browserHandoff?.waitingTasks) return card;
+      const { waitingTasks, ...browserHandoff } = card.browserHandoff;
+      return { ...card, browserHandoff };
+    }))).filter(Boolean);
+    // Only send display metadata for cards previously sent to this connection.
+    resolutions = resolutions.filter(r => connection.visible.has(r.id)).map(({ peer, ...r }) => r);
+  }
+  if (ws.readyState !== ws.OPEN || !runtime.sockets.has(ws) || browserConnections.get(ws) !== scope
+      || snapshot.revision < connection.sent) return;
+  connection.sent = snapshot.revision;
+  connection.visible = new Set(cards.map(card => card.id));
+  const event = { ...snapshot, cards, resolutions, connectionId: connection.id };
+  ws.send(secretMasker.json(JSON.stringify({ kind: P.EVENT, event })), waitingTrace ? error => {
+    if (error) return;
+    for (const { id } of cards) console.log('[waitingCards]', JSON.stringify({ phase: 'sent', id, revision: snapshot.revision, connectionId: connection.id }));
+  } : undefined);
+}
+
+function deliverWaiting(ws, snapshot) {
+  void sendWaitingCards(ws, snapshot).catch(() => console.error('[waitingCards] delivery failed'));
+}
+
+// Each caller finishes its synchronous changes to the map and its payloads
+// before publishing, including changes to all copies of a shared Chrome card.
+function waitingChanged(resolutions = []) {
+  waitingRevision += 1;
+  const snapshot = structuredClone(waitingSnapshot(resolutions));
+  blockingWaiting = new Set(snapshot.cards.filter(card => card.blocking).map(card => card.id));
+  for (const ws of runtime.sockets) deliverWaiting(ws, snapshot);
+}
+
+function syncWaitingBlocking() {
+  for (const [id, w] of runtime.waiting) {
+    if (w.outlivesTurn && blocksTurn(w) !== blockingWaiting.has(id)) {
+      waitingChanged();
+      return;
+    }
+  }
+}
+
+function permissionNotice(id, payload, scoped = false) {
+  const { sessionId, computerApp, settingChange, conversationTitle } = payload;
+  return { type: 'permission', id, sessionId, conversationTitle, notifyReply: true,
+    ...(!scoped ? { computerApp, settingChange } : {}) };
+}
+
+function notifyWaiting(ws) {
+  for (const [id, w] of runtime.waiting) {
+    if (w.relay || w.notified) continue;
+    const event = permissionNotice(id, w.payload);
+    ws.send(secretMasker.json(JSON.stringify({ kind: P.EVENT, event })));
+    w.notified = true;
+  }
+}
+
+function notifyNewWaiting(id) {
+  const w = runtime.waiting.get(id);
+  if (!w || w.notified) return;
+  w.notified = sendTo({ kind: P.EVENT, event: permissionNotice(id, w.payload) }, w);
+}
+
+function screenWork({ permissions, ...work }) { return work; }
 
 async function runningWork() {
   // 保持役に載っているターン（子が保持役に居る。切り替えの待ちの表示が使う。desktop/switch.cjs）
@@ -7637,13 +7905,14 @@ function withWorktreeLive(rows) {
  */
 let runningSeq = 0, runningSent = '';
 async function broadcastRunning({ poll = false } = {}) {
+  syncWaitingBlocking();
   const seq = ++runningSeq;
   const work = await runningWork().catch(() => null);
   if (!work || seq !== runningSeq) return;
   const body = JSON.stringify(work);
   if (poll && body === runningSent) return;
   runningSent = body;
-  emitGlobal({ type: "running", ...work }); postResident({ work });
+  emitGlobal({ type: "running", ...screenWork(work) }); postResident({ work });
 }
 
 /** サブエージェントは走っている最中に増える。1本でも走っていれば（裏に残っていれば）定期的に配る。 */
@@ -7665,12 +7934,6 @@ function attach(ws) {
   // 今ロックを持っている・待っている会話の状態を送り直す（接続し直した画面が「止める」と待ちの表示を出せるように）
   for (const state of computerLock.snapshot()) sendTo({ kind: P.EVENT, event: { type: 'computer.state', ...state } });
 
-  // 待たせていた承認を聞き直す。取りこぼすとツールが無期限に止まる
-  for (const [id, w] of runtime.waiting) {
-    const firstNotice = !w.relay && !w.notified;
-    if (sendTo({ kind: P.EVENT, event: { ...w.payload, id, ...(firstNotice ? { notifyReply: true } : {}) } }) && firstNotice) w.notified = true;
-  }
-  if (runtime.waiting.size) console.log(`  承認 ${runtime.waiting.size} 件を聞き直した`);
   if (hadGrace) console.log(HOST_GRACE_MS > 0 ? "  猶予を解除した（host が戻った）" : "  host が戻った");
 }
 
@@ -7853,7 +8116,7 @@ function chromeHandoffProfile(sessionId) {
   const dir = chromeRelay?.scope.windows?.(sessionId)?.find(window => window.windowId === windowId)?.profile;
   return dir ? { browser: 'chrome', dir } : null;
 }
-const askPermission = async ({ toolName, input, sessionId, toolUseID, title, signal, canAlways, kind, questions, locale, browserSite, computerApp, settingChange, secretRequest, detached = false, outlivesTurn = false, onOpen, onSettle, browserHandoff, replayable = false }) => {
+const askPermission = async ({ toolName, input, sessionId, toolUseID, title, signal, canAlways, kind, questions, editableField, locale, browserSite, computerApp, settingChange, secretRequest, detached = false, outlivesTurn = false, onOpen, onSettle, browserHandoff, replayable = false }) => {
   const { chain: ancestors, remote: remoteRoot } = sessionId ? await delegationRoot(sessionId) : { chain: [], remote: null };
   // 中継先の見出しは「どの会話の承認か」。委譲したときの info.title を使う
   const childTitle = ancestors.length || remoteRoot ? (await store.get(sessionId)).title || t('permission.childConversation') : "";
@@ -7897,6 +8160,7 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       ...(secretRequest ? { secretRequest } : {}),
       ...(browserHandoff ? { browserHandoff } : {}),
       ...(questions ? { questions } : {}),
+      ...(editableField ? { editableField } : {}),
       // 端末の AI に任された子の承認。画面は「依頼元の会話（⇄ 端末）でも答えられます」を添える（docs/remote.md §4.5）
       ...(remoteRoot ? { remoteOrigin: { deviceName: remoteRoot.deviceName || '' } } : {}),
     };
@@ -7917,20 +8181,25 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       if (parentCard) {
         const waitingTasks = chromeLoginGroups.tasks(loginGroup, parentCard.payload.targetSessionId ?? sessionId);
         parentCard.payload.browserHandoff = { ...parentCard.payload.browserHandoff, waitingTasks };
-        emitGlobal({ type: 'permissionUpdate', id: loginGroup.parentCardId, sessionId: directParent, browserHandoff: parentCard.payload.browserHandoff, rev: bumpPermissionRev(parentCard) });
       }
     }
     // 端末の AI に任された子の承認は、端末（依頼元の会話）へも中継する（docs/remote.md §4.5）。決着したら端末のカードも畳む
     let remoteRelay = null;
+    let answeredByDevice = false;
+    let opened = false;
     // 決着していなければ、全部のカードの browserHandoff に patch を重ねて知らせる（カードの id は替えない。ADR 0168）
     const updateCards = patch => {
       if (!cards.some(card => runtime.waiting.has(card.id))) return false;
+      let changed = false;
       for (const card of cards) {
         const w = runtime.waiting.get(card.id);
         if (!w) continue;
-        w.payload.browserHandoff = { ...w.payload.browserHandoff, ...patch };
-        emitGlobal({ type: 'permissionUpdate', id: card.id, sessionId: card.payload.sessionId ?? null, browserHandoff: w.payload.browserHandoff, rev: bumpPermissionRev(w) });
+        const handoff = { ...w.payload.browserHandoff, ...patch };
+        if (JSON.stringify(handoff) === JSON.stringify(w.payload.browserHandoff)) continue;
+        w.payload.browserHandoff = handoff;
+        changed = true;
       }
+      if (changed && opened) waitingChanged();
       // 端末の依頼元のカードも、同じ状態に替える（setup → permission → denied。docs/remote.md §4.5）
       remoteRelay?.update(chromeWaitOf(cards[0].payload.browserHandoff));
       return true;
@@ -7951,14 +8220,12 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
           waiting.payload.targetSessionId = nextLogin.sessionId;
           waiting.payload.browserHandoff = { ...nextWait?.payload.browserHandoff, targetSessionId: nextLogin.sessionId,
             waitingTasks: chromeLoginGroups.tasks(loginGroup, nextLogin.sessionId) };
-          emitGlobal({ type: 'permissionUpdate', id: parentCard.id, sessionId: directParent, browserHandoff: waiting.payload.browserHandoff, rev: bumpPermissionRev(waiting) });
         }
       } else if (loginGroup && nextLogin) {
         const waiting = runtime.waiting.get(loginGroup.parentCardId);
         if (waiting) {
           waiting.payload.browserHandoff = { ...waiting.payload.browserHandoff,
             waitingTasks: chromeLoginGroups.tasks(loginGroup, waiting.payload.targetSessionId ?? waiting.payload.browserHandoff?.targetSessionId) };
-          emitGlobal({ type: 'permissionUpdate', id: loginGroup.parentCardId, sessionId: directParent, browserHandoff: waiting.payload.browserHandoff, rev: bumpPermissionRev(waiting) });
         }
       }
       // どれか1つで決着し、残りの複製も消す。1つも残っていなければ二重解決
@@ -7969,9 +8236,14 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       // 中継の複製の id は行に無い（消しても何も起きない）
       waitingCards.remove(cards.map(card => card.id));
       touchCard(runtime.turns.get(sessionId));
-      // 片付いたことを画面へ知らせる。本来のカードも、祖先の会話の中継の複製も、ほかの窓・リモートの画面に残った写しも、これで畳める
-      // （running の permissions から消えるだけでは、開いたままのカードは変わらない）。複製は id ごと・会話ごとに 1 つずつ
-      for (const card of cards) emitGlobal({ type: 'permissionSettled', id: card.id, sessionId: card.payload.sessionId ?? null, allow: answer?.allow === true, reason: answer?.messageKey ?? null, ...(answer?.response?.kind ? { response: { kind: answer.response.kind, continued: answer.response.continued === true } } : {}) });
+      waitingChanged(cards.map(card => ({
+        id: card.id, sessionId: card.payload.sessionId ?? null,
+        allow: answer?.allow === true, reason: answer?.messageKey ?? null,
+        ...(answer?.response?.kind ? { response: {
+          kind: answer.response.kind, auto: answer.response.auto === true, continued: answer.response.continued === true,
+        } } : {}),
+        ...(card === cards[0] && answeredByDevice ? { by: 'device', peer: remoteRoot.deviceName || '' } : {}),
+      })));
       remoteRelay?.end(answer?.messageKey === 'aborted' ? 'abort' : 'host', answer?.allow === true);
       // 呼び出し側へ生の答え（messageKey 付き）を渡す。操作待ち（core/chrome/handoff.mjs）が断る・中断を見分ける
       try { onSettle?.(answer); } catch (e) { console.error('  onSettle:', String(e?.message ?? e)); }
@@ -8004,6 +8276,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       update: patch => updateCards(patch),
       settle: answer => settle(answer),
     });
+    opened = true;
+    if (runtime.waiting.has(cards[0].id)) waitingChanged();
     touchCard(runtime.turns.get(sessionId));   // 札の waits（出している承認の id）が変わった
     // 承認・質問は端末へ中継して、そこで答えられる。設定の変更の承認（受領証つきで、決着が別の台帳へ届く）など、ターンを止めない承認（detached）は、
     // 端末の画面と AI に「ホストの画面で答えてください」と知らせるだけ（答えるボタンは無く、口からの答えも受けない。docs/remote.md §4.5）
@@ -8023,8 +8297,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
           // Chrome の操作待ちは「許可」では進まない（ホストの画面と同じ。resolvePermission の HANDOFF_ONLY）。端末の人が答えられるのは「Chrome を使わずに続ける」だけ
           if (browserHandoff && allow === true) return 'HANDOFF_ONLY';
           store.recordChange(sessionId, { by: 'human', via: 'remote-device', byDevice: remoteRoot.deviceId, field: 'op', to: 'permission.answer', reason: null }).catch(() => {});
-          // ホストの画面の子のカードを、端末で答えられた 1 行に畳む（permissionRelayEnd。remoteOrigin のカードだけが畳む）
-          emitGlobal({ type: 'permissionRelayEnd', id: cards[0].id, sessionId, by: 'device', allow, peer: remoteRoot.deviceName || '', at: new Date().toISOString() });
+          // ホストの画面でも、端末で答えられたことを表示する。
+          answeredByDevice = true;
           settle({ allow, always: false, scope: 'once', message: message ?? null,
             ...(!allow && browserHandoff ? { messageKey: 'chromeSkipped' } : !allow && !message && asked === 'tool' ? { messageKey: 'userDenied' } : {}),
             answers: answers ?? null, annotations: annotations ?? null, response: response ?? null });
@@ -8044,20 +8318,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       }).catch(() => {});
     }
 
-    // 送れなければ黙って待つ。戻ってきたら attach() が聞き直す。
-    // 既定では戻るまで待ち続け、AGENT_HOST_GRACE_MS を指定したときだけ猶予切れがターンごと中断する。
-    let sent = false;
-    for (const card of cards) {
-      const firstNotice = !card.relay;
-      if (sendTo({ kind: P.EVENT, event: { ...card.payload, id: card.id, ...(firstNotice ? { notifyReply: true } : {}) } })) {
-        sent = true;
-        if (firstNotice) runtime.waiting.get(card.id).notified = true;
-      }
-    }
-    if (!sent) {
-      if (graceExpired()) return giveUp();
-      console.log(`  host が居ないので承認を保留: ${toolName}`);
-    }
+    notifyNewWaiting(cards[0].id);
+    if (!runtime.sockets.size && graceExpired()) return giveUp();
     permissionsChanged();
   });
 };
@@ -8246,7 +8508,6 @@ const outbox = createMessageQueue({
     if (recovered) emitGlobal({ type: 'userMessage.delivered', sessionId, messageId: item.id });
     // 渡った合図を出せないバックエンドは受理した時点で渡ったとみなす。合図を後から出すバックエンドは、その合図で台帳に載せる（nativeId も一緒に）
     if (!turn.control.steerConfirms || recovered) await recordHumanDelivery(sessionId, item.id, null, item);
-    noteRelayHops(sessionId, item.args, { steered: true });
     if (item.args.attachments?.length) {
       (turn.steeredAttachments ??= []).push({ key: item.id, prompt: item.args.prompt });
       touchCard(turn);
@@ -8264,6 +8525,7 @@ let startupHolder = null, startupHolderUnreadable = false;
 botHost = makeBotHost();
 await botHost.loadBots();
 const adopting = await restoreAdoptedTurns();
+const restoringAgentDecisions = await readRestorableAgentDecisions();
 await botHost.recoverRoutines();
 
 async function taskStopUnconfirmed(task) {
@@ -8295,7 +8557,7 @@ async function taskStopUnconfirmed(task) {
   if (stoppedAgy.length) console.log(`  前のサーバーが残した待機中の agy ${stoppedAgy.length} 件を止めた`);
 }
 // 付け直さない会話のカードは、ここで取り下げを会話へ届ける（黙って消さない）。付け直すターンの分は、記録の再生が終わってから
-await withdrawRestoredCards(adopting);
+await withdrawRestoredCards(adopting, restoringAgentDecisions);
 // 前のサーバーが保持役に残した外部の stdio MCP も拾う（ADR 0270 段 2c。core/context-mcp-held.mjs）。規則 ③: 起動の処理が復元の処理。
 // 子は保持役に居るので、次にその MCP を使うターンの acquire が付く（initialize は送り直さない。札の initialize の結果を読み直す）
 {
@@ -8321,14 +8583,15 @@ sweepOpencodeEnvFiles(store.dataDir, { olderThanMs: 24 * 60 * 60_000, except: ad
 await outbox.recover({ adopted: new Map(adopting.map(a => [a.ctx.sessionId, new Set(Object.keys(a.ctx.card.steers))])) });
 // 前の起動で走っていたのに終わりが記録されていないターン（落ちた・強制終了）を、会話の中断（reason: restart）として残す
 {
-  const recovered = await store.recoverInterruptedTurns(Date.now(), { except: new Set(adopting.map(a => a.ctx.sessionId)) })
+  const recovered = await store.recoverInterruptedTurns(Date.now(), { except: new Set([...adopting.map(a => a.ctx.sessionId), ...restoringAgentDecisions.keys()]) })
     .catch(err => { console.error("  中断の記録に失敗:", String(err?.message ?? err)); return []; });
   if (recovered.length) console.log(`  前の起動で終わらなかったターン ${recovered.length} 件を中断として残した`);
 }
 // 前の起動で待っていた承認・質問はメモリにしか無く、再起動で消えた。通知の一覧のあなた待ちも決着させる（ADR 0149）
 // 付け直すターンの出している承認（札の waits。止め始めていたターンは承認を出し直さないので外さない）の行は残す。承認の id が決まった値（core/approval-id.mjs）なので、
 // 付け直しで出し直す承認が同じ行になる（決着の行が dedupeKey で居座って新しい行が載らない、を防ぐ）
-try { inbox.settleAllWaiting('cancelled', { except: adopting.flatMap(a => a.ctx.card.stopping ? [] : a.ctx.card.waits) }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
+try { inbox.settleAllWaiting('cancelled', { except: [...adopting.flatMap(a => a.ctx.card.stopping ? [] : a.ctx.card.waits),
+    ...[...restoringAgentDecisions.values()].map(item => item.cardId)] }); } catch (e) { console.error('  通知の一覧: あなた待ちを決着させられなかった:', String(e?.message ?? e)); }
 // 親が走っている・裏の作業が残っている・送信待ちがあるときは完了通知を送らない（docs/agent-delegation.md「完了通知」）
 const noticeBlocked = async owner => sessionBusy(owner) || awaitedBackground(owner) || (await outbox.list(owner)).some(m => !['sent', 'cancelled'].includes(m.status));
 
@@ -8662,7 +8925,7 @@ const remoteCards = {
       canAlways: false, remote, ...(c.kind === 'question' ? { questions: c.questions } : {}), ...(c.chromeWait ? { chromeWait: c.chromeWait } : {}) };
     // settle は使わない（決着はホストの便りか、画面の人の答え。remoteDelegation が closeRelay で消す）
     runtime.waiting.set(id, { settle: () => {}, payload, askedAt: c.askedAt ?? new Date().toISOString(), relay: true, notified: false, detached: false, remote });
-    sendTo({ kind: P.EVENT, event: { ...payload, id } });
+    waitingChanged();
     permissionsChanged();
     return id;
   },
@@ -8670,26 +8933,46 @@ const remoteCards = {
   update(id, patch) {
     const w = runtime.waiting.get(id);
     if (!w?.payload.chromeWait || !patch?.chromeWait) return;
-    w.payload.chromeWait = { ...w.payload.chromeWait, ...patch.chromeWait };
-    emitGlobal({ type: 'permissionUpdate', id, sessionId: w.payload.sessionId ?? null, chromeWait: w.payload.chromeWait, rev: bumpPermissionRev(w) });
+    const chromeWait = { ...w.payload.chromeWait, ...patch.chromeWait };
+    if (JSON.stringify(chromeWait) === JSON.stringify(w.payload.chromeWait)) return;
+    w.payload.chromeWait = chromeWait;
+    waitingChanged();
   },
   close(id, resolution) {
     const w = runtime.waiting.get(id);
     if (!w) return;
     runtime.waiting.delete(id);
-    emitGlobal({ type: 'permissionRelayEnd', id, sessionId: w.payload.sessionId, by: resolution?.by ?? null, allow: resolution?.allow ?? null, peer: resolution?.hostName ?? w.remote.hostName, hostName: resolution?.hostName ?? w.remote.hostName, at: new Date().toISOString() });
+    waitingChanged([{ id, sessionId: w.payload.sessionId, by: resolution?.by ?? null,
+      allow: resolution?.allow ?? null, peer: resolution?.hostName ?? w.remote.hostName }]);
     permissionsChanged();
   },
   online(hostId, flag) {
-    for (const [id, w] of runtime.waiting) {
+    let changed = false;
+    for (const w of runtime.waiting.values()) {
       if (w.remote?.hostId !== hostId || (w.remote.online !== false) === flag) continue;
       w.remote.online = flag;
-      emitGlobal({ type: 'permissionRelayState', id, sessionId: w.payload.sessionId, online: flag, hostName: w.remote.hostName, peer: w.remote.hostName });
+      changed = true;
     }
+    if (changed) waitingChanged();
     if (runtime.waiting.size) broadcastRunning();
   },
 };
-const remoteAgentBridge = parentPortRemoteAgent(hostedPort);
+// The cloud runner owns the paired device and the credentials for its /agent
+// connections. Accept only the remote delegation protocol over its private IPC.
+const cloudAgentPort = managedBackendIds && process.connected ? {
+  postMessage(message) {
+    if (!process.connected) return false;
+    process.send(message, () => {});
+    return true;
+  },
+  on(type, listener) {
+    if (type === 'message') process.on('message', message => {
+      if (message?.type?.startsWith?.('remote-agent')) listener({ data: message });
+    });
+    if (type === 'detach') process.on('disconnect', listener);
+  },
+} : null;
+const remoteAgentBridge = parentPortRemoteAgent(hostedPort ?? cloudAgentPort);
 const remoteDelegation = createRemoteDelegation({
   bridge: remoteAgentBridge, tasks: () => agentTasks, agentT, titleOf: async id => (await store.get(id)).title ?? '', cards: remoteCards,
   locale: () => currentLocale(), changed: () => permissionsChanged(), log: line => console.log(`  ${line}`),
@@ -8754,6 +9037,7 @@ agentTasks = await createAgentTasks({
     // 作業場所は元のタスクの絶対パスを渡すので、依頼元のターンが無くても決まる
     const manual = args.routing?.mode === 'manual';
     if ((!parent && !manual && !remoteReq) || signal?.aborted) throw new Error(agentT(lng, 'delegation.parentEnded'));
+    assertBackendAllowed(args.backend);
     let backend = getBackend(args.backend);
     if (!backend) throw new Error(agentT(lng, 'delegation.backendDisabled'));
     let cwd = path.resolve(parent?.info.cwd ?? (remoteReq ? os.homedir() : (await store.get(owner)).cwd) ?? process.cwd(), args.cwd ?? '.');
@@ -8824,7 +9108,8 @@ agentTasks = await createAgentTasks({
     }
     const info = { title: args.title, cwd, createdAt: Date.now(), lastModified: Date.now() };
     let sessionId;
-    try { sessionId = await createConversation(backend, info); }
+    const workspaceId = await conversationWorkspaceId(owner);
+    try { sessionId = await createConversation(backend, workspaceId ? { ...info, workspaceId } : info); }
     catch (e) { if (worktree) await worktreeHost.abandon(worktree.id).catch(() => {}); throw e; }
     if (worktree) await worktreeHost.worktrees.update(worktree.id, { sessionId }).catch(() => {});
     try {
@@ -8943,7 +9228,8 @@ agentTasks = await createAgentTasks({
       return { sessionId: oldSessionId, backend: backend.id, model, effort, cwd, mode, routing, rollback };
     }
     const info = { title: task.title ?? null, cwd, createdAt: Date.now(), lastModified: Date.now() };
-    const sessionId = await createConversation(backend, info);
+    const workspaceId = await conversationWorkspaceId(owner);
+    const sessionId = await createConversation(backend, workspaceId ? { ...info, workspaceId } : info);
     try {
       await store.setMeta(sessionId, { ...info, backend: backend.id, unsent: true });
       await chromeProfiles?.inherit(owner, sessionId);
@@ -9248,7 +9534,11 @@ function makeBotHost() {
     reserveBotStart: () => updateGate.locked ? null : updateGate.enter(),
     // 内部 AI 呼出し（Issue #180。learn・pulse の安いモデルは、会話を作らずここを通る。分離できない印の backend は投げる）
     internalCall: internalCalls.call,
-    getBackend, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
+    generateBotSuggestion: ({ request, reply, turn, signal }) => {
+      const gist = suggestionGist([{ role: 'user', text: request.text }, { role: 'assistant', text: reply.text }]);
+      return gist ? runPromptSuggestion(turn, gist, signal, { action: true }) : null;
+    },
+    getBackend, assertBackendAllowed, listBackends, resolveModel, resolveEffort, agentLocaleFor, agentT, currentLocale, lastReply,
     routeBotSession,
     botRoutingView: bot => delegationRoutingState(bot),
     refreshBotRouting: () => { if (ROUTING_USAGE_AUTO) routingUsage.refresh().catch(() => {}); },
@@ -9289,8 +9579,20 @@ function makeBotHost() {
 }
 // ターンの外で起きたことをバックエンドから受け取る口（docs/multi-backend.md §2.7）。
 // codex（バックグラウンド端末）が使う
+const pleiadAgentPlus = createPlusModelConnection({
+  apiBase: plusConfig.apiBase, client: plusSession.client, cloud: Boolean(managedBackendIds),
+  runtime: cloudRuntime,
+});
 for (const b of listBackends()) {
   b.attachHost?.({
+    pleiadAgentPlus,
+    async pleiadAgentModelKey({ protocol, url, official, keyId }) {
+      const { keys } = await apiKeys.list();
+      const key = keys.find(entry => entry.id === keyId);
+      if (!key) return null;
+      const valid = key.host ? key.host === url.host : url.origin === official && key.provider === protocol;
+      return valid ? apiKeys.keyValue(key.id) : null;
+    },
     background: (sessionId, tasks) => setBackground(b, sessionId, tasks),
     event: (emit => (sessionId, event) => emit(event, sessionId))(contractEmit((event, sessionId) => emitOutsideTurn(sessionId, event), b.id, { outsideTurn: true })),
   });
@@ -9391,10 +9693,13 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const { prompt, sessionId = null } = args ?? {};
 
   // 行き先が決まらないターンは始めない。断るのは登録する前。
-  if (!args?.settings) await settingsWrites.get(sessionId);
+  const settingsWrite = settingsWrites.get(sessionId);
+  await (args?.settings ? settingsWrite?.catch(() => {}) : settingsWrite);
   let backend = await pickBackend(sessionId, args?.backend);
   if (!args?.settings) backend = refuseRetired(backend);
-  const reserved = args?.settings ?? (sessionId ? (await store.get(sessionId)).nextSettings : null);
+  if (hooks.pendingDecision && !backend.getPendingDecision) throw new Error('Agent decision recovery is unavailable');
+  const reserved = args?.settings ?? (sessionId && !hooks.pendingDecision ? (await store.get(sessionId)).nextSettings : null);
+  assertBackendAllowed(reserved?.backend);
   if (args?.settings && !getBackend(reserved.backend)) throw new Error(t('turn.reservedInvalid'));
   const delegated = Boolean(sessionId && (await store.get(sessionId)).delegation);
   // 予約を効かせるために止めたターンの続き（applyReservedNow）。予約を適用したら「変えました」の跡の行を残す
@@ -9407,10 +9712,16 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const accountBackend = (reserved && getBackend(reserved.backend)) || backend;
   // 互換の接続先（'' = 公式）。削除済み・確認に失敗している・キーを読めないものを選んでいる会話は、ここで止める
   // （黙って公式で走らせない。アカウントと同じ扱い）。新しい会話は、設定で「既定にする」を押した接続先（無ければ公式）
+  if (managedBackendIds && chatGptEndpoint(reserved?.endpoint ?? args?.endpoint ??
+      (sessionId ? (await store.get(sessionId)).compatEndpoint : ''))) throw new Error(t('chatgpt.localOnly'));
   const endpointId = !endpointCapable(accountBackend) ? ''
     : reserved?.endpoint !== undefined ? reserved.endpoint
     : sessionId ? (await store.get(sessionId)).compatEndpoint ?? ''
     : typeof args?.endpoint === 'string' ? args.endpoint : await compatEndpoints.defaultFor(accountBackend.id);
+  if (chatGptEndpoint(endpointId) && (delegated || (sessionId && (await store.get(sessionId)).bot) ||
+      hooks.internal || (hooks.compact && hooks.compact !== 'manual'))) {
+    throw new Error(t('chatgpt.foregroundOnly'));
+  }
   const endpoint = endpointId ? await compatEndpoints.resolve(endpointId, accountBackend.id) : null;
   const endpointInfo = endpointId ? await endpointRow(endpointId) : null;
   // Claude のアカウント。互換の接続先では使わない（接続先のキーで送る）ので引かない
@@ -9640,8 +9951,6 @@ async function prepareTurn(args, hooks, compactionRevision) {
   const abortFromTask = () => turn.ac.abort();
   hooks.signal?.addEventListener('abort', abortFromTask, { once: true });
   runtime.turns.set(turn.key, turn);
-  // 送信待ちから始まったターン（人の発言・別の会話からの発言）で、送信の連鎖の数を決め直す（sessions.send の歯止め）
-  if (args.messageId) noteRelayHops(sessionId, args);
   for (const read of liveReads) if (read.sessionId === sessionId) read.turn = turn;
   // worktree を使うターン。会話の id が決まったら台帳に控える
   turn.worktreeId = worktreeEntry?.id ?? null;
@@ -9804,6 +10113,7 @@ async function beginTurn(ctx) {
   // 発言の吹き出しの後に送り、画面は messageId の吹き出しの前へ置く（履歴と同じ並び）
   if (sessionId && !hooks.compact) {
     const stops = (await store.get(sessionId).catch(() => null))?.stops;
+    if (store.peek(sessionId)?.taskLink) void taskLinks.publish(sessionId).catch(() => {});
     ctx.interruption = interruptionNote(agentLocale, stops, stops?.reason);
   }
   if (args.messageId) emit({ type: "userMessage", messageId: args.messageId, text: String(prompt ?? ""), at: args.at, initial: true, pending: true,
@@ -9887,6 +10197,7 @@ async function beginTurn(ctx) {
   const runArgs = {
     prompt,
     messageId: args.messageId ?? null,
+    ...(hooks.pendingDecision ? { pendingDecision: hooks.pendingDecision } : {}),
     ...(shellHandoff?.lines.length ? { shellAppends: shellHandoff.lines } : {}),
     ...(notes.length ? { notes } : {}),
     ...(botExtras.botInstructions ? { botInstructions: botExtras.botInstructions } : {}),
@@ -10653,7 +10964,6 @@ async function withdrawCards(rows) {
       }
     }
     // 開いている画面のカードを畳み、スマホの通知と通知の一覧のあなた待ちを決着させる
-    emitGlobal({ type: 'permissionSettled', id: row.id, sessionId: row.sessionId ?? null, allow: false, reason: 'restart' });
     pushNotifier.approvalResolved({ id: row.id, sessionId: row.sessionId });
     void inboxSources.permissionSettled({ id: row.id, answer: { messageKey: 'turnEnded' } });
     botHost?.onPermission({ id: row.id, ...(row.payload ?? {}) }, 'settled');
@@ -10672,9 +10982,25 @@ async function withdrawCards(rows) {
 /**
  * 起動で、付け直さない会話のカードを取り下げる。付け直すターンの分は、記録の再生が終わってから（finalizeAdoptedCards）
  */
-async function withdrawRestoredCards(adopting) {
+async function readRestorableAgentDecisions() {
+  const pending = new Map();
+  for (const row of restoredCards.values()) {
+    if (!row.origin || !row.payload?.toolUseID || pending.has(row.origin)) continue;
+    try {
+      const record = await conversation(row.origin);
+      if (!record?.nativeId) continue;
+      const decision = await getBackend(record.backend)?.getPendingDecision?.(record.nativeId);
+      if (decision?.id === row.payload.toolUseID) pending.set(row.origin, { decision, cardId: row.id });
+    } catch (error) {
+      console.error('Could not read Pleiad Agent decision:', String(error?.message ?? error));
+    }
+  }
+  return pending;
+}
+
+async function withdrawRestoredCards(adopting, restoring) {
   const adopted = new Set(adopting.map(item => item.ctx?.sessionId).filter(Boolean));
-  const rows = waitingCards.unclaimed().filter(row => !adopted.has(row.origin) && !adopted.has(row.sessionId));
+  const rows = waitingCards.unclaimed().filter(row => !adopted.has(row.origin) && !adopted.has(row.sessionId) && restoring.get(row.origin)?.cardId !== row.id);
   if (!rows.length) return;
   await withdrawCards(rows);
 }
@@ -10746,9 +11072,11 @@ async function endTurn(turn, emit, { record = true } = {}) {
     // 始まらなかったターン（record が false）は前の中断の印を消さない（開始で消していないので）
     const patch = requeued ? { turnStartedAt: null }
       : { completedAt, turnStartedAt: null, ...(turn.compactTrigger ? { compacting: null } : {}), ...(record || stopped ? { interrupted } : {}) };
+    if (!requeued && store.peek(turn.info.sessionId)?.taskLink) patch.taskLinkFailed = turn.outcome !== 'ok';
     await store.setMeta(turn.info.sessionId, patch).catch(err => {
       console.error("  完了の記録に失敗:", String(err?.message ?? err));
     });
+    if (store.peek(turn.info.sessionId)?.taskLink) void taskLinks.publish(turn.info.sessionId).catch(() => {});
     // このターンで進んだ分を検索の写しへ（裏で読み直す。待たない）
     if (!requeued) sessionSearch.refresh(turn.info.sessionId);
     // 中断で終わったターンが抱えていた裏の作業・承認待ちを、会話の「止めたもの」に残す（次のターンで伝える）
@@ -10780,6 +11108,7 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // Retain turnEnd in snapshots already being read, then release the turn.
   emit({ type: "turnEnd", completedAt, outcome: turn.outcome, interrupted, ...(requeued ? { requeued: true } : {}), ...(delegated ? { delegated: true } : {}) });
   runtime.turns.delete(turn.key);
+  syncWaitingBlocking();
   // 渡った合図が来ないまま終わった完了通知は、読まれたか分からない。通知は送り直してよいので、空いたときの経路へ戻す
   for (const [id, notice] of [...liveNotices]) {
     if (notice.owner !== turn.info.sessionId) continue;
@@ -10868,14 +11197,22 @@ async function suggestAfterTurn(turn, { delegated, bot }) {
     const { messages } = await history.loadTranscript(id, backend);
     const gist = suggestionGist(messages);
     if (!gist || signal.aborted) return null;
-    const saved = await store.get(id);
-    const endpoint = endpointCapable(backend) && saved.compatEndpoint ? await compatEndpoints.resolve(saved.compatEndpoint, backend.id) : null;
-    if (saved.compatEndpoint && !endpoint) return null;
-    // 共通の内部呼出しで回す（usage は internalTask 欄付きで記録される。kind 'suggest'）
-    const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist), signal,
-      endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id) });
-    return out?.aborted ? null : (out?.text ?? null);
+    return runPromptSuggestion(turn, gist, signal);
   });
+}
+
+async function runPromptSuggestion(turn, gist, signal, options) {
+  const backend = turn.backend;
+  if (!backend?.internalTurn || !capabilityValue(backend.capabilities?.internalCall)) return null;
+  const id = turn.info.sessionId;
+  const saved = await store.get(id);
+  if (chatGptEndpoint(saved.compatEndpoint)) return null;
+  const endpoint = endpointCapable(backend) && saved.compatEndpoint ? await compatEndpoints.resolve(saved.compatEndpoint, backend.id) : null;
+  if ((saved.compatEndpoint && !endpoint) || signal.aborted) return null;
+  const out = await internalCalls.call({ kind: 'suggest', backend, prompt: suggestionPrompt(gist, options), signal,
+    ...backend.internalCallSettings?.(saved),
+    endpoint: endpoint ?? undefined, accountId: endpoint ? undefined : (saved.claudeAccount ?? ''), locale: await ensureAgentLocale(id) });
+  return out?.aborted ? null : (out?.text ?? null);
 }
 
 /** 送信待ちが残っている会話を全部 kick する。ターンが終わるたびに呼ぶ。 */
@@ -10894,6 +11231,7 @@ const COMPACTION_SCHEDULE_FILE = path.join(store.dataDir, 'compaction-schedule.j
 // 見えている予約をファイルに写す。同じティック内の連続変更は 1 回にまとめ、書き込みは順に行う（ADR 0069）
 let compactionSaveTimer = null;
 let compactionSaveChain = Promise.resolve();
+let savedCompactionTimes = new Map();
 function saveCompactionSchedule() {
   if (compactionSaveTimer) return;
   compactionSaveTimer = setTimeout(() => {
@@ -10903,6 +11241,14 @@ function saveCompactionSchedule() {
       for (const { sessionId, at, backendId, usedTokens } of compactionScheduler.entries())
         entries[sessionId] = { at, backend: backendId, usedTokens };
       await writeAtomic(COMPACTION_SCHEDULE_FILE, JSON.stringify({ version: 1, entries }, null, 2));
+      const previous = savedCompactionTimes;
+      savedCompactionTimes = new Map(Object.entries(entries).map(([id, { at }]) => [id, at]));
+      for (const sessionId of new Set([...previous.keys(), ...savedCompactionTimes.keys()])) {
+        const at = savedCompactionTimes.get(sessionId) ?? null;
+        if (at === (previous.get(sessionId) ?? null)) continue;
+        sessionView.update(sessionId);
+        emitGlobal({ type: 'compactionSchedule', sessionId, at });
+      }
     }).catch(err => console.error('  自動圧縮の予約を保存できませんでした:', String(err?.message ?? err)));
   }, 0);
 }
@@ -10921,13 +11267,15 @@ async function restoreCompactionSchedule() {
     const backend = await compactionBackend(id).catch(() => null);
     if (backend?.id === saved.backend) revived.push([id, saved]);
   }
-  for (const [id, saved] of revived)
+  for (const [id, saved] of revived) {
     compactionScheduler.schedule(id, saved.backend, Math.max(0, saved.at - compactionScheduler.now()),
       undefined, Number.isFinite(saved.usedTokens) ? saved.usedTokens : null);
+    savedCompactionTimes.set(id, saved.at);
+  }
   saveCompactionSchedule();
 }
 const compactionScheduler = createCompactionScheduler({
-  changed: (sessionId, at) => { emitGlobal({ type: 'compactionSchedule', sessionId, at }); saveCompactionSchedule(); },
+  changed: saveCompactionSchedule,
   canRun: async (id, expectedBackend) => {
     // 圧縮のターンは runTurn 経由なので、切り替えの予約があれば次のエージェントで走る。可否はそのエージェントで見る
     const [meta, backend, queued] = await Promise.all([store.get(id), compactionBackend(id), outbox.list(id)]);
@@ -11244,6 +11592,7 @@ async function resumeWritableSession(sessionId, { onSettled } = {}) {
     // 一覧は送信待ちの処理（kick）の後ろに並ぶので、読み終えた時点でもう始まっているかもしれない。読んだ後に確かめ直す
     if (sessionBusy(sessionId)) throw resumeRunning();
     const entry = await store.get(sessionId);
+    assertBackendAllowed(entry.nextSettings?.backend);
     const interrupted = interruptedOf(entry.interrupted);
     if (!interrupted) throw Object.assign(new Error(t('resume.notInterrupted')), { code: 'NOT_INTERRUPTED' });
     const open = items.filter(m => !['sent', 'cancelled'].includes(m.status));
@@ -11279,6 +11628,7 @@ async function resumeWritableSession(sessionId, { onSettled } = {}) {
 async function withWritableSession(sessionId, fn) {
   if (!sessionId) return fn();
   const meta = await store.get(sessionId);
+  assertBackendAllowed(meta.backend);
   if (meta.deletedBot) throw new OpError('READ_ONLY', t('session.deletedBotReadOnly'));
   // 確実な旧内部会話はもう書けない（Issue #180。送る・題を替える・圧縮する等の会話操作は全部ここを通る）。
   // ネイティブ id の直接指定も、その id を持つ Pleiad の会話の印まで辿って断る
@@ -11348,6 +11698,7 @@ function sendSettings(value) {
     if (typeof value[key] !== 'string' || value[key].length > limit) throw new Error(t('turn.reservedInvalid'));
     settings[key] = value[key];
   }
+  assertBackendAllowed(settings.backend);
   return { ...settings, worktreePending: value.worktreePending };
 }
 
@@ -11475,8 +11826,12 @@ async function scheduleWritableSendMessage(input, by = 'human') {
 }
 
 wss.on("connection", (ws, req) => {
+  const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
+  const browserScope = takeBrowserScope(browserHandle);
+  if (browserHandle !== undefined && !browserScope) return ws.close(1008);
+  if (browserScope) browserConnections.set(ws, browserScope);
   // OS の操作（revealPath / openPath）を許すのは、サーバーのある PC の画面からの接続だけ（core/os-open.mjs）
-  const local = isLocalRequest(req);
+  const local = !browserScope && isLocalRequest(req);
   // 中継越しの端末の画面（接続口が付ける x-pleiad-device）。見ている印と通知鍵の登録はこの端末のものとして扱う
   const via = local ? null : remote.deviceInfo(req.headers['x-pleiad-device']);
   if (via) connectionDevices.set(ws, via);
@@ -11494,8 +11849,9 @@ wss.on("connection", (ws, req) => {
     protocolVersion: P.PROTOCOL_VERSION,
     version: APP_VERSION,
     build: BUILD,
+    hostInstance,
     homeDir: os.homedir(),
-    resumedTurn: resumed,
+    resumedTurn: !browserScope && resumed,
     startedAt: SERVER_STARTED_AT,
     // この PC の今の時刻（ms）。画面は端末の時計とのずれを覚え、出来事の時刻（tool.start の at など）から経過を数えるときに補う（web/server-clock.mjs）
     now: Date.now(),
@@ -11509,13 +11865,19 @@ wss.on("connection", (ws, req) => {
     hostTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     // 遅い命令・送信待ちの診断記録のしきい値（ms）
     slow: slowLog.clientConfig(),
+    waitingTrace,
   }));
+  waitingConnections.set(ws, { id: crypto.randomUUID(), sent: -1, visible: new Set() });
+  deliverWaiting(ws);
+  if (!browserScope) notifyWaiting(ws);
   // エージェントのブラウザー（PC の Chrome）への接続の今の状態。ホストの PC の画面だけ（リモートの端末へは送らない）
   if (local) hostScreens.add(ws);
   if (chromeConnection && local) ws.send(JSON.stringify(chromeBrowserFrame(chromeConnection.state())));
   // 待機中でない Chrome の窓の今の状態（会話ごと。つなぎ直した画面が、引き継ぎ中などを取りこぼさない）
-  for (const state of chromeControl?.snapshot() ?? []) ws.send(JSON.stringify({ kind: P.EVENT, event: { type: 'chromeControl', ...state } }));
-  for (const text of chromeWindowFrames()) ws.send(text);
+  if (!browserScope) {
+    for (const state of chromeControl?.snapshot() ?? []) ws.send(JSON.stringify({ kind: P.EVENT, event: { type: 'chromeControl', ...state } }));
+    for (const text of chromeWindowFrames()) ws.send(text);
+  }
   ws.on("close", () => {
     detach(ws);
     notifyPresence.clear(ws);
@@ -11564,7 +11926,8 @@ wss.on("connection", (ws, req) => {
       }
       finishCmd();
       if (ws.readyState !== ws.OPEN) return;
-      const bulk = ok && msg.bulk === true && !local ? bulkReplies.offer(secretMasker.json(JSON.stringify(payload ?? null))) : null;
+      const bulk = ok && msg.bulk === true && !local
+        ? bulkReplies.offer(secretMasker.json(JSON.stringify(payload ?? null)), browserPartition(browserScope)) : null;
       ws.send(secretMasker.json(JSON.stringify({ kind: P.RESPONSE, id: msg.id ?? null, ok, ...(bulk ? { bulk } : ok ? { result: payload } : { error: payload, ...(code ? { code } : {}), ...extra }) })));
     };
 
@@ -11600,6 +11963,26 @@ wss.on("connection", (ws, req) => {
 
     let releaseUpdateGate;
     try {
+      if (browserScope) {
+        let target = browserCommandTarget(msg.command, args);
+        if (msg.command === 'resolvePermission' && !args?.always && args?.scope !== 'always') {
+          target = null;   // resolvePermission checks both the displayed conversation and the target.
+        }
+        if (['attachChunk', 'attachFinish', 'attachCancel'].includes(msg.command)) {
+          target = attachPending.get(args?.uploadId)?.sessionId;
+        }
+        if (target === undefined) return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+        if (target !== null && !(await browserCanUseSession(browserScope, target))) {
+          return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+        }
+        if (['attachFile', 'attachStart'].includes(msg.command) && !await resolveBackendForSession(target)) {
+          return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+        }
+        if (msg.command === 'sendMessage' && Array.isArray(args?.attachments) &&
+            (await Promise.all(args.attachments.map(file => browserAttachment(target, file?.path)))).some(file => !file)) {
+          return reply(false, t('send.invalidAttachments'));
+        }
+      }
       const operation = msg.command === 'invoke' ? opsRegistry.get(msg.args?.op) : opsRegistry.getLegacy(msg.command);
       // Only definitions guaranteed to remain reads can be abandoned during
       // shutdown. Dynamic risks and unknown commands keep protecting writes.
@@ -11666,6 +12049,18 @@ wss.on("connection", (ws, req) => {
           return reply(true, await plusSession.cancelLogin());
         case 'plusLogout':
           return reply(true, await plusSession.logout());
+        case 'remotePcWorkspaces': {
+          const { hostId, tenantId, enabled } = args ?? {};
+          if (!plusSession.snapshot().signedIn || typeof hostId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(hostId)) {
+            return reply(false, t('remote.pcWorkspacesInvalid'));
+          }
+          const endpoint = `/v1/hosts/${hostId}/workspaces`;
+          if (tenantId === undefined) return reply(true, await plusSession.client.request('GET', endpoint));
+          if (typeof tenantId !== 'string' || !/^[0-9a-f-]{36}$/.test(tenantId) || typeof enabled !== 'boolean') {
+            return reply(false, t('remote.pcWorkspacesInvalid'));
+          }
+          return reply(true, await plusSession.client.request('PATCH', `${endpoint}/${tenantId}`, { body: { enabled } }));
+        }
         case 'contextSettings':
           return await viaOp('context.settings');
         // 会話の文脈（context.session。ADR 0105）。突き合わせはこの接続の探索の錠の中（別のスキャンが走っていれば飛ばす）
@@ -11802,10 +12197,13 @@ wss.on("connection", (ws, req) => {
         // delta・since は画面の受け方の指定なので、操作（sessions.list）の入力には渡さない
         case "listSessions": {
           const { delta, since, ...input } = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
-          return await viaOp('sessions.list', args === undefined ? undefined : input, { shape: (rows) => {
-            const slim = rows.map(slimRow);
-            return delta === true ? listDeltas.reply(ws, slim, { since }) : slim;
-          } });
+          return await viaOp('sessions.list', args === undefined ? undefined : input, {
+            withDeps: deps => ({ ...deps, sessions: { ...deps.sessions, rows: async () => {
+              const rows = browserScope ? await sessionList({ track: false, browserScope }) : await deps.sessions.rows();
+              const slim = rows.map(sessionListPresentation);
+              return delta === true ? listDeltas.reply(ws, slim, { since }) : slim;
+            } } }),
+          });
         }
 
         // リモート（ホスト側）。秘密・トークンは返さない（core/remote/connector.mjs）
@@ -11861,11 +12259,27 @@ wss.on("connection", (ws, req) => {
         // 互換の接続先（core/compat-endpoints.mjs）。キーは返さない。確認の失敗は例外ではなく { ok: false, error, lines } で返す（理由の行を画面に出すため）
         case 'compatEndpoints':
           return await viaOp('endpoints.list');
+        case 'chatGptConnection': {
+          if (managedBackendIds) return reply(false, t('chatgpt.localOnly'), 'host_only');
+          const controller = new AbortController();
+          const abort = () => controller.abort();
+          ws.once('close', abort);
+          try {
+            const { action, id, consent } = args ?? {};
+            const result = await chatGptConnections.command(action, { id, consent }, controller.signal);
+            if (action !== 'status' && action !== 'cancel') emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
+            return reply(true, result);
+          } finally {
+            ws.off('close', abort);
+          }
+        }
         case 'compatEndpointCheck': {
+          assertBackendAllowed(msg.args?.input?.agent);
           try { return reply(true, await compatEndpoints.check(msg.args?.input, { id: msg.args?.id ?? null })); }
           catch (e) { if (e instanceof CheckError) return reply(true, { ok: false, error: e.message, lines: e.lines ?? [], code: e.code }); throw e; }
         }
         case 'compatEndpointSave': {
+          assertBackendAllowed(msg.args?.input?.agent);
           const saved = await compatEndpoints.save(msg.args?.input, msg.args?.receipt, { id: msg.args?.id ?? null });
           emitGlobal({ type: 'compatEndpointsChanged', sessionId: null });
           return reply(true, saved);
@@ -11879,6 +12293,7 @@ wss.on("connection", (ws, req) => {
         // account（'' = CLI のログイン）を付け、既定の接続先を公式に戻してから既定のアカウントを書く（データの形は今のまま）
         case 'compatEndpointDefault': {
           const agentId = String(msg.args?.agent ?? '');
+          assertBackendAllowed(agentId);
           const account = msg.args?.account;
           if (account !== undefined) {
             const backend = getBackend(agentId);
@@ -11893,15 +12308,18 @@ wss.on("connection", (ws, req) => {
           return reply(true, await compatEndpoints.list());
         }
         case 'claudeAccounts':
+          assertBackendAllowed(claudeBackendId);
           return reply(true, await enrichClaudeAccountsList(await claudeAccounts.list()));
         // 名前の変更だけ（新しいアカウントは claudeLoginStart の名前とログインで作る。ADR 0353）
         case 'saveClaudeAccount': {
+          assertBackendAllowed(claudeBackendId);
           const { id, name } = msg.args ?? {};
           const saved = await claudeAccounts.rename({ id, name });
           emitGlobal({ type: 'claudeAccountsChanged', sessionId: null });
           return reply(true, { ...saved, ...(await enrichClaudeAccountsList(await claudeAccounts.list())) });
         }
         case 'deleteClaudeAccount': {
+          assertBackendAllowed(claudeBackendId);
           const accountId = String(msg.args?.id ?? '');
           claudeLogin.cancelAccount(accountId);
           await claudeAccounts.remove(accountId);
@@ -11917,14 +12335,17 @@ wss.on("connection", (ws, req) => {
         }
         // アカウントの認可（専用フォルダの claude auth login）を Pleiad から回す。accountId が無ければ name の新しいアカウント（ADR 0353）。進み具合は claudeLogin イベント
         case 'claudeLoginStart': {
+          assertBackendAllowed(claudeBackendId);
           const { kind, accountId, name, open } = msg.args ?? {};
           if (accountId && !(await claudeAccounts.has(String(accountId)))) throw new Error(t('accounts.notRegistered'));
           if (!accountId) await claudeAccounts.assertNameFree(name);   // 認可を回す前に、名前の不正・重複を止める
           return reply(true, claudeLogin.start({ kind, accountId: accountId ? String(accountId) : undefined, name: name ? String(name).trim() : undefined, open: Boolean(open) }));
         }
         case 'claudeLoginCode':
+          assertBackendAllowed(claudeBackendId);
           return reply(true, claudeLogin.submitCode(String(msg.args?.loginId ?? ''), msg.args?.code));
         case 'claudeLoginCancel':
+          assertBackendAllowed(claudeBackendId);
           return reply(true, claudeLogin.cancel(String(msg.args?.loginId ?? '')));
 
         // 使えるエージェントと、その語彙・出し分けの材料
@@ -12064,10 +12485,21 @@ wss.on("connection", (ws, req) => {
           return reply(true, { ...(await voiceHost.status()), ...(key ? { check: await voiceHost.checkKey() } : {}) });
         }
         case "resolvePermission": {
-          const { id, allow, always, scope, message, messageKey, answers, annotations, response, receipt } = msg.args ?? {};
+          const { id, allow, always, scope, message, messageKey, answers, annotations, response, receipt, editedInput } = msg.args ?? {};
           const w = runtime.waiting.get(id);
           // 片付いた承認への答え。画面は失敗にせず、そのカードを「別の場所で処理されました」に畳む（code で見分ける）
-          if (!w) return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
+          if (!w) {
+            deliverWaiting(ws);
+            if (browserScope) return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+            return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
+          }
+          if (browserScope) {
+            const { targetSessionId, browserHandoff } = w.payload;
+            if (!await browserCanSeeCard(browserScope, { ...w.payload, remote: w.remote })
+                || targetSessionId !== w.payload.targetSessionId || browserHandoff !== w.payload.browserHandoff)
+              return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+          }
+          if (runtime.waiting.get(id) !== w) return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
           // ホストの子の承認の中継（この PC の会話のカード）。人の答えをホストへ運ぶ（受領証・1 回だけはホストが照合する。docs/remote.md §4.5）。
           // この道は画面（human）の WS のこの処理だけ。AI の道具（MCP・CLI・ply_task_*）からは作れない
           if (w.remote) {
@@ -12096,6 +12528,7 @@ wss.on("connection", (ws, req) => {
             ...(!allow && !message && messageKey === 'userDenied' ? { messageKey } : {}),
             answers: answers ?? null,
             annotations: annotations ?? null,
+            ...(w.payload.editableField && typeof editedInput === 'string' && editedInput.length <= 1_000_000 ? { editedInput } : {}),
             response: response ?? null,
           });
           return reply(true, "ok");
@@ -12113,7 +12546,7 @@ wss.on("connection", (ws, req) => {
             return reply(true, { threadStream: threadStreamFor(channelId, threadId) });
           }
           setWatch(ws, slot, sessionId);
-          browserUnifyWs.snapshot(ws, sessionId);
+          if (!browserScope) browserUnifyWs.snapshot(ws, sessionId);
           return reply(true, "ok");
         }
 
@@ -12143,7 +12576,7 @@ wss.on("connection", (ws, req) => {
           // 以後の流れはこの会話の分だけが届き、読み出しの間に来た分は streamCursor で重複を除く
           if (msg.args?.watch) {
             if (sessionId) watching.set(ws, sessionId); else watching.delete(ws);
-            browserUnifyWs.snapshot(ws, sessionId);
+            if (!browserScope) browserUnifyWs.snapshot(ws, sessionId);
           }
           if (!sessionId) return reply(true, { messages: [], presents: [] });
           // Hold the reference even if the turn ends during the asynchronous reads.
@@ -12180,9 +12613,10 @@ wss.on("connection", (ws, req) => {
             const interrupted = runtime.turns.has(sessionId) ? null : interruptedOf((await store.get(sessionId)).interrupted);
             const readStarted = Date.now();
             const { compactSummaries, ...data } = await timing.run('transcript', () => history.loadTranscript(sessionId, backend, { timing: timing.add }));
-            // 読んだ履歴をそのまま検索の写しにも入れる（追加の読み込みは要らない）。outline は本文が縮めてあるので入れない
+            // 会話を開いたら、検索用のワーカーにも読み直しを頼む。
             const decorating = performance.now();
-            if (!msg.args?.outline) sessionSearch.ingest(sessionId, data.messages, { sig: readStarted });
+            // 読んだ履歴を渡し、Codex のように記録を自分で読めない相手の履歴をもう一度読ませない。
+            if (!msg.args?.outline) sessionSearch.refresh(sessionId, data.messages);
             // 入力欄の `!`: Pleiad が走らせた分の終了コードを付け、まだ渡していない分・走っている分を末尾に足す（ADR 0054）。
             // 渡さなかった分は、次の人の発言の前に差す（ADR 0055）
             data.messages = msg.args?.outline ? shellRuns.decorate(data.messages, sidecar, backend)
@@ -12228,23 +12662,17 @@ wss.on("connection", (ws, req) => {
               return loadReply(true, serve({ messages, presents }, msg.args, subagentToolsOf, toolHintsOf));
             }
             if (!msg.args?.live) return loadReply(true, serve({ ...data, completedAt, interrupted, draft, ...compactionData, ...retired }, msg.args, subagentToolsOf, toolHintsOf));
-            // 承認は一度きりの配信で、streamEvents にも載らない（web/session-stream.mjs）。
-            // 開き直しのたびに保留中のものを返さないと、承認が起きた後にその会話を開いても
-            // カードが出ず、一覧だけが「承認待ち」のまま止まる。
-            const permissions = [...runtime.waiting]
-              .filter(([, w]) => w.payload.sessionId === sessionId)
-              .map(([id, w]) => ({ ...w.payload, id }));
             const turn = read.turn;
             if (turn) {
               const { messages, presents, events } = liveBody(turn);
               return loadReply(true, serve({
                 messages, presents, completedAt, interrupted: null, draft, ...compactionData,
-                stream: { events }, streamCursor: streamSequence, permissions, shownAt: readStarted,
+                stream: { events }, streamCursor: streamSequence, shownAt: readStarted,
                 initialMessageId: turn.stream.initialMessageId,
               }, msg.args, subagentToolsOf, toolHintsOf));
             }
             // shownAt: この返事が映す履歴の時点（読み始めた時刻）。画面は描き終えたら presence でこれを返し、通知の一覧はここまでを既読にする（ADR 0347 第 3 段）
-            return loadReply(true, serve({ ...data, completedAt, interrupted, draft, ...compactionData, streamCursor: streamSequence, permissions, shownAt: readStarted, ...retired }, msg.args, subagentToolsOf, toolHintsOf));
+            return loadReply(true, serve({ ...data, completedAt, interrupted, draft, ...compactionData, streamCursor: streamSequence, shownAt: readStarted, ...retired }, msg.args, subagentToolsOf, toolHintsOf));
           } finally {
             liveReads.delete(read);
             timing.finish(msg.args?.outline ? 'outline' : msg.args?.older ? 'older' : msg.args?.live ? 'live' : 'open');
@@ -12258,8 +12686,9 @@ wss.on("connection", (ws, req) => {
             return reply(false, t('queue.idConflict'));
           }
           return await viaOp('sessions.new', request, {
-            withDeps: deps => requestId ? {
-              ...deps, conversations: { ...deps.conversations, create: input => createSession({ ...input, requestId }) },
+            withDeps: deps => requestId || browserScope ? {
+              ...deps, conversations: { ...deps.conversations,
+                create: input => createSession({ ...input, requestId }, browserScope ? browserWorkspaceKey(browserScope) : null) },
             } : deps,
             shape: async result => {
               if (includeSession !== true) return result;
@@ -12520,7 +12949,7 @@ wss.on("connection", (ws, req) => {
           // 返すパスは置き場（UPLOAD_DIR）からたどった形にする。r.dest は realpath 済みで、データ置き場の途中にジャンクション・
           // 8.3 の短い名前（CI の Windows の TEMP など）があると UPLOAD_DIR と字面が違い、送信時の presentAttachments が置き場の外として落とすため
           const file = path.join(dir, rel);
-          attachPending.set(r.uploadId, { file, mime: String(mime ?? "") });
+          attachPending.set(r.uploadId, { file, mime: String(mime ?? ""), sessionId });
           return reply(true, { uploadId: r.uploadId, path: file, received: r.received[0], chunkBytes: r.chunkBytes });
         }
         case "attachChunk": {
@@ -12877,6 +13306,7 @@ function shutdownServer({ stopHeld = false } = {}) {
     try { store.flushNow(); } catch (e) { console.error('session store shutdown save failed:', e?.code ?? e?.message ?? e); }
     // 待ち受けと main との口を先に閉じる（Windows の名前付きパイプは持ち主が消えるまで同じ名前で立てられない）。新しいサーバーは同じポート・同じパイプで立つ
     server.close();
+    await sessionSearch.stop().catch(() => {});
     server.closeAllConnections?.();
     // ファイルのページと隔離のリスナーも放す（新しいサーバーが同じ port を取る）
     if (pageListeners) await Promise.race([pageListeners.close(), new Promise(resolve => setTimeout(resolve, 1000))]).catch(() => {});
@@ -12949,7 +13379,11 @@ async function announce() {
   if (adopting.length) console.log(`  起動で拾ったターン ${adopting.length} 件（付け直しは待ち受けの後）`);
   mainPort.postMessage(readyMessage);
   remoteEmitReady = true;
+  void refreshSessionView().catch(console.error);
+  setInterval(() => { void refreshSessionView().catch(console.error); }, SESSION_LIST_RECONCILE_MS).unref();
+  setInterval(() => { void sessionView.refreshPlaces(); }, PLACE_CHECK_TTL_MS).unref();
   remote.start().catch(() => {});
+  taskLinks.start();
   // 更新のあとの最初の起動で、既存のアカウントの専用フォルダを準備する（共有へのリンク・退避。作れなければ理由を画面に出す。前の版のトークンも消す）。
   // 退避から 30 日を過ぎた項目は、起動時とそのあと 1 日ごとに消す（ADR 0350）
   void prepareAllAccountConnectors().catch(() => {});
@@ -13021,6 +13455,14 @@ portDeadline = Date.now() + PORT_WAIT_MS;
 server.listen(PORT, HOST, announce);
 await listening;
 slowLog.startLoopMonitor({ getInFlight: () => wsInFlight });
+await Promise.all([...restoringAgentDecisions].map(([sessionId, { decision }]) => new Promise(started => {
+  void runTurn({ sessionId, prompt: '' }, started, { internal: true, quiet: true, pendingDecision: decision })
+    .catch(error => console.error('Could not resume Pleiad Agent decision:', String(error?.message ?? error)))
+    .finally(() => {
+      finalizeAdoptedCards(sessionId);
+      started();
+    });
+})));
 await kickQueued();
 // 中継の移動の検査が本体の port を知る（ページのリスナーが立つ前から、本体の port を断る手当てを効かせる。ADR 0295 の 4）
 chromeRelay?.setPagePorts({ main: server.address().port });

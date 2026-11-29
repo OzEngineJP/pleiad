@@ -7,7 +7,7 @@ import { LINE_OVERFLOW, HISTORY_TIMEOUT_MS } from './codex-history.mjs';
 // caller's count; no assumed preview size or transport limit is baked in here.
 const pageSizes = new WeakMap();
 
-export async function listThreads(rpc, { limit = 100, ...params } = {}) {
+export async function listThreads(rpc, { limit = 100, strict = false, ...params } = {}) {
   const rows = [];
   const seen = new Set();
   const cursors = new Set();
@@ -24,14 +24,22 @@ export async function listThreads(rpc, { limit = 100, ...params } = {}) {
       continue;
     }
     const before = rows.length;
+    if (strict && !Array.isArray(result?.data)) throw new Error('Invalid Codex thread list');
     for (const row of result?.data ?? []) {
-      if (!row?.id || seen.has(row.id)) continue;
+      if (!row?.id || seen.has(row.id)) {
+        if (strict) throw new Error('Invalid or repeated Codex thread');
+        continue;
+      }
       seen.add(row.id);
       rows.push(row);
       if (rows.length === limit) break;
     }
     cursor = result?.nextCursor ?? null;
-    if (!cursor || cursors.has(cursor) || rows.length === before) break;
+    if (!cursor || rows.length === limit) break;
+    if (cursors.has(cursor) || rows.length === before) {
+      if (strict) throw new Error('Incomplete Codex thread list');
+      break;
+    }
     cursors.add(cursor);
   }
   return rows;

@@ -99,9 +99,9 @@ export async function loadTranscript(sessionId, backend, options) {
  * 委譲の完了通知として送った発言には internalTaskNotice を、別の会話の AI が送った発言（sessions.send。ADR 0104）には送り手（sentBy）を付ける。
  * loadTranscript とセッション検索の写しが同じ整え方を使う。
  */
-export async function prepareMessages(sessionId, raw) {
+export async function prepareMessages(sessionId, raw, sidecar) {
   const messages = splitLeadingNotes(raw);
-  const side = await store.get(sessionId);
+  const side = sidecar ?? await store.get(sessionId);
   const notices = new Set(side.taskNotices ?? []);
   const relayed = new Map((side.relayed ?? []).map(r => [r.hash, r.sentBy]));
   // 委譲の子の会話へ実際に渡った発言の台帳（core/server.mjs の recordDelivery。ADR 0317）。人が直接送った発言か、依頼元の AI の追加の指示かを決める元
@@ -377,7 +377,7 @@ export async function forgetPresents(sessionId) {
  *   sidecar history         … いつ変えたかが分かる。同じ状態を何度使ったかも数えられる
  *   バックエンドの tag       … 公式 CLI など agent-host の外で付けたものも拾える
  *                              （ネイティブに tag を持てるバックエンドだけ）
- * list はネイティブ一覧の読み方。サーバーは使い回しの一覧（core/server.mjs の nativeSessions）を渡す
+ * list はネイティブ一覧の読み方。サーバーは照合済みの一覧（core/session-list.mjs の statusRows）を渡す
  */
 export async function listStatuses(backends = [], { list = (b, limit) => b.listSessions({ limit }), extra = [] } = {}) {
   const [side, entries, ...lists] = await Promise.all([

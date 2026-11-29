@@ -32,7 +32,7 @@ const newId = prefix => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
 
 export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced, save, showMenu, labelOf, modelsOf, modelName,
   agents = () => [], openConns = null, openAccount = () => {}, cmd, announceOrder = () => {}, refreshUsage = async () => {},
-  allowDefault = false, minCandidates = 0, needsRepaint = () => false }) {
+  workingDirectory = () => '', allowDefault = false, minCandidates = 0, needsRepaint = () => false }) {
   const ui = { selLv: null, renLv: false, delLv: null, delTo: null };
   let levelMenu = null, activePicker = null, rechecking = '', orderFocus = '';
   const kinds = () => getData()?.settings.kinds ?? [];
@@ -409,10 +409,22 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     const list = () => getData().settings.tiers[tier] ?? [];
     const duplicate = id => id !== picker.candidate && list().includes(id);
     const duplicateText = () => t('routing.settings.candidateDuplicate');
-    const catalog = new Map();
+    const catalog = new Map(), catalogFailed = new Set();
     const keyOf = (backend, account) => JSON.stringify([backend, account]);
-    let draft = '', draftEffort, resolvedCapability, loading = false, request = 0;
-    const capabilityOf = id => stateOf(id)?.effort ?? (resolvedCapability?.id === id ? resolvedCapability.value : undefined);
+    let draft = '', draftEffort, resolvedCapability, effortOptions, effortPending = false, effortFailed = false, loading = false, request = 0;
+    const capabilityOf = id => {
+      const { backend, account, model, endpoint } = splitCandidate(id);
+      if (endpoint) return resolvedCapability?.id === id ? resolvedCapability.value : undefined;
+      const models = modelsFor(backend, account ?? '');
+      const entry = models[model];
+      if (!entry) return undefined;
+      // 段がモデル名に入るモデル（Antigravity の -high）は面で選べない。一覧の efforts は系統の段なので、選べる段にしない
+      // （core/effort.mjs の effortCapability と同じ形）。既定（''）はその解決先で決める
+      const named = entry.family ? entry : models[entry.resolvesTo]?.family ? models[entry.resolvesTo] : null;
+      if (named) return { levels: [], fixed: named.level ?? null };
+      if (!Array.isArray(entry.efforts)) return undefined;
+      return { levels: entry.efforts, fixed: null };
+    };
     const candidateArgs = id => {
       const { backend, account, model } = splitCandidate(id);
       return [backend, account ?? '', model];
@@ -459,6 +471,10 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       render();
       await Promise.all(backendIds().flatMap(backend => accountRows(backend).map(async ({ account }) => {
         const models = await modelsOf(backend, account).catch(() => null);
+        if (serial === request) {
+          if (models == null) catalogFailed.add(keyOf(backend, account));
+          else catalogFailed.delete(keyOf(backend, account));
+        }
         if (serial === request) catalog.set(keyOf(backend, account), models);
       })));
       if (serial !== request) return;
@@ -466,6 +482,9 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       if (adding) {
         const first = backendIds().flatMap(alternatives)[0];
         if (first) { await change(first); return; }
+      } else if (picker.candidate) {
+        await change(picker.candidate);
+        return;
       }
       update();
     }
@@ -500,20 +519,30 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       const { backend, account, model, endpoint } = splitCandidate(id);
       if (loading || (!model && !allowDefault) || duplicate(id)) return;
       const serial = ++request;
-      const entry = endpoint ? null : modelsFor(backend, account ?? '')[model];
-      // 段違いがモデル ID で分かれているときは、選んだ ID の段を使う。
-      const fixed = entry?.family ? entry.level ?? null : null;
+      const selecting = adding || id !== picker.candidate;
+      effortPending = true;
+      effortFailed = false;
+      effortOptions = undefined;
+      update();
       const known = capabilityOf(id);
+      // 段違いがモデル ID で分かれているときは、選んだ ID の段を使う。
+      const fixed = known?.fixed ?? null;
       // 互換の接続先の段は接続先が決める（efforts に endpoint を渡す）
-      const options = known || fixed ? null
-        : await cmd('efforts', endpoint ? { backend, model, endpoint } : { backend, model, account: account ?? '' }).catch(() => null);
+      const options = fixed ? null
+        : await cmd('efforts', endpoint ? { backend, model, endpoint, cwd: workingDirectory() || undefined }
+          : { backend, model, account: account ?? '', cwd: workingDirectory() || undefined }).catch(() => null);
       if (serial !== request || duplicate(id)) return;
+      effortPending = false;
+      effortFailed = options === null && !fixed;
+      effortOptions = options;
+      // 一覧に段が無いモデル（固定の一覧に戻ったときなど）は、問い合わせた段を使う（組を替えたときの上書きの引き継ぎにも使う）
       const capability = known ?? { levels: Object.keys(options ?? {}).filter(Boolean), fixed };
       const previous = adding ? draftEffort : getData().settings.efforts?.[tier]?.[picker.candidate];
       const keep = capability.levels.length && (previous === '' || capability.levels.includes(previous)) ? previous : undefined;
       resolvedCapability = { id, value: capability };
       if (adding) { draft = id; draftEffort = keep; update(); }
-      else saveCandidate(id, keep);
+      else if (selecting) saveCandidate(id, keep);
+      else update();
     }
     function render() {
       pop.setAttribute('aria-label', chip.getAttribute('aria-label') ?? t('routing.settings.addCandidate'));
@@ -531,9 +560,15 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
         }
       }
       const settings = adding ? { efforts: withEffort(getData().settings.efforts, tier, id, draftEffort) } : getData().settings;
-      const effort = candidateEffort({ settings, tier, candidate: id,
-        capability: capabilityOf(id) ?? { levels: [] }, conversation: conversation(backend, account, model) });
+      const catalogCapability = capabilityOf(id);
+      const capability = catalogCapability ?? (effortPending ? undefined : resolvedCapability?.id === id ? resolvedCapability.value : undefined);
+      const effort = candidateEffort({ settings, tier, candidate: id, capability, conversation: conversation(backend, account, model) });
       const adjustable = effort.kind === 'level';
+      const catalogError = catalogFailed.has(keyOf(backend, account));
+      // 段がモデル名に入るモデルは問い合わせの段も出さない（「このモデルでは選べません」）
+      const shownEfforts = effortPending || capability?.fixed ? {} : capability?.levels?.length
+        ? Object.fromEntries([['', { resolvesTo: effort.tierDefault === '' ? effort.conversationValue : effort.tierValue }], ...capability.levels.map(value => [value, {}])])
+        : effortOptions ?? {};
       const from = document.activeElement;
       const focusKey = pop.contains(from) ? from.dataset.key : '';
       const blocked = (kind, value) => {
@@ -592,9 +627,9 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
             return { value, label: accountText(backend, value), usage: usage(backend, value, model),
               conn: ready === false || ready === undefined ? { text: t('routing.unavailable.no_token'), warn: true } : null };
           }) : null,
-          effort: effort.value ?? '', efforts: adjustable ? Object.fromEntries([['', {
-            resolvesTo: effort.tierDefault === '' ? effort.conversationValue : effort.tierValue,
-          }], ...effort.options.map(value => [value, {}])]) : {} },
+          effort: effort.value ?? '', efforts: shownEfforts, effortsPending: effortPending || (loading && !catalogCapability),
+          effortDisabled: !catalogCapability && !effortOptions && !effortPending,
+          ...((effortFailed || catalogError) && !catalogCapability ? { efforts: { '': { reason: t('composer.effort.failed') } } } : {}) },
         effortControl: { label: t('routing.effort.candidateSlider'), follow: adjustable ? { label: t('routing.effort.followConversation'), selected: effort.own === '',
           pick: () => selectEffort('') } : null },
         footer: adding ? () => {

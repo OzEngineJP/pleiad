@@ -68,6 +68,7 @@ try {
   api.set({ keys: [KEY] });
   ok('準備: F の確認が失敗した', failed?.ok === false, JSON.stringify(failed));
   const candA = `codex@${A}:${MODEL}`, candF = `codex@${F}:${MODEL}`;
+  const candSmart = 'fake:smart';
   await admin.cmd('setDelegationRouting', { settings: { tiers: { t1: [candA, candF, 'fake:fast'] } } });
 
   browser = await chromium.launch({ executablePath: chromiumPath() });
@@ -87,7 +88,6 @@ try {
   await page.locator('#delegationPanel .rt-advanced > summary').click();
   const row = c => page.locator(`#delegationPanel .rt-cand-row[data-candidate="${c}"]`);
   await row(candA).waitFor();
-
   // ---- 1. 候補の行 ----
   {
     const tx = await row(candA).innerText();
@@ -172,6 +172,18 @@ try {
       await page.evaluate(() => document.activeElement?.dataset?.fk ?? ''));
     await page.locator('#delegationPanel .rt-cand-list').scrollIntoViewIfNeeded().catch(() => {});
     await shot(page, 'rows-added');
+  }
+
+  // 保存済み候補に含まれる古い effort 情報に頼らず、同じモデル一覧の段でスライダーを出す。
+  {
+    await admin.cmd('setDelegationRouting', { settings: { tiers: { t1: [candA, candF, 'fake:fast', `codex@${A}:${SMALL}`, candSmart] } } });
+    await row(candSmart).waitFor();
+    await row(candSmart).locator('.rt-picker-chip').click();
+    const effortSlider = page.locator('.rt-picker:not([hidden]) .eslider');
+    await effortSlider.waitFor();
+    ok('モデル一覧に段がある保存済み候補はエフォートを選べる', await effortSlider.locator('i').count() > 1);
+    await shot(page, 'saved-effort');
+    await page.keyboard.press('Escape');
   }
 
   // ---- 6. 接続先を消すと段から外れる（画面も描き直す）----

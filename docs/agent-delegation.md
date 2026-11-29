@@ -392,7 +392,7 @@ Chrome を戻した続きは、子の会話の名札を「Chrome を戻した続
 |---|---|---|
 | true、合図の無いバックエンド | `delivered` | 受理した時点で渡ったものとして扱う。新しいターンは走らない |
 | true、`steerConfirms`（Claude・Codex・OpenCode・Devin・Grok） | `sending` | 受理しただけ。`userMessage.delivered` で `delivered`（合図にはネイティブ履歴の発言の id（`nativeId`）が付くので、届いた履歴行と ID で照合する） |
-| false / 今のターンが一時的に受けられない（送信待ちの発言・圧縮中・設定の予約が残る替え先のターン宛の指示） | `queued` | 一時的な未受信。次のターンを待たず、子が受信可能になった時点で同じターンへ再送を試す |
+| false / 今のターンが一時的に受けられない（送信待ちの発言・圧縮中・設定の予約が残る替え先のターン宛の指示） | `queued` | 一時的な未受信。次のターンを待たず、子が受信可能になった時点（入力が開いた合図・次の `ply_task_send`）で同じターンへ再送を試す。スケジューラー（500 ms ごと）からの再送は、受理されないたびに間を 500 ms から倍にして 15 秒まで延ばす（`steerWaits`。受けない子へ 500 ms ごとに送り直し、そのたびに台帳を書いて一覧の変化を知らせていた）。受理されずに戻るだけの往復では一覧の変化を知らせない |
 | false（このターンでは受けられない） | `queued` | 待機のまま次のターンで送る |
 | throw | `dropped` | 結果不明。自動で送り直さない（届いているかもしれない）。`ply_task_send` の返り値に `warning`（`agent:tasks.steerUnknown`。送り直さず `ply_task_status` と子の結果で確かめる）を添える |
 
@@ -537,7 +537,7 @@ Windows では、別のプロセス（ウイルス対策・PowerShell の `Get-C
 端末の AI からの委譲（`host`）は `tests/unit/remote-agent.mjs`（ホストの `/agent` の口）と `tests/unit/remote-agent-e2e.mjs`（端末のローカルのサーバー → main の橋 → 中継 → ホスト）で確かめる（remote.md §10）。
 `npm test` でタスクの管理と SDK MCP クライアント接続、fake を使ったサーバー全体の委譲・継続・停止と、承認の中継・`waiting` を検証する。
 完了通知は `tests/unit/agent-tasks-notice.mjs`（受け取り済み `read` は送らない・`ply_task_wait` の間は途中送信しない・同じ親の分を 1 回の配送にまとめる・`steerable` の途中送信で `sent`・受理されない/不明/捨てられた場合の状態・`canSteerNotice` の条件）と `tests/unit/server-delegation-notice.mjs`（fake の `bg` 台本で、依頼元のターンの中へ届く・人間の発言にしない・`ply_task_wait` の後は届かない・途中送信を止めている間に溜まった 2 件が 1 通・`steerConfirms` の合図と受理されない場合）。
-追加指示の途中送信は `tests/unit/agent-tasks-steer.mjs`（受理・合図待ち・合図が先に来る・捨てられた・合図なしでターンが終わった・受理されない・結果不明・渡せない・順序・合図待ちの間の次の指示・止めた後・再起動。管理側だけを身代わりで）と `tests/unit/server-delegation-steer.mjs`（fake の `bg` 台本で、同じターンに入り新しいターンを走らせない・`DECLINE_STEER`/`THROW_STEER`/次ターンの設定の予約で待機か未配送・`steerConfirms` の送信中と `DROP_STEER`/`SILENT_STEER` が次のターンで 1 回だけ）。
+追加指示の途中送信は `tests/unit/agent-tasks-steer.mjs`（受理・合図待ち・合図が先に来る・捨てられた・合図なしでターンが終わった・受理されない・一時的な未受信の再送の間隔・結果不明・渡せない・順序・合図待ちの間の次の指示・止めた後・再起動。管理側だけを身代わりで）と `tests/unit/server-delegation-steer.mjs`（fake の `bg` 台本で、同じターンに入り新しいターンを走らせない・`DECLINE_STEER`/`THROW_STEER`/次ターンの設定の予約で待機か未配送・`steerConfirms` の送信中と `DROP_STEER`/`SILENT_STEER` が次のターンで 1 回だけ）。
 保存障害は `tests/unit/agent-tasks-storage.mjs`（rename に EPERM を差し込む。回復・閉じない・障害中の読み取りと断り・requeue を書かない・再起動後の送り直し）。
 実行前の拒否は `tests/unit/codex-rejections.mjs`（rollout の解析・読む範囲・伏せ方）と `tests/unit/server-codex-rejections.mjs`（身代わりの Codex が rollout に拒否を書き、会話・`ply_task_status`・完了通知・`ply_task_send` の次の回まで）。
 止まった子に残ったコマンドは `tests/unit/agent-tasks-command-settle.mjs`（上限の `failed`・例外・取り消しの後に `activeCommands` が空で通知が出ない・返答の後の裏の作業はバックエンドが挙げている間だけ残る・止まった後の終わりの合図）と `tests/unit/task-command-notice.mjs`（Codex の端末は子の完了後も残るが知らせない）。

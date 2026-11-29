@@ -550,6 +550,8 @@
     "failed": "取得に失敗しました。"
   },
   "antigravity": {
+    "delegationDelivery": "この Antigravity で Pleiad に作業を任せるときは、ネイティブの invoke_subagent ではなく ply_agents の ply_delegate を使います。公開されている mcp_<server>_ply_delegate を直接呼ぶか、call_mcp_tool の ToolName に公開名（例: ply_delegate）、Arguments に委譲の引数を渡します。Pleiad の委譲は親会話と作業一覧から追えます。",
+    "controlDelivery": "この Antigravity で会話の ToDo を扱うときは、ply_control の ply_control_call_op を直接呼ぶか、call_mcp_tool の ToolName に公開名（例: ply_control_call_op）、Arguments に { \"op\": \"todos.list\" } を渡します。操作の一覧は ply_control_list_ops で確認できます。",
     "description": "Pleiad がこの会話のために作ったエージェント。Pleiad が担当する指示・Skills・外部 MCP を ply_context から受け取る",
     "heading": "# Pleiad のコンテキスト",
     "note": "Pleiad はこのエージェント定義を {{home}} に作った。このディレクトリはユーザーのプロジェクトの一部ではない。そこにあるファイルを読んだり、一覧にしたり、変更したりしないこと。プロジェクトの作業場所は {{cwd}}。"
@@ -702,6 +704,34 @@
     "required": "必須"
   },
   "ops": {
+    "todoLists": {
+      "catalog": {"summary": "独立した ToDo リストの一覧を表示"},
+      "create": {"summary": "独立した ToDo リストを作成", "name": "新しい ToDo リストの名前（1〜80 文字）"},
+      "list": {"summary": "独立した ToDo リストの項目を表示", "listId": "読む ToDo リストの id。todoLists.catalog で確認できる。"},
+      "add": {"summary": "独立した ToDo リストに項目を追加", "listId": "項目を追加する ToDo リストの id", "items": "追加する項目の配列。各項目に text を指定する。"},
+      "update": {"summary": "独立した ToDo リストの項目を変更", "listId": "項目を変更する ToDo リストの id", "items": "変更する項目の配列。各項目に id と変更する欄だけを指定する。"},
+      "remove": {"summary": "独立した ToDo リストの項目を削除", "listId": "項目を削除する ToDo リストの id"},
+      "checkLinks": {"summary": "独立した ToDo リストの項目に付けたファイル・フォルダーがあるか確かめる", "listId": "項目が入っている ToDo リストの id"},
+      "ifRev": "todoLists.list で読んだ rev。その後にリストが変わっていたら TODO_CONFLICT で止まる。"
+    },
+    "todoBoards": {
+      "targets": { "summary": "Plus のボードを作成できるワークスペースを一覧する。" },
+      "create": {
+        "summary": "Plus に新しいボードを作る。",
+        "tenantId": "作成先の組織の id",
+        "workspaceId": "作成先のワークスペースの id",
+        "title": "新しいボードの名前"
+      },
+      "catalog": {"summary": "Plus のボードの一覧を表示"},
+      "read": {
+        "summary": "Plus のボードの列と行を読む。ボードの id は todoBoards.catalog で確認できる。",
+        "tenantId": "ボードが属するテナントの id",
+        "workspaceId": "ボードが属するワークスペースの id",
+        "databaseId": "ボードのデータベースの id",
+        "viewId": "ボードのビューの id",
+        "offset": "読み始める行の位置。最初は 0（既定値）。次のページには前の結果の nextOffset を渡す。"
+      }
+    },
     "plus": {
       "status": {
         "summary": "Pleiad Plus の状態（利用可否・ログイン中か・アカウント・サーバーへの到達）。トークン・メールアドレス・uid は返さない。",
@@ -826,6 +856,14 @@
       "cliSetup": {
         "summary": "外の AI から pleiad mcp を起動する設定（MCP の設定の JSON と claude mcp add のコマンド）を返す。"
       },
+      "cpuProfile": {
+        "summary": "ホストの CPU プロファイル採取を開始するか、採取 ID で結果を取得する。採取中はホストの負荷が少し増える。",
+        "seconds": "採取する秒数。1〜300 秒、既定 60 秒。",
+        "profileId": "結果を取得する採取 ID。秒数と同時には指定しない。",
+        "chooseInput": "採取 ID または秒数のどちらか一方を指定してください。",
+        "unknown": "この採取 ID の結果はありません。",
+        "busy": "ホストで既に CPU プロファイルを採取しています。"
+      },
       "reportSlow": {
         "summary": "画面側から見た遅い命令や送信待ちの記録をサーバーの診断ログへ追記する。",
         "entries": "記録する診断エントリの配列。",
@@ -843,6 +881,14 @@
         "waitMs": "各工程の待ち時間（ミリ秒）。",
         "waitFlag": "待ちで通った経路や状態を示す真偽値。"
       }
+    },
+    "workspace": {
+      "fields": {"sessionId":"会話の ID。エージェントは現在の会話を使います。","query":"タイトルに含まれる文字。","limit":"返す件数の上限。","pageId":"workspace.search が返すページの ID。","databaseId":"workspace.search が返すデータベースの ID。","baseVersion":"workspace.readPage が返した版。","blockId":"workspace.readPage が返したブロックの ID。文章を置き換えるときに必須。段落の追加では省きます。","change":"段落の追加または文章の置き換えと、変更後の文字列。","requestId":"呼び出し側で生成した UUID。同じ変更の再試行に限って再利用できます。","viewId":"保存済みビューの ID。省略できます。","filters":"すべての条件を満たす行を返します。項目の ID と型は workspace.queryDatabase で確認できます。","sorts":"優先順に並べた整列条件。","offset":"前回の検索が返した開始位置。","title":"タスクのタイトル。","values":"項目 ID と値の組。workspace.queryDatabase が示す型を使います。"},
+      "search": { "summary": "この会話のワークスペースでタイトルからページを探します。" },
+      "readPage": { "summary": "ページを Markdown、ブロック ID、基準の版とともに読みます。" },
+      "writePage": { "summary": "基準の版と要求 ID を指定し、段落の追加やブロックの文章の置き換えを行います。" },
+      "queryDatabase": { "summary": "型付きの条件と並び順を指定して、ワークスペースのデータベースを読みます。" },
+      "createTask": { "summary": "テンプレートと要求 ID を使って、データベースにタスクを1件作ります。" }
     },
     "sessions": {
       "scheduleSend": { "summary": "会話に送信予定を置く。時刻が来たら、ふつうの送信と同じ送信待ちへ入る。人が決める操作なので承認が要る。", "sessionId": "送る会話の ID。", "prompt": "送る本文。", "at": "送る時刻（Unix ミリ秒、または ISO 8601 の日時）。", "messageId": "送信の ID（英数字とハイフンで 8〜80 文字）。省略すると新しく決める。", "attachments": "添付（パス・名前・MIME）。", "cwd": "作業ディレクトリ。", "mode": "承認モード。", "confirm": "会話 {{session}} に {{at}} の送信予定を置く: {{prompt}}" },
@@ -1135,12 +1181,10 @@
       "MEMORY_NOT_FOUND": "記憶「{{id}}」が見つかりません。memory.list で探してください。",
       "MASKED": "{{path}} に伏せ字（••••）が入っていますが、読んだときの値と合わないので戻せません。値を書くか、読んだときのまま渡してください。",
       "BOT_SEND_DISABLED": "この bot は「他の会話に送る」が OFF のため送れません。",
-      "BOT_SEND_TARGET": "この bot が送れる会話に {{id}} は入っていません。bot のページで送れる会話を確認してください。",
       "SEND_SELF": "自分の会話には送れません。",
       "DELETE_SELF": "自分の会話は消せません。",
       "SEND_TO_CHILD": "会話「{{id}}」はこの会話が委譲した子です。追加の指示は ply_task_send で送ってください。",
       "SEND_TO_PARENT": "会話「{{id}}」はこの会話の依頼元です。結果は終わったときに自動で届くので、送らないでください。",
-      "RELAY_LIMIT": "会話どうしの送信が {{max}} 回続いたので、これ以上は送れません。続けるかどうかをユーザーに聞いてください。",
       "SEND_RATE": "この会話からの送信が {{minutes}} 分で {{max}} 件を超えました。しばらく待つか、ユーザーに聞いてください。",
       "WAKE_CONVERSATION": "予約は、bot のスレッドか DM の会話の中からだけ作れます（起きる先がその会話になります）。",
       "WAKE_TIME": "予約の時刻は、今から {{min}} 分後〜{{maxDays}} 日後の間にしてください。",
@@ -1818,10 +1862,11 @@
       }
     },
     "channels": {
+      "nextActions": {"summary": "スレッドやダイレクトメッセージの次の行動の候補を取得する。候補を採用または閉じたときは、その候補を一覧から外す。", "channelId": "チャンネルの ID。", "threadId": "スレッドの根の投稿の ID。ダイレクトメッセージの流れでは省く。", "consumeId": "採用または閉じる候補の ID。"},
       "organizeThreads": {"summary":"チャンネルのスレッドの所属と並びを変更する。","channelId":"チャンネルの id。","action":"スレッドの配置に加える変更。","folderId":"フォルダの id。チャンネル直下は root。","name":"フォルダの新しい名前。","threadId":"スレッド（根の投稿）の id。","beforeId":"この id の項目の直前に置く。省略すると末尾に置く。"},
       "list": {"summary": "チャンネル・DM の一覧（未読の数・あなた宛ての数・作業中のスレッドの数つき。アーカイブしたものも含む）を返す。"},
       "get": {"summary": "チャンネル 1 つの定義（名前・目的・作業フォルダー・メンバー・ここでの決まり）を返す。", "channelId": "チャンネルの id。"},
-      "read": {"summary": "チャンネルの流れ、または 1 つのスレッドの投稿を新しい方から読む。before に前の返り値の nextBefore を渡すと続きが読める。", "channelId": "チャンネルの id。", "threadId": "スレッドの根の投稿の id。省くとチャンネルの流れ。", "before": "この投稿より前を読む（前の返り値の nextBefore）。", "limit": "返す件数（既定 50、最大 100）。"},
+      "read": {"summary": "チャンネルの流れ、または 1 つのスレッドの投稿を新しい方から読む。before に前の返り値の nextBefore を渡すと続きが読める。", "channelId": "チャンネルの id。", "threadId": "スレッドの根の投稿の id。省くとチャンネルの流れ。", "before": "この投稿より前を読む（前の返り値の nextBefore）。", "limit": "返す件数（既定 50、最大 100）。", "channelFeed": "true でアーカイブ済みスレッドの最初の投稿を一覧から除く。", "feedThrough": "一覧を読み直すときの最古の投稿の id。null なら一覧の先頭まで。channelFeed が true で before を省いた場合に使う。"},
       "search": {"summary": "チャンネルの投稿を本文で探す（新しい順）。", "query": "探す語（大文字小文字・全角半角を区別しない）。", "channelId": "このチャンネルだけに絞る。", "limit": "返す件数（既定 20、最大 50）。"},
       "create": {"summary": "チャンネルを作る。", "name": "チャンネルの名前（先頭の # は要らない。アーカイブしていないチャンネルの中で重ならない）。", "purpose": "目的の説明。", "cwd": "既定の作業フォルダー（絶対パス）。AI が決めるときは承認が要る（フォルダーを持たない bot の作業場所になる）。", "members": "メンバーの bot の id の並び。"},
       "update": {"summary": "チャンネルの名前・目的・作業フォルダー・メンバー・ここでの決まりを直す。", "channelId": "チャンネルの id。", "name": "新しい名前。", "purpose": "新しい目的。", "cwd": "新しい作業フォルダー（絶対パス。null でなし）。AI が変えるときは承認が要る（フォルダーを持たない bot の作業場所になる）。", "members": "メンバーの bot の id の並び（置き換え）。", "memo": "ここでの決まり（bot が毎回読む）。"},
@@ -1862,7 +1907,7 @@
         "reason": "作る理由（承認カードに出る）。"
       },
       "update": {
-        "summary": "bot の名前・アイコン・人格・エージェント・モデル・エフォート・触れてよいフォルダー・他の会話へ送る設定を変える。フォルダーや送る先を増やすとき、AI が人格を変えるとき（その bot 自身の人格も）は承認が要る。承認モードは変えられない。",
+        "summary": "bot の名前・アイコン・人格・エージェント・モデル・エフォート・触れてよいフォルダー・他の会話へ送る設定を変える。フォルダーを足すとき、他の会話へ送る設定をオンにするとき、AI が人格を変えるとき（その bot 自身の人格も）は承認が要る。承認モードは変えられない。",
         "botId": "bot の id。",
         "name": "新しい名前。",
         "icon": "絵文字 1 つ。空の文字列で未設定（前の版との互換のため残る。画面は色の顔だけを表示）。",
@@ -1876,7 +1921,7 @@
         "folderPath": "フォルダーの絶対パス。",
         "folderAccess": "rw（書ける・既定）か ro（読むだけ）。",
         "sendToOthers": "他の会話へメッセージを送ってよいか。",
-        "sendTargets": "送ってよい会話の id の全部（置き換え）。",
+        "sendTargets": "廃止済み。旧来の呼び出しとの互換性のために受け取り、無視する。",
         "pulse": "心拍の設定（渡した欄だけ変わる）。on は既定 true。入れる・間隔を縮めるのは AI が頼むと承認が要る（bot が自分で動くようになる）。",
         "pulseOn": "心拍を入れる（true）・止める（false）。",
         "pulseEveryMin": "心拍の既定の間隔（分。5〜60。既定 10）。",
@@ -2007,7 +2052,7 @@
         "status": "約束の状態（open か done）。",
         "tier": "段（write の tier と同じ）。人が書いた行の段を AI が変えるときは承認が要る。",
         "workspace": "作業場所（write の workspace と同じ）。",
-        "sources": "本文を変える根拠（write の sources と同じ）。",
+        "sources": "本文を変える根拠として新しく足す引用（最大 8 件）。人の発言を 1 つ以上含めること。保存済みの出どころはサーバーが残す。",
         "confirm": "人が書いた記憶を、AI が書き換えます。"
       },
       "coreFit": {
@@ -2115,7 +2160,6 @@
       "related": "この話に関係する記憶:"
     },
     "reason": {
-      "durableSource": "今後も適用すると人が明言した発言を引用してください。",
       "empty": "本文が空です。",
       "tooLong": "本文は 300 字までです。",
       "markup": "本文に記憶の記法やタグが入っています。",

@@ -3,6 +3,7 @@
 //   - 画面の描き方: 末尾を先に描き、手前を idle に足す（splitFirstPaint・backfillChunk ほか。vm で client.mjs から切り出して動かす）
 // サーバーを起動して量と本文の取り方を確かめる試験は tests/unit/server-history-window.mjs。ブラウザーでの位置のずれは tests/browser/history-window.cjs
 import vm from "node:vm";
+import { readFileSync } from "node:fs";
 import { cutFunction, readClientAndLiveTurn, historyPaneStateDecl, bindHistoryState } from "../lib/cut-source.mjs";
 import { buildItems, inlineAttachments } from "../../web/timeline.mjs";
 import {
@@ -363,10 +364,10 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- 画面の配線（ソースの形）
   t.ok("配線: 会話を開く読み込み（loadAndPaint の窓・枝の切り替え・遡り）は bulk を付け、syncHistory と全量の読み込みには付けない",
-    /\{ window: true, bulk: true \}\)/.test(cut("loadAndPaint")) && /bulk: true/.test(cut("changeBranch")) && /bulk: true/.test(cut("loadOlder"))
+    /\{ window: true, bulk: true, current:/.test(cut("loadAndPaint")) && /bulk: true/.test(cut("changeBranch")) && /bulk: true/.test(cut("loadOlder"))
     && !/bulk/.test(cut("syncHistory")));
   t.ok("配線: 窓の頼みは lazy・lazyInput・tail・tailBytes を添える（ADR 0335）。遡りは older を頼み、lazy・lazyInput を添える",
-    /lazy: true, lazyInput: true, tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES/.test(cut("loadHistory")) && /older:/.test(cut("loadOlder"))
+    /lazy: true, lazyInput: true, tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8")) && /older:/.test(cut("loadOlder"))
     && /lazy: true, lazyInput: true,\s*older:/.test(cut("loadOlder")));
   t.ok("配線: 手前の発言が要る操作（遡り・目次・会話の中の検索）は、描いていない手前を先に描き切る", /flushBackfill\(\)/.test(cut("loadOlder")) && /flushBackfill\(\)/.test(cut("loadAllOlder")) && /flushBackfill\(\)/.test(cut("revealMessage")));
   t.ok("配線: 会話を描き直す・替えるときは手前の仕事を捨てる", /cancelBackfill\(\)/.test(cut("clearThread")));
@@ -374,19 +375,7 @@ export default async function (t) {
   t.ok("配線: 遡りの照合は anchorSig で、検索からの移動（revealMessage）は届かせたい発言を reach で添える（1 回で届く）",
     /check: anchorSig\(/.test(cut("loadOlder")) && /reach/.test(cut("loadOlder")) && /loadOlder\(\{ reach: uuid \}\)/.test(cut("revealMessage")));
   t.ok("配線: 窓の手前の呼び出し（earlierCalls）を受けて覚え、作業ダイアログの過去の一覧が引く",
-    /historyPane\.earlierCalls = data\?\.earlierCalls \?\? \[\]/.test(cut("adopt")) && /mainView\.adopt\(data\)/.test(cut("paintSession")) && /state\.earlierCalls/.test(cut("restorePastSubagents")) && /subagentCalls\(/.test(cut("restorePastSubagents")));
+    /historyPane\.earlierCalls = data\?\.earlierCalls \?\? \[\]/.test(cut("adopt")) && /mainView\.adopt\(data\)/.test(cut("paintSession")) && /state\.earlierCalls/.test(cut("pastSubagentCalls")) && /pastSubagentCalls\(/.test(cut("restorePastSubagents")));
   t.ok("配線: 手前を足したとき、時刻だけで並ぶ提示（窓の中では先頭に載せていたもの）も時刻の位置へ描き直す", /firstAt/.test(cut("paintOlder")) && /it\.sortAt < firstAt/.test(cut("paintOlder")));
 
-  // ---------------------------------------------------------------- 起動の先読み（ready の直後に前回の会話を頼む。開くときと同じ窓の形でなければ引き取れない）
-  const asked = [];
-  const boot = new Function("loadHistory", "sessionLoads", `let bootPrefetch = null; ${cut("startBootPrefetch")}
-return { start: startBootPrefetch, get pre() { return bootPrefetch; } };`)(
-    (args, prev, options) => { asked.push({ args, prev, options }); return Promise.resolve({ messages: [], presents: [], base: 0, presentBase: 0 }); },
-    { begin: (id) => ({ id }) });
-  boot.start("前回の会話");
-  t.ok("起動の先読み: 前回の会話も、開くときと同じ末尾の窓（loadHistory の window と bulk）で頼む",
-    asked.length === 1 && asked[0].args.sessionId === "前回の会話" && asked[0].prev === null && asked[0].options.window === true && asked[0].options.bulk === true);
-  t.ok("起動の先読み: 引き取り先（loadAndPaint）が使う args と返事を取り置く", boot.pre.id === "前回の会話" && boot.pre.args === asked[0].args && typeof boot.pre.reply.then === "function");
-  t.ok("起動の先読み: 先読みが失敗したときの読み直しも窓の形（loadAndPaint の pre.reply の catch）",
-    /pre\.reply\.catch\(\(\) => loadHistory\(pre\.args, null, \{ window: true, bulk: true \}\)\)/.test(cut("loadAndPaint")));
 }

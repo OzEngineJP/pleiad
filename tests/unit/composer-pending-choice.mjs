@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { composerAccount } from '../../web/agent-accounts.mjs';
+import { createSessionStore } from '../../web/session-store.mjs';
 
 export const name = 'composer-pending-choice';
 export const title = '設定を書いている間の選択: エージェントを選んだ直後の取り直しで前のエージェントへ戻らない・書けた後の古い写しは載せ直す・失敗は保存できた値へ戻る';
@@ -28,7 +29,7 @@ export default async function (t) {
     return source.slice(start, source.indexOf('\n}', start) + 2);
   };
   const FUNCTIONS = ['reserveSettings', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'pendingChoice', 'settleNext', 'composerSelection',
-    'endpointOf', 'selectedMode', 'syncTopbar', 'runRefresh', 'activeBackendId', 'capsOf', 'vocabCwd'];
+    'endpointOf', 'selectedMode', 'syncTopbar', 'paintComposerHeader', 'runRefresh', 'activeBackendId', 'capsOf', 'vocabCwd'];
   const onBackend = /^\s+backend: (\(v\) => \{.*\}),$/m.exec(source);
   if (!onBackend) throw new Error('client.mjs の on.backend が見つからない');
   const code = `const settingsWrites = new Map(), settingsFailures = new Map();
@@ -55,6 +56,7 @@ const onBackend = ${onBackend[1]};`;
   const elements = new Map();
   const context = vm.createContext({
     state, composerAccount, bootHold: null,
+    sessionStore: createSessionStore({ cmd: async () => ({}) }), openRecentOnList: null, document: { documentElement: { lang: 'ja' } },
     $: (id) => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '' }); return elements.get(id); },
     syncRemoteOriginLine: noop, rememberTitle: noop, syncTitleControls: noop, syncSettingsHold: noop, refreshGit: async () => {}, refreshWorktree: async () => {},
     headerUsage: { show: noop }, controls: { paint: () => painted.push({ shown: state.shownBackend, model: state.model }) },

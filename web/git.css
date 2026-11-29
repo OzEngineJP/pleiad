@@ -86,7 +86,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .seg button:hover{color:var(--ink)}
 .gp .seg button[aria-pressed="true"]{background:var(--surface-paper);color:var(--ink);font-weight:600;box-shadow:0 1px 4px var(--shadow)}
 .gp .seg button[aria-disabled="true"]{opacity:.45;cursor:default}
-.gp .ft{width:16px;height:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;font:700 8.5px/1 var(--font-mono);color:var(--ink-weak);background:var(--surface-2);border-radius:4px;letter-spacing:-.02em}
+.gp .ft{width:16px;height:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;font:700 8.5px/1 var(--font);color:var(--ink-weak);background:var(--surface-2);border-radius:4px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .gp .fr .acts{display:none;gap:0;flex:none}
 .gp .fr:hover .acts,.gp .fr:focus-within .acts,.gp .fr.show-acts .acts{display:inline-flex}
 .gp .fr:hover .cn,.gp .fr:focus-within .cn,.gp .fr.show-acts .cn{display:none}
@@ -112,7 +112,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .tree{outline:none}
 .gp .grp{display:flex;align-items:center;gap:6px;width:100%;min-height:28px;padding:2px 6px;border:0;background:none;border-radius:var(--r-s);cursor:pointer;font-size:var(--fs-xs);font-weight:600;color:var(--ink-weak);letter-spacing:.04em;text-align:left}
 .gp .grp:hover{background:var(--surface-hover)}
-.gp .grp .n{margin-left:auto;font-weight:400;font-family:var(--font-mono);background:var(--surface-2);border-radius:var(--r-pill);padding:0 7px;letter-spacing:0;color:var(--ink-weak)}
+.gp .grp .n{margin-left:auto;font-weight:400;font-family:var(--font);background:var(--surface-2);border-radius:var(--r-pill);padding:0 7px;letter-spacing:0;color:var(--ink-weak)}
 .gp .chev{display:inline-flex;transition:transform var(--dur) var(--ease-out)}
 .gp [aria-expanded="true"] > .chev{transform:rotate(90deg)}
 .gp .fold{display:grid;grid-template-rows:1fr;transition:grid-template-rows var(--dur) var(--ease-out),opacity var(--dur) var(--ease-out)}
@@ -125,7 +125,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .fr.del .nm{text-decoration:line-through;text-decoration-color:var(--ink-weak)}
 .gp .fr .dir{color:var(--ink-weak);font-size:var(--fs-xs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 auto}
 .gp .fr .sp{flex:1 1 0}
-.gp .fr .cn{font:var(--fs-xs) var(--font-mono);color:var(--ink-weak);white-space:nowrap;flex:none}
+.gp .fr .cn{font:var(--fs-xs) var(--font);color:var(--ink-weak);white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
 .gp .fr .cn .a{color:var(--diff-add-ink)}
 .gp .fr .cn .d{color:var(--diff-del-ink)}
 .gp .fr .st{width:14px;text-align:center;font:600 var(--fs-xs) var(--font-mono);flex:none}
@@ -136,14 +136,14 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .fr .more{display:none}
 .gp .fr.folder .nm{color:var(--ink)}
 .gp .fr.folder svg.fd{color:var(--ink-weak)}
-.gp .ft{width:16px;height:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;font:700 8.5px/1 var(--font-mono);color:var(--ink-weak);background:var(--surface-2);border-radius:4px;letter-spacing:-.02em}
+.gp .ft{width:16px;height:16px;flex:none;display:inline-flex;align-items:center;justify-content:center;font:700 8.5px/1 var(--font);color:var(--ink-weak);background:var(--surface-2);border-radius:4px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .gp .ch-empty{color:var(--ink-weak);font-size:var(--fs-s);padding:10px 8px}
 
 .gp .dv-top{position:sticky;top:0;z-index:3;background:var(--surface-paper);padding:8px 8px 6px;margin:-10px -10px 0}
 .gp .dvh{display:flex;align-items:center;gap:6px;min-width:0}
 .gp .dvh .nm{font-weight:600;color:var(--ink-strong);white-space:nowrap}
 .gp .dvh .dir{color:var(--ink-weak);font-size:var(--fs-xs);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 auto}
-.gp .dvh .cn{font:var(--fs-xs) var(--font-mono);color:var(--ink-weak);white-space:nowrap}
+.gp .dvh .cn{font:var(--fs-xs) var(--font);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
 .gp .dvh .cn .a{color:var(--diff-add-ink)}.gp .dvh .cn .d{color:var(--diff-del-ink)}
 .gp .dvt{display:flex;align-items:center;flex-wrap:wrap;gap:2px 6px;margin-top:4px;font-size:var(--fs-xs);color:var(--ink-weak)}
 .gp .dvt .grp2{display:inline-flex;align-items:center;gap:0}
@@ -204,7 +204,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .cg-t .subj{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:4em;flex:0 1 auto}
 .gp .cg-row.headc .subj{font-weight:600}
 .gp .cg-row.wt .subj{font-weight:600}
-.gp .cg-t .cnt{flex:none;font:var(--fs-xs) var(--font-mono);background:var(--surface-2);border-radius:var(--r-pill);padding:0 7px;color:var(--ink-weak)}
+.gp .cg-t .cnt{flex:none;font:var(--fs-xs) var(--font);background:var(--surface-2);border-radius:var(--r-pill);padding:0 7px;color:var(--ink-weak);font-variant-numeric:tabular-nums}
 .gp svg.g .h{fill:none;stroke:transparent;stroke-width:10;transition:stroke var(--dur) var(--ease-out)}
 .gp svg.g .h.on{stroke:color-mix(in oklab,var(--line-blue) 24%,var(--surface-paper))}
 .gp svg.g .hn{fill:transparent;transition:fill var(--dur) var(--ease-out)}
@@ -229,7 +229,7 @@ a.gp-pr:focus-visible,.gp-more:focus-visible{outline:2px solid var(--line-blue);
 .gp .cl-tt b{font-size:var(--fs-s);font-weight:600}
 .gp .cl-tt b .w{font-weight:400;color:var(--ink-weak);font-size:var(--fs-xs)}
 .gp .cl-tt b code{font-size:var(--fs-s)}
-.gp .cl-tt .cn{font:var(--fs-xs) var(--font-mono);color:var(--ink-weak);white-space:nowrap}
+.gp .cl-tt .cn{font:var(--fs-xs) var(--font);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
 .gp .cl-tt .cn .a{color:var(--diff-add-ink)}.gp .cl-tt .cn .d{color:var(--diff-del-ink)}
 .gp .cl-meta{font-size:var(--fs-xs);color:var(--ink-weak);padding:0 2px 6px 6px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
 .gp .cl-meta .btn{font-size:var(--fs-xs);padding:2px 10px;height:24px}

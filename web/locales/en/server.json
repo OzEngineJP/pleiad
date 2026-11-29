@@ -1,4 +1,13 @@
 {
+  "chatgpt": {
+    "limitTurn": "ChatGPT usage limit reached. Check your usage in ChatGPT before resuming.",
+    "refreshRequired": "Refresh the ChatGPT model list in connection settings.",
+    "localOnly": "ChatGPT sign-in is available on your PC only.",
+    "foregroundOnly": "ChatGPT plan usage is available in interactive conversations on your PC.",
+    "signInRequired": "Sign in with ChatGPT and enable plan usage in connection settings.",
+    "pending": "Complete sign-in in your browser.",
+    "actionInvalid": "Invalid ChatGPT connection action."
+  },
   "acp": {
     "errors": {
       "usageExhausted": "{{agent}} reported an insufficient usage balance or allowance. Check current usage and try again later.",
@@ -113,6 +122,7 @@
     "switchViaCommand": "Use the switch action to change the agent.",
     "unknownForSession": "Unknown agent for session {{sessionId}}.",
     "unknownId": "Unknown agent: {{id}}",
+    "managedBackendDenied": "This managed host only runs Pleiad Agent. It cannot run {{id}}. Use a PC that supports that agent.",
     "required": "Specify an agent.",
     "notFound": "Agent not found.",
     "unknown": "Unknown agent.",
@@ -1319,7 +1329,8 @@
       "unreadable": "Can't read {{file}} (the file is corrupted)",
       "badFormat": "{{file}} has an unexpected format"
     },
-    "hostOnly": "This can only be done on the host's own screen"
+    "hostOnly": "This can only be done on the host's own screen",
+    "pcWorkspacesInvalid": "Invalid PC workspace selection"
   },
   "upload": {
     "invalidName": "The folder name contains characters that can't be used.",

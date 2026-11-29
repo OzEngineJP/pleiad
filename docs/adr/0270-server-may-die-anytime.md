@@ -275,7 +275,7 @@ Windows・Node v24.22.1。5 回の中央値。`!` の行は fake のサーバー
 | `chromeControl` の一時停止の印 | 人が Chrome を操作中の状態 | メモリ。Chrome の接続の子が持つ端点・窓の印から作り直す。人が操作中の印は段 4 で「切れたら理由を出す」にそろえる（下の残り） |
 | `remoteDelegation` の写し | ホストに任せたタスク・中継する承認 | ホストの `sync` で作り直す。`w.remote` のカードは DB に置かない |
 | `voiceHost` の通話・`computerLock`・ビューア | 通話・computer use・内蔵ブラウザーのタブ | main（Electron）の入れ替えで必ず切れる。段 4 で「切れたら繋ぎ直し、理由を出す」にそろえる（今は音声だけ理由が無い） |
-| `runtime.buffer`・`runningSent`・`nativeLists`・`placeCheckCache`・`chromeWindowSent`・`relayHops`・`remotePushed`・`lastWarm`・`authExpired`・`authAccounts` など | 画面への配り・一覧・接続の写し | 起動で作り直す（写し） |
+| `runtime.buffer`・`runningSent`・`nativeLists`・`placeCheckCache`・`chromeWindowSent`・`remotePushed`・`lastWarm`・`authExpired`・`authAccounts` など | 画面への配り・一覧・接続の写し | 起動で作り直す（写し） |
 
 ### 待つ上限を超えて打ち切った短い処理（8 秒・5 秒）
 

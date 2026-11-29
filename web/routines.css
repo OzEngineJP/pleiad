@@ -99,4 +99,4 @@
 .bp-rt-name{grid-column:1;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bp-rt-meta{grid-column:1;grid-row:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-xs);color:var(--ink-weak)}
 .bp-rt-fail{grid-column:2;grid-row:1;justify-self:end;font-weight:700;color:var(--ink-strong);font-size:var(--fs-xs);white-space:nowrap}
-.bp-rt-when{grid-column:2;grid-row:2;justify-self:end;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
+.bp-rt-when{grid-column:2;grid-row:2;justify-self:end;font-family:var(--font);font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}

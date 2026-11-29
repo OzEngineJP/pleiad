@@ -653,8 +653,13 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
   // メニューの出し入れ・開いているページのために、つながった（つなぎ直した）あとに取る。
   // 起動の直後は WS がまだ開いていないので client.mjs が ready の後に呼ぶ
   function reconnected() {
-    cmd('plusStatus').then(s => { status = s; paint(); }).catch(() => {});
+    const previous = status;
+    const pending = cmd('plusStatus').then(s => {
+      if (status === previous) { status = s; paint(); }
+      return status;
+    }).catch(() => null);
     if (!root.hidden) cmd('invoke', { op: 'plus.syncStatus', args: {} }).then(s => { syncStatus = s; paint(); }).catch(() => {});
+    return pending;
   }
   paint();
   return { refresh, event, reconnected, openInbox: () => { refresh(); openInbox(); }, openMain: () => { inbox = null; refresh(); paint(); }, get status() { return status; } };

@@ -8,6 +8,12 @@ Claude Agent SDK に加えて **OpenAI Codex**（公式 `codex` CLI の app-serv
 2026-09 に **Antigravity CLI**（`agy`）を足した（§2.8）。2026-11 に口を stream-json から ACP（`agy acp`）へ替えた（[ADR 0365](adr/0365-antigravity-on-acp.md)）。
 同時期に入れた Gemini CLI（ACP）は、個人向けログインの終了により廃止した。
 
+## 管理下のクラウドホスト
+
+[ADR 0370](adr/0370-managed-host-agent-restriction.md) の管理下ホストでは、起動を管理するランナーがサーバーの子プロセスに `AGENT_HOST_KIND=cloud` を渡す。サーバーは起動時にこの値を固定し、`pleiad-agent` だけを登録対象にする。画面のエージェント選択にはサーバーが登録した候補が並ぶ。通常のホストではこの変数を外し、従来どおり `AGENT_HOST_BACKENDS` または既定の登録一覧を使う。
+
+管理下ホストは、会話の作成・再開・バックエンドの引き継ぎ、委譲の受け入れ、ルーティングや設定の更新で、他社バックエンドを理由つきで拒む。エラーコードは `MANAGED_BACKEND_DENIED`。画面・操作 API・MCP は同じ制限を受ける。他社バックエンドが必要な作業は、対応する利用者の PC に委譲できる。[リモート委譲の起動と接続](remote.md#45-端末の-ai-からの委譲の口agent)
+
 ## 外部エージェントと操作ツールの版
 
 利用者が CLI を管理する。下表は確認した範囲であり、上限は設けない（[ADR 0037](adr/0037-manage-external-agent-versions.md)）。
@@ -1082,6 +1088,57 @@ Claude のモデルの一覧は、アカウント（組織）で変わる（承�
 - **状態。** 一覧の記憶・「どれか 1 件取れた一覧」・起動直後の待ち・進行中の取得・無効化の世代は、鍵 `'login'` / `'account:<id>'`（トークンは入れない）ごとに別。別のアカウントの一覧を代わりに返さず、一覧をまだ取れていないアカウントは、短く待って固定の一覧で答える（そのあいだ形の正しい ID は断らない）
 - **引く時機。** 画面の要求・確かめは手元の一覧で答え、寿命（30 分）を過ぎていれば裏で引き直す。`models(cwd, { passive: true })` は手元の一覧だけで答える（CLI を起こさない・待たない。使用量の取り置きの判定用）。起動時・SDK 取得後の先読み（`warmModels`）は、ログイン中と使える登録アカウントを 1 つずつ順に引く。アカウントの追加・トークンの差し替え・削除は `invalidateModels(accountId)` でそのアカウントの記憶だけを捨て、追加・差し替えは引き直す。一覧が手元に入った・変わったときは `onModelsChanged` の口で知らせ、サーバーが画面へ `claudeAccountsChanged` を送る
 - **画面。** 語彙の要求・取得の鍵にアカウントを入れ、アカウントを替えたら引き直す。アカウントを替えて今のモデルが新しい一覧に無いときは、`accounts: 'agent'` のバックエンドと同じ扱い（会話は `settings.modelUnavailable` で断る）
+
+### 2.12 Pleiad Agent（標準入出力、試験中）
+
+[機能ごとの入口と提供前の検証](pleiad-agent-verification.md) に、配布物・イメージで確認した範囲と現在の制限を記録している。
+
+会話のメニューから分岐し、送信済みの自分の発言を編集して巻き戻せる。実行中の会話を分岐するときは、Pleiad が保存済みの履歴と添付を枝へ写す。入力欄の `/compact` はモデルへ渡す文脈を圧縮する。圧縮の前の発言と添付は、引き続き会話で読める。
+
+指示と Skills はプラグイン設定で選んだものを使う。Pleiad が渡す Hooks は送信時と道具の実行の前後に動く。外部 MCP と ToDo は会話にひも付いた Pleiad の道具から使える。HTML の可視化は、会話の添付と同じ画面から開ける。
+
+通常のホストで試すには、起動時の `AGENT_HOST_BACKENDS` のカンマ区切り一覧に `pleiad-agent` を含める。管理下ホストでは Pleiad Agent だけが登録される。
+
+Pleiad は `pleiad-agent` を GitHub の完全なコミットで固定し、`pleiad-agent stdio` を起動する。開発時は `AGENT_HOST_PLEIAD_AGENT_BIN` にローカルの `src/cli.mjs` を指定できる。ターンを実行する間だけ会話ごとに子プロセスを持ち、終了後は履歴を Pleiad データディレクトリの `pleiad-agent` から読む。次のターンは同じ会話 ID で開き直す。[標準入出力プロトコル](https://github.com/OzEngineJP/pleiad-agent/blob/d509ffc01b022f9a1697ddf03f4aa9cf0d8e0637/docs/stdio.md)
+
+会話 ID の確定を保存してからプロンプトを送る。子は受付とモデルへの配達を別に通知し、履歴に残した送信 ID で重複を判定する。確定前に子が終了した場合はターンを失敗として扱い、自動で再送しない。Pleiad は本文、道具の呼び出しと結果を既存の会話イベントに変換し、添付と送信待ちは共通の処理を使う。旧 Procway の履歴は Pleiad の保存データから開ける。
+
+| 子からの通知 | Pleiad の会話での扱い |
+|---|---|
+| `opened` | `session` で子の会話 ID を保存する |
+| `accepted` | 以降の途中指示を受け付ける |
+| `delivered` | `userMessage.delivered` で送信を確定する |
+| `assistant.message.delta` / `assistant.message.completed` | `text.delta` と `text.end` で応答を表示する |
+| `assistant.reasoning.delta` | `thinking.delta` で途中の推論を表示する |
+| `tool.call.scheduled` / `tool.call.completed` | `tool.start` と `tool.result` を同じ道具の ID で結ぶ |
+| `usage.recorded` | 道具実行を挟む各モデル呼び出しの使用量を合算する |
+| `approval.request` / `interaction.request` | 既存の承認・質問カードを表示する。ファイル作成の本文とパッチは承認前に編集できる |
+| `decision.cancel` | 中断・モード変更・時間切れでカードを閉じる |
+| `finished` / 確定前の切断 | `turnResult` で終了結果を確定する |
+
+既定の権限では、ファイルへの書き込みとホストの道具の呼び出しを承認カードで確認する。読み取り・計画モードではファイルを読んだり質問したりできる。計画を確認した後は、利用者が入力欄で実行時の権限を選ぶ。再起動時は Pleiad の未解決カードとエージェントの保存済みの要求を照合し、同じ承認・質問カードを再表示する。元の発言は一度だけ記録され、既に完了した道具も再実行されない。
+
+Pleiad の委譲・ブラウザー・デスクトップ・操作・コンテキスト・シェルは、会話と実行中のターンに結び付けた認証済みの Model Context Protocol（MCP）の接続で子に渡す。接続用の認証情報はモデルの入力と会話履歴に含めない。画像に対応したモデルには道具の画像が届き、構造化された結果はテキストとして届く。
+
+題の提案と次の発言の候補は、会話で選んだ接続先・モデルで独立した `complete` を一度呼び、使用量を内部呼び出しとして記録する。呼び出しには道具を渡さず、履歴や手動で付けた題を書き換えない。次の入力や中断で候補の生成を止める。
+
+Pleiad Agent のターンが実行中の場合、アプリの更新はターンの終了を待つ。モデルへの接続はターンを始めたサーバーが持つ。終了したターンの履歴は更新後も同じ会話 ID で開ける。
+
+通常のホストでは、エージェントの設定で Pleiad Agent の［接続先］を開く。OpenAI 互換・Anthropic・OpenRouter の接続先を追加し、確認した API キーを「秘密情報と変数」に保存して使う。入力欄で接続先、モデル、対応するモデルの推論の強さを選べる。ターンの使用量は、道具を挟むモデル呼び出しごとに合算する。すべての呼び出しから費用が返った場合は、使用量とともに米ドルで表示する。
+
+Pleiad Plus は同じ［接続先］から選べる。管理下ホストでは Pleiad Plus だけを使う。Pleiad の親プロセスが Plus API からモデルのリクエストごとに短命の券を取り、`Authorization: Bearer <券>` を付けて `/v1/chat/completions` に `stream: true` と道具の定義を送る。モデル一覧は Plus の `/v1/models` から取得する。一覧の口が未提供の環境では、初期モデル `qwen/qwen3.8-27b` を提示する。利用者の API キーと Plus の認証情報はエージェントの子プロセスに渡さない。
+
+通常のホストで開発用の接続を起動時に指定する場合は、次の環境変数を使う。
+
+| 環境変数 | 値 |
+|---|---|
+| `AGENT_HOST_PLEIAD_AGENT_MODEL` | モデル ID |
+| `AGENT_HOST_PLEIAD_AGENT_PROVIDER` | `openai`（既定、Chat Completions）または `anthropic`（Messages） |
+| `AGENT_HOST_PLEIAD_AGENT_BASE_URL` | API のベース URL。既定は選んだプロバイダーの公式 API。HTTP はループバックのみ |
+| `AGENT_HOST_PLEIAD_AGENT_KEY_ID` | Pleiad に保存した API キーの ID |
+| `AGENT_HOST_PLEIAD_AGENT_API_KEY` | ホスト環境から直接渡す場合のキー。公式 API では `OPENAI_API_KEY` または `ANTHROPIC_API_KEY` も使える |
+| `AGENT_HOST_PLEIAD_AGENT_VISION` | 画像を入力できるモデルでは `1` |
+
 
 ## 3. 変えないこと
 

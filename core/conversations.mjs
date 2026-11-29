@@ -33,6 +33,18 @@ const deletedNatives = new Map();
 let deletedTable = null;
 const isDeletedNative = (backend, nativeId) => Boolean(deletedNatives.get(backend)?.has(nativeId));
 const indexOf = ({ messages, presents, _dirty, ...meta }) => JSON.stringify(meta);
+const indexListeners = new Set();
+
+// The persisted index has the conversation metadata without loading its transcript.
+export async function subscribeConversationIndex(listener) {
+  await all();
+  for (const [id, json] of indexSaved) listener(id, JSON.parse(json));
+  indexListeners.add(listener);
+}
+
+function conversationIndexSaved(id, json) {
+  for (const listener of indexListeners) listener(id, json ? JSON.parse(json) : null);
+}
 
 /** 引き継ぎの文（HISTORY）が指す、履歴の写しのファイル（会話ごとに 1 つ。次の引き継ぎで書き直す） */
 const handoffPath = id => path.join(store.dataDir, `handoff-${crypto.createHash("sha256").update(id).digest("hex")}.json`);
@@ -132,6 +144,8 @@ async function save(additions = {}) {
       }
       for (const [id, json] of upserts) indexSaved.set(id, json);
       for (const id of removals) indexSaved.delete(id);
+      for (const [id, json] of upserts) conversationIndexSaved(id, json);
+      for (const id of removals) conversationIndexSaved(id, null);
     }
   });
   writes = next.catch(() => {});
@@ -163,6 +177,15 @@ export async function readStoredMessages(id) {
     if (e.code !== "ENOENT") throw e;
     return [];
   }
+}
+
+/** ファイルを開く前に、検索が読む保存分と実行区間を決める。 */
+export async function searchHistoryReference(id) {
+  const records = await all();
+  if (!Object.hasOwn(records, id)) return null;
+  const record = records[id];
+  const { nativeId, base, forkIds, injected, original } = record;
+  return { file: sessionFilePath(id), nativeId, base, forkIds, injected, original };
 }
 
 export async function conversation(id) {
@@ -199,6 +222,23 @@ export async function nativeOwnerIndex() {
     for (const segment of r.segments ?? []) if (segment?.nativeId) index.set(segment.nativeId, id);
   }
   return index;
+}
+
+export async function conversationWorkspaceAccess(workspaceId) {
+  const entries = await all();
+  const owners = await nativeOwnerIndex();
+  return id => {
+    if (typeof id !== 'string' || !id) return false;
+    const owner = Object.hasOwn(entries, id) ? id : owners.get(id) ?? id;
+    const record = Object.hasOwn(entries, owner) ? entries[owner] : null;
+    return (record?.info?.workspaceId ?? null) === workspaceId;
+  };
+}
+
+export async function conversationWorkspaceId(id) {
+  const entries = await all();
+  const owner = Object.hasOwn(entries, id) ? id : await hostConversationOfNative(id);
+  return owner && Object.hasOwn(entries, owner) ? entries[owner].info?.workspaceId ?? null : null;
 }
 
 /** ネイティブの会話 id を持つ Pleiad の会話 id。無ければ null */
@@ -264,6 +304,7 @@ export async function deleteConversation(id, nativeBackend = null) {
   if (rows.length) {
     deletedTable.add(rows, id);
     for (const [backend, nativeId] of rows) noteDeleted(backend, nativeId);
+    for (const listener of indexListeners) listener(id, undefined, rows.map(([, nativeId]) => nativeId));
   }
   if (!r) return false;
   delete records[id];
@@ -315,10 +356,20 @@ export async function deleteHiddenConversation(id, backendOf) {
   return true;
 }
 
+// A native fork keeps the copied messages' visible IDs so that lineage and attachments still resolve.
+function executionMessageIds(record, backend) {
+  const fork = record.forkIds;
+  const inherited = fork && fork.nativeId === record.nativeId
+    ? new Map(Object.entries(fork.messages).map(([raw, visible]) => [visible, raw])) : null;
+  return uuid => nativeUuid(uuid, backend, record.nativeId) ?? inherited?.get(uuid) ?? null;
+}
+
 // Preserve messages the native engine has compacted away; refresh matching messages in place.
 export function mergeMessages(record, recent, backend) {
   record._dirty = true;
   const segment = record.messages.slice(record.base);
+  const fork = record.forkIds;
+  const inherited = fork && fork.nativeId === record.nativeId ? fork.messages : null;
   const rows = recent.map((raw) => {
     const m = { ...raw, backend };
     if (Array.isArray(m.toolCalls)) {
@@ -330,7 +381,9 @@ export function mergeMessages(record, recent, backend) {
     if (typeof m.liveUuid === "string") m.uuid = m.liveUuid;
     delete m.liveUuid;
     // Native engines may reuse item IDs in a new execution segment.
-    if (m.uuid && record.nativeId) m.uuid = `${backend}:${record.nativeId}:${m.uuid}`;
+    if (m.uuid && record.nativeId) {
+      m.uuid = inherited && Object.hasOwn(inherited, m.uuid) ? inherited[m.uuid] : `${backend}:${record.nativeId}:${m.uuid}`;
+    }
     // 送った全文（指示を前に足したもの）はハッシュだけを残す。再生の全文を原文に戻すのに使う（alignPositional）
     if (m.role === "user" && typeof m.sent === "string") m.promptHash = promptHash(m.sent);
     delete m.sent;
@@ -365,7 +418,7 @@ function restoreHandoff(record, text) {
 }
 
 // ホスト記録の無いネイティブの会話の発言から、記録に重ねるときだけ使う印（ACP の mapper。送った全文・再生の印・ライブの uuid）を外す
-const nativeView = (messages) => messages.map(({ sent, positional, liveUuid, ...m }) => m);
+export const nativeView = (messages) => messages.map(({ sent, positional, liveUuid, ...m }) => m);
 const nativeEvent = ({ liveUuid, ...event }) => event;
 // 改行コードの違い（CRLF / LF）だけは同じ本文として扱う。空白は詰めない（コードの字下げなど、空白だけが違う別の本文を取り違えない）
 const lf = (text) => String(text ?? "").replace(/\r\n/g, "\n");
@@ -552,6 +605,11 @@ function hostEvent({ liveUuid, ...event }, id, nativeId, backend) {
 
 export function wrapBackend(native) {
   const wrapped = { ...native, capabilities: { ...native.capabilities, fork: true, forkMessage: true } };
+  wrapped.listNativeSessions = async (limit) => {
+    await all();
+    return native.listSessions({ limit, strict: true });
+  };
+  wrapped.isDeletedNative = id => isDeletedNative(native.id, id);
   wrapped.getPresents = async id => [
     ...structuredClone((await conversation(id))?.presents ?? []), ...await readPresents(id, { strict: true }),
   ];
@@ -694,16 +752,20 @@ export function wrapBackend(native) {
     // 会話全体だけを複製できるネイティブ API（forkWhole。Grok）は、切り口の無い全体の分岐にだけ使う
     // （指定を落として全履歴を子へ漏らさない。切り口つきは下の Pleiad の写しで分ける）
     const whole = native.forkWhole === true && options.upToMessageId === undefined;
-    if (before === undefined && !options.snapshot && !r && native.fork && (native.capabilities?.forkMessage === true || whole)) {
+    if ((before === undefined || native.forkBefore) && !options.snapshot && !r && native.fork && (native.capabilities?.forkMessage === true || whole)) {
       // SDK の分岐は transcript だけを写す（UUID は付け直し）。提示は会話ごとの記録（core/history.mjs）にあるので、切り口までの分を選んでおき、子へ写す
       let carried = await readPresents(id, { strict: true });
       let sourceMessages = null;
-      if (carried.length) {
+      let parent;
+      if (carried.length || before !== undefined) {
         const full = await wrapped.getMessages(id);
-        const at = options.upToMessageId === undefined ? full.length - 1 : full.findIndex(m => m.uuid === options.upToMessageId);
-        if (at < 0) throw new Error(t("conversations.forkMessageNotFound"));
-        carried = presentsThrough(full, carried, at);
+        const boundary = before ?? options.upToMessageId;
+        const index = boundary === undefined ? full.length - 1 : full.findIndex(m => m.uuid === boundary);
+        if (boundary !== undefined && index < 0) throw new Error(t("conversations.forkMessageNotFound"));
+        const at = before === undefined ? index : index - 1;
+        carried = at < 0 ? [] : presentsThrough(full, carried, at);
         sourceMessages = full.slice(0, at + 1);
+        if (before !== undefined) parent = { sessionId: id, atMessage: full[at]?.uuid ?? null, beforeMessage: before };
       }
       const result = await native.fork(id, options);
       await store.inheritSettings(id, result.sessionId);
@@ -719,7 +781,7 @@ export function wrapBackend(native) {
         });
         await seedPresents(result.sessionId, rows);
       }
-      return result;
+      return parent ? { ...result, parent } : result;
     }
     const source = await wrapped.getSession(id);
     if (!source) throw new Error(t("conversations.forkSourceUnreadable"));
@@ -763,19 +825,39 @@ export function wrapBackend(native) {
     const now = Date.now();
     const parent = { sessionId: id, atMessage: cutId ?? null,
       ...(before !== undefined ? { beforeMessage: before } : {}) };
+    const workspaceId = await conversationWorkspaceId(id);
     const info = { ...source, sessionId: child, backend: native.id, parent,
+      ...(workspaceId ? { workspaceId } : {}),
       title: options.title ?? (native.capabilities?.title ? source.title ?? meta.title : meta.title ?? source.title),
       tag: native.capabilities?.tag ? source.tag : meta.status ?? source.tag,
       cwd: meta.cwd ?? source.cwd, createdAt: now, lastModified: now };
     // One atomic record owns the ID, lineage, metadata, complete messages and attachments.
     // Publish only after persistence succeeds: a failed fork cannot appear in the list.
+    let forkIds;
     try {
       await store.inheritSettings(id, child);
-      await save({ [child]: { backend: native.id, nativeId: null, base: messages.length,
-        messages: structuredClone(messages), presents: structuredClone(presents), segments: [], info,
+      if (native.forkBefore && r?.nativeId && r.base === 0 && !options.snapshot) {
+        const rawOf = executionMessageIds(r, native.id);
+        const boundaryId = before ?? options.upToMessageId;
+        const rawBoundary = rawOf(boundaryId);
+        if (boundaryId === undefined || rawBoundary) {
+          const forked = await native.fork(r.nativeId, { title: options.title,
+            ...(before !== undefined ? { beforeMessageId: rawBoundary } : options.upToMessageId ? { upToMessageId: rawBoundary } : {}) });
+          forkIds = { nativeId: forked.sessionId, messages: Object.fromEntries(messages.flatMap(m => {
+            const raw = rawOf(m.uuid);
+            return raw ? [[raw, m.uuid]] : [];
+          })) };
+        }
+      }
+      await save({ [child]: { backend: native.id, nativeId: forkIds?.nativeId ?? null, base: forkIds ? 0 : messages.length,
+        messages: structuredClone(messages), presents: structuredClone(presents),
+        segments: forkIds ? [{ backend: native.id, nativeId: forkIds.nativeId }] : [], ...(forkIds ? { forkIds } : {}), info,
         ...(r?.contextStart ? { contextStart: Math.min(classifySystemMessages(r.messages.slice(0, r.contextStart)).length, messages.length), contextSince: r.contextSince } : {}), _dirty: true } });
     } catch (error) {
       delete (await all())[child];
+      if (forkIds) {
+        await deleteConversation(forkIds.nativeId, native.id).catch(() => noteDeleted(native.id, forkIds.nativeId));
+      }
       await fs.rm(windowShotFolder(store.dataDir, child), { recursive: true, force: true }).catch(() => {});
       await fs.rm(sessionFilePath(child), { force: true }).catch(() => {});
       await store.removeSession(child);
@@ -806,14 +888,16 @@ export function wrapBackend(native) {
     const presents = await wrapped.getPresents(id);
     const keep = keptPresentIndexes(full, presents, at - 1);
     const nativeId = existing ? existing.nativeId : id;
-    const rawOf = uuid => (existing ? nativeUuid(uuid, native.id, nativeId) : uuid);
+    const rawOf = existing ? executionMessageIds(existing, native.id) : uuid => uuid;
     const rawTarget = rawOf(group ?? target.uuid), rawBefore = at > 0 ? rawOf(full[at - 1].groupUuid ?? full[at - 1].uuid) : null;
     const how = native.capabilities?.rewind;
     // Claude の切り口は「残す最後の発言」の uuid。ツール呼びだけの発言は連続するエントリを 1 つに束ねて先頭の uuid を持つので、
     // その後ろが落ちて中途半端な枝から続く。本文のある返答が切り口のときだけ使う（ほかはホスト管理）
     const before = at > 0 ? full[at - 1] : null;
     const cutable = how !== "resumeAt" || Boolean(before?.role === "assistant" && String(before.text ?? "").trim());
-    const inSegment = Boolean(nativeId) && at > (existing ? existing.base : 0) && Boolean(rawTarget) && Boolean(rawBefore) && cutable;
+    const base = existing?.base ?? 0;
+    const hasBoundary = (at > base && rawBefore) || (at === base && native.rewindFirst);
+    const inSegment = Boolean(nativeId && rawTarget && hasBoundary && cutable);
     return { existing, full, at, target, keep, nativeId, rawTarget, rawBefore, how, inSegment, removed: removedSummary(full, at), since: Date.parse(target.at ?? "") };
   }
   wrapped.rewindPlan = async (id, { beforeMessageId } = {}) => {
@@ -1152,6 +1236,7 @@ export function wrapBackend(native) {
           }
           if (ev.type === 'session' && r.nativeId && pendingDeliveryId) { const pending = pendingDeliveryId; pendingDeliveryId = null; promptDelivered(pending); }
           args.emit(hostEvent(ev, id, r.nativeId, native.id));
+          if (ev.type === 'session') return checkpoint;
         },
       });
     } catch (e) {

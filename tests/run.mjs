@@ -99,6 +99,7 @@ const SUITES = [
   './unit/command-reply.mjs',
   // 遅い命令・イベントループ・送信待ちの診断記録
   './unit/slow-log.mjs',
+  './unit/app-cpu-profile.mjs',
   './unit/session-list-delta.mjs',
   './unit/server-session-list-delta.mjs',
 
@@ -257,6 +258,7 @@ const SUITES = [
   // 操作の一覧（core/ops/、ADR 0080・0081）: 権限の表（主体 × 危険度 × 会話の承認モード）・関所の順序と定義の検査・載せ忘れの lint（WS のコマンドと prefs のキーのラチェット）・
   // 一覧の中身（snapshot・文の量・主体ごとの見え方・伏せ字・辞書・JSON Schema）・WS の invoke をサーバー越しに
   './unit/ops-policy.mjs',
+  './unit/workspace-ops.mjs',
   './unit/ops-registry.mjs',
   './unit/ops-coverage.mjs',
   // バックエンドの契約（ADR 0220）: 能力の印の明示・記述・性質ごとの契約の試験・runArgs の絞り込み・配達物の証拠の照らし方・対応表（静的）
@@ -267,6 +269,7 @@ const SUITES = [
   // 公開文書（site/docs）の生成に使う core/ の一覧（site/tools/docs-sources.mjs）: 依存を辿った閉包と一致・相対 import だけで閉じる
   './unit/docs-source.mjs',
   './unit/backend-registry.mjs',
+  './unit/managed-host.mjs',
   './unit/backend-test-env.mjs',
   './unit/context-owner-capability.mjs',
   './unit/devin-models.mjs',
@@ -297,6 +300,7 @@ const SUITES = [
   // Devin・Grok のモデルの一覧の置き場（models() の TTL キャッシュ）: 取りかけの分け合い・失敗は覚えない・強制の取り直し
   './unit/backend-model-cache.mjs',
   './unit/backend-common.mjs',
+  './unit/server-pleiad-agent.mjs',
   // エージェントの種類の漏れの lint（tests/lint-agents.mjs。core/backends/ の外）: id の直書きのラチェット・backend-allow の印の数と死んだ印・一覧への入れ忘れ・README・AGENTS.md の一致
   './unit/agents-lint.mjs',
   // 子を起こす API の lint（ADR 0270 の規則 ①）: 口（core/process.mjs・desktop/process.cjs）の外で直に読むファイルを増やさない
@@ -401,7 +405,7 @@ const SUITES = [
   // 承認が片付いた知らせ（permissionSettled）: 子と中継の複製の id ごと・中断でも・片付いた承認への答えは ALREADY_RESOLVED・画面の配線
   './unit/server-permission-settled.mjs',
   './unit/server-closed-questions.mjs',
-  // ターンを越えて残る承認の待ち（outlivesTurn。ADR 0168）と中身の差し替え（permissionUpdate）
+  // ターンを越えて残る承認の待ち（outlivesTurn。ADR 0168）と待ち一覧での中身の差し替え
   './unit/server-permission-update.mjs',
   // 委譲の子に裏の作業が残るとき: 終わらないコマンドも自動停止しない・サブエージェントは止めない・端末は待たない（子にも親にも）
   './unit/server-delegation-background.mjs',
@@ -475,6 +479,10 @@ const SUITES = [
   './unit/server-secrets.mjs',
   // リモート接続の暗号・フレーム・チャネル（core/remote/）。Noise の公式ベクトルと、メモリの管でつないだ往復
   './unit/remote-noise.mjs',
+  './unit/remote-browser-shell.mjs',
+  './unit/remote-browser-static-bundle.mjs',
+  // タスクから会話を始める口: PC とクラウドのホストの本人確認・券の頼み先（ADR 0378）
+  './unit/remote-task-links.mjs',
   './unit/remote-pairing-vectors.mjs',
   // ペアリングの QR の読み書き（Kotlin・Swift と同じベクトル）と、アプリの入れ方の QR を読んだときの言い分け
   './unit/remote-pairing-payloads.mjs',
@@ -652,6 +660,7 @@ const SUITES = [
   './unit/connection-status.mjs',
   // 作業のダイアログの一覧の開け閉め（web/work-side.mjs）: 自動で畳む範囲・会話の最小幅・開き直す条件・◆・フォーカス
   './unit/work-side.mjs',
+  './unit/modal-title-bar.mjs',
   // 子の会話のモーダルの中断ボタン（web/work-stop.mjs）: 出す条件・ホストの子は中断だけ・ネイティブ／ホストの孫には出さない
   './unit/work-stop.mjs',
   // 新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・読み込み失敗で欄が戻る（client.mjs を vm で流す）
@@ -855,6 +864,7 @@ const SUITES = [
   './unit/outline-digest.mjs',
   // 見た目の規則。web/ の CSS と index.html を lint する（docs/design-system.md §5）
   './unit/design-lint.mjs',
+  './unit/design-tokens.mjs',
   // 操作のメニューを開く「…」はどこでも縦の 3 点（docs/design-system.md「「…」の形」・ADR 0313）
   './unit/more-icon.mjs',
   // メインの頭（Chats・チャンネル・DM・スレッド・bot のページ）の ≡・⋮・虫眼鏡・✦ は web/icons.mjs の 1 つの絵
@@ -1061,6 +1071,8 @@ const SUITES = [
   './unit/remote-close-classify.mjs',
   // AI の線（agentOpen）の張り直し: ホストが居ない間だけ待ちの上限を延ばす（ほかの切断・窓の線・既定値は今のまま）
   './unit/remote-agent-backoff.mjs',
+  // 端末の線は 1 ホスト 1 本: 窓と AI の口が同じ線・流量（/agent が窓の転送で詰まらない）・窓を閉じても委譲できる・再試行・委譲の直前の短い待ち
+  './unit/remote-one-link.mjs',
   './unit/remote-device-plus.mjs',
   // 画面の殻を端末に持つ（ADR 0181）: 束の形と検証・ホストの /static-bundle・端末の保存と配り・ポートが変わったとき・古いホストと古いアプリ
   './unit/remote-static-bundle.mjs',
@@ -1211,6 +1223,7 @@ const SUITES = [
   // bot を起こす・配る: @ で起こす・返事の @ で連鎖・［止める］・途中送信とたまった出来事・DM・暗黙では起こさない・末尾（記憶の核の写し）・再起動の戻し・inbox.json
   './unit/bot-enablement.mjs',
   './unit/bot-dispatch.mjs',
+  './unit/bot-next-actions.mjs',
   // bot の投稿へのリアクション（問いへの答えは人・bot・AI のどれでも起こす・bot と AI は DM では起こさない・ほかは次に渡す）と、黙って終えたターン（印・括弧だけの一言は投稿しない。ADR 0109・0119 の追記）
   './unit/bot-reactions-silence.mjs',
   // 人の途中送信で bot のターンの投稿を分ける細かい場合（今の投稿を本文のまま確定・続きは新しい投稿。bot・AI・聞こえた投稿・リアクションは分けない・止める・失敗・返事の @・呼んだ bot への返事。ADR 0117 の追記）と、実サーバーの並び・channelPost

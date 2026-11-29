@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "agent-host-search-"));
 process.env.AGENT_HOST_DATA = scratch;
@@ -33,10 +34,24 @@ const { conversation } = await import("../../core/conversations.mjs");
 
 const reads = [];
 let nativeText = "ネイティブの本文 beta";
-const backend = { async getMessages(id) { reads.push(id); return id === "native" ? [{ role: "user", uuid: "n1", text: nativeText }] : []; } };
+let gate;
+let entered;
+const backend = { async getMessages(id) {
+  reads.push(id);
+  if (id !== "native") return [];
+  const row = { role: "user", uuid: "n1", text: nativeText };
+  entered?.();
+  await gate;
+  return [row];
+} };
 const titles = { hosted: "保存済みの会話", empty: "空の会話", native: "native" };
 const rows = ["hosted", "empty", "native"].map((id) => ({ id, title: titles[id], status: null, cwd: "D:\dev\app", backend: "fake", lastModified: Date.now() - 60_000, delegation: null }));
-const search = createHostSessionSearch({ listSessions: async () => rows, resolveBackend: async () => backend });
+let worker;
+const search = createHostSessionSearch({
+  file: path.join(scratch, "search-index.db"),
+  listSessions: async () => rows, resolveBackend: async () => backend,
+  createWorker: options => (worker = new Worker(new URL('../../core/session-search-worker.mjs', import.meta.url), options)),
+});
 await search.search({ query: "" });
 await search.idle();
 const ids = async (query, filters) => (await search.search({ query, filters })).sessions.map((s) => s.sessionId).sort().join();
@@ -66,6 +81,50 @@ search.refresh("native");
 await search.idle();
 assert.equal(await ids("gamma"), "native", "refresh で読み直した本文に当たる");
 assert.equal(await ids("beta"), "", "置き換えた古い本文には当たらない");
-search.stop();
+// 会話を開いたとき（loadSession）は、読んだ履歴を渡す。記録を自分で読めない相手（Codex）の履歴をもう一度読まない
+const before = reads.length;
+search.refresh("native", [{ role: "user", uuid: "n1", text: "opened-epsilon" }]);
+await search.idle();
+assert.equal(await ids("opened-epsilon"), "native", "渡した履歴で写しを置き換える");
+assert.equal(reads.length, before, "渡した履歴があれば getMessages を読まない");
+search.refresh("native");
+await search.idle();
+assert.equal(await ids("gamma"), "native", "渡さない refresh は読み直す（前に渡した履歴を使い回さない）");
+let release;
+gate = new Promise(resolve => { release = resolve; });
+const reading = new Promise(resolve => { entered = resolve; });
+search.refresh("native");
+await reading;
+const during = await search.search({ query: "gamma" });
+assert.equal(during.partial, true, "Search responds while the replacement history is still being read");
+assert.equal(during.sessions[0]?.sessionId, "native", "The last committed index remains searchable");
+nativeText = "recovered-delta";
+rows.find(row => row.id === "native").lastModified = Date.now();
+const previousWorker = worker;
+await previousWorker.terminate();
+release();
+for (let n = 0; worker === previousWorker && n < 100; n++) await new Promise(resolve => setTimeout(resolve, 30));
+assert.notEqual(worker, previousWorker);
+await search.idle();
+assert.equal(await ids("recovered-delta"), "native");
+assert.equal(await ids("gamma"), "");
+assert.equal(await ids("alpha"), "hosted", "Commits from before the interruption survive");
+gate = new Promise(resolve => { release = resolve; });
+const deleting = new Promise(resolve => { entered = resolve; });
+nativeText = "must-not-return";
+search.refresh("native");
+await deleting;
+search.remove("native");
+rows.splice(rows.findIndex(row => row.id === "native"), 1);
+release();
+await search.idle();
+assert.equal(await ids("must-not-return"), "");
+await search.stop();
+const reopened = createHostSessionSearch({ file: path.join(scratch, "search-index.db"), listSessions: async () => rows, resolveBackend: async () => backend });
+await reopened.start();
+await reopened.idle();
+assert.equal((await reopened.search({ query: "must-not-return" })).total, 0);
+assert.equal(reopened.status().indexed, 2, "The deletion remains applied on disk after restart");
+await reopened.stop();
 await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
 console.log("session search host wiring verified");

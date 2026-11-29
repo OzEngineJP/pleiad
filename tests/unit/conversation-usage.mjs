@@ -74,6 +74,7 @@ export default async function(t) {
         const result = { label: backend, quota: { windows: [{ label: 'window', usedPercent: backend === 'current' ? 38 : 81 }] } };
         callbacks.forEach(fn => fn(backend, result)); return result;
       } };
+    source.ensure = source.load;
     const ui = setupHeaderUsage({ $: id => id === 'usageChip' ? chip : pop, source,
       getBackends: () => [{ id: 'current' }, { id: 'other' }], openSettings() {} });
     ui.show({ backend: 'current' }); await new Promise(resolve => setImmediate(resolve));

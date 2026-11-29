@@ -201,7 +201,12 @@ async function approval(ctx, op, args, failure, run) {
   };
   const reason = typeof args?.reason === 'string' ? args.reason : null;
   const ask = async (attempt, requestId) => {
-    const change = await describe();
+    let change;
+    try { change = await describe(); }
+    catch (err) {
+      if (err instanceof OpError) return { ok: false, code: err.code, error: err.message, decision: 'ask' };
+      throw err;
+    }
     const receipt = receiptOf(op.id, args, change.before);
     let id = requestId;
     const proceed = async () => {
@@ -307,6 +312,7 @@ export function createRegistry({ ops = [], settings = [] } = {}) {
       const issues = issuesOf(parsed.error);
       return failure('INVALID', { detail: issues.map((i) => `${i.path || '(root)'}: ${i.message}`).join('; ') }, { issues });
     }
+    deps.validateInput?.(op.id, parsed.data);
 
     // 束縛された会話の承認モード（agent だけ）。引けなければ policy が弱い側に倒す
     const sessionId = principal.by === 'agent' && principal.sessionId ? principal.sessionId : null;

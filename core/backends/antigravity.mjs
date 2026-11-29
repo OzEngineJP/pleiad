@@ -21,6 +21,7 @@ import { AGY_LEVELS, agyTarget, buildAgyModels, defaultLabelFromLog, parseAgyMod
 import { MAX_RESULT_CHARS, cutText } from "./shared.mjs";
 import { writeAtomic } from "../atomic-file.mjs";
 import { undelivered } from "./undelivered.mjs";
+import { antigravityRefusal } from "./antigravity-limit.mjs";
 import { agyComputerName, computerFailed, computerPrompt, computerResult, computerToolInput } from "./computer-delivery.mjs";
 import { createHeldAcp, heldAcpPlan, sweepIdleAcp } from "./acp-held.mjs";
 import { createAcpSteer } from "./acp-steer.mjs";
@@ -30,6 +31,7 @@ import { bootEnv } from "../boot-env.mjs";
 import { commandLabel, pickCommandProcess, pickHeldAgy } from "./antigravity-background.mjs";
 import { killTree, listProcesses } from "../process-tree.mjs";
 import { t, agentT } from "../i18n.mjs";
+import { readAccountQuotas } from '../usage.mjs';
 import { mcpContacted, mcpContactsWatched } from "../mcp-contact.mjs";
 import { loginCancelledError } from "../auth/login-watch.mjs";
 import crypto from "node:crypto";
@@ -434,9 +436,12 @@ const relayTokens = (env) => RELAY_AUTH_KEYS.map((k) => env?.[k]).filter((v) => 
 /**
  * agy の最初の result で 1 度だけ出す、組織の管理ポリシーの知らせ（無ければ ""）。
  * 確認の要るモードで動いている・中継に 1 度も接続が無い、のどちらか（両方なら両方）。
- * 拒否で失敗にしたターン（deniedTurn）は失敗の理由に案内を書くので、モードの分は重ねない
+ * 拒否で失敗にしたターン（deniedTurn）は失敗の理由に案内を書くので、モードの分は重ねない。
+ * 本文もツール実行も拒否も無い空の end_turn（例: ステアの合流で即返却された 1 通目）では
+ * まだ判定せず、実際に返答・ツール実行・拒否があったターンで 1 度だけ確かめる
  */
-function adminNotice(session, { askedSkip, deniedTurn }) {
+function adminNotice(session, { askedSkip, deniedTurn, responded = true }) {
+  if (!responded) return "";
   const parts = [];
   const mode = String(session.permissionMode ?? "");
   if (!session.reviewNoticed && askedSkip && REVIEW_MODES.has(mode.toLowerCase())) {
@@ -493,7 +498,15 @@ function usageBaseOf(record, sentAt) {
   return base ? usageTotal(base.usage) : null;
 }
 
-const toolName = (name) => (name && Object.hasOwn(TOOL_HINTS, name) ? name : name || "tool");
+function acpTool(update, input) {
+  const raw = String(update.name || update.title || update.kind || 'tool').replace(/^Run /, '');
+  const wrapped = raw === 'call_mcp_tool';
+  const computer = wrapped ? agyComputerName(input) : null;
+  const mcpName = wrapped ? input?.ToolName : raw;
+  const delegate = typeof mcpName === 'string' && /^(?:mcp_.+_)?ply_delegate$/.test(mcpName);
+  return { name: computer ?? (delegate ? 'ply_delegate' : raw), computer,
+    input: computer ? computerToolInput(computer, input?.Arguments ?? {}) : wrapped && delegate ? input?.Arguments ?? {} : input ?? {} };
+}
 
 // ---------------------------------------------------------------- backend
 
@@ -547,32 +560,37 @@ export const backend = {
   // 受動の照会から呼べる。未ログインと分かっている間は起こさない。
   // 'in' は `--print /usage` が実際に読めた（attempted）ときだけ（古い CLI の needsUpdate は認証を試していない）。
   // 'out' は未認証の確定（AUTH_REQUIRED コード）だけ。理由は quota store の構造化の行（no-login）で伝える
-  async usage({ account = null } = {}) {
-    const profile = profileFor(account);
-    const catalog = profileState(profile.key);
-    if (catalog.authGuess === 'out') return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
-    // 2 つ目以降のアカウントは、トークンが無ければ起こさない（置き場の検査は hasAgyToken が行う）
-    if (profile.guard && !(await hasAgyToken(account, store.dataDir).catch(() => false))) return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
-    try {
-      if (profile.guard) prepareAgyLogs(profile);
-      const result = await (await import('./antigravity-usage.mjs')).readAntigravityUsage(profile.guard ? { profile } : {});
-      if (result?.attempted === true) {
-        catalog.authGuess = 'in';
-        // 使用量が読めた＝このプロセスでログイン済みが確かめられた。一覧（メモリにも写しにも）が無ければ裏で 1 回取る
-        //（この呼び出しは待たない。間隔の制限は refreshModelsSoon。一覧があるのに定期の読みで起こし続ける形にはしない）
-        if (catalog.modelCache === null) {
-          await loadModelsCache(catalog);
-          if (catalog.modelCache === null) refreshModelsSoon(catalog, account);
+  async usage({ account = null, accounts = [], skip = [] } = {}) {
+    let version;
+    const versionProbe = probe => version ??= probe();
+    const read = async account => {
+      const profile = profileFor(account);
+      const catalog = profileState(profile.key);
+      if (catalog.authGuess === 'out') return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
+      // 2 つ目以降のアカウントは、トークンが無ければ起こさない（置き場の検査は hasAgyToken が行う）
+      if (profile.guard && !(await hasAgyToken(account, store.dataDir).catch(() => false))) return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
+      try {
+        if (profile.guard) prepareAgyLogs(profile);
+        const result = await (await import('./antigravity-usage.mjs')).readAntigravityUsage({ profile: profile.guard ? profile : null, versionProbe });
+        if (result?.attempted === true) {
+          catalog.authGuess = 'in';
+          // 使用量が読めた＝このプロセスでログイン済みが確かめられた。一覧（メモリにも写しにも）が無ければ裏で 1 回取る
+          //（この呼び出しは待たない。間隔の制限は refreshModelsSoon。一覧があるのに定期の読みで起こし続ける形にはしない）
+          if (catalog.modelCache === null) {
+            await loadModelsCache(catalog);
+            if (catalog.modelCache === null) refreshModelsSoon(catalog, account);
+          }
         }
+        return result;
+      } catch (e) {
+        if (e?.code === 'AUTH_REQUIRED' || AUTH_REQUIRED.test(String(e?.message ?? e))) {
+          catalog.authGuess = 'out';
+          return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
+        }
+        throw e;
       }
-      return result;
-    } catch (e) {
-      if (e?.code === 'AUTH_REQUIRED' || AUTH_REQUIRED.test(String(e?.message ?? e))) {
-        catalog.authGuess = 'out';
-        return { windows: [], reason: 'no-login', message: t("antigravity.auth.notLoggedIn") };
-      }
-      throw e;
-    }
+    };
+    return account || !accounts.length ? read(account) : readAccountQuotas(accounts, skip, read);
   },
 
   // 能力の印と性質は core/backends/agent-marks.mjs（公開文書も同じデータから作る）
@@ -693,6 +711,7 @@ export const backend = {
     let replyTextSinceTool = '';
     const toolCalls = [];
     let failed = null;
+    let refusal = null;   // 本文の 1 行で上限を断って end_turn で締めた回（antigravityRefusal）
     let retracted = false;         // agy が何も実行せずに断った（thought signature）。発言を控えから外す
     let resultTrace = null;
     const started = new Map();     // tool id -> { name, input, computer }
@@ -782,7 +801,9 @@ export const backend = {
     const secretsEnv = agySecretsEnv(secretsRuntime?.env);
     const secretsKey = Object.keys(secretsEnv).length || secretsRuntime?.instructions ? JSON.stringify([secretsEnv, secretsRuntime?.instructions ?? '']) : null;
     const computerInstructions = computerPrompt(computerRuntime, { locale: contextRuntime?.locale ?? locale, agent: 'antigravity' });
-    const agentPrompt = [contextRuntime?.prompt, browserInstructions, computerInstructions, controlRuntime?.instructions, secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n');
+    const agentLocale = contextRuntime?.locale ?? locale;
+    const agentPrompt = [contextRuntime?.prompt, browserInstructions, computerInstructions, controlRuntime?.instructions,
+      controlRuntime?.instructions && agentT(agentLocale, 'antigravity.controlDelivery'), secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n');
     const useAgent = Boolean(contextRuntime || browserInstructions || agentRuntime || computerRuntime || controlRuntime || secretsRuntime?.instructions || botInstructions);
     const owners = antigravityAgentOwners(contextRuntime);
     // Skills・MCP を止める会話だけ agent 定義（--agent ply-context）で動かす。それ以外は session/new の MCP と systemPrompt で渡す
@@ -843,6 +864,14 @@ export const backend = {
       save();
     };
 
+    if (control && (agentRuntime || adopt)) control.recordDelegate = (input, result) => {
+      if (!prompting || closed || !result?.taskId) return;
+      const id = `${conversationId}:delegate:${result.taskId}`;
+      const name = 'ply_delegate';
+      out({ type: 'tool.start', id, name, input });
+      finishTool(id, { status: 'completed', rawOutput: JSON.stringify(result) }, { name, input });
+    };
+
     const onUpdate = (params, opts) => {
       if (!entry || (entry.sessionId && params.sessionId !== entry.sessionId)) return;
       const update = params.update ?? {};
@@ -882,15 +911,23 @@ export const backend = {
             let prev = started.get(id);
             const params2 = update.rawInput && typeof update.rawInput === 'object' ? update.rawInput : null;
             if (!prev) {
-              const toolRaw = String(update.title ?? update.kind ?? 'tool');
-              const computer = toolRaw === 'call_mcp_tool' ? agyComputerName(params2) : null;
-              const name = computer ?? toolName(toolRaw);
-              const input = computer ? computerToolInput(computer, params2?.Arguments && typeof params2.Arguments === 'object' ? params2.Arguments : {}) : params2 ?? {};
-              prev = { name, input, computer };
+              prev = acpTool(update, params2);
               started.set(id, prev);
-              out({ type: 'activity', state: 'running', label: t('activity.tool', { label: TOOL_HINTS[name]?.label ?? name }) });
+            } else if (params2 && !prev.computer) {
+              const parsed = acpTool({ ...update, name: update.name || prev.name }, params2);
+              if (!prev.visible) Object.assign(prev, parsed);
+              else prev.input = parsed.input;
+            }
+            const done = update.status === 'completed' || update.status === 'failed';
+            // The host reply identifies the exact task even when ACP omits its output.
+            if (prev.name === 'ply_delegate' && control?.recordDelegate && update.status !== 'failed') return;
+            if (!prev.visible && !params2 && !done && ['call_mcp_tool', 'invoke_subagent'].includes(prev.name)) return;
+            if (!prev.visible) {
+              const { name, input } = prev;
+              prev.visible = true;
+              const label = name === 'invoke_subagent' ? t('ui:timeline.tool.label.nativeSubagent') : TOOL_HINTS[name]?.label ?? name;
+              out({ type: 'activity', state: 'running', label: t('activity.tool', { label }) });
               out({ type: 'tool.start', id, name, input });
-              const done = update.status === 'completed' || update.status === 'failed';
               // 終わらないコマンドは agy が裏へ回す。しばらく実行中のままなら裏のコマンドとして出す
               if (!done && name === 'run_command' && !closed) {
                 const command = String(input?.CommandLine ?? '');
@@ -903,10 +940,8 @@ export const backend = {
                 timer.unref?.();
                 behind.timers.set(id, timer);
               }
-            } else if (params2 && update.sessionUpdate === 'tool_call_update' && !prev.computer) {
-              prev.input = params2;
             }
-            if (update.status === 'completed' || update.status === 'failed') {
+            if (done) {
               if (!prev.finished) { prev.finished = true; finishTool(id, update, prev); }
             }
             return;
@@ -962,6 +997,9 @@ export const backend = {
       if (adopt) {
         // 付け直す子（保持役が持つ agy）。起動も握手も session の準備も済んでいる。走っている session/prompt の応答を拾い直し、印から ack までを再生する
         if (!k?.promptId || typeof adopt.source?.write !== 'function') throw new Error('antigravity: the card has no prompt id');
+        const saved = await transcript.getMessages(conversationId, { fullResults: true });
+        const previous = saved.find(message => message.uuid === `${conversationId}:a${sentAt}`);
+        toolCalls.push(...(previous?.toolCalls ?? []).filter(call => call.id.startsWith(`${conversationId}:delegate:`)));
         const held = createHeldAcp({ source: adopt.source, lifetime: 'conversation', childPrefix: ACP_CHILD_PREFIX });
         entry = newEntry(conversationId, { keys: k.keys ?? null, home: k.home ?? null, hookRuns: k.hookRuns ?? null, cleanup: adoptHome(k.home), held, catalog });
         entry.sessionId = conversationId;
@@ -1078,7 +1116,8 @@ export const backend = {
           : null;
         const injectedText = injected.map((e) => agentT(locale, 'context.instructionsFrom', { path: e.path, scope: e.appliesTo ?? agentT(locale, 'context.allDirectories'), content: e.content })).join('\n\n') || null;
         // ply_agents の説明と Pleiad の指示は発言の本文の前に毎ターン足す。控えに残すのは人が書いた分だけ（sent）
-        const promptText = [injectedText, agentRuntime?.instructions ?? addedInstructions, visualizeInstructions, sent].filter(Boolean).join('\n\n');
+        const promptText = [injectedText, agentRuntime?.instructions ?? addedInstructions,
+          agentRuntime && agentT(agentLocale, 'antigravity.delegationDelivery'), visualizeInstructions, sent].filter(Boolean).join('\n\n');
         steered = createAcpSteer({ client, sessionId: conversationId, emit, ready: () => prompting && !closing && !fatal && !local.signal.aborted,
           onSent: () => {}, confirmOnAccept: true, onCall: () => control?.persistSteer?.() ?? control?.touch?.() });
         if (control) { control.handle = { sessionId: conversationId, get conversationId() { return conversationId; } }; control.steer = (item) => steered.steer(item); control.steerConfirms = true; }
@@ -1101,9 +1140,16 @@ export const backend = {
       if (fatal) throw fatal;
       const stopReason = result?.stopReason;
       // ---- 返答の締め
+      // ステア（後続の session/prompt）が走っている間に 1 回目が end_turn で先に返ることがある（agy が 2 通を合流する場合など）。
+      // adminNotice・text.end・usage を出す前にステアの完了を待ち、ステア側の出力・MCP 接続が揃ってから締める
+      if (stopReason === 'end_turn' && steered?.size > 0 && !local.signal.aborted) {
+        await Promise.race([steered.drain({ alive: () => !local.signal.aborted && !fatal }).catch(() => {}), stopped]);
+        if (fatal) throw fatal;
+      }
       const denials = Array.isArray(result?._meta?.antigravity?.deniedActions) ? result._meta.antigravity.deniedActions : [];
       const deniedTurn = denials.length > 0 && !sawText && stopReason === 'end_turn';
-      const notice = replaying || stopReason !== 'end_turn' ? '' : adminNotice(entry, { askedSkip: yolo, deniedTurn });
+      const responded = sawText || started.size > 0 || deniedTurn;
+      const notice = replaying || local.signal.aborted || stopReason !== 'end_turn' ? '' : adminNotice(entry, { askedSkip: yolo, deniedTurn, responded });
       if (notice) {
         const add = `${text ? '\n\n' : ''}${notice}`;
         if (!sawText) { sawText = true; out({ type: 'activity', state: 'writing' }); }
@@ -1125,7 +1171,10 @@ export const backend = {
       } else if (local.signal.aborted || stopReason === 'cancelled') outcome = 'aborted';
       else if (['max_tokens', 'max_turn_requests'].includes(stopReason)) outcome = 'limited';
       else if (stopReason !== 'end_turn') { outcome = 'error'; failed = new Error(t('antigravity.errors.endedWith', { status: stopReason ?? t('antigravity.errors.unknownStatus') })); }
+      // 上限の断りが ACP のエラーでなく、最後の道具の後の本文 1 行で届いた（2026-11-29 の実物）: ACP のエラーの上限と同じ limited にする
+      else if ((refusal = antigravityRefusal(replyTextSinceTool))) outcome = 'limited';
       resultTrace = { source: 'result', status: String(stopReason ?? '').slice(0, 100), outcome, ...(failed ? { error: String(failed.message).slice(0, 1000) } : {}),
+        ...(refusal ? { error: refusal.message.slice(0, 1000) } : {}),
         ...(denials.length ? { denied: denials.length } : {}), ...(total && (counted || usageFresh) ? { usage: total } : {}) };
     } catch (e) {
       error = fatal ?? e;
@@ -1172,7 +1221,7 @@ export const backend = {
         if (dead || retracted) { closeEntry(entry); release(conversationId, entry); }
         else { live.set(conversationId, entry); armIdle(conversationId, entry); }
       }
-      if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.holder = null; control.backendCard = null; }
+      if (control) { control.handle = null; control.steer = null; control.steerConfirms = false; control.holder = null; control.backendCard = null; control.recordDelegate = null; }
     }
 
     // 選んだモデル・段を agy が断った: kind: 'model' で知らせ、委譲の自動の振り分けでは次の候補へ回す
@@ -1181,7 +1230,8 @@ export const backend = {
     else emit({ type: 'turnResult', outcome, turns: 1, ...(conversationId ? { sessionId: conversationId } : {}),
       ...(outcome === 'error' ? { error: String(failed?.message ?? error?.message ?? t('antigravity.errors.unknownStatus')) } : {}),
       ...(modelRejected ? { kind: 'model', pristine: !sent2 } : {}),
-      ...(outcome === 'limited' && error?.acpLimit ? { error: String(error.message), resetsAt: error.acpLimit.resetsAt, window: null } : {}) });
+      ...(outcome === 'limited' && error?.acpLimit ? { error: String(error.message), resetsAt: error.acpLimit.resetsAt, window: null } : {}),
+      ...(outcome === 'limited' && refusal ? { error: refusal.message, resetsAt: refusal.resetsAt, window: null } : {}) });
     if (outcome === 'error') {
       const thrown = failed ?? error;
       if (nativeInjected && thrown && typeof thrown === 'object') thrown.nativeInjected = nativeInjected;
@@ -1214,8 +1264,9 @@ export const backend = {
   //
   // `agy` に一覧も履歴も無い（サブコマンドを実機で確認）。Pleiad の控えが唯一の情報源。
 
-  async listSessions({ limit = 100 } = {}) {
-    return transcript.listRecords({ limit });
+  nativeListReliable: true,
+  async listSessions({ limit = 100, strict = false } = {}) {
+    return transcript.listRecords({ limit, strict });
   },
 
   async getSession(sessionId) {
@@ -1223,6 +1274,7 @@ export const backend = {
     return record ? transcript.toRow(record) : null;
   },
 
+  searchTranscript: 'antigravity',
   async getMessages(sessionId, options) {
     return transcript.getMessages(sessionId, options ?? {});
   },

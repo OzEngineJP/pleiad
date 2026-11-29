@@ -556,6 +556,9 @@ const parentCache = new Map();    // parent -> { at, promise }（promise は Map
 // 会話を開くと、履歴（getMessages）と圧縮の印（getCompactions）を続けて読む。後の方は直前に読んだものを使う（同じ会話を 2 度読まない）
 const RECENT_READ_MS = 5_000;
 const recentReads = new Map();    // thread -> { at, thread }
+// 同じ会話の履歴は 1 本ずつ読む。並べると、片方の大きすぎるページで保持役が行を捨てたとき、もう片方の読みも失敗にされ
+// （codex-rpc.mjs の mayBeLarge）、両方のページが倍の速さで小さくなって読み切れなくなる（ターンの終わりの検索の読み直しと委譲の結果の読み出し）
+const historyReads = new Map();   // thread -> 最後に並んだ読みの終わり
 /** false になったら thread/list の parentThreadId を使わない（持たない版） */
 let listByParent = true;
 
@@ -2263,8 +2266,9 @@ const backend = {
 
   // ---- セッション管理 -----------------------------------------------------
 
-  async listSessions({ limit = 100 } = {}) {
-    const rows = await listThreads(rpc, { limit, sortDirection: "desc" });
+  nativeListReliable: true,
+  async listSessions({ limit = 100, strict = false } = {}) {
+    const rows = await listThreads(rpc, { limit, strict, sortDirection: "desc" });
     return rows.map(toRow).filter(Boolean);
   },
 
@@ -2281,7 +2285,11 @@ const backend = {
   // 履歴はページに分けて読み、画像の base64 を運ばない。1 回の応答は 30 秒で打ち切る（codex-history.mjs）
   async getMessages(sessionId, options) {
     if (!sessionId) return [];
-    const thread = await readThread(rpc, sessionId);
+    const read = (historyReads.get(sessionId) ?? Promise.resolve()).then(() => readThread(rpc, sessionId));
+    const tail = read.then(() => {}, () => {});
+    historyReads.set(sessionId, tail);
+    tail.then(() => { if (historyReads.get(sessionId) === tail) historyReads.delete(sessionId); });
+    const thread = await read;
     if (!thread) throw new Error(t("codex.errors.historyUnreadable"));
     pruneCache(recentReads, RECENT_READ_MS);
     recentReads.set(sessionId, { at: Date.now(), thread });

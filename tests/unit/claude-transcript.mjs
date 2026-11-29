@@ -165,6 +165,18 @@ export default async function (t) {
     await fs.appendFile(appFile, 'er"}}\n' + jsonl([assistant('g4', 'g3', [{ type: 'text', text: 'steered' }])]));
     await sameAs(await growing(APP), '書きかけの行が完結しても全部読み直しと同じ結果');
     t.ok('追記は readFile せず窓の照合と差分だけ読む', reads === readsBefore && opens === 1);
+    const strictId = '00000000-1111-4111-8111-00000000000b';
+    const strictFile = path.join(project, `${strictId}.jsonl`);
+    const padded = key => ({ type: 'progress', uuid: key, data: 'x'.repeat(6000) });
+    const strict = make({ verifyAppend: true });
+    const strictText = jsonl([padded('head'), user('strict-one', null, 'oldmiddle'), padded('tail')]);
+    await fs.writeFile(strictFile, strictText);
+    await strict(strictId);
+    const strictAppend = jsonl([user('strict-two', 'strict-one', 'new end')]);
+    await fs.writeFile(strictFile, strictText.replace('oldmiddle', 'newmiddle') + strictAppend);
+    const strictVersion = await strict(strictId);
+    t.ok('検索用の読み込みは、追記と同時に先頭・末尾の窓の外が変わっても検出する',
+      strictVersion.entries.length === 2 && JSON.stringify(strictVersion.entries).includes('newmiddle'));
     await fs.appendFile(appFile, jsonl([
       { type: 'attachment', uuid: 'gq', parentUuid: 'g4', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'queued' } },
       assistant('g5', 'gq', [{ type: 'text', text: 'after queued' }]),

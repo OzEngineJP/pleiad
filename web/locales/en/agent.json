@@ -551,6 +551,8 @@
     "failed": "Could not read the usage."
   },
   "antigravity": {
+    "delegationDelivery": "To delegate through Pleiad in Antigravity, use ply_agents' ply_delegate instead of the native invoke_subagent. Call the exposed mcp_<server>_ply_delegate directly, or use call_mcp_tool with its exposed ToolName (for example, ply_delegate) and the delegation arguments in Arguments. Pleiad tasks appear in the parent conversation and the work list.",
+    "controlDelivery": "To manage conversation ToDos in Antigravity, call ply_control's ply_control_call_op directly, or use call_mcp_tool with its exposed ToolName (for example, ply_control_call_op) and { \"op\": \"todos.list\" } in Arguments. Use ply_control_list_ops to discover operations.",
     "description": "An agent that Pleiad created for this conversation. It receives the instructions, Skills and external MCP servers that Pleiad manages from ply_context",
     "heading": "# Pleiad context",
     "note": "Pleiad created this agent definition in {{home}}. That directory is not part of the user's project: do not read, list or modify files there. The project workspace is {{cwd}}."
@@ -703,6 +705,34 @@
     "required": "required"
   },
   "ops": {
+    "todoLists": {
+      "catalog": {"summary": "List standalone to-do lists"},
+      "create": {"summary": "Create a standalone to-do list", "name": "Name of the new to-do list (1–80 characters)."},
+      "list": {"summary": "Read the items in a standalone to-do list", "listId": "Id of the to-do list to read. Find it in todoLists.catalog."},
+      "add": {"summary": "Add items to a standalone to-do list", "listId": "Id of the to-do list to add items to.", "items": "Array of items to add. Set text for each item."},
+      "update": {"summary": "Update items in a standalone to-do list", "listId": "Id of the to-do list whose items to update.", "items": "Array of items to update. Set the id and only the fields to change for each item."},
+      "remove": {"summary": "Remove items from a standalone to-do list", "listId": "Id of the to-do list to remove items from."},
+      "checkLinks": {"summary": "Check whether the files and folders linked from an item in a standalone to-do list still exist", "listId": "Id of the to-do list containing the item."},
+      "ifRev": "The rev from todoLists.list. If the list changed since, the call is refused with TODO_CONFLICT."
+    },
+    "todoBoards": {
+      "targets": { "summary": "List workspaces where a Plus board can be created." },
+      "create": {
+        "summary": "Create a new board in Plus.",
+        "tenantId": "Destination organization ID",
+        "workspaceId": "Destination workspace ID",
+        "title": "Name of the new board"
+      },
+      "catalog": {"summary": "List available Plus boards"},
+      "read": {
+        "summary": "Read the columns and rows of a Plus board. Find the board ids in todoBoards.catalog.",
+        "tenantId": "Id of the tenant that contains the board.",
+        "workspaceId": "Id of the workspace that contains the board.",
+        "databaseId": "Id of the board's database.",
+        "viewId": "Id of the board's view.",
+        "offset": "Position of the first row to read. Defaults to 0. For the next page, pass nextOffset from the previous result."
+      }
+    },
     "plus": {
       "status": {
         "summary": "Pleiad Plus state (availability, signed-in, account, reachability). Never returns tokens, email, or uid.",
@@ -827,6 +857,14 @@
       "cliSetup": {
         "summary": "Return how to start pleiad mcp from an outside AI (the MCP config JSON and the claude mcp add command)."
       },
+      "cpuProfile": {
+        "summary": "Start a host CPU profile or check its result by profile ID. Sampling adds a small load to the host.",
+        "seconds": "Seconds to sample, from 1 to 300. Defaults to 60.",
+        "profileId": "Profile ID to check. Omit the duration when checking a result.",
+        "chooseInput": "Specify either the profile ID or the duration.",
+        "unknown": "No result is available for this profile ID.",
+        "busy": "A host CPU profile is already running."
+      },
       "reportSlow": {
         "summary": "Append client-side slow-command and submit-wait diagnostic entries to the server log.",
         "entries": "Diagnostic entries to append.",
@@ -844,6 +882,14 @@
         "waitMs": "Phase duration in milliseconds.",
         "waitFlag": "Boolean flag describing the wait path or state."
       }
+    },
+    "workspace": {
+      "fields": {"sessionId":"Conversation ID. Agents use their current conversation.","query":"Title text to match.","limit":"Maximum number of results.","pageId":"Page ID from workspace.search.","databaseId":"Database ID from workspace.search.","baseVersion":"Version returned by workspace.readPage.","blockId":"Block ID from workspace.readPage. Required for replaceText. Omit for appendParagraph.","change":"Change kind and literal text. Use appendParagraph or replaceText.","requestId":"Caller-generated UUID. Reuse only for an identical retry.","viewId":"Optional saved view ID.","filters":"Typed filters combined with AND. Property IDs and types come from workspace.queryDatabase.","sorts":"Sort keys in priority order.","offset":"Offset returned by the previous query.","title":"Task title.","values":"Values keyed by property ID. Use the types returned by workspace.queryDatabase."},
+      "search": { "summary": "Find pages by title in this conversation's workspace." },
+      "readPage": { "summary": "Read a page as Markdown with block IDs and a base version." },
+      "writePage": { "summary": "Append a paragraph or replace text in a page block using the base version and a request ID." },
+      "queryDatabase": { "summary": "Query a workspace database with typed filters, sorts, and paging." },
+      "createTask": { "summary": "Create one task in a workspace database with its task template and a request ID." }
     },
     "sessions": {
       "scheduleSend": { "summary": "Schedule a message in a conversation. When the time comes it joins the send queue like a normal send. A person decides this, so it needs approval.", "sessionId": "ID of the conversation to send to.", "prompt": "The message text.", "at": "When to send (Unix milliseconds or an ISO 8601 date and time).", "messageId": "Send ID (8–80 letters, digits or hyphens). A new one is made when omitted.", "attachments": "Attachments (path, name, MIME type).", "cwd": "Working directory.", "mode": "Approval mode.", "confirm": "Schedule a message in conversation {{session}} for {{at}}: {{prompt}}" },
@@ -1136,12 +1182,10 @@
       "MEMORY_NOT_FOUND": "Memory \"{{id}}\" was not found. Look it up with memory.list.",
       "MASKED": "{{path}} has a masked value (••••) that does not match what was read, so it cannot be restored. Write the value, or pass it back exactly as read.",
       "BOT_SEND_DISABLED": "This bot cannot send because sending to other conversations is turned off.",
-      "BOT_SEND_TARGET": "{{id}} is not a conversation this bot can send to. Check its send targets on the bot page.",
       "SEND_SELF": "You cannot send to your own conversation.",
       "DELETE_SELF": "You cannot delete your own conversation.",
       "SEND_TO_CHILD": "Conversation {{id}} is a child this conversation delegated to. Send further instructions with ply_task_send.",
       "SEND_TO_PARENT": "Conversation {{id}} is the one that delegated to this conversation. Your result reaches it automatically when you finish, so do not send to it.",
-      "RELAY_LIMIT": "Sends between conversations have continued {{max}} times, so no more can be sent. Ask the user whether to go on.",
       "SEND_RATE": "This conversation has sent more than {{max}} messages in {{minutes}} minutes. Wait a while, or ask the user.",
       "WAKE_CONVERSATION": "A reservation can only be made from a bot's own thread or DM conversation (you wake in that conversation).",
       "WAKE_TIME": "Choose a time between {{min}} minute(s) and {{maxDays}} days from now.",
@@ -1819,10 +1863,11 @@
       }
     },
     "channels": {
+      "nextActions": {"summary": "Get suggested next actions for a thread or direct message. Remove an accepted or dismissed suggestion from the list.", "channelId": "Channel ID.", "threadId": "Thread root post ID. Omit for the direct message feed.", "consumeId": "ID of the suggestion to accept or dismiss."},
       "organizeThreads": {"summary":"Change a channel's thread folders and order.","channelId":"Channel id.","action":"Change to make to the thread layout.","folderId":"Folder id, or root for the channel root.","name":"New folder name.","threadId":"Thread (root post) id.","beforeId":"Put the item before this id, or omit to place it last."},
       "list": {"summary": "List channels and DMs (with unread count, mentions of you and working threads; archived ones included)."},
       "get": {"summary": "Get one channel's definition (name, purpose, default folder, members, house rules).", "channelId": "Channel id."},
-      "read": {"summary": "Read the posts of a channel flow or one thread, newest first. Pass the previous nextBefore as before to read further back.", "channelId": "Channel id.", "threadId": "Id of the thread's root post. Omit for the channel flow.", "before": "Read the posts before this one (nextBefore of the previous result).", "limit": "Number of posts to return (default 50, max 100)."},
+      "read": {"summary": "Read the posts of a channel flow or one thread, newest first. Pass the previous nextBefore as before to read further back.", "channelId": "Channel id.", "threadId": "Id of the thread's root post. Omit for the channel flow.", "before": "Read the posts before this one (nextBefore of the previous result).", "limit": "Number of posts to return (default 50, max 100).", "channelFeed": "Set to true to leave archived thread roots out of the channel feed.", "feedThrough": "Oldest post id to include when refreshing the feed. Use null for the entire feed. Applies when channelFeed is true and before is omitted."},
       "search": {"summary": "Search channel posts by text (newest first).", "query": "Words to find (case and width insensitive).", "channelId": "Limit to this channel.", "limit": "Number of hits (default 20, max 50)."},
       "create": {"summary": "Create a channel.", "name": "Channel name (no leading #; unique among channels that are not archived).", "purpose": "What the channel is for.", "cwd": "Default working folder (absolute path). Needs approval when an AI sets it (it becomes the working place of bots without folders).", "members": "Ids of the member bots."},
       "update": {"summary": "Change a channel's name, purpose, working folder, members or house rules.", "channelId": "Channel id.", "name": "New name.", "purpose": "New purpose.", "cwd": "New working folder (absolute path; null to clear). Needs approval when an AI changes it (it becomes the working place of bots without folders).", "members": "Ids of the member bots (replaces the list).", "memo": "House rules (bots read them every time)."},
@@ -1863,7 +1908,7 @@
         "reason": "Why you are creating it (shown on the approval card)."
       },
       "update": {
-        "summary": "Change a bot's name, icon, persona, agent, model, effort, folders it may touch, or send-to-others settings. Adding folders or send targets, and an AI changing a persona (the bot's own included), need approval. The approval mode cannot be changed here.",
+        "summary": "Change a bot's name, icon, persona, agent, model, effort, folders it may touch, or send-to-others settings. Adding folders or turning on sending to other conversations, and an AI changing a persona (the bot's own included), need approval. The approval mode cannot be changed here.",
         "botId": "The bot id.",
         "name": "New name.",
         "icon": "A single emoji. Empty means unset (kept for compatibility; the UI only shows the colored face).",
@@ -1877,7 +1922,7 @@
         "folderPath": "Absolute path of the folder.",
         "folderAccess": "rw (can write; default) or ro (read only).",
         "sendToOthers": "Whether the bot may send messages to other conversations.",
-        "sendTargets": "All conversation ids the bot may send to (replaces the list).",
+        "sendTargets": "Deprecated. Accepted for compatibility and ignored.",
         "pulse": "Heartbeat settings (only the fields you pass change). on defaults to true. When an AI asks to turn it on or make it more frequent, it needs approval (the bot then acts by itself).",
         "pulseOn": "Turn the heartbeat on (true) or off (false).",
         "pulseEveryMin": "The default heartbeat interval in minutes (5-60, default 10).",
@@ -2008,7 +2053,7 @@
         "status": "State of a promise (open or done).",
         "tier": "Tier (same as write's tier). An AI changing the tier of a line a person wrote needs approval.",
         "workspace": "Workspace (same as write's workspace).",
-        "sources": "Grounds for changing the text (same as write's sources).",
+        "sources": "New grounds for changing the text (up to 8). Include at least one human quote; the server retains saved sources.",
         "confirm": "An AI is rewriting a memory that a person wrote."
       },
       "coreFit": {
@@ -2116,7 +2161,6 @@
       "related": "Memory related to this conversation:"
     },
     "reason": {
-      "durableSource": "Quote a person explicitly saying this should apply in the future.",
       "empty": "The text is empty.",
       "tooLong": "The text can be 300 characters at most.",
       "markup": "The text contains memory markup or tags.",

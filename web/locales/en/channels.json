@@ -1,4 +1,9 @@
 {
+  "nextActions": {
+    "action": "Ask {{name}} to {{action}}",
+    "more": "{{count}} more",
+    "described": "Suggested message for {{name}}. {{text}}"
+  },
   "botDelete": {
     "menu": "Delete bot…",
     "more": "Bot menu",
@@ -32,6 +37,9 @@
     "newChannel": "New channel",
     "newChannelPlaceholder": "Channel name (Enter to create)",
     "newBot": "New bot",
+    "addChannel": "Add channel",
+    "addBot": "Add bot",
+    "addRoutine": "Add routine",
     "loading": "Loading…",
     "botsEmpty": "No bots yet",
     "routinesEmpty": "No routines yet",
@@ -96,6 +104,8 @@
     "state": {
       "working": "Working",
       "thinking": "Thinking",
+      "botsThinking": "thinking",
+      "moreBots": "Also {{names}}",
       "writing": "Writing",
       "waiting": "Waiting for you",
       "done": "Done",
@@ -240,13 +250,7 @@
       "inputLabel": "Path of the folder to add (Enter to add)"
     },
     "send": {
-      "label": "Send to other chats",
-      "targets": "Conversations this bot can send to",
-      "shown": "Shown by you",
-      "created": "Created by this bot",
-      "manual": "Added in settings",
-      "remove": "Remove",
-      "removeLabel": "Remove {{title}} from send targets"
+      "label": "Send to other chats"
     },
     "fold": {
       "none": "None",

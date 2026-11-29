@@ -66,7 +66,7 @@ const B64U32_RX = /^[A-Za-z0-9_-]{43}$/;
 const TICKET_TYP = 'pleiad-ticket+jwt';
 const REAUTH_SECONDS = 300;
 
-export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid' } = {}) {
+export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', taskLink } = {}) {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = 'test-key-1';
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' };
@@ -198,8 +198,11 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid' }
       if (m) return r.handler(req, res, url, m);
     }
 
-    // キー無しの機能の中継の口（判定・書き起こし・読み上げ）。ID トークンを確かめ、state.proxy で試験が応答を決める
-    if (url.pathname.startsWith('/v1/proxy/') && req.method === 'POST') {
+    // ID トークンを確かめ、state.proxy で試験が応答を決める。
+    const isProxy = url.pathname.startsWith('/v1/proxy/') && req.method === 'POST';
+    const isBoard = (req.method === 'GET' && /^\/v1\/todo-boards(?:\/|$)/.test(url.pathname))
+      || (req.method === 'POST' && url.pathname === '/v1/todo-boards');
+    if (isProxy || isBoard) {
       if (!uidOf(req)) return json(res, 401, { error: { code: 'unauthenticated', message: 'no token' } });
       const custom = state.proxy[url.pathname];
       if (!custom) return json(res, 404, { error: { code: 'not_found', message: 'not configured' } });
@@ -276,6 +279,11 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid' }
       const next = state.rotateRefresh ? `rt-${++seq}` : rt;
       if (next !== rt) { refreshTokens.delete(rt); refreshTokens.set(next, entry); }
       return json(res, 200, { id_token: issueIdToken(entry.uid, { auth_time: entry.authTime }), refresh_token: next, expires_in: '3600' });
+    }
+    if (taskLink && req.method === 'POST' && url.pathname.startsWith('/v1/task-links/')) {
+      const { status, body } = await taskLink(url.pathname, uidOf(req), req.headers,
+        JSON.parse((await readBody(req)) || '{}'));
+      return json(res, status, body);
     }
     if (url.pathname === '/v1/account') {
       const uid = uidOf(req);
@@ -1023,4 +1031,65 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid' }
     route,
     close: () => new Promise(r => { try { server.closeAllConnections?.(); } catch {} server.close(() => r()); }),
   };
+}
+
+// Model tickets and the OpenAI-compatible stream use different credentials.
+export function installFakePlusModels(plus, { upstream, upstreamKey, runtime, desktopToken, model = 'fixture' }) {
+  const tickets = new Map();
+  const completions = [];
+  const issue = (res, body) => {
+    if (body.model !== model || body.purpose !== 'conversation') return err(res, 400, 'bad_request', 'model or purpose');
+    const ticket = crypto.randomUUID();
+    tickets.set(ticket, body.tenantId);
+    return json(res, 201, { ticket, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+  };
+  plus.route('GET', '/v1/models', (req, res) => req.headers.authorization
+    ? err(res, 400, 'bad_request', 'unexpected authentication')
+    : json(res, 200, { data: [{ id: model, name: 'Fixture model', reasoning_efforts: ['high'] }] }));
+  plus.route('GET', '/v1/tenants', (req, res) => req.headers.authorization === 'Bearer ' + desktopToken
+    ? json(res, 200, { tenants: [{ id: runtime.tenantId, kind: 'personal' }] })
+    : err(res, 401, 'unauthenticated', 'desktop identity'));
+  plus.route('POST', '/v1/model-tickets', async (req, res) => {
+    const body = JSON.parse(await readBody(req));
+    if (!desktopToken || req.headers.authorization !== 'Bearer ' + desktopToken || body.tenantId !== runtime.tenantId) {
+      return err(res, 401, 'unauthenticated', 'desktop identity');
+    }
+    return issue(res, body);
+  });
+  plus.route('POST', '/v1/cloud-runtime/model-tickets', async (req, res) => {
+    const body = JSON.parse(await readBody(req));
+    if (req.headers.authorization !== 'Bearer ' + runtime.token ||
+        body.tenantId !== runtime.tenantId || body.cloudHostId !== runtime.cloudHostId || body.generation !== runtime.generation) {
+      return err(res, 401, 'unauthenticated', 'runtime identity');
+    }
+    return issue(res, body);
+  });
+  plus.route('POST', '/v1/chat/completions', async (req, res) => {
+    const ticket = req.headers.authorization?.replace(/^Bearer /, '');
+    const tenantId = tickets.get(ticket);
+    tickets.delete(ticket);
+    const body = JSON.parse(await readBody(req));
+    if (!tenantId || req.headers['x-pleiad-tenant'] !== tenantId ||
+        req.headers['x-pleiad-model-purpose'] !== 'conversation' || !/^[0-9a-f-]{36}$/.test(req.headers['x-request-id'] ?? '') ||
+        body.model !== model || body.stream !== true || !Array.isArray(body.tools)) {
+      return err(res, 403, 'ticket_scope', 'model ticket scope');
+    }
+    completions.push({ ticket, id: req.headers['x-request-id'], body });
+    const abort = new AbortController();
+    res.once('close', () => abort.abort());
+    try {
+      const response = await fetch(upstream, {
+        method: 'POST', headers: { authorization: 'Bearer ' + upstreamKey, 'content-type': 'application/json' },
+        body: JSON.stringify(body), signal: abort.signal,
+      });
+      res.writeHead(response.status, { 'content-type': response.headers.get('content-type') ?? 'application/json' });
+      res.flushHeaders();
+      if (response.body) for await (const chunk of response.body) res.write(chunk);
+      res.end();
+    } catch {
+      if (res.headersSent || res.destroyed) res.destroy();
+      else err(res, 502, 'upstream_error', 'fixture unavailable');
+    }
+  });
+  return completions;
 }

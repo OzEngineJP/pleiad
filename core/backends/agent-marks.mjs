@@ -6,7 +6,7 @@
 //
 // 試験用の fake は、環境変数で印を切り替える（台本のため）ので、ここには置かず core/backends/fake.mjs が持つ。
 // 性質だけは AGENT_TRAITS.fake に置く（値は環境で変わらない）。
-import { covered, impossible, todo } from './capability-marks.mjs';
+import { CAPABILITY_KEYS, covered, impossible, todo } from './capability-marks.mjs';
 import { AGY_WAIT_SLICE_MS } from './computer-timing.mjs';
 import { definePerAgentMap } from './agents.mjs';
 
@@ -17,6 +17,35 @@ import { definePerAgentMap } from './agents.mjs';
  * #180: 内部呼出しと次の発言の候補）。
  */
 export const CAPABILITY_STATES = definePerAgentMap('CAPABILITY_STATES', {
+  'pleiad-agent': {
+    ...Object.fromEntries(CAPABILITY_KEYS.map(key => [key, impossible('Outside the current Pleiad Agent integration', 'design')])),
+    title: covered,
+    internalCall: 'ephemeral',
+    promptSuggestions: covered,
+    tag: covered,
+    fork: true,
+    forkMessage: true,
+    rewind: 'thread',
+    compact: true,
+    hooks: true,
+    visualize: true,
+    approvals: 'interactive',
+    mcpApproval: 'agent',
+    steer: true,
+    liveMode: true,
+    alwaysAllow: true,
+    hostTools: covered,
+    plyAgents: true,
+    plyInstructions: true,
+    plyControl: true,
+    plyShell: true,
+    nativeShellOff: impossible('The stdio integration uses the Pleiad shell and does not expose the native shell', 'design'),
+    nativeMcpOff: impossible('The stdio integration only loads MCP servers provided by Pleiad', 'design'),
+    compatEndpoints: true,
+    plyContext: 'turn',
+    browser: true,
+    computerUse: { images: 'inline', waitSliceMs: null },
+  },
   claude: {
     // server の compactConversation が /compact を発言として送る（compact() は持たない）
     compact: 'prompt',
@@ -305,5 +334,6 @@ export const AGENT_TRAITS = definePerAgentMap('AGENT_TRAITS', {
   opencode: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: true, secretsViaEnvFile: false },
   devin: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: true, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
   grok: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: true, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
+  'pleiad-agent': { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: false, secretsViaEnvFile: false },
   fake: { effortInModelId: false, instructionsAtStart: false, failureDiagnostics: false, promptDelivery: true, liveSecrets: true, secretsViaEnvFile: false },
 }, { extra: ['fake'] });

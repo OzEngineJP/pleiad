@@ -150,6 +150,20 @@ export default async function (t) {
     t.ok('作り直し: 元の種類（子）・元のタスク・内容が戻る', back.ok && (await fs.readFile(`${back.cwd}/draft.txt`, 'utf8')).trim() === 'draft' && back.entry.purpose === 'task' && back.entry.taskId === 'task-4', JSON.stringify(back));
     t.ok('作り直しは退避の ref だけ（ほかの ref は断る）', (await host.restore({ cwd: repo, ref: 'refs/heads/main' })).ok === false);
     await host.archive(back.entry.id);
+
+    // ---- 消せない子の作業場所: 掃除（終わったタスクの分と台帳全体の 2 つの段）が、失敗した直後のものを試し直さない
+    let removeCalls = 0;
+    const heldRows = [];
+    const heldHost = createWorktreeHost({ dataDir: `${scratch}/data-held`, store, turns: () => new Map(), tasks: () => heldRows,
+      worktreeOptions: { graceMs: 0, retryMs: [], remove: async () => { removeCalls++; return { ok: false, busy: true, error: 'probe: EPERM' }; } } });
+    const stuck = await heldHost.createForTask({ cwd: repo, owner: 'owner', taskId: 'task-held' });
+    heldRows.push({ taskId: 'task-held', status: 'completed', cwd: stuck.cwd, sessionId: 'child-held', pendingMessages: 0 });
+    await heldHost.sweep();
+    const afterFirst = removeCalls;
+    await heldHost.sweep();
+    t.ok('消せなかった子の作業場所は、1 回の掃除で 1 度だけ試し、続く掃除では間を空ける', afterFirst === 1 && removeCalls === 1, JSON.stringify({ afterFirst, removeCalls }));
+    await fs.rm(stuck.entry.path, { recursive: true, force: true }).catch(() => {});
+    sh(repo, 'worktree', 'prune');
   } finally {
     await fs.rm(`${scratch}/repo.pleiad`, { recursive: true, force: true }).catch(() => {});
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});

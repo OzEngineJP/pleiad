@@ -225,7 +225,7 @@ export function extractMessages(raw) {
     if (!m || m.kind || m.internalTaskNotice) return;
     if (m.role !== "user" && m.role !== "assistant") return;
     const text = typeof m.text === "string" && m.text.trim() ? m.text : "";
-    const tool = m.role === "assistant" ? toolInputText(m.toolCalls) : "";
+    const tool = m.role === "assistant" ? m.searchToolInput ?? toolInputText(m.toolCalls) : "";
     if (!text && !tool) return;
     const entry = { uuid: String(m.uuid ?? ""), index, role: m.role, at: m.at ?? null, text, folded: "" };
     if (text) { const f = fold(text); entry.folded = f === text ? text : f; }
@@ -414,11 +414,16 @@ const byIndex = (a, b) => a.index - b.index;
  * @param {number} [deps.retryFailedMs] 読めなかった会話をもう一度読むまでの間
  * @param {() => number} [deps.now]
  */
-export function createSessionSearch({ listSessions, readStored = async () => null, readFull, file = ":memory:", concurrency = 2,
+export function createSessionSearch({ listSessions, readStored = async () => null, readFull, file = ":memory:", concurrency = 2, yieldBeforeWrite = false,
   staleWaitMs = 1500, rereadCooldownMs = 2000, retryFailedMs = 60_000, now = Date.now, onError = () => {} }) {
   const failed = new Map();     // id -> 失敗した時刻
   const absent = new Map();     // id -> 一覧に無かった回数
-  const waiting = [];           // 読み込みの待ち { id, full }（先頭から読む）
+  const waiting = new Map();    // id -> 読み込みの指定
+  const priority = new Map();   // 検索対象を先に読む
+  const foreground = new Map(); // 開いている会話やターン終了時の更新
+  const queues = [foreground, priority, waiting];
+  const deleted = new Set();
+  const invalidated = new Set();
   const inflight = new Map();   // id -> Promise（読んでいる最中）
   let rows = [];                // 最後に見た一覧
   let updatedAt = null;
@@ -429,18 +434,29 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   const idleWaiters = [];
 
   const open = () => (index ??= openSearchIndex({ file }));
-  const settleIdle = () => { if (!running && !waiting.length) for (const f of idleWaiters.splice(0)) f(); };
+  const queued = id => queues.some(queue => queue.has(id));
+  const hasWork = () => queues.some(queue => queue.size);
+  const settleIdle = () => { if (!running && !hasWork()) for (const f of idleWaiters.splice(0)) f(); };
   /** 呼び出し側（ingest・outline・status・remove）を、索引の不具合で巻き込まない */
   const safe = (id, fn, fallback) => { try { return fn(); } catch (e) { onError(id, e); return fallback; } };
 
-  function put(id, raw, sig) {
-    const { sigs, write } = open();
+  function isCurrent(id, sig) {
+    if (deleted.has(id) || stopped) return false;
+    const { sigs } = open();
     const prev = sigs.get(id);
-    if (prev !== undefined && prev > sig) return false;   // もっと新しい読み込みが入っている（遅れて届いた読み込みで巻き戻さない）
-    write(id, sig, extractMessages(raw), extractShellCommands(raw));
+    return prev === undefined || prev <= sig;
+  }
+
+  function written(id) {
     failed.delete(id);
     updatedAt = now();
     return true;
+  }
+
+  function put(id, raw, sig) {
+    if (!isCurrent(id, sig)) return false;
+    open().write(id, sig, extractMessages(raw), extractShellCommands(raw));
+    return written(id);
   }
 
   async function load(id, full) {
@@ -448,18 +464,29 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     let raw = null;
     if (!full && !open().sigs.has(id)) raw = await readStored(id);
     raw ??= await readFull(id);
-    put(id, raw, sig);
+    const current = () => !invalidated.has(id) && !queued(id) && isCurrent(id, sig);
+    if (yieldBeforeWrite) {
+      await new Promise(resolve => setImmediate(resolve));
+      if (current() && await open().writeAsync(id, sig, extractMessages(raw), extractShellCommands(raw), current)) written(id);
+    } else if (current()) put(id, raw, sig);
   }
 
   function pump() {
-    while (!stopped && running < concurrency && waiting.length) {
-      const { id, full } = waiting.shift();
-      if (inflight.has(id)) continue;
+    while (!stopped && running < concurrency && hasWork()) {
+      let id;
+      for (const queue of queues) {
+        id = queue.keys().find((key) => !inflight.has(key));
+        if (id !== undefined) break;
+      }
+      if (id === undefined) break;
+      const full = queues.find(queue => queue.has(id)).get(id);
+      for (const queue of queues) queue.delete(id);
       running++;
       const p = (async () => {
         try { await load(id, full); }
         catch (e) { failed.set(id, now()); onError(id, e); }
       })().finally(() => {
+        invalidated.delete(id);
         inflight.delete(id); running--;
         // 事を一度ほどいて、JSON を解く間に止まっていた入出力を通す
         setImmediate(() => { pump(); settleIdle(); });
@@ -470,19 +497,17 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   }
 
   /** 読み込みを頼む。読んでいる最中・待ちの中のものは重ねない。front は待ちの先頭へ（探されている会話） */
-  function request(id, { full = false, front = false } = {}) {
-    if (stopped || inflight.has(id)) return;
-    const at = waiting.findIndex((w) => w.id === id);
-    if (at >= 0) {
-      if (full) waiting[at].full = true;
-      if (front && at > 0) waiting.unshift(...waiting.splice(at, 1));
-    } else if (front) waiting.unshift({ id, full });
-    else waiting.push({ id, full });
+  function request(id, { full = false, front = false, again = false } = {}) {
+    if (stopped || deleted.has(id) || (!again && inflight.has(id))) return;
+    const queue = again || foreground.has(id) ? foreground : front || priority.has(id) ? priority : waiting;
+    full ||= queues.some(pending => pending.get(id));
+    for (const pending of queues) pending.delete(id);
+    queue.set(id, full);
     pump();
   }
 
   const settled = (id) => new Promise((resolve) => {
-    const tick = () => (inflight.has(id) || waiting.some((w) => w.id === id) ? setTimeout(tick, 15) : resolve());
+    const tick = () => (inflight.has(id) || queued(id) ? setTimeout(tick, 15) : resolve());
     tick();
   });
 
@@ -496,15 +521,15 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     for (const id of [...open().sigs.keys(), ...failed.keys()]) {
       if (live.has(id)) { absent.delete(id); continue; }
       const n = (absent.get(id) ?? 0) + 1;
-      if (n >= ABSENT_LISTINGS) { absent.delete(id); failed.delete(id); remove(id); } else absent.set(id, n);
+      if (n >= ABSENT_LISTINGS) { absent.delete(id); failed.delete(id); remove(id, false); } else absent.set(id, n);
     }
     return rows;
   }
 
   const isMissing = (row) => !open().sigs.has(row.id) && !(failed.has(row.id) && now() - failed.get(row.id) < retryFailedMs);
-  const isStale = (row) => {
+  const isStale = (row, cooldown = rereadCooldownMs) => {
     const sig = open().sigs.get(row.id);
-    return sig !== undefined && Number.isFinite(row.lastModified) && row.lastModified > sig && now() - sig >= rereadCooldownMs;
+    return sig !== undefined && Number.isFinite(row.lastModified) && row.lastModified > sig && now() - sig >= cooldown;
   };
 
   /** 一覧を読み、まだ索引に無い会話・索引より新しい会話を新しい順に裏で読み込む（起動後に 1 回。何度呼んでもよい） */
@@ -513,7 +538,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
       const list = await refreshRows();
       for (const row of [...list].sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0))) {
         if (isMissing(row)) request(row.id);
-        else if (isStale(row)) request(row.id, { full: true });
+        else if (isStale(row, 0)) request(row.id, { full: true });
       }
     })();
     return starting;
@@ -531,14 +556,16 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   /** この会話を全部読み直す（ターンの終わり）。待たずに返る */
   function refresh(id) {
     if (stopped || !id) return;
-    request(id, { full: true });
+    request(id, { full: true, front: true, again: true });
+    return settled(id);
   }
 
   /** 会話の行を消す（会話の削除）。読み込みの待ちからも外す */
-  function remove(id) {
+  function remove(id, permanent = true) {
     if (!id) return;
-    const at = waiting.findIndex((w) => w.id === id);
-    if (at >= 0) waiting.splice(at, 1);
+    if (permanent) deleted.add(id);
+    if (inflight.has(id)) invalidated.add(id);
+    for (const queue of queues) queue.delete(id);
     failed.delete(id);
     absent.delete(id);
     safe(id, () => open().remove(id));
@@ -576,13 +603,12 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
     const first = !starting;
     await start();
     const list = first ? rows : await refreshRows();
-    const scope = list.filter((r) => passesFilters(r, f));
+    const scope = list.filter((r) => !deleted.has(r.id) && passesFilters(r, f));
 
     // 探されている会話を先に読む。索引より新しい会話は少しだけ待って読み直す
     const pendingReads = [];
-    // 先頭へ積むので古い順に頼む（新しい会話が先に読まれる）
-    const oldestFirst = [...scope].sort((a, b) => (a.lastModified ?? 0) - (b.lastModified ?? 0));
-    for (const row of oldestFirst) {
+    const newestFirst = [...scope].sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0));
+    for (const row of newestFirst) {
       if (isMissing(row)) request(row.id, { front: true });
       else if (isStale(row)) { request(row.id, { full: true, front: true }); pendingReads.push(settled(row.id)); }
     }
@@ -619,7 +645,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
       if (!m) continue;
       found.push({ row, m, score: relevanceScore({ ...m, lastModified: row.lastModified }, t) });
     }
-    const partial = scope.some((r) => isMissing(r) || isStale(r));
+    const partial = scope.some((r) => isMissing(r) || isStale(r) || inflight.has(r.id) || queued(r.id));
     const recent = (a, b) => (b.row.lastModified ?? 0) - (a.row.lastModified ?? 0) || (a.row.id < b.row.id ? -1 : 1);
     found.sort(q.sort === "recent" || !q.terms.length ? recent : (a, b) => b.score - a.score || recent(a, b));
 
@@ -657,12 +683,12 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   }
 
   /** 裏の読み込みが全部終わるまで待つ（tests と計測用） */
-  const idle = () => new Promise((resolve) => { if (!running && !waiting.length) resolve(); else idleWaiters.push(resolve); });
+  const idle = () => new Promise((resolve) => { idleWaiters.push(resolve); settleIdle(); });
 
   /** 止める。読んでいる最中のものが終わってから索引を閉じる */
   function stop() {
     stopped = true;
-    waiting.length = 0;
+    for (const queue of queues) queue.clear();
     settleIdle();
     idle().then(() => { index?.close(); });
   }
@@ -672,6 +698,7 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
    * まだ索引に無い会話は null を返し、裏で読み込みを頼む（読めたら次に引いたときに出る）
    */
   function outline(id) {
+    if (deleted.has(id)) return null;
     return safe(id, () => {
       if (!open().sigs.has(id)) { if (!failed.has(id)) request(id); return null; }
       return open().outline(id);
@@ -685,7 +712,8 @@ export function createSessionSearch({ listSessions, readStored = async () => nul
   async function sentMessages({ rows: given, first = null, shell = false, limit = 100, textMax = 20_000 }) {
     await start();
     const { sigs, sentRows } = open();
-    const ids = given.map((r) => r.id);
+    const ids = given.map((r) => r.id).filter((id) => !deleted.has(id));
+    if (deleted.has(first)) first = null;
     for (const id of ids) if (!sigs.has(id) && !failed.has(id)) request(id, { front: id === first });
     if (first && !sigs.has(first)) {
       let timer;

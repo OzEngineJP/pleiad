@@ -53,7 +53,7 @@
 .post-name{font-weight:600;color:var(--ink)}
 .post-head .row-be{margin-left:-2px}
 .post-kind,.post-edited{font-size:var(--fs-xs);color:var(--ink-weak)}
-.post-when{font:var(--fs-xs) var(--font-mono);color:var(--ink-weak);opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
+.post-when{font:var(--fs-xs) var(--font);color:var(--ink-weak);opacity:0;transition:opacity var(--dur-fast) var(--ease-out);font-variant-numeric:tabular-nums}
 .post:hover .post-when,.post:focus-within .post-when{opacity:1}
 @media (hover:none){.post-when{opacity:1}}
 .post-body{overflow-wrap:anywhere;line-height:1.6;font-size:var(--fs)}
@@ -63,15 +63,21 @@
 .post-deleted{color:var(--ink-weak);font-style:italic}
 .post.deleted .post-av{opacity:.5}
 /* bot のターンの投稿・ルーティンの実行の根の状態（回る弧・◆・✕）。緑の ✓ で成功と見せない */
-.post-state{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:var(--fs-xs);color:var(--ink-weak)}
+/* 行の高さを 16px に決め、弧（14px）・顔（16px）・字・点を同じ中心線にそろえる */
+.post-state{display:flex;align-items:center;gap:6px;min-height:16px;margin-top:2px;font-size:var(--fs-xs);line-height:16px;color:var(--ink-weak)}
 .post-state.waiting .post-state-mark{color:var(--ink-mark)}
 .post-state.waiting .post-state-text{color:var(--ink-mark)}
 .post-state.failed .post-state-text,.post-state.checking .post-state-text{color:var(--ink-strong);font-weight:700}
 .post-state-mark{font-size:10px;line-height:1}
-/* 作業中の「考えている · 12 秒」。経過は等幅の数字で、増えても行が揺れない。中断は四角（入力欄の ■ と同じ形） */
+/* 作業中の「<顔> が考えている · 12 秒」。経過は UI の字のまま数字の幅をそろえる（tabular-nums）。中断は四角（入力欄の ■ と同じ形）。
+   区切りの「·」は字の高さが字形ごとに違うので、字を見せずに 3px の丸を中心線に置く（写しと読み上げには「·」が残る） */
 .post-state.working .post-state-text{color:var(--ink)}
-.post-state-dot{opacity:.6}
-.post-state-clock{font-family:var(--font-mono);font-size:11px;font-variant-numeric:tabular-nums}
+.post-state-dot{flex:none;width:3px;height:3px;border-radius:50%;background:currentColor;font-size:0;opacity:.6}
+.post-state-clock{font-variant-numeric:tabular-nums}
+/* 返事を書き出す前の bot の顔。少し重ね（後ろの顔の左に地の色の縁）、3 つを超えた分は「+N」 */
+.post-state-faces{flex:none;display:inline-flex;align-items:center}
+.post-state-face+.post-state-face{margin-left:-3px;filter:drop-shadow(-1.5px 0 0 var(--surface-paper))}
+.post-state-more{display:inline-grid;place-items:center;min-width:16px;height:16px;margin-left:2px;padding:0 4px;border-radius:var(--r-pill);background:var(--surface-3);color:var(--ink-weak);font-size:10px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}
 .post-state-sq,.th-sys-sq{flex:none;width:10px;height:10px;border-radius:2px;background:currentColor}
 /* 返事のない失敗: 「✕ 失敗」の右に理由を 1 行（長ければ省く。全文は title）と、その下に［やり直す］ */
 .post-state-reason{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-weak)}
@@ -84,7 +90,7 @@
   transition:background-color var(--dur-fast) var(--ease-out)}
 .react-pill:hover{background:var(--surface-3)!important}
 .react-pill.mine{background:var(--surface-3)}
-.react-n{font:var(--fs-xs) var(--font-mono);color:var(--ink-weak)}
+.react-n{font:var(--fs-xs) var(--font);color:var(--ink-weak);font-variant-numeric:tabular-nums}
 .react-pill.mine .react-n{color:var(--ink-blue);font-weight:700}
 .react-add{background:transparent;width:24px;height:24px;border-radius:var(--r-pill);display:inline-grid;place-items:center;color:var(--ink-weak);opacity:0;cursor:pointer;
   transition:opacity var(--dur-fast) var(--ease-out),background-color var(--dur-fast) var(--ease-out)}
@@ -148,6 +154,23 @@
 .ch-input.md-atom-sel{caret-color:transparent}
 .ch-input[aria-disabled=true]{cursor:not-allowed}
 .ch-input[data-empty=true]::before{content:attr(placeholder);position:absolute;left:12px;top:9px;right:12px;color:var(--ink-weak);pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-next-actions{min-width:0;margin:0 0 4px;padding-inline:8px;font-size:var(--fs-sm)}
+.ch-next-line{display:flex;align-items:center;gap:12px;min-width:0}
+.ch-next-actions button{display:flex;align-items:center;gap:6px;min-width:0;min-height:28px;padding:2px 4px;border:0;background:none;color:var(--ink-strong);font:inherit;text-align:start;cursor:pointer}
+.ch-next-actions [hidden]{display:none}
+.ch-next-actions button:focus-visible{outline:2px solid var(--line-blue);outline-offset:-1px;border-radius:var(--r-s)}
+.ch-next-actions button:hover .ch-next-text{text-decoration:underline}
+.ch-next-actions button svg.i,.ch-next-bot{width:16px;height:16px;flex:none}
+.ch-next-primary > svg.i{color:var(--ink-blue)}
+.ch-next-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-next-actions .ch-next-more{flex:none;color:var(--ink-weak);white-space:nowrap}
+.ch-next-more[aria-expanded=true] svg{transform:rotate(180deg)}
+.ch-next-choices{padding-inline-start:4px}
+.ch-next-choice{max-width:100%}
+.ch-next-actions + .ch-box{position:relative}
+.ch-input[data-ghost][data-empty=true]::before{content:none}
+body.channels #cbox .recall-open{display:none}
+@media (pointer:coarse){.ch-next-actions button{min-height:36px}}
 .ch-input strong{color:var(--ink-strong);font-weight:650}
 .ch-input code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;font:.92em var(--font-mono)}
 .ch-input a.md-link{color:var(--ink-blue);text-decoration:underline;cursor:text}
@@ -251,6 +274,7 @@
 /* 指で使う画面は、入力欄の字を 16px 以上に（iOS は 16px 未満の欄に触れると画面を拡大する）。行間は Chats の #prompt と同じ */
 @media (pointer:coarse){
   .ch-input{font-size:max(16px,1em) !important;line-height:1.5}
+  .ch-box .composer-ghost{font-size:max(16px,1em);line-height:1.5}
 }
 @media (max-width:700px){
   .ch-log{padding:2px 18px 10px 24px}

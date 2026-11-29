@@ -785,14 +785,30 @@ async function readSubagentEntriesNow(sessionId, agentId, key, { limit }) {
 }
 
 // パスは cwd から組み立てず projects の下で探す。SDK の選別は sessionStore に解析済みの行を渡す。
-const readSessionTranscript = createTranscriptReader({
+const transcriptSource = {
   projects: () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'),
   selectMessages: async (sessionId, entries) => (await loadClaudeSdk()).getSessionMessages(sessionId, {
     sessionStore: { load: async () => entries, append: async () => { throw new Error('Read-only transcript'); } },
   }),
+};
+const readSessionTranscript = createTranscriptReader({
+  ...transcriptSource,
   onUnreadable: () => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-unreadable', detectedVersion: null }),
   onSlimLeak: (version) => recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-slim-leak', detectedVersion: version }),
 });
+
+export function createClaudeSearchReader() {
+  const read = createTranscriptReader({ ...transcriptSource, verifyAppend: true });
+  return (id, options) => readClaudeMessages(id, options, read);
+}
+
+async function readClaudeMessages(id, options, read, report = false) {
+  const snapshot = await read(id, options?.timing);
+  const entries = snapshot?.entries ? structuredClone(snapshot.entries) : await loadClaudeSdk().then(api => api.getSessionMessages(id)).catch(() => []);
+  if (report && snapshot?.invalidQueued) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-shape', detectedVersion: snapshot.version });
+  const { rows = [], followUps = null, marks = null } = snapshot ?? {};
+  return classifySystemMessages(transcriptToMessages(mergeQueuedCommands(entries, rows), { ...options, followUps }), marks);
+}
 
 /**
  * ターン開始時点の使用量の累計（transcript の最後の cost-state）。result の累計から引いてターンの分にする（claude-cost-state.mjs）。
@@ -1632,10 +1648,12 @@ export const backend = {
   // ---- セッション管理 -----------------------------------------------------
 
   // SDK を取っていないうちは空（読めないことで起動・一覧を止めない。取った後の一覧で出る）
-  async listSessions({ limit = 100 } = {}) {
-    const api = await loadClaudeSdk().catch((err) => { if (isClaudeSdkMissing(err)) return null; throw err; });
+  // SDK は読めないディレクトリや会話を一覧から黙って落とすため、欠落を削除の根拠にできない。
+  async listSessions({ limit = 100, strict = false } = {}) {
+    const api = await loadClaudeSdk().catch((err) => { if (!strict && isClaudeSdkMissing(err)) return null; throw err; });
     if (!api) return [];
     const rows = await api.listSessions({ limit });
+    if (strict && (!Array.isArray(rows) || rows.some(row => !row?.sessionId))) throw new Error('Incomplete Claude session list');
     return rows.map(toRow).filter(Boolean);
   },
 
@@ -1648,14 +1666,8 @@ export const backend = {
     }
   },
 
-  async getMessages(sessionId, options) {
-    const snapshot = await readSessionTranscript(sessionId, options?.timing);
-    // 見つからない・読めないときは、SDK の従来の探索へ落とす。
-    const entries = snapshot?.entries ? structuredClone(snapshot.entries) : await loadClaudeSdk().then(api => api.getSessionMessages(sessionId)).catch(() => []);
-    if (snapshot?.invalidQueued) await recordBackendShapeMismatch({ dataDir: store.dataDir, backend: 'claude', kind: 'transcript-shape', detectedVersion: snapshot.version });
-    const { rows = [], followUps = null, marks = null } = snapshot ?? {};
-    return classifySystemMessages(transcriptToMessages(mergeQueuedCommands(entries, rows), { ...options, followUps }), marks);
-  },
+  searchTranscript: 'claude',
+  getMessages: (sessionId, options) => readClaudeMessages(sessionId, options, readSessionTranscript, true),
 
   async getCompactions(sessionId) {
     const snapshot = await readSessionTranscript(sessionId);

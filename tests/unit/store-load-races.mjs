@@ -13,7 +13,7 @@ export const name = 'store-load-races';
 export const title = '起動の読み込みと書き込みの競合（ルーティン・bot）: 読み込みの途中の作成が消えない／agy の控えは rename の EPERM を再試行して残す';
 
 const routine = (id, extra = {}) => ({ id, name: id, botId: 'b_1', channelId: 'c_1', prompt: 'まとめて', trigger: { kind: 'cron', expr: '* * * * *' }, createdAt: 1, ...extra });
-const bot = (id, name) => ({ id, name, icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true, sendTargets: [], createdAt: 1, updatedAt: 1 });
+const bot = (id, name) => ({ id, name, icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true, createdAt: 1, updatedAt: 1 });
 const idsOf = (list) => list.map((x) => x.id).sort().join();
 const fileIds = async (file, key) => idsOf(JSON.parse(await fs.readFile(file, 'utf8'))[key]);
 

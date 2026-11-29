@@ -1,5 +1,5 @@
 // 端末の main の側の橋（docs/remote.md §4.5、ADR 0146）。ローカルのサーバー（utilityProcess）から parentPort で届く
-// { type: 'remote-agent', id, action, … } を、ホストへの AI 用の線（agent-link.mjs。device.mjs が持つ）へ渡し、
+// { type: 'remote-agent', id, action, … } を、ホストへの共有の線の /agent ストリームへ渡し、
 // ホストの便りと線の状態を { type: 'remote-agent-event' | 'remote-agent-state' | 'remote-agent-hosts' } でサーバーへ返す。
 // デスクトップ版の main（desktop/remote-agent-bridge.cjs）とテスト（tests/lib/remote-agent-parent-port.mjs）が同じものを使う。
 //
@@ -42,6 +42,8 @@ export function createRemoteAgentService({ getDevice, post, log = () => {} }) {
       return {
         hostId: h.hostId, name: displayName(h), hostName: h.hostName ?? '',
         state: status?.state ?? 'offline', allowed: status?.allowed === true, view: status?.view === true, features: status?.features ?? null,
+        // 線が張り直し・ハンドシェイクの最中（委譲は送る直前に少し待つ。core/remote-delegation.mjs の findHost）
+        pending: d.agentPending?.(h.hostId) === true,
       };
     }));
   }
@@ -92,15 +94,20 @@ export function createRemoteAgentService({ getDevice, post, log = () => {} }) {
           return await withHosts(hosts => post({ type: 'remote-agent', id, ok: true, hosts }));
         }
         case 'request': {
-          const agent = d.agent(message.hostId);
-          if (!agent) throw new AgentError('OFFLINE', 'the host is not available');
-          listen(message.hostId, agent);
           const ac = new AbortController();
           aborts.set(id, ac);
           try {
+            // 線が張り直し・ハンドシェイクの最中なら少しだけ待つ（device.mjs の agentReady。ホストが居なければ待たない）。送るのは下の 1 回だけ
+            const agent = d.agentReady ? await d.agentReady(message.hostId, { signal: ac.signal }) : d.agent(message.hostId);
+            if (!agent) throw new AgentError('OFFLINE', 'the host is not available');
+            listen(message.hostId, agent);
             const result = await agent.request(String(message.op), message.args ?? {}, message.requester ?? null, { signal: ac.signal, ...(Number.isFinite(message.timeoutMs) ? { timeoutMs: message.timeoutMs } : {}) });
             return post({ type: 'remote-agent', id, ok: true, result });
           } finally { aborts.delete(id); }
+        }
+        case 'lines': {
+          // 読むだけ（張り直さない）。remote.status の agentLines（線の経路・状態・最後に変わった時刻・次の張り直し）
+          return post({ type: 'remote-agent', id, ok: true, result: d.agentLines?.() ?? [] });
         }
         case 'abort': { aborts.get(message.target)?.abort(); return; }
         case 'answer': {

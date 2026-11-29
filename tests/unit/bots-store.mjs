@@ -8,7 +8,7 @@ import { createBotStore, normalizeBot, normalizeFolders, nameProblem, iconProble
 export const name = 'bots-store';
 export const title = 'bot の定義の保存: 名前の一意・予約名・読めない bots.json は上書きしない・同時の作成の直列化・保存失敗の巻き戻し';
 
-const bot = (id, name, extra = {}) => ({ id, name, icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true, sendTargets: [],
+const bot = (id, name, extra = {}) => ({ id, name, icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default', folders: [], sendToOthers: true,
   dmChannelId: '', dmSessionId: null, createdAt: 1, updatedAt: 1, ...extra });
 const code = async (fn) => { try { await fn(); return null; } catch (e) { return e instanceof BotStoreError ? e.code : `other:${e?.message}`; } };
 
@@ -145,9 +145,9 @@ export default async function (t) {
 
     // ---- 整え方（古い・足りない欄・知らない欄）
     t.ok('id か name が無い行は捨てる', normalizeBot({ name: 'x' }) === null && normalizeBot({ id: 'b' }) === null && normalizeBot(null) === null);
-    const n = normalizeBot({ id: 'b_x', name: 'X', extra: 1, sendTargets: ['s', 's', 1, ''], folders: [{ path: '/a' }, '/a/', { path: '/b', access: 'ro' }] }, 5);
+    const n = normalizeBot({ id: 'b_x', name: 'X', extra: 1, sendTargets: ['s'], sendTargetSources: { s: 'shown' }, folders: [{ path: '/a' }, '/a/', { path: '/b', access: 'ro' }] }, 5);
     t.ok('足りない欄は既定・知らない欄は捨てる・sendToOthers の既定は true', n.icon === '' && n.persona === '' && n.sendToOthers === true && n.dmSessionId === null && n.createdAt === 5 && !('extra' in n));
-    t.ok('sendTargets は文字列だけ・重複なし', n.sendTargets.length === 1 && n.sendTargets[0] === 's');
+    t.ok('保存済みの宛先一覧と追加経緯は読み込み時に無視する', !('sendTargets' in n) && !('sendTargetSources' in n));
     t.ok('sendToOthers: false は保たれる', normalizeBot({ id: 'b', name: 'n', sendToOthers: false }).sendToOthers === false);
     t.ok('bot のアカウント（ADR 0224）: 無い・文字列でない古い行は \'\'（ログイン中）、id は保たれる',
       n.account === '' && normalizeBot({ id: 'b', name: 'n', account: 7 }).account === '' && normalizeBot({ id: 'b', name: 'n', account: 'acc-oz' }).account === 'acc-oz');

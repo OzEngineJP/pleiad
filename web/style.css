@@ -61,7 +61,9 @@ body{--side-w:292px;--side-col:var(--side-w);--rail-w:52px}
 body{margin:0;display:grid;grid-template-columns:var(--side-col) minmax(0,1fr);overflow:hidden;
   background:var(--surface-paper);color:var(--ink);
   font:var(--fs)/var(--lh) var(--font);font-variant-numeric:tabular-nums}
-code,kbd,.mono{font-family:var(--font-mono);font-size:var(--fs-s)}
+code,kbd,.mono{font-size:var(--fs-s)}
+code{font-family:var(--font-mono)}
+kbd,.mono{font-family:var(--font-mono)}
 :is(button,input,textarea){font:inherit;color:inherit;border:0}
 :is(button,input,textarea):focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
 a{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:2px}
@@ -69,6 +71,9 @@ a:hover{text-decoration-color:var(--line-blue)}
 /* アイコンは全部 16px・線幅 1.6・丸端。14px の本文に対して 1.5 は細く消え、2 は重い */
 svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
 [hidden]{display:none!important}
+html[data-remote-embedded] body{grid-template-columns:minmax(0,1fr)!important}
+html[data-remote-embedded] :is(#sidebar,.side-opener){display:none!important}
+html[data-remote-embedded] body>main{grid-column:1}
 
 /* ---- スクロールバー。溝は透明にして、乗っている面（白・脇のグレー・コード）をそのまま見せる。
    つまみは丸い棒。10px の幅に 2px の透明な縁を取り、見える太さは 6px。触れると一段濃くなる ---- */
@@ -185,7 +190,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .clist li.more{cursor:default;color:var(--ink-weak);font-size:var(--fs-meta);white-space:normal;font-family:var(--font)}
 /* 小さな札（モデルの「1M」）。面は中立の灰、字は弱い字。色で意味を付けない */
 .cbadge{display:inline-block;flex:none;margin-left:6px;padding:0 6px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--ink-weak);
-  font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:400;line-height:1.5;vertical-align:1px}
+  font-family:var(--font);font-size:var(--fs-xs);font-weight:400;line-height:1.5;vertical-align:1px}
 .cbadge[hidden]{display:none}
 /* 入力欄の中の右端に置く（字と重ならないよう、札があるときは右の余白を広げる） */
 .combo>.cbadge{position:absolute;right:12px;top:50%;transform:translateY(-50%);margin:0;pointer-events:none}
@@ -268,15 +273,25 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 /* 検索欄。消すボタンは欄の中の右端（語があるときだけ）。焦点の輪は欄全体に付く */
 .qbox{flex:1;min-width:0;display:flex;align-items:center;background:var(--surface-paper);border-radius:var(--r-pill)}
 .qbox:has(input:focus-visible){outline:2px solid var(--line-blue);outline-offset:1px}
-.qbox input{flex:1;min-width:0;background:transparent;border-radius:var(--r-pill);padding:6px 12px;font-size:var(--fs-s)}
+.qbox input{flex:1;min-width:0;background:transparent;border-radius:var(--r-pill);padding:6px 12px;font-size:var(--fs)}
 .qbox input:focus-visible{outline:none}
 .qbox input::placeholder{color:var(--ink-weak)}
 .qbox input::-webkit-search-cancel-button{display:none}
+.qbox #filterBtn{width:32px;height:32px;flex:none;border-radius:var(--r-pill)}
+.side-add-row{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;text-align:left;border-radius:var(--r-s);background:transparent;color:var(--ink);font-size:var(--fs);font-weight:400;cursor:pointer}
+.side-add-row > svg.i{width:20px;height:16px;flex:none;color:var(--ink-weak)}
+.side-add-row:hover,.side-add-row:focus-visible{background:var(--surface-hover)}
+#newSession{margin:4px 10px 0;flex:none}
+@media (pointer:coarse), (max-width:700px){
+  .qbox #filterBtn{width:44px;height:44px}
+  .side-add-row,.qbox input{font-size:16px}
+  .side-add-row{min-height:44px}
+}
 .qclear{flex:none;width:24px;height:24px;margin-right:3px;display:grid;place-items:center;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);cursor:pointer;padding:0}
 .qclear:hover{background:var(--surface-hover);color:var(--ink)}
 .qclear svg.i{width:12px;height:12px}
 /* 最近の検索（空の検索欄に入ったときの候補。5 件） */
-#recentPop{top:40px;left:12px;right:44px}
+#recentPop{top:40px;left:12px;right:12px}
 #recentPop .li svg.i{width:13px;height:13px;flex:none;color:var(--ink-weak)}
 #recentPop .li::before{display:none}
 #recentPop .li.kb{background:var(--surface-hover)}
@@ -290,14 +305,6 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 .fchip .x:hover{color:var(--ink)}
 .groups{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 10px 16px;display:flex;flex-direction:column;gap:2px}
 .grp-head{display:flex;align-items:center;gap:4px;padding:2px 4px 6px 2px;font-size:var(--fs-s);min-height:28px}
-/* 状態のアイコン。既定は無し。触れると空の枠が現れ、押すと選べる。状態は自由文字列なのでアイコンはラベルに紐付かず、
-   人間でも AI でも付けられる（sidecar に { [statusId]: { icon } } で持つ） */
-.grp-icon{width:22px;height:22px;flex:none;display:inline-grid;place-items:center;border-radius:var(--r-s);background:transparent;cursor:pointer;font-size:13px;color:var(--ink);line-height:1;padding:0}
-/* 既定はフォルダ。弱い色で置き、触れると本文色 */
-.grp-icon svg.i{color:var(--ink-weak);transition:color var(--dur-fast) var(--ease-out)}
-.grp-head:hover .grp-icon svg.i,.grp-icon:focus-visible svg.i{color:var(--ink)}
-/* 押せる。触れると薄い丸。右クリックの「アイコンを変える」からも同じ選択が開く */
-.grp-icon:hover,.grp-icon:focus-visible{background:var(--surface-hover);border-radius:50%}
 /* 落とせる先。掴んでいる間、上に来たグループの面が一段持ち上がる（線は引かない） */
 .grp{border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
 .grp.over{background:var(--surface-1)}
@@ -311,7 +318,7 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 .grp.collapsed > .rows{display:none}
 /* 行は見出しより一段右。所属が分かる */
 .rows{display:flex;flex-direction:column;gap:2px;padding-left:16px}
-.pending-new-top{flex:none}
+.pending-new-top{flex:none;padding-left:0}
 .row{border-radius:var(--r-m);padding:7px 10px;cursor:pointer;min-width:0;transition:background-color var(--dur-fast) var(--ease-out)}
 /* 画面の外の行はレイアウトと描画を省く。設定から戻る・脇を開くたびに数百行を組み直していた。高さは一度描いた値を覚える */
 #groups .row{content-visibility:auto;contain-intrinsic-size:auto 52px}
@@ -325,33 +332,8 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 /* fork で生まれた会話の印。題の前。グループから外しても状態を変えても消えない（§4.1） */
 .forkmark{width:12px;height:12px;flex:none;fill:none;stroke:var(--ink-weak);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-/* ==================== グループ（fork でつながった会話のまとまり、§4.1） ====================
-   見出しはフォルダの役目だけ。押すと開閉し、選択はしない（会話は中の行から開く）。
-   線は引かず、開いた器の面を一段沈めて「ひとつの箱」にする */
-.fam{border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
-.fam.open{background:var(--surface-2)}
-/* 外にある枝を落とせる先。掴んでいる間、面がさらに一段沈む（線は引かない） */
-.fam.over{background:var(--surface-3)}
-/* 畳んだ器の中に、今いる会話がある。行と同じ白へ持ち上げて場所を示す */
-.fam.here>.fam-head{background:var(--surface-paper)}
-/* 掴んでいる見出し。落とすとグループごと状態が変わる */
-.fam-head.dragging{background:var(--surface-paper);box-shadow:0 8px 28px var(--shadow);opacity:.9}
-.fam-head{display:flex;align-items:flex-start;gap:5px;width:100%;min-width:0;padding:7px 10px 7px 4px;
-  background:transparent;text-align:left;cursor:pointer;color:var(--ink);border-radius:var(--r-m);
-  transition:background-color var(--dur-fast) var(--ease-out)}
-.fam-head:hover{background:var(--surface-hover)}
-.fam.open>.fam-head:hover{background:var(--surface-3)}
 .fam-chev{width:10px;height:10px;flex:none;margin:5px 3px 0;fill:none;stroke:var(--ink-weak);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;
   transition:transform var(--dur-fast) var(--ease-out)}
-.fam-head[aria-expanded=true] .fam-chev{transform:rotate(90deg)}
-.fam-body{flex:1;min-width:0}
-.fam-name{display:flex;align-items:center;gap:5px;min-width:0;font-size:var(--fs-s);line-height:1.4}
-.fam-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fam-t:empty::before{content:var(--i18n-untitled,"");color:var(--ink-weak)}
-/* 畳んでいる間だけ出る要約。行の meta と同じ位置に印だけ（件数・枝の本数は出さない） */
-.fam-sum{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;font-size:var(--fs-xs);color:var(--ink-weak)}
-/* 器の中の行。グループの行と同じだけ字下げする */
-.fam-rows{display:flex;flex-direction:column;gap:2px;padding:0 4px 4px 16px}
 .row-meta{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:var(--fs-meta);color:var(--ink-weak);min-width:0}
 /* ---- 検索の結果（平らな listbox。web/side.mjs。docs/design-system.md §4.1「検索」） ---- */
 .groups.flat{gap:2px}
@@ -365,14 +347,14 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 .row.res.active{outline:2px solid var(--line-blue);outline-offset:-1px}
 .row.res .row-t{flex:1}
 /* 一致した発言の数の札（会話の中の検索の件数の札と同じ語彙） */
-.hitc{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);background:var(--surface-3);font:400 var(--fs-xs)/18px var(--font-mono);text-align:center;color:var(--ink)}
+.hitc{flex:none;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);background:var(--surface-3);font:400 var(--fs-xs)/18px var(--font);text-align:center;color:var(--ink);font-variant-numeric:tabular-nums}
 .row.sel .hitc{background:var(--surface-2)}
 .snip{margin-top:3px;font-size:var(--fs-s);line-height:1.5;color:var(--ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .snip .snip-who{font-size:var(--fs-xs);color:var(--ink-weak);margin-right:5px}
 .snip.tool{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink-weak)}
 .row-st{flex:none;white-space:nowrap}
 .row-from{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.row-when{font-family:var(--font-mono);flex:none}
+.row-when{font-family:var(--font);flex:none}
 .pending-row .row-t,.pending-row .row-cwd{color:var(--ink-weak)}
 .pending-delete{opacity:.55}
 .pending-status>:not(.pending-label){opacity:.55}
@@ -476,7 +458,7 @@ button.conn-lost:hover{color:var(--ink)}
    歯車を押すと、脇のセッション一覧が設定メニューに、会話が選んだページに入れ替わる。
    列の幅も面もそのままなので、切り替わったことは列の中身だけで分かる。モーダルは重ねない */
 .settings-menu,.settings-view,.back-chat{display:none}
-body.settings > #sidebar > :is(.side-face,.side-face-row,.search,.fchips,.filter-outside,.res-head,.groups,#authNeed),
+body.settings > #sidebar > :is(.side-face,.side-face-row,.search,.fchips,.filter-outside,.res-head,.groups,#authNeed,#newSession),
 body.settings #notifBell,body.settings #closeSidebar{display:none}
 /* 会話は場所も描いた状態も残したまま、設定のページで覆う（下の .settings-view）。display:none にすると筋のスクロール位置と
    入力欄の高さが失われる。visibility:hidden で伏せると、開閉のたびに会話の全要素のスタイルを計算し直して止まっていた。
@@ -561,8 +543,18 @@ body.side-moving > main{transition:border-radius var(--dur) var(--ease-out)}
 :root.desktop body > main{--paper-tl:var(--r-l);--paper-tr:0px;border-radius:var(--paper-tl) var(--paper-tr) 0 0}
 :root.desktop body:is(.file-preview-open,.file-preview-leaving) > main{--paper-tr:0px}
 /* 帯は脇と同じ面のまま。閉じても左の 52px にレールが残るので、帯・紙の角は開いているときと同じにする。
-   --bar-end は帯の右端の色。窓のボタンの地として client.mjs の paintTitleBar が読んで OS へ送る */
-.titlebar{--bar-end:var(--surface-0)}
+   --surface-bar-end は帯の右端の色。modal-title-bar.mjs が幕の色を重ねて OS に送る */
+.titlebar{--surface-bar-end:var(--surface-0)}
+.modal-title-colors{position:absolute;visibility:hidden;pointer-events:none;background-color:var(--surface-bar-end);color:var(--ink)}
+.modal-title-colors.animate{transition:background-color var(--dur) var(--ease-out),color var(--dur) var(--ease-out)}
+
+/* Keep the modal in the top layer while its veil fades. The desktop caption
+   reads the same interpolated background-color in modal-title-bar.mjs. */
+:root[data-modal-title-bar] dialog::backdrop{transition:background-color var(--dur) var(--ease-out)}
+dialog[data-veil-closing]::backdrop{background-color:transparent!important}
+@starting-style{
+  :root[data-modal-title-bar] dialog::backdrop{background-color:transparent!important}
+}
 :root.desktop #sidebar header{height:var(--bar-h);padding:0 8px 0 12px;-webkit-app-region:drag}
 /* 帯の中・帯に掛かる押せるものは no-drag にしないと押せない（P の印・レール・Plus の丸・見出しのボタン） */
 :root.desktop #sidebar :is(header button,.side-pm,.side-avb,.side-rail button){-webkit-app-region:no-drag}
@@ -587,7 +579,7 @@ body.side-moving > main{transition:border-radius var(--dur) var(--ease-out)}
    押すと接続の情報の面が上向きに開く。つながっていない間だけ、行の右に弱い字で状態を添える。
    畳んだレールでは ⇄ を設定の上に、700px 以下ではタイトルの下の行に「· ⇄ ホスト名」（.host-sub。モバイル版の殻と同じ置き方）。
    見分けはこの印と、OS の窓タイトル（Pleiad — リモート: ホスト名）・タスクバーの重ねアイコンで行う（desktop/remote-windows.cjs）。
-   帯の地と記号の色は、ローカルと同じく paintTitleBar が .titlebar の --bar-end と --ink を読んで OS へ送る */
+   帯の地と記号の色は、ローカルと同じく modal-title-bar.mjs が OS へ送る */
 .remote-badge,.remote-pop{display:none}
 /* 「⇄ リモート: ホスト名」の形（脇のいちばん下の行・モバイル版の殻の pill で共有。位置はそれぞれの規則が決める） */
 :root.remote .remote-badge{align-items:center;gap:6px;border:0;border-radius:var(--r-pill);background:transparent;
@@ -898,7 +890,6 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .att-list-handle{display:none}
 .att-list-head{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .att-list-head h3{margin:0;font-size:var(--fs-l);font-weight:600}
-.att-list-close{font-size:var(--fs-s);padding:3px 10px}
 .att-list-row{display:flex;align-items:flex-start;gap:12px;padding:10px 0;min-width:0}
 .att-list-thumb,.att-list-file{flex:none;width:48px;height:48px;border-radius:var(--r-s);background:var(--surface-1)}
 .att-list-thumb{object-fit:cover}
@@ -925,7 +916,6 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .cl-titles{min-width:0}
 .cl-head h3{margin:0;font-size:var(--fs-l);font-weight:600}
 .cl-sub{display:block;margin-top:2px;font-size:var(--fs-xs);color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cl-close{font-size:var(--fs-s);padding:3px 10px;flex:none}
 .cl-empty{margin:16px 0 4px;font-size:var(--fs-s);color:var(--ink-weak)}
 .cl-row{padding:10px 0;min-width:0}
 .cl-row+.cl-row{margin-top:2px}
@@ -1353,10 +1343,10 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .bgc-term{color:var(--ink)}
 .bgc-term svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .bgc-compat{color:var(--ink-weak);font-size:13px;line-height:1}
-.bgc-n{margin:0 0 1px 1px;font:600 10px/1 var(--font-mono);color:var(--ink-weak);font-variant-numeric:tabular-nums}
+.bgc-n{margin:0 0 1px 1px;font:600 10px/1 var(--font);color:var(--ink-weak);font-variant-numeric:tabular-nums}
 .bgc-wait{position:absolute;top:-1px;left:10px;width:9px;height:9px;color:var(--ink-mark)}
 .bgc-wait path{fill:currentColor;stroke:var(--surface-paper);stroke-width:2.2;paint-order:stroke}
-.bgc-more{padding:3px 4px;border-radius:var(--r-pill);background:var(--surface-3);font:600 10px/1 var(--font-mono);color:var(--ink-weak)}
+.bgc-more{padding:3px 4px;border-radius:var(--r-pill);background:var(--surface-3);font:600 10px/1 var(--font);color:var(--ink-weak);font-variant-numeric:tabular-nums}
 .bgc-done{display:inline-flex;align-items:center;gap:3px}
 .bgc-done svg.i{width:12px;height:12px}
 .bg-chip.enter{animation:bgc-chip-in var(--dur) var(--ease-out)}
@@ -1488,7 +1478,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* 送っている途中・失敗の札。名前・進み具合（%）・細い棒（左から右へ伸びる）と、右端の操作（キャンセル・再試行・外す） */
 .md-att-up{display:flex;align-items:center;gap:8px;position:relative;max-width:min(420px,100%);min-height:40px;padding:6px 4px 8px 12px;background:var(--surface-paper);border-radius:var(--r-m);font-size:var(--fs-term);line-height:1.5}
 .md-att-up-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
-.md-att-up-pct{flex:none;font-family:var(--font-mono);color:var(--ink-weak)}
+.md-att-up-pct{flex:none;font-family:var(--font);color:var(--ink-weak)}
 .md-att-up-err{flex:1 1 0;min-width:0;color:var(--ink-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .md-att-up-bar{position:absolute;left:12px;right:12px;bottom:3px;height:2px;border-radius:var(--r-pill);background:var(--surface-2);overflow:hidden}
 .md-att-up-bar::after{content:"";display:block;height:100%;width:var(--p,0%);background:var(--fill-primary);color:var(--on-fill);transition:width var(--dur-fast) linear}
@@ -1532,7 +1522,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .md-bar-btn{min-width:32px;height:28px;padding:0 8px;border-radius:var(--r-s);background:transparent;font-size:var(--fs-s);color:var(--ink);cursor:pointer}
 .md-bar-btn:hover{background:var(--surface-2)}
 .md-bar-btn[aria-pressed=true]{background:var(--surface-3)}
-.md-bar-b{font-weight:700}.md-bar-i{font-style:italic}.md-bar-c{font-family:var(--font-mono)}
+.md-bar-b{font-weight:700}.md-bar-i{font-style:italic}
 .md-bar-input{width:220px;max-width:60vw;height:28px;padding:0 8px;background:var(--surface-1);border-radius:var(--r-s);font-size:var(--fs-s)}
 /* 入力欄の待ち（web/composer-wait.mjs、design-system.md「入力欄の待ち」）。
    書けない待ち（会話を開いている・初めて接続するまで）は欄を readonly にし、箱に aria-busy。150ms を越えたら（data-wait）
@@ -1825,10 +1815,10 @@ button.prow:hover{background:var(--surface-hover)}
 .fu-lab{padding:8px 8px 4px;font-size:var(--fs-xs);color:var(--ink-weak);letter-spacing:.06em}
 .fu-tags{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:0 8px}
 .fu-tag{display:inline-flex;align-items:center;gap:2px;padding:2px 4px 2px 10px;border-radius:var(--r-pill);background:var(--surface-2);
-  font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink)}
+  font-size:var(--fs-xs);color:var(--ink)}
 .fu-tag button{padding:0 5px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);cursor:pointer;line-height:1.4}
 .fu-tag button:hover{background:var(--surface-3);color:var(--ink)}
-.fu-tagin{width:120px;padding:3px 6px;border-radius:var(--r-pill);background:transparent;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink)}
+.fu-tagin{width:120px;padding:3px 6px;border-radius:var(--r-pill);background:transparent;font-family:var(--font);font-size:var(--fs-xs);color:var(--ink)}
 .fu-tagin:focus{outline:none;background:var(--surface-1)}
 .fu-tagin::placeholder{color:var(--ink-weak)}
 .fu-warn{color:var(--ink-strong);font-weight:600}
@@ -1874,7 +1864,7 @@ button.prow:hover{background:var(--surface-hover)}
 .hf-row.sel{background:var(--surface-sel)}
 .hf-row svg.i{width:16px;height:16px;color:var(--ink-weak);flex:none}
 .hf-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hf-meta{flex:none;font:var(--fs-xs)/1 var(--font-mono);color:var(--ink-weak);white-space:nowrap}
+.hf-meta{flex:none;font:var(--fs-xs)/1 var(--font);color:var(--ink-weak);white-space:nowrap;font-variant-numeric:tabular-nums}
 .hf-ck{display:grid;place-items:center;flex:none;width:18px;height:18px;border-radius:6px;background:var(--surface-3);color:var(--ink-blue);font-size:var(--fs-s);font-weight:700} /* allow-blue: 選んだ印 */
 .hf-foot{display:flex;align-items:center;gap:8px;padding:8px 4px 2px}
 .hf-note{flex:1;min-width:0;font-size:var(--fs-s);color:var(--ink-weak)}
@@ -1921,6 +1911,7 @@ main.dropping #log{background:var(--surface-1)}
 #workDialog::backdrop{background:var(--surface-veil)}
 #workDialog>header{display:flex;align-items:center;gap:8px;padding:12px 14px 8px 18px;flex:none}
 #workDialog>header strong{font-size:var(--fs-s);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#workDialog>header [data-close]{flex:none}
 .work-count{flex:1;min-width:0;font-size:var(--fs-xs);color:var(--ink-weak)}
 .work-split{flex:1;display:flex;min-height:0}
 /* 右の欄をダイアログの中に載せている間（web/file-preview.mjs の mount。ADR 0315）。欄の部品はメインと同じで、置き場の幅だけがここで決まる。
@@ -2099,6 +2090,8 @@ main.dropping #log{background:var(--surface-1)}
 }
 @media (max-width:700px){
   #workDialog{width:100vw;height:100dvh;border-radius:0}
+  #workDialog>header{padding-right:8px}
+  #workDialog>header [data-close]{width:var(--hit);height:var(--hit)}
   .work-side,.work-list{width:100%}
   .work-split:not(.showing) .work-detail{display:none}
   .work-split.showing .work-side{display:none}
@@ -2259,10 +2252,10 @@ main.dropping #log{background:var(--surface-1)}
 .send-days button[aria-pressed=true]{background:var(--surface-sel);box-shadow:inset 0 0 0 1.5px var(--line-blue)}
 .send-days button small{color:var(--ink-weak);font-size:var(--fs-xs);margin-left:3px}
 .send-time{display:flex;gap:6px;align-items:center;margin-bottom:8px}
-.send-time input{flex:none;width:84px;background:var(--surface-1);border:0;border-radius:var(--r-pill);padding:5px 12px;font:13px var(--font-mono);color:var(--ink)}
+.send-time input{flex:none;width:84px;background:var(--surface-1);border:0;border-radius:var(--r-pill);padding:5px 12px;font:13px var(--font);color:var(--ink);font-variant-numeric:tabular-nums}
 .send-time input:focus{outline:none;background:var(--surface-2)}
 .send-steps{display:flex;gap:4px;flex-wrap:wrap;flex:1;min-width:0}
-.send-steps button{font:var(--fs-xs) var(--font-mono);padding:3px 8px;border-radius:var(--r-pill);color:var(--ink-weak);background:var(--surface-1)}
+.send-steps button{font:var(--fs-xs) var(--font);padding:3px 8px;border-radius:var(--r-pill);color:var(--ink-weak);background:var(--surface-1);font-variant-numeric:tabular-nums}
 .send-steps button:hover{color:var(--ink);background:var(--surface-2)}
 .send-sum{font-size:13px;color:var(--ink);margin:2px 0 4px;font-variant-numeric:tabular-nums}
 .send-sum.bad{color:var(--ink-weak)}
@@ -2302,25 +2295,23 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
    出すときは visible ではなく inherit（脇ごと隠れている間に「…」だけ見えて押せることがないように） */
 .more-btn{color:var(--ink-weak)}
 .row-more{width:22px;height:22px;margin:-3px -4px -3px auto;visibility:hidden}
-.row-more svg.i,.grp-more svg.i,.fam-more svg.i{width:14px;height:14px}
+.row-more svg.i,.grp-more svg.i{width:14px;height:14px}
 .row:hover .row-more,.row:focus-within .row-more,.row.sel .row-more,.row-more[aria-expanded=true]{visibility:inherit}
 .botsec-head:hover .row-more,.botsec-head.sel .row-more,.kbd:focus-within .botsec-head.is-active .row-more{visibility:inherit}
 @media (max-width:700px){.botsec-head .row-more{visibility:inherit}}
 .grp-more{width:26px;height:26px;visibility:hidden}
 .grp-head:hover .grp-more,.grp-head:focus-within .grp-more{visibility:inherit}
 .fam{position:relative}
-.fam-more{position:absolute;right:4px;top:3px;width:26px;height:26px;visibility:hidden}
-.fam>.fam-head{padding-right:32px}
-.fam:hover>.fam-more,.fam>.fam-head:focus-visible+.fam-more,.fam-more:focus-visible{visibility:inherit}
+
 #sessionMore,#workMore{display:none}
 
 /* ---- 入力の種類がタッチ（ホバーが無い・指で押す） ---- */
 @media (hover:none){
-  .row-more,.grp-more,.fam-more{visibility:inherit}   /* 脇が隠れている間は一緒に隠れる */
+  .row-more,.grp-more{visibility:inherit}   /* 脇が隠れている間は一緒に隠れる */
   .grp-add{opacity:1}   /* ホバーでしか見えなかった ＋ */
   #sessionMore:not([hidden]){display:inline-flex}
   /* 長押しは「…」と同じメニュー（web/long-press.mjs）。文字の選択と OS の吹き出しを出さない */
-  .row,.grp-head,.fam-head,.dir-card,.tree-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+  .row,.grp-head,.dir-card,.tree-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 }
 @media (pointer:coarse){
   /* 入力欄の字は 16px 以上。iOS は 16px 未満の欄に触れると画面を拡大する（--fs は 14px）。
@@ -2333,7 +2324,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .resume{min-height:36px}
   :is(#prompt,#thPrompt,#wkPrompt){line-height:1.5}
   .md-b{min-height:1.5em}
-  .row-more,.grp-more,.fam-more{min-width:32px;min-height:32px}
+  .row-more,.grp-more{min-width:32px;min-height:32px}
   .row{padding-top:9px;padding-bottom:9px}
   .pop .li{min-height:40px}
   .pop.menu{min-width:min(240px,calc(100vw - 16px))}
@@ -2392,7 +2383,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   #logFrame > #log{padding-bottom:calc(12px + var(--composer-h,0px))}
   /* デスクトップ版の紙の角: 脇は重なるだけなので、紙の左上は窓の縁に接する */
   :root.desktop body:not(.settings) > main{--paper-tl:0px}
-  :root.desktop body:not(.settings,.file-preview-open,.file-preview-leaving) > .titlebar{background:var(--surface-paper);--bar-end:var(--surface-paper)}
+  :root.desktop body:not(.settings,.file-preview-open,.file-preview-leaving) > .titlebar{background:var(--surface-paper);--surface-bar-end:var(--surface-paper)}
   /* 浮く面は画面の幅に収める */
   #filterPop{width:min(250px,calc(100% - 24px))}
   #iconPop{width:min(312px,calc(100vw - 16px))}
@@ -2599,12 +2590,13 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 
 
 /* 承認済み（2026-10-23）: 作業・メーターを入力欄の 8px 上の 1 段にする。待ち行は会話の筋の末尾（ADR 0265） */
-:is(#contextStrip,#thContextStrip){padding:0;margin-bottom:8px;min-height:28px;gap:8px}
-#contextStrip::before{content:"";flex:1}
+:is(#contextStrip,#thContextStrip,#chFeedContextStrip){padding:0;margin-bottom:8px;min-height:28px;gap:8px}
+:is(#contextStrip,#thContextStrip,#chFeedContextStrip)::before{content:"";flex:1}
 #contextStrip > .work-entry{order:1;margin-left:auto}
 #contextStrip > .context-meter-wrap{order:2;flex:none}
 #contextStrip > .context-strip-status{order:3}
 #contextStrip > .usage-chip{order:4;margin-left:0;flex:none}
+#thContextStrip > .usage-chip{order:1}
 /* 列が狭く、縮めた形でも入り切らないとき（compaction.css の .tight）だけ、札を縮めて中を切る */
 #contextStrip.tight > :is(.context-meter-wrap,.usage-chip){flex:0 1 auto;min-width:0}
 /* 子の会話のモーダルの入力欄の上の帯（ADR 0317）。メインの帯と同じ並び・寸法で、文脈の使用量（メニュー付き）・圧縮の状態・使用量のチップを出す */
@@ -2667,6 +2659,53 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .todo-pop[data-mode=edit] .td-edit:hover{background:var(--fill-primary-hover);color:var(--on-fill)}
 .todo-pop[data-mode=edit] .td-edit .ic{opacity:0;transform:scale(.8)}
 .todo-pop[data-mode=edit] .td-edit .lb{opacity:1;transform:none}
+/* ToDo のタブ（承認済み 2026-11-28） */
+.td-tabs{display:flex;align-items:center;gap:2px;flex:none;min-width:0;padding:0 8px 4px}
+.td-tabrail,.td-tabstrip{display:flex;gap:2px;flex:1;min-width:0}
+.td-tabstrip{overflow-x:auto;scrollbar-width:thin;overscroll-behavior-inline:contain}
+.td-tab{display:flex;align-items:center;flex:none;max-width:min(200px,100%);border-radius:var(--r-s);color:var(--ink-weak)}
+.td-tabrail > .td-tab{align-self:flex-start}
+.td-tab[data-selected=true]{background:var(--surface-sel);color:var(--ink);font-weight:600}
+.td-tab-label,.td-tab-close,.td-tab-tool{min-height:var(--td-hit);background:transparent;color:inherit;cursor:pointer}
+.td-tab-label{padding:0 9px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-ui);border-radius:var(--r-s)}
+.td-tab-close,.td-tab-tool{display:grid;place-items:center;width:var(--td-hit);padding:0;flex:none;color:var(--ink-weak);border-radius:var(--r-pill);font-size:18px;line-height:1}
+.td-tab-close:hover,.td-tab-tool:hover,.td-tab-tool[aria-expanded=true],.td-tab-label:hover{background:var(--surface-1);color:var(--ink)}
+.td-tab-close{font-size:16px}
+.td-tabrail button:focus-visible,.td-tab-tool:focus-visible{outline-offset:-2px}
+.td-tab-panel{display:flex;flex-direction:column;flex:1;min-height:0}
+.td-tab-content,.td-tab-chooser{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:0 12px 12px}
+.td-tab-panel[hidden],.td-tab-content[hidden],.td-tab-chooser[hidden],.td-tab-tool[hidden],.td-stage[hidden],.td-addwrap[hidden],.td-body[hidden],.td-edit[hidden]{display:none}
+.todo-pop:has(.td-tab-chooser:not([hidden])) :is(.td-seg,.td-edit){display:none}
+.td-tab-pickerhead,.td-board-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:var(--td-hit);padding:4px 0}
+.td-tab-pickerhead h3{flex:1;margin:0;font-size:var(--fs);font-weight:600}
+.td-tab-options h4{margin:12px 0 3px;padding:0 8px;color:var(--ink-weak);font-size:var(--fs-ui);font-weight:600}
+.td-tab-recents:has(button){margin-bottom:8px}
+.td-tab-option{display:flex;align-items:center;justify-content:space-between;width:100%;min-width:0;min-height:var(--td-hit);padding:6px 8px;border-radius:var(--r-s);background:transparent;color:var(--ink);text-align:start;cursor:pointer}
+.td-tab-option-row{display:flex;align-items:center;gap:4px}
+.td-tab-search.field{margin:4px 0 8px}
+.td-tab-option:hover,.td-tab-option[aria-current=true]{background:var(--surface-sel)}
+.td-tab-option-text{min-width:0;overflow-wrap:anywhere}
+.td-tab-option small,.td-board-group small{display:block;margin-top:2px;color:var(--ink-weak);font-size:var(--fs-ui)}
+.td-tab-chevron{color:var(--ink-weak);flex:none}
+.td-tab-state{color:var(--ink-weak);font-size:var(--fs-ui);margin:8px 0;overflow-wrap:anywhere}
+.td-native-status{padding:0 12px}
+.td-tab-form{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:12px 0}
+.td-tab-form :is(input,select){display:block;width:100%;margin:4px 0 0}
+.td-tab-form select{min-height:var(--td-hit);border:0;border-radius:var(--r-s);padding:5px 10px;background:var(--surface-1);color:var(--ink);font:inherit}
+.td-tab-options > .td-tab-state:empty{margin:0}
+.td-tab-form-actions{display:flex;justify-content:flex-end;gap:8px}
+.td-tab-form-actions .btn{min-height:var(--td-hit)}
+.td-tab-action,.td-board-link{min-height:var(--td-hit);padding:0 8px;background:transparent;color:var(--ink);font-weight:600;cursor:pointer}
+.td-tab-action{justify-self:start;background:var(--surface-1);border-radius:var(--r-pill);padding:0 14px}
+.td-tab-action:hover,.td-board-link:hover{background:var(--surface-2)}
+.td-tab-action:disabled{opacity:.6}
+.td-board-link{display:inline-flex;align-items:center;gap:4px;flex:none;padding-inline:4px;font-size:var(--fs-ui)}
+.td-board-link svg.i{width:14px;height:14px}
+.td-board-group{margin:10px 0}
+.td-board-group h3{margin:0;padding:6px 0;color:var(--ink-weak);font-size:var(--fs-ui);font-weight:600;overflow-wrap:anywhere}
+.td-board-group ul{margin:0;padding:0;list-style:none}
+.td-board-group li{padding:4px 0 7px;overflow-wrap:anywhere;font-size:var(--fs);font-weight:600}
+.td-board-group li small{font-weight:400}
 /* 中身。フローのときだけ、つかんで動かす・拡大縮小する */
 .td-stage{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .td-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px 8px 6px;scrollbar-width:thin;scrollbar-color:var(--surface-thumb) transparent}
@@ -2778,7 +2817,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-by .td-logo{display:inline-flex;line-height:0}
 .td-by .td-logo :is(img,svg){width:12px;height:12px}
 .todo-pop[data-mode=edit] .td-by>span:not(.td-logo),.todo-pop[data-view=flow] .td-by>span:not(.td-logo){display:none}
-.td-badge{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 5px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font:var(--fs-xs)/1 var(--font-mono);cursor:pointer}
+.td-badge{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 5px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font:var(--fs-xs)/1 var(--font);cursor:pointer;font-variant-numeric:tabular-nums}
 .td-badge[hidden]{display:none}
 .td-badge svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .td-badge:hover,.td-badge[aria-expanded=true]{background:var(--surface-2);color:var(--ink)}

@@ -81,8 +81,6 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   endpoint: string,                                     // bot のエージェントの互換の接続先の id（'' = 公式）。capabilities.compatEndpoints の backend でだけ効き、選ぶと account より先に使う。backend を替えると ''・替えるとモデルとエフォートも ''。変えるのは bots.setAccount（human-only）だけ（ADR 0359）
  *   folders: { path: string, access: 'rw'|'ro' }[],       // 先頭が既定の作業場所。書き込みの範囲を限れないモードでは「すべてのフォルダー」。bots.update の欄（足すのは広げる向き = guarded）
  *   sendToOthers: boolean,                                // 既定 true（P3 の sessions.send。bot に束縛された主体のときだけ確かめる。ON にするのは広げる向き = bots.update が guarded）
- *   sendTargets: string[],                                // 送れる会話。自動追加と bots.update の置き換えを同じ一覧に保存（ADR 0114）
- *   sendTargetSources?: { [sessionId: string]: 'shown'|'created'|'manual' }, // 外しても残し、自動で戻さない。入力では受け取らない
  *   pulse: { on: boolean, everyMin: number, backend: string, model: string, channelId: string },   // 心拍（ADR 0126）。既定は on: false。everyMin = 既定の間隔（5〜60 分）、backend・model = 安いモデル（空なら memoryLearnBackend）、channelId = 自律の行き先の「家」のチャンネル（空なら入っている最初のチャンネル）
  *   dmChannelId: string, dmSessionId: string|null,
  *   deletionPending?: boolean,                           // 削除途中の再試行用。新しい活動は受け付けない（ADR 0293）

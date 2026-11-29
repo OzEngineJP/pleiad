@@ -252,6 +252,9 @@ export const DATA_WRITES = [
   { file: 'core/backend-shape-diagnostics.mjs', sites: 1, targets: [
     { name: 'backend-shape-errors.log', limit: 'MAX_BYTES=64KiB。超えたら新しい半分だけ残す。同じ組は重複させない', reason: '非公開形式の変化の記録' },
   ] },
+  { file: 'core/cpu-profile.mjs', sites: 1, targets: [
+    { name: 'diagnostics/cpu-profiles/cpu-<時刻>-<UUID>.cpuprofile', limit: '直近 3 本、採取は 1 本ずつ最長 300 秒', reason: 'ホストの CPU プロファイルを保存し、停止の時刻に対応する処理を調べる' },
+  ] },
   { file: 'core/slow-log.mjs', sites: 2, targets: [
     { name: 'slow-commands.log', limit: 'DEFAULT_SLOW_LOG_MAX_BYTES=128KiB。超えたら新しい半分だけ残す', reason: '遅い WS 命令・イベントループ・送信待ちの診断記録。記録自体が処理や DB を待たせないよう独立した追記ファイルへ書く' },
   ] },

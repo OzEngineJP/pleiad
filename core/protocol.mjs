@@ -6,7 +6,8 @@
 // v3: 状態グループのアイコン（setStatusIcon / statusIcon、listStatuses に icon）、
 //     runTurn の status（新規セッションに最初から状態を付ける）、lineage（系譜）、
 //     text.end の uuid（走っている最中の発言から分岐できるように）。
-export const PROTOCOL_VERSION = 3;
+// v4: 待ちカードを waitingCards の一覧で配信する。
+export const PROTOCOL_VERSION = 4;
 
 /**
  * イベントに sessionId を付ける。全イベントに sessionId が付く（無いものは null）のが契約。
@@ -62,6 +63,7 @@ export const COMMANDS = new Set([
   'compatEndpointSave',     // { input, receipt, id? } -> { id }。確認の受領証が今の接続情報と合うときだけ保存する
   'compatEndpointRecheck',  // { id } -> { ok, lines?, error? }。保存済みを確かめ直して結果を記録する
   'compatEndpointDelete',   // { id } -> 一覧。キーも消す。選んでいる会話は次の送信の前に選び直しを求める
+  'chatGptConnection',
   'compatEndpointDefault',  // { agent, id } -> 一覧。新しい会話の既定（'' = 公式）
   // リモート（ホスト側。core/remote/connector.mjs、docs/remote.md §6.1）。どの画面からも触れる（全権限）。秘密・トークンは返さない
   // スマホ・この PC への通知（core/notify、ADR 0086）。presence は各画面の「いま見ている会話」、notifyRegister は中継越しのスマホの通知鍵と設定の登録
@@ -71,6 +73,7 @@ export const COMMANDS = new Set([
   'plusLogin',            // {} -> { started: true }。外のブラウザーでログインを始める。人だけ
   'plusLoginCancel',      // {} -> PlusStatus。進行中のログインをやめる。人だけ
   'plusLogout',           // {} -> PlusStatus。人だけ
+  'remotePcWorkspaces',   // { hostId, tenantId?, enabled? } -> { workspaces }
   'presence',             // { visible, sessionId } -> 'ok'。見ている会話を知らせる（変わるたびと 1 分ごと）
   'notifyStatus',         // {} -> { pc: { done, reply, failed }, devices: [{ id, name, platform, connected, notify: { registered, enabled, muted, lastSentAt } }], relayConnected }
   'setNotifyPc',          // { done?, reply?, failed? } -> notifyStatus。notifyStatus イベントで全接続へ
@@ -320,6 +323,7 @@ export const EVENTS = new Set([
   // ---- チャンネル・bot・記憶・ルーティン（docs/channels.md「WS の出来事」。どれも sessionId は null で全接続へ。リモートの端末にも届く）
   "channelsChanged", // { channel?: Channel, removed?: string } チャンネル・DM の定義と一覧の変化
   "channelPost",     // { channelId, op: add|edit|delete, post } 投稿の追加・編集・削除（bot のターンの投稿の進み具合は 1 秒に 1 回まで）
+  "botNextActionsChanged", // { channelId, threadId } 入力欄に出す bot の候補の変化
   "channelReaction", // { channelId, postId, reactions } リアクションの付け外し
   "channelThread",   // { channelId, threadId, thread: ThreadState } スレッドの状態（作業中・トークン・止めた印）
   "channelRead",     // { channelId, threadId?, readAt } 別の端末・窓での投稿一覧またはスレッドの既読
@@ -353,17 +357,12 @@ export const EVENTS = new Set([
   "title",        // タイトルが変わった
   "fork",         // 分岐した
   "rewind",       // { renumbered, removed: { messages, userMessages } } 同じ会話の中で発言の手前まで巻き戻した（sendMessage の rewind）。画面は履歴を読み直す。renumbered は残る発言の uuid が変わった（Codex が別スレッドに差し替えた）
-  // { requestId, outcome: allowed|denied|failed|superseded|restart } 設定の変更の承認（permission の settingChange）が決着した。カードを 1 行に畳む合図（ADR 0088）
+  // { requestId, outcome } 設定の変更や操作の結果。すでに畳んだカードの文言を更新する（ADR 0088）
   "settingApproval",
-  "permission",   // 承認が要る { id, kind: tool|question, toolName, input, canAlways, questions?, browserSite?, computerApp? }。computerApp は ply_computer のアプリの承認 { agent: { id, label }, apps: [{ id, name, risk: normal|high }], reason?, first }（docs/computer-use.md）
-  // { id, allow, reason? } その承認が片付いた（permission の id ごとに 1 つ。祖先の会話への中継の複製も別の id で 1 つずつ）。
-  // 答えた画面を含む全部の接続へ流す。答えを送っている最中のカードは応答で畳むので、画面はそれ以外の写しをここで「別の場所で処理された」に畳む。reason はエージェントへ返した理由の印（aborted など）
-  "permissionSettled",
-  // { sessionId, items: [{ id, at, reason, toolName, toolUseID, questions }] } 人の回答以外（中断・再起動・ターンの終わり・失敗）で閉じた質問。
+  "permission",   // デスクトップの一度限りの通知 { id, sessionId, notifyReply, conversationTitle?, computerApp?, settingChange? }
+  "waitingCards", // { hostInstance, revision, cards, resolutions, connectionId }; 大きな入力は inputPreview と lazyInput.sig で /tool-input を参照
   // 会話に残し（loadSession の closedQuestions）、画面は「答えられずに閉じた質問」として答えを送る・もう一度聞く入口を出す（Issue #231）
   "questionsClosed",
-  // { id, browserHandoff } 決着していない承認の中身（payload の browserHandoff）が差し替わった。カードの id は替えない。祖先の複製の id ごとに 1 つ（ADR 0168）
-  "permissionUpdate",
   // { state: idle|running|waiting, holder?: { sessionId, title }, since? } コンピューターの操作のロック。running はこの会話のターンが持っている（借りている）、waiting は別の会話が操作中で待っている。承認と同じく全部の接続へ流す
   "computer.state",
   "auth",         // { backend, phase: url|done|error, url?, message? }

@@ -89,6 +89,15 @@ async page => {
   const activity = page.getByRole('switch', { name: '自発的な活動' });
   await activity.waitFor();
   check(await activity.getAttribute('aria-checked') === 'true', '自発的な活動は設定にあり、未設定ではオン');
+  const sw = page.locator('#botSendSwitch');
+  check(await sw.isVisible() && await sw.getAttribute('aria-checked') === 'true', '他の会話に送るは既定で ON');
+  check(await page.locator('#botView .bp-send-targets').count() === 0, '他の会話に送る設定に宛先一覧は出ない');
+  await sw.click();
+  await waitBot('Owl', b => b.sendToOthers === false, '他の会話に送るを切ると保存される');
+  await page.waitForFunction(() => document.querySelector('#botSendSwitch')?.getAttribute('aria-checked') === 'false');
+  await sw.click();
+  await waitBot('Owl', b => b.sendToOthers === true, '入れ直すと戻る');
+  await page.waitForFunction(() => document.querySelector('#botSendSwitch')?.getAttribute('aria-checked') === 'true');
   const folders = page.locator('#botView .mem-folder-toggle');
   check(await folders.count() === 7 && await folders.first().getAttribute('aria-expanded') === 'true', '記憶は 7 フォルダーで、やりかけが初めから開いている');
   await folders.nth(1).press('Space');
@@ -120,22 +129,16 @@ async page => {
   // エフォートは 1 段目の棒の行（role=slider）。既定でない端の段へ Home / End で移ると保存される
   if (!await page.locator(candidatePop).count()) await page.locator(candidateChip).click();
   const slider = page.locator(`${candidatePop} [data-key="effort"]`);
+  await slider.waitFor();
   const bars = await slider.locator('i').evaluateAll(n => n.map(x => x.classList.contains('def')));
   check(bars.length >= 2 && bars.includes(false), 'エフォートの段が出る');
+  await shot('02-effort-picker');
   await slider.focus();
   await page.keyboard.press(bars[0] ? 'End' : 'Home');
   const level = (await slider.getAttribute('aria-valuetext')).split(/[（(]/)[0].trim();
   await waitBot('Owl2', b => b.effort === level, 'エフォートを選ぶと保存される');
   // 保存の後に面が描き直されて、棒のフォーカスが外れていることがある。面の中の棒へ押して確かに Esc を届ける（1 段目の Esc で閉じる）
   await slider.press('Escape');
-  const sw = page.locator('#botSendSwitch');
-  check(await sw.isVisible() && await sw.getAttribute('aria-checked') === 'true', '他の会話に送るは既定で ON');
-  await sw.click();
-  await waitBot('Owl2', b => b.sendToOthers === false, '他の会話に送るを切ると保存される');
-  await page.waitForFunction(() => document.querySelector('#botSendSwitch')?.getAttribute('aria-checked') === 'false');
-  await sw.click();
-  await waitBot('Owl2', b => b.sendToOthers === true, '入れ直すと戻る');
-  await page.waitForFunction(() => document.querySelector('#botSendSwitch')?.getAttribute('aria-checked') === 'true');
 
   // ---- フォルダー: 足す・読み取りにする・外す
   await page.locator('#botAddFolder').click();

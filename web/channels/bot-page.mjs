@@ -235,9 +235,6 @@ export function createBotPage(host) {
 
   const runBlk = el('div', 'bp-blk');
   const runHead = el('h4', null, t('channels:bot.run.title'));
-  let removingTarget = false;
-  const sendTargets = el('div', 'bp-send-targets');
-  sendTargets.setAttribute('aria-label', t('channels:bot.send.targets'));
   const routingBody = el('div');
   const routingStatus = el('p', 'bp-nt');
   routingStatus.setAttribute('role', 'status');
@@ -269,7 +266,7 @@ export function createBotPage(host) {
   openMemory.type = 'button';
   openMemory.onclick = () => { memHead.focus({ preventScroll: true }); memHead.scrollIntoView({ block: 'start' }); };
   const foldBlk = el('div', 'bp-blk bp-folds');
-  foldBlk.append(sendRow, sendTargets, activityRow, intervalRow, openMemory, routinesSlot);
+  foldBlk.append(sendRow, activityRow, intervalRow, openMemory, routinesSlot);
   let activitySeq = 0;
   let paused = null;
   function paintActivity() {
@@ -354,7 +351,7 @@ export function createBotPage(host) {
     modelName: (backend, model, account) => S.vocab.get(JSON.stringify([backend, account ?? '', botCwd(vm()), '']))?.models?.[model]?.label,
     agents: () => backends().map(b => b.id).filter(id => id !== 'fake'),
     openAccount: host.openRoutingAccount, openConns: host.openRoutingConnections,
-    cmd: host.cmd, announceOrder: msg => { routingStatus.textContent = msg; },
+    cmd: host.cmd, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
     refreshUsage: refreshRouting, allowDefault: true, minCandidates: 1,
   });
 
@@ -608,35 +605,6 @@ export function createBotPage(host) {
     if (!cur) return;
     sw.setAttribute('aria-checked', String(cur.sendToOthers !== false));
     paintActivity();
-    sendTargets.replaceChildren();
-    show(sendTargets, Boolean(cur.sendTargets?.length));
-    if (!cur.sendTargets?.length) return;
-    sendTargets.append(el('h3', 'bp-send-title', t('channels:bot.send.targets')));
-    const details = new Map((cur.sendTargetDetails ?? []).map((row) => [row.sessionId, row]));
-    for (const id of cur.sendTargets) {
-      const detail = details.get(id);
-      const title = detail?.title || id;
-      const row = el('div', 'bp-send-target');
-      const open = el('button', 'btn bp-send-open', title);
-      open.type = 'button'; open.title = id;
-      open.onclick = () => host.openSession(id);
-      const source = detail?.source === 'shown' ? t('channels:bot.send.shown')
-        : detail?.source === 'created' ? t('channels:bot.send.created') : t('channels:bot.send.manual');
-      const info = el('div', 'bp-send-info');
-      info.append(open, el('span', 'bp-nt', source));
-      const remove = el('button', 'btn btn-quiet', t('channels:bot.send.remove'));
-      remove.type = 'button';
-      remove.setAttribute('aria-label', t('channels:bot.send.removeLabel', { title }));
-      remove.disabled = removingTarget;
-      remove.onclick = async () => {
-        if (removingTarget) return;
-        removingTarget = true;
-        for (const button of sendTargets.querySelectorAll('.btn-quiet')) button.disabled = true;
-        try { await update({ sendTargets: S.bot.sendTargets.filter((target) => target !== id) }); }
-        finally { removingTarget = false; paintSend(); }
-      };
-      row.append(info, remove); sendTargets.append(row);
-    }
   }
 
   function paintRun() {

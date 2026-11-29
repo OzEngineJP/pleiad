@@ -279,6 +279,26 @@
       "input": "25c7d85c859a"
     },
     {
+      "id": "app.cpuProfile",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": false,
+        "mcp": "catalog",
+        "cli": {
+          "path": [
+            "app",
+            "cpu-profile"
+          ]
+        }
+      },
+      "legacyCommand": null,
+      "input": "dc910172aaa4"
+    },
+    {
       "id": "app.reportSlow",
       "risk": "write",
       "riskOf": false,
@@ -291,7 +311,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "43c1c1e61294"
+      "input": "8d212ae5f4e1"
     },
     {
       "id": "app.restart",
@@ -608,7 +628,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "42515683c2f6"
+      "input": "dfffc110353a"
     },
     {
       "id": "brain.beat",
@@ -1277,6 +1297,21 @@
       "input": "f25fa1c1b8ce"
     },
     {
+      "id": "channels.nextActions",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "ab08750f21a5"
+    },
+    {
       "id": "channels.organizeThreads",
       "risk": "write",
       "riskOf": false,
@@ -1376,7 +1411,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "11de5b77aa28"
+      "input": "7feebef592f8"
     },
     {
       "id": "channels.resend",
@@ -5445,6 +5480,171 @@
       "input": "6bf6e7291226"
     },
     {
+      "id": "todoBoards.catalog",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "todoBoards.create",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "136f3265d809"
+    },
+    {
+      "id": "todoBoards.read",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "279f8c66d59a"
+    },
+    {
+      "id": "todoBoards.targets",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "todoLists.add",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "ccba235dffe9"
+    },
+    {
+      "id": "todoLists.catalog",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "25c7d85c859a"
+    },
+    {
+      "id": "todoLists.checkLinks",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "a54fcc0bee8d"
+    },
+    {
+      "id": "todoLists.create",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "03238a441268"
+    },
+    {
+      "id": "todoLists.list",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "d8792e5a8712"
+    },
+    {
+      "id": "todoLists.remove",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "708afdbb44b0"
+    },
+    {
+      "id": "todoLists.update",
+      "risk": "write",
+      "riskOf": false,
+      "scope": "global",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "mcp": false,
+        "cli": false
+      },
+      "legacyCommand": null,
+      "input": "457d63c9a2a3"
+    },
+    {
       "id": "todos.add",
       "risk": "write",
       "riskOf": false,
@@ -5546,6 +5746,81 @@
       },
       "legacyCommand": null,
       "input": "25c7d85c859a"
+    },
+    {
+      "id": "workspace.createTask",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "eaded93fc838"
+    },
+    {
+      "id": "workspace.queryDatabase",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "84935b4b95a3"
+    },
+    {
+      "id": "workspace.readPage",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "c61eb4728eb6"
+    },
+    {
+      "id": "workspace.search",
+      "risk": "read",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "3f198751ba2e"
+    },
+    {
+      "id": "workspace.writePage",
+      "risk": "guarded",
+      "riskOf": false,
+      "scope": "session",
+      "modeGate": true,
+      "hostScreenOnly": false,
+      "surfaces": {
+        "ui": true,
+        "cli": false,
+        "mcp": "catalog"
+      },
+      "legacyCommand": null,
+      "input": "e78a4c6ff2a6"
     },
     {
       "id": "worktrees.archive",
@@ -6294,6 +6569,11 @@
     {
       "id": "apiKeys.list",
       "path": "apikeys list",
+      "positional": []
+    },
+    {
+      "id": "app.cpuProfile",
+      "path": "app cpu-profile",
       "positional": []
     },
     {

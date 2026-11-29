@@ -270,10 +270,11 @@ export default async function (t) {
 
     t.ok('他の会話へ送るを OFF にするのは承認なし・ON にするのは承認', (await call(asking, 'bots.update', { botId: owl, sendToOthers: false })).ok && approvals.length === mark + 1
       && (await call(asking, 'bots.update', { botId: owl, sendToOthers: true })).pending === true);
-    t.ok('送れる会話を足すのは承認・外すのは承認なし', (await call(asking, 'bots.update', { botId: owl, sendTargets: ['sess-9'] })).pending === true);
-    await call(human, 'bots.update', { botId: owl, sendTargets: ['sess-9', 'sess-8'] });
     const sizeBefore = approvals.length;
-    t.ok('送れる会話を外す向きは承認なし', (await call(asking, 'bots.update', { botId: owl, sendTargets: ['sess-9'] })).ok && approvals.length === sizeBefore);
+    const legacy = await call(asking, 'bots.update', { botId: owl, sendTargets: ['sess-9'] });
+    t.ok('旧来の宛先一覧は承認を起こさず無視する', legacy.ok && !legacy.pending && approvals.length === sizeBefore
+      && !('sendTargets' in legacy.result) && !('sendTargetDetails' in legacy.result)
+      && legacy.result.sendToOthers === false, JSON.stringify(legacy));
 
     const swap = await call(asking, 'bots.update', { botId: owl, backend: 'antigravity' });
     t.ok('承認モードが強くなるバックエンドへの変更（身代わりの Antigravity は yolo だけ）は承認', swap.pending === true, JSON.stringify(swap));

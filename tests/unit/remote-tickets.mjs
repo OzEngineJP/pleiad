@@ -129,7 +129,11 @@ export default async function (t) {
     return plus.signTicket({ ...p, jti: b64url(crypto.randomBytes(16)), ...patch });
   };
   const live = [];
-  const device = createRemoteDevice({ dir: path.join(scratch, 'device'), cipher: plainCipher, app: 'test', name: 'Ticket Laptop', platform: 'desktop', log: () => {} });
+  // Plus 経由の線の券の取り方（plusAuth）。場面 E が場合ごとに差し替える
+  let ticketAuth = null;
+  const device = createRemoteDevice({ dir: path.join(scratch, 'device'), cipher: plainCipher, app: 'test', name: 'Ticket Laptop', platform: 'desktop', plusAuth: () => ticketAuth, log: () => {} });
+  /** 券の取り方を差し替えて窓を開く。線は 1 ホスト 1 本で窓を閉じても止まらないので、前の線を止めてから張る */
+  const openWith = async auth => { await device.disconnect(st.hostId, 'plus'); ticketAuth = auth; return device.open(st.hostId); };
   const deviceState = async () => (await device.proxy(st.hostId))?.status?.state ?? null;
 
   try {
@@ -386,68 +390,73 @@ export default async function (t) {
       t.ok('E: 端末は券で受け入れを受ける（ID トークンを渡さない）', creds?.hostId === st.hostId && creds?.via === 'plus' && req.code === code, JSON.stringify(creds?.hostId));
 
       const seen0 = authz.state.seen.length;
-      await device.open(st.hostId, { via: 'plus', relayUrl, getTicket: async ({ keyPair }) => (await deviceTicket(keyPair)).relay });
+      await openWith({ getTicket: async ({ keyPair }) => (await deviceTicket(keyPair)).relay });
       await until(async () => (await deviceState()) === 'connected', 10_000, '端末の線がつながる');
       const seen = authz.state.seen.slice(seen0).filter(x => x.route === '/v1/device');
       t.ok('E: 端末の線は中継の券でつなぐ', seen.length >= 1 && seen.every(x => x.by === 'ticket' && x.ok), JSON.stringify(seen));
-      await device.close(st.hostId);
+      await device.disconnect(st.hostId, 'plus');
 
-      await device.open(st.hostId, { via: 'plus', relayUrl, getTicket: async () => { throw Object.assign(new Error('update required'), { code: 'update' }); } });
+      await openWith({ getTicket: async () => { throw Object.assign(new Error('update required'), { code: 'update' }); } });
       const upd = await until(async () => { const s = await deviceState(); return s === 'update' ? s : null; }, 10_000, '端末の線が update で止まる');
       t.ok('E: 券の発行が 426 なら、端末の線は update で止まる', upd === 'update');
-      await device.close(st.hostId);
+      await device.disconnect(st.hostId, 'plus');
 
-      // 外された PC（券の発行が 403 host_removed・404）へは、オフラインとして張り直し続けず removed で止まる
-      for (const [status, code] of [[403, 'host_removed'], [404, 'not_found']]) {
+      // 外された PC（券の発行が 403 host_removed・404）は removed、Plus が止まっている（503）は paused。
+      // 窓と /agent が共有する線はどちらの状態でも待って張り直す。
+      for (const [status, code, want] of [[403, 'host_removed', 'removed'], [404, 'not_found', 'removed'], [503, 'unavailable', 'paused']]) {
         let calls = 0;
-        await device.open(st.hostId, { via: 'plus', relayUrl, getTicket: async () => { calls++; throw Object.assign(new Error('host removed'), { status, code }); } });
-        const got = await until(async () => { const s = await deviceState(); return s === 'removed' || s === 'offline' ? s : null; }, 10_000, `端末の線が ${status} で止まる`);
-        await sleep(1500);
-        t.ok(`E: 券の発行が ${status} なら、端末の線は removed で止まり、張り直さない`, got === 'removed' && (await deviceState()) === 'removed' && calls === 1,
+        const proxy = await openWith({ getTicket: async () => { calls++; throw Object.assign(new Error(code), { status, code }); } });
+        const got = await until(async () => { const s = await deviceState(); return s && s !== 'connecting' ? s : null; }, 10_000, `端末の線が ${status} ${code} で待つ`);
+        const again = await until(() => calls >= 2, 10_000, `${status} ${code} の後に券を取り直す`).then(() => true, () => false);
+        t.ok(`E: 券の発行が ${status} ${code} なら、端末の線は ${want} を出して待ち、張り直す`, got === want && again && device.agent(st.hostId) != null,
           JSON.stringify({ got, now: await deviceState(), calls }));
-        await device.close(st.hostId);
+        if (want === 'removed') {
+          t.ok('E: Plus から外された PC の再試行は、窓が開いていても 5 分まで待てる',
+            proxy.link.backoff.removedMaxMs === 300_000 && proxy.link.backoff.offlineMaxMs === 30_000);
+        }
+        await device.disconnect(st.hostId, 'plus');
       }
 
-      // Plus が止まっている（503）→ paused、アカウントが止まった・Plus でない（403）→ blocked。中継の切断の理由と同じ状態で止まる
-      for (const [status, code, want] of [[503, 'unavailable', 'paused'], [403, 'account_disabled', 'blocked'], [403, 'not_plus', 'blocked']]) {
+      // アカウントが止まった・Plus でない（403）→ blocked。中継の切断の理由と同じ状態で止まり、張り直さない
+      for (const [status, code, want] of [[403, 'account_disabled', 'blocked'], [403, 'not_plus', 'blocked']]) {
         let calls = 0;
-        await device.open(st.hostId, { via: 'plus', relayUrl, getTicket: async () => { calls++; throw Object.assign(new Error(code), { status, code }); } });
+        await openWith({ getTicket: async () => { calls++; throw Object.assign(new Error(code), { status, code }); } });
         const got = await until(async () => { const s = await deviceState(); return s && s !== 'connecting' ? s : null; }, 10_000, `端末の線が ${status} ${code} で止まる`);
         await sleep(1500);
         t.ok(`E: 券の発行が ${status} ${code} なら、端末の線は ${want} で止まり、張り直さない`, got === want && (await deviceState()) === want && calls === 1,
           JSON.stringify({ got, now: await deviceState(), calls }));
-        await device.close(st.hostId);
+        await device.disconnect(st.hostId, 'plus');
       }
 
       // 中継が 4401 host で閉じた（PC が外された）→ 受け入れ直しに回さず removed
       {
         let sub = null;
-        await device.open(st.hostId, { via: 'plus', relayUrl, getTicket: async ({ keyPair }) => { sub = hostIdFor(keyPair.publicKey); return (await deviceTicket(keyPair)).relay; } });
+        await openWith({ getTicket: async ({ keyPair }) => { sub = hostIdFor(keyPair.publicKey); return (await deviceTicket(keyPair)).relay; } });
         await until(async () => (await deviceState()) === 'connected', 10_000, '端末の線がつながる（4401 host の前）');
         authz.handle.closeTag(`k:${sub}`, 4401, 'host');
         const got = await until(async () => { const s = await deviceState(); return s && s !== 'connected' && s !== 'connecting' ? s : null; }, 10_000, '4401 host で止まる');
         t.ok('E: 中継の 4401 host なら、端末の線は removed で止まる', got === 'removed', got);
-        await device.close(st.hostId);
+        await device.disconnect(st.hostId, 'plus');
       }
 
       // 受け入れのやり直しで券が取れない: 外された PC → removed、アカウント → blocked、Plus が止まっている → paused
       for (const [status, code, want] of [[403, 'host_removed', 'removed'], [404, 'not_found', 'removed'], [403, 'account_disabled', 'blocked'], [503, 'unavailable', 'paused']]) {
         let sub = null;
         const onReadmit = () => device.admit({ ...base, mode: 'admit', ticketFor: async () => { throw Object.assign(new Error(code), { status, code }); } });
-        await device.open(st.hostId, { via: 'plus', relayUrl, onReadmit, getTicket: async ({ keyPair }) => { sub = hostIdFor(keyPair.publicKey); return (await deviceTicket(keyPair)).relay; } });
+        await openWith({ onReadmit, getTicket: async ({ keyPair }) => { sub = hostIdFor(keyPair.publicKey); return (await deviceTicket(keyPair)).relay; } });
         await until(async () => (await deviceState()) === 'connected', 10_000, `端末の線がつながる（受け入れ直し ${status} ${code} の前）`);
         authz.handle.closeTag(`k:${sub}`, 4401, 'revoked');
         const got = await until(async () => { const s = await deviceState(); return s && s !== 'connected' && s !== 'connecting' ? s : null; }, 10_000, `受け入れ直しが ${status} ${code} で止まる`);
         t.ok(`E: 受け入れ直しの券の発行が ${status} ${code} なら、端末の線は ${want} で止まる`, got === want, got);
-        await device.close(st.hostId);
+        await device.disconnect(st.hostId, 'plus');
       }
 
       authz.state.v2Required = true;
-      await device.open(st.hostId, { via: 'plus', relayUrl, getTicket: async () => null, getIdToken: async () => plus.issueIdToken(UID) });
+      await openWith({ getTicket: async () => null, getIdToken: async () => plus.issueIdToken(UID) });
       const upd2 = await until(async () => { const s = await deviceState(); return s === 'update' ? s : null; }, 10_000, '中継の update required で止まる');
       t.ok('E: 中継が券の無い接続を 4401 update required で断ると、端末の線は update で止まる', upd2 === 'update');
       authz.state.v2Required = false;
-      await device.close(st.hostId);
+      await device.disconnect(st.hostId, 'plus');
 
       const e426 = await rejects(device.admit({ ...base, ticketFor: async () => { throw Object.assign(new Error('update required'), { status: 426, code: 'update_required' }); } }));
       t.ok('E: 受け入れの券の発行が 426 なら update', e426?.code === 'update', e426?.code);

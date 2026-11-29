@@ -1,4 +1,68 @@
 {
+  "todoTabs": {
+    "newBoard": "Plus に新しいボードを作る",
+    "boardName": "ボード名",
+    "boardTarget": "作成先",
+    "selectWorkspace": "ワークスペースを選ぶ",
+    "cancel": "取り消す",
+    "noBoardTargets": "ボードを作成できるワークスペースはありません。",
+    "boardCreateFailed": "Plus のボードを作成できませんでした。",
+    "boardCreateForbidden": "このワークスペースにボードを作成する権限がありません。",
+    "lists": "ToDo リスト",
+    "conversation": "この会話",
+    "addTab": "タブを追加",
+    "allTabs": "タブの一覧",
+    "closeNamed": "「{{name}}」を閉じる",
+    "closePicker": "選択画面を閉じる",
+    "newList": "新規 ToDo リスト",
+    "existing": "既存の ToDo リスト",
+    "board": "Plus のボード",
+    "recent": "最近使った項目",
+    "standalone": "ToDo リスト",
+    "listName": "リスト名",
+    "create": "作成",
+    "listFailed": "ToDo リストを読み込めませんでした。",
+    "createFailed": "ToDo リストを作成できませんでした。",
+    "noLists": "ToDo リストはありません。",
+    "noBoards": "開けるボードはありません。",
+    "searchLists": "ToDo リストを検索",
+    "searchBoards": "ボードを検索",
+    "noMatches": "一致する項目はありません。",
+    "loading": "読み込み中…",
+    "back": "戻る",
+    "signIn": "Plus にログイン",
+    "signInRequired": "Plus にログインしてください。",
+    "noAccess": "このボードを開く権限がありません。",
+    "unavailable": "Plus に接続できませんでした。",
+    "retry": "再試行",
+    "openPlus": "Plus で開く",
+    "unset": "未設定",
+    "noTasks": "タスクはありません",
+    "more": "もっと見る",
+    "noConversation": "会話なし",
+    "not_started": "未着手",
+    "running": "進行中",
+    "completed": "完了",
+    "failed": "失敗",
+    "statusSeparator": "、"
+  },
+  "chatgpt": {
+    "signIn": "ChatGPT でログイン",
+    "hint": "この PC の Pleiad Agent で、ご自身の ChatGPT プランの利用枠を使います。",
+    "legacy": "Pleiad Agent の旧 Codex ログインは廃止されました。ChatGPT でログインし直してください。",
+    "firstSignIn": "ログインしました。会話の接続先で ChatGPT を選ぶと、ご自身の ChatGPT プランを使えます。",
+    "manageUsage": "利用状況を確認",
+    "usingPlan": "ChatGPT プランを使用",
+    "limitTurn": "ChatGPT プランの利用上限に達しました。ChatGPT で利用状況を確認してから再開してください。",
+    "consentRequired": "ログイン済みです。ChatGPT プランの利用を有効にしてください。",
+    "enablePlan": "ChatGPT プランの利用を有効にする",
+    "refreshModels": "モデル一覧を更新",
+    "resume": "ChatGPT プランの利用を再開",
+    "logoutConfirm": "この PC で ChatGPT からログアウトしますか？",
+    "refreshRequired": "接続設定で ChatGPT のモデル一覧を更新してください。",
+    "revokeUnconfirmed": "この PC からログアウトしました。OpenAI でのアクセス失効は確認できませんでした。",
+    "pending": "ブラウザーでログインを完了してください。"
+  },
   "todo": {"title": "ToDo", "entry": "ToDo", "entryCount": "ToDo · {{done}}/{{total}} 完了", "view": {"label": "表示", "flow": "フロー", "list": "リスト"}, "edit": "編集", "editEnd": "編集を終了", "max": "大きく表示", "restore": "元の大きさに戻す", "close": "閉じる", "empty": "ToDo はありません", "add": "ToDo を追加", "flowLabel": "ToDo のフロー", "zoom": {"label": "表示の大きさ", "in": "拡大", "inTitle": "拡大（+）", "out": "縮小", "outTitle": "縮小（-）", "fit": "全体を表示", "fitTitle": "全体を表示（0）"}, "fold": "完了をまとめる", "stack": "完了 {{n}}", "status": {"todo": "未着手", "doing": "進行中", "done": "完了", "wait": "先の作業を待っています"}, "markLabel": "{{text}}（{{status}}）", "more": "操作", "menu": {"start": "進行中にする", "reopen": "未着手に戻す", "rename": "名前を変更", "deps": "先に終わらせる作業…", "depsHead": "先に終わらせる作業", "links": "成果物…", "up": "上へ移動", "down": "下へ移動", "remove": "削除", "back": "戻る"}, "links": {"title": "成果物", "count": "成果物 {{n}} 件", "missing": "見つかりません", "missingLabel": "{{kind}} {{name}}（見つかりません）", "itemLabel": "{{kind}} {{name}}", "kind": {"file": "ファイル", "dir": "フォルダー", "url": "Web ページ"}, "unlink": "外す", "add": "パスまたは URL を追加"}, "by": {"done": "{{name}} が完了", "started": "{{name}} が着手", "added": "{{name}} が追加", "links": "{{name}} が成果物を追加", "changed": "{{name}} が変更"}, "conflict": "ToDo がほかで変わったので、読み直しました。もう一度操作してください。", "failed": "ToDo を変えられませんでした。読み直しました。", "unseen": "AI の変更あり", "humanWaiting": "人の返事待ち", "child": "子の会話 ↗", "taskIssue": {"failed": "失敗", "cancelled": "取り消し", "interrupted": "中断"}, "resize": {"width": "ToDo の幅を変更", "height": "ToDo の高さを変更", "both": "ToDo の大きさを変更（幅 {{width}}、高さ {{height}}）"}},
   "deletedBotReadOnly": "閲覧用 — この bot は削除されました。続けて送信できません。",
   "taskChrome": { "view": "Chrome のウィンドウを見る", "close": "子の Chrome のウィンドウを閉じる", "confirmClose": "ウィンドウを閉じる", "confirmHuman": "このウィンドウは引き継ぎ中です。閉じると、操作の途中で終わります。閉じますか？", "confirmWaiting": "このウィンドウは、あなたの操作（ログインなど）を待っています。閉じると、依頼に応えられなくなります。閉じますか？", "unknown": "プロフィール未確認", "running": "作業中", "paused": "引き継ぎ中", "stopped": "停止中", "idle": "待機中" },
@@ -406,6 +470,14 @@
       "locked": "保存した秘密情報を読めないため、中継につなげません。",
       "addDevice": "端末を追加",
       "addHost": "PC を追加",
+      "workspaces": {
+        "title": "この PC を使うワークスペース",
+        "button": "{{name}} のワークスペース設定",
+        "personal": "個人",
+        "pcNotAllowed": "この組織は個人の PC の利用を許可していません",
+        "loading": "ワークスペースを読み込み中…",
+        "failed": "ワークスペースの設定を読み込み直してください"
+      },
       "groups": {
         "plus": "Pleiad Plus",
         "plusConnect": "公式の中継を使う",
@@ -557,7 +629,13 @@
       "platform": {
         "desktop": "デスクトップ",
         "ios": "iPhone",
-        "android": "Android"
+        "android": "Android",
+        "browser": "ブラウザー"
+      },
+      "browser": {
+        "previewUnavailable": "ブラウザーのリモート接続では、実行できる HTML のプレビューを表示できません。",
+        "voiceUnavailable": "ブラウザーのリモート接続は音声通話に対応していません。",
+        "downloadFailed": "ファイルを保存できませんでした。{{error}}"
       },
       "pair": {
         "qrLabel": "ペアリングの QR コード",
@@ -2051,6 +2129,7 @@
     "approval": {
       "heading": "{{mark}}",
       "headingMark": "承認を待っている",
+      "editInput": "変更内容を編集",
       "blocking": "許可しないと、このターンは止まったまま",
       "always": "常に許可",
       "deny": "拒否",
@@ -2759,8 +2838,6 @@
       "groupStatus": "グループの状態を変更",
       "newStatus": "新しい状態を作る",
       "clearStatus": "状態なしにする",
-      "openRoot": "根の会話を開く",
-      "groupTitle": "{{title}} のグループ",
       "loading": "読み込んでいる…",
       "thisRow": "この行",
       "branch": "枝",
@@ -2823,8 +2900,7 @@
     "mode": "承認モードは依頼元に合わせた"
     },
     "rowMore": "「{{title}}」の操作",
-    "groupMore": "状態「{{status}}」の操作",
-    "familyMore": "グループ「{{title}}」の操作"
+    "groupMore": "状態「{{status}}」の操作"
   },
   "app": {
     "listSeparator": "・",
@@ -2883,6 +2959,7 @@
     "noReply": "サーバーから返事がありません"
   },
   "dialog": {
+    "closeWithEscape": "閉じる（Esc）",
     "onboarding": {
       "title": "Pleiad へようこそ",
       "subtitle": "使用するエージェントと作業ディレクトリを選んで、最初の会話を始めましょう。",
@@ -3073,6 +3150,7 @@
       },
       "label": {
         "fillSecret": "入力",
+        "nativeSubagent": "サブエージェント",
         "run": "実行",
         "read": "読む",
         "write": "書く",
@@ -3145,6 +3223,8 @@
       "limitedUntil": "✕ 上限で停止 · {{time}} に解除の見込み",
       "output": "出力",
       "outputPartial": "出力（途中まで）",
+      "subagentRunning": "実行中",
+      "subagentCompleted": "完了",
       "generatedImage": "生成画像",
       "failedExit": "✕ 失敗 · exit {{code}}"
     },
@@ -3352,7 +3432,8 @@
       "valueText": "{{level}}（{{n}} 段のうち {{k}}{{def}}）",
       "defMark": "・既定",
       "none": "このモデルでは選べません",
-      "loading": "読み込み中…"
+      "loading": "読み込み中…",
+      "failed": "取得できませんでした"
     },
     "mode": {
       "dangerTitle": "承認モード: 確認なし・制限なし",
@@ -3421,7 +3502,6 @@
       }
     },
     "group": {
-      "pickIcon": "アイコンを選ぶ",
       "newSession": "この状態で新しいセッション"
     },
     "family": {
@@ -3567,6 +3647,7 @@
       "refreshing": "使用量を更新中",
       "windowRefreshing": "{{window}}は更新中",
       "thisConversation": "この会話",
+      "otherAccounts": "ほかのアカウント",
       "group": "{{name}} のグループ",
       "otherGroups_other": "ほか {{count}} グループ",
       "otherGroupsBelow_other": "ほか {{count}} グループ（いずれも {{percent}}% 未満）",

@@ -9,7 +9,7 @@ import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
-import { renderPost, fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost } from './post.mjs';
+import { renderPost, fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { withReaction } from './reactions.mjs';
 import { createThreadComposer } from './thread-composer.mjs';
 import { shownBot } from './plain-bot.mjs';
@@ -81,8 +81,9 @@ export function createThread(host) {
   const rootSlot = el('div', 'th-root col-lane');
   const rdiv = el('div', 'th-rdiv col-lane');
   const replies = el('div', 'th-replies col-lane');
+  const activity = el('div', 'col-lane');
   const perms = el('div', 'th-perms bg-thread col-lane');   // 承認のカード（Chats の .mw.card をそのまま入れる。--gut は CSS で投稿の本文の位置に合わせる）
-  log.append(older, rootSlot, rdiv, replies, perms);
+  log.append(older, rootSlot, rdiv, replies, activity, perms);
   // 会話の移動（最新へ・地図・目次と検索・Alt+↑↓・End）の部品が重なる、投稿の列の入れ物（Chats の #logFrame と同じ役）
   const frame = el('div', 'log-frame th-frame');
   frame.append(log);
@@ -93,6 +94,9 @@ export function createThread(host) {
   const composer = createThreadComposer({
     host,
     bucket: () => S.channelId,
+    nextActionScope: () => S.ready && S.threadId && watching() && !S.channel?.archivedAt
+      ? { channelId: S.channelId, threadId: S.threadId, dm: S.channel?.kind === 'dm' } : null,
+    botOf: (id) => S.bots.get(id),
     candidates: () => candidates(),
     blockBots: () => (S.channel?.kind === 'channel' ? allBots() : []),
     suggest: () => suggestion(),
@@ -119,8 +123,11 @@ export function createThread(host) {
       try { return (await host.cmd('suggestTitle', { sessionId }))?.title ?? null; }
       catch (err) { composer.say(t('session.titleSuggestFailed', { error: err?.message ?? String(err) }), true); return null; }
     } });
-  const { strip: subs, entry: subsButton } = composer.work;
+  const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip } = composer.work;
   const subsChip = createBackgroundChip(subsButton);
+  subsWrap.hidden = true;
+  const syncComposerStrip = () => { subs.hidden = subsWrap.hidden && usageChip.hidden; };
+  const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: syncComposerStrip });
   root.append(head.el, frame, composer.el);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
@@ -307,6 +314,7 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 発言者・bot
   const ctx = {
+    liveSince: (post) => S.thread?.liveSince?.[post.turn?.botId],
     host,
     get bots() { return S.bots; },
     summaryOf: () => null,
@@ -367,18 +375,23 @@ export function createThread(host) {
   }
   function paintPlaceholder() {
     voiceView?.refresh();
+    const to = receiver();
+    syncUsage(to);
     // 狭い画面は短く「スレッドに返信」だけ
     if (window.matchMedia?.('(max-width: 700px)').matches) { composer.setPlaceholder(t('channels:thread.composer.placeholder')); composer.refresh(); return; }
     const live = liveBots();
     // 送信の近道は、指で使う画面には出さない（Chats の入力欄と同じ）
     const keys = window.matchMedia?.('(pointer:coarse)').matches ? '' : ` · ${t('channels:feed.composer.sendKeys')}`;
     // 受ける bot に追従する: その bot が作業中なら「作業中でも届きます」、そうでなければ「〜に届きます」
-    const to = receiver();
     const text = to && live.some((b) => b.id === to.id) ? t('channels:thread.composer.working', { name: to.name })
       : to ? t('channels:thread.composer.to', { name: to.name })
         : live.length === 1 ? t('channels:thread.composer.working', { name: live[0].name }) : t('channels:thread.composer.placeholder');
     composer.setPlaceholder(text + keys);
     composer.refresh();
+  }
+
+  function syncUsage(bot = receiver()) {
+    usage?.show(S.ready && S.threadId && document.body.classList.contains('channels') && deck.state !== 'feed' ? bot ?? {} : {});
   }
 
   /**
@@ -434,7 +447,8 @@ export function createThread(host) {
   function paintSubs() {
     const items = S.threadId && host.background ? host.background.items(scope) : [];
     subsChip.update(items, S.threadId);
-    subs.hidden = !items.length;
+    subsWrap.hidden = !items.length;
+    syncComposerStrip();
   }
   host.background?.subscribe(paintSubs);
   /** このスレッドの bot の会話が変わった（委譲の子の行を読む範囲）。変わっていなければ何もしない */
@@ -459,7 +473,11 @@ export function createThread(host) {
   let stopBusy = false;
   function paintStop() {
     const th = S.thread;
-    const working = th?.state === 'working' || th?.state === 'waiting' || liveBots().length > 0;
+    const sessions = sessionIds();
+    const waiting = Array.from(host.state?.waitingCards?.values() ?? []).some(card => card.blocking && sessions.has(card.sessionId));
+    const working = waiting || th?.state === 'working'
+      || [...sessions].some(id => host.state?.runningIds?.has(id))
+      || S.posts.some(post => post.turn?.botId && post.state === 'working' && !post.deletedAt);
     composer.setStop({ show: working || stopBusy, disabled: stopBusy });
   }
   async function stopThread() {
@@ -582,7 +600,9 @@ export function createThread(host) {
 
   function paintRdiv() {
     const n = Math.max(0, S.posts.length - 1);
-    rdiv.textContent = n ? t('channels:thread.replies', { count: n }) : t('channels:thread.noReplies');
+    const running = paintActivity(activity, S.thread, S.posts.slice(1), ctx);
+    rdiv.hidden = !n && running;
+    rdiv.textContent = n ? t('channels:thread.replies', { count: n }) : running ? '' : t('channels:thread.noReplies');
   }
 
   function paintAll() {
@@ -613,11 +633,12 @@ export function createThread(host) {
     Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: false, pending: [] });
     postEls.clear(); toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
     perms.replaceChildren();
-    rootSlot.replaceChildren(); replies.replaceChildren(); rdiv.textContent = '';
+    rootSlot.replaceChildren(); replies.replaceChildren(); activity.replaceChildren(); rdiv.textContent = '';
     stopBusy = false; composer.setStop();
     nav.reset(); toc.reset();
     todo?.load(null);
     readSent = 0;
+    usage?.show({});
     host.background?.watch([]);
     paintSubs();
   }
@@ -642,6 +663,7 @@ export function createThread(host) {
       S.thread = (page.threads ?? []).find((th) => th.threadId === threadId) ?? null;
       S.nextBefore = page.nextBefore ?? null;
       S.ready = true;
+      void composer.nextActions.load();
       windows = turnWindows(S.posts);
       paintHead();
       paintAll();
@@ -994,19 +1016,16 @@ export function createThread(host) {
     const wrap = m?.closest?.('.mw') ?? perms.querySelector(`[data-key="perm:${CSS.escape(ev.id)}"]`);
     if (!wrap) return;
     cards.set(ev.id, wrap);
+    host.traceWaitingDraw?.(ev, wrap);
     if (stick) toBottom(); else nav.replyArrived();
   }
   function paintPendingPerms() {
-    for (const ev of host.state?.pendingPerms?.values?.() ?? []) showCard(ev);
+    for (const ev of host.state?.waitingCards?.values?.() ?? []) showCard(ev);
   }
-  /** 別の画面（Chats・スマホ）で答えた承認のカードは外す。答え終えたカード（done）は履歴として残す */
-  function settleCards() {
-    const pending = host.state?.pendingPerms;
-    if (!pending) return;
+  /** 別の画面での回答やホストの入れ替わりで外したカードを、描画済みの名簿からも外す。 */
+  function pruneCards() {
     for (const [id, wrap] of cards) {
-      if (pending.has(id) || wrap.classList.contains('done') || wrap.querySelector('.card.done')) continue;
-      wrap.remove();
-      cards.delete(id);
+      if (!wrap.isConnected) cards.delete(id);
     }
   }
 
@@ -1037,6 +1056,7 @@ export function createThread(host) {
       repaint(p.id);   // 保存された本文が伸びた分は、ここで本文に吸収され、書きかけの残りが縮む
       if (p.turn?.sessionId && was !== p.state && !LIVE.has(p.state)) { tools.refresh(p.turn.sessionId, { force: true }); streams.settled(p.turn.sessionId); }
     }
+    paintRdiv();
     afterPosts();
     // 走っている間の道具の行は、投稿の更新（1 秒に 1 回まで）に合わせて取り直す（間隔は thread-tools の REFRESH_MS）
     if (p.turn?.sessionId && (LIVE.has(p.state) || op === 'add')) tools.refresh(p.turn.sessionId, { force: op === 'add' });
@@ -1060,6 +1080,8 @@ export function createThread(host) {
   });
 
   const events = {
+    botNextActionsChanged: (ev) => void composer.nextActions.load(ev),
+    prefs: () => queueMicrotask(() => void composer.nextActions.load()),
     'shell.start': (ev) => { if (S.ready) onShellStart(ev); },
     channelPost(ev) {
       if (ev.channelId !== S.channelId || !S.threadId) return;
@@ -1087,6 +1109,7 @@ export function createThread(host) {
       const idle = S.thread?.state !== 'idle' && ev.thread.state === 'idle';
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
       S.thread = ev.thread;
+      paintRdiv();
       if (threadReadOnly()) composer.edit.end({ restore: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));
       if (retitled) paintHead();
@@ -1097,6 +1120,8 @@ export function createThread(host) {
       paintPendingPerms();
     },
     todosChanged: (ev) => todo?.onEvent(ev),
+    todoListChanged: (ev) => todo?.onEvent(ev),
+    plusStatus: (ev) => todo?.onEvent(ev),
     channelsChanged(ev) {
       if (!S.channelId) return;
       if (ev.removed === S.channelId) { close(); return; }
@@ -1110,14 +1135,14 @@ export function createThread(host) {
       paintStop();
       paintPlaceholder();
       composer.refresh();
+      void composer.nextActions.load();
       paintSubs();
     },
-    permission(ev) {
-      if (S.ready && S.threadId) showCard(ev);
-    },
-    running() {
-      // client.mjs が承認の残りを数え直した後に、答え済みのカードを外す
-      if (S.threadId) setTimeout(settleCards, 0);
+    waitingCards() {
+      if (!S.ready || !S.threadId) return;
+      pruneCards();
+      paintPendingPerms();
+      paintStop();
     },
     // 書きかけの流し（ADR 0367）。スレッドの枠を宣言している間だけサーバーから届く。replay（会話を読み直した流し直し）は使わない（宣言の返事の写しがある）
     'text.delta': (ev) => streams.event(ev),
@@ -1168,6 +1193,8 @@ export function createThread(host) {
     todo?.load(null);
     S.seq++;
     S.threadId = null;
+    usage?.show({});
+    composer.nextActions.refresh();
     syncWatch();   // 閉じたら書きかけの流しを外す
     streams.forget();
     host.background?.watch([]);
@@ -1178,7 +1205,7 @@ export function createThread(host) {
   }
 
   return {
-    foregroundChanged() { syncWatch(); if (watching()) markRead(); },
+    foregroundChanged() { syncWatch(); if (watching()) { markRead(); void composer.nextActions.load(); } },
     completionScope() {
       return S.ready && S.threadId && watching() && nearBottom()
         ? { channelId: S.channelId, threadId: S.threadId, shownAt: shownReadPosition(S.posts) } : null;
@@ -1188,8 +1215,9 @@ export function createThread(host) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }
       if (S.channelId && view.id !== S.channelId && S.threadId) close();
       S.channelId = view.id;
+      void composer.nextActions.load();
     },
-    hide() { /* スレッドは開いたまま（Chats へ移って戻っても同じ所から） */ },
+    hide() { usage?.show({}); composer.nextActions.refresh(); }, // スレッドは開いたまま
     onEvent(ev, replay = false) {
       // 会話を読み直したときの流し直し（replay）の書きかけは使わない。スレッドの枠の返事の写しが、同じ分を重ならずに渡す
       if (replay && STREAM_TYPES.has(ev?.type)) return;
@@ -1198,12 +1226,12 @@ export function createThread(host) {
     /** 予定（schedule.json）が動いた: このスレッドへの返信の予定の行を描き直す */
     schedulesChanged() { composer.paintSchedules(); },
     /** 接続が戻った: ToDo を読み直す（その間の変更を取りこぼさないように） */
-    reconnected() { todo?.reconnected(); syncWatch({ force: true }); },   // つなぎ直した接続には枠が無い: 宣言し直して、書きかけの写しをもらう
+    reconnected() { todo?.reconnected(); syncWatch({ force: true }); void composer.nextActions.load(); },
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#chThread')) return null;
       return { sessionId: activeSession(), at: undefined };
     },
-    sideTabChanged() { syncWatch(); },   // Chats へ移ったら流しを外し、戻ったら宣言し直す
+    sideTabChanged() { syncUsage(); syncWatch(); void composer.nextActions.load(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },
   };

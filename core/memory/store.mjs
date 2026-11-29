@@ -359,12 +359,13 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
 
     /** 本文・理由・出どころ・種類・重み・状態・段・作業場所を直す。種類・重み・状態・段・作業場所は null で外す（undefined は触らない）。
      *  段・作業場所だけの直し（振り分け）は updatedAt を進めない（記憶の強さ・並び・「直した」の表示を、振り分けで動かさないため）。無い id は null */
-    edit: ({ id, text, why, sources, by, via, kind, weight, status, tier, workspace, migration, reason, runId }) => serial(async () => {
+    edit: ({ id, text, why, sources, by, via, kind, weight, status, tier, workspace, migration, reason, runId, ifCurrent }) => serial(async () => {
       await ensureReady(); await syncNow();
       for (const [layer, list] of cache) {
         const i = list.findIndex((e) => e.id === id);
         if (i < 0) continue;
         const old = list[i];
+        if (ifCurrent && !ifCurrent(old)) return null;
         // by は今の本文を書いた者なので、本文が変わるときだけ替える（理由・種類・重みだけの直しや同じ本文の直しで、
         // AI が人の行を自分の行にしてしまわないため。そうすると次から承認なしで本文を書き換えられる）。直した者は log.jsonl の by に残る
         const textChanged = text !== undefined && oneLine(text) !== old.text;
@@ -447,6 +448,23 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
         if (r.op !== 'edit' || r.migration !== name || !r.place) continue;
         const prev = out.get(r.id);
         out.set(r.id, { from: prev?.from ?? r.place.from, to: r.place.to });
+      }
+      return out;
+    },
+
+    /** 移行後に段・作業場所が変わった行や、忘れた行を除く。本文だけを直した行は戻せる。 */
+    placementsToRevert: (name, revert) => {
+      const done = api.migrated(revert);
+      const out = new Map();
+      for (const record of records) {
+        if (done.has(record.id)) continue;
+        if (record.op === 'edit' && record.place) {
+          if (record.migration === name) out.set(record.id, record.place);
+          // 正本を書き換える前に止まった復元は、次回もう一度試す。
+          else if (record.migration !== revert) out.delete(record.id);
+        } else if (record.op === 'forget' || record.op === 'unforget' || record.op === 'add') {
+          out.delete(record.id);
+        }
       }
       return out;
     },

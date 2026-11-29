@@ -20,7 +20,7 @@ import { generateKeyPair, hostIdFor } from '../../core/remote/noise.mjs';
 import { plainCipher } from '../../core/secret-store.mjs';
 
 export const name = 'remote-agent-backoff';
-export const title = 'AI の線の張り直し: host-offline の間だけ上限を延ばす（他の切断・窓の線・既定値は今のまま）';
+export const title = '共有の通信路の張り直し: ホストが不在・一時停止・Plus から外された場合の上限と既定値';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const within = (p, ms, label) => {
@@ -69,6 +69,19 @@ export default async function (t) {
     const closeRelay = await startCloseRelay(4404);
     closers.push(closeRelay);
     const { creds, keyPair } = fakeLinkArgs(closeRelay.url);
+    for (const [status, code, state, cap] of [[403, 'host_removed', 'removed', 800], [503, 'unavailable', 'paused', 200]]) {
+      const link = new DeviceLink({ creds, keyPair, via: 'plus', retryStates: ['removed', 'paused'],
+        backoff: { minMs: 800, maxMs: 200, offlineMaxMs: 200, removedMaxMs: 800 },
+        getTicket: async () => { throw Object.assign(new Error(code), { status, code }); } });
+      links.push(link);
+      const rows = watchDelays(link);
+      link.start();
+      const planned = await until(() => rows.find(r => r.state === state), 2000, state);
+      link.stop();
+      t.ok(`${state} の待ちはそれぞれの上限に従う`, planned.delay >= cap * 0.75 - 5 && planned.delay <= cap * 1.25,
+        JSON.stringify(planned));
+    }
+
     const wide = new DeviceLink({ creds, keyPair, backoff: { minMs: 50, maxMs: 200, stableMs: 60_000, offlineMaxMs: 800 }, connectTimeoutMs: 2000 });
     links.push(wide);
     const wideRows = watchDelays(wide);
@@ -131,8 +144,10 @@ export default async function (t) {
       ownLink?.backoff.offlineMaxMs === 300_000 && plusLink?.backoff.offlineMaxMs === 300_000 && ownLink.backoff.maxMs === 30_000,
       JSON.stringify([ownLink?.backoff, plusLink?.backoff]));
     const px = await wiring.open(ownRec.hostId);
-    t.ok('人が開く窓の線（DeviceProxy）は変わらない（オフライン用の上限は maxMs と同じ）',
-      px.link.backoff.offlineMaxMs === px.link.backoff.maxMs, JSON.stringify(px.link.backoff));
+    t.ok('窓は同じ線を使い、開いている間はホストが居ない間の上限が maxMs（前の窓の線と同じ）',
+      px.link === ownLink && px.link.backoff.offlineMaxMs === px.link.backoff.maxMs, JSON.stringify(px.link.backoff));
+    await wiring.close(ownRec.hostId);
+    t.ok('窓を閉じると、線は止めずに上限を 5 分へ戻す', ownLink.running && ownLink.backoff.offlineMaxMs === 300_000, JSON.stringify(ownLink.backoff));
     await wiring.closeAll();
     await closeRelay2.close();
 

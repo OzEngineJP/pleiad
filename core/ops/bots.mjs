@@ -4,7 +4,7 @@
 // 危険度（ADR 0082。human-only は承認モード・秘密の値・アカウント・接続先の既定・リモートのペアリングの 5 つだけ）:
 //   bots.list / get      read
 //   bots.create          write。agent（AI）が作るときは riskOf で guarded（承認カード。作られる承認モードの行つき。backend の既定が弱くなければ loosens）
-//   bots.update          write。権限を広げる向き（フォルダーを足す・rw にする・送る先を足す・他の会話へ送るを ON にする・backend を変えて承認モードが強くなる）と、
+//   bots.update          write。権限を広げる向き（フォルダーを足す・rw にする・他の会話へ送るを ON にする・backend を変えて承認モードが強くなる）と、
 //                        agent が人格を変える（bot 自身の人格を含む。外から来た文に押された bot が人格を書き換える足場になる）のは riskOf で guarded。
 //                        名前・アイコン・人の人格の変更・モデル・エフォート・狭める向きは write
 //   bots.setMode         human-only。承認モード。AI には存在しないのと同じに見える
@@ -36,7 +36,7 @@ const botShape = {
   id: z.string(), name: z.string(), icon: z.string(), iconImage: z.string(), persona: z.string(),
   backend: z.string(), model: z.string(), effort: z.string(), mode: z.string(), account: z.string(), endpoint: z.string().optional(),
   folders: z.array(z.object({ path: z.string(), access: z.enum(['rw', 'ro']) })),
-  sendToOthers: z.boolean(), sendTargets: z.array(z.string()),
+  sendToOthers: z.boolean(),
   pulse: z.object({ on: z.boolean(), everyMin: z.number(), backend: z.string(), model: z.string(), channelId: z.string() }),
   dmChannelId: z.string(), dmSessionId: z.string().nullable(),
   createdAt: z.number(), updatedAt: z.number(),
@@ -47,7 +47,6 @@ const botRow = z.object({
   ...botShape,
   state: z.enum(['idle', 'working', 'waiting']),
   deletion: z.object({ conversations: z.number(), routines: z.number(), blockedReason: z.string().nullable() }).optional(),
-  sendTargetDetails: z.array(z.object({ sessionId: z.string(), title: z.string(), source: z.enum(['shown', 'created', 'manual']) })).optional(),
 });
 
 /** agent（bot 自身を含む AI）が人格を変えようとしているか。人格は毎ターン指示の最後に入るので、書き換えは権限を広げるのと同じ重さで承認にする */
@@ -117,7 +116,7 @@ export const botOps = [
     id: 'bots.update',
     summary: 'agent:ops.bots.update.summary',
     risk: 'write',
-    riskReason: 'Changing the name, emoji icon, model or effort, or narrowing the folders and send targets, only changes a bot definition. Widening what a bot can touch (adding a folder or send target, turning send-to-others on, a backend with a stronger approval mode), turning the heartbeat on or making it more frequent (the bot then acts by itself, ADR 0126), and an AI changing a persona or image icon (its own included) are raised to guarded by riskOf',
+    riskReason: 'Changing the name, emoji icon, model or effort, or narrowing the folders, only changes a bot definition. Widening what a bot can touch (adding a folder, turning send-to-others on, a backend with a stronger approval mode), turning the heartbeat on or making it more frequent (the bot then acts by itself, ADR 0126), and an AI changing a persona or image icon (its own included) are raised to guarded by riskOf',
     input: z.object({
       botId: z.string().min(1).max(100).describe(D('update', 'botId')),
       name: z.string().min(1).max(64).optional().describe(D('update', 'name')),
@@ -130,7 +129,7 @@ export const botOps = [
       effort: z.string().max(40).optional().describe(D('update', 'effort')),
       folders: z.array(folder).max(20).optional().describe(D('update', 'folders')),
       sendToOthers: z.boolean().optional().describe(D('update', 'sendToOthers')),
-      sendTargets: z.array(z.string().min(1).max(200)).max(100).optional().describe(D('update', 'sendTargets')),
+      sendTargets: z.array(z.string().min(1).max(200)).max(100).optional().describe(D('update', 'sendTargets')).meta({ deprecated: true }),
       pulse: z.object({
         on: z.boolean().optional().describe(D('update', 'pulseOn')),
         everyMin: z.number().int().min(5).max(60).optional().describe(D('update', 'pulseEveryMin')),

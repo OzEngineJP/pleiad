@@ -104,6 +104,35 @@ const PLUS = "M12 5v14M5 12h14";
 // 既定のアイコン。アイコン未設定のグループはフォルダ（他のアイコンと同じ線幅 1.6・丸端）
 const FOLDER = "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z";
 
+/** 10px の chevron。閉じているとき右向き、開くと 90° 回る（回転は CSS） */
+function chevron() {
+  const svg = svgEl("svg", { class: "fam-chev", viewBox: "0 0 10 10", "aria-hidden": "true" });
+  svg.append(svgEl("path", { d: "M3.5 1.5 7 5l-3.5 3.5" }));
+  return svg;
+}
+
+export function sideDisclosure(glyph) {
+  const slot = el("span", "side-disclosure");
+  slot.setAttribute("aria-hidden", "true");
+  const mark = el("span", "side-disclosure-glyph");
+  mark.append(glyph);
+  slot.append(mark, chevron());
+  return slot;
+}
+
+export function sideAddRow(key, label, action) {
+  const row = el("div", "side-add-row");
+  row.tabIndex = -1;
+  row.id = `side-add-${key}`;
+  row.dataset.key = `add:${key}`;
+  row.setAttribute("role", "treeitem");
+  row.setAttribute("aria-level", "2");
+  row.append(icon(PLUS), el("span", "row-t", label));
+  row.treeOpen = () => action(row);
+  row.onclick = row.treeOpen;
+  return row;
+}
+
 /** 作業ディレクトリの末尾。一覧で場所を見分けるのに足りる最小 */
 const shortDir = (d) => String(d ?? "").replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean).pop() ?? "";
 
@@ -141,7 +170,7 @@ function loadRecentSearches() {
  * @param {(status: string, icon: string) => void} o.onSetIcon         アイコンを選んだ（空 = なし）
  * @param {(session: object, x: number, y: number) => void} [o.onContext]  行の右クリック
  * @param {(status: string|null, x: number, y: number) => void} [o.onGroupContext]  状態の見出しの右クリック
- * @param {(root: object, members: object[], x: number, y: number) => void} [o.onFamilyContext]  グループの見出しの右クリック
+ * @param {(root: object, members: object[], x: number, y: number) => void} [o.onFamilyContext]  グループの親の行の右クリック
  * @param {(session: object, ungrouped: boolean) => void} [o.onSetGrouped]  グループから外す / 戻す
  * @param {(session: object, root: object) => void} [o.onJoinGroup]  そのグループへ入れる（状態も根に揃える）
  * @param {(root: object, status: string) => void} [o.onMoveGroup]  グループごと別の状態へ移す
@@ -298,9 +327,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     buildPlaces(wanted);
 
     const old = new Map([...root.querySelectorAll('[data-side-key]')].map((n) => [n.dataset.sideKey, n]));
-    // ルーティン・「チャンネル ＋」の節（web/channels/sidebar.mjs が描く）は、絞り込んでいないとき、この一覧に入る（buildPlaces）
+    // ルーティンとチャンネル名の入力欄は web/channels/sidebar.mjs で描く。開いた入力欄は一覧を描き直しても再利用する。
     for (const node of channelExtras()) if (node?.dataset.sideKey) old.set(node.dataset.sideKey, node);
+    const focus = document.activeElement;
+    const addId = focus?.id.startsWith('side-add-') && root.contains(focus) ? focus.id : null;
     reconcile(root, wanted, old);
+    if (addId && !root.contains(focus)) $(addId)?.focus({ preventScroll: true });
     renderedRows = nextRows;
     dirty = false;
 
@@ -347,7 +379,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const behind = rows.reduce((n, s) => n + (last.bgWaiting.get(s.id) ?? 0), 0);
       if (isCollapsed) sec.classList.add("collapsed");
 
-      const head = el("div", "grp-head");
+      const head = el("div", "grp-head status-head");
       const setOpen = (open) => { const k = st ?? ""; if (open) collapsed.delete(k); else collapsed.add(k); save(); render(); };
       treeItem(head, `g:${st ?? ""}`, 1, {
         expanded: !isCollapsed,
@@ -355,16 +387,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         expand: setOpen,
         menu: onGroupContext && ((x, y) => onGroupContext(st, x, y)),
       });
-      // アイコン・＋・… はマウスとタッチのためのもの。キーボードは見出しの Shift+F10 のメニューから同じことをする
-      const ic = el("button", "grp-icon", iconOf(st) ?? "");
-      if (!iconOf(st)) ic.append(icon(FOLDER));
-      ic.type = "button";
-      ic.tabIndex = -1;
-      ic.title = t("sidebar.group.pickIcon");
-      ic.onclick = (e) => { e.stopPropagation(); openIconPicker(st, ic); };
+      const ic = sideDisclosure(iconOf(st) || icon(FOLDER));
       const name = el("span", "grp-name" + (st == null ? " none" : ""), st ?? t("session.status.none"));
-      name.setAttribute("role", "button");
-      name.onclick = () => setOpen(isCollapsed);
+      head.onclick = () => setOpen(isCollapsed);
       head.append(ic, name);
       const pendingStatus = last.pendingStatuses.get(st);
       if (pendingStatus) {
@@ -385,6 +410,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         add.type = "button";
         add.tabIndex = -1;
         add.title = t("sidebar.group.newSession");
+        add.setAttribute("aria-label", add.title);
         add.append(icon(PLUS));
         add.onclick = (e) => { e.stopPropagation(); onNew?.({ status: st, cwd: filter.dir ?? cwdNow?.() ?? "", backend: filter.backends.length === 1 ? filter.backends[0] : undefined }); };
         head.append(add);
@@ -481,7 +507,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const title = el("span", "row-t", titleOf(s) || t("session.untitled"));
     const when = el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified));
     if (placement) {
-      r.dataset.folderDepth = level - 2;
+      r.dataset.folderDepth = Number(placement.folderId !== ROOT_FOLDER);
       r.append(title, glyph, when);
       dragSource(r, placement.channelId, 'thread', s.thread.threadId);
       dropTarget(r, placement.channelId, drag => drag.kind === 'thread', (after) => ({
@@ -639,7 +665,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
   }
 
-  function channelSection(channel, rows) {
+  function channelSection(channel, rows, level) {
     const { id: key, name, threadFolders: layout } = channel;
     const folders = layout?.folders ?? [];
     const groups = threadGroups(layout, rows, row => row.thread.threadId);
@@ -652,14 +678,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       return { wrapper, panel };
     }
 
-    function header({ cls, id, level, closed, toggle, open, menu, glyph, label, members, directUnread = 0 }) {
+    function header({ cls, id, isChannel = false, closed, toggle, open, menu, glyph, label, members, directUnread = 0 }) {
       const node = el('div', `grp-head channel-thread-face ${cls}`);
-      treeItem(node, id, level, { expanded: !closed, open, expand: toggle, menu });
-      const title = el('span', level === 1 ? 'grp-name chsec-name' : 'grp-name', label);
+      treeItem(node, id, isChannel ? level : level + 1, { expanded: !closed, open, expand: toggle, menu });
+      const title = el('span', isChannel ? 'grp-name chsec-name' : 'grp-name', label);
       title.onclick = open;
       const mark = el('span', 'channel-thread-mark');
       const count = el('span', 'row-when');
-      if (closed || level === 2) {
+      if (closed || !isChannel) {
         count.textContent = String(members.length);
         count.setAttribute('aria-label', t('channels:side.threadCount', { count: members.length }));
       }
@@ -724,7 +750,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     glyph.setAttribute('aria-hidden', 'true');
     glyph.append(el('span', 'chsec-ic', '#'), chevron());
     glyph.onclick = () => toggle(closed);
-    const heading = header({ cls: 'chsec-head', id: `c:${key}`, level: 1, closed, toggle,
+    const heading = header({ cls: 'chsec-head', id: `c:${key}`, isChannel: true, closed, toggle,
       open: () => onOpenChannel ? onOpenChannel(key) : toggle(closed),
       menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, onOpenChannel, onNewInChannel }, x, y)),
       glyph, label: name, members: rows, directUnread: closed ? channel.unread : channel.directUnread });
@@ -732,7 +758,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       action: 'moveThread', folderId: ROOT_FOLDER, beforeId: groups.get(ROOT_FOLDER)[0]?.thread.threadId,
     }), { insert: 'after' });
     wrapper.append(heading, panel);
-    appendThreads(panel, ROOT_FOLDER, 2);
+    appendThreads(panel, ROOT_FOLDER, level + 1);
 
     for (const [index, folder] of [...folders, { id: ARCHIVE_FOLDER, name: t('channels:side.threadArchive') }].entries()) {
       const archive = folder.id === ARCHIVE_FOLDER;
@@ -740,7 +766,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const closed = chCollapsed.has(id) !== archive;
       const group = section(id, 'channel-thread-folder', closed);
       const toggle = (open) => setOpen(id, open, archive);
-      const head = header({ cls: 'channel-folder-head' + (archive ? ' channel-archive-head' : ''), id, level: 2, closed, toggle,
+      const head = header({ cls: 'channel-folder-head' + (archive ? ' channel-archive-head' : ''), id, closed, toggle,
         open: () => toggle(closed), glyph: threadFolderIcon(archive), label: folder.name, members: groups.get(folder.id),
         menu: !archive && onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, folder, index }, x, y)) });
       head.addEventListener('click', (e) => { if (e.target === head || e.target.closest('.channel-folder-icon')) toggle(closed); });
@@ -749,35 +775,47 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         ? { action: 'moveThread', folderId: folder.id }
         : { action: 'moveFolder', beforeId: after ? folders[index + 1]?.id : folder.id },
       { self: folder.id, insert: drag => drag.kind === 'folder' });
-      appendThreads(group.panel, folder.id, 3);
+      appendThreads(group.panel, folder.id, level + 2);
       group.wrapper.append(head, group.panel);
       panel.append(group.wrapper);
     }
     return wrapper;
   }
 
-  /** bot の面の「Bots ＋」の見出し（「チャンネル ＋」と同じ形。＋ と見出しは初めての bot の段へ）。bot が 0 なら下に「bot はまだありません」 */
-  function botsHead(count) {
-    const sec = keyed(el("section", "grp botsec-top"), "bots-head", true);
+  function botPaneGroup({ key, label, glyph, addLabel, add, mark, hideHeading = false }) {
+    const collapseKey = `section:${key}`;
+    const closed = !hideHeading && chCollapsed.has(collapseKey);
+    const sec = keyed(el("section", `grp side-list${closed ? " collapsed" : ""}`), collapseKey, true);
     sec.setAttribute("role", "none");
-    const head = el("div", "cs-label");
-    const make = () => onNewBot
-      ? onNewBot(head)
-      : document.dispatchEvent(new CustomEvent("channels:show", { detail: { kind: "bot", id: "new" } }));
-    treeItem(head, "c:new-bot", 1, { open: make });
-    head.setAttribute("aria-label", `${t("channels:side.sections.bots")}, ${t("channels:side.newBot")}`);
-    head.onclick = make;
-    const add = el("button", "btn btn-icon cs-add");
-    add.type = "button";
-    add.tabIndex = -1;
-    add.title = t("channels:side.newBot");
-    add.setAttribute("aria-label", t("channels:side.newBot"));
-    add.append(icon(PLUS));
-    add.onclick = (e) => { e.stopPropagation(); make(); };
-    head.append(el("span", "cs-label-t", t("channels:side.sections.bots")), add);
-    sec.append(head);
-    if (!count) sec.append(el("div", "empty", t("channels:side.botsEmpty")));
-    return sec;
+    const children = keyed(el("div", "rows side-list-rows"), `${collapseKey}:rows`, true);
+    children.setAttribute("role", "group");
+    const setOpen = (open) => {
+      if (open === !chCollapsed.has(collapseKey)) return;
+      if (open) chCollapsed.delete(collapseKey); else chCollapsed.add(collapseKey);
+      save();
+      render();
+    };
+    if (!hideHeading) {
+      const head = el("div", "grp-head side-list-head");
+      const toggle = () => setOpen(closed);
+      treeItem(head, `section:${key}`, 1, { expanded: !closed, open: toggle, expand: setOpen });
+      head.onclick = toggle;
+      const name = el("span", "grp-name", label);
+      const button = el("button", "btn btn-icon grp-add cs-add");
+      button.id = `side-add-${key}-heading`;
+      button.type = "button";
+      button.tabIndex = -1;
+      button.title = addLabel;
+      button.setAttribute("aria-label", addLabel);
+      button.append(icon(PLUS));
+      button.onclick = (e) => { e.stopPropagation(); add(button); };
+      const status = closed ? mark() : null;
+      head.append(sideDisclosure(glyph), name, ...(status ? [status] : []), button);
+      head.setAttribute("aria-label", spoken([name, ...(status ? [status] : [])]));
+      sec.append(head);
+    }
+    sec.append(children);
+    return { sec, children, setOpen };
   }
 
   /** bot の 1 行。DM のスレッドは元の投稿から開く */
@@ -790,7 +828,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const sel = face === "channels" && directory.selected?.kind === "bot" && directory.selected.id === b.id;
     if (sel) { head.classList.add("sel"); head.setAttribute("aria-current", "page"); }
     const openMenu = (x, y, options) => directory.botMenu(b, x, y, head, { opener: root, ...options });
-    treeItem(head, `b:${b.id}`, 1, { open: go, menu: directory.botMenu && openMenu });
+    treeItem(head, `b:${b.id}`, 2, { open: go, menu: directory.botMenu && openMenu });
     const av = botIcon(b, "bot-face-av bot-row-icon");
     av.setAttribute("aria-hidden", "true");
     const label = el("span", "grp-name chsec-name", b.name);
@@ -839,15 +877,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       buildHomeStatuses(wanted, homeRowsOf(matchesFilter));
       return;
     }
-    if (!filtering()) putExtra(wanted, "routines");
-    const bots = [...directory.bots.values()].filter(b => !b.plain);
-    wanted.append(botsHead(bots.length));
-    for (const b of bots) {
-      const rows = last.threads.filter(s => s.thread.channelId === b.dmChannelId);
-      if (filtering() && !rows.some(matchesFilter)) continue;
-      wanted.append(botSection(b, rows));
-    }
-    if (!filtering()) putExtra(wanted, "channels");
+    const filtered = filtering();
+    if (!filtered) putExtra(wanted, "routines");
     const channels = [...directory.channels.values()].filter((c) => c.kind === "channel" && !c.archivedAt && !c.home)
       .sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true, sensitivity: "base" }));
     const byChannel = new Map();
@@ -855,11 +886,47 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (!byChannel.has(s.thread.channelId)) byChannel.set(s.thread.channelId, []);
       byChannel.get(s.thread.channelId).push(s);
     }
+    const channelForm = channelExtras().find(n => n?.dataset.sec === "channels");
+    const createChannel = (anchor) => channelForm?.startCreate?.(anchor, () => channelGroup.setOpen(true));
+    const channelGroup = botPaneGroup({
+      key: "channels", label: t("channels:side.sections.channels"),
+      glyph: icon("M4 5h16v11H9l-5 4V5zM8 9h8m-8 3h5"),
+      addLabel: t("channels:side.newChannel"), add: createChannel, hideHeading: filtered,
+      mark: () => threadGroupMark(channels.flatMap(c => byChannel.get(c.id) ?? []), channels.some(c => c.unread > 0)),
+    });
     for (const c of channels) {
       const rows = (byChannel.get(c.id) ?? []).sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0));
-      if (filtering() && !rows.length) continue;
-      wanted.append(channelSection(c, rows));
+      if (filtered && !rows.length) continue;
+      channelGroup.children.append(channelSection(c, rows, filtered ? 1 : 2));
     }
+    if (!filtered && channelForm) {
+      putExtra(channelGroup.children, "channels");
+      channelGroup.children.append(sideAddRow("channel", t("channels:side.addChannel"), createChannel));
+    }
+    wanted.append(channelGroup.sec);
+
+    const bots = [...directory.bots.values()].filter(b => !b.plain);
+    const matches = bots.map(b => [b, last.threads.filter(s => s.thread.channelId === b.dmChannelId)])
+      .filter(([, rows]) => !filtered || rows.some(matchesFilter));
+    const createBot = (anchor) => onNewBot
+      ? onNewBot(anchor)
+      : document.dispatchEvent(new CustomEvent("channels:show", { detail: { kind: "bot", id: "new" } }));
+    const botGroup = botPaneGroup({
+      key: "bots", label: t("channels:side.sections.bots"),
+      glyph: icon("M5 9a3 3 0 0 1 4-3 3.2 3.2 0 0 1 6 0 3 3 0 0 1 4 3c2 1 3 3 3 5 0 4-4 6-10 6S2 18 2 14c0-2 1-4 3-5zM9 11v4m6-4v4"),
+      addLabel: t("channels:side.newBot"), add: createBot,
+      mark: () => {
+        const state = matches.map(([b]) => directory.stateOf(b));
+        const rows = matches.flatMap(([, threads]) => threads);
+        if (state.includes("waiting") || rows.some(s => last.waitingIds.has(s.id))) return approvalMark(1);
+        if (state.includes("working")) return runMark(t("channels:side.botState.working"));
+        return threadGroupMark(rows, matches.some(([b]) => directory.channels.get(b.dmChannelId)?.unread > 0));
+      },
+    });
+    if (!bots.length) botGroup.children.append(el("div", "empty", t("channels:side.botsEmpty")));
+    for (const [b, rows] of matches) botGroup.children.append(botSection(b, rows));
+    botGroup.children.append(sideAddRow("bot", t("channels:side.addBot"), createBot));
+    wanted.append(botGroup.sec);
   }
 
   /** channelExtras の節（data-sec）の置き場の印を足す。描くと元の節がそこへ入る（reconcile）。節が無ければ何も置かない */
@@ -872,7 +939,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     wanted.append(keep);
   }
 
-  /** 新しいチャット（一時チャットの見出しの ＋・Ctrl+Shift+O）。絞り込みのエージェント（1 つだけのとき）・状態・作業ディレクトリを引き継ぐ */
+  /** 一覧先頭の新規チャットと Ctrl+Shift+O は絞り込みのエージェント（1 つだけのとき）・状態・作業ディレクトリを引き継ぐ */
   function newChat() {
     onNew?.({
       backend: filter.backends.length === 1 ? filter.backends[0] : undefined,
@@ -935,9 +1002,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     $("keyHint").hidden = !(keyboard && document.activeElement === root);
   }
 
-  /** 親の項目（行 → 器の見出し・状態の見出し、器の見出し → 状態の見出し） */
+  /** 枝の親は元の会話。元の会話や単独の行の親は状態の見出し。 */
   function parentItem(n) {
-    if (n.classList.contains("row") && n.closest(".fam")) return n.closest(".fam").querySelector(":scope > .fam-head");
+    if (n.classList.contains("fam-branch")) return n.closest(".fam").querySelector(":scope > .fam-root");
     return (n.classList.contains("grp-head") ? n.closest(".grp")?.parentElement?.closest(".grp") : n.closest(".grp"))?.querySelector(":scope > .grp-head") ?? null;
   }
 
@@ -996,7 +1063,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       typedAt = now;
       const from = at + 1;
       const found = [...items.slice(from), ...items.slice(0, from)]
-        .find((n) => (n.querySelector(".row-t, .grp-name, .fam-t")?.textContent ?? "").toLowerCase().startsWith(typed.toLowerCase()));
+        .find((n) => (n.querySelector(".row-t, .grp-name")?.textContent ?? "").toLowerCase().startsWith(typed.toLowerCase()));
       if (!found) return;
       go(found);
     } else return;
@@ -1006,8 +1073,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   });
 
   // ---- 家族（fork した会話の器） ------------------------------------------
-  // 根とその子孫をひとつの器に入れる。見出しはフォルダの役目だけで、押すと開閉する（選べない）。
-  // 根の会話は器の中の先頭の行から開く。行はどれも自分の題を出す（根も題のまま）。
+  // 元の会話を親の行にし、枝の枝もその下へ平らに並べる。
 
   const rowOrder = (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0);
   /** 器に並ぶ行。根が先頭、続けて枝を新しい順に */
@@ -1064,13 +1130,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return svg;
   }
 
-  /** 10px の chevron。閉じているとき右向き、開くと 90° 回る（回転は CSS） */
-  function chevron() {
-    const svg = svgEl("svg", { class: "fam-chev", viewBox: "0 0 10 10", "aria-hidden": "true" });
-    svg.append(svgEl("path", { d: "M3.5 1.5 7 5l-3.5 3.5" }));
-    return svg;
-  }
-
   /** 承認待ちの印。器の見出しでは文言を出さず ◆ だけ（2 件以上なら数を添える） */
   function approvalMark(n) {
     const label = n > 1 ? t("sidebar.waitingCount", { count: n }) : t("sidebar.waiting");
@@ -1089,12 +1148,12 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   /**
-   * 畳んだ器の見出しに出す要約。中の様子を開かずに読めるようにする。
+   * 畳んだグループの親の行に出す枝の要約。中の様子を開かずに読めるようにする。
    * 印（走っている・裏で待っている・中断・未確認・承認待ち）だけ。状態ごとの件数と枝の本数は出さない
    * （器は根の状態の見出しの下に並び、状態は見出しが言う。docs/design-system.md §4.1「グループの要約」）
    */
   function famSummary(list) {
-    const sum = el("div", "fam-sum");
+    const sum = el("span", "fam-sum");
     const active = list.some((s) => last.runningIds.has(s.id) && !last.bgWaiting.has(s.id));
     const behind = list.reduce((n, s) => n + (last.bgWaiting.get(s.id) ?? 0), 0);
     const waiting = list.filter((s) => last.waitingIds.has(s.id)).length;
@@ -1107,62 +1166,24 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     return sum;
   }
 
-  /** 家族の器。中に根と枝が平らに並ぶ（枝の枝も同じ器。入れ子の器は作らない） */
   function family(fam, level = 2) {
     const list = members(fam);
+    const branches = list.slice(1);
     const id = fam.root.id;
-    // 今いる会話が中にあれば開いたまま出す（人が閉じるまで）。それ以外の既定は畳んだ状態
-    const here = list.some((s) => s.id === last.currentId);
+    const here = branches.some((s) => s.id === last.currentId);
     const open = expanded.has(id) || (!decided.has(id) && here);
-    // 畳んだまま中の会話を見ていることがある。器の面を白へ持ち上げて「今いるのはこの中」を示す
-    const box = keyed(el("div", "fam" + (open ? " open" : "") + (here && !open ? " here" : "")), `family:${id}`, true);
+    const box = keyed(el("div", "fam" + (here && !open ? " here" : "")), 'family:' + id, true);
     box.sideFamily = fam;
     box.setAttribute("role", "none");
-    const head = el("div", "fam-head");
     const setOpen = (next) => {
       decided.add(id);
       if (next) expanded.add(id); else expanded.delete(id);
       save();
       render();
     };
-    treeItem(head, `f:${id}`, level, {
-      expanded: open,
-      open: () => setOpen(!open),
-      expand: setOpen,
-      menu: onFamilyContext && ((x, y) => onFamilyContext(fam.root, list, x, y)),
-    });
-    head.setAttribute("aria-controls", `fam-${id}`);
-    head.title = open ? t("sidebar.family.collapse") : here ? t("sidebar.family.hereInside") : t("sidebar.family.expand");
-    const body = el("div", "fam-body");
-    const name = el("div", "fam-name");
-    if (fam.root.parent?.sessionId) name.append(forkMark());
-    name.append(el("span", "fam-t", titleOf(fam.root)));
-    body.append(name);
-    // 開けば中の行が同じことを言うので、畳んでいる間だけ。印が 1 つも無ければ題の 1 行だけにする
-    const sum = open ? null : famSummary(list);
-    if (sum?.childElementCount) body.append(sum);
-    head.append(chevron(), body);
-    head.setAttribute("aria-label", spoken([...name.children, ...(body.querySelector(".fam-sum")?.children ?? [])]) || t("session.untitled"));
-    head.onclick = () => setOpen(!open);
-    head.oncontextmenu = (e) => { if (!onFamilyContext) return; e.preventDefault(); onFamilyContext(fam.root, list, e.clientX, e.clientY); };
-    // 見出しをつかむと、グループごと別の状態へ移せる（中の会話も一緒に動く）
-    head.draggable = true;
-    head.addEventListener("dragstart", (e) => {
-      dragId = id;
-      dragKind = "group";
-      e.dataTransfer.setData("text/plain", id);
-      e.dataTransfer.effectAllowed = "move";
-      head.classList.add("dragging");
-    });
-    head.addEventListener("dragend", () => {
-      dragId = null;
-      dragKind = null;
-      head.classList.remove("dragging");
-      for (const g of root.querySelectorAll(".over")) g.classList.remove("over");
-    });
-    box.append(head);
-    // 「…」は見出しの外に置き、器の右上に重ねる
-    if (onFamilyContext) box.append(menuButton("fam-more", t("session.familyMore", { title: titleOf(fam.root) || t("session.untitled") }), (x, y) => onFamilyContext(fam.root, list, x, y)));
+    box.append(row(fam.root, level, { disclosure: {
+      open, here, setOpen, list, summary: open ? null : famSummary(branches),
+    } }));
     // 外にある枝をここへ落とすと、このグループに入る（状態も根に揃う）
     box.addEventListener("dragover", (e) => {
       // スレッドの行はグループに入れない（器は会話のまとまりだけ）
@@ -1184,13 +1205,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       dragKind = null;
       if (s) onJoinGroup?.(s, box.sideFamily.root);
     });
-    if (open) {
-      const kids = keyed(el("div", "fam-rows"), `family-rows:${id}`, true);
-      kids.id = `fam-${id}`;
-      kids.setAttribute("role", "group");
-      for (const s of list) kids.append(row(s, level + 1));
-      box.append(kids);
-    }
+    const kids = keyed(el("div", open ? "fam-rows" : "fam-rows collapsed"), "family-rows:" + id, true);
+    kids.id = "fam-" + id;
+    kids.setAttribute("role", "group");
+    if (open) for (const branch of branches) kids.append(row(branch, level + 1, { branch: true }));
+    box.append(kids);
     return box;
   }
 
@@ -1198,9 +1217,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    * 一覧の行。id が null なら、まだ id の無い新しいセッション（印は付かず、掴めない）
    * @param {number} level ツリーの深さ（作成中 1・状態の見出しの下 2・器の中 3）
    */
-  function row(s, level) {
+  function row(s, level, { disclosure, branch = false } = {}) {
     const key = `session:${level}:${s.id ?? ''}`;
-    const signature = JSON.stringify([s, level, s.id === last.currentId, last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
+    const signature = JSON.stringify([s, level, branch,
+      disclosure && [disclosure.open, disclosure.here, disclosure.list.map(s => s.id), disclosure.summary?.innerHTML], s.id === last.currentId, last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
       last.bgWaiting.get(s.id), last.unreadIds.has(s.id), last.interrupted.get(s.id), last.schedules.get(s.id),
       last.pendingRows.get(s.id), last.backendLabels, document.documentElement.lang, Math.floor(Date.now() / 60000),
       s.bot ? [directory.bots.get(s.bot.botId), s.bot.channelId ? directory.channels.get(s.bot.channelId) : null] : null]);
@@ -1212,26 +1232,36 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       return keep;
     }
     const open = s.id === last.currentId;
-    const r = keyed(el("div", "row" + (open ? " sel" : "")), key);
+    const r = keyed(el("div", "row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : "")), key);
     nextRows.set(key, { signature, node: r });
     const pendingRow = last.pendingRows.get(s.id);
     const interactive = s.id != null && pendingRow?.kind !== 'new';
     if (pendingRow) r.classList.add('pending-row', `pending-${pendingRow.kind ?? 'move'}`);
     // 開いている会話は白い面（.sel）と aria-selected・aria-current。指している項目（キーボード）とは別に示す
-    treeItem(r, `s:${s.id ?? ""}`, level, {
-      open: () => { if (!open) onOpen?.(s.id); },
-      menu: onContext && interactive && ((x, y) => onContext(s, x, y)),
+    const openConversation = () => { if (!open) onOpen?.(s.id); };
+    const menu = disclosure && onFamilyContext
+      ? (x, y) => onFamilyContext(s, disclosure.list, x, y)
+      : onContext && interactive && ((x, y) => onContext(s, x, y));
+    treeItem(r, 's:' + (s.id ?? ""), level, {
+      open: openConversation,
+      expanded: disclosure?.open,
+      expand: disclosure?.setOpen,
+      menu,
     });
+    if (disclosure) {
+      r.setAttribute("aria-controls", "fam-" + s.id);
+      if (disclosure.open) r.setAttribute("aria-owns", "fam-" + s.id);
+    }
     r.setAttribute("aria-selected", String(open));
     if (open) r.setAttribute("aria-current", "page");
     r.dataset.session = s.id ?? "";
     if (s.thread) r.dataset.thread = `${s.thread.channelId}:${s.thread.threadId}`;
     const title = el("div", "row-title");
     // fork で生まれた会話の印。グループから外しても状態を変えても消えない（§4.1）
-    if (s.parent?.sessionId) title.append(forkMark());
+    if (s.parent?.sessionId && !branch && !disclosure) title.append(forkMark());
     title.append(el("span", "row-t", titleOf(s)));
     // 右クリックと同じメニューを開く「…」。キーボードは一覧の Shift+F10・メニューキーで同じメニュー
-    if (onContext && interactive) title.append(menuButton("row-more", t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), (x, y) => onContext(s, x, y)));
+    if (menu) title.append(menuButton("row-more", t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
     r.append(title);
     const meta = el("div", "row-meta");
     // 走っていれば弧。裏だけを待っていれば衛星（ターンが終わっても裏の作業が残っている会話を含む）
@@ -1264,7 +1294,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (s.delegation?.remote) meta.append(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
     if (last.waitingIds.has(s.id)) meta.append(el("span", "wait", waitingLabel(s.id)));
     if (pendingRow?.visible) meta.append(pendingLabel(pendingRow.text, pendingRow.queued));
-    else if (!sendAt && !missed) meta.append(el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified)));
+    const when = !pendingRow?.visible && !sendAt && !missed
+      ? el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified)) : null;
+    if (when && !disclosure) meta.append(when);
     if (last.backendLabels && s.backend) meta.append(backendLogo(s.backend, last.backendLabels[s.backend] ?? s.backend));
     const cwd = el("span", "row-cwd");
     // worktree の中の会話は、元の場所の名前に枝分かれの印（ADR 0089）
@@ -1273,11 +1305,30 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (s.cwd) cwd.title = s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd;
     meta.append(cwd);
     if (s.unsent) meta.append(el("span", "row-unsent", s.hasDraft ? t("sidebar.unsentDraft") : t("sidebar.unsent")));
+    const summary = disclosure?.summary;
+    if (summary?.childElementCount) meta.append(summary);
+    if (when && disclosure) meta.append(when);
     r.append(meta);
-    r.setAttribute("aria-label", [titleOf(s) || t("session.untitled"), spoken([...meta.children])].filter(Boolean).join(", "));
+    r.setAttribute("aria-label", [
+      titleOf(s) || t("session.untitled"),
+      spoken([...meta.children].flatMap(node => node === summary ? [...node.children] : [node])),
+    ].filter(Boolean).join(", "));
+    if (disclosure) {
+      const toggle = el("button", "fam-toggle");
+      const label = disclosure.open ? t("sidebar.family.collapse") : t("sidebar.family.expand");
+      toggle.type = "button";
+      toggle.tabIndex = -1;
+      toggle.title = disclosure.here && !disclosure.open ? t("sidebar.family.hereInside") : label;
+      toggle.setAttribute("aria-label", label);
+      toggle.setAttribute("aria-expanded", String(disclosure.open));
+      toggle.setAttribute("aria-controls", "fam-" + s.id);
+      toggle.append(chevron());
+      toggle.onclick = (e) => { e.stopPropagation(); disclosure.setOpen(!disclosure.open); };
+      r.append(toggle);
+    }
 
-    r.onclick = () => { if (!open) onOpen?.(s.id); };
-    r.oncontextmenu = (e) => { if (!onContext || !interactive) return; e.preventDefault(); onContext(s, e.clientX, e.clientY); };
+    r.onclick = openConversation;
+    r.oncontextmenu = (e) => { if (!menu) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     if (!interactive || (s.bot && !s.thread)) return r;   // bot の会話は状態を持たないので、つかんで状態へ落とせない（スレッドは状態を持つ）
 
     // つかんで別の状態へ落とすと状態が変わる（グループの中の行はそこで外れる）。
@@ -1286,7 +1337,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     r.draggable = true;
     r.addEventListener("dragstart", (e) => {
       dragId = s.id;
-      dragKind = "row";
+      dragKind = disclosure ? "group" : "row";
       e.dataTransfer.setData("text/plain", s.id);
       e.dataTransfer.effectAllowed = "move";
       r.classList.add("dragging");
@@ -1893,7 +1944,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   if ($("newSession")) $("newSession").onclick = newChat;
   // 一覧の空白の右クリック（行や見出しの上は各自のメニュー）
   root.oncontextmenu = (e) => {
-    if (!onListContext || e.target.closest(".row,.grp-head,.fam-head")) return;
+    if (!onListContext || e.target.closest(".row,.grp-head")) return;
     e.preventDefault();
     onListContext(e.clientX, e.clientY);
   };
@@ -1935,9 +1986,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     },
     /** この状態で新しいセッション（見出しのメニューから。見出しの ＋ と同じ） */
     newIn(status) { onNew?.({ status, cwd: filter.dir ?? cwdNow?.() ?? "", backend: filter.backends.length === 1 ? filter.backends[0] : undefined }); },
-    /** グループのアイコン選択を開く（右クリックのメニューから。見出しのアイコンを押したのと同じ） */
+    /** 状態の見出しのメニューからアイコン選択を開く */
     pickIcon(status) {
-      const anchor = [...root.querySelectorAll(".grp-icon")].find((b) => b.dataset.status === status);
+      const anchor = [...root.querySelectorAll(".status-head .side-disclosure")].find((b) => b.dataset.status === status);
       if (anchor) openIconPicker(status, anchor);
     },
     /**
@@ -2018,6 +2069,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     setFace(next) {
       if (next === face) return;
       face = next;
+      if ($("newSession")) $("newSession").hidden = face === "channels";
       renderedRows.clear();
       render();
     },

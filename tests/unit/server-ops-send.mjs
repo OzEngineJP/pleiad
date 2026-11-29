@@ -2,17 +2,16 @@
 //   - 会話に束縛された接続から送ると、宛先の会話の送信待ちに積まれ、宛先の承認モードで走る（fake は echo: の本文を返す）
 //   - 宛先の履歴と流れに送り手の印（sentBy）。宛先の変更の記録に誰が・どこから・なぜ
 //   - 送り手より強い宛先は承認カード（許可したら送る）、自分自身は断って記録に残す
-//   - 連鎖の上限: 別の会話から来た発言で始まったターンが送り続けると、3 回を超えたところで断る
+//   - 会話を 4 回経由したあとに、最初の送り手へ返事が届く
 //   - sessions.markRead と、画面の markRead（まとめて送る形）・messageAction が今までどおり動く
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { RELAY_HOPS_MAX } from '../../core/ops/conversations.mjs';
 
 export const name = 'server-ops-send';
-export const title = '別の会話への送信をサーバー越しに: 宛先で走る・送り手の印・承認カード・自分自身・連鎖の上限・既読';
+export const title = '別の会話への送信をサーバー越しに: 宛先で走る・送り手の印・承認カード・自分自身・連鎖した送信・既読';
 
 export default async function (t) {
   const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agent-host-ops-send-')));
@@ -95,20 +94,21 @@ export default async function (t) {
     t.ok('自分自身へは断る（403・SEND_SELF）', self.status === 403 && self.body.code === 'SEND_SELF', JSON.stringify(self.body));
     t.ok('断った理由が送り手の会話の記録に残る（field: opRefused）', (await changesOf(sender.token, sender.sessionId)).some((x) => x.field === 'opRefused' && x.to === 'sessions.send' && x.reason === 'SEND_SELF'));
 
-    // ---- 連鎖の上限。人が a に頼む → a が b へ → b が c へ → c が d へ → d が e へ（ここで上限を超える）
+    // ---- 人が a に頼む → a から b、c、d、e へ順に引き渡す → e から a へ結果を返す
     const chain = [];
     for (const name of ['a', 'b', 'c', 'd', 'e']) chain.push(await start('default', `連鎖 ${name}`));
     const sendCall = (to, text) => `control:${JSON.stringify({ name: 'call_op', arguments: { op: 'sessions.send', args: { sessionId: to, text } } })}`;
-    let prompt = 'echo:届かないはず';
+    let prompt = sendCall(chain[0].sessionId, 'echo:引き渡し完了');
     for (let i = chain.length - 1; i >= 1; i--) prompt = sendCall(chain[i].sessionId, prompt);
     from = c.mark();
     await c.runTurn({ prompt, sessionId: chain[0].sessionId, cwd: ROOT, backend: 'fake', mode: 'default' }, { ms: 30_000 });
-    await turnEnd(chain[RELAY_HOPS_MAX].sessionId, from);
-    const last = (await messagesOf(chain[RELAY_HOPS_MAX].sessionId)).at(-1);
-    t.ok(`連鎖 ${RELAY_HOPS_MAX} の会話からの送信は断る（RELAY_LIMIT）`, last.role === 'assistant' && last.text.includes('RELAY_LIMIT'), last.text);
-    t.ok('連鎖の上限までの会話には届いている（b・c・d の履歴に送り手の印）', (await Promise.all(chain.slice(1, RELAY_HOPS_MAX + 1).map((s, i) => messagesOf(s.sessionId)
-      .then((ms) => ms.some((m) => m.role === 'user' && m.sentBy?.sessionId === chain[i].sessionId))))).every(Boolean));
-    t.ok('上限を超えた先（e）には届かない', !(await messagesOf(chain.at(-1).sessionId)).some((m) => m.text === 'echo:届かないはず'));
+    await turnEnd(chain.at(-1).sessionId, from);
+    t.ok('4 回目の送信が e に届く', (await messagesOf(chain.at(-1).sessionId)).some((m) => m.role === 'user' && m.sentBy?.sessionId === chain.at(-2).sessionId));
+    const reply = await c.waitFor((e) => e.type === 'userMessage' && e.sessionId === chain[0].sessionId && e.sentBy?.sessionId === chain.at(-1).sessionId, { from, ms: 30_000 });
+    await turnEnd(chain[0].sessionId, c.events.indexOf(reply));
+    const origin = await messagesOf(chain[0].sessionId);
+    t.ok('5 回目の送信で最初の送り手に結果を返せる', origin.some((m) => m.role === 'user' && m.text === 'echo:引き渡し完了' && m.sentBy?.sessionId === chain.at(-1).sessionId)
+      && origin.at(-1).text === '引き渡し完了');
 
     // ---- 既読
     from = c.mark();

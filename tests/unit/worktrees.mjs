@@ -236,6 +236,7 @@ export default async function (t) {
     t.ok('登録が外れた後にフォルダーだけ残ったら、台帳に leftover の印（ブランチはもう消えている）',
       rL.action === 'kept' && rL.why === 'leftover' && (await exists(wL.path)) && (await sticky.get(wL.id)).leftover === 'folder'
       && !(await wtgit.branchTip(repo, wL.branch)) && !(await wtgit.worktreeList(repo)).some((w) => w.path === wL.path), JSON.stringify(rL));
+    t.ok('フォルダーが残ったのも消すのに失敗した 1 回に数える（自動の片付けは間を空ける）', (await sticky.get(wL.id)).removeFailures === 1 && (await sticky.get(wL.id)).retryAt > Date.now());
     rmFails = false;
     const rL2 = await sticky.settle(wL.id);
     t.ok('次の片付けでフォルダーと台帳も消える（leftover の消し直し）',
@@ -312,6 +313,34 @@ export default async function (t) {
       swB.length === 1 && swB[0].id === wb.id && swB[0].action === 'removed' && !(await exists(wb.path)) && (await exists(wa.path)) && (await scoped.get(wa.id)) !== null, JSON.stringify(swB));
     const swAll = await scoped.sweep();
     t.ok('片付けの範囲: 何も渡さなければ全部（今までどおり）', swAll.some((x) => x.id === wa.id && x.action === 'removed') && !(await exists(wa.path)));
+
+    // 消せないものの自動のやり直し: 失敗のたびに間隔を延ばし、数回でやめる。記録は台帳にあり、再起動の後も効く。人が頼んだ settle は今までどおり試す
+    let clock = Date.now(), held = true, removeCalls = 0;
+    const backoffOpts = { dataDir: `${scratch}/data-backoff`, retryMs: [], sleep: async () => {}, graceMs: 0, now: () => clock, users: async () => ({ busy: [], attached: [] }),
+      remove: async (root, dir) => { removeCalls++; return held ? { ok: false, busy: true, error: 'probe: EPERM' } : wtgit.worktreeRemove(root, dir); } };
+    let bo = createWorktrees(backoffOpts);
+    const wB = (await bo.create({ cwd: repo })).entry;
+    const sweepCalls = async () => { const before = removeCalls; await bo.sweep(); return removeCalls - before; };
+    t.ok('消せなかった直後の自動の片付けでは、同じものをやり直さない', (await sweepCalls()) === 1 && (await sweepCalls()) === 0, String(removeCalls));
+    const gaps = [];
+    for (let i = 0; i < 10; i++) {
+      const cur = await bo.get(wB.id);
+      if (cur.retryAt == null) break;
+      gaps.push(cur.retryAt - clock);
+      clock = cur.retryAt - 1;
+      const early = await sweepCalls();
+      clock = cur.retryAt;
+      const due = await sweepCalls();
+      if (early !== 0 || due !== 1) { gaps.push(`early=${early} due=${due}`); break; }
+    }
+    t.ok('やり直しの間隔は失敗のたびに延び、数回でやめる', gaps.length >= 2 && gaps.length <= 5 && gaps.every((g, i) => typeof g === 'number' && (i === 0 || g > gaps[i - 1])), JSON.stringify(gaps));
+    clock += 365 * 86400_000;
+    bo = createWorktrees(backoffOpts);   // 再起動（台帳を読み直す）
+    t.ok('やめた後は、再起動しても自動の片付けでは試さない（台帳に残る）', (await sweepCalls()) === 0 && (await bo.get(wB.id)).state === 'ready');
+    const asked = removeCalls;
+    t.ok('人が頼んだ片付け（settle）は今までどおり試す', (await bo.settle(wB.id)).action === 'failed' && removeCalls === asked + 1);
+    held = false;
+    t.ok('掴むものが無くなれば、人が頼んだ片付けで消える', (await bo.settle(wB.id)).action === 'removed' && !(await exists(wB.path)) && !(await bo.get(wB.id)));
 
     // 台帳を全部片付けたら、置き場の <repo>.pleiad は空になって消える
     for (const x of await wts.list()) await wts.settle(x.id, { release: ['s1', 's9'] });

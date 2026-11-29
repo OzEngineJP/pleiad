@@ -1,6 +1,6 @@
 // バックエンドのレジストリ。
 //
-// 有効にするものは環境変数 AGENT_HOST_BACKENDS（カンマ区切り、既定は core/backends/agents.mjs の fake を除く全部）で選ぶ。
+// 有効にするものは環境変数 AGENT_HOST_BACKENDS（カンマ区切り、既定は core/backends/agents.mjs の DEFAULT_AGENT_IDS）で選ぶ。
 // 読み込みは動的 import にしてある。理由: claude.mjs は Agent SDK を引き込むので、
 // `AGENT_HOST_BACKENDS=fake` のテストでは**そもそも読み込みたくない**
 // （SDK 無しでサーバが起動できることが、バックエンド抽象化ができている証拠になる）。
@@ -9,6 +9,7 @@ import { wrapBackend as wrapNative, conversationBackend } from "../conversations
 import { t } from "../i18n.mjs";
 import { NO_CAPABILITIES, NO_TRAITS, legacyCapabilities, impossible, isCapabilityState } from "./contract.mjs";
 import { AGENTS, DEFAULT_AGENT_IDS, agentPresentation } from "./agents.mjs";
+import { assertBackendAllowed, backendAllowed, managedBackendIds } from './host-policy.mjs';
 
 // id -> そのモジュールの場所（エージェントの記述 core/backends/agents.mjs の module）。ここに無い id は無視する（環境変数からの任意 import は許さない）
 const KNOWN = Object.fromEntries(Object.entries(AGENTS).map(([id, a]) => [id, a.module]));
@@ -125,7 +126,7 @@ function retiredBackend(id, info) {
 // 既定は記述にある試験用以外の全部。読み込めないものは skip され、CLI を使うものは
 // 最初に使うまでプロセスを起こさないので、使う CLI だけ入っていれば動く
 // （一覧の取得はバックエンドごとに失敗を握るので巻き添えにならない）。
-const wanted = String(process.env.AGENT_HOST_BACKENDS ?? DEFAULT_AGENT_IDS.join(","))
+const wanted = managedBackendIds ?? String(process.env.AGENT_HOST_BACKENDS ?? DEFAULT_AGENT_IDS.join(","))
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
@@ -139,7 +140,7 @@ for (const id of wanted) {
   }
   try {
     const mod = await import(where);
-    if (mod?.backend?.id) enabled.set(mod.backend.id, wrapBackend(mod.backend));
+    if (mod?.backend?.id && backendAllowed(mod.backend.id)) enabled.set(mod.backend.id, wrapBackend(mod.backend));
   } catch (err) {
     // 1つ読めなくても他は動かす。SDK が入っていない環境で fake だけ使う、が成り立つように。
     console.error(`  バックエンド ${id} を読み込めなかった: ${String(err?.message ?? err)}`);
@@ -155,7 +156,7 @@ export function getBackend(id) {
 
 /** 会話の持ち主として引く。対応を終えたバックエンドなら、その代わり（retired に断る理由を持つ）を返す。 */
 export function sessionBackend(id) {
-  return enabled.get(id) ?? retired.get(id) ?? null;
+  return enabled.get(id) ?? (backendAllowed(id) ? retired.get(id) : null) ?? null;
 }
 
 /** 有効なバックエンドを、AGENT_HOST_BACKENDS に書かれた順で返す。 */
@@ -177,12 +178,16 @@ export function describeBackends() {
     id: b.id,
     label: b.label ?? b.id,
     description: b.description ?? "",
+    defaultConnectionLabel: b.defaultConnectionLabel,
+    managedConnection: b.defaultConnectionLabel ? Boolean(managedBackendIds) : undefined,
+    chatGptConnection: b.chatGptConnection && !managedBackendIds,
     // 短い名前・ロゴ・自動の圧縮の設定の行・設定を読む時点（エージェントの記述）。画面は id の表を持たずにこれを使う
     ...agentPresentation(b.id),
     // 候補を出せない印のエージェント（候補は内部呼出しで作る。分離して呼べない impossible・未対応の todo。入力設定で理由を出す。Issue #180）
     suggestionsStopped: ['impossible', 'todo'].includes(rawCapabilityBackends.get(b)?.capabilities?.promptSuggestions?.state),
     capabilities: {
       ...b.capabilities,
+      ...(managedBackendIds ? { compatEndpoints: false } : {}),
       suggestTitle: typeof b.suggestTitle === "function",
       // ターンの外の裏の作業を止められるか（codex のバックグラウンド端末。§2.7）
       stopBackground: typeof b.stopBackground === "function",
@@ -225,9 +230,11 @@ export function describeBackends() {
 export async function resolveBackendForSession(sessionId) {
   if (!sessionId) return null;
   const managed = await conversationBackend(sessionId);
+  assertBackendAllowed(managed);
   if (managed) return sessionBackend(managed);
 
   const entry = await store.get(sessionId).catch(() => null);
+  assertBackendAllowed(entry?.backend);
   const known = entry?.backend ? sessionBackend(entry.backend) : null;
   if (known) return known;
 

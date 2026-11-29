@@ -1,4 +1,68 @@
 {
+  "todoTabs": {
+    "newBoard": "Create a new board in Plus",
+    "boardName": "Board name",
+    "boardTarget": "Create in",
+    "selectWorkspace": "Select a workspace",
+    "cancel": "Cancel",
+    "noBoardTargets": "No workspaces where you can create a board.",
+    "boardCreateFailed": "Could not create the Plus board.",
+    "boardCreateForbidden": "You don’t have permission to create a board in this workspace.",
+    "lists": "To-do lists",
+    "conversation": "This conversation",
+    "addTab": "Add tab",
+    "allTabs": "All tabs",
+    "closeNamed": "Close {{name}}",
+    "closePicker": "Close picker",
+    "newList": "New to-do list",
+    "existing": "Existing to-do list",
+    "board": "Plus boards",
+    "recent": "Recently opened",
+    "standalone": "To-do list",
+    "listName": "List name",
+    "create": "Create",
+    "listFailed": "Could not load the to-do list.",
+    "createFailed": "Could not create the to-do list.",
+    "noLists": "No to-do lists.",
+    "noBoards": "No boards you can open.",
+    "searchLists": "Search to-do lists",
+    "searchBoards": "Search boards",
+    "noMatches": "No matches.",
+    "loading": "Loading…",
+    "back": "Back",
+    "signIn": "Sign in to Plus",
+    "signInRequired": "Sign in to Plus to see your boards.",
+    "noAccess": "You don’t have access to this board.",
+    "unavailable": "Could not connect to Plus.",
+    "retry": "Try again",
+    "openPlus": "Open in Plus",
+    "unset": "None",
+    "noTasks": "No tasks",
+    "more": "Show more",
+    "noConversation": "No conversation",
+    "not_started": "Not started",
+    "running": "In progress",
+    "completed": "Done",
+    "failed": "Failed",
+    "statusSeparator": ", "
+  },
+  "chatgpt": {
+    "signIn": "Sign in with ChatGPT",
+    "hint": "Use your ChatGPT plan in Pleiad Agent on this PC.",
+    "legacy": "The former Codex login for Pleiad Agent has been removed. Sign in with ChatGPT again.",
+    "firstSignIn": "Signed in. Select ChatGPT as your connection to use your ChatGPT plan.",
+    "manageUsage": "Manage usage",
+    "usingPlan": "Using ChatGPT plan",
+    "limitTurn": "ChatGPT usage limit reached. Check your usage in ChatGPT before resuming.",
+    "consentRequired": "Signed in. Enable ChatGPT plan usage to continue.",
+    "enablePlan": "Enable ChatGPT plan usage",
+    "refreshModels": "Refresh models",
+    "resume": "Resume ChatGPT usage",
+    "logoutConfirm": "Sign out of ChatGPT on this PC?",
+    "refreshRequired": "Refresh the ChatGPT model list in connection settings.",
+    "revokeUnconfirmed": "Signed out on this PC. OpenAI could not confirm revocation.",
+    "pending": "Complete sign-in in your browser."
+  },
   "todo": {"title": "To-do", "entry": "To-do", "entryCount": "To-do · {{done}}/{{total}} done", "view": {"label": "View", "flow": "Flow", "list": "List"}, "edit": "Edit", "editEnd": "Finish editing", "max": "Enlarge", "restore": "Restore size", "close": "Close", "empty": "No to-dos", "add": "Add a to-do", "flowLabel": "To-do flow", "zoom": {"label": "Zoom", "in": "Zoom in", "inTitle": "Zoom in (+)", "out": "Zoom out", "outTitle": "Zoom out (-)", "fit": "Fit all", "fitTitle": "Fit all (0)"}, "fold": "Collapse done", "stack": "Done {{n}}", "status": {"todo": "Not started", "doing": "In progress", "done": "Done", "wait": "Waiting for earlier steps"}, "markLabel": "{{text}} ({{status}})", "more": "Actions", "menu": {"start": "Mark in progress", "reopen": "Mark not started", "rename": "Rename", "deps": "Steps to finish first…", "depsHead": "Steps to finish first", "links": "Deliverables…", "up": "Move up", "down": "Move down", "remove": "Delete", "back": "Back"}, "links": {"title": "Deliverables", "count": "Deliverables: {{n}}", "missing": "Not found", "missingLabel": "{{kind}} {{name}} (not found)", "itemLabel": "{{kind}} {{name}}", "kind": {"file": "File", "dir": "Folder", "url": "Web page"}, "unlink": "Remove", "add": "Add a path or URL"}, "by": {"done": "{{name}} finished", "started": "{{name}} started", "added": "{{name}} added", "links": "{{name}} added deliverables", "changed": "{{name}} changed"}, "conflict": "The to-dos changed elsewhere and were reloaded. Please try again.", "failed": "Could not change the to-dos. They were reloaded.", "unseen": "changed by AI", "humanWaiting": "Waiting for a reply", "child": "Child conversation ↗", "taskIssue": {"failed": "Failed", "cancelled": "Cancelled", "interrupted": "Interrupted"}, "resize": {"width": "Resize to-do panel width", "height": "Resize to-do panel height", "both": "Resize to-do panel (width {{width}}, height {{height}})"}},
   "deletedBotReadOnly": "Read only — this bot was deleted. You cannot send more messages.",
   "taskChrome": { "view": "View Chrome window", "close": "Close child's Chrome window", "confirmClose": "Close window", "confirmHuman": "You have taken over this window. Closing it ends what you are doing midway. Close it?", "confirmWaiting": "This window is waiting for you (to sign in, for example). If you close it, the request goes unanswered. Close it?", "unknown": "Profile unknown", "running": "Working", "paused": "Handed over", "stopped": "Stopped", "idle": "Idle" },
@@ -408,6 +472,14 @@
       "locked": "Can't connect to the relay because the saved secrets can't be read.",
       "addDevice": "Add device",
       "addHost": "Add PC",
+      "workspaces": {
+        "title": "Workspaces that use this PC",
+        "button": "Workspace settings for {{name}}",
+        "personal": "Personal",
+        "pcNotAllowed": "This organization does not allow personal PCs",
+        "loading": "Loading workspaces…",
+        "failed": "Close and reopen workspace settings to try again"
+      },
       "groups": {
         "plus": "Pleiad Plus",
         "plusConnect": "Use the official relay",
@@ -560,7 +632,13 @@
       "platform": {
         "desktop": "Desktop",
         "ios": "iOS",
-        "android": "Android"
+        "android": "Android",
+        "browser": "Browser"
+      },
+      "browser": {
+        "previewUnavailable": "Executable HTML previews are unavailable over browser remote connections.",
+        "voiceUnavailable": "Voice calls are unavailable over browser remote connections.",
+        "downloadFailed": "The file could not be saved. {{error}}"
       },
       "pair": {
         "qrLabel": "Pairing QR code",
@@ -2097,6 +2175,7 @@
     "approval": {
       "heading": "{{mark}}",
       "headingMark": "Waiting for approval",
+      "editInput": "Edit proposed changes",
       "blocking": "This turn stays paused until you allow it",
       "always": "Always allow",
       "deny": "Deny",
@@ -2821,8 +2900,6 @@
       "groupStatus": "Change group status",
       "newStatus": "New status",
       "clearStatus": "Clear status",
-      "openRoot": "Open root conversation",
-      "groupTitle": "{{title}} group",
       "loading": "Loading…",
       "thisRow": "This one",
       "branch": "Branch",
@@ -2889,8 +2966,7 @@
     "mode": "Approval mode follows the requester"
     },
     "rowMore": "Actions for \"{{title}}\"",
-    "groupMore": "Actions for status \"{{status}}\"",
-    "familyMore": "Actions for group \"{{title}}\""
+    "groupMore": "Actions for status \"{{status}}\""
   },
   "app": {
     "listSeparator": ", ",
@@ -2949,6 +3025,7 @@
     "noReply": "No reply from the server"
   },
   "dialog": {
+    "closeWithEscape": "Close (Esc)",
     "onboarding": {
       "title": "Welcome to Pleiad",
       "subtitle": "Choose an agent and a working directory, then start your first conversation.",
@@ -3142,6 +3219,7 @@
       },
       "label": {
         "fillSecret": "Enter",
+        "nativeSubagent": "Subagent",
         "run": "Run",
         "read": "Read",
         "write": "Write",
@@ -3222,6 +3300,8 @@
       "limitedUntil": "✕ Stopped at a limit · expected to reset at {{time}}",
       "output": "Output",
       "outputPartial": "Output (partial)",
+      "subagentRunning": "Running",
+      "subagentCompleted": "Completed",
       "generatedImage": "Generated image",
       "failedExit": "✕ Failed · exit {{code}}"
     },
@@ -3439,7 +3519,8 @@
       "valueText": "{{level}} ({{k}} of {{n}}{{def}})",
       "defMark": ", default",
       "none": "Not available for this model",
-      "loading": "Loading…"
+      "loading": "Loading…",
+      "failed": "Couldn't get effort options"
     },
     "mode": {
       "dangerTitle": "Approval mode: no confirmation, no restrictions",
@@ -3514,7 +3595,6 @@
       }
     },
     "group": {
-      "pickIcon": "Choose icon",
       "newSession": "New session with this status"
     },
     "family": {
@@ -3662,6 +3742,7 @@
       "refreshing": "Refreshing usage",
       "windowRefreshing": "Refreshing {{window}}",
       "thisConversation": "This conversation",
+      "otherAccounts": "Other accounts",
       "group": "{{name}} group",
       "otherGroups_one": "{{count}} other group",
       "otherGroups_other": "{{count}} other groups",

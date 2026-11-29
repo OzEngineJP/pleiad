@@ -44,7 +44,7 @@ const STATUSES = path.join(DIR, "statuses.json");
 
 // sidecar が持つメタ情報のうち、外から丸ごと上書きしてよいもの。
 // history / parent / mode / model は専用の口があるので、ここには入れない。
-const META_KEYS = new Set(["backend", "title", "status", "cwd", "createdAt", "lastModified", "completedAt", "unsent", "interrupted", "turnStartedAt", "compacting"]);
+const META_KEYS = new Set(["backend", "title", "status", "cwd", "createdAt", "lastModified", "completedAt", "unsent", "interrupted", "turnStartedAt", "compacting", "taskLinkFailed"]);
 
 /**
  * 設定など、上限が決まっている小さな JSON ファイル（prefs.json・statuses.json）。読みは一度きりでキャッシュ、
@@ -96,6 +96,16 @@ let handle = null;
 let table = null;
 let cards = null;
 let cache = null;
+const sessionListeners = new Set();
+
+export function onSessionSaved(listener) {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+function sessionSaved(id, entry, patch) {
+  for (const listener of sessionListeners) listener(id, entry, patch);
+}
 
 function open() {
   if (!handle) {
@@ -138,11 +148,12 @@ function save(changes) {
   } catch (e) {
     if (e instanceof GoneError) {
       delete cache[e.message];
+      sessionSaved(e.message);
       throw new Error(`The conversation was removed from the data store by something else, so it was not written: ${e.message}`);
     }
     throw e;
   }
-  return plans.map(p => {
+  const saved = plans.map(p => {
     if (!p.live) { delete p.merged[ON_DEMAND_FIELD]; return (cache[p.id] = p.merged); }
     for (const [key, value] of Object.entries(p.patch)) {
       if (key === ON_DEMAND_FIELD) continue;   // DB に書いた分だけ。cache には載せない
@@ -150,6 +161,8 @@ function save(changes) {
     }
     return p.live;
   });
+  plans.forEach((p, i) => sessionSaved(p.id, saved[i], p.live ? p.patch : null));
+  return saved;
 }
 const saveOne = (id, patch) => save([[id, patch]])[0];
 
@@ -541,7 +554,7 @@ export const dataDir = DIR;
 /** Host-only data. 書き込みはその場で行い、書けなければ投げる（durable は互換のために残す。意味は変わらない） */
 export async function setSessionData(sessionId, field, value, { durable = false } = {}) {
   void durable;
-  if (!sessionId || !["draft", "nextSettings", "outbox", "effort", "contextSession", "delegation", "taskNotices", "relayed", "deliveries", "ungrouped", "claudeAccount", "compatEndpoint", "agentLocale", "routing", "compactions", "rebuilds", "contextWindow", "autoCompactionOff", "compacted", "hookRuns", "shellPending", "shellExits", "shellKept", "shellAlwaysAllow", "computerApps", "rewind", "scheduledSends", "bot", "botStartFailures", "deletedBot", "antigravityFailures", "contextBase", "chromeProfile", "prs", "worktreePending", "selectedSettings", "creationReady", "closedQuestions", "sessionNotes"].includes(field)) throw new Error(t("store.invalidSessionField"));
+  if (!sessionId || !["draft", "nextSettings", "outbox", "effort", "contextSession", "delegation", "taskNotices", "relayed", "deliveries", "ungrouped", "claudeAccount", "compatEndpoint", "agentLocale", "routing", "compactions", "rebuilds", "contextWindow", "autoCompactionOff", "compacted", "hookRuns", "shellPending", "shellExits", "shellKept", "shellAlwaysAllow", "pleiadAgentAlwaysAllow", "computerApps", "rewind", "scheduledSends", "bot", "botStartFailures", "deletedBot", "antigravityFailures", "contextBase", "chromeProfile", "prs", "worktreePending", "selectedSettings", "creationReady", "taskLink", "taskLinkStatus", "closedQuestions", "sessionNotes"].includes(field)) throw new Error(t("store.invalidSessionField"));
   return exclusive(async () => {
     const all = await load();
     const before = all[sessionId];
@@ -721,5 +734,6 @@ export async function removeSession(sessionId) {
     if (!all[sessionId]) return;
     table.remove(sessionId);   // DB を先に。書けなければ投げて、メモリは変えない
     delete all[sessionId];
+    sessionSaved(sessionId);
   });
 }

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
 import { enabledRoutineCount, residentSignal } from '../../core/remote/resident.mjs';
 import { createMainPort } from '../../core/main-port.mjs';
+import { hostLine } from '../../web/remote-hosts.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -109,7 +110,7 @@ export default async function (t) {
     const st = rw.publicStatus({ state: 'offline', since: 1, retryAt: 2, closeCode: 1006, port: 5, hostName: 'desk', url: 'x' }, 9);
     t.ok('画面へ渡す状態に内部のもの（port・URL）を入れない', st.state === 'offline' && st.connectedAt === 9 && !('port' in st) && !('url' in st));
     t.ok('状態が無ければ接続中', rw.publicStatus(null).state === 'connecting');
-    const row = rw.hostRow({ hostId: HOST_ID, hostName: 'desk', label: '', relayUrl: 'https://r.example/', state: 'closed', revokedAt: '2026-01-01', deviceId: 'd1', port: 3 });
+    const row = rw.hostRow({ hostId: HOST_ID, hostName: 'desk', label: '', relayUrl: 'https://r.example/', state: 'revoked', deviceId: 'd1', port: 3 });
     t.ok('一覧の行: 取り消し済みは revoked、deviceId・port は出さない', row.state === 'revoked' && !('deviceId' in row) && !('port' in row) && row.relay === 'r.example');
     t.ok('ジャンプリストの引数で 設定 › リモート › ほかの PC へ を開く', rw.wantsHostsWindow(['x', rw.HOSTS_ARG]) && !rw.wantsHostsWindow(['x']) && !rw.wantsHostsWindow(null));
     const bmp = rw.drawOverlayBitmap(32);
@@ -350,7 +351,7 @@ ${emitSource}`, context);
   {
     const hostId1 = HOST_ID;
     const hostId2 = 'bcdefghijklmnopqrstuvwxyza';
-    const setupHarness = ({ platform = 'win32', plusUse = true } = {}) => {
+    const setupHarness = ({ platform = 'win32', plusUse = true, workerRequest = null } = {}) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-remote-overlay-'));
       const remoteDir = path.join(dir, 'remote-hosts-dev');
       fs.mkdirSync(remoteDir, { recursive: true });
@@ -367,11 +368,12 @@ ${emitSource}`, context);
         return ports.get(id);
       };
       const records = [
-        { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf(hostId1) },
-        { hostId: hostId2, hostName: 'desk2', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf(hostId2) },
+        { hostId: hostId1, hostName: 'desk1', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf(hostId1), state: 'connected' },
+        { hostId: hostId2, hostName: 'desk2', relayUrl: 'https://relay.example.net', via: 'plus', port: portOf(hostId2), state: 'host-offline' },
       ];
       let removed = new Set();
       let loadQueue = null;
+      const retries = [];
 
       class FakeWindow extends EventEmitter {
         constructor(opts = {}) {
@@ -421,15 +423,15 @@ ${emitSource}`, context);
       const fakeDevice = {
         on() {},
         async list() { return records.filter(r => !removed.has(r.hostId)); },
-        pickHostRecord(rows, id) { return rows.find(r => r.hostId === id) || null; },
         async open(id) {
           const port = portOf(id);
-          return { port, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' } };
+          return { port, url: `http://127.0.0.1:${port}/?token=tok-${id}`, status: { state: 'connected' }, link: { via: 'plus' } };
         },
         async proxy(id) {
           const port = portOf(id);
           return { url: `http://127.0.0.1:${port}/?token=tok-${id}` };
         },
+        retry(id) { retries.push({ line: 'link', id }); },
         async close() {},
         async disconnect() {},
         async remove(id) { removed.add(id); },
@@ -455,6 +457,7 @@ ${emitSource}`, context);
         icon: 'icon.png',
         external: () => {},
         createDevice: () => fakeDevice,
+        workerRequest,
         onLoopPrompt: async () => 'restart',
         onRestart: async () => {},
         isQuitting: () => false,
@@ -466,11 +469,31 @@ ${emitSource}`, context);
       const sendIpc = (ch, win, ...args) => ipcListeners.get(ch)(senderOf(win), ...args);
 
       return {
-        dir, localWin, createdWindows, timeline, rwInstance, invokeIpc, sendIpc,
+        dir, localWin, createdWindows, timeline, rwInstance, invokeIpc, sendIpc, retries,
         deferLoads: () => { loadQueue = []; return () => { const q = loadQueue; loadQueue = null; q.forEach(fn => fn()); }; },
         cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
       };
     };
+
+    {
+      const unpairedId = 'cdefghijklmnopqrstuvwxyzab';
+      const h = setupHarness({ workerRequest: async kind => kind === 'plus-hosts' ? { ok: true, hosts: [
+        { hostId: hostId1, online: false },
+        { hostId: hostId2, online: true },
+        { hostId: unpairedId, name: 'new PC', online: true },
+      ] } : null });
+      try {
+        const { hosts } = await h.invokeIpc('ply:hosts-list', h.localWin);
+        const [connected, offline, unpaired] = hosts;
+        t.ok('一覧は古い Plus 台帳より登録済み PC の線を優先する',
+          connected.state === 'connected' && !hostLine(connected).sub && !Object.hasOwn(connected, 'plusOnline')
+          && offline.state === 'host-offline' && Boolean(hostLine(offline).sub) && !Object.hasOwn(offline, 'plusOnline'),
+          JSON.stringify(hosts));
+        t.ok('ペアリング前の PC は Plus 台帳から見つかる',
+          hosts.length === 3 && unpaired.hostId === unpairedId && unpaired.state === 'unpaired'
+          && unpaired.plusOnline === true && hostLine(unpaired).needsApproval, JSON.stringify(hosts));
+      } finally { h.cleanup(); }
+    }
 
     // 1. 1 枚だけ開いて閉じると、閉じる窓とローカルの窓で印を外す
     {
@@ -512,6 +535,19 @@ ${emitSource}`, context);
           afterSecondClose.some(e => e.label === w2.label && e.hasIcon === false && e.destroyed === false)
           && afterSecondClose.some(e => e.label === 'local' && e.hasIcon === false && e.destroyed === false),
           JSON.stringify(afterSecondClose));
+      } finally { h.cleanup(); }
+    }
+
+    // 窓の「再試行」(ply:remote-retry) は、窓と AI の口が使うそのホストの 1 本の線を張り直す
+    {
+      const h = setupHarness();
+      try {
+        await h.rwInstance.openHost(hostId1);
+        const w1 = h.createdWindows[0];
+        await h.invokeIpc('ply:remote-retry', w1);
+        t.ok('窓の再試行で、そのホストの線（窓と AI の口が共有する 1 本）を 1 回だけ張り直す',
+          h.retries.length === 1 && h.retries[0].line === 'link' && h.retries[0].id === hostId1,
+          JSON.stringify(h.retries));
       } finally { h.cleanup(); }
     }
 

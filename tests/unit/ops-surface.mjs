@@ -24,7 +24,7 @@ const SNAPSHOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '
 
 // T4: ply_control が毎ターン文脈に載せる文（指示 + tools/list。直に出すツール・list_ops・call_op の定義）の上限。ja・en それぞれ。上限を変えるのは ADR の範囲（docs/design.md「操作の一覧」）
 const CONTROL_TOKEN_LIMIT = 1800;
-const ERROR_CODES = ['NOT_FOUND', 'HOST_SCREEN_ONLY', 'INVALID', 'READ_ONLY_MODE', 'NEEDS_UI', 'NEEDS_APPROVAL', 'INVALID_RISK', 'INVALID_PRINCIPAL', 'SESSION_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'CHANNEL_NOT_FOUND', 'POST_NOT_FOUND', 'NOT_YOUR_POST', 'CHANNEL_NAME_TAKEN', 'CHANNEL_ARCHIVED', 'SETTING_NOT_FOUND', 'TASK_NOT_FOUND', 'SETTING_READ_ONLY', 'MASKED', 'DENIED', 'STALE', 'sessionRequired', 'badCursor', 'BOT_NOT_FOUND', 'BOT_NAME_TAKEN', 'BOT_SEND_DISABLED', 'BOT_SEND_TARGET', 'MEMORY_SOURCE', 'MEMORY_REJECTED', 'MEMORY_NOT_FOUND'];
+const ERROR_CODES = ['NOT_FOUND', 'HOST_SCREEN_ONLY', 'INVALID', 'READ_ONLY_MODE', 'NEEDS_UI', 'NEEDS_APPROVAL', 'INVALID_RISK', 'INVALID_PRINCIPAL', 'SESSION_NOT_FOUND', 'MESSAGE_NOT_FOUND', 'CHANNEL_NOT_FOUND', 'POST_NOT_FOUND', 'NOT_YOUR_POST', 'CHANNEL_NAME_TAKEN', 'CHANNEL_ARCHIVED', 'SETTING_NOT_FOUND', 'TASK_NOT_FOUND', 'SETTING_READ_ONLY', 'MASKED', 'DENIED', 'STALE', 'sessionRequired', 'badCursor', 'BOT_NOT_FOUND', 'BOT_NAME_TAKEN', 'BOT_SEND_DISABLED', 'MEMORY_SOURCE', 'MEMORY_REJECTED', 'MEMORY_NOT_FOUND'];
 const CONTROL_KEYS = ['instructions', 'listOps', 'listOpsId', 'listOpsPrefix', 'callOp', 'callOpOp', 'callOpArgs'];
 
 const hash = (value) => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 12);
@@ -145,6 +145,19 @@ export default async function (t) {
   const EMAIL = 'someone@example.invalid';
   // どの read 操作も、秘密らしい名前の欄に目印が入った生の値を受け取っても、返りに出さない（最後の網。実際のデータ置き場でのものは ops-control.mjs）
   const secret = { token: MARKER, apiKey: MARKER, authorization: MARKER };
+  const todoList = { id: 'dad381b6-6cd4-4256-9ac4-a8aa08a97d80', name: 'Release' };
+  const todoBoardRef = {
+    tenantId: 'df49fbb5-40b4-4f6a-893e-f86b79290639',
+    workspaceId: '713f58e2-0092-4ef2-9cd4-8219413d7bc3',
+    databaseId: '411f2320-ee1d-4abe-aaf7-36dc154de3c5',
+    viewId: '78c364ee-97c4-4140-9145-747a81fcff73',
+  };
+  const todoLink = { id: 'link_1', kind: 'file', path: 'draft.md' };
+  const todoItem = {
+    id: 'todo_1', text: '下書きを作る', status: 'todo', waiting: false, after: [], links: [{ ...todoLink, ...secret }],
+    assignee: null, humanWaiting: false, taskId: null, taskIssue: null,
+    order: 1, by: { kind: 'user' }, updatedBy: null, createdAt: 1, updatedAt: 1, ...secret,
+  };
   const deps = {
     chrome: { status: () => ({ state: 'connected', reason: null, dialog: false, product: 'Chrome' }), windows: () => [],
       downloads: { list: () => [{ id: 'd1', state: 'completed', name: 'a.zip', receivedBytes: 1, totalBytes: 1, path: 'C:/x/a.zip', pageUrl: 'https://a.example/', startedAt: 'a', ...secret }], wait: async () => {}, stop: async () => ({ stopped: false }) } },
@@ -239,9 +252,24 @@ export default async function (t) {
     // 必須の引数がある操作は下の samples にも足す。足したパッケージの区画以外は触らない
     // 入力欄の書きかけのサーバーの写し（drafts.*）
     drafts: { load: () => ({ text: 'こんにちは', at: 1 }), save: () => ({ saved: true, at: 1 }) },
-    // 会話の ToDo（todos.*）。成果物のリンクのパスは画面に出す値なので、本文に目印を入れずに形だけ
-    todos: { list: () => ({ rev: 1, items: [{ id: 'todo_1', text: '下書きを作る', status: 'todo', waiting: false, after: [], links: [], order: 1, by: { kind: 'user' }, updatedBy: null, createdAt: 1, updatedAt: 1 }] }),
-      checkLinks: () => ({ links: [] }) },
+    todos: {
+      list: () => ({ rev: 1, items: [todoItem], ...secret }),
+      checkLinks: () => ({ links: [{ id: todoLink.id, exists: true, ...secret }], ...secret }),
+      lists: () => [{ ...todoList, ...secret }],
+      listName: (id) => id === todoList.id ? todoList.name : undefined,
+    },
+    todoBoards: {
+      targets: async () => ({ targets: [{
+        tenantId: todoBoardRef.tenantId, workspaceId: todoBoardRef.workspaceId, workspaceName: 'Design Team', ...secret,
+      }], ...secret }),
+      catalog: async () => ({ boards: [{ ...todoBoardRef, title: 'Release', viewName: 'Tasks', workspaceName: 'Pleiad', ...secret }], ...secret }),
+      board: async () => ({
+        title: 'Release', viewName: 'Tasks', url: 'https://example.invalid/board',
+        columns: [{ id: '85692624-7d16-4213-ba03-a2f606d417f0', label: 'To do', ...secret }],
+        conversation: true, nextOffset: null,
+        rows: [{ title: 'Draft', columnId: null, conversationStates: ['not_started'], ...secret }], ...secret,
+      }),
+    },
     channels: {     // S1
       list: async () => [{ id: 'c_000000000aaaaaa', kind: 'channel', name: 'general', unread: 0, mentions: 0, threadsWorking: 0, ...secret }],
       get: async () => ({ id: 'c_000000000aaaaaa', kind: 'channel', name: 'general', ...secret }),
@@ -254,7 +282,7 @@ export default async function (t) {
       threads: { get: async () => ({ sessions: { b_1: 's1' } }) },
     },
     bots: { get: async ({ botId }) => ({ id: botId, name: 'Owl', icon: '🦉', pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' } }), overview: async ({ botId } = {}) => [{ id: botId ?? 'b_1', name: 'Owl', icon: '🦉', persona: '', backend: 'fake', model: '', effort: '', mode: 'default',
-      folders: [], sendToOthers: true, sendTargets: [], pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', dmSessionId: null, createdAt: 0, updatedAt: 0,
+      folders: [], sendToOthers: true, pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', dmSessionId: null, createdAt: 0, updatedAt: 0,
       state: 'idle', ...secret }] },   // S2
     memory: {       // S3
       list: async () => [{ id: 'm_x', layer: 'user', text: 'PR は小さく', sources: [], at: 1, updatedAt: 1, by: { kind: 'human' }, ...secret }],
@@ -285,6 +313,14 @@ export default async function (t) {
   };
   // 人の画面には返すが agent には伏せるもの（引数の秘密・承認の URL・ペアリングの番号・URL のクエリ）は tests/unit/ops-mcp-hooks.mjs
   // 必須の引数がある read 操作に渡す引数（設定は全部の key）
+  deps.workspace = {
+    prepare: async () => ({ ticket: MARKER }),
+    execute: async (op, input) => ({
+      search: { pages: [], more: false },
+      readPage: { pageId: input.pageId, title: 'Page', version: '1:0', markdown: '', blocks: [] },
+      queryDatabase: { properties: [], rows: [], nextOffset: null },
+    })[op],
+  };
   const samples = {
     'browser.chromeWindows': [{ sessionId: 's1' }], 'browser.listDownloads': [{ sessionId: 's1' }],
     'settings.get': registry.settings.map((x) => ({ key: x.key })), 'settings.schema': registry.settings.map((x) => ({ key: x.key })),
@@ -302,11 +338,16 @@ export default async function (t) {
     'channels.pending': [{ channelId: 'c_000000000aaaaaa', threadId: 'p_000000000aaaaaa' }],
     'drafts.load': [{ key: 'thread:c_000000000aaaaaa:p_000000000aaaaaa' }],
     'todos.list': [{ sessionId: 's1' }], 'todos.checkLinks': [{ sessionId: 's1', id: 'todo_1' }],
+    'todoLists.list': [{ listId: todoList.id }], 'todoLists.checkLinks': [{ listId: todoList.id, id: todoItem.id }],
+    'todoBoards.read': [todoBoardRef],
     'memory.list': [{ layer: 'user' }], 'memory.search': [{ query: 'PR' }],
     'git.commit': [{ hash: 'abc1234' }], 'git.worktree': [{ worktree: 'C:/r' }],
     'bots.get': [{ botId: 'b_1' }], 'brain.view': [{ botId: 'b_1' }], 'brain.wakeList': [{ botId: 'b_1' }],
     'routines.get': [{ routineId: 'r_000000000aaaaaa' }],
     'plus.syncInboxItem': [{ id: '0123456789abcdef0123456789abcdef' }],
+    'workspace.search': [{ sessionId: 's1' }],
+    'workspace.readPage': [{ sessionId: 's1', pageId: '840733ab-841c-4d44-b3be-404ce7d01f11' }],
+    'workspace.queryDatabase': [{ sessionId: 's1', databaseId: '840733ab-841c-4d44-b3be-404ce7d01f11' }],
   };
   for (const op of registry.ops.filter((o) => o.risk === 'read' && o.surfaces.ui)) {
     const needs = Object.keys(op.input.shape).length && Object.values(op.input.shape).some((f) => !f.safeParse(undefined).success);

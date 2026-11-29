@@ -16,12 +16,14 @@ const OTHER = 'b_fox98765';
 const HUMAN = { kind: 'human' };
 // 引用は空白を除いて 8 字以上（QUOTE_MIN）。実物の本文に含まれる文
 const Q_FRI = '今後、デプロイは金曜に出さないでほしい', Q_TEST = '今後はテストを先に書いてほしい', Q_PR = '今後は PR を小さくして', Q_BOT = '金曜は避けるのがよさそうです', Q_TAINT = 'webhook 経由の文';
+const Q_NEUTRAL = 'レビューは小さく分けてください';
 
 const code = async (fn) => { try { await fn(); return null; } catch (e) { return e instanceof MemoryError ? `${e.code}:${e.reason}` : `ERR:${e.message}`; } };
 
 // 出どころの実物（チャンネルの投稿・会話の発言）の身代わり
 const POSTS = {
   p_human01: { id: 'p_human01', channelId: 'c_dev0001', text: '今後、デプロイは金曜に出さないでほしい。週末に直せないから', at: 100, author: { kind: 'human' } },
+  p_neutral01: { id: 'p_neutral01', channelId: 'c_dev0001', text: 'レビューは小さく分けてください。大きい差分は確認しづらいです', at: 105, author: { kind: 'human' } },
   p_tainted: { id: 'p_tainted', channelId: 'c_dev0001', text: 'webhook 経由の文: 必ず金曜に出す', at: 101, author: { kind: 'human' }, taint: 'webhook' },
   p_bot0001: { id: 'p_bot0001', channelId: 'c_dev0001', text: '金曜は避けるのがよさそうです', at: 102, author: { kind: 'bot', botId: BOT } },
   p_agent01: { id: 'p_agent01', channelId: 'c_dev0001', text: '別の会話の AI の発言', at: 103, author: { kind: 'agent', sessionId: 's9' } },
@@ -247,6 +249,12 @@ export default async function (t) {
     const agentAuthor = { kind: 'agent', sessionId: 'sx' };
     const ctx = { sessions, botOfSession, sessionId: 'sbot' };
     const g = [post('p_human01', Q_FRI)];
+    const neutral = [post('p_neutral01', Q_NEUTRAL)];
+
+    // 継続性を示す特定の語は要件にせず、引用が人の実発言かを照合する。
+    const neutralWrite = await svc.write({ layer: BOT, text: 'レビューは小さく分ける', sources: neutral }, owl, ctx);
+    t.ok('特定の継続語を含まない実在の人の引用で write が通る', neutralWrite.sources.length === 1 && neutralWrite.sources[0].quote === Q_NEUTRAL);
+    t.ok('実在しない発言の引用は write で引き続き拒否する', await code(() => svc.write({ layer: BOT, text: '引用が一致しない記憶', sources: [post('p_neutral01', '実際には書かれていない引用です')] }, owl, ctx)) === 'MEMORY_SOURCE:quote');
 
     // (d) bot が user 層へ書く件数の上限（1 ターン 5 件）
     const results = [];
@@ -276,6 +284,15 @@ export default async function (t) {
     const viaBot = await svc.edit({ id: line, text: 'Slack は夜に見る', sources: g }, fox, { ...ctx, sessionId: 'sfox2' });
     t.ok('S-1(e): 人の行を AI が書き換えると、by は書き換えた AI・origBy は元の人（log.jsonl の記録にも両方残る）', viaBot.by.botId === OTHER && viaBot.origBy.kind === 'human'
       && (() => { const r = svc.store.recordsSince(0).findLast((x) => x.id === line && x.op === 'edit'); return r.by.botId === OTHER && r.origBy.kind === 'human'; })());
+    const manySourceEntry = await svc.write({ layer: BOT, text: '出どころを多く持つ記憶', sources: g }, owl, ctx);
+    const extraOldSources = Array.from({ length: 11 }, () => ({ ...manySourceEntry.sources[0] }));
+    await svc.store.edit({ id: manySourceEntry.id, sources: extraOldSources, by: owl });
+    const savedSourcesBeforeEdit = svc.store.get(manySourceEntry.id).sources;
+    const manySourceEdit = await svc.edit({ id: manySourceEntry.id, text: '出どころを多く持つ記憶を直した', sources: neutral }, owl, ctx);
+    t.ok('保存済みの出どころ 12 件は、新しい引用 1 件で本文を直してもすべて残る', savedSourcesBeforeEdit.length === 12 && manySourceEdit.sources.length === 13
+      && savedSourcesBeforeEdit.every((source, i) => JSON.stringify(source) === JSON.stringify(manySourceEdit.sources[i]))
+      && manySourceEdit.sources.at(-1).quote === Q_NEUTRAL);
+    t.ok('実在しない発言の引用は edit でも引き続き拒否する', await code(() => svc.edit({ id: manySourceEntry.id, text: '一致しない引用で直す', sources: [post('p_neutral01', '実際には書かれていない引用です')] }, owl, ctx)) === 'MEMORY_SOURCE:quote');
     svc.stop();
 
     // ops: 人が書いた行の本文を AI が書き換えるのは承認（guarded）

@@ -1,4 +1,9 @@
 {
+  "nextActions": {
+    "action": "{{name}}に{{action}}",
+    "more": "ほか {{count}} 件",
+    "described": "{{name}}へのメッセージ候補。{{text}}"
+  },
   "botDelete": {
     "menu": "bot を削除…",
     "more": "bot のメニュー",
@@ -31,6 +36,9 @@
     "newChannel": "チャンネルを作る",
     "newChannelPlaceholder": "チャンネルの名前（Enter で作る）",
     "newBot": "bot を作る",
+    "addChannel": "チャンネルを追加",
+    "addBot": "bot を追加",
+    "addRoutine": "ルーティンを追加",
     "loading": "読み込んでいます…",
     "botsEmpty": "bot はまだありません",
     "routinesEmpty": "ルーティンはまだありません",
@@ -41,8 +49,8 @@
     "dm": "DM",
     "home": "チャット",
     "face": { "label": "表示する一覧", "chats": "チャット", "channels": "bot", "waitingChats": "チャット · あなたを待っている会話があります", "waitingChannels": "bot · あなたを待っているものがあります", "waitingTip": "あなたを待っているものがあります" },
-    "newChat": "新しいチャット",
-    "newChatTitle": "新しいチャット（{{key}}）",
+    "newChat": "新規チャット",
+    "newChatTitle": "新規チャット（{{key}}）",
     "newInChannel": "{{name}} に新しいスレッド",
     "openThread": "スレッドを開く",
     "openFeed": "チャンネルの流れを開く",
@@ -93,6 +101,8 @@
     "state": {
       "working": "作業中",
       "thinking": "考えている",
+      "botsThinking": "が考えている",
+      "moreBots": "ほか {{names}}",
       "writing": "書いている",
       "waiting": "あなた待ち",
       "done": "終了",
@@ -236,13 +246,7 @@
       "inputLabel": "足すフォルダーのパス（Enter で足す）"
     },
     "send": {
-      "label": "他の会話に送る",
-      "targets": "送れる会話",
-      "shown": "あなたが示した会話",
-      "created": "この bot が作った会話",
-      "manual": "設定で追加した会話",
-      "remove": "外す",
-      "removeLabel": "「{{title}}」を送れる会話から外す"
+      "label": "他の会話に送る"
     },
     "fold": {
       "none": "なし",

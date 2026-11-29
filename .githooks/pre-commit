@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node tests/lint-design.mjs --staged-fonts

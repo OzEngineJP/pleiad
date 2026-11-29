@@ -89,7 +89,7 @@ export function parentPortRemoteAgent(port, { timeoutMs = 70_000 } = {}) {
   });
   const on = kind => fn => { listeners[kind].add(fn); return () => listeners[kind].delete(fn); };
   return {
-    /** main が最後に知らせたホストの一覧 [{ hostId, name, hostName, state, allowed, view }]。view はホストが経過の読み出しを知っているか */
+    /** main が最後に知らせたホストの一覧 [{ hostId, name, hostName, state, allowed, view, pending }]。view はホストが経過の読み出しを知っているか、pending は線が張り直しの最中か */
     get hosts() { return hosts; },
     /** main との口が使えるか（更新の引き継ぎの間は false）。false の間のオフラインは、ホストの不通ではない */
     get connected() { return !port.resumable || port.connected !== false; },
@@ -109,6 +109,11 @@ export function parentPortRemoteAgent(port, { timeoutMs = 70_000 } = {}) {
     /** 任せた子の会話の経過の読み出し（ホストの viewed の result）。画面（human）の delegation.hostView からだけ呼ぶ */
     view: async (hostId, taskId, cursor = null) => (await call('view', { hostId, taskId, cursor }, { timeoutMs: 30_000 })).result,
     sync: async (hostId, taskIds) => (await call('sync', { hostId, taskIds }, { timeoutMs: 15_000 })).result === true,
+    /** main が持つ AI の線の状態（読むだけ）。[{ hostId, via, link: { state, since, retryAt, running }, agent: { state, allowed, since } }] */
+    lines: async ({ timeoutMs: ms = 3000 } = {}) => {
+      const r = (await call('lines', {}, { timeoutMs: ms })).result;
+      return Array.isArray(r) ? r : [];
+    },
     onEvent: on('event'), onState: on('state'), onHosts: on('hosts'), onReady: on('ready'),
   };
 }
@@ -185,8 +190,9 @@ export function createRemoteDelegation({ bridge, tasks, agentT, titleOf = async 
     if (!host) throw unknown();
     // つながっているのに受けない・口が無いのは、ホストの Pleiad が古いとき（許可を切ったホストは中継から離れるので、オフラインに見える。ADR 0239）
     if (host.state === 'unsupported' || (host.state === 'ready' && !host.allowed)) throw new DelegationError(agentT(lng, 'delegation.remote.hostNotAllowed', { host: host.name }), 'HOST_NOT_ALLOWED');
-    // オフラインは待たずに失敗する（走り出す前に分かる失敗を、AI に待たせない）
-    if (!usable(host)) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
+    // オフラインは待たずに失敗する（走り出す前に分かる失敗を、AI に待たせない）。線が張り直し・ハンドシェイクの最中（pending）だけは送り、
+    // main が送る直前に少し待つ（core/remote/device.mjs の agentReady。待ち切れなければ OFFLINE で返り、依頼は一度も送られない）
+    if (!usable(host) && host.pending !== true) throw new DelegationError(agentT(lng, 'delegation.remote.hostOffline', { host: host.name }), 'HOST_OFFLINE');
     return host;
   }
 

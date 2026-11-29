@@ -428,7 +428,7 @@ public final class DeviceProxy {
 <!doctype html>
 <html lang="\(esc(texts.locale()))"><head><meta charset="utf-8">\(revoked ? "" : "<meta http-equiv=\"refresh\" content=\"5\">")
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>\(esc(title))</title>
-<style>body{font:16px/1.6 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;color:#333;background:#f6f6f4}
+<style>:root{--font:"Segoe UI",-apple-system,BlinkMacSystemFont,"Yu Gothic UI","Hiragino Sans","Noto Sans JP",system-ui,sans-serif}body{font:16px/1.6 var(--font);margin:0;display:grid;place-items:center;min-height:100vh;color:#333;background:#f6f6f4}
 main{max-width:28rem;padding:24px}h1{font-size:18px;margin:0 0 8px}p{margin:0;color:#666}
 button{margin-top:20px;padding:10px 16px;font:inherit;color:inherit;background:transparent;border:1px solid #9995;border-radius:8px}button[hidden]{display:none}
 @media (prefers-color-scheme:dark){body{color:#ddd;background:#1c1c1c}p{color:#aaa}}</style></head>

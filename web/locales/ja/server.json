@@ -1,4 +1,13 @@
 {
+  "chatgpt": {
+    "limitTurn": "ChatGPT プランの利用上限に達しました。ChatGPT で利用状況を確認してから再開してください。",
+    "refreshRequired": "接続設定で ChatGPT のモデル一覧を更新してください。",
+    "localOnly": "ChatGPT でのログインは、ご自身の PC で利用できます。",
+    "foregroundOnly": "ChatGPT プランは、ご自身の PC で直接操作する会話で利用できます。",
+    "signInRequired": "接続設定で ChatGPT にログインし、プランの利用を有効にしてください。",
+    "pending": "ブラウザーでログインを完了してください。",
+    "actionInvalid": "ChatGPT 接続の操作が無効です。"
+  },
   "acp": {
     "errors": {
       "usageExhausted": "{{agent}} から利用残高または利用枠が不足しているとの応答がありました。現在の使用状況を確認し、時間を置いてから再送してください。",
@@ -113,6 +122,7 @@
     "switchViaCommand": "エージェントは切り替え操作で変更してください",
     "unknownForSession": "セッション {{sessionId}} のエージェントが分からない",
     "unknownId": "知らないエージェント: {{id}}",
+    "managedBackendDenied": "この管理下のホストで実行できるのは Pleiad Agent だけです。{{id}} を使える PC を選んでください。",
     "required": "エージェントの指定が要る",
     "notFound": "エージェントが見つかりません",
     "unknown": "知らないエージェント",
@@ -1316,7 +1326,8 @@
       "unreadable": "{{file}} を読み込めません（形式が壊れています）",
       "badFormat": "{{file}} の形式が違います"
     },
-    "hostOnly": "この操作はホストの画面でだけできます"
+    "hostOnly": "この操作はホストの画面でだけできます",
+    "pcWorkspacesInvalid": "この PC を使うワークスペースの指定が正しくありません"
   },
   "upload": {
     "invalidName": "フォルダーの名前に使えない字が入っています。",

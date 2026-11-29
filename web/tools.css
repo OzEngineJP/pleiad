@@ -38,8 +38,8 @@
 
 /* 動詞。UI の字・弱い色。並ぶと「何をしたか」が縦に読める */
 .tc-head .tc-label{flex:none;min-width:3.4em;font-size:var(--fs-verb);white-space:nowrap;max-width:14em;overflow:hidden;text-overflow:ellipsis}
-/* `!` の行（style.css の .cmdline）と、開いた中の見出しは従来の等幅のまま */
-.cmdline .tc-label{font-family:var(--font-mono);letter-spacing:.04em;flex:none;min-width:3.6em;white-space:nowrap}
+/* `!` の行（style.css の .cmdline）と、開いたツールの見出し */
+.cmdline .tc-label{font-family:var(--font);letter-spacing:.04em;flex:none;min-width:3.6em;white-space:nowrap}
 
 /* mcp のサーバ名。ツール名と混ざらないよう弱く */
 .tc-server{flex:none;font-size:var(--fs-xs);white-space:nowrap}

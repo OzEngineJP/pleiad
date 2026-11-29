@@ -282,6 +282,19 @@ export default async function (t) {
     t.ok("返事の後の一般エラーは失敗で、本文は残す", afterOtherError.outcome === "error" && textOf(afterOtherError) === "完成した返事", String(afterOtherError.outcome));
     const noReply = await c.runTurn({ prompt: "limit-no-reply", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
     t.ok("返事が完成しない上限は従来どおり limited", noReply.outcome === "limited", String(noReply.outcome));
+    // agy が上限の断りを本文の 1 行で返して end_turn で締めた回（2026-11-29 の実物）も、ACP のエラーの上限と同じ limited と解除の時刻にする
+    for (const prompt of ["limit-text", "limit-text-after-tool"]) {
+      const before = Date.now();
+      const refused = await c.runTurn({ prompt, sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
+      const span = (4 * 3600 + 53 * 60 + 58) * 1000;
+      const trace = JSON.parse(await fs.readFile(path.join(dataDir, "antigravity", `${bodySid}.json`), "utf8")).turnResults.at(-1);
+      const ended = refused.events.filter((e) => e.type === "turnResult").at(-1);
+      t.ok(`本文の断りだけで締めた回は limited と解除の時刻になる（${prompt}）`, refused.outcome === "limited"
+        && ended?.resetsAt >= before + span && ended.resetsAt <= Date.now() + span && /^Third-party quota reached\./.test(ended.error ?? "")
+        && trace?.status === "end_turn" && trace.outcome === "limited", JSON.stringify({ outcome: refused.outcome, ended, trace }));
+    }
+    const mention = await c.runTurn({ prompt: "quota-mention", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
+    t.ok("返事が上限に触れているだけなら ok のまま", mention.outcome === "ok", String(mention.outcome));
     const unfinished = await c.runTurn({ prompt: "error-after-tool", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });
     t.ok("返事の後に道具を呼んで未完了なら失敗", unfinished.outcome === "error", String(unfinished.outcome));
     const recovered = await c.runTurn({ prompt: "復帰", sessionId: bodySid, cwd: ROOT }, { ms: 60_000 });

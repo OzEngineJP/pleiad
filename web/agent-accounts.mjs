@@ -11,8 +11,8 @@ export function createAccountRequestCache({ read, cache = new Map(), accept = ()
   const pending = new Map();
   return {
     cache,
-    get(key, { force = false } = {}) {
-      if (!force && cache.has(key)) return Promise.resolve(cache.get(key));
+    get(key, { force = false, refresh = false } = {}) {
+      if (!force && !refresh && cache.has(key)) return Promise.resolve(cache.get(key));
       if (!force && pending.has(key)) return pending.get(key).promise;
       const request = {};
       pending.set(key, request);
@@ -50,7 +50,7 @@ export function composerAccount({ backend, session = null, draft = null, prefs =
 
 // isDefault(backend, id) / makeDefault(backend, id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ。ADR 0359）。
 // onAddEnd: 追加の欄を閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す）。見出し・説明・［＋ 追加］は持たない（接続先の一覧の面が持つ）
-export function setupAgentAccounts({ cmd, openSettings, labelOf = (id) => id, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
+export function setupAgentAccounts({ cmd, openSettings, requests, labelOf = (id) => id, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
   const accountCmd = (operation, args) => cmd('invoke', { op: `accounts.${operation}`, args });
   const panel = document.createElement('section');
   // 面の中の要素は面の中で探す。面はカードの枠へ移り、カードの描き直しで文書から外れることがある（そのときも例外で止めない）
@@ -66,7 +66,7 @@ export function setupAgentAccounts({ cmd, openSettings, labelOf = (id) => id, on
   applyDom(panel);
   document.getElementById('agentControls').append(panel);
 
-  const lists = createAccountRequestCache({ read: async id => (await accountCmd('list', { backend: id })).accounts ?? [] });
+  const lists = requests ?? createAccountRequestCache({ read: async id => (await accountCmd('list', { backend: id })).accounts ?? [] });
   const cache = lists.cache;
   let backend = null, editingId = '', confirming = '', onOpen = () => {};
   let view = null, formVersion = 0, transition = Promise.resolve(), running = null;
@@ -271,7 +271,15 @@ export function setupAgentAccounts({ cmd, openSettings, labelOf = (id) => id, on
       const dialog = el('dialog', 'rm-dialog aa-notice');
       dialog.setAttribute('aria-labelledby', 'aaNoticeTitle');
       const title = el('h2', null, t(`${key}.title`)); title.id = 'aaNoticeTitle';
-      const done = (yes) => { try { dialog.close?.(); } catch {} dialog.remove(); resolve(yes); };
+      let decided = false;
+      const done = (yes) => {
+        if (decided) return;
+        decided = true;
+        const finish = () => { dialog.remove(); resolve(yes); };
+        if (!dialog.matches?.(':modal')) { finish(); return; }
+        dialog.addEventListener('close', finish, { once: true });
+        dialog.close();
+      };
       const no = button(t('agentAccounts.cancel'), () => done(false));
       const yes = button(t(`${key}.ok`), () => done(true), 'btn btn-primary');
       yes.dataset.act = 'notice-ok'; no.dataset.act = 'notice-cancel';
@@ -328,10 +336,10 @@ export function setupAgentAccounts({ cmd, openSettings, labelOf = (id) => id, on
     onOpen(fn) { onOpen = fn; },
     /** 取ってある一覧（同期。まだ取っていなければ空） */
     list: (id) => cache.get(id) ?? [],
-    invalidate: () => {
-      lists.invalidate();
+    invalidate: (changedBackend) => {
+      lists.invalidate(changedBackend);
       const capturedView = view;
-      if (showing(capturedView) && backend) load(backend, true).then(() => { if (showing(capturedView)) draw(); }).catch(() => {});
+      if (showing(capturedView) && backend && (!changedBackend || backend === changedBackend)) load(backend).then(() => { if (showing(capturedView)) draw(); }).catch(() => {});
     },
   };
 }

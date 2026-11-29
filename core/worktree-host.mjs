@@ -199,7 +199,7 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
       if (e.purpose !== 'task' || e.state !== 'ready' || e.kept || (root && !sameDir(e.root, root)) || (repoDir && !sameDir(e.repoDir, repoDir)) || now() - e.createdAt < (worktreeOptions.graceMs ?? 60_000)) continue;
       const row = rows.find((r) => r.taskId === e.taskId);
       if (row && (ACTIVE.has(row.status) || row.pendingMessages > 0)) continue;
-      await worktrees.settle(e.id, { release: row?.sessionId ? [row.sessionId] : [] });
+      await worktrees.settle(e.id, { release: row?.sessionId ? [row.sessionId] : [], auto: true });
     }
     return worktrees.sweep({ root, repoDir });
   }

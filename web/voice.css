@@ -154,7 +154,7 @@
 .vc-jump[hidden]{display:none}
 
 /* 開発用の遅延の表示（localStorage の ply-voice-debug = 1。docs/voice-call.md「遅延の測り方」） */
-.vc-debug{position:fixed;left:8px;bottom:8px;z-index:200;max-width:calc(100vw - 16px);padding:4px 10px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink-weak);font:var(--fs-xs) var(--font-mono);pointer-events:none}
+.vc-debug{position:fixed;left:8px;bottom:8px;z-index:200;max-width:calc(100vw - 16px);padding:4px 10px;border-radius:var(--r-m);background:var(--surface-1);color:var(--ink-weak);font:var(--fs-xs) var(--font);font-variant-numeric:tabular-nums;pointer-events:none}
 
 /* ---- 背景（案 D 話している間だけ）: 通話中だけ。ふだんはごく薄く、bot が話している間とあなたの声を聞き取っている間だけ 600ms でふわっと強まる。
         ぼかしではなくグラデーション（radial-gradient の transform だけを動かす）。--glow-* は tokens.css。動きを減らす設定では静止 ---- */

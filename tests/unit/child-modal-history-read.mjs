@@ -9,6 +9,7 @@ import fs from "node:fs";
 import { readWeb, cutFunction, readHistoryPane } from "../lib/cut-source.mjs";
 import { syncRequest, serveFrom, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
 import { createSessionLoads } from "../../web/session-stream.mjs";
+import { createSessionStore } from "../../web/session-store.mjs";
 
 export const name = "child-modal-history-read";
 export const title = "モーダルの子の履歴の読み方: 差分・bulk（出来事との順序）・画面外の行を省く・目次の onOpen が主と同じ";
@@ -23,9 +24,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export default async function (t) {
   const client = readWeb("client.mjs");
   const syncSource = cutFunction(client, "syncModalChildHistory", { withAsync: true });
-  const loadSource = cutFunction(client, "loadHistory", { withAsync: true });
-  t.ok("client.mjs に syncModalChildHistory と loadHistory がある", syncSource.length > 0 && loadSource.length > 0);
-  if (!syncSource || !loadSource) return;
+  t.ok("client.mjs に syncModalChildHistory がある", syncSource.length > 0);
+  if (!syncSource) return;
 
   /**
    * 子の実例の身代わり。server は子の会話の保存された履歴（先頭からの全量）。
@@ -65,7 +65,8 @@ export default async function (t) {
         return serve({ messages: clone(remote), presents: [], completedAt: 1, draft: null, streamCursor: 5, stream: { events: [{ type: "text.delta", sessionId: "child-1", streamSeq: 4 }, { type: "text.delta", sessionId: "child-1", streamSeq: 5 }] } }, args);
       },
     };
-    vm.runInNewContext(`${loadSource}\n${syncSource}\nglobalThis.sync = syncModalChildHistory;`, ctx);
+    ctx.loadHistory = createSessionStore({ cmd: ctx.cmd }).loadHistory;
+    vm.runInNewContext(`${syncSource}\nglobalThis.sync = syncModalChildHistory;`, ctx);
     return { ctx, mc, view, calls, order, applied, paints, loads, knobs };
   }
   const settle = (ms = 0) => new Promise(r => setTimeout(r, ms));

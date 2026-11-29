@@ -7,12 +7,70 @@ import { createRequire } from 'node:module';
 import WebSocket from 'ws';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { createSessionList } from '../../core/session-list.mjs';
 
 export const name = 'server-session-list-delta';
 export const title = 'サーバーの一覧: 委譲の詳しい中身を外し、差分で返し、中継越しの大きい返事は /bulk で gzip にして渡す（ADR 0179）';
 
 const N = 400;
-const ENV = { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_BIND: '127.0.0.1' };
+const ENV = { AGENT_HOST_BACKENDS: 'fake,antigravity', AGENT_HOST_BIND: '127.0.0.1' };
+
+async function reconcileRows(t) {
+  let snapshot = [{ sessionId: 'cli', title: 'original' }, { sessionId: 'other', title: 'other' }];
+  let failed = false;
+  let compositions = 0;
+  let placeChecks = 0;
+  const backend = {
+    id: 'cli',
+    nativeListReliable: false,
+    isDeletedNative: () => false,
+    async listNativeSessions() {
+      if (failed) throw new Error('temporary error');
+      return structuredClone(snapshot);
+    },
+  };
+  const view = createSessionList({
+    backends: [backend], backendOf: id => id === backend.id ? backend : null,
+    compose: (b, native, meta, id) => {
+      compositions++;
+      return { id, backend: b.id, title: native?.title ?? meta?.title, place: meta?.cwd };
+    },
+    isInternal: () => false, checkPlace: async () => { placeChecks++; return true; }, onExternalChange: () => {},
+  });
+  await view.initialize({ a: { backend: 'cli', cwd: 'shared' }, b: { backend: 'cli', cwd: 'shared' } }, async () => {});
+  t.ok('同じ作業場所を参照する行で確認結果を共有する', placeChecks === 1 && view.get('a').place === 'shared' && view.get('b').place === 'shared');
+  await view.reconcile();
+  const before = compositions;
+  for (let i = 0; i < 10; i++) view.list();
+  await view.reconcile();
+  t.ok('同じ一覧の取得・照合で行を再合成しない', compositions === before);
+  failed = true;
+  await view.reconcile();
+  t.ok('一時的なネイティブ一覧の取得失敗で行を消さない', view.get('cli')?.title === 'original');
+  failed = false;
+  snapshot = [{ sessionId: 'cli', title: 'external edit' }];
+  await view.reconcile();
+  t.ok('部分一覧で既知の行を保ち、外部の変更だけ取り込む', view.get('cli')?.title === 'external edit'
+    && view.get('other')?.title === 'other' && compositions === before + 1);
+  snapshot.push(...Array.from({ length: 100 }, (_, i) => ({ sessionId: `partial-${i}`, title: `partial ${i}` })));
+  await view.reconcile();
+  t.ok('部分一覧が通常の件数を埋めても既知の行は一覧から消えない', view.list().some(row => row.id === 'other'));
+  backend.nativeListReliable = true;
+  await view.reconcile();
+  t.ok('取得範囲が確かな一覧では外部で消えた行を除く', !view.get('other'));
+
+  snapshot = [{ sessionId: 'new-native', title: 'before save' }];
+  const pending = view.reconcile();
+  view.nativeEdit(backend, 'new-native', { title: 'after save' });
+  await pending;
+  t.ok('保存より前に始まった照合で題を巻き戻さない', view.get('new-native')?.title === 'after save');
+
+  const beforeFork = view.reconcile();
+  view.saved('fork', { backend: 'cli' });
+  view.nativeEdit(backend, 'fork', { sessionId: 'fork', title: 'native fork title' });
+  await beforeFork;
+  t.ok('保存した分岐の題は分岐より前の一覧が届いても残る', view.list().find(row => row.id === 'fork')?.title === 'native fork title');
+}
 
 // 委譲の子が多い一覧を、会話の表に直に入れて作る（fake の会話を 400 本立てるより速い）
 function seed(dir) {
@@ -40,10 +98,11 @@ function seed(dir) {
 }
 
 export default async function (t) {
+  await reconcileRows(t);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-list-delta-'));
   await (await startServer({ env: ENV, dataDir: dir })).stop();   // 表を作らせる
   const ids = seed(dir);
-  const server = await startServer({ env: ENV, dataDir: dir });
+  let server = await startServer({ env: ENV, dataDir: dir });
   const local = await open({ port: server.port, token: server.token });
   // 中継越しの端末の画面（接続口 core/remote/forward.mjs と同じ印）
   const remote = new WebSocket(`ws://127.0.0.1:${server.port}/ws?token=${server.token}`, { headers: { 'x-forwarded-for': 'pleiad-remote' } });
@@ -106,6 +165,21 @@ export default async function (t) {
     t.ok('知らない番号なら全部', stale.ok && stale.result?.full === true && stale.result.rows.length === N - 1);
     const bad = await send('listSessions', { delta: true, limit: 'x' });
     t.ok('操作の入力は今までどおり確かめる', bad.ok === false, JSON.stringify(bad).slice(0, 200));
+
+    const { sessionId } = await local.cmd('newSession', { backend: 'fake', cwd: dir });
+    await local.cmd('switchBackend', { sessionId, backend: 'antigravity' });
+    const switched = (await local.cmd('listSessions')).filter(row => row.id === sessionId);
+    t.ok('バックエンドを切り替えても同じ ID の行が 1 つだけ出る', switched.length === 1 && switched[0].backend === 'antigravity');
+    await local.cmd('setTitle', { sessionId, title: '停止直前に保存' });
+    await server.kill();
+    server = await startServer({ env: ENV, dataDir: dir });
+    const restarted = await open({ port: server.port, token: server.token });
+    try {
+      const restored = await restarted.cmd('listSessions');
+      t.ok('保存直後に強制終了しても切り替え・名前変更・削除を復元する',
+        restored.some(row => row.id === sessionId && row.backend === 'antigravity' && row.title === '停止直前に保存')
+        && !restored.some(row => row.id === ids[300]));
+    } finally { restarted.close(); }
   } finally {
     remote.close();
     local.close?.();

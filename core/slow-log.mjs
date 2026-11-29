@@ -21,6 +21,7 @@ const ALLOWED_KINDS = new Set([
   'server-cmd',
   'event-loop',
   'submit-wait',
+  'waiting-card',
 ]);
 const ALLOWED_SOURCES = new Set(['client', 'server']);
 const ALLOWED_OUTCOMES = new Set(['pending', 'ok', 'error', 'closed', 'cancelled', 'sent']);
@@ -126,6 +127,15 @@ export function sanitizeSlowEntry(raw, { defaultSource = 'server', now = Date.no
     kind: raw.kind,
     source,
   };
+  if (raw.kind === 'waiting-card') {
+    const id = safeToken(raw.id);
+    const connectionId = safeToken(raw.connectionId);
+    const { phase, revision, surface } = raw;
+    if (!id || !connectionId || !Number.isSafeInteger(revision) || revision < 0 ||
+        !['received', 'ignored', 'drawn'].includes(phase)) return null;
+    return { ...entry, id, connectionId, revision, phase,
+      ...(phase === 'drawn' && ['conversation', 'detail', 'thread'].includes(surface) ? { surface } : {}) };
+  }
 
   const command = safeToken(raw.command, 80);
   if (command !== undefined) entry.command = command;
@@ -170,6 +180,27 @@ export function sanitizeSlowEntry(raw, { defaultSource = 'server', now = Date.no
  */
 const LOOP_TICK_MS = 20;
 
+// The timer's lateness is available even when the histogram misses a long stall.
+export function startLoopDelayTimer(onTick) {
+  let expected;
+  let timer;
+  function schedule() {
+    expected = performance.now() + LOOP_TICK_MS;
+    timer = setTimeout(tick, LOOP_TICK_MS);
+    timer.unref();
+  }
+  function tick() {
+    const at = performance.now();
+    onTick(at, at - expected);
+    schedule();
+  }
+  schedule();
+  return {
+    pendingLag: () => performance.now() - expected,
+    stop: () => clearTimeout(timer),
+  };
+}
+
 export function createSlowLog({
   dataDir,
   thresholds = readSlowThresholds(),
@@ -185,7 +216,6 @@ export function createSlowLog({
   let closed = false;
   let loopMonitor = null;
   let loopTimer = null;
-  let loopExpected = 0;
   let loopSelfMax = 0;
   let loopWindowStart = 0;
   let loopInFlight = null;
@@ -224,22 +254,17 @@ export function createSlowLog({
 
   // 自前の遅れの測定: 20ms ごとのタイマーの「予定の時刻と実際の時刻の差」。塞がれた分だけ必ず遅れて
   // 発火するので取りこぼさない（monitorEventLoopDelay だけだと、長い塞ぎが記録されない窓があった）
-  function loopTick() {
-    const t = performance.now();
-    const lag = t - loopExpected;
+  function loopTick(t, lag) {
     if (lag > loopSelfMax) loopSelfMax = lag;
     if (t - loopWindowStart >= thresholds.loopWindowMs) {
       sampleLoop();
       loopWindowStart = t;
     }
-    loopExpected = performance.now() + LOOP_TICK_MS;
-    loopTimer = setTimeout(loopTick, LOOP_TICK_MS);
-    loopTimer.unref?.();
   }
 
   function sampleLoop() {
     if (!loopMonitor) return;
-    const pending = performance.now() - loopExpected;
+    const pending = loopTimer.pendingLag();
     const selfMax = Math.max(loopSelfMax, pending);
     loopSelfMax = 0;
     const rawMax = loopMonitor.max;
@@ -303,9 +328,7 @@ export function createSlowLog({
       loopMonitor = monitorEventLoopDelay({ resolution: 20 });
       loopMonitor.enable();
       loopWindowStart = performance.now();
-      loopExpected = loopWindowStart + LOOP_TICK_MS;
-      loopTimer = setTimeout(loopTick, LOOP_TICK_MS);
-      loopTimer.unref?.();
+      loopTimer = startLoopDelayTimer(loopTick);
     },
 
     flush() {
@@ -314,11 +337,11 @@ export function createSlowLog({
 
     async close() {
       if (loopTimer) {
-        clearTimeout(loopTimer);
+        sampleLoop();
+        loopTimer.stop();
         loopTimer = null;
       }
       if (loopMonitor) {
-        sampleLoop();
         try { loopMonitor.disable(); } catch {}
         loopMonitor = null;
       }

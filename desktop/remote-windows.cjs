@@ -80,10 +80,10 @@ function publicStatus(status, connectedAt = null) {
 /** ほかのホストにつなぐ窓の一覧の 1 行。device.list() の行から、秘密でも内部でもないものだけ */
 function hostRow(rec, { windowOpen = false } = {}) {
   return { hostId: rec.hostId, name: displayName(rec), hostName: rec.hostName ?? '', label: rec.label ?? '',
-    relay: relayLabel(rec.relayUrl), state: rec.revokedAt && rec.state !== 'connected' ? 'revoked' : rec.state ?? 'closed',
+    relay: relayLabel(rec.relayUrl), state: rec.state ?? 'closed',
     lastConnectedAt: rec.lastConnectedAt ?? null, pairedAt: rec.pairedAt ?? null, windowOpen,
     via: rec.via ?? 'own',
-    plusOnline: rec.plusOnline ?? false,
+    ...(rec.state === 'unpaired' ? { plusOnline: rec.plusOnline } : {}),
     platform: rec.platform ?? 'desktop',
     // この PC の AI から任せられるか（docs/remote.md §4.5）: ホスト側の許可（線がつながっているときの ready の allowed）と線の状態。
     // つながっていて受けないのは、端末ごとの許可があった古い版のホスト（詳しい画面に「更新すると使えます」）
@@ -224,6 +224,8 @@ function createRemoteWindows(deps) {
         cipher: safeStorageCipher({ safeStorage, platform }), app: app.getVersion(), name: os.hostname(), platform: 'desktop',
         // Plus 経由の PC への AI の線（docs/remote.md §4.5）。Plus を使わない設定の間は張らない（窓の一覧も Plus の PC を出さない）
         plusAuth: hostId => (readRemoteSettings(remoteDir).plus?.use !== false ? plusAuthFor(hostId) : null),
+        // 線の記録（券の失敗は状態・status・code だけ。本文・秘密・トークンは出さない。device-link.mjs）
+        log: line => desktopLog?.info(line),
         logAgentState: line => desktopLog?.info(line),
       });
       d.on('status', onStatus);
@@ -293,7 +295,7 @@ function createRemoteWindows(deps) {
       const before = entry.state;
       entry.state = s.state;
       entry.win.webContents.send('ply:remote-status-changed', publicStatus(s, connectedAt.get(s.hostId) ?? null));
-      // 取り消された・ホストの PC が Plus から外されたら張り直さない。画面は /ws を叩き続けるだけになるので、読み直してプロキシの案内を出す
+      // 取り消しや Plus からの除外で /ws が切れたら、読み直してプロキシの案内を出す
       if ((s.state === 'revoked' || s.state === 'removed') && before !== s.state) entry.win.webContents.reload();
     }
     pushHosts();
@@ -353,18 +355,8 @@ function createRemoteWindows(deps) {
     for (const rec of localHosts) {
       const isPlus = rec.via === 'plus';
       if (isPlus && !plusUse) continue;
-      let ph = null;
-      if (isPlus && plusRes?.hosts) {
-        ph = plusRes.hosts.find(h => h.hostId === rec.hostId);
-      }
-      const merged = {
-        ...rec,
-        plusOnline: ph ? Boolean(ph.online) : false,
-        platform: ph?.platform || rec.platform || 'desktop',
-        lastSeenAt: ph?.lastSeenAt || rec.lastSeenAt,
-      };
       seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
-      result.push(hostRow(merged, { windowOpen: windows.has(rec.hostId) }));
+      result.push(hostRow(rec, { windowOpen: windows.has(rec.hostId) }));
     }
 
     if (plusUse && plusRes?.hosts) {
@@ -381,7 +373,6 @@ function createRemoteWindows(deps) {
           state: 'unpaired',
           plusOnline: Boolean(ph.online),
           platform: ph.platform || 'desktop',
-          lastSeenAt: ph.lastSeenAt,
           pairedAt: null,
           lastConnectedAt: null,
           via: 'plus',
@@ -425,7 +416,7 @@ function createRemoteWindows(deps) {
   function focus(win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 
   /** sessionId を渡すと、その会話を開く（承認の中継のカードの「子の会話を見る」。docs/remote.md §4.5）。開いている窓へは IPC、新しい窓は URL の ?open= */
-  async function openHost(hostId, { sessionId = null, via = null } = {}) {
+  async function openHost(hostId, { sessionId = null } = {}) {
     if (!HOST_ID.test(String(hostId))) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
     const wanted = typeof sessionId === 'string' && sessionId && sessionId.length <= 200 ? sessionId : null;
     const existing = windows.get(hostId);
@@ -435,22 +426,19 @@ function createRemoteWindows(deps) {
       return;
     }
     if (opening.has(hostId)) return opening.get(hostId);
-    const run = createHostWindow(hostId, wanted, via).finally(() => opening.delete(hostId));
+    const run = createHostWindow(hostId, wanted).finally(() => opening.delete(hostId));
     opening.set(hostId, run);
     return run;
   }
 
-  async function createHostWindow(hostId, sessionId = null, preferredVia = null) {
+  async function createHostWindow(hostId, sessionId = null) {
     const d = await device();
     // まだ許可されていない Plus の PC は、画面が確認コードを出して相手の PC の承認を待つ流れ（ply:hosts-admit）を先に通す
-    // つなぎ方を指定しないときは、AI の線と同じ規則で選ぶ（own を先に。core/remote/device.mjs の pickHostRecord）
-    const rows = await d.list();
-    const rec = preferredVia ? rows.find(h => h.hostId === hostId && h.via === preferredVia) : d.pickHostRecord(rows, hostId);
-    if (!rec) throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' });
-
-    const via = rec.via ?? 'own';
-    const { getIdToken = null, getTicket = null, onReadmit = null } = (via === 'plus' ? plusAuthFor(hostId) : null) ?? {};
-    const proxy = await d.open(hostId, { via, relayUrl: rec.relayUrl, getIdToken, getTicket, onReadmit });
+    // 窓はそのホストの線（AI の口と同じ 1 本。経路は core/remote/device.mjs の pickHostRecord だけが選ぶ）を使う
+    const proxy = await d.open(hostId);
+    const via = proxy.link.via;
+    const rec = (await d.list()).find(h => h.hostId === hostId && (h.via ?? 'own') === via);
+    if (!rec) { await d.close(hostId).catch(() => {}); throw Object.assign(new Error(t('remote.hosts.unknown')), { code: 'unknown-host' }); }
     const name = displayName(rec);
     const origin = `http://127.0.0.1:${proxy.port}`;
     const ses = session.fromPartition(partitionFor(hostId));
@@ -572,7 +560,9 @@ function createRemoteWindows(deps) {
     });
     ipcMain.handle('ply:remote-retry', async event => {
       const { hostId } = trust.check(event, ['remote']);
-      (await (await device()).proxy(hostId))?.retryNow();
+      // 窓と AI の口が使う 1 本の線を張り直す（止まっていればつなぎ始め、待っていれば待たずに）。線が無い・経路が替わったなら refresh が張る
+      (await device()).retry(hostId);
+      await agentBridge?.refresh();
     });
     ipcMain.on('ply:remote-close', event => { trust.find(event, ['remote'])?.window.close(); });
 

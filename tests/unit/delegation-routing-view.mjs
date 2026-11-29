@@ -201,8 +201,9 @@ async function accountPanel(t) {
   const models = { claude: { sonnet: { label: 'Sonnet' }, opus: { label: 'Opus' }, haiku: { label: 'Haiku' } },
     codex: { 'gpt-6-sol': { label: 'gpt-6-sol' } },
     antigravity: {
-      'gemini-3.1-pro-low': { label: 'Gemini 3.1 Pro', family: 'pro', level: 'low', defaultEffort: 'low' },
-      'gemini-3.1-pro-high': { label: 'Gemini 3.1 Pro', family: 'pro', level: 'high', defaultEffort: 'high' },
+      // 本物の一覧（core/backends/antigravity-models.mjs）と同じく、efforts は系統の段
+      'gemini-3.1-pro-low': { label: 'Gemini 3.1 Pro', family: 'pro', level: 'low', efforts: ['low', 'high'], defaultEffort: 'low' },
+      'gemini-3.1-pro-high': { label: 'Gemini 3.1 Pro', family: 'pro', level: 'high', efforts: ['low', 'high'], defaultEffort: 'high' },
     } };
   try {
     const ui = setupDelegationSettings({ cmd, page() {}, showMenu() {}, labelOf: id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id,

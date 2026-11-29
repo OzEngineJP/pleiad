@@ -13,7 +13,7 @@ import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
 import { createCombo } from './combo.mjs';
 import { modelCandidates, comboModelOptions, SHOW_LIMIT } from './compat-models.mjs';
-import { PRESETS, CLAUDE_ROLES, CONTEXT_CANDIDATES, AUTH_LABEL, COMPAT_AGENTS, KIND, KIND_LABEL, presetOf, urlCandidates, urlHelp } from './compat-presets.mjs';
+import { PRESETS, CLAUDE_ROLES, CONTEXT_CANDIDATES, AUTH_LABEL, COMPAT_AGENTS, KIND, KIND_LABEL, kindOf, presetOf, urlCandidates, urlHelp } from './compat-presets.mjs';
 import { connCard, connConfirm } from './conn-card.mjs';
 import { keyFitsEndpoint, keyMatchesEndpoint } from './api-keys-model.mjs';
 import { apiKeyList, keySelect, notEncryptedNote, checkParts, manageLink } from './api-key-ui.mjs';
@@ -24,12 +24,12 @@ const STEPS = [t('compat.step.kind'), t('compat.step.connection'), t('compat.ste
 const when = (iso) => fmt.dateTime(iso, { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // onAddEnd: 追加の欄を閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す。web/client.mjs）
-export function setupCompatEndpoints({ cmd, openSettings, openPage = () => {}, onChange = () => {}, onAddEnd = () => {} }) {
+export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = () => {}, onChange = () => {}, onAddEnd = () => {} }) {
   const panel = document.createElement('section');
   panel.className = 'mp-panel'; panel.id = 'compatEndpointsPanel'; panel.hidden = true;
   document.getElementById('agentControls').append(panel);
 
-  let endpoints = [], defaults = Object.fromEntries(COMPAT_AGENTS.map((a) => [a, ''])), loaded = null;
+  let endpoints = [], defaults = Object.fromEntries(COMPAT_AGENTS.map((a) => [a, '']));
   /** 設定 › API キーの一覧（キーの欄で選ぶ）。取れなければ null（古い置き場の入力欄にする） */
   let keyData = null;
   let agent = 'claude', view = 'list', confirming = '', checking = '', message = '';
@@ -37,10 +37,9 @@ export function setupCompatEndpoints({ cmd, openSettings, openPage = () => {}, o
   let form = null;
 
   async function load(force = false) {
-    if (!loaded || force) loaded = Promise.all([cmd('compatEndpoints'), apiKeyList(cmd).catch(() => null)])
-      .then(([r, keys]) => { endpoints = r.endpoints ?? []; defaults = r.defaults ?? defaults; keyData = keys; return endpoints; })
-      .catch(e => { loaded = null; throw e; });
-    return loaded;
+    const info = await requests.get('endpoints', { force });
+    if (info) { endpoints = info.endpoints ?? []; defaults = info.defaults ?? defaults; }
+    return endpoints;
   }
   const button = (text, onclick, className = 'btn') => { const b = el('button', className, text); b.type = 'button'; b.onclick = onclick; return b; };
   const line = (text, cls = 'mp-ln') => el('span', cls, text);
@@ -58,7 +57,7 @@ export function setupCompatEndpoints({ cmd, openSettings, openPage = () => {}, o
   // ---------------------------------------------------------------- 一覧（互換のカードだけ。公式・見出し・［＋ 追加］は接続先の一覧の面が持つ。ADR 0359）
   // 1 枚 = 名前（· 新しい会話の既定）・「種類 · ホスト · 確認」の 1 行 |［接続を確認］（確かめていない・失敗のときだけ）［既定にする］［編集］［削除］
   function listCards() {
-    return endpoints.filter(x => x.agent === agent).map((e) => {
+    return endpoints.filter(x => x.agent === agent && x.kind !== 'chatgpt-plan').map((e) => {
       const asking = confirming === e.id, c = checkText(e);
       const unchecked = !e.lastCheck || !e.lastCheck.ok || checking === e.id;
       return connCard({
@@ -249,18 +248,18 @@ export function setupCompatEndpoints({ cmd, openSettings, openPage = () => {}, o
     name.oninput = () => { form.name = name.value; };
     g.append(field(t('compat.form.name'), name));
     // URL の一文は間違い（/v1 の付けすぎ・<リソース名> の置き忘れ）のときだけ出す
-    const help = el('small', 'mp-warn', urlHelp(agent, form.baseUrl));
+    const help = el('small', 'mp-warn', urlHelp(agent, form.baseUrl, form.preset));
     const url = createCombo({ ariaLabel: 'URL', placeholder: claude ? t('compat.form.urlPlaceholder') : 'https://example.com/v1', cls: 'mono', value: form.baseUrl,
       options: () => urlCandidates(agent, form.preset),
-      onCommit: v => { if (form.baseUrl !== v) { form.baseUrl = v; help.textContent = urlHelp(agent, v); if (form.phase === 'edit') draw(); else invalidate(); } } });
+      onCommit: v => { if (form.baseUrl !== v) { form.baseUrl = v; help.textContent = urlHelp(agent, v, form.preset); if (form.phase === 'edit') draw(); else invalidate(); } } });
     url.root.querySelector('input').spellcheck = false;
-    url.root.querySelector('input').addEventListener('input', e => { help.textContent = urlHelp(agent, e.target.value); });
+    url.root.querySelector('input').addEventListener('input', e => { help.textContent = urlHelp(agent, e.target.value, form.preset); });
     g.append(field('URL', url.root, help));
     out.push(g);
     const authField = el('div', 'mp-field');
     authField.append(el('span', null, t('compat.form.auth')));
     const seg = el('div', 'seg mp-seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', t('compat.form.auth'));
-    for (const v of claude ? ['auto', 'bearer', 'x-api-key'] : ['bearer', 'api-key']) {
+    for (const v of kindOf(agent, form.preset) === 'anthropic-messages' ? ['auto', 'bearer', 'x-api-key'] : ['bearer', 'api-key']) {
       const b = el('button', v === form.authMode ? 'on' : '', AUTH_LABEL[v]); b.type = 'button'; b.setAttribute('aria-pressed', String(v === form.authMode));
       b.onclick = () => { if (form.authMode === v) return; form.authMode = v; invalidate(); draw(); };
       seg.append(b);
@@ -389,7 +388,7 @@ export function setupCompatEndpoints({ cmd, openSettings, openPage = () => {}, o
     list: (a) => endpoints.filter(e => !a || e.agent === a),
     defaults: () => ({ ...defaults }),
     get: (id) => endpoints.find(e => e.id === id) ?? null,
-    invalidate() { loaded = null; if (!panel.hidden && view === 'list') load(true).then(draw).catch(() => {}); },
+    invalidate() { requests.invalidate('endpoints'); if (!panel.hidden && view === 'list') load().then(draw).catch(() => {}); },
     /** API キーの登録・差し替え・削除が届いたとき。キーの欄の選べるキーを取り直す（入力の途中の値は変えない） */
     keysChanged() {
       if (panel.hidden || view !== 'form' || !form) return;
@@ -401,7 +400,10 @@ export function setupCompatEndpoints({ cmd, openSettings, openPage = () => {}, o
     async open(which, { add = null } = {}) {
       openSettings(); agent = which; view = 'list'; form = null; confirming = ''; message = t('compat.loading');
       panel.hidden = false; onOpen(agent); drawList();
-      try { await load(true); message = ''; if (add) startForm(null, add); else draw(); }
+      try {
+        [, keyData] = await Promise.all([load(true), apiKeyList(cmd).catch(() => null)]);
+        message = ''; if (add) startForm(null, add); else draw();
+      }
       catch (e) { message = e.message; draw(); }
     },
     /** 一覧の「接続先の種類」で互換の種類（プリセット）を選んだ。② 接続情報から始める */

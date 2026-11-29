@@ -1,6 +1,13 @@
 // app.*: Pleiad 全体の状態とデスクトップの更新・再起動。
 import { z } from 'zod';
-import { defineOp } from './registry.mjs';
+import { createCpuProfiler, DEFAULT_PROFILE_SECONDS, MAX_PROFILE_SECONDS } from '../cpu-profile.mjs';
+import { agentT } from '../i18n.mjs';
+import { dataDir } from '../store.mjs';
+import { defineOp, OpError } from './registry.mjs';
+
+const cpuProfiler = createCpuProfiler(dataDir);
+const profileId = z.uuid().describe('agent:ops.app.cpuProfile.profileId');
+const profileFrame = z.object({ functionName: z.string(), location: z.string().nullable(), caller: z.string().optional(), selfMs: z.number() });
 
 const requestId = z.uuid().describe('agent:ops.app.lifecycle.requestId');
 const targetVersion = z.string().min(1).max(64).describe('agent:ops.app.lifecycle.targetVersion');
@@ -93,7 +100,7 @@ export const appOps = [
     legacyCommand: 'running',
     // いま走っている作業（会話のターン・委譲の子・承認待ちの数）。サーバーが ctx.app.running を渡す
     handler: (ctx) => ctx.app.running(),
-    // 画面は、サブエージェント・裏の作業・承認待ちの中身まで持つ全量（ターンの終了の判断・更新のゲート・サイドバーの印）を読む
+    // 画面は、ターン・サブエージェント・裏の作業の状態を読む。待ちカードは waitingCards で届く。
     uiHandler: (ctx) => ctx.app.runningWork(),
   }),
 
@@ -116,6 +123,41 @@ export const appOps = [
   }),
 
   defineOp({
+    id: 'app.cpuProfile',
+    summary: 'agent:ops.app.cpuProfile.summary',
+    risk: 'write',
+    riskReason: 'Starts a time-bounded diagnostic with small host overhead and keeps only three profiles containing execution samples and source locations',
+    input: z.object({
+      seconds: z.number().min(1).max(MAX_PROFILE_SECONDS).optional().describe('agent:ops.app.cpuProfile.seconds'),
+      profileId: profileId.optional(),
+    }),
+    output: z.discriminatedUnion('state', [
+      z.object({ profileId, state: z.enum(['running', 'failed']) }),
+      z.object({
+        profileId, state: z.literal('completed'), path: z.string(),
+        summary: z.object({
+          startedAt: z.iso.datetime(), durationMs: z.number(),
+          topSelf: z.array(profileFrame), likelySync: z.array(profileFrame),
+          stalls: z.array(z.object({ at: z.iso.datetime(), ms: z.number() })),
+        }),
+      }),
+    ]),
+    surfaces: surfaces('cpu-profile'),
+    handler: (ctx, { seconds, profileId }) => {
+      const error = (code, key) => new OpError(code, agentT(ctx.locale, key));
+      if (profileId !== undefined) {
+        if (seconds !== undefined) throw error('INVALID', 'ops.app.cpuProfile.chooseInput');
+        const result = cpuProfiler.get(profileId);
+        if (!result) throw error('NOT_FOUND', 'ops.app.cpuProfile.unknown');
+        return result;
+      }
+      const result = cpuProfiler.start(seconds ?? DEFAULT_PROFILE_SECONDS);
+      if (!result) throw error('CPU_PROFILE_BUSY', 'ops.app.cpuProfile.busy');
+      return result;
+    },
+  }),
+
+  defineOp({
     id: 'app.reportSlow',
     summary: 'agent:ops.app.reportSlow.summary',
     risk: 'write',
@@ -123,7 +165,12 @@ export const appOps = [
     input: z.object({
       entries: z.array(z.object({
         at: z.string().max(40).optional().describe('agent:ops.app.reportSlow.at'),
-        kind: z.enum(['client-pending', 'client-rtt', 'submit-wait']).describe('agent:ops.app.reportSlow.kind'),
+        kind: z.enum(['client-pending', 'client-rtt', 'submit-wait', 'waiting-card']).describe('agent:ops.app.reportSlow.kind'),
+        phase: z.enum(['received', 'ignored', 'drawn']).optional(),
+        id: z.string().max(80).optional(),
+        revision: z.number().int().nonnegative().optional(),
+        connectionId: z.uuid().optional(),
+        surface: z.enum(['conversation', 'detail', 'thread']).optional(),
         command: z.string().max(80).optional().describe('agent:ops.app.reportSlow.command'),
         ms: z.number().nonnegative().optional().describe('agent:ops.app.reportSlow.ms'),
         sessionId: z.string().max(80).optional().describe('agent:ops.app.reportSlow.sessionId'),
