@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES, decodeBundle } from '../../core/remote/static-bundle.mjs';
 
 process.env.PW_CORE ??= 'playwright-core';
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -19,6 +21,8 @@ const listSize = 6933;
 const historyDelay = 200;
 const output = path.resolve(process.argv[2] ?? 'temporary/react-perf/run.json');
 const raw = [];
+let initialPaths = [];
+let sizes;
 const rig = await startRig({
   tag: 'react-perf', viewport, executablePath: process.env.PW_CHROMIUM ?? null,
   env: { AGENT_HOST_LOCALE: 'en' },
@@ -119,6 +123,12 @@ try {
       };
       await page.goto(rig.url);
       await collect('startup');
+      if (iteration === -1) {
+        await page.evaluate(() => document.querySelector('#historyWait') ? import('/generated/react.mjs') : null);
+        initialPaths = await page.evaluate(() => [...new Set(performance.getEntriesByType('resource')
+          .map(entry => new URL(entry.name)).filter(url => url.origin === location.origin && /\.m?js$/.test(url.pathname))
+          .map(url => url.pathname))].sort());
+      }
       await page.evaluate(() => {
         const dialog = document.getElementById('onboardingDialog');
         if (dialog.open) dialog.close();
@@ -164,6 +174,36 @@ try {
       await context.close();
     }
   }
+  const base = new URL(rig.url);
+  const fetchAsset = (name, headers) => {
+    const url = new URL(name, base);
+    url.search = base.search;
+    return fetch(url, { headers });
+  };
+  const js = await Promise.all(initialPaths.map(async name => {
+    const response = await fetchAsset(name);
+    assert(response.ok, `cannot measure ${name}`);
+    return gzipSync(Buffer.from(await response.arrayBuffer()), { level: 6 }).length;
+  }));
+  const bundle = await fetchAsset('/static-bundle', { 'accept-encoding': 'gzip' });
+  assert(bundle.ok && bundle.headers.get('content-encoding') === 'gzip', 'host must serve a compressed static bundle');
+  const staticGzip = Number(bundle.headers.get('content-length'));
+  const bytes = Buffer.from(await bundle.arrayBuffer());
+  assert(staticGzip > 0 && bytes.length <= BUNDLE_MAX_BYTES);
+  const { key, files } = decodeBundle(bytes);
+  assert.equal(bundle.headers.get(BUNDLE_KEY_HEADER), key);
+  const html = files.get('/index.html').body.toString();
+  assert.match(html, /<meta name="pleiad-build" content="[^"]+"/);
+  for (const name of initialPaths.filter(name => name.startsWith('/generated/'))) assert(files.has(name), name);
+  for (const [, name] of html.matchAll(/href="(\/generated\/[^"]+\.css)"/g)) assert(files.has(name), name);
+  const cached = await fetchAsset('/static-bundle', { 'accept-encoding': 'gzip' });
+  assert.equal(cached.headers.get(BUNDLE_KEY_HEADER), key);
+  await cached.body.cancel();
+  const reuse = new URL('/static-bundle', base);
+  reuse.search = base.search;
+  reuse.searchParams.set('have', key);
+  assert.equal((await fetch(reuse)).status, 304);
+  sizes = { initialJs: js.reduce((total, size) => total + size, 0), staticGzip, staticBytes: bytes.length, initialPaths, key };
 } finally {
   const chromium = rig.browser.version();
   await rig.close();
@@ -188,10 +228,10 @@ try {
   }
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify({
-    commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: target, encoding: 'utf8' }).trim(),
+    commit: process.env.PLEIAD_PERF_COMMIT ?? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: target, encoding: 'utf8' }).trim(),
     script: execFileSync('git', ['hash-object', fileURLToPath(import.meta.url)], { cwd: root, encoding: 'utf8' }).trim(),
     node: process.version, platform: process.platform, chromium,
-    viewport, iterations, listSize, historyDelay, raw, summary,
+    viewport, iterations, listSize, historyDelay, sizes, raw, summary,
   }, null, 2));
   console.log(JSON.stringify(summary, null, 2));
 }

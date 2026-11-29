@@ -3949,7 +3949,7 @@ function emitOne(event) {
   if (streamEvents.has(event.type)) event = { ...event, streamSeq: ++streamSequence };
   const live = runtime.turns.get(event.sessionId);
   if (live && streamEvents.has(event.type)) live.stream.events.push(event);
-  const frame = { kind: P.EVENT, event };
+  const frame = P.eventFrame(event);
   if (!sendTo(frame)) {
     if (graceExpired()) giveUp();
     runtime.buffer.push(frame);
@@ -11935,7 +11935,7 @@ wss.on("connection", (ws, req) => {
       if (ws.readyState !== ws.OPEN) return;
       const bulk = ok && msg.bulk === true && !local
         ? bulkReplies.offer(secretMasker.json(JSON.stringify(payload ?? null)), browserPartition(browserScope)) : null;
-      ws.send(secretMasker.json(JSON.stringify({ kind: P.RESPONSE, id: msg.id ?? null, ok, ...(bulk ? { bulk } : ok ? { result: payload } : { error: payload, ...(code ? { code } : {}), ...extra }) })));
+      ws.send(secretMasker.json(JSON.stringify(P.commandResponse(msg.id, ok, payload, { bulk, code, extra }))));
     };
 
     // 審査モード（ADR 0172）: 許可の一覧（core/review-mode.mjs の COMMAND_PASS）にある命令だけ通す。ほかは何もせずに断る
