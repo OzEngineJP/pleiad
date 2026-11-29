@@ -259,7 +259,9 @@ export default async function test(t) {
       check('real client synchronization uses the same effective account for header/models/efforts, discards stale account-list continuation');
 
       const modelReads = [];
+      const { QueryClient } = await import('@tanstack/query-core');
       const store = createSessionStore({
+        queryClient: new QueryClient(),
         cmd: async (operation, args) => {
           if (operation === 'modes') return { ask: {} };
           assert.equal(operation, 'models'); const response = deferred(); modelReads.push({ args, ...response }); return response.promise;
@@ -277,7 +279,9 @@ export default async function test(t) {
       modelReads[1].resolve({ latest: {} }); await tick();
       assert.deepEqual(Object.keys((await newer).models), ['latest']);
       assert.deepEqual(Object.keys((await sameRefresh).models), ['latest']);
-      assert.deepEqual([...store.vocab.cache.values()].map(v => Object.keys(v.models)), [['latest']]);
+      store.invalidateVocab('claude');
+      assert.deepEqual(Object.keys((await store.vocab.get(key)).models), ['latest']);
+      assert.equal(modelReads.length, 2);
       assert.ok(modelReads.every(r => r.args.account === 'A'));
       check('model revalidation is scoped to the selected account and joins concurrent model requests');
     }

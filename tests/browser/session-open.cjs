@@ -28,7 +28,9 @@ async (page) => {
       const msg = JSON.parse(raw);
       const { command, args } = msg;
       if (msg.kind === 'command') sent.push(msg);
-      const group = command === 'listSessions' ? 'list' : command === 'agentTasks' && args.tree ? 'cards'
+      const group = command === 'invoke' && args.op === 'channels.threads' && args.args.all ? 'threadIndex'
+        : command === 'invoke' && args.op === 'settings.get' && args.args.key === 'botEnabled' ? 'botSetting'
+        : command === 'listSessions' ? 'list' : command === 'agentTasks' && args.tree ? 'cards'
         : candidateCommands.has(command) ? 'header' : command === 'loadSession' && args.sessionId === saved && !args.older ? 'savedHistory' : null;
       if (held.has(group)) held.get(group).push(() => upstream.send(raw));
       else upstream.send(raw);
@@ -41,7 +43,7 @@ async (page) => {
   const row = id => page.locator(`.row[data-session="${id}"]`);
   const check = (condition, reason) => { if (!condition) throw Error(reason); };
   await page.setViewportSize({ width: 1536, height: 900 });
-  for (const group of ['list', 'cards', 'header']) held.set(group, []);
+  for (const group of ['list', 'cards', 'header', 'threadIndex']) held.set(group, []);
   await page.goto(url);
   await ready('質問 159');
   check(held.get('list').length > 0 && sent.some(m => m.command === 'loadSession' && m.args.sessionId === saved),
@@ -65,6 +67,21 @@ async (page) => {
   await waitForCommand('lineage');
   await row(other).click();
   await ready('Other conversation message');
+  check(held.get('threadIndex').length > 0, 'the conversation list opens other history with the thread index held');
+  release('threadIndex');
+  held.set('botSetting', []);
+  await page.locator('#faceChannels').click();
+  await page.locator('#channelsView').waitFor({ state: 'visible' });
+  await page.locator('#channelsBody[inert][aria-busy="true"]').waitFor();
+  await page.waitForFunction(() => document.getElementById('faceChannels').getAttribute('aria-pressed') === 'true');
+  check(held.get('botSetting').length > 0, 'Channels is visible with the setting held');
+  await page.locator('#faceChats').click();
+  release('botSetting');
+  await page.waitForTimeout(250);
+  check(await page.locator('#faceChats').getAttribute('aria-pressed') === 'true' &&
+    !await page.locator('#botEnableDialog').isVisible() &&
+    !sent.some(m => m.command === 'invoke' && m.args.op === 'settings.set' && m.args.args.key === 'botEnabled'),
+    'a late setting response neither changes tabs nor enables bots');
   await row(saved).click();
   await ready('質問 159');
   for (const command of ['agentTasks', 'lineage']) {

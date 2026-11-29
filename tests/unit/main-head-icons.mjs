@@ -18,7 +18,8 @@ const pathOf = (html, id) => new RegExp(`id="${id}"[^>]*>\\s*<svg[^>]*>\\s*<path
 export default function (t) {
   const html = read('web/index.html');
   for (const id of ['openSidebar', 'chOpenSidebar']) t.ok(`#${id} の ≡ は MENU_PATH`, pathOf(html, id) === MENU_PATH, pathOf(html, id));
-  t.ok('#titleWand の ✦ は WAND_PATH', pathOf(html, 'titleWand') === WAND_PATH, pathOf(html, 'titleWand'));
+  const conversationTitle = read('web/ui/history/ConversationTitle.tsx');
+  t.ok('#titleWand の ✦ は WAND_PATH', conversationTitle.includes('d={WAND_PATH}') && !conversationTitle.includes(WAND_PATH));
   t.ok('#sessionMore の ⋮ は MORE_PATH', pathOf(html, 'sessionMore') === MORE_PATH, pathOf(html, 'sessionMore'));
   for (const id of ['openSidebar', 'chOpenSidebar']) {
     t.ok(`#${id} は共通の ≡（.side-opener）`, new RegExp(`class="[^"]*\\bside-opener\\b[^"]*" id="${id}"`).test(html));

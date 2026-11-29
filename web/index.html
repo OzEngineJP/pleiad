@@ -37,8 +37,8 @@
 <link rel="stylesheet" href="/voice.css">
 <link rel="stylesheet" href="/api-keys.css">
 <link rel="stylesheet" href="/agent-row.css">
-<!-- i18next はビルドしないので、裸の名前をサーバーの配信口へ向ける（core/server.mjs の /vendor/i18next.mjs）。モジュールより前に置く -->
-<script type="importmap">{ "imports": { "i18next": "/vendor/i18next.mjs" } }</script>
+<!-- 旧モジュールは i18next の既存配信口と Vite で生成した問い合わせの入口を共有する。 -->
+<script type="importmap">{ "imports": { "i18next": "/vendor/i18next.mjs", "@tanstack/query-core": "/generated/query.mjs" } }</script>
 <!-- 最初の描画より前に、配色・言語・窓の枠（デスクトップ版だけ）・脇の開閉を決める。client.mjs を待つと一瞬ずれて見える。
      言語の正本はサーバー（ready で届く）。ここは前回の写し。違えば client.mjs が写しを直して読み直す -->
 <script>
@@ -219,7 +219,7 @@
            700px 以下は 2 行で、題の下に「⇄ ホスト名」（モバイル版の殻・リモートの窓の狭い幅。web/remote-badge.mjs）・
            「↖ 依頼元の会話」・「⇄ 端末の AI から」を弱い字で並べる -->
       <div class="title-col">
-        <span class="title-field" id="titleField"><input id="titleEdit" data-i18n-placeholder="session.untitled" data-i18n-aria-label="session.titleLabel" autocomplete="off" disabled><button type="button" class="btn btn-icon" id="titleWand" data-i18n-title="session.titleWand" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg></button></span>
+        <span id="conversationTitle"></span>
         <div class="title-sub" id="titleSub">
           <span class="remote-origin" id="remoteOriginLine" hidden></span>
         </div>

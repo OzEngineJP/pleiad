@@ -639,6 +639,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .top input:focus{outline:none;background:var(--surface-2)}
 .top input::placeholder{color:var(--ink-weak);font-weight:400}
 .top input:disabled{background:transparent}
+#conversationTitle{display:contents}
 .title-field{flex:1;min-width:0;display:flex;align-items:center;gap:2px;position:relative}
 /* AI にタイトルを考えてもらうボタンは、題の右に。題にポインターを置いたとき・題か杖にフォーカスがあるときだけ出す（ADR 0252）。
    題の欄は字の幅（field-sizing）にして、杖が題の直後に来るようにする。触る端末では題を編集している間だけ */

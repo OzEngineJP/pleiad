@@ -503,16 +503,20 @@ const transport = createTransport({
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
 const uiStore = createUiStore();
-const sessionStore = createSessionStore({ cmd, browserEmbedded, selection: uiStore });
+const sessionStore = createSessionStore({ cmd, browserEmbedded });
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
   // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
   switched: null,
   threadIndex: { threads: [], totals: {} },   // bot のスレッドの索引（channels.threads。脇の置き場所の木）
-  get current() { return sessionStore.current; },
-  set current(id) { sessionStore.current = id; },
-  get loadingSession() { return sessionStore.loadingSession; },
-  set loadingSession(id) { sessionStore.loadingSession = id; },
+  get current() { return uiStore.getState().current; },
+  set current(id) {
+    if (id === uiStore.getState().current) return;
+    sessionStore.invalidateHeader();
+    uiStore.setState({ current: id });
+  },
+  get loadingSession() { return uiStore.getState().loadingSession; },
+  set loadingSession(id) { uiStore.setState({ loadingSession: id }); },
   homeDir: "",
   serverStartedAt: null,   // サーバーの起動時刻（ready の startedAt）
   osActions: false,   // サーバーのある PC の画面から見ているか（エクスプローラー・ブラウザーで開くを出す）。hostCapabilities で知る
@@ -10176,17 +10180,13 @@ function noteEndpointFailure(card, result, sessionId = state.current) {
 
 // AI がタイトルを考えている会話。その間は欄に書き込ませず、途中で一覧が更新されても開け直さない
 const titleGenerating = new Set();
-function syncTitleControls() {
-  const s = state.sessions.find((x) => x.id === state.current);
-  const on = Boolean(state.current);
-  const caps = capsOf(activeBackendId());
-  const busy = on && titleGenerating.has(state.current);
-  $("titleField").classList.toggle("generating", busy);
-  $("titleEdit").disabled = !on || busy;
-  $("titleEdit").setAttribute("aria-busy", String(busy));
-  $("titleWand").classList.toggle("busy", busy);
-  $("titleWand").hidden = caps.suggestTitle === false;
-  $("titleWand").disabled = !on || busy || s?.unsent || caps.suggestTitle === false;
+function syncTitleControls(s = state.sessions.find((x) => x.id === state.current)) {
+  const id = state.current;
+  const held = !s && bootHold && (!id || bootHold.id === id) ? bootHold.title : null;
+  uiStore.setState({ header: {
+    id, title: s?.title === "(no title)" ? "" : (s?.title ?? held ?? ""),
+    busy: titleGenerating.has(id), suggest: capsOf(activeBackendId()).suggestTitle !== false, unsent: Boolean(s?.unsent),
+  } });
   // この会話の操作（脇の行の「…」と同じメニュー）。一覧に載っている会話だけ
   $("sessionMore").hidden = !s;
   // 会話の ToDo（ADR 0342）。一覧に載っている（送った）会話だけ。入口の出し入れは session-todo.mjs
@@ -10221,15 +10221,13 @@ async function syncTopbar() {
   syncRemoteOriginLine();
   const s = state.sessions.find((x) => x.id === state.current);
   if (s?.title && s.title !== "(no title)") rememberTitle(s.id, s.title);
-  const held = !s && bootHold && (!state.current || bootHold.id === state.current) ? bootHold.title : null;
   const id = state.current;
   // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
   // 流している途中に来た一覧の読み直しは書く前の予約を持つことがあり、そのまま見せるとチップが一瞬戻る（chooseSettings）
   const { draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel } = composerSelection();
   syncResume();
   paintContextStrip();
-  $("titleEdit").value = s?.title === "(no title)" ? "" : (s?.title ?? held ?? "");
-  syncTitleControls();
+  syncTitleControls(s);
 
   // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
   if (id && !s && !listLoaded.sessions) return;
@@ -10720,23 +10718,8 @@ function flashMessage(m, mark) {
 }
 
 let historyWaitId = 0;
-let historyWaitModule;
-let historyWaitMounted = false;
-function loadHistoryWaitModule() {
-  return historyWaitModule ??= import('./generated/react.mjs').catch(error => {
-    historyWaitModule = null;
-    throw error;
-  });
-}
 function beginHistoryWait(wait) {
   uiStore.setState({ historyWait: wait });
-  if (!wait || historyWaitMounted) return;
-  loadHistoryWaitModule().then(({ mountHistoryWait }) => {
-    if (historyWaitMounted || !uiStore.getState().historyWait) return;
-    const unmount = mountHistoryWait($("historyWait"), uiStore, { subscribe: onLanguageChange, historyLoading: () => t('pending.historyLoading') });
-    historyWaitMounted = true;
-    addEventListener('pagehide', event => { if (!event.persisted) unmount(); });
-  }).catch(error => console.error('Could not load the history waiting display', error));
 }
 /** 一覧に出る会話（委譲の子・bot の会話ではない）のうち、いちばん最近動いたもの。無ければ null */
 function mostRecentSession(sessions = state.sessions) {
@@ -10915,12 +10898,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   }).catch(() => {});
   if (moving) await moving.promote(transition.snapshot);
   if (load?.syncHistory && state.current === id && state.displayLoad === load) void syncHistory();
-  // 空の新規会話を描いたあとの空き時間で、次に履歴を開くための部品だけを読む。
-  if (fresh && !historyWaitModule) {
-    (globalThis.requestIdleCallback ?? (callback => setTimeout(callback, 150)))(() => {
-      if (!state.loadingSession) loadHistoryWaitModule().catch(() => {});
-    });
-  }
+
 }
 
 /**
@@ -11888,17 +11866,15 @@ $("workDialog").addEventListener("click", (e) => {
 });
 
 // タイトルは人間もその場で変えられる。AI 用ツールと同じ store を通る（設計メモ 2.2）
-// 送っている途中の名前（会話 ID → 値）。Enter → blur で change と blur の両方から呼ばれても、同じ会話の同じ値は 1 回にする。
+// 保存中の名前（会話 ID → 値）。応答を待つ間の再編集で同じ値を重ねて送らない。
 // 会話ごとに持つので、別の会話に同じ名前を付けるのは止めない。応答が来たら（失敗でも）外すので、同じ値で直しても送れる（ADR 0347 第 3 段）
 const titleSending = new Map();
-async function commitTitle() {
-  const sessionId = state.current;
+async function commitTitle(sessionId, v) {
   const s = state.sessions.find((x) => x.id === sessionId);
-  const v = $("titleEdit").value.trim();
-  if (!sessionId || !v || v === s?.title || titleSending.get(sessionId) === v) return;
+  if (sessionId !== state.current || !v || v === s?.title || titleSending.get(sessionId) === v) return;
   titleSending.set(sessionId, v);
   try {
-    await cmd("setTitle", { sessionId, title: v, reasonKey: "manual" });
+    await transport.request("setTitle", { sessionId, title: v, reasonKey: "manual" });
   } catch (e) {
     if (state.current === sessionId) composerError(t("session.titleFailed", { error: e.message }));
     else sideNote(t("session.titleFailed", { error: e.message }));
@@ -11906,11 +11882,7 @@ async function commitTitle() {
     if (titleSending.get(sessionId) === v) titleSending.delete(sessionId);
   }
 }
-$("titleEdit").onchange = commitTitle;
-$("titleEdit").onblur = commitTitle;
-$("titleEdit").onkeydown = (e) => { if (isComposingKey(e)) return; if (e.key === "Enter") { e.preventDefault(); $("titleEdit").blur(); } };
 
-// タイトルは AI にも考えてもらえる。人間が同じことをできる場所の隣に置く（設計メモ 2.2）
 $("sessionMore").onclick = () => {
   if (contextMenu.isOpenFor($('sessionMore'))) return contextMenu.close(true);
   const s = state.sessions.find((x) => x.id === state.current);
@@ -12010,27 +11982,20 @@ function watchShellBack() {
     if (drawerOpen()) { e.preventDefault(); setDrawer(false); }
   });
 }
-$("titleWand").onclick = async () => {
-  const id = state.current;
-  if (!id || titleGenerating.has(id)) return;
+async function suggestTitle(id) {
+  if (id !== state.current || titleGenerating.has(id)) return;
   titleGenerating.add(id);
   syncTitleControls();
-  let result = null;
   try {
-    result = await cmd("suggestTitle", { sessionId: id });
+    const result = await transport.request("suggestTitle", { sessionId: id });
+    return result.title;
   } catch (e) {
     composerError(t("session.titleSuggestFailed", { error: e.message }));
   } finally {
     titleGenerating.delete(id);
     syncTitleControls();
   }
-  // 考えている間に別の会話へ移っていたら、その会話の欄には入れない
-  if (!result || state.current !== id) return;
-  // 勝手に確定させず、入力欄に入れて選択状態にする。気に入らなければそのまま書き換えられる
-  $("titleEdit").value = result.title;
-  $("titleEdit").focus();
-  $("titleEdit").select();
-};
+}
 
 const onboarding = setupOnboarding({ cmd, refreshAuth,
   getAuth: () => new Map([...state.auth].map(([id, st]) => [id, authCancelling.has(id) ? { ...st, cancelling: true } : st])),
@@ -12222,10 +12187,20 @@ fitPrompt();
 composerWait.busy("connect");
 bootHold = inMobileShell() ? readBootTitle() : null;
 if (bootHold) {
-  $("titleEdit").value = bootHold.title;
+  syncTitleControls();
   beginHistoryWait({ id: ++historyWaitId, sessionId: null, startedAt: performance.now() });
 }
 side.skeleton();
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
+import('./generated/react.mjs').then(({ mountConversation }) => {
+  const unmount = mountConversation($("conversationTitle"), $("historyWait"), uiStore, {
+    subscribe: onLanguageChange,
+    historyLoading: () => t('pending.historyLoading'),
+    placeholder: () => t('session.untitled'),
+    titleLabel: () => t('session.titleLabel'),
+    suggestLabel: () => t('session.titleWand'),
+  }, { save: commitTitle, suggest: suggestTitle });
+  addEventListener('pagehide', event => { if (!event.persisted) unmount(); });
+}).catch(error => console.error('Could not load the conversation view', error));
 transport.subscribe(onHostMessage);
 connect();

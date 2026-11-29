@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
+    "@tanstack/query-core": "5.90.20",
     "agent-browser": "0.38.1",
     "electron-updater": "6.8.9",
     "i18next": "26.4.2",
