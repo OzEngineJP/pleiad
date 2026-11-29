@@ -10,6 +10,9 @@ const [reference = initial, directory = 'temporary/react-perf/comparison'] = pro
 const output = path.resolve(root, directory);
 mkdirSync(output, { recursive: true });
 const scratch = mkdtempSync(path.join(output, 'distribution-'));
+const resolveCommit = ref => execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], { cwd: root, encoding: 'utf8' }).trim();
+const initialCommit = resolveCommit(initial);
+const referenceCommit = resolveCommit(reference);
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', ...options });
@@ -25,31 +28,30 @@ function measure(name, commit, distribution = root) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-function archive(ref) {
-  const commit = execFileSync('git', ['rev-parse', ref], { cwd: root, encoding: 'utf8' }).trim();
+function archive(commit) {
   const directory = path.join(scratch, commit);
   mkdirSync(directory);
   const archive = path.join(scratch, commit + '.tar');
   run('git', ['archive', '--output', archive, commit]);
   run('tar', ['-xf', archive, '-C', directory]);
-  if (commit !== execFileSync('git', ['rev-parse', initial], { cwd: root, encoding: 'utf8' }).trim()) {
+  if (commit !== initialCommit) {
     run(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), 'build'], { cwd: directory });
   }
   return { commit, directory };
 }
 
-const baseline = archive(initial);
+const baseline = archive(initialCommit);
 const first = measure('baseline-1', baseline.commit, baseline.directory);
 const second = measure('baseline-2', baseline.commit, baseline.directory);
-const previous = reference === initial ? second : (() => {
-  const version = archive(reference);
+const previous = referenceCommit === initialCommit ? second : (() => {
+  const version = archive(referenceCommit);
   return measure('previous', version.commit, version.directory);
 })();
 
 run(process.execPath, ['node_modules/vite/bin/vite.js', 'build']);
-const candidate = measure('candidate', execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim());
+const candidate = measure('candidate', resolveCommit('HEAD'));
 for (const result of [second, previous, candidate]) {
-  for (const key of ['node', 'platform', 'chromium', 'viewport', 'iterations', 'listSize', 'historyDelay', 'script']) {
+  for (const key of ['node', 'platform', 'chromium', 'viewport', 'iterations', 'listSize', 'historyDelay', 'script', 'fixture']) {
     assert.deepEqual(result[key], first[key], `different measurement condition: ${key}`);
   }
 }
@@ -76,6 +78,7 @@ for (const [operation, actual] of Object.entries(candidate.summary)) {
 }
 assert.equal(Object.keys(candidate.summary).length, Object.keys(first.summary).length);
 const bundles = { baseline: first.sizes, candidate: candidate.sizes };
+assert.deepEqual(second.sizes, first.sizes, 'baseline startup assets differ between runs');
 if (bundles.candidate.initialJs - bundles.baseline.initialJs > 100 * 1024) failures.push({ name: 'initial JS gzip increment', ...bundles });
 if (bundles.candidate.staticGzip > bundles.baseline.staticGzip * 1.1) failures.push({ name: 'static bundle gzip increment', ...bundles });
 const result = { baseline: baseline.commit, reference: previous.commit, candidate: candidate.commit, bundles, failures };

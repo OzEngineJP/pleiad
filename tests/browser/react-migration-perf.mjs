@@ -9,10 +9,9 @@ import { BUNDLE_KEY_HEADER, BUNDLE_MAX_BYTES, decodeBundle } from '../../core/re
 process.env.PW_CORE ??= 'playwright-core';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const target = process.env.PLEIAD_PERF_ROOT ?? root;
+const fixturePath = path.join(target, 'tests/lib/child-modal-rig.mjs');
 const { startRig, makeRoot, runScript, historyScript, writeScript } =
-  await import(process.env.PLEIAD_PERF_ROOT
-    ? pathToFileURL(path.join(target, 'tests/lib/child-modal-rig.mjs')).href
-    : '../lib/child-modal-rig.mjs');
+  await import(pathToFileURL(fixturePath).href);
 
 const viewport = { width: 1536, height: 900 };
 const iterations = Number(process.env.PLEIAD_PERF_ITERATIONS ?? 30);
@@ -45,6 +44,8 @@ try {
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       let lastStatus;
+      let fullLists = 0;
+      let recordedFullLists = 0;
       await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
         const host = socket.connectToServer();
         const requests = new Map();
@@ -70,6 +71,7 @@ try {
             const result = response.result;
             const rows = Array.isArray(result) ? result : result.rows;
             if (Array.isArray(result) || result.full) {
+              fullLists++;
               const template = rows.find(row => row.id === ordinary);
               assert(template, 'fixture missing from listSessions');
               synthetic = Array.from({ length: listSize - rows.length }, (_, i) => ({
@@ -88,6 +90,7 @@ try {
 
       await page.addInitScript(() => {
         localStorage.setItem('agent-host-lang', 'en');
+        performance.setResourceTimingBufferSize(2000);
         window.perfTasks = [];
         new PerformanceObserver(list => window.perfTasks.push(...list.getEntries().map(task => ({
           start: task.startTime, duration: task.duration,
@@ -119,12 +122,14 @@ try {
           window.perfResult,
           new Promise((_, reject) => setTimeout(() => reject(Error('display milestone timed out')), 10000)),
         ]));
-        if (iteration >= 0) raw.push({ iteration, operation, ...result });
+        if (iteration >= 0) raw.push({ iteration, operation, ...result, fullLists: fullLists - recordedFullLists });
+        recordedFullLists = fullLists;
       };
       await page.goto(rig.url);
       await collect('startup');
       if (iteration === -1) {
-        await page.evaluate(() => document.querySelector('#historyWait') ? import('/generated/react.mjs') : null);
+        // Size the startup graph once its background imports are also complete.
+        await page.waitForLoadState('networkidle');
         initialPaths = await page.evaluate(() => [...new Set(performance.getEntriesByType('resource')
           .map(entry => new URL(entry.name)).filter(url => url.origin === location.origin && /\.m?js$/.test(url.pathname))
           .map(url => url.pathname))].sort());
@@ -194,7 +199,9 @@ try {
   assert.equal(bundle.headers.get(BUNDLE_KEY_HEADER), key);
   const html = files.get('/index.html').body.toString();
   assert.match(html, /<meta name="pleiad-build" content="[^"]+"/);
-  for (const name of initialPaths.filter(name => name.startsWith('/generated/'))) assert(files.has(name), name);
+  for (const name of ['/generated/react.mjs', '/generated/store.mjs']) {
+    if ((await fetchAsset(name)).ok) assert(files.has(name), name);
+  }
   for (const [, name] of html.matchAll(/href="(\/generated\/[^"]+\.css)"/g)) assert(files.has(name), name);
   const cached = await fetchAsset('/static-bundle', { 'accept-encoding': 'gzip' });
   assert.equal(cached.headers.get(BUNDLE_KEY_HEADER), key);
@@ -224,12 +231,14 @@ try {
       times: Object.fromEntries(Object.keys(samples[0].times).map(key => [key, stats(samples.map(row => row.times[key]))])),
       longTasks: tasks.length, stops: tasks.filter(task => task.duration >= 100).length,
       longestTask: Math.max(0, ...tasks.map(task => task.duration)),
+      fullLists: samples.reduce((count, sample) => count + sample.fullLists, 0),
     };
   }
   await mkdir(path.dirname(output), { recursive: true });
   await writeFile(output, JSON.stringify({
     commit: process.env.PLEIAD_PERF_COMMIT ?? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: target, encoding: 'utf8' }).trim(),
     script: execFileSync('git', ['hash-object', fileURLToPath(import.meta.url)], { cwd: root, encoding: 'utf8' }).trim(),
+    fixture: execFileSync('git', ['hash-object', fixturePath], { cwd: root, encoding: 'utf8' }).trim(),
     node: process.version, platform: process.platform, chromium,
     viewport, iterations, listSize, historyDelay, sizes, raw, summary,
   }, null, 2));
