@@ -314,6 +314,36 @@ export default async function (t) {
     const swAll = await scoped.sweep();
     t.ok('片付けの範囲: 何も渡さなければ全部（今までどおり）', swAll.some((x) => x.id === wa.id && x.action === 'removed') && !(await exists(wa.path)));
 
+    // 退避の掃除は、同じリポジトリを重複させず、別のリポジトリも一度に起こさない。
+    let archiveClock = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    const pruning = [], gates = [];
+    const archiveData = `${scratch}/data-archives`;
+    await fs.mkdir(archiveData);
+    await fs.writeFile(`${archiveData}/worktrees.json`, JSON.stringify({ entries: { [wa.id]: wa, [wb.id]: wb } }));
+    const archives = make({ dataDir: archiveData, now: () => archiveClock, graceMs: 0, users: async () => ({ busy: ['turn:s1'], attached: [] }),
+      pruneArchives: root => { pruning.push(root); return new Promise(resolve => gates.push(resolve)); } });
+    const drain = () => new Promise(resolve => setImmediate(resolve));
+    const sweepArchives = async () => { await archives.sweep(); await drain(); await drain(); };
+    await sweepArchives();
+    t.ok('退避の掃除を待たずに片付けから戻り、先頭のリポジトリだけ始まる', pruning.length === 1, JSON.stringify(pruning));
+    await sweepArchives();
+    t.ok('退避の掃除が進行中でも重複して始まらない', pruning.length === 1, JSON.stringify(pruning));
+    gates.shift()?.();
+    await drain(); await drain();
+    t.ok('先頭の退避の掃除が終わると次のリポジトリが始まる', pruning.length === 2 && !sameDir(pruning[0], pruning[1]), JSON.stringify(pruning));
+    gates.shift()?.();
+    await sweepArchives();
+    archiveClock += day - 1;
+    await sweepArchives();
+    t.ok('24 時間未満では退避の掃除を繰り返さない', pruning.length === 2, JSON.stringify(pruning));
+    archiveClock++;
+    await sweepArchives();
+    t.ok('24 時間後は退避の掃除をもう一度行う', pruning.length === 3, JSON.stringify(pruning));
+    gates.shift()?.();
+    await drain(); await drain();
+    gates.shift()?.();
+
     // 消せないものの自動のやり直し: 失敗のたびに間隔を延ばし、数回でやめる。記録は台帳にあり、再起動の後も効く。人が頼んだ settle は今までどおり試す
     let clock = Date.now(), held = true, removeCalls = 0;
     const backoffOpts = { dataDir: `${scratch}/data-backoff`, retryMs: [], sleep: async () => {}, graceMs: 0, now: () => clock, users: async () => ({ busy: [], attached: [] }),

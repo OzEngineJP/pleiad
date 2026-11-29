@@ -3817,7 +3817,8 @@ const prReader = createPrReader();
 // worktree（ADR 0089）。台帳・作成・片付けと、ぶつかり・委譲の判定。使っているもの（走っているターン・シェル・委譲の子）を見てから消す
 const worktreeHost = createWorktreeHost({
   dataDir: store.dataDir, store,
-  turns: () => runtime.turns, shellCwds: () => [...shellRuns.cwds(), ...shellBridge.cwds()], tasks: () => agentTasks?.list() ?? [], background: () => runtime.background,
+  turns: () => runtime.turns, shellCwds: () => [...shellRuns.cwds(), ...shellBridge.cwds()],
+  activeTasks: () => agentTasks?.worktreeUsers() ?? [], getTask: id => agentTasks?.get(id), background: () => runtime.background,
   emit: event => emitGlobal(event), reason: (key, params) => savedReason(key, params),
   // worktree を消す直前に、その中を cwd に持つプロセスを畳む（Issue #142。外部 MCP の接続と台帳・保持役の子・Pleiad が起こした子と子孫）
   unhold: async entry => {
