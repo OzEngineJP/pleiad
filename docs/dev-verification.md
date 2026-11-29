@@ -4,6 +4,16 @@
 
 ## テスト
 
+### 本体の画面
+
+Node.js 22.16.0 で `npm ci` を実行する。ソース版を確認するには `npm run build:web` で画面を生成する。Electron の配布物を作るコマンドは版情報を準備してから画面を生成する。ソース版の起動確認は `node scripts/release-ui-smoke.mjs --source` で画面を生成してから行う。
+
+開発中は作業中の worktree で `npm run watch:web` を実行し、初回の生成が完了したら別のシェルで `npm run dev:web` を実行する。生成先は `temporary/react-web/web`。表示されたローカル URL を開き、変更後はページを再読み込みする。試験用エージェントと一時データを使うホストが空きポートで立ち上がる。
+
+画面の型、部品のタイマー、書き方、通信と保存の試験は `npm run test:web` で実行する。履歴を止めて下書きを調べる試験は、画面の生成と固定 Chromium の導入後に `node tests/browser/react-stage1-drafts.mjs` を実行する。固定 Chromium は `node node_modules/playwright-core/cli.js install --only-shell chromium` で導入する。Linux の CI では `--with-deps` を加える。
+
+操作の前後比較は `npm run compare:web` で実行する。移行前の版を 2 回、現在の版を 1 回、ウォームアップ後に各操作 30 回ずつ同じ Chromium で順に測る。後の段で直前の通過版を指定するには `node scripts/compare-react-perf.mjs <通過コミット>` を使う。6,933 件の一覧、履歴の種類、200 ms の応答遅延、画面サイズと実行環境、各回の記録と集計は `temporary/react-perf/comparison/*.json` に残る。
+
 ### ツールの表示
 
 実データと分離した fake サーバーの認証済み画面で、`tests/browser/tools-display.cjs` の関数を呼ぶ。実寸のタブ・端末・スクロールを確認し、委譲の変更欄は制御した git 応答でも確認する。PowerShell からは次の形で実行する。
