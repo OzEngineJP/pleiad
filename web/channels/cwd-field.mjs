@@ -104,12 +104,12 @@ export function createCwdField({ host, value = '', bots = [], members }) {
     const p = v.trim();
     if (!p) return;
     msg.textContent = '';
-    try { const r = await host.cmd('listDirs', { path: p }); choose(r?.path || p); }
+    try { const r = await host.listFolders(p); choose(r?.path || p); }
     catch (e) { msg.textContent = e?.code === 'ENOENT' ? t('composer.cwd.notFound') : e?.message ?? String(e); typed.setAttribute('aria-invalid', 'true'); }
   };
   typed.addEventListener('keydown', (e) => { if (isComposingKey(e) || e.key !== 'Enter') return; e.preventDefault(); e.stopPropagation(); check(typed.value); });
   typed.addEventListener('input', () => { typed.removeAttribute('aria-invalid'); msg.textContent = ''; });
-  const browse = folderBrowser({ cmd: (c, a) => host.cmd(c, a), box, err: msg, onChoose: (p) => choose(p), closed: () => pop.hidden });
+  const browse = folderBrowser({ listFolders: host.listFolders, box, err: msg, onChoose: (p) => choose(p), closed: () => pop.hidden });
 
   function buildPop() {
     const nodes = [];

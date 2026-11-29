@@ -224,7 +224,8 @@ export function carryQuota(quota, prev) {
  * force は人の読み直し（ボタン）。読めない間に延ばした読む間隔を待たず、すぐ読み直す（delegation.usageRefresh）
  */
 export function createUsageSource(cmd, { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-  visible = () => typeof document === 'undefined' || !document.hidden } = {}) {
+  visible = () => typeof document === 'undefined' || !document.hidden,
+  readUsage = args => cmd('providerUsage', args) } = {}) {
   const pending = new Map(), listeners = new Set(), last = new Map(), dirty = new Map(), states = new Map(), stateListeners = new Set();
   const accepted = new Map(), boundaries = new Map(), consumed = new Map();
   let serial = 0, connection = 0, timer = null, disposed = false;
@@ -263,7 +264,7 @@ export function createUsageSource(cmd, { now = Date.now, setTimer = setTimeout, 
     if (running && (running.force || !force)) return running.task;
     const request = ++serial, epoch = connection;
     states.set(backend, { pending: true, failed: false, force });
-    const read = force ? cmd('invoke', { op: 'delegation.usageRefresh', args: { backend } }) : cmd('providerUsage', { backend, ...(snapshot ? { snapshot: true } : {}) });
+    const read = force ? cmd('invoke', { op: 'delegation.usageRefresh', args: { backend } }) : readUsage({ backend, ...(snapshot ? { snapshot: true } : {}) });
     const task = read.then(raw => {
       if (epoch !== connection) return last.get(backend) ?? raw;
       const prev = last.get(backend), before = accepted.get(backend), quota = raw?.quota;

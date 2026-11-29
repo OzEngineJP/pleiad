@@ -84,7 +84,7 @@ export default async function (t) {
     && /export function panel\(chip, pop, \{[^}]*onHide[^}]*\}\)/.test(controlsSrc) && /if \(e\.key === "Escape"\) \{[\s\S]{0,800}?if \(v && v\.view !== "top"\) \{[\s\S]{0,400}?return;\s*\}\s*self\.hide\(\);/.test(controlsSrc) && /openPanel\.hide\(false\)/.test(controlsSrc));
   t.ok('作業ディレクトリの面を閉じたら確かめている途中のパスを取り消す（閉じた後に通って変わっていた）',
     /const folder = panel\(chips\.cwd, pops\.cwd, \{[^\n]*onHide: \(\) => \{ checkSeq\+\+; \}/.test(controlsSrc)
-      && /found = await cmd\("listDirs", \{ path: value \}\);[\s\S]*?if \(seq !== checkSeq\) return;\s*done\(\);\s*msg\.replaceChildren\(\);[\s\S]*?commitCwd\(/.test(controlsSrc));
+      && /found = await listFolders\(value\);[\s\S]*?if \(seq !== checkSeq\) return;\s*done\(\);\s*msg\.replaceChildren\(\);[\s\S]*?commitCwd\(/.test(controlsSrc));
   t.ok('タッチではチップも 36px', /@media \(pointer:coarse\)\{[^@]*\.chip\{height:36px\}/s.test(css));
   t.ok('480px 以下は ▾ を省く', /@media \(max-width:480px\)\{[^@]*\.chip svg\.caret\{display:none\}/s.test(css));
   // 中断は全幅で同じ形（塗りの四角・送信と同じ高さの面・字なし。ADR 0317）。480px 以下で別の形にしない

@@ -300,6 +300,39 @@ export default async function test(t) {
     }
     {
       const asks = [];
+      const { QueryClient } = await import('@tanstack/query-core');
+      const queryClient = new QueryClient();
+      const store = createSessionStore({ queryClient, cmd: (command, args) => new Promise(resolve => asks.push({ command, args, resolve })) });
+      const args = { sessionId: 'session' };
+      const first = store.gitStatus(args, { cwd: 'D:/first' });
+      const same = store.gitStatus(args, { cwd: 'D:/first' });
+      const changed = store.gitStatus(args, { cwd: 'D:/second' });
+      assert.deepEqual(asks.map(ask => ask.args), [{ ...args, fresh: false }, { ...args, fresh: false }]);
+      asks[0].resolve({ git: { branch: 'one' } });
+      asks[1].resolve({ git: { branch: 'two' } });
+      assert.deepEqual((await Promise.all([first, same, changed])).map(row => row.git.branch), ['one', 'one', 'two']);
+      const fresh = store.gitStatus(args, { cwd: 'D:/first', fresh: true });
+      const sameFresh = store.gitStatus(args, { cwd: 'D:/first', fresh: true });
+      assert.equal(asks.length, 3);
+      assert.deepEqual(asks[2].args, { ...args, fresh: true });
+      asks[2].resolve({ git: { branch: 'updated' } });
+      await Promise.all([fresh, sameFresh]);
+      const directory = { path: 'D:/first', dirs: [] };
+      const browse = store.listFolders(directory.path);
+      const verify = store.listFolders(directory.path);
+      assert.equal(asks.length, 4);
+      assert.deepEqual(asks[3].args, { path: directory.path });
+      asks[3].resolve(directory);
+      assert.deepEqual(await Promise.all([browse, verify]), [directory, directory]);
+      const next = store.listFolders(directory.path);
+      assert.equal(asks.length, 5);
+      asks[4].resolve({ ...directory, dirs: ['changed'] });
+      assert.deepEqual((await next).dirs, ['changed']);
+      queryClient.clear();
+      check('git status shares by working directory and freshness, and folder reads only share pending replies');
+    }
+    {
+      const asks = [];
       const store = createSessionStore({ cmd: (command, args) => new Promise(resolve => asks.push({ command, args, resolve })) });
       for (const [read, command, args, reply] of [
         [store.taskTree, 'agentTasks', { sessionId: 'parent', tree: true }, []],

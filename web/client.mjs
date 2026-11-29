@@ -71,7 +71,7 @@ import { createContextMenu } from "./context-menu.mjs";
 import { setupLongPress } from "./long-press.mjs";
 import { whenText, timeText } from './schedule-times.mjs';
 import { setupSendMenu } from './send-menu.mjs';
-import { setupComposerControls, resolvedModel, folderBrowser, modelChipLabel } from "./composer-controls.mjs";
+import { resolvedModel, folderBrowser, modelChipLabel } from "./composer-controls.mjs";
 import { createFolderUpload, canSendFolders, entriesFromDirectory, summarize, askDroppedFolder } from "./folder-upload.mjs";
 import { setupAttachMenu } from "./attach-menu.mjs";
 import { promptMaxHeight, attachSources, attachFolderHints } from "./composer-layout.mjs";
@@ -5586,7 +5586,7 @@ function warmAgentChoices(backend) {
 const usageSource = sessionStore.usage;
 // i18n-dynamic: channels:side.botState.
 const controls = chatComposer.useControls({
-  cmd,
+  listFolders: sessionStore.listFolders,
   get: () => {
     const bid = state.shownBackend ?? activeBackendId();
     // 切り替えた直後は、前のエージェントのモデル・エフォートの一覧を出さない（取れたら syncTopbar が鍵を合わせる）
@@ -9071,7 +9071,7 @@ const voiceUi = setupVoice({ token, invoke: async (op, args = {}) => cmd('invoke
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
-  botEnablement,
+  botEnablement, listFolders: sessionStore.listFolders,
   lastBotView: () => viewAddress.lastBot,
   voice: voiceUi,
   cmd: (command, args) => cmd(command, args),
@@ -9931,7 +9931,7 @@ async function refreshGit({ force = false } = {}) {
   const ticket = beginAux(state.git, { scope: state.cwd ?? '' });
   if (previous !== state.git.scope || switched) { gitPanel?.reset(); paintGit(); }
   state.git.fetchKey = key; state.git.sessionId = sessionId;
-  const result = await cmd('gitStatus', { ...(reserved || !sessionId ? { cwd: state.cwd } : { sessionId }), fresh: force })
+  const result = await sessionStore.gitStatus(reserved || !sessionId ? { cwd } : { sessionId }, { cwd, fresh: force })
     .then((res) => ({ ok: true, data: res?.git ?? null }), () => ({ ok: false }));
   if (sessionId !== state.current || cwd !== state.cwd || !settleAux(state.git, ticket, result)) return;
   if (result.ok) sessionStore.rememberGitRoot(cwd, result.data?.root);
@@ -11392,6 +11392,7 @@ function onHostMessage(m) {
         waitingRevision = -1;
       }
       waitingReady = false;
+      sessionStore.reconnect();
       usageSource.reconnect();
       if (m.homeDir) state.homeDir = m.homeDir;
       // サーバーの起動時刻。これより前の更新による中断だけを「更新の後」の一行に数える（syncResumeStrip）
@@ -11466,7 +11467,6 @@ function onHostMessage(m) {
       if (bg.view?.liveChild) { if (modalChild && modalChild.owner === bg.view) openLiveChild(bg.view); }   // 見張りを先に張り直し、窓を読み直す（取り置いた出来事の流し直しまで）
       else bg.view?.follow?.poke({ urgent: true });
       // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
-      sessionStore.reconnect();
       let saved;
       try { saved = localStorage.getItem("agent-host-current"); } catch {}
       const wanted = mobileNotify.takeOpenRequest();
@@ -12007,7 +12007,7 @@ const onboarding = setupOnboarding({ cmd, refreshAuth,
   onGate: () => noAgent?.sync(),
   onUsable: (id) => { if (id && state.backendId !== id) { state.backendId = id; state.prefs.backend = id; cmd("setPref", { key: "backend", value: id }).catch(() => {}); } },
   authUrlBox,
-  authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, onClose: () => side.redraw(),
+  authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, listFolders: sessionStore.listFolders, onClose: () => side.redraw(),
   begin: async (settings, prompt) => {
     if (state.busy || creatingSession) throw new Error(t("dialog.onboarding.busy"));
     const id = await startNew(settings);

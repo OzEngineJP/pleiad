@@ -10,7 +10,7 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
   const models = candidates('models', key => {
     const [backend, account, cwd] = JSON.parse(key);
     return request('models', modelsRequest({ backend, account, cwd }));
-  }, value => Boolean(Object.keys(value ?? {}).length));
+  }, { accept: value => Boolean(Object.keys(value ?? {}).length) });
   const vocab = {
     async get(key, opts) {
       const [backend] = JSON.parse(key);
@@ -22,7 +22,10 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
     },
   };
   const efforts = createEffortsLoader({ cmd: request, candidates });
-  const usage = createUsageSource((command, args) => browserEmbedded ? Promise.resolve(null) : request(command, args));
+  const usageReads = candidates('usage', args => request('providerUsage', args), { staleTime: 0, gcTime: 0 });
+  const usage = createUsageSource((command, args) => browserEmbedded ? Promise.resolve(null) : request(command, args), {
+    readUsage: args => browserEmbedded ? Promise.resolve(null) : usageReads.get(args),
+  });
   const connections = {
     claude: createAccountRequestCache({ read: () => browserEmbedded ? {} : request('claudeAccounts') }),
     accounts: createAccountRequestCache({ read: async backend => browserEmbedded ? []
@@ -30,6 +33,8 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
     endpoints: createAccountRequestCache({ read: () => browserEmbedded ? {} : request('compatEndpoints') }),
   };
   const worktrees = candidates('worktree', key => request('worktreeCheck', JSON.parse(key)));
+  const gitStatus = candidates('gitStatus', ([args]) => request('gitStatus', args), { staleTime: 2_000, gcTime: 60_000 });
+  const folders = candidates('folders', path => request('listDirs', { path }), { staleTime: 0, gcTime: 0 });
   const gitRoots = new Map();
   const taskTrees = createAccountRequestCache({ read: id => request('agentTasks', { sessionId: id, tree: true }), accept: Array.isArray });
   const lineages = createAccountRequestCache({ read: id => request('lineage', { sessionId: id }), accept: result => Boolean(result) });
@@ -77,8 +82,14 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
     invalidateHeader() { header = null; },
-    reconnect() { header = null; modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitRoots.clear(); taskTrees.invalidate(); lineages.invalidate(); },
+    reconnect() {
+      header = null;
+      modes.invalidate(); invalidateVocab(); worktrees.invalidate(); gitStatus.invalidate(); folders.invalidate(); usageReads.invalidate();
+      gitRoots.clear(); taskTrees.invalidate(); lineages.invalidate();
+    },
     connections,
+    gitStatus: (args, { cwd = args.cwd, fresh = false } = {}) => gitStatus.get([{ ...args, fresh }, cwd ?? ''], { refresh: fresh }),
+    listFolders: path => folders.get(path),
     worktree: args => browserEmbedded ? Promise.resolve(null) : worktrees.get(JSON.stringify(args)),
     rememberGitRoot(cwd, root) { if (root) gitRoots.set(cwd, root); else gitRoots.delete(cwd); },
     invalidateWorktrees(affects = () => true) {
