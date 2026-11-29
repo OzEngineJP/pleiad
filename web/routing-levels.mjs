@@ -415,9 +415,15 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     const capabilityOf = id => {
       const { backend, account, model, endpoint } = splitCandidate(id);
       if (endpoint) return resolvedCapability?.id === id ? resolvedCapability.value : undefined;
-      const entry = modelsFor(backend, account ?? '')[model];
-      if (!entry || !Array.isArray(entry.efforts)) return undefined;
-      return { levels: entry.efforts, fixed: entry.family ? entry.level ?? null : null };
+      const models = modelsFor(backend, account ?? '');
+      const entry = models[model];
+      if (!entry) return undefined;
+      // 段がモデル名に入るモデル（Antigravity の -high）は面で選べない。一覧の efforts は系統の段なので、選べる段にしない
+      // （core/effort.mjs の effortCapability と同じ形）。既定（''）はその解決先で決める
+      const named = entry.family ? entry : models[entry.resolvesTo]?.family ? models[entry.resolvesTo] : null;
+      if (named) return { levels: [], fixed: named.level ?? null };
+      if (!Array.isArray(entry.efforts)) return undefined;
+      return { levels: entry.efforts, fixed: null };
     };
     const candidateArgs = id => {
       const { backend, account, model } = splitCandidate(id);
@@ -518,10 +524,9 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       effortFailed = false;
       effortOptions = undefined;
       update();
-      const entry = endpoint ? null : modelsFor(backend, account ?? '')[model];
-      // 段違いがモデル ID で分かれているときは、選んだ ID の段を使う。
-      const fixed = entry?.family ? entry.level ?? null : null;
       const known = capabilityOf(id);
+      // 段違いがモデル ID で分かれているときは、選んだ ID の段を使う。
+      const fixed = known?.fixed ?? null;
       // 互換の接続先の段は接続先が決める（efforts に endpoint を渡す）
       const options = fixed ? null
         : await cmd('efforts', endpoint ? { backend, model, endpoint, cwd: workingDirectory() || undefined }
@@ -530,7 +535,8 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       effortPending = false;
       effortFailed = options === null && !fixed;
       effortOptions = options;
-      const capability = known ?? { levels: endpoint ? Object.keys(options ?? {}).filter(Boolean) : [], fixed };
+      // 一覧に段が無いモデル（固定の一覧に戻ったときなど）は、問い合わせた段を使う（組を替えたときの上書きの引き継ぎにも使う）
+      const capability = known ?? { levels: Object.keys(options ?? {}).filter(Boolean), fixed };
       const previous = adding ? draftEffort : getData().settings.efforts?.[tier]?.[picker.candidate];
       const keep = capability.levels.length && (previous === '' || capability.levels.includes(previous)) ? previous : undefined;
       resolvedCapability = { id, value: capability };
@@ -555,13 +561,13 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       }
       const settings = adding ? { efforts: withEffort(getData().settings.efforts, tier, id, draftEffort) } : getData().settings;
       const catalogCapability = capabilityOf(id);
-      const effort = candidateEffort({ settings, tier, candidate: id,
-        capability: catalogCapability ?? (effortPending ? undefined : resolvedCapability?.id === id ? resolvedCapability.value : undefined),
-        conversation: conversation(backend, account, model) });
+      const capability = catalogCapability ?? (effortPending ? undefined : resolvedCapability?.id === id ? resolvedCapability.value : undefined);
+      const effort = candidateEffort({ settings, tier, candidate: id, capability, conversation: conversation(backend, account, model) });
       const adjustable = effort.kind === 'level';
       const catalogError = catalogFailed.has(keyOf(backend, account));
-      const shownEfforts = effortPending ? {} : catalogCapability?.levels?.length
-        ? Object.fromEntries([['', { resolvesTo: effort.tierDefault === '' ? effort.conversationValue : effort.tierValue }], ...catalogCapability.levels.map(value => [value, {}])])
+      // 段がモデル名に入るモデルは問い合わせの段も出さない（「このモデルでは選べません」）
+      const shownEfforts = effortPending || capability?.fixed ? {} : capability?.levels?.length
+        ? Object.fromEntries([['', { resolvesTo: effort.tierDefault === '' ? effort.conversationValue : effort.tierValue }], ...capability.levels.map(value => [value, {}])])
         : effortOptions ?? {};
       const from = document.activeElement;
       const focusKey = pop.contains(from) ? from.dataset.key : '';
