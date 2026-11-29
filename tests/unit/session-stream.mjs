@@ -7,6 +7,7 @@ import { createLoadTiming } from '../../core/load-timing.mjs';
 import { liveSnapshot } from '../../core/live-snapshot.mjs';
 import { createSessionLoads } from "../../web/session-stream.mjs";
 import { createSessionStore } from "../../web/session-store.mjs";
+import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createCompletionNotifications } from '../../web/notifications.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
@@ -19,14 +20,13 @@ export const title = "途中で開いたセッションを履歴と受信イベ�
 
 export default async function (t) {
   const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
-  const functions = ["onEvent", "applyWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
+  const functions = ["onEvent", "applyWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "beginHistoryWait", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
   const noop = () => {};
   const notices = [];
   const completionNotifications = createCompletionNotifications({ host: { plyDesktop: { notifyCompletion: notice => notices.push(notice) } }, openSession: noop });
   let bodies = [], releaseHistory, releaseBranches, syncs = 0;
   const renderedPermissions = [];
-  const historyTimers = new Map();
-  let timerId = 0;
+  const uiStore = createUiStore();
   const state = { current: "other", sessions: [], auth: new Map(), git: { fetchKey: null }, drafts: new Map(), runningIds: new Set(["target"]), stopping: new Set(), waitingCards: new Map() };
   const shownUpTo = new Map();
   let failHistory = null;
@@ -37,7 +37,7 @@ export default async function (t) {
     modalChild: null, routeModalChild: () => false,   // モーダルの子の実例は開いていない（onEvent の振り分けが読む）
     pendingHistorySync: false, batchToolUpdates: fn => fn(), batchToolMeasurements: fn => fn(), batchTerminalUpdates: fn => fn(),
     requestAnimationFrame: () => 1, cancelAnimationFrame: noop, streamFrame: 0, streamTarget: null, stoppingHere: () => false, stopping: () => false,
-    setTimeout: (fn, ms) => { const id = ++timerId; if (ms === 150) historyTimers.set(id, fn); return id; }, clearTimeout: id => historyTimers.delete(id), heightSettler: null, prepareHistoryHeights: noop,
+    setTimeout: () => 1, clearTimeout: noop, heightSettler: null, prepareHistoryHeights: noop,
     completionNotifications, syncRequest, joinReply, retainPlan, retainThread: noop, holdReading: noop,
     // ヘッダーの使用量のチップ（web/header-usage.mjs）。ターンの終わりで取り直す。このテストの対象外
     headerUsage: { turnEnded: noop }, workUsage: null,  // 作業のダイアログの使用量の札（未作成のとき null）
@@ -61,8 +61,7 @@ export default async function (t) {
     trackSwitch: noop, restoreSwitched: noop,
     // 狭い画面の引き出し（client.mjs の setDrawer）。会話を開くと閉じる。このテストの対象外
     setDrawer: noop,
-    // 起動で前回の会話を先に取っておく仕組み（client.mjs の startBootPrefetch）と、つなぎ中の骨組み。このテストの対象外（先取りは無い）
-    bootSkeleton: false, paintHistorySkeleton: noop, bootHold: null,
+    performance, uiStore, historyWaitId: 0, historyWaitRoot: Promise.resolve(), openingDraft: null, draftRevision: 'initial', bootHold: null,
     // 入力欄の待ち（web/composer-wait.mjs）。tests/unit/composer-wait.mjs が見る。このテストの対象外
     composerWait: { busy: noop, idle: noop, failed: noop, cancel: noop, queued: false }, freshSessionId: null,
     promptPlaceholder: () => "chat.composer.placeholder",
@@ -169,7 +168,7 @@ export default async function (t) {
   releaseHistory({ messages: [], presents: [], stream: { events: many }, streamCursor: 169 });
   await new Promise(setImmediate);
   const beforeSync = syncs;
-  t.ok('分割再生を始める前に骨組みのタイマーを止める', historyTimers.size === 0);
+  t.ok('分割再生を始める前に骨組みの状態を解除する', uiStore.getState().historyWait === null);
   waiting(2, [{ id: 'during-replay', sessionId: 'target', toolUseID: 'pending-tool', kind: 'tool' }]);
   waiting(1, []);
   t.ok('再生中の承認は最新の待ち一覧に残り、ツール行を復元するまでは描かない', state.waitingCards.has('during-replay') && !renderedPermissions.length);
