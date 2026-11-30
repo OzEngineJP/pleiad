@@ -1,0 +1,186 @@
+import { Button, Input } from '../../components/Controls';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
+import { useStore } from 'zustand';
+import { Icon } from '../Icon';
+import { moveTarget, pageName, type Page, type SearchResult } from '../model';
+import type { PagesStore } from '../pages-store';
+
+type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
+
+export function PageTree({ store, path, open }: {
+  store: PagesStore; path: readonly string[]; open: (path: string[]) => void;
+}) {
+  const pages = useStore(store, state => state.pages);
+  const drafts = useStore(store, state => state.titles);
+  const ready = useStore(store, state => state.treeReady);
+  const error = useStore(store, state => state.treeError ?? state.errors.tree);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [focus, setFocus] = useState('');
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<SearchResult[] | null>(null);
+  const [searchError, setSearchError] = useState(false);
+  const [drop, setDrop] = useState<Drop>();
+  const drag = useRef('');
+  const nodes = useRef(new Map<string, HTMLLIElement>());
+  const [createMenu, setCreateMenu] = useState(false);
+  const newPageButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => { void store.loadTree(); }, [store]);
+  useEffect(() => {
+    if (!query.trim()) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void store.client.request<SearchResult[]>('search', { text: query }, { signal: controller.signal })
+        .then(hits => { if (!controller.signal.aborted) setResults(hits); })
+        .catch(() => { if (!controller.signal.aborted) setSearchError(true); });
+    }, 150);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query, store]);
+
+  const byParent = new Map<string | null, Page[]>();
+  for (const page of pages) {
+    if (page.inline || page.kind === 'row') continue;
+    const children = byParent.get(page.parentId) ?? [];
+    children.push(page);
+    byParent.set(page.parentId, children);
+  }
+  for (const children of byParent.values()) children.sort((a, b) => a.position - b.position);
+  const current = path[0];
+  const ancestors = new Set<string>();
+  for (let parent = pages.find(page => page.id === current)?.parentId; parent;) {
+    ancestors.add(parent);
+    parent = pages.find(page => page.id === parent)?.parentId;
+  }
+  const isOpen = (id: string) => expanded[id] ?? (id === current || ancestors.has(id));
+  const reveal = (id: string, value: boolean) => setExpanded(previous => ({ ...previous, [id]: value }));
+  const visible: string[] = [];
+  function visit(parent: string | null) {
+    for (const page of byParent.get(parent) ?? []) {
+      visible.push(page.id);
+      if (isOpen(page.id)) visit(page.id);
+    }
+  }
+  visit(null);
+  const tabStop = visible.includes(focus) ? focus : visible.includes(current) ? current : visible[0];
+  function focusRow(id?: string | null) {
+    if (id) nodes.current.get(id)?.focus();
+  }
+  function add(parentId: string | null, database = false) {
+    setCreateMenu(false);
+    const created = store.create(parentId, database);
+    if (parentId) reveal(parentId, true);
+    open([created.id]);
+  }
+  function move(source: string, target: string, relation: Drop['relation']) {
+    if (!moveTarget(pages, source, target, relation)) return;
+    if (relation === 'inside') reveal(target, true);
+    void store.movePage(source, target, relation).then(() => focusRow(source));
+  }
+  function keys(event: KeyboardEvent<HTMLLIElement>, page: Page, children: Page[]) {
+    if (event.target !== event.currentTarget) return;
+    const index = visible.indexOf(page.id);
+    if (event.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      event.preventDefault();
+      const siblings = byParent.get(page.parentId) ?? [];
+      const position = siblings.findIndex(sibling => sibling.id === page.id);
+      if (event.key === 'ArrowUp' && siblings[position - 1]) move(page.id, siblings[position - 1].id, 'before');
+      if (event.key === 'ArrowDown' && siblings[position + 1]) move(page.id, siblings[position + 1].id, 'after');
+      if (event.key === 'ArrowRight' && siblings[position - 1]) move(page.id, siblings[position - 1].id, 'inside');
+      if (event.key === 'ArrowLeft' && page.parentId) move(page.id, page.parentId, 'after');
+      return;
+    }
+    switch (event.key) {
+      case 'ArrowDown': focusRow(visible[index + 1]); break;
+      case 'ArrowUp': focusRow(visible[index - 1]); break;
+      case 'Home': focusRow(visible[0]); break;
+      case 'End': focusRow(visible.at(-1)); break;
+      case 'ArrowRight':
+        if (isOpen(page.id)) focusRow(children[0]?.id);
+        else if (children.length) reveal(page.id, true);
+        break;
+      case 'ArrowLeft':
+        if (isOpen(page.id) && children.length) reveal(page.id, false);
+        else focusRow(page.parentId);
+        break;
+      case 'Enter':
+      case ' ': open([page.id]); break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
+  function dragOver(event: DragEvent<HTMLDivElement>, id: string) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const offset = (event.clientY - rect.top) / rect.height;
+    const relation = offset < 0.25 ? 'before' : offset > 0.75 ? 'after' : 'inside';
+    if (!drag.current || !moveTarget(pages, drag.current, id, relation)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDrop({ id, relation });
+  }
+
+  const title = (page: Page) => pageName({ ...page, title: drafts[page.id] ?? page.title });
+  function renderNodes(parent: string | null, depth = 0) {
+    return (byParent.get(parent) ?? []).map(page => {
+      const children = byParent.get(page.id) ?? [];
+      const label = title(page);
+      const glyph = <Icon name={page.kind === 'database' ? 'table' : 'page'} />;
+      return <li key={page.id} role="treeitem" aria-label={label} aria-selected={current === page.id}
+        aria-expanded={children.length ? isOpen(page.id) : undefined} tabIndex={page.id === tabStop ? 0 : -1}
+        ref={node => { if (node) nodes.current.set(page.id, node); else nodes.current.delete(page.id); }}
+        onFocus={event => { if (event.target === event.currentTarget) setFocus(page.id); }}
+        onKeyDown={event => keys(event, page, children)}>
+        <div className="wp-tree-row" data-current={current === page.id || undefined}
+          data-drop={drop && drop.id === page.id ? drop.relation : undefined}
+          style={{ '--wp-depth': depth } as CSSProperties} draggable
+          onDragStart={event => { drag.current = page.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', label); }}
+          onDragOver={event => dragOver(event, page.id)}
+          onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDrop(undefined); }}
+          onDragEnd={() => { drag.current = ''; setDrop(undefined); }}
+          onDrop={event => {
+            event.preventDefault();
+            if (drop && drop.id === page.id) move(drag.current, page.id, drop.relation);
+            setDrop(undefined);
+          }}>
+          {children.length ? <Button type="button" className="wp-tree-toggle" aria-expanded={isOpen(page.id)}
+            aria-label={`${label}の子ページを${isOpen(page.id) ? '閉じる' : '開く'}`}
+            onClick={() => reveal(page.id, !isOpen(page.id))}>
+            <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
+          </Button> : <span className="wp-tree-leaf">{glyph}</span>}
+          <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
+          <Button type="button" className="wp-tree-add" aria-label={`${label}に子ページを追加`} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>
+        </div>
+        {children.length > 0 && isOpen(page.id) && <ul role="group">{renderNodes(page.id, depth + 1)}</ul>}
+      </li>;
+    });
+  }
+
+  return <section className="wp-list" aria-label="ページの一覧">
+    <h2>ページ</h2>
+    <label className="wp-search"><Icon name="search" /><Input type="search" placeholder="ページを検索" aria-label="ページを検索"
+      value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
+    <div className="wp-new-row">
+      <Button type="button" onClick={() => add(null)}><Icon name="plus" />新規ページを追加</Button>
+      <Button ref={newPageButton} type="button" className="wp-icon-button" aria-label="追加の種類を選ぶ"
+        aria-expanded={createMenu} onClick={() => setCreateMenu(!createMenu)}><Icon name="down" /></Button>
+      {createMenu && <div className="wp-floating wp-new-menu" onKeyDown={event => {
+        if (event.key === 'Escape') { setCreateMenu(false); newPageButton.current?.focus(); }
+      }}>
+        <Button autoFocus type="button" onClick={() => add(null, true)}><Icon name="table" />新規データベースを追加</Button>
+      </div>}
+    </div>
+    {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry('tree')}>再試行</Button></p>}
+    {query.trim() ? <div className="wp-search-results" aria-live="polite">
+      {searchError ? <p>検索できませんでした</p> : results === null ? <p>検索中…</p> : results.length ? results.map((result, index) =>
+        <Button type="button" key={`${result.pageId}-${result.blockId}-${index}`}
+          onClick={() => open(result.blockId ? [result.pageId, result.blockId] : [result.pageId])}>
+          <Icon name="page" /><span>{pageName({ title: result.title, kind: 'page' })}
+            {result.source !== 'title' && <small>{result.text}</small>}</span>
+        </Button>) : <p>一致するページがありません</p>}
+    </div> : <>
+      <h3>ワークスペース</h3>
+      <ul role="tree" aria-label="ワークスペースのページ" aria-busy={!ready}>{renderNodes(null)}</ul>
+    </>}
+  </section>;
+}

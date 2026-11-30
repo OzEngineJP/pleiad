@@ -91,14 +91,14 @@ function xmlNode({ type, attrs = {}, content = [] }) {
   return element;
 }
 
-function readNode(element, depth = 0) {
+function readNode(element, depth = 0, includeEmptyText = false) {
   requireValue(depth < 100 && element instanceof Y.XmlElement, 'Invalid Yjs block');
   const content = element.toArray().flatMap(child => child instanceof Y.XmlText
-    ? child.toDelta().map(({ insert, attributes }) => ({
+    ? (includeEmptyText && child.length === 0 ? [{ insert: '' }] : child.toDelta()).map(({ insert, attributes }) => ({
       type: 'text', text: insert,
       ...(attributes ? { marks: Object.entries(attributes).map(([type, attrs]) => ({ type: type.split('--')[0], attrs })) } : {}),
     }))
-    : [readNode(child, depth + 1)]);
+    : [readNode(child, depth + 1, includeEmptyText)]);
   return { type: element.nodeName, attrs: element.getAttributes(), content };
 }
 
@@ -122,7 +122,8 @@ export function applyPageUpdate(doc, update, origin) {
   try { Y.applyUpdate(doc, update, origin); }
   catch (error) { throw new WorkspaceError('INVALID', 'Invalid Yjs update', { cause: error }); }
 }
-export const blocksOf = doc => doc.getXmlFragment('default').toArray().map(element => readNode(element));
+export const blocksOf = (doc, { includeEmptyText = false } = {}) =>
+  doc.getXmlFragment('default').toArray().map(element => readNode(element, 0, includeEmptyText));
 
 export function validateDocument(doc) {
   requireValue([...doc.share.keys()].every(name => name === 'default'), 'Unknown Yjs document root');
@@ -189,6 +190,12 @@ export function setBlockAttributes(doc, id, changes) {
   });
 }
 
+export function ensureBlockIds(doc) {
+  for (const element of doc.getXmlFragment('default').toArray()) {
+    if (!element.getAttribute('blockId')) element.setAttribute('blockId', globalThis.crypto.randomUUID());
+  }
+}
+
 function textLeaves(element) {
   return element.toArray().flatMap(child => child instanceof Y.XmlText ? [child] : textLeaves(child));
 }
@@ -204,14 +211,48 @@ function textLeaf(doc, id, leaf = 0, create = false) {
   return result;
 }
 
-export function editText(doc, id, { at, remove = 0, insert = '', leaf = 0 }) {
+function textSegment(doc, id, path, segment, create) {
+  requireValue(Array.isArray(path) && path.every(isIndex) && isIndex(segment), 'Invalid text segment');
+  let { element } = findBlock(doc, id);
+  for (const index of path) {
+    requireValue(containers.has(element.nodeName), 'Invalid text container');
+    element = element.get(index);
+    requireValue(element instanceof Y.XmlElement, 'Invalid text path');
+  }
+  requireValue(textBlocks.has(element.nodeName), 'Expected a text block');
+  const children = element.toArray();
+  let remaining = segment;
+  let index = 0;
+  while (index < children.length && remaining > 0) {
+    if (children[index] instanceof Y.XmlElement) remaining--;
+    index++;
+  }
+  requireValue(remaining === 0, 'Text segment does not exist');
+  if (children[index] instanceof Y.XmlText) return children[index];
+  requireValue(create, 'Text segment does not exist', 'NOT_FOUND');
+  const text = new Y.XmlText();
+  element.insert(index, [text]);
+  return text;
+}
+
+export function editText(doc, id, { at, remove = 0, insert = '', leaf = 0, path, segment = 0 }) {
   requireValue(isIndex(at) && isIndex(remove) && isIndex(leaf) && isText(insert), 'Invalid text edit');
   doc.transact(() => {
-    const text = textLeaf(doc, id, leaf, at === 0 && remove === 0);
+    const create = at === 0 && remove === 0;
+    const text = path === undefined ? textLeaf(doc, id, leaf, create) : textSegment(doc, id, path, segment, create);
     requireValue(at + remove <= text.length, 'Text edit is out of range');
     if (remove) text.delete(at, remove);
     if (insert) text.insert(at, insert);
   });
+}
+
+export function formatText(doc, id, { at, length, path = [], segment = 0, mark, attrs = null }) {
+  requireValue(isIndex(at) && isIndex(length) && /^[a-zA-Z][\w-]*$/.test(mark)
+    && (attrs === null || isObject(attrs)), 'Invalid format');
+  if (mark === 'link' && attrs) requireValue(safeLink(attrs.href), 'Invalid link');
+  const text = textSegment(doc, id, path, segment, false);
+  requireValue(at + length <= text.length, 'Text format is out of range');
+  text.format(at, length, { [mark]: attrs });
 }
 
 function anchor(doc, point, association) {

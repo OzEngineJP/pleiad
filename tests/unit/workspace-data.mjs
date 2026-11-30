@@ -70,6 +70,26 @@ function pageTests(t, s) {
   s.editBlocks({ id: root.id, ifRevision: edited.page.revision, edits: [{ type: 'delete', blockId }] });
   assert.equal(read().selection, null);
   t.ok('コメントの範囲が文字の追加とブロック移動に追従し、削除で外れる。スレッド、解決、索引、失敗時の巻き戻しも保存する', true);
+
+  assert.deepEqual(new Set(s.listPages({ all: true }).map(page => page.id)), new Set([root.id, child.id, child2.id]));
+  const listId = uuid();
+  const listPage = s.getPage({ id: child.id });
+  const list = s.editBlocks({ id: child.id, ifRevision: listPage.revision, edits: [{ type: 'insert', block: {
+    type: 'bulletList', attrs: { blockId: listId },
+    content: [{ type: 'listItem', content: [paragraph('first'), paragraph('second')] }],
+  } }] });
+  s.editBlocks({ id: child.id, ifRevision: list.page.revision, edits: [
+    { type: 'text', blockId: listId, path: [0, 0], segment: 0, at: 0, remove: 5 },
+    { type: 'format', blockId: listId, path: [0, 1], segment: 0, at: 0, length: 3, mark: 'bold', attrs: {} },
+  ] });
+  const [first, second] = s.getPage({ id: child.id, includeEmptyText: true }).blocks[0].content[0].content;
+  assert.equal(first.content[0].text, '');
+  assert.deepEqual(second.content.map(node => [node.text, node.marks]), [['sec', [{ type: 'bold', attrs: {} }]], ['ond', undefined]]);
+  assert.deepEqual(s.getPage({ id: child.id }).blocks[0].content[0].content[0].content, []);
+  const range = { start: { blockId: listId, leaf: 1, offset: 0 }, end: { blockId: listId, leaf: 1, offset: 3 } };
+  s.addComment({ pageId: child.id, range, author: 'A', body: 'second' });
+  assert.deepEqual(s.listComments({ pageId: child.id })[0].selection, range);
+  t.ok('子階層の文字と書式を編集し、空になった段落の次の段落にコメントを付けられる', true);
   return root;
 }
 

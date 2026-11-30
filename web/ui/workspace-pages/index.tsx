@@ -1,0 +1,90 @@
+import { useEffect, useSyncExternalStore, type ComponentType } from 'react';
+import { useStore } from 'zustand';
+import { Button } from '../components/Controls';
+import { Icon } from './Icon';
+import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
+import { createPagesStore, type PagesStore, type SyncState } from './pages-store';
+import { PageTree } from './tree/PageTree';
+import type { WorkspaceClient } from './workspace-client';
+import './pages.css';
+
+// Structural contract shared with AppFrame. The fixture uses the same entry points.
+export type PagesSectionProps = {
+  path: readonly string[]; active: boolean; navigate: (path: string[]) => void; closeList: () => void;
+};
+export type PagesAreaOptions = EditorOptions & {
+  client: WorkspaceClient;
+  subscribeSync?: (pageId: string, onState: (state: SyncState) => void) => (() => void) | void;
+};
+const noScope = () => undefined;
+const noSubscription = () => () => {};
+
+function Document({ id, store, options, navigate, renderRowPage, routeBlock, row, active = true }: {
+  id: string; store: PagesStore; options: PagesAreaOptions; navigate: (path: string[]) => void;
+  renderRowPage: RowPage; routeBlock?: string; row?: boolean; active?: boolean;
+}) {
+  const doc = useStore(store, state => state.docs[id]);
+  const error = useStore(store, state => state.errors[id]);
+  const naming = useStore(store, state => state.focusTitle === id);
+  useEffect(() => {
+    if (!active) return;
+    void store.openPage(id);
+    return options.subscribeSync?.(id, state => store.setSyncState(id, state));
+  }, [active, id, options, store]);
+  if (!doc) return error
+    ? <div className="wp-empty" role="alert">{error} <Button type="button" onClick={() => store.retry(id)}>再試行</Button></div>
+    : <div className="wp-empty" role="status">ページを読み込み中…</div>;
+  const Database = options.DatabasePage;
+  if (!row && !naming && doc.kind === 'database' && Database) {
+    return <Database client={store.client} databaseId={id} viewId={routeBlock}
+      onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} />;
+  }
+  return <PageEditor doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
+    routeBlock={routeBlock} row={row} />;
+}
+
+export function createPagesArea(options: PagesAreaOptions): {
+  id: 'pages'; label: string; icon: React.ReactNode;
+  List: ComponentType<PagesSectionProps>; Body: ComponentType<PagesSectionProps>;
+} {
+  const { client } = options;
+  const scope = client.scope;
+  let current: { snapshot: unknown; store: PagesStore; version: number } | undefined;
+  function usePages() {
+    const snapshot = useSyncExternalStore(scope?.subscribe ?? noSubscription, scope?.getSnapshot ?? noScope);
+    if (!current || !Object.is(snapshot, current.snapshot)) {
+      const scoped: WorkspaceClient = {
+        scope,
+        request(operation, input, requestOptions) {
+          if (!Object.is(snapshot, scope?.getSnapshot())) {
+            return Promise.reject(new DOMException('Workspace scope changed', 'AbortError'));
+          }
+          return client.request(operation, input, requestOptions);
+        },
+      };
+      current = { snapshot, store: createPagesStore(scoped), version: (current?.version ?? 0) + 1 };
+    }
+    return current;
+  }
+  function List({ path, navigate, closeList }: PagesSectionProps) {
+    const { store, version } = usePages();
+    return <PageTree key={version} store={store} path={path} open={next => { navigate(next); closeList(); }} />;
+  }
+  function Body({ path, navigate, active }: PagesSectionProps) {
+    const { store, version } = usePages();
+    const [id, block] = path;
+    const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
+      store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} row />;
+    if (id) return <Document key={version + ':' + id} id={id} store={store} options={options}
+      navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} />;
+    return <div className="wp-empty">
+      <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
+        <Icon name="plus" />新規ページを追加
+      </Button>
+    </div>;
+  }
+  return { id: 'pages', label: 'ページ', icon: <Icon name="page" />, List, Body };
+}
+
+export { createWorkspaceClient, type WorkspaceClient } from './workspace-client';
+export type { DatabaseBlockProps, DatabasePageProps, DatabaseLinkPickerProps, DatabaseTarget, RowPage } from './editor/PageEditor';

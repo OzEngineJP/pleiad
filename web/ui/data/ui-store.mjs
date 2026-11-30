@@ -10,3 +10,8 @@ export function createUiStore() {
     historyWait: null,
   }));
 }
+
+/** @template T @param {T} initial */
+export function createWorkspaceUiStore(initial) {
+  return createStore(() => initial);
+}

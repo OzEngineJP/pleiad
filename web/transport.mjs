@@ -1,4 +1,35 @@
 /**
+ * Workspace data uses the host's authenticated HTTP channel.
+ * @param {{ fetch?: typeof fetch, generation?: () => unknown }} options
+ */
+export function createWorkspaceHttpTransport({ fetch: send = globalThis.fetch.bind(globalThis), generation = () => 0 } = {}) {
+  return {
+    /**
+     * @param {string} operation
+     * @param {Record<string, unknown>} input
+     * @param {{ signal?: AbortSignal }} options
+     */
+    async requestWorkspace(operation, input, { signal } = {}) {
+      if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
+      const started = generation();
+      const response = await send('/workspace-data/' + operation, {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+      });
+      const result = await response.json();
+      signal?.throwIfAborted();
+      if (started !== generation()) throw new DOMException('Workspace connection changed', 'AbortError');
+      if (!response.ok) {
+        throw Object.assign(new Error(result.message ?? 'Workspace request failed'), {
+          code: result.code, status: response.status, quota: result.quota,
+        });
+      }
+      return result;
+    },
+  };
+}
+
+/**
  * Owns one connection generation, including replies fetched outside the socket.
  * @param {{
  *   message: (key: string) => string,
