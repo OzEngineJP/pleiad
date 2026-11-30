@@ -53,6 +53,12 @@ try {
       };
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
+      const failedScripts = [];
+      page.on('response', response => {
+        if (response.request().resourceType() === 'script' && response.status() >= 400) {
+          failedScripts.push(`${response.status()} ${new URL(response.url()).pathname}`);
+        }
+      });
       let lastStatus;
       const writes = new Map();
       const operationRequests = [];
@@ -155,7 +161,10 @@ try {
         const result = await page.evaluate(() => Promise.race([
           window.perfResult,
           new Promise((_, reject) => setTimeout(() => reject(Error('display milestone timed out')), 10000)),
-        ]));
+        ])).catch(async error => {
+          const rows = await page.locator('#groups .row[data-session]').count();
+          throw new Error(`${operation}: ${error.message}. Sidebar rows: ${rows}, full lists: ${fullLists}. Page errors: ${errors.join(', ')}. Script responses: ${failedScripts.join(', ')}`);
+        });
         if (iteration >= 0) raw.push({ iteration, operation, ...result, fullLists: fullLists - recordedFullLists });
         recordedFullLists = fullLists;
       };
