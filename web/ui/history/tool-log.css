@@ -1,6 +1,10 @@
 .tc-slot { display: contents; }
 .tc-when-pop.tc-when-visible { display: flex; }
 
+.tc:is(:hover, :focus-within, :has(> .tc-details[open])) > .tc-delegate-action > .tc-go {
+  opacity: 1;
+}
+
 .tc-tabs.seg.shared-tablist button[aria-selected="true"] {
   background: var(--surface-paper);
   color: var(--ink);

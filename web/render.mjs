@@ -9,6 +9,7 @@ import { el, chevron } from "./dom.mjs";
 import { fmt, t } from "./i18n.mjs";
 import { terminalView } from "./terminal.mjs";
 import { localTime, toolTimeShort, toolTimeLong, toolDuration } from "./server-clock.mjs";
+import { clock } from "./tool-bundle.mjs";
 import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegate-result.mjs';
 import { isAutoRouting, parseRoutingFailure, pinnedFacts, routingFacts, routingLine } from './delegation-routing-view.mjs';
 import { COMPUTER_PREFIX, isComputerTool, computerToolName, computerVerb, computerInfo, reasonShort, reasonLong, shotsOf, openShotFrom, unverifiedText } from './computer-use.mjs';
@@ -922,11 +923,11 @@ export function showDelegateCard(card, result, { taskId, ...data } = {}) {
   const id = isPlyDelegateToolName(card.dataset.tool) ? delegateTaskId(result) : taskId;
   if (!card.paintDelegate) {
     if (!id) return null;
-    const details = toolSlot(), action = toolSlot(), status = toolSlot();
+    const details = toolSlot(), action = toolSlot();
+    action.classList.add("tc-delegate-action");
     card.querySelector(".tc-pane-main").prepend(details);
     card.append(action);
-    card.querySelector(".tc-res").after(status);
-    card.paintDelegate = card.projectTool.delegate(details, action, status);
+    card.paintDelegate = card.projectTool.delegate(details, action);
   }
   if (!id) {
     delete card.dataset.taskId;
@@ -942,6 +943,22 @@ export function showDelegateCard(card, result, { taskId, ...data } = {}) {
   const target = data.target ?? (route?.target && {
     automatic: route.mode === "auto", label: routingLine(route, data.names),
   });
+  const outcome = data.outcome;
+  if (outcome || data.open) {
+    card.paintStatus({
+      delegate: { unmerged: Boolean(outcome?.unmerged), when: outcome?.when, canOpen: Boolean(data.open) },
+      waiting: outcome?.state === "waiting",
+      error: outcome?.state === "failed",
+      runningSince: outcome?.state === "running" ? outcome.startedAt : undefined,
+      elapsed: milliseconds => clock(milliseconds / 1000),
+      text: outcome?.text,
+    });
+  }
+  if (outcome?.state) card.dataset.dstate = outcome.state;
+  else delete card.dataset.dstate;
+  card.querySelector(".tc-head").setAttribute("aria-label", t("timeline.delegate.label", {
+    title: card.toolSubject ?? "", agent: target?.label ?? "", state: outcome?.label ?? outcome?.text ?? "",
+  }));
   card.paintDelegate({
     ...model, ...data, taskId: id, target,
     request: data.request ?? (typeof request === "string" && request.trim() || undefined),

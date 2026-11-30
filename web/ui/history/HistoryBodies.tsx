@@ -13,7 +13,7 @@ import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLo
   ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
-import { DelegateDetails, DelegateOpen, DelegateStatus, type DelegateCardData } from './DelegateCard';
+import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
 import { Tabs } from '../components/Tabs';
 import { t } from './history-text';
 
@@ -105,12 +105,11 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       const paint = bind(target, deferred);
       return (props: ComponentProps<typeof ToolHeading>) => paint(<ToolHeading {...props} />);
     },
-    delegate(details: HTMLElement, action: HTMLElement, status: HTMLElement) {
-      const paintDetails = projector(details), paintAction = projector(action), paintStatus = projector(status);
+    delegate(details: HTMLElement, action: HTMLElement) {
+      const paintDetails = projector(details), paintAction = projector(action);
       return (data: DelegateCardData | null) => {
         paintDetails(data && <DelegateDetails key={data.taskId} data={data} />);
         paintAction(data && <DelegateOpen key={data.taskId} data={data} />);
-        paintStatus(data && <DelegateStatus outcome={data.outcome} />);
       };
     },
     toolTiming(target: HTMLElement, deferred: boolean) {

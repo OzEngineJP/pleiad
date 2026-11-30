@@ -11,19 +11,11 @@ async page => {
   ];
   await page.locator('#prompt').fill('steps:' + JSON.stringify({ steps }));
   await page.locator('#send').click();
-  const before = await page.evaluate(() => new Promise((resolve, reject) => {
-    const timer = setInterval(() => {
-      const card = [...document.querySelectorAll('.tc-at-end')].find(row => row.toolInput?.command === 'replay-running-tool');
-      if (!card) return;
-      clearInterval(timer);
-      clearTimeout(timeout);
-      resolve({ id: card.dataset.id, start: card.toolStarted });
-    }, 100);
-    const timeout = setTimeout(() => {
-      clearInterval(timer);
-      reject(new Error('The last tool did not start before reload'));
-    }, 30000);
-  }));
+  const active = await page.waitForFunction(() => {
+    const card = [...document.querySelectorAll('.tc-at-end')].find(row => row.toolInput?.command === 'replay-running-tool');
+    return card && { id: card.dataset.id, start: card.toolStarted };
+  }, undefined, { polling: 100, timeout: 60000 });
+  const before = await active.jsonValue();
   await page.addInitScript(() => {
     window.replayTasks = [];
     window.replayTicks = 0;

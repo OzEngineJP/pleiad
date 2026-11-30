@@ -3,10 +3,6 @@ import { Button } from '../components/Button';
 import { t } from './history-text';
 import { plainTextHtml } from '../../md-render.mjs';
 import { mountRenderedMarkdown } from '../../render.mjs';
-import { ToolElapsed } from './ToolHeading';
-import { clock } from '../../tool-bundle.mjs';
-
-const clockText = (milliseconds: number) => clock(milliseconds / 1000);
 
 interface Candidate {
   index: number;
@@ -37,23 +33,12 @@ export interface DelegateCardData {
   retry?: (taskId: string, button: HTMLButtonElement, close: () => void) => void;
 }
 
-export function DelegateStatus({ outcome }: Pick<DelegateCardData, 'outcome'>) {
-  if (!outcome) return null;
-  return <>
-    {outcome.unmerged && <span className="tc-unmerged">{t('worktree.delegate.unmerged')}</span>}
-    {outcome.text && <span className={outcome.state === 'failed' ? 'tc-fail' : undefined}>{outcome.text}</span>}
-    {outcome.state === 'running' && outcome.startedAt != null
-      ? <ToolElapsed since={outcome.startedAt} format={clockText} delegate />
-      : outcome.when && <span className="tc-el">{outcome.when}</span>}
-  </>;
-}
-
 export function DelegateOpen({ data }: { data: DelegateCardData }) {
-  return data.open && <Button className="tc-go" aria-label={t('timeline.delegate.openChild')}
+  return data.open && <Button className="tc-go btn-icon" aria-label={t('timeline.delegate.openChild')}
     title={t('timeline.delegate.openChild')} onClick={event => {
       event.stopPropagation();
       data.open?.(data.taskId, event.currentTarget);
-    }}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 5 5-5 5" fill="none" stroke="currentColor" /></svg></Button>;
+    }}><svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="m5 3 5 5-5 5" fill="none" stroke="currentColor" /></svg></Button>;
 }
 
 export function DelegateDetails({ data }: { data: DelegateCardData }) {

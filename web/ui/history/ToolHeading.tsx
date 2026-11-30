@@ -66,7 +66,7 @@ type StatusProps = {
   kind?: 'running' | 'stopped' | 'unverified';
   shot?: { url: string; title: string; app: string; width: number; height: number };
   openShot?: (button: HTMLButtonElement) => void;
-  delegate?: { unmerged: boolean; when?: string };
+  delegate?: { unmerged: boolean; when?: string; canOpen?: boolean };
 };
 
 function ToolScreenshot({ shot, open }: {
@@ -113,7 +113,7 @@ export function ToolElapsed({ since, format, delegate = false }: {
 
 export function ToolStatus({ text, error, runningSince, elapsed, kind, runningPath, marker, shot, openShot, delegate }: StatusProps) {
   return <>
-    {delegate && <span className="tc-go-slot" />}
+    {delegate && delegate.canOpen !== false && <span className="tc-go-slot" />}
     {delegate?.unmerged && <span className="wt-unm">{t('worktree.delegate.unmerged')}</span>}
     {shot && openShot && <ToolScreenshot key={shot.url} shot={shot} open={openShot} />}
     {kind === 'running' && <span className="run" title={t('timeline.bundle.running')}>
