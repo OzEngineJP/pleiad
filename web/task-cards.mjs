@@ -1,3 +1,5 @@
+import { runMark, stillMark } from "./arc.mjs";
+import { t } from "./i18n.mjs";
 // 委譲のタスクの行を画面に持つ（docs/agent-delegation.md「保存・画面・再起動」）。
 // running は終わっていないもの・完了通知が届いていないものの短い行（依頼文・振り分けの記録なし）だけを配る。
 // 委譲カード・バックグラウンドの一覧が使う過去の分は、開いている会話の分（子孫まで）を delegation.tasks で読んで持ち、
@@ -164,5 +166,160 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
       live.clear();
       merged.clear();
     },
+  };
+}
+
+export function createClientTaskCards(dependencies) {
+  /**
+   * いま開いている画面に属する項目か。
+   * id の決まっていないターン（走り出したばかり）を「新規セッション」の分として数えてはいけない。
+   * 自分が送った直後（submitting）だけ、id 無しを自分の分とみなす。
+   */
+  function belongsHere(x) {
+    if (dependencies.state.current) return x.sessionId === dependencies.state.current;
+    return dependencies.state.submitting && !x.sessionId;
+  }
+
+  /** 稼働表示のボタンの数と一覧に出す分。同じ規則で数える（tests/unit/work-attribution.mjs） */
+  const subagentsHere = () => (dependencies.state.work.subagents ?? []).filter(belongsHere);
+
+  /** 走っている子か。状態を返せないバックエンドの子（status: null）も走っている側に置く（server の count と同じ） */
+  const subagentLive = (a) => a.status === "running" || a.status == null;
+
+  let STATE_MARK;
+
+  function stateMark(status) {
+    const m = STATE_MARK[status];
+    if (!m) return null;
+    if (m.shape) return stillMark(m.shape, m.label);
+    const run = runMark(m.label);
+    run.setAttribute("role", "img");
+    run.setAttribute("aria-label", m.label);
+    return run;
+  }
+
+  let TASK_STATUS;
+
+  let TASK_LIVE;
+
+  let taskIndex;
+
+  let taskRoot = null;
+
+  let releaseTaskRoot;
+
+  let askedTasks;
+
+  function watchTaskRoot(id) {
+    if (id === taskRoot) return;
+    const previous = releaseTaskRoot;
+    taskRoot = id;
+    askedTasks.clear();
+    releaseTaskRoot = id ? taskIndex.watch([id], undefined, { load: false }) : undefined;
+    previous?.();
+  }
+
+  let taskPaintPending = false;
+
+  function mountTaskIndex() {
+    /**
+     * 行の左端に置く状態の印（docs/design-system.md §2.2）。running は回る弧（走っている間だけ DOM に置く）、
+     * 終わった子は静止した印。status が null（分からない）なら印を置かない
+     */
+    STATE_MARK = {
+      running: { label: t("dialog.work.state.running") },
+      completed: { shape: "done", label: t("dialog.work.state.completed") },
+      failed: { shape: "fail", label: t("dialog.work.state.failed") },
+      stopped: { shape: "stop", label: t("dialog.work.state.stopped") },
+    };
+    // Pleiad タスクの状態 -> 行の印（サブエージェントと同じ語彙）。まだ終わっていないものは弧、文字の状態はそのまま残す
+    TASK_STATUS = { queued: t('dialog.tasks.status.queued'), running: t('dialog.tasks.status.running'), cancelling: t('dialog.tasks.status.cancelling'),
+      waiting: t('dialog.tasks.status.waiting'), completed: t('dialog.tasks.status.completed'), failed: t('dialog.tasks.status.failed'),
+      cancelled: t('dialog.tasks.status.cancelled'), interrupted: t('dialog.tasks.status.interrupted'),
+      stopUnconfirmed: t('dialog.tasks.status.stopUnconfirmed') };
+    TASK_LIVE = new Set(['queued', 'running', 'cancelling']);
+    taskIndex = createTaskIndex({
+      taskTree: id => dependencies.sessionStore.taskTree(id),
+      tasks: ids => dependencies.sessionStore.tasks(ids),
+      invalidateTaskTrees: item => dependencies.sessionStore.invalidateTaskTrees(item),
+    });
+    askedTasks = new Set();
+    taskIndex.subscribe(() => {
+      if (taskPaintPending) return;
+      taskPaintPending = true;
+      queueMicrotask(() => { taskPaintPending = false; repaintTasks(); });
+    });
+    addEventListener('pagehide', event => { if (!event.persisted) taskIndex.dispose(); });
+    return { TASK_STATUS, TASK_LIVE, taskIndex, askedTasks };
+  }
+
+  let channelTaskListeners;
+
+  let channelTaskRoots;
+
+  let releaseChannelTasks;
+
+  let channelRoots;
+
+  let cardCtx;
+
+  /** 委譲カードを探して描く置き場: Chats の会話と、Channels のスレッド。[置き場, 範囲 | null] */
+  const delegateRoots = () => [[dependencies.thread, null], ...channelRoots];
+
+  const notifyWatchers = () => { for (const listener of channelTaskListeners) listener(); };
+
+  let allTasks;
+
+  let taskById;
+
+  function loadTaskCards(id) {
+    if (dependencies.state.current !== id || !id) return;
+    watchTaskRoot(id);
+    askedTasks.clear();
+    return taskIndex.refresh([id]);
+  }
+
+  function watchSessions(ids, { force = false } = {}) {
+    if (ids.length !== channelTaskRoots.length || ids.some(id => !channelTaskRoots.includes(id))) {
+      const previous = releaseChannelTasks;
+      channelTaskRoots = ids;
+      releaseChannelTasks = taskIndex.watch(ids, undefined, { load: !force });
+      previous?.();
+    }
+    if (force) void taskIndex.refresh(ids);
+    notifyWatchers();
+  }
+
+  function repaintTasks() {
+    dependencies.paintDelegateCards();
+    dependencies.syncWorkEntry();
+    dependencies.activity.sync();
+    dependencies.restoreChildSubagents();
+    if (dependencies.$('workDialog').open) dependencies.renderBackground();
+  }
+
+  function receiveTaskSettings(ev) {
+    if (ev.type !== 'agentTaskChanged') return false;
+    // 終わったタスクは running に載らないため、既知の行を取り直す（ADR 0134）。
+    dependencies.sessionStore.invalidateTaskTrees(ev);
+    void taskIndex.fetch([ev.taskId], { known: true });
+    return true;
+  }
+
+  function taskSubscriptions() {
+    channelTaskListeners = new Set();
+    channelTaskRoots = [];
+    /** Channels の画面の委譲カード（スレッドの作業ログ）の置き場 → そのスレッドの範囲。card → { scope, sessionId, backend }（linkDelegateCard が覚える） */
+    channelRoots = new Map();
+    cardCtx = new WeakMap();
+    allTasks = taskIndex.all;
+    taskById = taskIndex.get;
+    return { channelTaskListeners, channelRoots, cardCtx, allTasks, taskById };
+  }
+
+  return {
+    belongsHere, subagentsHere, subagentLive, stateMark, taskRoot, watchTaskRoot,
+    mountTaskIndex, delegateRoots, notifyWatchers, loadTaskCards, watchSessions, repaintTasks,
+    taskSubscriptions, receiveTaskSettings,
   };
 }

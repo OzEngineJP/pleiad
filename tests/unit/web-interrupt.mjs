@@ -90,12 +90,13 @@ export default async function (t) {
 
   // ---- 配線
   const client = read('web/client.mjs'), side = read('web/side.mjs'), updates = read('web/updates.mjs');
+  const interrupt = read('web/interrupt.mjs'), status = read('web/work-status.mjs');
   const html = read('web/index.html'), css = read('web/style.css');
   const support = read('web/ui/data/conversation-support.mjs'), strip = read('web/ui/conversation-support/ResumeStrip.tsx');
   t.ok('再開は WS resume。更新はデスクトップが要求する共通処理で下書きを保存する',
-    client.includes('conversationSupport.resume(sessionId)') && support.includes("request('resume', { sessionId })") && updates.includes("bridge.update(name, value)") &&
+    interrupt.includes('conversationSupport.resume(sessionId)') && support.includes("request('resume', { sessionId })") && updates.includes("bridge.update(name, value)") &&
     client.includes('onUpdateDrafts?.(') && client.includes('await flushUpdateDrafts()'));
-  t.ok('turnEnd の interrupted を会話に写し、ターンが始まれば消す', client.includes("s.interrupted = ev.interrupted ?? null") && /running\.has\(s\.id\)\) \{ s\.interrupted = null/.test(client));
+  t.ok('turnEnd の interrupted を会話に写し、ターンが始まれば消す', client.includes("s.interrupted = ev.interrupted ?? null") && /running\.has\(s\.id\)\) \{ s\.interrupted = null/.test(status));
   t.ok('ライブの中断も保存された中断と同じ一行で描く（二重に出さない）', read('web/conversation-view.mjs').includes('paintInterruptLine({ at: ev.at ?? Date.now(),') && !client.includes('chat.sys.aborted'));
   t.ok('脇の行・畳んだ見出し・器の要約に三角', (side.match(/warnMark\(/g) ?? []).length >= 2 && side.includes('stoppedIn(rows)') && side.includes('stoppedIn(list)'));
   t.ok('中断の隣に再開、欄の下の一行、脇の下に React の再開表示。切り替え確認の一覧はない',
@@ -110,7 +111,7 @@ export default async function (t) {
   await started;
   t.ok('再開で中断の印を先に下ろさない', pendingOnSend && pendingResume.pending(resumable.id) && isInterrupted(resumable));
   pendingResume.dispose();
-  t.ok('ターンの開始・終わりで再開の受け付けを解く', /for \(const id of running\) if \(resumeSettled\(id\)\)/.test(client) && client.includes('resumeSettled(ev.sessionId)'));
+  t.ok('ターンの開始・終わりで再開の受け付けを解く', /for \(const id of running\) if \(dependencies\.resumeSettled\(id\)\)/.test(status) && read('web/history/turn.mjs').includes('resumeSettled(ev.sessionId)'));
   const rows = ['first', 'already-resumed', 'read-only', 'race', 'after-start'].map((id, index) => ({
     id, interrupted: { at: index + 1, reason: 'update' },
   }));
@@ -140,7 +141,7 @@ export default async function (t) {
     t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない',
       JSON.stringify(calls) === '["first","race"]' && !model.failed);
     t.ok('更新の後の一行にはサーバーの起動時刻を渡す',
-      client.includes('startedAt: () => runtime.serverStartedAt') && client.includes('applying: () => updatesUi?.applying')
+      interrupt.includes('startedAt: () => dependencies.runtime.serverStartedAt') && interrupt.includes('updatesUi?.applying')
         && read('web/client-runtime.mjs').includes('Number.isFinite(ready.startedAt)'));
   } finally {
     resumeStrip.dispose();

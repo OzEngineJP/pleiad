@@ -1,3 +1,4 @@
+import { localTime } from "./server-clock.mjs";
 // A server left by a finished turn is available infrastructure, not an AI reply in progress.
 //
 // 数えるのは「終わりが必ず届くので待てるもの」だけ。Claude のバックグラウンドのコマンドは
@@ -38,4 +39,117 @@ export function liveTasksOf(tasks, parentSessionId) {
   if (!parentSessionId) return [];
   return (tasks ?? []).filter(x => x.parentSessionId === parentSessionId && LIVE_TASK.has(x.status))
     .map(x => ({ kind: 'task', waitable: true, taskId: x.taskId }));
+}
+
+export function createClientWorkStatus(dependencies) {
+  // main が返答を終え、裏の subagent などだけを待っている間（running のターン行の phase が waiting）は、
+  // 弧の代わりに衛星（§6）を置き、見出しを「サブエージェントを待っている」にする。
+  // その間に来る show()（subagent 側のツール名など）は text に覚えるだけで、見出しは変えない。
+
+  /** ターン行 -> 裏を待っているなら { n, label }、そうでなければ null */
+  // 委譲した Pleiad タスク（ply_delegate の子の会話）も、この会話の裏で動いている子として数える
+  const behindOf = (t) => (t?.phase === "waiting"
+    ? behindOfTasks([...(t.background ?? []), ...liveTasksOf(dependencies.state.work.tasks, t.sessionId)], { waiting: true }) : null);
+
+  /**
+   * この画面の会話が裏を待っているか。ターンが走っていればターン行（Claude の phase: waiting）、
+   * 走っていなければ running の background（Codex: ターンは終わったがバックグラウンド端末が残っている）
+   */
+  function behindHere() {
+    const t = (dependencies.state.work.turns ?? []).find(dependencies.belongsHere);
+    if (t) return behindOf(t);
+    const b = (dependencies.state.work.background ?? []).find(dependencies.belongsHere);
+    const all = [...(b?.tasks ?? []), ...liveTasksOf(dependencies.state.work.tasks, dependencies.state.current)];
+    return all.length ? behindOfTasks(all) : null;
+  }
+
+  /** この会話で走っているターンが始まった時刻（この画面の時計の ms）。分からなければ null */
+  const turnStartHere = () => localTime((dependencies.state.work.turns ?? []).find(dependencies.belongsHere)?.startedAt);
+
+  /** running イベント / running コマンドの戻り。走っているもの・待っているものを一覧と稼働表示へ */
+  function syncWaitingStatus() {
+    const waiting = new Set();
+    const chromeOnly = new Set(), answerOnly = new Set();
+    for (const card of dependencies.state.waitingCards.values()) {
+      const id = card.sessionId;
+      if (!id) continue;
+      const chrome = Boolean(card.browserHandoff || card.chromeWait);
+      const question = card.kind === 'question';
+      if (!waiting.has(id)) {
+        waiting.add(id);
+        if (chrome) chromeOnly.add(id);
+        if (question) answerOnly.add(id);
+      } else {
+        if (!chrome) chromeOnly.delete(id);
+        if (!question) answerOnly.delete(id);
+      }
+    }
+    const changed = !sameSet(waiting, dependencies.state.waitingIds) || !sameSet(chromeOnly, dependencies.state.chromeWaitIds) || !sameSet(answerOnly, dependencies.state.answerWaitIds);
+    dependencies.state.waitingIds = waiting;
+    dependencies.state.chromeWaitIds = chromeOnly;
+    dependencies.state.answerWaitIds = answerOnly;
+    return changed;
+  }
+
+  function applyRunning(work) {
+    const previous = dependencies.state.work.turns ?? [];
+    dependencies.state.work = work ?? { count: 0, turns: [], subagents: [], background: [] };
+    dependencies.worktreeTurnsChanged(previous, dependencies.state.work.turns ?? []);
+    dependencies.taskIndex.update(dependencies.state.work.tasks);
+    const running = new Set((dependencies.state.work.turns ?? []).map((t) => t.sessionId).filter(Boolean));
+    const behind = new Map();
+    for (const t of dependencies.state.work.turns ?? []) {
+      const b = behindOf(t);
+      if (b && t.sessionId) behind.set(t.sessionId, b.n);
+    }
+    // ターンの外で裏に残っている作業（Codex の端末）。ターンが走っていればそちらが優先（弧）
+    // 委譲したタスクが終わっていない依頼元の会話も衛星（ターンが走っていれば behindOf が数える）
+    const idle = new Set([...(dependencies.state.work.background ?? []).map((x) => x.sessionId), ...(dependencies.state.work.tasks ?? []).map((x) => x.parentSessionId)]);
+    for (const id of idle) {
+      if (!id || running.has(id)) continue;
+      const tasks = [...((dependencies.state.work.background ?? []).find((x) => x.sessionId === id)?.tasks ?? []), ...liveTasksOf(dependencies.state.work.tasks, id)];
+      const b = behindOfTasks(tasks);
+      if (b) behind.set(id, b.n);
+    }
+    // ターンが始まった会話は中断ではなくなる（サーバーも次の一覧で null を返す）
+    let resumed = false;
+    for (const s of dependencies.state.sessions) if (s.interrupted && running.has(s.id)) { s.interrupted = null; resumed = true; }
+    for (const id of running) if (dependencies.resumeSettled(id)) resumed = true;
+    // 4 秒ごとの放送で印が変わっていなければ一覧を描き直さない
+    const changed = resumed || !sameSet(running, dependencies.state.runningIds)
+      || behind.size !== dependencies.state.bgWaiting.size || [...behind].some(([id, n]) => dependencies.state.bgWaiting.get(id) !== n);
+    dependencies.state.runningIds = running;
+    // 中断中の印はサーバの turn.info.stopping が正。走り終えた会話の分は外す
+    for (const t of dependencies.state.work.turns ?? []) if (t.stopping && t.sessionId) dependencies.state.stopping.add(t.sessionId);
+    for (const id of [...dependencies.state.stopping]) if (!running.has(id)) dependencies.state.stopping.delete(id);
+    dependencies.state.bgWaiting = behind;
+    if (dependencies.state.current && dependencies.state.runningIds.has(dependencies.state.current)) dependencies.state.submitting = false;
+    dependencies.syncRunState();
+    dependencies.activity.sync();
+    dependencies.paintSettingsNotice();
+    if (changed) dependencies.renderSessions();
+    // バックグラウンドはこの会話の分だけ稼働表示に出す。他所の分は一覧の行に付く
+    dependencies.syncWorkEntry();
+    dependencies.restorePastSubagents(dependencies.state.current);
+    dependencies.restoreChildSubagents();
+    // 開いているダイアログは一覧を描き直し、選んでいる子が動いていれば続きを読み直す（読んでいる位置は保つ）
+    if (dependencies.$("workDialog").open) dependencies.renderBackground();
+    // 会話の中の委譲カード（振り分けの記録・やり直しの行）
+    dependencies.paintDelegateCards();
+    // 走り出したばかりのセッションはまだ一覧に無い。そのときだけ取り直す
+    for (const id of dependencies.state.runningIds) {
+      if (dependencies.state.sessions.some((x) => x.id === id) || dependencies.state.askedFor.has(id)) continue;
+      dependencies.state.askedFor.add(id);
+      if (id === dependencies.state.current) dependencies.refresh().catch(() => {}); else dependencies.scheduleRefresh().catch(() => {});
+      break;
+    }
+  }
+
+  const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+
+  return {
+    behindHere, turnStartHere, syncWaitingStatus, applyRunning,
+    get runningIds() { return dependencies.state.runningIds; },
+    get waitingIds() { return dependencies.state.waitingIds; },
+  };
 }

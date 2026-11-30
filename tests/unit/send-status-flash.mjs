@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { nextSettingsFields } from '../../web/ui/data/session-settings.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
-import { cutFunction } from '../lib/cut-source.mjs';
+import { cutFunction, readWeb } from '../lib/cut-source.mjs';
 
 export const name = 'send-status-flash';
 export const title = '止まっている会話から送った瞬間に、予約の帯が一瞬も出ない';
@@ -55,8 +55,8 @@ const row = (id, extra = {}) => ({
 export default async function (t) {
   const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   const code = `
-${cutFunction(source, 'belongsHere')}
-${cutFunction(source, 'isRunningHere')}
+${cutFunction(readWeb('task-cards.mjs'), 'belongsHere')}
+${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
 ${cutFunction(source, 'paintSettingsNotice')}
 ${cutFunction(source, 'applySessionListDelta')}
 ${cutFunction(source, 'receiveNextSettings')}
@@ -86,6 +86,8 @@ ${cutFunction(source, 'receiveNextSettings')}
   };
   const sessionListSync = createSessionListSync();
   const context = vm.createContext({
+    // belongsHere（task-cards.mjs）と isRunningHere（interrupt.mjs）は factory の中で dependencies.state を読む
+    dependencies: { state },
     state, seen, syncs, nextSettingsFields, sessionList: sessionListSync, sessionListSync, scheduleSessionPaint: () => {},
     $: (id) => nodes.get(id),
     t: (key) => key,

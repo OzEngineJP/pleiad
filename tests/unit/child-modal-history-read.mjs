@@ -3,11 +3,12 @@
 //   2. 大きい返事の圧縮（bulk。ADR 0179）: 読み込みを頼む前に取り置きを始めてあるので、返事が出来事より遅れても streamSeq で順に流し直せる（重複も欠けも無い）
 //   3. 画面外の行を省く: style.css の content-visibility は、モーダルの子の実例の筋（.live-child）にも効く。読むだけの筋（readonlyThread）には付けない
 //   4. 目次: モーダルの目次も、開くと窓の手前を全部読む（onOpen）。閉じた実例は読み足さず、つながらないときは窓を読み直す
-// client.mjs・history-pane.mjs の関数を切り出して vm で走らせる（本物の画面の経路は tests/browser/child-modal-history-read.mjs が見る）。
+// 作業詳細の公開口から読み直し、履歴の面の読み足しは vm で確かめる。
 import vm from "node:vm";
 import fs from "node:fs";
 import { readWeb, cutFunction, readHistoryPane } from "../lib/cut-source.mjs";
-import { syncRequest, serveFrom, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
+import { serveFrom, WINDOW_MESSAGES } from "../../web/history-sync.mjs";
+import { createClientWorkDetail } from "../../web/work-detail.mjs";
 import { createSessionLoads } from "../../web/session-stream.mjs";
 import { createSessionStore } from "../../web/session-store.mjs";
 
@@ -23,9 +24,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export default async function (t) {
   const client = readWeb("client.mjs");
-  const syncSource = cutFunction(client, "syncModalChildHistory", { withAsync: true });
-  t.ok("client.mjs に syncModalChildHistory がある", syncSource.length > 0);
-  if (!syncSource) return;
+  const detail = readWeb("work-detail.mjs");
 
   /**
    * 子の実例の身代わり。server は子の会話の保存された履歴（先頭からの全量）。
@@ -40,7 +39,7 @@ export default async function (t) {
     const knobs = { live };
     const view = {
       loads, displayLoad: null, historyPane,
-      thread: { querySelector: () => (knobs.live ? {} : null) },
+      thread: { querySelector: selector => (knobs.live && selector.includes('live:') ? {} : null) },
       adopt(data) { order.push("adopt"); historyPane.messages = data.messages; historyPane.presents = data.presents ?? []; historyPane.base = data.base ?? 0; },
       async paint(data, opts) {
         order.push("paint");
@@ -49,13 +48,16 @@ export default async function (t) {
         return restored ? { atEnd: true } : null;
       },
       finish() { order.push("finish"); },
+      setChild() { order.push("settle"); },
+      liveTurn: { activity: { el: { isConnected: true } } },
     };
-    const owner = {};
+    const owner = { item: { live: true } };
     const mc = { view, id: "child-1", ready: true, owner };
     const ctx = {
-      modalChild: mc, bg: { view: owner }, $: () => ({ open: true }),
-      settleModalChild: () => order.push("settle"), modalToc: { refresh: () => order.push("toc") },
-      syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES,
+      modalChild: mc, bg: { view: owner }, $: () => ({ open: true, querySelector: () => null }),
+      state: { waitingCards: new Map() },
+      paintDelegateStates: () => {}, elapsedText: () => '',
+      get modalToc() { return { refresh: () => order.push("toc") }; },
       // 描き終えた位置の覚え（閲覧状況の報告の shownAt。ADR 0347 第 3 段）。ここでは順序だけを見るので受け流す
       noteShown: () => {},
       cmd: async (command, args, opts = {}) => {
@@ -66,7 +68,7 @@ export default async function (t) {
       },
     };
     ctx.loadHistory = createSessionStore({ cmd: ctx.cmd }).loadHistory;
-    vm.runInNewContext(`${syncSource}\nglobalThis.sync = syncModalChildHistory;`, ctx);
+    ctx.sync = createClientWorkDetail(ctx).syncModalChildHistory;
     return { ctx, mc, view, calls, order, applied, paints, loads, knobs };
   }
   const settle = (ms = 0) => new Promise(r => setTimeout(r, ms));
@@ -196,12 +198,9 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- 配線（ソースの形）
   const clientCut = (name) => cutFunction(client, name, { withAsync: true });
-  t.ok("配線: syncModalChildHistory は持っている窓を prev に渡し、bulk で頼み、描き替え（quiet・plan なし）にする",
-    /loadHistory\(\{ sessionId: id, live: true \}, prev, \{ window: true, bulk: true \}\)/.test(syncSource) && /view\.paint\(data, \{ id, load, quiet: true \}\)/.test(syncSource) && !/\bplan\b/.test(syncSource));
-  t.ok("配線: 読み込み（begin）を頼む（loadHistory）より前に始める（取り置きが返事より先に立つ）", syncSource.indexOf("view.loads.begin(id)") > 0 && syncSource.indexOf("view.loads.begin(id)") < syncSource.indexOf("await loadHistory("));
   t.ok("配線: syncModalChildHistory は主の syncHistory の呼び出し側（hooks.syncHistory）と select(reload) の両方から呼ばれる",
-    /syncHistory: \(\) => \{ void syncModalChildHistory\(view\); \}/.test(client) && /select: \(_id, opts\) => \(opts\?\.reload \? syncModalChildHistory\(view, \{ force: true \}\) : undefined\)/.test(client));
-  const openSource = clientCut("openLiveChild");
+    /syncHistory: \(\) => \{ void syncModalChildHistory\(view\); \}/.test(detail) && /select: \(_id, opts\) => \(opts\?\.reload \? syncModalChildHistory\(view, \{ force: true \}\) : undefined\)/.test(detail));
+  const openSource = cutFunction(detail, "openLiveChild", { withAsync: true });
   t.ok("配線: 子の実例を開く読み込み（openLiveChild）も bulk（主の openConversation と同じ）", /loadHistory\(\{ sessionId: id, live: true \}, null, \{ window: true, bulk: true \}\)/.test(openSource));
   t.ok("配線: 取り置き（begin）は openLiveChild でも読み込みより前", openSource.indexOf("view.loads.begin(id)") > 0 && openSource.indexOf("view.loads.begin(id)") < openSource.indexOf("loadHistory("));
   t.ok("配線: 既存の bulk の配線は変えない（syncHistory 本体・全量の読み込みに bulk は付かない）", !/bulk/.test(clientCut("syncHistory")));
@@ -221,9 +220,9 @@ export default async function (t) {
     /historyPane\.prepareHistoryHeights\(\)/.test(readWeb("conversation-view.mjs")) && /createHeightSettler\(/.test(pane));
 
   // ---------------------------------------------------------------- 4. 目次
-  const tocDecl = /const modalToc = createConversationToc\(\{[\s\S]*?\}\);\n/.exec(client)?.[0] ?? "";
-  t.ok("配線: モーダルの目次も、開いたら窓の手前を全部読む（主の toc の onOpen: loadAllOlder と同じ）", /onOpen: \(\) => modalChild\?\.view\.historyPane\.loadAllOlder\(\)/.test(tocDecl), tocDecl.slice(0, 80));
-  const mainTocDecl = /const toc = createConversationToc\(\{[\s\S]*?\}\);\n/.exec(client)?.[0] ?? "";
+  const tocDecl = cutFunction(detail, "mountChildNavigation");
+  t.ok("配線: モーダルの目次も、開いたら窓の手前を全部読む（主の toc の onOpen: loadAllOlder と同じ）", /onOpen: \(\) => dependencies\.modalChild\?\.view\.historyPane\.loadAllOlder\(\)/.test(tocDecl));
+  const mainTocDecl = /const toc = createConversationToc\(\{[\s\S]*?\}\);\n/.exec(readWeb("history/navigation.mjs"))?.[0] ?? "";
   t.ok("配線: 主の目次も、開いたら窓の手前を全部読む", /\bonOpen: loadAllOlder\b/.test(mainTocDecl));
 
   // 履歴の面の loadOlder / loadAllOlder（vm）: 閉じた実例は読み足さない・つながらないときは窓を読み直す
