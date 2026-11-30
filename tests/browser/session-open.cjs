@@ -195,10 +195,9 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await page.getByRole('menuitem', { name: 'ここから分岐', exact: true }).click();
   await waitForCommand('fork');
   await page.waitForFunction(source => {
-    const current = localStorage.getItem('agent-host-current');
-    return current && current !== source;
+    return location.hash.startsWith('#pleiad/chats/') && location.hash !== '#pleiad/chats/' + encodeURIComponent(source);
   }, other);
-  check(await page.evaluate(() => localStorage.getItem('agent-host-current')) === forkedId, 'the returned fork became the active conversation');
+  check(await page.evaluate(() => decodeURIComponent(location.hash.split('/').at(-1))) === forkedId, 'the returned fork became the active conversation');
   await waitForHeld('lineage');
   await ready('Other conversation message');
   await page.locator(`.branch-tip[data-session="${forkedId}"][aria-pressed="true"]:not(:disabled)`).waitFor();
@@ -207,7 +206,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   release('lineage');
   const parentTip = page.locator(`.branch-tip[data-session="${other}"][aria-pressed="false"]`).first();
   await parentTip.click();
-  await page.waitForFunction(source => localStorage.getItem('agent-host-current') === source, other);
+  await page.waitForFunction(source => location.hash === '#pleiad/chats/' + encodeURIComponent(source), other);
   await ready('Other conversation message');
   await page.locator(`.branch-tip[data-session="${other}"][aria-pressed="true"]:not(:disabled)`).first().waitFor();
   held.set('savedHistory', []);

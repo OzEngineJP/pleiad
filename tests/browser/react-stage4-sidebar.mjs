@@ -44,7 +44,7 @@ try {
         assert(template);
         synthetic = Array.from({ length: 6933 - rows.length }, (_, index) => ({
           ...template, id: `sidebar-fixture-${index}`, title: `Synthetic conversation ${index}`,
-          status: '', lastModified: '2000-01-01T00:00:00.000Z',
+          status: '', lastModified: Date.UTC(2000, 0, 1) - index,
         }));
         rows.push(...synthetic);
       } else if (result.order) result.order.push(...synthetic.map(row => row.id));
