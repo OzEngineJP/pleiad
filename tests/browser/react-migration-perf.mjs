@@ -298,13 +298,17 @@ try {
   const fetchAsset = (name, headers) => {
     const url = new URL(name, base);
     url.search = base.search;
-    return fetch(url, { headers });
+    return fetch(url, { headers }).catch(error => {
+      const { exitCode, signalCode } = rig.server.child;
+      throw new Error(`Cannot fetch ${url.pathname} after browser trials (host exit: ${exitCode}, signal: ${signalCode})`, { cause: error });
+    });
   };
-  const js = await Promise.all(initialPaths.map(async name => {
+  let initialJs = 0;
+  for (const name of initialPaths) {
     const response = await fetchAsset(name);
     assert(response.ok, `cannot measure ${name}`);
-    return gzipSync(Buffer.from(await response.arrayBuffer()), { level: 6 }).length;
-  }));
+    initialJs += gzipSync(Buffer.from(await response.arrayBuffer()), { level: 6 }).length;
+  }
   const bundle = await fetchAsset('/static-bundle', { 'accept-encoding': 'gzip' });
   assert(bundle.ok && bundle.headers.get('content-encoding') === 'gzip', 'host must serve a compressed static bundle');
   const staticGzip = Number(bundle.headers.get('content-length'));
@@ -325,7 +329,7 @@ try {
   reuse.search = base.search;
   reuse.searchParams.set('have', key);
   assert.equal((await fetch(reuse)).status, 304);
-  sizes = { initialJs: js.reduce((total, size) => total + size, 0), staticGzip, staticBytes: bytes.length, initialPaths, key };
+  sizes = { initialJs, staticGzip, staticBytes: bytes.length, initialPaths, key };
 } finally {
   const chromium = rig.browser.version();
   await rig.close();
