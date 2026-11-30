@@ -7,6 +7,8 @@ import type { ContextSettingsOptions } from './settings/ContextSettings';
 import type { ApiKeysSettingsOptions } from './settings/ApiKeysSettings';
 import type { RemoteSettingsSource } from './settings/RemoteSettings';
 import type { SetupSettingsOptions } from './settings/SetupSettings';
+import type { createDeviceSettings } from '../data/device-settings.mjs';
+import type { createUpdateSettings } from '../data/update-settings.mjs';
 
 export interface DesktopSettingsSources {
   input?: ReturnType<typeof createInputSettings>;
@@ -18,6 +20,8 @@ export interface DesktopSettingsSources {
   apiKeys?: ApiKeysSettingsOptions;
   remote?: RemoteSettingsSource;
   setup?: SetupSettingsOptions;
+  device?: ReturnType<typeof createDeviceSettings>;
+  updates?: ReturnType<typeof createUpdateSettings>;
 }
 
 export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Translate): SettingsEntry[] {
@@ -84,6 +88,40 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     loadBody: async () => {
       const { BrowserSettings } = await import('./settings/BrowserSettings');
       return ({ path }) => <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} t={t} />;
+    },
+  });
+  const { device, updates } = sources;
+  if (device) entries.push({
+    id: 'general', group: 'application', get label() { return t('settings.nav.general'); },
+    get visible() { return device.general.getSnapshot().resident?.available === true; },
+    loadBody: async () => {
+      const { GeneralSettings } = await import('./settings/GeneralSettings');
+      return () => <GeneralSettings source={device.general} t={t} />;
+    },
+  }, {
+    id: 'appearance', group: 'application', get label() { return t('settings.nav.appearance'); },
+    loadBody: async () => {
+      const { AppearanceSettings } = await import('./settings/AppearanceSettings');
+      return () => <AppearanceSettings source={device.appearance} t={t} />;
+    },
+  }, {
+    id: 'computer', group: 'application', get label() { return t('settings.nav.computer'); },
+    loadBody: async () => {
+      const { ComputerSettings } = await import('./settings/ComputerSettings');
+      return () => <ComputerSettings source={device.computer} t={t} />;
+    },
+  }, {
+    id: 'voice', group: 'application', get label() { return t('settings.nav.voice'); },
+    loadBody: async () => {
+      const { VoiceSettings } = await import('./settings/VoiceSettings');
+      return () => <VoiceSettings source={device.voice} t={t} />;
+    },
+  });
+  if (updates) entries.push({
+    id: 'updates', group: 'application', get label() { return t('settings.nav.about'); },
+    loadBody: async () => {
+      const { UpdateSettings } = await import('./settings/UpdateSettings');
+      return () => <UpdateSettings source={updates} t={t} />;
     },
   });
   return entries;
