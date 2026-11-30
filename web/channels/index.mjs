@@ -39,7 +39,10 @@ export const CHANNEL_EVENTS = new Set([
 import { createBotPage } from './bot-page.mjs';
 import { createRoutineSheet } from './routine-sheet.mjs';
 
-export function setupChannels(host) {
+export function setupChannels(services, { legacyEvents = true } = {}) {
+  const host = { ...services };
+  const controller = new AbortController();
+  const { signal } = controller;
   const parts = [];
   parts.push(createBotDelete(host));
   // 見ている場所（web/view-address.mjs）。部品が host.noteView で知らせ、Channels の側へ戻ったときに知らせ直せるよう最後の 1 つを持つ
@@ -69,12 +72,13 @@ export function setupChannels(host) {
   // ルーティンの編集。旧一覧が送るイベントもこの入口につなぐ。
   let beforeRoutine = null;
   const routines = createRoutineSheet(host, {
-    onClose: () => beforeRoutine ? host.noteView(beforeRoutine) : sidebar.openDefault(),
+    onClose: () => beforeRoutine
+      ? (legacyEvents ? host.noteView(beforeRoutine) : host.navigate(beforeRoutine))
+      : sidebar.openDefault(),
   });
   host.openRoutine = (detail) => detail?.routineId
-    ? api.show({ kind: 'routine', id: detail.routineId })
+    ? host.navigate({ kind: 'routine', id: detail.routineId })
     : routines.open(detail);
-  document.addEventListener('channels:routine', event => host.openRoutine(event.detail));
   parts.push(routines);
 
   const each = (name, ...args) => { for (const part of parts) part[name]?.(...args); };
@@ -86,6 +90,10 @@ export function setupChannels(host) {
   let requestedView;
   let displayRevision = 0;
   let quietTabChange = false;
+  function cancelRequestedView() {
+    requestedView?.resolve(false);
+    requestedView = null;
+  }
   function hold(on) {
     body.inert = on;
     if (list) list.inert = on;
@@ -112,14 +120,20 @@ export function setupChannels(host) {
       }
       requestedView = null;
       hold(false);
-      if (view) api.show(view.target, view.postId);
+      if (view) {
+        try {
+          const result = await api.show(view.target, view.postId, { refreshDefault: answer === 'enabled' });
+          view.resolve?.(result);
+        }
+        catch (error) { view.reject?.(error); }
+      }
       else if (lastView) host.noteView(lastView);
       else await sidebar.openDefault({ refresh: answer === 'enabled', current });
     } catch {
       // Keep bot actions unavailable until a later selection can read the setting.
     } finally { attempt.checking = false; }
   }
-  const tabs = createSideTabs({ initialTab: host.initialTab, onSelect: (tab, button) => {
+  const tabs = createSideTabs({ signal, initialTab: host.initialTab, onSelect: (tab, button) => {
     if (tab === 'channels') void checkAccess(button);
   }, onChange: (tab) => {
     each('sideTabChanged', tab);
@@ -127,31 +141,48 @@ export function setupChannels(host) {
       displayRevision++;
       routines.dismiss();
       access = null;
-      requestedView = null;
+      cancelRequestedView();
       hold(false);
       if (!quietTabChange) host.noteChats?.();
-    } else if (!host.botEnablement && !showing) {
+    } else if (legacyEvents && !host.botEnablement && !showing) {
       if (lastView) host.noteView(lastView);
       else sidebar.openDefault();
     }
   } });
   // 狭い画面で脇を閉じている間の入口（#openSidebar と同じ働き。メインの頭が Channels の見出しに替わっている間だけ見える）
-  document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar());
+  document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar(), { signal });
 
   const api = {
     completionScope: () => thread.completionScope?.() ?? feed.completionScope?.() ?? null,
     foregroundChanged: () => each('foregroundChanged'),
     /** 出来事を部品へ渡す。この画面の出来事なら true（client.mjs の onEvent はそこで終わる） */
     onEvent(ev, replay = false) {
+      if (signal.aborted) return false;
       each('onEvent', ev, replay);
       return CHANNEL_EVENTS.has(ev?.type);
     },
-    async show(target, postId = null) {
+    async show(target, postId = null, { refreshDefault = false } = {}) {
+      if (signal.aborted) return false;
       const { postId: ignored, ...view } = target ?? {};
       // 一時チャットの流れは無い（ADR 0362）。前の回のアドレス・古いリンクの 'home' はチャットの面へ
-      if (view?.kind === 'channel' && view.id === 'home' && !view.threadId) { tabs.set('chats'); return; }
-      if (!view.id) return;
-      if (access && body.inert) { requestedView = { target: view, postId }; return; }
+      if (view?.kind === 'channel' && view.id === 'home' && !view.threadId) { tabs.set('chats'); return true; }
+      if (!view.id && legacyEvents) {
+        tabs.set('channels');
+        return true;
+      }
+      if (access && body.inert) {
+        cancelRequestedView();
+        const { promise, resolve, reject } = Promise.withResolvers();
+        requestedView = { target: view, postId, resolve, reject };
+        return promise;
+      }
+      if (!view.id) {
+        const revision = ++displayRevision;
+        tabs.set('channels');
+        const destination = await sidebar.defaultView({ refresh: refreshDefault });
+        if (revision !== displayRevision || signal.aborted) return false;
+        return destination ? api.show(destination) : true;
+      }
       host.onOpenView?.();
       const revision = ++displayRevision;
       showing = true;
@@ -160,25 +191,28 @@ export function setupChannels(host) {
         if (lastView?.kind !== 'routine') beforeRoutine = lastView;
         host.noteView(view);
         await routines.open({ routineId: view.id });
-        return;
+        return revision === displayRevision && !signal.aborted ? view : false;
       }
       routines.dismiss();
       const pending = parts.map(part => part.show?.(view));
       if (!postId || view.threadId) host.noteView(view);
       await Promise.all(pending);
-      const current = () => revision === displayRevision;
-      if (!current()) return;
+      const current = () => revision === displayRevision && !signal.aborted;
+      if (!current()) return false;
       if (view.threadId) {
         const loading = thread.openThread(view.id, view.threadId);
-        document.dispatchEvent(new CustomEvent('channels:openthread', { detail: { channelId: view.id, threadId: view.threadId } }));
+        const detail = { channelId: view.id, threadId: view.threadId };
+        if (legacyEvents) document.dispatchEvent(new CustomEvent('channels:openthread', { detail }));
         await loading;
-        if (current() && postId) thread.revealPost(postId, current);
+        if (current() && postId) await thread.revealPost(postId, current);
+        if (current()) host.onThreadDisplayed?.(detail);
       } else if (postId && feed.isArchivedThread(postId)) {
-        await api.show({ ...view, threadId: postId }, postId);
+        return api.show({ ...view, threadId: postId }, postId);
       } else if (postId) {
         host.noteView(view);
         await feed.revealPost(postId, current);
       }
+      return current() ? view : false;
     },
     hide() { each('hide'); tabs.set('chats'); },
     sideTabChanged(tab) { each('sideTabChanged', tab); },
@@ -190,6 +224,7 @@ export function setupChannels(host) {
     reconnected() { each('reconnected'); },
     /** 脇のルーティンの見出しを開く（閉じたレールの時計から。web/channels/sidebar.mjs） */
     openRoutines() { each('openRoutines'); },
+    openRoutine: detail => host.openRoutine(detail),
     /** 右パネルの作業場所の基準。Channels の中の要素でなければ null */
     contextForPanel(anchor) {
       if (!anchor?.closest?.('#channelsView')) return null;
@@ -197,13 +232,25 @@ export function setupChannels(host) {
       return { sessionId: null, at: undefined };
     },
     get tab() { return tabs.tab; },
-    setTab(tab, { quiet = false } = {}) {
+    setTab(tab, { quiet = false, button } = {}) {
       quietTabChange = quiet;
       try { tabs.set(tab); } finally { quietTabChange = false; }
+      if (button && tab === 'channels') void checkAccess(button);
     },
     tabs,
+    dispose() {
+      controller.abort();
+      displayRevision++;
+      access = null;
+      cancelRequestedView();
+      hold(false);
+      each('hide');
+      each('dispose');
+    },
   };
-  // 既存の一覧も、本文の操作と同じアドレスの入口へ渡す。
-  document.addEventListener('channels:show', (e) => host.navigate(e.detail));
+  if (legacyEvents) {
+    document.addEventListener('channels:show', event => host.navigate(event.detail), { signal });
+    document.addEventListener('channels:routine', event => host.openRoutine(event.detail), { signal });
+  }
   return api;
 }

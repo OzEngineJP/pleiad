@@ -183,10 +183,13 @@ function loadRecentSearches() {
  */
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch }) {
+                             onOpenChannel, onNewInChannel, onNewBot, onNavigate, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport, setSearchResults, mountRecentSearch }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const viewport = createViewport(root);
+  const listeners = new AbortController();
+  const listen = { signal: listeners.signal };
+  const navigate = onNavigate ?? (detail => document.dispatchEvent(new CustomEvent("channels:show", { detail })));
   const prefs = loadPrefs();
   let frame = null;
   let wait = null;
@@ -278,8 +281,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     for (const [parent, desired] of [...byParent].reverse()) placeSidebarChildren(parent, desired);
     if (addId && focused !== document.activeElement) $(addId)?.focus({ preventScroll: true });
     renderedRows = nextRows;
-    if (searchOn) queueMicrotask(() => { if (searchOn) paintOption(false); });
-    else paintActive();
+    if (!searchOn) paintActive();
     return measured;
   }
 
@@ -289,7 +291,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       ? entry.items.map(item => ({ index: entry.index, item }))
       : entry.item ? [entry] : []);
     logicalByKey = new Map(logicalItems.map(entry => [entry.item.key, entry]));
-    viewport.update({ entries: plan.entries, paint: paintWindow, wait });
+    viewport.update({ entries: plan.entries, paint: paintWindow, wait,
+      afterPaint: searchOn ? () => paintOption(false) : undefined });
   }
   let dragId = null;                            // つかんでいる行（またはグループの根）の sessionId
   let dragKind = null;                          // "row" = 1 本 / "group" = グループごと
@@ -881,7 +884,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (frame) {
         frame.navigate(b.dmChannelId ? ['channel', b.dmChannelId] : ['bot', b.id]);
         frame.closeList();
-      } else document.dispatchEvent(new CustomEvent("channels:show", { detail: b.dmChannelId ? { kind: "channel", id: b.dmChannelId } : { kind: "bot", id: b.id } }));
+      } else navigate(b.dmChannelId ? { kind: "channel", id: b.dmChannelId } : { kind: "bot", id: b.id });
     };
     const head = el("div", "grp-head chsec-head botsec-head");
     if (selected) { head.classList.add("sel"); head.setAttribute("aria-current", "page"); }
@@ -972,7 +975,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       .filter(([, rows]) => !filtered || rows.some(matchesFilter));
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
-      : document.dispatchEvent(new CustomEvent("channels:show", { detail: { kind: "bot", id: "new" } }));
+      : navigate({ kind: "bot", id: "new" });
     const botGroup = botPaneGroup({
       key: "bots", label: t("channels:side.sections.bots"),
       glyph: icon("M5 9a3 3 0 0 1 4-3 3.2 3.2 0 0 1 6 0 3 3 0 0 1 4 3c2 1 3 3 3 5 0 4-4 6-10 6S2 18 2 14c0-2 1-4 3-5zM9 11v4m6-4v4"),
@@ -1100,18 +1103,18 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const items = treeItems();
     if (!items.some((n) => n.item.key === activeKey)) activeKey = entryItem(items)?.item.key ?? null;
     paintActive(keyboard);
-  });
-  root.addEventListener("blur", syncKeyboard);
+  }, listen);
+  root.addEventListener("blur", syncKeyboard, listen);
   root.addEventListener("pointerdown", () => {
     keyboard = false;
     searchKbd = false;
     syncKeyboard();
     syncSearchHint();
-  });
+  }, listen);
   // 押した・右クリックした項目を指す（描き直しても同じ項目を指し続ける）。各項目の処理より先に決める
   const pointAt = (e) => { const n = e.target.closest?.("[role=treeitem]"); if (n && root.contains(n)) { activeKey = n.dataset.key; paintActive(); } };
-  root.addEventListener("click", pointAt, true);
-  root.addEventListener("contextmenu", pointAt, true);
+  root.addEventListener("click", pointAt, { ...listen, capture: true });
+  root.addEventListener("contextmenu", pointAt, { ...listen, capture: true });
   root.addEventListener("keydown", (e) => {
     if (e.target !== root || isComposingKey(e)) return;
     const items = treeItems();
@@ -1159,7 +1162,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     e.preventDefault();
     keyboard = true;
     syncKeyboard();
-  });
+  }, listen);
 
   // ---- 家族（fork した会話の器） ------------------------------------------
   // 元の会話を親の行にし、枝の枝もその下へ平らに並べる。
@@ -1737,14 +1740,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** ↑↓ で指している結果に印（輪）と aria-activedescendant を付ける */
   function paintOption(scroll = true) {
     const result = resultNodes[optionAt];
+    optionId = result?.id ?? null;
+    if (result && scroll) viewport.reveal(optionAt);
     const id = `side-opt-${optionAt}`;
     const node = result && $(id);
     for (const n of root.querySelectorAll('[role="option"]')) {
       n.classList.toggle("active", n === node);
       n.setAttribute("aria-selected", String(n === node));
     }
-    optionId = result?.id ?? null;
-    if (result && scroll) viewport.reveal(optionAt);
     if (node) searchBox.setAttribute("aria-activedescendant", node.id);
     else if (recentOpen && recentAt >= 0) searchBox.setAttribute("aria-activedescendant", `side-recent-${recentAt}`);
     else searchBox.removeAttribute("aria-activedescendant");
@@ -1784,19 +1787,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     syncRecent();
   }
 
-  searchBox.addEventListener("focus", syncRecent);
+  searchBox.addEventListener("focus", syncRecent, listen);
   searchBox.addEventListener("blur", () => {
     searchKbd = false;
     syncSearchHint();
-    queueMicrotask(() => { if (document.activeElement !== searchBox) closeRecent(); });
-  });
+    queueMicrotask(() => { if (!listen.signal.aborted && document.activeElement !== searchBox) closeRecent(); });
+  }, listen);
   searchBox.addEventListener("input", () => {
     optionAt = -1;
     optionId = null;
     recentAt = -1;
     render();
     syncRecent();
-  });
+  }, listen);
   $("qClear").onclick = () => { searchBox.value = ""; optionAt = -1; optionId = null; render(); searchBox.focus(); syncRecent(); };
   $("resSort").onclick = () => { sortMode = sortMode === "recent" ? "relevance" : "recent"; save(); render(); };
   searchBox.addEventListener("keydown", (e) => {
@@ -1840,7 +1843,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       else if (recentOpen) { e.preventDefault(); closeRecent(); }
       else searchBox.blur();
     }
-  });
+  }, listen);
 
   function enterTree() {
     const first = treeItems().find(entry => entry.item.row);
@@ -1862,8 +1865,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       }
     }
   };
-  document.addEventListener("click", (e) => { if (!e.target.closest(".pop")) closePops(); });
-  document.addEventListener("keydown", (e) => { if (!isComposingKey(e) && e.key === "Escape") closePops(); });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".pop")) closePops(); }, listen);
+  document.addEventListener("keydown", (e) => { if (!isComposingKey(e) && e.key === "Escape") closePops(); }, listen);
 
   $("settings").onclick = (e) => {
     e.stopPropagation();
@@ -1987,20 +1990,22 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     onListContext(e.clientX, e.clientY);
   };
 
+  function connectFrameList(nextFace, props) {
+    if (props.active) {
+      frame = props;
+      queueMicrotask(() => {
+        if (frame !== props) return;
+        if (face !== nextFace) side.setFace(nextFace);
+        else if (dirty) render();
+      });
+    }
+    return () => { if (frame === props) frame = null; };
+  }
+
   const side = {
     refreshChannelExtras() { if (face === 'channels' && !skeletal) render(); },
-    frameLists: Object.fromEntries(['chats', 'channels'].map(face => [face, viewport.section(
-      props => {
-        const refresh = !frame || props.active !== frame.active;
-        frame = props;
-        if (refresh && props.active) queueMicrotask(() => {
-          if (frame !== props) return;
-          if (side.face !== face) side.setFace(face);
-          else render();
-        });
-      },
-      () => { frame = null; },
-    )])),
+    connectFrameList,
+    frameLists: viewport.createLists(connectFrameList),
     // 骨組みの間は描き直さない（古い空の一覧で骨組みを消さない）。次の render が置き換える
     redraw() { if (dirty && isVisible() && !skeletal) render(); },
     /**
@@ -2135,7 +2140,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      *   matchNames(terms) → 行（名前の一致。手元で即座に）、searchPosts(q) → Promise<行>（channels.search）、open(行)、
      * 行は { id, channelId, channelName, title, postId?, threadId?, who?, snippet?, lastModified? }
      */
-    connectChannels(link) { channelsLink = link; },
+    connectChannels(link) {
+      channelsLink = link;
+      return () => { if (channelsLink === link) channelsLink = null; };
+    },
     /** 新しいチャット（Ctrl+Shift+O。web/client.mjs）。一時チャットの見出しの ＋ と同じ */
     newChat,
     /** この画面で作った、まだ誰も付いていない状態を一覧に出す */
@@ -2177,6 +2185,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       undoTimer = setTimeout(() => { box.hidden = true; }, UNDO_MS);
     },
     closePops,
+    dispose() {
+      listeners.abort();
+      remoteSeq++;
+      clearTimeout(remoteTimer);
+      clearTimeout(partialTimer);
+      clearTimeout(undoTimer);
+      frame = null;
+      channelsLink = null;
+      rendered.clear();
+      viewport.destroy();
+    },
   };
   return side;
 }

@@ -30,7 +30,7 @@ function createSide(options) {
       }
     },
     reveal: () => {},
-    section: () => null,
+    createLists: () => ({}),
   }) });
 }
 

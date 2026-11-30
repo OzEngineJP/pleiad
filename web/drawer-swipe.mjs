@@ -56,6 +56,8 @@ export function drawerBlockingOverlay(doc) {
 
 export function setupDrawerSwipe({ doc = document, sidebar, veil, narrowView, isOpen, setDrawer }) {
   const root = doc.documentElement, win = doc.defaultView;
+  const controller = new AbortController();
+  const { signal } = controller;
   let drag = null, suppressUntil = 0;
   const allowed = () => narrowView.matches && !doc.body.classList.contains('settings');
   const selection = () => Boolean(win.getSelection()?.toString());
@@ -87,7 +89,7 @@ export function setupDrawerSwipe({ doc = document, sidebar, veil, narrowView, is
     if (!outsideGestureEdges(e.clientX, e.clientY, win.innerWidth, win.innerHeight, win.plyRemote?.gestureInsets?.())) return;
     const width = sidebar.getBoundingClientRect().width;
     drag = { id: e.pointerId, width, gesture: createDrawerGesture({ x: e.clientX, y: e.clientY, time: win.performance.now(), width, open }) };
-  });
+  }, { signal });
   root.addEventListener('pointermove', e => {
     if (!drag || drag.id !== e.pointerId) return;
     if (!allowed() || e.defaultPrevented || selection()) return finish(true);
@@ -97,23 +99,23 @@ export function setupDrawerSwipe({ doc = document, sidebar, veil, narrowView, is
     root.classList.add('side-dragging');
     sidebar.style.transform = `translateX(${(progress - 1) * drag.width}px)`;
     veil.style.opacity = String(progress);
-  });
+  }, { signal });
   // touch-action は auto のまま。横の意図が確定した操作だけ既定のパンを止める。
   // スクロールする祖先に pan-y を置くと、子のコード・表の横スクロールまで奪ってしまう。
   root.addEventListener('touchmove', e => {
     if (drag?.gesture.active && e.touches.length === 1 && e.cancelable) e.preventDefault();
-  }, { passive: false });
-  root.addEventListener('pointerup', e => { if (drag?.id === e.pointerId) finish(); });
-  root.addEventListener('pointercancel', e => { if (drag?.id === e.pointerId) finish(true); });
-  root.addEventListener('lostpointercapture', e => { if (e.target === root && drag?.id === e.pointerId) finish(true); });
+  }, { passive: false, signal });
+  root.addEventListener('pointerup', e => { if (drag?.id === e.pointerId) finish(); }, { signal });
+  root.addEventListener('pointercancel', e => { if (drag?.id === e.pointerId) finish(true); }, { signal });
+  root.addEventListener('lostpointercapture', e => { if (e.target === root && drag?.id === e.pointerId) finish(true); }, { signal });
   root.addEventListener('click', e => {
     if (win.performance.now() >= suppressUntil) return;
     e.preventDefault(); e.stopImmediatePropagation();
-  }, true);
+  }, { capture: true, signal });
   // 長押しのメニューや先に成立したドラッグから横取りしない。
-  for (const type of ['contextmenu', 'dragstart']) root.addEventListener(type, () => finish(true), true);
-  win.addEventListener('blur', () => finish(true));
-  win.addEventListener('resize', () => finish(true));
+  for (const type of ['contextmenu', 'dragstart']) root.addEventListener(type, () => finish(true), { capture: true, signal });
+  win.addEventListener('blur', () => finish(true), { signal });
+  win.addEventListener('resize', () => finish(true), { signal });
   // 幅変更時の setDrawer と同じリスナー内から呼ぶ。設定・ボタンによる開閉にも追従を残さない。
-  return { cancel: () => finish(true) };
+  return { cancel: () => finish(true), dispose() { controller.abort(); finish(true); } };
 }

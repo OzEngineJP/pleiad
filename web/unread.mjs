@@ -9,6 +9,40 @@ const valid = (id, at) => typeof id === "string" && id !== "" && Number.isFinite
 
 export const isUnreadCompletion = (completedAt, readAt = 0) => Number.isFinite(completedAt) && completedAt > readAt;
 
+/** Visibility and host events are supplied by the application lifecycle. */
+export function createDisplayedCompletions({ reads, isVisible, onChange }) {
+  const completed = new Map();
+  const shown = new Map();
+  let disposed = false;
+  function noteCompletion(id, at) {
+    if (!disposed && valid(id, at)) completed.set(id, Math.max(completed.get(id) ?? 0, at));
+  }
+  function acknowledge(id, at) {
+    if (disposed) return;
+    noteCompletion(id, at);
+    if (isVisible()) reads.mark(id, completed.get(id));
+    onChange();
+  }
+  return {
+    acknowledge,
+    noteCompletion,
+    noteShown(id, at) {
+      if (!disposed && valid(id, at)) shown.set(id, Math.max(shown.get(id) ?? 0, at));
+    },
+    shownUpTo: id => shown.get(id) ?? null,
+    clearShown: id => shown.delete(id),
+    foregroundChanged({ sessionId, loading }) {
+      if (sessionId && !loading && isVisible()) acknowledge(sessionId);
+    },
+    onEvent(event) {
+      if (disposed || event.type !== 'read') return false;
+      if (reads.apply(event.reads)) onChange();
+      return true;
+    },
+    dispose() { disposed = true; completed.clear(); shown.clear(); },
+  };
+}
+
 /**
  * @param {object} o
  * @param {Storage} [o.storage] 旧版の確認済みを読む（移したら消す）

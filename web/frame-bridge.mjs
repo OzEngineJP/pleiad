@@ -5,6 +5,7 @@ import { desktopHost, openExternalLink } from './link-open.mjs';
 import { adoptOpenSidebar, paintOpenSidebar } from './open-sidebar-mark.mjs';
 import { shortcutLabel } from './keyboard.mjs';
 import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { readLegacyFrameRoute } from './view-address.mjs';
 import { accountSettings, frameSettings, plusSettings, settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
@@ -13,7 +14,7 @@ const nativeArea = area => area === 'chats' || area === 'channels';
 const emptyRoute = area => ({ area, path: [] });
 const addressForTab = id => byId(id === 'chats' ? 'faceChats' : 'faceChannels');
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, openPlus }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, openPlus }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
@@ -30,6 +31,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   const listOpen = () => root.classList.contains(narrow.matches ? 'side-open' : 'side-closed') === narrow.matches;
   let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false, changingNative = false;
   let selectedNative = emptyRoute(lastTab), settingsParent = selectedNative;
+  const nativeRoutes = { chats: selectedNative, channels: emptyRoute('channels') };
+  let routeRevision = 0;
   let counts = {};
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
   const visibleSettings = id => {
@@ -77,6 +80,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
 
   function settingsChanged(id) {
     if (changing) return;
+    routeRevision++;
+    getNativeNavigation?.()?.invalidate();
     const current = frame().route;
     if (!id) {
       commit(nativeArea(settingsParent.area) ? selectedNative : settingsParent);
@@ -117,8 +122,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     return true;
   }
 
-  async function apply(route) {
+  async function apply(route, target, { replace = false } = {}) {
     if (!route) return false;
+    const revision = ++routeRevision;
+    const navigation = getNativeNavigation?.();
+    if (!nativeArea(route.area)) navigation?.invalidate();
     if (settingsArea(route.area)) return showSettings(route);
     if (!nativeArea(route.area)) {
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
@@ -128,6 +136,17 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     }
     const address = nativeViewForRoute(route);
     if ((route.path.length && !address) || !closeSettings()) return false;
+    if (navigation) {
+      selectedNative = nativeRoutes[route.area] = route;
+      commit(route, { replace });
+      const shown = await navigation.applyRoute(route, target);
+      if (!shown || revision !== routeRevision) return false;
+      if (frameHash(shown) !== frameHash(route)) {
+        selectedNative = nativeRoutes[route.area] = shown;
+        commit(shown, { replace: true });
+      }
+      return true;
+    }
     const native = getNativeView();
     changingNative = true;
     try { native.setTab(route.area); } finally { changingNative = false; }
@@ -137,13 +156,25 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     return true;
   }
 
-  async function restore(route) {
+  let restoreRevision = 0;
+  async function restore(route, options) {
+    const revision = ++restoreRevision;
     restoring = true;
     try {
-      if (!await apply(route)) record(frame().route, true);
+      if (!await apply(route, undefined, options) && revision === restoreRevision) record(frame().route, true);
     } finally {
-      restoring = false;
+      if (revision === restoreRevision) restoring = false;
     }
+  }
+
+  function navigate(route, target) {
+    restoreRevision++;
+    restoring = false;
+    if (!started) {
+      started = true;
+      if (!location.hash) record(frame().route, true);
+    }
+    return apply(route, target);
   }
 
   function noteNative(address) {
@@ -157,13 +188,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   update({ narrow: narrow.matches, listOpen: listOpen() });
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, legacyNativeTabs: true, onListChange: setSidebar,
-    onNavigate(route) {
-      if (!started) {
-        started = true;
-        if (!location.hash) record(frame().route, true);
-      }
-      void apply(route).catch(console.error);
-    },
+    onNavigate: route => { void navigate(route).catch(console.error); },
     onExternal(url) {
       if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
       else location.assign(url);
@@ -177,26 +202,34 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
 
   for (const area of ['chats', 'channels']) {
     addressForTab(area).addEventListener('click', event => {
+      if (getNativeNavigation?.()) {
+        event.stopImmediatePropagation();
+        if (frame().route.area !== area || area === 'channels') {
+          void navigate(nativeRoutes[area], { tabButton: event.currentTarget }).catch(console.error);
+        }
+        if (!narrow.matches && !listOpen()) setSidebar(true);
+        return;
+      }
       if (nativeTab() === area) {
         if (!closeSettings()) {
           event.stopImmediatePropagation();
           return;
         }
-        noteNative(getNativeView().current());
+        if (getNativeView) noteNative(getNativeView().current());
       }
       if (!narrow.matches && !listOpen()) setSidebar(true);
     }, true);
   }
   byId('railSearch').addEventListener('click', () => {
-    if (closeSettings()) noteNative(getNativeView().current());
+    if (closeSettings() && getNativeView) noteNative(getNativeView().current());
   }, true);
   byId('railRoutines').addEventListener('click', () => {
-    if (closeSettings()) noteNative(getNativeView().current());
+    if (closeSettings() && getNativeView) noteNative(getNativeView().current());
   }, true);
   new MutationObserver(() => {
     if (lastTab === nativeTab()) { paintOutlets(); return; }
     lastTab = nativeTab();
-    if ((nativeReady || nativeArea(frame().route.area)) && closeSettings()) noteNative(getNativeView().current());
+    if (getNativeView && (nativeReady || nativeArea(frame().route.area)) && closeSettings()) noteNative(getNativeView().current());
     else paintOutlets();
   }).observe(tablist, { attributes: true, attributeFilter: ['data-on'] });
   new MutationObserver(records => {
@@ -222,7 +255,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   });
 
   return {
-    settingsChanged, noteNative, listOpen,
+    settingsChanged, noteNative, listOpen, navigate,
     syncList() {
       const open = listOpen();
       if (frame().listOpen !== open || frame().narrow !== narrow.matches) update({ listOpen: open, narrow: narrow.matches });
@@ -262,6 +295,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
       nativeReady = true;
       if (started) return;
       started = true;
+      if (getNativeNavigation?.()) {
+        const route = initial ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
+        void restore(route, { replace: true }).catch(console.error);
+        return;
+      }
       if (initial && !(nativeAlreadyRestored && nativeArea(initial.area))) void restore(initial).catch(console.error);
       else commit(selectedNative, { replace: true });
     },
