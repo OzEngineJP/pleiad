@@ -54,6 +54,9 @@ try {
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       let lastStatus;
+      const writes = new Map();
+      const operationRequests = [];
+      let countWrites = false;
       let fullLists = 0;
       let recordedFullLists = 0;
       await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
@@ -62,8 +65,9 @@ try {
         let synthetic = [];
         socket.onMessage(raw => {
           const message = JSON.parse(raw);
-          if (['listSessions', 'loadSession', 'setStatus'].includes(message.command) || (recordTrace && message.kind === 'command')) {
-            requests.set(message.id, message);
+          if (countWrites && message.kind === 'command') operationRequests.push(message.command);
+          if (['listSessions', 'loadSession', 'setStatus', 'newSession', 'sendMessage'].includes(message.command) || (recordTrace && message.kind === 'command')) {
+            requests.set(message.id, { ...message, started: performance.now() });
             traceWire('sent', message.command === 'invoke' ? message.args.op : message.command, message.id);
           }
           host.send(raw);
@@ -75,6 +79,9 @@ try {
           requests.delete(response.id);
           traceWire('received', request.command === 'invoke' ? request.args.op : request.command, response.id);
           if (request.command === 'setStatus') lastStatus = response;
+          if (request.command === 'newSession' || request.command === 'sendMessage') {
+            writes.set(request.command, { response, ms: performance.now() - request.started });
+          }
           if (request.command === 'loadSession') {
             setTimeout(() => {
               if (page.isClosed()) return;
@@ -203,6 +210,33 @@ try {
       await statusInput.press('Enter');
       await collect('changeStatus');
       await expectStatus();
+      await settle('#groups', '#thread');
+      writes.clear();
+      countWrites = true;
+      const create = page.locator('#newSession');
+      await create.evaluate(node => {
+        window.perfWatch('createSession', { editable: { selector: '#prompt', editable: true } });
+        node.click();
+      });
+      await collect('createSession');
+      const created = await expectWrite('newSession');
+      await page.locator(`#groups .row.sel[data-session="${created.response.result.sessionId}"]`).waitFor();
+      await settle('#groups', '#thread');
+      if (iteration >= 0) Object.assign(raw.at(-1), {
+        hostRoundTrip: created.ms, requests: operationRequests.splice(0),
+      });
+      const prompt = 'echo:stage 3b fixture';
+      await page.locator('#prompt').fill(prompt);
+      await page.locator('#send').evaluate((node, content) => {
+        window.perfWatch('sendMessage', { bubble: { selector: '#thread', content } });
+        node.click();
+      }, prompt);
+      await collect('sendMessage');
+      const accepted = await expectWrite('sendMessage');
+      await settle('#thread');
+      if (iteration >= 0) Object.assign(raw.at(-1), {
+        hostRoundTrip: accepted.ms, requests: operationRequests.splice(0),
+      });
       assert.deepEqual(errors, []);
       if (saveTrace) {
         const origin = await page.evaluate(() => performance.timeOrigin);
@@ -239,6 +273,12 @@ try {
       async function expectStatus() {
         for (let n = 0; n < 100 && !lastStatus; n++) await new Promise(resolve => setTimeout(resolve, 20));
         assert(lastStatus?.ok, 'host did not accept the status change');
+      }
+      async function expectWrite(command) {
+        for (let n = 0; n < 100 && !writes.has(command); n++) await new Promise(resolve => setTimeout(resolve, 20));
+        const write = writes.get(command);
+        assert(write?.response.ok, `host did not accept ${command}`);
+        return write;
       }
     } finally {
       await context.close();
