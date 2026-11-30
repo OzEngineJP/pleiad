@@ -2138,7 +2138,6 @@ function computerApproval(ev, approval, row) {
   const m = el('div', row ? 'tc-appr' : 'm card');
   const project = historyBodies.actionApproval(m);
   const details = row?.querySelector('.tc-details');
-  const line = row?.querySelector('.tc-line');
   const host = row?.closest('.in') ?? row;
   const computer = { approval, heading, extra: relayLabel(ev.title) };
   const allowLabel = t('chat.computerApproval.allowSession');
@@ -2182,11 +2181,13 @@ function computerApproval(ev, approval, row) {
         m.remove();
         if (details) { details.hidden = false; fadeIn(details); }
         row.classList.remove('tc-waiting');
-        const result = line.querySelector('.tc-res');
-        if (ok) result?.before(el('span', 'tc-note tc-said', approvalSaid(scope, true, approval)));
+        if (ok) {
+          const text = approvalSaid(scope, true, approval);
+          row.updateToolHeading(parts => [...parts, { tag: 'span', className: 'tc-note tc-said', text }]);
+        }
         const finished = row.classList.contains('tc-done') || row.classList.contains('tc-error');
         if (!finished && ok) markRunning(row);
-        else if (!finished && result) result.textContent = t('chat.approval.denied');
+        else if (!finished) row.paintStatus({ text: t('chat.approval.denied') });
       });
       bundleOf(row)?.paint();
       activity.afterPermission(undefined, { suspend: ok });
@@ -2480,14 +2481,17 @@ function rowApprovalCard(ev, row, { activity: act = activity } = {}) {   // act:
       box.remove();
       details.hidden = false;
       row.classList.remove("tc-waiting");
-      const said = el("span", "tc-note", ok ? (forever ? t("chat.approval.allowedAlways") : t("chat.approval.allowed")) : "");
-      line.querySelector(".tc-note")?.remove();
-      if (ok) line.querySelector(".tc-res").before(said);
+      const said = ok ? (forever ? t("chat.approval.allowedAlways") : t("chat.approval.allowed")) : "";
+      row.updateToolHeading(parts => {
+        const updated = parts.filter(part => part.className !== 'tc-note');
+        if (said) updated.push({ tag: 'span', className: 'tc-note', text: said });
+        return updated;
+      });
       fadeIn(details);
       // 結果が確認より先に届いていたら（tc-done / tc-error）、終わった行に弧を付けない
       const finished = row.classList.contains("tc-done") || row.classList.contains("tc-error");
       if (ok) { if (!finished) markRunning(row); }
-      else if (!finished) line.querySelector(".tc-res").textContent = t("chat.approval.denied");
+      else if (!finished) row.paintStatus({ text: t("chat.approval.denied") });
     });
     bundleOf(row)?.paint();
     act.afterPermission(undefined, { suspend: ok });
@@ -7574,7 +7578,7 @@ const valueWidths = typeof ResizeObserver === 'function' ? new ResizeObserver((e
     const host = target.closest('.tc, .task-notice');
     if (!host?.isConnected) { valueWidths.unobserve(target); continue; }
     // 値の列のすぐ右に時刻ボタン（.tc-time）が居るときは、その分も矢印の位置に含める
-    const timeW = host.querySelector('.tc-line > .tc-time')?.getBoundingClientRect?.().width ?? 0;
+    const timeW = host.querySelector('.tc-line .tc-time')?.getBoundingClientRect?.().width ?? 0;
     host.style.setProperty('--res-w', `${target.getBoundingClientRect().width + timeW}px`);
   }
 }) : null;
@@ -7622,15 +7626,11 @@ function linkDelegateCard(card, input = null, result = null, ctx = null) {
 
 /** ply_delegate の 1 行目: サーバー名とツール名・入力の要約を、依頼の題に替える */
 function retitleDelegate(card, title) {
-  const head = card.querySelector('.tc-head');
-  const main = head?.querySelector('.tc-main');
   const text = String(title ?? '').trim();
-  if (!main || !text || card.dataset.retitled) return;
-  head.querySelector('.tc-server')?.remove();
-  head.querySelector('.tc-note')?.remove();
-  main.className = 'tc-main tc-text';
-  main.textContent = text;
-  main.title = text;
+  if (!card.toolSubject || !text || card.dataset.retitled) return;
+  card.updateToolHeading(parts => parts.filter(part => part.className !== 'tc-server' && part.className !== 'tc-note')
+    .map(part => part.className.split(' ').includes('tc-main')
+      ? { tag: 'span', className: 'tc-main tc-text', text, attrs: { title: text } } : part));
   card.dataset.retitled = '1';
 }
 
@@ -7902,15 +7902,6 @@ function delegateStateOf(item) {
   return item.status ? { key: 'stopped', mark: markOf(item), when } : null;
 }
 
-/** 走っているカードの経過を 1 秒ごとに書き換える。走っているカードが無くなったら止める */
-let delegateTicker = 0;
-function tickDelegateElapsed() {
-  const spans = delegateRoots().flatMap(([root]) => [...root.querySelectorAll('.tc-el[data-start]')]);
-  if (!spans.length) { clearInterval(delegateTicker); delegateTicker = 0; return; }
-  const now = Date.now();
-  for (const span of spans) span.textContent = clockText(now - Number(span.dataset.start));
-}
-
 function paintDelegateStates(root = thread, scope = null) {
   const cards = [...root.querySelectorAll('.tc[data-tool]')].filter(c => c.querySelector(':scope > .tc-go'));
   if (!cards.length) return;
@@ -7922,7 +7913,6 @@ function paintDelegateStates(root = thread, scope = null) {
     if (!res || card.classList.contains('tc-error')) continue;
     const item = card.dataset.taskId ? items.find(i => i.taskId === card.dataset.taskId) : items.find(i => i.origin && i.origin === card.dataset.id);
     const next = item ? delegateStateOf(item) : null;
-    // 走っている間の経過は署名に入れない（秒ごとの書き換えは tickDelegateElapsed）
     // worktree が終わった後も台帳に残っている（未取り込み）。閉じた行の右端に出す（ADR 0089）
     const unmerged = Boolean(item?.worktree?.live) && !item.live;
     const sig = next ? `${next.key}|${next.when ?? ''}|${next.mark?.getAttribute('aria-label') ?? ''}|${next.text ?? ''}|${unmerged ? 'u' : ''}` : '';
@@ -7932,25 +7922,22 @@ function paintDelegateStates(root = thread, scope = null) {
     const agent = item ? [labelOf(item.backend), modelText(item)].filter(Boolean).join(' ') : '';
     head.setAttribute('aria-label', t('timeline.delegate.label', { title: card.querySelector('.tc-main')?.textContent ?? '', agent, state: stateName }));
     if (res.dataset.sig === sig) continue;
-    res.dataset.sig = sig;
-    res.classList.toggle('tc-res-wait', next?.key === 'waiting');
     // 走っている・承認待ち・失敗のカードは沈めない（web/tools.css）
     if (next?.key === 'waiting') card.dataset.dstate = 'waiting';
     else if (item?.live) card.dataset.dstate = 'running';
     else if (item?.status === 'failed') card.dataset.dstate = 'failed';
     else delete card.dataset.dstate;
-    // 先頭の空きは、行の外に重ねた矢印（.tc-go）の場所
-    const parts = [el('span', 'tc-go-slot')];
-    if (next) {
-      if (unmerged) parts.push(el('span', 'wt-unm', t('worktree.delegate.unmerged')));
-      if (next.mark) parts.push(next.mark);
-      if (next.key === 'running' && next.start) { const span = el('span', 'tc-el', clockText(Date.now() - next.start)); span.dataset.start = String(next.start); parts.push(span); }
-      else if (next.text) parts.push(el('span', next.key === 'failed' ? 'tc-res-err' : null, next.text));
-      if (next.when) parts.push(el('span', 'tc-when', next.when));
-    }
-    res.replaceChildren(...parts);
+    card.paintStatus({
+      delegate: { unmerged, when: next?.when },
+      waiting: next?.key === 'waiting',
+      error: next?.key === 'failed',
+      marker: next?.mark,
+      runningSince: next?.key === 'running' && next.start ? next.start : undefined,
+      elapsed: clockText,
+      text: next?.text,
+    });
+    res.dataset.sig = sig;
   }
-  if (!delegateTicker && root.querySelector('.tc-el[data-start]')) delegateTicker = setInterval(tickDelegateElapsed, 1000);
 }
 /** 「別の候補でやり直す」の面を開閉する。候補は設定 › 委譲と同じ一覧から、今使えるものだけ */
 async function toggleRetry(card, root, button) {
@@ -10951,7 +10938,7 @@ async function checkToken() {
 
 function connect() {
   transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`), {
-    open() { thread.classList.remove("activity-offline"); runningTools.cards.forEach(c => c.querySelector(".tc-res")?.paint?.(Date.now())); connStatus.opened(); },
+    open() { thread.classList.remove("activity-offline"); connStatus.opened(); },
     close() { waitingReady = false; thread.classList.add("activity-offline"); connStatus.closed(); },
   });
 }

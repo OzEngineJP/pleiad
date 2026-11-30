@@ -31,6 +31,7 @@
   list-style:none;cursor:pointer;user-select:none;color:var(--ink-weak);font-size:var(--fs-s);
   transition:background-color var(--dur-fast) var(--ease-out)}
 .tc-line{display:flex;align-items:baseline;gap:10px;min-width:0;min-height:20px}
+.tc-slot{display:contents}
 .tc-details>.tc-head::-webkit-details-marker{display:none}
 .tc-details>.tc-head::before{content:none}
 .tc-details>.tc-head:hover{background:var(--surface-hover);color:var(--ink-weak)}
@@ -91,14 +92,14 @@
 .tc-when-pop{display:none;position:fixed;z-index:10;background:var(--surface-paper);
   box-shadow:0 4px 16px var(--shadow);border-radius:var(--r-s);padding:6px 12px;font-size:var(--fs-xs);color:var(--ink-weak);
   white-space:nowrap;gap:4px 14px}
-.tc.show-when>.tc-when-pop{display:flex}
+.tc.show-when>.tc-when-pop,.tc-when-pop.tc-when-visible{display:flex}
 
 /* ---- 開いた中身のタブ（共通部品 .seg の pill 型。主面 ⇄ 入力 の 2 枚まで） ---- */
 .tc-tabs.seg{display:inline-flex;margin:0 0 6px}
 .tc-tabs.seg button{flex:none;display:inline-flex;align-items:center;gap:5px;border:0;border-radius:var(--r-pill);
   padding:3px 11px;font:inherit;font-size:var(--fs-s);color:var(--ink-weak);cursor:pointer}
 .tc-tabs.seg button svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
-.tc-tabs.seg button.on{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
+.tc-tabs.seg button.on,.tc-tabs.seg button[aria-selected="true"]{background:var(--surface-paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow)}
 .tc-tabs.seg button:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px}
 .tc-pane{display:none}
 .tc-pane.on{display:block}

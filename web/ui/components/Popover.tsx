@@ -13,7 +13,7 @@ type Props = {
   initialFocus?: RefObject<HTMLElement | null>;
   dismissOutside?: boolean;
   className?: string;
-  role?: 'region' | 'menu';
+  role?: 'region' | 'menu' | 'dialog';
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   children: ReactNode;
 };
