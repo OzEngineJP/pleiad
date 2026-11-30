@@ -1,6 +1,7 @@
 import { t } from '../../../i18n.mjs';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { DatabaseButton, DatabaseInput } from '../../components/WorkspaceDatabaseControls';
+import { useCapabilities } from './capabilities';
 import { Action, Icon } from './controls';
 import { CellValue, propertyIcon, SelectLabel } from './Properties';
 import {
@@ -110,6 +111,7 @@ function WidthHandle({ property, width, onPreview, onSave }: {
 }
 
 function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, resizeColumn }: LayoutProps) {
+  const capabilities = useCapabilities();
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
   const count = properties.length + Number(!hasTitle) + Number(!readOnly);
@@ -129,10 +131,12 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
         {properties.map(property => {
           const width = columnWidth(property.id, data.view);
           return <th key={property.id} scope="col" style={{ width: preview?.id === property.id ? preview.width : width }}>
-            {readOnly ? property.name : <><Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
-              onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>
-            <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
-              onSave={value => resizeColumn(property.id, value)} /></>}
+            {readOnly ? property.name : <>
+              {capabilities.propertyEdit === false ? property.name : <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
+                onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>}
+              {capabilities.columnWidths !== false && <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
+                onSave={value => resizeColumn(property.id, value)} />}
+            </>}
           </th>;
         })}
         {!readOnly && <th scope="col" className="workspace-db-add-column"><Action icon="plus" label={t('workspacePages.properties.add')}

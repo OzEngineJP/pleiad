@@ -6,6 +6,7 @@ import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
+import { CapabilitiesContext, restricted, type PagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import { ViewLayout, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
@@ -103,6 +104,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     { ...(linked ?? { databaseId: definition.id }), viewId: active });
   const page = useDatabaseQuery<Page>(client, 'getPage', { id: definition.id });
   const row = useDatabaseQuery<RowData>(client, 'getRow', rowId ? { id: rowId, includeValues: true } : null);
+  // The entries the host cannot save are not shown. A host without the operation (NOT_FOUND) has them all;
+  // until the host answers, or when it cannot be asked, only what every host saves is shown.
+  const capabilityQuery = useDatabaseQuery<PagesCapabilities>(client, 'capabilities', client.readOnly ? null : {});
+  const capabilities: PagesCapabilities = client.readOnly ? {} : capabilityQuery.data
+    ?? ((capabilityQuery.error as { code?: unknown } | undefined)?.code === 'NOT_FOUND' ? {} : restricted);
   const data = canReuse ? resolved : query.data;
   const database = data?.database ?? definition;
   const view = data?.view ?? database.views.find(item => item.id === active);
@@ -145,7 +151,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     });
   }
   function saveDefinition(properties: Property[], views: View[]) {
-    return writeDatabase(client, 'saveDatabase', { id: database.id, properties, views, ifRevision: database.revision });
+    return writeDatabase<{ ids?: Record<string, string> }>(client, 'saveDatabase',
+      { id: database.id, properties, views, ifRevision: database.revision });
   }
   async function saveView(next: View) {
     await saveDefinition(database.properties, database.views.map(item => item.id === next.id ? next : item));
@@ -202,8 +209,9 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
 
   function editorContent(open: Editor) {
     if (open.kind === 'newView') return <NewView database={database} onSave={async (next, properties) => {
-      await saveDefinition(properties, [...database.views, next]);
-      selectView(next.id);
+      // A host that decides the ids (Plus) answers with the ids it gave to the new view and columns.
+      const saved = await saveDefinition(properties, [...database.views, next]);
+      selectView(saved.ids?.[next.id] ?? next.id);
       open.anchor.focus({ preventScroll: true });
     }} />;
     if (open.kind === 'name' && page.data) return <NameEditor value={page.data.title} label={t('workspacePages.database.name')} button={t('workspacePages.actions.save')} onSave={async title => {
@@ -247,7 +255,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     return null;
   }
 
-  return <section className="workspace-db" data-display={display} aria-label={name}>
+  return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
       {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{name}</strong>
       {onDelete && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
@@ -321,7 +329,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       modal={editor.kind === 'import'} onClose={closeEditor}>
       {editorContent(editor)}
     </DatabasePopover>}
-  </section>;
+  </section></CapabilitiesContext.Provider>;
 }
 
 function RowDetail({ client, pageId, database, name, row, error, retry, overlay, mobile, expanded, onExpand,

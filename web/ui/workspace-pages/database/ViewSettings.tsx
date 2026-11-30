@@ -1,6 +1,7 @@
 import { t } from '../../../i18n.mjs';
 import { useState } from 'react';
 import { DatabaseInput, DatabaseSelect } from '../../components/WorkspaceDatabaseControls';
+import { useCapabilities } from './capabilities';
 import { Action, EditorForm } from './controls';
 import { ValueInput } from './Properties';
 import {
@@ -54,10 +55,14 @@ export function Filters({ client, data, onSave }: {
   client: DatabaseClient; data: ViewData; onSave: (filters: Filter[]) => Promise<unknown>;
 }) {
   const properties = fields(data.database, data.view);
+  const { filterContains } = useCapabilities();
   const [filters, setFilters] = useState(data.view.settings.filters);
   const [index, setIndex] = useState<number>();
   const [field, setField] = useState(properties[0].id);
-  const [operator, setOperator] = useState<FilterOperator>('contains');
+  const [operator, setOperator] = useState<FilterOperator>(() => {
+    const operators = filterOperators(properties[0], filterContains);
+    return operators.includes('contains') ? 'contains' : operators[0];
+  });
   const [value, setValue] = useState<Value>(null);
   const [dirty, setDirty] = useState(false);
   const property = properties.find(item => item.id === field) ?? properties[0];
@@ -94,14 +99,14 @@ export function Filters({ client, data, onSave }: {
     <label>{t('workspacePages.properties.title')}<DatabaseSelect autoFocus value={property.id} onChange={event => {
       const next = properties.find(item => item.id === event.currentTarget.value) ?? properties[0];
       setField(next.id);
-      setOperator(filterOperators(next)[0]);
+      setOperator(filterOperators(next, filterContains)[0]);
       setValue(null);
       setDirty(true);
     }}>
       {properties.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </DatabaseSelect></label>
     <label>{t('workspacePages.views.condition')}<DatabaseSelect value={operator} onChange={event => { setOperator(event.currentTarget.value as FilterOperator); setValue(null); setDirty(true); }}>
-      {filterOperators(property).map(item => <option key={item} value={item}>{filterNames[item]}</option>)}
+      {filterOperators(property, filterContains).map(item => <option key={item} value={item}>{filterNames[item]}</option>)}
     </DatabaseSelect></label>
     {needsValue && <ValueInput key={property.id} client={client} property={property} value={value}
       onChange={next => { setValue(next); setDirty(true); }} contains={operator === 'contains'} />}
@@ -142,6 +147,7 @@ export function ViewOptions({ data, onSave }: { data: ViewData; onSave: (view: V
   const { view, database } = data;
   const [name, setName] = useState(view.name);
   const [columns, setColumns] = useState(data.columns);
+  const capabilities = useCapabilities();
   const [groupBy, setGroupBy] = useState(view.settings.groupBy ?? '');
   const [propertyId, setPropertyId] = useState(view.settings.propertyId ?? '');
   const properties = fields(database, view);
@@ -155,10 +161,10 @@ export function ViewOptions({ data, onSave }: { data: ViewData; onSave: (view: V
         {eligible.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
       </DatabaseSelect>
     </label>}
-    <label>{t('workspacePages.views.groupBy')}<DatabaseSelect value={groupBy} onChange={event => setGroupBy(event.currentTarget.value)}>
+    {capabilities.groupBy !== false && <label>{t('workspacePages.views.groupBy')}<DatabaseSelect value={groupBy} onChange={event => setGroupBy(event.currentTarget.value)}>
       <option value="">{t('workspacePages.views.noGrouping')}</option>
       {properties.map(property => <option key={property.id} value={property.id}>{property.name}</option>)}
-    </DatabaseSelect></label>
+    </DatabaseSelect></label>}
     <fieldset className="workspace-db-choice">
       <legend>{t('workspacePages.views.visibleProperties')}</legend>
       {properties.map(property => <label key={property.id} className="workspace-db-check">

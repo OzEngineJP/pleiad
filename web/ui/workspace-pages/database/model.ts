@@ -105,7 +105,7 @@ export function formulaSource(formula: Formula, properties: Property[]) {
   return write(formula.ast);
 }
 
-export function filterOperators(property: Property): FilterOperator[] {
+function operatorsOf(property: Property): FilterOperator[] {
   const type = valueType(property);
   const common: FilterOperator[] = ['eq', 'ne', 'empty', 'not_empty'];
   if (type === 'list') return property.kind === 'formula' ? ['empty', 'not_empty'] : ['contains', ...common];
@@ -113,6 +113,11 @@ export function filterOperators(property: Property): FilterOperator[] {
   if (type === 'text') return ['contains', ...common];
   if (type === 'number' || type === 'date') return [...common, 'lt', 'lte', 'gt', 'gte'];
   return common;
+}
+// containsKinds: the kinds of column a host can filter with "contains" (the host's capabilities); absent = every kind
+export function filterOperators(property: Property, containsKinds?: readonly string[]): FilterOperator[] {
+  const operators = operatorsOf(property);
+  return containsKinds && !containsKinds.includes(property.kind) ? operators.filter(item => item !== 'contains') : operators;
 }
 
 const numberFormat = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 12 });

@@ -1,6 +1,7 @@
 import { t } from '../../../i18n.mjs';
 import { useId, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
+import { kindAllowed, useCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import {
   databaseTitle, displayValue, errorMessage, formulaSource, isComputed, propertyNames, rollupNames, rowTitle, valueType,
@@ -174,6 +175,7 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   client: DatabaseClient; database: Database; property?: Property;
   width?: number; onSave: (property: Property, width?: number) => Promise<unknown>; onMove?: (direction: -1 | 1) => Promise<unknown>;
 }) {
+  const capabilities = useCapabilities();
   const [id] = useState(() => property?.id ?? crypto.randomUUID());
   const [name, setName] = useState(property?.name ?? '');
   const [size, setSize] = useState(width);
@@ -210,7 +212,8 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
     {width !== undefined && <label>{t('workspacePages.properties.columnWidth')}<DatabaseInput required type="number" min={48} max={1200}
       value={size ?? ''} onChange={event => setSize(event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} /></label>}
     {!property && <label>{t('workspacePages.properties.type')}<DatabaseSelect value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
-      {Object.entries(propertyNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      {Object.entries(propertyNames).filter(([key]) => kindAllowed(capabilities, key as PropertyKind))
+        .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </DatabaseSelect></label>}
     {(kind === 'select' || kind === 'multi_select') && <SelectOptions options={options} setOptions={setOptions} />}
     {kind === 'relation' && <>
