@@ -73,9 +73,9 @@ export function PermissionCard({ title = '', tool = '', input, inputPreview, bro
   const bodyId = useId();
   const done = settled !== undefined;
   const fold = done && !browserSite;
-  const preview = inputPreview ?? JSON.stringify(input ?? {}, null, 2);
+  const preview = (!inputLoaded ? inputPreview : undefined) ?? JSON.stringify(input ?? {}, null, 2);
   const code = <div className="code-block"><pre><code>{preview.length > 1200 && !inputLoaded ? preview.slice(0, 1200) + '\n…' : preview}</code></pre>
-    {!done && loadInput && <Button className="btn btn-quiet approval-input-load" disabled={inputLoading}
+    {!done && !inputLoaded && loadInput && <Button className="btn btn-quiet approval-input-load" disabled={inputLoading}
       onClick={() => loadInput()}>{inputLoading ? t('timeline.tool.inputLoading') : inputFailed
         ? `${t('timeline.tool.inputFailed')} · ${t('timeline.tool.inputRetry')}` : t('dialog.work.showFull')}</Button>}
   </div>;

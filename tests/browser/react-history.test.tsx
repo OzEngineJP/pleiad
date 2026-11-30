@@ -189,6 +189,19 @@ test('approval matches the old waiting and settled cards and opens by keyboard',
   expect(view.container.querySelector('.done-body')?.hasAttribute('hidden')).toBe(false);
 });
 
+test('an approval replaces its preview with the full input after a successful retry', () => {
+  const loadInput = vi.fn();
+  const props = { tool: 'Read', inputPreview: '{"path":"…"}', loadInput, decide: vi.fn() };
+  const view = render(<PermissionCard {...props} inputFailed />);
+  expect(view.container.querySelector('code')?.textContent).toBe(props.inputPreview);
+  fireEvent.click(view.getByRole('button', { name: `${t('timeline.tool.inputFailed')} · ${t('timeline.tool.inputRetry')}` }));
+  expect(loadInput).toHaveBeenCalledTimes(1);
+  const full = { path: 'D:/docs/report.txt' };
+  view.rerender(<PermissionCard {...props} input={full} inputLoaded />);
+  expect(view.container.querySelector('code')?.textContent).toBe(JSON.stringify(full, null, 2));
+  expect(view.container.querySelector('.approval-input-load')).toBeNull();
+});
+
 test('secret request matches the old form and clears it after settlement', async () => {
   const save = vi.fn(), cancel = vi.fn();
   const request = { kind: 'login', name: 'Portal', username: 'test', sites: ['example.test'] };
