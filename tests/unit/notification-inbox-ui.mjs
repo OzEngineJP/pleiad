@@ -2,11 +2,39 @@
 // 描画・キー・飛ぶ・強調は tests/browser/notification-inbox.cjs。辞書は日本語と英語の両方で、組み立てたキーがどれも訳されていることを見る。
 import { t, setLanguage } from '../../web/i18n.mjs';
 import { describeNotification, badgeState, notificationTarget } from '../../web/notification-inbox.mjs';
+import { createNotificationInbox } from '../../web/ui/data/notification-inbox.mjs';
+import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 
 export const name = 'notification-inbox-ui';
 export const title = '通知の一覧の画面: 通知の文（あなた待ち・失敗・完了・@あなた）・場所・決着・ベルの印と名前（日本語・英語）';
 
 export default async function (tt) {
+  const store = createUiStore();
+  const calls = [];
+  const items = [
+    { id: 'n2', seq: 2, kind: 'mention', unread: true, at: 2, target: { channelId: 'c1', threadId: 't1', postId: 'p1' } },
+    { id: 'n1', seq: 1, kind: 'done', unread: true, at: 1, target: { sessionId: 's1', uuid: 'm1' } },
+  ];
+  let visited;
+  const actions = createNotificationInbox({ store, openTarget: target => { visited = target; },
+    invoke: async (op, args) => {
+      calls.push({ op, args });
+      if (op === 'notifications.list') return { items, unread: 2, waiting: 0, hasMore: false };
+      return { unread: 1, waiting: 0, changed: 1 };
+    },
+  });
+  actions.show();
+  await Promise.resolve();
+  const current = () => store.getState().notificationInbox;
+  tt.ok('一覧の応答を共有ストアへ読み込む', current().open && current().unread === 2 && current().items.length === 2);
+  if (current().items[0]) actions.visit(current().items[0]);
+  tt.ok('通知を開くと一覧が閉じ、未読が 1 件下がり、元の投稿を指定する',
+    !current().open && current().unread === 1 && current().items[0]?.unread === false
+    && visited?.postId === 'p1' && visited.threadId === 't1'
+    && calls.some(call => call.op === 'notifications.markRead' && call.args.ids?.[0] === 'n2'));
+  actions.onEvent({ unread: 4, waiting: 1 });
+  tt.ok('閉じている間も通知の出来事で未読と待機件数が変わる', current().unread === 4 && current().waiting === 1);
+
   const before = (await import('../../web/i18n.mjs')).lang;
   try {
     await setLanguage('ja');
