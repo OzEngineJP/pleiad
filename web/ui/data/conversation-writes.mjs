@@ -11,6 +11,25 @@ import { t } from '../../i18n.mjs';
 const timeout = { timeoutMs: 15_000 };
 const receiptStorageKey = 'ply-message-receipts';
 
+// Changing the agent or endpoint invalidates choices made for the previous one.
+function settingsChoice(patches) {
+  const view = {};
+  for (const patch of patches) {
+    if ('backend' in patch) {
+      delete view.effort;
+      delete view.mode;
+      delete view.endpoint;
+      if (patch.backend !== view.backend) delete view.account;
+    }
+    if ('endpoint' in patch) {
+      delete view.effort;
+      view.model = '';
+    }
+    Object.assign(view, patch);
+  }
+  return view;
+}
+
 /**
  * @param {{ request: (name: string, args: object, options?: object) => Promise<any> }} transport
  * @param {{ outboxes: Map<string, any[]>, onAccepted: (sessionId: string, messages: any[]) => void }} [outbox]
@@ -168,7 +187,7 @@ export function createConversationOperations({
     if (event.type === 'outbox') {
       outboxes.set(event.sessionId, event.messages);
       publishOutbox(event.sessionId, event.messages);
-    } else if (event.type === 'nextSettings' && event.sessionId) {
+    } else if (event.type === 'nextSettings' && event.sessionId && Object.hasOwn(event, 'nextSettings')) {
       patchRow(event.sessionId, previous => nextSettingsFields(event, previous?.nextSettings));
     } else if (event.type === 'schedules') {
       scheduleRequest++;
@@ -338,9 +357,17 @@ export function createConversationOperations({
       settingsChanged('');
       return Promise.resolve();
     },
-    getBlankSettings: () => Object.assign({}, ...blankSettings),
+    getBlankSettings: () => settingsChoice(blankSettings),
     settingsSettled,
     settingsOperations: settings.operations,
+    pendingChoice(row) {
+      if (!row) return null;
+      const pending = settings.operations(row.id);
+      if (!pending.length || pending.some(({ patch }) => patch.cancel)) return null;
+      const view = settingsChoice(pending.map(({ patch }) => patch));
+      const saved = row.nextSettings?.backend ?? row.backend;
+      return view.backend !== undefined && view.backend !== saved ? { ...view, reset: true } : view;
+    },
     settingsFailure: id => settings.failures.get(id),
     discardSettingsFailure: settings.discardFailure,
     applyTurnSettingsNow: sessionId => afterSettings(args => request('applyTurnSettingsNow', args))({ sessionId }),
