@@ -10,6 +10,7 @@ import vm from "node:vm";
 import { startServer, ROOT } from "../lib/server.mjs";
 import { open, sleep } from "../lib/ws-client.mjs";
 import { HIDDEN_BOT_KINDS } from "../../core/channels/types.mjs";
+import { cutFunction } from "../lib/cut-source.mjs";
 
 export const name = "cwd-recent-places";
 export const title = "最近の場所の候補: Pleiadで使った実在フォルダーのみ・委譲やネイティブ一覧や消えた場所を除外";
@@ -18,16 +19,15 @@ const prompt = (name, args) => "ply:" + JSON.stringify({ name, arguments: args }
 
 export default async function (t) {
   // =========================================================================
-  // 1. web/client.mjs の cwdOptions() の単体テスト (vm 実行)
+  // 1. web/client-agents.mjs の cwdOptions() の単体テスト (vm 実行。入口の分割で client.mjs から移った)
   // =========================================================================
-  const clientSource = (await fs.readFile(new URL("../../web/client.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
-  const funcStart = clientSource.indexOf("function cwdOptions()");
-  if (funcStart < 0) throw new Error("client.mjs に cwdOptions が無い");
-  const funcCode = clientSource.slice(funcStart, clientSource.indexOf("\n}", funcStart) + 2);
+  const agentsSource = (await fs.readFile(new URL("../../web/client-agents.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
+  const funcCode = cutFunction(agentsSource, "cwdOptions");
+  if (!funcCode) throw new Error("client-agents.mjs に cwdOptions が無い");
 
   const state = { sessions: [] };
   const context = vm.createContext({
-    state,
+    sessions: () => state.sessions,
     relTime: (ms) => `${ms}ms ago`,
   });
   vm.runInContext(funcCode, context);

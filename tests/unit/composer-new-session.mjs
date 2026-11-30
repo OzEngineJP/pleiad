@@ -8,7 +8,6 @@
 //     承認モードでグローバルの既定は変えない。
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
-import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { cutFunction, openBridge, readWeb } from '../lib/cut-source.mjs';
@@ -34,16 +33,15 @@ import { createConversationDelivery, createConversationRequests, createConversat
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
-// client.mjs に残る関数は startWorktree だけ。中断と再開の表示（syncStopAndResume）は web/interrupt.mjs の createInterrupt の中
+// client.mjs の startWorktree は 1 行の委任。本体は side-tools/conversation-panels.mjs にある。中断と再開の表示（syncStopAndResume）は web/interrupt.mjs の createInterrupt の中
 const FUNCTIONS = ['startWorktree'];
 
 export default async function (t) {
-  const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+  const panelsSource = readWeb('ui/side-tools/conversation-panels.mjs');
   const code = FUNCTIONS.map(name => {
-    let start = source.indexOf(`function ${name}(`);
-    if (start < 0) throw new Error(`client.mjs に ${name} が無い`);
-    if (source.slice(start - 6, start) === 'async ') start -= 6;
-    return source.slice(start, source.indexOf('\n}', start) + 2);
+    const body = cutFunction(panelsSource, name);
+    if (!body) throw new Error(`conversation-panels.mjs に ${name} が無い`);
+    return body;
   }).join('\n');
   const stopAndResume = cutFunction(readWeb('interrupt.mjs'), 'syncStopAndResume');
   if (!stopAndResume) throw new Error('interrupt.mjs に syncStopAndResume が無い');

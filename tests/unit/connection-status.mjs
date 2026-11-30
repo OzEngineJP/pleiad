@@ -193,7 +193,10 @@ export default async function (t) {
     const chTag = /<button[^>]*id="chOpenSidebar"[^>]*>/.exec(html)?.[0] ?? '';
     t.ok('Channels の ≡ も同じ（data-i18n-aria-label を置かない・共通の .side-opener）', chTag && !/data-i18n-aria-label/.test(chTag) && /\bside-opener\b/.test(chTag));
     // 全部の ≡（.side-opener。会話・Channels・スレッド）に同じ名前を書く（web/open-sidebar-mark.mjs の paintOpenSidebars）
-    t.ok('起動時に件数なしの名前を書く（applyDom の直後）', /applyDom\(document\);[\s\S]{0,200}paintOpenSidebars\(\{\}, t\);/.test(client));
+    // 件数なしの名前は web/sidebar-drawer.mjs の initializeSidebarButtons が書き、client.mjs が applyDom の直後に呼ぶ
+    const drawerSource = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
+    t.ok('起動時に件数なしの名前を書く（applyDom の直後）', /applyDom\(document\);[\s\S]{0,300}initializeSidebarButtons\(\);/.test(client)
+      && /export function initializeSidebarButtons\(\)\s*\{\s*paintOpenSidebars\(\{\}, t\);/.test(drawerSource));
   }
   // ---- 共通画面枠に残る通知と操作。画面上の配置・フォーカスは sidebar-rail で確認する。
   {
@@ -224,11 +227,12 @@ export default async function (t) {
         && /openRoutines\(\)\s*\{\s*each\('openRoutines'\)\s*;?\s*\}/.test(chIndex)
         && /focusKey\(key\)/.test(side) && /'c:routines'/.test(chSide));
     t.ok('Plus の丸・名前は接続状態から設定する',
-      /getPlusStatus: \(\) => plusSettings\.status/.test(client)
+      /getPlusStatus: \(\) => ports\.plusSettings\.status/.test(drawer)
         && /function paintSideFoot\(\)\s*\{\s*const s = getPlusStatus\(\)/.test(drawer)
         && /classList\.toggle\("plus-off", off\)/.test(drawer) && /Boolean\(s\?\.signedIn && email\)/.test(drawer));
     t.ok('「ログインが要る」ときは設定に点を付ける',
-      /syncAuthDot\(\);/.test(client) && /\$\("settingsAuthDot"\)\.hidden = !need/.test(drawer)
+      /dependencies\.syncAuthDot\(\);/.test(await fs.readFile(new URL('../../web/agent-connections.mjs', import.meta.url), 'utf8'))   // 印を直す呼びは認証の描き直し（agent-connections.mjs）にある
+        && /\$\("settingsAuthDot"\)\.hidden = !need/.test(drawer)
         && /id="settingsAuthDot"/.test(appFrame));
     const ja = JSON.parse(await fs.readFile(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8'));
     const en = JSON.parse(await fs.readFile(new URL('../../web/locales/en/ui.json', import.meta.url), 'utf8'));

@@ -75,12 +75,12 @@ export default async function (t) {
   }
 
   // ---- 画面の配線
-  const client = read('web/client.mjs'), side = read('web/side.mjs');
+  const client = read('web/client.mjs'), side = read('web/side.mjs'), workStatus = read('web/work-status.mjs');   // 待ち一覧の集計は入口の分割で work-status.mjs へ移った
   const event = { type: 'questionsClosed', sessionId: 's', items: [{ id: 'q' }] };
   let accepted;
   createHistoryEvents({ closedQuestions: { accept: received => { accepted = received; } } }).applyHistoryEvent(event);
   t.ok('画面は questionsClosed を受けて、閉じた質問のカードを描く', accepted === event);
-  t.ok('画面は待ち一覧から回答待ちの会話を集め、一覧へ渡す', /card\.kind === 'question'/.test(client) && /answerWaitIds/.test(client) && /answerWaitIds/.test(side));
+  t.ok('画面は待ち一覧から回答待ちの会話を集め、一覧へ渡す', /card\.kind === 'question'/.test(workStatus) && /answerWaitIds/.test(client) && /answerWaitIds/.test(workStatus) && /answerWaitIds/.test(side));
   t.ok('一覧は回答待ちを「承認待ち」と分けて出す', /sidebar\.waitingAnswer/.test(side));
   for (const lng of ['ja', 'en']) {
     const ui = JSON.parse(read(`web/locales/${lng}/ui.json`));

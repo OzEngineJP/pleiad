@@ -80,6 +80,10 @@ export default async function (t) {
     cards: { receiveTaskSettings: () => false }, detail: { receiveChildContext: noop }, settleReceipt: noop,
     displayed: { clearShown: id => shownUpTo.delete(id), acknowledge: noop, onEvent: () => false },
     panels: { refreshContext: noop, isContextOpen: () => false, isGitOpen: () => false, gitChanged: noop },
+    // 脇の欄の出来事の口（web/ui/side-tools/conversation-panels.mjs の conversationPanels。onEvent が先頭と途中で渡す）。このテストの対象外
+    conversationPanels: { browserEvent: () => false, worktreeEvent: () => false, chromeConnectionEvent: () => false, contextEvent: () => false },
+    // 設定の出来事の口（web/ui/data/client-settings.mjs の clientSettings。設定・通知・通話・使用量の出来事を受ける）。このテストの対象外
+    clientSettings: { preferencesEvent: () => false, settingsChangeEvent: () => false, accountSettingsEvent: () => false, usageEvent: () => false },
     paintContextStrip: noop, paintCompactions: noop,
     // 安全装置のモデルの切り替えの印（client.mjs の trackSwitch・restoreSwitched）。tests/unit/model-switch.mjs が見る。このテストの対象外
     trackSwitch: noop, restoreSwitched: noop,

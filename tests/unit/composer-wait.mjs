@@ -110,20 +110,22 @@ export default function (t) {
 
   // ---------------------------------------------------------------- 配線（client.mjs・index.html・style.css・辞書）
   const client = read('web/client.mjs');
+  const writes = read('web/ui/data/conversation-writes.mjs');
+  const settings = read('web/ui/data/session-settings.mjs');
   const delivery = read('web/composer/chat-delivery.mjs');
-  const startNew = client.slice(client.indexOf('async function startNew('), client.indexOf('function branchIsFresh('));
+  const startNew = writes.slice(writes.indexOf('async function startNew('), writes.indexOf('function branchIsFresh('));
   t.ok('新しい会話: 作成後に欄を写しで上書きしない（refresh の間に書いた字が消えていた）', !/draftText/.test(startNew) && !/\$\('prompt'\)\.value = draft/.test(startNew));
   t.ok('新しい会話: select は fresh（欄に触らない）で開き、欄の字をこの会話の下書きにする', /select\(result\.sessionId, \{ fresh: true(, after: listing)? \}\)/.test(startNew) && /saveDraft\(\)/.test(startNew) && /dropBlankDraft\(\)/.test(startNew));
-  t.ok('新しい会話: 別の会話から移ったときだけ欄を空にする', /if \(source\) \{\s*draftRevision = randomId\(\);\s*\$\('prompt'\)\.value = ''/.test(startNew));
-  const select = client.slice(client.indexOf('async function select('), client.indexOf('async function paintSession('));
+  t.ok('新しい会話: 別の会話から移ったときだけ欄を空にする', /if \(source\) \{\s*ports\.draftRevision = randomId\(\);\s*\$\('prompt'\)\.value = ''/.test(startNew));
+  const select = writes.slice(writes.indexOf('async function select('), writes.indexOf('async function paintSession('));
   t.ok('会話を開く: アクセスが確定した会話は下書き入力を解く', /if \(editable\) \{\s*\$\("prompt"\)\.disabled = false;\s*if \(composerWait\.mode !== null\) composerWait\.idle\(\)/.test(select) && /composerWait\.busy\('access'\)/.test(select));
-  t.ok('会話を開く: fresh では下書きを読み直さない', /if \(!fresh\) loadDraft\(\)/.test(select));
+  t.ok('会話を開く: fresh では下書きを読み直さない', /if \(!fresh\) ports\.loadDraft\(\)/.test(select));
   t.ok('読み込みの失敗: 欄を戻して「もう一度読む」（composerWait.failed → select retry）', /composerWait\.failed\(\(\) => select\(id, \{ retry: true \}\),/.test(select));
   t.ok('初めての接続まで「接続しています…」', /composerWait\.busy\("connect"\);/.test(client)
     && /reason.*update-restart/.test(client) && /composerWait\.busy\("connect"\);[\s\S]*?connect\(\);/.test(client));
   t.ok('作成中の送信は入力欄で待たせず、吹き出しを出して作る（composerWait.queue は無い）', !/composerWait\.queue\(/.test(delivery) && /ports\.creatingSession \?\? ports\.startNew\(\)/.test(delivery));
-  t.ok('設定を保存できなかった会話は送らず、理由の一行へフォーカス（composerWait.hold・point）', /composerWait\.hold\(/.test(client) && /if \(ports\.composerWait\.held\) \{ ports\.composerWait\.point\(\); return; \}/.test(delivery));
-  const hold = client.slice(client.indexOf('function syncSettingsHold('), client.indexOf('function paintSettingsNotice('));
+  t.ok('設定を保存できなかった会話は送らず、理由の一行へフォーカス（composerWait.hold・point）', /composerWait\.hold\(/.test(settings) && /if \(ports\.composerWait\.held\) \{ ports\.composerWait\.point\(\); return; \}/.test(delivery));
+  const hold = settings.slice(settings.indexOf('function syncSettingsHold('), settings.indexOf('function paintSettingsNotice('));
   t.ok('「再試行」: また失敗したら出し直した一行の先頭のボタンへ、通ったら入力欄へ（押したボタンが消えて body に落ちていた）',
     /const retry = \(\) => \{\s*drop\(\);/.test(hold) && /Promise\.resolve\(work\)\.then\(\(\) => \{ if \(state.current === id && lost\(\)\) \$\("prompt"\)\.focus\(\); \}, \(\) => \{ if \(state.current === id && lost\(\) && !composerWait\.focusAction\(\)\) \$\("prompt"\)\.focus\(\); \}\)/.test(hold)
       && /onClick: retry/.test(hold));

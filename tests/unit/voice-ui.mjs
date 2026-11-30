@@ -406,7 +406,7 @@ export default async function (t) {
     t.ok('状態の一行: × に名前（閉じる。aria-label と title）が付く', /vc-nx.*title=\{labels\.close\} aria-label=\{labels\.close\}/.test(controls) && /voice\.note\.close/.test(index));
     t.ok('配線: 通話を終えたら聞き取れなかった行・読み上げの失敗を消し、次の通話を始めたら状態の一行を消す', /r\.board\.callEnded\(\)/.test(index) && /r\.board\.callStarted\(\)/.test(index));
     t.ok('配線: 次に話し始めた（聞き取り中・吹き出しが出た）で畳み、何か聞き取れたら回数を戻し、次の発言を送ったら読み上げの失敗を消す', /board\.speaking\(\)/.test(index) && /board\.heard\(\)/.test(index) && /board\.turnSent\(\)/.test(index));
-    t.ok('配線: 終わった理由は通話が終わったあとも見張る（別の会話へ移ったら消える）。設定が変わったら（refresh の changed）キー・上限の一行が消える', /function syncWatch/.test(index) && /board\.watch\(/.test(index) && /fixed\('fixed-settings'\)/.test(index) && /voiceUi\.refresh\(\{ changed: true \}\)/.test(read('web/client.mjs')));
+    t.ok('配線: 終わった理由は通話が終わったあとも見張る（別の会話へ移ったら消える）。設定が変わったら（refresh の changed）キー・上限の一行が消える', /function syncWatch/.test(index) && /board\.watch\(/.test(index) && /fixed\('fixed-settings'\)/.test(index) && /voiceUi\.refresh\(\{ changed: true \}\)/.test(read('web/ui/data/client-settings.mjs')));   // 設定・通話の出来事の受け口は入口の分割で client-settings.mjs へ移った
     t.ok('動き: 行の出入りは 240ms（--dur）、状態の一行は出る 180ms・畳む 240ms。動きを減らす設定では瞬時（JS の reduced と CSS の両方）', /vc-ghost\.in\{animation:vc-ghost-in var\(--dur\)/.test(css) && /\.vc-notew\.on\{[^}]*grid-template-rows:1fr/.test(css) && /opacity 180ms/.test(css) && /vc-ghost\.out\{[^}]*height var\(--dur\)/.test(css) && /reduced\(\)\) \{ r\.remove\(\)/.test(view));
   }
 
