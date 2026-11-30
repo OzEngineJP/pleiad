@@ -82,6 +82,28 @@ export function createConversationWrites(transport, outbox) {
   };
 }
 
+/** Host requests shared by the conversation controller and its callers. */
+export function createConversationRequests(request) {
+  return {
+    attachments: createAttachmentOperations(request),
+    listMessages: sessionId => request('listMessages', { sessionId }),
+    loadSession: sessionId => request('loadSession', { sessionId }),
+    messageAction: (sessionId, messageId, action) => request('messageAction', { sessionId, messageId, action }),
+    sentMessages: ({ sessionId, shell } = {}) => request('invoke', { op: 'sessions.sentMessages', args: {
+      ...(sessionId ? { sessionId } : {}), ...(shell ? { shell: true } : {}),
+    } }),
+    sendMessage: (args, options) => request('sendMessage', args, options),
+    accept: args => requestConversationMessage(request, args),
+    saveDraft: args => request('saveDraft', args),
+    applyTurnSettingsNow: args => request('applyTurnSettingsNow', args),
+    runShell: args => request('runShell', args),
+    backends: () => request('backends'),
+    slashSkills: cwd => request('slashSkills', { cwd: cwd || undefined }),
+    abort: sessionId => request('abort', { sessionId }),
+    draftReview: args => request('newSession', args),
+  };
+}
+
 /**
  * Chats operations shared by the main input and the child input. The host
  * transport, history surface, and consumers of row changes are attached at startup.
@@ -102,9 +124,9 @@ export function createConversationOperations({
   const invoke = (op, args = {}) => request('invoke', { op, args });
   let disposed = false;
   const reads = sessionStore ?? createSessionStore({ cmd: request, browserEmbedded, queryClient });
-  const attachments = createAttachmentOperations(request);
+  const commands = createConversationRequests(request);
   const drafts = createConversationDrafts({
-    request: args => request('saveDraft', args), storage, randomId,
+    request: commands.saveDraft, storage, randomId,
     changed: (...args) => { if (!disposed) draftChanged(...args); }, generation, notConnected,
   });
   const settings = createSessionSettings({
@@ -164,7 +186,7 @@ export function createConversationOperations({
   async function refreshOutbox(id) {
     const before = outboxes.get(id);
     const opened = generation();
-    const messages = await request('listMessages', { sessionId: id });
+    const messages = await commands.listMessages(id);
     if (disposed || generation() !== opened || outboxes.get(id) !== before) return outboxes.get(id) ?? [];
     outboxes.set(id, messages);
     publishOutbox(id, messages);
@@ -298,7 +320,7 @@ export function createConversationOperations({
     return acceptAfterSettings(args);
   };
   const scheduleSend = afterSettings(args => invoke('sessions.scheduleSend', args));
-  const loadSession = sessionId => request('loadSession', { sessionId });
+  const { loadSession } = commands;
   const cancelSchedule = id => invoke('sessions.cancelSchedule', { id });
   const sendPorts = { accept, scheduleSend, randomId, receipts, saveReceipts, refreshOutbox, sending, local, settle: settleReceipt };
   const rememberDraft = (id, value, options) => {
@@ -370,7 +392,7 @@ export function createConversationOperations({
     },
     settingsFailure: id => settings.failures.get(id),
     discardSettingsFailure: settings.discardFailure,
-    applyTurnSettingsNow: sessionId => afterSettings(args => request('applyTurnSettingsNow', args))({ sessionId }),
+    applyTurnSettingsNow: sessionId => afterSettings(commands.applyTurnSettingsNow)({ sessionId }),
     accept,
     async resend(args, { beforeMessageId, stopRunning, rewindApplied } = {}) {
       if (!beforeMessageId) return accept(args);
@@ -426,26 +448,24 @@ export function createConversationOperations({
       })().finally(() => { reviewDrafting = undefined; });
       return reviewDrafting;
     },
-    sentMessages: ({ sessionId, shell } = {}) => invoke('sessions.sentMessages', {
-      ...(sessionId ? { sessionId } : {}), ...(shell ? { shell: true } : {}),
-    }),
-    runShell: afterSettings(args => request('runShell', args)),
+    sentMessages: commands.sentMessages,
+    runShell: afterSettings(commands.runShell),
     fork: afterSettings(args => request('fork', args)),
-    abort: sessionId => request('abort', { sessionId }),
+    abort: commands.abort,
     compact,
-    backends: () => request('backends'),
+    backends: commands.backends,
     listFolders: reads.listFolders,
     vocabulary: reads.vocab,
     efforts: reads.efforts,
     refreshVocabulary: reads.refreshVocab,
     invalidateVocabulary: reads.invalidateVocab,
-    slashSkills: cwd => request('slashSkills', { cwd: cwd || undefined }),
+    slashSkills: commands.slashSkills,
     async scheduleEnvironment(hostZone) {
       const status = await request('remoteStatus').catch(() => null);
       const resident = status?.resident;
       return { persistent: !resident?.available || Boolean(status?.enabled && resident.keepRunning), hostZone };
     },
-    attachments,
+    attachments: commands.attachments,
     dispose() {
       if (disposed) return;
       disposed = true;

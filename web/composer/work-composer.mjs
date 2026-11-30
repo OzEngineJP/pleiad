@@ -39,6 +39,8 @@ export function mountChildComposer(operations, view) {
     submitting: operations.submitting,
     settled: operations.settingsSettled,
     listFolders: operations.listFolders,
+    slashSkills: operations.slashSkills,
+    editQueued: operations.editQueued,
     outbox: {
       schedules: operations.getSchedules,
       cancelSchedule: operations.cancelSchedule,
@@ -51,14 +53,15 @@ export function mountChildComposer(operations, view) {
 /**
  * @param {object} h 呼び出し側（web/client.mjs）が渡す持ち分
  * @param {HTMLElement} h.slot 入力欄を置く場所（#workComposerSlot）
- * @param {(command: string, args?: object) => Promise<any>} h.cmd
+ * @param {(cwd: string) => Promise<any>} h.slashSkills
+ * @param {(sessionId: string, messageId: string) => Promise<any>} h.editQueued
  * @param {{ get: (id: string) => object|undefined, set: (id: string, value: object) => Promise<void> }} h.drafts 会話ごとの下書き（メインと同じ入れ物）
- * @param {object} h.attachHost 添付が使うホスト（cmd・whenOnline・openImage・filePreview）
+ * @param {object} h.attachHost 添付が使うホスト（operations・whenOnline・openImage・filePreview）
  * @param {(owner: string, item: object) => Promise<void>} h.adopt 送っている間に別の子へ移った添付を、持ち主の下書きへ積む
  * @param {(text: string) => void} h.notify
  * @param {(childId: string) => string} h.agentLang 添付の印を書く言語
  * @param {{ attachedKey: (p: string) => string, attachmentLine: (lang: string, p: string) => string }} h.format
- * @param {object} h.send メインと同じ送る核の道具（cmd・limitOp・randomId・receipts・saveReceipts・refreshOutbox）と、
+ * @param {object} h.send メインと同じ送る核の道具（accept・limitOp・randomId・receipts・saveReceipts・refreshOutbox）と、
  *   送りかけの吹き出しの持ち分（sending: 応答を待つ messageId の集合・local: 送れなかった姿・shown(id): その子の会話の面があるか・
  *   paintRow(id, retry): 吹き出しを描く・settle(messageId): 受け取りを片付ける）
  * @param {Set<string>} h.submitting 送っている途中の会話（メインと共有。二重に送らない）
@@ -267,7 +270,7 @@ export function createWorkComposer(h) {
     cwd: () => (childId ? h.cwdOf(childId) : ''),
     canCompact: () => false,
     compactNote: () => (childId ? h.compactNote(childId) : ''),
-    load: operations?.slashSkills ?? (cwd => h.cmd('slashSkills', { cwd: cwd || undefined })),
+    load: h.slashSkills,
     off: () => c.editor.inCode(),
   });
 
@@ -277,7 +280,7 @@ export function createWorkComposer(h) {
     button: els.attach, id: 'wkAttachPop', anchor: els.cwdPop,
     sources: () => ({ folder: false }), upload: null,
     pickFiles: () => { if (childId) els.fileIn.click(); },
-    recent: () => [], cmd: h.cmd, listFiles: operations?.attachments.listFiles,
+    recent: () => [], listFiles: h.attachHost.operations.listFiles,
     hostName: h.hostName, startDir: () => (childId ? h.cwdOf(childId) : ''),
     attachHost: (files) => { if (childId) att.attachHost(files); },
   });
@@ -343,8 +346,7 @@ export function createWorkComposer(h) {
   /** 吹き出しの［編集］: 送信待ちを取り下げ、本文と添付を入力欄へ戻す（予定の［編集］と同じ形）。item は { id, status, args: { prompt, attachments } } */
   async function editQueued(item) {
     const id = childId;
-    if (operations) await operations.editQueued(id, item.id);
-    else await h.cmd('messageAction', { sessionId: id, messageId: item.id, action: 'cancel' });
+    await h.editQueued(id, item.id);
     if (childId !== id) return;
     const list = item.args?.attachments ?? [];
     restoreText(withoutTailMarks(item.args?.prompt ?? '', list, id), list.map((a) => ({ path: a.path, name: a.name, kind: 'file', mime: a.mime ?? '', from: 'host' })));
