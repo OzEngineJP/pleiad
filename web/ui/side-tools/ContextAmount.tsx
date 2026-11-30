@@ -1,13 +1,14 @@
 import { instructionAmount } from '../../instruction-amount.mjs';
-import { Button } from '../components/Button';
-import { RunArc } from '../history/ConversationHeader';
+import { ContextFindings, ContextReview, ContextState, type ContextFindingsModel, type ContextReviewModel, type ContextStatus } from './ContextFindings';
 import './context-amount.css';
 
 export type ContextAmountProps = {
   amount: ReturnType<typeof instructionAmount>;
   estimated: boolean;
   unknown: boolean;
-  status: { text: string; pending?: boolean; error?: boolean; retry?: () => void } | null;
+  status: ContextStatus | null;
+  findings?: ContextFindingsModel;
+  review?: ContextReviewModel | null;
   parts: { id: string; tokens: number }[] | null;
   expanded: boolean;
   onExpand: (open: boolean) => void;
@@ -15,7 +16,7 @@ export type ContextAmountProps = {
   number: (value: number, options?: Intl.NumberFormatOptions) => string;
 };
 
-export function ContextAmount({ amount, estimated, unknown, status, parts, expanded, onExpand, translate: t, number: n }: ContextAmountProps) {
+export function ContextAmount({ amount, estimated, unknown, status, findings, review, parts, expanded, onExpand, translate: t, number: n }: ContextAmountProps) {
   const { total, scale, budget, own, user, dir, ply, ratio } = amount;
   const pct = (value: number) => `${(scale ? value / scale * 100 : 0).toFixed(2)}%`;
   const budgetPosition = scale ? budget / scale * 100 : 100;
@@ -30,12 +31,7 @@ export function ContextAmount({ amount, estimated, unknown, status, parts, expan
       {estimated && <span className="scx-est" title={estimatedNote}>{t('sessionContext.amount.estimated')}</span>}
       <span className="scx-total">{about(total)}</span>
     </div>
-    {status ? <div className="scx-state" role="status">
-      {status.pending ? <span className="run" aria-hidden="true"><RunArc /></span>
-        : status.error ? <span className="scx-state-mark" aria-hidden="true">!</span> : null}
-      <span>{status.text}</span>
-      {status.retry && <Button className="btn btn-quiet" onClick={status.retry}>{t('sessionContext.state.retry')}</Button>}
-    </div> : estimated && <p className="cx-sub">{estimatedNote}</p>}
+    {status ? <ContextState status={status} translate={t} /> : estimated && <p className="cx-sub">{estimatedNote}</p>}
     <div className="scx-meter" role="img" aria-label={t('sessionContext.amount.aria', {
       total: n(total), user: n(user), dir: n(dir), ply: n(ply), own: n(own), budget: n(budget),
     })}>
@@ -63,5 +59,7 @@ export function ContextAmount({ amount, estimated, unknown, status, parts, expan
         <span className="w">{t('sessionContext.amount.overDetail', { own: n(own), budget: n(budget) })}</span>
       </span>
     </p>}
+    {findings && <ContextFindings model={findings} translate={t} number={n} />}
+    {review && <ContextReview model={review} translate={t} />}
   </>;
 }

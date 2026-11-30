@@ -105,7 +105,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   let plyOpen = false;          // 指示の量の面の「Pleiad が足す分」を開いているか
   const findingsCache = new Map(); // 会話|場所|エージェント -> contextFindings の結果（結果と取得状態）。パネルを開くたびに計算し直す
   let issuesOpen = true;        // 「気になる所」を開いているか（最初は開く）
-  let reviewing = false, reviewError = ''; // 「見直しを頼む」で会話を作っている途中か（二度押しで 2 つ作らない）・作れなかった理由
+  let reviewing = null, reviewError = ''; // 「見直しを頼む」で会話を作っている途中か（二度押しで 2 つ作らない）・作れなかった理由
   let diff = null, diffOpen = false, busy = false, notice = '';
   let diffPending = null, refreshPending = null;
   let refreshLoadingVisible = false;
@@ -180,7 +180,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (session()?.id !== shownFor) {
       disposeChanges();
       shownFor = session()?.id ?? null;
-      diff = null; diffOpen = false; notice = ''; reviewError = ''; busy = false; refreshLoadingVisible = false;
+      diff = null; diffOpen = false; notice = ''; reviewing = null; reviewError = ''; busy = false; refreshLoadingVisible = false;
       diffPending = null; refreshPending = null;
       logins.clear(); removedPending.clear(); choiceOpen.clear();
     }
@@ -282,8 +282,10 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const a = instructionAmount({ rows, parts: parts ?? [], budget: budget() });
     const k = el('section', 'scx-kind scx-amount');
     k.setAttribute('aria-labelledby', 'scxAmountTitle');
+    const found = findingsOf(data);
     const props = {
       amount: a, estimated, unknown, parts, status: native ? nativeStatusInfo(native) : null,
+      findings: findingsModel(found), review: askReview && rows.length ? reviewModel({ rows, amount: a, found, cwd: cwdOf(data) }) : null,
       expanded: plyOpen, onExpand: open => { plyOpen = open; }, translate: t, number: (value, options) => fmt.number(value, options),
     };
     if (amountContent) amountContent.view.update(props);
@@ -292,29 +294,29 @@ export function setupSessionContext({ operations, preview, session, info, refres
       amountContent = { host, view: mountAmount(host, props) };
     }
     k.append(amountContent.host);
-    const found = findingsOf(data);
-    k.append(issuesFace(found));
-    if (askReview && rows.length) k.append(reviewActs({ rows, amount: a, found, cwd: cwdOf(data) }));
     return k;
   }
 
   // ---------------------------------------------------------------- 見直しを頼む（ADR 0056「③ 見直しを頼む」）
   // 目安を超えたか気になる所があれば主要操作、どちらも無ければ控えめ。押すと同じ作業場所に未送信の新しい会話を作り、
   // 入力欄に依頼文の下書き（web/context-review.mjs）を入れて開く。自動では送らない
-  function reviewActs({ rows, amount, found, cwd }) {
-    const acts = el('div', 'scx-acts');
-    const ask = button(t('sessionContext.review.ask'), reviewUrged(amount, found.value) ? 'btn btn-primary' : 'btn', async () => {
-      if (reviewing) return;
-      reviewing = true; reviewError = ''; ask.disabled = true;
-      try { await askReview({ cwd, text: reviewDraft({ rows, amount, findings: found.value }) }); }
-      catch (e) { reviewError = t('sessionContext.review.failed', { error: e?.message ?? String(e) }); }
-      finally { reviewing = false; refresh(); }
-    });
-    // 気になる所を計算している間は押せない（下書きに見つかった所が入らないため）
-    ask.disabled = reviewing || found.pending || found.error || !found.value;
-    acts.append(ask, el('span', 'cx-sub', t('sessionContext.review.note')));
-    if (reviewError) { const err = el('p', 'cx-sub scx-err', reviewError); err.setAttribute('role', 'alert'); acts.append(err); }
-    return acts;
+  function reviewModel({ rows, amount, found, cwd }) {
+    const id = shownFor;
+    const disabled = Boolean(reviewing || found.pending || found.error || !found.value);
+    return {
+      urged: reviewUrged(amount, found.value), disabled, error: reviewError,
+      async request() {
+        if (disabled || reviewing || session()?.id !== id) return;
+        const pending = Symbol();
+        reviewing = pending; reviewError = ''; refresh();
+        try { await askReview({ cwd, text: reviewDraft({ rows, amount, findings: found.value }) }); }
+        catch (e) {
+          if (reviewing === pending && session()?.id === id) reviewError = t('sessionContext.review.failed', { error: e?.message ?? String(e) });
+        } finally {
+          if (reviewing === pending) { reviewing = null; refresh(); }
+        }
+      },
+    };
   }
 
   // ---------------------------------------------------------------- 気になる所（ADR 0056「② 気になる所を知らせる」）
@@ -325,76 +327,25 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const key = `${id}|${where}|${agent}`;
     return readPart(findingsCache, key, operations.findings, { sessionId: id, cwd: where, backend: agent });
   }
-  /** 件数付きで開閉する区画。重複は 2 か所を上下に並べて共通の部分を太字に、無いパスはどのファイルのどのパスか。各側に「開く」（その行へ） */
-  function issuesFace(part) {
+  function findingsModel(part) {
     const found = part.value;
-    const count = findingCount(found);
-    const box = el('div', 'scx-issues');
-    if (part.pending || part.error || !found || !count) {
-      if (!found || !count) box.append(el('span', 'scx-issues-title', t('sessionContext.findings.title')));
-      if (part.error) box.append(stateLine(t('sessionContext.state.findingsError'), { error: true, retry: () => retryPart(part) }));
-      else if (part.pending) box.append(stateLine(t(found ? 'sessionContext.state.findingsRefreshing' : 'sessionContext.state.checking'), { pending: true }));
-      else if (!found) box.append(stateLine(t('sessionContext.state.unknown')));
-      else {
-        box.replaceChildren();
-        const check = el('span', 'scx-state-mark', '✓'); check.setAttribute('aria-hidden', 'true');
-        box.append(check, el('span', null, t('sessionContext.state.noFindings')));
-      }
-      if (!count) {
-        if (found && (part.pending || part.error)) {
-          const result = el('p', 'scx-empty-result');
-          const check = el('span', 'scx-state-mark', '✓'); check.setAttribute('aria-hidden', 'true');
-          result.append(check, el('span', null, t('sessionContext.state.noFindings'))); box.append(result);
-        }
-        return box;
-      }
-    }
-    const d = el('details', 'scx-issues');
-    d.open = issuesOpen;
-    d.addEventListener('toggle', () => { issuesOpen = d.open; });
-    const summary = el('summary', null, t('sessionContext.findings.title'));
-    summary.append(el('span', 'scx-n', fmt.number(count)));
-    d.append(summary);
+    let status = null;
+    if (part.error) status = { text: t('sessionContext.state.findingsError'), error: true, retry: () => retryPart(part) };
+    else if (part.pending) status = { text: t(found ? 'sessionContext.state.findingsRefreshing' : 'sessionContext.state.checking'), pending: true };
+    else if (!found) status = { text: t('sessionContext.state.unknown') };
     const where = side => {
-      const row = el('div', 'scx-where');
       const scope = side.root ? 'extra' : side.scope === 'user' ? 'user' : 'dir';
-      const go = button(t('sessionContext.findings.open'), 'btn', () => preview.open({ path: side.path, line: side.line ?? null }, go));
-      go.setAttribute('aria-label', t('sessionContext.findings.openAria', { name: base(side.path), line: side.line }));
-      const p = el('span', 'cx-path', shortPath(side.path));
-      p.title = side.path;
-      row.append(el('span', 'sc', t(`sessionContext.findings.scope.${scope}`)), p, go);
-      return row;
+      return { path: side.path, line: side.line, displayPath: shortPath(side.path), scope: t(`sessionContext.findings.scope.${scope}`),
+        label: t('sessionContext.findings.openAria', { name: base(side.path), line: side.line }) };
     };
-    const head = (label, rest) => {
-      const h = el('p', 'scx-ih');
-      h.append(el('span', 'scx-ik', label), rest);
-      return h;
+    return {
+      known: Boolean(found), count: findingCount(found), more: (found?.more?.duplicates ?? 0) + (found?.more?.missing ?? 0), status,
+      duplicates: (found?.duplicates ?? []).map(item => item.sides.map(side => ({ ...where(side), segments: side.segments }))),
+      missing: (found?.missing ?? []).map(item => ({ ...where(item), target: item.target,
+        hint: t(item.from === 'folder' ? 'sessionContext.findings.missingFolder' : 'sessionContext.findings.missingRepo') })),
+      expanded: issuesOpen, onExpand: open => { issuesOpen = open; },
+      onOpen: (path, line, element) => preview.open({ path, line }, element),
     };
-    for (const item of found.duplicates) {
-      const box = el('div', 'scx-issue');
-      box.append(head(t('sessionContext.findings.duplicate'), el('span', null, t('sessionContext.findings.duplicateNote'))));
-      item.sides.forEach((side, i) => {
-        if (i) { const vs = el('span', 'scx-vs', '＝'); vs.setAttribute('aria-hidden', 'true'); box.append(vs); }
-        const quote = el('p', 'scx-quote');
-        for (const seg of side.segments) quote.append(seg.common ? el('b', null, seg.text) : document.createTextNode(seg.text));
-        const s = el('div', 'scx-side');
-        s.append(where(side), quote);
-        box.append(s);
-      });
-      d.append(box);
-    }
-    for (const item of found.missing) {
-      const box = el('div', 'scx-issue');
-      box.append(head(t('sessionContext.findings.missing'), el('code', null, item.target)));
-      const s = el('div', 'scx-side');
-      s.append(where(item), el('p', 'scx-quote', item.from === 'folder' ? t('sessionContext.findings.missingFolder') : t('sessionContext.findings.missingRepo')));
-      box.append(s);
-      d.append(box);
-    }
-    const more = (found.more?.duplicates ?? 0) + (found.more?.missing ?? 0);
-    if (more) d.append(el('p', 'cx-sub scx-more', t('sessionContext.findings.more', { count: more })));
-    if (part.pending || part.error) { box.append(d); return box; }
-    return d;
   }
 
   // ---------------------------------------------------------------- 作業場所の面

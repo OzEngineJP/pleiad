@@ -61,6 +61,27 @@ test('the context budget measures the user instructions and the details show the
   expect(retry).toHaveBeenCalledOnce();
 });
 
+test('context findings retain their results on refresh and open the matching line', () => {
+  const onOpen = vi.fn();
+  const request = vi.fn();
+  const retry = vi.fn();
+  const { container } = render(<ContextAmount amount={instructionAmount({ rows: [], parts: [], budget: 400 })}
+    estimated={false} unknown={false} status={null} parts={[]} expanded={false} onExpand={() => {}} translate={key => key} number={String}
+    findings={{ known: true, count: 1, more: 0, status: { text: 'Offline', error: true, retry }, duplicates: [], expanded: true, onExpand: () => {}, onOpen,
+      missing: [{ path: '/instructions.md', displayPath: '/instructions.md', label: 'Open instructions on line 8', scope: 'Folder', line: 8, target: 'missing.txt', hint: 'Missing file' }] }}
+    review={{ urged: true, disabled: true, error: 'Request failed', request }} />);
+  expect(container.querySelector('details.scx-issues')?.hasAttribute('open')).toBe(true);
+  expect(screen.getByText('missing.txt')).toBeTruthy();
+  const open = screen.getByRole('button', { name: 'Open instructions on line 8' });
+  fireEvent.click(open);
+  expect(onOpen).toHaveBeenCalledWith('/instructions.md', 8, open);
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.state.retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+  expect(screen.getByRole('alert').textContent).toBe('Request failed');
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.review.ask' }));
+  expect(request).not.toHaveBeenCalled();
+});
+
 test('a file tree menu click does not activate the native tree row', () => {
   const row = document.createElement('div');
   const onMenu = vi.fn();
