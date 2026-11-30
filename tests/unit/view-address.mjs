@@ -95,4 +95,6 @@ export default async function (t) {
   location.hash = '#pleiad/settings/setup';
   routed.note({ sessionId: 'behind-settings' });
   t.ok('共通画面枠の設定の経路を会話の状態変化で上書きしない', location.hash === '#pleiad/settings/setup' && entries.length === 1);
+  const settingsBoot = createViewAddress({ storage: previousStorage, location, history });
+  t.ok('共通画面枠の設定を開くときは、以前の会話を復元しない', settingsBoot.start() === null);
 }

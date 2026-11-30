@@ -83,7 +83,7 @@ import { setupSlashSkills } from "./slash-skills.mjs";
 import { createMarkdownEditor } from "./md-editor.mjs";
 import { attachedImageSrc } from "./composer/attachments.mjs";
 import { createComposer, composerEls, rememberComposerTemplate } from "./composer/composer.mjs";
-import { channelNoticeAddress, channelNoticeId, createViewAddress, storedSession } from "./view-address.mjs";
+import { channelNoticeAddress, channelNoticeId, createViewAddress } from "./view-address.mjs";
 import { createChannelActions } from "./ui/data/channel-actions.mjs";
 import { childRoute, restoredSession, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
@@ -10194,7 +10194,7 @@ function selectedMode(s, bid, modes, chosen = null) {
   return mode in modes ? mode : "default" in modes ? "default" : Object.keys(modes)[0] ?? "";
 }
 // 前に開いていた会話の題を覚えておき、殻（スマホのアプリ）では接続を待つ間も、その題と骨組みを出す（「新しいセッション」を見せない）。
-// 会話が読めるまでの間だけ持つ（paintSession・startNew で外す）。覚えは会話ごとの題で、localStorage の現在の会話と同じ生き方
+// 会話が読めるまでの間だけ持つ（paintSession・startNew で外す）。復元する会話に対応する題だけを出す。
 const BOOT_TITLE_KEY = "agent-host-current-title";
 /** モバイル版の殻の中か（デスクトップ版のリモートの窓も plyRemote を持つので、殻の印まで見る） */
 const inMobileShell = () => remoteInfo(window.plyRemote)?.shell === "mobile";
@@ -10207,7 +10207,7 @@ function rememberTitle(id, title) {
 }
 function readBootTitle() {
   try {
-    const saved = localStorage.getItem("agent-host-current");
+    const saved = viewAddress.initialTab === 'chats' ? viewAddress.initialAddress?.sessionId : null;
     const rec = JSON.parse(localStorage.getItem(BOOT_TITLE_KEY) ?? "null");
     return saved && rec?.id === saved && typeof rec.title === "string" && rec.title ? { id: saved, title: rec.title } : null;
   } catch { return null; }
@@ -10544,7 +10544,6 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
     state.rebuilds = []; state.rebuildPhase = null; state.closedQuestions = [];
     paintContextStrip();
-    try { localStorage.setItem("agent-host-current", id); } catch {}
     if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
     state.loadingSession = id;
     syncWorkEntry();
@@ -10793,7 +10792,6 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
   paintOutbox();
   refreshOutbox(id).catch(() => {});
-  try { localStorage.setItem("agent-host-current", id); } catch {}
   if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
   state.awaitingSession = false;
   state.submitting = false;
@@ -11455,7 +11453,7 @@ function onHostMessage(m) {
       // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
       const wanted = mobileNotify.takeOpenRequest();
       const initial = viewAddress.start(wanted);
-      const restore = viewAddress.initialTab === 'channels' ? null : initial ? initial.sessionId : state.current ?? storedSession(localStorage);
+      const restore = viewAddress.initialTab === 'channels' ? null : initial ? initial.sessionId : state.current;
       const restored = restore && restoredSession(restore, state.sessions);
       const notification = openGate.checkpoint();
       async function openWanted() {

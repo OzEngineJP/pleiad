@@ -112,19 +112,16 @@ function addressHash(address) {
   return FRAME_PREFIX + parts.map(encodeURIComponent).join('/');
 }
 
-export function storedSession(storage) {
-  try { return storage.getItem(LEGACY_SESSION_KEY); } catch { return null; }
-}
-
 export function createViewAddress({ storage, openSession, openChannels, location, history }) {
   let current = null;
   let initialPending = true;
   const route = addressFromHash(location.hash);
   const savedAddress = readAddress(storage);
-  const initialAddress = route ?? savedAddress;
+  const hasFrameUrl = location.hash.startsWith(FRAME_PREFIX);
+  const initialAddress = route ?? (hasFrameUrl ? null : savedAddress);
   let initialTab = 'chats';
   if (route) initialTab = addressHash(route).startsWith(FRAME_PREFIX + 'chats') ? 'chats' : 'channels';
-  else {
+  else if (!hasFrameUrl) {
     try { if (storage.getItem('agent-host-side-tab') === 'channels') initialTab = 'channels'; }
     catch { /* 開いていた面を確認できなければチャットから始める。 */ }
   }
