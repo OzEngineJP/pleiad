@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
 import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
-import { diffHTML } from '../../web/git-diff.mjs';
+import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(cleanup);
@@ -32,10 +32,42 @@ test('opens hidden Git lines and reports a failed diff', () => {
   const diff = { after: ['context', 'new'], hunks: [
     { oldStart: 2, newStart: 2, oldCount: 1, newCount: 1, lines: [{ t: '-', s: 'old' }, { t: '+', s: 'new' }] },
   ] };
-  const view = render(<GitDiffContent diff={diff} formatDiff={diffHTML} />);
+  const view = render(<GitDiffContent diff={diff} />);
   fireEvent.click(screen.getByRole('button'));
   expect(screen.getByText('context')).toBeTruthy();
-  view.rerender(<GitDiffContent diff={diff} failed formatDiff={diffHTML} />);
+  view.rerender(<GitDiffContent diff={diff} failed />);
   expect(screen.queryByText('new')).toBeNull();
   expect(screen.getByRole('alert')).toBeTruthy();
+});
+
+test('the enlarged image exposes the existing file actions', async () => {
+  const { showModal, close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const callbacks = { onClose: vi.fn(), copyPath: vi.fn(), openPreview: vi.fn(), reveal: vi.fn(), openDefault: vi.fn(), download: vi.fn() };
+  try {
+    const view = render(<ImageLightbox src="data:image/png;base64," caption="figure.png" path="/work/figure.png"
+      translate={key => key} defaultAppAllowed={async () => true} {...callbacks} />);
+    const dialog = screen.getByRole('dialog', { name: 'figure.png' });
+    expect(screen.getByRole('img', { name: 'figure.png' })).toBeTruthy();
+    const copy = screen.getByRole('button', { name: 'files.menu.copyPath' });
+    fireEvent.click(copy);
+    expect(callbacks.copyPath).toHaveBeenCalledWith(copy);
+    fireEvent.click(screen.getByRole('button', { name: 'files.menu.revealFile' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'files.menu.openDefault' }));
+    fireEvent.click(screen.getByRole('button', { name: 'files.menu.save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'files.menu.openInPreview' }));
+    expect(callbacks.reveal).toHaveBeenCalledOnce();
+    expect(callbacks.openDefault).toHaveBeenCalledOnce();
+    expect(callbacks.download).toHaveBeenCalledOnce();
+    expect(callbacks.openPreview).toHaveBeenCalledOnce();
+    expect(callbacks.onClose).toHaveBeenCalledOnce();
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(callbacks.onClose).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    cleanup();
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = close;
+  }
 });

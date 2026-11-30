@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountChromeSurface } from './generated/react.mjs';
+import { createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -8863,7 +8863,7 @@ const tabHolderStore = createTabHolderStore();
 const deviceOperating = new Set();
 const sideTools = createSideToolOperations({ request: (command, args, options) =>
   slowClient.track(command, args ?? {}, transport.request(command, args, options)), deviceOperating });
-const loadBrowserUnify = () => (browserUnifyLoad ??= import("./browser-unify.mjs").then((m) => (browserUnifyUi = m.createBrowserUnify({ operations: sideTools.browser, state, chrome:() => chromePanel, showMenu, notify, preview:filePreview,
+const loadBrowserUnify = () => (browserUnifyLoad ??= import("./browser-unify.mjs").then((m) => (browserUnifyUi = m.createBrowserUnify({ operations: sideTools.browser, mountBrowserOverview, mountDownloadRows, state, chrome:() => chromePanel, showMenu, notify, preview:filePreview,
   controlStore:chromeControlStore, holderStore:tabHolderStore, agentName:id => chromeAgentName(id), onPageRequest:handlePageRequest,
   // 上の列: 窓の表・窓のある子の一覧・依頼待ち・この端末が端末で操作しているか（inapp-browser.md「見るウィンドウを選ぶ」）
   windows:chromeWindows, conversations:() => chromeWindowRows, waiting:handoffWaiting, deviceOperating:id => deviceOperating.has(id),
@@ -9262,7 +9262,7 @@ function whenOnline(err) {
 const showImageLightbox = createImageLightbox();
 function openLightbox(src, caption, path, origin) {
   const target = { path, element: origin ?? null };
-  const sessionId = workContext(origin)?.sessionId ?? state.current;
+  const sessionId = channelsUi.contextForPanel(origin)?.sessionId ?? workContext(origin)?.sessionId ?? state.current;
   const name = (path ?? caption ?? "image").split(/[\\/]/).at(-1) || "image";
   const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
   const downloadable = absolute || /^data:image\//.test(src);

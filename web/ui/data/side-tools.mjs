@@ -47,6 +47,9 @@ export function createSideToolOperations({ request, deviceOperating }) {
     visualizationToken: async (origins) => (await request('vizOnce', { origins }))?.token ?? null,
     context: {
       load: call('sessionContext'),
+      backends: call('backends'),
+      nativeInstructions: call('nativeInstructions'),
+      findings: call('contextFindings'),
       settings: call('contextSettings'),
       scopes: call('contextScopes'),
       saveSetting: call('setContextSettings'),

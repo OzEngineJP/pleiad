@@ -133,14 +133,14 @@ export function setupSessionContext({ operations, preview, session, info, refres
   const here = () => place.view?.places?.find(p => p.current) ?? null;
 
   // 結果と取得状態を別々に保つ。再取得や失敗でも、前回届いた部分を空にしない。
-  function readPart(cache, key, command, args) {
+  function readPart(cache, key, read, args) {
     let part = cache.get(key);
     if (!part) cache.clear(); // 開いている対象の前回結果だけを保つ。
     if (!part || (part.stale && !part.pending)) {
       part = { value: part?.value ?? null, pending: true, error: false };
       cache.set(key, part);
       const current = part;
-      operations.hookRequest(command, args).then(value => {
+      read(args).then(value => {
         if (cache.get(key) !== current) return;
         Object.assign(current, { value, pending: false }); refresh();
       }).catch(() => {
@@ -167,7 +167,11 @@ export function setupSessionContext({ operations, preview, session, info, refres
   let shownFor = null;
   function render() {
     // 別の会話へ移った。前の会話の差分・ログインの途中経過は持ち越さない
-    if (session()?.id !== shownFor) { shownFor = session()?.id ?? null; diff = null; diffOpen = false; notice = ''; reviewError = ''; logins.clear(); removedPending.clear(); choiceOpen.clear(); }
+    if (session()?.id !== shownFor) {
+      shownFor = session()?.id ?? null;
+      diff = null; diffOpen = false; notice = ''; reviewError = ''; busy = false; refreshLoadingVisible = false;
+      logins.clear(); removedPending.clear(); choiceOpen.clear();
+    }
     const data = info();
     const box = el('div', 'scx');
     if (data?.pending || data?.error) box.append(stateLine(t(data.pending
@@ -181,7 +185,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     const report = data.report;
     loadPlace(cwdOf(data));
-    readPart(backendCache, 'backends', 'backends', {});
+    readPart(backendCache, 'backends', operations.backends, {});
     box.append(placeFace(data));
     box.append(amountFace(data));
     if (data.changed?.differs) box.append(changedNotice(data));
@@ -240,7 +244,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   function nativeFound(data) {
     const where = cwdOf(data), agent = session()?.backend ?? '';
     const key = `${where}|${agent}`;
-    return readPart(nativeCache, key, 'nativeInstructions', { cwd: where, backend: agent });
+    return readPart(nativeCache, key, operations.nativeInstructions, { cwd: where, backend: agent });
   }
   function nativeStatus(part) {
     if (part.error) return stateLine(t('sessionContext.state.nativeError'), { error: true, retry: () => retryPart(part) });
@@ -366,7 +370,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   function findingsOf(data) {
     const id = session()?.id ?? '', where = cwdOf(data), agent = session()?.backend ?? '';
     const key = `${id}|${where}|${agent}`;
-    return readPart(findingsCache, key, 'contextFindings', { sessionId: id, cwd: where, backend: agent });
+    return readPart(findingsCache, key, operations.findings, { sessionId: id, cwd: where, backend: agent });
   }
   /** 件数付きで開閉する区画。重複は 2 か所を上下に並べて共通の部分を太字に、無いパスはどのファイルのどのパスか。各側に「開く」（その行へ） */
   function issuesFace(part) {
@@ -939,8 +943,9 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (diffOpen && !diff) {
       refresh();
       const id = session()?.id;
-      diff = await operations.diff({ sessionId: id }).catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
+      const result = await operations.diff({ sessionId: id }).catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
       if (session()?.id !== id) return;
+      diff = result;
     }
     refresh();
   }
@@ -948,28 +953,39 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (busy) return;
     busy = true; go.disabled = true; notice = '';
     refreshLoadingVisible = false;
-    const timer = setTimeout(() => { refreshLoadingVisible = true; refresh(); }, 150);
     const id = session()?.id;
+    const timer = setTimeout(() => {
+      if (session()?.id !== id) return;
+      refreshLoadingVisible = true; refresh();
+    }, 150);
     try {
       await operations.refresh({ sessionId: id });
+      if (session()?.id !== id) return;
       diff = null; diffOpen = false;
       await refreshInfo(true);
-    } catch (e) { notice = t('sessionContext.refreshFailed', { error: e.message }); }
-    finally { clearTimeout(timer); busy = false; refreshLoadingVisible = false; refresh(); }
+    } catch (e) { if (session()?.id === id) notice = t('sessionContext.refreshFailed', { error: e.message }); }
+    finally {
+      clearTimeout(timer);
+      if (session()?.id === id) { busy = false; refreshLoadingVisible = false; refresh(); }
+    }
   }
   async function setRemoved(name, removed) {
     if (removedPending.has(name)) return;
     notice = '';
     const pending = { removed, visible: false };
+    const id = session()?.id;
     removedPending.set(name, pending);
     refresh();
-    const timer = setTimeout(() => { pending.visible = true; refresh(); }, 150);
+    const current = () => session()?.id === id && removedPending.get(name) === pending;
+    const timer = setTimeout(() => { if (current()) { pending.visible = true; refresh(); } }, 150);
     try {
-      await operations.setMcp({ sessionId: session()?.id, name, removed });
-      await refreshInfo(true);
-    } catch (e) { notice = e.message; }
-    finally { clearTimeout(timer); removedPending.delete(name); }
-    refresh();
+      await operations.setMcp({ sessionId: id, name, removed });
+      if (current()) await refreshInfo(true);
+    } catch (e) { if (current()) notice = e.message; }
+    finally {
+      clearTimeout(timer);
+      if (current()) { removedPending.delete(name); refresh(); }
+    }
   }
   async function startLogin(name) {
     try {

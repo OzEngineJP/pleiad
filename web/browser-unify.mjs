@@ -1,5 +1,5 @@
 import { t, has } from './i18n.mjs';
-import { createTabStrip, browserButton, browserIcon, tabIcon } from './tab-strip.mjs';
+import { createTabStrip, browserButton, browserIcon } from './tab-strip.mjs';
 import { createCombo } from './combo.mjs';
 import { runMark } from './arc.mjs';
 import { createAddressBar, hasFileViews } from './address-bar.mjs';
@@ -428,7 +428,7 @@ export function createBrowserUnify(deps = {}) {
   async function pick(tab) {
     const selection = active = { sessionId:session(), targetId:tab.targetId };
     clearLoading();   // 前の待ち（別のタブへ替えた・古い線）はここで下ろす
-    overview.hidden = true;
+    closeOverview();
     if (tab.local && tab.mode !== 'chrome') {
       chrome()?.cancelTabPin?.();
       const entry = frames.get(tab.targetId);
@@ -516,7 +516,7 @@ export function createBrowserUnify(deps = {}) {
     },
     });
   // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/inapp-browser.md「ダウンロード」
-  const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
+  const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
   const address = createAddressBar({ navigate, cwd:() => state.cwd ?? '', extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
     externalFor:tab => tab?.page?.kind === 'html' && tab.page.path && osActions() ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
@@ -583,41 +583,37 @@ export function createBrowserUnify(deps = {}) {
   address.root.append(loadLine);
   // ---- スマホの一覧（[N]）: 上段は閉じる・会話の切替・＋。カードは選んだ会話のタブだけ ----
   const overview = document.createElement('div'); overview.className = 'bu-overview'; overview.hidden = true;
-  const ovBack = browserButton('back', t('tabs:strip.closeList'), () => { overview.hidden = true; paintControl(); });
-  const ovNew = browserButton('plus', t('tabs:strip.new'), () => { overview.hidden = true; navigate('new').catch(failed); });
+  const ovBack = browserButton('back', t('tabs:strip.closeList'), () => { closeOverview(); paintControl(); });
+  const ovNew = browserButton('plus', t('tabs:strip.new'), () => { closeOverview(); navigate('new').catch(failed); });
   const ovConv = createCombo({ ariaLabel: t('browser.chromeWindow.pickConversation'), cls: 'bu-conv', strict: true, options: convOptions,
     onCommit: id => onPickConv(id) });
   const ovRun = runMark(); ovRun.hidden = true; ovConv.root.prepend(ovRun);
   const ovCards = document.createElement('div'); ovCards.className = 'bu-ov-cards';
   const ovHead = document.createElement('div'); ovHead.className = 'bu-ov-head'; ovHead.append(ovBack, ovConv.root, ovNew);
   overview.append(ovHead, ovCards); root.append(overview, downloads.pop, downloads.sheet);
-  let badge = null, ovSig = null;
+  let badge = null, overviewContent = null;
+  const thumbnail = ({ sessionId, targetId }) => operations.address({ sessionId, input: '', targetId, thumbnail: true });
   function paintOverview() {
     if (overview.hidden) return;
     const convs = convList();
     ovConv.root.hidden = convs.length < 2;
     if (convs.length >= 2) ovConv.set(session());
-    // タブの並びだけでなく題・選択・持ち手の変化でもカードを張り直す（同じ枚数で中身が替わると見逃すため）
-    const list = tabs(), cur = current()?.targetId;
-    const sig = list.map(tab => `${tab.targetId}|${tabLabel(tab)}|${tab.targetId === cur ? 1 : 0}`).join(',');
-    if (sig === ovSig) return;
-    ovSig = sig;
-    ovCards.replaceChildren(...list.map(tab => {
-      const card = document.createElement('div'); card.className = 'bu-card' + (tab.targetId === current()?.targetId ? ' on' : '');
-      const pickButton = document.createElement('button'); pickButton.type = 'button'; pickButton.className = 'bu-card-pick';
-      const img = document.createElement('img'); img.alt = ''; img.className = 'bu-card-preview';
-      const title = document.createElement('span'); title.className = 'bu-card-title'; title.textContent = tabLabel(tab);
-      const label = document.createElement('div'); label.className = 'bu-card-label'; label.append(tabIcon(tab), title);
-      if (!tab.local) pickButton.append(img); pickButton.append(label); pickButton.onclick = () => pick(tab); card.append(pickButton);
-      const close = browserButton('close', t('tabs:strip.close', { title:title.textContent }), () => navigate('close', { targetId:tab.targetId }).then(result => { if (result?.blocked) return; overview.hidden = true; showOverview(); }).catch(failed)); close.classList.add('bu-card-close'); card.append(close);
-      !tab.local && operations.address({ sessionId:session(), input:'', targetId:tab.targetId, thumbnail:true }).then(result => { if (img.isConnected && result?.data) img.src = `data:image/jpeg;base64,${result.data}`; }).catch(() => {});
-      return card;
-    }));
+    const props = {
+      tabs: tabs(), current: current()?.targetId, label: tabLabel, thumbnail, translate: t, onPick: pick,
+      onClose: tab => { void navigate('close', { targetId: tab.targetId }).catch(failed); },
+    };
+    if (overviewContent) overviewContent.update(props);
+    else overviewContent = deps.mountBrowserOverview(ovCards, props);
+  }
+  function closeOverview() {
+    overview.hidden = true;
+    overviewContent?.dispose(); overviewContent = null;
   }
   function showOverview() {
-    overview.hidden = !overview.hidden; paintControl(); if (overview.hidden) return;
+    if (!overview.hidden) { closeOverview(); paintControl(); return; }
+    overview.hidden = false;
     downloads.close();
-    ovSig = null; paintOverview();
+    paintControl(); paintOverview();
   }
   /** 映像の再開操作（アドレスバーのすぐ下の 1 行）を今の状態にする */
   function paintControl() {

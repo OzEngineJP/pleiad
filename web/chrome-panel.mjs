@@ -96,6 +96,8 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
   const inFlightPins = new Set();
   let frameWait = null, skeletonTimer = 0;   // frameWait: タブを替えた後、そのタブの最初の絵を待っている（{ sessionId, tabId, follow, timer }）
   let opener = null, openListeners = new Set(), notifyOpenChange = open => { for (const fn of openListeners) { try { fn(open); } catch {} } }, hold = null, holdTimer = 0, fadeTimer = 0, fadePending = false, lastShown;   // hold: 閉じたウィンドウを薄くして残している間
+  const profileSlot = el('div', 'cp-profile-slot');
+  profileSlot.dataset.slot = 'chrome-profile';
 
   function build() {
     const node = el('div', 'cp');
@@ -107,8 +109,6 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
     } });
     const part = name => node.querySelector('.cp-' + name);
     const screen = part('screen'), img = part('frame');
-    const profileSlot = el('div', 'cp-profile-slot');
-    profileSlot.dataset.slot = 'chrome-profile';
     if (unifiedHeader) { node.classList.add('bu-panel'); node.prepend(unifiedHeader); }
     const sink = createFrameSink({ img,
       onAck: seq => { if (sessionId) operations.acknowledgeScreencast({ sessionId, source: 'chrome', seq }).catch(() => {}); },
@@ -506,7 +506,7 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
       return width > 0 && height > 0 ? { width, height } : null;
     },
     /** 第 10 段がプロフィール pill を差し込む口。⋮「Chrome のプロフィール」がその pill を押す */
-    get profileSlot() { if (!parts) { parts = build(); root = parts.node; } return parts.profileSlot; },
+    profileSlot,
     windows,
     /** サーバーの chromeWindow イベント。表示中の会話の窓が無くなったら閉じた表示にする */
     windowEvent(ev) {

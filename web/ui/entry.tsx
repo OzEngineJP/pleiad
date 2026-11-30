@@ -7,14 +7,16 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
-
-export { createConversationTitleSaves } from './data/conversation-title.mjs';
 import type { ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { GitDiffContent } from './side-tools/GitDiffContent';
 import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightbox';
 import { WorktreeActions, type WorktreeActionsProps } from './side-tools/WorktreeActions';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
+import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
+import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
+
+export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createSideToolOperations } from './data/side-tools.mjs';
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
@@ -43,9 +45,13 @@ export function createThreadPresentation(thread: HTMLElement) {
   };
 }
 
-function mountContent<Props extends object>(container: HTMLElement, View: ComponentType<Props>, props: Props) {
+function mountContent<Props extends object>(container: HTMLElement, View: ComponentType<Props>, props: Props, synchronous = false) {
   const root = createRoot(container);
-  const update = (next: Props) => root.render(<View {...next} />);
+  const update = (next: Props) => {
+    const render = () => root.render(<View {...next} />);
+    if (synchronous) flushSync(render);
+    else render();
+  };
   update(props);
   return { update, dispose: () => root.unmount() };
 }
@@ -63,6 +69,12 @@ export function mountChromeSurface(container: HTMLElement, props: ChromeSurfaceP
   const root = createRoot(container);
   flushSync(() => root.render(<ChromeSurface {...props} />));
 }
+
+export const mountDownloadRows = (container: HTMLElement, props: DownloadRowsProps) =>
+  mountContent(container, DownloadRows, props, true);
+
+export const mountBrowserOverview = (container: HTMLElement, props: BrowserOverviewProps) =>
+  mountContent(container, BrowserOverview, props, true);
 
 export function createImageLightbox() {
   let root: ReturnType<typeof createRoot> | undefined;
