@@ -1,8 +1,7 @@
-import { createRoot } from 'react-dom/client';
+import type { ReactNode } from 'react';
 import { Menu, type MenuItem, type MenuLabels, type MenuTitle } from './components/Menu';
 
-export function createSidebarMenu(labels: MenuLabels) {
-  const root = createRoot(document.createDocumentFragment());
+export function createSidebarMenu(root: { render(node: ReactNode): void }, labels: MenuLabels) {
   let generation = 0;
   let dismiss: (() => void) | undefined;
   function close() {

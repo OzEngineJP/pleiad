@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { createMoveLanes, settleAll } from '../../web/sidebar-moves.mjs';
 import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
+import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { overlaySessions, currentRows } from '../../web/pending-sidebar.mjs';
 
 export const name = 'sidebar-client-moves';
@@ -26,8 +28,11 @@ export default async function (t) {
   const holds = new Map();   // `${command}:${sessionId}` → 手で終わらせる保存
   const notes = [], undos = [];
   const state = { sessions: [], drafts: new Map() };
+  const list = createSessionListSync();
   const context = vm.createContext({
     state, createMoveLanes, settleAll, overlaySessions, currentRows, createSaveOperation,
+    applySessionListDelta: delta => { state.sessions = list.patch(delta, state.sessions); },
+    sidebarActions: createSidebarActions((command, args) => context.cmd(command, args)),
     t: (key, params) => (params?.reason ? `${key}: ${params.reason}` : key),
     statusWord: (s) => s || 'none', rowLabel: (s) => s.id, refreshVersion: 0,
     renderSessions: () => {}, refresh: async () => {}, refreshVersionBump: () => {},

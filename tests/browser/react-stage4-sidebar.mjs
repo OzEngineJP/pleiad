@@ -5,23 +5,39 @@ const { startRig, makeRoot, openPage } = await import('../lib/child-modal-rig.mj
 const rig = await startRig({ tag: 'sidebar-window', env: { AGENT_HOST_LOCALE: 'en' } });
 try {
   const { page } = rig;
+  page.setDefaultTimeout(7000);
   page.on('response', response => { if (response.status() >= 400 && response.request().resourceType() === 'script') console.error(response.status(), new URL(response.url()).pathname); });
   const ordinary = await makeRoot(rig, 'echo:sidebar fixture');
   await rig.client.cmd('setStatus', { sessionId: ordinary, status: 'Fixture start' });
+  const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
+  await invoke('settings.set', { key: 'botEnabled', value: true });
+  const channel = await invoke('channels.create', { name: 'Fixture channel' });
+  const thread = await invoke('channels.post', { channelId: channel.id, text: 'Fixture thread', new: true });
+  await invoke('channels.post', { channelId: channel.id, threadId: thread.id, text: 'Fixture reply' });
   await page.addInitScript(() => localStorage.setItem('agent-host-lang', 'en'));
   await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
     const host = socket.connectToServer();
-    const requests = new Set();
+    const requests = new Map();
     let synthetic = [];
     socket.onMessage(raw => {
       const message = JSON.parse(raw);
-      if (message.command === 'listSessions') requests.add(message.id);
+      if (message.command === 'listSessions') requests.set(message.id, 'sessions');
+      if (message.command === 'invoke' && message.args?.op === 'bots.list') requests.set(message.id, 'bots');
       host.send(raw);
     });
     host.onMessage(raw => {
       const response = JSON.parse(raw);
-      if (response.kind !== 'response' || !requests.delete(response.id) || !response.ok) return socket.send(raw);
+      if (response.kind !== 'response' || !response.ok) return socket.send(raw);
+      const kind = requests.get(response.id);
+      requests.delete(response.id);
       const result = response.result;
+      if (kind === 'bots') {
+        result.bots.push(...Array.from({ length: 128 }, (_, index) => ({
+          id: `sidebar-bot-${index}`, name: `Synthetic bot ${index}`, icon: '✦', state: 'idle',
+        })));
+        return socket.send(JSON.stringify(response));
+      }
+      if (kind !== 'sessions') return socket.send(raw);
       const rows = Array.isArray(result) ? result : result.rows;
       if (Array.isArray(result) || result.full) {
         const template = rows.find(row => row.id === ordinary);
@@ -44,6 +60,7 @@ try {
     assert(count > 0 && count <= 40, `${name}: ${count} mounted rows`);
     sample[name] = count;
   }
+  await viewport.press('Home');
   await viewport.getByText('Synthetic conversation 0', { exact: true }).waitFor();
   await bounded('initial');
   await viewport.evaluate(node => { node.scrollTop = node.scrollHeight / 2; });
@@ -70,9 +87,23 @@ try {
   const ordinaryRow = viewport.locator(`[data-session="${ordinary}"]`);
   await ordinaryRow.click();
   await ordinaryRow.and(viewport.locator('.sel')).waitFor();
-  const ungrouped = viewport.locator('.grp-head').filter({ hasText: 'No status' });
-  await ordinaryRow.dragTo(ungrouped);
-  await viewport.locator('.grp').filter({ has: ungrouped }).locator(`[data-session="${ordinary}"]`).waitFor();
+  const ungrouped = viewport.locator('[data-side-key="group:"]');
+  await ordinaryRow.dragTo(ungrouped.locator('.grp-head'));
+  await ungrouped.locator(`[data-session="${ordinary}"]`).waitFor();
+  await page.locator('#faceChannels').click();
+  const channelSection = viewport.locator(`[data-side-key="chsec:${channel.id}"]`);
+  await channelSection.getByText('Fixture thread', { exact: true }).waitFor();
+  await channelSection.locator('.chsec-chev').click();
+  await channelSection.getByText('Fixture thread', { exact: true }).waitFor({ state: 'detached' });
+  await channelSection.locator('.chsec-chev').click();
+  await channelSection.getByText('Fixture thread', { exact: true }).waitFor();
+  await viewport.press('End');
+  const lastBot = viewport.getByText('Synthetic bot 127', { exact: true });
+  await lastBot.waitFor();
+  assert((await viewport.locator('.botsec-head').count()) <= 40);
+  await viewport.press('Shift+F10');
+  await page.getByRole('menu').waitFor();
+  await page.keyboard.press('Escape');
   assert.deepEqual(rig.pageErrors, []);
   console.log(JSON.stringify(sample));
 } catch (error) {
@@ -81,6 +112,8 @@ try {
     const id = list.getAttribute('aria-activedescendant');
     const active = document.getElementById(id);
     return { id, active: active?.textContent, bottom: active?.getBoundingClientRect().bottom,
+      selected: list.querySelector('.sel')?.dataset.key,
+      first: list.querySelector('.row')?.dataset.session,
       viewport: list.getBoundingClientRect().bottom, top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight };
   }));
   throw error;

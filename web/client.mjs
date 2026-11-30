@@ -6108,7 +6108,7 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
       side.keep(status);
 
       // 新規作成の応答にある会話をすぐ開く。一覧・空の履歴の読み直しは送信と並行して進める。
-      if (result.session && !state.sessions.some(s => s.id === result.sessionId)) state.sessions.push(result.session);
+      if (result.session && !state.sessions.some(s => s.id === result.sessionId)) applySessionListDelta({ rows: [result.session] });
       draft.created = draft.sessionId = result.sessionId;
       sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
       const listing = refresh({ listedOnly: true }).catch(() => {});
@@ -9587,7 +9587,7 @@ async function deleteSessionRow(s, command = 'deleteUnsentSession') {
     const row = document.querySelector(`[data-session="${CSS.escape(s.id)}"]`);
     if (row) { row.style.height = `${row.offsetHeight}px`; row.getBoundingClientRect(); row.classList.add('pending-gone'); await new Promise(resolve => setTimeout(resolve, 240)); }
     pendingRows.delete(s.id); pendingDeletedRows.delete(s.id);
-    state.sessions = state.sessions.filter(row => row.id !== s.id);
+    applySessionListDelta({ removed: [s.id] });
     renderSessions();
     await refresh().catch(() => {});
   } catch (e) {
@@ -9632,7 +9632,7 @@ function rowMenu(s, x, y, lead = []) {
       onClick: () => sidebarActions.compact(s.id).catch(error => showRowCompactionError(s, error)) },
     ...(!capsOf(s.nextSettings?.backend ?? s.backend).compact ? [] : [{ label: t('compaction.disableConversation'), checked: Boolean(s.autoCompactionOff),
       onClick: () => sidebarActions.setAutoCompaction(s.id, !s.autoCompactionOff)
-        .then(({ off }) => { applySessionListDelta({ rows: [{ id: s.id, autoCompactionOff: off }] }); renderSessions(); }).catch(error => showRowCompactionError(s, error, true)) }]),
+        .then(({ off }) => { applySessionListDelta({ rows: [{ id: s.id, autoCompactionOff: off }], existingOnly: true }); renderSessions(); }).catch(error => showRowCompactionError(s, error, true)) }]),
     { label: t("session.menu.changeStatus"), hint: s.status ?? t("session.status.none"), sub: () => [
       { input: { placeholder: t("session.menu.newStatus"), onCommit: (v) => setStatusOf(s.id, v) } },
       ...known.map((k) => ({ label: k, checked: k === s.status, onClick: () => setStatusOf(s.id, k) })),
@@ -11200,7 +11200,7 @@ async function submit({ at = armedSends.get(state.current), retry = false } = {}
     if (pending?.creationRequest && !creatingSession) {
       const result = await cmd('newSession', pending.creationRequest, { timeoutMs: 15_000 });
       id = result.sessionId;
-      if (result.session && !state.sessions.some(s => s.id === id)) state.sessions.push(result.session);
+      if (result.session && !state.sessions.some(s => s.id === id)) applySessionListDelta({ rows: [result.session] });
       const blank = state.drafts.get('');
       if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
         const { creationRequest: _, ...value } = blank;

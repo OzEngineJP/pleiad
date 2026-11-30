@@ -186,7 +186,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
                              onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
-  const viewport = createViewport?.(root);
+  const viewport = createViewport(root);
   const prefs = loadPrefs();
   let frame = null;
   let wait = null;
@@ -215,6 +215,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   };
   let plan = createSidebarTree();
   let logicalItems = [];
+  let logicalByKey = new Map();
   let activeNodes = new Map();
   let lastSelection = null;
   const offsets = new Map();
@@ -236,21 +237,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     },
   });
   function rowContents(node, parts) {
-    if (viewport) {
-      node.sidebarParts = parts;
-      return;
-    }
-    function makePart(part) {
-      if (typeof part === 'string' || part.nodeType || part.tagName) return part;
-      if (part.menu) {
-        const button = menuButton("row-more", part.menu, () => part.open(button));
-        return button;
-      }
-      const child = el(part.tag, part.className);
-      child.append(...part.children.map(makePart));
-      return child;
-    }
-    node.append(...parts.map(makePart));
+    node.sidebarParts = parts;
   }
   const describe = (s, level, size, create) => deferred(`s:${s.id ?? ""}`, size, create, {
     key: `s:${s.id ?? ""}`, title: titleOf(s), level, selected: s.id === last.currentId, row: true,
@@ -301,8 +288,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     logicalItems = plan.entries.flatMap(entry => entry.items
       ? entry.items.map(item => ({ index: entry.index, item }))
       : entry.item ? [entry] : []);
-    if (viewport) viewport.update({ entries: plan.entries, paint: paintWindow, wait });
-    else paintWindow(plan.entries, 0);
+    logicalByKey = new Map(logicalItems.map(entry => [entry.item.key, entry]));
+    viewport.update({ entries: plan.entries, paint: paintWindow, wait });
   }
   let dragId = null;                            // つかんでいる行（またはグループの根）の sessionId
   let dragKind = null;                          // "row" = 1 本 / "group" = グループごと
@@ -381,21 +368,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function sideSkeleton(key) {
     const list = el('div', 'side-skeleton');
     if (key) keyed(list, key);
-    if (viewport) {
-      wait = { target: list, label: t("sidebar.search.searching"), count: key ? 3 : 8 };
-      return list;
-    }
-    list.setAttribute('aria-hidden', 'true');
-    const widths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
-    for (const pair of key ? widths.slice(0, 3) : widths) {
-      const row = el('div', 'side-skel-row');
-      for (const width of pair) {
-        const line = el('span', 'history-line');
-        line.style.width = `${width}%`;
-        row.append(line);
-      }
-      list.append(row);
-    }
+    wait = { target: list, label: t("sidebar.search.searching"), count: key ? 3 : 8 };
     return list;
   }
   let skeletal = false;
@@ -405,8 +378,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
     syncSearchBar(q);
-    if (q) { renderedRows.clear(); dirty = true; return renderResults(q); }
+    if (q) { dirty = true; return renderResults(q); }
     resetRemote();
+    const activeGroup = logicalByKey.get(activeKey)?.path?.at(-1)?.dataset.sideKey;
     wait = null;
     plan = createSidebarTree();
     buildPlaces(plan.tree);
@@ -414,6 +388,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     showPlan();
     const selection = logicalItems.find(entry => entry.item.selected);
     if (selection && selection.item.key !== lastSelection) reveal(selection);
+    else {
+      const active = logicalByKey.get(activeKey);
+      if (activeGroup && active?.path?.at(-1)?.dataset.sideKey !== activeGroup && active?.item.row) reveal(active);
+    }
     lastSelection = selection?.item.key ?? null;
     dirty = false;
 
@@ -696,13 +674,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   const threadMotion = { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' };
   const animateThreads = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const sidebarNode = key => root.querySelector(`[data-side-key="${CSS.escape(key)}"]`);
 
   function threadPositions() {
     const positions = new Map();
     for (const row of root.querySelectorAll('.thread-channel :is(.channel-thread-row,.channel-thread-face):not([data-thread-copy])')) {
       const group = row.closest('.channel-thread-folder') ?? row.closest('.thread-channel');
-      const head = group.firstElementChild;
+      const head = group.querySelector(':scope > .channel-thread-face');
+      if (!head) continue;
       const rect = row.getClientRects().length ? row.getBoundingClientRect() : null;
       positions.set(row.dataset.key, { row, rect, head, headTop: head.getBoundingClientRect().top, count: row.querySelector('.row-when')?.textContent });
     }
@@ -783,28 +761,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
 
     function setOpen(id, open, archive = false) {
-      const sectionKey = id === key ? `chsec:${key}` : id;
-      const panel = sidebarNode(`${sectionKey}:rows`);
-      const before = panel?.getBoundingClientRect().height ?? 0;
+      const headingKey = id === key ? `c:${key}` : id;
       const parts = '.fam-chev,.paper-front,.paper-slip,.archive-lid';
-      const snapshot = [...(panel?.previousElementSibling?.querySelectorAll(parts) ?? [])]
+      const snapshot = [...(activeNodes.get(headingKey)?.querySelectorAll(parts) ?? [])]
         .map(part => ({ transform: getComputedStyle(part).transform, opacity: getComputedStyle(part).opacity }));
       if (open === archive) chCollapsed.add(id); else chCollapsed.delete(id);
       save(); render();
-      if (!panel || !animateThreads()) return;
-      const after = panel.getBoundingClientRect().height;
-      panel.getAnimations().forEach(animation => animation.cancel());
-      panel.style.display = 'flex';
-      panel.inert = !open;
-      const animation = panel.animate([
-        { height: `${before}px`, opacity: open ? 0 : 1, overflow: 'clip' },
-        { height: `${open ? after || panel.scrollHeight : 0}px`, opacity: open ? 1 : 0, overflow: 'clip' },
-      ], threadMotion);
-      animation.onfinish = () => {
-        panel.style.removeProperty('display');
-        panel.inert = false;
-      };
-      for (const [index, part] of [...panel.previousElementSibling.querySelectorAll(parts)].entries()) {
+      if (!snapshot.length || !animateThreads()) return;
+      for (const [index, part] of [...(activeNodes.get(headingKey)?.querySelectorAll(parts) ?? [])].entries()) {
         if (!snapshot[index]) continue;
         const { transform, opacity } = getComputedStyle(part);
         part.animate([snapshot[index], { transform, opacity }], { ...threadMotion, duration: id === key ? 240 : 160 });
@@ -1046,13 +1010,18 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     node.dataset.sideKey ??= `extra:${sec}`;
     const entry = deferred(node.dataset.sideKey, Math.max(32, node.offsetHeight || 32), () => node);
     entry.items = [...node.querySelectorAll('[data-key]')]
-      .filter(child => !child.closest('[hidden]'))
+      .filter(child => {
+        const hidden = child.closest('[hidden]');
+        return (!hidden || !node.contains(hidden)) &&
+          !(node.classList.contains('collapsed') && child.closest('.side-list-rows'));
+      })
       .map(child => ({
         key: child.dataset.key,
         title: child.getAttribute('aria-label') ?? '',
         level: Number(child.getAttribute('aria-level')),
         selected: child.classList.contains('sel'),
         row: child.classList.contains('row'),
+        external: true,
       }));
     addTo(wanted, entry);
   }
@@ -1098,8 +1067,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** 今見えている項目（畳んだ状態の中の行は除く）。上から順 */
   const treeItems = () => logicalItems;
   function reveal(entry) {
-    if (viewport) viewport.reveal(entry.index);
-    else activeNodes.get(entry.item.key)?.scrollIntoView({ block: "nearest" });
+    if (entry.item.external) {
+      const current = activeNodes.get(entry.item.key);
+      if (current) return current.scrollIntoView({ block: "nearest" });
+      requestAnimationFrame(() => {
+        if (activeKey === entry.item.key) activeNodes.get(activeKey)?.scrollIntoView({ block: "nearest" });
+      });
+    }
+    viewport.reveal(entry.index);
   }
 
   /** 一覧に入ったときに指す項目。開いている会話の行、見えなければ先頭の行 */
@@ -1113,7 +1088,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     for (const n of root.querySelectorAll(".is-active")) if (n !== item) n.classList.remove("is-active");
     if (item) { item.classList.add("is-active"); root.setAttribute("aria-activedescendant", item.id); }
     else root.removeAttribute("aria-activedescendant");
-    if (scroll) { const entry = treeItems().find(entry => entry.item.key === activeKey); if (entry) reveal(entry); }
+    if (scroll) { const entry = logicalByKey.get(activeKey); if (entry) reveal(entry); }
     syncKeyboard();
     return item;
   }
@@ -1771,7 +1746,18 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     wait = null;
     plan = createSidebarTree();
     resultNodes = rows;
-    rows.forEach((r, i) => addTo(plan.tree, deferred(`result:${r.id}`, 64, () => resultRow(r, i, terms, sources))));
+    rows.forEach((r, i) => {
+      const key = `result:${r.id}`;
+      addTo(plan.tree, deferred(key, 64, () => {
+        const signature = JSON.stringify([r, i, terms, sources, document.documentElement.lang, Math.floor(Date.now() / 60000)]);
+        const cached = renderedRows.get(key);
+        const row = cached?.signature === signature && cached.node.isConnected ? cached : {
+          signature, node: resultRow(r, i, terms, sources),
+        };
+        nextRows.set(key, row);
+        return row.node;
+      }));
+    });
     const more = el("div", "empty", server && total > rows.length ? t("sidebar.search.more", { count: total - rows.length }) : "");
     more.setAttribute("role", "none");
     if (more.textContent) addTo(plan.tree, more);
@@ -1829,10 +1815,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       n.setAttribute("aria-selected", String(n === node));
     }
     optionId = result?.id ?? null;
-    if (result && scroll) {
-      if (viewport) viewport.reveal(optionAt);
-      else node?.scrollIntoView({ block: "nearest" });
-    }
+    if (result && scroll) viewport.reveal(optionAt);
     if (node) searchBox.setAttribute("aria-activedescendant", node.id);
     else if (!$("recentPop").hidden && recentAt >= 0) searchBox.setAttribute("aria-activedescendant", `side-recent-${recentAt}`);
     else searchBox.removeAttribute("aria-activedescendant");
@@ -2085,7 +2068,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   };
 
   const side = {
-    frameLists: viewport && Object.fromEntries(['chats', 'channels'].map(face => [face, viewport.section(
+    refreshChannelExtras() { if (face === 'channels' && !skeletal) render(); },
+    frameLists: Object.fromEntries(['chats', 'channels'].map(face => [face, viewport.section(
       props => {
         const refresh = !frame || props.active !== frame.active;
         frame = props;

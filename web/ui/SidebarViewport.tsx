@@ -1,7 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { createPortal, flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 import { DelayedWait } from './components/DelayedWait';
 import { SidebarRow, type RowPart } from './SidebarRow';
 import './sidebar-viewport.css';
@@ -23,10 +22,10 @@ type FrameSectionProps = {
 
 const skeletonWidths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
 
-export function createSidebarViewport(scroll: HTMLElement) {
-  const root = createRoot(document.createDocumentFragment());
+export function createSidebarViewport(root: { render(node: ReactNode): void; unmount(): void }, scroll: HTMLElement) {
   let update: (layout: Layout) => void;
   let reveal: (index: number) => void;
+  let revealFrame = 0;
 
   function Viewport() {
     const [layout, setLayout] = useState<Layout>();
@@ -35,18 +34,32 @@ export function createSidebarViewport(scroll: HTMLElement) {
     const virtual = useVirtualizer({
       count: entries?.length ?? 0,
       getScrollElement: () => scroll,
-      getItemKey: useCallback((index: number) => entries?.[index].key ?? index, [entries]),
-      estimateSize: useCallback((index: number) => entries?.[index].size ?? 40, [entries]),
+      getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),
+      estimateSize: useCallback((index: number) => entries?.[index]?.size ?? 40, [entries]),
       initialRect: { width: scroll.clientWidth, height: scroll.clientHeight },
       overscan: 6,
       gap: 2,
+      scrollPaddingStart: 4,
+      scrollPaddingEnd: 16,
     });
     const items = virtual.getVirtualItems();
     const total = virtual.getTotalSize();
     useLayoutEffect(() => {
       update = setLayout;
-      reveal = index => virtual.scrollToIndex(index, { align: 'auto' });
-    }, [virtual]);
+      reveal = index => {
+        cancelAnimationFrame(revealFrame);
+        const key = entries?.[index]?.key;
+        if (key === undefined) return;
+        function move(attempt: number) {
+          const position = virtual.getOffsetForIndex(index, 'auto');
+          if (!position || virtual.options.getItemKey(index) !== key) return;
+          if (position[1] !== 'auto' && Math.abs(scroll.scrollTop - position[0]) > 1) virtual.scrollToOffset(position[0]);
+          if (attempt < 3) revealFrame = requestAnimationFrame(() => move(attempt + 1));
+        }
+        move(0);
+      };
+    }, [entries, virtual]);
+    useLayoutEffect(() => () => cancelAnimationFrame(revealFrame), []);
     useLayoutEffect(() => {
       if (!layout) return;
       const rows = layout.paint(items, total);

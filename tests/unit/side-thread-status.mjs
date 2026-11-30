@@ -5,13 +5,34 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
-import { createSide } from '../../web/side.mjs';
+import { createSide as createSidebar } from '../../web/side.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER } from '../../web/channels/thread-folders.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
+
+function createSide(options) {
+  function partNode(part) {
+    if (typeof part === 'string' || part instanceof N) return part;
+    const node = new N(part.tag ?? 'button');
+    node.className = part.className ?? 'row-more';
+    if (part.menu) node.onclick = () => part.open(node);
+    else node.append(...part.children.map(partNode));
+    return node;
+  }
+  return createSidebar({ ...options, createViewport: () => ({
+    update: ({ entries, paint }) => {
+      for (const row of paint(entries, 0)) {
+        const host = row.sidebarContent ?? row;
+        if (host.sidebarParts) host.replaceChildren(...host.sidebarParts.map(partNode));
+      }
+    },
+    reveal: () => {},
+    section: () => null,
+  }) });
+}
 
 // createSide が触る要素の id（web/index.html の脇）。無いと getElementById が null を返して落ちるので全部置く
 const IDS = ['groups', 'q', 'fchips', 'filterBtn', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
@@ -94,7 +115,6 @@ export default async function (t) {
   const dom = installDom();
   try {
     const calls = [];
-    const request = (command, args) => { calls.push(['request', command, args]); return Promise.resolve({}); };
     const side = createSide({
       onOpen: () => {},
       onContext: (s) => calls.push(['context', s.id]),
@@ -299,6 +319,7 @@ export default async function (t) {
     const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
     const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
     const calls = [];
+    const request = (command, args) => { calls.push(['request', command, args]); return Promise.resolve({}); };
     const context = vm.createContext({
       state: { draft: { status: null } },
       side: { keep: (s) => calls.push(['keep', s]) },
@@ -382,7 +403,7 @@ export default async function (t) {
     const context = vm.createContext({
       side: { statusChoices: () => ['A', '残した器'] },
       ARCHIVE_FOLDER, ROOT_FOLDER, organizeThreads: move => moves.push(move),
-      showMenu: (x, y, items) => shown.push(items),
+      showSidebarMenu: (x, y, items) => shown.push(items),
       viewAddress: { go: () => {} }, threadCwd: () => null, copy: () => {}, setThreadStatusOf: () => {},
       t: (key) => key,
     });

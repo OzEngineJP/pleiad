@@ -7,14 +7,17 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
+import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
+import { createSidebarMenu as configureSidebarMenu } from './SidebarMenu';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
-export { createSidebarViewport } from './SidebarViewport';
-export { createSidebarMenu } from './SidebarMenu';
 export { createSidebarActions } from './data/sidebar-actions.mjs';
 export { createChannelActions } from './data/channel-actions.mjs';
+const detachedRoot = () => createRoot(document.createDocumentFragment());
+export const createSidebarViewport = (scroll: HTMLElement) => configureSidebarViewport(detachedRoot(), scroll);
+export const createSidebarMenu = (labels: Parameters<typeof configureSidebarMenu>[1]) => configureSidebarMenu(detachedRoot(), labels);
 export function createMessageOverlays() {
-  return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
+  return configureMessageOverlays(detachedRoot);
 }
 
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
