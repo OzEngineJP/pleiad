@@ -121,7 +121,7 @@ export function peekDocument(entry, { short = p => p } = {}) {
   return box;
 }
 
-export function setupContext({ button: openButton, cmd, show, showMenu, recentPlaces = () => [], backends = () => [], openDelegation = null, getPrefs = () => ({}), openClaudeAccount = null }) {
+export function setupContext({ button: openButton, cmd, request = cmd, show, showMenu, recentPlaces = () => [], backends = () => [], openDelegation = null, getPrefs = () => ({}), openClaudeAccount = null }) {
   const panel = document.getElementById('contextPanel');
   panel.classList.add('context');
   // 外の AI から Pleiad を使う設定（web/cli-setup.mjs）の置き場。作り直しで消えないよう取っておき、外部 MCP のカードの次へ置く
@@ -310,9 +310,9 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
       if (redraw) { try { renderCard(redraw); } catch { /* 描き直せなくても失敗の表示は残す */ } }
     }
   }
-  const plyInstructions = createPlyInstructions({ cmd, work, saved: (fresh) => saved(savedText(fresh)), openDelegation, opened, showMenu, onCount: n => { plyCount = n; updateCounts(); }, scope: () => scope });
+  const plyInstructions = createPlyInstructions({ request, work, saved: (fresh) => saved(savedText(fresh)), openDelegation, opened, showMenu, onCount: n => { plyCount = n; updateCounts(); }, scope: () => scope });
   // 4 つ目の種類。Hook × エージェントの表（<data>/hooks-agents.json。ADR 0338）。各エージェントの元の設定を読み、書くのは利用者が明示した編集だけ（ADR 0045）
-  const hooks = createHooksMatrix({ cmd, work, saved, failed, status, opened,
+  const hooks = createHooksMatrix({ request, work, saved, failed, status, opened,
     onCount: (n, { changes = 0 } = {}) => { hooksCount = n; hooksChanges = changes; updateCounts(); },
     scope: () => ({ place: scope?.path ?? null, parent: scope?.parent?.path ?? null, missing: readOnly() }),
     onGo: p => setScope(p),
@@ -324,7 +324,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
   async function saveKind(kind, mutate, { rescan = true } = {}) {
     const value = structuredClone(info().kinds[kind].value);
     mutate(value);
-    applyView(await cmd('setContextSettings', { ...placeArgs(), kind, value }));
+    applyView(await request('setContextSettings', { ...placeArgs(), kind, value }));
     saved();
     renderAll();
     loadScopes();
@@ -332,7 +332,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
   }
   /** スキャン場所を 1 つ足す・外す（op: addRoot / removeRoot）。足すのはその種類にだけ効く */
   async function changeRoot(kind, op, p) {
-    applyView(await cmd('setContextSettings', { ...placeArgs(), kind, [op]: p }));
+    applyView(await request('setContextSettings', { ...placeArgs(), kind, [op]: p }));
     saved();
     renderAll();
     loadScopes();
@@ -413,7 +413,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     runDocMutation(
       kind,
       d => { const r = findDocRow(d, row.key); if (r) applyDocAgentLocal(r, d.agents, agent, nextOn); },
-      () => cmd('setDocAgent', { kind, key: row.key, agent, on: nextOn, place: docPlace(), cwd: docCwd() }),
+      () => request('setDocAgent', { kind, key: row.key, agent, on: nextOn, place: docPlace(), cwd: docCwd() }),
     );
   }
 
@@ -426,7 +426,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     runDocMutation(
       kind,
       d => { const r = findDocRow(d, row.key); if (r) applyDocRowLocal(r, d.agents, on); },
-      () => cmd('setDocRow', { kind, key: row.key, on, place: docPlace(), cwd: docCwd() }),
+      () => request('setDocRow', { kind, key: row.key, on, place: docPlace(), cwd: docCwd() }),
     );
   }
 
@@ -478,7 +478,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
       kind,
       d => { for (const k of targetKeys) { const r = findDocRow(d, k); if (r) applyDocAgentLocal(r, d.agents, agent, nextOn); } },
       // 複数の名前を 1 回の操作で書く（途中で止まって半端に残らない。レビュー S3）
-      () => cmd('setDocAgent', { kind, key: targetKeys[0], keys: targetKeys, agent, on: nextOn, place: docPlace(), cwd: docCwd() }),
+      () => request('setDocAgent', { kind, key: targetKeys[0], keys: targetKeys, agent, on: nextOn, place: docPlace(), cwd: docCwd() }),
     );
   }
 
@@ -494,7 +494,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     runDocMutation(
       kind,
       d => { applyDocBundleLocal(meta.keys.map(k => findDocRow(d, k)).filter(Boolean), d.agents, on); },
-      () => cmd('setDocRow', { kind, keys: meta.keys, on, place: docPlace(), cwd: docCwd() }),
+      () => request('setDocRow', { kind, keys: meta.keys, on, place: docPlace(), cwd: docCwd() }),
     );
   }
 
@@ -524,13 +524,13 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
           runDocMutation(
             kind,
             d => { for (const k of keys) { const r = findDocRow(d, k); if (r) applyDocAgentLocal(r, d.agents, a.agent, true); } },
-            () => cmd('setDocAgent', { kind, key: keys[0], keys, agent: a.agent, on: true, place: docPlace(), cwd: docCwd() }),
+            () => request('setDocAgent', { kind, key: keys[0], keys, agent: a.agent, on: true, place: docPlace(), cwd: docCwd() }),
           );
         } else {
           runDocMutation(
             kind,
             d => { const r = findDocRow(d, a.key); if (r) applyDocAgentLocal(r, d.agents, a.agent, true); },
-            () => cmd('setDocAgent', { kind, key: a.key, agent: a.agent, on: true, place: docPlace(), cwd: docCwd() }),
+            () => request('setDocAgent', { kind, key: a.key, agent: a.agent, on: true, place: docPlace(), cwd: docCwd() }),
           );
         }
       },
@@ -589,7 +589,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     if (!scope || readOnly()) return;
     const from = fromName();
     work(async () => {
-      await cmd('revertDocRows', { kind, keys, place: scope.path });
+      await request('revertDocRows', { kind, keys, place: scope.path });
       saved(t('context.scope.reverted', { from }));
       await reloadDocMatrix(kind);
       loadScopes();
@@ -871,7 +871,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
         return;
       }
       error.textContent = '';
-      work(async () => { await cmd('setPref', { key: 'instructionBudget', value: value === DEFAULT_BUDGET ? null : value }); saved(); });
+      work(async () => { await request('setPref', { key: 'instructionBudget', value: value === DEFAULT_BUDGET ? null : value }); saved(); });
     };
     row.append(box, el('p', 'cx-sub', t('context.budget.note')), error);
     return row;
@@ -1012,7 +1012,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     if (!scope || readOnly()) return;
     const from = fromName();
     work(async () => {
-      applyView(await cmd('setContextSettings', { ...placeArgs(), kind: 'mcp', revertRows: [key] }));
+      applyView(await request('setContextSettings', { ...placeArgs(), kind: 'mcp', revertRows: [key] }));
       saved(t('context.scope.reverted', { from }));
       loadScopes();
       await reloadMatrix();
@@ -1040,10 +1040,10 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     return box;
   }
   function mcpContext() {
-    return { cmd, cwd: docCwd(), scanCwd: docCwd(), place: scope?.path ?? null, readOnly: readOnly(), scan, ply, agents, matrix, reloadMatrix, short, backends: backends(), info: info(),
+    return { cmd: request, cwd: docCwd(), scanCwd: docCwd(), place: scope?.path ?? null, readOnly: readOnly(), scan, ply, agents, matrix, reloadMatrix, short, backends: backends(), info: info(),
       rowMarks: mcpMarks, scanSection: mcpScanSection, sectionHead: title => sectionHead(title),
       saveKind: (mutate, options) => work(() => saveKind('mcp', mutate, options)),
-      reload: () => loadScan(), refreshSettings: async () => { applyView(await cmd('contextSettings', scope ? { cwd: scope.path } : {})); renderAll(); },
+      reload: () => loadScan(), refreshSettings: async () => { applyView(await request('contextSettings', scope ? { cwd: scope.path } : {})); renderAll(); },
       toast: ({ agents = [] } = {}) => saved(savedText(agents.some(a => freshAgents().includes(a)))), status: text => { status.textContent = text; }, rerender: () => renderCard('mcp'),
       opened, loading, work, openAccount: openClaudeAccount };
   }
@@ -1248,7 +1248,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
         : { id: pathKey(path), path, missing: false, parent: null };
     }
     let v;
-    try { v = await cmd('contextSettings', scope ? { cwd: scope.path } : {}); }
+    try { v = await request('contextSettings', scope ? { cwd: scope.path } : {}); }
     catch (e) { if (fresh) { scope = null; level = null; paintScope(); throw e; } throw e; }
     if (scope && !scopes.some(p => p.id === scope.id)) {
       const cur = (v?.places ?? []).find(p => p.current);
@@ -1264,7 +1264,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
   /** 保存したフォルダーの一覧を取り直す（変えた数・見つかるか）。帯とタブの「変更 n」を描き直す */
   async function loadScopes() {
     try {
-      const r = await cmd('contextScopes', {});
+      const r = await request('contextScopes', {});
       scopes = Array.isArray(r?.places) ? r.places : [];
     } catch { return; }
     if (scope) {
@@ -1295,7 +1295,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
       ok.disabled = true;
       const target = scope.path, to = scope.parent?.path ?? null;
       try {
-        await cmd('removeContextPlace', { place: target });
+        await request('removeContextPlace', { place: target });
         dialog.close();
         await loadScopes();
         await setScope(to);
@@ -1354,7 +1354,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
   async function reloadMatrix() {
     const ticket = ++matrixTicket;
     try {
-      const grid = await cmd('mcpMatrix', { cwd: readOnly() ? home() : docCwd(), place: scope?.path ?? null });
+      const grid = await request('mcpMatrix', { cwd: readOnly() ? home() : docCwd(), place: scope?.path ?? null });
       if (ticket !== matrixTicket) return;
       rememberAgentNames(grid?.labels);
       matrix = grid;
@@ -1379,7 +1379,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     if (!target) { docMatrices[kind] = null; renderCard(kind); updateCounts(); return; }
     const ticket = ++docTickets[kind];
     try {
-      const grid = await callDocRetry(() => cmd('docMatrix', { kind, cwd: target, place: docPlace() }));
+      const grid = await callDocRetry(() => request('docMatrix', { kind, cwd: target, place: docPlace() }));
       if (ticket !== docTickets[kind]) return;
       rememberAgentNames(grid?.labels);
       if (Array.isArray(grid?.rows)) docMatrices[kind] = grid;
@@ -1414,20 +1414,20 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     try {
       // scanContext と docMatrix はサーバー側で scanLock を共有するため、この 3 本は直列に流して SCAN_BUSY 衝突を避ける
       const scanAndDocs = (async () => {
-        const found = await cmd('scanContext', scope ? (readOnly() ? { cwd: home(), place: 'default', scope: 'user' } : { cwd: target, place }) : { cwd: target, place: 'default', scope: 'user' })
+        const found = await request('scanContext', scope ? (readOnly() ? { cwd: home(), place: 'default', scope: 'user' } : { cwd: target, place }) : { cwd: target, place: 'default', scope: 'user' })
           .catch(e => { if (e.code === 'SCAN_BUSY' || !scope) throw e; return { entries: [], configs: [] }; });
         if (ticket !== scanTicket) return { found, instGrid: null, skillGrid: null };
-        const instGrid = await callDocRetry(() => cmd('docMatrix', { kind: 'instruction', cwd: target, place })).catch(() => null);
+        const instGrid = await callDocRetry(() => request('docMatrix', { kind: 'instruction', cwd: target, place })).catch(() => null);
         if (ticket !== scanTicket) return { found, instGrid, skillGrid: null };
-        const skillGrid = await callDocRetry(() => cmd('docMatrix', { kind: 'skill', cwd: target, place })).catch(() => null);
+        const skillGrid = await callDocRetry(() => request('docMatrix', { kind: 'skill', cwd: target, place })).catch(() => null);
         return { found, instGrid, skillGrid };
       })();
       const [{ found, instGrid, skillGrid }, list, native, grid] = await Promise.all([
         scanAndDocs,
-        cmd('listPlyMcp', {}).catch(() => null),
-        cmd('agentMcp', { cwd: readOnly() ? home() : target }).catch(() => null),
+        request('listPlyMcp', {}).catch(() => null),
+        request('agentMcp', { cwd: readOnly() ? home() : target }).catch(() => null),
         // 見つからないフォルダーは作業場所として読めないので、ホームで一覧を組み、その場所の設定（place）だけを当てる
-        cmd('mcpMatrix', { cwd: readOnly() ? home() : target, place: scope?.path ?? null, refresh }).catch(() => null),
+        request('mcpMatrix', { cwd: readOnly() ? home() : target, place: scope?.path ?? null, refresh }).catch(() => null),
       ]);
       if (ticket !== scanTicket) return;
       scan = found; ply = list; agents = native;
@@ -1447,7 +1447,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     status.textContent = '';
     menu.open = false; menu.picking = false;
     try {
-      const r = await cmd('contextScopes', {}).catch(() => null);
+      const r = await request('contextScopes', {}).catch(() => null);
       scopes = Array.isArray(r?.places) ? r.places : [];
       if (place) {
         const known = scopes.find(p => samePath(p.path, place));
@@ -1457,7 +1457,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
         const known = scopes.find(p => p.id === scope.id);
         if (known) Object.assign(scope, { path: known.path, missing: Boolean(known.missing), parent: known.parent ?? null });
       }
-      const v = await cmd('contextSettings', scope ? { cwd: scope.path } : {});
+      const v = await request('contextSettings', scope ? { cwd: scope.path } : {});
       if (scope && !scopes.some(p => p.id === scope.id)) {
         const cur = (v?.places ?? []).find(p => p.current);
         if (cur) Object.assign(scope, { id: cur.id, path: cur.path ?? scope.path, parent: cur.parent ?? null });
@@ -1471,7 +1471,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
         const fix = button(t('context.repairDocAgents'), 'btn', async () => {
           fix.disabled = true;
           try {
-            const r = await cmd('repairDocAgents', {});
+            const r = await request('repairDocAgents', {});
             await open();
             if (r?.backup) status.textContent = t('context.repairedDocAgents', { file: r.backup });
           } catch (err) {
@@ -1494,7 +1494,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
   window.addEventListener('ply:settings-changed', e => {
     const keys = e.detail?.keys ?? [];
     if (!document.body.classList.contains('settings') || panel.hidden) return;
-    if (keys.includes('context.default')) cmd('contextSettings', scope && !scope.missing ? { cwd: scope.path } : {}).then(v => {
+    if (keys.includes('context.default')) request('contextSettings', scope && !scope.missing ? { cwd: scope.path } : {}).then(v => {
       applyView(v);
       loadScopes();
       renderAll();
@@ -1519,7 +1519,7 @@ export function setupContext({ button: openButton, cmd, show, showMenu, recentPl
     if (ev.phase !== 'done' && ev.phase !== 'error') return;
     if (!document.body.classList.contains('settings') || panel.hidden) return;
     mcp.authEvent(ev);
-    cmd('listPlyMcp', {}).then(list => { ply = list; renderCard('mcp'); }).catch(() => {});
+    request('listPlyMcp', {}).then(list => { ply = list; renderCard('mcp'); }).catch(() => {});
   });
   /**
    * 設定のプラグインのページを開く。place: フォルダーのパス（会話の右パネルの「このフォルダーの設定を開く」）、null = 全体の設定、

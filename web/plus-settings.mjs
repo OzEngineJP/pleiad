@@ -199,7 +199,7 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
  * @param cmd  WS コマンド
  * @param page 設定のページを切り替える（onboarding.page）
  */
-export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
+export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}) }) {
   const $ = id => document.getElementById(id);
   const root = $('plusPanel'), tab = $('plusTab');
   let status = null;
@@ -263,7 +263,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
    */
   async function loadInbox({ openFirst = false } = {}) {
     let list;
-    try { list = (await cmd('invoke', { op: 'plus.syncInbox', args: {} }))?.items ?? []; }
+    try { list = (await request('invoke', { op: 'plus.syncInbox', args: {} }))?.items ?? []; }
     catch (e) { if (inbox) { inbox.loading = false; inbox.message = e.message; paint(); } return; }
     if (!inbox) return;
     const server = new Map(list.map(i => [i.id, i]));
@@ -288,7 +288,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
   async function loadInboxItem(id) {
     if (!inbox || inbox.details[id]) return;
     try {
-      const out = await cmd('invoke', { op: 'plus.syncInboxItem', args: { id } });
+      const out = await request('invoke', { op: 'plus.syncInboxItem', args: { id } });
       if (!inbox) return;
       if (out?.item) inbox.details[id] = out.item;
       else inbox.results[id] = { done: 'gone' };
@@ -334,7 +334,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     paint();
     try {
       const op = act === 'take' ? 'plus.syncInboxTake' : 'plus.syncInboxDrop';
-      const out = await cmd('invoke', { op, args: { id, sha256: seen.sha256 ?? null, rev: seen.rev } });
+      const out = await request('invoke', { op, args: { id, sha256: seen.sha256 ?? null, rev: seen.rev } });
       if (!inbox) return;
       if (out?.reason === 'changed') {
         inbox.renewed[id] = true;
@@ -391,7 +391,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     close.type = 'button';
     close.onclick = () => {
       autoNotice = false;
-      cmd('setPref', { key: 'plus', value: { ...(getPrefs().plus ?? {}), autoNoticeSeen: true } }).catch(() => {});
+      request('setPref', { key: 'plus', value: { ...(getPrefs().plus ?? {}), autoNoticeSeen: true } }).catch(() => {});
       paint();
     };
     const actions = el('div', 'mp-card-actions');
@@ -421,7 +421,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     syncBusy = true; syncMessage = '';
     paint();
     try {
-      const out = await cmd('invoke', { op: 'plus.syncReset', args: {} });
+      const out = await request('invoke', { op: 'plus.syncReset', args: {} });
       if (out?.status && typeof out.status === 'object') syncStatus = out.status;
     } catch (e) { syncMessage = e.message; }
     finally { syncConfirming = false; syncBusy = false; paint(); }
@@ -433,7 +433,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     syncBusy = true; syncMessage = ''; recoveryNote = '';
     paint();
     try {
-      const out = await cmd('invoke', { op: 'plus.syncRecoveryStop', args: {} });
+      const out = await request('invoke', { op: 'plus.syncRecoveryStop', args: {} });
       if (out?.status && typeof out.status === 'object') syncStatus = out.status;
       recoveryNote = out?.stopped ? 'stopped' : out?.reason === 'gone' ? 'gone' : 'stopFailed';
     } catch (e) { syncMessage = e.message; }
@@ -446,7 +446,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     syncBusy = true; syncMessage = '';
     paint();
     try {
-      const out = await cmd('invoke', { op: 'plus.syncAcceptRestart', args: { keyId } });
+      const out = await request('invoke', { op: 'plus.syncAcceptRestart', args: { keyId } });
       if (out?.status && typeof out.status === 'object') syncStatus = out.status;
       if (out?.changed) syncMessage = t('settings.plus.syncRestartChanged');
     } catch (e) { syncMessage = e.message; }
@@ -501,7 +501,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
   async function decideApproval(a, yes, state) {
     for (const b of approvalDialog.querySelectorAll('button')) b.disabled = true;
     try {
-      const out = await cmd('invoke', yes
+      const out = await request('invoke', yes
         ? { op: 'plus.syncApprove', args: { hostId: a.hostId, code: a.code } }
         : { op: 'plus.syncDeny', args: { hostId: a.hostId } });
       if (out?.status && typeof out.status === 'object') syncStatus = out.status;
@@ -523,7 +523,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     if (busy) return;
     busy = true; message = '';
     paint();
-    try { await cmd('invoke', { op: 'plus.hostReregister', args: {} }); }
+    try { await request('invoke', { op: 'plus.hostReregister', args: {} }); }
     catch (e) { message = e.message; }
     finally { busy = false; paint(); }
   }
@@ -533,7 +533,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     if (syncBusy) return;
     syncBusy = true; syncMessage = '';
     paint();
-    try { await cmd('invoke', { op, args: {} }); }
+    try { await request('invoke', { op, args: {} }); }
     catch (e) { syncMessage = e.message; }
     finally { syncBusy = false; paint(); }
   }
@@ -546,7 +546,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     status = { ...status, account: { ...status.account, sync: { ...before, enabled: next } } };
     paint();
     try {
-      const out = await cmd('invoke', { op: 'plus.syncSetEnabled', args: { enabled: next } });
+      const out = await request('invoke', { op: 'plus.syncSetEnabled', args: { enabled: next } });
       if (out && typeof out === 'object') status = { ...status, account: { ...status.account, ...out } };
     } catch (e) {
       status = { ...status, account: { ...status.account, sync: before } };
@@ -560,7 +560,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     if (command === 'plusHostRebind') confirming = false;
     paint();
     try {
-      const next = await cmd(command);
+      const next = await request(command);
       if (next && typeof next === 'object' && 'signedIn' in next) status = next;
     } catch (e) {
       // plusHostRebind は B4 が作る。B4 が入る前の「知らないコマンド」は何も出さない
@@ -572,7 +572,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
   async function retryPlan() {
     if (retrying) return;
     retrying = true; paint();
-    try { status = await cmd('plusStatus', { refresh: true }); }
+    try { status = await request('plusStatus', { refresh: true }); }
     catch (e) { message = e.message; }
     finally {
       retrying = false; paint();
@@ -581,9 +581,9 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
   }
 
   async function refresh() {
-    try { status = await cmd('plusStatus', { refresh: true }); }
+    try { status = await request('plusStatus', { refresh: true }); }
     catch (e) { message = e.message; }
-    cmd('invoke', { op: 'plus.syncStatus', args: {} }).then(s => { syncStatus = s; paint(); }).catch(() => {});
+    request('invoke', { op: 'plus.syncStatus', args: {} }).then(s => { syncStatus = s; paint(); }).catch(() => {});
     paint();
   }
   function event(ev) {
@@ -612,11 +612,11 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
   // 起動の直後は WS がまだ開いていないので client.mjs が ready の後に呼ぶ
   function reconnected() {
     const previous = status;
-    const pending = cmd('plusStatus').then(s => {
+    const pending = request('plusStatus').then(s => {
       if (status === previous) { status = s; paint(); }
       return status;
     }).catch(() => null);
-    if (!root.hidden) cmd('invoke', { op: 'plus.syncStatus', args: {} }).then(s => { syncStatus = s; paint(); }).catch(() => {});
+    if (!root.hidden) request('invoke', { op: 'plus.syncStatus', args: {} }).then(s => { syncStatus = s; paint(); }).catch(() => {});
     return pending;
   }
   paint();

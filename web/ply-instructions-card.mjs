@@ -35,7 +35,7 @@ const plus = () => {
 // i18n-dynamic: context.ply.targetOpt.
 // scope(): 設定 › プラグインの今の範囲（ADR 0348）。null = 全体の設定。Pleiad の指示はすべての場所に共通なので、
 // フォルダーの範囲では見るだけ（足すボタン・スイッチ・並べ替えを止め、見出しの右は量だけ）
-export function createPlyInstructions({ cmd, work, saved, openDelegation, opened, showMenu, onCount, scope = () => null }) {
+export function createPlyInstructions({ cmd, request = cmd, work, saved, openDelegation, opened, showMenu, onCount, scope = () => null }) {
   const root = el('div', 'cx-block cx-ply');
   // フォルダーの範囲では、行を開く以外の操作を受け付けない（スイッチ・エージェント・並べ替え・メニュー）
   root.addEventListener('click', e => {
@@ -74,12 +74,12 @@ export function createPlyInstructions({ cmd, work, saved, openDelegation, opened
     if (signature() !== painted) render();
   }
   async function load() {
-    const next = await cmd('plyInstructions', {}).catch(() => null);
+    const next = await request('plyInstructions', {}).catch(() => null);
     if (ordering) return;   // 並べ替えの保存中。最後の応答が今の状態を運ぶ
     apply(next);
   }
   async function change(args, focus) {
-    state = await cmd('setPlyInstructions', args);
+    state = await request('setPlyInstructions', args);
     saved(false);
     confirmed = structuredClone(state);
     if (focus) wantFocus = focus;
@@ -100,7 +100,7 @@ export function createPlyInstructions({ cmd, work, saved, openDelegation, opened
     ordering++;
     work(async () => {
       let saving = null, failed = null;
-      try { saving = await cmd('setPlyInstructions', { action: 'order', ids: next }); } catch (e) { failed = e; }
+      try { saving = await request('setPlyInstructions', { action: 'order', ids: next }); } catch (e) { failed = e; }
       ordering--;
       if (failed) { if (!ordering) await load(); throw failed; }
       saved(false);

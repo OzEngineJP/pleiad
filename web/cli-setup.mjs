@@ -5,7 +5,7 @@ import { t } from './i18n.mjs';
 
 const RESET_MS = 1800;
 
-export function setupCliSetup({ cmd, root = document }) {
+export function setupCliSetup({ cmd, request = cmd, root = document }) {
   const $ = (id) => root.getElementById(id);
   const box = $('cliSetup');
   if (!box) return { load: async () => null };
@@ -14,7 +14,7 @@ export function setupCliSetup({ cmd, root = document }) {
   /** 一度だけ取る。失敗したら次に開いたときに取り直す */
   function load() {
     if (setup) return Promise.resolve(setup);
-    loading ??= cmd('invoke', { op: 'app.cliSetup', args: {} })
+    loading ??= request('invoke', { op: 'app.cliSetup', args: {} })
       .then((value) => { setup = value; box.hidden = false; return value; })
       .catch(() => { box.hidden = true; return null; })
       .finally(() => { loading = null; });

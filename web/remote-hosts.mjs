@@ -74,7 +74,7 @@ export function agentLine(host) {
 }
 
 /** @param onChange 見え方が変わった（設定 › リモートが描き直す） */
-export function setupRemoteHosts({ onChange, cmd, page, pcWorkspaces }) {
+export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspaces }) {
   const bridge = typeof window !== 'undefined' && !window.plyRemote ? window.plyDesktop?.hosts : null;
   /** ホストの一覧・この PC の資格情報を暗号化できるか・読めなかった理由 */
   let hosts = [], encrypted = true, loadError = '', inited = null;
@@ -193,7 +193,7 @@ export function setupRemoteHosts({ onChange, cmd, page, pcWorkspaces }) {
           key: 'plus-login',
           onclick: () => {
             if (page) page('plus');
-            if (cmd) cmd('plusLogin');
+            if (request) request('plusLogin');
           },
         }));
         out.push(plusSec);

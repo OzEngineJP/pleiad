@@ -83,7 +83,7 @@ export function listRow({ icon, name, sub = '', onclick, key }) {
   return row;
 }
 
-export function setupPcWorkspaces({ cmd, onChange, account }) {
+export function setupPcWorkspaces({ cmd, request = cmd, onChange, account }) {
   const open = new Map();
   let revision = 0;
   const changed = () => { revision += 1; onChange(); };
@@ -95,7 +95,7 @@ export function setupPcWorkspaces({ cmd, onChange, account }) {
     state.error = false;
     changed();
     try {
-      const { workspaces } = await cmd('remotePcWorkspaces', { hostId, ...change });
+      const { workspaces } = await request('remotePcWorkspaces', { hostId, ...change });
       state.rows = workspaces;
     } catch {
       state.error = true;

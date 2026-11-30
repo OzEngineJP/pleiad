@@ -23,6 +23,7 @@ import {
 import { setupRemoteHosts } from './remote-hosts.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { inMobileShell } from './remote-badge.mjs';
+import { createSettingsOperations } from './settings-operations.mjs';
 
 const RELAY_GUIDE_URL = 'https://github.com/OzEngineJP/pleiad/blob/main/relay/README.md';
 
@@ -177,7 +178,8 @@ export const initialRemoteMethod = plusStatus => (plusStatus?.account?.status ==
  * @param page 設定のページを切り替える（onboarding.page）
  * @param open 設定を開く（onboarding.open）。ジャンプリストから ほかの PC へ を開くとき
  */
-export function setupRemote({ cmd, page, open = () => {} }) {
+export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
+  const connection = createSettingsOperations(request);
   const $ = id => document.getElementById(id);
   const root = $('remotePanel');
   /** 最後に届いた RemoteStatus */
@@ -198,10 +200,10 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   let removingRelay = false;
 
   const pcWorkspaces = setupPcWorkspaces({
-    cmd, onChange: () => paint(),
+    request, onChange: () => paint(),
     account: () => hostScreen && plusStatus?.signedIn ? plusStatus.uid ?? plusStatus.account?.email : null,
   });
-  const hosts = setupRemoteHosts({ onChange: () => paint(), cmd, page, pcWorkspaces });
+  const hosts = setupRemoteHosts({ onChange: () => paint(), request, page, pcWorkspaces });
   hosts.onOpen?.(() => { tab = 'other'; detailId = ''; open('remote'); hosts.startPolling?.(); refresh(); });
 
   // ---- 描く
@@ -328,7 +330,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     const toggleMode = plusRemoteToggleMode(plusStatus, status);
     if (toggleMode !== 'hide') {
       const sw = switchButton(t('settings.remote.plus.connect'), () => run(async () => {
-        status = await cmd('setRemoteSettings', { plusConnect: !(status?.plus?.connect === true) });
+        status = await request('setRemoteSettings', { plusConnect: !(status?.plus?.connect === true) });
       }));
       sw.classList.add('rm-gh-switch');
       sw.setAttribute('aria-checked', String(status?.plus?.connect === true));
@@ -340,7 +342,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
 
     const line = plusRemoteLine(plusStatus, status);
     if (line?.kind === 'login') {
-      group.append(listRow({ icon: 'monitor', name: line.text, key: 'plusLogin', onclick: () => cmd('plusLogin').catch(() => {}) }));
+      group.append(listRow({ icon: 'monitor', name: line.text, key: 'plusLogin', onclick: () => request('plusLogin').catch(() => {}) }));
     } else if (line?.kind === 'getPlus') {
       // モバイルの殻では購入画面への誘導を出さない（両 OS。ADR 0263 決定 5）: 「アカウントを管理」はプランと支払いを
       // 含まないページを開く
@@ -367,7 +369,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
       const warn = el('p', 'rm-warn rm-warn-acts', t('settings.remote.plus.paused', { time: fmt.dateTime(paused.until, { hour: 'numeric', minute: '2-digit' }) }));
       warn.dataset.fk = 'plusPaused';
       if (hostScreen && !reviewMode) {
-        const resume = button(t('settings.remote.plus.resume'), () => run(async () => { status = await cmd('remotePlusRequestsResume'); }), 'btn btn-quiet');
+        const resume = button(t('settings.remote.plus.resume'), () => run(async () => { status = await request('remotePlusRequestsResume'); }), 'btn btn-quiet');
         resume.dataset.fk = 'plusResume';
         resume.disabled = busy;
         warn.append(resume);
@@ -431,7 +433,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     ]));
     const acts = el('div', 'rm-acts');
     const hide = button(t('settings.remote.detail.hideRevoked'), () => run(async () => {
-      status = await cmd('remoteRevokedHide', { key: k.key });
+      status = await request('remoteRevokedHide', { key: k.key });
       revokedKey = '';
     }), 'btn btn-quiet');
     hide.dataset.fk = 'hideRevoked';
@@ -496,7 +498,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     const cancel = () => { editing = null; message = ''; paint(); };
     const save = () => run(async () => {
       const patch = relayPatch(editing);
-      if (Object.keys(patch).length) status = await cmd('setRemoteSettings', patch);
+      if (Object.keys(patch).length) status = await request('setRemoteSettings', patch);
       editing = null; removingRelay = false;
     });
     for (const i of Object.values(editing)) {
@@ -531,7 +533,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     const keep = button(t('settings.remote.devices.keep'), () => { removingRelay = false; paint(); }, 'btn btn-quiet');
     keep.dataset.fk = 'relayRemoveKeep';
     const yes = button(t('settings.remote.relay.removeConfirmButton'), () => run(async () => {
-      status = await cmd('setRemoteSettings', { relayUrl: '', enrollSecret: '' });
+      status = await request('setRemoteSettings', { relayUrl: '', enrollSecret: '' });
       editing = null; removingRelay = false;
     }), 'btn btn-primary');
     yes.dataset.fk = 'relayRemoveYes';
@@ -628,7 +630,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   async function startPlusConnect() {
     wz.busy = true; wz.error = ''; paintWizard();
     try {
-      status = await cmd('setRemoteSettings', { enabled: true, plusConnect: true });
+      status = await request('setRemoteSettings', { enabled: true, plusConnect: true });
       if (!wz) return;
       wz.step = 2;
     } catch (e) { if (wz) wz.error = e.message; }
@@ -654,7 +656,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     if (line && line.kind !== 'login' && !STATE_KINDS.has(line.kind)) return [el('p', 'rm-warn', line.text)];
     if (!plusStatus?.signedIn) {
       const acts = el('div', 'rm-acts');
-      acts.append(button(t('settings.remote.plus.loginButton'), () => cmd('plusLogin').catch(() => {}), 'btn btn-primary'));
+      acts.append(button(t('settings.remote.plus.loginButton'), () => request('plusLogin').catch(() => {}), 'btn btn-primary'));
       return [el('p', 'rm-lead', t('settings.remote.plus.signingIn')), acts];
     }
     const who = wz.kind === 'phone' ? 'phone' : 'pc';
@@ -717,7 +719,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     if (!Object.keys(patch).length && !connectionFailed(status)) { wz.step = 2; paintWizard(); return; }
     wz.busy = true; wz.error = ''; paintWizard();
     try {
-      status = await cmd('setRemoteSettings', { ...patch, enabled: true });
+      status = await request('setRemoteSettings', { ...patch, enabled: true });
       if (!wz) return;
       wz.inputs.secret.value = '';
       wz.step = 2;
@@ -729,8 +731,8 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     wz.starting = true;
     const mine = wz;
     try {
-      const r = await cmd('remotePairingStart');
-      if (wz !== mine || wz.step !== 2) { cmd('remotePairingCancel').catch(() => {}); return; }
+      const r = await connection.startPairing();
+      if (wz !== mine || wz.step !== 2) { connection.cancelPairing().catch(() => {}); return; }
       wz.offer = { payload: r.payload, expiresAt: r.expiresAt };
       wz.offerEnd = null;
     } catch (e) { if (wz === mine) wz.error = e.message; }
@@ -738,7 +740,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     paintWizard();
   }
   function cancelOffer() {
-    if (wz?.offer && !wz.offerEnd) cmd('remotePairingCancel').then(s => { status = s; paint(); }).catch(() => {});
+    if (wz?.offer && !wz.offerEnd) connection.cancelPairing().then(s => { status = s; paint(); }).catch(() => {});
     if (wz) { wz.offer = null; wz.offerEnd = null; }
   }
   function back() {
@@ -764,21 +766,21 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     paint();
   }
   async function approve() {
-    const request = wz.request;
+    const pending = wz.request;
     wz.busy = true; paintWizard();
     try {
-      const device = await cmd('remotePairingApprove', { id: request.id });
-      dropRequest(request.id);
+      const device = await connection.answerPairing(pending.id, true);
+      dropRequest(pending.id);
       if (!wz) return;
-      wz.doneName = device?.name || request.name || t('settings.remote.devices.unnamed');
+      wz.doneName = device?.name || pending.name || t('settings.remote.devices.unnamed');
       wz.request = null;
     } catch (e) { if (wz) wz.error = e.message; }
     if (wz) wz.busy = false;
     paint();
   }
-  function deny(request) {
-    dropRequest(request.id);
-    cmd('remotePairingDeny', { id: request.id }).then(s => { if (s) status = s; paint(); }).catch(() => {});
+  function deny(pending) {
+    dropRequest(pending.id);
+    connection.answerPairing(pending.id, false).then(s => { if (s) status = s; paint(); }).catch(() => {});
   }
   function dropRequest(id) {
     if (status?.pairing) status = { ...status, pairing: { ...status.pairing, requests: status.pairing.requests.filter(r => r.id !== id) } };
@@ -846,11 +848,11 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     dialog.showModal();
     deny.focus();   // 既定の居場所は「拒否」（Enter の押し間違いで許可しない）
   }
-  async function decide(request, yes, state) {
+  async function decide(pending, yes, state) {
     for (const b of dialog.querySelectorAll('button')) b.disabled = true;
     try {
-      await cmd(yes ? 'remotePairingApprove' : 'remotePairingDeny', { id: request.id });
-      dropRequest(request.id);
+      await connection.answerPairing(pending.id, yes);
+      dropRequest(pending.id);
       asking = '';
       paint();
     } catch (e) {
@@ -876,11 +878,11 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   function toggle() {
     const next = !(status?.enabled === true);
     editing = null;
-    return run(async () => { status = await cmd('setRemoteSettings', { enabled: next }); });
+    return run(async () => { status = await request('setRemoteSettings', { enabled: next }); });
   }
   function revoke(device) {
     return run(async () => {
-      status = await cmd('remoteRevoke', { id: device.id });
+      status = await connection.revokeDevice(device.id);
       confirming = false;
       detailId = '';
     });
@@ -889,7 +891,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   // ---- サーバーから
   async function refresh() {
     // 開いたときに account も読み直す（30 秒に 1 回まで。中継の 4401 account の止まりは、読めて plus なら解ける）
-    try { [status, plusStatus] = await Promise.all([cmd('remoteStatus'), cmd('plusStatus', { refresh: true })]); }
+    try { [status, plusStatus] = await Promise.all([connection.remoteStatus(), connection.plusStatus(true)]); }
     catch (e) { message = e.message; }
     paint();
   }

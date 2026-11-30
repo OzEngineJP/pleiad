@@ -20,7 +20,7 @@ const minutes = (seconds) => Math.round(seconds / 60);
  * @param {(page: string) => void} o.page  設定のページを切り替える（onboarding.page）
  * @param {(name: string) => void} [o.openPage]  設定のほかのページへ移る（API キー）
  */
-export function setupVoiceSettings({ cmd, page, openPage = () => {} }) {
+export function setupVoiceSettings({ cmd, request = cmd, page, openPage = () => {} }) {
   const $ = (id) => document.getElementById(id);
   const root = $('voicePanel');
   const tab = $('voiceTab');
@@ -32,13 +32,13 @@ export function setupVoiceSettings({ cmd, page, openPage = () => {} }) {
   }
   let status = null, keys = null, message = '', busy = false, registering = false, focusKey = null;
 
-  const invoke = (op, args = {}) => cmd('invoke', { op, args });
+  const invoke = (op, args = {}) => request('invoke', { op, args });
   const say = (text) => { message = text; const line = root.querySelector('.vc-status'); if (line) line.textContent = text; };
 
   async function load() {
     try { status = await invoke('voice.status'); } catch (e) { status = null; say(t('voice.settings.loadFailed', { error: e?.message ?? String(e) })); }
     // 選べるキー。取れなくても通話の設定は見せる（選ぶ欄だけ使えない）
-    keys = await apiKeyList(cmd).catch(() => null);
+    keys = await apiKeyList(request).catch(() => null);
     paint();
   }
 
@@ -56,7 +56,7 @@ export function setupVoiceSettings({ cmd, page, openPage = () => {} }) {
     if (busy) return;
     busy = true; focusKey = id === 'plus' ? 'plus' : 'sel:voice';
     try {
-      await cmd('setApiKeyUse', { use: 'voice', id });
+      await request('setApiKeyUse', { use: 'voice', id });
       say(id ? t('apiKeys.voice.chosen') : t('apiKeys.voice.unchosen'));
     } catch (e) { say(t('voice.settings.failed', { error: e?.message ?? String(e) })); }
     busy = false;
@@ -67,8 +67,8 @@ export function setupVoiceSettings({ cmd, page, openPage = () => {} }) {
     if (busy) return;
     busy = true; focusKey = 'sel:voice';
     try {
-      const { id } = await cmd('setApiKey', { provider: 'openrouter', label: '', key: value });
-      await cmd('setApiKeyUse', { use: 'voice', id });
+      const { id } = await request('setApiKey', { provider: 'openrouter', label: '', key: value });
+      await request('setApiKeyUse', { use: 'voice', id });
       registering = false;
       // 登録の直後に確かめる（キーそのもの。料金はかからない）。確かめられなくても登録はできている
       await invoke('apiKeys.check', { id }).catch(() => null);
@@ -107,7 +107,7 @@ export function setupVoiceSettings({ cmd, page, openPage = () => {} }) {
     // 仮想のキー「Pleiad Plus」（state: off・AGENT_HOST_PLUS=0 なら行ごと出さない。docs/plus.md「画面の行」）
     if (plusRowVisible(s.plus)) {
       const { row } = plusKeyRow({ info: s.plus, checked: s.via === 'plus',
-        onChoose: () => chooseKey('plus'), onLogin: () => cmd('plusLogin').catch(() => {}) });
+        onChoose: () => chooseKey('plus'), onLogin: () => request('plusLogin').catch(() => {}) });
       rows.push(row);
       // 上限に達していると通話を始められない（選んでいるときだけ案内）
       if (s.via === 'plus' && s.plus?.limitReached) {

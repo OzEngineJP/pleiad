@@ -24,7 +24,7 @@ const STEPS = [t('compat.step.kind'), t('compat.step.connection'), t('compat.ste
 const when = (iso) => fmt.dateTime(iso, { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // onAddEnd: 追加の欄を閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す。web/client.mjs）
-export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = () => {}, onChange = () => {}, onAddEnd = () => {} }) {
+export function setupCompatEndpoints({ cmd, request = cmd, requests, openSettings, openPage = () => {}, onChange = () => {}, onAddEnd = () => {} }) {
   const panel = document.createElement('section');
   panel.className = 'mp-panel'; panel.id = 'compatEndpointsPanel'; panel.hidden = true;
   document.getElementById('agentControls').append(panel);
@@ -80,14 +80,14 @@ export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = (
 
   async function setDefault(id) {
     message = '';
-    try { await cmd('compatEndpointDefault', { agent, id }); await load(true); onChange(); }
+    try { await request('compatEndpointDefault', { agent, id }); await load(true); onChange(); }
     catch (e) { message = e.message; }
     draw();
   }
   async function recheck(e) {
     checking = e.id; message = ''; draw();
     try {
-      const r = await cmd('compatEndpointRecheck', { id: e.id });
+      const r = await request('compatEndpointRecheck', { id: e.id });
       message = r.ok ? t('compat.list.recheckOk', { name: e.name }) : t('compat.list.recheckFailed', { name: e.name, error: r.error });
       await load(true); onChange();
     } catch (err) { message = err.message; }
@@ -95,7 +95,7 @@ export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = (
   }
   async function remove(e) {
     message = '';
-    try { await cmd('compatEndpointDelete', { id: e.id }); confirming = ''; await load(true); onChange(); }
+    try { await request('compatEndpointDelete', { id: e.id }); confirming = ''; await load(true); onChange(); }
     catch (err) { message = t('compat.list.deleteFailed', { error: err.message }); }
     draw();
   }
@@ -345,7 +345,7 @@ export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = (
     form.phase = 'checking'; form.result = null; form.stale = false; draw();
     const mine = form;
     try {
-      const r = await cmd('compatEndpointCheck', { input: input(), ...(form.id ? { id: form.id } : {}) });
+      const r = await request('compatEndpointCheck', { input: input(), ...(form.id ? { id: form.id } : {}) });
       if (form !== mine) return;
       form.phase = r.ok ? 'ok' : 'fail';
       form.result = r;
@@ -358,7 +358,7 @@ export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = (
     form.error = '';
     if (!form.name.trim()) { form.error = t('compat.form.nameRequired'); draw(); return; }
     try {
-      await cmd('compatEndpointSave', { input: input(), receipt: form.receipt, ...(form.id ? { id: form.id } : {}) });
+      await request('compatEndpointSave', { input: input(), receipt: form.receipt, ...(form.id ? { id: form.id } : {}) });
       // 保存したら一覧へ戻る（足したカードが一覧に並ぶ。済んだことは状態の行に 1 行）
       const adding = !form.id, name = form.name;
       form.key = ''; view = 'list'; form = null;
@@ -392,7 +392,7 @@ export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = (
     /** API キーの登録・差し替え・削除が届いたとき。キーの欄の選べるキーを取り直す（入力の途中の値は変えない） */
     keysChanged() {
       if (panel.hidden || view !== 'form' || !form) return;
-      apiKeyList(cmd).then(keys => { keyData = keys; if (view === 'form' && form && !panel.contains(document.activeElement)) draw(); }).catch(() => {});
+      apiKeyList(request).then(keys => { keyData = keys; if (view === 'form' && form && !panel.contains(document.activeElement)) draw(); }).catch(() => {});
     },
     /** 面を閉じる（エージェントのカードの「接続」を畳むとき） */
     close,
@@ -401,7 +401,7 @@ export function setupCompatEndpoints({ cmd, requests, openSettings, openPage = (
       openSettings(); agent = which; view = 'list'; form = null; confirming = ''; message = t('compat.loading');
       panel.hidden = false; onOpen(agent); drawList();
       try {
-        [, keyData] = await Promise.all([load(true), apiKeyList(cmd).catch(() => null)]);
+        [, keyData] = await Promise.all([load(true), apiKeyList(request).catch(() => null)]);
         message = ''; if (add) startForm(null, add); else draw();
       }
       catch (e) { message = e.message; draw(); }
