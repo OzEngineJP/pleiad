@@ -4,6 +4,7 @@
 import { el, svgEl } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
+import { REACT_PATHS } from '../icons.mjs';
 
 /** 画面の人（あなた）の分か。Author の kind が human のものだけ。この画面の操作主体は常に人 */
 export const isMine = (author) => author?.kind === 'human';
@@ -32,7 +33,7 @@ export function withReaction(reactions, emoji, on) {
 
 const smilePlus = () => {
   const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('circle', { cx: 11, cy: 13, r: 7.5 }), svgEl('path', { d: 'M8 15c1.6 1.7 4.4 1.7 6 0M8.6 11h.01M13.4 11h.01' }), svgEl('path', { d: 'M19.5 2.5v4M17.5 4.5h4' }));
+  svg.append(...REACT_PATHS.map((d) => svgEl('path', { d })));
   return svg;
 };
 export const reactionIcon = smilePlus;

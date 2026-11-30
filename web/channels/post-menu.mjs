@@ -4,6 +4,7 @@
 // bot の会話はスレッドそのものなので「会話を開く」は置かない（会話は脇・目次・原文から辿る）。
 // 右クリック・長押し・Shift+F10・メニューキーは setupMessageMenu（Chats と同じ口）で受ける。
 import { messageMenuPlan, copyToClipboard, hoverless, setupMessageMenu, reportAiContent } from '../message-actions.mjs';
+import { replyIcon, reactIcon } from '../icons.mjs';
 
 /**
  * 投稿のメニューの項目（host.showMenu に渡す形）と、ホバーの無い端末で先頭に置く時刻の行
@@ -26,10 +27,10 @@ export function postMenu({ post, t, name, time, copyButton = null, react, reply 
   const plan = messageMenuPlan({ kind, canFork: Boolean(fork), editable: Boolean(edit && resend), source: kind === 'user' && Boolean(source) });
   const run = { copy: () => copyToClipboard(post.text ?? '', copyButton), source: () => source?.(), fork: () => fork?.(), edit: () => edit?.(), resend: () => resend?.(), report: reportAiContent };
   const items = [
-    ...(reply ? [{ label: t('channels:feed.reply'), onClick: reply }] : []),
-    ...plan.map((p) => (p.sep ? { sep: true } : { label: p.label, onClick: run[p.key] })),
+    ...(reply ? [{ label: t('channels:feed.reply'), icon: replyIcon, onClick: reply }] : []),
+    ...plan.map((p) => (p.sep ? { sep: true } : { label: p.label, icon: p.icon, onClick: run[p.key] })),
     { sep: true },
-    { label: t('channels:feed.react'), onClick: react },
+    { label: t('channels:feed.react'), icon: reactIcon, onClick: react },
   ];
   // ホバーの無い端末は、時刻を出す手段が押すことしか無いので、メニューの先頭に置く（Chats と同じ）
   const title = hoverless() && time ? (kind === 'user' ? t('chat.message.sentAt', { time }) : `${time} · ${name}`) : name;
