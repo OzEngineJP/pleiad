@@ -1,0 +1,329 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createClientTransport, createTransport } from '../../web/transport.mjs';
+import { createPlusHostTransport } from '../../web/plus-host-transport.mjs';
+
+export const name = 'plus-host-transport';
+export const title = 'Plus 固定版とホストの通信契約';
+
+const scenarios = [];
+const scenario = (label, run) => scenarios.push({ label, run });
+
+export default async function (t) {
+  for (const { label, run } of scenarios) {
+    const cleanups = [];
+    let timer;
+    try {
+      await Promise.race([
+        run(cleanup => cleanups.push(cleanup)),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Timed out')), 5000); }),
+      ]);
+      t.ok(label, true);
+    } catch (error) {
+      t.ok(label, false, error.stack);
+    } finally {
+      clearTimeout(timer);
+      for (const cleanup of cleanups.reverse()) cleanup();
+    }
+  }
+}
+
+const team = { id: 'team', name: 'Team', kind: 'organization', role: 'member' };
+const personal = { id: 'personal', name: 'Personal', kind: 'personal', role: 'owner' };
+const pc = { id: 'pc-host', name: 'PC', kind: 'pc', status: 'ready', publicKey: 'host-key', origin: 'https://pc.example.test' };
+const cloud = { ...pc, id: 'cloud-host', name: 'Cloud', kind: 'cloud', origin: 'https://cloud.example.test' };
+const cloudRunning = { state: 'running', relayHostId: cloud.id, relayHostKey: cloud.publicKey,
+  generation: 2, origin: cloud.origin, relayUrl: 'wss://relay.example.test/v1/device' };
+const hostReady = { kind: 'ready', protocolVersion: 4, version: '1.2.3', build: 'host-build' };
+const basicAccount = { accountId: 'owner', csrf: 'old-token', tenants: [team, personal],
+  accountUrl: 'https://account.example.test/account', relayUrl: 'wss://relay.example.test/v1/device' };
+const bulkPath = '/bulk/' + 'b'.repeat(32);
+const ticketPath = (tenant, host) => `/v1/tenants/${tenant.id}/hosts/${host.id}/ticket`;
+const json = (value, status = 200) => Response.json(value, { status });
+
+function waitForStatus(transport, state) {
+  if (transport.status.state === state) return Promise.resolve(transport.status);
+  return new Promise(resolve => {
+    const stop = transport.subscribeStatus(status => {
+      if (status.state !== state) return;
+      stop();
+      resolve(status);
+    });
+  });
+}
+
+function fixture(after, { account = basicAccount, hosts = [pc], send, canSend } = {}) {
+  const requests = [];
+  const mounts = [];
+  const transport = createPlusHostTransport({ createTransport, protocolVersion: 4, message: key => key, canSend,
+    plusBrowser: { loadSession: async () => ({ account, tenant: team }) },
+    async fetch(path, options) {
+      const request = { path, method: options.method ?? 'GET', csrf: options.headers?.['X-CSRF-Token'],
+        body: options.body ? JSON.parse(options.body) : undefined, signal: options.signal };
+      requests.push(request);
+      return await send?.(request) ?? (path.startsWith('/session/hosts?') ? json({ hosts, updatesRequired: ['Old PC'] })
+        : path.endsWith('/challenge') ? json({ challengeId: 'challenge', nonce: 'nonce' })
+        : path.endsWith('/ticket') ? json({ relay: 'relay-ticket', admission: 'admission-ticket' }) : json({}, 404));
+    },
+    mountHost(options) {
+      let bus;
+      const mount = { options, pair: 0, closed: false, report: event => options.onStatus(event),
+        tickets: (devicePub = 'device-key') => options.getTickets({ hostId: options.hostId, devicePub, prove: async challenge => {
+          assert.equal(challenge.nonce, 'nonce');
+          return 'proof';
+        } }),
+        bindRequests(port) {
+          bus = port;
+          bus.start();
+          return () => bus.close();
+        },
+        allowApproval() { mount.pair++; },
+        close() { mount.closed = true; },
+        stream: async () => {
+          const [{ type, head }, port] = await nextBusMessage();
+          return { type, head, port, raw: value => port.postMessage(value), frame: value => {
+            port.postMessage({ type: 'data', data: JSON.stringify(value), index: 1 });
+          }, async receive(type) {
+            for await (const [message] of messages(port)) {
+              if (message.type === type) return type === 'send' ? JSON.parse(message.data) : message;
+            }
+          } };
+        },
+      };
+      function nextBusMessage() {
+        return new Promise(resolve => bus.addEventListener('message', event => {
+          after(() => event.ports[0].close());
+          resolve([event.data, event.ports[0]]);
+        }, { once: true }));
+      }
+      mounts.push(mount);
+      return mount;
+    },
+    wait: async (_ms, signal) => signal.throwIfAborted(),
+  });
+  after(() => transport.close());
+  return { transport, requests, mounts };
+}
+
+async function* messages(port) {
+  while (true) yield await once(port, 'message');
+}
+
+async function open(mount) {
+  const opening = mount.stream();
+  mount.report({ state: 'ready' });
+  const socket = await opening;
+  assert.deepEqual([socket.type, socket.head], ['ws', { path: '/ws' }]);
+  socket.raw({ type: 'open' });
+  return socket;
+}
+
+scenario('Plus startup metadata selects the host adapter while the desktop uses the original transport', async () => {
+  const release = 'a'.repeat(64);
+  const options = { message: key => key, canSend: () => true, protocolVersion: 4, location: { search: '?workspace=team' } };
+  const desktop = createClientTransport({ ...options, document: { querySelector: () => null } });
+  assert.equal(typeof desktop.transport.attach, 'function');
+  assert.equal(desktop.plusBrowser, null);
+  const plus = createClientTransport({ ...options,
+    document: { querySelector: () => ({ content: `/_app/releases/${release}/startup.json` }) },
+    fetch: async path => json(path === '/session' ? { ...basicAccount, appApi: { browser: 1 } } : { release, api: { browser: 1 } }),
+  });
+  assert.equal(plus.transport, plus.plusHost);
+  assert.equal((await plus.plusBrowser.loadSession()).tenant.id, team.id);
+  await assert.rejects(plus.requestHost('listSessions'), { commandRejected: true });
+});
+
+scenario('ready gates commands, correlates replies, forwards events and reads bulk history', async t => {
+  const { transport, mounts, requests } = fixture(t, { canSend: command => command !== 'blocked' });
+  const frames = [];
+  const unsubscribe = transport.subscribe((frame, generation) => frames.push([frame, generation]));
+  await transport.connect();
+  assert.equal(transport.status.tenant, team);
+  assert.deepEqual(transport.status.updatesRequired, ['Old PC']);
+  assert.deepEqual(transport.status.host, { id: pc.id, name: pc.name, kind: pc.kind, status: pc.status });
+  assert.equal(mounts[0].options.hostOrigin, pc.origin);
+  assert.equal(mounts[0].options.interactive, false);
+  await mounts[0].tickets();
+  assert.deepEqual(requests.slice(1).map(({ path, csrf, body }) => [path, csrf, body]), [
+    [ticketPath(team, pc) + '/challenge', 'old-token', { publicKey: 'device-key' }],
+    [ticketPath(team, pc), 'old-token', { challengeId: 'challenge', proof: 'proof' }],
+  ]);
+  const socket = await open(mounts[0]);
+  await assert.rejects(transport.request('listSessions'), { commandRejected: true });
+  socket.frame({ kind: 'event', event: 'before-ready' });
+  socket.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+  assert.deepEqual(transport.ready, hostReady);
+  assert.equal(transport.connected, true);
+  await assert.rejects(transport.request('blocked'), { commandRejected: true });
+
+  const receive = socket.receive('send');
+  const listing = transport.request('listSessions', { limit: 2 });
+  const { id } = await receive;
+  const next = socket.receive('send');
+  const failed = assert.rejects(transport.request('sendMessage'), { commandRejected: true, code: 'denied' });
+  const denied = await next;
+  socket.frame({ kind: 'response', id: denied.id, ok: false, error: 'denied', code: 'denied' });
+  socket.frame({ kind: 'response', id, ok: true, result: [{ id: 'one' }] });
+  await failed;
+  assert.deepEqual(await listing, [{ id: 'one' }]);
+  const idleCommand = socket.receive('send');
+  const timeout = assert.rejects(transport.request('idle', {}, { timeoutMs: 10 }), { noReply: true });
+  assert.equal((await idleCommand).command, 'idle');
+  await timeout;
+
+  const getCommand = socket.receive('send');
+  const history = transport.request('loadHistory', {}, { bulk: true });
+  const command = await getCommand;
+  assert.equal(command.bulk, true);
+  const opening = mounts[0].stream();
+  socket.frame({ kind: 'response', id: command.id, ok: true, bulk: bulkPath });
+  const download = await opening;
+  assert.deepEqual([download.type, download.head], ['http', { path: bulkPath, method: 'GET' }]);
+  const event = { kind: 'event', event: { type: 'token' } };
+  socket.frame(event);
+  download.raw({ type: 'response', head: { status: 200 } });
+  const bytes = new TextEncoder().encode('["履歴"]');
+  const credit = download.receive('credit');
+  download.raw({ type: 'data', data: bytes.slice(0, 3), index: 1 });
+  assert.equal((await credit).index, 1);
+  download.raw({ type: 'data', data: bytes.slice(3), index: 2 });
+  download.raw({ type: 'end' });
+  assert.deepEqual(await history, ['履歴']);
+  assert.deepEqual(frames, [[hostReady, 1], [event, 1]]);
+  unsubscribe();
+});
+
+scenario('reconnect advances the generation and cancels pending requests and bulk from the prior connection', async t => {
+  const { transport, mounts } = fixture(t);
+  const frames = [];
+  transport.subscribe((frame, generation) => frames.push([frame, generation]));
+  await transport.connect();
+  const first = await open(mounts[0]);
+  first.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+  const firstCommand = first.receive('send');
+  const failed = assert.rejects(transport.request('loadHistory', {}, { bulk: true }), { disconnected: true });
+  const { id } = await firstCommand;
+  const opening = mounts[0].stream();
+  first.frame({ kind: 'response', id, ok: true, bulk: bulkPath });
+  const download = await opening;
+  const canceled = download.receive('cancel');
+  mounts[0].report({ state: 'disconnected' });
+  await failed;
+  await canceled;
+  assert.equal(transport.ready, null);
+  assert.equal(transport.status.state, 'reconnecting');
+  first.frame({ kind: 'event', event: 'stale' });
+  const second = await open(mounts[0]);
+  second.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+  assert.deepEqual(frames, [[hostReady, 1], [hostReady, 2]]);
+  assert.equal(transport.generation, 2);
+});
+
+scenario('PC approval is explicit and a host with an incompatible protocol never becomes ready', async t => {
+  const { transport, mounts, requests } = fixture(t);
+  await transport.connect({ tenantId: personal.id, hostId: pc.id });
+  assert.match(requests[0].path, /tenantId=personal$/);
+  mounts[0].report({ state: 'stopped', reason: 'approval' });
+  assert.equal(transport.status.state, 'approval-required');
+  transport.approve();
+  assert.equal(mounts[1].options.interactive, true);
+  mounts[1].report({ state: 'waiting', code: '123456' });
+  assert.equal(transport.status.state, 'approval-waiting');
+  assert.equal(transport.status.code, '123456');
+  const socket = await open(mounts[1]);
+  const frames = [];
+  transport.subscribe(frame => frames.push(frame));
+  socket.frame({ ...hostReady, protocolVersion: 5 });
+  const mismatch = await waitForStatus(transport, 'version-mismatch');
+  assert.equal(mismatch.expectedProtocolVersion, 4);
+  assert.equal(mismatch.protocolVersion, 5);
+  assert.equal(mismatch.build, 'host-build');
+  assert.equal(transport.connected, false);
+  assert.deepEqual(frames, []);
+  assert.equal(mounts[1].closed, true);
+});
+
+scenario('wake refreshes a stopped cloud and cloud approval requires browser sign-in', async t => {
+  let awake = false;
+  let waking = false;
+  let polls = 0;
+  const stopped = { ...cloud, status: 'offline' };
+  const { transport, mounts, requests } = fixture(t, { account: { ...basicAccount, cloudEnabled: true },
+    send({ path }) {
+      if (path.startsWith('/session/hosts?')) return json({ hosts: [awake ? cloud : stopped, pc] });
+      if (path.endsWith('/wake')) {
+        waking = true;
+        return json({ state: 'starting', reason: 'booting' }, 503);
+      }
+      if (path === '/session/cloud-host/team') {
+        if (!waking) return json({ state: 'stopped' });
+        if (++polls === 1) return json({ state: 'starting', reason: 'booting' });
+        awake = true;
+        return json(cloudRunning);
+      }
+      if (path.endsWith('/confirm-device')) return json({ redirect: 'https://account.example.test/login' });
+    },
+  });
+  await transport.connect({ hostId: cloud.id });
+  assert.equal(transport.status.state, 'cloud-stopped');
+  assert.equal(mounts.length, 0);
+  const starting = waitForStatus(transport, 'cloud-starting');
+  await transport.wakeCloud();
+  await starting;
+  assert.equal(transport.status.host.id, cloud.id);
+  assert.equal(mounts[0].options.interactive, false);
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'approval' });
+  assert.equal(transport.status.state, 'cloud-confirmation-required');
+  assert.equal(await transport.confirmCloud(), 'https://account.example.test/login');
+  assert.deepEqual(requests.at(-1).body, { hostId: cloud.id, publicKey: 'device-key', returnTo: '/?workspace=team' });
+});
+
+scenario('cloud confirmation is redeemed once for the matching device and generation after CSRF renewal', async t => {
+  const account = { ...basicAccount, cloudEnabled: true, cloudApproval: {
+    tenantId: team.id, hostId: cloud.id, generation: cloudRunning.generation, publicKey: 'device-key',
+  } };
+  const { transport, mounts, requests } = fixture(t, { account, hosts: [cloud],
+    send({ path, csrf }) {
+      if (path === '/session/cloud-host/team') return json(cloudRunning);
+      if (path === '/session') return json({ ...account, csrf: 'new-token' });
+      if (path.endsWith('/challenge') && csrf === 'old-token') return json({ error: { code: 'forbidden' } }, 403);
+    },
+  });
+  await transport.connect();
+  const mount = mounts[0];
+  await mount.tickets('different-device');
+  await mount.tickets();
+  await mount.tickets();
+  assert.equal(mount.pair, 1);
+  assert.equal(requests.filter(request => request.path === '/session').length, 1);
+  assert.deepEqual(requests.filter(request => request.path.endsWith('/ticket')).map(({ body, csrf }) => [body.confirm, csrf]),
+    [[undefined, 'new-token'], [true, 'new-token'], [undefined, 'new-token']]);
+});
+
+scenario('a scope switch cancels catalog and ticket work and never selects a host from another workspace', async t => {
+  let resolveCatalog;
+  const waiting = new Promise(resolve => { resolveCatalog = resolve; });
+  const { transport, mounts, requests } = fixture(t, {
+    send({ path }) {
+      if (path.endsWith('tenantId=team')) return waiting;
+      if (path.endsWith('tenantId=personal')) return json({ hosts: [pc] });
+    },
+  });
+  const previous = transport.connect();
+  await Promise.resolve();
+  await transport.connect({ tenantId: personal.id });
+  assert.equal(transport.status.tenant.id, personal.id);
+  assert.equal(requests[0].signal.aborted, true);
+  resolveCatalog(json({ hosts: [cloud] }));
+  await previous;
+  assert.equal(mounts.length, 1);
+  await transport.connect({ tenantId: personal.id, hostId: cloud.id });
+  assert.equal(transport.status.state, 'access-denied');
+  assert.equal(mounts[0].closed, true);
+  mounts[0].report({ state: 'waiting', code: '999999' });
+  assert.equal(transport.status.state, 'access-denied');
+});

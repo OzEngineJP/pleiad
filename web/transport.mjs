@@ -1,4 +1,5 @@
 import { createSlowClient } from './slow-client.mjs';
+import { createPlusHostTransport } from './plus-host-transport.mjs';
 
 /**
  * Workspace data uses the host's authenticated HTTP channel.
@@ -238,9 +239,15 @@ async function fetchBulk(url) {
   return res.json();
 }
 
-/** @param {Omit<Parameters<typeof createTransport>[0], 'fetchBulk'>} options */
-export function createClientTransport(options) {
-  const transport = createTransport({ ...options, fetchBulk });
+/** @param {Omit<Parameters<typeof createTransport>[0], 'fetchBulk'> & {
+ *   protocolVersion?: number, document?: Document, location?: Location, fetch?: typeof fetch
+ * }} options */
+export function createClientTransport({ document = globalThis.document, location = globalThis.location,
+  protocolVersion, fetch: send, ...options }) {
+  const startup = document?.querySelector('meta[name="pleiad-plus-startup"]');
+  const plusBrowser = startup ? createPlusBrowserTransport(startup.content, location, send) : null;
+  const plusHost = plusBrowser ? createPlusHostTransport({ createTransport, plusBrowser, protocolVersion, fetch: send, ...options }) : null;
+  const transport = plusHost ?? createTransport({ ...options, fetchBulk });
   const slowClient = createSlowClient({
     isConnected: () => transport.connected,
     sendBatch: (entries) => {
@@ -260,7 +267,7 @@ export function createClientTransport(options) {
   }
 
   return {
-    transport, requestHost, slowClient,
+    transport, requestHost, slowClient, plusBrowser, plusHost,
     readyDiagnostics(ready, enableWaitingTrace) {
       slowClient.configure(ready.slow);
       enableWaitingTrace(ready.waitingTrace === true);
