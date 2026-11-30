@@ -4,8 +4,7 @@ import { runInThisContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { startRig } from '../lib/child-modal-rig.mjs';
 
-const rig = await startRig({ tag: 'channels-navigation' });
-try {
+async function checkNavigation(rig) {
   const invoke = (op, args) => rig.client.cmd('invoke', { op, args });
   await invoke('settings.set', { key: 'botEnabled', value: true });
   const channel = await invoke('channels.create', { name: 'Navigation' });
@@ -69,6 +68,7 @@ try {
   await page.evaluate(() => window.delayBotSettings());
   await page.locator('#faceChannels').click();
   await page.locator('#faceChannels[aria-pressed="true"]').waitFor();
+  await page.locator('body.channels #channelsView').waitFor();
   await page.waitForFunction(() => window.pendingBotSettings() > 0);
   await page.locator('#faceChats').click();
   await page.locator('#faceChats[aria-pressed="true"]').waitFor();
@@ -134,7 +134,13 @@ try {
   assert.equal(await page.evaluate(() => history.length), routineHistory);
   assert.deepEqual(rig.pageErrors, []);
   console.log('notification, one history entry, back, forward, reload, bot editing, direct conversation and routine');
+}
 
+const rig = await startRig({ tag: 'channels-navigation' });
+try {
+  const failures = [];
+  try { await checkNavigation(rig); }
+  catch (error) { failures.push(error); console.error('channels navigation:', error); }
   for (const name of process.argv.slice(2)) {
     assert.match(name, /^(channels|channels-composer|channels-failed-display|routine-sheet)\.cjs$/);
     const fixture = new URL(name, import.meta.url);
@@ -148,6 +154,10 @@ try {
       fixturePage.on('pageerror', error => errors.push(error.message));
       console.log(name, await scenario(fixturePage));
       assert.deepEqual(errors, []);
+    } catch (error) {
+      failures.push(error);
+      console.error(name, error);
     } finally { await context.close(); }
   }
+  assert.equal(failures.length, 0, 'all Channels browser scenarios pass');
 } finally { await rig.close(); }

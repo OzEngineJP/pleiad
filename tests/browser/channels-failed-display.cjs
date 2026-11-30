@@ -2,8 +2,8 @@
 // Start an isolated fake server on port 7433 with AGENT_HOST_TOKEN=channels-test.
 async page => {
   await page.goto('http://127.0.0.1:7433/?token=channels-test');
-  await page.getByRole('button', { name: 'あとで', exact: true }).click().catch(() => {});
-  await page.getByRole('radio', { name: 'チャンネル' }).click();
+  await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 3000 }).catch(() => {});
+  await page.locator('#faceChannels').click();
   const shown = await page.evaluate(async () => {
     const { renderPost } = await import('/channels/post.mjs');
     const host = { state: { backends: [] }, renderAssistantMarkdown: (text) => `<p>${text}</p>` };
