@@ -1,3 +1,4 @@
+import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { createClosedQuestions } from './history-closed-questions.mjs';
 import { dismissPopup } from './dismiss-popup.mjs';
 import { terminalView, updateTerminal, batchTerminalUpdates } from './terminal.mjs';
@@ -72,9 +73,9 @@ import { setupSlashSkills } from "./slash-skills.mjs";
 import { createMarkdownEditor } from "./md-editor.mjs";
 import { attachedImageSrc } from "./composer/attachments.mjs";
 import { createComposer, composerEls, rememberComposerTemplate } from "./composer/composer.mjs";
-import { channelNoticeAddress, channelNoticeId, createNativeNavigation, readLegacyBotView, readLegacyFrameRoute, toAddress, toShowDetail } from "./view-address.mjs";
+import { channelNoticeId, createNativeNavigation, readLegacyBotView, readLegacyFrameRoute, toAddress, toShowDetail } from "./view-address.mjs";
 import { nativeViewForRoute, readFrameRoute } from './frame-routes.mjs';
-import { childRoute, restoredSession, createOpenGate } from "./child-route.mjs";
+import { childRoute, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
 import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, groupByOwner, visibleRows } from './background-model.mjs';
 import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale, hostRowRunning, HOST_ROW_STALE_MS } from './host-view.mjs';
@@ -8693,66 +8694,21 @@ function onHostMessage(m) {
       // 切れていた間の出来事は届いていない。見ている子の詳細を 1 回読み直す
       if (bg.view?.liveChild) { if (modalChild && modalChild.owner === bg.view) openLiveChild(bg.view); }   // 見張りを先に張り直し、窓を読み直す（取り置いた出来事の流し直しまで）
       else bg.view?.follow?.poke({ urgent: true });
-      // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
-      const wanted = mobileNotify.takeOpenRequest();
-      if (!wanted && initialNativeRoute?.area === 'channels') frame.start();
-      const restore = initialNativeRoute?.area === 'channels' ? null : initialNativeAddress?.sessionId ?? state.current;
-      const restored = restore && restoredSession(restore, state.sessions);
-      const notification = openGate.checkpoint();
-      async function openWanted() {
-        if (!channelNoticeAddress(wanted) && !listLoaded.sessions) {
-          // A cold notification contains only an ID. Open confirmed roots without
-          // the sidebar, and let the sidebar resolve delegated sessions and their parents.
-          const delegated = sessionStore.isDelegated(wanted).catch(() => undefined);
-          const listed = Promise.resolve().then(() => listing);
-          if (await Promise.race([delegated, listed]) !== false) {
-            await listed;
-            if (!listLoaded.sessions) throw Error(t('app.disconnected'));
-          }
-          if (notification.stale()) return;
-        }
-        await openNotificationTarget(wanted, { keepDrawer: true });
-      }
-      let opened = wanted ? openWanted()
-        : restored ? select(restored, { reload: restored === state.current, keepDrawer: true, restoreAccess: true }) : null;
-      opened?.catch(() => {});
-      const bootSelection = state.current;
-      const ticket = wanted && channelNoticeAddress(wanted) ? null : openGate.checkpoint();
-      sessionList.onNextList(!opened && !wanted && channelsUi.tab === 'chats' && inMobileShell() ? sessions => {
-        if (ticket?.stale() || state.current) return;
-        const recent = mostRecentSession(sessions);
-        if (recent) {
-          opened = select(recent.id, { keepDrawer: true });
-          opened.catch(() => {});
-        }
-      } : null);
-      loadThreadIndex();
-      const listing = refresh({ sharePending: true, listedOnly: true });
-      return listing.then(async () => {
-        if (opened) {
-          // 初回だけ、一覧で委譲の親が判明することがある。
-          const mayReroute = () => ticket && !ticket.stale() && state.current === bootSelection;
-          const child = !wanted && mayReroute() && childRoute(restore, state.sessions);
-          if (child && bootSelection !== child.root) {
-            await select(child.root, { keepDrawer: true });
-          } else {
-            await opened;
-            if (mayReroute() && !wanted && composerWait.mode === 'failed' && !state.sessions.some(s => s.id === restored)) {
-              const recent = inMobileShell() ? mostRecentSession() : null;
-              if (recent) await select(recent.id, { keepDrawer: true });
-              else await startNew({ keepDrawer: true });
-            }
-          }
-        } else if (!wanted && channelsUi.tab === 'chats' && !ticket?.stale() && !state.current) {
-          const recent = inMobileShell() ? mostRecentSession() : null;
-          if (recent) await select(recent.id, { keepDrawer: true });
-          else await startNew({ keepDrawer: true });
-        }
-        frame.start({ nativeAlreadyRestored: true });
+      return restoreConversationAtStartup({
+        wanted: mobileNotify.takeOpenRequest(),
+        initialRoute: initialNativeRoute, initialAddress: initialNativeAddress,
+        currentId: () => state.current, sessions: () => state.sessions,
+        listReady: () => listLoaded.sessions, openGate,
+        isDelegated: id => sessionStore.isDelegated(id),
+        onFirstList: listener => sessionList.onNextList(listener),
+        refreshList: () => refresh({ sharePending: true, listedOnly: true }), loadThreadIndex,
+        mobile: inMobileShell, chatsVisible: () => channelsUi.tab === 'chats',
+        newest: mostRecentSession, select, startNew, openNotification: openNotificationTarget,
+        historyFailed: () => composerWait.mode === 'failed', disconnected: () => t('app.disconnected'),
+        startFrame: options => frame.start(options),
       }).catch(e => {
-        // 最初の接続の待ち（「接続しています…」）を残さない。開けなかった会話の待ちは select が解く
-        if (composerWait.mode === "connect") composerWait.idle();
-        sys(html.t("app.initFailed", { error: e.message }));
+        if (composerWait.mode === 'connect') composerWait.idle();
+        sys(html.t('app.initFailed', { error: e.message }));
       });
     }
 
