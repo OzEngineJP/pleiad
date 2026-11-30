@@ -376,7 +376,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
   let skeletal = false;
   function render() {
-    skeletal = false;
+    if (skeletal) return;
     if (!(frame ? frame.active : isVisible())) { dirty = true; return; }
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
@@ -2059,6 +2059,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
      * @param {object|null} o.backendLabels  バックエンドが 2 つ以上のときだけ
      */
     render(sessions, o = {}) {
+      skeletal = false;
       last = {
         sessions: sessions ?? [],
         statuses: o.statuses ?? [],

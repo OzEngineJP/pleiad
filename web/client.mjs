@@ -7396,6 +7396,7 @@ const titleSaves = createConversationTitleSaves({
 function syncTitle(s = state.sessions.find((x) => x.id === state.current)) {
   const id = state.current;
   const held = !s && bootHold && (!id || bootHold.id === id) ? bootHold.title : null;
+  if (s && bootHold?.id === s.id) bootHold = null;
   const { title, titleStatus } = titleSaves.view(id, s?.title ?? held ?? "");
   uiStore.setState({ header: {
     id, title: title === "(no title)" ? "" : title, titleStatus,
@@ -7416,7 +7417,6 @@ function selectedMode(s, bid, modes, chosen = null) {
   return mode in modes ? mode : "default" in modes ? "default" : Object.keys(modes)[0] ?? "";
 }
 // 前に開いていた会話の題を覚えておき、殻（スマホのアプリ）では接続を待つ間も、その題と骨組みを出す（「新しいセッション」を見せない）。
-// 会話が読めるまでの間だけ持つ（paintSession・startNew で外す）。復元する会話に対応する題だけを出す。
 const BOOT_TITLE_KEY = "agent-host-current-title";
 /** モバイル版の殻の中か（デスクトップ版のリモートの窓も plyRemote を持つので、殻の印まで見る） */
 const inMobileShell = () => remoteInfo(window.plyRemote)?.shell === "mobile";
@@ -7960,7 +7960,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   if (keepUpTo !== undefined) saveDraft().catch(() => {});
   if (state.current !== id) { taskChromeRows.clear(); chromeWindowRows = []; }
   state.current = id;
-  bootHold = null;
+  if (bootHold?.id !== id) bootHold = null;
   if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
   paintOutbox();
   if (!empty) refreshOutbox(id).catch(() => {});
