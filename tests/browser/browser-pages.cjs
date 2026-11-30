@@ -15,6 +15,7 @@ import {setupFilePreview} from '/web/file-preview.mjs';
 import {setupChromePanel} from '/web/chrome-panel.mjs';
 import {setupGitPanel} from '/web/git-panel.mjs';
 import {pageOpenFixture} from '/tests/lib/page-open.mjs';
+localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({open:true,width:208}));
 window.appState={current:'one',cwd:'D:/work'};window.sent=[]; window.errors=[]; window.current='one'; let panelOpen=false;
 const cmd=async(command,args)=>{sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
 window.preview=setupFilePreview({createFileTreePresentation,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
@@ -38,7 +39,6 @@ window.gitPanel=setupGitPanel({preview,session:()=>({id:current}),jump:()=>false
 window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: pageOpenFixture(location.origin.replace('127.0.0.1','localhost')) },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
 showMenu(x,y,items){const m=document.querySelector('#menu');m.hidden=false;m.style.left=Math.min(x,innerWidth-180)+'px';m.style.top=y+'px';m.replaceChildren(...items.filter(i=>!i.sep).map(i=>{const b=document.createElement('button');b.textContent=i.label;b.disabled=!!i.disabled;b.onclick=()=>{m.hidden=true;i.onClick?.()};return b}))}});
 ui.capsChanged({browserUnify:{pages:Number(location.port)}});
-localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({open:true,width:208}));
 window.openFile=path=>ui.openTab({sessionId:'one',kind:'file',path});
 await openFile('D:/work/docs/plan.md'); window.ready=true;
 </script>`;
