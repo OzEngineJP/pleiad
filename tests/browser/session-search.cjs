@@ -22,8 +22,9 @@ async (page) => {
   // 語が無いときはいつもの木
   const tree = await page.evaluate(() => { const g = document.getElementById('groups'); return { role: g.getAttribute('role'), tab: g.tabIndex, head: !document.getElementById('resHead').hidden }; });
   check(tree.role === 'tree' && tree.tab === 0 && !tree.head, 'with no query the list is the status tree and the result header is hidden');
-  const input = await page.evaluate(() => { const q = document.getElementById('q'); return { role: q.getAttribute('role'), keys: q.getAttribute('aria-keyshortcuts'), title: q.title, ph: q.placeholder }; });
-  check(input.role === 'combobox' && /Control\+Shift\+F|Meta\+Shift\+F/.test(input.keys) && /Shift\+F|⇧F/.test(input.title) && input.ph === '会話を検索', 'the search box is a combobox that names its shortcut');
+  await page.waitForFunction(() => document.getElementById('q')?.placeholder === '会話とチャンネルを検索');
+  const input = await page.evaluate(() => { const q = document.getElementById('q'); return { role: q.getAttribute('role'), keys: q.getAttribute('aria-keyshortcuts'), title: q.title }; });
+  check(input.role === 'combobox' && /Control\+Shift\+F|Meta\+Shift\+F/.test(input.keys) && /Shift\+F|⇧F/.test(input.title), `the search box is a combobox that names its shortcut (${JSON.stringify(input)})`);
 
   // 題・状態・場所は手元で即座に（本文の結果を待たずに行が出る）
   await page.locator('#q').fill('レビュー待ち');

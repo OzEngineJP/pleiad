@@ -46,6 +46,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
   const cmd = (command, args, wait = true) => page.evaluate(([c, a, w]) => window.__cmd(c, a, w), [command, args, wait]);
   await cmd('authLogin', { backend: 'fake' });
+  await rpc('settings.set', { key: 'botEnabled', value: true });
   await page.locator('#backToChat').click({ timeout: 3000 }).catch(() => {});   // 設定が開いていれば会話へ戻る
   const bell = page.locator('#notifBell');
   const panel = page.locator('#notifPanel');

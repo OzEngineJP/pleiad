@@ -20,6 +20,7 @@ const require = createRequire(import.meta.url);
 const PW = process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core';
 const { chromium } = require(PW);
 const SHOTS = process.env.VOICE_SHOTS || '';
+const CHAT_CALL = 'body > main > header.top .vc-call';
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -128,7 +129,7 @@ try {
   // ===== Chats の会話 =====
   {
     const { page, context } = await newPage();
-    const call = page.locator('header.top .vc-call');
+    const call = page.locator(CHAT_CALL);
     check(await call.isVisible(), '頭に通話ボタンがある（通話していないときは無彩色の電話）');
     check((await call.getAttribute('aria-label')) === '通話を始める' && !(await call.evaluate((n) => n.classList.contains('on'))), '通話ボタンの名前は「通話を始める」');
     check(!(await page.locator('#composer .vc-micwrap').first().isVisible()), '通話していないときは入力欄にマイクもスピーカーも出ない');
@@ -245,7 +246,7 @@ try {
     const { page, context } = await newPage();
     await page.evaluate(() => document.getElementById('newSession').click());   // 新しい会話（前の場面の発言が履歴に出ているため）
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     const bubble = page.locator('#thread .vc-live');
     await until(async () => (await bubble.locator('.vc-hold').count()) === 1 && /あと [0-9.]+ 秒で送ります/.test(await bubble.locator('.vc-ht').innerText().catch(() => '')), 'hold ui (cancel)', 30000);
     await bubble.getByRole('button', { name: '取り消す' }).click();
@@ -272,7 +273,7 @@ try {
     const { page, context } = await newPage(scenario === 'steer' ? { on: browserThree, width: 360, height: 760, scheme: 'dark', beeps: true } : { on: browserThree, beeps: true });
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     const rows = page.locator('#thread .mw:not(.vc-live) .m.user');
     const label = (i) => rows.nth(i).locator('.outbox-status').innerText().catch(() => '');
     if (scenario === 'steer') {
@@ -323,7 +324,7 @@ try {
     const { page, context } = await newPage();
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     const states = [];
     let underlined = false;
     await until(async () => {
@@ -353,7 +354,7 @@ try {
     const { page, context } = await newPage();
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
-    const call = page.locator('header.top .vc-call');
+    const call = page.locator(CHAT_CALL);
     await call.click();
     const bubble = page.locator('#thread .vc-live');
     await until(async () => (await bubble.locator('.vc-hold').count()) === 1 && (await bubble.locator('.lw').count()) > 0, 'hold with words (leave)', 30000);
@@ -380,11 +381,11 @@ try {
     await until(async () => (await page.locator('#thread .m.ai').count()) >= 1, 'old conversation reply', 30000);
     const oldId = userEvent.sessionId;
     const before = admin.mark();
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     const bubble = page.locator('#thread .vc-live');
     await until(async () => (await bubble.locator('.vc-hold').count()) === 1 && (await bubble.locator('.lw').count()) > 0, 'hold with words (moved)', 30000);
     await page.evaluate(() => document.getElementById('newSession').click());
-    await until(async () => !(await page.locator('header.top .vc-call').evaluate((n) => n.classList.contains('on'))), 'call ended by moving', 6000);
+    await until(async () => !(await page.locator(CHAT_CALL).evaluate((n) => n.classList.contains('on'))), 'call ended by moving', 6000);
     const sent = await until(async () => admin.since(before).find((e) => e.type === 'userMessage' && String(e.text).includes('署名の鍵')), 'leftover to the old conversation', 20000);
     check(sent.sessionId === oldId, '会話を移って終えたとき、まとめ待ちに残っていた言葉は、話していた会話（移る前）へ送られる', { sent: sent.sessionId, oldId });
     check((await page.locator('#thread .m.user').count()) === 0, '移った先の会話には、その言葉の行も吹き出しも出ない');
@@ -404,7 +405,7 @@ try {
     // 聞き取れなかった: 会話の末尾に 1 行（入力欄の下ではない）→ 次に話し始めたら畳んで声の吹き出しに替わる → 送られると跡は残らない
     failAll(500);
     const { page, context } = await newPage({ on: browserFar });
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => (await msOf(page, '#composer')) === 'listening', 'fail listening');
     await until(async () => await page.locator('#thread .vc-ghost').count(), 'listen fail row', 30000);
     await sleep(350);
@@ -422,7 +423,7 @@ try {
     await shot(page, 'chat-listen-fail-folded-1280-light');
     await until(async () => (await page.locator('#thread .mw:not(.vc-live) .m.user').filter({ hasText: QUESTION }).count()) >= 1, 'sent after fail', 40000);
     check((await page.locator('#thread .vc-ghost').count()) === 0 && (await noteShown(page)) === 0, '送られたあとに、失敗の跡（行・入力欄の下の一行）は残らない');
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await context.close();
     await sleep(400);
   }
@@ -430,7 +431,7 @@ try {
     // 続けて 2 回: 同じ行が「続けて 2 回」に更新され、手がかりと［設定を開く］が付く。通話を終えたら消える（360・ダーク）
     failAll(500);
     const { page, context } = await newPage({ on: browserFar, width: 360, height: 760, scheme: 'dark' });
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#thread .vc-ghost').count(), 'first miss', 30000);
     await until(async () => (await page.locator('#thread .vc-ghost').count()) === 0, 'first miss folded', 20000);
     await until(async () => /続けて 2 回/.test(await ghostText(page)), 'second miss', 30000);
@@ -442,7 +443,7 @@ try {
     await page.locator('#thread .vc-ghost .vc-nb').click();
     await page.locator('#voicePanel').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
     check(await page.locator('#voicePanel').isVisible(), '行の［設定を開く］で設定 › 通話が開く');
-    await page.evaluate(() => document.querySelector('header.top .vc-call')?.click());   // 設定の面が頭を覆っている
+    await page.evaluate(selector => document.querySelector(selector)?.click(), CHAT_CALL);   // 設定の面が頭を覆っている
     await until(async () => (await page.locator('#thread .vc-ghost').count()) === 0, 'ghost gone on end', 3000);
     check((await noteShown(page)) === 0, '通話を終えたら、聞き取れなかった行は消える（時間では消えない）');
     await context.close();
@@ -452,12 +453,12 @@ try {
     // キーが拒否された（401）: 1 回目から「待っても直らない」文と行き先（動きを減らす設定では瞬時）
     failAll(401);
     const { page, context } = await newPage({ on: browserFar, scheme: 'dark', reduced: true });
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#thread .vc-ghost').count(), 'key rejected row', 30000);
     check(/聞き取りのキーが受け付けられませんでした/.test(await ghostText(page)) && /API キーで確かめてください/.test(await ghostText(page)) && await page.locator('#thread .vc-ghost .vc-nb').isVisible(), 'キーが拒否された（401）: 1 回目から「聞き取れませんでした」ではなくキーの問題として出す');
     check((await page.locator('#thread .vc-ghost').evaluate((n) => n.getAnimations().length)) === 0, '動きを減らす設定では、行は動かずに出る');
     await shot(page, 'chat-listen-fail-key-1280-dark-reduced');
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => (await page.locator('#thread .vc-ghost').count()) === 0, 'key row gone', 3000);
     check(true, '動きを減らす設定では、通話を終えると行はすぐ消える');
     await context.close();
@@ -468,13 +469,13 @@ try {
     sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
     ttsStatus = 500;
     const { page, context } = await newPage();
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#thread .vc-hint[data-mode=fail]').count(), 'tts fail hint', 60000);
     await sleep(300);
     check((await page.locator('#thread .vc-hint[data-mode=fail]').innerText()).includes('読み上げられませんでした') && (await noteShown(page)) === 0, '読み上げの失敗: 返事の下の一行に出る（入力欄の下ではない）');
     check(await page.locator('#thread .m.ai').count() >= 1 && await page.locator('#thread .vc-hint[data-mode=fail] .btn:visible').count() === 0, '読み上げの失敗: 返事は画面に出ていて、止める・続きを読むは出ない');
     await shot(page, 'chat-tts-fail-1280-light');
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => (await page.locator('#thread .vc-hint:not([hidden])').count()) === 0, 'tts hint gone', 3000);
     ttsStatus = 200;
     check(true, '読み上げの失敗: 通話を終えたら消える');
@@ -485,7 +486,7 @@ try {
     // 通話の状態（キーなし）: 入力欄の下の 1 行に × 。キーを入れる（設定が変わる）と消える。もう一度出して × で閉じる
     await admin.cmd('deleteVoiceKey', {});
     const { page, context } = await newPage();
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => await noteShown(page), 'no key note', 15000);
     await sleep(350);
     check((await page.locator('#composer .vc-note').innerText()).includes('OpenRouter のキーが要ります') && await page.locator('#composer .vc-note .vc-nb').isVisible() && await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).isVisible(), 'キーなし: 入力欄の下の一行に［設定を開く］と ×');
@@ -495,7 +496,7 @@ try {
     await until(async () => (await noteShown(page)) === 0, 'note cleared by key', 6000);
     check(true, 'キーを登録する（設定が変わる）と、キーなしの一行は消える');
     await admin.cmd('deleteVoiceKey', {});
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => await noteShown(page), 'no key note again', 15000);
     await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).click();
     await until(async () => (await noteShown(page)) === 0, 'note closed by x', 3000);
@@ -512,11 +513,11 @@ try {
     await page.reload();
     await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 3000 }).catch(() => {});
     await page.waitForFunction(() => document.querySelector('.vc-call'));
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => (await msOf(page, '#composer')) === 'listening', 'link listening');
     await page.evaluate(() => window.__ws.filter((w) => w.url.includes('voice-ws')).forEach((w) => w.close()));
     await until(async () => await noteShown(page), 'link note', 10000);
-    check((await page.locator('#composer .vc-note').innerText()).includes('通話のつながりが切れました') && !(await page.locator('header.top .vc-call').evaluate((n) => n.classList.contains('on'))), 'つながりの切れ: 通話は終わり、一行が出る');
+    check((await page.locator('#composer .vc-note').innerText()).includes('通話のつながりが切れました') && !(await page.locator(CHAT_CALL).evaluate((n) => n.classList.contains('on'))), 'つながりの切れ: 通話は終わり、一行が出る');
     await sleep(1600);
     check((await noteShown(page)) === 1, 'つながりの切れ: 同じ会話を見ている間は、時間がたっても残る');
     await shot(page, 'chat-note-link-1280-light');
@@ -539,13 +540,13 @@ try {
     await page.goto(URL_);
     await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 5000 }).catch(() => {});
     await page.waitForFunction(() => document.querySelector('.vc-call'));
-    await page.locator('header.top .vc-call').click();
+    await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#composer .vc-note.show').count(), 'deny note');
     check((await page.locator('#composer .vc-note').innerText()).includes('マイクが許可されていません') && await page.locator('#composer .vc-note .vc-nb').isVisible(), '権限なし: 入力欄の下に 1 行「マイクが許可されていません · 設定を開く」');
     check(await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).isVisible(), '権限なし: 一行に × （名前は「閉じる」）');
     check((await msOf(page, '#composer')) === 'denied' && await page.locator('#composer .vc-micwrap .vc-mbang').isVisible(), '権限なし: 斜線のマイクに「!」');
     check(!(await page.locator('#composer .vc-spk').isVisible()), '権限なし: スピーカーは出ない');
-    check(!(await page.locator('header.top .vc-call').evaluate((n) => n.classList.contains('on'))), '権限なし: 通話は始まらない');
+    check(!(await page.locator(CHAT_CALL).evaluate((n) => n.classList.contains('on'))), '権限なし: 通話は始まらない');
     await shot(page, 'chat-denied-1280-light');
     await page.locator('#composer .vc-note .vc-nb').click();
     await page.locator('#voicePanel').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
@@ -656,7 +657,7 @@ try {
     check(!(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)), '360・ダークでも横にはみ出さない');
     await context.close();
     const wide = await newPage({ width: 1280, height: 820, scheme: 'dark' });
-    await wide.page.locator('header.top .vc-call').click();
+    await wide.page.locator(CHAT_CALL).click();
     await until(async () => (await msOf(wide.page, '#composer')) === 'hearing', 'wide dark hearing', 30000);
     await shot(wide.page, 'chat-hearing-1280-dark');
     await until(async () => (await wide.page.locator('#thread .vc-live .vc-hold').count()) === 1 && /あと [0-9.]+ 秒で送ります/.test(await wide.page.locator('#thread .vc-live .vc-ht').innerText().catch(() => '')), 'wide dark hold', 20000);
