@@ -82,9 +82,10 @@ export function createThread(host) {
   const rootSlot = el('div', 'th-root col-lane');
   const rdiv = el('div', 'th-rdiv col-lane');
   const replies = el('div', 'th-replies col-lane');
+  const voiceTail = el('div', 'col-lane');
   const activity = el('div', 'col-lane');
   const perms = el('div', 'th-perms bg-thread col-lane');   // 承認のカード（Chats の .mw.card をそのまま入れる。--gut は CSS で投稿の本文の位置に合わせる）
-  log.append(older, rootSlot, rdiv, replies, activity, perms);
+  log.append(older, rootSlot, rdiv, replies, voiceTail, activity, perms);
   // 会話の移動（最新へ・地図・目次と検索・Alt+↑↓・End）の部品が重なる、投稿の列の入れ物（Chats の #logFrame と同じ役）
   const frame = el('div', 'log-frame th-frame');
   frame.append(log);
@@ -142,7 +143,7 @@ export function createThread(host) {
     composer: composer.voiceSlot(),
     main: root, log, overlay: root, replyScope: () => log,
     tail: {
-      place: (node) => replies.after(node), rows: replies, persistMarks: true,
+      place: (node) => voiceTail.append(node), rows: replies, persistMarks: true,
       isRow: (node) => node.classList.contains('post'), rowKey: (node) => node.dataset.postId ?? null,
       markHost: (row) => row.querySelector('.post-head .post-name'),
       createRow: () => {
