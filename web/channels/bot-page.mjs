@@ -33,11 +33,9 @@ import * as M from './bot-model.mjs';
 const SHIELD = ['M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z'];
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
 const CARET = ['M7 10l5 5 5-5'];
-const FOLDER = ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'];
 const FOLDER_ADD = ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M12 11v5M9.5 13.5h5'];
 const LOCK = ['M7 11V8a5 5 0 0 1 10 0v3', 'M6 11h12v9H6z'];
 const REPLY = ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 6 6v3'];
-const CLOSE = ['M6 6l12 12M18 6L6 18'];
 const PENCIL = ['m15 4 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z'];
 
 function glyph(paths, cls = 'i') {
@@ -198,6 +196,7 @@ export function createBotPage(host) {
   // フォルダー
   const folderTitle = el('h4', 'bp-h-folders', t('channels:bot.folders.title'));
   const folderBox = el('div', 'bp-folders');
+  const renderFolders = host.createBotFolders(folderBox);
   const addBtn = el('button', 'btn bp-addfolder');
   addBtn.type = 'button';
   addBtn.id = 'botAddFolder';
@@ -542,44 +541,25 @@ export function createBotPage(host) {
     if (modePanel.open) { modePanel.render(); modePanel.place(); }
   }
 
-  function folderRow(f, disabled) {
-    const row = el('div', 'bp-fold');
-    row.dataset.path = f.path;
-    const p = el('span', 'p', f.path);
-    p.title = f.path;
-    const acc = el('button', 'bp-fold-acc', f.access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro'));
-    acc.type = 'button';
-    acc.title = t('channels:bot.folders.toggle');
-    acc.setAttribute('aria-label', t('channels:bot.folders.toggleAria', { path: f.path, access: acc.textContent }));
-    acc.disabled = disabled;
-    acc.onclick = () => update({ folders: M.toggleAccess(S.bot.folders, f.path) });
-    const rm = el('button', 'bp-fold-rm');
-    rm.type = 'button';
-    rm.append(glyph(CLOSE));
-    rm.title = t('channels:bot.folders.remove');
-    rm.setAttribute('aria-label', t('channels:bot.folders.removeAria', { path: f.path }));
-    rm.disabled = disabled;
-    rm.onclick = () => update({ folders: M.removeFolder(S.bot.folders, f.path) });
-    row.append(glyph(FOLDER), p, acc, rm);
-    return row;
-  }
-
   function paintFolders() {
     const cur = vm();
     if (!cur) return;
     const lim = unlimited();
-    const rows = (cur.folders ?? []).map((f) => folderRow(f, lim));
+    renderFolders({
+      folders: (cur.folders ?? []).map(({ path, access }) => {
+        const accessLabel = access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro');
+        return { path, accessLabel, toggleLabel: t('channels:bot.folders.toggleAria', { path, access: accessLabel }),
+          removeLabel: t('channels:bot.folders.removeAria', { path }) };
+      }),
+      unlimited: lim,
+      allLabel: t('channels:bot.folders.all'), emptyLabel: t('channels:bot.folders.none'),
+      toggleTitle: t('channels:bot.folders.toggle'), removeTitle: t('channels:bot.folders.remove'),
+      toggle: (path) => update({ folders: M.toggleAccess(S.bot.folders, path) }),
+      remove: (path) => update({ folders: M.removeFolder(S.bot.folders, path) }),
+    });
     folderBox.classList.toggle('all', lim);
     if (lim) {
-      const all = el('div', 'bp-fold allf');
-      all.append(glyph(FOLDER), el('span', 'p all-name', t('channels:bot.folders.all')));
-      const off = el('div', 'folders-off');
-      off.setAttribute('aria-disabled', 'true');
-      off.append(...rows);
-      folderBox.replaceChildren(all, ...(rows.length ? [off] : []));
       folderNote.textContent = t('channels:bot.folders.unlimited', { mode: S.v?.modes?.[cur.mode]?.label ?? cur.mode });
-    } else {
-      folderBox.replaceChildren(...(rows.length ? rows : [el('p', 'bp-empty', t('channels:bot.folders.none'))]));
     }
     show(folderNote, lim);
     addBtn.disabled = lim;

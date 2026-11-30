@@ -11,6 +11,7 @@ import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
 import { createBotIdentity as mountIdentity } from './channels/BotIdentity';
+import { createBotFolders as mountFolders } from './channels/BotFolders';
 import { openRoutineDialog as mountRoutine } from './channels/RoutineDialog';
 import { createRoutingCandidateUsage as mountUsage } from './channels/RoutingCandidateUsage';
 
@@ -21,6 +22,7 @@ export const createChannelComposer = mountComposer.bind(null, createRoot);
 export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
 export const createBotOnboarding = mountOnboarding.bind(null, createRoot);
 export const createBotIdentity = mountIdentity.bind(null, createRoot);
+export const createBotFolders = mountFolders.bind(null, createRoot);
 export const openRoutineDialog = mountRoutine.bind(null, createRoot);
 export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export function createMessageOverlays() {

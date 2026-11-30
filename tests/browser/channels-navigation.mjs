@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInThisContext } from 'node:vm';
+import { fileURLToPath } from 'node:url';
 import { startRig } from '../lib/child-modal-rig.mjs';
 
 const rig = await startRig({ tag: 'channels-navigation' });
@@ -96,6 +97,17 @@ try {
   await page.locator('#botView').waitFor();
   await page.waitForFunction(() => document.querySelector('#botName')?.value === 'Edited Navigation Bot'
     && document.querySelector('#botPersona')?.value === 'Edited bot persona');
+  await page.locator('#botAddFolder').click();
+  const folderInput = page.locator('#botFolderPop .cpath');
+  await folderInput.fill(fileURLToPath(new URL('../../web/', import.meta.url)));
+  await folderInput.press('Enter');
+  const folderAccess = page.locator('#botView .bp-fold-acc');
+  await folderAccess.waitFor();
+  const initialAccess = await folderAccess.textContent();
+  await folderAccess.click();
+  await page.waitForFunction(label => document.querySelector('#botView .bp-fold-acc')?.textContent !== label, initialAccess);
+  await page.locator('#botView .bp-fold-rm').click();
+  await folderAccess.waitFor({ state: 'detached' });
   const routine = await invoke('routines.create', {
     name: 'Navigation routine', prompt: 'Review the channel', botId: bot.id,
     channelId: bot.dmChannelId, trigger: { kind: 'daily', at: '09:00' }, paused: true,

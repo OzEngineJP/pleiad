@@ -332,7 +332,7 @@ export default async function (t) {
           if (op === 'models') return (await pageHost.vocab(args.backend, args.cwd, { account: args.account })).models;
           return {};
         },
-        createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => () => {},
+        createBotFolders: () => () => {}, createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => () => {},
         backends: () => [{ id: 'claude', label: 'Claude', capabilities: { accounts: 'token', compatEndpoints: true } }],
         // 接続先の候補の取得口（web/client.mjs の connChoices と同じ形。入力欄と同じ部品が読む）
         conn: connChoicesFake(),
@@ -407,7 +407,7 @@ export default async function (t) {
         let screen;
         const host2 = {
           ...pageHost,
-          createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => props => { screen = props; },
+          createBotFolders: () => () => {}, createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => props => { screen = props; },
           navigate: detail => { shown.push(detail); page2.show(detail); },
           invoke: async (op, args) => {
             calls.push([op, args]);
@@ -461,7 +461,7 @@ export default async function (t) {
         const cmds = [];
         const backendRows = [{ id: 'claude', label: 'Claude', capabilities: { accounts: 'token', compatEndpoints: true } }];
         const host = {
-          createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => () => {},
+          createBotFolders: () => () => {}, createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => () => {},
           state: { backend: 'claude', cwd: '/w', account: '', sessions: [], backends: backendRows },
           backends: () => backendRows,
           backendLabel: (id) => ({ claude: 'Claude' })[id] ?? id,
@@ -560,6 +560,11 @@ export default async function (t) {
         backends: () => [{ id: 'claude', label: 'Claude' }],
         backendLabel: (id) => id,
         cmd: async (name, args) => { asked.push([name, args]); return {}; },
+        createComposerNotices() {
+          return { container: document.createElement('div'), wakeCard: document.createElement('div'),
+            wakeText: document.createElement('span'), wakeButton: document.createElement('button'),
+            showHint() {}, destroy() {} };
+        },
         showMenu() {},
       };
       const bot = { id: 'b1', name: 'B1', backend: 'claude', color: 'blue' };
