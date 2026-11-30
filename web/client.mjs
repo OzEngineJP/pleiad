@@ -6183,7 +6183,7 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
   }
   saveDraft().catch(() => {});
   clearThread();
-  syncTopbar();
+  syncTopbar({ list: false });
   settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
   $('prompt').focus();
   creatingSession = (async () => {
@@ -10200,7 +10200,7 @@ function readBootTitle() {
     return saved && rec?.id === saved && typeof rec.title === "string" && rec.title ? { id: saved, title: rec.title } : null;
   } catch { return null; }
 }
-async function syncTopbar() {
+async function syncTopbar({ list = true } = {}) {
   const s = state.sessions.find((x) => x.id === state.current);
   setRemoteOrigin(s?.delegation?.remote, state.modes?.[s?.mode]?.label);
   if (s?.title && s.title !== "(no title)") rememberTitle(s.id, s.title);
@@ -10223,11 +10223,11 @@ async function syncTopbar() {
     s?.effort, s?.nextSettings?.effort, prefs.mode, prefs.model, capsOf(bid).accounts, capsOf(bid).compatEndpoints,
     state.switched?.sessionId === id ? state.switched?.model : null, document.documentElement.lang]);
   return sessionStore.updateHeader(key, current => paintComposerHeader({
-    s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current,
+    s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list,
   }));
 }
 
-async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current }) {
+async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list }) {
   if (bid) state.shownBackend = bid;
   state.account = selectedAccount;
   // 帯の使用量の札は、この会話（予約があれば次のターン）のエージェントとアカウントの枠を出す
@@ -10270,7 +10270,7 @@ async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEn
   // 確定したモデルで使用量の札をもう一度絞り直す（先の呼び出し時点ではモデルが未確定のことがある）
   headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (state.switched?.sessionId === state.current ? state.switched.model : '') || state.model, models: state.models });
   paintSettingsNotice();
-  renderSessions();
+  if (list) renderSessions();
 }
 
 /**

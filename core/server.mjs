@@ -5201,8 +5201,10 @@ async function initializeSession(args, creation, workspaceId) {
   if (sourceId && !sourceBackend) throw new Error(t('session.sourceNotFound'));
   const source = sourceId ? await store.get(sourceId) : null;
   const cwd = isReviewMode() ? reviewWorkDir() : typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : os.homedir();
-  const sameRepo = source?.cwd && await repoDefaultKey(source.nextSettings?.cwd ?? source.cwd) === await repoDefaultKey(cwd);
-  const remembered = await repoDefaultFor(cwd);
+  const sourceCwd = source?.nextSettings?.cwd ?? source?.cwd;
+  const repo = await repoDefaultKey(cwd);
+  const sameRepo = sourceCwd && (sourceCwd === cwd || await repoDefaultKey(sourceCwd) === repo);
+  const remembered = (await store.getPrefs()).repoDefaults?.[repo] ?? null;
   const selected = source?.nextSettings?.backend ?? sourceBackend?.id;
   // 引き継ぎ元が対応を終えたエージェントなら、エージェントは継がない（既定へ落とす）
   const selectedBackend = sameRepo && getBackend(selected) ? selected : undefined;
