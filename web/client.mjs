@@ -7320,19 +7320,6 @@ function delegateRequest(card) {
   mountFold(box, text, { measure: true, labels: foldLabels() });
   return box;
 }
-/** 入力・出力の JSON は「入力」の面の折りたたみの奥へ（消さずに残す）。結果の読み直しもこの中に入る（render.mjs の applyToolResult）。
-   ツールカードは主面⇄入力のタブ構造になったので、折りたたみは .tc-pane-input の中。既にあれば足さない */
-function foldDelegateJson(card) {
-  if (card.projectTool) return;
-  const body = card.querySelector('.tc-details-body');
-  if (!body || body.querySelector('.tc-json')) return;
-  const fold = el('details', 'tc-fold tc-json');
-  const summary = el('summary', null, t('routing.detail.json'));
-  const inner = el('div', 'tc-json-body');
-  inner.append(...[...body.children].filter(n => n.matches('.tc-section-label, .tc-input, .tc-out')));
-  fold.append(summary, inner);
-  body.append(fold);
-}
 function decorateDelegateCard(card) {
   const taskId = card.dataset.taskId;
   const routing = taskById(taskId)?.routing ?? cardRouting.get(card) ?? inputRouting(card);
@@ -7367,7 +7354,6 @@ function decorateDelegateCard(card) {
   route.append(routeLogo, el('span', 'rt-route-text'));
   const where = el('div', 'rt-where');
   where.append(el('div', 'rt-request-label', t('routing.detail.target')), route);
-  foldDelegateJson(card);
   const request = delegateRequest(card);
   // 委譲の中身（依頼・委譲先・内訳）は主タブの面へ。タブの外に置くと「結果」タブが空の面になる
   (card.querySelector('.tc-pane-main') ?? card.querySelector('.tc-details-body'))?.prepend(...(request ? [request] : []), where, delegateDetail(card, routing));
@@ -7417,7 +7403,6 @@ function decorateFailedDelegate(card, result) {
   line.append(auto, text);
   head.append(line);
   // 入力と返り値（エージェント向けのエラー文）は、成功・固定のカードと同じ「入力・出力（JSON）」の折りたたみの奥へ
-  foldDelegateJson(card);
   const open = (reason) => {
     if (reason === 'unavailable') return { label: t('routing.failure.openAgents'), run: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open('setup'); } };
     if (reason === 'model_unknown' || reason === 'model_rejected') return { label: t('routing.failure.openDelegation'), run: () => { onboarding.open('delegation'); $('delegationTab').click(); } };
@@ -7958,7 +7943,10 @@ const panels = mountConversationSideTools({
   onPanelChange: paintBrowserEntries,
 });
 const sideTools = panels.operations;
-const chromeWindows = { has: id => panels.browserStatus(id).window };
+const chromeWindows = {
+  has: id => panels.browserStatus(id).window,
+  operating: id => panels.browserStatus(id).operating,
+};
 const panelControl = id => panels.browserStatus(id).control;
 const reportPanelError = error => notify(error?.message || t('tabs:address.failed'));
 const filePreview = {

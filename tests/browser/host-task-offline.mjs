@@ -66,6 +66,8 @@ try {
   term = await startServer({ env: { AGENT_HOST_BACKENDS: 'fake', FAKE_REMOTE_DEVICE_DIR: devDir }, dataDir: termDir, entry: path.join(ROOT, 'tests', 'lib', 'remote-agent-parent-port.mjs'), timeoutMs: 60_000 });
   ct = await open({ port: term.port, token: term.token });
   const termCmd = (command, args = {}) => within(ct.cmd(command, args), 15_000, `端末の ${command}`);
+  await termCmd('authLogin', { backend: 'fake' });
+  await termCmd('completeSetup', { backend: 'fake' });
   const tRows = () => termCmd('agentTasks');
   await until(async () => (await termCmd('running')).remoteHosts?.[hostId]?.online === true, 30_000, 'ホストの線が ready');
 
@@ -108,9 +110,9 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: 'light', locale: 'ja-JP' });
   await ctx.addInitScript(sid => { try { localStorage.setItem('agent-host-current', sid); } catch {} }, sid);
   const page = await ctx.newPage();
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
   await page.goto(`http://127.0.0.1:${term.port}/?token=${term.token}`, { waitUntil: 'load' });
-  await page.locator('#onboardingDialog').waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
   await page.locator('#workEntryButton').waitFor({ timeout: 20_000 });
   await page.locator('#workEntryButton').click();
   await page.waitForSelector('#workDialog[open] .bg-row');
@@ -162,6 +164,7 @@ try {
   // ホストを消すと、動いていた写しは「追えなくなりました」と理由つきで終わる（item.error の 1 行が出る）
   check(await detail('.rt-request').count() === 0 && (await detail('.m.user .who').first().innerText()).includes('依頼'),
     '失敗: 依頼の吹き出しは同じ部品のまま', await detailSummary());
+  if (pageErrors.length) throw new Error(pageErrors.join('\n'));
 } finally {
   await browser?.close().catch(() => {});
   ct?.close();

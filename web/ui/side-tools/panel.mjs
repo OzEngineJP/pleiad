@@ -356,7 +356,7 @@ export function mountConversationSideTools({
     fileMenu: preview.menu, openVisualization, defaultAppAllowed: preview.defaultAppAllowed,
     reveal: preview.reveal, openDefault: preview.openDefault,
     tabsOf: id => browser?.unify.tabsOf(id) ?? tabsBeforeOpen(id),
-    browserStatus: id => ({ window: windows.has(id), control: controlStore.get(id), hasHumanTab: holderStore.anyHuman(id) }),
+    browserStatus: id => ({ window: windows.has(id), operating: windows.operating(id), control: controlStore.get(id), hasHumanTab: holderStore.anyHuman(id) }),
     isBrowserOpen: id => Boolean(browser?.chrome.isOpen() && (!id || browser.chrome.sessionId === id)),
     browserWindowIds: windows.ids,
     refreshBrowserProfile: () => browser?.profile?.refresh(),
