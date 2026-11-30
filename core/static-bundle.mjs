@@ -4,6 +4,7 @@
 // 要求のたびに web/ をたどって大きさと更新時刻を見る。変わっていなければ前に作った束を使い、変わっていれば作り直す。
 // web/ をディスクから読み直す開発の流れ（再起動なしで画面の変更が出る）でも、次の読み込みで新しい key になる。
 // 入れるのは、静的ファイルの口が配るもののうち拡張子が MIME にあるものと、extra（/vendor/i18next.mjs）。
+// Mermaid の実行ファイルは図が必要なとき、通常の静的ファイルの口から取る。
 // index.html は配るときと同じ置き換え（pleiad-build）を済ませてから入れる。
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -36,7 +37,7 @@ export function createStaticBundle({ webDir, mime, include = () => true, extra =
   let building = null;
 
   async function sources() {
-    const rels = (await walk(webDir)).filter(r => mime[path.extname(r)] && include(r)).sort();
+    const rels = (await walk(webDir)).filter(r => mime[path.extname(r)] && include(r) && !r.startsWith('vendor/mermaid/')).sort();
     const list = rels.map(r => ({ path: `/${r}`, file: path.join(webDir, ...r.split('/')), type: mime[path.extname(r)] }));
     for (const x of extra()) if (!list.some(l => l.path === x.path)) list.push(x);
     const stats = await Promise.all(list.map(l => fs.stat(l.file)));

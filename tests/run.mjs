@@ -672,6 +672,7 @@ const SUITES = [
   './unit/server-groups.mjs',
   './unit/audit-self.mjs',
   './unit/markdown-xss.mjs',
+  './unit/md-render.mjs',
   './unit/tools-render.mjs',
   './unit/delegate-card.mjs',
   './unit/tool-bundle.mjs',
