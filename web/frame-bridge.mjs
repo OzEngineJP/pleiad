@@ -53,13 +53,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   }
 
   function paintOutlets() {
-    const { route, areas, settings } = frame();
+    const { route, areas, settings, nativeLists } = frame();
     const extension = areas.find(area => area.id === route.area);
     const settingsOpen = settingsArea(route.area);
     const custom = !settingsOpen && (!nativeArea(route.area) || Boolean(extension?.Body));
     body.classList.toggle('app-area-open', custom);
     body.classList.toggle('frame-custom-area', custom && !nativeArea(route.area));
-    body.classList.toggle('frame-list-replaced', Boolean(extension?.List));
+    body.classList.toggle('frame-list-replaced', Boolean(extension?.List || nativeLists?.[route.area]));
     body.classList.toggle('frame-settings-replaced', settingsOpen && Boolean(settings.find(entry => entry.id === route.path[0])?.Body));
     for (const node of covered) {
       const isChannels = node.id === 'channelsView';
@@ -210,7 +210,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     }
   }).observe(outlets.body, { childList: true, subtree: true });
   store.subscribe((next, previous) => {
-    if (next.frame.areas !== previous.frame.areas || next.frame.settings !== previous.frame.settings) {
+    if (next.frame.areas !== previous.frame.areas || next.frame.settings !== previous.frame.settings || next.frame.nativeLists !== previous.frame.nativeLists) {
       if (!settingsArea(frame().route.area) && !nativeArea(frame().route.area) && frame().route.area !== 'pages' &&
           !next.frame.areas.some(area => area.id === frame().route.area)) commit(selectedNative, { replace: true });
       else paintOutlets();

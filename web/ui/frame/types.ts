@@ -32,7 +32,10 @@ export interface SettingsEntry {
   requiresPlus?: boolean;
 }
 
+export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;
+
 export interface FrameState {
+  nativeLists?: NativeLists;
   route: AppRoute;
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];

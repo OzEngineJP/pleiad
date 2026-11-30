@@ -15,7 +15,6 @@ import { N } from '../lib/dom-stub.mjs';
 import { enabledRoutineCount, residentSignal } from '../../core/remote/resident.mjs';
 import * as protocol from '../../core/protocol.mjs';
 import { createMainPort } from '../../core/main-port.mjs';
-import * as P from '../../core/protocol.mjs';
 import { hostLine } from '../../web/remote-hosts.mjs';
 
 const require = createRequire(import.meta.url);
@@ -172,15 +171,15 @@ export default async function (t) {
       const html = new N('html'), body = new N('body'), bar = new N('div');
       bar.className = 'titlebar';
       body.append(bar);
-      const aside = new N('aside'), railNav = new N('nav'), railTools = new N('div'), foot = new N('footer');
+      const aside = new N('aside'), railNav = new N('nav'), gear = new N('button'), foot = new N('footer');
       railNav.className = 'side-rail'; railNav.id = 'sideRail';
-      railTools.id = 'railTools';
-      railNav.append(railTools);
+      gear.id = 'railSettings'; gear.tabIndex = -1;
+      railNav.append(gear);
       foot.className = 'side-foot';
       aside.append(railNav, foot);
       body.append(aside);
       const listeners = {};
-      return { documentElement: html, body, sidebar: aside, railTools, foot, querySelector: s => body.querySelector(s), addEventListener: (ty, fn) => { (listeners[ty] ??= []).push(fn); }, fire: (ty, e) => (listeners[ty] ?? []).forEach(f => f(e)) };
+      return { documentElement: html, body, sidebar: aside, railNav, gear, foot, querySelector: s => body.querySelector(s), addEventListener: (ty, fn) => { (listeners[ty] ??= []).push(fn); }, fire: (ty, e) => (listeners[ty] ?? []).forEach(f => f(e)) };
     };
     t.ok('plyRemote が無ければ描かない（ローカルの窓・ブラウザー版）', setupRemoteBadge({ remote: undefined, doc: mkDoc() }) === null && remoteInfo({}) === null);
     let statusListener = null, closed = 0, retried = 0;
@@ -195,7 +194,7 @@ export default async function (t) {
     t.ok('html に .remote を付ける', doc.documentElement.classList.contains('remote'));
     t.ok('印は脇のいちばん下（アカウント行 .side-foot の次）。面は帯の直後（押せる要素。帯は aria-hidden のまま）',
       doc.sidebar.children.indexOf(ui.badge) === doc.sidebar.children.indexOf(doc.foot) + 1 && doc.body.children[1] === ui.pop);
-    t.ok('畳んだレールの ⇄ は共通の操作欄に出す', doc.railTools.children.includes(ui.rail));
+    t.ok('畳んだレールの ⇄ は設定（#railSettings）の上', doc.railNav.children.indexOf(ui.rail) === doc.railNav.children.indexOf(doc.gear) - 1);
     t.ok('バッジ: 「リモート: desktop-home」、つながっている間は状態を添えない', ui.badge.textContent === 'リモート:desktop-home' && ui.badge.getAttribute('aria-expanded') === 'false', ui.badge.textContent);
     t.ok('バッジの title にホスト名', String(ui.badge.attrs.title).includes('desktop-home'));
     t.ok('レールの ⇄ の読み上げは「リモート: desktop-home」', String(ui.rail.attrs['aria-label']).includes('desktop-home'), ui.rail.attrs['aria-label']);

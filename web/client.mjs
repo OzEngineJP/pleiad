@@ -11653,6 +11653,7 @@ clearThread();
 initTheme();
 initLocale();
 initSidebar();
+uiStore.setState(({ frame }) => ({ frame: { ...frame, nativeLists: side.frameLists } }));
 frame.startLocal();
 $("prompt").placeholder = promptPlaceholder();
 // タッチの長押しで右クリックのメニュー（iOS は contextmenu を出さない）
@@ -11678,5 +11679,3 @@ side.skeleton();
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
 transport.subscribe(onHostMessage);
 connect();
-
-export const sidebarLists = side.frameLists;

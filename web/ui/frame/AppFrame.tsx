@@ -209,7 +209,7 @@ export function AppFrame(props: AppFrameProps) {
   };
   const opener = <Opener {...props} id="appAreaOpener" />;
   const pageArea = area && !Object.hasOwn(nativeTabs, area.id);
-  const List = area?.List;
+  const List = area?.List ?? (route.area === 'chats' || route.area === 'channels' ? props.nativeLists?.[route.area] : undefined);
   const Body = area?.Body;
   const empty = t('app.frame.emptyPages');
   return <>
