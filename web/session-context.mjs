@@ -98,7 +98,7 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ cmd, preview, session, info, refreshInfo, openSettings, labelOf, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -140,7 +140,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
       part = { value: part?.value ?? null, pending: true, error: false };
       cache.set(key, part);
       const current = part;
-      cmd(command, args).then(value => {
+      operations.hookRequest(command, args).then(value => {
         if (cache.get(key) !== current) return;
         Object.assign(current, { value, pending: false }); refresh();
       }).catch(() => {
@@ -447,7 +447,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const same = place.cwd === cwd;
     const current = { cwd, view: same ? place.view : null, scopes: same ? place.scopes : null, loading: true, error: false };
     place = current;
-    Promise.all([cmd('contextSettings', { cwd }), cmd('contextScopes', {})]).then(([view, scopes]) => {
+    Promise.all([operations.settings({ cwd }), operations.scopes({})]).then(([view, scopes]) => {
       if (place !== current) return;
       Object.assign(place, { view, scopes: Array.isArray(scopes?.places) ? scopes.places : [], loading: false }); refresh();
     }).catch(() => {
@@ -604,7 +604,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     return placeWork(async () => {
       const value = structuredClone(view?.kinds.skill.value ?? place.view.defaults.kinds.skill.value);
       value.prefer = { ...(value.prefer ?? {}), [name]: file };
-      place.view = await cmd('setContextSettings', { cwd: place.cwd, place: target, kind: 'skill', value });
+      place.view = await operations.saveSetting({ cwd: place.cwd, place: target, kind: 'skill', value });
       place.stale = true;   // 変えた数（contextScopes）も読み直す
     }, focus);
   }
@@ -756,7 +756,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const cached = agentCache.get(where);
     if (!cached) {
       k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.reading', { agent: label })));
-      cmd('agentMcp', { cwd: where }).then(r => { agentCache.set(where, r); refresh(); }).catch(() => { agentCache.set(where, { agents: {} }); refresh(); });
+      operations.agentMcp({ cwd: where }).then(r => { agentCache.set(where, r); refresh(); }).catch(() => { agentCache.set(where, { agents: {} }); refresh(); });
       return;
     }
     // 読み方を知っているエージェント（エージェントの記述の contextSources）だけが返りに載る
@@ -789,12 +789,12 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const keep = hooks.key?.split('|')[0] === s?.id ? hooks.data : null;
     hooks = { key, data: keep, running };
     const args = { sessionId: s?.id, cwd, backend: s?.backend };
-    cmd('sessionHooks', args)
+    operations.hooks(args)
       .then(r => {
         if (hooks.key !== key) return;
         hooks.data = r; refresh();
         // Codex の信頼状態は一覧を出した後に重ねる（app-server の起動を待たせない）
-        if (r?.report?.trustPending) cmd('sessionHooks', { ...args, trust: true }).then(t2 => { if (hooks.key === key) { hooks.data = t2; refresh(); } }).catch(() => {});
+        if (r?.report?.trustPending) operations.hooks({ ...args, trust: true }).then(t2 => { if (hooks.key === key) { hooks.data = t2; refresh(); } }).catch(() => {});
       })
       .catch(e => { if (hooks.key === key) { hooks.data = { failed: e.message }; refresh(); } });
   }
@@ -817,7 +817,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     if (h.unify?.unsupportedAgent || (h.owner === 'ply' && !h.agent)) { k.append(el('p', 'cx-sub', unsupportedAgentText(hookAgentNames()))); return [k]; }
     if (!h.agent || !h.report) { k.append(el('p', 'cx-sub', t('sessionContext.hooks.unknownAgent', { agent: backendLabel() }))); return [k]; }
     k.append(el('p', 'cx-sub', h.observable ? t('sessionContext.hooks.lead') : t('sessionContext.hooks.leadUnobserved')));
-    const ctx = { cmd, scan: h.report, short: shortPath, onSaved: async () => { showToast(); loadHooks(info() ?? data, true); } };
+    const ctx = { cmd: operations.hookRequest, scan: h.report, short: shortPath, onSaved: async () => { showToast(); loadHooks(info() ?? data, true); } };
     for (const f of h.report.files.filter(f => f.status === 'error')) k.append(el('p', 'cx-strong', t('sessionContext.hooks.fileError', { path: shortPath(f.path), error: f.error ?? '' })));
     const entries = h.report.entries.slice().sort((a, b) => order(h.report, a.event) - order(h.report, b.event));
     // 出どころの区切りは他の種類と同じ（ユーザー／この場所と親フォルダー）。Skill の hooks は Skill の置き場で分ける
@@ -939,7 +939,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     if (diffOpen && !diff) {
       refresh();
       const id = session()?.id;
-      diff = await cmd('contextDiff', { sessionId: id }).catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
+      diff = await operations.diff({ sessionId: id }).catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
       if (session()?.id !== id) return;
     }
     refresh();
@@ -951,7 +951,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const timer = setTimeout(() => { refreshLoadingVisible = true; refresh(); }, 150);
     const id = session()?.id;
     try {
-      await cmd('refreshContext', { sessionId: id });
+      await operations.refresh({ sessionId: id });
       diff = null; diffOpen = false;
       await refreshInfo(true);
     } catch (e) { notice = t('sessionContext.refreshFailed', { error: e.message }); }
@@ -965,7 +965,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     refresh();
     const timer = setTimeout(() => { pending.visible = true; refresh(); }, 150);
     try {
-      await cmd('setSessionMcp', { sessionId: session()?.id, name, removed });
+      await operations.setMcp({ sessionId: session()?.id, name, removed });
       await refreshInfo(true);
     } catch (e) { notice = e.message; }
     finally { clearTimeout(timer); removedPending.delete(name); }
@@ -973,7 +973,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
   }
   async function startLogin(name) {
     try {
-      const started = await cmd('mcpAuthStart', { name });
+      const started = await operations.startMcpAuth({ name });
       const span = el('span');
       span.append(t('sessionContext.login.continue'));
       if (/^https?:\/\//i.test(started.url ?? '')) {

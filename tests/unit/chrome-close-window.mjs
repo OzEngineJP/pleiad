@@ -1,3 +1,5 @@
+import { mountChromeSurfaceFixture } from '../lib/chrome-surface-fixture.mjs';
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -150,7 +152,7 @@ export default async function (t) {
       const windows = createWindowTable();
       windows.apply({ sessionId: 'panel', windows: 1, windowIds: [41], currentWindowId: 41 });
       t.ok('窓の一覧は実際の窓と表示中の印を保持する', windows.count('panel') === 1 && windows.list('panel')[0].current);
-      const panel = setupChromePanel({ cmd: async (name, args) => { commands.push([name, args]); return { closed: true }; },
+      const panel = setupChromePanel({ mountSurface: mountChromeSurfaceFixture, operations: createSideToolOperations({ request: async (name, args) => { commands.push([name, args]); return { closed: true }; } }).browser,
         preview: { openPanel: (options) => { panelOpen = true; body = options.body; }, panelOpen: () => panelOpen, close: () => { panelOpen = false; } },
         session: () => 'panel', windows });
       panel.open();

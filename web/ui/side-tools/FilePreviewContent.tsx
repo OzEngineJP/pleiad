@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { markdownContent, parseTable } from '../../file-preview-content.mjs';
-import { fileIcon, folderIcon } from '../../icons.mjs';
+import { ToolIcon } from './ToolIcon';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
 import { untranslated, type SideToolsTranslation } from './translations';
@@ -107,7 +107,10 @@ function RenderedDocument({ file, render, renderMarkdown, loadAsset, onNote, tra
       () => { if (!lifetime.signal.aborted) setStatus('ready'); },
       () => { if (!lifetime.signal.aborted) setStatus('failed'); },
     );
-    return () => { lifetime.abort(); element.replaceChildren(); };
+    return () => {
+      lifetime.abort();
+      for (const child of [...element.childNodes]) child.remove();
+    };
   }, [file, loadAsset, onNote, render, renderMarkdown]);
   return <>
     <div ref={host} hidden={status !== 'ready'} />
@@ -136,8 +139,14 @@ export function FilePreviewContent({ file, source, line = file.line, onOpen, onM
         <p className="dir-desc">{t('filePreview.dir.items', { count: items.length })}</p></div>
       {items.length ? <div className="directory-grid">{items.map(item => <Button key={item.path} className="dir-card"
         onClick={event => onOpen?.(item, event.currentTarget)}
-        onContextMenu={event => { if (onMenu) { event.preventDefault(); onMenu(item, event.clientX, event.clientY); } }}>
-        <span className="dir-card-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: item.kind === 'directory' ? folderIcon : fileIcon }} />
+        onContextMenu={event => {
+          if (!onMenu) return;
+          event.preventDefault();
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (event.clientX || event.clientY) onMenu(item, event.clientX, event.clientY);
+          else onMenu(item, bounds.left, bounds.bottom + 4);
+        }}>
+        <span className="dir-card-icon"><ToolIcon name={item.kind === 'directory' ? 'folder' : 'file'} /></span>
         <span className="dir-card-info"><span className="dir-card-name">{item.name}</span>
           <span className="dir-card-meta">{item.kind === 'directory' ? t('filePreview.dir.folder') : formatSize?.(item.size)}</span></span>
       </Button>)}</div> : <div className="dir-empty">{t('filePreview.dir.empty')}</div>}

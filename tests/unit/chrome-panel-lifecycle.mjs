@@ -1,3 +1,5 @@
+import { mountChromeSurfaceFixture } from '../lib/chrome-surface-fixture.mjs';
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 import { setupChromePanel, createWindowTable } from '../../web/chrome-panel.mjs';
 import { N } from '../lib/dom-stub.mjs';
 
@@ -11,7 +13,7 @@ function rig() {
   const windows = createWindowTable();
   let panelOpen = false;
   const preview = { openPanel: () => { panelOpen = true; }, panelOpen: () => panelOpen, close: () => { panelOpen = false; } };
-  const panel = setupChromePanel({ cmd: async (name, args) => { commands.push([name, args]); return name === 'browserScreencast' ? { state: { suspended: false } } : {}; },
+  const panel = setupChromePanel({ mountSurface: mountChromeSurfaceFixture, operations: createSideToolOperations({ request: async (name, args) => { commands.push([name, args]); return name === 'browserScreencast' ? { state: { suspended: false } } : {}; } }).browser,
     preview, session: () => 'conv', windows });
   // 右パネルにはいつもタブ列とアドレスバーがある（web/browser-unify.mjs）ので、窓が無くても開ける
   const header = new N('div'), slot = new N('div');

@@ -1,3 +1,4 @@
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // 画面の「見るだけ」の関所（実の web/browser-unify.mjs。ADR 0321）: 引き継ぐ前の AI のタブには、アドレスバー・戻る・進む・再読み込み・閉じる・表示の切り替えを送らず、
 // アドレスバーに打った URL は新しい人のタブで開く。サーバーが 'view-only' で断ったら AI の形に描き直して [引き継ぐ] を促し、[引き継ぐ] は映している AI のタブを添える。
 // サーバーの側の関所は browser-unify-ws.mjs、映像の入力は browser-unify-input.mjs が確かめる
@@ -49,7 +50,7 @@ export default async function (t) {
       isOpen: () => true, open() {}, close() {}, mountBrowserChrome(root) { this.mounted = root; }, onOpenChange() {}, onTargetChange() {}, onTabChange() {},
       useInput(options) { this.input = options; }, refreshInput() {}, focusScreen() {}, measure: async () => null };
     const holderStore = createTabHolderStore();
-    ui = createBrowserUnify({ state: { current: 's', cwd: '' }, chrome: () => fixture, controlStore: createChromeControlStore(), holderStore, notify: () => {}, showMenu: () => {}, cmd });
+    ui = createBrowserUnify({ state: { current: 's', cwd: '' }, chrome: () => fixture, controlStore: createChromeControlStore(), holderStore, notify: () => {}, showMenu: () => {}, operations: createSideToolOperations({ request: cmd }).browser });
     ui.capsChanged({ browserUnify: true });
     ui.onEvent({ type: 'tab:info', sessionId: 's', reset: true, tabs: [{ sessionId: 's', targetId: 'A', url: 'https://ai.example/', title: 'AI のページ', canGoBack: true, canGoForward: true }] });
     await settle();

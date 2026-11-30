@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createConversationTitleSaves } from './generated/react.mjs';
+import { createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountChromeSurface } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -3489,7 +3489,7 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'page:moved') {
     const port = ev.ports?.isolated;
     if (Number.isInteger(port) && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) {
-      configureIsolatedOrigin({ port, mintOnce: origins => cmd('vizOnce', { origins }).then(r => r?.token ?? null) });
+      configureIsolatedOrigin({ port, mintOnce: sideTools.visualizationToken });
     }
     loadBrowserUnify().then(ui => ui.onEvent(ev)).catch(() => {}); return;
   }
@@ -8861,7 +8861,9 @@ let browserUnifyLoad = null, browserUnifyUi = null;
 const tabHolderStore = createTabHolderStore();
 // この端末が「端末で操作」（chromeTakeOver by:'device'）で引き継いでいる会話（ほかの端末の操作中と区別する。上の列の切り替えが押せる）
 const deviceOperating = new Set();
-const loadBrowserUnify = () => (browserUnifyLoad ??= import("./browser-unify.mjs").then((m) => (browserUnifyUi = m.createBrowserUnify({ cmd, state, chrome:() => chromePanel, showMenu, notify, preview:filePreview,
+const sideTools = createSideToolOperations({ request: (command, args, options) =>
+  slowClient.track(command, args ?? {}, transport.request(command, args, options)), deviceOperating });
+const loadBrowserUnify = () => (browserUnifyLoad ??= import("./browser-unify.mjs").then((m) => (browserUnifyUi = m.createBrowserUnify({ operations: sideTools.browser, state, chrome:() => chromePanel, showMenu, notify, preview:filePreview,
   controlStore:chromeControlStore, holderStore:tabHolderStore, agentName:id => chromeAgentName(id), onPageRequest:handlePageRequest,
   // 上の列: 窓の表・窓のある子の一覧・依頼待ち・この端末が端末で操作しているか（inapp-browser.md「見るウィンドウを選ぶ」）
   windows:chromeWindows, conversations:() => chromeWindowRows, waiting:handoffWaiting, deviceOperating:id => deviceOperating.has(id),
@@ -8879,7 +8881,7 @@ const filePreview = setupFilePreview({
   onMotion: (p, phase, px) => browserEntry?.motion?.(p, phase, px),
   // ファイルの操作メニューは会話一覧と同じ 1 つを使う。OS の操作はサーバーが「この PC の画面」と答えたときだけ
   showMenu: (x, y, items, title) => showMenu(x, y, items, title),
-  cmd: (command, args) => cmd(command, args),
+  fileOperations: sideTools.files,
   osActions: () => state.osActions === true,
   // 作業のダイアログの中（子の会話・その右の欄）で押したら、いま選んでいる子の入力欄へ。そのほかはメインの入力欄へ
   useFile: (file, element) => {
@@ -9257,30 +9259,22 @@ function whenOnline(err) {
  * 下端に所在（フルパスとコピー）と操作（右パネルで開く・エクスプローラーで表示・保存）を並べる。
  * パスが分からない画像（data URI だけ）は保存だけ。origin は会話の中の元の画像（発言の時刻で相対パスを解く）
  */
-let lightboxFile = null;
+const showImageLightbox = createImageLightbox();
 function openLightbox(src, caption, path, origin) {
-  const d = $("lightbox");
-  d.querySelector("img").src = src;
-  d.querySelector(".lb-cap").textContent = caption ?? "";
-  lightboxFile = path ? { path, element: origin ?? null } : null;
-  const where = d.querySelector(".lb-path");
-  where.hidden = !path;
-  d.querySelector(".lb-path-text").textContent = path ?? "";
-  d.querySelector(".lb-path-text").title = path ?? "";
-  d.querySelector(".lb-panel").hidden = !path;
-  d.querySelector(".lb-reveal").hidden = !path || state.osActions !== true;
-  // 既定のアプリで開く: ホストの画面で、実体（添付なら uploads の中のファイル）が許した種類のときだけ。サーバーに聞いてから出す
-  const openDefault = d.querySelector(".lb-default");
-  openDefault.hidden = true;
-  const asked = lightboxFile;
-  if (asked) filePreview.defaultAppAllowed({ path, element: origin ?? null }).then((ok) => { if (ok && lightboxFile === asked && d.open) openDefault.hidden = false; });
-  const save = d.querySelector(".lb-save");
+  const target = { path, element: origin ?? null };
+  const sessionId = workContext(origin)?.sessionId ?? state.current;
   const name = (path ?? caption ?? "image").split(/[\\/]/).at(-1) || "image";
-  // 絶対パスは認証付きの /local-file?download=1、パスの無い画像は data URI をそのまま保存する
   const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
-  save.hidden = !absolute && !/^data:image\//.test(src);
-  save.onclick = (e) => { e.preventDefault(); download(absolute ? fileDownloadUrl(path, state.current) : src, name); };
-  d.showModal();
+  const downloadable = absolute || /^data:image\//.test(src);
+  showImageLightbox({
+    src, caption, path, origin, translate: t,
+    copyPath: button => copyText(button, path, t("files.menu.copyPath")),
+    openPreview: () => filePreview.open({ path, line: null }, origin),
+    defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
+    reveal: path && state.osActions === true ? () => filePreview.reveal(target) : undefined,
+    openDefault: path && state.osActions === true ? () => filePreview.openDefault(target) : undefined,
+    download: downloadable ? () => download(absolute ? fileDownloadUrl(path, sessionId) : src, name) : undefined,
+  });
 }
 
 /** この端末のファイルを添付として送る（ドロップ・貼り付け・クリップの「ファイル…」）。web/composer/attachments.mjs の attachFiles */
@@ -9318,21 +9312,6 @@ function wireDropZone() {
   log.addEventListener("click", zoomImage);
   // サブエージェントの会話（作業のダイアログ）の画像も。ライトボックスはダイアログの上に重なる
   $("workBody").addEventListener("click", zoomImage);
-  const lb = $("lightbox");
-  lb.addEventListener("click", (e) => {
-    if (e.target === lb || e.target.closest("[data-close]")) lb.close();
-  });
-  lb.querySelector(".lb-copy").onclick = (e) => copyText(e.currentTarget, lightboxFile?.path ?? "", t("files.menu.copyPath"));
-  lb.querySelector(".lb-panel").onclick = () => {
-    const target = lightboxFile;
-    if (!target) return;
-    lb.close();
-    // 作業のダイアログの画像なら、ダイアログも閉じないと右パネルがその裏に隠れる
-    target.element?.closest("dialog[open]")?.close();
-    filePreview.open({ path: target.path, line: null }, target.element?.isConnected ? target.element : null);
-  };
-  lb.querySelector(".lb-reveal").onclick = () => { if (lightboxFile) filePreview.reveal(lightboxFile); };
-  lb.querySelector(".lb-default").onclick = () => { if (lightboxFile) filePreview.openDefault(lightboxFile); };
   const zone = document.querySelector("main");
   let depth = 0;
   const show = (on) => zone.classList.toggle("dropping", on);
@@ -9885,7 +9864,7 @@ async function refreshContextInfo({ force = false } = {}) {
     paintHeaderEntries();
     sessionContext.refresh();
     try {
-      const info = await cmd('sessionContext', { sessionId: id });
+      const info = await sideTools.context.load({ sessionId: id });
       if (state.current !== id || contextInfoRequest !== request) return state.contextInfo;
       // 取得中に届いたターンの報告は新しい。付随情報だけ応答から補う。
       const live = state.contextInfo;
@@ -10019,18 +9998,18 @@ document.addEventListener('ply-worktree', (event) => {
 });
 /** 右パネル「残っている worktree」の操作（web/worktree-ui.mjs の createLeftovers） */
 const worktreeOps = {
-  keep: (id, kept) => cmd('worktreeKeep', { id, kept }),
+  keep: sideTools.worktrees.keep,
   // 取り込みを頼む: 取り込む役（委譲の子なら依頼元、人が分けた会話ならその会話）へ依頼文を送る
   ask: async (row) => {
     if (!row.mergeSessionId) return null;
     const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
     const messageId = randomId();
-    await cmd('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
+    await transport.request('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
     return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };
   },
-  unask: (sent) => cmd('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
-  archive: async (row) => { const res = await cmd('worktreeArchive', { id: row.id }); return res; },
-  restore: (row, ref) => cmd('worktreeRestore', { ...(state.current ? { sessionId: state.current } : {}), ref }).then(() => true, () => false),
+  unask: (sent) => transport.request('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
+  archive: sideTools.worktrees.archive,
+  restore: (row, ref, sessionId = state.current) => sideTools.worktrees.restore(sessionId, ref).then(() => true, () => false),
 };
 /** 会話の中のこの場所へ（ツールの行は畳まれたまとまりを開いて）。見つからなければ false。狭い画面は右パネルが全面なので閉じてから */
 function jumpToConversation({ uuid, toolId }) {
@@ -11419,7 +11398,7 @@ function onHostMessage(m) {
         // （端末のアプリは端末の中のプロキシの port が来る）
         const loopbackScreen = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
         configureIsolatedOrigin(c?.browserUnify?.isolated && loopbackScreen ? { port: c.browserUnify.isolated,
-          mintOnce: (origins) => cmd("vizOnce", { origins }).then((r) => r?.token ?? null) } : null);
+          mintOnce: sideTools.visualizationToken } : null);
         filePreview.osChanged();
         syncAttachButton();
         renderAttached();
@@ -11428,8 +11407,8 @@ function onHostMessage(m) {
         if (c?.browserUnify) loadBrowserUnify().then((unify) => {
           unify.capsChanged(c);
           connectFilePages(unify);
-          cmd('pageEnv', { theme: document.documentElement.dataset.theme ?? 'auto' }).catch(() => {});
-          if (state.osActions) cmd('chromeStatus').then((status) => { chromeLink = status?.state ?? null; }, () => {});
+          sideTools.browser.environment({ theme: document.documentElement.dataset.theme ?? 'auto' }).catch(() => {});
+          if (state.osActions) sideTools.browser.status().then((status) => { chromeLink = status?.state ?? null; }, () => {});
         }).catch(() => {});
       }).catch(() => {});
       // 開く前から承認待ちがあれば、ここでダイアログに出す
@@ -11644,7 +11623,7 @@ const context = setupContext({ button: $('openContext'), cmd, showMenu,
   openDelegation: () => { $('delegationTab').click(); $('delegationTab').focus(); },
   openClaudeAccount: o => claudeAccounts.open(o) });
 // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
-const sessionContext = setupSessionContext({ cmd, preview: filePreview,
+const sessionContext = setupSessionContext({ operations: sideTools.context, preview: filePreview,
   session: () => state.sessions.find(s => s.id === state.current) ?? null,
   info: () => (state.contextInfoId === state.current ? state.contextInfo : null),
   refreshInfo: (force) => refreshContextInfo({ force }),
@@ -11681,7 +11660,7 @@ const modalToc = createConversationToc({ thread: workThread, log: $('workBody'),
   onOpen: () => modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする。ADR 0182）。読むだけの筋（modalChild なし）は全部描いてある
   inertNodes: () => [$('workOpenList'), $('workCloseList'), $('workDialog').querySelector(':scope > header'), $('workSplit')] });
 // 会話の右パネル「git」（ADR 0085）。返答の下の要約行・委譲カードの「変更」・狭い画面の「…」・近道（Ctrl+Shift+G）から開く
-gitPanel = setupGitPanel({ cmd, preview: filePreview, session: () => ({ id: state.current ?? null, cwd: state.cwd }),
+gitPanel = setupGitPanel({ read: sideTools.git, preview: filePreview, session: () => ({ id: state.current ?? null, cwd: state.cwd }),
   jump: jumpToConversation, use: useGitText, worktrees: worktreeOps, canOpen: () => Boolean(state.current && state.git.data),
   onState: (git, { foreign }) => { if (!foreign) { state.git.data = git; state.git.dataOwner = ''; state.git.status = 'confirmed'; paintGit(); } } });
 // 会話の右パネル「Chrome の窓」（ADR 0148 第 5 段）。窓のある会話の頭の行の入口から開く。映像は見るだけ（ホストの画面もリモートの端末も）
@@ -11699,16 +11678,16 @@ function chromeAgentName(id) {
 async function takeOverOnDevice(id, { fromPc = false } = {}) {
   const size = await chromePanel?.measure(null, { target: id });
   if (!size) throw new Error(t('chromeControl.failed'));
-  return cmd('chromeTakeOver', { sessionId: id, by: 'device', ...size, ...(fromPc ? { fromPc: true } : {}) });
+  return sideTools.browser.takeOver({ sessionId: id, by: 'device', ...size, ...(fromPc ? { fromPc: true } : {}) });
 }
-chromePanel = setupChromePanel({ cmd, preview: filePreview,
+chromePanel = setupChromePanel({ operations: sideTools.browser, mountSurface: mountChromeSurface, preview: filePreview,
   session: () => state.current ?? null, windows: chromeWindows,
   // PC で操作している間のリモートの端末: 幕に「この端末で操作する」（PC の窓を隠して端末へ移す）
   canOperateHere: id => Boolean(window.plyRemote) && chromeControlStore.get(id).state === 'paused' && chromeControlStore.get(id).by === 'pc',
   operateHere: id => takeOverOnDevice(id, { fromPc: true }),
   // リモートの端末の「引き継ぐ」は端末で操作するので、PC で操作するのは ⋯ から
   menuItems: id => (window.plyRemote && chromeControlStore.get(id).state !== 'paused'
-    ? [{ label: t('chromeControl.takeOverPc'), onClick: () => cmd('chromeTakeOver', { sessionId: id }).catch(error => notify(error?.message || t('chromeControl.failed'))) }] : []),
+    ? [{ label: t('chromeControl.takeOverPc'), onClick: () => sideTools.browser.takeOver({ sessionId: id }).catch(error => notify(error?.message || t('chromeControl.failed'))) }] : []),
   // 子の会話はモーダルで開く（ADR 0318）。Chrome の窓を見ていたなら、モーダルの入口から続けて開く
   openConversation: async id => { await openConversation(id); if (modalPaneTarget() === id) modalRightPane.open(); } });
 document.addEventListener('ply-browser-toggle', event => {
@@ -11724,14 +11703,14 @@ chromePanel.onOpenChange(open => {
 // 押した位置の輪は映像の上、一時停止中の帯は会話の側（入力欄の上）。撮影を断っている間の幕は映像の側が出す。窓があるか一時停止中の会話だけに出す
 chromeControlView = createChromeControlView({
   getName: () => chromeAgentName(chromeTarget()),
-  resume: () => cmd('chromeResume', { sessionId: chromeTarget() }),
+  resume: () => sideTools.browser.resume({ sessionId: chromeTarget() }),
   onError: (error) => notify(error?.message || t('chromeControl.failed')),
 });
 chromePanel.mountOverlay(chromeControlView.overlay);
 $('chromeBanner').append(chromeControlView.banner);
 chromeProfilePill = setupChromeProfilePill({
   slot: chromePanel.profileSlot,
-  cmd: (command, args) => cmd(command, args),
+  operations: sideTools.browser,
   showMenu: (x, y, items, title, opts) => {
     const anchor = document.querySelector('.bu-more');
     const box = anchor?.getBoundingClientRect();

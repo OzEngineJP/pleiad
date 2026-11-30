@@ -16,14 +16,6 @@ import { createFrameSink, createScreencastInput } from './screencast-frame.mjs';
 import { containRect, pageMetadata } from './page-coords.mjs';
 import { browserIcon } from './tab-strip.mjs';
 
-/** 固定の印（映像の左上の小さなピン） */
-function pinIcon() {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'i'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
-  const p = document.createElementNS(svg.namespaceURI, 'path'); p.setAttribute('d', 'M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7'); svg.append(p);
-  return svg;
-}
-
 /** 右の欄の ⋮ の行のアイコン（web/browser-unify.mjs のメニューと同じ線の絵） */
 const menuIcon = kind => { const svg = browserIcon(kind); svg.classList.add('i'); return svg; };
 
@@ -84,7 +76,7 @@ export function createWindowTable() {
 }
 
 /**
- * @param cmd       WS のコマンド
+ * @param operations ブラウザーの操作
  * @param preview   web/file-preview.mjs の返り値（openPanel・close・panelOpen）
  * @param session   今の会話の id
  * @param canOperateHere (会話の id) → PC で操作している間の幕に「この端末で操作する」を出すか（リモートの端末だけ）
@@ -92,7 +84,7 @@ export function createWindowTable() {
  * @param menuItems (会話の id) → ⋮ の先頭に足す行（リモートの端末の「PC で操作する」など）
  * @param openConversation (会話の id) → ⋮「会話を開く」（子の会話を映しているとき）
  */
-export function setupChromePanel({ cmd, preview, session = () => null, windows = createWindowTable(),
+export function setupChromePanel({ operations, mountSurface, preview, session = () => null, windows = createWindowTable(),
   canOperateHere = () => false, operateHere = null, menuItems = () => [], openConversation = null } = {}) {
   let unifiedHeader = null; const tabListeners = new Set();
   let unifiedInput = null, inputOptions = null;   // 映像からの入力（useInput。web/screencast-frame.mjs の createScreencastInput）
@@ -106,47 +98,28 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
   let opener = null, openListeners = new Set(), notifyOpenChange = open => { for (const fn of openListeners) { try { fn(open); } catch {} } }, hold = null, holdTimer = 0, fadeTimer = 0, fadePending = false, lastShown;   // hold: 閉じたウィンドウを薄くして残している間
 
   function build() {
-    const veil = el('div', 'cp-veil'); veil.hidden = true;
-    const veilText = el('span', 'cp-veil-text');
-    const here = el('button', 'btn btn-primary cp-veil-here', t('browser.chromeWindow.operateHere')); here.type = 'button'; here.hidden = true;
-    const veilBox = el('div', 'cp-veil-box'); veilBox.append(veilText, here); veil.append(veilBox);
-    here.onclick = () => {
-      const id = sessionId;
-      if (!id || !operateHere || here.disabled) return;
-      here.disabled = true;
-      Promise.resolve().then(() => operateHere(id)).catch(error => notify(error?.message || t('chromeControl.failed'))).finally(() => { here.disabled = false; });
-    };
-    const img = el('img', 'cp-frame'); img.alt = ''; img.draggable = false;
-    const ghost = el('img', 'cp-ghost'); ghost.alt = ''; ghost.draggable = false; ghost.setAttribute('aria-hidden', 'true');   // 映すものが替わる間、前の絵を重ねて溶かす
-    // 遅れ・途切れの札（ADR 0297 §5。起きたときだけ出す。札の見た目は承認済みモック v6 の pill と灰色の幕）
-    const pill = { position: 'absolute', background: 'rgba(15,19,48,.78)', color: '#f4f6ff', borderRadius: '999px', fontSize: '12px', padding: '2px 10px', zIndex: '2' };
-    const lag = el('div', 'cp-lag', t('browser.video.lag')); lag.hidden = true;
-    Object.assign(lag.style, pill, { left: '10px', top: '10px' });
-    const stale = el('div', 'cp-stale'); stale.hidden = true;
-    Object.assign(stale.style, { position: 'absolute', inset: '0', display: 'grid', placeItems: 'center', background: 'rgba(236,238,244,.55)', backdropFilter: 'grayscale(1)', zIndex: '2' });
-    const staleText = el('span', 'cp-stale-text', t('browser.video.stale'));
-    Object.assign(staleText.style, { background: 'rgba(15,19,48,.78)', color: '#f4f6ff', borderRadius: '999px', fontSize: '13px', padding: '4px 14px' });
-    stale.append(staleText);
-    const pin = el('div', 'cp-pin'); pin.setAttribute('aria-hidden', 'true'); pin.append(pinIcon());
-    const screen = el('div', 'cp-screen'); screen.tabIndex = 0; screen.setAttribute('role', 'img');
-    // 最初の絵が届くまでの骨組み（面 1 枚。既存の .history-line。ADR 0321）。待ちが 150ms を超えたら出す
-    const skeleton = el('div', 'cp-skeleton'); skeleton.hidden = true; skeleton.setAttribute('aria-hidden', 'true'); skeleton.append(el('span', 'history-line'));
-    screen.append(img, ghost, skeleton, veil, lag, stale, pin);
-    const empty = el('div', 'cp-empty'); empty.hidden = true;
-    // 第 10 段のプロフィール pill をここへ差し込む。空の間は幅を取らない。
-    const profileSlot = el('div', 'cp-profile-slot'); profileSlot.dataset.slot = 'chrome-profile';
     const node = el('div', 'cp');
-    if (unifiedHeader) { node.classList.add('bu-panel'); node.append(unifiedHeader); }
-    node.append(screen, empty);
+    mountSurface(node, { translate: t, async onOperate() {
+      const id = sessionId;
+      if (!id || !operateHere) return;
+      try { await operateHere(id); }
+      catch (error) { notify(error?.message || t('chromeControl.failed')); }
+    } });
+    const part = name => node.querySelector('.cp-' + name);
+    const screen = part('screen'), img = part('frame');
+    const profileSlot = el('div', 'cp-profile-slot');
+    profileSlot.dataset.slot = 'chrome-profile';
+    if (unifiedHeader) { node.classList.add('bu-panel'); node.prepend(unifiedHeader); }
     const sink = createFrameSink({ img,
-      onAck: seq => { if (sessionId) cmd('browserScreencastAck', { sessionId, source: 'chrome', seq }).catch(() => {}); },
-      onMark: seq => { if (sessionId) cmd('browserScreencastAck', { sessionId, source: 'chrome', seq, mark: true }).catch(() => {}); } });
+      onAck: seq => { if (sessionId) operations.acknowledgeScreencast({ sessionId, source: 'chrome', seq }).catch(() => {}); },
+      onMark: seq => { if (sessionId) operations.acknowledgeScreencast({ sessionId, source: 'chrome', seq, mark: true }).catch(() => {}); } });
     const fit = metadata => {
       // 映像の箱を窓の縦横比に合わせる（余白のない映像にする）。最初のフレームと、窓の形が変わったときだけ
       const w = Number(metadata?.deviceWidth), h = Number(metadata?.deviceHeight);
       if (w > 0 && h > 0) { const ratio = `${Math.round(w)} / ${Math.round(h)}`; if (screen.style.aspectRatio !== ratio) screen.style.aspectRatio = ratio; }
     };
-    return { node, profileSlot, screen, img, ghost, skeleton, veil, veilText, here, empty, sink, fit, lag, stale };
+    return { node, profileSlot, screen, img, sink, fit, ghost: part('ghost'), skeleton: part('skeleton'),
+      veil: part('veil'), veilText: part('veil-text'), here: part('veil-here'), empty: part('empty'), lag: part('lag'), stale: part('stale') };
   }
 
   const isOpen = () => preview.panelOpen(KEY);
@@ -161,12 +134,12 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
         const id = sessionId;
         if (!id || ended) return Promise.reject(new Error(t('browser.chromeWindow.inputFailed')));
         // サーバーが「見るだけ」と断った（引き継ぎ・AI への返しが入れ違った）ときは、エラーにせず [引き継ぐ] を強調するだけ
-        return cmd('browserScreencastInput', { sessionId: id, source: 'chrome', tabId: state?.tabId ?? undefined, input })
+        return operations.inputScreencast({ sessionId: id, source: 'chrome', tabId: state?.tabId ?? undefined, input })
           .catch(error => { if (error?.code === 'view-only') { if (inputOptions.onRefused) inputOptions.onRefused(state?.tabId ?? null); else inputOptions.onBlocked?.(); return null; } throw error; });
       },
       openLink: url => {
         const id = sessionId;
-        if (id) return cmd('chromeNavigate', { sessionId: id, targetId: state?.tabId ?? undefined, action: 'navigate', input: url }).catch(() => {});
+        if (id) return operations.navigate({ sessionId: id, targetId: state?.tabId ?? undefined, action: 'navigate', input: url }).catch(() => {});
         return Promise.resolve();
       },
       onError: error => notify(error?.message || t('browser.chromeWindow.inputFailed')) });
@@ -188,7 +161,7 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
     if (!parts || !isOpen() || !id || id === sessionId) return;
     watchGeneration++; pinGeneration++; pendingTab = null; pinRequest = null;
     const old = sessionId;
-    if (old && !pagePaused) cmd('browserScreencastStop', { sessionId: old, source: 'chrome' }).catch(() => {});
+    if (old && !pagePaused) operations.stopScreencast({ sessionId: old, source: 'chrome' }).catch(() => {});
     pagePaused = false;   // 新しい会話の映像は受ける（端末内のページを置くなら browser-unify がまた mountPage する）
     startFade();   // 前の絵を重ね、新しい会話の絵が来たら溶かす
     clearTimeout(holdTimer);
@@ -277,7 +250,7 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
     connecting = true;
     // 映像の高さは窓の形で決まる（箱は映像の縦横比に合わせる）ので、高さで縛らないよう、画面の高さまで許す
     let result;
-    try { result = await cmd('browserScreencast', {
+    try { result = await operations.startScreencast({
       sessionId:id, source: 'chrome',
       width: Math.round(box.width) || 480, height: Math.max(Math.round(box.height), Math.round(window.innerHeight * 0.9)) || 320,
       scale: window.devicePixelRatio || 1,
@@ -302,7 +275,7 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
     const pin = { request, generation, sessionId:id, tabId };
     pinRequest = pin;
     inFlightPins.add(pin);
-    return cmd('chromePinWindow', { sessionId: id, windowId, tabId }).then(result => {
+    return operations.pinWindow({ sessionId: id, windowId, tabId }).then(result => {
       if (!livePin(pin)) return;
       // 前の要求の応答も、より新しいサーバー状態なら保存する。表示の選択とは別に持つ。
       const changed = acceptState(result?.state);
@@ -361,7 +334,7 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
     clearTimeout(resizeTimer); clearTimeout(holdTimer);
     hold = null; lastShown = undefined;
     endFade(); endFrameWait(); setSkeleton(false);
-    if (sessionId && !pagePaused) cmd('browserScreencastStop', { sessionId, source: 'chrome' }).catch(() => {});
+    if (sessionId && !pagePaused) operations.stopScreencast({ sessionId, source: 'chrome' }).catch(() => {});
     sessionId = null; owner = null; state = null; frameMeta = null; ended = false; connecting = false; lastBox = null; pagePaused = false; pendingTab = null;
     // 映像の最後のコマは消さない（閉じる動きの間もパネルに残す。開くときは show が消す）
     unifiedInput?.reset();
@@ -510,7 +483,7 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
           watchGeneration++; connecting = false;
           pagePaused = true;
           clearTimeout(resizeTimer);
-          cmd('browserScreencastStop', { sessionId, source: 'chrome' }).catch(() => {});
+          operations.stopScreencast({ sessionId, source: 'chrome' }).catch(() => {});
         }
         return;
       }
@@ -562,7 +535,7 @@ export function setupChromePanel({ cmd, preview, session = () => null, windows =
       if (message.source !== 'chrome' || !isOpen() || message.sessionId !== sessionId) return;
       if (message.type === 'frame' && typeof message.data === 'string' && hold) {
         // 閉じたウィンドウを薄く残している間は、新しい絵を映さない（届いたことだけ返して、次を止めない）
-        cmd('browserScreencastAck', { sessionId, source: 'chrome', seq: message.seq }).catch(() => {});
+        operations.acknowledgeScreencast({ sessionId, source: 'chrome', seq: message.seq }).catch(() => {});
       }
       else if (message.type === 'frame' && typeof message.data === 'string') { if (frameWait && frameWait.sessionId === sessionId && (message.tabId == null || message.tabId === frameWait.tabId)) endFrameWait(); fadeOutGhost(); frameMeta = message.metadata ?? null; parts.fit(message.metadata); parts.sink.push(message); ended = false; connecting = false; paint(); for (const listener of tabListeners) listener({ type:'frame', tabId: message.tabId }); }
       else if (message.type === 'mark') parts.sink.push(message);

@@ -55,7 +55,7 @@ export function createDownloadStore() {
 
 /**
  * ダウンロードの入口と一覧。
- * @param deps.cmd        サーバーへの命令（止めるのは操作 browser.cancelDownload）
+ * @param deps.cancelDownload ダウンロードを中止する操作
  * @param deps.session    () => 右の欄が映している会話
  * @param [deps.store]    一覧の置き場（createDownloadStore）
  * @param [deps.preview]  () => ファイルの入口（open・menu。web/file-preview.mjs）
@@ -63,7 +63,7 @@ export function createDownloadStore() {
  * @param [deps.notify]   止められなかったときの知らせ
  * @returns button（アドレスバーの ⋮ の左に置く）・pop と sheet（欄の枠に足す）・paint・set・forget・menuItem・close
  */
-export function createDownloadsUi({ cmd, session, store = createDownloadStore(), preview = () => null, phone = () => false, notify = () => {} } = {}) {
+export function createDownloadsUi({ cancelDownload, session, store = createDownloadStore(), preview = () => null, phone = () => false, notify = () => {} } = {}) {
   let open = null, openFor = null;   // open: 'pop'（PC の吹き出し）| 'sheet'（スマホの一覧）
   const records = new WeakMap();
   const button = browserButton('download', t('tabs:downloads.title'), () => (open ? close(true) : show()));
@@ -125,7 +125,7 @@ export function createDownloadsUi({ cmd, session, store = createDownloadStore(),
   }
   function stop(record) {
     if (!record || !openFor) return;
-    cmd('invoke', { op: 'browser.cancelDownload', args: { sessionId: openFor, id: record.id } })
+    cancelDownload({ sessionId: openFor, id: record.id })
       .then(result => { if (result?.stopped !== true) notify(t('files.actionFailed')); }, () => notify(t('files.actionFailed')));
   }
   function show() {

@@ -12,7 +12,6 @@ import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
 import { createPrsRow } from './git-prs.mjs';
 import { layoutGraph, rangeNodes, rowSvg, lanesBelow, WT_KEY } from './git-graph.mjs';
-import { diffHTML } from './git-diff.mjs';
 
 const KEY = 'git';
 const WIDE_PX = 740;      // 左右の差分を選べる幅
@@ -62,10 +61,17 @@ export function fileRowHTML(f, key, lv, showDir) {
       <span class="st ${state}" title="${esc(stateName(state))}" aria-hidden="true">${state}</span></div>`;
 }
 
-export function setupGitPanel({ cmd, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
+export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
   // 返事が来ない問い合わせで「読み込み中…」のまま止まらないよう、30 秒で諦めて「取れませんでした」にする
-  const ask = (command, args) => new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('timeout')), 30_000); cmd(command, args).then(resolve, reject).finally(() => clearTimeout(timer)); });
-  const leftovers = createLeftovers({ ...worktrees, changed: () => { if (st.tab === 'worktrees') paint(); } });
+  const ask = read ?? ((command, args) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), 30_000);
+    readPage(command, args).then(resolve, reject).finally(() => clearTimeout(timer));
+  }));
+  const leftovers = createLeftovers({
+    ...worktrees,
+    restore: (row, ref) => worktrees.restore(row, ref, sid()),
+    changed: () => { if (st.tab === 'worktrees') refreshWorktreeActions(); },
+  });
   const fresh = (key) => ({ key, tab: 'changes', sel: { k: 'uncommitted' }, open: null, auto: false, touched: false, shut: new Set(), base: null, changes: {}, commitData: {}, hist: null, histLoading: false,
     wt: null, wtFull: false, wtOpen: new Set(), wtDetail: new Map(), diff: null, loading: false, failed: false, at: null, note: '' });
   let st = fresh(null);
@@ -335,6 +341,18 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
   const fileOf = (row) => boxList[boxKeys[row.dataset.key]];
 
   // ---------------------------------------------------------------- 作業場所タブ
+  const worktreeActions = new Map();
+  function refreshWorktreeActions() {
+    for (const [row, mounted] of worktreeActions) mounted.update({ model: leftovers.actions(row), translate: t });
+  }
+  function mountActions(parent, row) {
+    const container = document.createElement('div');
+    parent.append(container);
+    void import('./generated/react.mjs').then(({ mountWorktreeActions }) => {
+      if (!container.isConnected || !isOpen()) return;
+      worktreeActions.set(row, mountWorktreeActions(container, { model: leftovers.actions(row), translate: t }));
+    });
+  }
   const badge = (w) => (w.kind === 'here' ? ['here', t('git.wtHere')] : w.kind === 'left' ? ['wait', t('git.wtUnmerged')] : w.kind === 'busy' ? ['', t('git.wtBusy')] : w.kind === 'plain' ? ['', t('git.wtPlain')] : ['', '']);
   function wtDetailHTML(w) {
     const d = st.wtDetail.get(w.path);
@@ -366,7 +384,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
       const meta = !w.exists ? t('git.wtMissing') : [w.main ? null : (w.ahead ? t('git.wtAhead', { base, count: w.ahead }) : t('git.wtSame', { base })), w.dirty ? t('git.wtDirty', { count: w.dirty }) : (w.main ? null : t('git.wtNoChange'))].filter(Boolean).join(' · ');
       const row = frag(`<div><button type="button" class="wrow" aria-expanded="${open}" data-wi="${i}">${branchIcon}<span style="min-width:0"><span class="b"><code>${esc(w.branch ?? (w.detached ? `HEAD ${w.head}` : ''))}</code>${label ? `<span class="wbadge ${cls}">${esc(label)}</span>` : ''}</span><span class="p" title="${esc(w.path)}">…/${esc(tail)}</span>${partial ? `<span class="m ph" aria-hidden="true">${skLine('52%')}</span>` : `<span class="m">${esc(meta)}</span>`}</span><span class="tm">${w.at ? esc(fmt.relative(w.at)) : ''}<span class="chev">${chevRightIcon}</span></span></button><div class="fold${open ? '' : ' shut'}"><div><div class="wdet" data-wd="${i}">${open ? wtDetailHTML(w) : ''}</div></div></div></div>`);
       view.append(row);
-      if (open && w.kind === 'left' && w.leftover) row.querySelector('.wdet').append(leftovers.actions(w.leftover));
+      if (open && w.kind === 'left' && w.leftover) mountActions(row.querySelector('.wdet'), w.leftover);
     });
     queueMicrotask(() => { for (const f of view.querySelectorAll('.fold.shut')) f.inert = true; });
     return view;
@@ -394,13 +412,6 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     if (note) mode = 'inline';
     // 左右は常に折り返す（折り返さないと各列が最長の行の幅になり、横にはみ出して見比べられない）
     const wrap = mode === 'side' ? true : narrow ? prefs.wrapNarrow : prefs.wrap;
-    let body, changes = 0;
-    if (d.failed.has(d.index)) body = `<div class="git-empty">${esc(t('git.failedDiff'))}</div>`;
-    else if (!data) body = `<div class="git-empty">${esc(t('git.loading'))}</div>`;
-    else if (data.binary) body = `<div class="git-empty">${esc(t('git.binary'))}</div>`;
-    else if (!data.hunks.length) body = `<div class="git-empty">${esc(data.truncated ? t('git.truncated') : t('git.noDiff'))}</div>`;
-    else { const out = diffHTML(data, { mode, open: d.open }); changes = out.changes; body = `${note ? `<div class="dnote" role="note">${esc(note)}</div>` : ''}<div class="dx${wrap ? ' wrap' : ''}${mode === 'side' ? ' side' : ''}">${out.html}</div>${data.truncated ? `<div class="git-empty">${esc(t('git.truncated'))}</div>` : ''}`; }
-    d.nChanges = changes;
     const btn = (a, icon, label, extra = '') => `<button class="btn btn-icon sm${extra}" type="button" data-da="${a}" aria-label="${esc(label)}" title="${esc(label)}">${icon}</button>`;
     const dis = (cond) => (cond ? ' aria-disabled="true"' : '');
     const view = frag(`<div class="gp-view dv" tabindex="-1"><div class="dv-top"><div class="dvh">
@@ -409,10 +420,22 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
         <span class="cn">${countsHTML(f)}</span><span class="st ${f.state}" title="${esc(stateTitle(f))}">${f.state}</span>${btn('use', chatIcon, t('git.useDiff'))}</div>
       <div class="dvt" role="toolbar" aria-label="${esc(t('git.diffTools'))}">
         <span class="grp2"><button class="btn btn-icon sm" type="button" data-da="pf" aria-label="${esc(t('git.prevFile'))}" title="${esc(t('git.prevFile'))} (Alt+↑)"${dis(d.index === 0)}>${upIcon}</button><button class="btn btn-icon sm" type="button" data-da="nf" aria-label="${esc(t('git.nextFile'))}" title="${esc(t('git.nextFile'))} (Alt+↓)"${dis(d.index === d.list.length - 1)}>${downIcon}</button><span class="pos">${esc(t('git.filePos', { n: d.index + 1, total: d.list.length }))}</span></span>
-        <span class="grp2"><button class="btn btn-icon sm" type="button" data-da="pc" aria-label="${esc(t('git.prevChange'))}" title="${esc(t('git.prevChange'))} (Shift+Alt+F5)">${prevChangeIcon}</button><button class="btn btn-icon sm" type="button" data-da="nc" aria-label="${esc(t('git.nextChange'))}" title="${esc(t('git.nextChange'))} (Alt+F5)">${nextChangeIcon}</button><span class="pos" data-pos>${esc(t('git.changePos', { n: changes ? Math.max(d.cur, 0) + 1 : 0, total: changes }))}</span></span>
+        <span class="grp2"><button class="btn btn-icon sm" type="button" data-da="pc" aria-label="${esc(t('git.prevChange'))}" title="${esc(t('git.prevChange'))} (Shift+Alt+F5)">${prevChangeIcon}</button><button class="btn btn-icon sm" type="button" data-da="nc" aria-label="${esc(t('git.nextChange'))}" title="${esc(t('git.nextChange'))} (Alt+F5)">${nextChangeIcon}</button><span class="pos" data-pos>${esc(t('git.changePos', { n: d.nChanges ? Math.max(d.cur, 0) + 1 : 0, total: d.nChanges }))}</span></span>
         <span class="grow"></span>
         ${narrow ? '' : `<span class="seg" role="group" aria-label="${esc(t('git.diffForm'))}"><button type="button" data-da="inline" aria-pressed="${mode === 'inline'}">${esc(t('git.inline'))}</button><button type="button" data-da="side" aria-pressed="${mode === 'side'}"${wide ? '' : ' aria-disabled="true"'} title="${esc(wide ? t('git.sideTitle') : t('git.sideNeedsWide'))}">${esc(t('git.side'))}</button></span>`}
-        <button class="btn btn-icon sm" type="button" data-da="wrap" aria-pressed="${wrap}"${mode === 'side' ? ' aria-disabled="true"' : ''} aria-label="${esc(t('git.wrap'))}" title="${esc(mode === 'side' ? t('git.wrapFixed') : t('git.wrap'))}">${wrapIcon}</button></div></div>${body}</div>`);
+        <button class="btn btn-icon sm" type="button" data-da="wrap" aria-pressed="${wrap}"${mode === 'side' ? ' aria-disabled="true"' : ''} aria-label="${esc(t('git.wrap'))}" title="${esc(mode === 'side' ? t('git.wrapFixed') : t('git.wrap'))}">${wrapIcon}</button></div></div><div class="gp-diff-content"></div></div>`);
+    const container = view.querySelector('.gp-diff-content');
+    void import('./generated/react.mjs').then(({ mountGitDiffContent }) => {
+      if (!container.isConnected || st.diff !== d || !isOpen()) return;
+      diffContent = mountGitDiffContent(container, {
+        diff: data, failed: d.failed.has(d.index), mode, wrap, note, open: d.open, translate: t,
+        onExpand: gap => { d.open.add(gap); paint({ keepScroll: true }); },
+        onChanges: changes => {
+          d.nChanges = changes;
+          view.querySelector('[data-pos]').textContent = t('git.changePos', { n: changes ? Math.max(d.cur, 0) + 1 : 0, total: changes });
+        },
+      });
+    });
     return view;
   }
   function diffRequest(f) {
@@ -466,8 +489,6 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
       else if (a === 'wrap') { if (root.querySelector('.dx.side')) return; if (matchMedia('(max-width:760px)').matches) prefs.wrapNarrow = !prefs.wrapNarrow; else prefs.wrap = !prefs.wrap; savePrefs(); paint({ keepScroll: true }); root.querySelector('[data-da="wrap"]')?.focus(); }
       return;
     }
-    const gap = e.target.closest('.dgap');
-    if (gap && st.diff) { if (!gap.disabled) { st.diff.open.add(Number(gap.dataset.gap)); paint({ keepScroll: true }); } return; }
     const crow = e.target.closest('.cg-row');
     if (crow) { toggleBox(crow.dataset.k); crow.focus({ preventScroll: true }); return; }
     if (e.target.closest('[data-more]')) { loadMoreHistory(); return; }
@@ -547,8 +568,15 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
   }
 
   // ---------------------------------------------------------------- 描画
+  let diffContent;
+  function disposeContent() {
+    diffContent?.dispose(); diffContent = null;
+    for (const mounted of worktreeActions.values()) mounted.dispose();
+    worktreeActions.clear();
+  }
   function paint({ keepScroll = false } = {}) {
     if (!isOpen()) return;
+    disposeContent();
     paintHead(); paintTabs();
     const scrollEl = root.parentElement; const top = keepScroll ? scrollEl?.scrollTop ?? 0 : 0;
     const view = st.diff ? renderDiff() : st.tab === 'worktrees' ? renderWorktrees() : renderChanges();
@@ -712,7 +740,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     preview.openPanel({
       key: KEY, title: t('git.panel'), subtitle: '', label: t('git.panel'), element: opener, body: root,
       head: [{ node: reloadBtn }], toolbar: [prs.el, tabs],
-      onClose: () => { opener?.setAttribute?.('aria-expanded', 'false'); },
+      onClose: () => { disposeContent(); opener?.setAttribute?.('aria-expanded', 'false'); },
     });
     paint();
     load();

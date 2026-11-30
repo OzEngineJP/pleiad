@@ -57,7 +57,7 @@ export function fileActionErrorMessage(error) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify。ADR 0294）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, cmd, osActions = () => false }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, osActions = () => false }) {
   let unified = null, openPage = null;
   let sessionGeneration = 0;
   const resolvedFiles = new Map();
@@ -73,7 +73,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     configureVisualizationTabs(options ? { connected: options.connected, openTab: options.openTab, open:openVisualization,
       osActions, sessionId:element => getContext(element)?.sessionId, onError:failed } : null);
     if (!options) { openPage = null; return; }
-    openPage = createFilePageRouter({ ...options, cmd, resolved: rememberFile,
+    openPage = createFilePageRouter({ ...options, cmd: fileOperations.pageRequest, resolved: rememberFile,
       getGeneration:() => sessionGeneration });
   }
   const panel = el('aside', 'file-preview'); panel.id = 'filePreview'; panel.hidden = true;
@@ -240,7 +240,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   let opener, context = {}, reference, file, source = false, abort, generation = 0, paintId = 0, percentage = 48;
   let treeKey = null;   // 今のツリーの会話と根。変わったら前に読んだフォルダーの中身を引き継がない
   let custom = null;   // ファイル以外の中身（この会話のコンテキストなど）を出しているときの { key, label }
-  let pdfTask, pdfDoc, pdfPage = 1, pdfZoom = 1, imageZoom = 1, renderTask;
+  let pdfTask, pdfDoc, pdfPage = 1, pdfZoom = 1, renderTask;
+  let previewContent;
   const layout = () => {
     const open = !panel.hidden, expanded = hostNode().classList.contains('file-preview-wide');
     // ダイアログの中では、幅を決める前に開閉を知らせる。一覧の畳み方（web/work-side.mjs）がここで決まり、その列の幅で欄の幅を測る
@@ -336,10 +337,11 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     leaving = null;
     if (shown.moving) { shown.stop(); place(0); }
     panel.classList.remove('fp-leaving'); panel.inert = false; hostNode().classList.remove('file-preview-leaving');
-    if (panel.hidden) { leaveCustom(); content.replaceChildren(); file = null; setTreeOpen(false); }
+    if (panel.hidden) { leaveCustom(); disposePreviewContent(); content.replaceChildren(); file = null; setTreeOpen(false); }
     layout(); paintMotion();
   }
   function disposePdf() { renderTask?.cancel(); renderTask = null; pdfTask?.destroy().catch(() => {}); pdfTask = null; pdfDoc = null; }
+  function disposePreviewContent() { previewContent?.dispose(); previewContent = null; }
   /** 今のモードの設定。状態（custom・file）から毎回作り直す */
   function slots() {
     if (custom?.key === 'chrome-window') return chromeSlots({ label:custom.label, toolbar:custom.toolbar ?? [] });
@@ -373,13 +375,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       shown.to(0, { onEnd:finishLeave }); paintMotion();
     } else {
       leaveCustom();
-      content.replaceChildren(); file = null; setTreeOpen(false); layout();
+      disposePreviewContent(); content.replaceChildren(); file = null; setTreeOpen(false); layout();
     }
     was?.onClose?.();
     if (restore && opener?.isConnected) opener.focus({ preventScroll:true });
   }
   function setNote(text) { note.textContent = text; note.hidden = !text; }
   function stateMessage(title, description) {
+    disposePreviewContent();
     const box = el('div', 'file-preview-state'); box.append(el('h3', null, title)); if (description) box.append(el('p', null, description)); content.replaceChildren(box);
   }
   async function request(raw, base, signal = abort?.signal, resource = false) {
@@ -392,7 +395,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   async function load() {
     abort?.abort(); abort = new AbortController(); const current = ++generation; paintId++; disposePdf();
-    file = null; source = false; pdfPage = 1; pdfZoom = imageZoom = 1;
+    file = null; source = false; pdfPage = 1; pdfZoom = 1;
     use.disabled = true;
     show({ note:'', status:t('filePreview.loading'), statusTitle:'' }); stateMessage(t('filePreview.loading'));
     try {
@@ -424,21 +427,6 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
   }
   /** 「原文」の中身 */
-  function sourceView(text, line = null) {
-    const lines = String(text ?? '').split(/\r?\n/), target = line || 1;
-    const start = Math.max(0, Math.min(lines.length - 5000, target - 2500));
-    const end = Math.min(lines.length, start + 5000);
-    const pre = el('pre', 'file-preview-source');
-    for (let i = start; i < end; i++) {
-      const row = el('span', 'file-preview-line' + (i + 1 === line ? ' on' : ''));
-      const number = el('span', 'file-preview-line-number', String(i + 1)); number.setAttribute('aria-hidden', 'true');
-      row.append(number, document.createTextNode(lines[i] || ' ')); pre.append(row);
-    }
-    content.replaceChildren(pre);
-    if (lines.length > 5000) setNote(t('filePreview.source.truncated', { start: start + 1, end, total: lines.length }));
-    if (line > lines.length) setNote(t('filePreview.source.noLine', { line, total: lines.length }));
-    if (line) requestAnimationFrame(() => { const row = pre.querySelector('.on'); if (row?.isConnected) content.scrollTop = row.offsetTop - pre.offsetTop - 60; });
-  }
   async function paintPdf(ticket) {
     const current = generation;
     if (!pdfDoc) {
@@ -493,73 +481,23 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return asset;
     };
     try {
-      if (file.kind === 'directory') {
-        const dirView = el('div', 'directory-view');
-        const dirHead = el('div', 'dir-head');
-        const dirTitle = el('h3', 'dir-title', file.name);
-        const dirDesc = el('p', 'dir-desc', t('filePreview.dir.items', { count: (file.items || []).length }));
-        dirHead.append(dirTitle, dirDesc);
-
-        const grid = el('div', 'directory-grid');
-        for (const item of (file.items || [])) {
-          const card = el('button', 'dir-card');
-          card.type = 'button';
-          const iconSpan = el('span', 'dir-card-icon');
-          iconSpan.innerHTML = item.kind === 'directory' ? folderIcon : fileIcon;
-          const info = el('div', 'dir-card-info');
-          const nameSpan = el('span', 'dir-card-name', item.name);
-          const metaSpan = el('span', 'dir-card-meta', item.kind === 'directory' ? t('filePreview.dir.folder') : formatSize(item.size));
-          info.append(nameSpan, metaSpan);
-          card.append(iconSpan, info);
-          card.onclick = () => {
-            activate({ path: item.path }, card, file.path);
-          };
-          card.oncontextmenu = e => {
-            e.preventDefault();
-            const at = pointAt(e, card);
-            menu(at.x, at.y, { path:item.path, kind:item.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd });
-          };
-          grid.append(card);
-        }
-        if (!file.items || file.items.length === 0) {
-          dirView.append(dirHead, el('div', 'dir-empty', t('filePreview.dir.empty')));
-        } else {
-          dirView.append(dirHead, grid);
-        }
-        content.replaceChildren(dirView);
+      if (!source && snapshot.kind === 'pdf') {
+        disposePreviewContent();
+        await paintPdf(ticket);
         return;
       }
-      // HTML は原文だけ（描画はブラウザーの仕事。docs/file-preview.md）
-      if (source || file.kind === 'text' || file.kind === 'html') {
-        sourceView(file.text, reference?.line ?? null);
-        if (browserEmbedded && file.kind === 'html') {
-          setNote([note.textContent, unavailablePreview()].filter(Boolean).join(' '));
-        }
-        return;
-      }
-      if (file.kind === 'unsupported') return stateMessage(t('filePreview.error.unsupported'), file.reason);
-      if (file.kind === 'markdown') {
-        const result = await markdownContent(file.text, loadAsset);
-        if (ticket !== paintId) return;
-        content.replaceChildren(result.article); setNote(result.note);
-      } else if (file.kind === 'table') {
-        const { rows, truncated } = parseTable(file.text, file.delimiter);
-        const table = el('table'), head = el('thead'), body = el('tbody');
-        rows.forEach((row,i) => { const tr = el('tr'); row.forEach(value => { const cell = el(i ? 'td' : 'th', null, value); if (!i) cell.scope = 'col'; tr.append(cell); }); (i ? body : head).append(tr); });
-        table.append(head, body); const wrapper = el('div', 'file-preview-table'); wrapper.append(table); content.replaceChildren(wrapper);
-        setNote(truncated ? t('filePreview.table.truncated')
-          : `${t('filePreview.table.rows', { count: Math.max(0, rows.length - 1) })} · ${t('filePreview.table.columns', { count: Math.max(0, ...rows.map(row => row.length)) })}`);
-      } else if (file.kind === 'image') {
-        const tools = el('div', 'file-preview-media-tools');
-        const minus = button('−', () => { imageZoom = Math.max(.25, imageZoom - .25); paint(); }); minus.setAttribute('aria-label',t('filePreview.image.zoomOut'));
-        const plus = button('＋', () => { imageZoom = Math.min(3, imageZoom + .25); paint(); }); plus.setAttribute('aria-label',t('filePreview.image.zoomIn'));
-        tools.append(minus,el('span',null,`${Math.round(imageZoom * 100)}%`),plus,button(t('filePreview.image.fit'),()=>{ imageZoom=1; paint(); }));
-        const img = el('img'); img.alt = file.name; img.src = `data:${file.mime};base64,${file.data}`;
-        img.style.width = `${imageZoom * 100}%`;
-        img.onload = () => { if (ticket === paintId) setNote(`${img.naturalWidth} × ${img.naturalHeight}`); };
-        img.onerror = () => { if (ticket === paintId) stateMessage(t('filePreview.image.failed'), t('filePreview.image.failedHint')); };
-        const stage = el('div', 'file-preview-image'); stage.append(img); content.replaceChildren(tools,stage);
-      } else if (file.kind === 'pdf') await paintPdf(ticket);
+      const { mountFilePreviewContent } = await import('./generated/react.mjs');
+      if (ticket !== paintId || signal.aborted) return;
+      const previewNote = browserEmbedded && snapshot.kind === 'html' ? unavailablePreview() : '';
+      const props = {
+        file: snapshot, source, line: reference?.line ?? null, translate: t,
+        renderMarkdown: markdownContent, parseTable, formatSize, loadAsset,
+        onOpen: (item, element) => activate({ path: item.path }, element, snapshot.path),
+        onMenu: (item, x, y) => menu(x, y, { path: item.path, kind: item.kind === 'directory' ? 'directory' : 'file', cwd: snapshot.cwd }),
+        onNote: text => setNote([text, previewNote].filter(Boolean).join(' ')),
+      };
+      if (previewContent) previewContent.update(props);
+      else previewContent = mountFilePreviewContent(content, props);
     } catch (error) {
       if (ticket !== paintId || error.name === 'AbortError' || error.name === 'RenderingCancelledException') return;
       stateMessage(t('filePreview.error.preview'), file.kind === 'pdf' ? t('filePreview.error.pdfHint') : t('filePreview.error.previewHint'));
@@ -583,7 +521,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (resume) { leaving = null; panel.classList.remove('fp-leaving'); panel.inert = false; hostNode().classList.remove('file-preview-leaving'); }
     const wasShown = !panel.hidden;
     const previous = custom;
-    abort?.abort(); generation++; paintId++; disposePdf();
+    abort?.abort(); generation++; paintId++; disposePdf(); disposePreviewContent();
     if (previous && previous.key !== key && !resume) { leaveCustom(); previous.onClose?.(); }
     opener = element ?? null; file = null; reference = null;
     // 下の行のボタン（git の「再読み込み」「会話で使う」など）。枠の部品の表（parts.buttons）へ名前を付けて足し、モードの設定が並べる
@@ -672,14 +610,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     return items;
   }
   async function osAction(command, target) {
-    if (!cmd || (unifiedEnabled() && !osActions())) return;
-    try { await cmd(command, whereFrom(target)); }
+    if (!fileOperations || (unifiedEnabled() && !osActions())) return;
+    try { await fileOperations.open(command, whereFrom(target)); }
     catch (error) { failed(error); }
   }
   /** 完全なパスと作業ディレクトリ。分かっていればそのまま、相対なら発言の時点の作業ディレクトリでサーバーが解く */
   async function resolve(target) {
     if (/^(?:[a-z]:[\\/]|\/)/i.test(target.path) && target.cwd) return { path:target.path, cwd:target.cwd };
-    return cmd('resolvePath', whereFrom(target));
+    return fileOperations.resolve(whereFrom(target));
   }
   const copy = copyPathText;
   async function run(action, target) {
@@ -818,10 +756,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    * viz のある対象は可視化のメニュー（元のパスが無くても開ける。パスが消えていても保存版の操作は出す。消失以外の失敗は通常の知らせ）
    */
   async function menu(x, y, target) {
-    if (!showMenu || !cmd || (!target?.path && !target?.viz)) return;
+    if (!showMenu || !fileOperations || (!target?.path && !target?.viz)) return;
     try {
       const generation = sessionGeneration;
-      const where = target.path ? await cmd('resolvePath', whereFrom(target)).catch(error => {
+      const where = target.path ? await fileOperations.resolve(whereFrom(target)).catch(error => {
         if (!target.viz) throw error;
         // 消えた元のファイルだけ missing を立てる。権限など消失以外の失敗は missing にせずメニューは残す
         // （保存版・HTML の保存・パスのコピーは元ファイルの読み取り権限と無関係。OS の操作は押した先の検査で断られる）
@@ -890,7 +828,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const anchor = event.target.closest('a');
     if (!anchor || (!anchor.closest('#log') && !anchor.closest('#channelsView') && !anchor.closest('#workBody') && !anchor.closest('.file-preview-document'))) return;
     const ref = anchor.dataset.filePath ? { path:anchor.dataset.filePath } : fileReference(anchor.getAttribute('href'));
-    if (!ref || !cmd) return;
+    if (!ref || !fileOperations) return;
     event.preventDefault();
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : undefined;
@@ -956,8 +894,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     openVisualization,
     /** 拡大表示の「既定のアプリで開く」を出してよいか（ホストの画面で、サーバーが許した種類の実体だけ） */
     defaultAppAllowed: async (target) => {
-      if (!cmd || !unifiedEnabled() || !osActions() || !target?.path) return false;
-      try { return (await cmd('resolvePath', whereFrom(target)))?.defaultAppAllowed === true; } catch { return false; }
+      if (!fileOperations || !unifiedEnabled() || !osActions() || !target?.path) return false;
+      try { return (await fileOperations.resolve(whereFrom(target)))?.defaultAppAllowed === true; } catch { return false; }
     },
     openDefault: (target) => run('default', target),
     /** 見ている場所（OS の操作の可否）が分かった・変わった */

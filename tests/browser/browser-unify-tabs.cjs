@@ -15,7 +15,8 @@ module.exports = async function browserUnifyTabs({ browser, check, screenshots, 
 <section id="conversation"><h3>ブラウザーの一本化</h3><p>確認のために、計画と実際のページを開いてください。</p><div id="chromeBanner"><div class="cc-banner">一時停止中</div></div><div id="composer"></div></section>
 <header id="top"><button type="button" class="btn btn-icon" id="browserEntry" hidden><svg class="i" viewBox="0 0 24 24"></svg></button></header>
 <aside id="panel"><div id="page"><aside id="tree" hidden></aside><main id="content"></main></div></aside><div id="menu" hidden></div>
-<script type="module">
+<script type="module">import { createSideToolOperations } from '/web/ui/data/side-tools.mjs';
+
 import { createBrowserUnify } from '/web/browser-unify.mjs';
 import { setupBrowserEntry } from '/web/header-entries.mjs';
 import { createTabHolderStore } from '/web/chrome-control.mjs';
@@ -32,7 +33,7 @@ window.chromeFixture={sessionId:'one',tabId:'file',opened:false,pins:[],scState:
 window.st={current:'one',cwd:'D:/dev/pleiad'};
 window.ui=createBrowserUnify({state:window.st,chrome:()=>chromeFixture,controlStore:{get:id=>({state:(window.agentStates?.[id])??window.agentState??'idle',by:window.agentBy??null})},holderStore,onTabsChange:()=>window.entry?.paint(),osActions:()=>window.hostScreen===true,notify:text=>notices.push(text),onPageRequest:(request,where)=>{pageRequests.push({request,where});return true},
   windows:windowTable,conversations:()=>window.convRows,waiting:id=>window.waitingIds.has(id),deviceOperating:id=>window.deviceOpIds.has(id),agentName:()=>'Claude',
-async cmd(command,args){sent.push({command,args});if(command==='chromeAddress')return {suggestions:args.input.includes('missing')?[]:[{path:filePath}]};if(command==='chromeNavigate'&&args.input?.includes('missing'))throw {code:'not-found'};if(command==='chromePinWindow'){if(window.delayPin)await new Promise((resolve,reject)=>{window.finishPin=resolve;window.failPin=reject});if(args.tabId){chromeFixture.tabId=args.tabId;chromeFixture.scState={...(chromeFixture.scState||{}),tabId:args.tabId}}chromeFixture.change?.({type:'state'})}if(command==='pageOpen')return {kind:args.kind==='dir'?'dir':'file',url:'/site/'+encodeURIComponent(args.path??'page'),path:args.path};return {}},
+operations: createSideToolOperations({ request: async (command, args) => {sent.push({command,args});if(command==='chromeAddress')return {suggestions:args.input.includes('missing')?[]:[{path:filePath}]};if(command==='chromeNavigate'&&args.input?.includes('missing'))throw {code:'not-found'};if(command==='chromePinWindow'){if(window.delayPin)await new Promise((resolve,reject)=>{window.finishPin=resolve;window.failPin=reject});if(args.tabId){chromeFixture.tabId=args.tabId;chromeFixture.scState={...(chromeFixture.scState||{}),tabId:args.tabId}}chromeFixture.change?.({type:'state'})}if(command==='pageOpen')return {kind:args.kind==='dir'?'dir':'file',url:'/site/'+encodeURIComponent(args.path??'page'),path:args.path};return {}} }).browser,
 showMenu(x,y,items){const menu=document.querySelector('#menu');menu.hidden=false;menu.style.left=Math.min(x,innerWidth-180)+'px';menu.style.top=y+'px';menu.replaceChildren(...items.filter(i=>!i.sep).map(item=>{const b=document.createElement('button');if(item.icon)b.append(item.icon.cloneNode(true));b.append(document.createTextNode(item.label));b.disabled=!!item.disabled;b.onclick=()=>{menu.hidden=true;item.onClick()};return b}))}});
 window.resetRows=()=>ui.onEvent({type:'tab:info',sessionId:'one',reset:true,tabs:rows});resetRows();
 window.enable=()=>ui.capsChanged({browserUnify:true});

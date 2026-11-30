@@ -13,7 +13,8 @@ module.exports = async function chromeDownloads({ browser, check, screenshots })
 <style>body{display:flex;min-height:100vh;margin:0;background:var(--surface-0)}#conversation{flex:1;min-width:0;padding:36px;font-size:14px}#panel{position:relative;width:560px;flex:none;min-width:0;background:var(--surface-paper);height:100vh;display:flex;flex-direction:column;overflow:hidden}.cp-screen{flex:1;min-height:0;background:var(--surface-1)}.i{width:18px;height:18px}@media(max-width:600px){#conversation{display:none}#panel{width:100%}}</style>
 <section id="conversation"><p>レポートを落としてください。</p><div id="log"></div><button type="button" id="outside">外</button></section>
 <aside id="panel"></aside>
-<script type="module">
+<script type="module">import { createSideToolOperations } from '/web/ui/data/side-tools.mjs';
+
 import { createBrowserUnify } from '/web/browser-unify.mjs';
 import { createTabHolderStore } from '/web/chrome-control.mjs';
 import { createWindowTable } from '/web/chrome-panel.mjs';
@@ -30,7 +31,7 @@ window.ui=createBrowserUnify({state:window.st,chrome:()=>chromeFixture,controlSt
   windows:createWindowTable(),conversations:()=>[],waiting:()=>false,deviceOperating:()=>false,agentName:()=>'Claude',
   // ファイルの入口の代役: 何で呼ばれたかを覚える。⋯ のメニューは本物のメニューで 1 項目だけ出す
   preview:{open:(ref,element)=>opened.push({ref,from:element?.className??''}),menu:(x,y,target)=>{menus.push({path:target.path,kind:target.kind,sessionId:target.sessionId??null});contextMenu.open(x,y,[{label:'パスをコピー',onClick(){}}],undefined,{opener:target.element})}},
-  async cmd(command,args){sent.push({command,args});if(command==='invoke'&&args.op==='browser.cancelDownload'){if(window.cancelReply==='throw')throw new Error('x');return window.cancelReply}return {}},
+  operations: createSideToolOperations({ request: async (command, args) => {sent.push({command,args});if(command==='invoke'&&args.op==='browser.cancelDownload'){if(window.cancelReply==='throw')throw new Error('x');return window.cancelReply}return {}} }).browser,
   showMenu:(x,y,items,title,opts)=>contextMenu.open(x,y,items,title,opts)});
 window.resetRows=()=>ui.onEvent({type:'tab:info',sessionId:'one',reset:true,tabs:rows});resetRows();
 window.downloads=list=>ui.onEvent({type:'tab:downloads',sessionId:'one',downloads:list});
