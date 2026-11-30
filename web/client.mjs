@@ -45,6 +45,7 @@ import { setupAgentAccounts, composerAccount } from './agent-accounts.mjs';
 import { setupCompatEndpoints } from './compat-endpoints.mjs';
 import { setupRemote } from './remote.mjs';
 import { setupPlusSettings } from './plus-settings.mjs';
+import { createSettingsOperations } from './settings-operations.mjs';
 import { setupResidentSettings } from './resident-settings.mjs';
 import { setupNotifySettings } from './notify-settings.mjs';
 import { setupInputSettings, inputPrefs } from './input-settings.mjs';
@@ -515,6 +516,7 @@ const transport = createTransport({
   canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
+const settingsOperations = createSettingsOperations(requestHost);
 const hostStartup = createHostStartupOperations({ request: requestHost, transport });
 const conversationSupport = createConversationSupportOperations(requestHost);
 const uiStore = createUiStore();
@@ -539,7 +541,7 @@ const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = 
   header: document.querySelector('body > main > header.top'), subtitle: $('titleSub'),
 }, { save: commitTitle, suggest: suggestTitle, more: openMainConversationMenu,
   todo: () => sessionTodo.toggle(), toc: anchor => toc.toggle(anchor), browser: anchor => browserEntry.toggle(anchor) });
-const sessionStore = createSessionStore({ cmd, browserEmbedded });
+const sessionStore = createSessionStore({ cmd: requestHost, browserEmbedded });
 const conversationWrites = createConversationWrites(transport, { outboxes,
   onAccepted: (id, messages) => { if (state.current === id) syncOutboxRows(messages); } });
 const state = {
@@ -1134,7 +1136,7 @@ async function saveAutoCompactionSettings() {
     settings[row.dataset.agent] = { enabled: row.querySelector('.cx-sw').getAttribute('aria-checked') === 'true', delayMinutes: Number(row.querySelector('input').value) };
   }
   try {
-    const saved = await cmd('setAutoCompaction', { settings });
+    const saved = await settingsOperations.setAutoCompaction(settings);
     state.prefs.autoCompaction = saved;
     $('autoCompactionError').textContent = '';
     paintAutoCompactionSettings();
@@ -3500,10 +3502,6 @@ const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
  * bulk を渡すと、大きい返事をサーバーが WS の外（/bulk/<id>）に置いてよい。中継越しの線で後の返事・出来事を待たせない（ADR 0179）。
  * 返事は HTTP で取ってから渡すので、その間に届いた出来事より後になる。順が要るコマンドには付けない
  */
-function cmd(command, args = {}, options) {
-  return requestHost(command, args, options);
-}
-
 function requestHost(command, args = {}, options) {
   const sent = transport.request(command, args, options);
   return typeof slowClient !== 'undefined' ? slowClient.track(command, args, sent) : sent;
@@ -3635,7 +3633,7 @@ async function refreshAuth({ unsettled = false } = {}) {
   const levels = unsettled ? usableNow().levels : null;
   const targets = levels ? state.backends.filter((b) => !state.auth.has(b.id) || levels.get(b.id)?.level !== 'usable') : state.backends;
   await Promise.all(targets.map(async (b) => {
-    const st = await cmd("authStatus", { backend: b.id }).catch((e) => ({ supported: false, error: e.message }));
+    const st = await settingsOperations.authStatus(b.id).catch((e) => ({ supported: false, error: e.message }));
     // ログインの途中は、取り直した結果で「待っている」を消さない（行が「ログイン」に戻り、URL の欄が消え、二重に始められてしまう）
     state.auth.set(b.id, loginRunning(b.id) && !st.loggedIn && !st.pending ? { ...st, pending: true } : st);
   }));
@@ -3676,7 +3674,7 @@ const connIsDefault = (bid, kind, id = '') => { const d = connDefaultOf(bid); re
  */
 async function setConnDefault(bid, target) {
   $("setupError").textContent = "";
-  try { await cmd('compatEndpointDefault', { agent: bid, ...target }); }
+  try { await settingsOperations.defaultEndpoint(bid, target); }
   catch (e) { $("setupError").textContent = t('conn.defaultFailed', { error: e.message }); return; }
   if (target.account !== undefined) {
     // prefs の便りを待たずに印を移す（便りが来れば同じ値で上書きされる）
@@ -3709,7 +3707,7 @@ async function updateChatGpt(action, args) {
     renderAuth();
   }
   try {
-    const status = await cmd('chatGptConnection', { action, ...args }, { timeoutMs: action === 'login' ? 1220000 : 60000 });
+    const status = await settingsOperations.chatGptConnection(action, args);
     if (action === 'status') {
       chatGptStatus = { ...chatGptStatus, ...status };
     } else {
@@ -4287,7 +4285,7 @@ function authUrlBox(id) {
       if (!v) return;
       send.disabled = true;
       try {
-        await cmd("authSubmit", { backend: b.id, input: v });
+        await settingsOperations.authSubmit({ backend: b.id, input: v });
       } catch (err) {
         state.authNote.set(b.id, t("settings.agents.loginFailed", { error: err.message }));
         renderAuth();
@@ -4316,7 +4314,7 @@ function setClaudeSdk(status) {
 function installClaudeSdk() {
   const sdk = state.auth.get("claude")?.sdk ?? {};
   setClaudeSdk({ ...sdk, fetching: sdk.fetching ?? { received: 0, total: null }, error: null });
-  cmd("claudeSdkInstall")
+  settingsOperations.installClaudeSdk()
     .then((status) => { if (status && typeof status.ready === "boolean") setClaudeSdk(status); })
     .catch((e) => setClaudeSdk({ ...sdk, fetching: null, error: { kind: "disk", message: e.message } }));
 }
@@ -4336,7 +4334,7 @@ function authLogin(b, { fromRow = false } = {}) {
   onboarding.paint();
   if (fromRow) rowLogins.add(b.id);
   let failure, result = null;
-  const done = cmd("authLogin", { backend: b.id })
+  const done = settingsOperations.authLogin({ backend: b.id })
     .then((r) => { result = r; })
     .catch((e) => { failure = e; })
     .finally(async () => {
@@ -4361,7 +4359,7 @@ function authLogin(b, { fromRow = false } = {}) {
  */
 async function checkAuthNow(b) {
   try {
-    const st = await cmd("authStatus", { backend: b.id, probe: true });
+    const st = await settingsOperations.authStatus(b.id, true);
     // 確かめたのに、まだ確かめられない（時間切れ・起動の失敗）: 「確かめられなかった」として、初回の窓では選べる行にする（web/agent-usable.mjs の canPick）
     if (st) state.auth.set(b.id, st.unconfirmed ? { ...st, checkFailed: true } : st);
   } catch {
@@ -4389,7 +4387,7 @@ async function cancelLogin(b) {
   if (authCancelling.has(b.id)) return;
   authCancelling.add(b.id);
   onboarding.paint();
-  await cmd("authCancel", { backend: b.id }).catch(() => null);
+  await settingsOperations.authCancel(b.id).catch(() => null);
   // 「やめる」を押したら、返事の中身によらず待ちを外し、いまの状態を読み直して描き直す（やめたの便りを取りこぼしても戻る）
   loginActive.delete(b.id);
   authCancelling.delete(b.id);
@@ -4486,7 +4484,7 @@ async function authLogout(b) {
   renderAuth();
   let failed = false;
   try {
-    await cmd("authLogout", { backend: b.id });
+    await settingsOperations.authLogout({ backend: b.id });
   } catch (e) {
     failed = true;
     state.logoutNote.set(b.id, t("settings.agents.logoutFailed", { agent: b.label, error: e.message }));
@@ -4812,14 +4810,14 @@ function cwdOptions() {
 }
 
 // Claude のアカウントの設定（web/claude-accounts.mjs）。入力欄のチップが候補を引くので、controls より先に作る
-const claudeAccounts = setupClaudeAccounts({ cmd, requests: sessionStore.connections.claude,
+const claudeAccounts = setupClaudeAccounts({ cmd: requestHost, requests: sessionStore.connections.claude,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
   onChange: () => { forgetVocab(claudeAccounts.agent); delegationSettings.event({ change: 'accounts' }); connAsked.clear(); renderAuth(); },
   isDefault: (id) => connIsDefault(claudeAccounts.agent, 'account', id),
   makeDefault: (id) => setConnDefault(claudeAccounts.agent, { account: id }),
   onAddEnd: () => connAddEnd() });
 // Claude 以外のエージェントのアカウントの設定（web/agent-accounts.mjs。ADR 0222）
-const agentAccounts = setupAgentAccounts({ cmd, labelOf, requests: sessionStore.connections.accounts,
+const agentAccounts = setupAgentAccounts({ cmd: requestHost, labelOf, requests: sessionStore.connections.accounts,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
   onChange: backend => { forgetVocab(backend); connAsked.clear(); renderAuth(); },
   isDefault: (bid, id) => connIsDefault(bid, 'account', id),
@@ -4933,7 +4931,7 @@ async function syncAccount(s, bid, { value = composerSelection().account, visibl
 }
 
 // 互換の接続先の設定（web/compat-endpoints.mjs）。入力欄の面が候補を引くので、controls より先に作る
-const compatEndpoints = setupCompatEndpoints({ cmd, requests: sessionStore.connections.endpoints,
+const compatEndpoints = setupCompatEndpoints({ cmd: requestHost, requests: sessionStore.connections.endpoints,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
   openPage: name => $(`${name}Tab`)?.click(),
   onChange: () => { effortsLoader.invalidate(selection => Boolean(selection.endpoint)); sessionStore.invalidateHeader(); syncTopbar().catch(() => {}); renderAuth(); },
@@ -7727,7 +7725,7 @@ function initLocale() {
   for (const b of $("localeSeg").querySelectorAll("button")) b.onclick = () => {
     if (b.dataset.locale === state.locale.setting) return;
     // 結果は prefs イベントで届く（ほかのタブにも）。ここでは失敗だけ拾う
-    cmd("setPref", { key: "locale", value: b.dataset.locale })
+    settingsOperations.setPreference('locale', b.dataset.locale)
       .catch((e) => { $("localeNow").textContent = t("settings.appearance.language.saveFailed", { error: e.message }); });
   };
   paintLocale();
@@ -8165,8 +8163,8 @@ mountNotificationInbox({
   narrow: narrowView, anchor: () => $('sidebar'),
 });
 // External resource confirmation is available on every screen.
-const computerSettings = setupComputerSettings({ cmd: (command, args) => cmd(command, args), getPrefs: () => state.prefs, getHostCaps: () => state.hostCaps, openPage: name => $(`${name}Tab`)?.click() });
-const browserSettings = setupBrowserSettings({ cmd: (command, args) => cmd(command, args), getPrefs: () => state.prefs, getAgentLabel: labelOf, getHostCaps: () => state.hostCaps,
+const computerSettings = setupComputerSettings({ cmd: requestHost, getPrefs: () => state.prefs, getHostCaps: () => state.hostCaps, openPage: name => $(`${name}Tab`)?.click() });
+const browserSettings = setupBrowserSettings({ cmd: requestHost, getPrefs: () => state.prefs, getAgentLabel: labelOf, getHostCaps: () => state.hostCaps,
   getChromeWaiting: () => [...state.waitingCards.values()].filter(p => p.browserHandoff && !p.remote).map(p => state.sessions.find(s => s.id === p.sessionId)?.title || t("session.untitled")) });
 // 通話モードの差し込み口（Chats の会話）。契約は web/voice/index.mjs の冒頭。入力欄・頭・メインの面へは、ここの 1 か所だけで繋ぐ
 const voiceWraps = new WeakMap();
@@ -10034,7 +10032,7 @@ const shellComposer = chatComposer.useShell({
   onChange: () => { composerPlain = shellComposer.active; composerShellMode = shellComposer.mode; composerEditor.modeChanged(); fitPrompt(); controls.fit(); syncRunState(); } });
 // 設定 › コンテキストは全体の設定だけ（フォルダーごとは会話の右パネルの「この場所だけ変える」）。
 // 最近の会話の場所は「探す場所を足す」の候補、「設定 › 委譲で変える →」は委譲のページへ
-const context = setupContext({ button: $('openContext'), cmd, showMenu,
+const context = setupContext({ button: $('openContext'), cmd: requestHost, showMenu,
   show: () => onboarding.page('context'), recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
   openDelegation: () => { $('delegationTab').click(); $('delegationTab').focus(); },
   openClaudeAccount: o => claudeAccounts.open(o) });
@@ -10128,7 +10126,7 @@ $('contextRebuildEnabled').onclick = async () => {
   const next = $('contextRebuildEnabled').getAttribute('aria-checked') !== 'true';
   $('contextRebuildEnabled').setAttribute('aria-checked', String(next));
   try {
-    await cmd('setPref', { key: 'contextRebuild', value: next });
+    await settingsOperations.setPreference('contextRebuild', next);
     $('contextRebuildSaved').textContent = t('contextRebuild.saved');
   } catch (error) {
     $('contextRebuildEnabled').setAttribute('aria-checked', String(!next));
@@ -10279,13 +10277,13 @@ async function suggestTitle(id) {
   }
 }
 
-const onboarding = setupOnboarding({ cmd, refreshAuth,
+const onboarding = setupOnboarding({ cmd: requestHost, refreshAuth,
   getAuth: () => new Map([...state.auth].map(([id, st]) => [id, authCancelling.has(id) ? { ...st, cancelling: true } : st])),
   kit: agentRows, capabilities: (id) => state.backends.find((b) => b.id === id)?.capabilities,
   loadEndpoints: () => loadConfirmedEndpoints(true), getEndpoints: () => confirmedEndpoints,
   // 「使えるエージェントがありません」が自分で閉じたとき、使えるようになったものを会話の既定にする
   onGate: () => noAgent?.sync(),
-  onUsable: (id) => { if (id && state.backendId !== id) { state.backendId = id; state.prefs.backend = id; cmd("setPref", { key: "backend", value: id }).catch(() => {}); } },
+  onUsable: (id) => { if (id && state.backendId !== id) { state.backendId = id; state.prefs.backend = id; settingsOperations.setPreference('backend', id).catch(() => {}); } },
   authUrlBox,
   authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, listFolders: sessionStore.listFolders,
   onClose: () => side.redraw(), onView: frame.settingsChanged,
@@ -10313,8 +10311,8 @@ const agentRecheck = createRecheck({
 // 設定 › bot（web/memory-settings.mjs。毎晩の整理の入切・時刻・引き継ぎと、状態・明示操作・bot ごとの記憶への入口。［ログイン］はエージェント設定へ移す）
 memorySettings = setupMemorySettings({
   botEnablement,
-  cmd: (command, args) => cmd(command, args),
-  invoke: (op, args = {}) => cmd('invoke', { op, args }),
+  cmd: requestHost,
+  invoke: settingsOperations.invoke,
   getPrefs: () => state.prefs,
   getAuth: (id) => state.auth.get(id),
   setAuth: (id, st) => { if (id) { state.auth.set(id, st); renderAuth(); } },
@@ -10333,7 +10331,7 @@ memorySettings = setupMemorySettings({
   },
   onLogin: (b) => { if (b) { authLogin(b); onboarding.open('setup'); } },
 });
-const cliSetup = setupCliSetup({ cmd });
+const cliSetup = setupCliSetup({ cmd: requestHost });
 updatesUi = setupUpdates({ page: onboarding.page, open: onboarding.open, lock: onboarding.lock,
   presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')) });
 async function flushUpdateDrafts() {
@@ -10395,15 +10393,15 @@ const headerUsage = setupComposerUsage({ onVisibility: syncStripVisible });
     onVisibility: () => workComposer?.syncStrip(), chip: workComposer.els.usageChip, pop, host: $('workDialog'), column: $('workDialog') });
   syncWorkUsage();
 }
-setupUsage({ $, cmd, source: usageSource, getBackends: () => state.backends, endpoints: async (agent) => (await compatEndpoints.load(true)).filter((e) => e.agent === agent), page: onboarding.page, isOpen: onboarding.isOpen,
+setupUsage({ $, cmd: requestHost, source: usageSource, getBackends: () => state.backends, endpoints: async (agent) => (await compatEndpoints.load(true)).filter((e) => e.agent === agent), page: onboarding.page, isOpen: onboarding.isOpen,
   onUsageLogin: usageLogin,
   onAccountLogin: (backend, account) => account && capsOf(backend).accounts === 'agent' ? agentAccounts.open(backend, { focus: account })
     : account && capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account }) : openAgentConns(backend),
   current: () => ({ backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }) });
-const remoteSettings = setupRemote({ cmd, page: onboarding.page, open: onboarding.open });
+const remoteSettings = setupRemote({ cmd: requestHost, page: onboarding.page, open: onboarding.open });
 // 設定 › Pleiad Plus（docs/plus.md「設定 › Pleiad Plus」）
 const plusSettings = setupPlusSettings({
-  cmd, page: onboarding.page, getPrefs: () => state.prefs,
+  cmd: requestHost, page: onboarding.page, getPrefs: () => state.prefs,
   refreshBilling(reconcile) {
     const command = 'plusBillingRefresh';
     const args = { reconcile };
@@ -10412,13 +10410,13 @@ const plusSettings = setupPlusSettings({
 });
 paintSideFoot();   // 脇の下端の丸と名（status が届くまで「使えない」の出し方）
 // 設定 › 全般 › 常駐（デスクトップ版だけ。状態は remoteStatus の resident）
-const residentSettings = setupResidentSettings({ cmd });
+const residentSettings = setupResidentSettings({ cmd: requestHost });
 // 設定 › 通知。この PC の設定とスマホの一覧（スマホの種類・ロック画面の会話名はスマホのアプリで変える）
-const inputSettings = setupInputSettings({ cmd: (command, args) => cmd(command, args), getPrefs: () => state.prefs, getBackends: () => state.backends });
-const notifySettings = setupNotifySettings({ cmd, page: onboarding.page, onPc: pc => { notifyPc = pc; } });
-const voiceSettings = setupVoiceSettings({ cmd, page: onboarding.page, openPage: name => $(`${name}Tab`)?.click() });
+const inputSettings = setupInputSettings({ cmd: requestHost, getPrefs: () => state.prefs, getBackends: () => state.backends });
+const notifySettings = setupNotifySettings({ cmd: requestHost, page: onboarding.page, onPc: pc => { notifyPc = pc; } });
+const voiceSettings = setupVoiceSettings({ cmd: requestHost, page: onboarding.page, openPage: name => $(`${name}Tab`)?.click() });
 // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
-const apiKeysSettings = setupApiKeysSettings({ cmd, page: onboarding.page, openEndpoints: agent => { if (compatEndpoints.openAgent !== agent) openAgentConns(agent); else $('setupTab').click(); },
+const apiKeysSettings = setupApiKeysSettings({ cmd: requestHost, page: onboarding.page, openEndpoints: agent => { if (compatEndpoints.openAgent !== agent) openAgentConns(agent); else $('setupTab').click(); },
   recentFolders: () => cwdOptions().map((o) => o.value) });
 // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
 const mobileNotify = setupMobileNotify({ band: $('notifyBand'), openSession: openNotificationTarget });
@@ -10445,7 +10443,7 @@ presenceReporter.start();
 modalPresence.start();
 channelPresence.start();
 // 設定 › 委譲（委譲先の自動選択）。モデルの名前は入力欄と同じ語彙から
-const delegationSettings = setupDelegationSettings({ cmd, routingOperations: channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, page: onboarding.page, showMenu, labelOf: routingNames.backend,
+const delegationSettings = setupDelegationSettings({ cmd: requestHost, routingOperations: channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, page: onboarding.page, showMenu, labelOf: routingNames.backend,
   modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
   modelName: (backend, model, account = '') => routingNames.model(backend, model, account), openPage: name => $(`${name}Tab`)?.click(),
   workingDirectory: () => state.cwd || '',
