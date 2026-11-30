@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import vm from 'node:vm';
-import { readWeb, cutFunction } from '../lib/cut-source.mjs';
+import { readWeb } from '../lib/cut-source.mjs';
+import { chromeAgentName } from '../../web/ui/side-tools/browser-windows.mjs';
 import { handoffSummary } from '../../web/browser-handoff-card.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 
@@ -118,19 +118,17 @@ export default async function (t_) {
     { el, t: tr, request: async () => {}, agentName: () => 'Claude' });
   t_.ok('依頼に載った表示名（h.agent）を先に使う', carried.summary() === 'Codex からの依頼 · ログイン', carried.summary());
 
-  // 実物の chromeAgentName（web/client.mjs）を、一覧が子を含まない・エージェントの一覧が後から届く状態で通す
+  // 一覧が子を含まず、エージェントの一覧が後から届く状態で表示名を引く
   const clientSrc = readWeb('client.mjs');
-  const sandbox = { state: { current: 'parent', backendId: 'claude', backends: [], sessions: [{ id: 'parent', backend: 'claude' }, { id: 'listed', backend: 'codex' }] } };
-  vm.createContext(sandbox);
-  vm.runInContext(`${cutFunction(clientSrc, 'activeBackendId')}
-${cutFunction(clientSrc, 'chromeAgentName')}`, sandbox);
-  const real = id => sandbox.chromeAgentName(id);
+  const approvalSrc = readWeb('history-approval-cards.mjs');
+  const agents = { currentId: 'parent', activeBackendId: () => 'claude', backends: [], sessions: [{ id: 'parent', backend: 'claude' }, { id: 'listed', backend: 'codex' }] };
+  const real = id => chromeAgentName(id, agents);
   t_.ok('エージェントの一覧が未着のうちは、id（claude）を字にしない', real('parent') === '' && real('listed') === '', JSON.stringify([real('parent'), real('listed')]));
   const early = asked(real, null, { targetSessionId: 'child' });
   t_.ok('未着のうちの見出しは辞書の既定名', early.summary() === 'AI からの依頼 · ログイン', early.summary());
   const waiting = asked(real, null, { targetSessionId: 'listed' });
   t_.ok('未着のうちに作ったカードは既定名', waiting.summary() === 'AI からの依頼 · ログイン');
-  sandbox.state.backends = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }];
+  agents.backends = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }];
   t_.ok('一覧が届けば、親の会話と一覧にある別の会話はそれぞれのエージェントの名前', real('parent') === 'Claude' && real('listed') === 'Codex', JSON.stringify([real('parent'), real('listed')]));
   t_.ok('一覧に無い子の会話は、親のエージェントの名前で代用しない', real('child') === '', real('child'));
   waiting.refresh();
@@ -139,6 +137,7 @@ ${cutFunction(clientSrc, 'chromeAgentName')}`, sandbox);
   const late = asked(real, null, { targetSessionId: 'listed' });
   t_.ok('子が一覧に載れば、見出しがその子のエージェントになる', late.summary() === 'Codex からの依頼 · ログイン', late.summary());
   // 引き直しの結線: エージェントの一覧と会話の一覧が届いた所で、カードの名前を引き直す
-  t_.ok('エージェントの一覧・会話の一覧が届いた所で表示を更新する', (clientSrc.match(/renameHandoffCards\(\);/g) ?? []).length >= 2 && /agent: handoff\.agent \|\| chromeAgentName\(target\(\)\)/.test(clientSrc)
-    && /handoffCards\.add\(\(\) => \{[\s\S]*?if \(!busy\) paint\(\)/.test(clientSrc));
+  t_.ok('エージェントの一覧・会話の一覧が届いた所で表示を更新する', /beforeBrands: \(\) => renameHandoffCards\(\)/.test(clientSrc)
+    && /renameHandoffCards\(\);/.test(clientSrc) && /agent: handoff\.agent \|\| chromeAgentName\(target\(\)\)/.test(approvalSrc)
+    && /handoffCards\.add\(\(\) => \{[\s\S]*?if \(!busy\) paint\(\)/.test(approvalSrc));
 }

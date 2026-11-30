@@ -1,0 +1,493 @@
+import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
+import { setChromeHandoverAgentName, setChromeClosedSession } from '../../chrome-control.mjs';
+import { setSettingsTraceLabels } from '../../settings-trace.mjs';
+import { backendLogo } from '../../side.mjs';
+import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, createImageLightbox, mountCompactionControls } from '../../generated/react.mjs';
+import { notify, download } from '../../file-actions.mjs';
+import { budgetOf } from '../../instruction-amount.mjs';
+import { t } from '../../i18n.mjs';
+import { announce } from '../../message-actions.mjs';
+import { copyText } from '../../code-copy.mjs';
+import { fileDownloadUrl } from '../../file-reference.mjs';
+import { setWorktreeLineMode, paintWorktreeLine, askText } from '../../worktree-ui.mjs';
+import { randomId, el } from '../../dom.mjs';
+import { createConversationSheet, conversationMenuItems, menuMeter, contextMetrics } from '../../conversation-usage.mjs';
+import { chromeAgentName as resolveChromeAgentName, routeBrowserEvent } from './browser-windows.mjs';
+import { createPanelFrame } from '../data/frame-presentation.mjs';
+
+export function createConversationPanels(dependencies) {
+  const {
+    sessionStore, refreshWorktree, state, browserEmbedded, loadTaskCards, labelOf, activeBackendId, requestHost, $,
+    attachHostFiles, useGitText, jumpToConversation, showMenu, runtime, repository, draftReview,
+    claudeAccounts, openConversation, handoffWaiting, refreshTaskChromeWindows, updateHeaderEntry,
+    contextMenu, narrowView, reserveSettings, applyCwd, worktreeLineMode, thread,
+    transport, hostStartup, syncAttachButton, renderAttached, conversationContext, canCompactHere,
+    requestCompaction, cancelScheduledCompaction, historyActions, renderSessions,
+    capsOf
+  } = dependencies;
+  let modalRightPane, showImageLightbox, contextInfoRequest,
+    worktreeOps;
+  const frame = createPanelFrame(document, thread);
+
+  setChromeHandoverAgentName(() => labelOf(activeBackendId()));
+  // 作業中に設定を変えた跡の行（web/settings-trace.mjs）の値の表示名。届くのは id なので、今の会話の一覧から引く（無ければ id のまま）
+  setSettingsTraceLabels({
+    backend: (id) => labelOf(id),
+    model: (id) => state.models[id]?.label ?? id,
+    mode: (id) => state.modes[id]?.label ?? id,
+    logo: (id) => backendLogo(id, ''),
+  });
+  setChromeClosedSession(() => state.current);
+  let modalEntry = null, browserEntry = null, chromeLink = null;
+  const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+  const panels = mountConversationSideTools({
+    createRoot, request: requestHost,
+    currentSession: () => state.current, workingDirectory: () => state.cwd,
+    getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
+      ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
+    knownSession: id => state.sessions.some(session => session.id === id),
+    useFile: (file, id, element) => {
+      if (inWorkModal(element) || dependencies.dialogPanelId === id) return dependencies.workComposer?.insert({ files: [file] });
+      if (!attachHostFiles([file])) return false;
+      $('prompt').focus();
+      return true;
+    },
+    useText: (text, id) => dependencies.dialogPanelId === id ? dependencies.workComposer?.insert({ text }) : useGitText(text),
+    jump: jumpToConversation, showMenu, notify,
+    getCapabilities: () => runtime.hostCaps,
+    onLayout: () => { requestAnimationFrame(dependencies.relayoutBranchesStill); paintBrowserEntries(); },
+    onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
+    osActions: () => runtime.osActions === true,
+    canUse: element => inWorkModal(element) ? Boolean(dependencies.workComposer?.visible) : undefined,
+    worktrees: {
+      ask: row => worktreeOps.ask(row), unask: sent => worktreeOps.unask(sent),
+      restore: (row, ref, id) => worktreeOps.restore(row, ref, id),
+    },
+    gitOptions: {
+      canOpen: () => Boolean(state.current && repository.git),
+      onState: (git, { foreign }) => {
+        if (!foreign) repository.receiveGit(git);
+      },
+    },
+    contextOptions: {
+      mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace,
+      session: () => state.sessions.find(s => s.id === state.current) ?? null,
+      info: () => state.contextInfoId === state.current ? state.contextInfo : null,
+      refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
+      isRunning: () => Boolean(state.current && state.runningIds.has(state.current)), budget: () => budgetOf(state.prefs),
+      askReview: draftReview, openAccount: options => claudeAccounts.open(options),
+    },
+    previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => dependencies.settingsConnection.openPreviewSettings() },
+    browserOptions: {
+      banner: $('chromeBanner'),
+      chrome: {
+        canOperateHere: id => Boolean(window.plyRemote) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
+        menuItems: id => window.plyRemote && panelControl(id).state !== 'paused'
+          ? [{ label: t('chromeControl.takeOverPc'), onClick: () => sideTools.browser.takeOver({ sessionId: id }).catch(reportPanelError) }] : [],
+        openConversation: async id => { await openConversation(id); if (modalPaneTarget() === id) modalRightPane.open(); },
+      },
+      unify: {
+        agentName: chromeAgentName, conversations: () => dependencies.chromeWindowRows, waiting: handoffWaiting,
+        onTabsChange: paintBrowserEntries, focusEntry: () => $('browserEntry')?.focus({ preventScroll: true }),
+      },
+      profile: {
+        getPrefs: () => state.prefs,
+        showMenu: (x, y, items, title, options) => {
+          const box = frame.browserMenuBounds();
+          showMenu(box ? box.left : x, box ? box.bottom + 4 : y, items, title, options);
+        },
+        openSettings: () => dependencies.settingsConnection.openSettings('browser', ['profile']),
+      },
+    },
+    onBrowserState: event => {
+      paintBrowserEntries();
+      if (['chromeControl', 'chromeWindow', 'chromeProfile'].includes(event.type)) refreshTaskChromeWindows();
+    },
+    onPanelChange: paintBrowserEntries,
+  });
+  const sideTools = panels.operations;
+  const chromeWindows = {
+    has: id => panels.browserStatus(id).window,
+    operating: id => panels.browserStatus(id).operating,
+  };
+  const panelControl = id => panels.browserStatus(id).control;
+  const reportPanelError = error => notify(error?.message || t('tabs:address.failed'));
+  const filePreview = {
+    open: panels.openFile, menu: panels.fileMenu, close: panels.close, layout: panels.layout,
+    defaultAppAllowed: panels.defaultAppAllowed, reveal: panels.reveal, openDefault: panels.openDefault,
+    mounted: () => inWorkModal() ? $('workDialog') : null,
+    openPanel: spec => panels.openPanel(state.current, spec),
+    panelOpen: key => panels.panelOpen(state.current, key),
+  };
+  function updatePanelEnvironment(theme) {
+    const environment = { theme };
+    panels.environmentChanged(environment);
+    void sideTools.browser.environment(environment).catch(() => {});
+  }
+  function inWorkModal(element) {
+    return element ? Boolean(element.closest?.('#workDialog')) : $('filePreview')?.parentElement?.id === 'workSplit';
+  }
+  function workContext(anchor) {
+    const sessionId = anchor?.closest?.('#workBody')?.dataset.sessionId;
+    return sessionId ? { sessionId, at: anchor.closest('.m')?.dataset.at, modal: modalPaneTarget() === sessionId } : null;
+  }
+  const rightPane = {
+    isOpen: () => panels.isBrowserOpen(), close: panels.closeBrowser,
+    open(anchor) {
+      refreshTaskChromeWindows({ opening: true });
+      void panels.openBrowser(state.current, anchor).catch(reportPanelError);
+    },
+  };
+  let disposeDialogPanels;
+  function syncDialogPanels(id) {
+    if (dependencies.dialogPanelId === id) return;
+    disposeDialogPanels?.(!id);
+    dependencies.dialogPanelId = id;
+    disposeDialogPanels = id ? panels.mountChild({ sessionId: id, dialog: $('workDialog'), slot: $('workSplit') }) : undefined;
+  }
+  function closeModalPane() { syncDialogPanels(null); }
+
+  function modalPaneTarget() {
+    const { paneKind, sessionId } = $('workBody')?.dataset ?? {};
+    return $('workDialog')?.open && paneKind ? sessionId || null : null;
+  }
+
+  function openLightbox(src, caption, path, origin) {
+    const target = { path, element: origin ?? null };
+    const child = workContext(origin);
+    const sessionId = dependencies.channelsUi.contextForPanel(origin)?.sessionId ?? child?.sessionId ?? state.current;
+    const name = (path ?? caption ?? "image").split(/[\\/]/).at(-1) || "image";
+    const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
+    const downloadable = absolute || /^data:image\//.test(src);
+    showImageLightbox({
+      src, caption, path, origin, translate: t,
+      copyPath: button => copyText(button, path, t("files.menu.copyPath")),
+      openPreview: () => panels.openFile({ path, line: null }, origin),
+      defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
+      reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
+      openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
+      download: downloadable ? () => download(absolute ? fileDownloadUrl(path, sessionId) : src, name) : undefined,
+    });
+  }
+
+  // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
+  // 出所はどちらも sessionContext の記録で、ターンの開始に届く contextUsage で更新する。
+
+  /** 設定のコンテキストのページを開く。place（フォルダーのパス）を渡すと、範囲をそのフォルダーにして開く（無ければ全体の設定。ADR 0348） */
+  function openContextPage(place = null) {
+    return dependencies.settingsConnection.openSettings('context', place ? [place] : []);
+  }
+
+  /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */
+  function paintHeaderEntries() {
+    panels.sessionChanged(state.current); paintBrowserEntries();   // 会話が替わった
+    paintMoreEntry();
+  }
+
+  /** 「…」の右上の変更ありの点。700px 以下の「…」のメニューにあるプラグイン・git の状態を見る。 */
+  function paintMoreEntry() {
+    // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
+    const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || dependencies.sessionTodo.hasUnseen());
+    updateHeaderEntry('more', { changed });
+  }
+
+  async function refreshContextInfo({ force = false } = {}) {
+    const id = state.current;
+    if (!id) {
+      state.contextInfo = null;
+      state.contextInfoId = null;
+    } else if (!browserEmbedded && (force || state.contextInfoId !== id)) {
+      const request = ++contextInfoRequest;
+      const pending = { ...(state.contextInfoId === id ? state.contextInfo : null), pending: true, error: false };
+      state.contextInfo = pending;
+      state.contextInfoId = id;
+      paintHeaderEntries();
+      panels.refreshContext();
+      try {
+        const info = await sideTools.context.load({ sessionId: id });
+        if (state.current !== id || contextInfoRequest !== request) return state.contextInfo;
+        // 取得中に届いたターンの報告は新しい。付随情報だけ応答から補う。
+        const live = state.contextInfo;
+        state.contextInfo = !live?.report || live.report === pending.report ? info ?? {} : { ...live, ...info, pending: false, error: false,
+          report: live.report, owners: live.owners, pinned: live.pinned, changed: live.changed, plyParts: live.plyParts ?? info?.plyParts };
+      } catch {
+        if (state.current !== id || contextInfoRequest !== request) return state.contextInfo;
+        state.contextInfo = { ...state.contextInfo, pending: false, error: true };
+      }
+    } else return state.contextInfo;
+    paintHeaderEntries();
+    panels.refreshContext();
+    return state.contextInfo;
+  }
+
+  /** worktree を作り、次のターンの作業場所に予約する（下書きなら作業場所をそれにする） */
+  function startWorktree() {
+    return panels.startWorktree({
+      sessionId: state.current, cwd: state.cwd, draft: state.draft, currentDraft: () => state.draft,
+      reserve: reserveSettings, applyDirectory: applyCwd, refresh: refreshWorktree,
+      setError: error => { $('settingsError').textContent = error ? t('worktree.splitFailed', { error: error.message }) : ''; },
+    });
+  }
+
+  /** 元の場所へ戻す（次のターンから）。origin を言わなければ、今の worktree の元 */
+  async function backFromWorktree(origin = repository.worktree?.current?.origin) {
+    if (!origin) return;
+    try { await applyCwd(origin); $('settingsError').textContent = ''; }
+    catch (e) { $('settingsError').textContent = e.message; }
+    refreshWorktree().catch(() => {});
+  }
+
+  function paintWorktreeLines() {
+    for (const row of frame.worktreeLines()) if (row.worktreeNote) paintWorktreeLine(row, worktreeLineMode(row.worktreeNote));
+  }
+
+  function chromeAgentName(id) {
+    // 一覧に無い会話（子・別の PC の子・件数の上限の外）の名前を、今の会話のエージェントで代用しない。分からなければ空（呼ぶ側が辞書の既定名にする）。
+    // エージェントの一覧がまだ届いていなければ、id（claude など）を字にしない
+    return resolveChromeAgentName(id, { currentId: state.current, sessions: state.sessions, backends: state.backends, activeBackendId });
+  }
+
+  function openCompactionSheet() {
+    const sessionId = state.current;
+    const sheet = createConversationSheet(t('compaction.short'), $('sessionMore'));
+    const controls = mountCompactionControls(sheet.body);
+    let saving = false, failure = '';
+    const paint = () => {
+      const info = conversationContext();
+      if (state.current !== sessionId) { sheet.dialog.close(); return; }
+      controls.paint({
+        info, available: canCompactHere(), phase: state.compactionPhase?.phase, saving, failure,
+        compact: () => { sheet.dialog.close(); requestCompaction(); },
+        cancel: () => { sheet.dialog.close(); cancelScheduledCompaction(); },
+        setOff: async off => {
+          if (saving) return;
+          saving = true; failure = ''; paint();
+          try {
+            const saved = await historyActions.setAutoCompactionOff(sessionId, off);
+            info.session.autoCompactionOff = saved.off; renderSessions();
+          } catch (e) { failure = t('compaction.settingFailed', { error: e.message }); }
+          finally {
+            saving = false;
+            if (sheet.dialog.open) { paint(); frame.focusCompactionToggle(sheet.body); }
+          }
+        },
+      });
+    };
+    document.addEventListener('ply-context-usage', paint);
+    sheet.dialog.addEventListener('close', () => {
+      document.removeEventListener('ply-context-usage', paint);
+      controls.dispose();
+    }, { once: true });
+    paint(); sheet.open();
+  }
+
+  function openConversationMenu(s, r) {
+    const used = dependencies.headerUsage.currentPercent();
+    const supported = capsOf(s.backend).compact;
+    const items = conversationMenuItems({
+      todo: Boolean(state.current) && dependencies.sessionTodo.sessionId() === state.current && { label: dependencies.sessionTodo.label(), hint: dependencies.sessionTodo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => dependencies.sessionTodo.open() },
+      plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
+      git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
+      browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
+      usage: { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => dependencies.headerUsage.open($('sessionMore')) },
+      compact: { label: t('compaction.short'), disabled: !supported,
+        note: supported ? '' : t('compaction.agentManaged', { agent: labelOf(s.backend) }),
+        hint: contextMetrics(conversationContext()).percent == null ? null : () => menuMeter(contextMetrics(conversationContext()).percent), onClick: openCompactionSheet },
+      // ADR 0254: 作業場所の面にコピーが無いため、この入口を残す。
+      copy: { label: t('session.menu.copyCwd'), onClick: () => dependencies.copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) },
+    });
+    showMenu(r.right, r.bottom + 4, items, null, { alignRight: true });
+  }
+
+  function browserEvent(ev) {
+    return routeBrowserEvent(ev, event => panels.onEvent(event));
+  }
+
+  function worktreeEvent(ev) {
+    // worktree が増えた・消えた。開いている右パネルの「残っている worktree」を取り直す
+    // 委譲の子の worktree が片付くと、カードの「未取り込み」の印が変わる（worktree.live）
+    if (ev.type === 'worktreesChanged') {
+      panels.gitChanged();
+      sessionStore.invalidateWorktrees();
+      sessionStore.invalidateTaskTrees();
+      refreshWorktree().catch(() => {});
+      if (state.current) void loadTaskCards(state.current);
+      return true;
+    }
+    return false;
+  }
+
+  function chromeConnectionEvent(ev) {
+    // エージェントのブラウザー（PC の Chrome）への接続の状態。ホストの画面だけに届く（設定 › ブラウザー）
+    if (ev.type === 'chromeBrowser') { chromeLink = ev.state ?? null; return true; }
+    return false;
+  }
+
+  function contextEvent(ev) {
+    switch (ev.type) {
+      // 開始時と指示・Skills が変わっていた、またはコンテキストの設定が変わったので、送信時に自動で読み込み直した（core/server.mjs の runTurn）
+      case 'contextRefreshed': {
+        // 会話には行を出さない（タイトル行のプラグインの「変更あり」の点が消える。ADR 0067）。
+        // 新しい記録はこの直後の contextUsage で届く。ここでは「変更あり」の印だけ先に消す
+        if (state.contextInfo && state.contextInfoId === ev.sessionId) {
+          state.contextInfo = { ...state.contextInfo, changed: { differs: false, paths: [], files: [] } };
+          paintHeaderEntries();
+          panels.refreshContext();
+        }
+        return;
+      }
+
+      // ターンの開始（と MCP の接続後）に届く、この会話が読み込んだものの記録
+      case 'contextUsage': {
+        // 開始時刻・外した MCP などは sessionContext の戻りにしか無いので、同じ会話なら前の値を引き継ぐ
+        const id = state.current ?? state.contextInfoId;
+        const prev = state.contextInfoId === id ? state.contextInfo : null;
+        state.contextInfo = { ...prev, pending: false, error: false, report: ev.report, owners: ev.report?.owners, pinned: isManagedContext(ev.report), changed: { differs: false, paths: [], files: [] },
+          plyParts: ev.plyParts ?? prev?.plyParts ?? null };
+        state.contextInfoId = id;
+        paintHeaderEntries();
+        panels.refreshContext();
+        return;
+      }
+    }
+  }
+
+  function bindBrowserEntries() {
+    const phoneEntryView = matchMedia("(max-width:600px)");
+    browserEntry = setupBrowserEntry({ button: $('browserEntry'),
+      present: patch => updateHeaderEntry('browser', patch),
+      chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
+      getChromeState: id => panelControl(id).state,
+      humanHeld: id => panels.browserStatus(id).hasHumanTab,
+      waiting: handoffWaiting, announce,
+      chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
+      // スマホは窓のアイコンでなくタブの数の四角（承認済み 2026-11-08）。押すと人の操作中・最後に見たタブを全画面で開く（数が 0 でもファイル・フォルダー・git の入口として出す）
+      mobile: () => phoneEntryView.matches,
+      tabs: panels.tabsOf,
+      openEntry: () => rightPane.open(),
+      panelClose: frame.browserCloseButton,
+      blocked: () => frame.browserShortcutBlocked() });
+    phoneEntryView.addEventListener('change', () => { browserEntry?.paint(); modalEntry?.paint(); });
+    // 作業のダイアログの見出しの「パネルを開く」（主の #browserEntry と同じ部品の 2 つ目。見る先は選んでいる子の会話）。
+    // 子の会話（task）は子のタブ、サブエージェント（subagent）は親のタブ。委譲先ホストの子は欄を持たないので隠れる（sessionId が無い）
+    modalRightPane = {
+      isOpen: () => Boolean(dependencies.dialogPanelId) && panels.isBrowserOpen(dependencies.dialogPanelId),
+      close: panels.closeBrowser,
+      open: anchor => panels.openBrowser(dependencies.dialogPanelId, anchor).catch(reportPanelError).finally(paintBrowserEntries),
+    };
+    const workMore = $('workMore');
+    {
+      const entry = setupBrowserEntry({ button: $('workBrowserEntry'),
+        chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(modalPaneTarget()), getSessionId: modalPaneTarget,
+        getChromeState: id => panelControl(id).state,
+        humanHeld: id => panels.browserStatus(id).hasHumanTab,
+        waiting: handoffWaiting,
+        chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
+        mobile: () => phoneEntryView.matches,
+        tabs: panels.tabsOf,
+        openEntry: () => modalRightPane.open(),
+        panelClose: () => filePreview.mounted() === $('workDialog') ? frame.browserCloseButton() : null,
+        // 近道（Ctrl+Shift+B）は最前面の面に効かせる: 作業のダイアログだけが開いている間はこちら、主の側は dialog[open] で止まる
+        blocked: () => frame.browserShortcutBlocked($('workDialog')) });
+      // 「…」は主と同じく 700px 以下で、隠れたパネルの入口を持つ
+      modalEntry = entry && { ...entry, paint() { entry.paint(); workMore.hidden = !entry.available(); } };
+      workMore.onclick = () => {
+        if (contextMenu.isOpenFor(workMore)) return contextMenu.close(true);
+        const id = modalPaneTarget(); if (!id) return;
+        const r = workMore.getBoundingClientRect();
+        showMenu(r.right, r.bottom + 4, [{
+          label: chromeLink === 'connected' || chromeWindows.has(id) ? t('browser.unifiedEntryLabel') : (modalRightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')),
+          onClick: () => entry.toggle(workMore) }], null, { alignRight: true });
+      };
+      const watch = new MutationObserver(() => {
+        syncDialogPanels(modalPaneTarget());
+        modalEntry?.paint();
+      });
+      watch.observe($('workBody'), { attributes: true, attributeFilter: ['data-session-id', 'data-pane-kind'] });
+      watch.observe($('workDialog'), { attributes: true, attributeFilter: ['open'] });
+    }
+    return { modalRightPane };
+  }
+
+  function bindImageLightbox() {
+    /**
+     * 画像を大きく見る。会話の present・生成画像・本文の画像も入力欄の添付も同じ。
+     * 下端に所在（フルパスとコピー）と操作（右パネルで開く・エクスプローラーで表示・保存）を並べる。
+     * パスが分からない画像（data URI だけ）は保存だけ。origin は会話の中の元の画像（発言の時刻で相対パスを解く）
+     */
+    showImageLightbox = createImageLightbox();
+  }
+
+  function bindConversationContext() {
+    /** 今のセッションの読み込み記録を取り直す。固定された会話ではサーバが今のファイルと突き合わせる */
+    contextInfoRequest = 0;
+    setWorktreeLineMode(worktreeLineMode);
+    document.addEventListener('ply-worktree', (event) => {
+      const { act, note } = event.detail ?? {};
+      if (act === 'back') backFromWorktree(note?.origin);
+      else if (act === 'again') startWorktree();
+    });
+    /** 右パネル「残っている worktree」の操作（web/worktree-ui.mjs の createLeftovers） */
+    worktreeOps = {
+      keep: sideTools.worktrees.keep,
+      // 取り込みを頼む: 取り込む役（委譲の子なら依頼元、人が分けた会話ならその会話）へ依頼文を送る
+      ask: async (row) => {
+        if (!row.mergeSessionId) return null;
+        const title = state.sessions.find((s) => s.id === row.mergeSessionId)?.title ?? '';
+        const messageId = randomId();
+        await transport.request('sendMessage', { sessionId: row.mergeSessionId, messageId, prompt: askText(row) });
+        return { title: title === '(no title)' ? '' : title, messageId, sessionId: row.mergeSessionId };
+      },
+      unask: (sent) => transport.request('messageAction', { sessionId: sent.sessionId, messageId: sent.messageId, action: 'cancel' }).then(() => true, () => false),
+      archive: sideTools.worktrees.archive,
+      restore: (row, ref, sessionId = state.current) => sideTools.worktrees.restore(sessionId, ref).then(() => true, () => false),
+    };
+  }
+
+  function reconnectPanels() {
+    // Chrome の窓の表はつなぎ直しで作り直す（サーバーは続けて今の分を送る）
+    panels.disconnected();
+    panels.reconnected();
+    paintBrowserEntries();
+    // OS の操作（エクスプローラー・ブラウザーで開く）を出してよいか。接続元を見てサーバーが答える（遠隔なら false）
+    // 同じ答えで、添付の札に出どころを付けるか（ホストの画面でない接続）も決める（composer-layout.mjs の attachSources）
+    hostStartup.hostCapabilities((c) => {
+      runtime.receiveCapabilities(c);
+      dependencies.remoteSettings.setReviewMode(c?.reviewMode === true);
+      dependencies.deviceSettings.receiveCapabilities(runtime.hostCaps);
+      // エージェントのブラウザー（PC の Chrome）への接続の入口。使える環境なら今の状態を取る（設定 › ブラウザー）
+      dependencies.browserSettings.receiveHost(c?.chromeBrowser ?? null);
+      runtime.receiveHostScreen(c, window.plyRemote);
+      dependencies.remoteSettings.setHostScreen(runtime.osActions);
+      // 可視化を隔離の origin（ADR 0295 の 3）の localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
+      // （端末のアプリは端末の中のプロキシの port が来る）
+      panels.capabilitiesChanged();
+      panels.osChanged();
+      syncAttachButton();
+      renderAttached();
+      paintBrowserEntries();
+      panels.refreshBrowserProfile();
+      if (c?.browserUnify) updatePanelEnvironment(document.documentElement.dataset.theme ?? 'auto');
+      if (c?.browserUnify && runtime.osActions) sideTools.browser.status().then(status => {
+        chromeLink = status?.state ?? null;
+        paintBrowserEntries();
+      }, () => {});
+    }).catch(() => {});
+  }
+
+  function bindBrowserToggle() {
+    document.addEventListener('ply-browser-toggle', event => {
+      void panels.toggleBrowser(event.detail?.sessionId, event.target).catch(reportPanelError);
+    });
+  }
+
+  return {
+    panels, reportPanelError, filePreview, rightPane, updatePanelEnvironment, syncDialogPanels,
+    closeModalPane, modalPaneTarget, openLightbox, paintHeaderEntries, paintMoreEntry,
+    refreshContextInfo, startWorktree, backFromWorktree, paintWorktreeLines, chromeAgentName,
+    openConversationMenu, browserEntry: { toggle: anchor => browserEntry.toggle(anchor),
+    paint: () => browserEntry?.paint() }, browserEvent, worktreeEvent, chromeConnectionEvent,
+    contextEvent, bindBrowserEntries, bindImageLightbox, bindConversationContext, reconnectPanels,
+    bindBrowserToggle
+  };
+}
