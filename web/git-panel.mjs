@@ -62,7 +62,7 @@ export function fileRowHTML(f, key, lv, showDir) {
       <span class="st ${state}" title="${esc(stateName(state))}" aria-hidden="true">${state}</span></div>`;
 }
 
-export function setupGitPanel({ cmd, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
+export function setupGitPanel({ cmd, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true, presentation = null }) {
   // 返事が来ない問い合わせで「読み込み中…」のまま止まらないよう、30 秒で諦めて「取れませんでした」にする
   const ask = (command, args) => new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('timeout')), 30_000); cmd(command, args).then(resolve, reject).finally(() => clearTimeout(timer)); });
   const leftovers = createLeftovers({ ...worktrees, changed: () => { if (st.tab === 'worktrees') paint(); } });
@@ -95,7 +95,9 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
   });
   // 頭の PR の行（この会話と、委譲した子の会話の PR。ADR 0206）。道具の列のタブの上に置く
   const prs = createPrsRow({ ask });
-  new ResizeObserver(() => { const w = root.clientWidth >= WIDE_PX; if (w !== wide) { wide = w; if (st.diff) paint(); } }).observe(root);
+  const resize = new ResizeObserver(() => { const w = root.clientWidth >= WIDE_PX; if (w !== wide) { wide = w; if (st.diff) paint(); } });
+  resize.observe(root);
+  presentation?.signal.addEventListener('abort', () => resize.disconnect(), { once:true });
 
   function selectTab(tab, focus = false) {
     if (st.tab === tab && !st.diff) { if (focus) tabs.querySelector(`[data-t="${tab}"]`).focus(); return; }
@@ -395,7 +397,8 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     // 左右は常に折り返す（折り返さないと各列が最長の行の幅になり、横にはみ出して見比べられない）
     const wrap = mode === 'side' ? true : narrow ? prefs.wrapNarrow : prefs.wrap;
     let body, changes = 0;
-    if (d.failed.has(d.index)) body = `<div class="git-empty">${esc(t('git.failedDiff'))}</div>`;
+    if (presentation) body = '<div data-diff-content></div>';
+    else if (d.failed.has(d.index)) body = `<div class="git-empty">${esc(t('git.failedDiff'))}</div>`;
     else if (!data) body = `<div class="git-empty">${esc(t('git.loading'))}</div>`;
     else if (data.binary) body = `<div class="git-empty">${esc(t('git.binary'))}</div>`;
     else if (!data.hunks.length) body = `<div class="git-empty">${esc(data.truncated ? t('git.truncated') : t('git.noDiff'))}</div>`;
@@ -413,6 +416,17 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
         <span class="grow"></span>
         ${narrow ? '' : `<span class="seg" role="group" aria-label="${esc(t('git.diffForm'))}"><button type="button" data-da="inline" aria-pressed="${mode === 'inline'}">${esc(t('git.inline'))}</button><button type="button" data-da="side" aria-pressed="${mode === 'side'}"${wide ? '' : ' aria-disabled="true"'} title="${esc(wide ? t('git.sideTitle') : t('git.sideNeedsWide'))}">${esc(t('git.side'))}</button></span>`}
         <button class="btn btn-icon sm" type="button" data-da="wrap" aria-pressed="${wrap}"${mode === 'side' ? ' aria-disabled="true"' : ''} aria-label="${esc(t('git.wrap'))}" title="${esc(mode === 'side' ? t('git.wrapFixed') : t('git.wrap'))}">${wrapIcon}</button></div></div>${body}</div>`);
+    if (presentation) {
+      const target = view.querySelector('[data-diff-content]');
+      presentation.diff(target, {
+        diff:data, failed:d.failed.has(d.index), mode, wrap, note, open:d.open, formatDiff:diffHTML,
+        onExpand(gap) { d.open.add(gap); paint({ keepScroll:true }); },
+        onChanges(total) {
+          d.nChanges = total;
+          view.querySelector('[data-pos]').textContent = t('git.changePos', { n:total ? Math.max(d.cur, 0) + 1 : 0, total });
+        },
+      });
+    }
     return view;
   }
   function diffRequest(f) {
@@ -467,7 +481,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
       return;
     }
     const gap = e.target.closest('.dgap');
-    if (gap && st.diff) { if (!gap.disabled) { st.diff.open.add(Number(gap.dataset.gap)); paint({ keepScroll: true }); } return; }
+    if (gap && st.diff) { if (!presentation && !gap.disabled) { st.diff.open.add(Number(gap.dataset.gap)); paint({ keepScroll: true }); } return; }
     const crow = e.target.closest('.cg-row');
     if (crow) { toggleBox(crow.dataset.k); crow.focus({ preventScroll: true }); return; }
     if (e.target.closest('[data-more]')) { loadMoreHistory(); return; }
@@ -552,6 +566,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     paintHead(); paintTabs();
     const scrollEl = root.parentElement; const top = keepScroll ? scrollEl?.scrollTop ?? 0 : 0;
     const view = st.diff ? renderDiff() : st.tab === 'worktrees' ? renderWorktrees() : renderChanges();
+    if (!st.diff) presentation?.diff(null);
     if (!reduced() && !keepScroll) view.classList.add('enter');
     root.replaceChildren(view);
     if (st.note) root.append(frag(`<div class="gp-toast on" role="status">${esc(st.note)}</div>`));
@@ -672,6 +687,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     try { data = await ask('gitPanel', { sessionId: id, only: 'light' }); } catch { /* 取れなかった */ }
     if (mine !== ticket || sid() !== id) return;
     st.loading = false; st.at = Date.now();
+    presentation?.onRead?.(data ? undefined : new Error('read-failed'));
     if (!data?.git) { st.base = null; st.failed = true; onState(null, { foreign: foreign() }); paint(); return; }
     const had = Boolean(st.base);
     // コミットの中身は変わらないので、取れたものは読み直しても残す
@@ -735,7 +751,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     if (boxOpen && active?.closest?.('.cg-row, .ins .fr, .ins .grp')) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (st.diff) closeDiff(); else { const row = rowOfKey(st.open); const inside = Boolean(active?.closest?.('.ins')); toggleBox(st.open); if (inside) row?.focus({ preventScroll: true }); }
-  }, true);
+  }, { capture:true, signal:presentation?.signal });
 
   // Ctrl+Shift+G（macOS は ⌘⇧G）で開閉。IME の変換中・ダイアログ・設定の画面では奪わない
   document.addEventListener('keydown', (e) => {
@@ -744,7 +760,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     if (document.body.classList.contains('settings') || document.querySelector('dialog[open]') || !canOpen()) return;
     e.preventDefault();
     toggle(null);
-  });
+  }, { signal:presentation?.signal });
 
   return {
     open, toggle, isOpen, reload: () => { if (isOpen()) load({ force: true }); },

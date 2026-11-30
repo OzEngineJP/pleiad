@@ -201,9 +201,9 @@ const INLINE_SRC =
  * ファイルリンク。Markdown のリンク・自動リンク・所在の一行が同じ形を出す（押すと右パネル、右クリックで操作）。
  * inner はエスケープ済みの HTML
  */
-function fileAnchor(ref, inner, extra = "") {
-  const href = safeUrl(ref.path) ?? "";
-  return `<a class="md-link file-link${extra}" href="${esc(href)}" data-file-path="${esc(ref.path)}"${ref.line ? ` data-file-line="${ref.line}"` : ""}>${inner}</a>`;
+function fileAnchor(ref, inner, extra = "", fileHref = undefined, attributes = "") {
+  const href = fileHref ? fileHref(ref) : safeUrl(ref.path) ?? "";
+  return `<a class="md-link file-link${extra}" href="${esc(href)}" data-file-path="${esc(ref.path)}"${ref.line ? ` data-file-line="${ref.line}"` : ""}${attributes}>${inner}</a>`;
 }
 
 /**
@@ -215,9 +215,9 @@ function urlAnchor(u, inner, extra = "") {
 }
 
 /** 画像の下に添える所在の一行: ファイル名（右パネルで開く）・フォルダー（全体は title）・⋯（操作） */
-export function whereHtml(path) {
+export function whereHtml(path, fileHref = undefined) {
   const name = baseName(path), dir = dirName(path).replace(/[\\/]+$/, ""), label = esc(t("files.actionsFor", { name }));
-  return `<span class="file-where">${fileAnchor({ path, line: null }, esc(name))}` +
+  return `<span class="file-where">${fileAnchor({ path, line: null }, esc(name), "", fileHref)}` +
     (dir ? `<span class="file-where-dir" title="${esc(dir)}">${esc(dir)}</span>` : "") +
     `<button type="button" class="btn btn-icon file-more" data-file-menu="${esc(path)}" aria-haspopup="menu" aria-label="${label}" title="${label}">${moreIcon}</button></span>`;
 }
@@ -226,7 +226,7 @@ export function whereHtml(path) {
  * インライン記法を HTML にする。src は生のまま渡すこと（ここでエスケープする）。
  * noLink はリンクの中身を描くとき。パスを自動でリンクにしない（<a> の入れ子を作らない）
  */
-function inline(src, depth = 0, noLink = false) {
+function inline(src, depth = 0, noLink = false, fileHref = undefined) {
   const s = String(src ?? "");
   if (depth > 4) return text(s); // 病的なネストで止まる
   const re = new RegExp(INLINE_SRC, "g"); // 再帰するので毎回作る（lastIndex の共有を避ける）
@@ -246,9 +246,9 @@ function inline(src, depth = 0, noLink = false) {
       const u = noLink ? null : wholeUrl(c);
       const ref = noLink || u ? null : looksLikePath(c);
       out.push(u ? urlAnchor(u, `<code>${esc(c)}</code>`, " code-link")
-        : ref ? fileAnchor(ref, `<code>${esc(c)}</code>`, " code-link") : `<code>${esc(c)}</code>`);
+        : ref ? fileAnchor(ref, `<code>${esc(c)}</code>`, " code-link", fileHref) : `<code>${esc(c)}</code>`);
     } else if (g.label !== undefined) {
-      out.push(link(g.img === "!", g.label, g.angleHref ?? g.href, g.title, depth, noLink));
+      out.push(link(g.img === "!", g.label, g.angleHref ?? g.href, g.title, depth, noLink, fileHref));
     } else if (g.auto !== undefined) {
       out.push(link(false, g.auto, g.auto, undefined, depth, noLink));
     } else if (g.url !== undefined) {
@@ -264,17 +264,17 @@ function inline(src, depth = 0, noLink = false) {
       const found = noLink ? null : findWindowsPaths(g.win)[0];
       if (!found || found.start !== 0) handled = false;
       else {
-        out.push(fileAnchor(found, esc(g.win.slice(0, found.end))));
+        out.push(fileAnchor(found, esc(g.win.slice(0, found.end)), "", fileHref));
         re.lastIndex = m.index + found.end;
       }
     } else if (g.stb !== undefined) {
       if (wordInner(s, m.index, g.st)) handled = false;
-      else out.push(`<strong>${inline(g.stb, depth + 1, noLink)}</strong>`);
+      else out.push(`<strong>${inline(g.stb, depth + 1, noLink, fileHref)}</strong>`);
     } else if (g.emb !== undefined) {
       if (wordInner(s, m.index, g.em)) handled = false;
-      else out.push(`<em>${inline(g.emb, depth + 1, noLink)}</em>`);
+      else out.push(`<em>${inline(g.emb, depth + 1, noLink, fileHref)}</em>`);
     } else if (g.del !== undefined) {
-      out.push(`<del>${inline(g.del, depth + 1, noLink)}</del>`);
+      out.push(`<del>${inline(g.del, depth + 1, noLink, fileHref)}</del>`);
     } else {
       handled = false;
     }
@@ -343,7 +343,7 @@ function wordInner(s, at, delim) {
 }
 
 /** リンク／画像を組み立てる。安全でない URL はリンクにせず、文字として出す */
-function link(isImg, label, href, title, depth, noLink = false) {
+function link(isImg, label, href, title, depth, noLink = false, fileHref = undefined) {
   const raw = String(href ?? "").replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~\\])/g, "$1");
   const tt = title ? ` title="${esc(title)}"` : "";
   if (isImg) {
@@ -353,12 +353,13 @@ function link(isImg, label, href, title, depth, noLink = false) {
     // ホストのファイルならパスを持たせ、下に所在の一行を添える（リンクの中では添えない）
     const file = u.startsWith("/local-file?") ? fileReference(u) : null;
     const img = `<img class="md-img" src="${esc(u)}" alt="${esc(label)}"${tt}${file ? ` data-file-path="${esc(file.path)}"` : ""} loading="lazy" referrerpolicy="no-referrer">`;
-    return file && !noLink ? `<span class="md-figure">${img}${whereHtml(file.path)}</span>` : img;
+    return file && !noLink ? `<span class="md-figure">${img}${whereHtml(file.path, fileHref)}</span>` : img;
   }
   const u = safeUrl(raw);
   const inner = inline(label, depth + 1, true);
   if (u === null) return `<span class="md-link-blocked" title="${esc(t("timeline.link.blocked"))}">${inner}</span>`;
   const file = fileReference(raw);
+  if (file && fileHref) return fileAnchor(file, inner, "", fileHref, tt);
   if (file) return `<a class="md-link file-link" href="${esc(u)}" data-file-path="${esc(file.path)}"${file.line ? ` data-file-line="${file.line}"` : ''}${tt}>${inner}</a>`;  return `<a class="md-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"${tt}>${inner}</a>`;
 }
 
@@ -414,51 +415,51 @@ function blockLines(node, src, lines) {
   return Math.max(1, n + Math.floor(gaps / 2));
 }
 
-function tableHtml(node) {
+function tableHtml(node, fileHref) {
   const [headRow, delimRow, ...body] = node.rows;
   const head = cells(headRow.text);
   const align = cells(delimRow.text).map((c) =>
     /^:-+:$/.test(c) ? "center" : /-+:$/.test(c) ? "right" : /^:-+/.test(c) ? "left" : "");
   const at = (n) => (align[n] ? ` style="text-align:${align[n]}"` : "");
-  const th = head.map((c, n) => `<th${at(n)}>${inline(c)}</th>`).join("");
+  const th = head.map((c, n) => `<th${at(n)}>${inline(c, 0, false, fileHref)}</th>`).join("");
   const tb = body.map((row) => {
     const r = cells(row.text);
-    return `<tr>${head.map((_, n) => `<td${at(n)}>${inline(r[n] ?? "")}</td>`).join("")}</tr>`;
+    return `<tr>${head.map((_, n) => `<td${at(n)}>${inline(r[n] ?? "", 0, false, fileHref)}</td>`).join("")}</tr>`;
   }).join("");
   return `<div class="table-wrap"><table><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></div>`;
 }
 
 /** リスト。番号は最初の番号から（start）、2 桁以上の番号は記号の幅（--mk）を足す。記号はクラス（md-structure.mjs の listClass） */
-function listHtml(list) {
+function listHtml(list, fileHref) {
   const tag = list.ordered ? "ol" : "ul";
   const start = list.ordered && list.startNum !== 1 ? ` start="${list.startNum}"` : "";
   const mk = markerExtra(list);
-  const items = list.children.map((item) => `<li>${blocksHtml(item.children, list.tight)}</li>`).join("");
+  const items = list.children.map((item) => `<li>${blocksHtml(item.children, list.tight, fileHref)}</li>`).join("");
   return `<${tag} class="${listClass(list)}"${start}${mk ? ` style="--mk:${mk}"` : ""}>${items}</${tag}>`;
 }
 
 /** tight: 詰めたリストの項目の中（段落を <p> で包まない） */
-function blockHtml(node, tight = false) {
+function blockHtml(node, tight = false, fileHref = undefined) {
   switch (node.t) {
     case "para": {
-      const s = inline(node.rows.map((r) => r.text).join("\n").replace(/[ \t]+$/gm, ""));
+      const s = inline(node.rows.map((r) => r.text).join("\n").replace(/[ \t]+$/gm, ""), 0, false, fileHref);
       return tight ? s : `<p>${s}</p>`;
     }
-    case "heading": return `<h${node.level}>${inline(node.text)}</h${node.level}>`;
+    case "heading": return `<h${node.level}>${inline(node.text, 0, false, fileHref)}</h${node.level}>`;
     case "hr": return "<hr>";
     case "code": return codeBlock(node.rows.map((r) => r.text).join("\n"), (node.info.split(/[ \t]/)[0] ?? "").slice(0, 30));
-    case "table": return tableHtml(node);
-    case "bq": return `<blockquote>${blocksHtml(node.children)}</blockquote>`;
-    case "list": return listHtml(node);
+    case "table": return tableHtml(node, fileHref);
+    case "bq": return `<blockquote>${blocksHtml(node.children, false, fileHref)}</blockquote>`;
+    case "list": return listHtml(node, fileHref);
     default: return "";
   }
 }
-const blocksHtml = (nodes, tight = false) => nodes.map((n) => blockHtml(n, tight)).join("");
+const blocksHtml = (nodes, tight = false, fileHref = undefined) => nodes.map((n) => blockHtml(n, tight, fileHref)).join("");
 
 /** 深い入れ子は、狭い幅でも中身の字が読めるよう、その囲みだけを横にスクロールさせる（Tab で入れ、読み上げで名前が分かる囲み） */
 const SCROLL_DEPTH = 6;
-function topHtml(node) {
-  const html = blockHtml(node);
+function topHtml(node, fileHref) {
+  const html = blockHtml(node, false, fileHref);
   if ((node.t !== "list" && node.t !== "bq") || nestDepth(node) < SCROLL_DEPTH) return html;
   return `<div class="md-scroll" tabindex="0" role="region" aria-label="${esc(t("timeline.md.scroll"))}">${html}</div>`;
 }
@@ -477,9 +478,10 @@ function structureOf(src) {
  */
 export function renderAssistantMarkdown(src, savedReferences) { return renderMarkdown(withoutVisualizeReferences(src, savedReferences)); }
 
-export function renderMarkdown(src) {
+/** @param {string} src @param {(ref: {path:string, line?:number | null}) => string} [fileHref] */
+export function renderMarkdown(src, fileHref) {
   const st = structureOf(src);
-  return st ? st.root.children.map(topHtml).join("") : "";
+  return st ? st.root.children.map(node => topHtml(node, fileHref)).join("") : "";
 }
 
 /**

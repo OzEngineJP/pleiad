@@ -7,12 +7,18 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
+import { createSideToolsMounts } from './side-tools/entry';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
-export { mountFilePreviewContent, mountGitDiffContent } from './side-tools/entry';
+export const { mountFilePreviewContent, mountGitDiffContent } = createSideToolsMounts(createRoot);
+
+export async function mountReadOnlyPage(container: HTMLElement) {
+  const { mount } = await import('./read-only-pages/entry');
+  return mount(container, createRoot);
+}
 
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
   store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,

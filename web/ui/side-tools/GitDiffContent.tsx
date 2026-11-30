@@ -1,5 +1,6 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { diffHTML } from '../../git-diff.mjs';
+import { presentDiffMarkup } from '../../git-diff.mjs';
 import { DelayedWait } from '../components/DelayedWait';
 import { untranslated, type SideToolsTranslation } from './translations';
 
@@ -21,6 +22,11 @@ export function GitDiffContent({ diff, failed, mode = 'inline', wrap, note, open
   const gaps = open ?? (expanded?.diff === diff ? expanded?.gaps : undefined);
   const output = !failed && diff?.hunks?.length && !diff.binary ? formatDiff(diff, { mode, open: gaps }) : null;
   const changes = output?.changes ?? 0;
+  const body = useRef<HTMLDivElement>(null);
+  const markup = output?.html;
+  useLayoutEffect(() => {
+    if (body.current && markup) presentDiffMarkup(body.current, markup);
+  }, [markup]);
   useLayoutEffect(() => { onChanges?.(changes); }, [changes, onChanges]);
   if (failed) return <div className="git-empty" role="alert">{t('git.failedDiff')}</div>;
   if (!diff) return <DelayedWait label={t('git.loading')}><div className="git-empty">{t('git.loading')}</div></DelayedWait>;
@@ -29,7 +35,7 @@ export function GitDiffContent({ diff, failed, mode = 'inline', wrap, note, open
   return <>
     {note && <div className="dnote" role="note">{note}</div>}
     <div className={`dx${wrap ? ' wrap' : ''}${mode === 'side' ? ' side' : ''}`}
-      dangerouslySetInnerHTML={{ __html: output.html }}
+      ref={body}
       onClick={event => {
         if (!(event.target instanceof Element)) return;
         const button = event.target.closest<HTMLButtonElement>('button[data-gap]');

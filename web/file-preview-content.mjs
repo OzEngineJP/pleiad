@@ -26,9 +26,9 @@ export function parseTable(text, delimiter = ',', maxRows = 501, maxColumns = 10
 
 const dataUrl = file => `data:${file.mime};base64,${file.data}`;
 
-export async function markdownContent(text, loadAsset) {
+export async function markdownContent(text, loadAsset, fileHref = /** @type {Parameters<typeof renderMarkdown>[1]} */ (undefined)) {
   const article = document.createElement('article'); article.className = 'body file-preview-document';
-  article.innerHTML = renderMarkdown(text);
+  article.innerHTML = renderMarkdown(text, fileHref);
   const notes = [];
   let count = 0;
   for (const img of article.querySelectorAll('img')) {

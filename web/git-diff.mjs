@@ -93,6 +93,11 @@ function gapLabel(g, after) {
  * 差分の本文の HTML。mode は 'inline' | 'side'、open は開いた畳みの番号の Set。
  * 変更のかたまりの先頭の行に data-ch（前の変更・次の変更の移動先）を付ける。changes は変更のかたまりの数
  */
+/** Project the escaped markup from diffHTML into a dedicated content element. */
+export function presentDiffMarkup(element, markup) {
+  element.innerHTML = markup;
+}
+
 export function diffHTML(diff, { mode = 'inline', open = new Set() } = {}) {
   const items = buildItems(diff);
   const after = diff.after ?? null;

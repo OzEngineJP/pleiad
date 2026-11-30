@@ -6,6 +6,7 @@ import react from '@vitejs/plugin-react';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
+const i18n = path.join(source, 'i18n.mjs');
 const entries = {
   react: 'web/ui/entry.tsx',
   store: 'web/ui/data/ui-store.mjs',
@@ -65,8 +66,11 @@ export default defineConfig(({ mode }) => {
     manifest: true,
     rollupOptions: {
       input: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, path.join(root, file)])),
+      // The same unbundled dictionary loader serves the main UI and page listener.
+      external: (id, _importer, resolved) => resolved && path.normalize(id) === i18n,
       preserveEntrySignatures: 'strict',
       output: {
+        paths: id => path.normalize(id) === i18n ? '../i18n.mjs' : id,
         // The client imports the store at boot. Serve its entry directly so
         // Chromium can fetch it without a second module request.
         entryFileNames: ({ name }) => name === 'store' ? 'store.mjs' : 'assets/[name]-[hash].mjs',

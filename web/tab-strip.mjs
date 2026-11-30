@@ -20,11 +20,13 @@ const paths = {
   chevron: 'm6 9 6 6 6-6',
 };
 /** 線の絵。strokeWidth を渡すと線の太さを替える（タブの ✕ は 16px に 1.9 = 1.27px。パネルの ✖ 18px × 1.7 と同じ太さ） */
+export const browserIconPath = kind => paths[kind] ?? paths.file;
+
 export function browserIcon(kind, strokeWidth = null) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', String(strokeWidth ?? (kind === 'more' || kind === 'dots' ? 4 : kind === 'panel' ? 1.6 : 1.7))); svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true');
-  const p = document.createElementNS(svg.namespaceURI, 'path'); p.setAttribute('d', paths[kind] ?? paths.file); svg.append(p); return svg;
+  const p = document.createElementNS(svg.namespaceURI, 'path'); p.setAttribute('d', browserIconPath(kind)); svg.append(p); return svg;
 }
 export function browserButton(kind, label, run) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'bu-icon'; b.title = label; b.setAttribute('aria-label', label); b.append(browserIcon(kind)); b.onclick = run; return b;
