@@ -104,6 +104,60 @@ export function createConversationRequests(request) {
   };
 }
 
+/** Stores unconfirmed sends until history or the host outbox confirms them. */
+export function createConversationDelivery({ storage, commands, generation, settleSend, alive = () => true, changed }) {
+  const outboxes = new Map();
+  const receipts = new Map();
+  const sending = new Set();
+  const local = new Map();
+  try {
+    for (const [id, value] of JSON.parse(storage?.getItem(receiptStorageKey) ?? '[]')) receipts.set(id, value);
+  } catch { /* The host outbox remains available. */ }
+
+  function saveReceipts() {
+    try { storage?.setItem(receiptStorageKey, JSON.stringify([...receipts])); } catch { /* Keep the in-memory receipt. */ }
+  }
+
+  function settleReceipt(messageId) {
+    if (!messageId) return;
+    settleSend(messageId);
+    local.delete(messageId);
+    let removed = false;
+    for (const [key, receipt] of receipts) {
+      if (receipt.messageId === messageId) removed = receipts.delete(key);
+    }
+    if (removed) saveReceipts();
+  }
+
+  function publishOutbox(id, messages) {
+    for (const message of messages) settleReceipt(message.id);
+    if (alive()) changed(id, messages);
+  }
+
+  function receiveOutbox(id, messages) {
+    outboxes.set(id, messages);
+    publishOutbox(id, messages);
+  }
+
+  async function refreshOutbox(id) {
+    const before = outboxes.get(id);
+    const opened = generation();
+    const messages = await commands.listMessages(id);
+    if (!alive() || generation() !== opened || outboxes.get(id) !== before) return outboxes.get(id) ?? [];
+    receiveOutbox(id, messages);
+    return messages;
+  }
+
+  return {
+    outboxes, receipts, sending, local, saveReceipts, settleReceipt, publishOutbox, receiveOutbox, refreshOutbox,
+    getReceipt: id => receipts.get(id ?? '') ?? (id && receipts.get('')?.sessionId === id ? receipts.get('') : null),
+    async cancelReceipt(receipt) {
+      if (receipt.sessionId) await commands.messageAction(receipt.sessionId, receipt.messageId, 'cancel').catch(() => {});
+      settleReceipt(receipt.messageId);
+    },
+  };
+}
+
 /** Owns scheduled messages and prevents in-flight reads from replacing newer events. */
 export function createConversationSchedules({ invoke, generation, changed = () => {} }) {
   let entries = [];
@@ -181,22 +235,19 @@ export function createConversationOperations({
     request: args => request('setTurnSettings', args),
     changed: (...args) => { if (!disposed) settingsChanged(...args); }, generation, notConnected,
   });
-  const outboxes = new Map();
-  const receipts = new Map();
-  try {
-    for (const [id, value] of JSON.parse(storage?.getItem(receiptStorageKey) ?? '[]')) receipts.set(id, value);
-  } catch { /* The host outbox remains available. */ }
+  const delivery = createConversationDelivery({
+    storage, commands, generation, settleSend: id => writes.settleSend(id), alive: () => !disposed, changed: outboxChanged,
+  });
+  const { outboxes, receipts, sending, local, refreshOutbox, saveReceipts, settleReceipt } = delivery;
   const creating = new Map();
   const submitting = new Set();
-  const sending = new Set();
-  const local = new Map();
   const schedules = createConversationSchedules({ invoke, generation, changed: schedulesChanged });
   const freshLoads = new Map();
   let selectionToken = 0;
   let blankRequestId = drafts.get('')?.creationRequest?.requestId;
   let reviewDrafting;
   let blankSettings = [];
-  const writes = createConversationWrites(transport, { outboxes, onAccepted: publishOutbox });
+  const writes = createConversationWrites(transport, { outboxes, onAccepted: delivery.publishOutbox });
   const selection = createConversationSelection({
     drafts, history, selected, connectionGeneration: generation,
     async read(id, { fresh, previous, current }) {
@@ -209,41 +260,10 @@ export function createConversationOperations({
     },
   });
 
-  function saveReceipts() {
-    try { storage?.setItem(receiptStorageKey, JSON.stringify([...receipts])); } catch { /* Keep the in-memory receipt. */ }
-  }
-
-  function settleReceipt(messageId) {
-    if (!messageId) return;
-    writes.settleSend(messageId);
-    local.delete(messageId);
-    for (const [key, receipt] of receipts) {
-      if (receipt.messageId !== messageId) continue;
-      receipts.delete(key);
-      saveReceipts();
-    }
-  }
-
-  function publishOutbox(id, messages) {
-    for (const message of messages) settleReceipt(message.id);
-    if (!disposed) outboxChanged(id, messages);
-  }
-
-  async function refreshOutbox(id) {
-    const before = outboxes.get(id);
-    const opened = generation();
-    const messages = await commands.listMessages(id);
-    if (disposed || generation() !== opened || outboxes.get(id) !== before) return outboxes.get(id) ?? [];
-    outboxes.set(id, messages);
-    publishOutbox(id, messages);
-    return messages;
-  }
-
   function receiveEvent(event) {
     if (disposed) return false;
     if (event.type === 'outbox') {
-      outboxes.set(event.sessionId, event.messages);
-      publishOutbox(event.sessionId, event.messages);
+      delivery.receiveOutbox(event.sessionId, event.messages);
     } else if (event.type === 'nextSettings' && event.sessionId && Object.hasOwn(event, 'nextSettings')) {
       patchRow(event.sessionId, previous => nextSettingsFields(event, previous?.nextSettings));
     } else if (event.type === 'schedules') {
@@ -383,8 +403,7 @@ export function createConversationOperations({
       if (snapshot) settings.reconcile(snapshot.settings);
       for (const [id, messages] of updates ?? []) {
         if (snapshot && outboxes.get(id) !== snapshot.outboxes.get(id)) continue;
-        outboxes.set(id, messages);
-        publishOutbox(id, messages);
+        delivery.receiveOutbox(id, messages);
       }
     },
     reconnect() { selectionToken++; selection.cancel(); reads.reconnect(); },
@@ -444,14 +463,11 @@ export function createConversationOperations({
     getOutbox: id => outboxes.get(id) ?? [],
     refreshOutbox,
     messageAction: writes.messageAction,
-    getReceipt: id => receipts.get(id ?? '') ?? (id && receipts.get('')?.sessionId === id ? receipts.get('') : null),
+    getReceipt: delivery.getReceipt,
     rememberReceipt(id, value) { receipts.set(id ?? '', value); saveReceipts(); },
     forgetReceipt(id) { receipts.delete(id ?? ''); saveReceipts(); },
     settleReceipt,
-    async cancelReceipt(receipt) {
-      if (receipt.sessionId) await writes.messageAction(receipt.sessionId, receipt.messageId, 'cancel').catch(() => {});
-      settleReceipt(receipt.messageId);
-    },
+    cancelReceipt: delivery.cancelReceipt,
     editQueued: (id, messageId) => writes.messageAction(id, messageId, 'cancel'),
     refreshSchedules: schedules.refresh,
     getSchedules: schedules.forSession,

@@ -14,13 +14,14 @@ export type CommandItem = {
 };
 
 export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
-  createRoot, read, canRead, changed, note,
+  createRoot, read, canRead, changed, note, autoRefresh = true,
 }: {
   createRoot: WorkRootFactory;
   read: (sessionId: string, taskId: string) => Promise<{ task: CommandTask | null }>;
   canRead: (item: CommandItem) => boolean;
   changed: (state: { live: false; status: string; endedAt?: number }) => void;
   note: (message: string) => void;
+  autoRefresh?: boolean;
 }) {
   const root = createRoot(host);
   const terminal = terminalView();
@@ -43,7 +44,7 @@ export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
       keepReading = !done;
       if (task) {
         location = task.cwd ? t('dialog.work.cwd', { cwd: task.cwd }) : '';
-        output = { command: task.command || task.label || task.id, output: task.output ?? '', running: !done && task.output !== null,
+        output = { command: task.command || task.label || item.task.label || item.task.id, output: task.output ?? '', running: !done && task.output !== null,
           exitCode: task.exitCode ?? null, note: task.output === null ? t('dialog.work.outputUnsupported') : task.stopped ? t('dialog.work.state.stopped') : '' };
       } else Object.assign(output, { running: false, note: t('dialog.work.ended') });
       const started = task?.startedAtMs ? t('dialog.work.startedAt', { time: fmt.dateTime(task.startedAtMs) }) : '';
@@ -51,7 +52,7 @@ export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
         : t('dialog.work.truncatedOf', { size: formatBytes(task.outputTotalBytes) });
       render([done ? t('dialog.work.ended') : t('dialog.work.live'), started, truncated].filter(Boolean).join(' · '));
       updateTerminal(terminal, output);
-      if (done && item.live) {
+      if (done) {
         item = { ...item, live: false };
         changed({ live: false, status: task?.stopped ? 'stopped' : task?.failed || task?.exitCode ? 'failed' : 'completed', endedAt: task?.endedAt });
       }
@@ -59,12 +60,16 @@ export function mountWorkCommand(host: HTMLElement, initial: CommandItem, {
       if (!disposed) note(t('dialog.work.readFailed', { error: error instanceof Error ? error.message : String(error) }));
     } finally {
       busy = false;
-      if (!disposed && keepReading) timer = setTimeout(refresh, 2_500);
+      if (autoRefresh && !disposed && keepReading) timer = setTimeout(refresh, 2_500);
     }
   }
-  void refresh();
+  if (autoRefresh) void refresh();
   return {
-    update(next: CommandItem) { const live = item.live; item = next; if (live && !next.live) void refresh(); },
+    update(next: CommandItem) {
+      const live = item.live;
+      item = next;
+      if (autoRefresh && live && !next.live) void refresh();
+    },
     refresh,
     dispose() { disposed = true; clearTimeout(timer); root.unmount(); },
   };
