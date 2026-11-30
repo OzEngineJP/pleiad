@@ -118,7 +118,7 @@ import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createConversationTitleSaves } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
-import { createConversationSupportOperations } from './ui/data/conversation-support.mjs';
+import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";

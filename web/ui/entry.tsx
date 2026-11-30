@@ -126,6 +126,7 @@ export function openChangeLog(props: Omit<ChangeLogProps, 'onClose'>) {
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createNotificationInbox } from './data/notification-inbox.mjs';
+export { createConversationSupportOperations } from './data/conversation-support.mjs';
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
