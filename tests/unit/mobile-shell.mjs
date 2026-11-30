@@ -78,8 +78,8 @@ export default async function (t) {
     }));
   const client = read('web/client.mjs');
   t.ok('web/ は殻の戻るで開いている面を閉じ、殻へ上端・下端の地の色を送る',
-    /addEventListener\("plyremote:back"/.test(client) && /watchShellBack\(\);/.test(client)
-    && /setTheme\(dark, colors\)/.test(read('web/frame-bridge.mjs')) && /watchShellTheme\(\);/.test(client));
+    /addEventListener\("plyremote:back"/.test(read('web/client-keyboard.mjs')) && /watchShellBack\(\{/.test(client)
+      && /setTheme\(dark, colors\)/.test(read('web/frame-bridge.mjs')) && /watchShellTheme\(\);/.test(client));
   const info = remoteInfo({ hostId: 'trleh4p5diok2b3hxpcck5nsba', hostName: 'desk', relay: 'https://relay.example', device: 'Pixel', shell: 'mobile' });
   t.ok('remoteInfo はモバイルの形を受ける（shell: mobile）', info?.shell === 'mobile' && info.host === 'desk');
   // モバイルの殻は OS で分けない。買い方の制限が要るのはストアの規則が求める所（購入への誘導）だけで、

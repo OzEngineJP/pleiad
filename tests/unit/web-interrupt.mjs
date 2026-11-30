@@ -140,8 +140,8 @@ export default async function (t) {
     t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない',
       JSON.stringify(calls) === '["first","race"]' && !model.failed);
     t.ok('更新の後の一行にはサーバーの起動時刻を渡す',
-      client.includes('startedAt: () => state.serverStartedAt') && client.includes('applying: () => updatesUi?.applying')
-        && client.includes('state.serverStartedAt = Number.isFinite(m.startedAt)'));
+      client.includes('startedAt: () => runtime.serverStartedAt') && client.includes('applying: () => updatesUi?.applying')
+        && read('web/client-runtime.mjs').includes('Number.isFinite(ready.startedAt)'));
   } finally {
     resumeStrip.dispose();
     resume.dispose();
@@ -159,9 +159,10 @@ export default async function (t) {
   const server = read('core/server.mjs');
   t.ok('サーバーは index.html の pleiad-build に「<版>+<ビルド>」を埋め、ready に build を載せる',
     html.includes('<meta name="pleiad-build" content="">') && server.includes('<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ') && /version: APP_VERSION,\s*build: BUILD,/.test(server));
-  const readyFn = client.slice(client.indexOf('if (m.kind === "ready")'), client.indexOf('if (m.homeDir) state.homeDir'));
-  t.ok('画面: protocolVersion を確かめた後、初期化の前に読み直しを判定する', readyFn.includes('m.protocolVersion !== PROTOCOL') && readyFn.indexOf('reloadForVersion(m)') > readyFn.indexOf('m.protocolVersion !== PROTOCOL'));
-  const reloadFn = client.slice(client.indexOf('function reloadForVersion('), client.indexOf('function applyLocale('));
+  const readyFn = client.slice(client.indexOf('if (m.kind === "ready")'), client.indexOf('runtime.receiveClock(m)'));
+  t.ok('画面: protocolVersion を確かめた後、初期化の前に読み直しを判定する', readyFn.includes('m.protocolVersion !== PROTOCOL') && readyFn.indexOf('reloadForVersion(SERVED_BUILD, m, saveDraft)') > readyFn.indexOf('m.protocolVersion !== PROTOCOL'));
+  const connection = read('web/connection-status.mjs');
+  const reloadFn = connection.slice(connection.indexOf('function reloadForVersion('), connection.indexOf('function watchRemoteReason('));
   t.ok('画面: 印を sessionStorage に残してから、下書きを保存して読み直す（印を残せなければ読み直さない）',
     reloadFn.indexOf('sessionStorage.setItem("ply-version-reload", key)') < reloadFn.indexOf('saveDraft()') && reloadFn.includes('catch { return false; }') && reloadFn.includes('location.reload()'));
   t.ok('画面の旧更新待ちコメントを持たない', !read('web/client.mjs').includes('載らない作業が終わるのを main が待つ'));

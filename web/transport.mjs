@@ -1,3 +1,5 @@
+import { createSlowClient } from './slow-client.mjs';
+
 /**
  * Workspace data uses the host's authenticated HTTP channel.
  * @param {{ fetch?: typeof fetch, generation?: () => unknown }} options
@@ -225,6 +227,44 @@ export function createTransport({ message, canSend, fetchBulk }) {
           settle(id, entry, reject, error);
         }
       });
+    },
+  };
+}
+
+/** WS の外に置かれた返事を取る（同じ源なのでクッキーのトークンで通る） */
+async function fetchBulk(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`bulk ${res.status}`);
+  return res.json();
+}
+
+/** @param {Omit<Parameters<typeof createTransport>[0], 'fetchBulk'>} options */
+export function createClientTransport(options) {
+  const transport = createTransport({ ...options, fetchBulk });
+  const slowClient = createSlowClient({
+    isConnected: () => transport.connected,
+    sendBatch: (entries) => {
+      if (!transport.connected) return Promise.reject(new Error('not connected'));
+      return transport.request('invoke', { op: 'app.reportSlow', args: { entries } });
+    },
+  });
+
+  /**
+   * timeoutMs を渡すと、その間に返事が無ければ失敗にする（返事を待ち続けて後の処理まで止めないため。refresh）
+   * bulk を渡すと、大きい返事をサーバーが WS の外（/bulk/<id>）に置いてよい。中継越しの線で後の返事・出来事を待たせない（ADR 0179）。
+   * 返事は HTTP で取ってから渡すので、その間に届いた出来事より後になる。順が要るコマンドには付けない
+   */
+  function requestHost(command, args = {}, options) {
+    const sent = transport.request(command, args, options);
+    return slowClient.track(command, args, sent);
+  }
+
+  return {
+    transport, requestHost, slowClient,
+    readyDiagnostics(ready, enableWaitingTrace) {
+      slowClient.configure(ready.slow);
+      enableWaitingTrace(ready.waitingTrace === true);
+      slowClient.flush();
     },
   };
 }

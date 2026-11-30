@@ -181,3 +181,21 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
     },
   };
 }
+
+/**
+ * @param {ReturnType<typeof import('./ui/data/ui-store.mjs').createUiStore>} store
+ * @param {Pick<ReturnType<typeof createSessionStore>, 'invalidateHeader'>} sessionStore
+ */
+export function createSessionAccess(store, sessionStore) {
+  return {
+    currentId: () => store.getState().current,
+    loadingId: () => store.getState().loadingSession,
+    sessions: () => store.getState().sessions,
+    /** @param {string | null} id */
+    select(id) {
+      if (id === store.getState().current) return;
+      sessionStore.invalidateHeader();
+      store.setState({ current: id });
+    },
+  };
+}
