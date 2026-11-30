@@ -4,6 +4,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { SidebarSearchResult } from './conversation-support/SearchResults';
 import type { createUiStore } from './data/ui-store.mjs';
 import { DelayedWait } from './components/DelayedWait';
+import type { FrameSectionProps } from './frame/types';
 import { SidebarRow, type RowPart } from './SidebarRow';
 import './sidebar-viewport.css';
 
@@ -13,13 +14,6 @@ type Layout = {
   entries: Entry[];
   paint: (items: VirtualItem[], total: number) => Row[];
   wait?: { target: HTMLElement; label: string; count: number };
-};
-
-type FrameSectionProps = {
-  path: readonly string[];
-  active: boolean;
-  navigate: (path: readonly string[]) => void;
-  closeList: () => void;
 };
 
 const skeletonWidths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];

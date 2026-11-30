@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
-import { createSidebarViewport } from '../../web/ui/entry';
+import { createSidebarViewport } from '../../web/ui/SidebarViewport';
 
 afterEach(cleanup);
 
@@ -10,7 +11,7 @@ test('restores the list element, scroll position, and focus when a frame remount
   const list = original.appendChild(document.createElement('div'));
   list.tabIndex = 0;
   let viewport!: ReturnType<typeof createSidebarViewport>;
-  act(() => { viewport = createSidebarViewport(list); });
+  act(() => { viewport = createSidebarViewport(createRoot(document.createDocumentFragment()), list); });
   const attach = vi.fn();
   const detach = vi.fn();
   const List = viewport.section(attach, detach);

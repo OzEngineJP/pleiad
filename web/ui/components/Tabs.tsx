@@ -1,5 +1,13 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useId, useRef, type ComponentProps, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { Button } from './Button';
+
+export function TabList(props: Omit<ComponentProps<'div'>, 'role'>) {
+  return <div {...props} role="tablist" />;
+}
+
+export function TabPanel({ as: Tag = 'div', ...props }: Omit<ComponentProps<'div'>, 'role' | 'ref'> & { as?: 'div' | 'section' }) {
+  return <Tag {...props} role="tabpanel" />;
+}
 
 type Props = {
   label: string;
@@ -51,9 +59,9 @@ export function Tabs({ label, items, selected, onSelect, className, tabClassName
       {button}{item.accessory}</div> : button;
   });
   return <>
-    <div role="tablist" aria-label={label} className={`shared-tablist ${className ?? ''}`}>
+    <TabList aria-label={label} className={`shared-tablist ${className ?? ''}`}>
       {pinned ? <>{tabs[0]}<div role="presentation" className={pinned.stripClassName} ref={stripRef}>{tabs.slice(1)}</div></> : tabs}
-    </div>
-    {!panelId && <div id={`${prefix}-panel`} role="tabpanel" aria-labelledby={active && tabId(active.id)} tabIndex={0}>{children}</div>}
+    </TabList>
+    {!panelId && <TabPanel id={`${prefix}-panel`} aria-labelledby={active && tabId(active.id)} tabIndex={0}>{children}</TabPanel>}
   </>;
 }

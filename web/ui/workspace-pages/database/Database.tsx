@@ -3,6 +3,7 @@ import {
   useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
 } from 'react';
 import { DelayedWait } from '../../components/DelayedWait';
+import { TabList, TabPanel } from '../../components/Tabs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { Action, EditorForm, Icon } from './controls';
 import { ViewLayout } from './Layouts';
@@ -252,13 +253,13 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
               className="workspace-db-expand" onClick={() => onOpenDatabase({ databaseId: database.id, viewId: active })} />}
           </div>
           <div className="workspace-db-toolbar">
-            <div className="workspace-db-view-tabs" role="tablist" aria-label={t('workspacePages.views.title')}>
+            <TabList className="workspace-db-view-tabs" aria-label={t('workspacePages.views.title')}>
               {database.views.map((item, index) => <Action key={item.id} id={`${id}-tab-${item.id}`} icon={item.kind}
                 label={item.name} role="tab" aria-controls={`${id}-view`} aria-selected={item.id === active}
                 tabIndex={item.id === active ? 0 : -1} ref={node => {
                   if (node) tabRefs.current.set(item.id, node); else tabRefs.current.delete(item.id);
                 }} onClick={() => selectView(item.id)} onKeyDown={event => keyOnTab(event, index)}>{item.name}</Action>)}
-            </div>
+            </TabList>
             <Action icon="plus" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
               onClick={launchEditor('newView')} />
             <div className="workspace-db-tools" role="group" aria-label={t('workspacePages.views.settings')}>
@@ -276,7 +277,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
           </div>
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
-          {active && <div role="tabpanel" id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
+          {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
             {data ? <ViewLayout key={data.view.id} data={data} selected={rowId}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={beginRow}
               openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
@@ -293,7 +294,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
               }} />
               : query.data === null ? <p role="status">{t('workspacePages.views.unavailable')}</p>
               : <LoadState error={query.error} retry={query.retry} />}
-          </div>}
+          </TabPanel>}
         </div>
       </div>
       {rowId && <RowDetail key={rowId} client={client} pageId={rowId} database={database} name={name}

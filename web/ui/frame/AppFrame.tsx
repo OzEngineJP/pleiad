@@ -4,6 +4,7 @@ import { ExistingSettingsPanels } from './ExistingSettingsPanels';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
+import { TabList, TabPanel } from '../components/Tabs';
 import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
 import { accountSettings, frameSettings, plusSettings, settingsGroups, settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry } from './types';
@@ -73,7 +74,7 @@ function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, 
       aria-keyshortcuts={shortcutAria('B')} aria-label="Pleiad" onClick={() => onListChange(!listOpen)}>
       <BrandIcon /><span className="pm-op"><ListIcon /></span>
     </Button>
-    <div className="side-face" id="sideFace" ref={tablist} role="tablist" aria-orientation="vertical"
+    <TabList className="side-face" id="sideFace" ref={tablist} aria-orientation="vertical"
       aria-label={t('app.frame.navigation')} onKeyDown={move}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined); }}>
       <span className="side-face-plate" ref={plate} aria-hidden="true" />
@@ -91,7 +92,7 @@ function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, 
         { id: 'settings', 'aria-controls': 'settingsView', title: t('app.settings') })}
       {tab({ id: 'account', label: t('app.frame.account'), icon: <SolidRailIcon name="account" /> },
         { id: 'sideAvatar', 'aria-controls': 'settingsView', title: t('app.frame.account') })}
-    </div>
+    </TabList>
     <div className="rail-tools" id="railTools">
       <Button className="btn btn-icon" id="railSearch" title={t('app.searchTitle', { key: shortcutLabel('F', { shift: true }) })}
         aria-label={t('app.search')}><SearchIcon /></Button>
@@ -219,13 +220,13 @@ export function AppFrame(props: AppFrameProps) {
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}
-    {createPortal(<section id="appAreaView" role="tabpanel" aria-label={label} hidden={!Body && !pageArea}>
+    {createPortal(<TabPanel as="section" id="appAreaView" aria-label={label} hidden={!Body && !pageArea}>
       {!area?.providesHeader && <div className="settings-top">{opener}<h2>{label}</h2></div>}
       <div id="appAreaBodies" className="frame-body">
         {Body ? <Body {...section} listOpener={area?.providesHeader ? opener : undefined} />
           : pageArea && <p className="ch-empty" id="pagesBody">{empty}</p>}
       </div>
-    </section>, outlets.body)}
+    </TabPanel>, outlets.body)}
     {createPortal(<div className="settings-top">
       <Opener {...props} id="settingsOpener" />
       <h2>{settingLabel}</h2>
