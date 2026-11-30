@@ -10048,6 +10048,8 @@ function connectFilePages(unify) {
   if (filePagesConnected) return;
   filePagesConnected = true;
   filePreview.configureBrowserUnify({
+    pageOpen: args => transport.request('pageOpen', args),
+    resolvePath: args => transport.request('resolvePath', args),
     caps: () => state.hostCaps?.browserUnify ?? null,
     connected: () => true,
     tabs: (id) => unify.tabsOf(id),
@@ -10078,7 +10080,7 @@ async function handlePageRequest(request, { sessionId } = {}) {
         hash:request.viz.hash, entry:request.viz.entry, title:request.viz.title }) !== false;
     case 'use-file': {
       if (!here || !path) return false;
-      const where = await cmd('resolvePath', { path, sessionId });
+      const where = await transport.request('resolvePath', { path, sessionId });
       if (sessionId !== state.current || !where?.path) return false;
       if (!attachHostFiles([{ path: where.path, name: where.path.split(/[\\/]/).at(-1), mime: '' }])) return false;
       $('prompt').focus();

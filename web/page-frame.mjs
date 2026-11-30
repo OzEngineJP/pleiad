@@ -39,15 +39,15 @@ export function framePoint(request, rect) {
 }
 
 /** Resolve aliases on the server before choosing a tab; no Chrome startup or chooser. */
-export function createFilePageRouter({ cmd, caps, openTab, tabs = () => [], focusTab, flashTab, resolved = () => {}, getGeneration = () => 0 } = {}) {
+export function createFilePageRouter({ pageOpen, resolvePath, caps, openTab, tabs = () => [], focusTab, flashTab, resolved = () => {}, getGeneration = () => 0 } = {}) {
   return async function open(ref, context = {}, element) {
     const sessionId = context.sessionId;
     if (!caps()?.pages || !sessionId) return false;
     const generation = getGeneration();
     // 開く先はサーバーが決める（pageOpen。パスの確かめもその中で済む）。頼めない環境は従来どおり resolvePath で確かめる
-    const opened = await cmd('pageOpen', { sessionId, kind:'file', path:ref.path, ...(ref.line ? { line:ref.line } : {}) }).catch(() => null);
+    const opened = await pageOpen({ sessionId, kind:'file', path:ref.path, ...(ref.line ? { line:ref.line } : {}) }).catch(() => null);
     const where = opened?.path ? { path:opened.path, kind:opened.kind === 'dir' ? 'directory' : 'file', cwd:opened.cwd ?? context.cwd }
-      : await cmd('resolvePath', { ...context, path:ref.path });
+      : await resolvePath({ ...context, path:ref.path });
     if (generation !== getGeneration() || !caps()?.pages) return false;
     resolved(where);
     const page = where.kind === 'directory' ? 'dir' : 'file';
