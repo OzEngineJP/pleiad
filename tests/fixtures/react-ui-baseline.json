@@ -128,8 +128,6 @@
     "legacy-command web/remote.mjs setRemoteSettings": 6,
     "legacy-command web/resident-settings.mjs remoteStatus": 1,
     "legacy-command web/resident-settings.mjs setRemoteResident": 1,
-    "legacy-command web/usage.mjs invoke": 1,
-    "legacy-command web/usage.mjs providerUsage": 1,
     "legacy-command web/voice/chat-send.mjs sendMessage": 1,
     "legacy-command web/voice/settings.mjs invoke": 1,
     "legacy-command web/voice/settings.mjs plusLogin": 1,

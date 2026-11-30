@@ -93,7 +93,7 @@ export function createCompletionNotifications({ host = window, openSession, open
 }
 
 /** Open a notification through the owning conversation, channel or settings surface. */
-export function createNotificationNavigation({ openSession, jumpToMessage, openChannel, openSettings, closeDrawer }) {
+export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer }) {
   let active = null;
   let disposed = false;
   function open(value, options = {}) {
@@ -111,6 +111,7 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openC
       if (!options.keepDrawer) closeDrawer();
       if (target.settings) return openSettings(target.settings, target.pane);
       if (!target.sessionId && target.channelId) return openChannel(target);
+      if (target.uuid && openSessionMessage) return openSessionMessage(target);
       const opened = await openSession(target.sessionId, { ...options, isCurrent });
       if (!opened || !isCurrent()) return false;
       if (target.uuid) await jumpToMessage(target.uuid, { sessionId: target.sessionId, isCurrent });

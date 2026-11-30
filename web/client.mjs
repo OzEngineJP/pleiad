@@ -3,7 +3,7 @@ import { terminalView, updateTerminal, batchTerminalUpdates } from './terminal.m
 import { createSidebarDrawer } from './sidebar-drawer.mjs';
 import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegate-result.mjs';
 import { isComposingKey, shortcutLabel } from "./keyboard.mjs";
-import { createCompletionNotifications } from './notifications.mjs';
+import { createCompletionNotifications, createNotificationNavigation } from './notifications.mjs';
 import { isManagedContext, setupBrowserEntry } from './header-entries.mjs';
 import { setupBrowserSettings } from './browser-settings.mjs';
 import { setupComputerSettings } from './computer-settings.mjs';
@@ -136,7 +136,7 @@ import { parseTaskNotice, parseSettingNotices } from "./task-notice.mjs";
 import { createShellComposer } from "./shell-composer.mjs";
 import { createReadCompletions, createDisplayedCompletions } from "./unread.mjs";
 import { isInterrupted, interruptReadPoint, interruptLineText, reasonOf, stopMark, pausedCount, resumeLabel,
-  resumeNoteText, resumeVisible, updateInterrupted, limitLineNote, versionReload } from './interrupt.mjs';
+  createResumeController, createResumeStrip, limitLineNote, versionReload } from './interrupt.mjs';
 import { workStop } from './work-stop.mjs';
 import { setupContext } from './context.mjs';
 import { budgetOf } from './instruction-amount.mjs';
@@ -501,11 +501,8 @@ let notifyPc = { done: true, reply: true, failed: true };
 // スマホのアプリの殻が背面に回っている間は、画面が可視でも見ていない（殻が plyremote:stop / plyremote:start を投げる）
 let shellStopped = false;
 const watchingNow = () => !shellStopped && document.visibilityState === 'visible';
-function openNotificationTarget(id, options) {
-  const address = channelNoticeAddress(id);
-  return address ? nativeNavigation.open(address) : openConversation(id, options);
-}
-const completionNotifications = createCompletionNotifications({ openSession: openNotificationTarget, openSettings: page => openSettingsPage(page),
+const openNotificationTarget = (target, options) => notificationNavigation.open(target, options);
+const completionNotifications = createCompletionNotifications({ openSession: openNotificationTarget, openSettings: openNotificationSettings,
   // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話。ADR 0315・0318）
   settings: () => notifyPc, isViewing: id => watchingNow() && (state.current === id || modalWatchId() === id
     || channelNoticeId(channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
@@ -5346,16 +5343,9 @@ function renderSessions() {
 // ---------------------------------------------------------------- 中断と再開（docs/design-system.md「中断と再開」）
 
 const currentSession = () => state.sessions.find(s => s.id === state.current) ?? null;
-// 再開を送った会話 -> 待ちの上限のタイマー。送ってからターンが始まる（applyRunning）か終わる（turnEnd）まで、
-// 再開ボタンを押せないままにする（中断の印はサーバーが消すまで下ろさない。先に下ろすと、何も始まらなかったときに嘘になる）
-const resuming = new Map();
-const RESUME_HOLD_MS = 15000;
-function resumeSettled(sessionId) {
-  if (!resuming.has(sessionId)) return false;
-  clearTimeout(resuming.get(sessionId));
-  resuming.delete(sessionId);
-  return true;
-}
+const resume = createResumeController({ resume: sessionId => conversationSupport.resume(sessionId) });
+const resumeSettled = resume.settle;
+resume.subscribe(() => syncResume());
 
 /**
  * 会話の末尾の「■ 中断しました · 14:32」。保存された中断（セッションの interrupted）から描くので読み直しても消えない。
@@ -5427,27 +5417,26 @@ function syncResume() {
   const running = isRunningHere() || submittingMessages.has(state.current);
   const text = $('prompt').value;
   const attached = state.attached.length > 0 || uploadsHere().length > 0;   // 送っている途中の添付も「書いてある」に数える
-  const show = resumeVisible({ interrupted, running, waiting: isWaitingHere(), text, attached });
+  const { show = false, label = resumeLabel(0), disabled = false, note: noteText = '', quiet = false, placeholder: resumePlaceholder } = resume.model({
+    id: state.current, interrupted, running, waiting: isWaitingHere(), text, attached, paused: pausedCount(outboxes.get(state.current)),
+  });
   const button = $('resume');
-  const paused = interrupted ? pausedCount(outboxes.get(state.current)) : 0;
-  const label = resumeLabel(paused);
   if ($('resumeLabel').textContent !== label) {
     $('resumeLabel').textContent = label;
     button.title = label;
     button.setAttribute('aria-label', label);
   }
   // 上限で止まった会話も、解除前から押せる（先回りして待たせない。まだ上限ならもう一度止まるだけ。ADR 0352）
-  button.disabled = resuming.has(state.current);
+  button.disabled = disabled;
   const note = $('resumeNote');
   // 保留があれば、送った指示は保留の後ろに並ぶ（サーバーが保留を先に送り直す。sendMessage）
-  const noteText = resumeNoteText(paused);
-  note.hidden = !interrupted || running || !noteText;
+  note.hidden = !noteText;
   if (note.textContent !== noteText) note.textContent = noteText;
   // 書いていない間も高さは取っておく（書き始めたときに入力欄が跳ねない）
-  note.classList.toggle('quiet', !note.hidden && !(text.trim() || attached));
+  note.classList.toggle('quiet', !note.hidden && quiet);
   const placeholder = t('interrupt.placeholder');
   if (!$('prompt').disabled) {
-    if (interrupted && !running) $('prompt').placeholder = placeholder;
+    if (resumePlaceholder) $('prompt').placeholder = resumePlaceholder;
     else if ($('prompt').placeholder === placeholder) $('prompt').placeholder = promptPlaceholder();
   }
   if (button.hidden === show) { button.hidden = !show; controls.fit(); }
@@ -5460,20 +5449,8 @@ function syncResume() {
  * 中断の印はここでは下ろさない。ターンが始まれば applyRunning と turnEnd が下ろす。それまでボタンは押せない
  */
 async function resumeSession(sessionId) {
-  if (!sessionId || resuming.has(sessionId)) return false;
-  resuming.set(sessionId, null);
-  syncResume();
-  try {
-    await conversationSupport.resume(sessionId);
-  } catch (e) {
-    resumeSettled(sessionId);
-    renderSessions();
-    throw e;
-  }
-  // 始まらないまま（同時実行の上限待ちなど）でも、ずっと押せないままにはしない
-  if (resuming.has(sessionId)) resuming.set(sessionId, setTimeout(() => { if (resumeSettled(sessionId)) syncResume(); }, RESUME_HOLD_MS));
-  renderSessions();
-  return true;
+  try { return await resume.start(sessionId); }
+  finally { renderSessions(); }
 }
 
 /**
@@ -5488,16 +5465,9 @@ function syncWorkResume() {
   if (!interrupted) { workComposer.setResume({}); return; }
   const running = state.runningIds.has(id) || submittingMessages.has(id);
   const waiting = [...state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === id);
-  const written = workComposer.hasDraft();
-  const paused = pausedCount(outboxes.get(id));
-  workComposer.setResume({
-    show: resumeVisible({ interrupted, running, waiting, text: '', attached: written }),
-    label: resumeLabel(paused),
-    disabled: resuming.has(id),
-    note: running ? '' : resumeNoteText(paused),
-    quiet: !written,
-    placeholder: running ? '' : t('interrupt.placeholder'),
-  });
+  workComposer.setResume(resume.model({
+    id, interrupted, running, waiting, attached: workComposer.hasDraft(), paused: pausedCount(outboxes.get(id)),
+  }));
 }
 
 $('resume').onclick = () => {
@@ -5509,46 +5479,14 @@ $('resume').onclick = () => {
 
 const limitOp = conversationSupport.invoke;
 
-/** 脇の下の「更新で中断した会話が N 件あります［まとめて再開］［×］」。× は閉じたときの最大の at を覚える */
-const RESUME_STRIP_KEY = 'ply-update-interrupts-dismissed';
-function resumeStripDismissed() {
-  try { return Number(localStorage.getItem(RESUME_STRIP_KEY)) || 0; } catch { return 0; }
-}
-let resumeStripError = '';
-// 更新で Pleiad が再起動した後だけ出す: サーバーの起動（ready の startedAt）より前の中断だけを数え、
-// この画面で更新を進めている間（作業の中断・保存・インストール）は出さない
-const updateInterruptedNow = (dismissedAt) => updateInterrupted(state.sessions, dismissedAt, { startedAt: state.serverStartedAt ?? 0 });
-function syncResumeStrip() {
-  const { ids, show } = updateInterruptedNow(resumeStripDismissed());
-  uiStore.setState(({ resumeStrip }) => ({ resumeStrip: { ...resumeStrip,
-    visible: !updatesUi?.applying && Boolean(show || resumeStripError), failed: Boolean(resumeStripError),
-    text: resumeStripError || t('interrupt.strip', { count: ids.length }), canResume: Boolean(ids.length),
-  } }));
-}
-async function resumeAll() {
-  const { ids } = updateInterruptedNow(0);
-  if (uiStore.getState().resumeStrip.busy) return;
-  uiStore.setState(({ resumeStrip }) => ({ resumeStrip: { ...resumeStrip, busy: true } }));
-  resumeStripError = '';
-  const failed = [];
-  for (const id of ids) {
-    // 押した後に別の所（入力欄の再開・別の端末）で続いた会話は飛ばす。失敗には数えない
-    const session = state.sessions.find(s => s.id === id);
-    if (session?.deletedBot || !isInterrupted(session) || resuming.has(id)) continue;
-    await resumeSession(id).catch(e => { if (e.code !== 'NOT_INTERRUPTED') failed.push(e); });
-  }
-  uiStore.setState(({ resumeStrip }) => ({ resumeStrip: { ...resumeStrip, busy: false } }));
-  if (failed.length) resumeStripError = t('interrupt.resumeAllFailed', { count: failed.length, error: failed[0].message });
-  syncResumeStrip();
-}
-function dismissResumeStrip() {
-  const { maxAt } = updateInterruptedNow(0);
-  try { localStorage.setItem(RESUME_STRIP_KEY, String(Math.max(maxAt, resumeStripDismissed()))); } catch {}
-  resumeStripError = '';
-  syncResumeStrip();
-}
+const resumeStrip = createResumeStrip({
+  resume, sessions: () => state.sessions, startedAt: () => state.serverStartedAt,
+  applying: () => updatesUi?.applying, storage: { getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
+  present: resumeStrip => uiStore.setState({ resumeStrip }),
+});
+const syncResumeStrip = () => resumeStrip.sync();
 mountResumeStrip($('resumeStripHost'), { store: uiStore, resumeLabel: t('interrupt.resumeAll'),
-  closeLabel: t('interrupt.stripClose'), resume: resumeAll, dismiss: dismissResumeStrip });
+  closeLabel: t('interrupt.stripClose'), resume: resumeStrip.startAll, dismiss: resumeStrip.dismiss });
 
 // 会話 → 描き終えた履歴の時点（loadSession の返事の shownAt。サーバーの時計）。閲覧状況の報告（presence）に載せ、
 // ホストは通知の一覧をここまでだけ既読にする。読み込みを始めたら消し、描き終えたら付ける（読み込みに失敗した会話は既読にしない。ADR 0347 第 3 段）
@@ -8329,7 +8267,7 @@ const channelsUi = setupChannels({
 }, { legacyEvents: false });
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
 const notificationInbox = createNotificationInbox({ store: uiStore,
-  invoke: conversationSupport.invoke, openTarget: openFromNotification });
+  invoke: conversationSupport.invoke, openTarget: openNotificationTarget });
 mountNotificationInbox({
   store: uiStore, actions: notificationInbox, bell: $('notifBell'), t, relTime,
   titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
@@ -8367,7 +8305,13 @@ function attachHostFiles(files, o) {
 $("prompt").addEventListener("input", saveDraftSoon);
 $("prompt").addEventListener("blur", flushDraft);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
-addEventListener("pagehide", () => saveDraft().catch(() => {}));
+addEventListener('pagehide', event => {
+  void saveDraft().catch(() => {});
+  if (event.persisted) return;
+  resumeStrip.dispose();
+  resume.dispose();
+  notificationNavigation.dispose();
+});
 
 // ---------------------------------------------------------------- 添付
 // present の逆方向。AI が人間に見せるのと同じ流れに、人間からも置けるようにする（設計メモ §7）。
@@ -9262,19 +9206,24 @@ async function openConversation(id, { jump = null, keepDrawer = false } = {}) {
  * 会話なら Chats の会話（発言 uuid があればその発言へ送って輪を付ける）、チャンネルなら channels:show（スレッド・投稿まで。着いた投稿は
  * web/channels/thread.mjs・feed.mjs が輪を付ける）
  */
-async function openFromNotification(target) {
-  if (narrowView.matches) setDrawer(false);
+const notificationNavigation = createNotificationNavigation({
+  openSession: (id, options) => openConversation(id, options),
+  openSessionMessage: target => nativeNavigation.open(target),
+  openChannel: target => nativeNavigation.open(target),
+  closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
+  openSettings: openNotificationSettings,
+});
+function openNotificationSettings(page, pane) {
   // 同期で届いた変更（ADR 0250）は 設定 › Pleiad Plus の「届いた変更」、鍵を待つ PC（同期の鍵の承認）は Plus の面を開く
-  if (target?.settings === 'plus') {
+  if (page === 'plus') {
     if ($('onboardingDialog').open) $('onboardingDialog').close();
     onboarding.open('plus');
-    if (target.pane === 'inbox') plusSettings.openInbox();
+    if (pane === 'inbox') plusSettings.openInbox();
     else plusSettings.openMain();
     return;
   }
   // 端末の承認待ち（ADR 0248）は 設定 › リモート
-  if (target?.settings) { openSettingsPage(target.settings); return; }
-  await nativeNavigation.open(target);
+  openSettingsPage(page);
 }
 // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）
 document.addEventListener('ply-open-settings', e => { if (e.detail?.page) openSettingsPage(e.detail.page); });
