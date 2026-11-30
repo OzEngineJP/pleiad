@@ -8,7 +8,7 @@
 //   child.place(w)                          wrap 済みの行を筋に置く
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
-import { renderAssistantMarkdown, renderPresent, renderToolCall, applyToolResult } from "./render.mjs";
+import { renderAssistantMarkdown, renderToolCall, applyToolResult } from "./render.mjs";
 import { lazyInputOf } from "./tool-input-lazy.mjs";
 import { Bundle, splitToolCalls } from "./tool-bundle.mjs";
 import { isComputerTool } from "./computer-use.mjs";
@@ -25,7 +25,7 @@ export function createHistoryPane(hooks) {
     systemHistoryNode, stripActions, userMsg, aiMsg, thinkFromText, noteEndpointFailure, linkDelegateCard,
     activeBackendId, subagentToolsOf, isBoundaryTool,
     currentSession, isBusy, isLoadingSession, backendVocab, toolCardMap,
-    historyBodies, present = renderPresent,
+    historyBodies, present,
     child = null,
   } = hooks;
 

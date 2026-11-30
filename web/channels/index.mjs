@@ -14,7 +14,7 @@
 //     openThread(channelId, threadId, { postId }?) … スレッドを開く（postId があれば着いたその投稿へ送って輪を付ける。通知の一覧の飛び先）。setupChannels が足す（部品の openThread へ配る）。呼ぶのは W2（要約の行・「スレッドで返信」）、受けるのは W3
 //     openSidebar()                 … 脇を開く（狭い画面は引き出し）
 //     showMenu(x, y, items, title)  … 右クリックのメニュー（web/context-menu.mjs と同じ見え方）
-//     renderAssistantMarkdown(text, refs?)・renderPresent(ev)  … web/render.mjs
+//     renderAssistantMarkdown(text, refs?)・renderPresent(ev, sessionId)  … host の履歴描画
 //     side                          … web/side.mjs の返り（Chats の脇。行の描き方・バックエンドのロゴ）
 //     todo(o)                       … ToDo の部品（web/session-todo.mjs の createSessionTodo を client.mjs の道具つきで作る）。o = { host, header, entry, narrow, openTask, moreButton? }。スレッドと DM の頭が使う
 //     t                             … 訳（'channels:feed.empty' のように名前空間を付ける）
