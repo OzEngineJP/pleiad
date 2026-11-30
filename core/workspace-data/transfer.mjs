@@ -387,6 +387,13 @@ export function workspaceTransfer(service) {
   }
 
   function exportMarkdown(options = {}) {
+    if (options.databaseId !== undefined) {
+      const { properties, rows } = viewMatrix(options);
+      return { markdown: properties.length ? writeMarkdown([{ type: 'markdownTable', attrs: {
+        header: properties.map(property => property.name), rows: rows.map(row => row.map(value => String(value ?? ''))),
+        align: properties.map(() => null),
+      } }]) : '' };
+    }
     const bundle = exportWorkspace(options);
     const paths = new Map();
     const rowsById = new Map(bundle.rows.map(row => [row.id, row]));
@@ -422,11 +429,14 @@ export function workspaceTransfer(service) {
     return { files, attachments, manifest: bundle };
   }
 
-  function viewMatrix({ databaseId, viewId, offset, limit }, includedRows, includedDatabases) {
-    const { database, columns, rows } = includedRows
+  function viewMatrix({ databaseId, viewId, offset, limit, allRows }, includedRows, includedDatabases) {
+    const { database, view, columns, rows } = includedRows
       ? store.projectExportView(databaseId, viewId, includedRows, includedDatabases)
-      : service.getView({ databaseId, viewId, offset, limit });
-    const properties = columns.map(id => field(database, id));
+      : service.getView({ databaseId, viewId, offset, limit, allRows });
+    const properties = columns.map(id => {
+      const property = field(database, id);
+      return id === 'title' && view.settings.titleName ? { ...property, name: view.settings.titleName } : property;
+    });
     const nameOf = id => {
       if (includedRows) return includedRows.get(id)?.title ?? '';
       try { return service.getRow({ id }).title; }
@@ -514,7 +524,15 @@ export function workspaceTransfer(service) {
 
   return {
     exportWorkspace, previewWorkspace, importWorkspace, exportMarkdown, importMarkdown,
-    previewCsv({ databaseId, csv, mapping }) { return records(service.getDatabase({ id: databaseId }), csv, mapping); },
+    previewCsv({ databaseId, csv, mapping, headersOnly = false }) {
+      const definition = service.getDatabase({ id: databaseId });
+      if (headersOnly) {
+        const [headers] = parseCsv(csv);
+        requireValue(headers?.length, 'CSV header is required');
+        return { headers };
+      }
+      return records(definition, csv, mapping);
+    },
     importCsv({ databaseId, csv, mapping, requestId, ifRevision }) {
       return store.once(requestId, 'importCsv', { databaseId, csv, mapping, ifRevision }, () => {
         const definition = service.getDatabase({ id: databaseId });

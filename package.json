@@ -15,7 +15,7 @@
     "build:web": "vite build",
     "watch:web": "vite build --watch --mode watch",
     "dev:web": "node scripts/dev-web.mjs",
-    "test:web": "tsc --noEmit -p tsconfig.web.json && vitest run --dir tests/browser react-wait.test.tsx react-history.test.tsx && node tests/run.mjs react-ui-lint react-stage1-sync",
+    "test:web": "tsc --noEmit -p tsconfig.web.json && vitest run tests/browser/react-wait.test.tsx tests/browser/react-history.test.tsx tests/browser/react-frame.test.tsx && node tests/run.mjs react-ui-lint react-stage1-sync",
     "compare:web": "node scripts/compare-react-perf.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "test:delivery": "node tests/delivery-cli.mjs",

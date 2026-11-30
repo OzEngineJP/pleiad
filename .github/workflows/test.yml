@@ -110,6 +110,7 @@ jobs:
       - run: npm run build:web
       - run: node tests/browser/react-stage1-drafts.mjs
       - run: node tests/browser/session-open.mjs
+      - run: node tests/browser/sidebar-rail.mjs
       - run: npm run compare:web
       - name: Upload UI measurements
         if: always()

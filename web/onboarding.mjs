@@ -1,8 +1,7 @@
 import { isComposingKey } from './keyboard.mjs';
 import { t } from './i18n.mjs';
 import { usableReport, gateKind } from './agent-usable.mjs';
-// ページを足したら、下の `$('<名前>Tab').onclick = () => page('<名>')` も足す（無いと札は出るが切り替わらない）
-const pages = [['general', 'generalTab', 'generalPanel'], ['setup', 'setupTab', 'setupPanel'], ['apiKeys', 'apiKeysTab', 'apiKeysPanel'], ['usage', 'usageTab', 'usagePanel'], ['delegation', 'delegationTab', 'delegationPanel'], ['appearance', 'appearanceTab', 'appearancePanel'], ['input', 'inputTab', 'inputPanel'], ['context', 'openContext', 'contextPanel'], ['autoCompaction', 'autoCompactionTab', 'autoCompactionPanel'], ['browser', 'browserTab', 'browserPanel'], ['computer', 'computerTab', 'computerPanel'], ['notify', 'notifyTab', 'notifyPanel'], ['voice', 'voiceTab', 'voicePanel'], ['remote', 'remoteTab', 'remotePanel'], ['plus', 'plusTab', 'plusPanel'], ['memory', 'memoryTab', 'memoryPanel'], ['updates', 'updatesTab', 'updatesPanel']];
+import { settingsPages as pages } from './frame-settings.mjs';
 
 /**
  * folderBrowser はブラウザー版の「フォルダーを選ぶ…」の簡易ブラウザー（web/composer-controls.mjs。入力欄の面と同じ部品）
@@ -13,7 +12,7 @@ const pages = [['general', 'generalTab', 'generalPanel'], ['setup', 'setupTab', 
  * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/desktop-onboarding.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ
  */
-export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose }) {
+export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView }) {
   const $ = id => document.getElementById(id);
   const welcome = $('onboardingDialog');
   let status = null, selected = '', checked = false, locked = false;
@@ -29,6 +28,7 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
   // 別のページへ移ったら本文を先頭に戻す（前のページの位置のまま途中から始まらないように）。同じページを押し直したときは動かさない
   let shown = null;
   function page(active = 'setup') {
+    if (locked || !pages.some(([name]) => name === active)) return false;
     for (const [name, button, panel] of pages) {
       $(panel).hidden = name !== active;
       $(button).setAttribute('aria-pressed', String(name === active));
@@ -36,6 +36,8 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
       if (name === active) $('settingsView').setAttribute('aria-labelledby', button);
     }
     if (active !== shown) { shown = active; const content = document.querySelector('.settings-content'); if (content) content.scrollTop = 0; }
+    if (isOpen()) onView?.(active);
+    return true;
   }
   // 設定は画面全体。脇の一覧がメニューに、会話がページに入れ替わる。
   // 会話は伏せずにページで覆う（style.css「設定の画面」）ので、キーボードと読み上げが覆った会話へ届かないよう inert にする
@@ -43,11 +45,12 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
   let coveredNodes;
   const covered = () => coveredNodes ??= [...(document.querySelector('body > main')?.children ?? [])].filter(n => n.matches('.top, #logFrame, .composer'));
   function open(active = 'setup') {
-    if (welcome.open) return;
-    page(active);
+    if (welcome.open || !page(active)) return false;
     document.body.classList.add('settings');
     for (const node of covered()) node.inert = true;
     $('settingsNav').querySelector('[aria-pressed=true]')?.focus();
+    onView?.(active);
+    return true;
   }
   function close() {
     if (locked || !isOpen()) return;
@@ -55,6 +58,7 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
     onClose?.();
     for (const node of covered()) node.inert = false;
     $('settings').focus();
+    onView?.(null);
     // 設定から戻ったとき、まだ使えるエージェントが無ければ案内が戻る
     if (gate) resumeGate();
   }

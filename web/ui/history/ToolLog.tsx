@@ -10,13 +10,13 @@ import './tool-log.css';
 const clip = (value: string, length: number) => value.length > length ? value.slice(0, length) + '…' : value;
 export const toolInputEntries = (input: Record<string, unknown>) => Object.entries(input).filter(([, value]) => value != null).slice(0, 20);
 
-export function ToolInput({ input, rawInput, result, delegated }: {
-  input: Record<string, unknown>; rawInput?: Record<string, unknown>; result?: ReactNode; delegated?: boolean;
+export function ToolInput({ input, rawInput, result, delegated, outputSlot }: {
+  input: Record<string, unknown>; rawInput?: Record<string, unknown>; result?: ReactNode; delegated?: boolean; outputSlot?: HTMLElement;
 }) {
   const entries = toolInputEntries(input);
   return <div className="tc-inp">
     {!delegated && entries.length > 0 && <div className="tc-kv"><ToolInputPairs entries={entries} /></div>}
-    <ToolInputJson input={rawInput ?? input} result={result} />
+    <ToolInputJson input={rawInput ?? input} result={result} outputSlot={outputSlot} />
   </div>;
 }
 
@@ -48,10 +48,13 @@ export function ToolCode({ text, language = '', className }: { text: string; lan
   return <div className={className} ref={mount} />;
 }
 
-export function ToolInputJson({ input, result }: { input: unknown; result?: ReactNode }) {
+export function ToolInputJson({ input, result, outputSlot }: { input: unknown; result?: ReactNode; outputSlot?: HTMLElement }) {
+  const attachOutput = useCallback((body: HTMLDivElement | null) => {
+    if (body && outputSlot) body.append(outputSlot);
+  }, [outputSlot]);
   return <details className="tc-fold tc-json">
     <summary>{t('timeline.tool.rawJson')}</summary>
-    <div className="tc-json-body">
+    <div className="tc-json-body" ref={attachOutput}>
       <div className="tc-section-label">{t('timeline.tool.input')}</div>
       <ToolCode className="tc-input" text={JSON.stringify(input ?? {}, null, 2)} language="json" />{result}
     </div>
@@ -61,6 +64,24 @@ export function ToolInputJson({ input, result }: { input: unknown; result?: Reac
 export function ToolResultContents({ text, partial }: { text: string; partial: boolean }) {
   return <><div className="tc-section-label">{t(partial ? 'timeline.result.outputPartial' : 'timeline.result.output')}</div>
     <ToolCode className="tc-output" text={text || t('timeline.result.empty')} /></>;
+}
+
+export function ToolComputerActions({ actions }: { actions: { label: string; detail: string }[] }) {
+  return <div className="tc-kv tc-batch">{actions.map(({ label, detail }, index) =>
+    <ToolComputerAction key={index} label={label} detail={detail} />)}</div>;
+}
+
+function ToolComputerAction({ label, detail }: { label: string; detail: string }) {
+  return <><span className="k">{label}</span><span className="v">{detail}</span></>;
+}
+
+export function ToolResultReason({ text, stopped, unverified }: { text: string; stopped?: boolean; unverified?: boolean }) {
+  return <span className={['tc-errline', (stopped || unverified) && 'tc-reason', unverified && 'tc-unv-line'].filter(Boolean).join(' ')} title={text}>
+    {text}{unverified && <>{' '}<Button className="tc-unv-open" onClick={event => {
+      event.stopPropagation();
+      document.dispatchEvent(new CustomEvent('ply-open-settings', { detail: { page: 'computer' } }));
+    }}>{t('timeline.computer.unverified.open')}</Button></>}
+  </span>;
 }
 
 export function ToolLoadNote({ failed, retry }: { failed: boolean; retry: () => void }) {

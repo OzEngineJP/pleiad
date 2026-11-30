@@ -1,211 +1,299 @@
-// 閉じたレールと P の印・脇の下端・引き出しの ✕（web/client.mjs の initSidebar・setSidebar、ADR 0289）の実ブラウザーの確かめ:
-//   広い画面（1280）:
-//   - 開いている間、P の印（#sideMark）は「Pleiad」の絵（role=img・tabindex=-1・pointer-events なし）。レールは出ない
-//   - 閉じると列は 52px のレール。P は「サイドバーを開く」のボタン（tabindex 0・件数の名前）、レールの 検索・ルーティン・設定・Plus の丸が押せる
-//   - P に載せると開くの印（pm-op）に替わる。P を押すと開いて焦点は閉じるボタンへ。閉じると焦点は P へ
-//   - Ctrl+B で閉じ・開き。レールの検索は開いて検索欄に焦点、ルーティンは開いてルーティンの見出しを開いて木の項目を指す
-//   - 下端は左に Plus の丸と名・右端に設定。Plus が使えなければ左を出さず設定だけ
-//   狭い画面（360）:
-//   - ハンバーガー（#openSidebar）は左端から 8px 離れ、hover の丸が端に触れない。開くと引き出しの右上に ✕、押すと閉じる
-// 実行: node tests/browser/sidebar-rail.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
-// 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す
+// node tests/browser/sidebar-rail.mjs
+// PLY_FRAME_SHOTS にディレクトリを指定すると、比較用の画像も保存する。
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-const results = [];
-const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
 function chromiumPath() {
   if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  if (process.platform !== 'win32') return undefined;
+  const base = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local'), 'ms-playwright');
+  const dirs = fs.readdirSync(base).filter(name => name.startsWith('chromium_headless_shell-'));
+  dirs.sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
   return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
 }
 
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-side-rail-'));
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-app-frame-'));
 let server, browser;
+
 try {
-  const work = path.join(scratch, 'work');
-  fs.mkdirSync(work);
-  server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  const cwd = path.join(scratch, 'work');
+  const dataDir = path.join(scratch, 'data');
+  fs.mkdirSync(cwd);
+  fs.mkdirSync(dataDir);
+  fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const workspace = openWorkspaceData(dataDir);
+  const documentId = workspace.createPage({ title: 'チーム / 計画' }).id;
+  workspace.close();
+  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
   const ws = await open({ port: server.port, token: server.token });
-  await ws.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:レールの確かめ' });
+  await ws.cmd('authLogin', { backend: 'fake' });
+  await ws.cmd('completeSetup', { backend: 'fake', cwd });
+  await ws.runTurn({ backend: 'fake', cwd, prompt: 'echo:今週のプロジェクト計画を整理する' });
   ws.close();
-
   browser = await chromium.launch({ executablePath: chromiumPath() });
-  const newPage = async (viewport, extra = {}) => {
-    const ctx = await browser.newContext({ viewport, locale: 'ja-JP', ...extra });
-    const page = await ctx.newPage();
-    page.on('pageerror', e => { throw e; });
-    await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
-    await page.locator('#prompt').waitFor();
-    await page.waitForTimeout(1200);   // 初期設定のダイアログは届くデータの後で開く。開き切ってから閉じる
-    await page.evaluate(() => document.getElementById('closeOnboarding')?.click());   // 「あとで」で閉じる（開いていなければ押されない）
-    return { ctx, page };
-  };
-  const closed = (page) => page.evaluate(() => document.documentElement.classList.contains('side-closed'));
-  const settled = (page) => page.waitForFunction(() => !document.body.classList.contains('side-moving'), null, { timeout: 3000 });
-  const pmState = (page) => page.evaluate(() => {
-    const pm = document.getElementById('sideMark');
-    const st = getComputedStyle(pm);
-    return { role: pm.getAttribute('role'), label: pm.getAttribute('aria-label'), tab: pm.tabIndex, pe: st.pointerEvents,
-      mk: getComputedStyle(pm.querySelector('.pm-mk')).display, op: getComputedStyle(pm.querySelector('.pm-op')).display };
-  });
-  const railShown = (page) => page.evaluate(() => {
-    const rail = document.getElementById('sideRail');
-    const st = getComputedStyle(rail);
-    const r = rail.getBoundingClientRect();
-    return { display: st.display, vis: st.visibility, op: st.opacity, w: r.width, hidden: rail.getAttribute('aria-hidden'),
-      tabs: [...rail.querySelectorAll('button')].map(b => b.tabIndex) };
-  });
 
-  // ==================== 広い画面（1280） ====================
-  {
-    const { ctx, page } = await newPage({ width: 1280, height: 800 });
-    // 開いている間: P は名札の絵、レールは出ない
-    await page.evaluate(() => { document.documentElement.classList.remove('side-closed'); });
-    let pm = await pmState(page);
-    check(pm.role === 'img' && pm.label === 'Pleiad' && pm.tab === -1 && pm.pe === 'none', '開いている間、P は「Pleiad」の絵で押せない', pm);
-    let rail = await railShown(page);
-    check(rail.vis === 'hidden' && rail.hidden === 'true' && rail.tabs.every(x => x === -1), '開いている間、レールは出ず Tab も止まらない', rail);
-    // 閉じるボタンは通知の右（脇の右上の端）
-    const heads = await page.evaluate(() => {
-      const bell = document.getElementById('notifBell').getBoundingClientRect();
-      const close = document.getElementById('closeSidebar').getBoundingClientRect();
-      const side = document.getElementById('sidebar').getBoundingClientRect();
-      return { bell, close, side };
-    });
-    check(heads.close.left > heads.bell.left && heads.side.right - heads.close.right < 12, '閉じるボタンは通知の右（脇の右上の端）',
-      { gap: heads.close.left - heads.bell.right, edge: heads.side.right - heads.close.right });
-    check(await page.evaluate(() => getComputedStyle(document.getElementById('closeSidebar').querySelector('.ic-x')).display === 'none'
-      && getComputedStyle(document.getElementById('closeSidebar').querySelector('.ic-side')).display !== 'none'), '広い画面の閉じる印は脇の絵（ic-side）。✕ は出さない');
-    // 下端: 左に Plus の丸と名、右端に設定
-    const foot = await page.evaluate(() => {
-      const me = document.getElementById('sidePlus').getBoundingClientRect();
-      const gear = document.getElementById('settings').getBoundingClientRect();
-      const foot = document.querySelector('.side-foot').getBoundingClientRect();
-      return { me, gear, foot };
-    });
-    check(foot.me.left < foot.gear.left && foot.foot.right - foot.gear.right < 12, '下端は左に Plus、右端に設定',
-      { edge: foot.foot.right - foot.gear.right });
-    // Ctrl+B で閉じる
-    await page.keyboard.press('Control+b');
-    await page.waitForFunction(() => document.documentElement.classList.contains('side-closed'));
-    await settled(page);
-    // 列は 52px、脇は隠れてレール・P・Plus の丸だけ残る
-    const col = await page.evaluate(() => getComputedStyle(document.body).gridTemplateColumns.split(' ')[0]);
-    check(col === '52px', '閉じると列は 52px のレール', col);
-    pm = await pmState(page);
-    check(pm.role !== 'img' && /サイドバーを開く/.test(pm.label ?? '') && pm.tab === 0 && pm.pe === 'auto', '閉じている間、P は「サイドバーを開く」のボタン', pm);
-    rail = await railShown(page);
-    check(rail.display === 'flex' && rail.vis === 'visible' && rail.hidden === 'false' && rail.tabs.every(x => x === 0) && rail.w === 52, '閉じている間、レールが出てボタンは Tab で届く', rail);
-    check(await page.evaluate(() => {
-      const off = document.getElementById('sidebar').classList.contains('plus-off');
-      const av = document.getElementById('sideAvatar');
-      // Plus が使えなければ丸は出さない。あれば閉じたレールの下に残る
-      return off ? getComputedStyle(av).display === 'none' : av.getBoundingClientRect().width > 0;
-    }), '閉じている間、Plus の丸の出し入れは status に従う（使えなければ出さない）');
-    // 焦点は P へ移る（閉じるボタンを押した場合）
-    await page.keyboard.press('Control+b');   // 開き直す
-    await page.waitForFunction(() => !document.documentElement.classList.contains('side-closed'));
-    await settled(page);
-    await page.locator('#closeSidebar').click();
-    await settled(page);
-    check(await page.evaluate(() => document.activeElement?.id === 'sideMark'), '閉じると焦点は P（サイドバーを開く）へ', await page.evaluate(() => document.activeElement?.id));
-    // P に載せると開くの印に替わる
-    await page.locator('#sideMark').hover();
-    pm = await pmState(page);
-    check(pm.mk === 'none' && pm.op === 'block', 'P に載せると開くの印（pm-op）に替わる', pm);
-    // P を押すと開いて、焦点は閉じるボタンへ
-    await page.locator('#sideMark').click();
-    await page.waitForFunction(() => !document.documentElement.classList.contains('side-closed'));
-    await settled(page);
-    check(await page.evaluate(() => document.activeElement?.id === 'closeSidebar'), 'P で開くと焦点は閉じるボタンへ', await page.evaluate(() => document.activeElement?.id));
-    // レールの検索: 脇を開いて検索欄に焦点
-    await page.locator('#closeSidebar').click();
-    await settled(page);
-    await page.locator('#railSearch').click();
-    await page.waitForFunction(() => !document.documentElement.classList.contains('side-closed'));
-    check(await page.evaluate(() => document.activeElement?.id === 'q'), 'レールの検索は脇を開いて検索欄に焦点', await page.evaluate(() => document.activeElement?.id));
-    // レールのルーティン: 脇を開いてルーティンの見出しを開いて木の項目を指す
-    await page.locator('#closeSidebar').click();
-    await settled(page);
-    await page.locator('#railRoutines').click();
-    await page.waitForFunction(() => !document.documentElement.classList.contains('side-closed'));
-    await page.waitForTimeout(400);
-    const rt = await page.evaluate(() => {
-      const head = document.getElementById('csRoutinesHead');
-      return { open: head?.getAttribute('aria-expanded') !== 'false' && !head?.closest('.collapsed'),
-        key: document.querySelector('#sidebar [data-key="c:routines"]') != null,
-        active: document.querySelector('#groups .is-active, #groups [data-active], #groups [aria-current]')?.dataset?.key };
-    });
-    check(rt.key, 'ルーティンの見出しは木の項目 c:routines', rt);
-    check(await page.evaluate(() => localStorage.getItem('agent-host-side-routines-open') === '1'
-      || document.getElementById('csRoutinesHead')?.getAttribute('aria-expanded') === 'true'
-      || document.querySelector('.cs-sec[data-sec="routines"] .cs-rows, .cs-sec[data-sec="routines"] .rows') != null), 'レールの時計はルーティンの見出しを開く', rt);
-    // Plus が使えなければ（偽のバックエンド）、下端は設定だけ
-    const plusOff = await page.evaluate(() => ({
-      off: document.getElementById('sidebar').classList.contains('plus-off'),
-      me: getComputedStyle(document.getElementById('sidePlus')).visibility,
-      av: getComputedStyle(document.getElementById('sideAvatar')).display,
-      gear: document.getElementById('settings').getBoundingClientRect().width > 0,
-    }));
-    if (plusOff.off) {
-      check(plusOff.me === 'hidden' && plusOff.av === 'none' && plusOff.gear, 'Plus が使えなければ左を出さず設定だけ', plusOff);
-    } else {
-      check(await page.evaluate(() => document.getElementById('sidePlusName').textContent.length > 0), 'Plus があれば丸と名（頭文字・メールまたはログインの文）');
+  async function withPage(width, { desktop = false, remote = false, ...options }, fn) {
+    const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, locale: 'ja-JP', ...options });
+    const page = await context.newPage();
+    if (desktop) await page.addInitScript(({ platform, remote }) => {
+      window.plyDesktop = { platform, setTitleBar: colors => { window.titleBarColors = colors; } };
+      if (remote) window.plyRemote = { hostId: 'test-host', shell: 'desktop', status: () => ({ state: 'connected' }) };
+    }, { platform: desktop === true ? 'win32' : desktop, remote });
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`);
+      await page.waitForURL(/#pleiad\/chats/);
+      await page.waitForFunction(() => document.documentElement.dataset.agentGate === 'off');
+      await fn(page);
+    } finally {
+      await context.close();
+      assert.deepEqual(errors.map(message => message.replaceAll(server.token, '[test token]')), []);
     }
-    await ctx.close();
   }
 
-  // ==================== 狭い画面（360） ====================
-  {
-    const { ctx, page } = await newPage({ width: 360, height: 760 }, { hasTouch: true, isMobile: true });
-    // ハンバーガーは左端に全体が見える（hover の地が欠けない）: 左はみ出し無し
-    const ham = await page.evaluate(() => {
-      const b = document.getElementById('openSidebar');
-      const r = b.getBoundingClientRect();
-      return { left: r.left, w: r.width, display: getComputedStyle(b).display };
-    });
-    check(ham.display !== 'none' && ham.left >= 8 && ham.w >= 40, 'ハンバーガーは 44px で左端から 8px 離れる', ham);
-    // 開くと引き出しの右上に ✕（ic-side は隠す）
-    await page.locator('#openSidebar').click();
-    await page.waitForFunction(() => document.documentElement.classList.contains('side-open'));
-    await page.waitForTimeout(400);
-    check(await page.evaluate(() => document.activeElement?.id === 'closeSidebar'), '開くと焦点は ✕（閉じるボタン）へ', await page.evaluate(() => document.activeElement?.id));
-    const x = await page.evaluate(() => {
-      const c = document.getElementById('closeSidebar');
-      const r = c.getBoundingClientRect();
-      const side = document.getElementById('sidebar').getBoundingClientRect();
-      return { displayX: getComputedStyle(c.querySelector('.ic-x')).display, displaySide: getComputedStyle(c.querySelector('.ic-side')).display,
-        edge: side.right - r.right, w: r.width };
-    });
-    check(x.displayX === 'block' && x.displaySide === 'none' && x.edge >= 8 && x.edge < 12 && x.w >= 40, '引き出しの右上の端に ✕（44px・右端から 8px）', x);
-    // 引き出しの見出しに P の印と下端の一行
-    check(await page.evaluate(() => {
-      const pm = document.getElementById('sideMark');
-      const foot = document.querySelector('.side-foot').getBoundingClientRect();
-      return pm.getBoundingClientRect().width > 0 && foot.height >= 44;
-    }), '引き出しは見出しに P、下端にアカウントと設定の一行');
+  const focused = page => page.evaluate(() => document.activeElement.id);
+  const selected = page => page.locator('#sideFace [aria-selected=true]').getAttribute('data-area');
+  const openDrawer = (page, id = 'openSidebar') => page.locator(`#${id}`).click();
+  const drawer = (page, open) => page.waitForFunction(value =>
+    document.documentElement.classList.contains('side-open') === value && document.querySelector('main').inert === value, open);
+  const railIconAppearance = tab => tab.locator('.side-face-ico').evaluate(svg => {
+    const { fill, stroke } = getComputedStyle(svg.querySelector('.sf-body'));
+    const { width, height } = svg.getBoundingClientRect();
+    const { backgroundColor } = getComputedStyle(svg.closest('button'));
+    return { width, height, fill, stroke, backgroundColor };
+  });
+
+  if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
+
+  await withPage(1280, {}, async page => {
+    assert.equal(await page.locator('.titlebar').isVisible(), false);
+    assert.equal(await page.getByRole('tablist', { name: '画面の切り替え' }).count(), 1);
+    assert.equal(await selected(page), 'chats');
+    const chatTab = page.locator('#faceChats');
+    const activeChatIcon = await railIconAppearance(chatTab);
+    assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0.24s');
+    for (const selector of ['#sideMark', '#closeSidebar', '#notifBell', '#q', '#filterBtn', '#newSession', '#groups', '#settings', '#sideAvatar', '#logFrame', '#composer', '#attach', '#send']) {
+      assert.equal(await page.locator(selector).isVisible(), true, selector);
+    }
+    await page.locator('#notifBell').click();
+    await page.locator('#notifPanel').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.locator('#filterBtn').click();
+    await page.locator('#filterPop').waitFor({ state: 'visible' });
+    await page.locator('#filterBtn').click();
+    await page.locator('#faceChats').focus();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await focused(page), 'faceChannels');
+    assert.equal(await selected(page), 'chats');
+    await page.keyboard.press('Enter');
+    await page.waitForURL(/#pleiad\/channels(?:\/|$)/);
+    assert.equal(await selected(page), 'channels');
+    const idleChatIcon = await railIconAppearance(chatTab);
+    assert.notEqual(idleChatIcon.fill, activeChatIcon.fill);
+    await chatTab.hover();
+    const hoveredChatIcon = await railIconAppearance(chatTab);
+    assert.notEqual(hoveredChatIcon.backgroundColor, idleChatIcon.backgroundColor);
+    for (const selector of ['#facePages', '#settings', '#sideAvatar']) {
+      const tab = page.locator(selector);
+      assert.deepEqual(await railIconAppearance(tab), idleChatIcon, selector);
+      await tab.hover();
+      assert.deepEqual(await railIconAppearance(tab), hoveredChatIcon, selector);
+      await chatTab.hover();
+    }
+    await page.locator('#groups [data-key="c:routines"]').waitFor();
+    await page.locator('#faceChannels').focus();
+    await page.keyboard.press('Tab');
+    assert.notEqual(await focused(page), 'facePages');
+    await page.locator('#facePages').click();
+    await page.waitForURL(/#pleiad\/pages$/);
+    assert.deepEqual(await railIconAppearance(page.locator('#facePages')), activeChatIcon);
+    assert.equal(await page.locator('#pagesList').isVisible(), true);
+    assert.equal(await page.locator('#groups').isVisible(), false);
+    await page.goBack();
+    await page.locator('#faceChannels[aria-selected=true]').waitFor();
+    assert.equal(await selected(page), 'channels');
+    await page.goForward();
+    await page.locator('#facePages[aria-selected=true]').waitFor();
+    assert.equal(await selected(page), 'pages');
+
+    await page.locator('#pagesList').getByRole('button', { name: 'チーム / 計画', exact: true }).click();
+    await page.waitForFunction(id => location.hash === '#pleiad/pages/' + id, documentId);
+    const pageTitle = page.getByRole('textbox', { name: 'ページの題' });
+    await pageTitle.waitFor();
+    assert.equal(await pageTitle.inputValue(), 'チーム / 計画');
+    await page.goBack();
+    await page.locator('#appAreaBodies').getByRole('button', { name: '新規ページを追加' }).waitFor();
+
+    await page.locator('#settings').click();
+    await page.locator('#setupPanel').waitFor();
+    assert.deepEqual(await railIconAppearance(page.locator('#settings')), activeChatIcon);
+    for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'usage', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'computer', 'voice', 'remote', 'plus', 'updates']) {
+      assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
+    }
+    assert.equal(await page.locator('#openContext').isVisible(), true);
+    assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').count(), 0);
+    await page.locator('#settingsSearch').fill('外観');
+    assert.equal(await page.locator('#setupTab').isVisible(), false);
+    assert.equal(await page.locator('#appearanceTab').isVisible(), true);
+    await page.locator('#settingsSearch').fill('');
+    await page.locator('#appearanceTab').click();
+    await page.waitForURL(/#pleiad\/settings\/appearance$/);
+    await page.getByRole('heading', { name: '外観', exact: true }).waitFor();
+    await page.goBack();
+    await page.locator('#setupPanel').waitFor();
+    await page.keyboard.press('Escape');
+    assert.equal(await selected(page), 'pages');
+    await page.locator('#sideAvatar').click();
+    await page.locator('#localAccountPanel').waitFor();
+    assert.equal(await selected(page), 'account');
+    assert.deepEqual(await railIconAppearance(page.locator('#sideAvatar')), activeChatIcon);
+    await page.locator('#backToChat').click();
+    await page.locator('#faceChats').click();
+    assert.equal(await page.locator('#logFrame').evaluate(el => el.inert), false);
+    assert.equal(await page.locator('#composer').evaluate(el => el.inert), false);
+
     await page.locator('#closeSidebar').click();
-    await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
-    check(true, '✕ で閉じる');
-    // 閉じた後は広い画面のレールの物（#sideRail・#sideAvatar）は出ない
-    const rail = await railShown(page);
-    check(rail.display === 'none' || rail.vis === 'hidden', '狭い画面に閉じたレールは出ない', rail);
-    check(await page.evaluate(() => getComputedStyle(document.getElementById('sideAvatar')).display === 'none'), '狭い画面に重ね置きの Plus の丸は出ない');
-    await ctx.close();
+    await page.locator('#railSearch').waitFor();
+    assert.equal(await focused(page), 'sideMark');
+    assert.equal(await page.locator('#faceChats').isVisible(), true);
+    await page.locator('#railSearch').click();
+    assert.equal(await focused(page), 'q');
+    await page.keyboard.press('Control+b');
+    await page.locator('#railRoutines').click();
+    await page.waitForFunction(() => localStorage.getItem('agent-host-side-routines-open') === '1');
+    console.log('OK 1280: navigation, history, registered Pages, settings, notifications, search, routines');
+  });
+
+  await withPage(1280, { desktop: true }, async page => {
+    await page.waitForFunction(() => document.documentElement.classList.contains('desktop') && window.titleBarColors);
+    const titlebar = await page.locator('.titlebar').boundingBox();
+    const main = await page.locator('body > main').boundingBox();
+    assert.equal(titlebar.height, 40);
+    assert.equal(main.y, titlebar.y + titlebar.height);
+    await page.locator('#settings').click();
+    await page.locator('#setupPanel').waitFor();
+    assert.equal((await page.locator('body > main').boundingBox()).y, main.y);
+    console.log('OK 1280 desktop shell: title row, renderer layout, settings');
+  });
+
+  await withPage(1280, { desktop: 'darwin', remote: true }, async page => {
+    await page.locator('html.desktop.mac.remote').waitFor();
+    const badge = page.locator('#remoteBadge');
+    const remoteButton = page.locator('#remoteRail');
+    const panel = page.locator('#remotePop');
+    const account = page.locator('#sideAvatar');
+    const settings = page.locator('#settings');
+    await badge.click();
+    const panelBounds = await panel.boundingBox();
+    assert.ok(panelBounds.y + panelBounds.height <= (await badge.boundingBox()).y);
+    await page.keyboard.press('Escape');
+    await page.locator('#closeSidebar').click();
+    await remoteButton.click();
+    assert.equal(await panel.isVisible(), true);
+    const remoteBounds = await remoteButton.boundingBox();
+    const settingsBounds = await settings.boundingBox();
+    assert.ok(remoteBounds.y + remoteBounds.height <= settingsBounds.y);
+    assert.ok(settingsBounds.y + settingsBounds.height <= (await account.boundingBox()).y);
+    await page.keyboard.press('Escape');
+    await settings.click();
+    const back = page.locator('#backToChat');
+    const titlebar = await page.locator('.titlebar').boundingBox();
+    assert.ok((await back.boundingBox()).y >= titlebar.y + titlebar.height);
+    assert.ok((await page.locator('#settingsSearch').boundingBox()).y >= titlebar.y + titlebar.height);
+    await back.click();
+    await page.waitForURL(/#pleiad\/chats/);
+    console.log('OK 1280 macOS renderer: remote badge, collapsed rail, settings below the title bar, return to chat');
+  });
+
+  await withPage(360, { hasTouch: true, isMobile: true, reducedMotion: 'reduce' }, async page => {
+    assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+    await openDrawer(page);
+    await drawer(page, true);
+    assert.equal(await focused(page), 'closeSidebar');
+    const bounds = await page.locator('#sidebar').boundingBox();
+    assert.equal(bounds.x, 0);
+    assert.ok(bounds.width < 360);
+    await page.locator('#facePages').click();
+    await page.locator('#pagesList').waitFor();
+    await drawer(page, true);
+    await page.keyboard.press('Escape');
+    await drawer(page, false);
+    assert.equal(await focused(page), 'appAreaOpener');
+    await openDrawer(page, 'appAreaOpener');
+    await drawer(page, true);
+    await page.locator('#settings').click();
+    await drawer(page, false);
+    await page.locator('#setupPanel').waitFor();
+    await openDrawer(page, 'settingsOpener');
+    await drawer(page, true);
+    await page.locator('#appearanceTab').click();
+    await drawer(page, false);
+    await page.locator('#appearancePanel').waitFor();
+    await page.locator('#backToChat').click();
+    assert.equal(await selected(page), 'pages');
+    await openDrawer(page, 'appAreaOpener');
+    await drawer(page, true);
+    await page.locator('#sideVeil').click({ position: { x: 355, y: 200 } });
+    await drawer(page, false);
+    console.log('OK 360: drawer, focus, background, escape, settings, reduced motion');
+  });
+
+  const offline = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' });
+  await offline.routeWebSocket('**/ws**', () => {});
+  try {
+    await offline.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages`);
+    await offline.locator('#pagesList').waitFor({ timeout: 8000 });
+    await offline.locator('#sideAvatar').click({ timeout: 8000 });
+    await offline.locator('#localAccountPanel').waitFor({ timeout: 8000 });
+    await offline.goBack();
+    await offline.locator('#pagesList').waitFor({ timeout: 8000 });
+    console.log('OK offline: Pages, local account, browser history');
+  } finally {
+    await offline.close();
   }
+
+  async function captureComparisons(output) {
+    fs.mkdirSync(output, { recursive: true });
+    const shot = (page, name) => page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
+    for (const theme of ['light', 'dark']) {
+      for (const width of [1280, 360]) {
+        await withPage(width, { colorScheme: theme, ...(width === 360 && { hasTouch: true, isMobile: true }) }, async page => {
+          if (width === 360) {
+            await openDrawer(page);
+            await drawer(page, true);
+            await page.locator('#facePages').click();
+            await page.locator('#pagesList').waitFor();
+          }
+          await shot(page, `frame-${width}-${theme}`);
+          await page.locator('#settings').click();
+          await page.locator('#setupPanel').waitFor();
+          if (width === 360) {
+            await openDrawer(page, 'settingsOpener');
+            await drawer(page, true);
+            await page.locator('#settingsNav').evaluate(el => { el.scrollTop = 0; });
+            await page.mouse.move(359, 799);
+          }
+          await shot(page, `settings-${width}-${theme}`);
+        });
+      }
+    }
+  }
+} catch (error) {
+  if (!server) throw error;
+  throw new Error(String(error.stack ?? error).replaceAll(server.token, '[test token]'));
 } finally {
   await browser?.close();
   await server?.stop();
   fs.rmSync(scratch, { recursive: true, force: true });
 }
-console.log(`OK ${results.length} 件`);
-for (const r of results) console.log(`  OK ${r}`);

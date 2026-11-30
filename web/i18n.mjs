@@ -77,9 +77,14 @@ await i18n.init({
 await Promise.all([ensure(lang), ensure(FALLBACK)]);
 if (!isNode && globalThis.document?.documentElement) document.documentElement.lang = lang;
 
-/** 訳文。キーは意味のキー（例 'settings.appearance.language.title'）。ui 以外は 'server:…' のように名前空間を付ける */
+/**
+ * 訳文。キーは意味のキー（例 'settings.appearance.language.title'）。ui 以外は 'server:…' のように名前空間を付ける。
+ * @param {string} key
+ * @param {Record<string, unknown>} [options]
+ * @returns {string}
+ */
 export function t(key, options) {
-  return i18n.t(key, { lng: lang, ...options });
+  return /** @type {string} */ (i18n.t(key, { lng: lang, ...options }));
 }
 
 /** 今の言語の ui の辞書にそのキーの訳文があるか（英語へ落とさずに確かめる。組み立てるキーで、無ければ別の言葉にするとき） */
