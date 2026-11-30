@@ -2941,6 +2941,7 @@
       "account": "Account",
       "emptyPages": "No pages yet",
       "localAccount": "You are using Pleiad without a Plus connection.",
+      "openOperator": "Open Plus administration",
       "searchSettings": "Search settings",
       "profile": "Profile",
       "consumption": "Usage and billing",

@@ -1,11 +1,11 @@
 // Connect the React shell to the existing drawer, view address and settings controllers.
 import { mountAppFrame } from './generated/react.mjs';
 import { applyDom, onLanguageChange, t } from './i18n.mjs';
-import { openExternalLink } from './link-open.mjs';
+import { desktopHost, openExternalLink } from './link-open.mjs';
 import { adoptOpenSidebar, paintOpenSidebar } from './open-sidebar-mark.mjs';
 import { shortcutLabel } from './keyboard.mjs';
 import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
-import { accountSettings, frameSettings, settingsPages } from './frame-settings.mjs';
+import { accountSettings, frameSettings, plusSettings, settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
 const settingsArea = area => area === 'settings' || area === 'account';
@@ -35,6 +35,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
+    if (plusSettings.has(id)) return frame().plus.connected && (id !== 'operator' || frame().plus.operator);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
@@ -79,6 +80,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     const current = frame().route;
     if (!id) {
       commit(nativeArea(settingsParent.area) ? selectedNative : settingsParent);
+      if (narrow.matches && !listOpen()) {
+        requestAnimationFrame(() => [...content.querySelectorAll('.side-opener')]
+          .find(button => !button.closest('[inert]') && button.getClientRects().length)?.focus());
+      }
       return;
     }
     if (!settingsArea(current.area)) {
@@ -100,6 +105,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     changing = true;
     try {
       if (!settings.open(row ? id : 'setup')) return false;
+      if (!row) byId('settingsView').setAttribute('aria-labelledby', `frame-setting-${id}`);
       if (id === 'plus' && !wasOpen) openPlus();
       if (restoring && row && !frameSettings.includes(id)) byId(row[1]).click();
     } finally {
@@ -149,7 +155,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, legacyNativeTabs: true, onListChange: setSidebar,
     onNavigate(route) { void apply(route).catch(console.error); },
-    onExternal: openExternalLink,
+    onExternal(url) {
+      if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
+      else location.assign(url);
+    },
   });
   applyDom(outlets.header);
   applyDom(outlets.settingsHeader);
@@ -221,7 +230,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
       const before = frame().plus;
       if (available === before.available && connected === before.connected && email === before.email && operator === before.operator) return;
       update({ plus: { available, connected, email, operator } });
-      if (!connected && ['profile', 'billing', 'organization', 'operator'].includes(frame().route.path[0])) {
+      const route = frame().route;
+      if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
         showSettings({ area: 'account', path: ['local-account'] });
       }
     },

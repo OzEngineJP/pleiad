@@ -77,7 +77,7 @@ function Rail({ areas, route, plus, translate: t, onNavigate, listOpen, onListCh
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined); }}>
       <span className="side-face-plate" ref={plate} aria-hidden="true" />
       {areas.map(area => {
-        const native = nativeTabs[area.id as keyof typeof nativeTabs];
+        const native = Object.hasOwn(nativeTabs, area.id) ? nativeTabs[area.id as keyof typeof nativeTabs] : undefined;
         return tab(area, native ? {
           id: native.id, 'data-face': area.id, 'aria-controls': area.Body ? 'appAreaView' : native.panel,
           children: <span className="side-face-ico-wrap" id={native.wrap}>{area.icon}</span>,
@@ -160,19 +160,29 @@ function SettingsPanels({ route, settings, plus, translate: t, onNavigate, onExt
     closeList: () => { if (narrow) onListChange(false); } };
   return <>
     {settingsPages.filter(([id]) => frameSettings.includes(id)).map(([id, , panel]) => {
-      const destination = id === 'organization' || id === 'billing' ? `https://app.pleiad.dev/settings/${id}` : null;
       return <section key={id} id={panel} hidden={id !== active}>
-        {id === active && (Body ? <Body {...details} /> : destination ? <a className="btn" href={destination}
-          onClick={event => { event.preventDefault(); onExternal(destination); }}>
-          {id === 'organization' ? t('app.frame.openOrganization') : t('app.frame.openBilling')}
-        </a> : (id === 'profile' || (id === 'local-account' && plus.connected)) ? <p>{plus.email}</p> :
-          id === 'local-account' ? <p>{t('app.frame.localAccount')}</p> : null)}
+        {id === active && (Body ? <Body {...details} /> : <SettingFallback id={id} plus={plus} translate={t} onExternal={onExternal} />)}
       </section>;
     })}
     <section id="frameSettingBody" hidden={!Body || frameSettings.includes(active)}>
       {Body && !frameSettings.includes(active) && <Body {...details} />}
     </section>
   </>;
+}
+
+function SettingFallback({ id, plus, translate: t, onExternal }: Pick<AppFrameProps, 'plus' | 'translate' | 'onExternal'> & { id: string }) {
+  const destination = {
+    organization: { href: 'https://app.pleiad.dev/settings/organization', label: t('app.frame.openOrganization') },
+    billing: { href: 'https://app.pleiad.dev/settings/billing', label: t('app.frame.openBilling') },
+    operator: { href: 'https://account.pleiad.dev/admin/tenant-billing', label: t('app.frame.openOperator') },
+  }[id];
+  if (destination) return <a className="btn" href={destination.href} onClick={event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onExternal(destination.href);
+  }}>{destination.label}</a>;
+  if (id === 'profile' || (id === 'local-account' && plus.connected)) return <p>{plus.email}</p>;
+  return <p>{t('app.frame.localAccount')}</p>;
 }
 
 export function AppFrame(props: AppFrameProps) {
@@ -190,7 +200,7 @@ export function AppFrame(props: AppFrameProps) {
     navigate: path => onNavigate({ area: route.area, path }),
     closeList: () => { if (narrow) onListChange(false); },
   };
-  const pageArea = area && !nativeTabs[area.id as keyof typeof nativeTabs];
+  const pageArea = area && !Object.hasOwn(nativeTabs, area.id);
   const List = area?.List;
   const Body = area?.Body;
   const empty = t('app.frame.emptyPages');
