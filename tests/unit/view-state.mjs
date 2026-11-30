@@ -5,7 +5,7 @@
 // DOM シムは tests/run.mjs が入口で入れている。
 import { el } from "../../web/dom.mjs";
 import { Bundle } from "../../web/tool-bundle.mjs";
-import { renderToolCall } from "../../web/render.mjs";
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { mountFold } from "../../web/fold.mjs";
 import { captureViewState, restoreViewState } from "../../web/view-state.mjs";
 
@@ -37,12 +37,12 @@ function thread({ extraCall = false } = {}) {
   row("m:1", call("c1"), bundle.el);
   // m:2 = 別の発言の単独の行。同じ番号でも持ち主が違えば別の所
   row("m:2", call("c5"), ...(extraCall ? [call("c6")] : []));
-  return { th, bundle, request, calls: (id) => th.querySelectorAll(".tc").find((c) => c.dataset.id === id) };
+  return { th, bundle, request, calls: (id) => Array.from(th.querySelectorAll(".tc")).find((c) => c.dataset.id === id) };
 }
 
 const isOpen = (card) => card.querySelector(".tc-details").hasAttribute("open");
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---- 開いた所が、作り直した後も開いたまま
   {
     const before = thread();
@@ -58,7 +58,7 @@ export default async function (t) {
     t.ok("単独の行の詳細が開いたまま", isOpen(after.calls("c1")));
     t.ok("まとまりの中の行の詳細が開いたまま", isOpen(after.calls("c3")));
     t.ok("まとまりが全部開いたまま（見出しの aria-expanded も）", after.bundle.expanded && after.bundle.head.getAttribute("aria-expanded") === "true"
-      && after.bundle.el.querySelectorAll(".hi").every((w) => !w.classList.contains("hid")));
+      && Array.from(after.bundle.el.querySelectorAll(".hi")).every((w) => !w.classList.contains("hid")));
     t.ok("長文の畳みが開いたまま", after.request.fold.isOpen());
     t.ok("開けていない所は閉じたまま", !isOpen(after.calls("c2")) && !isOpen(after.calls("c4")) && !isOpen(after.calls("c5")));
   }
@@ -69,7 +69,7 @@ export default async function (t) {
     before.bundle.step(1);
     const after = thread();
     restoreViewState(after.th, captureViewState(before.th));
-    const shown = after.bundle.el.querySelectorAll(".hi").filter((w) => !w.classList.contains("hid")).length;
+    const shown = Array.from(after.bundle.el.querySelectorAll(".hi")).filter((w) => !w.classList.contains("hid")).length;
     t.ok("1 件だけ遡った範囲が戻る（k=1・開いた行は 1 件）", after.bundle.k === 1 && !after.bundle.expanded && shown === 1, `k=${after.bundle.k} shown=${shown}`);
   }
 
@@ -100,18 +100,18 @@ export default async function (t) {
     // 同じ位置のツールでも、ツールの id が違えば別の行
     for (const card of other.th.querySelectorAll(".tc")) card.dataset.id = `x-${card.dataset.id}`;
     restoreViewState(other.th, captureViewState(before.th));
-    t.ok("ツールの id が違う行へは持ち越さない", other.th.querySelectorAll(".tc").every((c) => !isOpen(c)));
+    t.ok("ツールの id が違う行へは持ち越さない", Array.from(other.th.querySelectorAll(".tc")).every((c) => !isOpen(c)));
   }
 
   // ---- 入れ子の詳細（入力・出力の JSON の折りたたみ）は、ツール行ごとに数える
   {
     const before = thread();
-    const json = before.calls("c2").querySelectorAll("details").find((d) => d.classList.contains("tc-json"));
+    const json = Array.from(before.calls("c2").querySelectorAll("details")).find((d) => d.classList.contains("tc-json"));
     json.open = true;
     const after = thread();
     restoreViewState(after.th, captureViewState(before.th));
-    const restored = after.calls("c2").querySelectorAll("details").find((d) => d.classList.contains("tc-json"));
-    const other = after.calls("c3").querySelectorAll("details").find((d) => d.classList.contains("tc-json"));
+    const restored = Array.from(after.calls("c2").querySelectorAll("details")).find((d) => d.classList.contains("tc-json"));
+    const other = Array.from(after.calls("c3").querySelectorAll("details")).find((d) => d.classList.contains("tc-json"));
     t.ok("開いた「入力・出力（JSON）」は同じ行の分だけ戻る", restored.hasAttribute("open") && !other.hasAttribute("open"));
   }
 
@@ -120,6 +120,6 @@ export default async function (t) {
     const fresh = thread();
     restoreViewState(fresh.th, new Map());
     restoreViewState(null, new Map([["x", true]]));
-    t.ok("空の控え・筋なしでも落ちず、何も開かない", captureViewState(null).size === 0 && fresh.th.querySelectorAll(".tc").every((c) => !isOpen(c)));
+    t.ok("空の控え・筋なしでも落ちず、何も開かない", captureViewState(null).size === 0 && Array.from(fresh.th.querySelectorAll(".tc")).every((c) => !isOpen(c)));
   }
-}
+});

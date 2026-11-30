@@ -353,7 +353,7 @@ function fact(label, value) {
 }
 
 /** 候補 1 つ（使った・飛ばした）。n は試した順 */
-function candidateCard({ n, backend, model, used, skipped, account, accountLabel, endpoint = null, endpointLabel = null, windows, usageAt, effort = null }, { names, logo }) {
+function candidateData({ n, backend, model, used, skipped, account, accountLabel, endpoint = null, endpointLabel = null, windows, usageAt, effort = null }, names) {
   const modelAccount = account ?? (skipped ? splitCandidate(skipped.candidate).account : undefined) ?? '';
   const where = endpoint ? [endpointLabel || endpoint] : account !== undefined ? [accountName({ account, accountLabel })] : [];
   const name = [(endpoint ? model : names.model(backend, model, modelAccount)) || model, ...where].filter(Boolean).join(t('routing.line.join'));
@@ -370,8 +370,7 @@ function candidateCard({ n, backend, model, used, skipped, account, accountLabel
   // 取得時刻は上の「使用量の取得」と違うときだけ（古くて飛ばした候補など）
   if (skipped?.checkedAt && skipped.checkedAt !== usageAt) notes.push(`${t('routing.detail.usageAt')} ${fmt.dateTime(skipped.checkedAt)}`);
   return { index: n, used, name, state, notes,
-    icon: endpoint ? el('span', 'row-be compat-mark', '◇') : logo(backend),
-    usage: windows?.length ? usageRows(windows) : undefined };
+    backend, endpoint, windows };
 
 }
 
@@ -380,40 +379,57 @@ function candidateCard({ n, backend, model, used, skipped, account, accountLabel
  * opts: { names, logo(backend), onRetry?(root), compaction? } onRetry が無ければ「別の候補でやり直す」を出さない。
  * compaction は子の自動圧縮の閾値と内訳（compactionLine）。無ければ出さない
  */
-export function routingDetail(routing, { names = defaultNames, logo = () => el('span'), onRetry = null, compaction = null, showCandidates } = {}) {
-  const root = el('div', 'rt-detail');
-  root.setAttribute('role', 'group');
-  root.setAttribute('aria-label', t('routing.detail.label'));
-  const facts = el('dl', 'rt-facts');
+const routeFact = (label, value) => ({ label, value });
+
+export function routingFacts(routing, { names = defaultNames, compaction = null } = {}) {
+  const facts = [];
   const yes = yesSignals(routing);
-  facts.append(fact(t('routing.detail.kind'), kindText(routing.kind, routing.kindName)));
-  if (routing.fallback !== 'same_level') facts.append(fact(t('routing.detail.difficulty'), difficultyText(routing.difficulty)));
-  facts.append(fact(t('routing.detail.tier'), tierLine(routing)), fact(t('routing.detail.judge'), judgeLine(routing)));
-  if (routing.fallback !== 'same_level') facts.append(fact(t('routing.detail.signals'), yes.length ? fmt.list(yes) : t('routing.detail.noSignals')));
+  facts.push(routeFact(t('routing.detail.kind'), kindText(routing.kind, routing.kindName)));
+  if (routing.fallback !== 'same_level') facts.push(routeFact(t('routing.detail.difficulty'), difficultyText(routing.difficulty)));
+  facts.push(routeFact(t('routing.detail.tier'), tierLine(routing)), routeFact(t('routing.detail.judge'), judgeLine(routing)));
+  if (routing.fallback !== 'same_level') facts.push(routeFact(t('routing.detail.signals'), yes.length ? fmt.list(yes) : t('routing.detail.noSignals')));
   const effort = effortLine(routing);
-  if (effort) facts.append(fact(t('routing.detail.effort'), effort));
+  if (effort) facts.push(routeFact(t('routing.detail.effort'), effort));
   const threshold = compactionLine(compaction);
-  if (threshold) facts.append(fact(t('routing.detail.compaction'), threshold));
-  if (routing.usageAt) facts.append(fact(t('routing.detail.usageAt'), fmt.dateTime(routing.usageAt)));
-  root.append(facts);
-  const list = el('div', 'rt-cands');
+  if (threshold) facts.push(routeFact(t('routing.detail.compaction'), threshold));
+  if (routing.usageAt) facts.push(routeFact(t('routing.detail.usageAt'), fmt.dateTime(routing.usageAt)));
   const candidates = [];
   let n = 0;
   for (const s of routing.skipped ?? []) {
     const { backend, model, endpoint } = splitCandidate(s.candidate);
-    candidates.push(candidateCard({ n: ++n, backend, model, used: false, skipped: s, account: endpoint ? undefined : s.account, accountLabel: s.accountLabel,
+    candidates.push(candidateData({ n: ++n, backend, model, used: false, skipped: s, account: endpoint ? undefined : s.account, accountLabel: s.accountLabel,
       endpoint: endpoint ?? s.endpoint ?? null, endpointLabel: s.endpointLabel ?? null,
-      usageAt: routing.usageAt, windows: s.windows ?? (s.window && percent(s.window.usedPercent) != null ? [s.window] : []) }, { names, logo }));
+      usageAt: routing.usageAt, windows: s.windows ?? (s.window && percent(s.window.usedPercent) != null ? [s.window] : []) }, names));
   }
   const target = routing.target;
-  if (target) candidates.push(candidateCard({ n: ++n, backend: target.backend, model: target.model, used: true,
+  if (target) candidates.push(candidateData({ n: ++n, backend: target.backend, model: target.model, used: true,
     account: !target.endpoint && (target.accountLabel || target.account) ? target.account : undefined, accountLabel: target.accountLabel,
     endpoint: target.endpoint ?? null, endpointLabel: target.endpointLabel ?? null,
-    windows: routing.targetWindows ?? [], effort: target.effort ?? null }, { names, logo }));
+    windows: routing.targetWindows ?? [], effort: target.effort ?? null }, names));
+  return { facts, candidates };
+}
+
+export function routingDetail(routing, { names, logo = () => el('span'), onRetry, compaction, showCandidates } = {}) {
+  const { facts, candidates } = routingFacts(routing, { names, compaction });
+  const root = routeDetail(facts);
+  const list = el('div', 'rt-cands');
   root.append(list);
-  if (candidates.length) showCandidates?.(list, candidates);
-  // やり直したタスク（client.mjs の paintRetried が中身を入れる）
+  if (candidates.length) showCandidates?.(list, candidates.map(({ backend, endpoint, windows, ...item }) => ({
+    ...item,
+    icon: endpoint ? el('span', 'row-be compat-mark', '◇') : logo(backend),
+    usage: windows?.length ? usageRows(windows) : undefined,
+  })));
   appendRetry(root, onRetry);
+  return root;
+}
+
+function routeDetail(rows) {
+  const root = el('div', 'rt-detail');
+  root.setAttribute('role', 'group');
+  root.setAttribute('aria-label', t('routing.detail.label'));
+  const facts = el('dl', 'rt-facts');
+  facts.append(...rows.map(({ label, value }) => fact(label, value)));
+  root.append(facts);
   return root;
 }
 
@@ -431,21 +447,22 @@ function appendRetry(root, onRetry) {
  * 難しさを決めたモデル・候補は出さない。やり直しは自動と同じ操作。mode は表示名、cwd は子の作業場所（分からなければ出さない）、
  * compaction は子の自動圧縮の閾値と内訳（compactionLine。無ければ出さない）
  */
-export function pinnedDetail(routing, { names = defaultNames, mode = '', cwd = '', compaction = null, onRetry = null } = {}) {
-  const root = el('div', 'rt-detail');
-  root.setAttribute('role', 'group');
-  root.setAttribute('aria-label', t('routing.detail.label'));
-  const facts = el('dl', 'rt-facts');
+export function pinnedFacts(routing, { names = defaultNames, mode = '', cwd = '', compaction = null } = {}) {
+  const facts = [];
   const target = targetText(routing?.target, names);
-  facts.append(fact(t('routing.detail.kind'), kindText(routing?.kind)),
-    fact(t('routing.detail.target'), routing?.changed ? t('routing.detail.targetChanged', { target }) : routing?.mode === 'pinned' ? t('routing.detail.targetPinned', { target }) : target));
-  if (mode) facts.append(fact(t('routing.detail.mode'), mode));
+  facts.push(routeFact(t('routing.detail.kind'), kindText(routing?.kind)),
+    routeFact(t('routing.detail.target'), routing?.changed ? t('routing.detail.targetChanged', { target }) : routing?.mode === 'pinned' ? t('routing.detail.targetPinned', { target }) : target));
+  if (mode) facts.push(routeFact(t('routing.detail.mode'), mode));
   const effort = effortLine(routing);
-  if (effort) facts.append(fact(t('routing.detail.effort'), effort));
+  if (effort) facts.push(routeFact(t('routing.detail.effort'), effort));
   const threshold = compactionLine(compaction);
-  if (threshold) facts.append(fact(t('routing.detail.compaction'), threshold));
-  if (cwd) facts.append(fact(t('routing.detail.cwd'), cwd));
-  root.append(facts);
+  if (threshold) facts.push(routeFact(t('routing.detail.compaction'), threshold));
+  if (cwd) facts.push(routeFact(t('routing.detail.cwd'), cwd));
+  return { facts, candidates: [] };
+}
+
+export function pinnedDetail(routing, { onRetry, ...options } = {}) {
+  const root = routeDetail(pinnedFacts(routing, options).facts);
   appendRetry(root, onRetry);
   return root;
 }

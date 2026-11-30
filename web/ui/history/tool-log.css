@@ -1,3 +1,6 @@
+.tc-slot { display: contents; }
+.tc-when-pop.tc-when-visible { display: flex; }
+
 .tc-tabs.seg.shared-tablist button[aria-selected="true"] {
   background: var(--surface-paper);
   color: var(--ink);

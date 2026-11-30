@@ -2,7 +2,7 @@
 // 材料は bot の会話の履歴（loadSession）。スレッドの投稿は進捗の文と提示だけを持つので、そのターンの道具の呼び出しは会話から引く:
 //   ターンの投稿（turn.sessionId）の at から、同じ会話の次のターンの投稿の at までの間の AI の発言の toolCalls。
 // 走っているターンは履歴にまだ無いので、出来事（loadSession の live が返す stream.events）を stream-messages.mjs で畳んで後ろに足す。
-import { renderToolCall, applyToolResult, isPlyDelegateToolName } from '../render.mjs';
+import { renderToolCall, applyToolResult, isPlyDelegateToolName, showDelegateCard } from '../render.mjs';
 import { Bundle, splitToolCalls, markRunning } from '../tool-bundle.mjs';
 import { isComputerTool } from '../computer-use.mjs';
 import { streamMessages } from '../stream-messages.mjs';
@@ -82,7 +82,7 @@ export const signatureOf = (calls) => calls.map((c) => `${c.id ?? c.name}:${c.re
  * subagentTools は、その範囲の bot のエージェントが申告したサブエージェントのツール名（describeBackends の subagentTools。無ければ既定の一覧）
  * @returns {{ nodes: HTMLElement[], bundles: Bundle[] }}
  */
-export function toolNodes(calls, { running = false, link = null, subagentTools = null, projectTool } = {}) {
+export function toolNodes(calls, { running = false, link = null, delegateData, subagentTools = null, projectTool } = {}) {
   const names = subagentToolSet(subagentTools);
   // 委譲はまとまりの外に 1 件ずつ出す（client.mjs の toolNodes と同じ）
   const isBoundary = (name) => isPlyDelegateToolName(name) || names.has(name);
@@ -91,7 +91,10 @@ export function toolNodes(calls, { running = false, link = null, subagentTools =
     if (c.result) applyToolResult(card, c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result);
     // 経過は呼び出しが始まった時刻から数える（描き直すたびに 0 に戻らない）
     else if (running && i === calls.length - 1 && c.id) markRunning(card, toolStartedAt(c));
-    if (link && isBoundary(card.dataset.tool)) link(card, c);
+    if (isBoundary(card.dataset.tool)) {
+      if (delegateData || !link) showDelegateCard(card, c.result, delegateData?.(c));
+      else link(card, c);
+    }
     return card;
   });
   const nodes = [], bundles = [];

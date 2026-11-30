@@ -12,6 +12,10 @@ import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard
 import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
   ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
+import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
+import { DelegateDetails, DelegateOpen, DelegateStatus, type DelegateCardData } from './DelegateCard';
+import { Tabs } from '../components/Tabs';
+import { t } from './history-text';
 
 interface Placement {
   key: number;
@@ -32,10 +36,12 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   const users = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
   let key = 0;
+  let active = true;
   const render = (root: HistoryRoot, placements: Placement[]) => root.render(
     placements.map(({ key, target, content }) => createPortal(content, target, key)),
   );
   function mount(placements: Placement[]) {
+    if (!active) return;
     const root = makeRoot();
     batches.set(root, placements);
     flushSync(() => render(root, placements));
@@ -45,12 +51,14 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     }
   }
   function projector(target: HTMLElement) {
-    const root = makeRoot();
+    let root: HistoryRoot | undefined;
     const id = key++;
     return (content: ReactNode) => {
+      if (!active || (root && !batches.has(root))) return;
+      const mounted = root ??= makeRoot();
       const placements = [{ key: id, target, content }];
-      batches.set(root, placements);
-      flushSync(() => render(root, placements));
+      batches.set(mounted, placements);
+      flushSync(() => render(mounted, placements));
     };
   }
   function bind(target: HTMLElement, deferred: boolean) {
@@ -84,6 +92,52 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    isActive: () => active,
+    toolElapsed(target: HTMLElement) {
+      const paint = projector(target);
+      return (since: number | null, format: (ms: number) => string) =>
+        paint(since == null ? null : <ToolElapsed since={since} format={format} />);
+    },
+    fork(container: HTMLElement) {
+      return createHistoryBodies(container, makeRoot);
+    },
+    toolHeading(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof ToolHeading>) => paint(<ToolHeading {...props} />);
+    },
+    delegate(details: HTMLElement, action: HTMLElement, status: HTMLElement) {
+      const paintDetails = projector(details), paintAction = projector(action), paintStatus = projector(status);
+      return (data: DelegateCardData | null) => {
+        paintDetails(data && <DelegateDetails key={data.taskId} data={data} />);
+        paintAction(data && <DelegateOpen key={data.taskId} data={data} />);
+        paintStatus(data && <DelegateStatus outcome={data.outcome} />);
+      };
+    },
+    toolTiming(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (time: string | undefined, parts: string[]) => paint(<ToolTiming time={time} parts={parts} />);
+    },
+    toolStatus(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof ToolStatus>) => paint(<ToolStatus {...props} />);
+    },
+    toolTabs(target: HTMLElement, { main, input, label, icon, inputIcon, choose }: {
+      main: HTMLElement; input: HTMLElement; label: string;
+      icon: ComponentProps<typeof HistoryIcon>['paths']; inputIcon: ComponentProps<typeof HistoryIcon>['paths'];
+      choose: (id: 'main' | 'input') => void;
+    }, deferred: boolean) {
+      const paint = bind(target, deferred);
+      const items = [{ id: 'main', label: <><HistoryIcon paths={icon} />{label}</> },
+        { id: 'input', label: <><HistoryIcon paths={inputIcon} />{t('timeline.tool.tab.input')}</> }];
+      return (selected: 'main' | 'input') => paint(<Tabs label={t('timeline.tool.content')} items={items}
+        selected={selected} onSelect={id => choose(id === 'input' ? 'input' : 'main')} className="seg tc-tabs">
+        <div style={{ display: 'contents' }} ref={node => {
+          if (node && main.parentNode !== node) node.append(main, input);
+          main.classList.toggle('on', selected === 'main');
+          input.classList.toggle('on', selected === 'input');
+        }} />
+      </Tabs>);
+    },
     observe(container: HTMLElement) {
       observer.observe(container, { childList: true, subtree: true });
     },
@@ -184,12 +238,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         target.scrollTop = follow ? target.scrollHeight : position;
       };
     },
-    toolInput(target: HTMLElement, input: Record<string, unknown>, outputSlot: HTMLElement, delegated: boolean, tabbed: boolean, deferred: boolean) {
-      const content = tabbed ? <ToolInput input={input} delegated={delegated} outputSlot={outputSlot} />
-        : <ToolInputJson input={input} outputSlot={outputSlot} />;
-      const placement = { target, key: key++, content };
-      if (deferred) pending.push(placement);
-      else mount([placement]);
+    toolInput(target: HTMLElement, outputSlot: HTMLElement, delegated: boolean, tabbed: boolean, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (input: Record<string, unknown>) => paint(tabbed ? <ToolInput input={input} delegated={delegated} outputSlot={outputSlot} />
+        : <ToolInputJson input={input} outputSlot={outputSlot} />);
     },
     toolResult(target: HTMLElement, text: string, partial: boolean, deferred: boolean) {
       const placement = { target, key: key++, content: <ToolResultContents text={text} partial={partial} /> };
@@ -204,14 +256,13 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       if (deferred) pending.push(placement);
       else mount([placement]);
     },
-    toolDetails(target: HTMLElement, detail: ComponentProps<typeof ToolInputDetails>['detail'], deferred: boolean) {
-      const placement = { target, key: key++, content: <ToolInputDetails detail={detail} /> };
-      if (deferred) pending.push(placement);
-      else mount([placement]);
+    toolDetails(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (detail: ComponentProps<typeof ToolInputDetails>['detail'] | null) => paint(detail && <ToolInputDetails detail={detail} />);
     },
-    toolLoad(target: HTMLElement) {
-      const paint = projector(target);
-      return (props: ComponentProps<typeof ToolLoadNote>) => paint(<ToolLoadNote {...props} />);
+    toolLoad(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof ToolLoadNote> | null) => paint(props && <ToolLoadNote {...props} />);
     },
     toolFiles(target: HTMLElement, files: ComponentProps<typeof ToolResultFiles>['files'], deferred: boolean) {
       const placement = { target, key: key++, content: <ToolResultFiles files={files} /> };
@@ -279,6 +330,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       mount(placements);
     },
     dispose() {
+      if (!active) return;
+      active = false;
+      pending = [];
       observer.disconnect();
       for (const root of batches.keys()) root.unmount();
       batches.clear();

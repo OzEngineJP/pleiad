@@ -5,7 +5,7 @@ import { el } from "./dom.mjs";
 import { t, fmt } from "./i18n.mjs";
 import { renderAssistantMarkdown } from "./render.mjs";
 import { RunningTools } from "./running-tools.mjs";
-import { Bundle, bundleOf, clock } from "./tool-bundle.mjs";
+import { Bundle, bundleOf, clearToolStatus, clock } from "./tool-bundle.mjs";
 import { runMark, satMark } from "./arc.mjs";
 
 export const ACTIVITY_LABEL = {
@@ -335,7 +335,7 @@ export function createLiveTurn(hooks) {
     const turn = ensureTurnEl();
     if (bundle && bundle.el.parentNode === turn && bundle.kind === kind) return bundle;
     closeBundle();
-    bundle = new Bundle({ live: true, kind, since, ...(kind === "computer" ? { onStop: stopComputer } : {}) });
+    bundle = new Bundle({ live: true, kind, since, projectTool: hooks.projectTool, ...(kind === "computer" ? { onStop: stopComputer } : {}) });
     turn.append(bundle.el);
     return bundle;
   }
@@ -358,8 +358,7 @@ export function createLiveTurn(hooks) {
     for (const row of thread.querySelectorAll(".tc.tc-running, .tc.tc-waiting")) {
       row.restoreToolRow?.();
       row.classList.remove("tc-running", "tc-waiting");
-      const res = row.querySelector(".tc-res");
-      if (res) { res.paint = null; res.replaceChildren(); }
+      clearToolStatus(row);
       row.querySelector(".tc-appr")?.remove();
       row.querySelector(".tc-lockwait")?.remove();
       const shell = row.querySelector(".tc-details");

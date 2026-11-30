@@ -10,10 +10,11 @@ async page => {
     { text: 'Finished.' },
   ];
   await page.locator('#prompt').fill('steps:' + JSON.stringify({ steps }));
-  await page.locator('#prompt').press('Control+Enter');
-  await page.locator('.tc-at-end .tc-main').filter({ hasText: 'replay-running-tool' }).waitFor();
+  await page.locator('#send').click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.tc-at-end')].some(card => card.toolInput?.command === 'replay-running-tool'))
+    .catch(error => { throw new Error('The last tool did not start before reload', { cause: error }); });
   const before = await page.evaluate(() => {
-    const card = document.querySelector('.tc-at-end');
+    const card = [...document.querySelectorAll('.tc-at-end')].find(row => row.toolInput?.command === 'replay-running-tool');
     return { id: card.dataset.id, start: card.toolStarted };
   });
   await page.addInitScript(() => {
@@ -24,7 +25,8 @@ async page => {
   });
   await page.reload();
   await page.evaluate(() => { document.querySelector('#onboardingDialog')?.close(); return true; });
-  await page.waitForFunction(() => !document.querySelector('#prompt').readOnly && document.querySelectorAll('#thread .tc').length === 321);
+  await page.waitForFunction(() => document.querySelectorAll('#thread .tc').length === 321)
+    .catch(error => { throw new Error('The 321 tools were not restored after reload', { cause: error }); });
   await page.locator('.tc-at-end').waitFor();
   const after = await page.evaluate(() => {
     const card = document.querySelector('.tc-at-end');

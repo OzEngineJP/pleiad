@@ -1,5 +1,31 @@
 import { createThreadPresentation, mountConversation } from './generated/react.mjs';
+import { createConversationView } from './conversation-view.mjs';
 import { t, onLanguageChange } from './i18n.mjs';
+
+/** A main or child conversation owns its presentation and its event subscription. */
+export function mountHistoryView({ subscribe, hooks, ...options }) {
+  const view = createConversationView({ ...options, hooks: { ...hooks, mountHistoryBodies: createThreadPresentation } });
+  const currentSession = () => options.sessionId ?? hooks.currentSession();
+  let unsubscribe;
+  const dispose = view.dispose;
+  view.dispose = () => {
+    const release = unsubscribe;
+    unsubscribe = undefined;
+    try { release?.(); } finally { dispose(); }
+  };
+  try {
+    unsubscribe = subscribe?.(event => {
+      if (event && (!event.sessionId || event.sessionId === currentSession())) view.apply(event);
+    });
+  } catch (error) {
+    view.dispose();
+    throw error;
+  }
+  return view;
+}
+
+/** One Channels tool surface. Its owner releases it with dispose(). */
+export const mountChannelHistory = container => createThreadPresentation(container);
 
 /** @param {ReturnType<typeof import('./ui/data/ui-store.mjs').createUiStore>} store */
 export function startConversationPresentation(store, { thread, title, wait, header, subtitle, workDialog }, actions) {
