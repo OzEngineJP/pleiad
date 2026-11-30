@@ -3,6 +3,7 @@ import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Input, Textarea } from '../components/Input';
+import { isComposingKey } from '../../keyboard.mjs';
 
 type Labels = {
   title: string; cancel: string; save: string; tryRun: string;
@@ -16,6 +17,8 @@ type Actions = {
   save: () => void;
   tryRun: () => void;
   remove: () => void;
+  editName: () => void;
+  editPrompt: () => void;
 };
 
 export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: boolean, clockPath: string, closePath: string, actions: Actions) {
@@ -23,12 +26,20 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
   let form: HTMLFormElement | null = null;
   const fields = [
     ['name', labels.name, <Input id="rsName" className="fin" type="text" maxLength={80}
-      autoComplete="off" spellCheck={false} placeholder={labels.namePlaceholder} aria-label={labels.name} />],
+      autoComplete="off" spellCheck={false} placeholder={labels.namePlaceholder} aria-label={labels.name}
+      onInput={actions.editName} onKeyDown={event => {
+        if (isComposingKey(event.nativeEvent) && event.key === 'Enter') event.preventDefault();
+      }} />],
     ['state', labels.state],
     ['trigger', labels.trigger],
     ['who', labels.who],
     ['prompt', labels.prompt, <Textarea id="rsPrompt" className="fta" rows={3} maxLength={6000}
-      spellCheck={false} placeholder={labels.promptPlaceholder} aria-label={labels.prompt} />],
+      spellCheck={false} placeholder={labels.promptPlaceholder} aria-label={labels.prompt}
+      onInput={actions.editPrompt} onKeyDown={event => {
+        if (isComposingKey(event.nativeEvent) || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        actions.save();
+      }} />],
     ['mode', labels.mode],
     ['timeout', labels.timeout],
   ] as const;

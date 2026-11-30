@@ -96,8 +96,20 @@ try {
   await page.locator('#botView').waitFor();
   await page.waitForFunction(() => document.querySelector('#botName')?.value === 'Edited Navigation Bot'
     && document.querySelector('#botPersona')?.value === 'Edited bot persona');
+  const routine = await invoke('routines.create', {
+    name: 'Navigation routine', prompt: 'Review the channel', botId: bot.id,
+    channelId: bot.dmChannelId, trigger: { kind: 'daily', at: '09:00' }, paused: true,
+  });
+  const routineHash = '#pleiad/channels/routine/' + encodeURIComponent(routine.id);
+  await page.goto(rig.url + routineHash);
+  await page.locator('#routineSheet[open]').waitFor();
+  await page.waitForFunction(name => document.querySelector('#rsName')?.value === name, routine.name);
+  const routineHistory = await page.evaluate(() => history.length);
+  await page.reload();
+  await page.waitForFunction(name => document.querySelector('#rsName')?.value === name, routine.name);
+  assert.equal(await page.evaluate(() => history.length), routineHistory);
   assert.deepEqual(rig.pageErrors, []);
-  console.log('notification, one history entry, back, forward, reload, bot and direct conversation');
+  console.log('notification, one history entry, back, forward, reload, bot editing, direct conversation and routine');
 
   for (const name of process.argv.slice(2)) {
     assert.match(name, /^(channels|channels-composer|channels-failed-display|routine-sheet)\.cjs$/);

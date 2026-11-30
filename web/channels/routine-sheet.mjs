@@ -11,7 +11,6 @@
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { remoteInfo } from '../remote-badge.mjs';
-import { isComposingKey } from '../keyboard.mjs';
 import { runMark } from '../arc.mjs';
 import { backendLogo } from '../side.mjs';
 import { panel, renderMode, isDanger } from '../composer-controls.mjs';
@@ -145,6 +144,8 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
       else closeSheet();
     },
     cancel: closeSheet, save, tryRun, remove,
+    editName() { fName.fe.hidden = true; },
+    editPrompt() { fPrompt.fe.hidden = true; },
   });
   const { dialog: dlg, form } = surface;
   const find = selector => form.querySelector(selector);
@@ -737,10 +738,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     fWhen.fe.hidden = true;
     paintWhen();
   });
-  nameIn.addEventListener('keydown', (e) => { if (isComposingKey(e) && e.key === 'Enter') e.preventDefault(); });
-  nameIn.addEventListener('input', () => { fName.fe.hidden = true; });
-  promptIn.addEventListener('input', () => { fPrompt.fe.hidden = true; });
-  promptIn.addEventListener('keydown', (e) => { if (!isComposingKey(e) && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
 
   // ---- 初期表示
   nameIn.value = D.name;

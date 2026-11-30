@@ -90,6 +90,8 @@ export default async function (t) {
     && j(calls.at(-1)) === j(['channels', null, null]));
   t.ok('共通画面枠の経路を直接渡せる', j(channelAddressForPath(['channel', 'c/1', 't a'])) === j({ channelId: 'c/1', threadId: 't a' })
     && j(channelAddressForPath(['bot', 'b'])) === j({ botId: 'b' }) && channelAddressForPath(['routine', 'r', 'extra']) === null);
+  routed.go(channelAddressForPath(['routine', 'r2']));
+  t.ok('共通画面枠の経路を既存の移動口へ接続できる', j(calls.at(-1)) === j(['channels', { kind: 'routine', id: 'r2' }, null]));
   location.hash = '#pleiad/settings/setup';
   routed.note({ sessionId: 'behind-settings' });
   t.ok('共通画面枠の設定の経路を会話の状態変化で上書きしない', location.hash === '#pleiad/settings/setup' && entries.length === 1);

@@ -144,12 +144,12 @@ export function createViewAddress({ storage, openSession, openChannels, location
       if (!initialPending) return null;
       initialPending = false;
       const detail = toShowDetail(initialAddress);
-      if (!wanted && initialAddress === CHANNELS_ROOT) void openChannels(null, null);
-      else if (!wanted && detail && detail.id !== HOME && initialTab !== 'chats') void this.go(initialAddress);
+      if (!wanted && (initialAddress === CHANNELS_ROOT || detail && detail.id !== HOME && initialTab !== 'chats')) void this.go(initialAddress);
       return initialAddress;
     },
     /** 行き先へ開く。開けないもの（形がわからない）は何もしない */
     go(input) {
+      if (input === CHANNELS_ROOT) return openChannels(null, null);
       const a = toAddress(input);
       if (!a) return undefined;
       if (isSession(a)) return openSession(a);
@@ -161,7 +161,6 @@ export function createViewAddress({ storage, openSession, openChannels, location
       if (!address) return undefined;
       current = address;
       if (isBotView(address)) lastBot = address;
-      if (address === CHANNELS_ROOT) return openChannels(null, null);
       return this.go(address);
     },
     /** 見ている場所が替わった（開いた側が知らせる）。残す */
