@@ -299,6 +299,7 @@ export function mountConversationSideTools({
     };
     child = mount;
     revision++;
+    void browser?.unify.reissueSession(sessionId);
     return mount.dispose;
   }
 

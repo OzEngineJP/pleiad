@@ -217,6 +217,7 @@ export function createBrowserUnify(deps = {}) {
   const workingDirectory = deps.workingDirectory ?? (() => state.cwd ?? '');
   const lifetime = new AbortController();
   const unsubscribers = [];
+  const pendingReissue = new Set();
   const listen = (unsubscribe) => { if (typeof unsubscribe === 'function') unsubscribers.push(unsubscribe); };
   let style;
   // 待ちを見せ始めるまでと失敗とみなす上限（ms）。試験が短い値へ替えられる（ADR 0320）
@@ -866,6 +867,15 @@ export function createBrowserUnify(deps = {}) {
     if (badge && badge.element.parentElement !== root) overview.after(badge.element);
     paint();
   }
+  async function reissueSession(id) {
+    if (!pendingReissue.has(id) || (deps.canReissueSession && !deps.canReissueSession(id))) return;
+    pendingReissue.delete(id);
+    const list = pages.list(id).filter(tab => tab.local && ['file', 'dir', 'html', 'attachment', 'viz'].includes(tab.page?.kind));
+    if (!list.length) return;
+    if (!deps.sessionWatchOwnedByConversation) await operations.watchSession({ sessionId:id }).catch(() => {});
+    if (lifetime.signal.aborted) return;
+    for (const tab of list) pages.reissue(tab).catch(failed);
+  }
   /** ファイルのページの頼み。worktree（requestId がある）は結果をページへ返す。メニューの位置はページの点から映像の上の点へ直す */
   async function pageRequest({ sessionId, targetId, request }) {
     // 端末経由でもページの頼みは未信頼: iframe の message と同じ検査（種別・形・長さ・送信元の会話）を通す
@@ -886,6 +896,7 @@ export function createBrowserUnify(deps = {}) {
     dispose() {
       lifetime.abort();
       enabled = false;
+      pendingReissue.clear();
       for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
       clearTimeout(loadShowTimer); clearTimeout(loadCutTimer); loadTicket = null;
       for (const id of pages.sessionIds()) for (const tab of pages.list(id)) pages.close(tab);
@@ -978,6 +989,7 @@ export function createBrowserUnify(deps = {}) {
     /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（inapp-browser.md 32 行） */
     sessionChanged(id) {
       if (!enabled || typeof id !== 'string' || !id) return;
+      void reissueSession(id);
       const needTab = () => chrome()?.isOpen?.() === true && !allTabs(id).length && !windowsTbl?.has?.(id);
       // watchSession の返事を待ってからもう一度確かめる（先に tab:info の棚が届くことがある）
       const follow = needTab();
@@ -995,6 +1007,7 @@ export function createBrowserUnify(deps = {}) {
     },
     /** 会話の一覧（上の列の題・子の窓）が変わった。描き直す */
     conversationsChanged() { if (enabled) paint(); },
+    reissueSession,
     /** タブの列のタブを一瞬光らせる（もう開いていたファイル） */
     flashTab(tab, sessionId) {
       if (sessionId !== session()) return;
@@ -1035,14 +1048,8 @@ export function createBrowserUnify(deps = {}) {
           // つなぎ直し（サーバーの入れ替え）で、ファイル・フォルダー・HTML・可視化のページの見張りと鍵を取り直す（P6）。
           // 先に watchSession を送り直す（こちらの接続が見ている会話と分かってから pageOpen を投げる。貼り直したばかりの線では登録がまだ無い）
           if (event?.type === 'reconnected') void (async () => {
-            for (const id of pages.sessionIds()) {
-              if (deps.canReissueSession && !deps.canReissueSession(id)) continue;
-              const list = pages.list(id).filter(tab => tab.local && ['file', 'dir', 'html', 'attachment', 'viz'].includes(tab.page?.kind));
-              if (!list.length) continue;
-              if (!deps.sessionWatchOwnedByConversation) await operations.watchSession({ sessionId:id }).catch(() => {});
-              if (lifetime.signal.aborted) return;
-              for (const tab of list) pages.reissue(tab).catch(failed);
-            }
+            for (const id of pages.sessionIds()) pendingReissue.add(id);
+            for (const id of [...pendingReissue]) await reissueSession(id);
           })();
           // 読み込み線: 選んだタブの最初のフレームが届いたら下ろす（映像の状態が先に替わっても、絵が古いまま線を下ろさない）
           if (event?.type === 'state' && loadTicket?.follow && loadTicket.sessionId === session()) {
