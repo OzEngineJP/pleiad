@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
 import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
+import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
@@ -42,6 +43,21 @@ test('opens hidden Git lines and reports a failed diff', () => {
   view.rerender(<GitDiffContent diff={diff} failed />);
   expect(screen.queryByText('new')).toBeNull();
   expect(screen.getByRole('alert')).toBeTruthy();
+});
+
+test('the Git toolbar keeps navigation and fixed wrapping consistent with the active view', () => {
+  const onAction = vi.fn();
+  const props = { file: { name: 'a.js', directory: 'src', type: 'JS', state: 'M', stateTitle: 'Modified', added: 1, removed: 0 },
+    index: 0, total: 2, currentChange: -1, narrow: false, wide: true, onAction };
+  const view = render(<GitDiffView {...props} mode="side" wrap />);
+  fireEvent.click(screen.getByRole('button', { name: 'git.prevFile' }));
+  fireEvent.click(screen.getByRole('button', { name: 'git.wrap' }));
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'git.nextFile' }));
+  expect(onAction).toHaveBeenLastCalledWith('nf');
+  view.rerender(<GitDiffView {...props} mode="inline" />);
+  fireEvent.click(screen.getByRole('button', { name: 'git.wrap' }));
+  expect(onAction).toHaveBeenLastCalledWith('wrap');
 });
 
 test('the enlarged image exposes the existing file actions', async () => {

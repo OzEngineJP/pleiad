@@ -10,6 +10,7 @@ import { createMessageOverlays as configureMessageOverlays } from './components/
 import type { ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { GitDiffContent } from './side-tools/GitDiffContent';
+import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
 import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightbox';
 import { WorktreeActions, type WorktreeActionsProps } from './side-tools/WorktreeActions';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
@@ -63,6 +64,9 @@ export const mountFilePreviewContent = (container: HTMLElement, props: Parameter
 
 export const mountGitDiffContent = (container: HTMLElement, props: Parameters<typeof GitDiffContent>[0]) =>
   mountContent(container, GitDiffContent, props);
+
+export const mountGitDiffView = (container: HTMLElement, props: GitDiffViewProps) =>
+  mountContent(container, GitDiffView, props, true);
 
 export const mountWorktreeActions = (container: HTMLElement, props: WorktreeActionsProps) =>
   mountContent(container, WorktreeActions, props);

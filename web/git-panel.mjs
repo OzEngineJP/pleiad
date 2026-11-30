@@ -6,8 +6,8 @@
 // 右パネルの枠は web/file-preview.mjs の openPanel（頭の再読み込み・広げる・閉じる、道具の列にタブ）。ここは中身だけを作る。
 // 文字列に埋めるモデル・利用者由来の値は esc を通す。
 import { t, fmt } from './i18n.mjs';
-import { branchIcon, jumpIcon, chevRightIcon, backIcon, folderIcon, moreIcon, archiveIcon } from './icons.mjs';
-import { refreshIcon, chatIcon, listIcon, treeIcon, upIcon, downIcon, prevChangeIcon, nextChangeIcon, inlineIcon, sideIcon, wrapIcon, tagIcon, cloudIcon, diffIcon, graphTabIcon, worktreeTabIcon } from './git-icons.mjs';
+import { branchIcon, jumpIcon, chevRightIcon, folderIcon, moreIcon, archiveIcon } from './icons.mjs';
+import { refreshIcon, chatIcon, listIcon, treeIcon, tagIcon, cloudIcon, diffIcon, graphTabIcon, worktreeTabIcon } from './git-icons.mjs';
 import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
 import { createPrsRow } from './git-prs.mjs';
@@ -412,29 +412,22 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     if (note) mode = 'inline';
     // 左右は常に折り返す（折り返さないと各列が最長の行の幅になり、横にはみ出して見比べられない）
     const wrap = mode === 'side' ? true : narrow ? prefs.wrapNarrow : prefs.wrap;
-    const btn = (a, icon, label, extra = '') => `<button class="btn btn-icon sm${extra}" type="button" data-da="${a}" aria-label="${esc(label)}" title="${esc(label)}">${icon}</button>`;
-    const dis = (cond) => (cond ? ' aria-disabled="true"' : '');
-    const view = frag(`<div class="gp-view dv" tabindex="-1"><div class="dv-top"><div class="dvh">
-        ${btn('back', backIcon, t('git.diffBackTo'))}
-        <span class="ft" aria-hidden="true">${esc(ftOf(f.path))}</span><span class="nm">${esc(nm)}</span><span class="dir">${esc(f.orig ? `${f.orig} → ${dir}` : dir)}</span>
-        <span class="cn">${countsHTML(f)}</span><span class="st ${f.state}" title="${esc(stateTitle(f))}">${f.state}</span>${btn('use', chatIcon, t('git.useDiff'))}</div>
-      <div class="dvt" role="toolbar" aria-label="${esc(t('git.diffTools'))}">
-        <span class="grp2"><button class="btn btn-icon sm" type="button" data-da="pf" aria-label="${esc(t('git.prevFile'))}" title="${esc(t('git.prevFile'))} (Alt+↑)"${dis(d.index === 0)}>${upIcon}</button><button class="btn btn-icon sm" type="button" data-da="nf" aria-label="${esc(t('git.nextFile'))}" title="${esc(t('git.nextFile'))} (Alt+↓)"${dis(d.index === d.list.length - 1)}>${downIcon}</button><span class="pos">${esc(t('git.filePos', { n: d.index + 1, total: d.list.length }))}</span></span>
-        <span class="grp2"><button class="btn btn-icon sm" type="button" data-da="pc" aria-label="${esc(t('git.prevChange'))}" title="${esc(t('git.prevChange'))} (Shift+Alt+F5)">${prevChangeIcon}</button><button class="btn btn-icon sm" type="button" data-da="nc" aria-label="${esc(t('git.nextChange'))}" title="${esc(t('git.nextChange'))} (Alt+F5)">${nextChangeIcon}</button><span class="pos" data-pos>${esc(t('git.changePos', { n: d.nChanges ? Math.max(d.cur, 0) + 1 : 0, total: d.nChanges }))}</span></span>
-        <span class="grow"></span>
-        ${narrow ? '' : `<span class="seg" role="group" aria-label="${esc(t('git.diffForm'))}"><button type="button" data-da="inline" aria-pressed="${mode === 'inline'}">${esc(t('git.inline'))}</button><button type="button" data-da="side" aria-pressed="${mode === 'side'}"${wide ? '' : ' aria-disabled="true"'} title="${esc(wide ? t('git.sideTitle') : t('git.sideNeedsWide'))}">${esc(t('git.side'))}</button></span>`}
-        <button class="btn btn-icon sm" type="button" data-da="wrap" aria-pressed="${wrap}"${mode === 'side' ? ' aria-disabled="true"' : ''} aria-label="${esc(t('git.wrap'))}" title="${esc(mode === 'side' ? t('git.wrapFixed') : t('git.wrap'))}">${wrapIcon}</button></div></div><div class="gp-diff-content"></div></div>`);
-    const container = view.querySelector('.gp-diff-content');
-    void import('./generated/react.mjs').then(({ mountGitDiffContent }) => {
-      if (!container.isConnected || st.diff !== d || !isOpen()) return;
-      diffContent = mountGitDiffContent(container, {
+    const view = document.createElement('div');
+    view.className = 'gp-view dv'; view.tabIndex = -1;
+    void import('./generated/react.mjs').then(({ mountGitDiffView }) => {
+      if (!view.isConnected || st.diff !== d || !isOpen()) return;
+      const props = {
+        file: { name: nm, directory: f.orig ? `${f.orig} → ${dir}` : dir, type: ftOf(f.path), state: stateOfFile(f.state),
+          stateTitle: stateTitle(f), added: f.binary ? 0 : num(f.add), removed: f.binary ? 0 : num(f.del) },
+        index: d.index, total: d.list.length, currentChange: d.cur, narrow, wide, onAction: onDiffAction,
         diff: data, failed: d.failed.has(d.index), mode, wrap, note, open: d.open, translate: t,
         onExpand: gap => { d.open.add(gap); paint({ keepScroll: true }); },
-        onChanges: changes => {
-          d.nChanges = changes;
-          view.querySelector('[data-pos]').textContent = t('git.changePos', { n: changes ? Math.max(d.cur, 0) + 1 : 0, total: changes });
-        },
-      });
+        onChanges: changes => { d.nChanges = changes; },
+      };
+      const mounted = mountGitDiffView(view, props);
+      diffContent = { dispose: mounted.dispose, updatePosition: () => mounted.update({ ...props, currentChange: d.cur }) };
+      if (document.activeElement === view && d.focusAction) view.querySelector(`[data-da="${d.focusAction}"]`)?.focus();
+      d.focusAction = null;
     });
     return view;
   }
@@ -464,31 +457,36 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   }
   function goFile(step) {
     const d = st.diff; const j = d.index + step; if (j < 0 || j >= d.list.length) return;
-    d.index = j; d.open = new Set(); d.cur = -1; paint(); loadDiffAt(j); root.querySelector('.dv')?.focus({ preventScroll: true });
+    d.index = j; d.open = new Set(); d.cur = -1; d.nChanges = 0; paint(); loadDiffAt(j); root.querySelector('.dv')?.focus({ preventScroll: true });
   }
   function goChange(step) {
     const d = st.diff; if (!d.nChanges) return;
     d.cur = d.cur < 0 ? (step > 0 ? 0 : d.nChanges - 1) : (d.cur + step + d.nChanges) % d.nChanges;
     const row = root.querySelector(`[data-ch="${d.cur}"]`);
-    const pos = root.querySelector('[data-pos]'); if (pos) pos.textContent = t('git.changePos', { n: d.cur + 1, total: d.nChanges });
+    diffContent?.updatePosition();
     row?.scrollIntoView({ block: 'center', behavior: reduced() ? 'auto' : 'smooth' });
     if (row) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
   }
 
   // ---------------------------------------------------------------- 入力
-  function onClick(e) {
-    const da = e.target.closest('[data-da]');
-    if (da && st.diff) {
-      if (da.getAttribute('aria-disabled') === 'true') return;
-      const a = da.dataset.da;
-      if (a === 'back') closeDiff();
-      else if (a === 'use') { use(t('git.useFile', { path: st.diff.list[st.diff.index].path })); setNote(t('git.used')); }
-      else if (a === 'pf') goFile(-1); else if (a === 'nf') goFile(1);
-      else if (a === 'pc') goChange(-1); else if (a === 'nc') goChange(1);
-      else if (a === 'inline' || a === 'side') { prefs.mode = a; savePrefs(); paint({ keepScroll: true }); root.querySelector(`[data-da="${a}"]`)?.focus(); }
-      else if (a === 'wrap') { if (root.querySelector('.dx.side')) return; if (matchMedia('(max-width:760px)').matches) prefs.wrapNarrow = !prefs.wrapNarrow; else prefs.wrap = !prefs.wrap; savePrefs(); paint({ keepScroll: true }); root.querySelector('[data-da="wrap"]')?.focus(); }
-      return;
+  function onDiffAction(action) {
+    const d = st.diff;
+    if (!d) return;
+    if (action === 'back') closeDiff();
+    else if (action === 'use') { use(t('git.useFile', { path: d.list[d.index].path })); setNote(t('git.used')); }
+    else if (action === 'pf') goFile(-1);
+    else if (action === 'nf') goFile(1);
+    else if (action === 'pc') goChange(-1);
+    else if (action === 'nc') goChange(1);
+    else {
+      if (action !== 'wrap') prefs.mode = action;
+      else if (matchMedia('(max-width:760px)').matches) prefs.wrapNarrow = !prefs.wrapNarrow;
+      else prefs.wrap = !prefs.wrap;
+      d.focusAction = action;
+      savePrefs(); paint({ keepScroll: true }); root.querySelector('.dv')?.focus({ preventScroll: true });
     }
+  }
+  function onClick(e) {
     const crow = e.target.closest('.cg-row');
     if (crow) { toggleBox(crow.dataset.k); crow.focus({ preventScroll: true }); return; }
     if (e.target.closest('[data-more]')) { loadMoreHistory(); return; }
