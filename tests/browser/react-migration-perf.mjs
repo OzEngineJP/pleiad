@@ -129,10 +129,11 @@ try {
           window.perfResult = new Promise(resolve => {
             const times = {};
             function frame() {
-              for (const [label, { selector, editable, content }] of Object.entries(checks)) {
+              for (const [label, { selector, editable, empty, content }] of Object.entries(checks)) {
                 const node = document.querySelector(selector);
                 if (times[label] === undefined && node?.getClientRects().length &&
                     (!editable || (!node.readOnly && !node.disabled && !node.closest('[inert]'))) &&
+                    (!empty || (node.value ?? node.textContent).trim() === '') &&
                     (!content || node.textContent.includes(content))) {
                   const at = performance.now();
                   times[label] = at - start;
@@ -215,7 +216,7 @@ try {
       countWrites = true;
       const create = page.locator('#newSession');
       await create.evaluate(node => {
-        window.perfWatch('createSession', { editable: { selector: '#prompt', editable: true } });
+        window.perfWatch('createSession', { first: { selector: '#prompt:focus', editable: true, empty: true } });
         node.click();
       });
       await collect('createSession');
@@ -228,7 +229,7 @@ try {
       const prompt = 'echo:stage 3b fixture';
       await page.locator('#prompt').fill(prompt);
       await page.locator('#send').evaluate((node, content) => {
-        window.perfWatch('sendMessage', { bubble: { selector: '#thread', content } });
+        window.perfWatch('sendMessage', { first: { selector: '#thread', content } });
         node.click();
       }, prompt);
       await collect('sendMessage');
