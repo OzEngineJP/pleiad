@@ -205,6 +205,12 @@ export const setChromeHandoverAgentName = fn => { if (typeof fn === 'function') 
 let currentSession = () => null;
 export const setChromeClosedSession = fn => { if (typeof fn === 'function') currentSession = fn; };
 
+export function closedChromeShot(path, owner = currentSession()) {
+  if (typeof path !== 'string' || !path) return undefined;
+  return `/local-file?path=${encodeURIComponent(path)}${owner ? `&sessionId=${encodeURIComponent(owner)}` : ''}`;
+}
+
+
 const handIcon = () => {
   const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
   svg.append(svgEl('path', { d: 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-5l-2 3-2-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z' }));
@@ -229,8 +235,7 @@ export function renderChromeClosedLine(ev) {
   box.append(row);
   if (typeof ev?.path === 'string' && ev.path) {
     const shot = el('img', 'cc-closed-shot');
-    const owner = currentSession();
-    shot.src = `/local-file?path=${encodeURIComponent(ev.path)}${owner ? `&sessionId=${encodeURIComponent(owner)}` : ''}`;
+    shot.src = closedChromeShot(ev.path);
     shot.alt = t('chromeControl.closed.image');
     shot.loading = 'lazy';
     shot.dataset.filePath = ev.path;

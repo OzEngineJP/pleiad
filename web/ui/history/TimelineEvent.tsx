@@ -10,6 +10,9 @@ import { t } from './history-text';
 type WorktreeNote = { id?: string; conflicts?: string[]; count?: number };
 type Download = { name?: string; state?: string; path?: string; size?: number };
 type SettingsChange = { live?: boolean; changes?: { field: string; from: string; to: string }[] };
+type SettingsPresentation = {
+  parts: ReturnType<typeof settingsTraceParts>; handoff?: ReturnType<typeof settingsTraceHandoff>;
+};
 
 export type TimelineEventData =
   | { kind: 'git' }
@@ -20,21 +23,24 @@ export type TimelineEventData =
   | { kind: 'chromeDownload'; chromeDownload?: Download }
   | { kind: 'settingsChange'; settingsChange?: SettingsChange; at?: string };
 
-function SettingsChangeLine({ change, at, logo }: { change: SettingsChange; at?: string; logo?: (id: string) => ReactNode }) {
+function SettingsChangeLine({ change, at, logo, contentsOnly, presentation }: {
+  change: SettingsChange; at?: string; logo?: (id: string) => ReactNode; contentsOnly?: boolean; presentation?: SettingsPresentation;
+}) {
   const agent = change.changes?.find(item => item?.field === 'backend');
-  const text = <span className="st-line-t">{settingsTraceParts(change).map((part, index) =>
+  const text = <span className="st-line-t">{(presentation?.parts ?? settingsTraceParts(change)).map((part, index) =>
     typeof part === 'string' ? part : <b key={index} className="st-v">{part.logo && logo?.(part.logo)}{part.value}</b>
   )}</span>;
   const time = <span className="st-line-time">{toolTimeShort(localTime(at))}</span>;
-  if (!agent) return <div className="st-line">{text}{time}</div>;
-  return <details className="st-line st-line-more">
+  if (!agent) return contentsOnly ? <>{text}{time}</> : <div className="st-line">{text}{time}</div>;
+  const content = <>
     <summary className="st-line-sum"><span className="st-line-chev" aria-hidden="true">
       <svg className="tc-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 7.5 6 4 9.5" /></svg>
     </span>{text}{time}</summary>
-    <dl className="st-line-dl">{settingsTraceHandoff(agent).map(([label, value], index) =>
+    <dl className="st-line-dl">{(presentation?.handoff ?? settingsTraceHandoff(agent)).map(([label, value], index) =>
       <Fragment key={index}><dt>{label}</dt><dd>{value}</dd></Fragment>
     )}</dl>
-  </details>;
+  </>;
+  return contentsOnly ? content : <details className="st-line st-line-more">{content}</details>;
 }
 
 function DownloadLine({ download, openFile }: { download: Download; openFile?: (path: string) => void }) {
@@ -66,19 +72,20 @@ export function ChromeActivityContents({ event, openFile }: { event: ChromeActiv
   </span><span className="cc-line-t">{t('chromeControl.handover', { duration: durationText(event.chromeHandover?.seconds) })}</span></>;
 }
 
-export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, agent, screenshotUrl, openFile, logo }: {
+export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, agent, screenshotUrl, openFile, logo, contentsOnly, presentation }: {
   event: TimelineEventData; worktreeMode?: 'here' | 'backing' | 'back';
   changeWorktree?: (action: 'back' | 'again', note: WorktreeNote) => void;
-  agent?: string; screenshotUrl?: string; openFile?: (path: string) => void; logo?: (agent: string) => ReactNode;
+  agent?: string; screenshotUrl?: string; openFile?: (path: string) => void; logo?: (agent: string) => ReactNode; contentsOnly?: boolean;
+  presentation?: SettingsPresentation;
 }) {
   switch (event.kind) {
     case 'git':
       return <div hidden />;
     case 'worktree': {
       const note = event.worktree;
-      if (!note) return <div className="wt-line" />;
+      if (!note) return contentsOnly ? null : <div className="wt-line" />;
       const here = worktreeMode === 'here';
-      return <div className="wt-line" data-worktree-id={note.id ?? ''} data-mode={worktreeMode}>
+      const content = <>
         <span className="wt-ic" aria-hidden="true">
           <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="6.75" cy="5.4" r="2.4" /><circle cx="6.75" cy="18.6" r="2.4" /><circle cx="17.25" cy="8.1" r="2.4" />
@@ -88,22 +95,32 @@ export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, ag
         <Button className="btn btn-quiet" onClick={() => changeWorktree?.(here ? 'back' : 'again', note)}>
           {t(here ? 'worktree.back' : 'worktree.line.again')}
         </Button>
-      </div>;
+      </>;
+      return contentsOnly ? content : <div className="wt-line" data-worktree-id={note.id ?? ''} data-mode={worktreeMode}>{content}</div>;
     }
     case 'chromeHandover':
     case 'chromeProfile':
     case 'chromeDownload':
-      return <div className="cc-line"><ChromeActivityContents event={event} openFile={openFile} /></div>;
+      return contentsOnly ? <ChromeActivityContents event={event} openFile={openFile} />
+        : <div className="cc-line"><ChromeActivityContents event={event} openFile={openFile} /></div>;
     case 'chromeClosed': {
+      const content = <ChromeClosedContents event={event} agent={agent} screenshotUrl={screenshotUrl} openFile={openFile} />;
+      return contentsOnly ? content : <div className="cc-closed">{content}</div>;
+    }
+    case 'settingsChange':
+      return <SettingsChangeLine change={event.settingsChange ?? {}} at={event.at} logo={logo} contentsOnly={contentsOnly} presentation={presentation} />;
+  }
+}
+
+export function ChromeClosedContents({ event, agent, screenshotUrl, openFile }: {
+  event: Extract<TimelineEventData, { kind: 'chromeClosed' }>;
+  agent?: string; screenshotUrl?: string; openFile?: (path: string) => void;
+}) {
       const by = event.chromeClosed?.by;
       // i18n-dynamic: ui:chromeControl.closed.
       const label = t(`chromeControl.closed.${by === 'agent' || by === 'idle' ? by : 'human'}`, { name: agent || t('browser.agentFallback') });
-      return <div className="cc-closed"><div className="cc-line"><span className="cc-line-t">{label}</span></div>
+      return <><div className="cc-line"><span className="cc-line-t">{label}</span></div>
         {event.path && screenshotUrl && <img className="cc-closed-shot" src={screenshotUrl} alt={t('chromeControl.closed.image')}
           loading="lazy" data-file-path={event.path} onClick={() => openFile?.(event.path!)} />}
-      </div>;
-    }
-    case 'settingsChange':
-      return <SettingsChangeLine change={event.settingsChange ?? {}} at={event.at} logo={logo} />;
-  }
+      </>;
 }

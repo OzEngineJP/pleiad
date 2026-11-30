@@ -21,12 +21,11 @@ import { renderContextUsage } from '../../web/conversation-usage.mjs';
 import { el } from '../../web/dom.mjs';
 import { t } from '../../web/ui/history/history-text';
 import { paintAuthFailure } from '../../web/auth-expired.mjs';
-import { browserHandoffView } from '../../web/browser-handoff-card.mjs';
-import { chromeWaitView } from '../../web/chrome-wait-card.mjs';
+import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
+import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 import { renderAssistantMarkdown, renderPresent, renderToolCall } from '../../web/render.mjs';
 import { attachmentListItem, paintUserBody, userTools } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
-import { approvalTarget } from '../../web/approval-summary.mjs';
 import { cutFunction } from '../lib/cut-source.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
@@ -163,29 +162,21 @@ test('remote Chrome wait has the old body, disables skip offline and forwards sk
   expect(skip).toHaveBeenCalledTimes(1);
 });
 
-test('approval matches the old waiting and settled cards and opens by keyboard', async () => {
+test('approval sends edited input and opens the settled input by keyboard', () => {
   const decide = vi.fn();
-  const props = { title: 'Read file', tool: 'Read', input: { path: 'report' }, canAlways: true, decide };
-  const cmd = vi.fn().mockResolvedValue(undefined);
-  const foldSource = cutFunction(client, 'foldSettledCard');
-  const old = oldHistoryRenderer('permissionCard', {
-    activeBackendId: () => 'agent', capsOf: () => ({}), approvalEditor: () => () => ({}),
-    approvalTarget, historyActions: createHistoryActions(cmd), hhmm: () => '12:00', activity: { afterPermission: vi.fn() },
-    foldSettledCard: runInNewContext(`let foldSeq = 0;\n${foldSource}\nfoldSettledCard`, { el }), setTimeout, clearTimeout,
-  })({ ...props, id: 'permission', toolName: props.tool }) as HTMLElement;
+  const props = { title: 'Read file', tool: 'Read', input: { path: 'report' }, canAlways: true, decide, editableText: 'report' };
   const view = render(<PermissionCard {...props} />);
-  expect(view.container.firstChild).toEqual(old);
+  expect(view.container.querySelector('.card-head .tool')?.textContent).toBe('Read');
+  const editor = view.getByLabelText(t('chat.approval.editInput'));
+  fireEvent.change(editor, { target: { value: 'updated' } });
   fireEvent.click(view.getByRole('button', { name: t('chat.approval.always') }));
-  expect(decide).toHaveBeenCalledWith({ allow: true, always: true });
-  old.querySelector<HTMLButtonElement>('.card-actions button')!.click();
-  await waitFor(() => expect(old.querySelector('.done-body')).not.toBeNull());
-  expect(cmd).toHaveBeenCalledWith('resolvePermission', { id: 'permission', allow: true, always: true });
+  expect(decide).toHaveBeenCalledWith({ allow: true, always: true, editedInput: 'updated' });
+  fireEvent.click(view.getByRole('button', { name: t('chat.approval.deny') }));
+  expect(decide).toHaveBeenLastCalledWith({ allow: false, always: false });
   const settled = `${t('chat.approval.allowedAlways')} · 12:00`;
   view.rerender(<PermissionCard {...props} settled={settled} target="report" />);
-  delete old.querySelector<HTMLElement>('.card')!.dataset.sending;
-  old.querySelector('.done-body')!.id = view.container.querySelector('.done-body')!.id;
-  old.querySelector('.done-toggle')!.setAttribute('aria-controls', old.querySelector('.done-body')!.id);
-  expect(view.container.firstChild).toEqual(old);
+  expect(view.container.querySelector('.card-head .res')?.textContent).toBe(settled);
+  expect(view.container.querySelector('.card-head .sum')?.textContent).toBe('report');
   expect(view.container.querySelector('.done-body')?.hasAttribute('hidden')).toBe(true);
   fireEvent.keyDown(view.getByRole('button'), { key: 'Enter' });
   expect(view.container.querySelector('.done-body')?.hasAttribute('hidden')).toBe(false);
@@ -250,9 +241,8 @@ test('question sends selections and free text without losing multiple choices', 
   const questions = [
     { question: 'Choose', multiSelect: true, options: [{ label: 'One', value: 'one' }, { label: 'Two', value: 'two' }] },
   ];
-  const old = oldHistoryRenderer('questionCard')({ questions });
   const view = render(<QuestionCard answer={answer} questions={questions} />);
-  expect(view.container.firstChild).toEqual(old);
+  expect(view.getByRole('button', { name: t('chat.ask.answer') })).toHaveProperty('disabled', true);
   fireEvent.click(view.getByRole('button', { name: 'One' }));
   fireEvent.click(view.getByRole('button', { name: 'Two' }));
   fireEvent.change(view.getByPlaceholderText(t('chat.ask.other')), { target: { value: 'Extra' } });

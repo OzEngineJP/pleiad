@@ -40,11 +40,20 @@ function ConnectQuestion({ question, explain }: { question: string; explain: str
   </div>;
 }
 
-export function BrowserHandoffCard({ handoff: h, agent, status, busy, copied, settled, remote, canOpenScreen, details, choose, copy }: {
+type BrowserHandoffProps = {
   handoff: BrowserHandoff; agent?: string; status?: CardStatus; busy?: boolean; copied?: boolean; settled?: string;
   remote?: boolean; canOpenScreen?: boolean; details?: ReactNode;
   choose: (action: BrowserChoice) => void; copy: (address: string) => void;
-}) {
+};
+
+export function BrowserHandoffCard(props: BrowserHandoffProps) {
+  const done = props.settled !== undefined;
+  return <div className={done ? 'm card done' : 'm card'}><div className={done ? 'card done' : 'card'}>
+    <BrowserHandoffContents {...props} />
+  </div></div>;
+}
+
+export function BrowserHandoffContents({ handoff: h, agent, status, busy, copied, settled, remote, canOpenScreen, details, choose, copy }: BrowserHandoffProps) {
   const button = (label: string, action: BrowserChoice, className = 'btn') => <Button key={action}
     className={className} disabled={busy} onClick={() => choose(action)}>{label}</Button>;
   const decline = (label = t(K + 'decline')) => button(label, 'decline', 'btn btn-quiet');
@@ -106,7 +115,7 @@ export function BrowserHandoffCard({ handoff: h, agent, status, busy, copied, se
   }
   const done = settled !== undefined;
   const mark = handoffMark(t, h);
-  return <div className={done ? 'm card done' : 'm card'}><div className={done ? 'card done' : 'card'}>
+  return <>
     <div className="card-head">
       {done ? <span className="card-kind">{t('chat.approval.done')}</span> : <ApprovalHeading mark={mark} />}
       <span className="desc">{handoffSummary(t, h, agent)}</span>
@@ -114,16 +123,32 @@ export function BrowserHandoffCard({ handoff: h, agent, status, busy, copied, se
     </div>
     {!done && <><div className="bh-body">{body}</div>
       <div className="card-actions"><CardResult status={status} />{details}{actions}</div></>}
-  </div></div>;
+  </>;
 }
 
 // i18n-dynamic: ui:chat.chromeWait.
 const W = 'chat.chromeWait.';
 
-export function ChromeWaitCard({ wait, host, online, title = '', now, busy, settled, status, details, skip }: {
+type ChromeWaitProps = {
   wait: Pick<BrowserHandoff, 'reason' | 'state' | 'message'> & { since?: string }; host: string; online: boolean;
   title?: string; now: number; busy?: boolean; settled?: string; status?: CardStatus; details?: ReactNode; skip: () => void;
-}) {
+  ownSettlement?: boolean;
+  openDetail?: () => void;
+};
+
+export function ChromeWaitCard(props: ChromeWaitProps) {
+  const { online, settled, title = '' } = props;
+  const done = settled !== undefined;
+  const mark = t('chat.browserHandoff.headingMark');
+  return <div className={done ? 'm card done' : 'm card'}>
+    <div className={['card cw-card', done && 'done', !online && 'relay-offline'].filter(Boolean).join(' ')}
+      role="group" aria-label={`${mark} ${title}`.trim()}>
+      <ChromeWaitContents {...props} />
+    </div>
+  </div>;
+}
+
+export function ChromeWaitContents({ wait, host, online, title = '', now, busy, settled, status, details, skip, ownSettlement, openDetail }: ChromeWaitProps) {
   const state = waitState(wait);
   const minutes = waitedMinutes(wait.since, now);
   const duration = minutes === null ? t(W + 'waitedNow') : t(W + 'waited', { minutes });
@@ -134,9 +159,8 @@ export function ChromeWaitCard({ wait, host, online, title = '', now, busy, sett
   const mark = t('chat.browserHandoff.headingMark');
   const note = (key: string) => <p className="cw-note">{t(W + key, { host })}</p>;
   const done = settled !== undefined;
-  return <div className={done ? 'm card done' : 'm card'}>
-    <div className={['card cw-card', done && 'done', !online && 'relay-offline'].filter(Boolean).join(' ')}
-      role="group" aria-label={`${mark} ${title}`.trim()}>
+  if (ownSettlement) return <div className="card-head"><span className="card-kind">{settled}</span></div>;
+  return <>
       <div className="card-head">
         {done ? <span className="card-kind">{mark}</span> : <ApprovalHeading mark={mark} />}
         <span className="desc">{title}</span><span className="relay-host">{t('chat.approval.relay.host', { host })}</span>
@@ -153,9 +177,9 @@ export function ChromeWaitCard({ wait, host, online, title = '', now, busy, sett
         </div>
         <div className="card-actions">
           <CardResult liveClass="cw-live" status={status}>{online && <><RunMark />{waiting}</>}</CardResult>{details}
+          {openDetail && <Button className="btn btn-quiet" onClick={openDetail}>{t('chat.approval.relay.viewDetail')}</Button>}
           <Button className="btn" disabled={busy || !online} onClick={() => skip()}>{t(W + 'skip')}</Button>
         </div>
       </>}
-    </div>
-  </div>;
+  </>;
 }

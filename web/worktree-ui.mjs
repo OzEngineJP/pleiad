@@ -75,6 +75,7 @@ export function renderWorktreeLine(ev) {
 export function paintWorktreeLine(row, mode) {
   const note = row.worktreeNote ?? {};
   row.dataset.mode = mode;
+  if (row.projectWorktree) { row.projectWorktree(mode); return; }
   row.querySelector('.wt-line-t').textContent = worktreeLineText(note, mode);
   row.querySelector('button').textContent = mode === 'here' ? t('worktree.back') : t('worktree.line.again');
 }

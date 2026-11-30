@@ -25,7 +25,7 @@ export function createHistoryPane(hooks) {
     systemHistoryNode, stripActions, userMsg, aiMsg, thinkFromText, noteEndpointFailure, linkDelegateCard,
     activeBackendId, subagentToolsOf, isBoundaryTool,
     currentSession, isBusy, isLoadingSession, backendVocab, toolCardMap,
-    historyBodies,
+    historyBodies, present = renderPresent,
     child = null,
   } = hooks;
 
@@ -202,8 +202,7 @@ export function createHistoryPane(hooks) {
         if (it.anchorMi >= 0 && it.anchorMi < fromMi) continue;
         if (!showsAsCard(it, inlined)) continue;
         if (it.anchorMi < 0 && startAt && new Date(it.p.at ?? 0) < startAt) continue;
-        const present = paintable(it.p);
-        const wrapper = placeRow(historyBodies?.chromeActivity(present, true) ?? renderPresent(present), `p:${it.pi}`);
+        const wrapper = placeRow(present(paintable(it.p), true, currentSession()), `p:${it.pi}`);
         wrapper.dataset.h = "1";
         if (it.p.by === "human") wrapper.dataset.humanAttachment = "true";
         added.push(wrapper);
@@ -373,22 +372,22 @@ export function createHistoryPane(hooks) {
       if (readonly && m.model) node.querySelector('.who > span:not(.row-be)').textContent = modelDisplayName(backendVocab(backend, account)?.models ?? {}, m.model);
       if (m.thinking) node.append(thinkFromText(m.thinking));
       const cards = (m.toolCalls ?? []).map((c) => {
-        const projection = readonly ? null : historyBodies;
+        const projection = historyBodies;
         const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at, startedAt: c.startedAt, endAt: c.endAt,
-          lazyInput: lazyInputOf(c, sessionId), projectTerminal: projection?.terminal, projectInput: projection?.toolInput, deferred: true });
+          lazyInput: lazyInputOf(c, sessionId), projectTool: projection, deferred: true });
         if (c.result) {
           // endAt（正規化が tool_result の時刻を持つとき）を結果に乗せて渡す。畳んだ仮の発言は result.at（サーバーの時計）が既にある
           const res = c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result;
-          applyToolResult(card, res); noteEndpointFailure(card, c.result, sessionId);
+          applyToolResult(card, res, true); noteEndpointFailure(card, c.result, sessionId);
         }
         if (!readonly || linkCards) linkDelegateCard(card, c.input, c.result, { backend: m.backend ?? backend ?? activeBackendId() });
         if (c.id && (!readonly || linkCards)) toolCardMap().set(c.id, card);
         return card;
       });
-      if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null));
+      if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null, { projectTool: historyBodies, deferred: true }));
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
       if (m.text) {
-        if (historyBodies && !readonly) historyBodies.assistant(node, m.text, refs);
+        if (historyBodies) historyBodies.assistant(node, m.text, refs);
         else { const body = el("div", "body"); body.dataset.raw = m.text; body.innerHTML = renderAssistantMarkdown(m.text, refs); node.append(body); }
       }
     }

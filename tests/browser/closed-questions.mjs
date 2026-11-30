@@ -29,23 +29,36 @@ const work = path.join(scratch, 'work');
 fs.mkdirSync(work);
 const shotDir = process.env.SHOT_DIR;
 if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
-let server, client, browser;
+let server, client, otherDevice, browser;
 try {
   server = await startServer({ dataDir: path.join(scratch, 'data'), timeoutMs: 30_000, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
   client = await open({ port: server.port, token: server.token });
   await client.cmd('authLogin', { backend: 'fake' });   // 未ログインの案内が画面を覆わないように
+  await client.cmd('completeSetup', { backend: 'fake' });
   const sid = (await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:hi' }, { ms: 30_000 })).sessionId;
   const authSid = (await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:auth' }, { ms: 30_000 })).sessionId;
+  const compactSid = (await client.runTurn({ backend: 'fake', cwd: work, prompt: 'compact' }, { ms: 30_000 })).sessionId;
 
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP', reducedMotion: 'reduce' });
   const page = await ctx.newPage();
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  const decisions = new Map();
+  page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
+    if (typeof payload !== 'string') return;
+    const match = JSON.parse(payload);
+    if (match.command === 'resolvePermission') decisions.set(match.args.id, match.args.editedInput);
+  }));
+  page.on('pageerror', e => errors.push(e.stack ?? e.message));
+  page.on('response', response => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+  });
   // 最初の案内（閉じても開き直す）は、撮る絵からだけ隠す
   const shot = async (name) => { if (!shotDir) return; await page.screenshot({ path: path.join(shotDir, name), style: '#onboardingDialog{display:none!important}' }); };
   const openSession = async (id) => {
-    await page.waitForSelector(`.row[data-session="${id}"]`, { timeout: 20_000 });
+    await page.waitForSelector(`.row[data-session="${id}"]`, { timeout: 20_000 }).catch(error => {
+      throw new Error(`${error.message}\n${errors.join('\n')}`);
+    });
     await page.evaluate(x => document.querySelector(`.row[data-session="${x}"]`).click(), id);
   };
   const load = async () => {
@@ -56,6 +69,51 @@ try {
   await load();
   await openSession(sid);
   await page.waitForSelector('#thread .m.user', { timeout: 15_000 });
+  const approvalSince = client.mark();
+  await client.cmd('runTurn', { sessionId: sid, prompt: 'outlives:{"open":{"editable":true}}' });
+  const approval = await client.waitFor(e => e.type === 'permission' && e.toolName === 'fake_handoff' && e.sessionId === sid,
+    { from: approvalSince, ms: 20_000 });
+  const approvalRow = page.locator(`.mw[data-key="perm:${approval.id}"]`);
+  await approvalRow.locator('details summary').click();
+  await approvalRow.locator('[data-approval-input]').fill('approved edit');
+  await approvalRow.locator('button.btn-primary').click();
+  await approvalRow.locator('.card-head.done-toggle').waitFor();
+  check(decisions.get(approval.id) === 'approved edit', '承認を押すと編集した入力が既存の承認コマンドに渡る');
+  await approvalRow.locator('.card-head.done-toggle').click();
+  check(await approvalRow.locator('.done-body code').isVisible(), '許可後に承認した入力を開ける');
+  await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sid, { from: approvalSince, ms: 20_000 });
+  const secretSince = client.mark();
+  await client.runTurn({ sessionId: sid, prompt: 'control:' + JSON.stringify({
+    name: 'call_op', arguments: { op: 'secrets.request', args: { kind: 'secret', name: 'HISTORY_CARD_TEST', reason: '画面試験' } },
+  }) });
+  const secret = await client.waitFor(e => e.type === 'permission' && e.secretRequest?.name === 'HISTORY_CARD_TEST',
+    { from: secretSince, ms: 20_000 });
+  const secretRow = page.locator(`.mw[data-key="perm:${secret.id}"]`);
+  await secretRow.locator('input[type=password]').fill('test-only-placeholder');
+  await secretRow.locator('button.btn-primary').click();
+  await secretRow.locator('.sr-card.done').waitFor();
+  const saved = await client.cmd('invoke', { op: 'secrets.list', args: {} });
+  check(JSON.stringify(saved).includes('HISTORY_CARD_TEST'), '秘密情報の入力カードから試験用の値を保存できる');
+  await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sid, { from: secretSince, ms: 20_000 });
+  await openSession(compactSid);
+  await page.locator('#contextMeter').click();
+  const compactSince = client.mark();
+  await page.locator('#meterCompact').click();
+  await client.waitFor(e => e.type === 'compaction' && e.phase === 'complete' && e.trigger === 'manual' && e.sessionId === compactSid,
+    { from: compactSince, ms: 20_000 });
+  await page.locator('#thread .compaction-boundary').last().waitFor();
+  check(await page.locator('#thread .compaction-boundary').last().isVisible(), 'メニューの今すぐ圧縮がサーバーで完了し、履歴に出る');
+  otherDevice = await open({ port: server.port, token: server.token });
+  const questionSince = client.mark();
+  await client.cmd('runTurn', { sessionId: compactSid, prompt: 'question' });
+  const remoteQuestion = await client.waitFor(e => e.type === 'permission' && e.kind === 'question' && e.sessionId === compactSid,
+    { from: questionSince, ms: 20_000 });
+  const remoteRow = page.locator(`.mw[data-key="perm:${remoteQuestion.id}"]`);
+  await remoteRow.locator('.opt').first().click();
+  await otherDevice.cmd('resolvePermission', { id: remoteQuestion.id, allow: true, answers: { [remoteQuestion.questions[0].question]: 'B' } });
+  await remoteRow.locator('.card.done .card-head .res').waitFor();
+  check(await remoteRow.locator('.card-actions button').count() === 0, '別端末が回答すると未回答の質問の操作が下がる');
+  await openSession(sid);
   let from = client.mark();
   void client.cmd('runTurn', { sessionId: sid, prompt: 'question' }).catch(() => {});
   const card = await client.waitFor(e => e.type === 'permission' && e.kind === 'question' && e.sessionId === sid, { from, ms: 20_000 });
@@ -137,6 +195,7 @@ try {
   process.exitCode = 1;
 } finally {
   await browser?.close().catch(() => {});
+  otherDevice?.close();
   client?.close();
   await server?.stop().catch(() => {});
   fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { readWeb, cutFunction } from '../lib/cut-source.mjs';
-import { browserHandoffView, handoffSummary } from '../../web/browser-handoff-card.mjs';
+import { handoffSummary } from '../../web/browser-handoff-card.mjs';
+import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 
 export const name = 'browser-handoff-card';
 export const title = 'Chrome の操作待ちのカード: 人が操作している間も頼まれた本文を出し続け、操作中は「あなたが操作中」と戻す入口（「AI に戻す」・「画面を開く」）';

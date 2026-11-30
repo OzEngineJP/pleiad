@@ -906,7 +906,8 @@ export const backend = {
           outlivesWaits.set(spec.open.key ?? id, { handle: null, result: null });
           const entry = outlivesWaits.get(spec.open.key ?? id);
           emit({ type: "activity", state: "waiting" });
-          askPermission({ toolName: "fake_handoff", input: {}, sessionId: id, toolUseID: crypto.randomUUID(), title: null, canAlways: false, kind: "tool", questions: null,
+          const editable = spec.open.editable === true ? { editableField: "content", input: { content: "before edit" } } : { input: {} };
+          askPermission({ toolName: "fake_handoff", ...editable, sessionId: id, toolUseID: crypto.randomUUID(), title: null, canAlways: false, kind: "tool", questions: null,
             outlivesTurn: true, onOpen: (handle) => { entry.handle = handle; }, ...(spec.open.signal ? { signal: signal?.signal } : {}) })
             .then((answer) => { entry.result = answer; });
           out.text = "待ちを出した";

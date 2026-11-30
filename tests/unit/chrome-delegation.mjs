@@ -11,7 +11,7 @@ import { createChromeControl } from '../../core/chrome/control.mjs';
 import { createChromeHandoffs } from '../../core/chrome/handoff.mjs';
 import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { fakeChromeOs } from '../lib/fake-chrome-os.mjs';
-import { browserHandoffView } from '../../web/browser-handoff-card.mjs';
+import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 
 export const name = 'chrome-delegation';
 export const title = 'Chrome の委譲: プロフィールの写し、親だけの窓操作、2 人の子の同じサイトのログイン待ち、窓ごとの停止（偽の Chrome）';

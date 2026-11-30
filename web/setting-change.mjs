@@ -132,6 +132,39 @@ export const changeHeading = (change) => changeWord(change, "question");
 /** 通知の見出し */
 export const changeNotice = (change) => changeWord(change, "notice");
 
+/**
+ * @typedef {{name: string, section: string, mono: boolean, before: string, after: string,
+ * beforeUnset: boolean, afterUnset: boolean, code: string | null, changes: {tag: string, value: string}[], label: string}} SettingApprovalRow
+ * @returns {{label: string, section: string, note: string, reason: string, warning: string, rows: SettingApprovalRow[]}}
+ */
+export function settingApprovalPresentation(change) {
+  const unset = String(t("chat.settingApproval.unset"));
+  const where = section => section ? String(t("chat.settingApproval.where", { section })) : "";
+  const sections = [...new Set(change.rows.map(row => row.section))];
+  const section = sections.length === 1 ? sections[0] : "";
+  return {
+    label: String(changeWord(change, "label")),
+    section: where(section),
+    note: change.note,
+    reason: change.reason ? String(t("chat.settingApproval.reason", { reason: change.reason })) : "",
+    warning: change.loosens ? String(changeWord(change, "warn")) : "",
+    rows: change.rows.map(row => {
+      const command = row.path === "shell.command";
+      const before = row.before ?? unset;
+      const after = row.after ?? unset;
+      const code = command && row.before === null && row.after !== null ? String(readJson(row.after).value ?? row.after) : null;
+      const changes = [["added", row.list?.added], ["removed", row.list?.removed]]
+        .filter(([, items]) => items?.length)
+        .map(([key, items]) => ({ tag: String(t(key === "added" ? "chat.settingApproval.added" : "chat.settingApproval.removed")), value: listText(items) }));
+      const arrow = `${before} → ${after}`;
+      const description = code ?? (changes.length ? changes.map(({ tag, value }) => tag + value).join(" / ") : arrow);
+      return { name: command ? "" : row.name, section: section ? "" : where(row.section), mono: row.mono,
+        before, after, beforeUnset: row.before === null, afterUnset: row.after === null, code, changes,
+        label: `${command && row.before === null ? t("chat.opApproval.shell.label") : row.name}: ${description}` };
+    }),
+  };
+}
+
 /** 前後の 1 行。前は取り消し線の弱い字、後ろが現在。無かった値は「未設定」 */
 function changeLine(row) {
   const unset = t("chat.settingApproval.unset");

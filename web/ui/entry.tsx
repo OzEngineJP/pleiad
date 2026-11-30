@@ -36,7 +36,7 @@ import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChr
 import * as todoPresentation from './conversation-support/TodoPresentation';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
-import { CompactionControls, ContextStripMeter } from './history/ContextUsage';
+import { CompactionControls, ContextMeterMenu, ContextStripMeter } from './history/ContextUsage';
 import type { ComponentProps, ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { FilePreviewPane, type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
@@ -58,8 +58,6 @@ import { BrowserTab, type BrowserTabProps } from './side-tools/BrowserTab';
 import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools/BrowserControlBadge';
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
-
-export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -174,6 +172,7 @@ export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
 export { createConversationWrites } from './data/conversation-writes.mjs';
+export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountCompactionControls(target: HTMLElement) {
   const root = createRoot(target);
@@ -188,6 +187,11 @@ export function mountCompactionControls(target: HTMLElement) {
 export function mountContextStripMeter(target: HTMLElement) {
   const root = createRoot(target);
   return (props: ComponentProps<typeof ContextStripMeter>) => flushSync(() => root.render(<ContextStripMeter {...props} />));
+}
+
+export function mountContextMeterMenu(target: HTMLElement) {
+  const root = createRoot(target);
+  return (props: ComponentProps<typeof ContextMeterMenu>) => flushSync(() => root.render(<ContextMeterMenu {...props} />));
 }
 
 export function createMenuPresentation(labels?: MenuLabels) {
@@ -218,8 +222,8 @@ export function mountConversation(title: HTMLElement, wait: HTMLElement, header:
   return () => root.unmount();
 }
 
-export function createThreadPresentation(thread: HTMLElement) {
-  const bodies = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+export function createThreadPresentation(thread: HTMLElement, workDialog?: HTMLElement) {
+  const bodies = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()), workDialog);
   return {
     ...bodies,
     tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,
