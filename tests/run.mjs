@@ -686,6 +686,7 @@ const SUITES = [
   './unit/detail-follow.mjs',
   // 入力欄の配送の核: 送る先の会話ごとの受け取り・文中の添付の印・予定の冪等（ADR 0315 の段 4）
   './unit/composer-sender.mjs',
+  './unit/conversation-operations.test.mjs',
   './unit/timeline-images.mjs',
   './unit/attachment-order.mjs',
   // 自分の発言: 添付の印を本文の位置に置く（コードブロック内・一致しないパスは残す・古い形式は末尾）・畳み込み・別カードを二重に出さない

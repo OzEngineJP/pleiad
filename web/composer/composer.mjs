@@ -165,6 +165,8 @@ export function createComposer({ els, prefix = '', t, attach, isPlain = () => fa
       removeEventListener('resize', fit);
       parts.edit?.destroy();
       parts.controls?.destroy?.();
+      parts.slash?.destroy();
+      parts.sendMenu?.close();
       editor.destroy?.();
     },
   };

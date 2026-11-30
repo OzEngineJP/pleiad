@@ -3,6 +3,55 @@ import { createAccountRequestCache } from './agent-accounts.mjs';
 import { createEffortsLoader, modelsRequest, vocabKey } from './composer-vocab.mjs';
 import { syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES } from './history-sync.mjs';
 import { createUsageSource } from './usage.mjs';
+import { createSessionLoads } from './session-stream.mjs';
+
+/** The selected conversation and its pending history/replay belong to one surface. */
+export function createConversationSelection({ read, drafts, history, selected, connectionGeneration }) {
+  const loads = createSessionLoads();
+  let selection = null;
+  let currentId = null;
+
+  function cancel() {
+    if (selection) loads.cancel(selection);
+    selection = null;
+  }
+
+  return {
+    get currentId() { return currentId; },
+    get loadingId() { return selection?.id ?? null; },
+    cancel,
+    clear() { cancel(); currentId = null; },
+    capture: event => loads.capture(event, currentId),
+    async open(id, { quiet = false, fresh = false, previous = null, restoreDraft = !quiet, ...options } = {}) {
+      cancel();
+      const before = currentId;
+      currentId = id;
+      const load = selection = loads.begin(id);
+      const generation = connectionGeneration();
+      const current = () => selection === load && generation === connectionGeneration();
+      const atOpen = drafts.get(id);
+      const replay = (data, opts) => loads.replay(load, data, { ...opts, current });
+      const restore = data => current() && restoreDraft && (!fresh || data?.draft) && drafts.restore(id, data?.draft, atOpen);
+      try {
+        if (before && before !== id) drafts.save(before).catch(() => {});
+        selected(id, { before, quiet, fresh, ...options });
+        if (!current()) return false;
+        const data = await read(id, { fresh, previous, current });
+        if (!current() || !data) return false;
+        await history.paint(id, data, { quiet, fresh, ...options, current, replay, restore: () => restore(data) });
+        if (!current()) return false;
+        restore(data);
+        return true;
+      } catch (error) {
+        if (!current()) return false;
+        throw error;
+      } finally {
+        loads.cancel(load);
+        if (selection === load) selection = null;
+      }
+    },
+  };
+}
 
 export function createSessionStore({ cmd: request, browserEmbedded = false, queryClient }) {
   const candidates = createCandidateQueries(queryClient);
