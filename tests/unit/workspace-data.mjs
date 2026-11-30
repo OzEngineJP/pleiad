@@ -403,6 +403,82 @@ async function retryTests(t, s, { id, generation }) {
   }
 }
 
+function trashTests(t, dir) {
+  const at = iso => ({ clock: () => new Date(iso) });
+  let s = openWorkspaceData(dir, at('2026-11-30T00:00:00Z'));
+  try {
+    const top = s.createPage({ title: '親' });
+    const doomed = s.createPage({ title: '消す', parentId: top.id });
+    const sibling = s.createPage({ title: '弟', parentId: top.id });
+    const grandchild = s.createPage({ title: '孫', parentId: doomed.id });
+    const blockId = uuid();
+    const body = s.editBlocks({ id: doomed.id, ifRevision: doomed.revision, edits: [
+      { type: 'insert', block: { ...paragraph('alphabet'), attrs: { blockId } } }] });
+    const thread = s.addComment({ pageId: doomed.id, range: { start: { blockId, offset: 2 }, end: { blockId, offset: 6 } }, author: 'A', body: 'range' });
+    s.addComment({ pageId: doomed.id, threadId: thread.id, author: 'B', body: 'reply' });
+    const before = { page: s.getPage({ id: doomed.id }), comments: s.listComments({ pageId: doomed.id }) };
+
+    const gone = s.deletePage({ id: doomed.id, ifRevision: body.page.revision });
+    assert.deepEqual([gone.deleted, gone.pageIds.sort()], [2, [doomed.id, grandchild.id].sort()]);
+    assert.match(gone.deletionId, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(s.listPages({ parentId: top.id }).map(p => ({ id: p.id, position: p.position })), [{ id: sibling.id, position: 0 }]);
+    assert.throws(() => s.getPage({ id: grandchild.id }), code('NOT_FOUND'));
+    const back = s.restorePage({ deletionId: gone.deletionId });
+    assert.deepEqual(back.pageIds.sort(), gone.pageIds.sort());
+    assert.deepEqual(s.listPages({ parentId: top.id }).map(p => p.id), [doomed.id, sibling.id]);
+    assert.deepEqual(s.listPages({ parentId: doomed.id }).map(p => p.id), [grandchild.id]);
+    assert.deepEqual({ page: s.getPage({ id: doomed.id }), comments: s.listComments({ pageId: doomed.id }) }, before);
+    assert.ok(s.search({ text: '孫' }).some(hit => hit.pageId === grandchild.id));
+    assert.throws(() => s.restorePage({ deletionId: gone.deletionId }), code('NOT_FOUND'));
+    assert.throws(() => s.restorePage({ deletionId: 'not-an-id' }), code('INVALID'));
+    t.ok('ページを消すと下のページごと消え、戻すと位置・本文・コメント・検索が元に戻り、同じ取り消しは 1 度だけ使える', true);
+
+    const second = s.deletePage({ id: doomed.id, ifRevision: s.getPage({ id: doomed.id }).revision });
+    s.deletePage({ id: top.id, ifRevision: s.getPage({ id: top.id }).revision });
+    s.restorePage({ deletionId: second.deletionId });
+    assert.equal(s.getPage({ id: doomed.id }).parentId, null);
+    t.ok('戻す前に親が消えていたときは、いちばん上に戻す', true);
+
+    const projects = s.createDatabase({ title: '案件', properties: [] }).database;
+    const items = s.createDatabase({ title: '項目', properties: [] }).database;
+    const link = uuid();
+    const saved = s.saveDatabase({ id: projects.id, ifRevision: projects.revision, views: projects.views,
+      properties: [{ id: link, name: 'Items', kind: 'relation', databaseId: items.id, multiple: true }] });
+    const one = s.createRow({ databaseId: items.id, title: '一' });
+    const two = s.createRow({ databaseId: items.id, title: '二' });
+    const owner = s.createRow({ databaseId: saved.id, title: '持ち主', cells: { [link]: [one.id, two.id] } });
+    const removed = s.deletePage({ id: one.id, ifRevision: s.getPage({ id: one.id }).revision });
+    assert.deepEqual(s.getRow({ id: owner.id }).cells[link], [two.id]);
+    assert.throws(() => s.backlinks({ rowId: one.id }), code('NOT_FOUND'));
+    s.updateRow({ id: owner.id, ifVersion: s.getRow({ id: owner.id }).version, cells: { [link]: [two.id] } });
+    s.restorePage({ deletionId: removed.deletionId });
+    assert.deepEqual(s.getRow({ id: owner.id }).cells[link].sort(), [one.id, two.id].sort());
+    assert.equal(s.backlinks({ rowId: one.id }).length, 1);
+    t.ok('行を消して戻すと、ほかの行からの関係も戻る', true);
+
+    const wholeDatabase = { database: s.getDatabase({ id: saved.id }), row: s.getRow({ id: owner.id }) };
+    const dropped = s.deletePage({ id: saved.id, ifRevision: s.getPage({ id: saved.id }).revision });
+    assert.deepEqual([dropped.deleted, s.listDatabases().some(d => d.id === saved.id)], [2, false]);
+    assert.throws(() => s.getRow({ id: owner.id }), code('NOT_FOUND'));
+    s.restorePage({ deletionId: dropped.deletionId });
+    assert.deepEqual({ database: s.getDatabase({ id: saved.id }), row: s.getRow({ id: owner.id }) }, wholeDatabase);
+    assert.equal(s.backlinks({ rowId: one.id }).length, 1);
+    t.ok('データベースを消して戻すと、列・ビュー・行・関係が同じ形で戻る', true);
+
+    const old = s.createPage({ title: '古い' });
+    const stale = s.deletePage({ id: old.id, ifRevision: old.revision });
+    s.close();
+    s = openWorkspaceData(dir, at('2026-12-09T00:00:00Z'));
+    const fresh = s.deletePage({ id: one.id, ifRevision: s.getPage({ id: one.id }).revision });
+    assert.throws(() => s.restorePage({ deletionId: stale.deletionId }), code('NOT_FOUND'));
+    s.close();
+    s = openWorkspaceData(dir, at('2026-12-12T00:00:00Z'));
+    s.deletePage({ id: two.id, ifRevision: s.getPage({ id: two.id }).revision });
+    assert.equal(s.restorePage({ deletionId: fresh.deletionId }).restored, 1);
+    t.ok('取り消しの記録は 7 日たつと消え、それより新しいものは残る', true);
+  } finally { s.close(); }
+}
+
 async function httpTests(t, dir) {
   const handle = makeWorkspaceDataHttp(dir, { authorize: req => req.headers.cookie === 'test=yes' });
   const server = http.createServer((req, res) => handle(req, res, req.url));
@@ -416,6 +492,7 @@ async function httpTests(t, dir) {
     assert.equal((await post('createPage', { cookie: 'test=yes', 'sec-fetch-site': 'cross-site' })).status, 401);
     assert.equal((await post('createPage', { cookie: 'test=yes', 'content-type': 'text/plain' })).status, 415);
     assert.equal((await post('constructor', { cookie: 'test=yes' })).status, 404);
+    assert.equal((await post('restorePage', { cookie: 'test=yes' }, '{"deletionId":"x"}')).status, 400);
     const res = await post('createPage', { cookie: 'test=yes' }, '{"title":"HTTP"}');
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
@@ -439,6 +516,8 @@ export default async function (t) {
     const fixture = databaseTests(t, s, page);
     const attachmentId = transferTests(t, s, copy, fixture);
     databaseViewEditingTests(t, s, page);
+    fs.mkdirSync(path.join(root, 'trash'));
+    trashTests(t, path.join(root, 'trash'));
     await syncTests(t, s);
     s.close();
     s = openWorkspaceData(dir);

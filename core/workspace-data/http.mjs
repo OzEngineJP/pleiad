@@ -4,7 +4,7 @@ import { fetchSiteOk } from '../page-auth.mjs';
 
 export const WORKSPACE_DATA_PATH = '/workspace-data';
 const operations = new Set([
-  'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'editBlocks', 'exchange',
+  'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'restorePage', 'editBlocks', 'exchange',
   'addComment', 'listComments', 'resolveComment', 'search',
   'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',

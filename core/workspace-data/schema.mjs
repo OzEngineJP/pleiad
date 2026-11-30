@@ -61,6 +61,16 @@ CREATE VIRTUAL TABLE IF NOT EXISTS workspace_search USING fts5(
 );
 `;
 
+// Created the first time a page is deleted (store.mjs), not with the rest: data directories made by beta.1 already
+// have the other tables and must not need a data-format change just to get undo.
+export const WORKSPACE_TRASH_SCHEMA = `
+CREATE TABLE IF NOT EXISTS workspace_trash (
+  id TEXT PRIMARY KEY,
+  deleted_at TEXT NOT NULL,
+  payload TEXT NOT NULL
+) WITHOUT ROWID;
+`;
+
 export function checkWorkspaceSchema(db) {
   const required = ['pages', 'comments', 'databases', 'rows', 'relations', 'attachments', 'requests', 'search'];
   const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));
