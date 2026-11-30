@@ -6,7 +6,7 @@ import react from '@vitejs/plugin-react';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
-const entries = {
+const hostEntries = {
   react: 'web/ui/entry.tsx',
   store: 'web/ui/data/ui-store.mjs',
   query: 'web/ui/data/query-engine.mjs',
@@ -15,6 +15,7 @@ const entries = {
 export default defineConfig(({ mode }) => {
   const distribution = path.resolve(root, process.env.PLEIAD_WEB_OUTPUT ?? (mode === 'watch' ? 'temporary/react-web/web' : 'web'));
   const outDir = path.join(distribution, 'generated');
+  const entries = distribution === source ? hostEntries : { ...hostEntries, workspace: 'web/ui/data/plus-workspace.mjs' };
   return {
   base: './',
   publicDir: false,
@@ -27,8 +28,17 @@ export default defineConfig(({ mode }) => {
       resolveId(id, importer) {
         // The page and the legacy client share the same initialized language and dictionaries.
         if (importer && id.startsWith('.') && path.resolve(path.dirname(importer), id) === path.join(source, 'i18n.mjs')) {
-          return { id: '/i18n.mjs', external: 'absolute' };
+          return { id: 'pleiad:web-i18n', external: true };
         }
+      },
+      transform(code, id) {
+        const mark = 'href="/brand/pleiad-icon.svg#mark"';
+        if (distribution === source || !id.endsWith('.tsx') || !code.includes(mark)) return;
+        // In the standalone build, Vite emits the existing SVG under the
+        // release prefix. The host serves the original URL in desktop builds.
+        const asset = path.relative(path.dirname(id), path.join(source, 'brand/pleiad-icon.svg')).split(path.sep).join('/');
+        const url = JSON.stringify(asset + '?no-inline');
+        return code.replaceAll(mark, `href={new URL(${url}, import.meta.url).href + '#mark'}`);
       },
       async buildStart() {
         if (distribution === source) return;
@@ -62,6 +72,13 @@ export default defineConfig(({ mode }) => {
             recursive: true,
             filter: file => !/^(ui|generated)([\\/]|$)/.test(path.relative(source, file)),
           });
+          // The desktop server supplies these package files at runtime. A
+          // standalone distribution must carry them at the same relative URLs.
+          await cp(fileURLToPath(import.meta.resolve('i18next')), path.join(distribution, 'vendor/i18next.mjs'));
+          const pdf = path.dirname(fileURLToPath(import.meta.resolve('pdfjs-dist/package.json')));
+          for (const file of ['build/pdf.mjs', 'build/pdf.worker.mjs', 'cmaps', 'standard_fonts', 'wasm']) {
+            await cp(path.join(pdf, file), path.join(distribution, 'vendor/pdfjs', file), { recursive: true });
+          }
         }
       },
     },
@@ -74,6 +91,8 @@ export default defineConfig(({ mode }) => {
       input: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, path.join(root, file)])),
       preserveEntrySignatures: 'strict',
       output: {
+        // React chunks live under generated/assets in both the host and the pinned release.
+        paths: id => id === 'pleiad:web-i18n' ? '../../i18n.mjs' : id,
         // The client imports the store at boot. Serve its entry directly so
         // Chromium can fetch it without a second module request.
         entryFileNames: ({ name }) => name === 'store' ? 'store.mjs' : 'assets/[name]-[hash].mjs',

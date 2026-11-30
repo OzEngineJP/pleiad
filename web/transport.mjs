@@ -30,6 +30,97 @@ export function createWorkspaceHttpTransport({ fetch: send = globalThis.fetch.bi
 }
 
 /**
+ * Select the Plus reader when the application was started from a pinned release.
+ * @param {{
+ *   plus?: ReturnType<typeof import('./ui/data/plus-workspace.mjs').createPlusWorkspaceReader>,
+ *   fetch?: typeof fetch,
+ *   generation?: () => unknown,
+ * }} options
+ */
+export function createWorkspaceDataTransport({ plus, ...hostOptions } = {}) {
+  return plus ?? createWorkspaceHttpTransport(hostOptions);
+}
+
+const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;
+const workspaceReads = new Set(['listPages', 'getPage', 'listComments', 'getAttachment',
+  'getDatabase', 'getView', 'resolveView', 'getRow']);
+
+/**
+ * The release server injects the startup URL only into the pinned browser app.
+ * @param {string} startup
+ * @param {Location} location
+ * @param {typeof fetch} send
+ */
+export function createPlusBrowserTransport(startup, location, send = globalThis.fetch.bind(globalThis)) {
+  const query = new URLSearchParams(location.search);
+  let session;
+  let workspace;
+
+  async function request(path, { body, csrf, signal } = {}) {
+    const response = await send(path, {
+      credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      ...(csrf && { method: 'POST', headers: { 'X-CSRF-Token': csrf,
+        ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body) }),
+    });
+    if (!response.ok) {
+      const json = await response.json().catch(() => ({}));
+      const error = json.error ?? json;
+      const codes = { 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_FOUND' };
+      throw Object.assign(new Error(error.message ?? 'Plus request failed'), {
+        code: /^[A-Z_]+$/.test(error.code) ? error.code : codes[response.status] ?? error.code,
+        status: response.status, quota: error.quota,
+      });
+    }
+    return response.json();
+  }
+
+  function loadSession() {
+    session ??= (async () => {
+      const release = releaseStartup.exec(startup)?.[1];
+      if (!release) throw new Error('Invalid Plus startup URL');
+      const [manifest, account] = await Promise.all([request(startup), request('/session')]);
+      if (manifest.release !== release || !account.csrf || manifest.api?.browser !== 1 || account.appApi?.browser !== 1) {
+        throw new Error('Incompatible Plus startup contract');
+      }
+      const requested = query.get('workspace') ?? query.get('tenant');
+      const tenant = requested ? account.tenants.find(item => item.id === requested.toLowerCase())
+        : account.tenants.find(item => item.id === account.preferredTenant)
+          ?? account.tenants.find(item => item.kind === 'personal') ?? account.tenants[0];
+      return { manifest, account, tenant };
+    })().catch(error => { session = undefined; throw error; });
+    return session;
+  }
+
+  function loadScope() {
+    workspace ??= (async () => {
+      const { account, tenant } = await loadSession();
+      if (!account.pagesEnabled || !tenant) throw Object.assign(new Error('Plus workspace unavailable'), { code: 'FORBIDDEN' });
+      const { workspace_id: workspaceId } = await request('/session/tenants/' + encodeURIComponent(tenant.id) + '/workspace', {
+        csrf: account.csrf,
+      });
+      if (!workspaceId) throw Object.assign(new Error('Plus workspace unavailable'), { code: 'NOT_FOUND' });
+      return { csrf: account.csrf, scope: { tenantId: tenant.id, workspaceId } };
+    })().catch(error => { workspace = undefined; throw error; });
+    return workspace;
+  }
+
+  async function workspaceRequest(operation, input, { signal } = {}) {
+    if (!workspaceReads.has(operation)) throw Object.assign(new Error('Plus workspace is read-only'), { code: 'FORBIDDEN' });
+    const { scope, csrf } = await loadScope();
+    signal?.throwIfAborted();
+    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope } });
+  }
+
+  async function syncRequest(operation, body, { signal } = {}) {
+    if (operation !== 'authorize' && operation !== 'exchange') throw new TypeError('Invalid page sync operation');
+    const { csrf } = await loadScope();
+    return request('/session/workspace-page-sync/' + operation, { csrf, body, signal });
+  }
+
+  return { loadSession, loadScope, workspaceRequest, syncRequest };
+}
+
+/**
  * Owns one connection generation, including replies fetched outside the socket.
  * @param {{
  *   message: (key: string) => string,

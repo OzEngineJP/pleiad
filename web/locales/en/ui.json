@@ -2985,7 +2985,8 @@
       "application": "App",
       "operator": "Operator administration",
       "openOrganization": "Manage organization",
-      "openBilling": "Manage billing"
+      "openBilling": "Manage billing",
+      "plusSettingUnavailable": "This Plus setting could not be opened. Check your workspace access and try again."
     },
     "listSeparator": ", ",
     "notConnected": "Not connected",
