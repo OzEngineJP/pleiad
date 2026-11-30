@@ -12,7 +12,11 @@ async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const bodies = [];
-  page.on('request', r => { if (r.url().includes('/present-body')) bodies.push(r.url()); });
+  const toolInputs = [];
+  page.on('request', r => {
+    if (r.url().includes('/present-body')) bodies.push(r.url());
+    if (new URL(r.url()).pathname === '/tool-input') toolInputs.push(r.url());
+  });
   // 手前を読み足す頼み（loadSession の older）。検索から飛ぶときは届かせたい発言（reach）を添えて 1 回で済ませる
   const olderAsks = [];
   page.on('websocket', ws => ws.on('framesent', f => { const s = String(f.payload); if (s.includes('"loadSession"') && s.includes('"older"')) olderAsks.push(s); }));
@@ -58,6 +62,15 @@ async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await storedTool.locator('.tc-pane-input .tc-kv .v').filter({ hasText: 'echo history-terminal' }).waitFor({ state: 'attached', timeout: 8000 });
   check((await storedTool.locator('.tc-pane-input .tc-kv .v').allTextContents()).includes('echo history-terminal'),
     'the stored shell tool shows its input fields');
+  const lazyTool = page.locator('#thread .tc[data-id="toolu_history_lazy"]');
+  check(toolInputs.length === 0, 'the large tool input is not fetched with the history window');
+  await lazyTool.locator('.tc-details > summary').click();
+  await lazyTool.locator('.tc-pane-input .tc-input').filter({ hasText: 'full-input-marker' }).waitFor({ state: 'attached', timeout: 8000 });
+  check(toolInputs.length === 1 && toolInputs[0].includes('toolu_history_lazy'), 'opening the tool requests and renders the full input once');
+  check(await lazyTool.locator('.tc-out').count() === 1 && await lazyTool.locator('.tc-out').textContent().then(text => text.includes('write-completed')),
+    'the same result stays available after loading the full input');
+  await lazyTool.locator('.tc-details > summary').click();
+  await page.locator('#log').evaluate(log => { log.scrollTop = log.scrollHeight; });
 
   // 1b. 窓の外のサブエージェント（最初の AI の発言の Task）が、作業ダイアログの過去の一覧に出る
   await page.waitForFunction(() => !document.getElementById('workEntry').hidden, null, { timeout: 8000 });

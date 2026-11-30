@@ -64,7 +64,7 @@ import { connCard, connConfirm } from './conn-card.mjs';
 // host の UI。core とは WebSocket + protocolVersion で話す。
 // 人間の操作と AI のツールは、経路が違っても同じ store・同じイベントを通る（設計メモ 2.2）。
 // 見た目の規則は docs/design-system.md。
-import { batchToolMeasurements, renderAssistantMarkdown, renderMarkdown, renderPresent, applyToolHints, applySubagentTools, plainTextHtml } from "./render.mjs";
+import { batchToolMeasurements, renderAssistantMarkdown, renderMarkdown, applyToolHints, applySubagentTools, plainTextHtml } from "./render.mjs";
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
 import { createConversationView } from "./conversation-view.mjs";
 import { batchToolUpdates, bundleOf, clock, fadeIn, markRunning, markWaiting, swapHeight } from "./tool-bundle.mjs";
@@ -8619,6 +8619,7 @@ const viewAddress = createViewAddress({ storage: localStorage, onChange: frame.n
 const voiceUi = setupVoice({ token, invoke: async (op, args = {}) => cmd('invoke', { op, args }), openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
+historyBodies.observe($('channelsView'));
 const channelsUi = setupChannels({
   botEnablement, listFolders: sessionStore.listFolders,
   lastBotView: () => viewAddress.lastBot,
@@ -8688,7 +8689,7 @@ const channelsUi = setupChannels({
   // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは onShellEvent が描き直す
   shellRow: (m) => commandMsg(m),
   showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
-  renderAssistantMarkdown, renderPresent,
+  renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId), projectTool: historyBodies,
 });
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
 const notificationInbox = setupNotificationInbox({

@@ -8,6 +8,7 @@ import { readHistoryPane } from "../lib/cut-source.mjs";
 import { Bundle, splitToolCalls } from "../../web/tool-bundle.mjs";
 import { renderToolCall, applyToolResult } from "../../web/render.mjs";
 import { createCompletionNotifications } from "../../web/notifications.mjs";
+import { createHistoryActions } from "../../web/history-actions.mjs";
 import {
   relayLabel, isComputerTool, computerInfo, reasonShort, reasonLong, pickRows, computerSummary, approvalApps, appWhere, approvalHeading, approvalNotice, approvalBody,
   shotUrl, shotsOf,
@@ -222,8 +223,18 @@ export default async function (t) {
   // ---- client.mjs の配線（ソースの検査。動きは実ブラウザーで）
   {
     const client = readFileSync(new URL("../../web/client.mjs", import.meta.url), "utf8");
-    t.ok("止める: computerStop に会話の id を送る", /cmd\("computerStop", \{ sessionId: state\.current \}\)/.test(client));
-    t.ok("承認の答えは scope（session / always）と、拒否の印（messageKey）を送る", /scope === "always"/.test(client) && /scope,?\s*\}/.test(client) && /messageKey: "userDenied"/.test(client));
+    const sent = [];
+    const actions = createHistoryActions((operation, args) => sent.push({ operation, ...args }));
+    actions.stopComputer("session");
+    actions.decide("permission", { allow: true, scope: "session" });
+    actions.decide("permission", { allow: true, scope: "always", always: true });
+    actions.decide("permission", { allow: false });
+    t.ok("止める: computerStop に会話の id を送る", sent[0].operation === "computerStop" && sent[0].sessionId === "session"
+      && client.includes("historyActions.stopComputer(state.current)"));
+    t.ok("承認の答えは scope（session / always）と、拒否の印（messageKey）を送る", sent.slice(1).every(x => x.operation === "resolvePermission" && x.id === "permission")
+      && sent[1].allow && sent[1].scope === "session" && !sent[1].always
+      && sent[2].allow && sent[2].scope === "always" && sent[2].always
+      && !sent[3].allow && sent[3].messageKey === "userDenied");
     t.ok("computer.state は会話ごとに覚え、開いている会話の分だけ行に出す", /ev\.type === 'computer\.state'/.test(client) && /state\.computerStates\.set\(ev\.sessionId, ev\)/.test(client));
     t.ok("permission の computerApp は塊の最新の行か単独のカードに出す", /ev\.computerApp \? approvalApps\(ev\.computerApp\)/.test(client) && /computerApproval\(ev, computerApp, row\)/.test(client));
     // 履歴の描画は web/history-pane.mjs へ移した（ADR 0319 段 6-4）。client.mjs と並べて同じ検査をする

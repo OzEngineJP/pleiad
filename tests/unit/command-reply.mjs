@@ -17,7 +17,7 @@ export default async function (t) {
   t.ok('viaOp は操作が投げたときも返事をする', /catch \(err\)[\s\S]*reply\(false/.test(viaOpBody));
 
   const client = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const code = (await fs.readFile(new URL('../../web/transport.mjs', import.meta.url), 'utf8')).replace('export function', 'function');
+  const code = (await fs.readFile(new URL('../../web/transport.mjs', import.meta.url), 'utf8')).replaceAll('export function', 'function');
   const sent = [], timers = new Map();
   let timerSeq = 0;
   const socket = { readyState: 1, send: raw => sent.push(JSON.parse(raw)) };
