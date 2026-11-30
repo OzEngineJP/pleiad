@@ -5684,7 +5684,14 @@
       "chooseNewType": "Choose what to add",
       "searchFailed": "Could not search pages",
       "noMatches": "No matching pages",
-      "workspacePages": "Workspace pages"
+      "workspacePages": "Workspace pages",
+      "pageActions": "Page actions",
+      "pageMore": "Actions for {{page}}",
+      "deleted": "Deleted \"{{page}}\"",
+      "restore": "Undo",
+      "restored": "Restored \"{{page}}\"",
+      "deleteFailed": "Could not delete the page",
+      "restoreFailed": "Could not restore the page"
     },
     "editor": {
       "file": "File",
@@ -5696,6 +5703,7 @@
       "heading": "Heading",
       "headingHint": "Add a section heading",
       "childPage": "Child page",
+      "removedPage": "Deleted page",
       "childPageHint": "Create a page under this one",
       "quote": "Quote",
       "quoteHint": "Show quoted text",

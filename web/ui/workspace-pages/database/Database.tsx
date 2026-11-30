@@ -5,6 +5,7 @@ import {
 import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
+import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { Action, EditorForm, Icon } from './controls';
 import { ViewLayout, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
@@ -23,7 +24,7 @@ export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase?: (location: Location) => void;
 };
-export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode };
+export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode; onDelete?: () => void };
 type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' | 'name' }
   | { kind: 'property'; property?: Property }
@@ -58,13 +59,13 @@ export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onO
     block={{ pageId, blockId }} resolved={data} display={display} onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage} />;
 }
 
-export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onDelete }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}</header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} display="full" onBack={onBack}
-    renderRowPage={renderRowPage} listOpener={listOpener} />;
+    renderRowPage={renderRowPage} listOpener={listOpener} onDelete={onDelete} />;
 }
 
 function NameEditor({ value, label, placeholder, button, onSave }: {
@@ -77,11 +78,12 @@ function NameEditor({ value, label, placeholder, button, onSave }: {
   </EditorForm>;
 }
 
-function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener }: SharedProps & {
+function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onDelete }: SharedProps & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
-  listOpener?: ReactNode;
+  listOpener?: ReactNode; onDelete?: () => void;
 }) {
+  const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
   const [selection, setActive] = useState(preferred);
   const active = selection ?? definition.views[0]?.id;
   const [editor, setEditor] = useState<Editor>();
@@ -247,7 +249,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   return <section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
       {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{name}</strong>
+      {onDelete && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+        onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })} />}
     </header>}
+    {pageMenu && onDelete && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
+      onDelete={() => { setPageMenu(null); onDelete(); }} />}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>
         <div className="workspace-db-content">

@@ -7,7 +7,7 @@ import react from '@vitejs/plugin-react';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
 const browserModules = new Set([
-  'chrome-control.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
+  'chrome-control.mjs', 'file-actions.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
   'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
   'user-message.mjs', 'visualize-frame.mjs',
 ]);

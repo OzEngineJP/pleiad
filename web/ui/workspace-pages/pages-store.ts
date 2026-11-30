@@ -16,6 +16,11 @@ type State = {
   titles: Record<string, string | undefined>; sync: Record<string, SyncState>;
   focusTitle?: string;
 };
+/** What a deletion leaves behind: enough to undo it and to move the screen off the deleted page. */
+export type Deletion = {
+  id: string; title: string; kind: Page['kind']; parentId: string | null; next: string | null;
+  deletionId: string; pageIds: string[];
+};
 type Job = { run: () => Promise<void>; key?: string; started?: boolean; resolve: () => void };
 const treeKey = 'tree';
 
@@ -265,6 +270,57 @@ export function createPagesStore(client: WorkspaceClient) {
     return { id, saved };
   }
 
+  // The page that takes over the screen when the open page is deleted: the parent, else the next page in the list
+  // (the next sibling, or the previous one when it was the last).
+  function neighbour(page: Page) {
+    if (page.parentId) return page.parentId;
+    const siblings = store.getState().pages
+      .filter(item => item.parentId === page.parentId && !item.inline && item.kind !== 'row')
+      .sort((a, b) => a.position - b.position);
+    const at = siblings.findIndex(item => item.id === page.id);
+    return (siblings[at + 1] ?? siblings[at - 1])?.id ?? null;
+  }
+
+  function forget(ids: string[]) {
+    const gone = new Set(ids);
+    const keep = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => !gone.has(key)));
+    for (const id of ids) if (!running.has(id)) queues.delete(id);
+    set(state => ({
+      pages: state.pages.filter(page => !gone.has(page.id)),
+      docs: keep(state.docs), comments: keep(state.comments), errors: keep(state.errors), pending: keep(state.pending),
+      creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync),
+      focusTitle: state.focusTitle && gone.has(state.focusTitle) ? undefined : state.focusTitle,
+    }));
+  }
+
+  /** Deletes the page and everything under it. The server keeps a copy, so restorePage can bring it back. */
+  async function deletePage(id: string): Promise<Deletion> {
+    await creating.get(id)?.saved;
+    if (!store.getState().pages.some(page => page.id === id)) await loadTree();
+    const origin = store.getState().pages.find(page => page.id === id);
+    if (!origin) throw Object.assign(new Error('Page does not exist'), { code: 'NOT_FOUND' });
+    const request = (ifRevision: number) => client.request<{ deletionId: string; pageIds: string[] }>('deletePage', { id, ifRevision });
+    let result;
+    try { result = await request(origin.revision); }
+    catch (error) {
+      // An edit of this page that was still in flight moved the revision on; the person asked for the deletion, so ask again.
+      if ((error as { code?: string }).code !== 'CONFLICT') throw error;
+      const latest = await client.request<Page>('getPage', { id });
+      result = await request(latest.revision);
+    }
+    const next = neighbour(origin);
+    const title = store.getState().titles[id] ?? origin.title;
+    forget(result.pageIds);
+    void loadTree();
+    return { id, title, kind: origin.kind, parentId: origin.parentId, next, deletionId: result.deletionId, pageIds: result.pageIds };
+  }
+
+  async function restorePage(deletion: Deletion) {
+    const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage', { deletionId: deletion.deletionId });
+    await loadTree();
+    return restored.page;
+  }
+
   function movePage(source: string, target: string, relation: 'before' | 'inside' | 'after') {
     return enqueue(treeKey, async () => {
       const move = moveTarget(store.getState().pages, source, target, relation);
@@ -286,7 +342,7 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   return Object.assign(store, {
-    client, loadTree, openPage, edit, insert, writeText, rename, create, movePage, postComment,
+    client, loadTree, openPage, edit, insert, writeText, rename, create, movePage, deletePage, restorePage, postComment,
     resolveComment: (pageId: string, id: string, resolved: boolean) => enqueue(pageId, async () => {
       await client.request('resolveComment', { pageId, id, resolved });
       await loadComments(pageId);

@@ -62,6 +62,7 @@ import { createSidebarViewport as configureSidebarViewport } from './SidebarView
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
+import { notify } from '../file-actions.mjs';
 import { t } from '../i18n.mjs';
 import { Button } from './components/Button';
 import { createWorkspaceHttpTransport } from './data/workspace-http';
@@ -392,7 +393,7 @@ export function registerAppSetting(entry: SettingsEntry) {
 
 export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
   const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
-  return registerAppArea(createPagesArea({ client, translate, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
+  return registerAppArea(createPagesArea({ client, translate, notify, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
 }
 export function registerPlusBrowserSettings(open: (section: 'organization' | 'billing') => Promise<unknown>) {
   const remove = (['organization', 'billing'] as const).map(section =>

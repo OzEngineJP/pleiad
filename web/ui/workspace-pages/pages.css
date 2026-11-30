@@ -26,7 +26,7 @@
 .wp-list ul{list-style:none;padding:0;margin:0}
 .wp-list [role="treeitem"]{border-radius:var(--r-m)}
 .wp-tree-row{
-  position:relative;display:grid;grid-template-columns:var(--hit) minmax(0,1fr) var(--hit);align-items:center;
+  position:relative;display:grid;grid-auto-flow:column;grid-template-columns:var(--hit) minmax(0,1fr);grid-auto-columns:var(--hit);align-items:center;
   padding-inline-start:min(calc(var(--wp-depth) * var(--sp-4)),40%);border-radius:var(--r-m);
   font-size:var(--fs-target);transition:background var(--dur-fast) var(--ease-out)
 }
@@ -35,9 +35,9 @@
 .wp-tree-toggle,.wp-tree-leaf{display:grid;width:var(--hit);height:var(--hit);place-items:center;padding:0}
 .wp-tree-toggle>span{grid-area:1/1;pointer-events:none}
 .wp-tree-row .wp-tree-open{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start;padding:0}
-.wp-tree-chevron,.wp-tree-add,.wp-tree-glyph{transition:opacity var(--dur-fast) var(--ease-out)}
-.wp-tree-chevron,.wp-tree-add{opacity:0}
-.wp-tree-row:is(:hover,:focus-within) :is(.wp-tree-chevron,.wp-tree-add){opacity:1}
+.wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph{transition:opacity var(--dur-fast) var(--ease-out)}
+.wp-tree-chevron,.wp-tree-add,.wp-tree-more{opacity:0}
+.wp-tree-row:is(:hover,:focus-within) :is(.wp-tree-chevron,.wp-tree-add,.wp-tree-more){opacity:1}
 .wp-tree-row:is(:hover,:focus-within) .wp-tree-glyph{opacity:0}
 .wp-tree-row[data-drop="inside"]{background:var(--surface-sel)}
 .wp-tree-row:is([data-drop="before"],[data-drop="after"])::after{
@@ -183,7 +183,7 @@
 }
 
 @media (hover:none),(pointer:coarse),(max-width:700px){
-  .wp-tree-chevron,.wp-tree-add,.wp-block-handle,
+  .wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-block-handle,
   .wp-block:focus-within+.wp-block-gap .wp-insert,.wp-block-gap:has(+.wp-block:focus-within) .wp-insert,
   .wp-markdown-table:focus-within .wp-table-gap .wp-insert{opacity:1;pointer-events:auto}
   .wp-tree-glyph{opacity:0}
@@ -200,6 +200,6 @@
   .wp-editor:has(>.wp-comments-panel)>:is(.wp-top,.wp-scroll){visibility:hidden}
 }
 @media (prefers-reduced-motion:reduce){
-  .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-glyph,.wp-block-handle,.wp-insert{transition:none}
+  .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph,.wp-block-handle,.wp-insert{transition:none}
   .wp-popover,.wp-comments-panel{animation:none}
 }

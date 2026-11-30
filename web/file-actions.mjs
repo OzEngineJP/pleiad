@@ -103,6 +103,8 @@ function createToast() {
  * 短い知らせ（コピーした・開けなかった）。4 秒で消える。右端の ✕ でも消せる。
  * ポインターが載っている・フォーカスが中にある間は消さず、離れたら 4 秒を数え直す（docs/design-system.md「短い知らせ」）。
  * 拡大表示（モーダルの dialog）が開いていればその中に出す（外に出すと背景の幕の下に隠れる）
+ * @param {string} text
+ * @param {{ label: string, onClick: () => void } | null} [action] 文の横に出すボタン（「元に戻す」など）
  */
 export function notify(text, action = null) {
   const host = document.querySelector('dialog[open]') ?? document.body;

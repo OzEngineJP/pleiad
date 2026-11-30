@@ -8,6 +8,7 @@ import { type Block, type Comment, type PageDocument, type Selection,
 import type { PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
+import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
 import { EditableText, offsets, restore, type TextField, type Highlight } from './EditableText';
 import { Attachment, uploadAttachment } from './Attachments';
@@ -24,7 +25,7 @@ export type DatabaseBlockProps = {
 };
 export type DatabasePageProps = {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
-  listOpener?: ReactNode;
+  listOpener?: ReactNode; onDelete?: () => void;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
 export type EditorOptions = {
@@ -88,12 +89,14 @@ function selectedText(root: HTMLElement): TextSelection | undefined {
   } };
 }
 
-export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, row = false }: {
+export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onDelete, row = false }: {
   store: PagesStore; doc: PageDocument; options: EditorOptions; open: (path: string[]) => void;
-  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode;
+  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void;
 }) {
   const { id } = doc;
   const pages = useStore(store, state => state.pages);
+  const treeReady = useStore(store, state => state.treeReady);
+  const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
   const title = useStore(store, state => state.titles[id] ?? doc.title);
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
   const sync = useStore(store, state => state.sync[id]);
@@ -389,9 +392,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={store.client} />;
       case 'childPage': {
         const child = pages.find(page => page.id === attrs.pageId);
-        return <Button type="button" className="wp-page-link" disabled={!attrs.pageId}
+        const removed = Boolean(attrs.pageId) && treeReady && !child; // 削除したあとも親の本文にはリンクの行が残る。行き先が無いと分かる表示にする
+        return <Button type="button" className="wp-page-link" disabled={!attrs.pageId || removed}
           onClick={() => attrs.pageId && open([attrs.pageId])}>
-          <Icon name="page" />{child ? pageName(child) : t('workspacePages.editor.childPage')}<Icon name="right" />
+          <Icon name="page" />{child ? pageName(child) : removed ? t('workspacePages.editor.removedPage') : t('workspacePages.editor.childPage')}{!removed && <Icon name="right" />}
         </Button>;
       }
       case 'databaseView': {
@@ -443,9 +447,14 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName({ ...doc, title })}</strong>
+      {onDelete && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+        aria-label={t('workspacePages.pages.pageActions')}
+        onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
       <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>
     </header>}
+    {pageMenu && onDelete && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
+      onDelete={() => { setPageMenu(null); onDelete(id); }} />}
     <div className="wp-scroll">
       <article className="wp-document">
         {!row && <>

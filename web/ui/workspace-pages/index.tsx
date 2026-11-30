@@ -5,6 +5,7 @@ import { Button } from '../components/Controls';
 import { Icon } from './Icon';
 import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
+import { deleteWithUndo, type Notice } from './delete-page';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { createPagesStore, type PagesStore, type SyncState } from './pages-store';
 import { PageTree } from './tree/PageTree';
@@ -16,13 +17,15 @@ export type PagesSectionProps = FrameSectionProps;
 export type PagesAreaOptions = EditorOptions & {
   client: WorkspaceClient;
   subscribeSync?: (pageId: string, onState: (state: SyncState) => void) => (() => void) | void;
+  /** The short notice at the bottom of the app (the "元に戻す" after a page is deleted). Without it the page is still deleted, only the notice is skipped. */
+  notify?: Notice;
 };
 const noScope = () => undefined;
 const noSubscription = () => () => {};
 
-function Document({ id, store, options, navigate, renderRowPage, routeBlock, row, listOpener, active = true }: {
+function Document({ id, store, options, navigate, renderRowPage, routeBlock, row, listOpener, onDelete, active = true }: {
   id: string; store: PagesStore; options: PagesAreaOptions; navigate: (path: string[]) => void;
-  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; active?: boolean;
+  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void; active?: boolean;
 }) {
   const doc = useStore(store, state => state.docs[id]);
   const error = useStore(store, state => state.errors[id]);
@@ -38,10 +41,11 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
     return <Database client={store.client} databaseId={id} viewId={routeBlock}
-      onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener} />;
+      onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
+      onDelete={row || !onDelete ? undefined : () => onDelete(id)} />;
   }
   return <PageEditor doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
-    routeBlock={routeBlock} row={row} listOpener={listOpener} />;
+    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete} />;
 }
 
 export function createPagesArea(options: PagesAreaOptions): {
@@ -51,6 +55,12 @@ export function createPagesArea(options: PagesAreaOptions): {
   const { client } = options;
   const scope = client.scope;
   let current: { snapshot: unknown; store: PagesStore; version: number } | undefined;
+  // The route on screen right now: a delete finishes later, and where to go (or come back to) depends on where the person is by then.
+  const route: { path: readonly string[] } = { path: [] };
+  const useFollow = (path: readonly string[]) => useEffect(() => { route.path = path; });
+  const remove = (store: PagesStore, navigate: (path: string[]) => void) => (id: string) => {
+    void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
+  };
   function usePages() {
     const snapshot = useSyncExternalStore(scope?.subscribe ?? noSubscription, scope?.getSnapshot ?? noScope);
     if (!current || !Object.is(snapshot, current.snapshot)) {
@@ -69,15 +79,19 @@ export function createPagesArea(options: PagesAreaOptions): {
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {
     const { store, version } = usePages();
-    return <PageTree key={version} store={store} path={path} open={next => { navigate(next); closeList(); }} />;
+    useFollow(path);
+    return <PageTree key={version} store={store} path={path} open={next => { navigate(next); closeList(); }}
+      onDelete={remove(store, navigate)} />;
   }
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();
+    useFollow(path);
     const [id, block] = path;
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} row />;
     if (id) return <Document key={version + ':' + id} id={id} store={store} options={options}
-      navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener} />;
+      navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
+      onDelete={remove(store, navigate)} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <div className="wp-empty">
         <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
