@@ -1,3 +1,12 @@
+import { randomId } from '../../dom.mjs';
+import { createOpenGate } from '../../child-route.mjs';
+import { html as formatted, escText } from '../../client-format.mjs';
+import { retainPlan } from '../../history-sync.mjs';
+import { isInterrupted, interruptReadPoint } from '../../interrupt.mjs';
+import { motionDuration, EASING, forkPending } from '../../branch-view.mjs';
+import { ACTIVITY_LABEL } from '../../live-turn.mjs';
+import { browserEmbedded } from '../../remote/browser-view.mjs';
+import { commonPrefix } from '../../branches.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 import { createSessionSettings, nextSettingsFields } from './session-settings.mjs';
 import { createConversationDrafts } from './conversation-drafts.mjs';
@@ -418,13 +427,16 @@ export function createConversationOperations({
     },
     savePendingDraft: drafts.save,
     flushDraft: drafts.flush,
-    async flushBeforeUpdate() {
-      if (creating.size || selection.loadingId) throw new Error(t('app.update.loading'));
-      const blank = drafts.get('');
-      if (!selection.currentId && (blank?.text || blank?.attached?.length)) throw new Error(t('app.update.draftNoSession'));
-      await Promise.allSettled(settings.writes.values());
-      await drafts.flush();
-    },
+    flushBeforeUpdate: createConversationUpdateFlush({
+      isLoading: () => creating.size || selection.loadingId,
+      hasUnownedDraft: () => {
+        if (selection.currentId) return false;
+        const blank = drafts.get('');
+        return Boolean(blank?.text || blank?.attached?.length);
+      },
+      pendingWrites: () => settings.writes.values(),
+      flushDrafts: drafts.flush,
+    }),
     reserveSettings(id, patch) {
       if (id) return settings.save(id, patch);
       blankSettings.push(patch);
@@ -524,4 +536,661 @@ export function createConversationOperations({
       schedules.dispose();
     },
   };
+}
+
+export function createMainConversationSelection(ports) {
+  const {
+    state, uiStore, runtime, draftView,
+    receipts, saveReceipts, composerWait, $, clearThread,
+    conversationWrites, side, sendDraftSettings, renderSessions, settingsWrites,
+    modeWrites, conversationRequests, chatRecall, chatAttach, closedQuestions,
+    paintContextStrip, syncSettingsHold, chatSuggestion, suggestions, connStatus,
+    sessionStore, sessionLoads, displayed, loadHistory, sys,
+    mainView, paintOutbox, refreshOutbox, restoreSwitched, nav,
+    thread, paintPendingPerms, paintComputerWait, paintInterruptLine, acknowledgeDisplayed,
+    noteShown, activity, behindHere, syncResume, atBottom,
+    scrollToEnd, resendPayload, provisionalByMessage, provisionalPresent, log,
+    settingsFailures, transport, composerError, startForkPending,
+    html = formatted,
+  } = ports;
+
+  /** 新しいセッション。絞り込みの条件（一意に定まるもの）を引き継ぐ */
+  async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false, retryRequest } = {}) {
+    if (state.busy || ports.creatingSession) return ports.creatingSession;
+    if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
+    ports.bootHold = null; uiStore.setState({ historyWait: null });
+    ports.saveDraft().catch(() => {});
+    const source = state.current;
+    const requestedCwd = cwd || state.cwd || runtime.homeDir || '';
+    // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
+    // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
+    const carried = changes ?? (source ? [] : state.draft.changes ?? []);
+    const chosen = draftView(carried);
+    // 別の会話から作るときは、作る前に見えていた選択を表示の元に残す（サーバーも同じ作業場所の会話からは同じ値を引き継ぐ。
+    // 持ち越した変更とは別: 作成の引数には載せず、「選んだ」印（selectedSettings）も付けない）
+    // サーバーが引き継ぐのは、同じリポジトリで、元の会話のエージェントのまま作るとき。ここで確実に言えるのは、同じ作業場所（同じリポジトリの
+    // 別の場所はサーバーの判定が要るので、作る前の選択は残さず、できた会話の値に合わせる）と、別のエージェントを明示していないとき
+    const sourceRow = source && !changes ? state.sessions.find((s) => s.id === source) : null;
+    const shownBackend = state.shownBackend ?? ports.activeBackendId();
+    const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
+      ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
+      : null;
+    state.current = null;
+    ports.watchTaskRoot(null);
+    // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
+    const previousRequest = !source ? ports.drafts.get('')?.creationRequest : null;
+    const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
+      backend: backend ?? chosen.backend, cwd: requestedCwd, status,
+      ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
+    const draft = { status, cwd: requestedCwd, changes: [...carried], base, created: null, creationRequest };
+    state.draft = draft;
+    const firstSend = !source && receipts.get('');
+    if (firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
+      firstSend.creationRequest = creationRequest;
+      saveReceipts();
+    }
+    state.messages = [];
+    state.base = 0;
+    state.contextInfo = null;
+    state.contextInfoId = null;
+    // 入力欄は作っている間もずっと書ける（読み込むものが無い）。空にするのは別の会話から移ってきたときだけ。
+    // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の接続）なら、書いてある字と添付はそのまま新しい会話の下書きになる
+    composerWait.idle();
+    if (source) {
+      ports.draftRevision = randomId();
+      $('prompt').value = '';
+      state.attached = [];
+      ports.renderAttached();
+      ports.fitPrompt();
+    }
+    ports.saveDraft().catch(() => {});
+    clearThread();
+    ports.syncTopbar({ list: false });
+    ports.settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
+    $('prompt').focus();
+    ports.creatingSession = (async () => {
+      try {
+        const result = await conversationWrites.create(creationRequest);
+        side.keep(status);
+        if (result.session) ports.applySessionListDelta({ rows: [result.session], insertOnly: true });
+        draft.created = draft.sessionId = result.sessionId;
+        sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
+        let opening;
+        if (state.current === null && state.draft === draft) {
+          // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
+          // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
+          if (result.session) state.mode = result.session.mode;
+          const transferDraft = Boolean($('prompt').value || state.attached.length);
+          opening = select(result.sessionId, { fresh: true }).then(() => {
+            if (transferDraft && state.current === result.sessionId) ports.saveDraft().catch(() => {});
+          }).catch(() => {});
+          if (state.current === result.sessionId) ports.dropBlankDraft();
+        } else if (ports.drafts.get("")) {
+          // 作っている間に別の会話へ移った。新しい会話の欄に書いてあった分（"" の下書き）は、この会話の下書きへ移す
+          const blank = ports.drafts.get("");
+          const { creationRequest: _, ...value } = blank;
+          if (value.text || value.attached?.length) ports.persistDraft(result.sessionId, { ...value, dirty: true }).catch(() => {});
+          ports.dropBlankDraft();
+        }
+        ports.adoptUploads(result.sessionId);   // 作っている間に始めた添付（会話を開けなかった・別の会話へ移った場合も、できた会話のもの）
+        renderSessions();
+        Promise.resolve(settingsWrites.get(result.sessionId)).catch(() => {}).then(() => {
+          const touched = draft.changes.length > 0 || draft.cwd !== requestedCwd;
+          if (state.draft === draft) { draft.changes = []; draft.base = null; draft.created = null; }
+          if (touched && state.current === result.sessionId) ports.syncTopbar().catch(() => {});
+        }).catch(() => {});
+        await opening;
+        return result.sessionId;
+      } catch (e) {
+        renderSessions();
+        // 理由を案内の窓か空の会話の一覧が見せているときだけ、失敗の札を出さない（0 件でも、一覧が出ない場面 = 「たぶん」だけ・会話が開いている・リモートでは、札が唯一の知らせ）
+        if (ports.noAgent?.visible() || ports.onboarding.gated()) return null;
+        // やり直しは、失敗の後に欄で選び直した作業場所・設定も引き継ぐ
+        side.showUndo(t('pending.failed', { reason: e.message }), () => startNew({ status, cwd: draft.cwd || cwd, backend, changes: draft.changes, retryRequest: creationRequest }), { retry: true });
+      }
+      finally { ports.creatingSession = null; }
+    })();
+    return ports.creatingSession;
+  }
+
+  /**
+   * 「見直しを頼む」（ADR 0056「③ 見直しを頼む」。右パネルの指示の量の面）。同じ作業場所に未送信の新しい会話を作り、
+   * 入力欄に依頼文の下書きを入れて開く。送らない。設定（エージェント・モデルなど）は今の会話から新しい会話を作るときと同じ引き継ぎ
+   * （newSession の sourceSessionId）。下書きはサーバーが作るのと同時に保存する（開き直しても残る）。作っている間の二度目は同じ約束を返す
+   */
+  let reviewDrafting = null;
+  function draftReview({ cwd, text }) {
+    if (reviewDrafting) return reviewDrafting;
+    const source = state.current;
+    reviewDrafting = (async () => {
+      try {
+        await ports.saveDraft().catch(() => {});
+        await settingsWrites.get(source)?.catch(() => {});
+        await modeWrites.get(source);
+        const { sessionId } = await conversationRequests.draftReview({ sourceSessionId: source, cwd: cwd || state.cwd || runtime.homeDir || "", draft: text });
+        await ports.refresh().catch(() => {});
+        await select(sessionId);
+        // 依頼文は頭から読むので、欄の先頭を見せる（末尾に置くと下書きの終わりだけが見える）
+        if (state.current === sessionId) { const p = $('prompt'); p.focus({ preventScroll: true }); p.setSelectionRange(0, 0); p.scrollTop = 0; }
+        return sessionId;
+      } finally { reviewDrafting = null; }
+    })();
+    return reviewDrafting;
+  }
+
+  function branchIsFresh(id) {
+    const r = ports.branches.family?.rows.get(id);
+    return Boolean(r) && r.messages.length === r.k + 1;
+  }
+
+  async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false } = {}) {
+    if (state.busy || (id === state.current && keepUpTo === undefined && !reload && !retry)) return;
+    // 利用者・他の入口が別の会話を選んだ。開く途中の openConversation（子のモーダルを開くはずの呼び出し）は、後から重ねずに終わる
+    if (!viaOpen && keepUpTo === undefined && !reload && !retry) openGate.interrupt();
+    const quiet = reload && !retry && id === state.current && keepUpTo === undefined && !state.loadingSession;
+    if (keepUpTo === undefined && !quiet && !fresh && !keepDrawer) ports.setDrawer(false);
+    if (keepUpTo === undefined && !quiet) {
+      // 開き直し: 先に空にして「読み込み中」。切り替え（keepUpTo）は剥がれた後に一緒に描くので、ここでは触らない
+      // ↑ で呼び出している間は、下書きへ戻してから保存する（呼び出した文を下書きにしない）
+      chatRecall.release();
+      const editedBeforeRetry = retry && ports.openingDraft?.id === id && ports.openingDraft.revision !== ports.draftRevision;
+      if (!fresh) ports.saveDraft().catch(() => {});
+      // 新しい会話の欄で始めた添付: できた会話へ付け替える。作っていないのに別の会話へ移るなら、その欄の持ち物として "" に切り離す
+      // （後で作る別の会話に紛れ込まない。届いたら "" の下書きに積む）
+      if (state.current === null && !fresh && !ports.creatingSession) chatAttach.adoptOwner(null, "");
+      state.current = id;
+      ports.watchTaskRoot(id);
+      ports.taskChromeRows.clear(); ports.chromeWindowRows = [];
+      if (fresh) ports.adoptUploads(id);
+      state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
+      state.rebuilds = []; state.rebuildPhase = null; closedQuestions.replace();
+      paintContextStrip();
+      if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id });
+      state.loadingSession = id;
+      ports.syncWorkEntry();
+      if (fresh) ports.freshSessionId = id;
+      ports.openingDraft = null;
+      $("settingsError").textContent = "";
+      syncSettingsHold();
+      state.awaitingSession = false;
+      state.submitting = false;
+      ports.syncRunState();
+      ports.syncTopbar().catch(() => {});
+      clearThread();
+      if (!fresh) ports.loadDraft();
+      const row = state.sessions.find(session => session.id === id);
+      const editable = fresh || canEditDraft(row);
+      const localDraft = ports.drafts.get(id);
+      const transferDraft = fresh && Boolean($('prompt').value || state.attached.length);
+      ports.openingDraft = { id, editable, restoreAccess, revision: ports.draftRevision, localDraft, transferDraft,
+        dirty: editedBeforeRetry || localDraft?.dirty || transferDraft };
+      if (editable) {
+        $("prompt").disabled = false;
+        if (composerWait.mode !== null) composerWait.idle();
+      } else composerWait.busy('access');
+      chatRecall.reset();
+      chatSuggestion.set(suggestions.get(id) ?? null);
+    }
+    try {
+      await loadAndPaint(id, { keepUpTo, quiet, fresh });
+    } finally { if (ports.freshSessionId === id) ports.freshSessionId = null; }
+    if (jump && state.current === id && !state.loadingSession) ports.revealMessage(jump);
+  }
+
+  function canEditDraft(row) {
+    return Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
+  }
+
+  /**
+   * 脇の検索の結果を押した。抜粋（jump）があればその発言へ飛び、無ければ（題・状態・場所だけの一致）ただ開く。
+   * 今開いている会話の抜粋なら、読み直さずにその発言へ送る
+   */
+  const openFromSearch = (id, jump) => openConversation(id, { jump });
+
+  /** 開く呼び出しの順番札（web/child-route.mjs）。openConversation が取り、select（利用者の選び直し）が古くする */
+  const openGate = createOpenGate();
+  /** モーダルの中身が読み直しを終えるのを待つ上限。これを越えたら待たずに終える（子のモーダルは開いたまま・検索の発言へは送らない） */
+  const OPEN_SETTLE_MAX_MS = 3000;
+
+  /**
+   * 会話を開く入口（ADR 0318）。メインの画面に出るのは根の会話だけで、委譲の子（孫を含む）は依頼元の根の会話をメインに開き、その上のモーダルで出す
+   * （子の行き先は web/child-route.mjs）。脇の検索・通知・スマホの通知・起動の復元・ロック待ち・代理送信・Channels・Chrome の窓から、ここを通る。
+   * - 子でない会話（根として扱う子 = 端末の AI から任された子・依頼元を消した子 を含む）は、今までどおりメインで開く
+   * - jump（検索の抜粋）があれば、開いた会話の中のその発言へ送って輪を付ける（子ならモーダルの中の筋）
+   * - タスクの行が引けない（古い記録・上書きされた古い会話）子は、根の会話だけを開く
+   * - モーダルが開いているとき: 子でない会話・別の根の子を開くなら、先に今のモーダルを閉じる（前の根の子を上に残さない）。同じ根の別の子は、モーダルの中身を替える
+   * - 待ちの間（会話の読み込み・タスクの行・最初の描画）に、後の openConversation や利用者の選び直し（select）があれば、前の呼び出しは何もせずに終わる
+   *   （順番札 openGate）。最後に呼んだ会話だけが開く。待ちの間に利用者がモーダルを閉じた・別の子へ替えたときも、その子の筋へは送らない
+   */
+  async function openConversation(id, { jump = null, keepDrawer = false } = {}) {
+    if (!id) return false;
+    const ticket = openGate.begin();
+    const route = childRoute(id, state.sessions);
+    const dialog = $('workDialog');
+    if (!route) {
+      if (dialog.open) dialog.close();
+      if (jump && id === state.current && !state.loadingSession) {
+        if (ports.narrowView.matches) ports.setDrawer(false);
+        ports.revealMessage(jump);
+        return true;
+      }
+      await select(id, { ...(jump ? { jump } : {}), keepDrawer, viaOpen: true });
+      return !ticket.stale() && state.current === id && !state.loadingSession && composerWait.mode !== 'failed';
+    }
+    if (ports.narrowView.matches && !keepDrawer) ports.setDrawer(false);
+    const byId = new Map(state.sessions.map(s => [s.id, s]));
+    const taskIds = [];
+    for (let child = id; child !== route.root; ) {
+      const delegation = byId.get(child).delegation;
+      if (delegation.taskId && ports.taskById(delegation.taskId)?.sessionId !== child) taskIds.push(delegation.taskId);
+      child = delegation.parentSessionId;
+    }
+    const requested = sessionStore.tasks(taskIds).catch(() => []);
+    if (state.current !== route.root) {
+      if (dialog.open) dialog.close();   // 別の根の会話のモーダルを残さない
+      await select(route.root, { keepDrawer, viaOpen: true });
+      if (ticket.stale() || state.current !== route.root) return false;
+    }
+    if (!route.taskId) return false;
+    const rows = await requested;
+    if (ticket.stale() || state.current !== route.root) return false;
+    if (rows.length) {
+      ports.watchTaskRoot(route.root);
+      ports.taskIndex.add(route.root, rows);
+    }
+    const key = `t:${route.taskId}`;
+    // 上書きされた古い会話（タスクが今の子として指す会話が別）・まだ行が無い子は開けない。根の会話だけを開いたままにする
+    if (ticket.stale() || state.current !== route.root || ports.taskById(route.taskId)?.sessionId !== id || !ports.backgroundItems().some(x => x.key === key)) return false;
+    ports.openWork(key);
+    const view = ports.bg.view;
+    await view?.firstPaint;
+    // 最初の描画の直後に、溜まっていた読み直しが続けて筋を作り直す。作り直す前に送ると、送った先の行が消えて輪も付かないので、読み直しが済むのを待つ
+    // （refreshDetail が済んだ印 settleWaiters で待つ。上限 OPEN_SETTLE_MAX_MS を越えたら待たずに終える）
+    await ports.waitDetailSettled(view, OPEN_SETTLE_MAX_MS);
+    const opened = !ticket.stale() && ports.bg.view === view && view?.key === key;
+    if (jump && opened) ports.revealMessage(jump, true);
+    return opened;
+  }
+
+  function beginHistoryWait(wait) {
+    uiStore.setState({ historyWait: wait });
+  }
+  /** 一覧に出る会話（委譲の子・bot の会話ではない）のうち、いちばん最近動いたもの。無ければ null */
+  function mostRecentSession(sessions = state.sessions) {
+    const at = (s) => new Date(s.lastModified ?? 0).getTime() || 0;
+    let best = null;
+    for (const s of sessions) if (!s.bot && !s.delegation && !s.unsent && (!best || at(s) > at(best))) best = s;
+    return best;
+  }
+  async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
+    sessionLoads.cancel(state.displayLoad);
+    // 開き直し・枝の切り替えは描き終えるまで「表示した」と言わない（静かな読み直しの間は、今の表示が映している位置のまま）
+    if (!quiet) displayed.clearShown(id);
+    const load = sessionLoads.begin(id);
+    state.displayLoad = load;
+    const draftAtOpen = ports.openingDraft?.id === id ? ports.openingDraft : null;
+    const previousWait = uiStore.getState().historyWait;
+    const wait = keepUpTo === undefined && !quiet && !fresh
+      ? { id: ++ports.historyWaitId, sessionId: id, startedAt: previousWait?.sessionId === null ? previousWait.startedAt : performance.now() } : null;
+    const clearWait = () => { if (uiStore.getState().historyWait === wait) uiStore.setState({ historyWait: null }); };
+    let data, empty = false, draft;
+    try {
+      // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
+      if (fresh) {
+        const watched = await conversationWrites.watchEmpty(id);
+        empty = watched.empty === true;
+        draft = watched.draft;
+        if (state.current !== id || state.displayLoad !== load) return;
+        if (!empty && ports.freshSessionId === id) { ports.freshSessionId = null; ports.syncRunState(); }
+      }
+      const history = empty ? { messages: [], presents: [], streamCursor: 0, draft } : loadHistory({ sessionId: id, live: true, watch: true },
+          quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
+          { window: true, bulk: true, current: () => state.displayLoad === load });
+      beginHistoryWait(wait);
+      data = await history;
+    } catch (e) {
+      clearWait();
+      sessionLoads.cancel(load);
+      if (state.current !== id || state.displayLoad !== load) return;
+      // 読み直しが切れただけなら、今の表示を残す（つながり直せばもう一度読む）
+      if (quiet) return;
+      state.loadingSession = null;
+      clearThread();
+      // 欄は書けるように戻す（以前は無効のまま戻らなかった）。送信は読み込めるまで押せない。欄の上に理由と「もう一度読む」
+      if (keepUpTo === undefined) composerWait.failed(() => select(id, { retry: true }), draftAtOpen?.editable === false);
+      ports.syncRunState();
+      return sys(html.t("chat.sys.historyFailed", { error: e.message }));
+    }
+    try {
+      if (state.displayLoad !== load || keepUpTo === undefined && state.current !== id) return;
+      // 静かな読み直しは、今の画面と同じ先頭の行を残して、変わった所から後ろだけ描く
+      const plan = quiet && keepUpTo === undefined
+        ? retainPlan({ messages: state.messages, presents: state.presents, compactions: state.compactions, base: state.base, presentBase: state.presentBase },
+          { messages: data?.messages, presents: data?.presents, compactions: data?.compactions, base: data?.base, presentBase: data?.presentBase })
+        : null;
+      // Restoration now yields; the loading skeleton must never replace a partial replay.
+      clearWait();
+      await paintSession(id, data, { keepUpTo, load, quiet, fresh, empty, plan, draftAtOpen });
+    } catch (e) {
+      // 描く途中（枝の読み込みなど）で落ちても、欄を待ちのまま残さない
+      if (state.current === id && state.loadingSession === id && keepUpTo === undefined && !quiet) {
+        state.loadingSession = null;
+        composerWait.failed(() => select(id, { retry: true }), draftAtOpen?.editable === false);
+        sys(html.t("chat.sys.historyFailed", { error: e.message }));
+      } else throw e;
+    } finally { clearWait(); sessionLoads.cancel(load); }
+  }
+
+  /**
+   * 読んだ履歴を今の会話にする。keepUpTo を渡すと、その添字より前の発言（と剥がれていない印）は画面に残し、
+   * 続きだけ描く。タイトル・一覧の選択・入力欄もここで一緒に切り替わる（= 描画の最終コマと同じタイミング）。
+   * transition は選択前のノード座標。本文の高さを畳まず、ノードを横移動する。
+   */
+  async function paintSession(id, data, { keepUpTo, transition, load, quiet = false, fresh = false, empty = false, plan = null, draftAtOpen = null } = {}) {
+    mainView.prepare({ keepUpTo, plan });
+    const snapshots = ports.branchSnapshots();
+    if (keepUpTo !== undefined) ports.saveDraft().catch(() => {});
+    if (state.current !== id) { ports.taskChromeRows.clear(); ports.chromeWindowRows = []; }
+    state.current = id;
+    if (ports.bootHold?.id !== id) ports.bootHold = null;
+    if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
+    paintOutbox();
+    if (!empty) refreshOutbox(id).catch(() => {});
+    if (ports.channelsUi.tab !== 'channels') ports.noteNativeAddress({ sessionId: id });
+    state.awaitingSession = false;
+    state.submitting = false;
+    mainView.adopt(data);   // 発言・窓の先頭・提示・開いた直後の発言の id は本文の面の持ち物
+    state.contextWindow = data?.contextWindow ?? null;
+    state.compactionAt = data?.compactionAt ?? null;
+    state.compactionPhase = null;
+    state.compactions = data?.compactions ?? [];
+    state.rebuildPhase = null;
+    state.rebuilds = data?.rebuilds ?? [];
+    closedQuestions.replace(data?.closedQuestions);
+    restoreSwitched(id, data?.messages);
+    paintContextStrip();
+    // 系譜（lineage）は待たずに本文を先に描き、分岐点の印は届いてから付ける（下の family）。
+    // 系譜はサーバーが全エージェントの一覧から組むので、待つと開くたびに 1〜3 秒止まっていた。
+    // 別の家族の会話へ移ったなら、前の家族で分岐点を描かないように先に忘れる
+    if (!ports.branches.has(id)) ports.branches.reset();
+    if (state.current !== id || load && state.displayLoad !== load) return;
+    // 読み込み中の再生が終わるまで、送信や読み足しは始めない。
+
+    if (ports.navSession !== id) { ports.navSession = id; nav.reset(); ports.toc.reset(); }
+    // つなぎ直しで本文を再生しても、入力途中の単独カードは同じ要素を使う。
+    const waitingRows = quiet ? [...thread.querySelectorAll(':scope > .mw[data-key^="perm:"]:not(.done)')] : [];
+    const waitingEditors = new Map();
+    if (quiet) for (const input of thread.querySelectorAll('.tc-appr [data-approval-input]')) {
+      waitingEditors.set(input.closest('.tc-appr').dataset.permId, input);
+    }
+    // 読んだ履歴を筋に描き、取り置いた出来事を流し直す（本体は mainView.paint。入力欄の下書きを戻すのは主だけの仕事）
+    const res = await mainView.paint(data, {
+      id, load, keepUpTo, transition, quiet, plan,
+      beforeFirstPaint: () => {
+        if (quiet || empty && !data?.draft || fresh && draftAtOpen?.dirty || draftAtOpen && (ports.openingDraft !== draftAtOpen || ports.draftRevision !== draftAtOpen.revision)) return;
+        const local = ports.drafts.get(id);
+        if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
+          const draft = data?.draft ?? { text: "", attached: [] };
+          const attached = (draft.attached ?? []).map(a => ({ ...a, dataUri: local?.attached?.find(old => old.path === a.path)?.dataUri }));
+          ports.drafts.replace(id, { ...draft, attached });
+        }
+        ports.loadDraft();
+        if (draftAtOpen) draftAtOpen.revision = ports.draftRevision;
+      },
+    });
+    if (!res || state.current !== id || load && state.displayLoad !== load) return;
+    if (ports.openingDraft === draftAtOpen) ports.openingDraft = null;
+    state.loadingSession = null;
+    $("prompt").disabled = false;
+    if (composerWait.mode === null) ports.syncRunState();
+    else composerWait.idle();
+    ports.syncTopbar();
+    // 現在の待ちカードを本文の後に描く。
+    for (const row of waitingRows) {
+      if (!row.isConnected && state.waitingCards.has(row.dataset.key.slice(5))) mainView.place(row);
+    }
+    paintPendingPerms(id);
+    for (const input of thread.querySelectorAll('.tc-appr [data-approval-input]')) {
+      const previous = waitingEditors.get(input.closest('.tc-appr').dataset.permId);
+      if (!previous || previous === input) continue;
+      input.value = previous.value;
+      input.closest('details').open = previous.closest('details').open;
+      input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+    }
+    paintComputerWait();
+    // 中断した会話は末尾に「■ 中断しました」（保存された状態から。読み直しても消えない）。loadSession の値が一覧より新しい
+    const opened = state.sessions.find(s => s.id === id) ?? { id };
+    if (data && 'interrupted' in data) opened.interrupted = data.interrupted ?? null;
+    paintInterruptLine(!ports.isRunningHere() && isInterrupted(opened) ? opened.interrupted : undefined);
+    acknowledgeDisplayed(id, Math.max(data?.completedAt ?? 0, isInterrupted(opened) ? interruptReadPoint(opened) : 0) || data?.completedAt);
+    noteShown(id, data?.shownAt);   // 描き終えた。次の閲覧状況の報告（1 秒ごとに見比べる）でホストへ届く
+    const groups = ports.placeJunctions({ snapshots });
+    const moving = transition ? groups.find(r => r.dataset.key === transition.key) : null;
+    if (transition) {
+      for (const node of res.added) node.animate([{ opacity: .15 }, { opacity: 1 }], { duration: motionDuration(420), easing: EASING });
+    }
+    if (ports.panels.isContextOpen()) ports.refreshContextInfo().catch(() => {});
+    if (ports.rightPane.isOpen() || $('workDialog').open) ports.refreshTaskChromeWindows();
+    void ports.loadTaskCards(id);
+    thread.classList.toggle("branched", ports.branches.has(id));   // 枝があるとき、筋は「今いる枝」として青く太い
+    if (ports.isRunningHere()) activity.show(activity.text || ACTIVITY_LABEL.running);   // 走っている会話を開いたら末尾に弧
+    else if (behindHere() || ports.backgroundCounts().live) activity.show(t("activity.waitingBackground"));     // ターンは終わったが裏の子が残っている会話は衛星（待てないものだけなら印なし）
+    ports.relayoutBranches();     // 稼働表示が出た後の高さで、今いる枝の終端ノードを置き直す
+    $("prompt").placeholder = branchIsFresh(id) ? t("chat.composer.firstMessage", { name: ports.branches.nameOf(id) }) : ports.promptPlaceholder();
+    // 対応を終えたエージェントの会話は読むだけ。入力欄を閉じ、理由を末尾に出す（送信はサーバーも断る）
+    const retired = data?.retired ?? null;
+    if (retired) { sys(escText(retired)); $("prompt").disabled = true; $("prompt").placeholder = retired; }
+    syncResume();
+    mainView.finish(res, { keepUpTo, quiet });
+    ports.restorePastSubagents(id);
+    if (!browserEmbedded) ports.loadBranches(id).then(() => {
+      if (state.current !== id || load && state.displayLoad !== load) return;
+      if (state.busy) { ports.pendingBranchReload = true; return; }
+      const stick = atBottom();
+      thread.classList.toggle("branched", ports.branches.has(id));
+      ports.placeJunctions();
+      if (!retired) $("prompt").placeholder = branchIsFresh(id) ? t("chat.composer.firstMessage", { name: ports.branches.nameOf(id) }) : ports.promptPlaceholder();
+      syncResume();
+      if (stick) scrollToEnd();
+    }).catch(() => {});
+    if (moving) await moving.promote(transition.snapshot);
+    if (load?.syncHistory && state.current === id && state.displayLoad === load) void syncHistory();
+
+  }
+
+  /**
+   * ターンが終わった後、履歴を静かに読み直す。ライブで描いた発言（data-key が live:）に
+   * 履歴の添字と uuid を付け（同じ id で「ここから分岐」が押せるように）、枝の筋の件数を合わせる。
+   * 照合するのはライブで描いた節だけ。履歴から描いた古い発言は本文が同じでも触らない。
+   * 1 つの添字は 1 つの節にしか付けない（分岐点や切り替えはこの対応を信じる）。
+   */
+  async function syncHistory() {
+    if (state.busy) { ports.pendingHistorySync = true; return; }
+    const id = state.current;
+    if (!id) return;
+    const update = await mainView.syncSavedHistory(loadHistory);
+    if (state.current !== id) return;
+    if (update.kind === 'busy') { ports.pendingHistorySync = true; return; }
+    if (update.kind === 'reload') { await select(id, { reload: true }); return; }
+    if (update.kind !== 'saved') return;
+    ports.restorePastSubagents(id);
+    ports.branches.update(id, state.messages, { base: state.base });
+    if (!ports.branches.has(id)) await ports.loadBranches(id);
+    if (state.current !== id) return;
+    if (state.busy) { ports.pendingBranchReload = true; return; }
+    ports.placeJunctions();
+  }
+
+  // ---------------------------------------------------------------- 分岐
+
+  async function revealFork(source, child, cut, parent) {
+    if (state.current !== source) return;
+    ports.branches.recordFork(source, child, state.messages, { base: state.base, cut, parent });
+    ports.refresh({ listedOnly: true }).catch(() => {});
+    const row = ports.placeJunctions().find(group => group.dataset.key === `m:${cut}`);
+    if (row) await row.grow(child);
+    if (state.current === source) await changeBranch(child, row);
+  }
+
+  /**
+   * Create the actual child first, then grow its edge, reveal its node, and promote it.
+   * draft（［分岐して送る］）: 送る中身は押した時に決め、分岐を作るのと同じ 1 つの操作（fork の send）でサーバーが分岐先の送信待ちに受け付ける。
+   * 分岐の先へ移った後に入力欄を読み直して送ることはしない（ADR 0347）。受け付けられなかったら、中身は分岐先の下書きに残す。
+   * 返り値: 分岐を作れたら { sessionId, sent }、作れなかったら null
+   */
+  async function forkFrom(m, { draft, pending } = {}) {
+    const uuid = m.dataset.uuid, mw = m.closest('.mw');
+    if (!uuid || !state.current || state.busy) return null;
+    const key = mw?.dataset.key ?? '';
+    const found = state.messages.findIndex(x => x.uuid === uuid);
+    const mi = draft ? draft.index - 1 : key.startsWith('m:') ? Number(key.slice(2)) : found < 0 ? -1 : state.base + found;
+    const source = state.current;
+    const clearPending = forkPending(pending ?? m.querySelector(':scope > .who .who-more'));
+    const payload = draft ? resendPayload(draft.text, draft.attached, source) : null;
+    const send = payload ? { messageId: randomId(), prompt: payload.prompt, ...(payload.attachments.length ? { attachments: payload.attachments } : {}) } : null;
+    if (send && draft.attached.length) provisionalByMessage.set(send.messageId, draft.attached.map(provisionalPresent));
+    let made = null, sendError = null;
+    state.busy = true;
+    log.classList.add('branch-transition');
+    try {
+      await settingsWrites.get(source);
+      if (settingsFailures.has(source)) throw new Error(settingsFailures.get(source).error);
+      await modeWrites.get(source);
+      const boundary = draft ? { beforeMessageId: uuid } : { upToMessageId: uuid };
+      const result = await transport.request('fork', { sessionId: source, ...boundary, ...(send ? { send } : {}) });
+      if (!result?.sessionId) throw new Error(t('chat.fork.noId'));
+      made = { sessionId: result.sessionId, sent: Boolean(send) && !result.sendError };
+      if (send && result.sendError) {
+        // 分岐はできたが受け付けられなかった。直した中身は分岐先の下書きに残す（移った先で、もう一度送れる）
+        sendError = result.sendError;
+        provisionalByMessage.delete(send.messageId);
+        ports.persistDraft(result.sessionId, { text: draft.text, attached: draft.attached, editing: draft.editing, version: 2, revision: randomId(), dirty: true }).catch(() => {});
+      }
+      await revealFork(source, result.sessionId, mi, draft ? { beforeMessage: uuid } : { atMessage: uuid });
+      if (made.sent) refreshOutbox(result.sessionId).catch(() => {});
+      $('prompt').focus({ preventScroll: true });
+    } catch (e) {
+      if (send && !made) provisionalByMessage.delete(send.messageId);
+      ports.placeJunctions();
+      composerError(t("chat.fork.failed", { error: e.message }));
+    } finally { clearPending(); ports.finishBranchChange(); }
+    if (sendError) composerError(t('chat.send.failed', { error: sendError }));
+    return made;
+  }
+
+  /** The session menu uses the same creation animation as the message action. */
+  async function forkTail(id) {
+    if (state.busy) return;
+    const rowButton = document.querySelector(`[data-session="${CSS.escape(id)}"] .row-more`);
+    const clearPending = rowButton ? forkPending(rowButton) : startForkPending();
+    try {
+    await select(id);
+    if (state.current !== id || state.busy) return;
+    const last = [...thread.querySelectorAll('.m[data-uuid]')].at(-1);
+    if (last) return forkFrom(last);
+    state.busy = true;
+    log.classList.add('branch-transition');
+    try {
+      await settingsWrites.get(id);
+      if (settingsFailures.has(id)) throw new Error(settingsFailures.get(id).error);
+      await modeWrites.get(id);
+      const { sessionId } = await transport.request('fork', { sessionId: id });
+      await revealFork(id, sessionId, state.base + state.messages.length - 1);
+    } catch (e) { composerError(t("chat.fork.failed", { error: e.message })); }
+    finally { ports.finishBranchChange(); }
+    } finally { clearPending(); }
+  }
+
+  async function changeBranch(id, row) {
+    const source = state.current;
+    // Resolve data before touching the visible selection or conversation.
+    sessionLoads.cancel(state.displayLoad);
+    const load = sessionLoads.begin(id);
+    state.displayLoad = load;
+    let painted = false;
+    try {
+      const data = await loadHistory({ sessionId: id, live: true, watch: true }, null, { window: true, bulk: true });
+      const target = data?.messages ?? [];
+      // 窓のときは通し番号がずれるので、共通の行を残さず描き直す
+      let keep = state.base || data.base ? 0 : commonPrefix(state.messages, target);
+      const cut = ports.branches.boundary(source, id);
+      if (cut != null) keep = Math.min(keep, cut + 1);
+      const anchor = keep ? ports.branchAnchor(keep - 1) : null;
+      const retainedIndex = anchor?.dataset.key?.startsWith('m:') ? Number(anchor.dataset.key.slice(2)) : -1;
+      keep = Math.min(keep, retainedIndex + 1);
+      const transition = row ? { key: row.dataset.key, snapshot: row.snapshot() } : null;
+      if (state.current !== source) return;
+      await paintSession(id, data, { keepUpTo: keep, transition, load });
+      painted = true;
+    } finally {
+      sessionLoads.cancel(load);
+      // 読んだ時点でサーバーは移り先を開いたものとして流れを絞っている。移れなかったなら元の会話に戻す
+      if (!painted && state.current === source) transport.request('watchSession', { sessionId: source }).catch(() => {});
+    }
+  }
+  async function switchTo(id, row) {
+    if (state.busy || id === state.current) return;
+    state.busy = true; row?.lock();
+    log.classList.add('branch-transition');
+    try { await changeBranch(id, row); }
+    catch (e) { row?.unlock(); composerError(t("chat.fork.switchFailed", { error: e.message })); }
+    finally { ports.finishBranchChange(); }
+  }
+
+  return {
+    startNew, draftReview, select, canEditDraft, openFromSearch,
+    openGate, openConversation, beginHistoryWait, mostRecentSession, syncHistory,
+    forkFrom, forkTail, switchTo,
+  };
+}
+
+function createConversationUpdateFlush({
+  isLoading, hasUnownedDraft, saveCurrentDraft, pendingWrites, flushDrafts,
+  translate = t,
+}) {
+  return async function flushBeforeUpdate() {
+    if (isLoading()) throw new Error(translate('app.update.loading'));
+    if (hasUnownedDraft()) throw new Error(translate('app.update.draftNoSession'));
+    // 設定・モードの保存は、走っている分が終わるのを待つだけにする。失敗した書き込みは次に書けるまで拒否のまま残るが、
+    // 失敗の知らせは入力欄の上や会話に出ていて選び直しでしか解けない。ここで止めると「再起動して更新」がその理由で進まなくなる。
+    // 下書きの保存に失敗したら、書きかけを失うおそれがあるので更新を止める
+    if (!saveCurrentDraft) {
+      await Promise.allSettled(pendingWrites());
+      await flushDrafts();
+      return;
+    }
+    await saveCurrentDraft();
+    await Promise.all([
+      ...Array.from(pendingWrites(), write => write.catch(() => {})),
+      flushDrafts(),
+    ]);
+  };
+}
+
+export function createMainUpdateFlush(ports) {
+  const { state, $, saveDraft, settingsWrites, modeWrites, drafts, translate } = ports;
+  return createConversationUpdateFlush({
+    isLoading: () => ports.creatingSession || state.loadingSession,
+    hasUnownedDraft: () => !state.current && ($('prompt').value || state.attached.length),
+    saveCurrentDraft: saveDraft,
+    pendingWrites: function* () { yield* settingsWrites.values(); yield* modeWrites.values(); },
+    flushDrafts: drafts.flush,
+    translate,
+  });
+}
+
+export function mountUpdateDraftFlush(ports) {
+  const flushUpdateDrafts = createMainUpdateFlush(ports);
+  // 設定画面・会話・コマンドラインからの操作を同じ保存処理に通す。
+  // 保存した後に入力される下書きも失わないよう、停止または取り消しまで入力を止める。
+  let updateDraftLock = null;
+  window.plyDesktop?.onUpdateDrafts?.(async id => {
+    updateDraftLock = id;
+    document.body.inert = true;
+    await flushUpdateDrafts();
+  }, id => {
+    if (updateDraftLock !== id) return;
+    document.body.inert = false;
+    updateDraftLock = null;
+  });
 }

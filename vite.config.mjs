@@ -13,6 +13,7 @@ const browserModules = new Set([
 ]);
 const hostEntries = {
   react: 'web/ui/entry.tsx',
+  'client-conversation': 'web/ui/data/client-conversation.mjs',
   store: 'web/ui/data/ui-store.mjs',
   query: 'web/ui/data/query-engine.mjs',
 };

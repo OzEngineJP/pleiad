@@ -6,14 +6,16 @@ import os from "node:os";
 import path from "node:path";
 import { createLoadTiming } from '../../core/load-timing.mjs';
 import { liveSnapshot } from '../../core/live-snapshot.mjs';
-import { createSessionLoads } from "../../web/session-stream.mjs";
+import { createMainSessionRouting, createSessionLoads } from "../../web/session-stream.mjs";
+import { createClientSessionList } from "../../web/session-list-sync.mjs";
+import { createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 import { createSessionStore } from "../../web/session-store.mjs";
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
-import { createCompletionNotifications } from '../../web/notifications.mjs';
+import { createCompletionNotifications, createNotificationEvents } from '../../web/notifications.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
 import { serveFrom, serveHistory, syncRequest, joinReply, retainPlan, WINDOW_MESSAGES, WINDOW_BYTES } from '../../web/history-sync.mjs';
 import { startServer, ROOT } from "../lib/server.mjs";
@@ -24,7 +26,7 @@ export const title = "途中で開いたセッションを履歴と受信イベ�
 
 export default async function (t) {
   const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
-  const functions = ["onEvent", "paintWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "canEditDraft", "beginHistoryWait", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
+  const functions = ["onEvent", "paintWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
   const noop = () => {};
   const notices = [];
   const completionNotifications = createCompletionNotifications({ host: { plyDesktop: { notifyCompletion: notice => notices.push(notice) } }, openSession: noop });
@@ -56,7 +58,7 @@ export default async function (t) {
     // 子の会話のモーダルの読み直し（web/detail-follow.mjs の出来事の口）。このテストの対象外
     followDetail: noop,
     // bot・Channels・ルーティンの画面（web/channels/）。onEvent の先頭で出来事を渡す。このテストの対象外
-    channelsUi: { onEvent: () => false },
+    sessionSidebar: { onChannelEvent: () => false }, channelsUi: { tab: 'chats', onEvent: noop },
     // 見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     viewAddress: { note: noop },
     // 脇のスレッドの行の読み直し（channels.threads）。このテストの対象外
@@ -134,6 +136,14 @@ export default async function (t) {
   context.loadBranches = (id) => context.branches.load(id);   // client.mjs の const loadBranches（窓の先頭を添えて系譜を読む）
   bindLiveState(state, context);
   vm.runInContext(`${liveTurnStateDecl()}\n${functions}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
+  context.mainView = vm.runInContext('mainView', context);
+  context.mainView.syncSavedHistory = () => { syncs++; return { kind: 'unchanged' }; };
+  context.sessionRouting = createMainSessionRouting(context);
+  context.clientSessionList = createClientSessionList(context);
+  context.notificationEvents = createNotificationEvents({
+    state, completionNotifications, mobile: () => context.mobileNotify,
+  });
+  Object.assign(context, createMainConversationSelection(context), context.sessionRouting);
   const event = (text, streamSeq) => ({ type: "text.delta", sessionId: "target", text, streamSeq });
   const deliver = ev => { context.event = ev; vm.runInContext("onEvent(event)", context); };
   const waiting = (revision, cards, hostInstance = 'host') => {

@@ -171,7 +171,17 @@ try {
   assert.equal((await currentRow(branch)).status, 'Moved family');
   assert.equal(requests.slice(mark).filter(request => request.command === 'listSessions').length, 0);
 
+  mark = requests.length;
   await page.locator('#prompt').fill('echo:stage 3a immediate send');
+  const draft = await command(mark, 'saveDraft');
+  assert.equal(draft.args.sessionId, root);
+  assert.equal(draft.args.text, 'echo:stage 3a immediate send');
+  assert.equal((await response(draft)).ok, true);
+  await page.locator('#draftSaved[data-state="saved"]').waitFor({ state: 'attached' });
+  const draftListRequests = requests.slice(mark).filter(request => request.command === 'listSessions').length;
+  assert.equal(draftListRequests, 0);
+  console.log(JSON.stringify({ draftListRequests }));
+
   interception = { command: 'setTurnSettings' };
   const next = await folderInput(folders[3]);
   mark = requests.length;

@@ -1,11 +1,10 @@
-// 更新の前の保存（web/client.mjs の flushUpdateDrafts を、最小の DOM と偽の保存で流す）。
+// 更新の前の保存を、最小の DOM と偽の保存で流す。
 //   - 前に失敗した設定・モードの保存（拒否のまま残った約束）があっても、更新の保存は止まらない:
 //     失敗の知らせは入力欄の上や会話に出て送信を止める役目。ここで止めると「再起動して更新」がその理由で進まなかった（0.42.5-beta.7 で修正）
 //   - 走っている設定・モードの保存は終わるまで待つ
 //   - 下書きの保存が失敗したときは、書きかけを失うおそれがあるので更新を止める
-import fs from 'node:fs/promises';
-import vm from 'node:vm';
 import { createConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
+import { createMainUpdateFlush } from '../../web/ui/data/conversation-writes.mjs';
 
 export const name = 'update-flush';
 export const title = '更新の前の保存: 前に失敗した設定・モードの保存で止まらない・走っている保存は待つ・下書きの失敗は止める';
@@ -18,13 +17,6 @@ const rejected = (message) => { const p = Promise.reject(new Error(message)); p.
 const throws = async (promise) => { try { await promise; return null; } catch (e) { return e.message; } };
 
 export default async function (t) {
-  const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
-  const anchor = source.indexOf('async function flushUpdateDrafts() {');
-  if (anchor < 0) throw new Error('client.mjs に更新の flush が無い');
-  const end = source.indexOf('\n}', anchor);
-  if (end < 0) throw new Error('client.mjs の更新の flush の終わりが見つからない');
-  const code = source.slice(anchor, end + 2);
-
   const els = new Map();
   const $ = (id) => { if (!els.has(id)) els.set(id, { value: '', textContent: '' }); return els.get(id); };
   const state = { current: 's1', loadingSession: null, attached: [] };
@@ -38,13 +30,12 @@ export default async function (t) {
       return g.promise;
     },
   });
-  const context = vm.createContext({
-    state, $, t: (k) => k, creatingSession: null,
+  const context = {
+    state, $, translate: (k) => k, creatingSession: null,
     saveDraft: () => Promise.resolve(),
     settingsWrites: new Map(), modeWrites: new Map(), drafts,
-  });
-  vm.runInContext(code, context);
-  const flush = () => vm.runInContext('flushUpdateDrafts()', context);
+  };
+  const flush = createMainUpdateFlush(context);
 
   // ---- 断る条件はそのまま（会話を作っている・開いている途中・保存先の無い下書き）
   context.creatingSession = Promise.resolve();

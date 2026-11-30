@@ -1,3 +1,5 @@
+import { t, fmt } from './i18n.mjs';
+import { createSidebarMenus } from './sidebar-menus.mjs';
 import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
 import { familiesOf } from './family.mjs';
 import { currentRows, overlaySessions } from './pending-sidebar.mjs';
@@ -315,5 +317,51 @@ export function createSidebarWrites({
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
     },
+  };
+}
+
+export function mountSidebarWrites(ports) {
+  const {
+    sidebarActions, state, renderSessions, side, sideNote,
+    drafts, narrowView, phoneView, repository, panels,
+    reportPanelError, showMenu, capsOf, labelOf, showRowCompactionError,
+    endpointOf, loadVocab, effortsLoader,
+    createSaveOperation, openChangeLog,
+  } = ports;
+
+  const sidebarWrites = createSidebarWrites({
+    actions: sidebarActions, createSaveOperation, sessions: () => state.sessions, statuses: () => state.statuses,
+    patch: ports.applySessionListDelta, publishStatuses: statuses => { state.statuses = statuses; },
+    refresh: () => ports.refresh(), paint: renderSessions, showUndo: (...args) => side.showUndo(...args), notice: sideNote, t,
+    clearDraft: drafts.discard,
+    async animateDelete(id) {
+      const row = document.querySelector(`[data-session="${CSS.escape(id)}"]`);
+      if (!row) return;
+      row.style.height = `${row.offsetHeight}px`;
+      row.getBoundingClientRect();
+      row.classList.add('pending-gone');
+      await new Promise(resolve => setTimeout(resolve, 240));
+    },
+    bounce(ids) {
+      for (const id of ids) document.querySelector(`#groups .row[data-session="${CSS.escape(id)}"]`)?.classList.add('pending-bounce');
+    },
+  });
+  const { pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove, schedulePaint: scheduleSessionPaint,
+    setGrouped, joinGroup, moveGroup } = sidebarWrites;
+  const menus = createSidebarMenus({
+    side, writes: sidebarWrites, sidebarActions, sessions: () => state.sessions, statuses: () => sidebarWrites.visibleStatuses(),
+    currentId: () => state.current, showGitEntry: () => narrowView.matches && !phoneView.matches,
+    gitData: () => repository.git, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
+    patch: ports.applySessionListDelta, paintSidebar: renderSessions, refresh: () => ports.refresh(), showMenu, sideNote, t,
+    openConversation: ports.openConversation, commitTitle: ports.commitTitle, capsOf, labelOf, forkTail: ports.forkTail, showRowCompactionError, selectedMode: ports.selectedMode, endpointOf,
+    loadVocab, effortsLoader, rowConnItems: ports.rowConnItems, openChangeLog, formatDate: fmt.dateTime,
+  });
+  const { showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } = menus;
+
+  return {
+    sidebarWrites, pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove,
+    scheduleSessionPaint, setGrouped, joinGroup, moveGroup, menus,
+    showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu,
+    newGroupItem,
   };
 }

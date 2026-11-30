@@ -4,6 +4,7 @@
 // web/client.mjs の該当部分を vm で走らせて確かめる（tests/unit/sidebar-client-moves.mjs と同じやり方）。
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import { setSessionSidebarRowStatus } from '../../web/session-list-sync.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
@@ -315,27 +316,21 @@ export default async function (t) {
     t.ok('印が 1 つも無い器は要約の行を置かない', !find(box2, (n) => n.classList.contains('fam-sum')));
   } finally { sumDom.restore(); }
 
-  // ---- onSetStatus → サーバーへの振り分け（web/client.mjs を vm で切り出して走らせる）
+  // ---- onSetStatus → サーバーへの振り分け
   {
-    const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-    const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
     const calls = [];
     const request = (command, args) => { calls.push(['request', command, args]); return Promise.resolve({}); };
-    const context = vm.createContext({
+    const context = {
       state: { draft: { status: null } },
-      side: { keep: (s) => calls.push(['keep', s]) },
+      keep: (s) => calls.push(['keep', s]),
       renderSessions: () => calls.push(['renderSessions']),
-      threadOfRow,
       setThreadStatusOf: createSidebarThreads({
         channelActions: createChannelActions(request),
         loadThreadIndex: () => calls.push(['loadThreadIndex']),
       }).setThreadStatusOf,
       setStatusOf: (id, status) => calls.push(['setStatusOf', id, status]),
-      Promise, setTimeout,
-    });
-    let code = cut('onSetStatus: (id, status)', 'onSetIcon:');
-    code = code.slice(code.indexOf(':') + 1).trim().replace(/,\s*$/, '');
-    const onSetStatus = vm.runInContext(`(${code})`, context);
+    };
+    const onSetStatus = (id, status) => setSessionSidebarRowStatus(id, status, context);
 
     onSetStatus('thread:c1:t1', 'B');
     await new Promise((resolve) => setTimeout(resolve, 0));   // .then(() => loadThreadIndex()) を待つ

@@ -1,3 +1,12 @@
+import { createBotEnablement } from '../bot-enablement.mjs';
+import { mountChannelHistory } from '../conversation-presentation.mjs';
+import { t } from '../i18n.mjs';
+import { el } from '../dom.mjs';
+import { createSessionTodo } from '../session-todo.mjs';
+import { notify } from '../file-actions.mjs';
+import { backendLogo } from '../side.mjs';
+import { openExternalLink } from '../link-open.mjs';
+import { renderAssistantMarkdown } from '../render.mjs';
 // bot・Channels・ルーティンの画面の入口（docs/channels.md「画面の口」、ADR 0106〜0114）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
 // 下の「部品の一覧」へ 1 か所ずつ足す（client.mjs には触らない）。
@@ -253,4 +262,102 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     document.addEventListener('channels:routine', event => host.openRoutine(event.detail), { signal });
   }
   return api;
+}
+
+export function mountClientChannels(ports) {
+  const {
+    openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
+    createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
+    createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
+    createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
+    mountTodoMap, mountTodoStack,
+    transport, $, sessionStore, initialNativeRoute, nativeNavigation,
+    voiceUi, channelActions, narrowView, setDrawer, state,
+    filePreview, side, whenOnline, traceWaitingDraw, questionCard,
+    permissionCard, watchingNow, noteNativeAddress, renderSessions, usageSource,
+    agentRows, rowAgent, cwdOptions, openMemorySettings, runtime,
+    connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns,
+    watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
+    channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
+    commandMsg, showMenu, showChannelMenu, historyPresent,
+  } = ports;
+
+  const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
+  // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
+  const channelHistory = mountChannelHistory($('channelsView'));
+  addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
+  const channelsUi = setupChannels({
+    openTocSheet, createTocRowsPresentation,
+    botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: initialNativeRoute?.area,
+    lastBotView: () => ports.lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
+    voice: voiceUi,
+    ...channelActions,
+    onOpenView: () => { if (narrowView.matches) setDrawer(false); },
+    state, filePreview, side, t,
+    whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
+    openImage: (src, caption, path, origin) => ports.openLightbox(src, caption, path, origin),   // 添付の画像を大きく見る（会話と同じライトボックス）
+    traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
+    permissionCard: (ev, into) => (ev.kind === 'question' ? questionCard(ev, into) : permissionCard(ev, into)),   // 質問も同じ口（bot の質問）
+    openSession: (id) => nativeNavigation.open({ sessionId: id }),
+    completionPresenceChanged: () => queueMicrotask(() => ports.channelPresence.report()),
+    isForeground: watchingNow,
+    // 見ている場所が替わった（Channels の面・スレッドの開閉）・Chats の側へ戻った
+    noteView: (view) => {
+      noteNativeAddress(view);
+      queueMicrotask(() => ports.channelPresence.report());
+      renderSessions();
+    },
+    quota: (backend) => usageSource.load(backend),
+    composerUsage: ({ chip, column, onVisibility }) => {
+      const pop = el('div', 'pop usage-pop');
+      pop.id = chip.id.replace(/Chip$/, 'Pop'); pop.setAttribute('role', 'dialog'); pop.hidden = true;
+      return ports.setupComposerUsage({ chip, pop, column, onVisibility, hideWithoutBackend: true });
+    },
+    usageOf: (backend) => usageSource.get(backend),
+    agentView: (id) => { const b = state.backends.find((x) => x.id === id); return b ? agentRows.condensed(rowAgent(b)) : null; },
+    recentCwds: () => cwdOptions(),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧）
+    onUsage: (fn) => usageSource.onResult(fn),
+    openUsage: () => { void ports.settingsConnection.openSettings('usage'); },
+    // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
+    openMemory: () => openMemorySettings(),
+    scheduleEnvironment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
+    // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
+    conn: connChoices,
+    openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
+      : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
+    openRoutingConnections: (backend) => openAgentConns(backend),
+    noteChats: () => { noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' }); queueMicrotask(() => ports.channelPresence.report()); renderSessions(); },
+    // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md「バックグラウンド」「委譲カード」）
+    background: {
+      watch: (ids) => watchSessions(ids),
+      items: (scope) => backgroundItems(scope).filter(i => i.group === 'agent'),
+      subscribe: (fn) => { channelTaskListeners.add(fn); return () => channelTaskListeners.delete(fn); },
+      open: (scope, key) => openWork(key, scope),
+      link: (card, input, result, ctx) => linkDelegateCard(card, input, result, ctx),
+      mount: (root, scope) => { channelRoots.set(root, scope); },
+      paint: () => paintDelegateCards(),
+    },
+    openSidebar: () => setSidebar(true),
+    // ToDo（スレッド・DM の頭。web/channels/thread.mjs・feed.mjs）: Chats の会話と同じ部品を、頭・面・入口だけ替えて作る。道具は後から読む（この下の定義より先に呼ばれるので、関数で包む）
+    todo: (o) => {
+      const inst = createSessionTodo({
+        mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountRename: mountTodoRename, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
+        ...o,
+        invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
+        openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null)),
+        linkMenu: (x, y, link, missing) => filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: inst.sessionId(), missing }),
+      });
+      return inst;
+    },
+    // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは shellHistory が描き直す
+    shellRow: (m) => commandMsg(m),
+    showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
+    showChannelMenu,
+    showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
+    renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelHistory), projectTool: channelHistory,
+  }, { legacyEvents: false });
+
+  return {
+    botEnablement, channelsUi,
+  };
 }
