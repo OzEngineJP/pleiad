@@ -210,5 +210,15 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await page.waitForFunction(source => localStorage.getItem('agent-host-current') === source, other);
   await ready('Other conversation message');
   await page.locator(`.branch-tip[data-session="${other}"][aria-pressed="true"]:not(:disabled)`).first().waitFor();
+  held.set('savedHistory', []);
+  await page.goto(url);
+  await waitForHeld('savedHistory');
+  await row(saved).waitFor();
+  const restoredDraft = 'Draft during startup restoration';
+  await prompt.fill(restoredDraft, { timeout: 5000 });
+  check(await page.locator('#send').isDisabled(), 'sending waits for startup history');
+  release('savedHistory');
+  await ready('質問 159');
+  check(await prompt.textContent() === restoredDraft, 'startup history preserves the draft');
   return 'Restoration, drafts before history, Markdown table and Mermaid, command reuse, optimistic title, notification links, rapid switching, and forking passed';
 }
