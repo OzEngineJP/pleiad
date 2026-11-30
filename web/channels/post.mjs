@@ -9,8 +9,14 @@ import { durationText } from '../chrome-control.mjs';
 import { backendLogo } from '../side.mjs';
 import { placeAttachments, attachmentHtml, paintUserBody, userTools, attachmentImageSrc } from '../user-message.mjs';
 import { renderReactions, addButton } from './reactions.mjs';
-import { botIcon, botColorVar } from './bot-icon.mjs';
+import { botIcon } from './bot-icon.mjs';
+import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
+export { highlightMentions } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
+
+export function paintChecklist(body, working) {
+  paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
+}
 
 /** 同じ日か */
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -58,57 +64,6 @@ export function authorInfo(author, ctx) {
 
 /** 札・一覧の「誰が」に出す名前 */
 export const nameOfAuthor = (author, ctx) => authorInfo(author, ctx).name;
-
-const foldName = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
-
-/** 送った投稿の bot の宛先: 顔＋名前の塊（入力欄の塊と同じ見た目。mention-blocks.mjs）。`@` は見えない字で残す（コピーすると `@名前`） */
-function mentionPill(bot, text) {
-  const pill = el('span', 'mention mt');
-  pill.dataset.bot = bot.id ?? '';
-  pill.style.setProperty('--bot-color', botColorVar(bot));
-  const face = botIcon(bot, 'mention-av mt-face');
-  face.setAttribute('aria-hidden', 'true');
-  pill.append(face, el('span', 'mt-at', text.slice(0, 1)), text.slice(1));
-  return pill;
-}
-
-/**
- * bot の名前を、@ の呼びかけとして色付けする。コード（code・pre）と、すでにリンクの中は触らない。
- * bots（宛先になった bot の定義）に当たる名前は、顔＋名前の塊にする（ADR 0362）。それ以外（@あなた など）は字の色だけ
- */
-export function highlightMentions(root, names, bots = []) {
-  const byName = new Map((bots ?? []).filter((b) => b?.name).map((b) => [foldName(b.name), b]));
-  const list = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length);
-  if (!list.length) return;
-  const escaped = list.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const re = new RegExp(`@(${escaped.join('|')})(?![\\p{L}\\p{N}_-])`, 'giu');
-  const texts = [];
-  const walk = (node) => {
-    for (const child of node.childNodes) {
-      if (child.nodeType === 3) texts.push(child);
-      else if (child.nodeType === 1 && !/^(CODE|PRE|A|SCRIPT|STYLE)$/.test(child.tagName)) walk(child);
-    }
-  };
-  walk(root);
-  for (const node of texts) {
-    const text = node.nodeValue;
-    re.lastIndex = 0;
-    if (!re.test(text)) continue;
-    re.lastIndex = 0;
-    const frag = document.createDocumentFragment();
-    let last = 0;
-    for (const m of text.matchAll(re)) {
-      // メールの形（直前が英数字・_）は呼びかけではない
-      const before = m.index > 0 ? text[m.index - 1] : '';
-      if (/[A-Za-z0-9_]/.test(before)) continue;
-      const bot = byName.get(foldName(m[1]));
-      frag.append(text.slice(last, m.index), bot ? mentionPill(bot, m[0]) : el('span', 'mention', m[0]));
-      last = m.index + m[0].length;
-    }
-    frag.append(text.slice(last));
-    node.replaceWith(frag);
-  }
-}
 
 /** 投稿の添付（Post.attachments）を、札・画像の描き方の部品（web/user-message.mjs の attachmentHtml）が読む形にする */
 const presentOf = (a) => ({ kind: a.kind === 'image' ? 'image' : 'file', path: a.path, captionParams: { name: a.name }, size: a.size, origin: a.origin });
@@ -160,48 +115,6 @@ const iconButton = (cls, label, child) => {
   b.append(child);
   return b;
 };
-
-const tickMark = () => {
-  const svg = svgEl('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: 'M3.5 7.3 6 9.8l4.6-5.3' }));
-  return svg;
-};
-const ringMark = () => {
-  const svg = svgEl('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
-  svg.append(svgEl('circle', { cx: 7, cy: 7, r: 4.2 }));
-  return svg;
-};
-const CHECK = /^\s*\[( |x|X)\]\s?/;
-
-/**
- * 本文の「- [x] …」「- [ ] …」の並びを、進捗のチェックリストにする（済みは✓・いま走っているものは弧・これからは輪）。
- * bot のターンの投稿の本文（bot が同じ投稿の編集で更新する進捗）だけが対象。全部の行が [ ] か [x] で始まる一番外の箇条書きだけで、ほかの箇条書きは触らない
- * @param {HTMLElement} body 本文の要素（renderAssistantMarkdown の HTML が入っている）
- * @param {boolean} working ターンが走っているか（最初の未完了の行に弧を出す）
- */
-export function paintChecklist(body, working) {
-  for (const ul of body.querySelectorAll('ul')) {
-    if (ul.parentElement?.closest('li')) continue;
-    const items = [...ul.children].filter((li) => li.tagName === 'LI');
-    if (!items.length || !items.every((li) => CHECK.test(li.textContent))) continue;
-    ul.classList.add('ck');
-    const done = items.map((li) => CHECK.exec(li.textContent)?.[1].toLowerCase() === 'x');
-    const current = working ? done.findIndex((d) => !d) : -1;
-    items.forEach((li, i) => {
-      // 先頭の「[x] 」の印を外す（入れ子の <p> の中にあることもある）
-      const first = document.createTreeWalker(li, NodeFilter.SHOW_TEXT).nextNode();
-      if (first) first.nodeValue = first.nodeValue.replace(CHECK, '');
-      const mark = el('span', 'mk');
-      if (done[i]) mark.append(tickMark());
-      else if (i === current) mark.append(runMark(t('channels:feed.state.working')));
-      else mark.append(ringMark());
-      const text = el('span', 'ck-text');
-      text.append(...li.childNodes);
-      li.append(mark, text);
-      li.classList.add(done[i] ? 'done' : i === current ? 'cur' : 'todo');
-    });
-  }
-}
 
 /**
  * 返事のない失敗か（bot のターンの投稿が failed で終わり、本文が無い）。返事の場所には本文でなく「✕ 失敗 · 理由」を出す。

@@ -142,6 +142,7 @@ export function parseStructure(input, { tables = true } = {}) {
           const m = indent <= 3 && line[nextNonspace] === c.fenceChar ? /^(?:`{3,}|~{3,})(?=[ \t]*$)/.exec(line.slice(nextNonspace)) : null;
           if (m && m[0].length >= c.fenceLength) {
             cur.role = 'fence-close'; cur.node = c; cur.at = nextNonspace;
+            c.closed = true;
             finalize(c, ln);
             return 2;
           }

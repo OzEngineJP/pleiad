@@ -464,7 +464,7 @@ export function checkUsage(dicts, used, dynamic) {
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const name of readdirSync(dir)) {
-    if (name === 'node_modules') continue;
+    if (name === 'node_modules' || (name === 'vendor' && path.basename(dir) === 'web')) continue;
     const p = path.join(dir, name);
     if (statSync(p).isDirectory()) walk(p, out);
     else if (EXT.has(path.extname(name))) out.push(p);
