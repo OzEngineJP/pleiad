@@ -7,7 +7,7 @@
 // 状態は core/chrome/control.mjs の 4 つ（running・idle・stopped・paused）。色は既存のトークンだけ。動きは --dur・--ease-out（動きを減らす設定では入れ替えだけ）。
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { ARC_PATH } from './arc.mjs';
+import { ARC_PATH } from './run-arc-path.mjs';
 
 /** Called only by the unified browser; legacy control remains unchanged. */
 export function ensureBrowserControlStyles() {

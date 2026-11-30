@@ -1,9 +1,3 @@
-.cp {
-  --surface-chrome-status: rgba(15, 19, 48, .78);
-  --ink-chrome-status: #f4f6ff;
-  --surface-chrome-stale: rgba(236, 238, 244, .55);
-}
-
 .cp .cp-lag {
   position: absolute;
   top: 10px;
@@ -11,8 +5,8 @@
   z-index: 2;
   padding: 2px 10px;
   border-radius: 999px;
-  background: var(--surface-chrome-status);
-  color: var(--ink-chrome-status);
+  background: color-mix(in srgb, var(--surface-console) 78%, transparent);
+  color: var(--ink-console);
   font-size: 12px;
 }
 
@@ -22,7 +16,7 @@
   z-index: 2;
   display: grid;
   place-items: center;
-  background: var(--surface-chrome-stale);
+  background: color-mix(in srgb, var(--surface-0) 55%, transparent);
   backdrop-filter: grayscale(1);
 }
 
@@ -31,7 +25,7 @@
 .cp .cp-stale-text {
   padding: 4px 14px;
   border-radius: 999px;
-  background: var(--surface-chrome-status);
-  color: var(--ink-chrome-status);
+  background: color-mix(in srgb, var(--surface-console) 78%, transparent);
+  color: var(--ink-console);
   font-size: 13px;
 }
