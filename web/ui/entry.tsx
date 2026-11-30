@@ -20,7 +20,7 @@ export function mountConversation(title: HTMLElement, wait: HTMLElement, header:
 }
 
 export function createThreadPresentation(thread: HTMLElement) {
-  const bodies = createHistoryBodies(thread);
+  const bodies = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
   return {
     ...bodies,
     tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,

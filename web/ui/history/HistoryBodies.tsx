@@ -1,5 +1,4 @@
 import { createPortal, flushSync } from 'react-dom';
-import { createRoot, type Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
 
 interface Placement {
@@ -8,17 +7,22 @@ interface Placement {
   content: ReactNode;
 }
 
+interface HistoryRoot {
+  render: (children: ReactNode) => void;
+  unmount: () => void;
+}
+
 // History is already painted in chunks. Commit the bodies in each chunk
 // together before scroll restoration, and keep retained rows mounted.
-export function createHistoryBodies(thread: HTMLElement) {
-  const batches = new Map<Root, Placement[]>();
+export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot) {
+  const batches = new Map<HistoryRoot, Placement[]>();
   let pending: Placement[] = [];
   let key = 0;
-  const render = (root: Root, placements: Placement[]) => root.render(
+  const render = (root: HistoryRoot, placements: Placement[]) => root.render(
     placements.map(({ key, target, content }) => createPortal(content, target, key)),
   );
   function mount(placements: Placement[]) {
-    const root = createRoot(document.createDocumentFragment());
+    const root = makeRoot();
     batches.set(root, placements);
     flushSync(() => render(root, placements));
   }
