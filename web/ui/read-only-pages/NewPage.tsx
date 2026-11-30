@@ -41,7 +41,7 @@ function Visualizations({ items }: { items: Recent['visualizations'] }) {
       </MenuRow>;
     })}</div>
     {items.length > 5 && <Button className="viz-toggle" onClick={() => setAll(value => !value)}>
-      {text(all ? 'new.showLess' : 'new.showAll', { count:items.length })}
+      {all ? text('new.showLess') : text('new.showAll', { count:items.length })}
     </Button>}
   </section>;
 }

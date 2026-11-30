@@ -111,7 +111,7 @@ function ReadOnlyPage({ container }: { container: HTMLElement }) {
           : plugins ? <PluginList entries={plugins} /> : null
     )}
     {state === 'loading' && !displayed && page !== 'new' && page !== 'git' &&
-      <DelayedWait label={String(t('git.loading'))}><Skeleton kind={skeletonKind(page, query.get('path') ?? '')} /></DelayedWait>}
+      <DelayedWait label={String(t('ui:git.loading'))}><Skeleton kind={skeletonKind(page, query.get('path') ?? '')} /></DelayedWait>}
     {pending && <div className="page-changed">
       <span>{text('updated.body')}</span><Button onClick={reread}>{text('updated.show')}</Button>
     </div>}
