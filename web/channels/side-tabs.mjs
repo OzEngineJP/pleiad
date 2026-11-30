@@ -1,15 +1,14 @@
 // メインの面の切り替え（会話の面 / Channels の面 #channelsView）。
-// 最後の面は覚える（再読み込みで同じ面に戻す。場所は web/view-address.mjs）。あなた待ちが残っている間は、今いる側でもアイコン右上の点と読み上げ名を保つ。
+// 起動時の面は web/view-address.mjs から受け取る。あなた待ちが残っている間は、今いる側でもアイコン右上の点と読み上げ名を保つ。
 import { t } from '../i18n.mjs';
 import { reducedMotion } from '../motion.mjs';
 import { unreadMark } from '../side.mjs';
 
-const KEY = 'agent-host-side-tab';
 const TABS = ['chats', 'channels'];
 // 読み上げの名前（キーは直書きで持つ。i18n-lint が使われているかを見るため）
 const waitingLabel = (name) => (name === 'chats' ? t('channels:side.face.waitingChats') : t('channels:side.face.waitingChannels'));
 
-export function createSideTabs({ initialTab, saveSelection = true, onChange = () => {}, onSelect = () => {} } = {}) {
+export function createSideTabs({ initialTab, onChange = () => {}, onSelect = () => {} } = {}) {
   const root = document.documentElement;
   const side = document.getElementById('channelsSide');
   const view = document.getElementById('channelsView');
@@ -23,9 +22,6 @@ export function createSideTabs({ initialTab, saveSelection = true, onChange = ()
   // 会話の頭・筋・入力欄。Channels を見ている間はキーボードと読み上げを届かせない（設定の画面と同じ手。web/onboarding.mjs）
   const covered = () => [...(document.querySelector('body > main')?.children ?? [])].filter((n) => n.matches('.top, #logFrame, .composer'));
   let tab = TABS.includes(initialTab) ? initialTab : 'chats';
-  if (initialTab === undefined) {
-    try { if (localStorage.getItem(KEY) === 'channels') tab = 'channels'; } catch { /* 覚えていなければ会話の面 */ }
-  }
 
   function paint() {
     const on = tab === 'channels';
@@ -83,9 +79,6 @@ export function createSideTabs({ initialTab, saveSelection = true, onChange = ()
     paint();
     if (changed) {
       playSwitchIcon();
-      if (saveSelection) {
-        try { localStorage.setItem(KEY, tab); } catch { /* 覚えられなくても切り替わる */ }
-      }
       onChange(tab);
     }
   }

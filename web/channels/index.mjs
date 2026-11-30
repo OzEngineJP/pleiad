@@ -120,7 +120,7 @@ export function setupChannels(host) {
       // Keep bot actions unavailable until a later selection can read the setting.
     } finally { attempt.checking = false; }
   }
-  const tabs = createSideTabs({ initialTab: host.initialTab, saveSelection: !host.initialTab, onSelect: (tab, button) => {
+  const tabs = createSideTabs({ initialTab: host.initialTab, onSelect: (tab, button) => {
     if (tab === 'channels') void checkAccess(button);
   }, onChange: (tab) => {
     each('sideTabChanged', tab);
