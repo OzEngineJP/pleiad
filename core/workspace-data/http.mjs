@@ -1,0 +1,53 @@
+import { openWorkspaceData } from './index.mjs';
+import { isObject, WorkspaceError } from './validation.mjs';
+import { fetchSiteOk } from '../page-auth.mjs';
+
+export const WORKSPACE_DATA_PATH = '/workspace-data';
+const operations = new Set([
+  'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'editBlocks', 'exchange',
+  'addComment', 'listComments', 'resolveComment', 'search',
+  'createDatabase', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView',
+  'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',
+  'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
+  'previewCsv', 'importCsv', 'exportCsv',
+]);
+const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
+  ['FORBIDDEN', 403], ['CAPACITY', 413]]);
+
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {} }) {
+  function send(res, status, value) {
+    const body = JSON.stringify(value);
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff', 'content-length': Buffer.byteLength(body) });
+    res.end(body);
+  }
+
+  return async function handle(req, res, pathname) {
+    const operation = pathname.slice(WORKSPACE_DATA_PATH.length + 1);
+    if (!operations.has(operation)) return send(res, 404, { code: 'NOT_FOUND' });
+    if (!authorize(req) || !fetchSiteOk(req.headers['sec-fetch-site'])) return send(res, 401, { code: 'UNAUTHORIZED' });
+    if (req.method !== 'POST') {
+      res.setHeader('allow', 'POST');
+      return send(res, 405, { code: 'METHOD' });
+    }
+    if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return send(res, 415, { code: 'CONTENT_TYPE' });
+    }
+    let input;
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    } catch { return send(res, 400, { code: 'INVALID_JSON' }); }
+    if (!isObject(input)) return send(res, 400, { code: 'INVALID' });
+    let data;
+    try {
+      data = openWorkspaceData(dataDir);
+      return send(res, 200, data[operation](input));
+    } catch (error) {
+      if (error instanceof WorkspaceError) return send(res, errorStatus.get(error.code) ?? 400, { code: error.code, message: error.message });
+      log(operation + ': ' + String(error?.code ?? error?.name ?? 'error'));
+      return send(res, 500, { code: 'INTERNAL' });
+    } finally { data?.close(); }
+  };
+}
