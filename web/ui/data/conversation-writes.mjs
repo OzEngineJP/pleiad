@@ -104,6 +104,54 @@ export function createConversationRequests(request) {
   };
 }
 
+/** Owns scheduled messages and prevents in-flight reads from replacing newer events. */
+export function createConversationSchedules({ invoke, generation, changed = () => {} }) {
+  let entries = [];
+  let revision = 0;
+  let disposed = false;
+  const armed = new Map();
+
+  function publish(next) {
+    entries = next ?? [];
+    changed(entries);
+  }
+
+  return {
+    async refresh() {
+      const ticket = ++revision;
+      const opened = generation();
+      const next = await invoke('sessions.schedules');
+      if (!disposed && ticket === revision && generation() === opened) publish(next);
+      return entries;
+    },
+    receive(next) {
+      if (disposed) return;
+      revision++;
+      publish(next);
+    },
+    forSession(id) {
+      return entries.filter(item => item.kind === 'send' && item.sessionId === id).sort((a, b) => a.at - b.at);
+    },
+    sidebar() {
+      const projected = new Map();
+      for (const item of entries) {
+        if (item.kind !== 'send') continue;
+        const status = projected.get(item.sessionId) ?? { next: null, missed: false };
+        if (item.held) status.missed = true;
+        else status.next = Math.min(status.next ?? Infinity, item.at);
+        projected.set(item.sessionId, status);
+      }
+      return projected;
+    },
+    arm: (id, at) => armed.set(id ?? '', at),
+    armed: id => armed.get(id ?? ''),
+    disarm: id => armed.delete(id ?? ''),
+    sendNow: id => invoke('sessions.sendScheduledNow', { id }),
+    cancel: id => invoke('sessions.cancelSchedule', { id }),
+    dispose() { disposed = true; armed.clear(); },
+  };
+}
+
 /**
  * Chats operations shared by the main input and the child input. The host
  * transport, history surface, and consumers of row changes are attached at startup.
@@ -142,10 +190,8 @@ export function createConversationOperations({
   const submitting = new Set();
   const sending = new Set();
   const local = new Map();
-  const armed = new Map();
+  const schedules = createConversationSchedules({ invoke, generation, changed: schedulesChanged });
   const freshLoads = new Map();
-  let schedules = [];
-  let scheduleRequest = 0;
   let selectionToken = 0;
   let blankRequestId = drafts.get('')?.creationRequest?.requestId;
   let reviewDrafting;
@@ -193,17 +239,6 @@ export function createConversationOperations({
     return messages;
   }
 
-  async function refreshSchedules() {
-    const ticket = ++scheduleRequest;
-    const opened = generation();
-    const result = await invoke('sessions.schedules');
-    if (!disposed && ticket === scheduleRequest && generation() === opened) {
-      schedules = result;
-      schedulesChanged(schedules);
-    }
-    return schedules;
-  }
-
   function receiveEvent(event) {
     if (disposed) return false;
     if (event.type === 'outbox') {
@@ -212,9 +247,7 @@ export function createConversationOperations({
     } else if (event.type === 'nextSettings' && event.sessionId && Object.hasOwn(event, 'nextSettings')) {
       patchRow(event.sessionId, previous => nextSettingsFields(event, previous?.nextSettings));
     } else if (event.type === 'schedules') {
-      scheduleRequest++;
-      schedules = event.entries;
-      schedulesChanged(schedules);
+      schedules.receive(event.entries);
     } else if (event.type === 'userMessage' || event.type === 'userMessage.delivered') {
       settleReceipt(event.messageId);
     }
@@ -321,7 +354,7 @@ export function createConversationOperations({
   };
   const scheduleSend = afterSettings(args => invoke('sessions.scheduleSend', args));
   const { loadSession } = commands;
-  const cancelSchedule = id => invoke('sessions.cancelSchedule', { id });
+  const cancelSchedule = schedules.cancel;
   const sendPorts = { accept, scheduleSend, randomId, receipts, saveReceipts, refreshOutbox, sending, local, settle: settleReceipt };
   const rememberDraft = (id, value, options) => {
     const creationRequest = !id && drafts.get('')?.creationRequest;
@@ -420,18 +453,18 @@ export function createConversationOperations({
       settleReceipt(receipt.messageId);
     },
     editQueued: (id, messageId) => writes.messageAction(id, messageId, 'cancel'),
-    refreshSchedules,
-    getSchedules: id => schedules.filter(item => item.kind === 'send' && item.sessionId === id).sort((a, b) => a.at - b.at),
+    refreshSchedules: schedules.refresh,
+    getSchedules: schedules.forSession,
     scheduleSend,
     cancelSchedule,
     async takeScheduleForEdit(id) {
       const { entry } = await cancelSchedule(id);
-      if (entry) armed.set(entry.sessionId, entry.at);
+      if (entry) schedules.arm(entry.sessionId, entry.at);
       return entry;
     },
-    getArmedSchedule: id => armed.get(id ?? ''),
-    clearArmedSchedule: id => armed.delete(id ?? ''),
-    sendScheduledNow: id => invoke('sessions.sendScheduledNow', { id }),
+    getArmedSchedule: schedules.armed,
+    clearArmedSchedule: schedules.disarm,
+    sendScheduledNow: schedules.sendNow,
     loadSession,
     draftReview({ cwd, text }) {
       if (reviewDrafting) return reviewDrafting;
@@ -472,6 +505,7 @@ export function createConversationOperations({
       selection.clear();
       route?.closeChild?.();
       drafts.dispose();
+      schedules.dispose();
     },
   };
 }

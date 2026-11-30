@@ -106,7 +106,7 @@ import { createChatVoiceSender } from "./voice/chat-send.mjs";
 
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createConversationRequests, createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
+import { createConversationRequests, createConversationSchedules, createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
 import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
 import { createHostStartupOperations, createPlusBrowserTransport, createTransport, createWorkspaceDataTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
@@ -173,8 +173,6 @@ const submittingMessages = new Set();
 // Persist the request ID before transport so an acknowledgement lost on reload
 // can be reconciled with server acceptance instead of sending a second copy.
 const receipts = new Map();
-// 編集で入力欄へ戻した送信予定の時刻（sessionId -> 時刻）。送ると同じ時刻で予定し直し、チップの × で外せばふつうの送信になる
-const armedSends = new Map();
 try {
   for (const [id, request] of JSON.parse(localStorage.getItem('ply-message-receipts') ?? '[]')) receipts.set(id, request);
 } catch {}
@@ -183,7 +181,7 @@ function saveReceipts() {
 }
 /** 入力欄の上は送信予定だけ。送った発言は会話の中の吹き出しに出す（送信待ち・保留は conversation-view.mjs の syncOutboxRows、送りかけは paintReceiptRow） */
 function paintOutbox() {
-  renderOutbox($('outbox'), sendSchedules(state.current), scheduleActions);
+  renderOutbox($('outbox'), schedules.forSession(state.current), scheduleActions);
   paintReceiptRow(mainView, state.current, () => submit({ retry: true }));
   // 保留の件数で「再開」の字が変わる（renderSessions より先に届くこともある）
   syncResume();
@@ -235,36 +233,14 @@ function paintReceiptRow(view, id, retry) {
   if (row.dataset.unsent === local.kind) return;
   view.paintUnsentRow(row, local.kind, { error: local.error, leave: ['cancel'], act: { retry, cancel: () => cancelReceipt(receipt) } });
 }
-/** この会話の送信予定（時刻順）。schedule.json の kind: 'send'（サーバーが持つので、どの端末からも同じ） */
-const sendSchedules = (id) => (state.schedules ?? []).filter(r => r.kind === 'send' && r.sessionId === id).sort((a, b) => a.at - b.at);
-/** 脇の行の印の材料（会話 -> { next: 次の時刻, missed: 送らず確かめを待っているものがあるか }） */
-function sideSchedules() {
-  const out = new Map();
-  for (const r of state.schedules ?? []) {
-    if (r.kind !== 'send') continue;
-    const now = out.get(r.sessionId) ?? { next: null, missed: false };
-    if (r.held) now.missed = true; else now.next = Math.min(now.next ?? Infinity, r.at);
-    out.set(r.sessionId, now);
-  }
-  return out;
-}
 const scheduleActions = {
-  now: async (entry) => { await limitOp('sessions.sendScheduledNow', { id: entry.id }); },
-  cancel: async (entry) => { await limitOp('sessions.cancelSchedule', { id: entry.id }); },
-  // 本文を入力欄へ戻す。取り出した予定は時刻が来ても動かず、送ると同じ時刻で予定し直す（時刻のチップ）
-  edit: async (entry) => {
-    const taken = await limitOp('sessions.cancelSchedule', { id: entry.id });
+  now: entry => schedules.sendNow(entry.id),
+  cancel: entry => schedules.cancel(entry.id),
+  async edit(entry) {
+    const taken = await schedules.cancel(entry.id);
     if (taken?.entry) restoreScheduled(taken.entry);
   },
 };
-async function refreshSchedules() {
-  state.schedules = await limitOp('sessions.schedules');
-  if (state.current) paintOutbox();
-  workComposer?.paintOutbox();
-  syncWorkResume();
-  renderSessions();
-  try { channelsUi.schedulesChanged(); } catch { /* 起動の途中 */ }
-}
 function restoreScheduled(entry) {
   if (state.current !== entry.sessionId) return;
   const prompt = entry.args?.prompt ?? '';
@@ -275,14 +251,14 @@ function restoreScheduled(entry) {
   for (const a of entry.args?.attachments ?? []) {
     if (!attachedByPath(a.path)) state.attached.push({ path: a.path, name: a.name ?? shortPath(a.path), kind: 'file', mime: a.mime ?? '', from: 'host' });
   }
-  armedSends.set(entry.sessionId, entry.at);
+  schedules.arm(entry.sessionId, entry.at);
   renderAttached(); fitPrompt(); paintArmed();
   saveDraft().catch(() => {});
   $('prompt').focus();
 }
 /** 時刻のチップ「◷ 10/4（日）9:00 ×」と、入力欄の下の「送ると、〜の送信予定にし直します」 */
 function paintArmed() {
-  const at = armedSends.get(state.current);
+  const at = schedules.armed(state.current);
   const chip = $('armedChip'), note = $('armedNote');
   const was = !chip.hidden;
   chip.hidden = !at;
@@ -604,7 +580,6 @@ const state = {
   busy: false,             // 枝の動きの最中。重ねて動かさない
   compactions: [],
   rebuilds: [],            // 記録からの組み立て直しの区切り（contextRebuild イベント・loadSession の rebuilds。ADR 0287）
-  schedules: [],
   hostTimeZone: null,
   contextWindow: null,
   compactionAt: null,
@@ -1327,14 +1302,14 @@ function editWrite({ text, attached, editing }) {
   renderAttached();
 }
 function editTakeExtra() {
-  const at = armedSends.get(state.current);
+  const at = schedules.armed(state.current);
   if (at === undefined) return undefined;
-  armedSends.delete(state.current);
+  schedules.disarm(state.current);
   paintArmed();
   return at;
 }
 function editPutExtra(at) {
-  if (state.current) armedSends.set(state.current, at);
+  if (state.current) schedules.arm(state.current, at);
   paintArmed();
 }
 let editObserver = null;
@@ -1394,7 +1369,7 @@ async function editBranch({ id, text, attached }) {
   // 分岐の先へ送れたのに移れなかったときは、編集を終える（開いたままだと、同じ内容をもう一度送れてしまう）
   if (state.current === source) return Boolean(made?.sent);
   persistDraft(source, { text: stash?.text ?? '', attached: stash?.attached ?? [], editing: stash?.editing, version: 2, dirty: true }).catch(() => {});
-  if (stash?.extra !== undefined) armedSends.set(source, stash.extra);
+  if (stash?.extra !== undefined) schedules.arm(source, stash.extra);
   announce(t('chat.resend.doneBranch'));
   return false;
 }
@@ -2944,9 +2919,7 @@ function onEvent(ev, replay = false) {
   if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; if (connPrefsSig() !== connPrefsSeen) { connPrefsSeen = connPrefsSig(); repaintConn(); } applyLocale(ev.locale); panels.refreshPreviewConfirmation(); panels.refreshContext(); chatSuggestion.refresh(); return; }
   if (ev.type === 'autoCompactionSettings') { state.prefs = { ...state.prefs, autoCompaction: ev.settings }; document.dispatchEvent(new Event('ply-context-usage')); return; }
   if (ev.type === 'schedules') {
-    state.schedules = ev.entries ?? [];
-    paintOutbox(); renderSessions();
-    channelsUi.schedulesChanged();   // スレッドへの返信の予定（kind post）の行
+    schedules.receive(ev.entries);
     return;
   }
   // どの口（画面・AI・CLI）から設定を変えても届く。prefs などの既存の配信が無い設定（コンテキストの既定）は、開いている設定の画面がここで取り直す
@@ -4984,7 +4957,7 @@ function renderSessions() {
     currentId: state.current, route: surface(), address: surface() === 'channels' ? nativeAddress : null,
     runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
     chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
-    pendingRows, pendingStatuses, schedules: sideSchedules(),
+    pendingRows, pendingStatuses, schedules: schedules.sidebar(),
   });
   syncResumeStrip();
   syncResume();
@@ -5128,6 +5101,17 @@ $('resume').onclick = () => {
 };
 
 const limitOp = conversationSupport.invoke;
+const schedules = createConversationSchedules({
+  invoke: limitOp,
+  generation: () => transport.generation,
+  changed() {
+    paintOutbox();
+    workComposer?.paintOutbox();
+    syncWorkResume();
+    renderSessions();
+    channelsUi.schedulesChanged();
+  },
+});
 
 const resumeStrip = createResumeStrip({
   resume, sessions: () => state.sessions, startedAt: () => state.serverStartedAt,
@@ -9190,7 +9174,7 @@ async function acceptChatMessage(request) {
 // 子の会話のモーダルの入力欄も同じ配送の核を使う。
 const chatSender = createSender({
   t, accept: acceptChatMessage, limitOp, randomId, receipts, saveReceipts,
-  scheduled: (sessionId) => { armedSends.delete(sessionId); paintArmed(); },
+  scheduled: (sessionId) => { schedules.disarm(sessionId); paintArmed(); },
   clearSent: clearSentDraft,
   say: (text) => { $('settingsError').textContent = text; },
 });
@@ -9219,7 +9203,7 @@ function captureSendSettings() {
  * 入力欄から送る。押した瞬間に入力欄を空にし、会話の中に吹き出し（下に「送信中」）を出す。渡れば行になり、
  * 応答が無い・送れなかったときは、同じ吹き出しの下に［再送する］［取り消す］が残る（retry: 吹き出しの［再送する］）
  */
-async function submit({ at = armedSends.get(state.current), retry = false } = {}) {
+async function submit({ at = schedules.armed(state.current), retry = false } = {}) {
   if (!retry) {
     if (chatEdit.active) return chatEdit.send();
     if (shellComposer.active) return runShellFromComposer();
@@ -9393,7 +9377,7 @@ function onHostMessage(m) {
       slowClient.configure(m.slow);
       waitingTrace = m.waitingTrace === true;
       slowClient.flush();
-      refreshSchedules().catch(() => {});
+      schedules.refresh().catch(() => {});
       // 切れている間の確認と、旧版がこのブラウザーに持っていた確認済みを送る（受け取られたら旧版の分は消す）
       readCompletions.flush();
       // 切れて止まっていたフォルダーの送信・添付の送信を、受け取り済みの位置から続ける
@@ -9533,9 +9517,9 @@ const sendMenu = chatComposer.useSchedule({
   environment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
   onSchedule: (at) => submit({ at }),
   onSendNow: () => submit({ at: null }) });
-$('armedRemove').onclick = () => { armedSends.delete(state.current); paintArmed(); $('prompt').focus(); };
+$('armedRemove').onclick = () => { schedules.disarm(state.current); paintArmed(); $('prompt').focus(); };
 // 時刻が近づくと「あと 7 時間」が変わる。予定のある会話を開いている間だけ、30 秒ごとに描き直す
-setInterval(() => { if (state.current && sendSchedules(state.current).some(r => !r.held)) paintOutbox(); }, 30_000);
+setInterval(() => { if (state.current && schedules.forSession(state.current).some(r => !r.held)) paintOutbox(); }, 30_000);
 /** いま日時を指定して送れるか（送る中身があり、シェルの形でなく、送れる会話か） */
 function canScheduleHere() { return Boolean(($('prompt').value.trim() || state.attached.length) && !composerShellMode && !retiredHere()); }
 function syncSendMore() { $('sendMore').disabled = !canScheduleHere() || $('send').disabled; }
@@ -9595,9 +9579,9 @@ workComposer = createWorkComposer({
   },
   controls: workControls,
   outbox: {
-    schedules: sendSchedules,
-    cancelSchedule: (id) => limitOp('sessions.cancelSchedule', { id }),
-    sendScheduledNow: (id) => limitOp('sessions.sendScheduledNow', { id }),
+    schedules: schedules.forSession,
+    cancelSchedule: schedules.cancel,
+    sendScheduledNow: schedules.sendNow,
   },
   environment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
   cwdOf: (id) => workControls.selection(id).cwd || '',
