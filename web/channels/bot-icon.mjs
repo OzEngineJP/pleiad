@@ -1,5 +1,3 @@
-import { el, svgEl } from '../dom.mjs';
-
 export const BOT_COLOR_COUNT = 8;
 
 const FACES = {
@@ -35,7 +33,17 @@ const inferVariant = (className) => {
 
 /** 色の顔。bot の色（1〜8）を --bot-color に置き、大きさに合わせて 16・20・32 の画素合わせの形を選ぶ。絵文字・画像の保存値は読まない */
 export function botIcon(bot, className, variant = null) {
-  const root = el('span', className);
+  return createBotIcon(document, bot, className, variant);
+}
+
+export function createBotIcon(doc, bot, className, variant = null) {
+  const svgEl = (tag, attrs) => {
+    const node = doc.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    return node;
+  };
+  const root = doc.createElement('span');
+  if (className) root.className = className;
   root.classList.add('bot-face-icon');
   root.style.setProperty('--bot-color', botColorVar(bot));
   const size = FACES[variant] ? variant : inferVariant(className);

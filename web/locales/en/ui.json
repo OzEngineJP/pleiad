@@ -3144,7 +3144,18 @@
       "selected": "Code selected. Press Ctrl+C / ⌘C to copy"
     },
     "md": {
-      "scroll": "Deeply nested content (scrolls horizontally)"
+      "scroll": "Deeply nested content (scrolls horizontally)",
+      "table": "Table (scrolls horizontally)",
+      "mermaid": {
+        "diagram": "Mermaid diagram",
+        "code": "Show code",
+        "showDiagram": "Show diagram",
+        "expand": "Enlarge diagram",
+        "close": "Close enlarged diagram",
+        "invalid": "Couldn't draw the diagram. Check the Mermaid syntax.",
+        "config": "This diagram contains unsupported configuration.",
+        "unavailable": "Couldn't load the diagram renderer."
+      }
     },
     "link": {
       "blocked": "Disabled because the link is unsafe",

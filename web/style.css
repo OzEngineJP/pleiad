@@ -1038,20 +1038,20 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* 新しいセッション・新しい枝の頭に出る一行 */
 
 /* ---- md（web/render.mjs の出力）。見出し・表・コード・引用に枠は無い ---- */
-.body{min-width:0;max-width:100%;overflow-wrap:break-word}
-.body>:first-child{margin-top:0}.body>:last-child{margin-bottom:0}
-.body p{margin:0 0 .8em}
-.body :is(h1,h2,h3,h4,h5,h6){margin:1.3em 0 .5em;line-height:1.35;font-weight:600}
-.body h1{font-size:1.35em}
-.body h2{font-size:1.2em}
-.body h3{font-size:1.06em}
-.body :is(h4,h5,h6){font-size:1em;color:var(--ink-weak)}
+:is(.body,.md-content){min-width:0;max-width:100%;overflow-wrap:break-word}
+:is(.body,.md-content)>:first-child{margin-top:0}:is(.body,.md-content)>:last-child{margin-bottom:0}
+:is(.body,.md-content) p{margin:0 0 .8em}
+:is(.body,.md-content) :is(h1,h2,h3,h4,h5,h6){margin:1.3em 0 .5em;line-height:1.35;font-weight:600}
+:is(.body,.md-content) h1{font-size:1.35em}
+:is(.body,.md-content) h2{font-size:1.2em}
+:is(.body,.md-content) h3{font-size:1.06em}
+:is(.body,.md-content) :is(h4,h5,h6){font-size:1em;color:var(--ink-weak)}
 /* リストの字下げと記号は入力欄の行と同じ決まり（web/md-structure.mjs の listClass・markerExtra、tokens.css の --md-list-*）。
    1 段目 1.5em・項目の中の入れ子は 1 段ごとに +1.2em。2 桁以上の番号は、記号の幅（--mk 字。web/render.mjs が付ける）だけ足して字に重ねない。
    字の幅は最低 12 字を残し、深い入れ子（.md-scroll）はその中だけ横へ送る。承認済み（2026-11-06、ADR 0292・docs/design-system.md「Markdown のリストと引用」） */
-.body :is(ul,ol){--mk:0;margin:0 0 .8em;padding-left:calc(var(--md-list-indent) + var(--mk) * 1ch)}
-.body li{margin:.15em 0;min-width:12ch}
-.body li>:is(ul,ol){margin:.2em 0;padding-left:calc(var(--md-list-step) + var(--mk) * 1ch)}
+:is(.body,.md-content) :is(ul,ol){--mk:0;margin:0 0 .8em;padding-left:calc(var(--md-list-indent) + var(--mk) * 1ch)}
+:is(.body,.md-content) li{margin:.15em 0;min-width:12ch}
+:is(.body,.md-content) li>:is(ul,ol){margin:.2em 0;padding-left:calc(var(--md-list-step) + var(--mk) * 1ch)}
 :is(ul,ol).md-disc{list-style-type:disc}
 :is(ul,ol).md-circle{list-style-type:circle}
 :is(ul,ol).md-square{list-style-type:square}
@@ -1061,20 +1061,20 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .md-scroll{max-width:100%;overflow-x:auto;margin:0 0 .8em;border-radius:var(--r-s)}
 .md-scroll>:last-child{margin-bottom:0}
 .md-scroll:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
-.body li::marker{color:var(--ink-weak)}
-.body hr{border:0;height:1px;background:var(--surface-3);margin:1.4em 0}
+:is(.body,.md-content) li::marker{color:var(--ink-weak)}
+:is(.body,.md-content) hr{border:0;height:1px;background:var(--surface-3);margin:1.4em 0}
 /* 発言の引用は入力欄の引用の行（.md-b[data-q]）と同じ左の縦線: 面は敷かず、2px の --line-strong と弱い字。線は ::before（border-left は one-sided-line）。
    入れ子は 1 段ごとに 16px（字下げ 12px ＋ 4px。tokens.css の --md-quote-*）右へ。段の数に上限は無い。Channels の投稿・スレッドの作業ログも同じ（docs/design-system.md「発言の引用」） */
-:is(.body,.post-body,.th-log-text) blockquote{position:relative;margin:0 0 .8em;padding:2px 0 2px var(--md-quote-indent);color:var(--ink-weak)}
-:is(.body,.post-body,.th-log-text) blockquote::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:linear-gradient(var(--line-strong),var(--line-strong));pointer-events:none}
-:is(.body,.post-body,.th-log-text) blockquote blockquote{margin:.4em 0 .4em var(--md-quote-nest)}
+:is(.body,.md-content,.post-body,.th-log-text) blockquote{position:relative;margin:0 0 .8em;padding:2px 0 2px var(--md-quote-indent);color:var(--ink-weak)}
+:is(.body,.md-content,.post-body,.th-log-text) blockquote::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:linear-gradient(var(--line-strong),var(--line-strong));pointer-events:none}
+:is(.body,.md-content,.post-body,.th-log-text) blockquote blockquote{margin:.4em 0 .4em var(--md-quote-nest)}
 /* 引用の中の最初と最後の段の余白を溜めない（入れ子の数だけ下に空いていた） */
-:is(.body,.post-body,.th-log-text) blockquote>:first-child{margin-top:0}
-:is(.body,.post-body,.th-log-text) blockquote>:last-child{margin-bottom:0}
+:is(.body,.md-content,.post-body,.th-log-text) blockquote>:first-child{margin-top:0}
+:is(.body,.md-content,.post-body,.th-log-text) blockquote>:last-child{margin-bottom:0}
 :is(.post-body,.th-log-text)>blockquote:last-child{margin-bottom:0}
-.body :not(pre)>code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;color:var(--ink)}
-.body :is(strong,b){color:var(--ink-strong);font-weight:650}
-.body del{color:var(--ink-weak)}
+:is(.body,.md-content) :not(pre)>code{background:var(--surface-2);border-radius:var(--r-s);padding:.05em .4em;color:var(--ink)}
+:is(.body,.md-content) :is(strong,b){color:var(--ink-strong);font-weight:650}
+:is(.body,.md-content) del{color:var(--ink-weak)}
 /* 文中のリンク（裸の URL も名前付きのリンクも）は、どこででも折り返せる。字は省かない（選んで写すときに書いたとおりが要る）。
    docs/design-system.md「文中の URL」 */
 .md-link{overflow-wrap:anywhere}
@@ -1116,11 +1116,18 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* フォーカスの輪は ✕ の内側に引く（外に引くと、ピルの右端からはみ出す） */
 .file-toast-close{flex:none}
 .file-toast-close:focus-visible{outline-offset:-2px}
-.table-wrap{overflow-x:auto;margin:0 0 .9em;background:var(--surface-1);border-radius:var(--r-m);max-width:100%}
-.table-wrap table{border-collapse:collapse;width:100%;font-size:.94em}
-.table-wrap :is(th,td){padding:7px 14px;text-align:left;vertical-align:top}
-.table-wrap th{background:var(--surface-3);color:var(--ink-weak);font-weight:600;white-space:nowrap}
-.table-wrap tbody tr:nth-child(even) td{background:var(--surface-2)}
+:is(.table-wrap,.cell-plates){min-width:0;max-width:100%;overflow-x:auto;margin:0 0 .9em}
+:is(.table-wrap,.cell-plates) table{width:100%;font-size:.94em}
+:is(.table-wrap,.cell-plates) :is(th,td){padding:7px 14px;text-align:left;vertical-align:top}
+:is(.table-wrap,.cell-plates) th{font-weight:600;color:var(--ink-weak);white-space:nowrap}
+.table-wrap:not(.cell-plates){background:var(--surface-1);border-radius:var(--r-m)}
+.table-wrap:not(.cell-plates) table{border-collapse:collapse}
+.table-wrap:not(.cell-plates) th{background:var(--surface-3)}
+.table-wrap:not(.cell-plates) tbody tr:nth-child(even) td{background:var(--surface-2)}
+.cell-plates table{border-collapse:separate;border-spacing:var(--sp-1)}
+.cell-plates :is(th,td){border-radius:var(--r-m);background:var(--surface-1)}
+.cell-plates th{background:var(--surface-3)}
+.cell-plates:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}
 .code-block{position:relative;margin:0 0 .9em;border-radius:var(--r-m);background:var(--surface-2);overflow:hidden;min-width:0;max-width:100%}
 .code-block pre{margin:0;padding:12px 52px 12px 16px;overflow-x:auto}
 /* 言語札とコピーはコードの右上に重ねる（上に 1 行空けない。ツールの中のコードと同じ） */
@@ -1130,6 +1137,25 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .code-copy{padding:var(--sp-1);opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
 .code-block:hover .code-copy,.code-block:focus-within .code-copy{opacity:1}
 @media (hover:none){.code-copy{opacity:1}}
+md-mermaid{display:block;margin:0 0 .9em}
+.md-mermaid-sandbox{position:fixed;top:0;left:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none}
+md-mermaid>.code-block{margin:0}
+.md-mermaid-ready .code-actions{position:static;justify-content:flex-end;padding:var(--sp-1) var(--sp-2)}
+.md-mermaid-ready .code-lang{margin-right:auto;background:transparent}
+.md-mermaid-ready .code-copy{opacity:1}
+.md-mermaid-ready pre{padding:var(--sp-3);background:var(--surface-2)}
+.md-mermaid-switch{padding:var(--sp-1) var(--sp-2);gap:var(--sp-1);font-size:var(--fs-ui);color:var(--ink)}
+.md-mermaid-switch .i{width:16px;height:16px}
+.md-mermaid-expand.btn-icon,.md-mermaid-dialog-bar .btn-icon{width:32px;height:32px;color:var(--ink)}
+.md-mermaid-preview{padding:var(--sp-3);display:flex;justify-content:center}
+.md-mermaid-image{display:block;max-width:100%;height:auto}
+.md-mermaid-error{margin-top:var(--sp-1);color:var(--ink-weak);font-size:var(--fs-xs)}
+.md-mermaid-dialog{max-width:calc(100vw - var(--sp-4));max-height:calc(100dvh - var(--sp-4));border:0;border-radius:var(--r-l);padding:var(--sp-2);background:var(--surface-paper);color:var(--ink);box-shadow:0 12px 48px var(--shadow);overflow:hidden}
+.md-mermaid-dialog::backdrop{background:var(--surface-veil)}
+.md-mermaid-dialog-bar{display:flex;justify-content:flex-end;margin-bottom:var(--sp-1)}
+.md-mermaid-dialog-scroll{max-height:calc(100dvh - 88px);overflow:auto;padding:var(--sp-2)}
+.md-mermaid-dialog-scroll .md-mermaid-image{max-width:none}
+.md-mermaid-dialog-scroll:focus-visible{outline:2px solid var(--line-blue);outline-offset:-2px}
 .tok-cm{color:var(--ink-code-comment);font-style:italic}
 .tok-str,.tok-key{color:var(--ink-code-string)}
 .tok-num,.tok-lit,.tok-var{color:var(--ink-code-number)}
