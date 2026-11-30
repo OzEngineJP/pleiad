@@ -6,8 +6,12 @@ import { HistoryWait, type Translations } from './history/HistoryWait';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
+import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
+export function createMessageOverlays() {
+  return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
+}
 
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
   store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,
