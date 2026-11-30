@@ -192,6 +192,7 @@ export function createRemoteSettings({ request, page = () => {}, open = () => {}
   /** 最後に届いた RemoteStatus */
   let status = null;
   let plusStatus = null;
+  let remoteVersion = 0, plusVersion = 0;
   /** 開いているタブ（'this' | 'other'）と、詳しい画面に出している端末の id */
   let tab = 'this', detailId = '';
   /** 取り消しの確かめ中か・操作中か・画面に出す失敗 */
@@ -900,17 +901,29 @@ export function createRemoteSettings({ request, page = () => {}, open = () => {}
   // ---- サーバーから
   async function refresh() {
     // 開いたときに account も読み直す（30 秒に 1 回まで。中継の 4401 account の止まりは、読めて plus なら解ける）
-    try { [status, plusStatus] = await Promise.all([connection.remoteStatus(), connection.plusStatus(true)]); }
-    catch (e) { message = e.message; }
+    const remoteAt = ++remoteVersion;
+    const plusAt = ++plusVersion;
+    const [remoteResult, plusResult] = await Promise.allSettled([connection.remoteStatus(), connection.plusStatus(true)]);
+    if (disposed) return;
+    if (remoteAt === remoteVersion) {
+      if (remoteResult.status === 'fulfilled') status = remoteResult.value;
+      else message = remoteResult.reason.message;
+    }
+    if (plusAt === plusVersion) {
+      if (plusResult.status === 'fulfilled') plusStatus = plusResult.value;
+      else message = plusResult.reason.message;
+    }
     paint();
   }
   function event(ev) {
     if (ev.type === 'plusStatus') {
+      plusVersion++;
       plusStatus = ev.status ?? plusStatus;
       paint();
       return;
     }
     if (ev.type === 'remoteStatus') {
+      remoteVersion++;
       status = ev.status ?? status;
       // 表示中の QR の入場券が無くなった。期限なら「作り直す」、ほかの画面で取り下げたなら同じく作り直せるようにする
       // （使われたときは先に remotePairing の connecting が届いている）
@@ -921,6 +934,7 @@ export function createRemoteSettings({ request, page = () => {}, open = () => {}
     if (ev.type === 'remotePairing') {
       if (ev.phase === 'connecting' && wz?.offer) wz.offerEnd = 'connecting';
       if (ev.phase === 'request' && status && ev.request && !status.pairing.requests.some(r => r.id === ev.request.id)) {
+        remoteVersion++;
         status = { ...status, pairing: { ...status.pairing, requests: [...status.pairing.requests, ev.request] } };
       }
       if (ev.phase === 'expired' && !ev.request && wz?.offer && !wz.offerEnd) wz.offerEnd = 'expired';

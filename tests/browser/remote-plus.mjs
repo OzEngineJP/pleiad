@@ -62,9 +62,11 @@ async function until(fn, label, ms = 15000) {
 
 try {
   server = await startServer({ dataDir: path.join(SCRATCH, 'data'), entry: path.resolve('tests/lib/plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLUS_JWKS_URL: plus.jwksUrl, PLUS_EXTERNAL_CAPTURE: captureFile } });
+    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja', AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLUS_JWKS_URL: plus.jwksUrl, PLUS_EXTERNAL_CAPTURE: captureFile } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   client = await open({ port: server.port, token: server.token });
+  await client.cmd('authLogin', { backend: 'fake' });
+  await client.cmd('completeSetup', { backend: 'fake' });
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 }, colorScheme: 'light', locale: 'ja-JP' });
   // 「ほかの PC へ」タブは desktop preload があるときだけ出る。ブラウザー試験にも空の hosts bridge を置き、
@@ -79,14 +81,12 @@ try {
   });
   const page = await ctx.newPage();
   let externalSeen = 0;
+
   /** 開き直して 設定 › リモート へ */
   const gotoRemote = async () => {
     await page.goto(url, { waitUntil: 'load' });
-    await page.waitForTimeout(1200);
-    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-    await page.evaluate(() => document.getElementById('settings')?.click());
-    await page.waitForSelector('#settingsView:not([hidden])');
-    await page.locator('#remoteTab').click();
+    await page.locator('#settings').click();
+    await page.locator('#settingsNav #remoteTab').click();
     await page.waitForSelector('#remotePanel:not([hidden])');
   };
   await gotoRemote();
@@ -164,7 +164,7 @@ try {
   plus.state.accounts[ACCOUNT_ID] = { ...ACCOUNT, status: 'free', plan: null, limits: null, usage: null };
   await openSignIn();
   await until(async () => (await client.cmd('plusStatus', { refresh: true })).account?.status === 'free', '無料アカウント');
-  await page.waitForTimeout(400);
+  await page.locator('#remotePanel .rm-group').first().getByText('Pleiad Plus にする', { exact: true }).waitFor();
   check((await page.locator('#remotePanel .rm-group').first().innerText()).includes('Pleiad Plus にする'), 'free: Plus にする行');
   check(await page.locator('#remotePanel .rm-group .cx-sw').count() === 0, 'free: Plus のスイッチは出さない');
   await shot('free');
@@ -177,12 +177,12 @@ try {
   await page.locator('#remoteTab').click();
   await openSignIn();
   await until(async () => (await client.cmd('plusStatus')).account?.status === 'plus', 'Plus アカウント');
-  await page.waitForTimeout(400);
   if (!(await client.cmd('remoteStatus')).enabled) {
     await page.locator('#remotePanel #remoteEnable').click();
     await until(async () => (await client.cmd('remoteStatus')).enabled, 'リモート許可');
   }
-  await page.evaluate(() => document.querySelector('#remotePanel [data-fk="add"]')?.click());
+  await page.locator('#remotePanel [data-fk="plusConnect"]').waitFor();
+  await page.locator('#remotePanel [data-fk="add"]').click();
   await page.locator('#remoteAddDevice [data-fk="next"]').click();
   check(await page.locator('#remoteAddDevice [role="radiogroup"] [role="radio"]').count() === 2, 'つなぎ方: Plus と自分の中継サーバーを radio で表示');
   check(await page.locator('#remoteAddDevice [role="radio"][aria-checked="true"]').innerText().then(s => s.includes('Pleiad Plus')), '契約中は Plus を初期選択');
