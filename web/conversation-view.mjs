@@ -652,10 +652,10 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
           const since = toolStartedAt(ev);
           markRunning(card, since);
           liveBundle(isComputerTool(ev.name) ? "computer" : "tools", since).add(card);
-          runningTools.add(card);
+          runningTools.add(card, stick);
         }
-        // 2 件目で見出しが現れ、行が伸びる間も、読んでいた下端に付いていく
-        if (stick) followBottom();
+        // RunningTools follows after moving its row. Boundary tools stay where they were added.
+        if (boundary && stick) followBottom();
         if (ev.id) toolCards.set(ev.id, card);
         // 通常ツールは同じ行を末尾へ移し、汎用の稼働表示を重ねない。
         // 委譲・サブエージェントの行には弧が無い（状態は 4 秒ごとの更新で追いつく）ので、それまでは従来の稼働表示を残す

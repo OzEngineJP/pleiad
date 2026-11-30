@@ -5,11 +5,11 @@ import { clearToolStatus } from "./tool-bundle.mjs";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const move = (node, mutate, motion = true) => {
-  const before = motion && node.isConnected ? node.getBoundingClientRect() : null;
+  const before = motion && node.isConnected && !reduced() ? node.getBoundingClientRect() : null;
   const focus = node.contains(document.activeElement) ? document.activeElement : null;
   mutate();
   focus?.focus({ preventScroll: true });
-  if (!before || reduced() || !node.isConnected) return;
+  if (!before || !node.isConnected) return;
   const after = node.getBoundingClientRect();
   node.animate([
     { transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`, opacity: .65 },
@@ -45,9 +45,9 @@ export class RunningTools {
       if (!--this.restoring) { this.layout(); this.changed(); this.after?.(false); }
     }
   }
-  add(card) {
+  add(card, keepBottom) {
     if (this.cards.has(card)) return;
-    const stick = this.before?.();
+    const stick = !this.restoring && (keepBottom ?? this.before?.());
     card.resumeToolRow = () => this.add(card);
     card.restoreToolRow = () => this.remove(card);
     card.toolHome = el("span", "tool-home");
@@ -62,7 +62,7 @@ export class RunningTools {
   }
   remove(card) {
     if (!this.cards.delete(card)) return;
-    const stick = this.before?.();
+    const stick = !this.restoring && this.before?.();
     const focused = card.contains(document.activeElement);
     const open = card.querySelector(".tc-details")?.open;
     move(card, () => {
