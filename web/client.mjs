@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createConversationTitleSaves, createMessageOverlays, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
+import { createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createConversationTitleSaves, createMessageOverlays, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -9060,7 +9060,7 @@ const botEnablement = createBotEnablement((op, args) => transport.request('invok
 const channelActions = createChannelActions((command, args) => slowClient.track(command, args, transport.request(command, args)));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
-  botEnablement, listFolders: sessionStore.listFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createRoutingCandidateUsage, openRoutineDialog, initialTab: viewAddress.initialTab,
+  botEnablement, listFolders: sessionStore.listFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: viewAddress.initialTab,
   lastBotView: () => viewAddress.lastBot,
   voice: voiceUi,
   ...channelActions,

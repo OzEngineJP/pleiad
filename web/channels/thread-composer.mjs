@@ -54,24 +54,19 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   els.abort.onclick = () => onStop();
 
   // ---- スレッドの持ち物（提案・集団宛ての確認・@ の候補）。入力の箱の上に置く
-  const hint = el('div', 'ch-hint');
-  hint.hidden = true;
-  const wakeCard = el('div', 'ch-wake-confirm card');
-  wakeCard.hidden = true;
-  wakeCard.setAttribute('role', 'group');
-  wakeCard.setAttribute('aria-label', t('channels:feed.wakeConfirm.label'));
-  const wakeText = el('span', 'ch-wake-count');
-  const wakeCancel = el('button', 'btn', t('channels:feed.wakeConfirm.cancel'));
-  wakeCancel.type = 'button';
-  const wakeButton = el('button', 'btn btn-primary', t('channels:feed.wakeConfirm.wake'));
-  wakeButton.type = 'button';
-  wakeCard.append(wakeText, wakeCancel, wakeButton);
+  const notices = host.createComposerNotices(t, {
+    cancelWake: () => dismissWake(),
+    confirmWake: () => {
+      if (pendingWake && !busy() && !disabled) void sendBody(pendingWake.body, pendingWake.botIds);
+    },
+  });
+  const { wakeCard, wakeText, wakeButton } = notices;
   const list = el('ul', 'mention-list');
   list.id = `${PREFIX}Mentions`;
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', t('channels:feed.mention.label'));
   list.hidden = true;
-  els.cbox.before(hint, wakeCard, list);
+  els.cbox.before(notices.container, list);
   const input = els.prompt;
   input.setAttribute('aria-controls', list.id);
 
@@ -83,7 +78,6 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   const failures = new Map();
   const busy = () => sending.has(draftKey ?? '');
   const dismissWake = () => { pendingWake = null; wakeCard.hidden = true; };
-  wakeCancel.onclick = dismissWake;
   const say = (text, sticky = false) => {
     clearTimeout(noteTimer);
     els.settingsError.textContent = text ?? '';
@@ -231,18 +225,11 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     nextActions?.refresh();
     const text = input.value.trim();
     const bot = text && !disabled && !receiver() ? suggest() : null;
-    if (!bot || /@/.test(text)) { hint.hidden = true; return; }
-    hint.replaceChildren(el('span', null, t('channels:feed.hint.nobody')));
-    const b = el('button', null, t('channels:feed.hint.call', { name: bot.name }));
-    b.type = 'button';
-    b.onmousedown = (e) => e.preventDefault();
-    b.onclick = () => {
+    notices.showHint(bot && !/@/.test(text) ? bot.name : '', () => {
       input.setRangeText(`@${bot.name} `, 0, 0, 'end');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.focus();
-    };
-    hint.append(b);
-    hint.hidden = false;
+    });
   }
 
   // ---- 送る
@@ -339,8 +326,6 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     }
     await sendBody(body);
   }
-  wakeButton.onclick = () => { if (pendingWake && !busy() && !disabled) sendBody(pendingWake.body, pendingWake.botIds); };
-
   input.addEventListener('input', () => { dismissWake(); if (els.settingsError.textContent && !busy()) say(''); paintHint(); saveDraftSoon(); });
   input.addEventListener('blur', saveDraft);
   const onHidden = () => { if (document.visibilityState === 'hidden') saveDraft(); };
@@ -429,6 +414,12 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     bindDropZone: (zone) => att.bindDropZone(zone),
     /** 通話モードの差し込み口の composer（web/voice/index.mjs）。マイクとスピーカーは送信の左のスロット */
     voiceSlot: () => c.voiceSlot(),
-    destroy() { saveDraft(); document.removeEventListener('visibilitychange', onHidden); removeEventListener('pagehide', saveDraft); c.destroy(); },
+    destroy() {
+      saveDraft();
+      document.removeEventListener('visibilitychange', onHidden);
+      removeEventListener('pagehide', saveDraft);
+      notices.destroy();
+      c.destroy();
+    },
   };
 }
