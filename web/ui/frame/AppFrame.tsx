@@ -4,7 +4,7 @@ import { ExistingSettingsPanels } from './ExistingSettingsPanels';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
-import { AccountIcon, BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, GearIcon, ListIcon, MenuIcon, PagesIcon, RoutineIcon, SearchIcon, SettingsIcon } from './icons';
+import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
 import { accountSettings, frameSettings, plusSettings, settingsGroups, settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry } from './types';
 
@@ -25,7 +25,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-function Rail({ areas, route, plus, translate: t, onNavigate, listOpen, onListChange, legacyNativeTabs }: AppFrameProps) {
+function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, legacyNativeTabs }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLSpanElement>(null);
   const tabs = useRef(new Map<string, HTMLButtonElement>());
@@ -87,9 +87,9 @@ function Rail({ areas, route, plus, translate: t, onNavigate, listOpen, onListCh
         });
       })}
       <span id="railGap" aria-hidden="true" />
-      {tab({ id: 'settings', label: t('app.settings'), icon: <><GearIcon /><span className="auth-dot" id="settingsAuthDot" hidden /></> },
+      {tab({ id: 'settings', label: t('app.settings'), icon: <><SolidRailIcon name="settings" /><span className="auth-dot" id="settingsAuthDot" hidden /></> },
         { id: 'settings', 'aria-controls': 'settingsView', title: t('app.settings') })}
-      {tab({ id: 'account', label: t('app.frame.account'), icon: <span className="side-av">{plus.email ? plus.email.trim().charAt(0).toUpperCase() : <AccountIcon />}</span> },
+      {tab({ id: 'account', label: t('app.frame.account'), icon: <SolidRailIcon name="account" /> },
         { id: 'sideAvatar', 'aria-controls': 'settingsView', title: t('app.frame.account') })}
     </div>
     <div className="rail-tools" id="railTools">
@@ -193,7 +193,7 @@ export function AppFrame(props: AppFrameProps) {
   const areas = [
     { id: 'chats', label: t('channels:side.face.chats'), icon: <ChatIcon /> },
     { id: 'channels', label: t('channels:side.face.channels'), icon: <BotIcon /> },
-    { id: 'pages', label: t('app.frame.pages'), icon: <PagesIcon /> },
+    { id: 'pages', label: t('app.frame.pages'), icon: <SolidRailIcon name="pages" /> },
   ].map<FrameArea>(area => ({ ...area, ...props.areas.find(entry => entry.id === area.id) }))
     .concat(props.areas.filter(entry => !['chats', 'channels', 'pages'].includes(entry.id)));
   const area = areas.find(item => item.id === route.area);

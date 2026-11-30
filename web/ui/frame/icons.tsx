@@ -6,8 +6,22 @@ export function BotIcon() {
   return <svg className="side-face-ico side-face-bot" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path className="sf-body" d="M1.18 7.3A3.13 3.13 0 0 1 5.2 3.21A3.1 3.1 0 0 1 10.8 3.21A3.13 3.13 0 0 1 14.82 7.3A7.5 5.13 0 1 1 1.18 7.3Z"/><g className="sf-eyes"><path className="sf-eye" fill="var(--bot-eye, #FFFFFF)" d="M4.6 6H5.4A1.6 1.6 0 0 1 7 7.6V10.4A1.6 1.6 0 0 1 5.4 12H4.6A1.6 1.6 0 0 1 3 10.4V7.6A1.6 1.6 0 0 1 4.6 6ZM10.6 6H11.4A1.6 1.6 0 0 1 13 7.6V10.4A1.6 1.6 0 0 1 11.4 12H10.6A1.6 1.6 0 0 1 9 10.4V7.6A1.6 1.6 0 0 1 10.6 6Z"/><path className="sf-pupil" fill="var(--bot-pupil, #1C2247)" d="M5 7H5A1 1 0 0 1 6 8V10A1 1 0 0 1 5 11H5A1 1 0 0 1 4 10V8A1 1 0 0 1 5 7ZM11 7H11A1 1 0 0 1 12 8V10A1 1 0 0 1 11 11H11A1 1 0 0 1 10 10V8A1 1 0 0 1 11 7Z"/></g></svg>;
 }
 
+const gearOutline = 'm9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z';
+
+const solidRailPaths = {
+  pages: 'M7 3h6.4c.6 0 1.2.2 1.6.7l4.3 4.4c.5.5.7 1 .7 1.6V18a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm6.8 2.7V9h3.3zM8 12.3a.8.8 0 0 0 0 1.6h8a.8.8 0 0 0 0-1.6zm0 3.4a.8.8 0 0 0 0 1.6h6a.8.8 0 0 0 0-1.6z',
+  settings: `${gearOutline}M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z`,
+  account: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 3.4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm-5.5 10.4a6.8 6.8 0 0 0 11 0c-.9-1.8-2.8-2.9-5.5-2.9s-4.6 1.1-5.5 2.9z',
+};
+
+export function SolidRailIcon({ name }: { name: keyof typeof solidRailPaths }) {
+  return <svg className="side-face-ico" viewBox="2 2 20 20" aria-hidden="true" focusable="false">
+    <path className="sf-body" fillRule="evenodd" d={solidRailPaths[name]} />
+  </svg>;
+}
+
 export function GearIcon() {
-  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z"/><circle cx="12" cy="12" r="3"/></svg>;
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={gearOutline}/><circle cx="12" cy="12" r="3"/></svg>;
 }
 
 export function SearchIcon() {

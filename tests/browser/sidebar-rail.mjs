@@ -67,6 +67,12 @@ try {
   const openDrawer = (page, id = 'openSidebar') => page.locator(`#${id}`).click();
   const drawer = (page, open) => page.waitForFunction(value =>
     document.documentElement.classList.contains('side-open') === value && document.querySelector('main').inert === value, open);
+  const railIconAppearance = tab => tab.locator('.side-face-ico').evaluate(svg => {
+    const { fill, stroke } = getComputedStyle(svg.querySelector('.sf-body'));
+    const { width, height } = svg.getBoundingClientRect();
+    const { backgroundColor } = getComputedStyle(svg.closest('button'));
+    return { width, height, fill, stroke, backgroundColor };
+  });
 
   if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
 
@@ -74,6 +80,8 @@ try {
     assert.equal(await page.locator('.titlebar').isVisible(), false);
     assert.equal(await page.getByRole('tablist', { name: '画面の切り替え' }).count(), 1);
     assert.equal(await selected(page), 'chats');
+    const chatTab = page.locator('#faceChats');
+    const activeChatIcon = await railIconAppearance(chatTab);
     assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0.24s');
     for (const selector of ['#sideMark', '#closeSidebar', '#notifBell', '#q', '#filterBtn', '#newSession', '#groups', '#settings', '#sideAvatar', '#logFrame', '#composer', '#attach', '#send']) {
       assert.equal(await page.locator(selector).isVisible(), true, selector);
@@ -91,12 +99,25 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForURL(/#pleiad\/channels(?:\/|$)/);
     assert.equal(await selected(page), 'channels');
+    const idleChatIcon = await railIconAppearance(chatTab);
+    assert.notEqual(idleChatIcon.fill, activeChatIcon.fill);
+    await chatTab.hover();
+    const hoveredChatIcon = await railIconAppearance(chatTab);
+    assert.notEqual(hoveredChatIcon.backgroundColor, idleChatIcon.backgroundColor);
+    for (const selector of ['#facePages', '#settings', '#sideAvatar']) {
+      const tab = page.locator(selector);
+      assert.deepEqual(await railIconAppearance(tab), idleChatIcon, selector);
+      await tab.hover();
+      assert.deepEqual(await railIconAppearance(tab), hoveredChatIcon, selector);
+      await chatTab.hover();
+    }
     await page.locator('#groups [data-key="c:routines"]').waitFor();
     await page.locator('#faceChannels').focus();
     await page.keyboard.press('Tab');
     assert.notEqual(await focused(page), 'facePages');
     await page.locator('#facePages').click();
     await page.waitForURL(/#pleiad\/pages$/);
+    assert.deepEqual(await railIconAppearance(page.locator('#facePages')), activeChatIcon);
     assert.equal(await page.locator('#pagesList').isVisible(), true);
     assert.equal(await page.locator('#groups').isVisible(), false);
     await page.goBack();
@@ -116,6 +137,7 @@ try {
 
     await page.locator('#settings').click();
     await page.locator('#setupPanel').waitFor();
+    assert.deepEqual(await railIconAppearance(page.locator('#settings')), activeChatIcon);
     for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'usage', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'computer', 'voice', 'remote', 'plus', 'updates']) {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
@@ -135,6 +157,7 @@ try {
     await page.locator('#sideAvatar').click();
     await page.locator('#localAccountPanel').waitFor();
     assert.equal(await selected(page), 'account');
+    assert.deepEqual(await railIconAppearance(page.locator('#sideAvatar')), activeChatIcon);
     await page.locator('#backToChat').click();
     await page.locator('#faceChats').click();
     assert.equal(await page.locator('#logFrame').evaluate(el => el.inert), false);

@@ -3,6 +3,7 @@ import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } f
 import { useStore } from 'zustand';
 import { Button } from '../components/Controls';
 import { Icon } from './Icon';
+import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { createPagesStore, type PagesStore, type SyncState } from './pages-store';
@@ -87,7 +88,7 @@ export function createPagesArea(options: PagesAreaOptions): {
   return {
     id: 'pages',
     get label() { return options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title'); },
-    icon: <Icon name="page" />, List, Body, providesHeader: true,
+    icon: <SolidRailIcon name="pages" />, List, Body, providesHeader: true,
   };
 }
 
