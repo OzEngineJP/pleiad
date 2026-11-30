@@ -9945,6 +9945,15 @@ async function runRefresh(listed) {
   // 互いに待たない問い合わせ（エージェントの一覧・走っている作業）も最初に一緒に出す。順に待つと中継を通るスマホでは往復の数だけ遅くなる
   const [snapshotRows, statuses, prefs, backends, running] = await Promise.all([
     listSessions(wait).then(sessions => {
+      // 起動時に先に履歴を頼んだ会話は、一覧で書けると分かった時点で入力を解く。
+      const draft = openingDraft;
+      if (draft?.restoreAccess && !draft.editable && state.current === draft.id && state.loadingSession === draft.id
+          && composerWait.mode === 'access' && canEditDraft(sessions.find(row => row.id === draft.id))
+          && !childRoute(draft.id, sessions)) {
+        draft.editable = true;
+        $("prompt").disabled = false;
+        composerWait.idle();
+      }
       const open = openRecentOnList;
       openRecentOnList = null;
       open?.(sessions);
@@ -10107,7 +10116,7 @@ function placeJunctions({ snapshots = branchSnapshots() } = {}) {
  * keepDrawer は起動・つなぎ直しで自動で開くとき。利用者が開いている脇のパネルを閉じない（行を押して選ぶ道は閉じる）
  * viaOpen は openConversation が根の会話を開くとき。利用者の選び直しとは違うので、開く途中の呼び出しの順番札（openGate）を古くしない
  */
-async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false } = {}) {
+async function select(id, { keepUpTo, reload = false, fresh = false, retry = false, jump = null, keepDrawer = false, viaOpen = false, restoreAccess = false } = {}) {
   if (state.busy || (id === state.current && keepUpTo === undefined && !reload && !retry)) return;
   // 利用者・他の入口が別の会話を選んだ。開く途中の openConversation（子のモーダルを開くはずの呼び出し）は、後から重ねずに終わる
   if (!viaOpen && keepUpTo === undefined && !reload && !retry) openGate.interrupt();
@@ -10144,10 +10153,10 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     clearThread();
     if (!fresh) loadDraft();
     const row = state.sessions.find(session => session.id === id);
-    const editable = fresh || Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
+    const editable = fresh || canEditDraft(row);
     const localDraft = state.drafts.get(id);
     const transferDraft = fresh && Boolean($('prompt').value || state.attached.length);
-    openingDraft = { id, editable, revision: draftRevision, localDraft, transferDraft,
+    openingDraft = { id, editable, restoreAccess, revision: draftRevision, localDraft, transferDraft,
       dirty: editedBeforeRetry || localDraft?.dirty || transferDraft };
     if (editable) {
       $("prompt").disabled = false;
@@ -10160,6 +10169,10 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     await loadAndPaint(id, { keepUpTo, quiet, fresh });
   } finally { if (freshSessionId === id) freshSessionId = null; }
   if (jump && state.current === id && !state.loadingSession) revealMessage(jump);
+}
+
+function canEditDraft(row) {
+  return Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
 }
 
 /**
@@ -11060,7 +11073,7 @@ function onHostMessage(m) {
         await openNotificationTarget(wanted, { keepDrawer: true });
       }
       let opened = wanted ? openWanted()
-        : restored ? select(restored, { reload: restored === state.current, keepDrawer: true }) : null;
+        : restored ? select(restored, { reload: restored === state.current, keepDrawer: true, restoreAccess: true }) : null;
       opened?.catch(() => {});
       const bootSelection = state.current;
       const ticket = wanted && channelNoticeAddress(wanted) ? null : openGate.checkpoint();

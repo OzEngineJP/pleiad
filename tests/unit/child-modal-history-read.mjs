@@ -223,7 +223,8 @@ export default async function (t) {
   // ---------------------------------------------------------------- 4. 目次
   const tocDecl = /const modalToc = createConversationToc\(\{[\s\S]*?\}\);\n/.exec(client)?.[0] ?? "";
   t.ok("配線: モーダルの目次も、開いたら窓の手前を全部読む（主の toc の onOpen: loadAllOlder と同じ）", /onOpen: \(\) => modalChild\?\.view\.historyPane\.loadAllOlder\(\)/.test(tocDecl), tocDecl.slice(0, 80));
-  t.ok("配線: 主の目次も窓の手前を全部読む", /const toc = createConversationToc\(\{[^}]*onOpen: loadAllOlder\b/.test(client));
+  const mainTocDecl = /const toc = createConversationToc\(\{[\s\S]*?\}\);\n/.exec(client)?.[0] ?? "";
+  t.ok("配線: 主の目次も、開いたら窓の手前を全部読む", /\bonOpen: loadAllOlder\b/.test(mainTocDecl));
 
   // 履歴の面の loadOlder / loadAllOlder（vm）: 閉じた実例は読み足さない・つながらないときは窓を読み直す
   const olderSource = `${cutFunction(pane, "loadOlder")}\n${cutFunction(pane, "loadAllOlder", { withAsync: true })}`;

@@ -14,6 +14,10 @@ export function createUiStore() {
     current: null,
     loadingSession: null,
     historyWait: null,
+    frame: {
+      route: { area: 'chats', path: [] }, areas: [], settings: [], narrow: false, listOpen: true,
+      plus: { available: false, connected: false, email: '', operator: false },
+    },
     header: { id: null, title: '', titleStatus: null, busy: false, suggest: true, unsent: false },
     origin: '',
     forkPending: null,
@@ -21,10 +25,6 @@ export function createUiStore() {
     toc: { hidden: true, expanded: false },
     todo: { hidden: true, expanded: false, label: '', unread: false },
     browser: { hidden: true, label: '', title: '', expanded: false, count: 0, mark: '', shortcut: '' },
-    frame: {
-      route: { area: 'chats', path: [] }, areas: [], settings: [], narrow: false, listOpen: true,
-      plus: { available: false, connected: false, email: '', operator: false },
-    },
   }));
 }
 

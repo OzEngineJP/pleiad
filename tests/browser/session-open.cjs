@@ -20,6 +20,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
     check(sent.some(m => m.command === command), `${command} was not sent`);
   }
   await page.addInitScript(id => {
+    if (window !== window.top) return;
     localStorage.setItem('agent-host-current', id);
     window.childPaintedInMain = false;
     new MutationObserver(() => {
@@ -37,7 +38,10 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
         : command === 'invoke' && args.op === 'settings.get' && args.args.key === 'botEnabled' ? 'botSetting'
         : command === 'listSessions' ? 'list' : command === 'agentTasks' && args.tree ? 'cards'
         : command === 'lineage' ? 'lineage' : command === 'setTitle' ? 'title'
-        : candidateCommands.has(command) ? 'header' : command === 'loadSession' && args.sessionId === saved && !args.older ? 'savedHistory' : null;
+        : candidateCommands.has(command) ? 'header'
+        : command === 'loadSession' && !args.older
+          ? (args.sessionId === saved ? 'savedHistory' : args.sessionId === other ? 'otherHistory' : null)
+          : null;
       if (held.has(group)) pending.set(msg.id, group);
       upstream.send(raw);
     });
@@ -85,8 +89,27 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   }
   release('cards');
   release('lineage');
+  held.set('otherHistory', []);
   await row(other).click();
+  await waitForHeld('otherHistory');
+  await page.locator('#historyWait .history-skeleton').first().waitFor();
+  const prompt = page.locator('#prompt');
+  const draft = 'Draft before conversation history arrives';
+  await prompt.fill(draft);
+  check(await prompt.textContent() === draft, 'the composer accepts a draft while history is held');
+  release('otherHistory');
   await ready('Other conversation message');
+  check(await prompt.textContent() === draft, 'the arriving history preserves the draft');
+  await prompt.fill('');
+  const markdown = page.locator('#thread .m.ai .body');
+  check(await markdown.locator('table td').innerText() === 'Ready', 'the React conversation history renders the Markdown table');
+  await markdown.locator('md-mermaid').scrollIntoViewIfNeeded();
+  const diagram = markdown.locator('.md-mermaid-image');
+  await diagram.waitFor();
+  check(await diagram.evaluate(async image => {
+    await image.decode();
+    return image.naturalWidth > 0;
+  }), 'the React conversation history displays the Mermaid diagram');
   const title = page.locator('#titleEdit');
   held.set('title', []);
   await title.fill('Stage 2 conversation title');
@@ -187,5 +210,15 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await page.waitForFunction(source => localStorage.getItem('agent-host-current') === source, other);
   await ready('Other conversation message');
   await page.locator(`.branch-tip[data-session="${other}"][aria-pressed="true"]:not(:disabled)`).first().waitFor();
-  return 'Restoration, delayed requests, command reuse, optimistic title, notification link, rapid switching, and fork with held lineage passed';
+  held.set('savedHistory', []);
+  await page.goto(url);
+  await waitForHeld('savedHistory');
+  await row(saved).waitFor();
+  const restoredDraft = 'Draft during startup restoration';
+  await prompt.fill(restoredDraft, { timeout: 5000 });
+  check(await page.locator('#send').isDisabled(), 'sending waits for startup history');
+  release('savedHistory');
+  await ready('質問 159');
+  check(await prompt.textContent() === restoredDraft, 'startup history preserves the draft');
+  return 'Restoration, drafts before history, Markdown table and Mermaid, command reuse, optimistic title, notification links, rapid switching, and forking passed';
 }
