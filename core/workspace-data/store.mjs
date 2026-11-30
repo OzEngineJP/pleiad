@@ -6,6 +6,7 @@ import { openData } from '../data-schema.mjs';
 import {
   applyPageUpdate, blockText, blocksOf, createPageDocument, deleteBlock, diffOf, duplicateBlock, editText, insertBlock,
   makeRange, moveBlock, resolveRange, setBlockAttributes, snapshotOf, stateVectorOf, validateDocument,
+  formatText, ensureBlockIds,
 } from './document.mjs';
 import { field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from './database.mjs';
 import { FORMULA_LIMITS, parseFormula } from './formula.mjs';
@@ -223,6 +224,8 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at);
       case 'attributes': return setBlockAttributes(doc, edit.blockId, edit.attributes);
       case 'text': return editText(doc, edit.blockId, edit);
+      case 'format': return formatText(doc, edit.blockId, edit);
+      case 'ensureBlockIds': return ensureBlockIds(doc);
       default: requireValue(false, 'Unknown block edit');
     }
   }
@@ -328,14 +331,19 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
   }
 
   const service = {
-    listPages({ parentId = null, showInternal = false } = {}) {
+    listPages({ parentId = null, showInternal = false, all = false } = {}) {
+      if (all) {
+        const filter = showInternal ? '' : " WHERE inline = 0 AND kind <> 'row'";
+        return query('SELECT ' + pageFields + ' FROM workspace_pages' + filter + ' ORDER BY position, id').all().map(publicPage);
+      }
       if (parentId !== null) page(parentId);
       return children(parentId, { showInternal });
     },
     createPage({ requestId, ...input }) { return once(requestId, 'createPage', input, () => createPage(input)); },
-    getPage({ id }) {
+    getPage({ id, includeEmptyText = false }) {
       return withDocument(id, (doc, entry) => ({
-        ...publicPage(entry), blocks: blocksOf(doc), snapshot: toBase64(snapshotOf(doc)), vector: toBase64(stateVectorOf(doc)),
+        ...publicPage(entry), blocks: blocksOf(doc, { includeEmptyText }),
+        snapshot: toBase64(snapshotOf(doc)), vector: toBase64(stateVectorOf(doc)),
         attachments: query('SELECT ' + attachmentFields + ' FROM workspace_attachments WHERE page_id = ? ORDER BY id').all(id),
       }));
     },

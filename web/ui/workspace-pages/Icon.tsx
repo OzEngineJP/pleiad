@@ -1,0 +1,24 @@
+const paths = {
+  page: 'M4 4h10l6 6v10H4zM14 4v6h6',
+  right: 'm9 6 6 6-6 6', down: 'm6 9 6 6 6-6', back: 'm14 6-6 6 6 6',
+  plus: 'M12 5v14M5 12h14', close: 'm6 6 12 12M18 6 6 18',
+  search: 'M16 16l4 4M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+  comment: 'M20 11a8 8 0 0 1-8 8H5l1.3-3.2A8 8 0 1 1 20 11z',
+  menu: 'M4 7h16M4 12h16M4 17h16', more: 'M5 12h1m5 0h1m5 0h1',
+  grip: 'M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01',
+  table: 'M3 5h18v14H3zM3 10h18M3 15h18M10 5v14',
+  text: 'M4 6h16M4 11h16M4 16h10', heading: 'M6 5v14m12-14v14M6 12h12',
+  list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  check: 'M4 4h16v16H4zM8 12l3 3 5-6', quote: 'M4 7h7v5l-4 5M14 7h6v5l-4 5',
+  rule: 'M4 12h16', code: 'm8 6-6 6 6 6m8-12 6 6-6 6M14 5l-4 14',
+  upload: 'M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5',
+  link: 'M10 14l4-4M8 16l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m2 6a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1',
+  send: 'm3 4 18 8-18 8 4-8zm4 8h14', expand: 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7',
+} as const;
+
+export function Icon({ name }: { name: keyof typeof paths }) {
+  return <svg className="wp-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none"
+    stroke="currentColor" strokeWidth={name === 'grip' ? 2.5 : 1.5} strokeLinecap="round" strokeLinejoin="round">
+    <path d={paths[name]} />
+  </svg>;
+}

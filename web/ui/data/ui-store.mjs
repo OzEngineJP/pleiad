@@ -14,3 +14,8 @@ export function createUiStore() {
     },
   }));
 }
+
+/** @template T @param {T} initial */
+export function createWorkspaceUiStore(initial) {
+  return createStore(() => initial);
+}
