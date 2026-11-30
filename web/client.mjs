@@ -116,12 +116,14 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
+import { createTransport } from './transport.mjs';
+import { createUiStore } from './generated/store.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
 import { browserHandoffView, settledLine as handoffSettledLine, handoffMark } from "./browser-handoff-card.mjs";
 import { chromeWaitView, chromeSettledLine } from "./chrome-wait-card.mjs";
-import { t, fmt, lang as uiLang, applyDom, languageName, rememberLang } from "./i18n.mjs";
+import { t, fmt, lang as uiLang, applyDom, languageName, rememberLang, onLanguageChange } from "./i18n.mjs";
 import { savedEvent, savedTitle } from "./saved-text.mjs";
 import { buildItems, attachmentMessageIndex, attachmentLine, ATTACHMENT_LINE, normalizeAttachmentPath } from "./timeline.mjs";
 import { commandParts, sysFold, teammateNode, shellFailed, elapsedText as shellElapsed } from "./system-messages.mjs";
@@ -167,10 +169,10 @@ import { fetchToolInput } from './tool-input-lazy.mjs';
 const outboxes = new Map();
 let workComposer = null;   // 子の会話のモーダルの入力欄（web/composer/work-composer.mjs。下の操作の節で作る）
 const slowClient = createSlowClient({
-  isConnected: () => ws?.readyState === WebSocket.OPEN,
+  isConnected: () => transport.connected,
   sendBatch: (entries) => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error('not connected'));
-    return cmd('invoke', { op: 'app.reportSlow', args: { entries } });
+    if (!transport.connected) return Promise.reject(new Error('not connected'));
+    return transport.request('invoke', { op: 'app.reportSlow', args: { entries } });
   },
 });
 const submittingMessages = new Set();
@@ -366,7 +368,7 @@ const chatComposer = createComposer({
     accepts: () => composerWait.accepts(),
     say: (text) => composerError(text),
     notify: (text) => notify(text),
-    onChange: () => { saveDraft().catch(() => {}); },
+    onChange: saveDraftSoon,
     changeOnAtoms: false,
     onRender: () => syncRunState(),
     adopt: (owner, item) => adoptAttachment(owner, item),
@@ -495,11 +497,13 @@ const completionNotifications = createCompletionNotifications({ openSession: ope
   settings: () => notifyPc, isViewing: id => watchingNow() && (state.current === id || modalWatchId() === id
     || channelNoticeId(channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
 
-let ws = null;
-let seq = 0;
-const pending = new Map();
-
-const sessionStore = createSessionStore({ cmd, browserEmbedded });
+const transport = createTransport({
+  message: key => t(`app.${key}`), fetchBulk,
+  canSend: (command, args) => waitingReady || command !== 'resolvePermission'
+    && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
+});
+const uiStore = createUiStore();
+const sessionStore = createSessionStore({ cmd, browserEmbedded, selection: uiStore });
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
   // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
@@ -3066,9 +3070,9 @@ function traceWaiting(phase, revision, { id }, surface) {
 function traceWaitingDraw(card, node, surface) {
   if (!waitingTrace || !node || tracedWaitingNodes.has(node)) return;
   const revision = waitingRevision;
-  const socket = ws;
+  const generation = transport.generation;
   requestAnimationFrame(() => {
-    if (socket !== ws || !node.isConnected || tracedWaitingNodes.has(node)) return;
+    if (generation !== transport.generation || !node.isConnected || tracedWaitingNodes.has(node)) return;
     tracedWaitingNodes.add(node);
     traceWaiting('drawn', revision, card, surface);
   });
@@ -3911,21 +3915,8 @@ const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
  * bulk を渡すと、大きい返事をサーバーが WS の外（/bulk/<id>）に置いてよい。中継越しの線で後の返事・出来事を待たせない（ADR 0179）。
  * 返事は HTTP で取ってから渡すので、その間に届いた出来事より後になる。順が要るコマンドには付けない
  */
-function cmd(command, args = {}, { timeoutMs = 0, bulk = false } = {}) {
-  const id = String(++seq);
-  const sent = new Promise((res, rej) => {
-    if ((command === 'resolvePermission' || (command === 'invoke' && args.op === 'secrets.answerRequest'))
-        && !waitingReady) return rej(new Error(t("app.notConnected")));
-    if (!ws || ws.readyState !== WebSocket.OPEN) return rej(new Error(t("app.notConnected")));
-    if (!timeoutMs) { pending.set(id, { res, rej }); }
-    else {
-      // 応答が無かった（noReply）・線が切れた（disconnected）送信は、サーバーに届いたかどうか分からない
-      const timer = setTimeout(() => { pending.delete(id); rej(Object.assign(new Error(t("app.noReply")), { noReply: true })); }, timeoutMs);
-      const done = (fn) => (v) => { clearTimeout(timer); fn(v); };
-      pending.set(id, { res: done(res), rej: done(rej) });
-    }
-    ws.send(JSON.stringify({ kind: "command", command, id, args, ...(bulk ? { bulk: true } : {}) }));
-  });
+function cmd(command, args = {}, options) {
+  const sent = transport.request(command, args, options);
   // この端末が「端末で操作」で引き継いだ会話を覚える（上の列の切り替えは、自分が操作している間は押せる。inapp-browser.md）
   if (command === 'chromeTakeOver' && args?.by === 'device' && typeof args?.sessionId === 'string') sent.then(() => deviceOperating.add(args.sessionId), () => {});
   else if (command === 'chromeResume' && typeof args?.sessionId === 'string') sent.then(() => deviceOperating.delete(args.sessionId), () => {});
@@ -5512,7 +5503,7 @@ function applyCwd(v) {
 // 切ってあれば作業フォルダーは変えず、送り先を会話に一行で知らせる
 const folderUpload = canSendFolders() ? createFolderUpload({
   cmd,
-  connected: () => ws?.readyState === WebSocket.OPEN,
+  connected: () => transport.connected,
   session: () => state.current ?? null,
   onDone: async (dest, sessionId, { makeCwd = true } = {}) => {
     if (!makeCwd) return "other";   // 送り先は送る面の「applied.other」が知らせる
@@ -6139,7 +6130,7 @@ let pendingNewSession = null;
 async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false } = {}) {
   if (state.busy || creatingSession) return creatingSession;
   if (!keepDrawer) setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
-  bootHold = null; bootSkeleton = false;
+  bootHold = null; uiStore.setState({ historyWait: null });
   saveDraft().catch(() => {});
   const source = state.current;
   const requestedCwd = cwd || state.cwd || state.homeDir || '';
@@ -8756,6 +8747,7 @@ function initSidebar() {
 
 const draftKey = () => state.current ?? "";
 let draftRevision = randomId();
+let openingDraft = null;
 const DRAFT_STORE = "agent-host-drafts-v1";
 try { state.drafts = new Map(JSON.parse(localStorage.getItem(DRAFT_STORE) ?? "[]")); } catch { /* server copy remains available */ }
 const draftWrites = new Map();
@@ -8776,8 +8768,7 @@ function saveDraft() {
   draftTimer = null;
   draftSavedAt = Date.now();
   const id = draftKey();
-  // 開いている途中の欄は前の下書きの写しなので保存しない。作ったばかりの会話（freshSessionId）は欄が正本なので保存する
-  if (id && state.loadingSession === id && id !== freshSessionId) return Promise.resolve();
+  if (id && openingDraft?.id === id && (!openingDraft.editable || openingDraft.revision === draftRevision)) return Promise.resolve();
   // シェルの形の欄は `!` を頭に戻して残す（復元ではシェルの形に入らない。web/shell-composer.mjs）
   // text は文中の添付の印（[添付] パス）を含む Markdown（位置が残る）。version: 2 より前の下書きは印が無く、添付は「文末に付く」になる
   const text = shellComposer.draftText();
@@ -9256,7 +9247,7 @@ async function adoptAttachment(owner, item) {
 // 切れている間に待っている断片の送り手。ready で起こす（attach-upload.mjs の online）
 const onlineWaiters = new Set();
 function whenOnline(err) {
-  if (ws?.readyState === WebSocket.OPEN) return Promise.reject(err);   // 切れたのではない失敗
+  if (transport.connected) return Promise.reject(err);   // 切れたのではない失敗
   return new Promise((res, rej) => {
     const done = () => { clearTimeout(timer); onlineWaiters.delete(done); res(); };
     const timer = setTimeout(() => { onlineWaiters.delete(done); rej(err); }, 120_000);
@@ -10549,6 +10540,7 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     // 開き直し: 先に空にして「読み込み中」。切り替え（keepUpTo）は剥がれた後に一緒に描くので、ここでは触らない
     // ↑ で呼び出している間は、下書きへ戻してから保存する（呼び出した文を下書きにしない）
     chatRecall.release();
+    const editedBeforeRetry = retry && openingDraft?.id === id && openingDraft.revision !== draftRevision;
     if (!fresh) saveDraft().catch(() => {});
     // 新しい会話の欄で始めた添付: できた会話へ付け替える。作っていないのに別の会話へ移るなら、その欄の持ち物として "" に切り離す
     // （後で作る別の会話に紛れ込まない。届いたら "" の下書きに積む）
@@ -10564,9 +10556,7 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     state.loadingSession = id;
     syncWorkEntry();
     if (fresh) freshSessionId = id;
-    // 前の会話の下書きで上書きするまで、書いた字は保てない。disabled にはしない（打鍵が黙って捨てられ、キーボードが閉じる）。
-    // readonly + aria-busy にして、150ms を越えたら欄の中に「履歴を読み込み中…」を出す（web/composer-wait.mjs）
-    if (fresh) composerWait.idle(); else composerWait.busy("history");
+    openingDraft = null;
     $("settingsError").textContent = "";
     syncSettingsHold();
     state.awaitingSession = false;
@@ -10575,6 +10565,14 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     syncTopbar().catch(() => {});
     clearThread();
     if (!fresh) loadDraft();
+    const row = state.sessions.find(session => session.id === id);
+    const editable = fresh || Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
+    const localDraft = state.drafts.get(id);
+    if (!fresh) openingDraft = { id, editable, revision: draftRevision, localDraft, dirty: editedBeforeRetry || localDraft?.dirty };
+    if (editable) {
+      $("prompt").disabled = false;
+      if (composerWait.mode !== null) composerWait.idle();
+    } else composerWait.busy('access');
     chatRecall.reset();
     chatSuggestion.set(suggestions.get(id) ?? null);
   }
@@ -10723,26 +10721,24 @@ function flashMessage(m, mark) {
   flashMessageTimer = setTimeout(() => { body.classList.remove('flash'); if (flashedMessage === body) flashedMessage = null; }, 1300);
 }
 
-/** 履歴を読み込んでいる間の骨組み（発言 2 つ分の線）と「履歴を読み込み中…」 */
-function paintHistorySkeleton() {
-  for (const widths of [[42, 62], [35, 78, 54]]) {
-    const lines = el('div', 'history-lines');
-    for (const width of widths) { const line = el('span', 'history-line'); line.style.width = `${width}%`; lines.append(line); }
-    const skeleton = el('div', 'm history-skeleton');
-    skeleton.append(lines);
-    append(skeleton);
-  }
-  activity.show(t('pending.historyLoading'));
+let historyWaitId = 0;
+let historyWaitModule;
+let historyWaitMounted = false;
+function loadHistoryWaitModule() {
+  return historyWaitModule ??= import('./generated/react.mjs').catch(error => {
+    historyWaitModule = null;
+    throw error;
+  });
 }
-let bootSkeleton = false;
-/** 殻の起動: 覚えていた前回の題と骨組みを、接続する前から出す */
-function paintBootSkeleton() {
-  const held = inMobileShell() ? readBootTitle() : null;
-  if (!held) return;
-  bootHold = held;
-  bootSkeleton = true;
-  $("titleEdit").value = held.title;
-  paintHistorySkeleton();
+function beginHistoryWait(wait) {
+  uiStore.setState({ historyWait: wait });
+  if (!wait || historyWaitMounted) return;
+  loadHistoryWaitModule().then(({ mountHistoryWait }) => {
+    if (historyWaitMounted || !uiStore.getState().historyWait) return;
+    const unmount = mountHistoryWait($("historyWait"), uiStore, { subscribe: onLanguageChange, historyLoading: () => t('pending.historyLoading') });
+    historyWaitMounted = true;
+    addEventListener('pagehide', event => { if (!event.persisted) unmount(); });
+  }).catch(error => console.error('Could not load the history waiting display', error));
 }
 /** 一覧に出る会話（委譲の子・bot の会話ではない）のうち、いちばん最近動いたもの。無ければ null */
 function mostRecentSession(sessions = state.sessions) {
@@ -10757,21 +10753,21 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   if (!quiet) shownUpTo.delete(id);
   const load = sessionLoads.begin(id);
   state.displayLoad = load;
-  // 起動で骨組みを出していたなら（paintBootSkeleton）、select が空にした直後に同じ手で出し直す（150ms 空にならない）
-  if (bootSkeleton && keepUpTo === undefined && !quiet && !fresh) paintHistorySkeleton();
-  bootSkeleton = false;
-  const historyTimer = keepUpTo === undefined && !quiet && !fresh ? setTimeout(() => {
-    if (state.current !== id || state.displayLoad !== load) return;
-    paintHistorySkeleton();
-  }, 150) : null;
+  const draftAtOpen = openingDraft?.id === id ? openingDraft : null;
+  const previousWait = uiStore.getState().historyWait;
+  const wait = keepUpTo === undefined && !quiet && !fresh
+    ? { id: ++historyWaitId, sessionId: id, startedAt: previousWait?.sessionId === null ? previousWait.startedAt : performance.now() } : null;
+  const clearWait = () => { if (uiStore.getState().historyWait === wait) uiStore.setState({ historyWait: null }); };
   let data;
   try {
-    // 静かな読み直し（つなぎ直したとき）は、今持っている履歴の続きだけを頼む
-    data = await loadHistory({ sessionId: id, live: true, watch: true },
+    // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
+    const history = loadHistory({ sessionId: id, live: true, watch: true },
         quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
         { window: true, bulk: true, current: () => state.displayLoad === load });
+    beginHistoryWait(wait);
+    data = await history;
   } catch (e) {
-    clearTimeout(historyTimer);
+    clearWait();
     sessionLoads.cancel(load);
     if (state.current !== id || state.displayLoad !== load) return;
     // 読み直しが切れただけなら、今の表示を残す（つながり直せばもう一度読む）
@@ -10779,7 +10775,7 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
     state.loadingSession = null;
     clearThread();
     // 欄は書けるように戻す（以前は無効のまま戻らなかった）。送信は読み込めるまで押せない。欄の上に理由と「もう一度読む」
-    if (keepUpTo === undefined) composerWait.failed(() => select(id, { retry: true }));
+    if (keepUpTo === undefined) composerWait.failed(() => select(id, { retry: true }), draftAtOpen?.editable === false);
     syncRunState();
     return sys(html.t("chat.sys.historyFailed", { error: e.message }));
   }
@@ -10791,16 +10787,16 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
         { messages: data?.messages, presents: data?.presents, compactions: data?.compactions, base: data?.base, presentBase: data?.presentBase })
       : null;
     // Restoration now yields; the loading skeleton must never replace a partial replay.
-    clearTimeout(historyTimer);
-    await paintSession(id, data, { keepUpTo, load, quiet, fresh, plan });
+    clearWait();
+    await paintSession(id, data, { keepUpTo, load, quiet, fresh, plan, draftAtOpen });
   } catch (e) {
     // 描く途中（枝の読み込みなど）で落ちても、欄を待ちのまま残さない
     if (state.current === id && state.loadingSession === id && keepUpTo === undefined && !quiet) {
       state.loadingSession = null;
-      composerWait.failed(() => select(id, { retry: true }));
+      composerWait.failed(() => select(id, { retry: true }), draftAtOpen?.editable === false);
       sys(html.t("chat.sys.historyFailed", { error: e.message }));
     } else throw e;
-  } finally { clearTimeout(historyTimer); sessionLoads.cancel(load); }
+  } finally { clearWait(); sessionLoads.cancel(load); }
 }
 
 /**
@@ -10808,7 +10804,7 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
  * 続きだけ描く。タイトル・一覧の選択・入力欄もここで一緒に切り替わる（= 描画の最終コマと同じタイミング）。
  * transition は選択前のノード座標。本文の高さを畳まず、ノードを横移動する。
  */
-async function paintSession(id, data, { keepUpTo, transition, load, quiet = false, fresh = false, plan = null } = {}) {
+async function paintSession(id, data, { keepUpTo, transition, load, quiet = false, fresh = false, plan = null, draftAtOpen = null } = {}) {
   mainView.prepare({ keepUpTo, plan });
   filePreview.sessionChanged(id);
   const snapshots = branchSnapshots();
@@ -10821,14 +10817,6 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   refreshOutbox(id).catch(() => {});
   try { localStorage.setItem("agent-host-current", id); } catch {}
   if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
-  const localDraft = state.drafts.get(id);
-  // 読み直しと作ったばかりの会話では、入力欄に今ある字が正本（読んでいる間に書き足した分がサーバーの下書きより新しい）
-  const keepComposer = quiet || fresh;
-  if (!localDraft?.dirty && !keepComposer) {
-    const restored = data?.draft ?? { text: "", attached: [] };
-    restored.attached = (restored.attached ?? []).map(a => ({ ...a, dataUri: localDraft?.attached?.find(old => old.path === a.path)?.dataUri }));
-    state.drafts.set(id, restored);
-  }
   state.awaitingSession = false;
   state.submitting = false;
   mainView.adopt(data);   // 発言・窓の先頭・提示・開いた直後の発言の id は本文の面の持ち物
@@ -10858,13 +10846,24 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   // 読んだ履歴を筋に描き、取り置いた出来事を流し直す（本体は mainView.paint。入力欄の下書きを戻すのは主だけの仕事）
   const res = await mainView.paint(data, {
     id, load, keepUpTo, transition, quiet, plan,
-    beforeFirstPaint: () => { if (!keepComposer) loadDraft(); },
+    beforeFirstPaint: () => {
+      if (quiet || fresh || draftAtOpen && (openingDraft !== draftAtOpen || draftRevision !== draftAtOpen.revision)) return;
+      const local = state.drafts.get(id);
+      if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
+        const draft = data?.draft ?? { text: "", attached: [] };
+        const attached = (draft.attached ?? []).map(a => ({ ...a, dataUri: local?.attached?.find(old => old.path === a.path)?.dataUri }));
+        state.drafts.set(id, { ...draft, attached });
+      }
+      loadDraft();
+      if (draftAtOpen) draftAtOpen.revision = draftRevision;
+    },
   });
   if (!res || state.current !== id || load && state.displayLoad !== load) return;
+  if (openingDraft === draftAtOpen) openingDraft = null;
   state.loadingSession = null;
   $("prompt").disabled = false;
-  composerWait.idle();
-  syncRunState();
+  if (composerWait.mode === null) syncRunState();
+  else composerWait.idle();
   syncTopbar();
   // 現在の待ちカードを本文の後に描く。
   for (const row of waitingRows) {
@@ -10896,7 +10895,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
     if (state.current === id && (!load || state.displayLoad === load)) repaintTasks();
   }).catch(() => {});
   thread.classList.toggle("branched", branches.has(id));   // 枝があるとき、筋は「今いる枝」として青く太い
-  if (isRunningHere()) activity.show(activity.text && activity.text !== t('pending.historyLoading') ? activity.text : ACTIVITY_LABEL.running);   // 走っている会話を開いたら末尾に弧
+  if (isRunningHere()) activity.show(activity.text || ACTIVITY_LABEL.running);   // 走っている会話を開いたら末尾に弧
   else if (behindHere() || backgroundCounts().live) activity.show(t("activity.waitingBackground"));     // ターンは終わったが裏の子が残っている会話は衛星（待てないものだけなら印なし）
   relayoutBranches();     // 稼働表示が出た後の高さで、今いる枝の終端ノードを置き直す
   $("prompt").placeholder = branchIsFresh(id) ? t("chat.composer.firstMessage", { name: branches.nameOf(id) }) : promptPlaceholder();
@@ -10918,6 +10917,12 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   }).catch(() => {});
   if (moving) await moving.promote(transition.snapshot);
   if (load?.syncHistory && state.current === id && state.displayLoad === load) void syncHistory();
+  // 空の新規会話を描いたあとの空き時間で、次に履歴を開くための部品だけを読む。
+  if (fresh && !historyWaitModule) {
+    (globalThis.requestIdleCallback ?? (callback => setTimeout(callback, 150)))(() => {
+      if (!state.loadingSession) loadHistoryWaitModule().catch(() => {});
+    });
+  }
 }
 
 /**
@@ -11382,13 +11387,13 @@ async function checkToken() {
 }
 
 function connect() {
-  const socket = ws = createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`);
-  ws.onopen = () => { thread.classList.remove("activity-offline"); runningTools.cards.forEach(c => c.querySelector(".tc-res")?.paint?.(Date.now())); connStatus.opened(); };
+  transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`), {
+    open() { thread.classList.remove("activity-offline"); runningTools.cards.forEach(c => c.querySelector(".tc-res")?.paint?.(Date.now())); connStatus.opened(); },
+    close() { waitingReady = false; thread.classList.add("activity-offline"); connStatus.closed(); },
+  });
+}
 
-  ws.onmessage = (e) => {
-    if (socket !== ws) return;
-    const m = JSON.parse(e.data);
-
+function onHostMessage(m) {
     if (m.kind === "ready") {
       // 通話モード（/voice-ws）に対応した接続か（キーを持つこの PC の画面だけ。docs/voice-call.md）
       state.voice = m.voice === 1; voiceUi.refresh();
@@ -11396,7 +11401,7 @@ function connect() {
       if (m.protocolVersion !== PROTOCOL) {
         if (reloadForVersion(m)) return;
         sys(html.t("app.protocolUnsupported", { version: m.protocolVersion }));
-        return ws.close();
+        return transport.close();
       }
       // 画面を配ったのと違う版のサーバーにつながった（無停止の更新の切り替え）。下書きを保存して 1 回だけ読み直す
       if (reloadForVersion(m)) return;
@@ -11558,28 +11563,7 @@ function connect() {
     // PC の内蔵ブラウザーの画面（見ている接続にだけ届く）
     if (m.kind === "screencast") return m.source === 'chrome' ? chromePanel?.onMessage(m) : undefined;
 
-    if (m.kind === "response") {
-      const p = pending.get(m.id);
-      pending.delete(m.id);
-      if (m.ok && typeof m.bulk === "string") return void fetchBulk(m.bulk).then((r) => p?.res(r), (e) => p?.rej(e));
-      return m.ok ? p?.res(m.result) : p?.rej(Object.assign(new Error(String(m.error)), { commandRejected: true, ...(m.code ? { code: m.code } : {}) }));
-    }
-
     if (m.kind === "error") sys(`error: ${escText(m.error)}`);
-  };
-
-  ws.onclose = () => {
-    if (socket !== ws) return;
-    waitingReady = false;
-    // 困っているときだけ出す。切れても向こうは走り続けている（既定では戻るまで待ち続ける）ので実行中の印は消さない。
-    // 開き直すのは connStatus（1.5 秒ごと。トークンが古いと分かったら開き直さない）
-    for (const [, p] of pending) p.rej(Object.assign(new Error(t("app.disconnected")), { disconnected: true }));
-    pending.clear();
-    thread.classList.add("activity-offline");
-    connStatus.closed();
-  };
-
-  ws.onerror = () => socket.close();
 }
 
 // ---------------------------------------------------------------- 操作
@@ -12238,7 +12222,12 @@ wireDropZone();
 fitPrompt();
 // 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる
 composerWait.busy("connect");
-paintBootSkeleton();
+bootHold = inMobileShell() ? readBootTitle() : null;
+if (bootHold) {
+  $("titleEdit").value = bootHold.title;
+  beginHistoryWait({ id: ++historyWaitId, sessionId: null, startedAt: performance.now() });
+}
 side.skeleton();   // 会話とスレッドの一覧が届くまでの骨組み（renderSessions が揃うまで置き続ける）
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
+transport.subscribe(onHostMessage);
 connect();

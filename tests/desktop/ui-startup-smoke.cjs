@@ -38,6 +38,9 @@ app.whenReady().then(async () => {
   await wc.debugger.sendCommand('Runtime.enable');
   stage = 'Load packaged UI';
   await win.loadURL(process.env.PLEIAD_SMOKE_URL);
+  const reactAssets = await wc.executeJavaScript(`import('/generated/react.mjs').then(async entry =>
+    typeof entry.mountHistoryWait === 'function' && document.querySelector('link[href^="/generated/"]')?.sheet != null)`);
+  if (!reactAssets) throw new Error('React entry or CSS did not load');
   stage = 'Wait for session list and composer';
   const fixture = process.env.PLEIAD_SMOKE_SESSION || '';
   const until = Date.now() + 25000;

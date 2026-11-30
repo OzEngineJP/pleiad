@@ -23,6 +23,16 @@ export function stampSessionId(event, fallback) {
 export const READY = "ready";   // { protocolVersion, version（アプリの版）, build（ビルドの短いハッシュ。開発は null）, homeDir, resumedTurn, startedAt（サーバーの起動時刻 ms）, now（送った時のサーバーの時刻 ms。画面が端末の時計とのずれを補う）, locale, notify（スマホへの通知に対応していれば 1） }。version・build が画面を配った版と違えば、画面は 1 回だけ読み直す（protocolVersion は変えない）
 export const EVENT = "event";
 export const RESPONSE = "response";
+
+export function commandResponse(id, ok, payload, { bulk, code, extra } = {}) {
+  if (bulk) return { kind: RESPONSE, id: id ?? null, ok, bulk };
+  if (ok) return { kind: RESPONSE, id: id ?? null, ok, result: payload };
+  return { kind: RESPONSE, id: id ?? null, ok, error: payload, ...(code ? { code } : {}), ...extra };
+}
+
+export function eventFrame(event) {
+  return { kind: EVENT, event };
+}
 export const ERROR = "error";
 // エージェントの Chrome の窓の画面（browserScreencast で見ている接続だけへ）。{ source: 'chrome', type: frame|state|ended|mark|video, sessionId, seq?, data?（JPEG の base64）, metadata?, state?, reason? }
 export const SCREENCAST = "screencast";

@@ -2,8 +2,8 @@
 //
 // 3 つの場面を 1 か所で持つ。どれも disabled は使わない（無効にすると打鍵が黙って捨てられ、スマホのキーボードが閉じ、
 // 変換中の IME が切れる）。
-//   busy(kind)  書いても保てない間（別の会話を開く = history・初めて接続するまで = connect）。
-//               欄は readonly、箱に aria-busy。150ms を越えたら中の字と案内を隠し、弧・待機文言・流れる棒を出す
+//   busy(kind)  初回の接続待ちとアクセス確認。欄は readonly、箱に aria-busy。
+//               初回の接続待ちが 150ms を越えたら弧・待機文言・流れる棒を出す
 //   failed()    読み込みに失敗した。欄は書ける。欄の上に理由と「もう一度読む」。送信は読み込めるまで押せない（理由を title に）
 //   hold()      設定（作業ディレクトリなど）を保存できず、解決するまで送らせない。欄は書ける。欄の上に強い字の理由と操作
 //               （再試行・選び直す・取り消す）。送信は押せない見た目（aria-disabled）で、押されたらこの一行へフォーカスを移す。
@@ -27,13 +27,14 @@
  */
 export function createComposerWait({ box, prompt, send, note, busyLine, busyText, t, runMark, onChange = () => {},
   delay = 150, setTimer = setTimeout, clearTimer = clearTimeout }) {
-  let mode = null;          // null | 'history' | 'connect' | 'failed'
+  let mode = null;          // null | 'access' | 'connect' | 'failed'
+  let lockedFailure = false;
   let busyTimer = null;
   let sendTitle = null;     // failed の間に差し替える前の title
   let held = null;          // hold() の { text, actions }。読み込みの失敗の一行が優先し、それが消えたら出し直す
   let heldTitle = null;     // hold の間に差し替える前の送信の title
 
-  const syncReadOnly = () => { prompt.readOnly = mode === 'history' || mode === 'connect'; };
+  const syncReadOnly = () => { prompt.readOnly = mode === 'access' || mode === 'connect' || mode === 'failed' && lockedFailure; };
 
   function clearBusy() {
     clearTimer(busyTimer); busyTimer = null;
@@ -73,14 +74,15 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     return b;
   }
 
-  /** 書いても保てない間。kind は history（会話を開いている）か connect（初めて接続するまで） */
+  /** 書いても保てない間。access は会話へのアクセス確認、connect は初回の接続待ち */
   function busy(kind) {
     clearFailed();
     clearBusy();
     mode = kind;
     syncReadOnly();
     box.setAttribute('aria-busy', 'true');
-    busyText.textContent = kind === 'connect' ? t('chat.composer.connecting') : t('chat.composer.historyLoading');
+    if (kind === 'access') { onChange(); return; }
+    busyText.textContent = t('chat.composer.connecting');
     // 読み上げは箱の aria-busy と、欄の説明（待機文言）で伝える
     prompt.setAttribute('aria-describedby', busyText.id);
     busyTimer = setTimer(() => {
@@ -108,9 +110,10 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
   }
 
   /** 読み込みに失敗した。欄は書ける。欄の上に理由と「もう一度読む」、送信の title に理由 */
-  function failed(retry) {
+  function failed(retry, locked = false) {
     clearBusy();
     mode = 'failed';
+    lockedFailure = locked;
     syncReadOnly();
     const text = t('chat.composer.historyNotLoaded');
     note.replaceChildren();
@@ -170,6 +173,6 @@ export function createComposerWait({ box, prompt, send, note, busyLine, busyText
     /** 送信を押せない（書けない待ち・読み込みの失敗） */
     blocksSend: () => mode !== null,
     /** 欄に字・添付を足してよいか */
-    accepts: () => mode === null || mode === 'failed',
+    accepts: () => mode === null || mode === 'failed' && !lockedFailure,
   };
 }
