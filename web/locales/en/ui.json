@@ -2771,7 +2771,6 @@
       "placeholder": "{{sendKeys}} to send",
       "placeholderTouch": "Write a message",
       "editorLabel": "Message",
-      "historyLoading": "Loading history…",
       "connecting": "Connecting…",
       "historyNotLoaded": "The history isn't loaded yet, so this can't be sent.",
       "historyRetry": "Load again"
@@ -2936,6 +2935,24 @@
     "groupMore": "Actions for status \"{{status}}\""
   },
   "app": {
+    "frame": {
+      "navigation": "App navigation",
+      "pages": "Pages",
+      "account": "Account",
+      "emptyPages": "No pages yet",
+      "localAccount": "You are using Pleiad without a Plus connection.",
+      "openOperator": "Open Plus administration",
+      "searchSettings": "Search settings",
+      "profile": "Profile",
+      "consumption": "Usage and billing",
+      "billing": "Billing",
+      "organization": "Organization",
+      "connections": "Connections",
+      "application": "App",
+      "operator": "Operator administration",
+      "openOrganization": "Manage organization",
+      "openBilling": "Manage billing"
+    },
     "listSeparator": ", ",
     "notConnected": "Not connected",
     "backToChat": "Back to chat",

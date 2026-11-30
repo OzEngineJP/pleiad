@@ -195,6 +195,12 @@ export default async function (t) {
         seen.length === 1 && asset.status === 200 && asset.body.equals(clientFile) && asset.headers['content-type'] === 'text/javascript; charset=utf-8'
         && dict.status === 200 && dict.headers['content-type'] === 'application/json; charset=utf-8' && head.status === 200 && head.body.length === 0
         && Number(head.headers['content-length']) === clientFile.length && !asset.headers['set-cookie'], JSON.stringify(seen));
+      const styles = [...root.body.toString().matchAll(/href="(\/generated\/[^" ]+\.css)"/g)].map(match => match[1]);
+      const assets = ['/generated/react.mjs', '/generated/store.mjs', ...styles];
+      const fromDevice = await Promise.all(assets.map(file => request(proxy.port, file, { headers: { cookie } })));
+      t.ok('React の入口と CSS も保存した束から端末が配る', styles.length > 0 && seen.length === 1 &&
+        fromDevice.every((response, i) => response.status === 200 && hostBundle.files.has(assets[i]) &&
+          response.body.equals(hostBundle.files.get(assets[i]).body)));
       const noCookie = await request(proxy.port, '/client.mjs');
       const badCookie = await request(proxy.port, '/client.mjs', { headers: { cookie: 'pleiad_remote_token=wrong' } });
       t.ok('端末から配るものもプロキシのトークンが無い・違えば 401', noCookie.status === 401 && badCookie.status === 401 && seen.length === 1);

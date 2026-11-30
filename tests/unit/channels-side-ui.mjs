@@ -87,10 +87,11 @@ export default function (t) {
 
   // ---- 脇の切り替え（節 05・11: 板 1 枚・アイコン・まばたき/弾む・reducedMotion・あなた待ちの点・新しいチャット）
   const html = read('web/index.html');
-  t.ok('index.html の切り替え行に板 1 枚・アイコン・#newSession がある',
-    /id="sideFace"[^>]*data-on="chats"/.test(html) && html.includes('class="side-face-plate"')
-    && /id="faceChats"[\s\S]*?side-face-chat/.test(html) && /id="faceChannels"[\s\S]*?side-face-bot/.test(html)
-    && /side-face-row[\s\S]*id="newSession"/.test(html));
+  const frame = read('web/ui/frame/AppFrame.tsx'), icons = read('web/ui/frame/icons.tsx');
+  t.ok('React のアイコン列に板 1 枚とチャット・bot・ページがあり、新規チャットはこれまでの一覧にある',
+    /id="sideFace"[^>]*role="tablist"/.test(frame) && frame.match(/className="side-face-plate"/g)?.length === 1
+    && /id: 'faceChats'/.test(frame) && /id: 'faceChannels'/.test(frame) && /id: 'pages'/.test(frame)
+    && /side-face-chat/.test(icons) && /side-face-bot/.test(icons) && /id="newSession"/.test(html));
   const prevDoc = globalThis.document, prevLoc = globalThis.location, prevStorage = globalThis.localStorage;
   try {
     installDomStub();

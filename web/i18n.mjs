@@ -31,6 +31,12 @@ export const KEY_LABELS = { sendKeys: shortcutLabel('Enter'), scheduleKeys: shor
 
 /** 今の画面の言語。<html lang> が正（インライン script が写しから入れる）。無ければ日本語 */
 export let lang = pickLang(globalThis.document?.documentElement?.lang) ?? 'ja';
+const languageListeners = new Set();
+
+export function onLanguageChange(listener) {
+  languageListeners.add(listener);
+  return () => languageListeners.delete(listener);
+}
 
 const i18n = i18next.createInstance();
 const loaded = new Set();
@@ -88,8 +94,10 @@ export function has(key) {
 export async function setLanguage(lng) {
   const next = pickLang(lng) ?? FALLBACK;
   await ensure(next);
+  const changed = lang !== next;
   lang = next;
   cache.clear();
+  if (changed) for (const listener of languageListeners) listener();
   return lang;
 }
 

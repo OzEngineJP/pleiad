@@ -167,10 +167,7 @@ export function setupRemoteBadge({ remote = globalThis.window?.plyRemote, doc = 
   // 脇のいちばん下（アカウント行 .side-foot の下）に置く。帯は掴んで窓を動かす場所で、印は脇の中の行
   const foot = doc.querySelector('.side-foot');
   if (foot) foot.after(badge); else doc.body.append(badge);
-  // 畳んだレールでは設定（#railSettings）の上。tabIndex は client.mjs の paintSideChrome がほかのボタンと揃える
-  const railNav = doc.querySelector('#sideRail');
-  const gear = railNav?.querySelector('#railSettings');
-  if (railNav) { railNav.insertBefore(rail, gear ?? null); rail.tabIndex = gear?.tabIndex ?? -1; }
+  doc.querySelector('#railTools')?.append(rail);
   // 面は body の直下（fixed で脇の下端の行の上に開く）。帯は aria-hidden なので、面は帯の外の要素にする
   const bar = doc.querySelector('.titlebar');
   if (bar) bar.after(pop); else doc.body.prepend(pop);

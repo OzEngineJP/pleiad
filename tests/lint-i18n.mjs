@@ -37,10 +37,10 @@ export const LOCALES_DIR = path.join(ROOT, 'web', 'locales');
 
 /* 検査する範囲。拡張子で読み方が決まる */
 const SCAN_DIRS = ['web', 'core', 'desktop', 'bin'];
-const JS_EXT = new Set(['.mjs', '.js', '.cjs']);
+const JS_EXT = new Set(['.mjs', '.js', '.cjs', '.ts', '.tsx']);
 const EXT = new Set([...JS_EXT, '.html', '.css']);
 /* 日本語を数えない場所（理由は冒頭） */
-const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/backends\/fake\.mjs$/, /^web\/locales\//];
+const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/backends\/fake\.mjs$/, /^web\/(generated|locales)\//];
 /* 名前空間を書かないキーの既定 */
 const DEFAULT_NS = [[/^web\/pages\//, 'pages'], [/^web\//, 'ui'], [/^core\//, 'server'], [/^desktop\//, 'desktop'], [/^bin\//, 'agent']];
 
@@ -307,6 +307,11 @@ export function scanFile(name, text) {
   const attrKeys = r.keys ?? [];
   // JS の中の data-i18n*="…"（innerHTML で組む塊）と dataset.i18n* = '…'
   if (ext !== '.html') for (const l of r.literals) for (const m of l.text.matchAll(/data-i18n(?:-[\w-]+)?=\\?["']([\w.:-]+)\\?["']/g)) attrKeys.push({ line: l.line, key: m[1] });
+  if (ext === '.tsx' || ext === '.jsx') {
+    for (const m of text.matchAll(/\sdata-i18n(?:-[\w-]+)?\s*=\s*(['"])([\w.:-]+)\1/g)) {
+      attrKeys.push({ line: 1 + (text.slice(0, m.index + 1).match(/\n/g)?.length ?? 0), key: m[2] });
+    }
+  }
   for (const m of text.matchAll(/\bdataset\.i18n\w*\s*=\s*(['"])([\w.:-]+)\1/g)) attrKeys.push({ line: 1 + (text.slice(0, m.index).match(/\n/g)?.length ?? 0), key: m[2] });
   for (const k of attrKeys) used.push({ file: name, line: k.line, ...splitKey(k.key, 'ui') });
   const dynamic = [];
@@ -577,6 +582,10 @@ export function selftest(log = console.log) {
     ['web/pages/ では text() も pages のキーとして拾い、ほかの置き場の text() は拾わない', () => {
       const p = scanFile('web/pages/a.mjs', "text('a.b'); t('ui:c'); x.text('no');").used.map((u) => `${u.ns}:${u.key}`).join(',');
       return p === 'pages:a.b,ui:c' && scanFile('web/a.mjs', "text('a.b');").used.length === 0;
+    }],
+    ['React の data-i18n 属性も使用箇所として拾う', () => {
+      const { used } = scanFile('web/ui/a.tsx', '<Button\n  data-i18n-aria-label="settings.agents.recheck" />');
+      return used.length === 1 && used[0].line === 2 && used[0].key === 'settings.agents.recheck';
     }],
     ['基準より増えたら落ち、基準に無いファイルも落ちる', () => {
       const p = checkBaseline({ 'web/a.mjs': 3, 'web/b.mjs': 1 }, { 'web/a.mjs': 2 });

@@ -38,6 +38,8 @@ docker run -d --restart unless-stopped -p 127.0.0.1:8080:8080 \
 
 ## 2. (b) 審査用のホスト
 
+審査用イメージのビルドでは本体と同じ Vite 設定で画面を生成し、実行用イメージへ配信用ファイルをコピーする。クリーンな取り出しから、次のコマンドで組み立てられる。
+
 ```sh
 docker build -f deploy/review-host/Dockerfile -t pleiad-review-host .
 docker run -d --restart unless-stopped --read-only --tmpfs /tmp --cap-drop ALL \

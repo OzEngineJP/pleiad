@@ -2712,7 +2712,6 @@
       "placeholder": "{{sendKeys}} で送信",
       "placeholderTouch": "メッセージを書く",
       "editorLabel": "メッセージ",
-      "historyLoading": "履歴を読み込み中…",
       "connecting": "接続しています…",
       "historyNotLoaded": "履歴を読み込めていないため、まだ送れません。",
       "historyRetry": "もう一度読む"
@@ -2870,6 +2869,24 @@
     "groupMore": "状態「{{status}}」の操作"
   },
   "app": {
+    "frame": {
+      "navigation": "画面の切り替え",
+      "pages": "ページ",
+      "account": "アカウント",
+      "emptyPages": "ページはまだありません",
+      "localAccount": "Pleiad Plus に接続していません。",
+      "openOperator": "Plus の運営者画面を開く",
+      "searchSettings": "設定を検索",
+      "profile": "プロフィール",
+      "consumption": "使用状況と請求",
+      "billing": "請求",
+      "organization": "組織",
+      "connections": "連携",
+      "application": "アプリ",
+      "operator": "運営者の管理",
+      "openOrganization": "組織を管理",
+      "openBilling": "請求を管理"
+    },
     "listSeparator": "・",
     "notConnected": "未接続",
     "backToChat": "会話に戻る",
