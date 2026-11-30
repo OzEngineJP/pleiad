@@ -20,7 +20,8 @@ import { watchHostOnlyLinks } from './host-only-links.mjs';
 import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
-import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, hoverless, setupMessageMenu, openSourceDialog, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
+import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
+import { createMessageOverlays } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -1389,7 +1390,11 @@ function openMessageMenu({ m, part = false }, at = {}) {
     fork: () => forkFrom(target, { pending: more }),
     edit: () => resendFrom(m, true),
     resend: () => resendFrom(m, false),
-    source: () => openSourceDialog({ text: userRaw(m), at: m.querySelector(':scope > .who .when')?.textContent ?? '', opener: more }),
+    source: () => messageOverlays.source({ text: userRaw(m), at: m.querySelector(':scope > .who .when')?.textContent ?? '',
+      opener: more, copyText: copyToClipboard, copiedDuration: COPIED_MS, labels: {
+        title: t('chat.message.sourceTitle'), close: t('dialog.close'), closeHint: t('dialog.closeWithEscape'),
+        copy: t('chat.message.copy'), copied: t('chat.message.copied'),
+      } }),
     report: reportAiContent,
   };
   const items = plan.map(p => (p.sep ? { sep: true } : { label: p.label, disabled: busy && ['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key] }));
@@ -1403,12 +1408,14 @@ function openMessageMenu({ m, part = false }, at = {}) {
     const r = (more ?? m).getBoundingClientRect();
     x = more ? r.right : r.left + 8; y = r.bottom + 4; alignRight = Boolean(more);
   }
+  closeMenu();
+  side.closePops();
   owner.classList.add('menu-open');
   more?.setAttribute('aria-expanded', 'true');
-  showMenu(x, y, items, title, { alignRight, onClose: () => {
+  messageOverlays.menu({ x, y, alignRight }, items, title, more, () => {
     owner.classList.remove('menu-open');
     more?.setAttribute('aria-expanded', 'false');
-  } });
+  });
 }
 
 setupMessageMenu(thread, {
@@ -9318,8 +9325,9 @@ async function dropFolder(entries) {
 // サブメニューはホバーで右へ展開。端では左へ返し、クリックとキーボードでも辿れる。
 
 const contextMenu = createContextMenu();
-const closeMenu = () => contextMenu.close();
-function showMenu(x, y, items, title, opts) { side.closePops(); return contextMenu.open(x, y, items, title, opts); }
+const messageOverlays = createMessageOverlays();
+const closeMenu = () => { messageOverlays.closeMenu(); contextMenu.close(); };
+function showMenu(x, y, items, title, opts) { messageOverlays.closeMenu(); side.closePops(); return contextMenu.open(x, y, items, title, opts); }
 
 /** クリップボードへ写し、結果を脇の帯に出す（脇の行のメニューの操作）。done / failed は出す文 */
 const copy = (text, done, failed) => {
