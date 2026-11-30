@@ -80,7 +80,8 @@ writeSpeechWav(wav);
 // 3 つの発言（間が 2.6 秒ずつ空いて、まとめ待ちの 1.2 秒を越える。1 つずつ別の通になる）。作業中に重なる送信の確認用
 const wavThree = path.join(scratch, 'speech-three.wav');
 const threeUtterances = [[180, QUESTION], [260, 'それと lint も'], [340, 'ブランチは main から切って']];
-writeSpeechWav(wavThree, threeUtterances.map(([frequency], index) => [0.3 + index * 4, 1.7 + index * 4, frequency]), 20);
+// 録音の開始直後に Chromium が音声処理を用意する時間を空ける。
+writeSpeechWav(wavThree, threeUtterances.map(([frequency], index) => [1.6 + index * 4, 3 + index * 4, frequency]), 20);
 // 2 つの発話（間が 5.3 秒空く）。失敗の知らせの確認用: 1 つ目が失敗 → 2 つ目を話し始めると行が畳まれる
 const wavFar = path.join(scratch, 'speech-far.wav');
 writeSpeechWav(wavFar, [[0.3, 1.7], [7.0, 8.4]], 24);
