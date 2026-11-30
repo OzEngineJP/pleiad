@@ -21,7 +21,7 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTaskChromePresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoControls, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
+import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTaskChromePresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountRecentSearch, mountResumeStrip, mountRetryEntry, mountRoutingFailure, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog, openChangeLog, openRoutingRetry, openTocSheet, showRetriedTasks, showRoutingCandidates } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -101,7 +101,7 @@ import { vocabKey, vocabReady, defaultModelOf, createEffortsView } from './compo
 import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
 import { behindOfTasks, liveTasksOf, threadActivity } from './work-status.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER } from './channels/thread-folders.mjs';
-import { isAutoRouting, routingLine, routingDetail, pinnedDetail, retryPanel, retryCandidates, splitCandidate, fallbackName, parseRoutingFailure, routingFailureParts, kindText, difficultyText } from './delegation-routing-view.mjs';
+import { isAutoRouting, routingLine, routingDetail, pinnedDetail, retryOptions, retryCandidates, splitCandidate, fallbackName, parseRoutingFailure, routingFailureView, kindText, difficultyText } from './delegation-routing-view.mjs';
 import { setupDelegationSettings } from './delegation-settings.mjs';
 import { createSide, backendLogo } from "./side.mjs";
 import { setAgentBrands } from "./agent-brands.mjs";
@@ -5710,6 +5710,7 @@ const surface = () => { try { return channelsUi.tab; } catch { return 'chats'; }
 const threadOfRow = (id) => { const m = /^thread:([^:]+):(.+)$/.exec(String(id ?? '')); return m ? { channelId: m[1], threadId: m[2] } : null; };
 
 const side = createSide({
+  mountRecentSearch,
   createSearchResults: host => createSearchResultsPresentation(host, uiStore),
   onOpen: (id, jump) => {
     const thread = threadOfRow(id);
@@ -8039,9 +8040,9 @@ function pinnedFacts(card, routing) {
 function delegateDetail(card, routing) {
   // 子の自動圧縮の閾値と内訳（タスクの記録の compaction。最後に走った子のターンの分。ADR 0166）
   return isAutoRouting(routing)
-    ? routingDetail(routing, { names: routingNames, logo: routingLogo, onRetry: (root, button) => toggleRetry(card, root, button),
+    ? routingDetail(routing, { showCandidates: showRoutingCandidates, names: routingNames, logo: routingLogo, onRetry: host => mountRetryEntry(host, t('routing.retry.open'), button => toggleRetry(card, button)),
       compaction: taskById(card.dataset.taskId)?.compaction ?? null })
-    : pinnedDetail(routing, { ...pinnedFacts(card, routing), onRetry: (root, button) => toggleRetry(card, root, button) });
+    : pinnedDetail(routing, { ...pinnedFacts(card, routing), onRetry: host => mountRetryEntry(host, t('routing.retry.open'), button => toggleRetry(card, button)) });
 }
 const foldLabels = () => ({ open: t('dialog.work.showFull'), close: t('dialog.work.collapse') });
 /** 開いた内訳の先頭の「依頼」。4 行で畳み、はみ出すときだけシェブロン（自分の長い発言・バックグラウンドの詳細と同じ部品。web/fold.mjs） */
@@ -8159,18 +8160,14 @@ function decorateFailedDelegate(card, result) {
     if (['quota_full', 'quota_high', 'pace_high', 'pace_unknown'].includes(reason)) return { label: t('routing.failure.openUsage'), run: () => { onboarding.open('usage'); $('usageTab').click(); } };
     return null;
   };
-  const paint = () => {
-    for (const n of card.querySelectorAll(':scope > .tc-why, :scope > .tc-cands-fold')) n.remove();
-    card.append(...routingFailureParts(failure, { names: routingNames, open }));
-  };
+  const host = el('div', 'support-host');
+  card.append(host);
+  const draw = mountRoutingFailure(host);
+  const paint = () => draw(routingFailureView(failure, { names: routingNames, open }));
   paint();
   // モデルの表示名は語彙から。まだ無ければ取りに行き、届いたら書き直す（折りたたみを開いていれば開いたまま）
   const missing = missingVocabTargets(failure.skipped.map(s => splitCandidate(s.candidate)));
-  for (const [b, acct] of missing) loadVocab(b, acct, state.cwd || '').then(() => {
-    const wasOpen = card.querySelector(':scope > .tc-cands-fold')?.open;
-    paint();
-    if (wasOpen) card.querySelector(':scope > .tc-cands-fold').open = true;
-  }).catch(() => {});
+  for (const [b, acct] of missing) loadVocab(b, acct, state.cwd || '').then(paint).catch(() => {});
 }
 /** 委譲先の印（依頼元が子の設定を替えると変わる。ADR 0134） */
 const routeSig = routing => [routing?.target?.backend, routing?.target?.model, routing?.changed?.at].join('|');
@@ -8194,7 +8191,7 @@ function paintRouteLine(card, routing) {
   line.title = line.lastChild.textContent;
   // 内訳の候補の名前も語彙が届いてから書き直す（開いていないので作り直してよい。やり直しの面を開いていたら触らない）
   const detail = card.querySelector('.rt-detail');
-  if (detail && !detail.querySelector('.rt-retry')) {
+  if (detail && !detail.querySelector('.rt-retry-open[aria-expanded="true"], .rt-retry-open:disabled')) {
     detail.replaceWith(delegateDetail(card, routing));
     paintRetried(card);
   }
@@ -8206,19 +8203,13 @@ function paintRetried(card) {
   const retries = allTasks().filter(x => (x.routing?.retry?.of ?? x.retryOf) === card.dataset.taskId);
   // 4 秒ごとの放送で変わっていなければ触らない（「開く」のフォーカスを奪わない）
   const sig = retries.map(x => `${x.taskId}:${x.status}:${x.model}:${x.account ?? ''}`).join();
-  if (box.dataset.sig === sig && box.childElementCount === retries.length) return;
+  if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
-  box.replaceChildren(...retries.map(task => {
-    const row = el('div', 'rt-retried-row');
-    row.append(el('span', 'rt-retried-label', t('routing.detail.retried')), routingLogo(task.backend),
-      el('span', 'rt-retried-model', routingNames.model(task.backend, task.model, task.account ?? '') || task.model || labelOf(task.backend)),
-      el('span', 'rt-retried-state', TASK_STATUS[task.status] ?? task.status ?? ''));
-    const open = el('button', 'btn', t('dialog.work.open'));
-    open.type = 'button';
-    open.onclick = (e) => { e.preventDefault(); openWork(`t:${task.taskId}`, cardCtx.get(card)?.scope ?? null); };
-    row.append(open);
-    return row;
-  }));
+  showRetriedTasks(box, retries.map(task => ({
+    id: task.taskId, icon: routingLogo(task.backend), state: TASK_STATUS[task.status] ?? task.status ?? '',
+    name: routingNames.model(task.backend, task.model, task.account ?? '') || task.model || labelOf(task.backend),
+    open: () => openWork('t:' + task.taskId, cardCtx.get(card)?.scope ?? null),
+  })), t);
 }
 /** タスクの一覧が変わったら、会話の中の委譲カードを追いつかせる（記録が後から届いたカード・やり直しの行） */
 function paintDelegateCards() {
@@ -8333,9 +8324,10 @@ function paintDelegateStates(root = thread, scope = null) {
   if (!delegateTicker && root.querySelector('.tc-el[data-start]')) delegateTicker = setInterval(tickDelegateElapsed, 1000);
 }
 /** 「別の候補でやり直す」の面を開閉する。候補は設定 › 委譲と同じ一覧から、今使えるものだけ */
-async function toggleRetry(card, root, button) {
-  const opened = root.querySelector('.rt-retry');
-  if (opened) { opened.remove(); button.setAttribute('aria-expanded', 'false'); return; }
+const retryMenus = new WeakMap();
+async function toggleRetry(card, button) {
+  const close = retryMenus.get(button);
+  if (close) { close(); return; }
   button.disabled = true;
   try {
     const data = await conversationSupport.delegationRouting();
@@ -8343,28 +8335,21 @@ async function toggleRetry(card, root, button) {
     const task = taskById(taskId);
     const routing = task?.routing ?? cardRouting.get(card);
     for (const [b, acct] of missingVocabTargets(data.candidates ?? [])) await loadVocab(b, acct, task?.cwd ?? '').catch(() => {});
-    const panel = retryPanel({ candidates: retryCandidates(data.candidates, routing, (data.settings?.levels ?? []).map(l => l.id)), running: TASK_LIVE.has(task?.status),
-      names: routingNames, logo: routingLogo,
-      run: (args) => conversationSupport.retryTask(taskId, args),
-      close: (result) => {
-        panel.remove();
+    if (!button.isConnected || !button.getClientRects().length) return;
+    const choices = retryOptions(retryCandidates(data.candidates, routing, (data.settings?.levels ?? []).map(l => l.id)), routingNames, routingLogo);
+    retryMenus.set(button, openRoutingRetry(button, { t, choices, running: TASK_LIVE.has(task?.status),
+      run: args => conversationSupport.retryTask(taskId, args),
+      close: result => {
+        retryMenus.delete(button);
         button.setAttribute('aria-expanded', 'false');
-        button.focus();
         if (result?.task && !taskById(result.task.taskId)) { taskCards.rows.set(result.task.taskId, result.task); taskCards.ver++; }
         paintRetried(card);
-      } });
-    root.querySelector('.rt-actions').after(panel);
+      } }));
     button.setAttribute('aria-expanded', 'true');
-    panel.querySelector('input:checked, button')?.focus();
-  } catch (e) { retryNote(root, t('routing.retry.failed', { error: e.message })); }
+  } catch (e) { return t('routing.retry.failed', { error: e.message }); }
   finally { button.disabled = false; }
 }
 
-/** 「別の候補でやり直す」の候補を読めなかったとき。内訳の中の一行（会話の流れには入れない） */
-function retryNote(root, text) {
-  root.querySelector('.rt-retry-fail')?.remove();
-  root.append(el('p', 'rt-retry-note rt-retry-fail', text));
-}
 /** 子の会話を開けなかったとき。カードのすぐ下の一行（会話の流れには入れない） */
 function cardNote(card, text) {
   card.querySelector(':scope > .tc-go-note')?.remove();
@@ -9034,6 +9019,7 @@ const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSett
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
+  openTocSheet,
   botEnablement, listFolders: sessionStore.listFolders,
   lastBotView: () => viewAddress.lastBot,
   voice: voiceUi,
@@ -9092,7 +9078,7 @@ const channelsUi = setupChannels({
   // ToDo（スレッド・DM の頭。web/channels/thread.mjs・feed.mjs）: Chats の会話と同じ部品を、頭・面・入口だけ替えて作る。道具は後から読む（この下の定義より先に呼ばれるので、関数で包む）
   todo: (o) => {
     const inst = createSessionTodo({
-      mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu,
+      mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountRename: mountTodoRename, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
       ...o,
       invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
       openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null)),
@@ -11628,11 +11614,11 @@ const sessionContext = setupSessionContext({ cmd, preview: filePreview,
   openAccount: o => claudeAccounts.open(o) });
 // 会話の目次と検索（右パネル。狭い画面は下からのシート）。見出しの虫眼鏡と、会話の画面にいるときの Ctrl+F（macOS は ⌘F）で開く
 const toc = createConversationToc({ thread, log, nav, preview: filePreview, narrow: navNarrow, button: $('tocEntry'),
-  onOpen: loadAllOlder, presentEntry: patch => updateHeaderEntry('toc', patch), createRows: createTocRowsPresentation });
+  onOpen: loadAllOlder, presentEntry: patch => updateHeaderEntry('toc', patch), openSheet: openTocSheet, createRows: createTocRowsPresentation });
 // 会話の ToDo（承認済み 2026-11-19。web/session-todo.mjs。ADR 0342）。PC は頭の ToDo の入口、700px 以下は ⋮ のメニューの先頭から開く。
 // 成果物はファイルのリンクと同じ開き方（ファイル・フォルダーは Pleiad のページ、URL は既定のブラウザー）。右クリックはファイルのメニュー
 const sessionTodo = createSessionTodo({
-  mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu,
+  mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu, mountCanvas: mountTodoCanvas, mountTabs: mountTodoTabs, mountRename: mountTodoRename, mountEdges: mountTodoEdges, mountMap: mountTodoMap, mountStack: mountTodoStack,
   items: { get: () => uiStore.getState().todoItems, set: todoItems => uiStore.setState({ todoItems }) },
   host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: $('todoEntry'), narrow: navNarrow,
   moreButton: $('sessionMore'), invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
@@ -11654,9 +11640,9 @@ const modalToc = createConversationToc({ thread: workThread, log: $('workBody'),
     close: (...args) => filePreview.close(...args),
     panelOpen: (key) => filePreview.mounted() === $('workDialog') && filePreview.panelOpen(key),
   },
-  narrow: navNarrow, button: $('workTocEntry'), host: $('workDialog'), keyScope: $('workDialog'), createRows: createTocRowsPresentation,
+  narrow: navNarrow, button: $('workTocEntry'), openSheet: openTocSheet, createRows: createTocRowsPresentation,
   onOpen: () => modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする。ADR 0182）。読むだけの筋（modalChild なし）は全部描いてある
-  inertNodes: () => [$('workOpenList'), $('workCloseList'), $('workDialog').querySelector(':scope > header'), $('workSplit')] });
+});
 // 会話の右パネル「git」（ADR 0085）。返答の下の要約行・委譲カードの「変更」・狭い画面の「…」・近道（Ctrl+Shift+G）から開く
 gitPanel = setupGitPanel({ cmd, preview: filePreview, session: () => ({ id: state.current ?? null, cwd: state.cwd }),
   jump: jumpToConversation, use: useGitText, worktrees: worktreeOps, canOpen: () => Boolean(state.current && state.git.data),

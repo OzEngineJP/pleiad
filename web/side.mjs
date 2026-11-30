@@ -182,7 +182,7 @@ function loadRecentSearches() {
  */
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createSearchResults }) {
+                             onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createSearchResults, mountRecentSearch }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const prefs = loadPrefs();
@@ -1636,7 +1636,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** 検索欄まわり（消すボタン・展開の状態）を語に合わせる */
   function syncSearchBar(q) {
     $("qClear").hidden = !searchBox.value;
-    searchBox.setAttribute("aria-expanded", String(Boolean(q) || !$("recentPop").hidden));
+    searchBox.setAttribute("aria-expanded", String(Boolean(q) || recentOpen));
   }
 
   /** ↑↓ で指している結果に印（輪）と aria-activedescendant を付ける */
@@ -1645,36 +1645,32 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const node = resultNodes[optionAt];
     optionId = node ? node._result.id : null;
     if (node) { searchBox.setAttribute("aria-activedescendant", node.id); if (scroll) node.scrollIntoView({ block: "nearest" }); }
-    else if (!$("recentPop").hidden && recentAt >= 0) searchBox.setAttribute("aria-activedescendant", `side-recent-${recentAt}`);
+    else if (recentOpen && recentAt >= 0) searchBox.setAttribute("aria-activedescendant", `side-recent-${recentAt}`);
     else searchBox.removeAttribute("aria-activedescendant");
   }
 
   /** 検索欄に入っていて ↑↓ を使った間だけ、脇の下に操作キーの一行 */
   function syncSearchHint() {
-    $("searchHint").hidden = !(searchKbd && document.activeElement === searchBox && (searchOn || !$("recentPop").hidden));
+    $("searchHint").hidden = !(searchKbd && document.activeElement === searchBox && (searchOn || recentOpen));
   }
 
   // 最近の検索。空の検索欄に入ったときだけ候補に出す（design-system §2.4「入力する所は選択肢も出す」）
+  let recentOpen = false;
+  const showRecent = mountRecentSearch(searchBox);
+  function closeRecent() {
+    if (!recentOpen) return;
+    recentOpen = false;
+    recentAt = -1;
+    showRecent();
+    syncSearchBar(searchBox.value.trim());
+    paintOption(false);
+    syncSearchHint();
+  }
   function syncRecent() {
-    const pop = $("recentPop");
     const show = document.activeElement === searchBox && !searchBox.value && recentSearches.length > 0 && $("filterPop").hidden;
-    pop.hidden = !show;
-    if (!show) recentAt = -1;
-    else {
-      pop.replaceChildren(el("div", "head", t("sidebar.search.recent")));
-      recentSearches.forEach((word, i) => {
-        const b = el("button", "li" + (i === recentAt ? " kb" : ""));
-        b.type = "button";
-        b.id = `side-recent-${i}`;
-        b.tabIndex = -1;
-        b.setAttribute("role", "option");
-        b.setAttribute("aria-selected", String(i === recentAt));
-        b.append(icon("M12 7.5V12l3 2M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0"), el("span", "lbl", word));
-        // 押すと検索欄にその語が入る（検索欄の focus を外さないよう mousedown で受ける）
-        b.onmousedown = (e) => { e.preventDefault(); useRecent(word); };
-        pop.append(b);
-      });
-    }
+    if (!show) { closeRecent(); return; }
+    recentOpen = true;
+    showRecent({ words: recentSearches, active: recentAt, label: t("sidebar.search.recent"), select: useRecent, close: closeRecent });
     syncSearchBar(searchBox.value.trim());
     paintOption(false);
     syncSearchHint();
@@ -1688,14 +1684,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   searchBox.addEventListener("focus", syncRecent);
-  searchBox.addEventListener("blur", () => setTimeout(() => {
-    if (document.activeElement === searchBox) return;
-    $("recentPop").hidden = true;
-    recentAt = -1;
+  searchBox.addEventListener("blur", () => {
     searchKbd = false;
-    syncSearchBar(searchBox.value.trim());
     syncSearchHint();
-  }, 150));
+    queueMicrotask(() => { if (document.activeElement !== searchBox) closeRecent(); });
+  });
   searchBox.addEventListener("input", () => {
     optionAt = -1;
     optionId = null;
@@ -1709,7 +1702,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   searchBox.addEventListener("keydown", (e) => {
     if (isComposingKey(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     const searching = searchBox.value.trim() !== "";
-    const recentOpen = !$("recentPop").hidden;
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.shiftKey) {
       const down = e.key === "ArrowDown";
       if (searching && resultNodes.length) {
@@ -1723,8 +1715,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         searchKbd = true;
         if (down && recentAt === recentSearches.length - 1) {
           // 最近の検索の末尾から先は、いつもの一覧（木）へ
-          $("recentPop").hidden = true;
-          recentAt = -1;
+          closeRecent();
           enterTree();
           return;
         }
@@ -1746,7 +1737,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (e.key === "Escape") {
       // 語があれば消していつもの一覧へ戻る（会話の中の検索・narrow の引き出しの Esc には伝えない）
       if (searchBox.value) { e.preventDefault(); searchBox.value = ""; optionAt = -1; optionId = null; render(); syncRecent(); }
-      else if (recentOpen) { e.preventDefault(); $("recentPop").hidden = true; recentAt = -1; syncSearchBar(""); syncSearchHint(); }
+      else if (recentOpen) { e.preventDefault(); closeRecent(); }
       else searchBox.blur();
     }
   });
@@ -1809,7 +1800,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const counts = new Map();
     for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
     const pick = (f) => { f(); save(); render(); p.hidden = true; };
-    $("recentPop").hidden = true;
+    closeRecent();
     const paint = () => {
       const needle = q.value.trim().toLowerCase();
       const hit = (s) => !needle || s.toLowerCase().includes(needle);

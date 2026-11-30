@@ -183,7 +183,7 @@ export function createThread(host) {
   createConversationRail({ frame, log, thread: log, nav, narrow });
   narrow.addEventListener('change', () => paintPlaceholder());
   const toc = createConversationToc({
-    thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton,
+    thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton, openSheet: host.openTocSheet,
     // 項目: あなたの投稿 = 発言、bot・AI の投稿 = 返答、投稿の中のツールのカード = ツール
     entriesOf: ({ turns, kinds, turnInfo }) => {
       const turnOf = new Map(turns.map((x, i) => [x.row, i]));

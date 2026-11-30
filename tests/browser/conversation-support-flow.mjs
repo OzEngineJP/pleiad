@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { startRig, openPage, makeRoot } from '../lib/child-modal-rig.mjs';
+import { startRig, openPage, makeRoot, delegateChild } from '../lib/child-modal-rig.mjs';
 
 const rig = await startRig({ tag: 'stage5-browser-acceptance' });
 try {
@@ -15,6 +15,16 @@ try {
   await excerpt.click();
   await page.locator('#thread .m.ai .body').filter({ hasText: searchText }).waitFor();
   console.log('PASS Search body excerpt opens its source conversation and message');
+
+  await search.fill('');
+  await search.focus();
+  const recent = page.locator('#recentPop');
+  await recent.getByRole('option', { name: searchText }).waitFor();
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await recent.waitFor({ state: 'hidden' });
+  assert.equal(await search.inputValue(), searchText);
+  console.log('PASS Recent searches reopen via the keyboard');
 
   const notificationText = 'React 通知の遷移先';
   const notificationSession = await makeRoot(rig, 'echo:' + notificationText);
@@ -53,6 +63,39 @@ try {
   await page.mouse.click(180, 30);
   await sheet.waitFor({ state: 'hidden' });
   console.log('PASS At 360px the sheet fits, filters are visible, and Escape and backdrop close it');
+
+  const threadSearch = page.locator('dialog.toc-sheet-dialog[open]');
+  const shortcut = await page.evaluate(() => /Mac/.test(navigator.platform)) ? 'Meta+f' : 'Control+f';
+  const closeSidebar = page.locator('#closeSidebar');
+  const origin = page.locator('#openSidebar');
+  if (await origin.getAttribute('aria-expanded') === 'true') await closeSidebar.click();
+  await origin.waitFor();
+  await page.waitForFunction(() => !document.getElementById('openSidebar')?.closest('[inert]'));
+  await origin.focus();
+  assert.equal(await origin.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press(shortcut);
+  await threadSearch.waitFor();
+  await threadSearch.locator('input').first().fill(notificationText);
+  await page.keyboard.press('Escape');
+  await threadSearch.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => document.activeElement?.id === 'openSidebar');
+  await page.keyboard.press(shortcut);
+  await threadSearch.waitFor();
+  await page.mouse.click(180, 30);
+  await threadSearch.waitFor({ state: 'hidden' });
+  console.log('PASS At 360px conversation search opens from the shortcut and closes with Escape or the backdrop');
+
+  const { taskId } = await delegateChild(rig, notificationSession, { title: 'Nested search', task: 'echo:Open nested search' });
+  await page.locator(`.tc-delegate[data-task-id="${taskId}"] .tc-go`).click();
+  const work = page.locator('#workDialog[open]');
+  await work.waitFor();
+  await page.waitForFunction(() => Boolean(document.getElementById('workBody')?.dataset.sessionId));
+  await page.keyboard.press(shortcut);
+  await threadSearch.waitFor();
+  await page.keyboard.press('Escape');
+  await threadSearch.waitFor({ state: 'hidden' });
+  assert.equal(await work.isVisible(), true);
+  console.log('PASS Escape closes nested conversation search while keeping the work dialog open');
   assert.deepEqual(rig.pageErrors, []);
 } finally {
   await rig.close();

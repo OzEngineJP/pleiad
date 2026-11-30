@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 import { TODO_TEXT_MAX } from '../../core/todos.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -262,6 +263,35 @@ try {
   await capture(mobileDark, 'dark-360-independent-flow');
 
   await mode(mobileDark, 'list');
+  await first.locator('.td-text').click();
+  const rename = panel(mobileDark).locator('.td-rename');
+  await rename.fill('一時的な名前');
+  await rename.press('Escape');
+  await rename.waitFor({ state: 'detached' });
+  assert.equal((await invoke('todos.list', {})).items[0].text, firstText);
+  await first.locator('.td-text').click();
+  await rename.fill(`${firstText}（更新）`);
+  await rename.press('Enter');
+  await first.getByText(`${firstText}（更新）`, { exact: true }).waitFor();
+
+  const grip = await first.locator('.td-grip').boundingBox();
+  const below = await second.boundingBox();
+  const dragX = grip.x + grip.width / 2;
+  await mobileDark.mouse.move(dragX, grip.y + grip.height / 2);
+  await mobileDark.mouse.down();
+  await mobileDark.mouse.move(dragX, below.y + below.height, { steps: 8 });
+  await mobileDark.mouse.up();
+  await mobileDark.waitForFunction(() => !document.querySelector('.td-item.drag'));
+  const deadline = Date.now() + 3_000;
+  let saved;
+  do {
+    saved = (await invoke('todos.list', {})).items[0].text;
+    if (saved === secondText) break;
+    await delay(50);
+  } while (Date.now() < deadline);
+  assert.equal(saved, secondText);
+  console.log('ToDo renaming, Escape cancellation, and pointer reordering at 360px passed');
+
   await first.locator('.td-more').click();
   await mobileDark.getByRole('menuitem', { name: '削除' }).click();
   await first.waitFor({ state: 'detached' });

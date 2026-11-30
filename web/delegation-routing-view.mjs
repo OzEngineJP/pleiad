@@ -303,43 +303,27 @@ export function groupText({ reason, items }, names = defaultNames) {
  * 失敗した自動の委譲のカードに足す部品（docs/design-system.md「委譲カード」）。開かなくても見える、理由ごとにまとめた行と、
  * 候補ごとの一覧の折りたたみ。open(reason) は直す場所を開く口を返す（{ label, run } か null）
  */
-export function routingFailureParts(failure, { names = defaultNames, open = () => null } = {}) {
-  const why = el('ul', 'tc-why');
-  for (const group of groupSkipped(failure.skipped)) {
-    const li = el('li');
-    li.append(el('b', null, skipText(group.reason)), el('span', 'n', groupText(group, names)));
-    const go = open(group.reason);
-    if (go) {
-      const b = el('button', 'btn link', go.label);
-      b.type = 'button';
-      b.onclick = e => { e.preventDefault(); e.stopPropagation(); go.run(); };
-      li.append(b);
-    }
-    why.append(li);
-  }
-  if (!failure.skipped.length) why.append(el('li', 'n', t('routing.failure.noCandidates')));
-  const fold = document.createElement('details');
-  fold.className = 'tc-fold tc-cands-fold';
-  fold.append(el('summary', null, t('routing.failure.tried', { count: failure.skipped.length })));
-  const list = el('ul', 'tc-cands');
-  for (const s of failure.skipped) {
+export function routingFailureView(failure, { names = defaultNames, open = () => null } = {}) {
+  const groups = groupSkipped(failure.skipped).map(group => ({
+    id: group.reason, title: skipText(group.reason), description: groupText(group, names), action: open(group.reason),
+  }));
+  const candidates = failure.skipped.map(s => {
     const { backend, model, account, endpoint } = splitCandidate(s.candidate);
-    const li = el('li');
-    li.title = s.candidate;
     const w = s.window;
     const reason = skipText(s.reason, s.detail) + (w?.pace != null && s.reason === 'pace_high' ? `${t('routing.line.join')}${w.label ?? ''} ${t('routing.detail.pace', { pace: w.pace })}`
       : percent(w?.usedPercent) != null ? `${t('routing.line.join')}${w.label ?? ''} ${percent(w.usedPercent)}%` : '')
       + (untilOf(s) ? `${t('routing.line.join')}${t('routing.detail.until', { time: fmt.time(untilOf(s)) })}` : '');
-    li.append(el('span', 'tier', tierText(s.tier)), el('span', 'nm', [(endpoint ? model : names.model(backend, model, s.account ?? account ?? '')) || model, names.backend(backend), s.endpointLabel ?? s.accountLabel].filter(Boolean).join(t('routing.line.join'))), el('span', 'rs', reason));
-    for (const a of s.accounts ?? []) {
+    const name = [(endpoint ? model : names.model(backend, model, s.account ?? account ?? '')) || model,
+      names.backend(backend), s.endpointLabel ?? s.accountLabel].filter(Boolean).join(t('routing.line.join'));
+    const accounts = (s.accounts ?? []).map(a => {
       const name = a.label || a.account || t('routing.detail.loginAccount');
       const percentText = percent(a.window?.usedPercent);
-      li.append(el('small', 'n', `${t('routing.detail.account', { name })}${t('routing.line.join')}${skipText(a.reason, a.detail)}${percentText == null ? '' : ` ${a.window.label ?? ''} ${percentText}%`}`));
-    }
-    list.append(li);
-  }
-  fold.append(list);
-  return failure.skipped.length ? [why, fold] : [why];
+      return `${t('routing.detail.account', { name })}${t('routing.line.join')}${skipText(a.reason, a.detail)}${percentText == null ? '' : ` ${a.window.label ?? ''} ${percentText}%`}`;
+    });
+    return { id: s.candidate, tier: tierText(s.tier), name, reason, accounts };
+  });
+  return { groups, candidates, title: t('routing.failure.tried', { count: candidates.length }),
+    empty: candidates.length ? '' : t('routing.failure.noCandidates') };
 }
 
 // ---------------------------------------------------------------- DOM
@@ -370,17 +354,10 @@ function fact(label, value) {
 
 /** 候補 1 つ（使った・飛ばした）。n は試した順 */
 function candidateCard({ n, backend, model, used, skipped, account, accountLabel, endpoint = null, endpointLabel = null, windows, usageAt, effort = null }, { names, logo }) {
-  const card = el('div', 'rt-cand' + (used ? ' used' : ''));
-  const head = el('div', 'rt-cand-head');
   const modelAccount = account ?? (skipped ? splitCandidate(skipped.candidate).account : undefined) ?? '';
-  // 互換の接続先の候補は ◇ と「モデル · 接続先」（ADR 0361。入力欄のチップと同じ印）
-  head.append(el('span', 'rt-n', String(n)), endpoint ? el('span', 'row-be compat-mark', '◇') : logo(backend));
   const where = endpoint ? [endpointLabel || endpoint] : account !== undefined ? [accountName({ account, accountLabel })] : [];
-  head.append(el('b', null, [(endpoint ? model : names.model(backend, model, modelAccount)) || model, ...where].filter(Boolean).join(t('routing.line.join'))));
+  const name = [(endpoint ? model : names.model(backend, model, modelAccount)) || model, ...where].filter(Boolean).join(t('routing.line.join'));
   const state = used ? (effort ? t('routing.detail.usedWith', { effort }) : t('routing.detail.used')) : t('routing.detail.skipped', { reason: skipText(skipped.reason, skipped.detail) });
-  head.append(el('span', 'rt-state' + (used ? ' used' : ''), state));
-  card.append(head);
-  if (windows?.length) card.append(usageRows(windows));
   const notes = [];
   // 互換の接続先は使用量を読めない（使った候補にだけ添える。飛ばした候補は理由が先に立つ）
   if (endpoint && used) notes.push(t('routing.settings.endpointNoUsage'));
@@ -392,8 +369,10 @@ function candidateCard({ n, backend, model, used, skipped, account, accountLabel
   }
   // 取得時刻は上の「使用量の取得」と違うときだけ（古くて飛ばした候補など）
   if (skipped?.checkedAt && skipped.checkedAt !== usageAt) notes.push(`${t('routing.detail.usageAt')} ${fmt.dateTime(skipped.checkedAt)}`);
-  for (const line of notes) card.append(el('small', 'rt-note', line));
-  return card;
+  return { index: n, used, name, state, notes,
+    icon: endpoint ? el('span', 'row-be compat-mark', '◇') : logo(backend),
+    usage: windows?.length ? usageRows(windows) : undefined };
+
 }
 
 /**
@@ -401,7 +380,7 @@ function candidateCard({ n, backend, model, used, skipped, account, accountLabel
  * opts: { names, logo(backend), onRetry?(root), compaction? } onRetry が無ければ「別の候補でやり直す」を出さない。
  * compaction は子の自動圧縮の閾値と内訳（compactionLine）。無ければ出さない
  */
-export function routingDetail(routing, { names = defaultNames, logo = () => el('span'), onRetry = null, compaction = null } = {}) {
+export function routingDetail(routing, { names = defaultNames, logo = () => el('span'), onRetry = null, compaction = null, showCandidates } = {}) {
   const root = el('div', 'rt-detail');
   root.setAttribute('role', 'group');
   root.setAttribute('aria-label', t('routing.detail.label'));
@@ -418,19 +397,21 @@ export function routingDetail(routing, { names = defaultNames, logo = () => el('
   if (routing.usageAt) facts.append(fact(t('routing.detail.usageAt'), fmt.dateTime(routing.usageAt)));
   root.append(facts);
   const list = el('div', 'rt-cands');
+  const candidates = [];
   let n = 0;
   for (const s of routing.skipped ?? []) {
     const { backend, model, endpoint } = splitCandidate(s.candidate);
-    list.append(candidateCard({ n: ++n, backend, model, used: false, skipped: s, account: endpoint ? undefined : s.account, accountLabel: s.accountLabel,
+    candidates.push(candidateCard({ n: ++n, backend, model, used: false, skipped: s, account: endpoint ? undefined : s.account, accountLabel: s.accountLabel,
       endpoint: endpoint ?? s.endpoint ?? null, endpointLabel: s.endpointLabel ?? null,
       usageAt: routing.usageAt, windows: s.windows ?? (s.window && percent(s.window.usedPercent) != null ? [s.window] : []) }, { names, logo }));
   }
   const target = routing.target;
-  if (target) list.append(candidateCard({ n: ++n, backend: target.backend, model: target.model, used: true,
+  if (target) candidates.push(candidateCard({ n: ++n, backend: target.backend, model: target.model, used: true,
     account: !target.endpoint && (target.accountLabel || target.account) ? target.account : undefined, accountLabel: target.accountLabel,
     endpoint: target.endpoint ?? null, endpointLabel: target.endpointLabel ?? null,
     windows: routing.targetWindows ?? [], effort: target.effort ?? null }, { names, logo }));
   root.append(list);
+  if (candidates.length) showCandidates?.(list, candidates);
   // やり直したタスク（client.mjs の paintRetried が中身を入れる）
   appendRetry(root, onRetry);
   return root;
@@ -440,12 +421,8 @@ function appendRetry(root, onRetry) {
   root.append(el('div', 'rt-retried'));
   if (onRetry) {
     const actions = el('div', 'rt-actions');
-    const open = el('button', 'btn rt-retry-open', t('routing.retry.open'));
-    open.type = 'button';
-    open.setAttribute('aria-expanded', 'false');
-    open.onclick = e => { e.preventDefault(); onRetry(root, open); };
-    actions.append(open);
     root.append(actions);
+    onRetry(actions);
   }
 }
 
@@ -478,93 +455,13 @@ const candidateName = (c, names) => c.endpoint ? [c.model, c.endpointLabel || c.
   : [names.model(c.backend, c.model, c.account ?? '') || c.model,
     ...(c.scoped ? [accountName({ account: c.account, accountLabel: c.accountLabel })] : [])].filter(Boolean).join(t('routing.line.join'));
 
-/**
- * 「別の候補でやり直す」の面。candidates は retryCandidates の結果（今使えるもの）。
- * run({ candidate, stop, approved }) はサーバーへ頼む関数で、{ confirm } が返れば承認の一行を出して待つ。
- * running は元のタスクが動いているか（止めるかどうかを選ばせる）
- */
-export function retryPanel({ candidates, running, names = defaultNames, logo = () => el('span'), run, close }) {
-  const panel = el('div', 'rt-retry');
-  panel.append(el('div', 'rt-retry-title', t('routing.retry.title')));
-  const note = el('p', 'rt-retry-note');
-  note.setAttribute('role', 'status');
-  if (!candidates.length) {
-    panel.append(el('p', 'rt-retry-empty', t('routing.retry.none')));
-    const actions = el('div', 'rt-retry-actions');
-    const cancel = el('button', 'btn', t('routing.retry.cancel'));
-    cancel.type = 'button';
-    cancel.onclick = () => close();
-    actions.append(cancel);
-    panel.append(actions);
-    return panel;
-  }
-  const group = el('div', 'rt-retry-list');
-  group.setAttribute('role', 'radiogroup');
-  group.setAttribute('aria-label', t('routing.retry.title'));
-  const name = `rt-${Math.random().toString(36).slice(2)}`;
-  // approved: 承認モードが強くなることを見せた後。stopChoice: そのときに選んだ「止める・止めない」（承認で同じ選び方のまま頼む）
-  let chosen = 0, approved = false, stopChoice = true;
-  for (const [index, c] of candidates.entries()) {
-    const label = el('label', 'rt-option');
-    const input = el('input');
-    input.type = 'radio'; input.name = name; input.value = String(index); input.checked = index === chosen;
-    input.onchange = () => { chosen = index; approved = false; paint(); };
-    const text = el('span', 'rt-option-text');
-    const title = el('span', 'rt-option-name');
-    title.append(c.endpoint ? el('span', 'row-be compat-mark', '◇') : logo(c.backend), el('span', null, candidateName(c, names)));
-    // 互換の接続先は使用量を読めない（「エージェント · 使用量は読めない」。ADR 0361）
-    const sub = [...(c.tiers ?? []).map(tierText), ...(c.endpoint ? [names.backend(c.backend), t('routing.settings.endpointNoUsage')] : []),
-      ...(c.deferred ? [t('routing.retry.lowHeadroom', { reason: skipText(c.reason) })] : []), usageSummary(c)].filter(Boolean).join(t('routing.line.join'));
-    text.append(title, el('small', null, sub));
-    label.append(input, text);
-    group.append(label);
-  }
-  panel.append(group);
-  if (running) panel.append(el('p', 'rt-retry-running', t('routing.retry.running')));
-  const warn = el('p', 'rt-retry-warn');
-  warn.hidden = true;
-  const actions = el('div', 'rt-retry-actions');
-  panel.append(warn, actions, note);
-  const nameOf = () => candidateName(candidates[chosen], names);
-  const go = async (stop, button) => {
-    stopChoice = stop;
-    for (const b of actions.querySelectorAll('button')) b.disabled = true;
-    note.textContent = '';
-    try {
-      const c = candidates[chosen];
-      const result = await run({ candidate: c.candidate, ...(running ? { stop } : {}), ...(approved ? { approved: true } : {}) });
-      if (result?.confirm) {
-        approved = true;
-        warn.textContent = `⚠ ${t('routing.retry.escalation', result.confirm)}`;
-        warn.hidden = false;
-        paint();
-        return;
-      }
-      close(result);
-    } catch (e) {
-      note.textContent = t('routing.retry.failed', { error: e.message });
-      for (const b of actions.querySelectorAll('button')) b.disabled = false;
-      button?.focus();
-    }
-  };
-  function paint() {
-    if (!approved) warn.hidden = true;
-    const buttons = [];
-    const primary = (text, stop) => { const b = el('button', 'btn btn-primary', text); b.type = 'button'; b.onclick = () => go(stop, b); return b; };
-    if (approved) buttons.push(primary(t('routing.retry.approve'), stopChoice));
-    else if (running) {
-      buttons.push(primary(t('routing.retry.stopAndRun', { name: nameOf() }), true));
-      const keep = el('button', 'btn', t('routing.retry.keepAndRun'));
-      keep.type = 'button';
-      keep.onclick = () => go(false, keep);
-      buttons.push(keep);
-    } else buttons.push(primary(t('routing.retry.run', { name: nameOf() }), false));
-    const cancel = el('button', 'btn', t('routing.retry.cancel'));
-    cancel.type = 'button';
-    cancel.onclick = () => close();
-    buttons.push(cancel);
-    actions.replaceChildren(...buttons);
-  }
-  paint();
-  return panel;
+/** 表示用の名前・補足と操作に使う候補 ID。 */
+export function retryOptions(candidates, names = defaultNames, logo = () => el('span')) {
+  return candidates.map(c => ({
+    id: c.candidate,
+    name: candidateName(c, names),
+    icon: c.endpoint ? el('span', 'row-be compat-mark', '◇') : logo(c.backend),
+    detail: [...(c.tiers ?? []).map(tierText), ...(c.endpoint ? [names.backend(c.backend), t('routing.settings.endpointNoUsage')] : []),
+      ...(c.deferred ? [t('routing.retry.lowHeadroom', { reason: skipText(c.reason) })] : []), usageSummary(c)].filter(Boolean).join(t('routing.line.join')),
+  }));
 }

@@ -1,8 +1,8 @@
 // 委譲カードの振り分けの理由と設定 › 委譲の組み立て（web/delegation-routing-view.mjs・web/delegation-settings.mjs）。DOM の大半は触らず、文と並びだけ見る
 import assert from 'node:assert/strict';
 import { lang, setLanguage, fmt } from '../../web/i18n.mjs';
-import { routingLine, skippedPhrase, judgeLine, tierLine, yesSignals, fallbackText, retryCandidates, retryPanel, usageRows, usageSummary, isAutoRouting, fallbackName, routingDetail, pinnedDetail, compactionLine,
-  skipText, parseRoutingFailure, groupSkipped, groupText, routingFailureParts } from '../../web/delegation-routing-view.mjs';
+import { routingLine, skippedPhrase, judgeLine, tierLine, yesSignals, fallbackText, retryCandidates, retryOptions, usageRows, usageSummary, isAutoRouting, fallbackName, routingDetail, pinnedDetail, compactionLine,
+  skipText, parseRoutingFailure, groupSkipped, groupText, routingFailureView } from '../../web/delegation-routing-view.mjs';
 import { diffFromDefaults, setupDelegationSettings } from '../../web/delegation-settings.mjs';
 import { el } from '../../web/dom.mjs';
 import { N, stubPickerGeometry } from '../lib/dom-stub.mjs';
@@ -91,30 +91,24 @@ async function japaneseCases(t) {
   assert.equal(usageSummary(cands[4]), '週次 12%', 'そのアカウントの枠。率の分からない枠は出さない');
   const bars = usageRows([{ label: '5時間', minutes: 300, usedPercent: 87 }, { label: '週次', minutes: 10080, usedPercent: 83 }], { avoidPercent: 70 });
   assert.equal(bars.querySelectorAll('.usage-bar').filter(bar => bar.classList.contains('high')).length, 1, '5 時間は線を超えても強調せず、週次は強調する');
-  const retry = retryPanel({ candidates: retryCandidates(cands, routing), running: false, names, run: async () => ({}), close() {} });
-  assert.ok(retry.textContent.includes('余裕が少ない（使用量が多い）'), '後回しの候補も選択肢に理由を添える');
-  let retryArgs;
-  const claudeRetry = retryPanel({ candidates: retryCandidates(cands, routing).filter(c => c.model === 'opus'), running: false, names,
-    run: async args => { retryArgs = args; return {}; }, close() {} });
-  assert.ok(claudeRetry.textContent.includes('main') && claudeRetry.textContent.includes('work') && !claudeRetry.textContent.includes('blocked'),
-    '認証を別々の候補として表示し、使えない認証は除く');
-  claudeRetry.querySelectorAll('input')[1].onchange();
-  await claudeRetry.querySelector('.btn-primary').onclick();
-  assert.deepEqual(retryArgs, { candidate: 'claude@work:opus' }, '選んだアカウントは候補の id に入れて渡す');
-  const plain = retryPanel({ candidates: retryCandidates(cands, routing).filter(c => c.candidate === 'claude:sonnet'), running: false, names, run: async () => ({}), close() {} });
-  assert.ok(!plain.textContent.includes('ログイン中'), 'アカウントを登録していないエージェントの候補はアカウントを出さない');
+  const retry = retryOptions(retryCandidates(cands, routing), names);
+  assert.ok(retry.some(option => option.detail.includes('余裕が少ない（使用量が多い）')), '後回しの候補も選択肢に理由を添える');
+  const claudeRetry = retryOptions(retryCandidates(cands, routing).filter(c => c.model === 'opus'), names);
+  assert.deepEqual(claudeRetry.map(option => option.id), ['claude:opus', 'claude@work:opus'], '認証を別々の候補にし、使えない認証は除く');
+  assert.ok(claudeRetry[0].name.includes('main') && claudeRetry[1].name.includes('work'));
+  const plain = retry.find(option => option.id === 'claude:sonnet');
+  assert.ok(!plain.name.includes('ログイン中'), 'アカウントを登録していないエージェントの候補はアカウントを出さない');
   t.ok('やり直しの候補は、今使えるものを元の段から上へ、次に下の段の順', true);
 
-  const detail = routingDetail(routing, { names });
-  const listed = detail.querySelectorAll('.rt-cand');
-  assert.ok(listed.length === 2 && listed[1].className.includes('used') && !listed[0].className.includes('used'), '飛ばした候補と使った候補を順に');
-  const accountDetail = routingDetail({ ...routing, target: { backend: 'claude', model: 'opus', account: 'oz', accountLabel: 'OZ' },
+  let listed;
+  const showCandidates = (_host, candidates) => { listed = candidates; };
+  const detail = routingDetail(routing, { names, showCandidates });
+  assert.deepEqual(listed.map(item => item.used), [false, true], '飛ばした候補と使った候補を順に');
+  routingDetail({ ...routing, target: { backend: 'claude', model: 'opus', account: 'oz', accountLabel: 'OZ' },
     skipped: [{ candidate: 'claude:opus', tier: 't4', account: '', accountLabel: 'main', reason: 'quota_full', window: { label: '5時間', usedPercent: 100 } },
-      { candidate: 'claude:opus', tier: 't4', account: 'second', accountLabel: 'second', reason: 'quota_high', window: { label: '週次', usedPercent: 83 } }] }, { names });
-  assert.equal(accountDetail.querySelectorAll('.rt-cand').length, 3, 'Claude の認証を使ったものも含めて個別のカードにする');
-  assert.ok(accountDetail.querySelectorAll('.rt-cand')[0].textContent.includes('main')
-    && accountDetail.querySelectorAll('.rt-cand')[1].textContent.includes('second')
-    && accountDetail.querySelectorAll('.rt-cand')[2].textContent.includes('OZ'));
+      { candidate: 'claude:opus', tier: 't4', account: 'second', accountLabel: 'second', reason: 'quota_high', window: { label: '週次', usedPercent: 83 } }] }, { names, showCandidates });
+  assert.equal(listed.length, 3, 'Claude の認証を使ったものも含めて個別のカードにする');
+  assert.ok(listed[0].name.includes('main') && listed[1].name.includes('second') && listed[2].name.includes('OZ'));
   assert.equal(detail.querySelector('.rt-retry-open'), null, 'onRetry が無ければやり直しの口を出さない');
   t.ok('内訳は試した候補を順に並べ、使ったものに印', true);
 
@@ -132,16 +126,12 @@ async function japaneseCases(t) {
   assert.ok(factText.includes('Codex（依頼元が指定）') && factText.includes('都度確認') && factText.includes('pleiad'), factText);
   assert.equal(facts.querySelectorAll('.rt-cand').length, 0, '候補は出さない');
   assert.equal(facts.querySelector('.rt-retry-open'), null, 'やり直しは出さない');
-  let pinnedRetryArgs;
-  const retryFacts = pinnedDetail(pinned, { names, onRetry: (...args) => { pinnedRetryArgs = args; } });
-  const retryButton = retryFacts.querySelector('.rt-retry-open');
-  assert.ok(retryButton);
-  assert.equal(retryButton.getAttribute('aria-expanded'), 'false');
-  retryButton.onclick({ preventDefault() {} });
-  assert.deepEqual(pinnedRetryArgs, [retryFacts, retryButton]);
+  let retryHost;
+  const retryFacts = pinnedDetail(pinned, { names, onRetry: host => { retryHost = host; } });
+  assert.equal(retryHost, retryFacts.querySelector('.rt-actions'));
   assert.ok(retryFacts.querySelector('.rt-retried'));
   const clientSource = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-  assert.match(clientSource, /pinnedDetail\(routing, \{ \.\.\.pinnedFacts\(card, routing\), onRetry: \(root, button\) => toggleRetry\(card, root, button\) \}\)/);
+  assert.match(clientSource, /pinnedDetail\(routing, \{ \.\.\.pinnedFacts\(card, routing\), onRetry: host => mountRetryEntry\(host,/);
   t.ok('固定の委譲でも共通の候補選択を開き、やり直しの記録を表示する', true);
 
   // 委譲の子の自動圧縮の閾値と内訳（ADR 0166）。タスクの記録の compaction を内訳に 1 行で出す
@@ -324,17 +314,18 @@ function failure(t, names) {
   assert.deepEqual(parsed.skipped[3].window, { label: '週次', usedPercent: 12, pace: 1.4 });
   const perAccount = parseRoutingFailure('使える委譲先がありません（種類 design、難しさ mid、後回しの線 70%）。候補とアカウントごとの理由:\n- claude:opus [first] (t4): quota_full 週次 100%\n- claude:opus [oz] (t4): quota_full 5時間 100%');
   assert.deepEqual(perAccount.skipped.map(a => [a.accountLabel, a.window.label]), [['first', '週次'], ['oz', '5時間']]);
-  const [fullReasons, fullCandidates] = routingFailureParts(perAccount, { names });
-  assert.ok(fullReasons.textContent.includes('週次 100%') && fullCandidates.textContent.includes('oz') && fullCandidates.textContent.includes('5時間 100%')
-    && fullCandidates.querySelectorAll('li').length === 2);
+  const full = routingFailureView(perAccount, { names });
+  assert.ok(full.groups[0].description.includes('週次 100%'));
+  assert.equal(full.candidates.length, 2);
+  assert.ok(full.candidates[1].name.includes('oz') && full.candidates[1].reason.includes('5時間 100%'));
   const en = 'No delegation target is usable (kind implement, difficulty high). Skipped candidates:\n- claude:opus (t4): unavailable\nRetry with an explicit backend, or ask the user.';
   assert.deepEqual(parseRoutingFailure(en), { kind: 'implement', difficulty: 'high', skipped: [{ candidate: 'claude:opus', tier: 't4', reason: 'unavailable' }] });
   assert.equal(parseRoutingFailure('kind は必須です'), null, '振り分けの失敗でない文は読まない');
   // 上限で止まった枠の行は、戻る見込み（until）も読み、候補ごとの一覧に出す（Issue #111）
   const held = parseRoutingFailure('使える委譲先がありません（種類 implement、難しさ mid）。飛ばした候補:\n- devin:swe-2-high (t3): recently_limited until 2026-10-21T07:36:12.346Z');
   assert.deepEqual(held.skipped, [{ candidate: 'devin:swe-2-high', tier: 't3', reason: 'recently_limited', until: '2026-10-21T07:36:12.346Z' }]);
-  const [, heldFold] = routingFailureParts(held, { names });
-  assert.ok(heldFold.textContent.includes(`${fmt.time(new Date('2026-10-21T07:36:12.346Z'))} まで`), heldFold.textContent);
+  const [heldCandidate] = routingFailureView(held, { names }).candidates;
+  assert.ok(heldCandidate.reason.includes(`${fmt.time(new Date('2026-10-21T07:36:12.346Z'))} まで`), heldCandidate.reason);
   t.ok('エラー文から種類・難しさ・候補の行（理由・中身・枠・ペース）を読む。文の言語によらない', true);
 
   const groups = groupSkipped(parsed.skipped);
@@ -345,15 +336,14 @@ function failure(t, names) {
   t.ok('理由ごとに 1 行。使えないものはエージェントごとの件数、使用量は候補ごとの値', true);
 
   const opened = [];
-  const [why, fold] = routingFailureParts(parsed, { names, open: reason => (reason === 'unavailable' ? { label: 'エージェント設定を開く', run: () => opened.push(reason) } : null) });
-  const rows = why.querySelectorAll('li');
-  assert.equal(rows.length, 4);
-  assert.ok(!why.textContent.includes('unavailable') && !why.textContent.includes('quota_high'), '内部の理由のコードは見える行に出さない');
-  rows[0].querySelector('button').onclick({ preventDefault() {}, stopPropagation() {} });
+  const view = routingFailureView(parsed, { names, open: reason => (reason === 'unavailable' ? { label: 'エージェント設定を開く', run: () => opened.push(reason) } : null) });
+  assert.equal(view.groups.length, 4);
+  const reasons = view.groups.map(row => row.title + row.description).join(' ');
+  assert.ok(!reasons.includes('unavailable') && !reasons.includes('quota_high'), '内部の理由のコードは見える行に出さない');
+  view.groups[0].action.run();
   assert.deepEqual(opened, ['unavailable']);
-  assert.equal(fold.tagName.toLowerCase(), 'details');
-  assert.equal(fold.querySelectorAll('li').length, 5, '候補ごとの一覧は折りたたみの中');
-  t.ok('開かなくても見える理由の行と直す入口、候補ごとの一覧は折りたたむ', true);
+  assert.equal(view.candidates.length, 5);
+  t.ok('理由の行と直す入口、候補ごとの一覧を渡す', true);
 }
 
 /** 設定 › 委譲のスイッチの直下: 効いていない理由だけを出す（平常時・オフのときは何も出さない） */

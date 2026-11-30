@@ -10,7 +10,7 @@ import { createTodoTabs } from './session-todo-tabs.mjs';
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { reducedMotion, solveSpring, springPreset } from './motion.mjs';
-import { expandIcon, collapseIcon, chevRightIcon } from './icons.mjs';
+import { expandIcon, collapseIcon } from './icons.mjs';
 import {
   isFlowGraph, hasFlowDependencies, materialize, normalizeAfter, reaches, kindOf, leaves, changesFor,
   layoutList, layoutFlow, flowViewport, linkParts, linkInput, afterMap,
@@ -95,11 +95,12 @@ export function createSessionTodo(o) {
   const stage = el('div', 'td-stage');
   const body = el('div', 'td-body');
   const emptyEl = el('div', 'td-empty');
-  const canvas = el('div', 'td-canvas');
-  canvas.setAttribute('role', 'list');
+  const canvasHost = el('div');
+  canvasHost.style.display = 'contents';
+  const canvas = o.mountCanvas(canvasHost, startCanvasGesture);
   const svg = svgEl('svg', { class: 'td-edges', 'aria-hidden': 'true' });
   canvas.append(svg);
-  body.append(emptyEl, canvas);
+  body.append(emptyEl, canvasHost);
   // フローの下端の帯: 拡大縮小と位置の手がかりを、中身の上に重ねず不透明な帯に入れる（モックの重なりを直した形）
   const bar = el('div', 'td-bar');
   const mapEl = el('div', 'td-map'); mapEl.setAttribute('aria-hidden', 'true');
@@ -132,7 +133,7 @@ export function createSessionTodo(o) {
     return response?.result ?? response;
   };
   const tabs = createTodoTabs({ invoke, stage, addWrap, showNative,
-    openLink: o.openLink, login: o.login });
+    openLink: o.openLink, login: o.login, mountTabs: o.mountTabs });
   root.append(grab, head, tabs.bar, tabs.panel, tabs.chooser);
   root.dataset.mode = 'view';
 
@@ -167,7 +168,10 @@ export function createSessionTodo(o) {
   const busy = new Set();
   const V = { x: 0, y: 0, z: 1, mode: 'home' };
   let flowCamera = null;
-  const els = new Map(), edgeEls = new Map();
+  const els = new Map(), edgeEls = new Map(), edges = new Map();
+  let linkPath = null;
+  const drawGraph = o.mountEdges(svg, (key, path) => path ? edgeEls.set(key, path) : edgeEls.delete(key), path => { linkPath = path; });
+  const drawMap = o.mountMap(mapEl);
   const stackEls = new Map();
   let mapBox = null, mapOn = false;
 
@@ -245,21 +249,18 @@ export function createSessionTodo(o) {
   }
   function drawEdges() { if (!S.L) return; for (const e of S.L.E) edgeEls.get(e.key)?.setAttribute('d', edgePath(e)); }
   function syncEdges(E) {
-    const keep = new Set(E.map((e) => e.key));
-    for (const [k, p] of edgeEls) if (!keep.has(k)) { edgeEls.delete(k); p.classList.add('out'); setTimeout(() => p.remove(), 140); }
-    for (const e of E) {
-      let p = edgeEls.get(e.key);
-      if (!p) {
-        p = svgEl('path', { class: 'td-edge new', pathLength: '1' });
-        p.addEventListener('animationend', () => p.classList.remove('new'));
-        setTimeout(() => p.classList.remove('new'), 900);
-        svg.append(p); edgeEls.set(e.key, p);
-      }
-      const dashed = !S.L.stacks.has(e.a) && byId(e.a)?.status !== 'done';
-      p.classList.toggle('pend', dashed);
-      if (dashed) p.removeAttribute('pathLength');
-      else p.setAttribute('pathLength', '1');
+    const keep = new Set(E.map(e => e.key));
+    for (const [key, edge] of edges) {
+      if (keep.has(key) || edge.leaving) continue;
+      edge.leaving = true;
+      setTimeout(() => {
+        if (edges.get(key) !== edge || !edge.leaving) return;
+        edges.delete(key);
+        drawGraph([...edges.values()]);
+      }, 140);
     }
+    for (const e of E) edges.set(e.key, { key: e.key, dashed: !S.L.stacks.has(e.a) && byId(e.a)?.status !== 'done' });
+    drawGraph([...edges.values()]);
   }
 
   /* ---- 見ている場所（つかんで動かす・拡大縮小）---- */
@@ -329,14 +330,15 @@ export function createSessionTodo(o) {
   function buildMap() {
     mapBox = null;
     const L = S.L;
-    if (!L || !flowView()) { setMapOn(false); mapEl.replaceChildren(); return; }
+    if (!L || !flowView()) { setMapOn(false); drawMap(); return; }
     const k = K(), B = L.B, pd = 10, vw = B.x1 - B.x0 + 2 * pd, vh = B.y1 - B.y0 + 2 * pd, s = Math.min(k.MAPW / vw, k.MAPH / vh);
-    const box = svgEl('svg', { width: (vw * s).toFixed(1), height: (vh * s).toFixed(1), viewBox: `${B.x0 - pd} ${B.y0 - pd} ${vw} ${vh}` });
-    box.append(svgEl('rect', { class: 'mv', rx: '10' }));
-    const rect = (r, cls) => svgEl('rect', { class: cls, x: r.x, y: r.y, width: r.w, height: r.h, rx: '8' });
-    for (const it of S.items) { const r = L.R.get(it.id); if (r && r.o !== 0) box.append(rect(r, it.status === 'doing' ? 'mb doing' : 'mb')); }
-    for (const id of L.stacks.keys()) box.append(rect(L.R.get(id), 'mb'));
-    mapEl.replaceChildren(box);
+    const rects = [];
+    for (const it of S.items) {
+      const r = L.R.get(it.id);
+      if (r && r.o !== 0) rects.push({ ...r, className: it.status === 'doing' ? 'mb doing' : 'mb' });
+    }
+    for (const id of L.stacks.keys()) rects.push({ ...L.R.get(id), className: 'mb' });
+    drawMap({ width: vw * s, height: vh * s, viewBox: `${B.x0 - pd} ${B.y0 - pd} ${vw} ${vh}`, rects });
     mapBox = { x: B.x0 - pd, y: B.y0 - pd, s };
   }
   function setMapOn(on) {
@@ -484,14 +486,13 @@ export function createSessionTodo(o) {
     for (const [id, count] of L.stacks) {
       let stackEl = stackEls.get(id);
       if (!stackEl) {
-        stackEl = el('button', 'td-stack'); stackEl.type = 'button'; stackEl.setAttribute('aria-expanded', 'false');
-        canvas.append(stackEl);
+        const stackHost = el('div', 'support-host');
+        const view = o.mountStack(stackHost, () => { S.expand = true; refresh(); });
+        stackEl = view.render(t('todo.stack', { n: count }), statusLabel('done'));
+        stackEl._stack = { host: stackHost, view };
+        canvas.append(stackHost);
         stackEls.set(id, stackEl);
-        stackEl.onclick = () => { S.expand = true; refresh(); };
-      }
-      const pm = el('span', 'td-pm'); pm.setAttribute('role', 'img'); pm.setAttribute('aria-label', statusLabel('done')); pm.innerHTML = markSvg('done');
-      const chev = el('span', 'td-chev'); chev.innerHTML = chevRightIcon;
-      stackEl.replaceChildren(pm, el('span', null, t('todo.stack', { n: count })), chev);
+      } else stackEl._stack.view.render(t('todo.stack', { n: count }), statusLabel('done'));
       const to = L.R.get(id);
       moves.push([stackEl, stackEl._r || { ...to, o: 0 }, to]);
       stackEl._dead = false;
@@ -517,9 +518,13 @@ export function createSessionTodo(o) {
       if (fv) flowHeight = body.clientHeight - MB();
     }, () => {
       tw = null;
-      for (const [id, node] of stackEls) if (node._dead) { node.remove(); stackEls.delete(id); }
+      for (const [id, node] of stackEls) if (node._dead) { removeStack(node); stackEls.delete(id); }
       for (const node of els.values()) updateTextControl(node);
     });
+  }
+  function removeStack(node) {
+    node._stack.view.remove();
+    node._stack.host.remove();
   }
   function updateTextControl(node) {
     if (!node._p || node._p.text.hidden) return;
@@ -600,6 +605,8 @@ export function createSessionTodo(o) {
 
   /* ---- 書く: todos.* を ifRev 付きで呼び、返った一覧を映す ---- */
   function setItems(list, rev) {
+    cancelReorder?.(false);
+    cancelLink?.();
     S.items = [...list].sort((a, b) => a.order - b.order);
     S.rev = rev;
     if (S.session === conversationId) updateConversationStats(S.items, rev);
@@ -709,20 +716,23 @@ export function createSessionTodo(o) {
   function startRename(it) {
     if (!edit) return;
     if (rename) rename(true);
-    const node = els.get(it.id), tx = node._p.text, inp = el('input', 'td-rename');
-    inp.type = 'text'; inp.setAttribute('aria-label', t('todo.menu.rename')); inp.autocomplete = 'off';
-    inp.value = it.text; tx.hidden = true; tx.after(inp); inp.focus({ preventScroll: true }); inp.select();
-    let fin = false;
-    const finish = (ok) => {
-      if (fin) return;
-      fin = true; rename = null;
-      const v = inp.value.trim();
-      inp.remove(); tx.hidden = false;
-      if (ok && v && v !== it.text) renameItem(it, v);
-    };
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.stopPropagation(); finish(false); } });
-    inp.addEventListener('blur', () => finish(true));
-    rename = finish;
+    const tx = els.get(it.id)?._p.text;
+    if (!tx) return;
+    const host = el('div');
+    host.style.display = 'contents';
+    tx.hidden = true;
+    tx.after(host);
+    const editor = o.mountRename(host, it.text, t('todo.menu.rename'), finish);
+    function finish(value) {
+      if (!rename) return;
+      rename = null;
+      const next = value?.trim();
+      tx.hidden = false;
+      editor.remove();
+      host.remove();
+      if (next && next !== it.text) renameItem(it, next);
+    }
+    rename = ok => finish(ok ? editor.read() : null);
   }
 
   addForm.addEventListener('submit', async (e) => {
@@ -767,15 +777,18 @@ export function createSessionTodo(o) {
   }
 
   /* 並べ替え（編集の状態のリストで、依存が無いとき。タッチは左のつまみだけ） */
-  canvas.addEventListener('pointerdown', (e) => {
+  let cancelReorder = null, cancelLink = null;
+  function startCanvasGesture(e) {
     const node = e.target.closest('.td-item');
-    if (!node || e.button) return;
+    if (!node || e.button || busy.has(S.session)) return;
     if (flowView()) { if (edit && e.target.closest('.td-port')) startLink(e, node); return; }
     if (!edit || S.hasDependencies) return;
     if (!e.target.closest('.td-grip') && (e.pointerType !== 'mouse' || e.target.closest('button,input'))) return;
-    const it = byId(node.dataset.id), y0 = e.clientY, r0 = { ...node._r }, start = S.items.map((x) => x.id);
+    if (cancelReorder || !node._r) return;
+    const it = byId(node.dataset.id), y0 = e.clientY, r0 = { ...node._r }, start = S.items.slice();
     let moved = false;
     const mv = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
       const dy = ev.clientY - y0;
       if (!moved && Math.abs(dy) < 4) return;
       if (!moved) { moved = true; node._drag = true; node.classList.add('drag'); closeMenu(); if (rename) rename(true); }
@@ -785,22 +798,29 @@ export function createSessionTodo(o) {
       for (const x of rest) { const h = S.L.R.get(x.id)?.h ?? K().ROW; if (cy > acc + h / 2) idx++; acc += h + gapNow(); }
       if (S.items.indexOf(it) !== idx) { rest.splice(idx, 0, it); S.items = rest; apply(true, spr().snappy); }
     };
-    const up = () => {
+    function finish(ev, repaint = true) {
+      if (ev && ev.pointerId !== e.pointerId) return;
       removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      cancelReorder = null;
       if (!moved) return;
       node._drag = false; node.classList.remove('drag');
       skipClick = true; setTimeout(() => { skipClick = false; }, 60);
-      const i = S.items.indexOf(it), changed = S.items.some((x, k) => x.id !== start[k]);
+      if (ev?.type !== 'pointerup') { S.items = start; if (repaint) refresh(true, spr().snappy); return; }
+      const i = S.items.indexOf(it), changed = S.items.some((x, k) => x.id !== start[k].id);
       if (changed) moveTo(it, S.items[i + 1]?.id ?? null); else refresh(true, spr().snappy);
-    };
+    }
+    const up = ev => finish(ev);
+    cancelReorder = repaint => finish(null, repaint);
     addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
-  });
+  }
   /* 箱の丸から別の箱へドラッグして、依存を付ける */
   function startLink(e, node) {
+    if (!linkPath || cancelLink) return;
     e.preventDefault(); e.stopPropagation();
     const src = byId(node.dataset.id), cr = () => canvas.getBoundingClientRect();
-    const p = svgEl('path', { class: 'td-edge temp' });
-    svg.append(p); root.dataset.link = 'on';
+    const p = linkPath;
+    p.classList.add('td-edge');
+    root.dataset.link = 'on';
     const r = node._r, x0 = r.x + r.w / 2, y0 = r.y + r.h;
     let aim = null;
     const pick = (ev) => {
@@ -810,6 +830,7 @@ export function createSessionTodo(o) {
       return it && !reaches(src.id, it.id, d) && !(d.get(it.id) ?? []).includes(src.id) ? n : null;
     };
     const mv = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
       const c = cr();
       p.setAttribute('d', `M${x0} ${y0}L${(ev.clientX - c.left) / V.z} ${(ev.clientY - c.top) / V.z}`);
       const n = pick(ev);
@@ -818,12 +839,15 @@ export function createSessionTodo(o) {
       if (aim) aim.classList.add('aim');
     };
     const up = (ev) => {
+      if (ev && ev.pointerId !== e.pointerId) return;
       removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-      p.remove(); delete root.dataset.link;
-      const n = ev.type === 'pointerup' ? pick(ev) : null;
+      cancelLink = null;
+      p.classList.remove('td-edge'); p.removeAttribute('d'); delete root.dataset.link;
+      const n = ev?.type === 'pointerup' ? pick(ev) : null;
       if (aim) aim.classList.remove('aim');
       if (n) toggleDep(byId(n.dataset.id), src);
     };
+    cancelLink = () => up();
     addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
 
@@ -1074,6 +1098,7 @@ export function createSessionTodo(o) {
   }
   function close() {
     if (!isOpen) return;
+    cancelReorder?.(); cancelLink?.();
     isOpen = false; expandedText = null; closeMenu(); tabs.closeChooser(false);
     if (rename) rename(true);
     if (isMax) { isMax = false; root.classList.remove('max'); setMaxButton(); }
@@ -1144,15 +1169,16 @@ export function createSessionTodo(o) {
   /* ---- 会話の切り替えと、届いた変更 ---- */
   function clearView() {
     closeMenu();
+    cancelReorder?.(false); cancelLink?.();
     if (rename) rename(false);
     if (edit) setEdit(false, false, false);
     badges.clear(); unseen.clear(); expandedText = null; flowCamera = null;
     S.items = []; S.rev = -1; S.hasDependencies = S.autoFlow = false; S.view = 'auto'; S.expand = false; S.L = null;
     for (const node of els.values()) { node._unmount(); node.remove(); }
     els.clear();
-    for (const p of edgeEls.values()) p.remove();
-    edgeEls.clear();
-    for (const node of stackEls.values()) node.remove();
+    edges.clear();
+    drawGraph([]);
+    for (const node of stackEls.values()) removeStack(node);
     stackEls.clear();
     canvas._h = canvas._w = null; Object.assign(V, { x: 0, y: 0, z: 1, mode: 'home' });
   }

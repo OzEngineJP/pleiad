@@ -16,7 +16,7 @@ type Props = {
   dismissOutside?: boolean;
   focusOnOpen?: boolean;
   className?: string;
-  role?: 'region' | 'menu' | 'dialog';
+  role?: 'region' | 'menu' | 'dialog' | 'listbox';
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   onPointerEnter?: React.PointerEventHandler<HTMLDivElement>;
   onPointerLeave?: React.PointerEventHandler<HTMLDivElement>;

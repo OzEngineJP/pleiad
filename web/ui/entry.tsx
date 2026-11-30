@@ -27,6 +27,9 @@ import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
 import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
 import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
 import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChrome';
+import * as todoPresentation from './conversation-support/TodoPresentation';
+import * as searchSurfaces from './conversation-support/SearchSurfaces';
+import * as routingRetry from './conversation-support/RoutingRetry';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -164,3 +167,26 @@ export function createThreadPresentation(thread: HTMLElement) {
     },
   };
 }
+
+function mountAt<Args extends unknown[], Result>(present: (root: ReturnType<typeof createRoot>, ...args: Args) => Result) {
+  return (host: Parameters<typeof createRoot>[0], ...args: Args) => present(createRoot(host), ...args);
+}
+
+function mountDetached<Args extends unknown[], Result>(present: (root: ReturnType<typeof createRoot>, ...args: Args) => Result) {
+  return (...args: Args) => mountAt(present)(document.createDocumentFragment(), ...args);
+}
+
+export const mountTodoCanvas = mountAt(todoPresentation.mountTodoCanvas);
+export const mountTodoTabs = mountAt(todoPresentation.mountTodoTabs);
+export const mountTodoRename = mountAt(todoPresentation.mountTodoRename);
+export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);
+export const mountTodoEdges = mountAt(todoPresentation.mountTodoEdges);
+export const mountTodoStack = mountAt(todoPresentation.mountTodoStack);
+export const mountRecentSearch = mountDetached(searchSurfaces.mountRecentSearch);
+export const openTocSheet = mountDetached(searchSurfaces.openTocSheet);
+export const mountRetryEntry = mountAt(routingRetry.mountRetryEntry);
+export const openRoutingRetry = mountDetached(routingRetry.openRoutingRetry);
+export const mountRoutingFailure = mountAt(routingRetry.mountRoutingFailure);
+export const showRoutingCandidates = mountAt(routingRetry.showRoutingCandidates);
+export const showRetriedTasks = (...args: [HTMLElement, Parameters<typeof routingRetry.showRetriedTasks>[2], Parameters<typeof routingRetry.showRetriedTasks>[3]]) =>
+  routingRetry.showRetriedTasks(createRoot, ...args);

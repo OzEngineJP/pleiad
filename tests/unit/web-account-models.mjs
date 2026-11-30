@@ -1,6 +1,6 @@
 // 画面のアカウントごとのモデル一覧・表示・選択（ADR 0329）:
 //   - web/delegation-settings.mjs: modelsOf(backend, account) と候補追加メニューのアカウント絞り込み
-//   - web/delegation-routing-view.mjs: routingLine / skippedPhrase / routingFailureParts / retryPanel が account を modelName へ渡す
+//   - web/delegation-routing-view.mjs: routingLine / skippedPhrase / routingFailureView / retryOptions が account を modelName へ渡す
 //   - web/channels/bot-page.mjs: 候補のアカウントごとの語彙とモデルの保存、接続先の再取得。
 //     作るのは 3 段（名前 → 色 → 人格）で bots.create を 1 回だけ呼び、DM へ移る（ADR 0362）
 //     互換の接続先（ADR 0359）: 候補と見出しに接続先の名前、消えた・使えない接続先は一文で知らせる
@@ -12,7 +12,7 @@ import { lang, setLanguage, t as tr } from '../../web/i18n.mjs';
 import { modelDisplayName } from '../../web/composer-labels.mjs';
 import { cutFunction, readClientAndLiveTurn, readHistoryPane } from '../lib/cut-source.mjs';
 import { setupDelegationSettings } from '../../web/delegation-settings.mjs';
-import { routingLine, skippedPhrase, parseRoutingFailure, routingFailureParts, retryPanel } from '../../web/delegation-routing-view.mjs';
+import { routingLine, skippedPhrase, parseRoutingFailure, routingFailureView, retryOptions } from '../../web/delegation-routing-view.mjs';
 import { createBotPage } from '../../web/channels/bot-page.mjs';
 import { createThreadComposer } from '../../web/channels/thread-composer.mjs';
 import { COMPOSER_PARTS, rememberComposerTemplate } from '../../web/composer/composer.mjs';
@@ -269,16 +269,14 @@ export default async function (t) {
       seen.length = 0;
       const failText = '使える委譲先がありません（種類 design、難しさ mid）。飛ばした候補:\n- claude@verified:claude-mythos-5-2 [verified] (t4): quota_full 週次 100%';
       const parsed = parseRoutingFailure(failText);
-      const [, fold] = routingFailureParts(parsed, { names });
-      assert.ok(fold.textContent.includes('Mythos 5.2'), fold.textContent);
+      const [candidate] = routingFailureView(parsed, { names }).candidates;
+      assert.ok(candidate.name.includes('Mythos 5.2'), candidate.name);
       assert.ok(seen.some(([b, m, a]) => b === 'claude' && m === 'claude-mythos-5-2' && a === 'verified'), JSON.stringify(seen));
 
       seen.length = 0;
-      const panelEl = retryPanel({
-        candidates: [{ candidate: 'claude@verified:claude-mythos-5-2', backend: 'claude', model: 'claude-mythos-5-2', account: 'verified', accountLabel: 'verified', usable: true, windows: [] }],
-        running: false, names, run: async () => ({}), close() {},
-      });
-      assert.ok(panelEl.textContent.includes('Mythos 5.2'));
+      const [option] = retryOptions([{ candidate: 'claude@verified:claude-mythos-5-2',
+        backend: 'claude', model: 'claude-mythos-5-2', account: 'verified', accountLabel: 'verified', windows: [] }], names);
+      assert.ok(option.name.includes('Mythos 5.2'));
       assert.ok(seen.some(([b, m, a]) => b === 'claude' && m === 'claude-mythos-5-2' && a === 'verified'), JSON.stringify(seen));
       t.ok('delegation-routing-view: 結果行・省略理由・失敗内訳・やり直し候補で model(b, m, account) へ account を渡す', true);
     }
