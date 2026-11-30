@@ -61,36 +61,12 @@
 </head>
 <body>
   <!-- デスクトップ版の窓の上端。掴んで窓を動かす帯で、脇と同じ面。ブラウザでは出ない -->
+  <div id="appFrameMount" hidden></div>
   <div class="titlebar" aria-hidden="true"></div>
   <!-- ==================== 脇のパネル（セッション一覧、web/side.mjs） ==================== -->
   <aside id="sidebar">
-    <!-- 閉じている間だけ脇の位置に残る細いレール（701px 以上）。上に検索・ルーティン、下に設定。Plus の丸は #sideAvatar（docs/design-system.md「脇」） -->
-    <nav class="side-rail" id="sideRail" aria-hidden="true" data-i18n-aria-label="sidebar.keyHint.sidebar">
-      <button type="button" class="btn btn-icon" id="railSearch" data-shortcut="shift+F" tabindex="-1" data-i18n-title="app.searchTitle" data-i18n-aria-label="app.search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg></button>
-      <button type="button" class="btn btn-icon" id="railRoutines" tabindex="-1" data-i18n-title="channels:side.sections.routines" data-i18n-aria-label="channels:side.sections.routines"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/></svg></button>
-      <button type="button" class="btn btn-icon side-rail-gear" id="railSettings" tabindex="-1" data-i18n-title="app.settings" data-i18n-aria-label="app.settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="auth-dot" id="railAuthDot" hidden></span></button>
-    </nav>
-    <!-- P の印（脇の左上に固定。開いている間は名札の絵、閉じている間は「サイドバーを開く」ボタンに替わる。
-         引き出し（700px 以下）では見出しの左の絵としても出る。文字のロゴは出さない） -->
-    <button type="button" class="side-pm" id="sideMark" role="img" aria-label="Pleiad" tabindex="-1" aria-keyshortcuts="Control+B"><svg class="pm-mk" viewBox="0 0 96 96" aria-hidden="true"><use href="/brand/pleiad-icon.svg#mark"/></svg><svg class="i pm-op" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg></button>
-    <!-- Pleiad Plus の丸（脇の左下に固定。開いている間は下端の #sidePlus の左の絵、閉じている間は押せるボタン） -->
-    <button type="button" class="side-avb" id="sideAvatar" tabindex="-1" title="Pleiad Plus" aria-label="Pleiad Plus"><span class="side-av" id="sideAvatarIn"></span></button>
-    <header>
-      <!-- 設定を開いている間だけ、ロゴの位置に出る。Esc でも会話へ戻る -->
-      <button type="button" class="btn back-chat" id="backToChat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span data-i18n="app.backToChat"></span></button>
-      <!-- 通知ボタン（web/notification-inbox.mjs）。名前（aria-label）と右上の件数は未読に合わせて書く -->
-      <button type="button" class="btn btn-icon" id="notifBell" aria-controls="notifPanel"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></button>
-      <!-- 閉じるボタンは通知の右（脇の右上の端）。広い画面は脇の印、700px 以下の引き出しは右上の ✕ -->
-      <button type="button" class="btn btn-icon side-toggle" id="closeSidebar" data-shortcut="B" data-i18n-title="app.closeSidebarTitle" data-i18n-aria-label="app.closeSidebar" aria-controls="sidebar" aria-keyshortcuts="Control+B"><svg class="i ic-side" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg><svg class="i ic-x" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </header>
-    <!-- 脇の 2 面（チャット / bot。web/channels/side-tabs.mjs）。あなた待ちはアイコン右上の点 -->
-    <div class="side-face-row">
-      <div class="side-face" id="sideFace" data-on="chats" role="group" data-i18n-aria-label="channels:side.face.label">
-        <span class="side-face-plate" aria-hidden="true"></span>
-        <button type="button" id="faceChats" data-face="chats" aria-pressed="true"><span class="side-face-ico-wrap" id="faceChatsWrap"><svg class="side-face-ico side-face-chat" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="sf-body" d="M3.4 2.5h9.2A2.9 2.9 0 0 1 15.5 5.4v4.2a2.9 2.9 0 0 1-2.9 2.9H7.6l-3.3 2.4c-.5.35-1.1 0-1.1-.6v-1.8A2.9 2.9 0 0 1 .5 9.6V5.4A2.9 2.9 0 0 1 3.4 2.5Z"/><circle class="sf-dot" cx="4.9" cy="7.5" r="1.15"/><circle class="sf-dot" cx="8" cy="7.5" r="1.15"/><circle class="sf-dot" cx="11.1" cy="7.5" r="1.15"/></svg></span><span data-i18n="channels:side.face.chats"></span></button>
-        <button type="button" id="faceChannels" data-face="channels" aria-pressed="false"><span class="side-face-ico-wrap" id="faceChannelsWrap"><svg class="side-face-ico side-face-bot" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="sf-body" d="M1.18 7.3A3.13 3.13 0 0 1 5.2 3.21A3.1 3.1 0 0 1 10.8 3.21A3.13 3.13 0 0 1 14.82 7.3A7.5 5.13 0 1 1 1.18 7.3Z"/><g class="sf-eyes"><path class="sf-eye" fill="var(--bot-eye, #FFFFFF)" d="M4.6 6H5.4A1.6 1.6 0 0 1 7 7.6V10.4A1.6 1.6 0 0 1 5.4 12H4.6A1.6 1.6 0 0 1 3 10.4V7.6A1.6 1.6 0 0 1 4.6 6ZM10.6 6H11.4A1.6 1.6 0 0 1 13 7.6V10.4A1.6 1.6 0 0 1 11.4 12H10.6A1.6 1.6 0 0 1 9 10.4V7.6A1.6 1.6 0 0 1 10.6 6Z"/><path class="sf-pupil" fill="var(--bot-pupil, #1C2247)" d="M5 7H5A1 1 0 0 1 6 8V10A1 1 0 0 1 5 11H5A1 1 0 0 1 4 10V8A1 1 0 0 1 5 7ZM11 7H11A1 1 0 0 1 12 8V10A1 1 0 0 1 11 11H11A1 1 0 0 1 10 10V8A1 1 0 0 1 11 7Z"/></g></svg></span><span data-i18n="channels:side.face.channels"></span></button>
-      </div>
-    </div>
+    <div id="appFrameRailMount"></div>
+    <div id="appFrameHeaderMount"></div>
     <div class="search">
       <!-- 題・状態・場所と会話の本文を探す（web/side.mjs）。語があるときは下の一覧が結果の listbox になる。Ctrl+Shift+F（macOS は ⌘⇧F）でどこからでも入れる -->
       <div class="qbox">
@@ -118,30 +94,8 @@
       <section class="cs-sec" data-sec="routines"></section>
       <section class="cs-sec" data-sec="channels"></section>
     </div>
-    <!-- 設定を開いている間、セッション一覧と入れ替わる。見出しと行は状態・セッションと同じ形 -->
-    <nav class="settings-menu" id="settingsNav" data-i18n-aria-label="app.settings">
-      <h2 data-i18n="app.settings"></h2>
-      <!-- 全般（常駐など、アプリ全体の動き方）。デスクトップ版だけ出す（web/resident-settings.mjs） -->
-      <button type="button" id="generalTab" aria-controls="generalPanel" data-i18n="settings.nav.general" hidden></button>
-      <button type="button" id="setupTab" aria-controls="setupPanel" data-i18n="settings.nav.agents"></button>
-      <button type="button" id="apiKeysTab" aria-controls="apiKeysPanel" data-i18n="settings.nav.apiKeys"></button>
-      <button type="button" id="usageTab" aria-controls="usagePanel" data-i18n="settings.nav.usage"></button>
-      <button type="button" id="delegationTab" aria-controls="delegationPanel" data-i18n="settings.nav.delegation"></button>
-      <button type="button" id="memoryTab" aria-controls="memoryPanel" data-i18n="settings.nav.memory"></button>
-      <button type="button" id="appearanceTab" aria-controls="appearancePanel" data-i18n="settings.nav.appearance"></button>
-      <button type="button" id="inputTab" aria-controls="inputPanel" data-i18n="settings.nav.input"></button>
-      <button type="button" id="openContext" aria-controls="contextPanel" data-i18n="settings.nav.context"></button>
-      <button type="button" id="autoCompactionTab" aria-controls="autoCompactionPanel" data-i18n="settings.nav.autoCompaction"></button>
-      <!-- 内蔵ブラウザー。デスクトップ版のホストの画面だけ出す（web/browser-settings.mjs） -->
-      <button type="button" id="browserTab" aria-controls="browserPanel" data-i18n="settings.nav.browser" hidden></button>
-      <button type="button" id="computerTab" aria-controls="computerPanel" data-i18n="settings.nav.computer"></button>
-      <button type="button" id="notifyTab" aria-controls="notifyPanel" data-i18n="settings.nav.notify"></button>
-      <button type="button" id="voiceTab" aria-controls="voicePanel" data-i18n="settings.nav.voice"></button>
-      <button type="button" id="remoteTab" aria-controls="remotePanel" data-i18n="settings.nav.remote"></button>
-      <!-- Pleiad Plus（web/plus-settings.mjs）。status.available === false のときは出さない。モバイルの殻では購入の導線だけ隠す -->
-      <button type="button" id="plusTab" aria-controls="plusPanel" data-i18n="settings.nav.plus" hidden></button>
-      <button type="button" id="updatesTab" aria-controls="updatesPanel" data-i18n="settings.nav.about"></button>
-    </nav>
+    <div id="appFrameSettingsNavMount"></div>
+    <div id="appFrameListMount"></div>
     <div class="pop" id="iconPop" hidden></div>
     <div class="update-notice" id="updateNotice" hidden><span id="updateNoticeText"></span><button type="button" class="btn" id="viewUpdateNotes" data-i18n="app.update.viewNotes"></button><button type="button" class="btn" id="dismissUpdateNotice" data-i18n="app.update.dismiss"></button></div>
     <div class="update-notice" id="updatePrompt" hidden>
@@ -169,7 +123,6 @@
          状況の一行（上の #authNeed など）はこの上にそのまま出る -->
     <footer class="side-foot">
       <button type="button" class="side-me" id="sidePlus" title="Pleiad Plus"><span class="side-av" id="sidePlusAv" aria-hidden="true"></span><span class="side-me-nm" id="sidePlusName"></span></button>
-      <button type="button" class="btn btn-icon" id="settings" data-i18n-title="app.settings" data-i18n-aria-label="app.settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="auth-dot" id="settingsAuthDot" hidden></span></button>
     </footer>
   </aside>
   <!-- 狭い画面（700px 以下）で脇を引き出しにしている間だけ、会話の上に敷く幕。押すと閉じる（client.mjs の「脇の開閉」） -->
@@ -320,8 +273,11 @@
     <div class="pop usage-pop" id="usagePop" role="dialog" data-i18n-aria-label="usage.header.title" hidden></div>
 
     <!-- ==================== 設定（会話と入れ替わる。脇は settingsNav になる） ==================== -->
+    <div id="appFrameBodyMount"></div>
     <section class="settings-view" id="settingsView" aria-labelledby="setupTab">
+      <div id="appFrameSettingsHeaderMount"></div>
       <div class="settings-content">
+        <div id="appFrameSettingsBodyMount"></div>
         <section id="usagePanel" data-i18n-aria-label="settings.nav.usage" hidden>
           <div class="usage-screen-head">
             <h3 data-i18n="settings.nav.usage"></h3>

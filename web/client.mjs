@@ -118,6 +118,7 @@ import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
+import { setupFrame } from './frame-bridge.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
@@ -144,7 +145,7 @@ import { streamMessages } from './stream-messages.mjs';
 import { createComposerWait } from './composer-wait.mjs';
 import { createSlowClient } from './slow-client.mjs';
 import { createConnectionStatus } from './connection-status.mjs';
-import { attentionCounts, paintOpenSidebar, paintOpenSidebars, setOpenSidebarsExpanded, paintOpenList } from './open-sidebar-mark.mjs';
+import { attentionCounts, paintOpenSidebars, setOpenSidebarsExpanded, paintOpenList } from './open-sidebar-mark.mjs';
 import { createWorkSide, SIDE_STORE as WORK_SIDE_STORE } from './work-side.mjs';
 import { setupNotificationInbox } from './notification-inbox.mjs';
 import { createConversationNav } from './conversation-nav-view.mjs';
@@ -503,6 +504,8 @@ const transport = createTransport({
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
 const uiStore = createUiStore();
+const frame = setupFrame(uiStore, { setSidebar, getSettings: () => onboarding, openPlus: () => plusSettings.openMain(),
+  getNativeView: () => ({ current: () => viewAddress.current, go: viewAddress.go, setTab: channelsUi.setTab }) });
 const sessionStore = createSessionStore({ cmd, browserEmbedded, selection: uiStore });
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
@@ -5870,10 +5873,11 @@ function renderSessions() {
   const currentId = surface() === 'channels' ? (where?.threadId ? `thread:${where.channelId}:${where.threadId}` : null)
     : pendingNewSession && !state.current ? pendingNewSession.id : state.current;
   // 脇が見えていない間の印（web/open-sidebar-mark.mjs）。今の会話は数えない。閉じたレールの P の印にも同じ印を付ける
-  lastAttention = attentionCounts(listed, { currentId: state.current, waitingIds: state.waitingIds, unreadIds,
+  const attention = attentionCounts(listed, { currentId: state.current, waitingIds: state.waitingIds, unreadIds,
     busyIds: new Set([...state.runningIds, ...state.bgWaiting.keys()]) });
-  paintOpenSidebars(lastAttention, t);
-  paintSideChrome();
+  paintOpenSidebars(attention, t);
+  frame.attention(attention);
+  frame.syncList();
   if (!(listLoaded.sessions && listLoaded.threads)) side.skeleton();
   else side.render(listed, {
     statuses: state.statuses,
@@ -8583,6 +8587,7 @@ function setDrawer(open, { refocus = true } = {}) {
   if (drawerOpen() === open) return;
   root.classList.toggle("side-open", open);
   setOpenSidebarsExpanded(open);
+  frame.syncList();
   // 押された時点の居場所（閉じるときの戻し先の判断に使う）。続けて何度か切り替わったら最初の分を持つ
   const from = drawerSettle?.from ?? document.activeElement;
   if (drawerSettle) { cancelAnimationFrame(drawerSettle.frame); clearTimeout(drawerSettle.timer); clearTimeout(drawerSettle.safety); }
@@ -8614,34 +8619,6 @@ function settleDrawer() {
 /** 今見えている ≡（Chats・チャンネル・スレッドの頭のどれか）。Channels の面に覆われた Chats の頭（inert）は数えない。見えていなければ Chats の #openSidebar */
 const visibleOpener = () => [...document.querySelectorAll(".side-opener")].find(b => b.getClientRects().length && !b.closest("[inert]")) ?? $("openSidebar");
 
-/** 広い画面で脇がレールに畳まれている（閉じている）間か。狭い画面の引き出しと設定の間は数えない */
-const sideClosedRail = () => !narrowView.matches && document.documentElement.classList.contains("side-closed") && !document.body.classList.contains("settings");
-
-// 脇の外枠（P の印・レール・Plus の丸）の押し方と名前。開閉・狭い画面・設定の出入りで塗り直す。
-//   閉じている間: P の印は「サイドバーを開く」のボタン（件数の印・名前は #openSidebar と同じ。web/open-sidebar-mark.mjs）、
-//   レールのボタンと Plus の丸は押せる。開いている間: P は名札の絵（role=img）、レールは出ない、Plus の丸は #sidePlus の絵
-let lastAttention = { waiting: 0, unread: 0 };
-function paintSideChrome() {
-  const closed = sideClosedRail();
-  const pm = $("sideMark");
-  if (closed) {
-    pm.removeAttribute("role");                     // ボタンとして読ませる（開いている間は role=img の絵）
-    pm.tabIndex = 0;
-    pm.title = t("app.openSidebarTitle", { key: shortcutLabel("B") });
-    paintOpenSidebar(pm, lastAttention, t);
-  } else {
-    pm.setAttribute("role", "img");
-    pm.setAttribute("aria-label", "Pleiad");
-    pm.removeAttribute("title");
-    pm.tabIndex = -1;
-    pm.querySelector(".side-mark")?.remove();
-  }
-  const rail = $("sideRail");
-  rail.setAttribute("aria-hidden", String(!closed));
-  for (const b of rail.querySelectorAll("button")) b.tabIndex = closed ? 0 : -1;
-  $("sideAvatar").tabIndex = closed ? 0 : -1;
-}
-
 // 脇の下端の一行: Pleiad Plus の丸と名（設定 › Pleiad Plus の status で塗る。web/plus-settings.mjs）。
 //   ログイン中は頭文字の丸とメール、ログアウト中は人の形の丸と「Pleiad Plus にログイン」、
 //   使えない（status.available === false）は左を出さず設定だけ。どれも押すと設定 › Pleiad Plus を開く
@@ -8656,7 +8633,8 @@ function paintSideFoot() {
       svg.setAttribute("class", "i"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
       svg.innerHTML = '<circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/>';
       return svg; })();
-  for (const av of [$("sideAvatarIn"), $("sidePlusAv")]) av.replaceChildren(face.cloneNode(true));
+  $("sidePlusAv").replaceChildren(face);
+  frame.plus(s);
   $("sidePlusName").textContent = signedIn ? email : t("settings.remote.groups.plusLogin");
   $("sidePlus").setAttribute("aria-label", signedIn ? `Pleiad Plus（${email}）` : t("settings.remote.groups.plusLogin"));
 }
@@ -8666,21 +8644,21 @@ function openPlusPage() { setDrawer(false); onboarding.open("plus"); plusSetting
 // 「ログインが要る」の印は #authNeed の行と、下端・レールの設定の点の両方に出す
 function syncAuthDot() {
   const need = !$("authNeed").hidden;
-  $("settingsAuthDot").hidden = $("railAuthDot").hidden = !need;
+  $("settingsAuthDot").hidden = !need;
 }
 
 function setSidebar(open) {
   const root = document.documentElement;
-  if (narrowView.matches && !document.body.classList.contains("settings")) return setDrawer(open);
-  if (document.body.classList.contains("settings") || root.classList.contains("side-closed") !== open) return;
+  if (narrowView.matches) return setDrawer(open);
+  if (root.classList.contains("side-closed") !== open) return;
   document.body.classList.add("side-moving");
   root.classList.toggle("side-closed", !open);
   if (open) side.redraw();
   try { localStorage.setItem(SIDEBAR_STORE, open ? "open" : "closed"); } catch { /* 保存できなくても動く */ }
-  paintSideChrome();
+  frame.syncList();
   // 押したボタンは消える。居場所を body に落とさず、反対側のボタンへ移す（閉じると P の印、開くと閉じるボタン）
   const from = document.activeElement;
-  if (!open && $("sidebar").contains(from)) $("sideMark").focus();
+  if (!open && $("sidebar").contains(from) && !$("sideRail").contains(from)) $("sideMark").focus();
   else if (open && (from === $("sideMark") || from?.matches?.(".side-opener"))) $("closeSidebar").focus();
   // 動き終わったら動きを外し、会話の幅が変わった分だけプレビューの幅と枝のグラフを測り直す。--dur（240ms）より少し待つ
   clearTimeout(sidebarMoving);
@@ -8689,23 +8667,17 @@ function setSidebar(open) {
 
 function initSidebar() {
   drawerSwipe = setupDrawerSwipe({ sidebar: $("sidebar"), veil: $("sideVeil"), narrowView, isOpen: drawerOpen, setDrawer });
-  $("closeSidebar").onclick = () => setSidebar(false);
   $("openSidebar").onclick = () => setSidebar(true);
   $("sideVeil").onclick = () => setDrawer(false);
-  // 閉じている間の P の印は「サイドバーを開く」。検索は脇を開いて検索欄へ、ルーティン（時計）は脇を開いて
-  // ルーティンの見出しを開いて指す（Ctrl+Shift+F・木の項目と同じ動き）。設定は脇を開かずに設定の画面へ
-  $("sideMark").onclick = () => { if (sideClosedRail()) { setSidebar(true); $("closeSidebar").focus(); } };
   $("railSearch").onclick = () => { setSidebar(true); side.focusSearch(); };
   $("railRoutines").onclick = () => { setSidebar(true); channelsUi.openRoutines?.(); side.focusKey("c:routines"); };
-  $("railSettings").onclick = () => openSettings();
-  $("sideAvatar").onclick = () => { if (sideClosedRail()) openPlusPage(); };
   $("sidePlus").onclick = () => openPlusPage();
   // 引き出しは移動したときだけ閉じる。脇の中で済む操作（見出しの開閉・フィルター・「…」）では閉じない。
   // 押して閉じるのは会話の行（開いている会話の行は会話へ戻る）と設定。メニューから開く・新しく始めるときは select / startNew が、
   // チャンネルの面へ移るとき（チャンネルの名前・＋・スレッドの行・bot）は channels:show が閉じる
   $("sidebar").addEventListener("click", (e) => {
     if (!narrowView.matches || !drawerOpen()) return;
-    if (e.target.closest(".row, #settings, #authNeed")) setDrawer(false);
+    if (e.target.closest(".row, #authNeed")) setDrawer(false);
   });
   document.addEventListener("channels:show", () => { if (narrowView.matches) setDrawer(false); });
   document.addEventListener("keydown", (e) => {
@@ -8714,9 +8686,7 @@ function initSidebar() {
     setDrawer(false);
   });
   // 広い画面へ戻ったら引き出しの印を外す（幕が残らないように）。P・レール・Plus の押し方も画面の幅に合わせる
-  narrowView.addEventListener("change", () => { setDrawer(false, { refocus: false }); side.redraw(); paintMoreEntry(); paintSideChrome(); });
-  // 設定の出入り（body.settings）でも P・レール・Plus の押し方が変わるので塗り直す
-  new MutationObserver(() => paintSideChrome()).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  narrowView.addEventListener("change", () => { setDrawer(false, { refocus: false }); side.redraw(); paintMoreEntry(); frame.syncList(); });
   // Ctrl+B（macOS は ⌘B）。入力欄でも太字などの既定の意味は無いので、どこからでも効かせる。
   // macOS の Ctrl+B は入力欄で「1 文字戻る」なので奪わない
   const mac = /Mac/.test(navigator.platform);
@@ -8729,7 +8699,7 @@ function initSidebar() {
       return;
     }
     e.preventDefault();
-    setSidebar(document.documentElement.classList.contains("side-closed"));
+    setSidebar(!frame.listOpen());
   });
   // Ctrl+Shift+O（macOS は ⌘⇧O）で新しいチャット。一時チャットの見出しの ＋ と同じく絞り込みを引き継ぐ。脇を閉じていても効く
   document.addEventListener("keydown", (e) => {
@@ -8739,7 +8709,7 @@ function initSidebar() {
     side.newChat();
   });
   // P の印・レール・Plus の丸の押し方と名前（閉じている間だけボタンになる）
-  paintSideChrome();
+  frame.syncList();
 }
 
 // ---------------------------------------------------------------- 下書き
@@ -9055,7 +9025,7 @@ const workMore = $('workMore');
 // 前の回に見ていた場所は、会話を開く（select が残す）前に読んでおく（起動時に Channels の面の位置を戻す）
 const savedView = readAddress(localStorage);
 let viewRestored = false;
-const viewAddress = createViewAddress({ storage: localStorage,
+const viewAddress = createViewAddress({ storage: localStorage, onChange: frame.noteNative,
   openSession: async ({ sessionId, uuid }) => {
     channelsUi.setTab('chats');
     await openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null);
@@ -11548,6 +11518,7 @@ function onHostMessage(m) {
         const where = toShowDetail(savedView);
         if (!viewRestored && where && channelsUi.tab === 'channels') viewAddress.go(savedView);
         viewRestored = true;
+        frame.start();
       }).catch(e => {
         // 最初の接続の待ち（「接続しています…」）を残さない。開けなかった会話の待ちは select が解く
         if (composerWait.mode === "connect") composerWait.idle();
@@ -12042,7 +12013,7 @@ const onboarding = setupOnboarding({ cmd, refreshAuth,
   onGate: () => noAgent?.sync(),
   onUsable: (id) => { if (id && state.backendId !== id) { state.backendId = id; state.prefs.backend = id; cmd("setPref", { key: "backend", value: id }).catch(() => {}); } },
   authUrlBox,
-  authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, onClose: () => side.redraw(),
+  authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, onClose: () => side.redraw(), onView: frame.settingsChanged,
   begin: async (settings, prompt) => {
     if (state.busy || creatingSession) throw new Error(t("dialog.onboarding.busy"));
     const id = await startNew(settings);

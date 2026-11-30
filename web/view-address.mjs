@@ -85,7 +85,7 @@ export function readAddress(storage) {
  * @param {(a: { sessionId: string, uuid?: string }) => any} o.openSession 会話を開く（uuid があればその発言へ送る）
  * @param {(detail: object) => any} o.openChannels チャンネルの面で開く（channels:show の detail）
  */
-export function createViewAddress({ storage, openSession, openChannels }) {
+export function createViewAddress({ storage, openSession, openChannels, onChange = () => {} }) {
   let current = null;
   const isBotView = (a) => Boolean(a?.botId && a.botId !== 'new' || a?.routineId || a?.channelId && a.channelId !== HOME);
   let lastBot = readAddress(storage);
@@ -116,6 +116,7 @@ export function createViewAddress({ storage, openSession, openChannels }) {
         lastBot = current;
         try { storage.setItem(BOT_VIEW_KEY, JSON.stringify(lastBot)); } catch { /* 覚えられなくても開ける */ }
       }
+      onChange(current);
     },
   };
 }
