@@ -452,7 +452,7 @@ export function registerPlusBrowserSettings(open: (section: 'organization' | 'bi
           <Button disabled={pending} onClick={() => {
             setPending(true);
             setFailed(false);
-            void open(section).catch(() => { setFailed(true); setPending(false); });
+            void open(section).catch(() => setFailed(true)).finally(() => setPending(false));
           }}>{section === 'organization' ? t('app.frame.openOrganization') : t('app.frame.openBilling')}</Button>
           {failed && <p role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
         </>;

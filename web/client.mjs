@@ -495,7 +495,12 @@ registerWorkspacePages(uiStore, t, plusBrowser ? async () => {
   const { createPlusWorkspaceReader } = await import('./generated/workspace.mjs');
   return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(plusBrowser) });
 } : undefined);
-const unregisterPlusBrowserSettings = plusBrowser && registerPlusBrowserSettings(frame.openPlusBrowserSettings);
+const unregisterPlusBrowserSettings = plusBrowser ? registerPlusBrowserSettings(frame.openPlusBrowserSettings)
+  : desktopHost() ? registerPlusBrowserSettings(async section => {
+    const theme = document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    const { url } = await requestHost('plusSettingsLink', { section, theme });
+    if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
+  }) : null;
 mountConnectionNotice({ store: uiStore, noteHost: $('connNoteHost'), sideHost: $('connLostHost'), liveHost: $('connLiveHost'),
   recheck: connStatus.recheck, leave: connStatus.leave });
 const historyActions = createHistoryActions(requestHost);
