@@ -436,7 +436,7 @@ dialog.tc-shot-dlg::backdrop{background:var(--surface-veil)}
 .m.activity.tools-active>:is(.activity-tip,.txt,.el){display:none}
 .running-tools{width:100%;min-width:0}
 .tc-at-end .tc-line{align-items:center}
-.tc-at-end .tc-time,.tc-at-end .tc-res>.run{display:none}
+.tc-at-end .tc-time,.tc-at-end .tc-res>.run,.tc-at-end .tc-res>.delegate-outcome-presentation .run{display:none}
 .tc-at-end>.tc-details>.tc-head{position:relative;margin:0;padding:2px 0 2px 26px}
 .tc-at-end .tc-res{margin-left:auto}
 .tc-at-end>.tc-details>.tc-head>.tc-line>.running-tool-mark{position:absolute;left:0;top:50%;transform:translateY(-50%);display:inline-grid;width:18px;height:18px}

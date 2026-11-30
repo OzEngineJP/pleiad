@@ -21,7 +21,7 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTocRowsPresentation, createTodoMenu, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
+import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTocRowsPresentation, createTodoMenu, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -7843,15 +7843,15 @@ async function paintCommandDetail(view) {
   const body = $('workBody');
   const { task, entry } = view.item;
   if (!view.nodes) {
-    const status = el('div', 'work-head');
-    status.setAttribute('role', 'status');
-    const cwd = el('div', 'work-location');
     const output = terminalView();
     output.setAttribute('aria-label', t('dialog.work.outputLabel'));
-    view.nodes = { status, cwd, output };
-    body.replaceChildren(status, cwd, output);
+    const host = el('div', 'work-command-presentation');
+    body.replaceChildren(host);
+    const present = createWorkCommandDetailPresentation(host, output);
+    view.nodes = { present, output, location: '' };
+    present('', '');
   }
-  const { status, cwd, output } = view.nodes;
+  const { present, output } = view.nodes;
   const canRead = (entry.capabilities ?? capsOf(entry.backend)).backgroundDetails;
   const live = backgroundHere().some(x => x.entry.sessionId === entry.sessionId && x.task.id === task.id);
   const data = canRead
@@ -7862,7 +7862,7 @@ async function paintCommandDetail(view) {
     view.item.live = false;
     view.item.status = 'completed';
     paintDetailHead(view.item);
-    status.textContent = t('dialog.work.ended');
+    present(t('dialog.work.ended'), view.nodes.location);
     updateTerminal(output, { ...view.terminal, running: false, note: t('dialog.work.ended') });
     for (const b of $('workHead').querySelectorAll('.work-stop')) b.disabled = true;
     return;
@@ -7872,11 +7872,12 @@ async function paintCommandDetail(view) {
     Object.assign(view.item, { live: false, status: got.stopped ? 'stopped' : got.failed || got.exitCode ? 'failed' : 'completed', endedAt: got.endedAt });
     paintDetailHead(view.item);
   }
-  status.textContent = [(got.status === 'completed' ? t('dialog.work.ended') : t('dialog.work.live')), ...(got.startedAtMs ? [t('dialog.work.startedAt', { time: fmt.dateTime(got.startedAtMs) })] : []),
+  const status = [(got.status === 'completed' ? t('dialog.work.ended') : t('dialog.work.live')), ...(got.startedAtMs ? [t('dialog.work.startedAt', { time: fmt.dateTime(got.startedAtMs) })] : []),
     ...(got.outputTruncated ? [got.outputTotalBytes != null ? t('dialog.work.truncatedOf', { size: formatBytes(got.outputTotalBytes) }) : t('dialog.work.truncated')] : [])].join(' · ');
   if (got.status === 'completed') for (const b of $('workHead').querySelectorAll('.work-stop')) b.disabled = true;
   const command = got.command || got.label || task.label || task.id;
-  cwd.textContent = got.cwd ? t('dialog.work.cwd', { cwd: got.cwd }) : '';
+  view.nodes.location = got.cwd ? t('dialog.work.cwd', { cwd: got.cwd }) : '';
+  present(status, view.nodes.location);
   view.terminal = { command, output: got.output ?? '', running: got.status !== 'completed' && got.output !== null,
     exitCode: got.exitCode ?? null, note: got.output === null ? t('dialog.work.outputUnsupported') : got.stopped ? t('dialog.work.state.stopped') : '' };
   updateTerminal(output, view.terminal);
@@ -8267,6 +8268,7 @@ function tickDelegateElapsed() {
   for (const span of spans) span.textContent = clockText(now - Number(span.dataset.start));
 }
 
+const delegateOutcomes = new WeakMap();
 function paintDelegateStates(root = thread, scope = null) {
   const cards = [...root.querySelectorAll('.tc[data-tool]')].filter(c => c.querySelector(':scope > .tc-go'));
   if (!cards.length) return;
@@ -8296,15 +8298,18 @@ function paintDelegateStates(root = thread, scope = null) {
     else if (item?.status === 'failed') card.dataset.dstate = 'failed';
     else delete card.dataset.dstate;
     // 先頭の空きは、行の外に重ねた矢印（.tc-go）の場所
-    const parts = [el('span', 'tc-go-slot')];
-    if (next) {
-      if (unmerged) parts.push(el('span', 'wt-unm', t('worktree.delegate.unmerged')));
-      if (next.mark) parts.push(next.mark);
-      if (next.key === 'running' && next.start) { const span = el('span', 'tc-el', clockText(Date.now() - next.start)); span.dataset.start = String(next.start); parts.push(span); }
-      else if (next.text) parts.push(el('span', next.key === 'failed' ? 'tc-res-err' : null, next.text));
-      if (next.when) parts.push(el('span', 'tc-when', next.when));
+    let outcome = delegateOutcomes.get(res);
+    if (outcome?.host.parentNode !== res) {
+      outcome?.destroy();
+      const host = el('span', 'delegate-outcome-presentation');
+      res.replaceChildren(host);
+      outcome = { host, ...createDelegateOutcomePresentation(host) };
+      delegateOutcomes.set(res, outcome);
     }
-    res.replaceChildren(...parts);
+    const startedAt = next?.key === 'running' ? next.start : undefined;
+    outcome.render({ startedAt, elapsed: startedAt ? clockText(Date.now() - startedAt) : '',
+      unmerged: unmerged ? t('worktree.delegate.unmerged') : '', mark: next?.mark,
+      error: next?.key === 'failed', text: next?.text, when: next?.when });
   }
   if (!delegateTicker && root.querySelector('.tc-el[data-start]')) delegateTicker = setInterval(tickDelegateElapsed, 1000);
 }

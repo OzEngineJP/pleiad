@@ -10,13 +10,17 @@ export type WorkDetailHeadProps = {
   stop: { label: string; text: string; run: (button: HTMLButtonElement) => void } | null;
 };
 
-function Nodes({ nodes }: { nodes: (Node | null)[] }) {
+export function Nodes({ nodes }: { nodes: (Node | null)[] }) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const target = ref.current!;
     const children = nodes.filter(node => node !== null);
-    target.append(...children);
-    return () => { for (const node of children) if (node.parentNode === target) target.removeChild(node); };
+    if (children.length !== target.childNodes.length || children.some((node, index) => target.childNodes[index] !== node)) {
+      for (const previous of Array.from(target.childNodes)) {
+        if (!children.includes(previous)) target.removeChild(previous);
+      }
+      target.append(...children);
+    }
   }, [nodes]);
   return <span ref={ref} style={{ display: 'contents' }} />;
 }
