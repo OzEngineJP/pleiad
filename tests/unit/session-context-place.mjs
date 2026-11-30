@@ -75,6 +75,7 @@ export default async function (t) {
       changes = props;
       return { update: next => { changes = next; }, dispose: () => { changes = null; } };
     },
+    mountAmount: () => ({ update() {}, dispose() {} }),
     info: () => ({ changed: { differs: true, files: [] }, report: { status: 'native', cwd: SITE, entries: [] }, owners: { instruction: 'native', skill: 'native', mcp: 'native' } }),
     refreshInfo() {}, openSettings: (place) => opened.push(place ?? null) });
 

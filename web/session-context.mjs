@@ -97,7 +97,7 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -110,6 +110,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   let diffPending = null, refreshPending = null;
   let refreshLoadingVisible = false;
   let changesContent = null;
+  let amountContent = null;
   const removedPending = new Map();
   let chip = null;
   // 作業場所の設定（contextSettings。Skills の定義の選択に使う）と、保存したフォルダーの一覧（contextScopes。面の一言に使う）。placeBusy は保存の途中か
@@ -170,6 +171,10 @@ export function setupSessionContext({ operations, preview, session, info, refres
     changesContent?.view.dispose();
     changesContent = null;
   }
+  function disposeAmount() {
+    amountContent?.view.dispose();
+    amountContent = null;
+  }
   function render() {
     // 別の会話へ移った。前の会話の差分・ログインの途中経過は持ち越さない
     if (session()?.id !== shownFor) {
@@ -181,6 +186,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     const data = info();
     if (!data?.report || !data.changed?.differs) disposeChanges();
+    if (!data?.report) disposeAmount();
     const box = el('div', 'scx');
     if (data?.pending || data?.error) box.append(stateLine(t(data.pending
       ? (data.report ? 'sessionContext.state.refreshing' : 'sessionContext.state.loading') : 'sessionContext.state.error'),
@@ -254,12 +260,16 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const key = `${where}|${agent}`;
     return readPart(nativeCache, key, operations.nativeInstructions, { cwd: where, backend: agent });
   }
-  function nativeStatus(part) {
-    if (part.error) return stateLine(t('sessionContext.state.nativeError'), { error: true, retry: () => retryPart(part) });
-    if (part.pending) return stateLine(t(part.value ? 'sessionContext.state.nativeRefreshing' : 'sessionContext.amount.reading', { agent: backendLabel() }), { pending: true });
-    if (!Array.isArray(part.value?.entries)) return stateLine(t('sessionContext.amount.unknown', { agent: backendLabel() }));
-    if (!part.value.entries.length) return stateLine(t('sessionContext.amount.nativeNone', { agent: backendLabel() }));
+  function nativeStatusInfo(part) {
+    if (part.error) return { text: t('sessionContext.state.nativeError'), error: true, retry: () => retryPart(part) };
+    if (part.pending) return { text: t(part.value ? 'sessionContext.state.nativeRefreshing' : 'sessionContext.amount.reading', { agent: backendLabel() }), pending: true };
+    if (!Array.isArray(part.value?.entries)) return { text: t('sessionContext.amount.unknown', { agent: backendLabel() }) };
+    if (!part.value.entries.length) return { text: t('sessionContext.amount.nativeNone', { agent: backendLabel() }) };
     return null;
+  }
+  function nativeStatus(part) {
+    const status = nativeStatusInfo(part);
+    return status ? stateLine(status.text, status) : null;
   }
 
   function amountFace(data) {
@@ -270,83 +280,18 @@ export function setupSessionContext({ operations, preview, session, info, refres
     const rows = managedHere ? data.report.entries.filter(e => e.kind === 'instruction' && (e.status === 'supplied' || e.status === 'native')) : native?.value?.entries ?? [];
     const parts = data.plyParts ?? null;
     const a = instructionAmount({ rows, parts: parts ?? [], budget: budget() });
-    const n = v => fmt.number(v);
     const k = el('section', 'scx-kind scx-amount');
-    const h = el('h4', null, t('sessionContext.amount.title'));
-    h.id = 'scxAmountTitle';
-    k.setAttribute('aria-labelledby', h.id);
-    const head = el('div', 'cx-khead');
-    head.append(h);
-    if (estimated) { const est = el('span', 'scx-est', t('sessionContext.amount.estimated')); est.title = t('sessionContext.amount.estimatedNote'); head.append(est); }
-    head.append(el('span', 'scx-total', about(a.total)));
-    k.append(head);
-    if (!managedHere) {
-      const status = nativeStatus(native);
-      if (status) k.append(status);
-      else if (estimated) k.append(el('p', 'cx-sub', t('sessionContext.amount.estimatedNote')));
-    }
-
-    // 積み上げの棒。全長は合計か目安の大きい方。目安の線は自分で書いた分にだけ当てる（左端から測る）
-    const pct = v => `${(a.scale ? v / a.scale * 100 : 0).toFixed(2)}%`;
-    const meter = el('div', 'scx-meter');
-    meter.setAttribute('role', 'img');
-    meter.setAttribute('aria-label', t('sessionContext.amount.aria', { total: n(a.total), user: n(a.user), dir: n(a.dir), ply: n(a.ply), own: n(a.own), budget: n(a.budget) }));
-    if (a.own) {
-      const own = el('div', 'scx-own');
-      own.style.width = `calc(${pct(a.own)} - 1px)`;
-      own.append(el('span', null, t('sessionContext.amount.own', { n: n(a.own) })));
-      meter.append(own);
-    }
-    const bar = el('div', 'scx-bar');
-    for (const [side, v] of [['user', a.user], ['dir', a.dir], ['ply', a.ply]]) {
-      if (!v) continue;
-      const seg = el('span', `scx-seg sw-${side}`);
-      seg.style.flexBasis = pct(v);
-      bar.append(seg);
-    }
-    const at = a.scale ? a.budget / a.scale * 100 : 100;
-    const limit = el('span', 'scx-limit' + (at > 80 ? ' end' : ''));
-    limit.style.left = `${at.toFixed(2)}%`;
-    limit.append(el('b', null, t('sessionContext.amount.budget', { n: n(a.budget) })));
-    bar.append(limit);
-    meter.append(bar);
-    k.append(meter);
-
-    // 凡例。色だけに頼らず、印と数字を並べる。Pleiad が足す分は開くと内訳（見せるだけ）
-    const legend = el('ul', 'scx-legend');
-    const li = (tag, side, label, value) => {
-      const row = el(tag, 'scx-li');
-      const sw = el('span', `sw sw-${side}`); sw.setAttribute('aria-hidden', 'true');
-      row.append(sw, el('span', 'n', label), el('span', 'v', value));
-      return row;
+    k.setAttribute('aria-labelledby', 'scxAmountTitle');
+    const props = {
+      amount: a, estimated, unknown, parts, status: native ? nativeStatusInfo(native) : null,
+      expanded: plyOpen, onExpand: open => { plyOpen = open; }, translate: t, number: (value, options) => fmt.number(value, options),
     };
-    const ownValue = v => unknown ? '—' : about(v);
-    for (const [side, v] of [['user', a.user], ['dir', a.dir]]) { const r = el('li'); r.append(li('span', side, t(`sessionContext.group.${side}`), ownValue(v))); legend.append(r); }
-    const plyRow = el('li');
-    if (!parts) plyRow.append(li('span', 'ply', t('sessionContext.amount.ply'), t('sessionContext.amount.plyPending')));
+    if (amountContent) amountContent.view.update(props);
     else {
-      const d = el('details', 'scx-ply');
-      d.open = plyOpen;
-      d.addEventListener('toggle', () => { plyOpen = d.open; });
-      const list = el('ul', 'scx-plylist');
-      list.setAttribute('aria-label', t('sessionContext.amount.plyAria'));
-      for (const p of parts) { const r = el('li'); r.append(el('span', null, t(`sessionContext.amount.part.${p.id}`)), el('span', null, about(p.tokens))); list.append(r); }
-      list.append(el('li', 'cx-sub', t('sessionContext.amount.plyNote')));
-      d.append(li('summary', 'ply', t('sessionContext.amount.ply'), about(a.ply)), list);
-      plyRow.append(d);
+      const host = el('div', 'scx-amount-content');
+      amountContent = { host, view: mountAmount(host, props) };
     }
-    legend.append(plyRow);
-    k.append(legend);
-
-    // 目安を超えた。何倍かを 1 行で知らせるだけで、会話は止めない
-    if (a.ratio) {
-      const over = el('p', 'scx-over');
-      const g = el('span', 'g', '▲'); g.setAttribute('aria-hidden', 'true');
-      const text = el('span', null, t('sessionContext.amount.over', { ratio: fmt.number(a.ratio, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }));
-      text.append(el('span', 'w', t('sessionContext.amount.overDetail', { own: n(a.own), budget: n(a.budget) })));
-      over.append(g, text);
-      k.append(over);
-    }
+    k.append(amountContent.host);
     const found = findingsOf(data);
     k.append(issuesFace(found));
     if (askReview && rows.length) k.append(reviewActs({ rows, amount: a, found, cwd: cwdOf(data) }));
@@ -1014,7 +959,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     for (const part of backendCache.values()) if (!part.pending) part.stale = true;
     for (const cache of [nativeCache, findingsCache]) for (const part of cache.values()) if (!part.pending) part.stale = true;
     preview.openPanel({ key: KEY, title, subtitle: data.report ? subtitle(data) : '', body: render(), label: title, element: chip,
-      onClose: () => { disposeChanges(); chip?.setAttribute('aria-expanded', 'false'); } });
+      onClose: () => { disposeChanges(); disposeAmount(); chip?.setAttribute('aria-expanded', 'false'); } });
   }
   /** 記録が変わったとき（ターンの開始・読み込み直し・外す）。開いていれば描き直す */
   function refresh() {

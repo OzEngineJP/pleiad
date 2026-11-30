@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextChanges, mountDownloadRows } from './generated/react.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountDownloadRows } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -11627,7 +11627,7 @@ const context = setupContext({ button: $('openContext'), cmd, showMenu,
   openDelegation: () => { $('delegationTab').click(); $('delegationTab').focus(); },
   openClaudeAccount: o => claudeAccounts.open(o) });
 // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
-const sessionContext = setupSessionContext({ operations: sideTools.context, preview: filePreview, mountChanges: mountContextChanges,
+const sessionContext = setupSessionContext({ operations: sideTools.context, preview: filePreview, mountChanges: mountContextChanges, mountAmount: mountContextAmount,
   session: () => state.sessions.find(s => s.id === state.current) ?? null,
   info: () => (state.contextInfoId === state.current ? state.contextInfo : null),
   refreshInfo: (force) => refreshContextInfo({ force }),

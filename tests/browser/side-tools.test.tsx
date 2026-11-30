@@ -8,10 +8,25 @@ import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
 import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
 import { BrowserControlBadge } from '../../web/ui/side-tools/BrowserControlBadge';
+import { ContextAmount } from '../../web/ui/side-tools/ContextAmount';
+import { instructionAmount } from '../../web/instruction-amount.mjs';
 import { createFileTreePresentation } from '../../web/ui/entry';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(cleanup);
+
+test('the context budget measures the user instructions and the details show the Pleiad portion', () => {
+  const parts = [{ id: 'browser', tokens: 1000 }];
+  const amount = instructionAmount({ rows: [{ scope: 'user', tokens: 200 }], parts, budget: 400 });
+  const retry = vi.fn();
+  const { container } = render(<ContextAmount amount={amount} estimated unknown={false} status={{ text: 'Try again', retry }}
+    parts={parts} expanded onExpand={() => {}} translate={key => key} number={String} />);
+  expect((container.querySelector('.scx-limit') as HTMLElement).style.left).toBe('33.33%');
+  expect(container.querySelector('.scx-over')).toBeNull();
+  expect(screen.getByText('sessionContext.amount.part.browser')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.state.retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+});
 
 test('a file tree menu click does not activate the native tree row', () => {
   const row = document.createElement('div');

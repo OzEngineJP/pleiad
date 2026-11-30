@@ -18,6 +18,7 @@ import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurfa
 import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
 import { ContextChanges, type ContextChangesProps } from './side-tools/ContextChanges';
+import { ContextAmount, type ContextAmountProps } from './side-tools/ContextAmount';
 import { BrowserTab, type BrowserTabProps } from './side-tools/BrowserTab';
 import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools/BrowserControlBadge';
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
@@ -93,6 +94,9 @@ export const mountBrowserControlBadge = (container: HTMLElement, props: BrowserC
 
 export const mountContextChanges = (container: HTMLElement, props: ContextChangesProps) =>
   mountContent(container, ContextChanges, props);
+
+export const mountContextAmount = (container: HTMLElement, props: ContextAmountProps) =>
+  mountContent(container, ContextAmount, props);
 
 export function createBrowserTabPresentation() {
   let root: ReturnType<typeof createRoot> | undefined;
