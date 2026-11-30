@@ -194,7 +194,7 @@ export function AppFrame(props: AppFrameProps) {
   const areas = [
     { id: 'chats', label: t('channels:side.face.chats'), icon: <ChatIcon /> },
     { id: 'channels', label: t('channels:side.face.channels'), icon: <BotIcon /> },
-    { id: 'pages', label: t('app.frame.pages'), icon: <SolidRailIcon name="pages" /> },
+    { id: 'pages', label: t('app.frame.pages'), icon: <SolidRailIcon name="pages" />, requiresPlus: true },
   ].map<FrameArea>(area => ({ ...area, ...props.areas.find(entry => entry.id === area.id) }))
     .concat(props.areas.filter(entry => !['chats', 'channels', 'pages'].includes(entry.id)));
   const area = areas.find(item => item.id === route.area);
@@ -214,7 +214,7 @@ export function AppFrame(props: AppFrameProps) {
   const Body = area?.Body;
   const empty = t('app.frame.emptyPages');
   return <>
-    {createPortal(<Rail {...props} areas={areas} />, outlets.rail)}
+    {createPortal(<Rail {...props} areas={areas.filter(item => !item.requiresPlus || props.plus.connected)} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
     {createPortal(<SettingsNavigation {...props} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>

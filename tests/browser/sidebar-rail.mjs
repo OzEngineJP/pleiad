@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { startServer } from '../lib/server.mjs';
+import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
@@ -23,7 +23,8 @@ try {
   const workspace = openWorkspaceData(dataDir);
   const documentId = workspace.createPage({ title: 'チーム / 計画' }).id;
   workspace.close();
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  // ページとデータベースは Pleiad Plus のログインが要る。ログインしていない間は左の列に出ないことを先に見て、あとでログインする
+  server = await startPlusHost({ dataDir, signedIn: false, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
   const ws = await open({ port: server.port, token: server.token });
   await ws.cmd('authLogin', { backend: 'fake' });
   await ws.cmd('completeSetup', { backend: 'fake', cwd });
@@ -65,6 +66,40 @@ try {
   });
 
   if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
+
+  // ログインしていない: 左の列にページが出ない。ページの住所で開いても会話へ戻る。ログインすると出る
+  await withPage(1280, {}, async page => {
+    if (server.signedIn) { // 比較用の画像を撮ったあと（captureComparisons がログインする）
+      await server.signOut();
+      await page.locator('#facePages').waitFor({ state: 'detached' });
+    }
+    assert.equal(await page.locator('#facePages').count(), 0);
+    assert.deepEqual(await page.locator('#sideFace [role=tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.area)),
+      ['chats', 'channels', 'settings', 'account']);
+    const backToChats = () => page.waitForFunction(() => location.hash.startsWith('#pleiad/chats'));
+    await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages`);
+    await backToChats();
+    assert.equal(await page.locator('#pagesList').count(), 0);
+    await server.signIn();
+    await page.locator('#facePages').waitFor();
+    assert.equal(await selected(page), 'chats');
+    await page.locator('#facePages').click();
+    await page.locator('#pagesList').waitFor();
+    assert.equal(await selected(page), 'pages');
+    // ページを開いたままログアウトすると、直前の会話へ戻る。そのあとページの住所で開いても戻る
+    await server.signOut();
+    await page.locator('#facePages').waitFor({ state: 'detached' });
+    await backToChats();
+    assert.equal(await page.locator('#pagesList').count(), 0);
+    await page.evaluate(() => { location.hash = '#pleiad/pages'; });
+    await backToChats();
+    assert.equal(await page.locator('#pagesList').count(), 0);
+    assert.equal(await page.locator('#facePages').count(), 0);
+    await server.signIn();
+    await page.locator('#facePages').waitFor();
+    assert.equal(await selected(page), 'chats');
+    console.log('OK 1280: Pages is hidden while signed out to Pleiad Plus and shown after sign-in');
+  });
 
   await withPage(1280, {}, async page => {
     assert.equal(await page.locator('.titlebar').isVisible(), false);
@@ -132,7 +167,9 @@ try {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
     assert.equal(await page.locator('#openContext').isVisible(), true);
-    assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').count(), 0);
+    // Pleiad Plus にログインしているので、課金・組織・プロフィールが出る（運営の画面は運営者だけ）
+    assert.deepEqual(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').evaluateAll(tabs => tabs.map(tab => tab.id).sort()),
+      ['billingTab', 'organizationTab', 'profileTab']);
     await page.locator('#settingsSearch').fill('外観');
     assert.equal(await page.locator('#setupTab').isVisible(), false);
     assert.equal(await page.locator('#appearanceTab').isVisible(), true);
@@ -254,6 +291,7 @@ try {
   }
 
   async function captureComparisons(output) {
+    await server.signIn();
     fs.mkdirSync(output, { recursive: true });
     const shot = (page, name) => page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
     for (const theme of ['light', 'dark']) {

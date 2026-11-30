@@ -31,6 +31,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false, changingNative = false;
   let selectedNative = emptyRoute(lastTab), settingsParent = selectedNative;
   let counts = {};
+  // Plus の状態が最初に届くまでは「ログインしていない」と見分けがつかない。届いてからだけ、ページの画面を閉じる。
+  // （ログアウト中は起動のときに状態の知らせが来ない。ログアウトの知らせを受けたあとから閉じられる。左の列は、知らせが来るまでは出さない）
+  let plusKnown = false;
+  const pagesClosed = () => plusKnown && !frame().plus.connected;
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);
@@ -122,6 +126,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     if (settingsArea(route.area)) return showSettings(route);
     if (!nativeArea(route.area)) {
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
+      if (route.area === 'pages' && pagesClosed()) return false;
       if (!closeSettings()) return false;
       commit(route);
       return true;
@@ -242,9 +247,15 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
       const email = connected ? status.account?.email ?? status.email ?? '' : '';
       const operator = connected && (status.account?.operator === true || status.operator === true);
       const before = frame().plus;
-      if (available === before.available && connected === before.connected && email === before.email && operator === before.operator) return;
-      update({ plus: { available, connected, email, operator } });
+      const same = available === before.available && connected === before.connected && email === before.email && operator === before.operator;
+      const learned = status != null && !plusKnown;
+      if (status != null) plusKnown = true;
+      if (same && !learned) return;
+      if (!same) update({ plus: { available, connected, email, operator } });
       const route = frame().route;
+      // ログインしていないとき、ページは左の列から消す。開いていたページの画面からは、直前の会話・チャンネルへ戻す
+      if (route.area === 'pages' && pagesClosed()) { commit(selectedNative, { replace: true }); return; }
+      if (same) return;
       if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
         showSettings({ area: 'account', path: ['local-account'] });
       }

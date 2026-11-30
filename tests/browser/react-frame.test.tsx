@@ -20,8 +20,20 @@ function renderFrame(changes: Partial<AppFrameProps> = {}) {
   return { props, update: (state: Partial<AppFrameProps>) => view.rerender(<AppFrame {...props} {...state} />) };
 }
 
+const signedIn = { available: true, connected: true, email: 'test@example.invalid', operator: false };
+
+test('the rail shows Pages only while signed in to Pleiad Plus', () => {
+  const { update } = renderFrame();
+  const names = () => within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
+  expect(names()).toEqual(['chats', 'channels', 'settings', 'account']);
+  update({ plus: signedIn });
+  expect(names()).toEqual(['chats', 'channels', 'pages', 'settings', 'account']);
+  update({ plus: { ...signedIn, connected: false, email: '' } });
+  expect(names()).toEqual(['chats', 'channels', 'settings', 'account']);
+});
+
 test('the rail uses one Tab stop and arrows move focus before activation', () => {
-  const { props } = renderFrame();
+  const { props } = renderFrame({ plus: signedIn });
   const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
   expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1, -1]);
   fireEvent.keyDown(tabs[0], { key: 'ArrowDown' });

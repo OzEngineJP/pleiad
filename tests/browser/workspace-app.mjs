@@ -7,7 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
-import { startServer } from '../lib/server.mjs';
+import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const artifactDir = process.env.PLY_WORKSPACE_COMPARISON;
@@ -111,7 +111,8 @@ async function comparison(context, preview, page, name, viewport, theme) {
 let server, browser;
 try {
   const fixture = seed();
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  // ページとデータベースは Pleiad Plus のログインが要る
+  server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
   const client = await open(server);
   let bot;
   try {

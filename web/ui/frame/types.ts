@@ -20,6 +20,8 @@ export interface FrameArea {
   List?: ComponentType<FrameSectionProps>;
   Body?: ComponentType<FrameSectionProps>;
   providesHeader?: boolean;
+  /** Pleiad Plus にログインしていないときは、左のアイコンの列に出さない（ページとデータベースは Plus に置く） */
+  requiresPlus?: boolean;
 }
 
 export type SettingsGroup = 'profile' | 'account' | 'consumption' | 'organization' | 'connections' | 'application' | 'operator';
