@@ -191,7 +191,8 @@ try {
       });
       // The first list paint can precede creation and selection of the initial
       // empty conversation. Measure later clicks from the prepared screen.
-      await page.locator('#groups .row.sel[data-session]:not([data-session^="pending-"])').waitFor({ state: 'visible' });
+      const initialSelection = await page.locator('#groups .row.sel[data-session]:not([data-session^="pending-"])')
+        .getAttribute('data-session');
       await settle('#groups', '#thread');
       if (iteration === -1 && !checkOnly) {
         // Size the startup graph once its background imports are also complete.
@@ -260,6 +261,7 @@ try {
         hostRoundTrip: created.ms, requests: operationRequests.splice(0),
       });
       const prompt = 'echo:stage 3b fixture';
+      const sendMark = rig.client.mark();
       await page.locator('#prompt').fill(prompt);
       await page.locator('#send').evaluate((node, content) => {
         window.perfWatch('sendMessage', { first: { selector: '#thread', content } });
@@ -292,6 +294,17 @@ try {
         const prefix = output.replace(/\.json$/, '') + '-' + iteration;
         await saveTrace(prefix + '.trace.json.gz');
         await writeFile(prefix + '.wire.json', JSON.stringify({ origin, wire }, null, 2));
+      }
+      // Each browser context starts with the same two fixture conversations. Earlier
+      // iterations must not push those rows out of the virtual viewport.
+      if (iteration + 1 < iterations && !checkOnly) {
+        const createdId = created.response.result.sessionId;
+        await rig.client.waitFor(event => event.type === 'turnEnd' && event.sessionId === createdId, { from: sendMark });
+        await rig.client.cmd('deleteSession', { sessionId: createdId });
+        if (initialSelection !== ordinary && initialSelection !== large && initialSelection !== createdId) {
+          await rig.client.cmd('deleteUnsentSession', { sessionId: initialSelection });
+        }
+        await rig.client.cmd('setStatus', { sessionId: ordinary, status: '' });
       }
       async function settle(...selectors) {
         await page.evaluate(selectors => new Promise((resolve, reject) => {
