@@ -251,6 +251,25 @@ export default async function (t) {
     } finally { document.getElementById = savedGet; globalThis.window = savedWindow; }
   }
 
+  {
+    const nodes2 = { plusTab: new N('button'), plusPanel: new N('section') };
+    const savedGet = document.getElementById;
+    document.getElementById = id => nodes2[id] ?? null;
+    const refreshed = [];
+    try {
+      const active = { ...BASE, signedIn: true, account: ACCOUNT };
+      const settings = setupPlusSettings({
+        cmd: async () => ({}),
+        page: () => {},
+        refreshBilling: async reconcile => { refreshed.push(reconcile); return active; },
+      });
+      settings.event({ type: 'plusStatus', status: { ...active, account: { ...ACCOUNT, billing: { state: 'pending' } } } });
+      await byFk([nodes2.plusPanel], 'billingRefresh').onclick();
+      t.ok('決済状態の確認は課金更新を呼び、返った契約状態を表示する',
+        refreshed.length === 1 && refreshed[0] === true && !byFk([nodes2.plusPanel], 'billingRefresh'));
+    } finally { document.getElementById = savedGet; }
+  }
+
   // ---- 容量の上限を知らせ、確かめた後に同期をリセットする ----
   {
     const nodes2 = { plusTab: new N('button'), plusPanel: new N('section') };

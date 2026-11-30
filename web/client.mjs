@@ -12084,7 +12084,14 @@ setupUsage({ $, cmd, source: usageSource, getBackends: () => state.backends, end
   current: () => ({ backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }) });
 const remoteSettings = setupRemote({ cmd, page: onboarding.page, open: onboarding.open });
 // 設定 › Pleiad Plus（docs/plus.md「設定 › Pleiad Plus」）
-const plusSettings = setupPlusSettings({ cmd, page: onboarding.page, getPrefs: () => state.prefs });
+const plusSettings = setupPlusSettings({
+  cmd, page: onboarding.page, getPrefs: () => state.prefs,
+  refreshBilling(reconcile) {
+    const command = 'plusBillingRefresh';
+    const args = { reconcile };
+    return slowClient.track(command, args, transport.request(command, args));
+  },
+});
 paintSideFoot();   // 脇の下端の丸と名（status が届くまで「使えない」の出し方）
 // 設定 › 全般 › 常駐（デスクトップ版だけ。状態は remoteStatus の resident）
 const residentSettings = setupResidentSettings({ cmd });

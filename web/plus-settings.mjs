@@ -224,7 +224,7 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
  * @param cmd  WS コマンド
  * @param page 設定のページを切り替える（onboarding.page）
  */
-export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
+export function setupPlusSettings({ cmd, page, getPrefs = () => ({}), refreshBilling }) {
   const $ = id => document.getElementById(id);
   const root = $('plusPanel'), tab = $('plusTab');
   let status = null;
@@ -612,7 +612,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     if (busy) return;
     busy = true;
     message = '';
-    try { status = await cmd('plusBillingRefresh', { reconcile }); }
+    try { status = await refreshBilling(reconcile); }
     catch { message = billingText('failed'); }
     finally { busy = false; paint(); }
   }
