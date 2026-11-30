@@ -7,12 +7,14 @@
 // 見た目の部品は設定 › リモートと同じ（web/remote-parts.mjs、web/manage-panel.css の .rm-*）。見出しの丸は .rm-av。
 // 「同期」の「届いた変更 N 件」を押すと、このページの中身を届いた変更の面（web/plus-inbox.mjs。ADR 0250）に替える。
 // 通知の一覧の ◆ の行からは openInbox で直に開く。届いた変更が増えたら（plusSyncStatus）一覧を読み直し、新しいものを上に足す
+import { createPlusSettings } from './plus-settings-source.mjs';
 import { el } from './dom.mjs';
 import { t, lang } from './i18n.mjs';
-import { button, rmIcon, keyValues, errorLine, waitLine, paintInto } from './remote-parts.mjs';
+import { button, rmIcon, keyValues, errorLine, waitLine, paintInto, focusRemoteControl } from './remote-parts.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { inMobileShell } from './remote-badge.mjs';
-import { renderSync, syncCodeText, pcPlatform } from './plus-sync.mjs';
+import { renderSync } from './plus-sync.mjs';
+import { mountPlusApproval } from './plus-approval.mjs';
 import { renderInbox } from './plus-inbox.mjs';
 import { loadingMark } from './plus-key-row.mjs';
 
@@ -195,430 +197,46 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
   return out;
 }
 
-/**
- * @param cmd  WS コマンド
- * @param page 設定のページを切り替える（onboarding.page）
- */
 export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}) }) {
-  const $ = id => document.getElementById(id);
-  const root = $('plusPanel'), tab = $('plusTab');
-  let status = null;
-  /** 「つなぎ直す」の確かめ中か・操作中か・画面に出す失敗 */
-  let confirming = false, busy = false, message = '';
-  /** ログインで委譲と通話に plus が自動で選ばれた案内を出す（閉じたら prefs.plus.autoNoticeSeen に書いて二度と出さない） */
-  let autoNotice = false;
-  /** 同期の状態（plus.syncStatus 操作と plusSyncStatus 出来事）・「同期をリセット」の確かめ（容量の上限のとき）・同期の操作の失敗 */
-  let syncStatus = null, syncConfirming = false, syncBusy = false, syncMessage = '';
-  /** プランの「再試行」で読み直している間 */
-  let retrying = false;
-  /**
-   * 届いた変更の面（null は Pleiad Plus のページ）: { items, open, details: id → 中身, results: id → 押した結果, busy, loading, message }。
-   * 押し終えた行は一覧から外さずに残す（「取り込みました」）
-   */
-  let inbox = null;
-  /** 前に受けた受け入れ待ちの件数と時刻（変わったときだけ一覧を読み直す） */
-  let inboxSeen = { at: null, count: 0 };
-  /** 始め直しを止める操作の結果の一言（plus-sync.mjs の recoveryNote） */
-  let recoveryNote = '';
-
-  function syncView() {
-    return {
-      enabled: status?.account?.sync?.enabled !== false, sync: syncStatus,
-      confirming: syncConfirming, message: syncMessage, busy: syncBusy,
-      onToggle: syncToggle, onNow: () => syncSend('plus.syncNow'),
-      onAskReset: askSyncReset, onCancelReset: cancelSyncReset, onReset: syncReset,
-      onOpenConflicts: () => syncSend('plus.syncOpenConflicts'),
-      onOpenInbox: openInbox,
-      recoveryNote, onRecoveryStop: stopSyncRecovery, onAcceptRestart: acceptSyncRestart, onLogin: () => send('plusLogin'),
-    };
-  }
-
-  function inboxView() {
-    return { ...inbox, onBack: closeInbox, onToggle: toggleInboxItem, onTake: id => inboxAct(id, 'take'), onDrop: id => inboxAct(id, 'drop'),
-      onAskTake: askInboxTake, onCancelTake: cancelInboxTake };
-  }
-
-  /** 届いた変更の面を開き、一覧を読んで最初の 1 件を開く */
-  function openInbox() {
-    if (!inbox) inbox = { items: [], open: null, details: {}, results: {}, renewed: {}, confirming: null, busy: false, loading: true, message: '' };
-    paint();
-    loadInbox({ openFirst: true });
-  }
-  function closeInbox() {
-    inbox = null;
-    paint();
-    queueMicrotask(() => root.querySelector('[data-fk="syncInbox"]')?.focus() ?? root.querySelector('[data-fk="syncToggle"]')?.focus());
-  }
-
-  /** 次に開く 1 件（押し終えていないもの。after の後ろを先に、無ければ前から） */
-  function nextOpen(after = null) {
-    const rest = inbox.items.filter(i => !inbox.results[i.id]?.done);
-    const at = after ? inbox.items.findIndex(i => i.id === after) : -1;
-    return (rest.find(i => inbox.items.indexOf(i) > at) ?? rest[0])?.id ?? null;
-  }
-
-  /**
-   * 一覧を読み直す。新しく届いたものは上に足し、押し終えたものは残す。同じ id で届き直した（届いた時刻が変わった）ものは
-   * 中身を読み直し、押した結果を消す（捨てた後に新しい版が届いた）。開いていたものなら「新しい版が届きました」を出す
-   */
-  async function loadInbox({ openFirst = false } = {}) {
-    let list;
-    try { list = (await request('invoke', { op: 'plus.syncInbox', args: {} }))?.items ?? []; }
-    catch (e) { if (inbox) { inbox.loading = false; inbox.message = e.message; paint(); } return; }
-    if (!inbox) return;
-    const server = new Map(list.map(i => [i.id, i]));
-    const known = new Map(inbox.items.map(i => [i.id, i]));
-    for (const [id, was] of known) {
-      const now = server.get(id);
-      if (now && now.at !== was.at) {
-        if (inbox.open === id && inbox.details[id]) inbox.renewed[id] = true;
-        if (inbox.confirming === id) inbox.confirming = null;
-        delete inbox.details[id]; delete inbox.results[id];
-      }
-    }
-    const fresh = list.filter(i => !known.has(i.id));
-    inbox.items = [...fresh, ...inbox.items.filter(i => server.has(i.id) || inbox.results[i.id]?.done).map(i => server.get(i.id) ?? i)];
-    inbox.loading = false;
-    if (inbox.open && !server.has(inbox.open)) inbox.open = null;
-    if (openFirst || !inbox.open) inbox.open = inbox.open ?? nextOpen();
-    paint();
-    if (inbox.open) loadInboxItem(inbox.open);
-  }
-
-  async function loadInboxItem(id) {
-    if (!inbox || inbox.details[id]) return;
-    try {
-      const out = await request('invoke', { op: 'plus.syncInboxItem', args: { id } });
-      if (!inbox) return;
-      if (out?.item) inbox.details[id] = out.item;
-      else inbox.results[id] = { done: 'gone' };
-    } catch (e) { if (inbox) inbox.message = e.message; }
-    paint();
-  }
-
-  function toggleInboxItem(id) {
-    if (!inbox || inbox.results[id]?.done) return;
-    inbox.open = inbox.open === id ? null : id;
-    inbox.confirming = null;
-    paint();
-    if (inbox.open) loadInboxItem(id);
-  }
-
-  /** 文字として見せられないものの「取り込む」: もう一度確かめる */
-  function askInboxTake(id) {
-    if (!inbox || inbox.busy || !inbox.details[id]) return;
-    inbox.confirming = id;
-    paint();
-    queueMicrotask(() => root.querySelector(`[data-fk="${CSS.escape(`takeNo:${id}`)}"]`)?.focus());
-  }
-  function cancelInboxTake() {
-    if (!inbox) return;
-    const id = inbox.confirming;
-    inbox.confirming = null;
-    paint();
-    if (id) queueMicrotask(() => root.querySelector(`[data-fk="${CSS.escape(`take:${id}`)}"]`)?.focus());
-  }
-
-  /**
-   * 取り込む（take）・捨てる（drop）。人が見た版（sha256・rev）を一緒に送る。済んだら次の 1 件を開く。
-   * 手元が変わっていて取り込めなかったものは開いたまま。見ている間に新しい版が届いていたら（changed）、差分を読み直す
-   */
-  async function inboxAct(id, act) {
-    if (!inbox || inbox.busy) return;
-    const seen = inbox.details[id];
-    if (!seen) return;
-    inbox.busy = true; inbox.message = '';
-    inbox.confirming = null;
-    delete inbox.results[id];
-    delete inbox.renewed[id];
-    paint();
-    try {
-      const op = act === 'take' ? 'plus.syncInboxTake' : 'plus.syncInboxDrop';
-      const out = await request('invoke', { op, args: { id, sha256: seen.sha256 ?? null, rev: seen.rev } });
-      if (!inbox) return;
-      if (out?.reason === 'changed') {
-        inbox.renewed[id] = true;
-        delete inbox.details[id];
-        inbox.busy = false;
-        inbox.open = id;
-        paint();
-        await loadInbox();
-        queueMicrotask(() => root.querySelector(`[data-fk="${CSS.escape(`inx:${id}`)}"]`)?.focus());
-        return;
-      }
-      if (act === 'take' && out?.taken !== true) {
-        inbox.results[id] = out?.reason === 'gone' ? { done: 'gone' } : { error: out?.reason === 'local_changed' ? 'local_changed' : 'not_applied' };
-      } else inbox.results[id] = { done: act === 'take' ? 'taken' : (out?.dropped === false ? 'gone' : 'dropped') };
-    } catch (e) { if (inbox) inbox.results[id] = { error: e.message }; }
-    if (!inbox) return;
-    inbox.busy = false;
-    if (inbox.results[id]?.done) {
-      inbox.open = nextOpen(id);
-      if (inbox.open) loadInboxItem(inbox.open);
-    }
-    paint();
-    const focus = inbox.open ? `inx:${inbox.open}` : 'back';
-    queueMicrotask(() => root.querySelector(`[data-fk="${CSS.escape(focus)}"]`)?.focus());
-  }
-
+  const root = document.getElementById('plusPanel');
+  const tab = document.getElementById('plusTab');
+  const source = createPlusSettings({ request, getPrefs });
+  mountPlusApproval(source);
+  let lastFocus;
   function paint() {
-    paintApproval();
-    // status.available === false のときはメニューの項目ごと出さない（ページにも行けない）
+    const state = source.getSnapshot();
+    const { status, inbox, focusRequest, sync, confirming, retrying, message, autoNotice } = state;
     if (status) tab.hidden = status.available === false;
-    // 届いた変更の面は、ログインしていて Plus のときだけ（外れたら Pleiad Plus のページに戻す）
-    if (inbox && status && (status.signedIn === false || (status.account && status.account.status !== 'plus'))) inbox = null;
-    if (inbox) {
-      paintInto(root, JSON.stringify(['inbox', inbox]), () => renderInbox(inboxView()));
-      return;
-    }
-    const sig = JSON.stringify([status, confirming, busy, message, autoNotice, syncStatus, syncConfirming, syncBusy, syncMessage, retrying, recoveryNote]);
-    paintInto(root, sig, () => {
-      const nodes = renderPlus(status, { send, openExternal: openExternalLink, askRebind, cancelRebind, confirming, syncView: syncView(), retrying, onRetry: retryPlan, reregister: hostReregister });
+    if (inbox) paintInto(root, JSON.stringify(['inbox', inbox]), () => renderInbox(inbox));
+    else paintInto(root, JSON.stringify([status, confirming, retrying, message, autoNotice, sync]), () => {
+      const nodes = renderPlus(status, { send: source.send, openExternal: openExternalLink, askRebind: source.askRebind,
+        cancelRebind: source.cancelRebind, confirming, syncView: sync, retrying, onRetry: source.retryPlan, reregister: source.hostReregister });
       if (autoNotice) nodes.unshift(autoNoticeRow());
       if (message) nodes.push(errorLine(message));
       return nodes;
     });
+    if (focusRequest && lastFocus !== focusRequest) {
+      lastFocus = focusRequest;
+      queueMicrotask(() => focusRemoteControl(root, focusRequest));
+    }
   }
 
-  /** 「委譲先の自動選択と音声通話に Pleiad Plus を使います」の 1 度きりの案内（閉じると出さない） */
   function autoNoticeRow() {
     const box = el('div', 'mp-card');
     const row = el('div', 'mp-row');
     const info = el('div', 'mp-card-info');
     info.append(el('small', null, t('settings.plus.autoNotice')));
-    row.append(info);
-    const close = el('button', 'btn btn-quiet', t('voice.note.close'));
-    close.type = 'button';
-    close.onclick = () => {
-      autoNotice = false;
-      request('setPref', { key: 'plus', value: { ...(getPrefs().plus ?? {}), autoNoticeSeen: true } }).catch(() => {});
-      paint();
-    };
     const actions = el('div', 'mp-card-actions');
-    actions.append(close);
-    row.append(actions);
+    actions.append(button(t('voice.note.close'), source.dismissAutoNotice, 'btn btn-quiet'));
+    row.append(info, actions);
     box.append(row);
     return box;
   }
 
-  function askRebind() {
-    confirming = true;
-    paint();
-    queueMicrotask(() => root.querySelector('[data-fk="rebindNo"]')?.focus());
-  }
-  function cancelRebind() { confirming = false; paint(); }
-
-  function askSyncReset() {
-    syncConfirming = true;
-    paint();
-    queueMicrotask(() => root.querySelector('[data-fk="syncResetNo"]')?.focus());
-  }
-  function cancelSyncReset() { syncConfirming = false; paint(); }
-
-  /** 「同期をリセット」（容量の上限のときだけ。core は上限でなければ 409 NOT_QUOTA で断る） */
-  async function syncReset() {
-    if (syncBusy) return;
-    syncBusy = true; syncMessage = '';
-    paint();
-    try {
-      const out = await request('invoke', { op: 'plus.syncReset', args: {} });
-      if (out?.status && typeof out.status === 'object') syncStatus = out.status;
-    } catch (e) { syncMessage = e.message; }
-    finally { syncConfirming = false; syncBusy = false; paint(); }
-  }
-
-  /** ほかの PC の始め直しを、この PC の K の署名で止める（scene 05）。結果を一言にして出す */
-  async function stopSyncRecovery() {
-    if (syncBusy) return;
-    syncBusy = true; syncMessage = ''; recoveryNote = '';
-    paint();
-    try {
-      const out = await request('invoke', { op: 'plus.syncRecoveryStop', args: {} });
-      if (out?.status && typeof out.status === 'object') syncStatus = out.status;
-      recoveryNote = out?.stopped ? 'stopped' : out?.reason === 'gone' ? 'gone' : 'stopFailed';
-    } catch (e) { syncMessage = e.message; }
-    finally { syncBusy = false; paint(); }
-  }
-
-  /** ほかの PC で始め直された同期に加わる（「{name} と同期する」）。この後、ほかの PC の許可の窓を通して届く */
-  async function acceptSyncRestart(keyId) {
-    if (syncBusy || !keyId) return;
-    syncBusy = true; syncMessage = '';
-    paint();
-    try {
-      const out = await request('invoke', { op: 'plus.syncAcceptRestart', args: { keyId } });
-      if (out?.status && typeof out.status === 'object') syncStatus = out.status;
-      if (out?.changed) syncMessage = t('settings.plus.syncRestartChanged');
-    } catch (e) { syncMessage = e.message; }
-    finally { syncBusy = false; paint(); }
-  }
-
-  // ---- 新しい PC の同期を許可する窓（端末の承認の窓と同じ組み方。どの画面にいても出す）
-  /** 窓（初めて要るときに作る）・出している申し込み（hostId:code）・次に窓に出す一言 */
-  let approvalDialog = null, approving = '', approvalNote = '';
-  function paintApproval() {
-    const list = Array.isArray(syncStatus?.approvals) ? syncStatus.approvals : [];
-    const current = list.find(a => `${a.hostId}:${a.code}` === approving) ?? list[0];
-    if (!current) {
-      approving = '';
-      if (approvalDialog?.open) approvalDialog.close();
-      return;
-    }
-    const sig = `${current.hostId}:${current.code}`;
-    if (sig === approving && approvalDialog?.open) return;
-    if (!approvalDialog) {
-      approvalDialog = document.createElement('dialog');
-      approvalDialog.className = 'rm-dialog';
-      approvalDialog.id = 'plusSyncApproval';
-      approvalDialog.setAttribute('aria-labelledby', 'plusSyncApprovalTitle');
-      approvalDialog.addEventListener('cancel', e => e.preventDefault());   // Esc で黙って閉じない（決めるまで残す）
-      document.body.append(approvalDialog);
-    }
-    approving = sig;
-    const name = current.name || t('settings.plus.syncUnnamedPc');
-    const kind = el('p', 'rm-dialog-kind');
-    kind.append(el('span', 'card-kind', `◆ ${t('settings.plus.syncApprove.mark')}`));
-    const title = el('h2', null, t('settings.plus.syncApprove.title', { name }));
-    title.id = 'plusSyncApprovalTitle';
-    const os = pcPlatform(current.platform);
-    const meta = os && current.app ? t('settings.plus.syncApprove.device', { os, version: current.app }) : (os || current.app || '');
-    const state = el('p', 'mp-state rm-dialog-state', approvalNote);
-    state.setAttribute('role', 'status');
-    approvalNote = '';
-    const deny = button(t('settings.plus.syncApprove.deny'), () => decideApproval(current, false, state), 'btn btn-quiet');
-    const approve = button(t('settings.plus.syncApprove.approve'), () => decideApproval(current, true, state), 'btn btn-primary');
-    deny.dataset.fk = 'syncApproveNo';
-    approve.dataset.fk = 'syncApproveYes';
-    const actions = el('div', 'rm-dialog-actions');
-    actions.append(deny, approve);
-    approvalDialog.replaceChildren(kind, title, ...(meta ? [el('p', 'rm-dialog-meta', meta)] : []),
-      el('p', 'rm-dialog-label', t('settings.plus.syncCode')), el('p', 'rm-dialog-code', syncCodeText(current.code)),
-      el('p', 'rm-dialog-hint', t('settings.plus.syncApprove.hint', { name })), state, actions);
-    if (!approvalDialog.open) approvalDialog.showModal();
-    deny.focus();   // 既定の居場所は「許可しない」（Enter の押し間違いで許可しない）
-  }
-  /** 許可する・許可しない。許可する前にコードを読み直し、変わっていたら新しいコードで窓を出し直す */
-  async function decideApproval(a, yes, state) {
-    for (const b of approvalDialog.querySelectorAll('button')) b.disabled = true;
-    try {
-      const out = await request('invoke', yes
-        ? { op: 'plus.syncApprove', args: { hostId: a.hostId, code: a.code } }
-        : { op: 'plus.syncDeny', args: { hostId: a.hostId } });
-      if (out?.status && typeof out.status === 'object') syncStatus = out.status;
-      if (yes && out?.shared === false) {
-        // i18n-dynamic: settings.plus.syncApprove.
-        const note = t(`settings.plus.syncApprove.${out.reason === 'changed' ? 'changed' : out.reason === 'no_key' ? 'noKey' : 'gone'}`);
-        if (out.reason === 'changed') approvalNote = note; else syncMessage = note;
-      }
-      approving = '';
-      paint();
-    } catch (e) {
-      state.textContent = e.message;
-      for (const b of approvalDialog.querySelectorAll('button')) b.disabled = false;
-    }
-  }
-
-  /** 利用者が外した PC を登録し直す。状態は届く plusStatus で描き直す */
-  async function hostReregister() {
-    if (busy) return;
-    busy = true; message = '';
-    paint();
-    try { await request('invoke', { op: 'plus.hostReregister', args: {} }); }
-    catch (e) { message = e.message; }
-    finally { busy = false; paint(); }
-  }
-
-  /** 同期の操作（plus.sync* 操作。docs/plus.md「同期」）。状態は届く plusSyncStatus で描き直す */
-  async function syncSend(op) {
-    if (syncBusy) return;
-    syncBusy = true; syncMessage = '';
-    paint();
-    try { await request('invoke', { op, args: {} }); }
-    catch (e) { syncMessage = e.message; }
-    finally { syncBusy = false; paint(); }
-  }
-
-  /** スイッチの入り切り（アカウントの sync.enabled）。失敗したら戻して「変えられませんでした」 */
-  async function syncToggle(next) {
-    if (syncBusy || !status?.account) return;
-    syncBusy = true; syncMessage = '';
-    const before = status.account.sync ?? null;
-    status = { ...status, account: { ...status.account, sync: { ...before, enabled: next } } };
-    paint();
-    try {
-      const out = await request('invoke', { op: 'plus.syncSetEnabled', args: { enabled: next } });
-      if (out && typeof out === 'object') status = { ...status, account: { ...status.account, ...out } };
-    } catch (e) {
-      status = { ...status, account: { ...status.account, sync: before } };
-      syncMessage = t('settings.plus.syncChangeFailed');
-    } finally { syncBusy = false; paint(); }
-  }
-
-  async function send(command) {
-    if (busy) return;
-    busy = true; message = '';
-    if (command === 'plusHostRebind') confirming = false;
-    paint();
-    try {
-      const next = await request(command);
-      if (next && typeof next === 'object' && 'signedIn' in next) status = next;
-    } catch (e) {
-      // plusHostRebind は B4 が作る。B4 が入る前の「知らないコマンド」は何も出さない
-      if (command !== 'plusHostRebind') message = e.message;
-    } finally { busy = false; paint(); }
-  }
-
-  /** プランの「再試行」: アカウントを読み直す（まだ読めていないときは 30 秒の間引きを越えて読み、読み終えるまで待つ） */
-  async function retryPlan() {
-    if (retrying) return;
-    retrying = true; paint();
-    try { status = await request('plusStatus', { refresh: true }); }
-    catch (e) { message = e.message; }
-    finally {
-      retrying = false; paint();
-      queueMicrotask(() => { if (!root.contains(document.activeElement)) root.querySelector('[data-fk="planRetry"]')?.focus(); });
-    }
-  }
-
-  async function refresh() {
-    try { status = await request('plusStatus', { refresh: true }); }
-    catch (e) { message = e.message; }
-    request('invoke', { op: 'plus.syncStatus', args: {} }).then(s => { syncStatus = s; paint(); }).catch(() => {});
-    paint();
-  }
-  function event(ev) {
-    if (ev?.type === 'apiKeysChanged') {
-      // ログインで委譲と通話の両方に plus が自動で選ばれた（core/api-keys.mjs の onChange の autoPlus）
-      if (ev.autoPlus === true && !getPrefs().plus?.autoNoticeSeen) { autoNotice = true; paint(); }
-      return;
-    }
-    if (ev?.type === 'plusSyncStatus') {
-      syncStatus = ev.status ?? syncStatus;
-      // 容量の上限から外れた: 「同期をリセット」の確かめを閉じる
-      if (syncConfirming && syncStatus?.state !== 'quota') syncConfirming = false;
-      // 届いた変更の面を開いている間に、届いたもの・残りの数が変わった: 一覧を読み直す
-      if (inbox && !inbox.loading && (syncStatus?.inboxAt !== inboxSeen.at || syncStatus?.inbox !== inboxSeen.count)) loadInbox();
-      inboxSeen = { at: syncStatus?.inboxAt ?? null, count: syncStatus?.inbox ?? 0 };
-      paint();
-      return;
-    }
-    if (ev?.type !== 'plusStatus') return;
-    status = ev.status ?? status;
-    paint();
-  }
-
-  $('plusTab').onclick = () => { inbox = null; recoveryNote = ''; page('plus'); refresh(); };
-  // メニューの出し入れ・開いているページのために、つながった（つなぎ直した）あとに取る。
-  // 起動の直後は WS がまだ開いていないので client.mjs が ready の後に呼ぶ
-  function reconnected() {
-    const previous = status;
-    const pending = request('plusStatus').then(s => {
-      if (status === previous) { status = s; paint(); }
-      return status;
-    }).catch(() => null);
-    if (!root.hidden) request('invoke', { op: 'plus.syncStatus', args: {} }).then(s => { syncStatus = s; paint(); }).catch(() => {});
-    return pending;
-  }
+  tab.onclick = () => { source.openMain(); page('plus'); source.refresh(); };
+  source.subscribe(paint);
   paint();
-  return { refresh, event, reconnected, openInbox: () => { refresh(); openInbox(); }, openMain: () => { inbox = null; refresh(); paint(); }, get status() { return status; } };
+  return { refresh: source.refresh, event: source.event, reconnected: () => source.reconnected({ refreshSync: !root.hidden }),
+    openInbox: () => { source.refresh(); source.openInbox(); }, openMain: () => { source.openMain(); source.refresh(); },
+    get status() { return source.getSnapshot().status; } };
 }

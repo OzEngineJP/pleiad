@@ -483,6 +483,15 @@ export function setText(root, selector, text) {
   if (node && node.textContent !== text) node.textContent = text;
 }
 
+export function focusRemoteControl(root, { keys, whenOutside }) {
+  if (whenOutside && root.contains(document.activeElement)) return;
+  const controls = Array.from(root.querySelectorAll('[data-fk]'));
+  for (const key of keys) {
+    const control = controls.find(control => control.dataset.fk === key);
+    if (control) { control.focus(); break; }
+  }
+}
+
 /**
  * 一覧の面を描き直す。前と同じ見え方なら触らない。居場所（data-fk の付いた部品）は描き直した後も同じ部品へ戻す
  */

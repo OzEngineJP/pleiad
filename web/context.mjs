@@ -123,9 +123,62 @@ export function peekDocument(entry, { short = p => p } = {}) {
 
 export function setupContext({ button: openButton, cmd, request = cmd, show, showMenu, recentPlaces = () => [], backends = () => [], openDelegation = null, getPrefs = () => ({}), openClaudeAccount = null }) {
   const panel = document.getElementById('contextPanel');
+  const context = mountContextSettings({ panel, request, showMenu, recentPlaces, backends, openDelegation, getPrefs, openClaudeAccount,
+    isActive: () => document.body.classList.contains('settings') && !panel.hidden,
+    subscribe: listener => {
+      const controller = new AbortController();
+      const options = { signal: controller.signal };
+      window.addEventListener('ply:settings-changed', event => listener({ ...event.detail, type: 'settingsChanged' }), options);
+      window.addEventListener('ply:claude-accounts-changed', () => listener({ type: 'claudeAccountsChanged' }), options);
+      window.addEventListener('ply:mcp-auth', event => listener({ ...event.detail, type: 'mcpAuth' }), options);
+      return () => controller.abort();
+    } });
+  function openPage({ place } = {}) { show(); return context.open({ place }); }
+  openButton.onclick = () => openPage();
+  return { openPage, refreshBrands: context.refreshBrands, setScope: context.setScope,
+    get scope() { return context.scope; }, get scanning() { return context.scanning; } };
+}
+
+/** @param {{
+ *   panel: HTMLElement,
+ *   request: ReturnType<typeof import('./transport.mjs').createTransport>['request'],
+ *   subscribe: (listener: (event: any) => void) => () => void,
+ *   showMenu: (...args: any[]) => unknown,
+ *   recentPlaces?: () => any[],
+ *   backends?: () => any[],
+ *   openDelegation?: (() => void) | null,
+ *   getPrefs?: () => object,
+ *   openClaudeAccount?: ((options: any) => void) | null,
+ *   isActive?: () => boolean,
+ * }} options
+ */
+export function mountContextSettings({ panel, request: send, subscribe, showMenu, recentPlaces = () => [], backends = () => [],
+  openDelegation = null, getPrefs = () => ({}), openClaudeAccount = null, isActive = () => panel.isConnected }) {
+  let disposed = false;
+  let openVersion = 0;
+  const timers = new Map();
+  const stopped = () => new DOMException('Context page closed', 'AbortError');
+  const request = async (command, args) => {
+    if (disposed) throw stopped();
+    const result = await send(command, args);
+    if (disposed) throw stopped();
+    return result;
+  };
+  function schedule(callback, delay, cancel = () => {}) {
+    if (disposed) { cancel(); return; }
+    const id = setTimeout(() => { timers.delete(id); callback(); }, delay);
+    timers.set(id, cancel);
+    return id;
+  }
+  function cancelScheduled(id) {
+    clearTimeout(id);
+    timers.get(id)?.();
+    timers.delete(id);
+  }
   panel.classList.add('context');
   // 外の AI から Pleiad を使う設定（web/cli-setup.mjs）の置き場。作り直しで消えないよう取っておき、外部 MCP のカードの次へ置く
   const cliSetup = panel.querySelector('#cliSetup');
+  const cliOutlet = cliSetup ? null : el('div');
   panel.replaceChildren();
   const root = el('div', 'cx');
   // 見出しの文（反映の時点）は指示・Skills・外部 MCP の話。Hooks のタブでは出さない（Hooks はカードの中の説明に任せる）
@@ -171,7 +224,7 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
   }));
   tabPanels.instruction.append(cards.instruction);
   tabPanels.skill.append(cards.skill);
-  tabPanels.mcp.append(cards.mcp, ...(cliSetup ? [cliSetup] : []));
+  tabPanels.mcp.append(cards.mcp, cliSetup ?? cliOutlet);
 
   const skillFind = createFindBar({
     placeholder: t('context.find.placeholder'),
@@ -241,12 +294,14 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
   band.append(scopeBox, tabBar.root);
   // 貼りついた帯の高さ（範囲の 1 行＋タブ。360px ではタブが折り返す）を、スクロールの上の余白（scroll-padding-top）へ渡す。
   // 行へのフォーカスや scrollIntoView で、行が帯の下に隠れないようにする
-  if (typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(() => {
+  const scrollBox = panel.closest?.('.settings-content');
+  const bandHeight = scrollBox?.style.getPropertyValue('--cx-band-h');
+  const bandObserver = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => {
       const h = Math.ceil(band.getBoundingClientRect().height);
-      if (h) panel.closest?.('.settings-content')?.style.setProperty('--cx-band-h', `${h}px`);
-    }).observe(band);
-  }
+      if (!disposed && h) scrollBox?.style.setProperty('--cx-band-h', `${h}px`);
+    }) : null;
+  bandObserver?.observe(band);
   const dialog = el('dialog', 'dlg');
   root.append(lead, status, band, tabPanels.instruction, tabPanels.skill, tabPanels.mcp, tabPanels.hooks, toast, dialog);
   panel.append(root);
@@ -286,8 +341,8 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     toast.classList.remove('err');
     toast.removeAttribute('aria-hidden');
     toast.classList.add('on');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove('on'), 1800);
+    cancelScheduled(toastTimer);
+    toastTimer = schedule(() => toast.classList.remove('on'), 1800);
   }
   /**
    * 保存の失敗。先頭の文（role=alert で読み上げる）に加えて、成功の知らせと同じ下の固定の位置にも出す（レビュー S4）。
@@ -298,19 +353,21 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     toast.textContent = message;
     toast.setAttribute('aria-hidden', 'true');
     toast.classList.add('on', 'err');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove('on', 'err'), 8000);
+    cancelScheduled(toastTimer);
+    toastTimer = schedule(() => toast.classList.remove('on', 'err'), 8000);
   }
   async function work(fn, { redraw } = {}) {
     try { await fn(); }
     catch (e) {
+      if (disposed) return;
       failed(t('context.saveFailed', { error: e.message }));
       // スイッチは押した瞬間に見た目だけ先に変えている。保存できなかったときは、その種類のカードを保存されている状態から描き直す。
       // 入力欄のある操作（追加・編集）では描き直さない（打った文字を消さないため）
       if (redraw) { try { renderCard(redraw); } catch { /* 描き直せなくても失敗の表示は残す */ } }
     }
   }
-  const plyInstructions = createPlyInstructions({ request, work, saved: (fresh) => saved(savedText(fresh)), openDelegation, opened, showMenu, onCount: n => { plyCount = n; updateCounts(); }, scope: () => scope });
+  const plyInstructions = createPlyInstructions({ request, work, saved: (fresh) => saved(savedText(fresh)), openDelegation, opened, showMenu, onCount: n => { plyCount = n; updateCounts(); }, scope: () => scope,
+    dialogParent: root, schedule, cancelScheduled });
   // 4 つ目の種類。Hook × エージェントの表（<data>/hooks-agents.json。ADR 0338）。各エージェントの元の設定を読み、書くのは利用者が明示した編集だけ（ADR 0045）
   const hooks = createHooksMatrix({ request, work, saved, failed, status, opened,
     onCount: (n, { changes = 0 } = {}) => { hooksCount = n; hooksChanges = changes; updateCounts(); },
@@ -1047,7 +1104,7 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
       toast: ({ agents = [] } = {}) => saved(savedText(agents.some(a => freshAgents().includes(a)))), status: text => { status.textContent = text; }, rerender: () => renderCard('mcp'),
       opened, loading, work, openAccount: openClaudeAccount };
   }
-  const mcp = createMcpSection();
+  const mcp = createMcpSection({ dialogParent: root, schedule, cancelScheduled });
   const mcpMatrix = createMcpMatrix({ section: mcp, onCount: n => { mcpCount = n; updateCounts(); } });
 
   function renderAll() {
@@ -1235,7 +1292,8 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     scopeBox.querySelector('.scope-btn')?.focus();
   }
   // 外を押したら一覧を閉じる
-  document.addEventListener('pointerdown', e => { if (menu.open && !scopeBox.contains(e.target)) closeMenu({ focus: false }); }, true);
+  const closeOutsideMenu = e => { if (menu.open && !scopeBox.contains(e.target)) closeMenu({ focus: false }); };
+  document.addEventListener('pointerdown', closeOutsideMenu, true);
   /** 範囲を変える。path: null = 全体の設定。保存していないフォルダー（fresh）は、最初に変えたときに保存される */
   async function setScope(path, { fresh = false } = {}) {
     menu.open = false; menu.picking = false;
@@ -1367,7 +1425,7 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
       try { return await fn(); }
       catch (e) {
         if (e.code !== 'SCAN_BUSY') throw e;
-        await new Promise(r => setTimeout(r, 200));
+        await new Promise((resolve, reject) => schedule(resolve, 200, () => reject(stopped())));
       }
     }
     throw Object.assign(new Error('SCAN_BUSY'), { code: 'SCAN_BUSY' });
@@ -1389,11 +1447,11 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
   }
   /** claude.ai のコネクターは Claude を裏で起こして読むので、読み終わるまで少し間をおいて取り直す（上限あり） */
   function pollConnectors() {
-    clearTimeout(matrixTimer);
+    cancelScheduled(matrixTimer);
     const reading = matrix?.connectors === 'reading' || (matrix?.connectorAccounts ?? []).some(a => a.reading);
-    if (!reading || matrixPolls >= 10 || panel.hidden || !panel.isConnected) return;
+    if (!reading || matrixPolls >= 10 || !isActive()) return;
     matrixPolls++;
-    matrixTimer = setTimeout(() => reloadMatrix(), 2500);
+    matrixTimer = schedule(() => reloadMatrix(), 2500);
   }
   /** 全体の設定はユーザーの範囲（home と足した場所）だけ、フォルダーはそのフォルダーの範囲も探す */
   async function loadScan({ refresh = false } = {}) {
@@ -1410,7 +1468,7 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     scanning = true;
     scanVisible = false;
     renderAll();
-    const timer = setTimeout(() => { if (ticket === scanTicket) { scanVisible = true; renderAll(); } }, 150);
+    const timer = schedule(() => { if (ticket === scanTicket) { scanVisible = true; renderAll(); } }, 150);
     try {
       // scanContext と docMatrix はサーバー側で scanLock を共有するため、この 3 本は直列に流して SCAN_BUSY 衝突を避ける
       const scanAndDocs = (async () => {
@@ -1438,16 +1496,18 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     } catch (e) {
       if (ticket !== scanTicket) return;
       status.textContent = e.code === 'SCAN_BUSY' ? '' : t('context.scanFailed', { error: e.message });
-      if (e.code === 'SCAN_BUSY') { setTimeout(() => { if (ticket === scanTicket) loadScan(); }, 400); return; }
+      if (e.code === 'SCAN_BUSY') { schedule(() => { if (ticket === scanTicket) loadScan(); }, 400); return; }
       scan = { entries: [], configs: [] };
-    } finally { clearTimeout(timer); if (ticket === scanTicket) { scanning = false; scanVisible = false; } }
+    } finally { cancelScheduled(timer); if (ticket === scanTicket) { scanning = false; scanVisible = false; } }
     renderAll();
   }
   async function open({ place } = {}) {
+    const version = ++openVersion;
     status.textContent = '';
     menu.open = false; menu.picking = false;
     try {
       const r = await request('contextScopes', {}).catch(() => null);
+      if (disposed || version !== openVersion) return;
       scopes = Array.isArray(r?.places) ? r.places : [];
       if (place) {
         const known = scopes.find(p => samePath(p.path, place));
@@ -1458,12 +1518,14 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
         if (known) Object.assign(scope, { path: known.path, missing: Boolean(known.missing), parent: known.parent ?? null });
       }
       const v = await request('contextSettings', scope ? { cwd: scope.path } : {});
+      if (disposed || version !== openVersion) return;
       if (scope && !scopes.some(p => p.id === scope.id)) {
         const cur = (v?.places ?? []).find(p => p.current);
         if (cur) Object.assign(scope, { id: cur.id, path: cur.path ?? scope.path, parent: cur.parent ?? null });
       }
       applyView(v);
     } catch (e) {
+      if (disposed || version !== openVersion) return;
       view = null;
       status.textContent = t('context.loadFailed', { error: e.message });
       // 指示・Skills の表の設定ファイルが読めない（会話を断っている）ときは、ここから退避して直せる（レビュー M6。操作 context.repairDocAgents）
@@ -1490,10 +1552,7 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     renderAll();
     await Promise.all([plyInstructions.load(), loadScan({ refresh: true }), hooks.load()]);
   }
-  // どの口（画面・AI・CLI）から変えても、開いている設定のページを取り直す（web/client.mjs が settingsChanged を ply:settings-changed として渡す）
-  window.addEventListener('ply:settings-changed', e => {
-    const keys = e.detail?.keys ?? [];
-    if (!document.body.classList.contains('settings') || panel.hidden) return;
+  function settingsChanged(keys) {
     if (keys.includes('context.default')) request('contextSettings', scope && !scope.missing ? { cwd: scope.path } : {}).then(v => {
       applyView(v);
       loadScopes();
@@ -1505,27 +1564,31 @@ export function setupContext({ button: openButton, cmd, request = cmd, show, sho
     if (keys.includes('plyInstructions')) plyInstructions.load();
     // Hooks の表と、Hooks で変わる指示・Skills の表の Devin の取り込むマス（ADR 0338）
     if (keys.includes('hooks')) { hooks.reload(); reloadDocMatrix('instruction'); reloadDocMatrix('skill'); loadScopes(); }
+  }
+  const unsubscribe = subscribe(event => {
+    if (disposed || !isActive()) return;
+    if (event.type === 'settingsChanged') settingsChanged(event.keys ?? []);
+    if (event.type === 'claudeAccountsChanged' && view) { matrixPolls = 0; reloadMatrix(); }
+    if (event.type === 'mcpAuth' && (event.phase === 'done' || event.phase === 'error') && view) {
+      mcp.authEvent(event);
+      request('listPlyMcp', {}).then(list => { ply = list; renderCard('mcp'); }).catch(() => {});
+    }
   });
-  // 登録した Claude アカウントが変わったら（claude.ai のログイン・コネクターのスイッチ）、外部 MCP のアカウントの行を取り直す
-  // （web/client.mjs が claudeAccountsChanged を ply:claude-accounts-changed として渡す）
-  window.addEventListener('ply:claude-accounts-changed', () => {
-    if (!document.body.classList.contains('settings') || panel.hidden || !view) return;
-    matrixPolls = 0;
-    reloadMatrix();
-  });
-  // ログインが済んだら一覧の状態を取り直す（web/client.mjs が mcpAuth を ply:mcp-auth として渡す）
-  window.addEventListener('ply:mcp-auth', e => {
-    const ev = e.detail ?? {};
-    if (ev.phase !== 'done' && ev.phase !== 'error') return;
-    if (!document.body.classList.contains('settings') || panel.hidden) return;
-    mcp.authEvent(ev);
-    request('listPlyMcp', {}).then(list => { ply = list; renderCard('mcp'); }).catch(() => {});
-  });
-  /**
-   * 設定のプラグインのページを開く。place: フォルダーのパス（会話の右パネルの「このフォルダーの設定を開く」）、null = 全体の設定、
-   * 省くと前に選んでいた範囲のまま
-   */
-  function openPage({ place } = {}) { show(); return open({ place }); }
-  openButton.onclick = () => openPage();
-  return { openPage, refreshBrands, setScope, get scope() { return scope; }, get scanning() { return scanning; } };
+  return { open, refreshBrands, selectTab, setScope, cliOutlet,
+    get scope() { return scope; }, get scanning() { return scanning; },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      scanTicket++; matrixTicket++; docTickets.instruction++; docTickets.skill++;
+      unsubscribe();
+      document.removeEventListener('pointerdown', closeOutsideMenu, true);
+      bandObserver?.disconnect();
+      if (bandHeight) scrollBox?.style.setProperty('--cx-band-h', bandHeight);
+      else scrollBox?.style.removeProperty('--cx-band-h');
+      for (const id of timers.keys()) cancelScheduled(id);
+      for (const modal of root.querySelectorAll('dialog[open]')) modal.close?.();
+      root.remove();
+      if (cliSetup) panel.append(cliSetup);
+      panel.classList.remove('context');
+    } };
 }

@@ -3,18 +3,25 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 
 // The existing settings controllers update these stable panels and fill their contents.
-export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ input = true, notifications = true }: {
+export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ input = true, notifications = true, usage = true, browser = true, plus = true, context = true, apiKeys = true, remote = true, setup = true }: {
   input?: boolean;
   notifications?: boolean;
+  usage?: boolean;
+  browser?: boolean;
+  plus?: boolean;
+  context?: boolean;
+  apiKeys?: boolean;
+  remote?: boolean;
+  setup?: boolean;
 }) {
   return <div className="frame-existing-settings">
-    <section id="usagePanel" data-i18n-aria-label="settings.nav.usage" hidden>
+    {usage && <section id="usagePanel" data-i18n-aria-label="settings.nav.usage" hidden>
       <div className="usage-screen-head">
         <h3 data-i18n="settings.nav.usage"></h3>
         <Button className="btn" id="refreshUsage" data-i18n="settings.usage.refresh"></Button>
       </div>
       <div id="usageCards" aria-live="polite"></div>
-    </section>
+    </section>}
     {/* 委譲先の自動選択。中身は web/delegation-settings.mjs が作る */}
     <section id="delegationPanel" data-i18n-aria-label="settings.nav.delegation" hidden></section>
     {/* bot（docs/design-system.md「設定 › bot」。記憶の毎晩の整理。ページの内部名は memory のまま。中身の状態・操作は web/memory-settings.mjs。
@@ -33,8 +40,8 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ inp
       <details id="memoryLastChanges"><summary data-i18n="settings.memory.changes.title"></summary><div id="memoryChangeList" aria-live="polite"></div></details>
       <div className="mem-bots" id="memoryBots" hidden><span data-i18n="settings.memory.bots"></span><span className="mem-bot-list" id="memoryBotsList"></span></div>
     </section>
-    <section id="apiKeysPanel" data-i18n-aria-label="settings.nav.apiKeys" hidden></section>
-    <section id="setupPanel" data-i18n-aria-label="settings.nav.agents">
+    {apiKeys && <section id="apiKeysPanel" data-i18n-aria-label="settings.nav.apiKeys" hidden></section>}
+    {setup && <section id="setupPanel" data-i18n-aria-label="settings.nav.agents">
       <div id="settingsAgentSlot">
         <div id="agentControls">
           <div id="authSec" hidden></div>
@@ -43,7 +50,7 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ inp
           <p id="setupError" role="status" aria-live="polite"></p>
         </div>
       </div>
-    </section>
+    </section>}
     {/* 全般（デスクトップ版だけ。web/resident-settings.mjs）。常駐はリモートに限らずアプリ全体の動き方（ADR 0239） */}
     <section id="generalPanel" hidden data-i18n-aria-label="settings.nav.general">
       <div id="residentSettings" hidden></div>
@@ -89,7 +96,7 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ inp
     </section>
     {/* 入力（↑ の呼び出し・次のメッセージの候補）。中身は web/input-settings.mjs が作る */}
     {input && <section id="inputPanel" data-i18n-aria-label="settings.nav.input" hidden></section>}
-    <section id="contextPanel" data-i18n-aria-label="settings.nav.context" hidden>
+    {context && <section id="contextPanel" data-i18n-aria-label="settings.nav.context" hidden>
       {/* 外の AI の MCP に pleiad mcp を登録する設定のコピー。ホストの画面だけ（app.cliSetup が通ったら出す。web/cli-setup.mjs、ADR 0090）。
            web/context.mjs が中を作り直すとき、外の MCP のカードの次へ移す */}
       <section className="cx-card" id="cliSetup" aria-labelledby="cliSetupTitle" hidden>
@@ -100,7 +107,7 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ inp
           <Button className="btn btn-quiet" id="copyMcpClaude" data-i18n="settings.updates.copyMcpClaude"></Button>
         </div>
       </section>
-    </section>
+    </section>}
     <section id="autoCompactionPanel" data-i18n-aria-label="settings.nav.autoCompaction" hidden>
       <div className="auto-compaction-settings">
         {/* 会話の区切りで、要約せず記録から組み立て直す（ADR 0287。「試験的な機能」から移設。記憶ではなく全会話の設定）。入っている間は、下の放置後の自動の圧縮が止まる */}
@@ -131,7 +138,7 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ inp
       </div>
     </section>
     {/* 中身は web/browser-settings.mjs が作る */}
-    <section id="browserPanel" data-i18n-aria-label="settings.nav.browser" hidden></section>
+    {browser && <section id="browserPanel" data-i18n-aria-label="settings.nav.browser" hidden></section>}
     {/* 中身は web/computer-settings.mjs が作る */}
     <section id="computerPanel" data-i18n-aria-label="settings.nav.computer" hidden></section>
     {/* 中身は web/notify-settings.mjs が作る */}
@@ -139,8 +146,8 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ inp
     {/* 通話モード（web/voice/settings.mjs）。OpenRouter のキー・モデルと声・費用の安全弁 */}
     <section id="voicePanel" data-i18n-aria-label="settings.nav.voice" hidden></section>
     {/* 中身は web/remote.mjs が作る */}
-    <section id="remotePanel" data-i18n-aria-label="settings.nav.remote" hidden></section>
+    {remote && <section id="remotePanel" data-i18n-aria-label="settings.nav.remote" hidden></section>}
     {/* 中身は web/plus-settings.mjs が作る */}
-    <section id="plusPanel" data-i18n-aria-label="settings.nav.plus" hidden></section>
+    {plus && <section id="plusPanel" data-i18n-aria-label="settings.nav.plus" hidden></section>}
   </div>;
 });

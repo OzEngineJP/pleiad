@@ -165,7 +165,12 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
       gate = gateKind({ status, report, remote: Boolean(globalThis.window?.plyRemote) });
       if (gate === 'first') {
         try { await operations.markOnboardingSeen(); status.seen = true; }
-        catch (e) { $('setupError').textContent = t('onboarding.seenFailed', { error: e.message }); }
+        catch (e) {
+          const message = t('onboarding.seenFailed', { error: e.message });
+          const setupError = $('setupError');
+          if (setupError) setupError.textContent = message;
+          else error(message);
+        }
       }
       // 起動時の判定が済んだ印（見た目には使わない。実画面の試験が、判定の前に状態を変えないよう待つ）
       document.documentElement.dataset.agentGate = gate ?? 'off';
@@ -195,7 +200,7 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
   if (!ownsSettingBody('input')) $('inputTab').onclick = () => page('input');
   $('autoCompactionTab').onclick = () => page('autoCompaction');
   $('memoryTab').onclick = () => page('memory');
-  $('browserTab').onclick = () => page('browser');
+  if (!ownsSettingBody('browser')) $('browserTab').onclick = () => page('browser');
   $('computerTab').onclick = () => page('computer');
   $('backToChat').onclick = () => close();
   // Esc でも会話へ戻る。重なった dialog と、combo・メニューが既に受け取った Esc は横取りしない
@@ -204,7 +209,7 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
     if (document.querySelector('dialog[open]')) return;
     close();
   });
-  $('refreshAgents').onclick = async () => {
+  if (!ownsSettingBody('setup')) $('refreshAgents').onclick = async () => {
     $('refreshAgents').disabled = true; $('setupError').textContent = '';
     try { await refreshAuth(); }
     catch (e) { $('setupError').textContent = e.message; }

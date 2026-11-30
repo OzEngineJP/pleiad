@@ -29,7 +29,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-const migratedDesktopPages = new Set(['input', 'notify']);
+const migratedDesktopPages = new Set(['input', 'notify', 'usage', 'browser', 'plus', 'context', 'apiKeys', 'remote', 'setup']);
 
 function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, legacyNativeTabs }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
@@ -142,8 +142,8 @@ function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, l
         const legacy = legacyNativeTabs && !frameSettings.includes(id) && !(migratedDesktopPages.has(id) && extension?.loadBody);
         return <Button key={id} id={button} aria-controls={panel}
           aria-pressed={route.path[0] === id && ['settings', 'account'].includes(route.area)}
-          hidden={plusHidden || (extension?.requiresPlus && !plus.connected)
-            || (extension?.visible === false) || (hostControlled && (legacyNativeTabs || !extension))} className={matches(label) ? undefined : 'setting-mismatch'}
+          hidden={plusHidden || (id === 'plus' && extension?.loadBody && !plus.available) || (extension?.requiresPlus && !plus.connected)
+            || (extension?.visible === false) || (hostControlled && (legacy || !extension))} className={matches(label) ? undefined : 'setting-mismatch'}
           onClick={legacy ? undefined : () => onNavigate({ area: accountSettings.has(id) ? 'account' : 'settings', path: [id] })}>
           <SettingsIcon name={id} />{label}
         </Button>;
@@ -161,7 +161,8 @@ function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, l
 
 function SettingsPanels({ route, settings, plus, translate: t, onNavigate, onExternal, onListChange, narrow, legacyNativeTabs }: AppFrameProps) {
   const id = route.path[0];
-  const available = (!plusSettings.has(id) || plus.connected) && (id !== 'operator' || plus.operator);
+  const available = (!plusSettings.has(id) || plus.connected) && (id !== 'operator' || plus.operator)
+    && (id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody));
   const active = available && ['settings', 'account'].includes(route.area) ? id : '';
   const entry = settings.find(setting => setting.id === active);
   const allowed = entry?.visible !== false && (!entry?.requiresPlus || plus.connected);
@@ -251,6 +252,13 @@ export function AppFrame(props: AppFrameProps) {
     {createPortal(<>
       <SettingsPanels {...props} settings={settings} />
       {props.legacyNativeTabs && <ExistingSettingsPanels
+        apiKeys={!settings.some(entry => entry.id === 'apiKeys' && entry.loadBody)}
+        browser={!settings.some(entry => entry.id === 'browser' && entry.loadBody)}
+        context={!settings.some(entry => entry.id === 'context' && entry.loadBody)}
+        plus={!settings.some(entry => entry.id === 'plus' && entry.loadBody)}
+        remote={!settings.some(entry => entry.id === 'remote' && entry.loadBody)}
+        setup={!settings.some(entry => entry.id === 'setup' && entry.loadBody)}
+        usage={!settings.some(entry => entry.id === 'usage' && entry.loadBody)}
         input={!settings.some(entry => entry.id === 'input' && entry.loadBody)}
         notifications={!settings.some(entry => entry.id === 'notify' && entry.loadBody)} />}
     </>, outlets.settingsBody)}

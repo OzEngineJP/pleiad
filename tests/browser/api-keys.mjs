@@ -55,12 +55,17 @@ try {
     const ctx = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: scheme, locale: 'ja-JP' });
     const page = await ctx.newPage();
     await page.goto(url, { waitUntil: 'load' });
-    await page.waitForTimeout(1500);
-    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-    await page.evaluate(() => document.getElementById('settings')?.click());
+    await openSettings(page);
     return { ctx, page };
   }
-  const tab = async (page, id) => { await page.evaluate(x => document.getElementById(x)?.click(), id); await page.waitForTimeout(500); };
+  async function openSettings(page) {
+    await page.waitForSelector('html[data-agent-gate]', { state: 'attached' });
+    const gear = page.locator('#onboardingDialog[open] #onboardingGear');
+    if (await gear.isVisible()) await gear.click();
+    else await page.locator('#settings').click();
+    await page.locator('#settingsView').waitFor({ state: 'visible' });
+  }
+  const tab = async (page, id) => { await page.locator('#' + id).click(); await page.waitForTimeout(500); };
   const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `api-keys-${name}.png`) }); };
   const text = (page, sel) => page.locator(sel).innerText();
 
@@ -82,9 +87,7 @@ try {
   check((await text(page, `${panel} .ak-result`)).includes('すべてつながりました'), 'まとめた後は使っている所を確かめ直して、結果を並べる');
   await shot(page, 'merged');
   await page.reload({ waitUntil: 'load' });
-  await page.waitForTimeout(1200);
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.evaluate(() => document.getElementById('settings')?.click());
+  await openSettings(page);
   await tab(page, 'apiKeysTab');
   check(!(await text(page, panel)).includes('キーが 2 つあります'), '案内は二度と出ない（再読み込みしても）');
 

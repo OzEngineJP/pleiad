@@ -24,7 +24,6 @@ const PROVIDER_CHOICES = ['openrouter', 'openai', 'anthropic', 'custom'];
 const KINDS = ['api', 'login', 'secret', 'var'];
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const wait = ms => new Promise(r => setTimeout(r, reduced() ? 0 : ms));
 const when = iso => fmt.dateTime(iso, { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 let counter = 0;
 const uid = prefix => `${prefix}${++counter}`;
@@ -38,13 +37,39 @@ const sameScope = (a, b) => JSON.stringify(a ?? 'all') === JSON.stringify(b ?? '
  * @param {() => string[]} [o.recentFolders]  最近の会話のフォルダー（渡す場所の候補）
  */
 export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints = () => {}, recentFolders = () => [] }) {
-  const $ = id => document.getElementById(id);
-  const root = $('apiKeysPanel');
-  const tab = $('apiKeysTab');
+  const root = document.getElementById('apiKeysPanel');
+  const tab = document.getElementById('apiKeysTab');
   if (!root || !tab) return { event() {}, load() {} };
+  const controller = mountApiKeysSettings({ root, request, openEndpoints, recentFolders });
+  tab.onclick = () => { page('apiKeys'); controller.load(); };
+  return controller;
+}
+
+/** @param {{
+ * root: HTMLElement,
+ * request: ReturnType<typeof import('./transport.mjs').createTransport>['request'],
+ * openEndpoints?: (agent: string) => void,
+ * recentFolders?: () => string[],
+ * includeLead?: boolean,
+ * }} options */
+export function mountApiKeysSettings({ root, request: send, openEndpoints = () => {}, recentFolders = () => [], includeLead = true }) {
+  let disposed = false;
+  const scopeMenus = new Set();
+  const waits = new Map();
+  const request = async (command, args) => {
+    if (disposed) throw new DOMException('API keys page closed', 'AbortError');
+    const result = await send(command, args);
+    if (disposed) throw new DOMException('API keys page closed', 'AbortError');
+    return result;
+  };
+  const wait = ms => new Promise(resolve => {
+    const timer = setTimeout(() => { waits.delete(timer); resolve(); }, reduced() ? 0 : ms);
+    waits.set(timer, resolve);
+  });
   const invoke = (op, args = {}) => request('invoke', { op, args });
 
   let data = null, sec = null, loadError = '';
+  let loadVersion = 0;
   const ui = { adding: null, editing: null, deleting: '', importing: null, result: null, merge: null, expanded: new Set(), checking: new Set(), message: '', shown: new Set(), focus: null };
   let pending = [];
 
@@ -55,10 +80,16 @@ export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints =
   const fail = e => { say(t('apiKeys.failed', { error: e?.message ?? String(e) })); };
 
   async function load() {
+    const version = ++loadVersion;
     try {
-      [data, sec] = await Promise.all([apiKeyList(request), invoke('secrets.list').catch(e => ({ items: [], keyUses: {}, broken: false, error: e?.message ?? String(e) }))]);
+      const result = await Promise.all([apiKeyList(request), invoke('secrets.list').catch(e => ({ items: [], keyUses: {}, broken: false, error: e?.message ?? String(e) }))]);
+      if (disposed || version !== loadVersion) return;
+      [data, sec] = result;
       loadError = '';
-    } catch (e) { loadError = e?.message ?? String(e); }
+    } catch (e) {
+      if (disposed || version !== loadVersion) return;
+      loadError = e?.message ?? String(e);
+    }
     paint();
   }
 
@@ -131,6 +162,7 @@ export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints =
       if (!pop) return;
       pop.remove(); pop = null; btn.setAttribute('aria-expanded', 'false');
       document.removeEventListener('pointerdown', onDoc, true);
+      scopeMenus.delete(close);
       if (refocus) btn.focus();
     }
     const pick = scope => { close(false); btn.focus(); onChange(scope); };
@@ -152,6 +184,7 @@ export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints =
         if (window.plyDesktop?.chooseFolder) {
           const picked = await window.plyDesktop.chooseFolder().catch(() => null);
           const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
+          if (disposed) return;
           if (chosen) onChange({ folders: [chosen] }); else btn.focus();
           return;
         }
@@ -166,6 +199,7 @@ export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints =
       wrap.append(pop);
       btn.setAttribute('aria-expanded', 'true');
       document.addEventListener('pointerdown', onDoc, true);
+      scopeMenus.add(close);
       (opts.find(x => x.classList.contains('on')) ?? opts[0]).focus();
       pop.onkeydown = e => {
         const i = opts.indexOf(document.activeElement);
@@ -831,18 +865,17 @@ export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints =
   const lead = () => el('p', 'ak-lead', t('secrets.lead'));
 
   function paint() {
+    if (disposed) return;
     const restore = keepFocus(root, ui.focus);
     ui.focus = null;
     pending = [];
     const seen = new Set();
-    const out = [];
+    const out = includeLead ? [lead()] : [];
     if (!data) {
-      out.push(lead());
       if (loadError) out.push(el('p', 'mp-state mp-warn', t('apiKeys.loadFailed', { error: loadError })));
       root.replaceChildren(...out);
       return;
     }
-    out.push(lead());
     const panel = el('div', 'mp-panel ak-panel');
     const deferred = data.migration?.state === 'deferred';
     if (deferred) {
@@ -902,10 +935,19 @@ export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints =
     restore();
   }
 
-  tab.onclick = () => { page('apiKeys'); load(); };
   return {
     /** apiKeysChanged・secretsChanged が届いたとき。開いているときだけ取り直す（編集の途中は描き直さない） */
-    event(ev) { if (!root.hidden && ['apiKeysChanged', 'secretsChanged'].includes(ev?.type) && !ui.editing && !ui.adding && !ui.importing) load(); },
+    event(ev) { if (!disposed && !root.hidden && ['apiKeysChanged', 'secretsChanged'].includes(ev?.type) && !ui.editing && !ui.adding && !ui.importing) load(); },
     load,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const close of scopeMenus) close(false);
+      for (const [timer, resolve] of waits) { clearTimeout(timer); resolve(); }
+      waits.clear();
+      data = sec = null;
+      ui.adding = ui.editing = ui.importing = null;
+      root.replaceChildren();
+    },
   };
 }

@@ -35,7 +35,8 @@ const plus = () => {
 // i18n-dynamic: context.ply.targetOpt.
 // scope(): 設定 › プラグインの今の範囲（ADR 0348）。null = 全体の設定。Pleiad の指示はすべての場所に共通なので、
 // フォルダーの範囲では見るだけ（足すボタン・スイッチ・並べ替えを止め、見出しの右は量だけ）
-export function createPlyInstructions({ cmd, request = cmd, work, saved, openDelegation, opened, showMenu, onCount, scope = () => null }) {
+export function createPlyInstructions({ cmd, request = cmd, work, saved, openDelegation, opened, showMenu, onCount, scope = () => null,
+  dialogParent = document.body, schedule = setTimeout, cancelScheduled = clearTimeout }) {
   const root = el('div', 'cx-block cx-ply');
   // フォルダーの範囲では、行を開く以外の操作を受け付けない（スイッチ・エージェント・並べ替え・メニュー）
   root.addEventListener('click', e => {
@@ -261,8 +262,8 @@ export function createPlyInstructions({ cmd, request = cmd, work, saved, openDel
         const del = button(t('context.ply.delete'), 'btn');
         let armed = null;
         del.onclick = () => {
-          if (!armed) { del.textContent = t('context.ply.deleteConfirm'); armed = setTimeout(() => { armed = null; del.textContent = t('context.ply.delete'); }, 3000); return; }
-          clearTimeout(armed);
+          if (!armed) { del.textContent = t('context.ply.deleteConfirm'); armed = schedule(() => { armed = null; del.textContent = t('context.ply.delete'); }, 3000); return; }
+          cancelScheduled(armed);
           opened.delete(key(item.id));
           work(() => change({ action: 'delete', id: item.id }, 'add'));
         };
@@ -348,7 +349,7 @@ export function createPlyInstructions({ cmd, request = cmd, work, saved, openDel
       dialog.remove();
       (returnTo?.isConnected ? returnTo : item ? root.querySelector(`.cx-row[data-id="${item.id}"] .cx-open`) : root.querySelector('.cx-add'))?.focus();
     });
-    document.body.append(dialog);
+    dialogParent.append(dialog);
     paint(); paintCount();
     dialog.showModal();
     (item ? head : name).focus();

@@ -97,26 +97,24 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   const busy = new Set();
   let pollTimer = null;
 
-  if (bridge) {
-    bridge.onChange(data => {
-      if (Array.isArray(data)) {
-        hosts = data;
-      } else if (data && typeof data === 'object') {
-        if (Array.isArray(data.hosts)) hosts = data.hosts;
-        if (data.plus) plus = { ...plus, ...data.plus };
+  const stopChange = bridge?.onChange(data => {
+    if (Array.isArray(data)) {
+      hosts = data;
+    } else if (data && typeof data === 'object') {
+      if (Array.isArray(data.hosts)) hosts = data.hosts;
+      if (data.plus) plus = { ...plus, ...data.plus };
+    }
+    if (wz && wz.step === 2 && wz.method === 'plus') {
+      const currentPlusHosts = plus?.hosts || [];
+      const newOnline = currentPlusHosts.find(h => !wz.initialHostIds.has(h.hostId) && h.online === true);
+      if (newOnline && (!wz.foundHost || wz.foundHost.hostId !== newOnline.hostId)) {
+        wz.foundHost = newOnline;
+        paintWizard();
       }
-      if (wz && wz.step === 2 && wz.method === 'plus') {
-        const currentPlusHosts = plus?.hosts || [];
-        const newOnline = currentPlusHosts.find(h => !wz.initialHostIds.has(h.hostId) && h.online === true);
-        if (newOnline && (!wz.foundHost || wz.foundHost.hostId !== newOnline.hostId)) {
-          wz.foundHost = newOnline;
-          paintWizard();
-        }
-      }
-      onChange();
-    });
-    bridge.onCode(code => { if (wz?.pairing || wz?.admitting) { wz.code = code; paintWizard(); } });
-  }
+    }
+    onChange();
+  });
+  const stopCode = bridge?.onCode(code => { if (wz?.pairing || wz?.admitting) { wz.code = code; paintWizard(); } });
 
   function init() {
     if (!bridge) return Promise.resolve();
@@ -388,7 +386,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
 
   // ---- ＋ の流れ（ほかの PC へ: PC を追加）
   let wz = null;
-  const wizard = createWizard({ id: 'remoteAddHost', onCancel: () => cancelWizard() });
+  let wizard = null;
 
   /** 一覧の Plus の PC から直に: 確認コードを出して相手の PC の承認を待ち、許可されたら窓を開く */
   function startPlusPair(h) {
@@ -423,7 +421,8 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   }
 
   function paintWizard() {
-    if (!wz) { wizard.close(); return; }
+    if (!wz) { wizard?.close(); return; }
+    wizard ??= createWizard({ id: 'remoteAddHost', onCancel: () => cancelWizard() });
     const o = { title: t('settings.remote.addHost'), step: wz.step, back: () => back() };
 
     if (wz.step === 0) {
@@ -616,10 +615,19 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     paintWizard();
   }
 
+  function detach() {
+    stopPolling();
+    cancelWizard();
+    wizard?.dialog.remove();
+    wizard = null;
+  }
+
   return {
     available: Boolean(bridge),
     sig, build, refresh, openAdd,
     startPolling, stopPolling,
+    detach,
+    dispose() { detach(); stopChange?.(); stopCode?.(); },
     onOpen: fn => bridge?.onOpen?.(fn),
     get inDetail() { return Boolean(detailId); },
   };

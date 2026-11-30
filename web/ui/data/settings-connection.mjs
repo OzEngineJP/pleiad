@@ -6,7 +6,7 @@ import { createSettingsOperations } from '../../settings-operations.mjs';
 const eventTypes = new Set([
   'auth', 'claudeLogin', 'claudeSdk', 'compatEndpointsChanged', 'apiKeysChanged', 'secretsChanged',
   'agentAccountsChanged', 'claudeAccountsChanged', 'plusStatus', 'plusSyncStatus', 'mcpAuth',
-  'remoteStatus', 'remotePairing', 'notifyStatus', 'prefs',
+  'remoteStatus', 'remotePairing', 'notifyStatus', 'prefs', 'settingsChanged',
 ]);
 
 /**

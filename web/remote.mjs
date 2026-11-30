@@ -179,9 +179,16 @@ export const initialRemoteMethod = plusStatus => (plusStatus?.account?.status ==
  * @param open 設定を開く（onboarding.open）。ジャンプリストから ほかの PC へ を開くとき
  */
 export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
+  const controls = createRemoteSettings({ request, page, open });
+  controls.attach(document.getElementById('remotePanel'));
+  document.getElementById('remoteTab').onclick = () => { page('remote'); controls.refresh(); };
+  return controls;
+}
+
+/** @param {{ request: ReturnType<typeof import('./transport.mjs').createTransport>['request'], page?: (page: string) => void, open?: (page: string) => void, watchHostOpen?: boolean }} options */
+export function createRemoteSettings({ request, page = () => {}, open = () => {}, watchHostOpen = true }) {
   const connection = createSettingsOperations(request);
-  const $ = id => document.getElementById(id);
-  const root = $('remotePanel');
+  let root = null, disposed = false;
   /** 最後に届いた RemoteStatus */
   let status = null;
   let plusStatus = null;
@@ -204,12 +211,12 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
     account: () => hostScreen && plusStatus?.signedIn ? plusStatus.uid ?? plusStatus.account?.email : null,
   });
   const hosts = setupRemoteHosts({ onChange: () => paint(), request, page, pcWorkspaces });
-  hosts.onOpen?.(() => { tab = 'other'; detailId = ''; open('remote'); hosts.startPolling?.(); refresh(); });
 
   // ---- 描く
   function paint() {
+    if (disposed) return;
     const sig = JSON.stringify([tab, detailId, revokedKey, confirming, busy, message, reviewMode, hostScreen, Boolean(editing), removingRelay, statusSig(), pcWorkspaces.sig(), tab ==='other' ? hosts.sig() : '']);
-    paintInto(root, sig, () => {
+    if (root) paintInto(root, sig, () => {
       if (tab === 'other' && hosts.available) {
         const view = hosts.build();
         return hosts.inDetail ? view : [tabRow(), ...view];
@@ -410,7 +417,7 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
       buttons.append(keep, yes);
       ask.append(buttons);
       out.push(ask);
-      queueMicrotask(() => { if (!root.contains(document.activeElement)) keep.focus(); });
+      queueMicrotask(() => { if (root && !root.contains(document.activeElement)) keep.focus(); });
     } else {
       const revokeButton = button(t('settings.remote.detail.revoke'), () => { confirming = true; paint(); }, 'btn btn-quiet');
       revokeButton.dataset.fk = 'revoke';
@@ -450,7 +457,7 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
    *       offerEnd: null | 'connecting' | 'expired' | 'cancelled', request, ended, doneName }
    */
   let wz = null, tick = null;
-  const wizard = createWizard({ id: 'remoteAddDevice', onCancel: () => cancelWizard(), steps: ['install', 'method', 'connect'] });
+  let wizard = null;
 
   function openWizard() {
     const inputs = relayInputs();
@@ -541,7 +548,7 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
     const acts = el('div', 'rm-acts');
     acts.append(keep, yes);
     box.append(acts);
-    queueMicrotask(() => { if (!root.contains(document.activeElement)) keep.focus(); });
+    queueMicrotask(() => { if (root && !root.contains(document.activeElement)) keep.focus(); });
     return box;
   }
   /** 画面から消せる中継の設定（環境変数ではなく保存した URL か登録用の秘密）があるか */
@@ -561,7 +568,8 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
   const relayReady = () => Boolean((wz.inputs.relayUrl.value.trim() || status?.relayUrl) && (wz.inputs.secret.value.trim() || status?.hasEnrollSecret));
 
   function paintWizard() {
-    if (!wz) { wizard.close(); stopTick(); return; }
+    if (!wz) { wizard?.close(); stopTick(); return; }
+    wizard ??= createWizard({ id: 'remoteAddDevice', onCancel: () => cancelWizard(), steps: ['install', 'method', 'connect'] });
     const connected = status?.enabled === true && status.connection?.state === 'connected';
     if (wz.method === 'own' && wz.step === 2 && connected && !wz.offer && !wz.offerEnd && !wz.request && !wz.ended && !wz.starting && !wz.error && !wz.doneName) startOffer();
     const o = { title: t('settings.remote.addDevice'), step: wz.step, back: () => back() };
@@ -628,13 +636,13 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
   }
 
   async function startPlusConnect() {
-    wz.busy = true; wz.error = ''; paintWizard();
+    const wizard = wz;
+    wizard.busy = true; wizard.error = ''; paintWizard();
     try {
       status = await request('setRemoteSettings', { enabled: true, plusConnect: true });
-      if (!wz) return;
-      wz.step = 2;
-    } catch (e) { if (wz) wz.error = e.message; }
-    if (wz) wz.busy = false;
+      if (wz === wizard) wizard.step = 2;
+    } catch (e) { if (wz === wizard) wizard.error = e.message; }
+    wizard.busy = false;
     paint();
   }
 
@@ -866,13 +874,14 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
   async function run(fn) {
     if (busy) return;
     // 操作の間は押したスイッチも disabled になってフォーカスが外れる。終わったら同じものへ戻す（キーボードで続けて操作できるように）
-    const fk = root.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
+    const panel = root;
+    const fk = panel?.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
     busy = true; message = ''; paint();
     try { await fn(); }
     catch (e) { message = e.message; }
     finally {
       busy = false; paint();
-      if (fk && !root.contains(document.activeElement)) root.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
+      if (fk && root === panel && !panel.contains(document.activeElement)) panel.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
     }
   }
   function toggle() {
@@ -925,9 +934,45 @@ export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
     }
   }
 
-  $('remoteTab').onclick = () => { page('remote'); refresh(); };
-  paint();
+  function detach() {
+    if (!root) return;
+    root.replaceChildren();
+    delete root.dataset.sig;
+    root = null;
+    editing = null;
+    removingRelay = false;
+    confirming = false;
+    cancelWizard();
+    hosts.detach();
+    wizard?.dialog.remove();
+    wizard = null;
+  }
+  function openOther() {
+    if (disposed) return;
+    tab = 'other'; detailId = '';
+    open('remote');
+    if (root) hosts.startPolling();
+    void refresh();
+  }
+  const stopOpen = watchHostOpen ? hosts.onOpen(openOther) : undefined;
   return {
+    openOther,
+    /** @param {HTMLElement} panel */
+    attach(panel) {
+      detach();
+      if (disposed) return () => {};
+      root = panel;
+      if (tab === 'other') hosts.startPolling();
+      paint();
+      return () => { if (root === panel) detach(); };
+    },
+    dispose() {
+      disposed = true;
+      detach();
+      hosts.dispose();
+      stopOpen?.();
+      dialog.remove();
+    },
     refresh, event, get status() { return status; },
     setReviewMode(on) { reviewMode = on === true; paint(); },
     setHostScreen(on) { hostScreen = on === true; paint(); },
