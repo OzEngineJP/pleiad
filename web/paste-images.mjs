@@ -54,7 +54,10 @@ function announce(text) {
  * @param {(u: object) => void} h.dropped 札が外れた。一覧から外して描き直す
  * @param {() => void} [h.registered] 1 回の貼り付けの分を一覧に入れ終えた（入口の件数を描き直す）
  */
+import { createAttachmentOperations } from './attachment-operations.mjs';
+
 export function createPasteImages(h) {
+  const operations = h.operations ?? createAttachmentOperations(h.cmd);
   let active = 0;
   const waiting = [];
   let fileChain = Promise.resolve();
@@ -81,7 +84,7 @@ export function createPasteImages(h) {
     u.gone = true;
     const i = waiting.findIndex((job) => job.u === u);
     if (i >= 0) waiting.splice(i, 1)[0].skip();
-    if (u.import) h.cmd('attachImportCancel', { importId: u.id }).catch(() => {});
+    if (u.import) operations.cancelImageImport(u.id).catch(() => {});
     h.editor().forgetPending(u.id).then(() => h.dropped(u));
   }
 
@@ -89,7 +92,7 @@ export function createPasteImages(h) {
     if (u.cancelled || u.gone) return settle(batch, false);   // 待っている間にやめられた
     let r = null;
     try {
-      r = await h.cmd('attachImport', { url: u.import.url, sessionId: h.bucketOf(u) ?? null, name: u.name, importId: u.id });
+      r = await operations.importImage({ url: u.import.url, sessionId: h.bucketOf(u) ?? null, name: u.name, importId: u.id });
     } catch { /* 取れなかった。理由は出さない */ }
     if (u.cancelled || u.gone) return settle(batch, false);
     if (!r?.path) { await vanish(u); return settle(batch, false); }
