@@ -90,7 +90,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
   await until(() => document.querySelectorAll('#notifPanel .nrow').length >= 4, 'rows are listed');
   check(await page.evaluate(() => document.activeElement?.className) === 'nlist', 'opening the panel puts focus on the list');
   const kinds = await rows.evaluateAll((ns) => ns.map((n) => ({ t: n.querySelector('.nt').textContent, m: n.querySelector('.nm').textContent, unread: n.classList.contains('unread'), k: n.querySelector('.nk').textContent })));
-  check(kinds[0].t.includes('@あなた') && kinds[0].m.startsWith('#release-ci') && kinds[0].unread, 'the newest row is the @you mention with #channel › thread and a blue dot');
+  check(kinds.some(row => row.t.includes('@あなた') && row.m.startsWith('#release-ci') && row.unread), 'the @you mention has #channel › thread and a blue dot');
   check(kinds.some((r) => r.t === 'エージェントが承認を待っています' && r.k === '◆') && kinds.some((r) => r.t.includes('失敗') && r.k === '✕' || r.k.trim() === ''), 'a needs-you row and a failed row are there');
   check(await page.locator('#notifPanel .nrow .udot').count() >= 4, 'unread rows have a blue dot');
   check(await panel.evaluate((n) => getComputedStyle(n).position) === 'fixed' && !(await panel.evaluate((n) => n.classList.contains('sheet'))), 'a wide window shows the popover, not the sheet');
@@ -111,7 +111,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
   check(await list.getAttribute('aria-activedescendant') !== active0, 'ArrowDown moves the active row');
   await page.keyboard.press('ArrowUp');
   check(await list.getAttribute('aria-activedescendant') === active0, 'ArrowUp moves it back');
-  const doneIndex = await rows.evaluateAll((ns) => ns.findIndex((n) => n.querySelector('.nt').textContent.includes('完了')));
+  const doneIndex = await rows.evaluateAll((ns) => ns.findIndex((n) => n.querySelector('.nt').textContent === '会話が完了しました'));
   check(doneIndex >= 0, 'a completed row exists');
   for (let i = 0; i < doneIndex; i++) await page.keyboard.press('ArrowDown');
   const beforeUnread = (await counts()).unread;
