@@ -91,8 +91,10 @@ try {
     assert.equal(await page.locator('#pagesList').isVisible(), true);
     assert.equal(await page.locator('#groups').isVisible(), false);
     await page.goBack();
+    await page.locator('#faceChannels[aria-selected=true]').waitFor();
     assert.equal(await selected(page), 'channels');
     await page.goForward();
+    await page.locator('#facePages[aria-selected=true]').waitFor();
     assert.equal(await selected(page), 'pages');
 
     await page.evaluate(async () => {
