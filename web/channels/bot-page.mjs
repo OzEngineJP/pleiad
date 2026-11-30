@@ -25,7 +25,7 @@ import { backendLogo } from '../side.mjs';
 import { panel, renderMode, folderBrowser, isDanger, resolvedModel, connShown } from '../composer-controls.mjs';
 import { compatModelLabel } from '../compat-models.mjs';
 import { createMemoryList } from './memory-list.mjs';
-import { botIcon, BOT_COLOR_COUNT } from './bot-icon.mjs';
+import { botIcon } from './bot-icon.mjs';
 import { foldRow } from './fold-row.mjs';
 import * as M from './bot-model.mjs';
 
@@ -49,24 +49,6 @@ const show = (node, on) => { node.hidden = !on; };
 // 8 色の名前（作る順: 青 → 橙 → 緑 → 桃 → 紫 → 黄 → 青緑 → 赤。ADR 0362）
 // i18n-dynamic: channels:bot.color.
 const COLOR_NAMES = ['blue', 'orange', 'green', 'pink', 'purple', 'yellow', 'teal', 'red'].map((k) => `channels:bot.color.${k}`);
-/** 8 色の見本（作る 3 段の 2 段目と、bot のページの顔の面で同じもの）。押した色を onPick に渡す */
-function swatches(current, onPick) {
-  const box = el('div', 'bp-swatches');
-  box.setAttribute('role', 'group');
-  box.setAttribute('aria-label', t('channels:bot.color.title'));
-  for (let c = 1; c <= BOT_COLOR_COUNT; c++) {
-    const b = el('button', 'bp-swatch');
-    b.type = 'button';
-    b.dataset.color = String(c);
-    b.title = t(COLOR_NAMES[c - 1]);
-    b.setAttribute('aria-label', b.title);
-    b.setAttribute('aria-pressed', String(c === current));
-    b.append(botIcon({ color: c }, 'bp-swatch-face', 32));
-    b.onclick = () => onPick(c);
-    box.append(b);
-  }
-  return box;
-}
 
 export function createBotPage(host) {
   const body = document.getElementById('channelsBody');
@@ -109,12 +91,6 @@ export function createBotPage(host) {
   badge.setAttribute('aria-hidden', 'true');
   badge.append(glyph(PENCIL));
   av.append(avatar, badge);
-  // 顔を押すと 8 色の面（題「アイコン」。選ぶとすぐ bots.update の color）
-  const colorPop = el('div', 'pop cpop bp-color-pop');
-  colorPop.id = 'botColorPop';
-  colorPop.setAttribute('role', 'dialog');
-  colorPop.setAttribute('aria-label', t('channels:bot.iconTitle'));
-  colorPop.hidden = true;
   const { nameSlot, nameIn, persona, personaBlock } = host.createBotIdentity({
     name: t('channels:bot.nameLabel'), namePlaceholder: t('channels:bot.namePlaceholder'),
     persona: t('channels:bot.persona.label'), personaPlaceholder: t('channels:bot.persona.placeholder'),
@@ -159,7 +135,7 @@ export function createBotPage(host) {
   // 作る 3 段（名前 → 色 → 人格）。右の面の中ほどに置く。段は点で示す（ADR 0362）
   const ob = el('div', 'bp-ob');
   ob.hidden = true;
-  const renderOnboarding = host.createBotOnboarding(ob);
+  const { render: renderOnboarding, showColors } = host.createBotOnboarding(ob);
 
   const err = el('p', 'bp-err');
   err.setAttribute('role', 'alert');
@@ -300,7 +276,7 @@ export function createBotPage(host) {
   right.append(foldBlk, memBlk);
   const grid = el('div', 'bp-grid');
   grid.append(left, right);
-  root.append(head, ob, err, connWarn, notice, grid, modePop, addPop, colorPop);
+  root.append(head, ob, err, connWarn, notice, grid, modePop, addPop);
   body.append(root);
 
   // ---------------------------------------------------------------- 浮く面（入力欄と同じ。チップは画面の途中にあるので、広い方（なるべく下）に置き直す）
@@ -322,10 +298,30 @@ export function createBotPage(host) {
   };
   const modePanel = place(panel(modeChip, modePop, { width: 360, align: 'right', render: paintModePop }));
   const addPanel = place(panel(addBtn, addPop, { width: 360, render: renderAddPop, when: () => !unlimited(), onHide: () => { addPop.replaceChildren(); } }));
-  const colorPanel = place(panel(av, colorPop, { width: 212, initialFocus: '[aria-pressed="true"]', render: () => {
-    colorPop.replaceChildren(el('h4', 'bp-color-t', t('channels:bot.iconTitle')), swatches(S.bot?.color, (c) => { colorPanel.hide(); if (c !== S.bot?.color) update({ color: c }); }));
-  } }));
-  const closePanels = () => { modePanel.hide(false); addPanel.hide(false); colorPanel.hide(false); };
+  const closeColors = () => {
+    if (av.getAttribute('aria-expanded') !== 'true') return;
+    av.setAttribute('aria-expanded', 'false');
+    showColors(null);
+  };
+  const closePanels = () => { modePanel.hide(false); addPanel.hide(false); closeColors(); };
+  av.setAttribute('aria-expanded', 'false');
+  const toggleColors = () => {
+    if (!S.bot) return;
+    if (av.getAttribute('aria-expanded') === 'true') { closeColors(); return; }
+    closePanels();
+    av.setAttribute('aria-expanded', 'true');
+    showColors({ current: S.bot.color, opener: av, close: closeColors,
+      title: t('channels:bot.iconTitle'), colors: COLOR_NAMES.map(key => t(key)),
+      icon: (slot, color, className, size) => slot.replaceChildren(botIcon({ color }, className, size)),
+      pick(color) { closeColors(); if (color !== S.bot?.color) void update({ color }); },
+    });
+  };
+  av.onclick = toggleColors;
+  av.onkeydown = event => {
+    if (isComposingKey(event) || !['ArrowDown', 'ArrowUp'].includes(event.key) || av.getAttribute('aria-expanded') === 'true') return;
+    event.preventDefault();
+    toggleColors();
+  };
 
   let routingData = null;
   let routingSerial = 0;

@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { isComposingKey } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { Input, Textarea } from '../components/Input';
+import { Popover } from '../components/Popover';
 
 type Draft = { step: number; name: string; color: number; persona: string };
 type Screen = {
@@ -22,6 +23,34 @@ function BotFace({ color, className, icon }: Pick<Screen, 'icon'> & { color: num
     icon(ref.current!, color, className, 32);
   }, [color, className, icon]);
   return <span ref={ref} />;
+}
+
+type Swatches = Pick<Screen, 'icon' | 'pick'> & {
+  current: number; title: string; colors: string[]; selected?: Ref<HTMLButtonElement>;
+};
+
+function BotColors({ current, title, colors, icon, pick, selected }: Swatches) {
+  return <div className="bp-swatches" role="group" aria-label={title}>
+    {colors.map((label, index) => <Button key={label} className="bp-swatch" data-color={index + 1}
+      ref={index + 1 === current ? selected : undefined} title={label} aria-label={label}
+      aria-pressed={index + 1 === current} onClick={() => pick(index + 1)}>
+      <BotFace color={index + 1} icon={icon} className="bp-swatch-face" />
+    </Button>)}
+  </div>;
+}
+
+type ColorPicker = Omit<Swatches, 'selected'> & { opener: HTMLButtonElement; close: () => void };
+
+function BotColorPicker({ opener, close, ...swatches }: ColorPicker) {
+  const selected = useRef<HTMLButtonElement>(null);
+  const bounds = opener.getBoundingClientRect();
+  return <Popover label={swatches.title} className="pop cpop bp-color-pop" opener={opener}
+    anchor={{ x: bounds.left, y: bounds.bottom + 6 }} initialFocus={selected} onClose={close}>
+    <div id="botColorPop">
+      <h4 className="bp-color-t">{swatches.title}</h4>
+      <BotColors {...swatches} selected={selected} />
+    </div>
+  </Popover>;
 }
 
 function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pick }: Screen) {
@@ -49,13 +78,8 @@ function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pi
           }} />
       </> : draft.step === 2 ? <>
         <span className="bp-ob-l">{labels.color}</span>
-        <div className="bp-swatches" role="group" aria-label={labels.color}>
-          {labels.colors.map((label, index) => <Button key={label} className="bp-swatch" data-color={index + 1}
-            ref={node => { if (node && index + 1 === draft.color) focusControl.current = node; }}
-            title={label} aria-label={label} aria-pressed={index + 1 === draft.color} onClick={() => pick(index + 1)}>
-            <BotFace color={index + 1} icon={icon} className="bp-swatch-face" />
-          </Button>)}
-        </div>
+        <BotColors current={draft.color} title={labels.color} colors={labels.colors}
+          icon={icon} pick={pick} selected={node => { if (node) focusControl.current = node; }} />
       </> : <>
         <label className="bp-ob-l" htmlFor="botObPersona">{labels.persona}</label>
         <Textarea ref={node => { if (node) focusControl.current = node; }} className="bp-ob-in bp-ob-persona" id="botObPersona" rows={4} maxLength={6000}
@@ -76,11 +100,15 @@ function BotOnboarding({ draft, focus, busy, error, labels, icon, go, create, pi
 
 export function createBotOnboarding(createRoot: MountRoot, element: HTMLElement) {
   const root = createRoot(element);
+  const picker = createRoot(document.createDocumentFragment());
   let previous: Draft | undefined;
   let revision = 0;
-  return (props: Screen) => {
-    if (props.draft !== previous) revision++;
-    previous = props.draft;
-    flushSync(() => root.render(<BotOnboarding key={revision} {...props} />));
+  return {
+    render(props: Screen) {
+      if (props.draft !== previous) revision++;
+      previous = props.draft;
+      flushSync(() => root.render(<BotOnboarding key={revision} {...props} />));
+    },
+    showColors: (props: ColorPicker | null) => flushSync(() => picker.render(props && <BotColorPicker {...props} />)),
   };
 }

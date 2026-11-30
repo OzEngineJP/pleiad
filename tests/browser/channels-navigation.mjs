@@ -97,6 +97,18 @@ try {
   await page.locator('#botView').waitFor();
   await page.waitForFunction(() => document.querySelector('#botName')?.value === 'Edited Navigation Bot'
     && document.querySelector('#botPersona')?.value === 'Edited bot persona');
+  const avatar = page.locator('#botView .bp-av');
+  await avatar.click();
+  const color = bot.color === 2 ? 3 : 2;
+  const swatch = page.locator(`#botColorPop [data-color="${color}"]`);
+  const colorStyle = await swatch.locator('.bot-face-icon').evaluate(node => node.style.getPropertyValue('--bot-color'));
+  await swatch.click();
+  await page.locator('#botColorPop').waitFor({ state: 'detached' });
+  await page.waitForFunction(value => document.querySelector('#botView .bp-av-face')?.style.getPropertyValue('--bot-color') === value, colorStyle);
+  await avatar.click();
+  await page.locator(`#botColorPop [data-color="${color}"][aria-pressed="true"]`).waitFor();
+  await page.keyboard.press('Escape');
+  await avatar.and(page.locator(':focus')).waitFor();
   await page.locator('#botAddFolder').click();
   const folderInput = page.locator('#botFolderPop .cpath');
   await folderInput.fill(fileURLToPath(new URL('../../web/', import.meta.url)));
