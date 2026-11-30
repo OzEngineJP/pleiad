@@ -218,7 +218,7 @@ export function createFeed(host) {
       nm.type = 'button';
       nm.title = t('channels:side.openBot');
       nm.append(botIcon(dmBot, 'ch-hash'), document.createTextNode(ch.name));
-      nm.onclick = () => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id: dmBot.id } }));
+      nm.onclick = () => host.navigate({ kind: 'bot', id: dmBot.id });
       title.replaceChildren(nm);
       title.removeAttribute('title');
     } else {
@@ -644,6 +644,8 @@ export function createFeed(host) {
   }
 
   return {
+    revealPost,
+    isArchivedThread: (id) => archiveOf(S.channel).includes(id),
     foregroundChanged() { if (active()) markRead(); },
     completionScope() {
       return S.ready && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;
@@ -659,12 +661,8 @@ export function createFeed(host) {
       if (!same) { S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.readSent = 0; paintHead(); }
       else paintHead();   // 別の面（bot のページなど）へ移ると hide() が見出しを戻すので、同じチャンネルへ戻ったときも描き直す
       const done = same ? Promise.resolve().then(() => { toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id);
-      done.then(() => {
-        if (S.id !== view.id) return;
-        if (view.threadId) host.openThread?.(view.id, view.threadId, { postId: view.postId });
-        else if (archiveOf(S.channel).includes(view.postId)) host.openThread?.(view.id, view.postId, { postId: view.postId });
-        else if (view.postId) revealPost(view.postId);   // スレッドを開かない（流れの投稿）。通知の一覧の飛び先
-        composer.focus();
+      return done.then(() => {
+        if (S.id === view.id && !root.hidden && !view.threadId) composer.focus();
       });
     },
     hide() {

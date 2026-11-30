@@ -168,7 +168,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   c.useSlash({
     cwd: () => destSession()?.cwd ?? '',
     canCompact: () => Boolean(destSession()?.sessionId),
-    load: (cwd) => host.cmd('slashSkills', { cwd: cwd || undefined }),
+    load: host.loadSkills,
     off: () => c.editor.inCode(),
   });
   // 欄の `!`: 宛先の bot の、このスレッドの会話の作業場所で走らせる（結果は次の配達に付く。ADR 0157・0054）
@@ -186,7 +186,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     input.value = '';
     c.shell.exit();
     saveDraft();
-    try { await host.cmd('runShell', { sessionId: s.sessionId, runId: `th-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, command, ...(s.cwd ? { cwd: s.cwd } : {}) }); say(''); }
+    try { await host.runShell({ sessionId: s.sessionId, runId: `th-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, command, ...(s.cwd ? { cwd: s.cwd } : {}) }); say(''); }
     catch (err) { c.shell.enter(); input.value = command; say(t('chat.shell.runFailed', { error: err?.message ?? String(err) }), true); }
   }
   // このスレッドへの返信の予定の行（送信待ちの行と同じ部品。今すぐ送る・編集・取り消す）

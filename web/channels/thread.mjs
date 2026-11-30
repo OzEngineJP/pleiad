@@ -64,7 +64,7 @@ export function createThread(host) {
   const toolCache = new Map();  // postId -> { sig, wrap, bundles }（道具の行。同じなら作り直さず、開いた状態を保つ）
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
-  const tools = createToolSource({ cmd: (command, args) => host.cmd(command, args) });
+  const tools = createToolSource({ loadToolSession: host.loadToolSession });
   const places = createWorkPlaces({ host });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
 
   // ---------------------------------------------------------------- DOM
@@ -113,14 +113,15 @@ export function createThread(host) {
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
   // 目次のボタンは会話の目次（web/conversation-toc.mjs）が自分で受ける
-  const head = createThreadHead({ host, onClose: () => close(), onBack: () => close(), onToc: () => {},
+  const closeThread = () => host.navigate({ kind: 'channel', id: S.channelId });
+  const head = createThreadHead({ host, onClose: closeThread, onBack: closeThread, onToc: () => {},
     // 題を変える（根の投稿は変えない。空にすると根の投稿の最初の行に戻る）
     onRename: (title) => host.invoke('channels.setThreadTitle', { channelId: S.channelId, threadId: S.threadId, title }).catch((err) => composer.say(t('channels:thread.renameFailed', { error: err?.message ?? String(err) }), true)),
     // ✦ 題の候補: このスレッドで最後に動いた bot の会話から（Chats の suggestTitle と同じ。bot の会話がまだ無ければ出さない）
     suggestTitle: async () => {
       const sessionId = activeSession();
       if (!sessionId) { composer.say(t('channels:thread.titleNoSession')); return null; }
-      try { return (await host.cmd('suggestTitle', { sessionId }))?.title ?? null; }
+      try { return (await host.suggestTitle(sessionId))?.title ?? null; }
       catch (err) { composer.say(t('session.titleSuggestFailed', { error: err?.message ?? String(err) }), true); return null; }
     } });
   const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip } = composer.work;
@@ -284,8 +285,8 @@ export function createThread(host) {
     const seq = ++watchSeq;
     watched = want;
     streams.clear();
-    if (!want) { host.cmd('watchSession', { slot: 'thread', sessionId: '' }).catch(() => {}); return; }
-    host.cmd('watchSession', { slot: 'thread', channelId: S.channelId, threadId: S.threadId })
+    if (!want) { host.watchSession({ sessionId: '' }).catch(() => {}); return; }
+    host.watchSession({ channelId: S.channelId, threadId: S.threadId })
       .then((got) => { if (seq === watchSeq && watched === want) streams.snapshot(got?.threadStream); })
       .catch(() => { /* 流れが無くても、投稿は保存のたびに更新される */ });
   }
@@ -868,7 +869,7 @@ export function createThread(host) {
       await host.invoke('channels.post', { channelId: made.channelId, threadId: made.threadId, text: body.text, clientId: resendId(), ...(body.attachments.length ? { attachments: body.attachments } : {}) });
       composer.edit.end({ restore: true });
       composer.saveDraft();
-      document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: made.channelId, threadId: made.threadId } }));
+      host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
       return true;
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
@@ -924,7 +925,7 @@ export function createThread(host) {
     if (threadReadOnly()) return;
     try {
       const made = await host.invoke('channels.branchThread', { channelId: S.channelId, threadId: S.threadId, atPostId: p.id });
-      document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: made.channelId, threadId: made.threadId } }));
+      host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); }
   }
   /**
@@ -966,7 +967,7 @@ export function createThread(host) {
       rootSlot.before(line);
     }
     for (const { anchor, entries } of rows) {
-      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: S.channelId, threadId: id } })));
+      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => host.navigate({ kind: 'channel', id: S.channelId, threadId }));
       row.classList.add('th-branch');
       const node = postEls.get(anchor.id);
       if (!node) continue;
@@ -1160,9 +1161,9 @@ export function createThread(host) {
   const feedLog = feedRoot.querySelector('.ch-log');
   if (feedLog) new MutationObserver(() => { if (S.threadId) markSelected(); }).observe(feedLog, { childList: true });
 
-  function open(channelId, threadId, { postId = null } = {}) {
+  function open(channelId, threadId) {
     if (!channelId || !threadId) return;
-    revealId = postId;
+    revealId = null;
     const same = S.channelId === channelId && S.threadId === threadId;
     S.channelId = channelId;
     S.threadId = threadId;
@@ -1182,12 +1183,11 @@ export function createThread(host) {
     toc.close();
     head.setTitle({ channel: document.getElementById('channelsPageTitle')?.title ?? '', title: '' });
     markSelected();
-    load();
+    return load();
   }
 
   function close() {
     if (!S.threadId) return;
-    host.noteView?.({ kind: 'channel', id: S.channelId });
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
     toc.close();
     todo?.load(null);
@@ -1211,9 +1211,10 @@ export function createThread(host) {
         ? { channelId: S.channelId, threadId: S.threadId, shownAt: shownReadPosition(S.posts) } : null;
     },
     openThread: open,
+    revealPost(postId) { revealId = postId; flushReveal(); },
     show(view) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }
-      if (S.channelId && view.id !== S.channelId && S.threadId) close();
+      if (S.threadId && (view.id !== S.channelId || !view.threadId)) close();
       S.channelId = view.id;
       void composer.nextActions.load();
     },

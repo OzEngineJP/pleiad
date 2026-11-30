@@ -70,7 +70,7 @@ export function mergeSkills(results) {
 export async function scanSkills(host, cwd, { retries = 15, waitMs = 200 } = {}) {
   for (let i = 0; ; i++) {
     try {
-      const got = await host.cmd('slashSkills', { cwd: cwd || undefined });
+      const got = await host.loadSkills(cwd);
       return Array.isArray(got) ? got : [];
     } catch (e) {
       if (e?.code !== 'SCAN_BUSY' || i >= retries) throw e;

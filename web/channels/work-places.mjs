@@ -1,5 +1,5 @@
 // 各 bot が実際に動く場所を、画面側で引く部品（判定そのものは web/work-place.mjs の workPlace。core の pickCwd と同じもの）。
-// 判定に要るのは bot のモード（範囲 full は cwd をそのまま使う）。モードの表はバックエンドごとに host.cmd('modes') で取って覚える。
+// 判定に要るのは bot のモード（範囲 full は cwd をそのまま使う）。モードの表はバックエンドごとに loadModes で取って覚える。
 //
 //   const places = createWorkPlaces({ host });
 //   await places.ensure(bots);              … 使う bot のバックエンドのモードを取る（取れるまで待つ）
@@ -25,7 +25,7 @@ export function createWorkPlaces({ host, onReady = () => {} }) {
   function load(backend) {
     if (!backend || modes.has(backend)) return Promise.resolve();
     if (loading.has(backend)) return loading.get(backend);
-    const p = Promise.resolve(host.cmd('modes', { backend }))
+    const p = Promise.resolve(host.loadModes(backend))
       .then((m) => { if (m && Object.keys(m).length) modes.set(backend, m); })
       .catch(() => {})
       .finally(() => loading.delete(backend));

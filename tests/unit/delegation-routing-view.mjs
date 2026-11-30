@@ -1,3 +1,4 @@
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 // 委譲カードの振り分けの理由と設定 › 委譲の組み立て（web/delegation-routing-view.mjs・web/delegation-settings.mjs）。DOM の大半は触らず、文と並びだけ見る
 import assert from 'node:assert/strict';
 import { lang, setLanguage, fmt } from '../../web/i18n.mjs';
@@ -206,7 +207,7 @@ async function accountPanel(t) {
       'gemini-3.1-pro-high': { label: 'Gemini 3.1 Pro', family: 'pro', level: 'high', efforts: ['low', 'high'], defaultEffort: 'high' },
     } };
   try {
-    const ui = setupDelegationSettings({ cmd, page() {}, showMenu() {}, labelOf: id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id,
+    const ui = setupDelegationSettings({ cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu() {}, labelOf: id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id,
       modelsOf: async b => models[b] ?? {}, modelName: (b, m) => models[b]?.[m]?.label ?? '', agents: () => Object.keys(models),
       openAccount: (backend, account) => opened.push([backend, account]) });
     await ui.refresh();
@@ -415,7 +416,7 @@ async function judgePanel(t) {
   document.getElementById = id => ({ delegationPanel: root, delegationTab: tab })[id] ?? null;
   N.prototype.focus = function () { if (!this.disabled) document.activeElement = this; };
   try {
-    const ui = setupDelegationSettings({ cmd, page() {}, showMenu: (x, y, items, title) => menus.push({ items, title }), labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: () => '' });
+    const ui = setupDelegationSettings({ cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu: (x, y, items, title) => menus.push({ items, title }), labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: () => '' });
     await ui.refresh();
     const tick = () => new Promise(r => setImmediate(r));
     const pill = () => root.querySelector('.rt-judge-row').querySelector('button');

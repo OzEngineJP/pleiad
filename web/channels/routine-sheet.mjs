@@ -31,31 +31,46 @@ const GLYPH = (d) => glyph(d);
 const message = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : String(e));
 const DELETE_CONFIRM_MS = 4000;
 
-export function createRoutineSheet(host) {
+export function createRoutineSheet(host, { onClose, onOpen }) {
   const store = getRoutineStore(host);
   let sheet = null;          // 開いているシート { onEvent(ev), focus() }
-  let opening = false;
+  let opening = 0;
+  let routineId = null;
 
   async function open(detail = {}) {
     // 閉じた直後（close の出来事が届く前）に次の入口が来ても、閉じたシートは「開いている」と見なさない
-    if (sheet?.isOpen()) { sheet.focus(); return; }
-    if (opening) return;
-    opening = true;
-    try {
+    const targetId = detail.routineId ?? null;
+    if (sheet?.isOpen() && routineId === targetId) { sheet.focus(); return; }
+    const ticket = ++opening;
+    const oldSheet = sheet;
+    sheet = null;
+    oldSheet?.close();
       const read = (op, args) => host.invoke(op, args).catch(() => null);
       const [bl, cl, fresh] = await Promise.all([
         read('bots.list', {}), read('channels.list', {}),
         detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
       ]);
+      if (ticket !== opening) return;
       const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
       if (detail.routineId && !routine) return;   // 消えている
-      const made = buildSheet({ host, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => { if (sheet === made) sheet = null; } });
+      const made = buildSheet({ host, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
+        if (sheet !== made) return;
+        sheet = null;
+        if (targetId) onClose();
+      } });
       sheet = made;
-    } finally {
-      opening = false;
-    }
+      routineId = targetId;
   }
-  document.addEventListener('channels:routine', (e) => open(e.detail ?? {}));
+  function dismiss() {
+    opening++;
+    const previous = sheet;
+    sheet = null;
+    previous?.close();
+  }
+  document.addEventListener('channels:routine', (e) => {
+    if (e.detail?.routineId) onOpen(e.detail.routineId);
+    else void open(e.detail ?? {});
+  });
 
   // ---- bot のページに畳んだ行「ルーティン」を差し込む（bot-page.mjs が畳んだ行の並びの 2 番目に用意した置き場 #botRoutinesSlot）
   const block = botBlock(host);
@@ -81,7 +96,9 @@ export function createRoutineSheet(host) {
       if (view?.kind === 'bot' && view.id) mountBlock(view.id);
       else block.setBot(null);
     },
-    hide() { block.setBot(null); },
+    open,
+    dismiss,
+    hide() { block.setBot(null); dismiss(); },
   };
 }
 
@@ -559,7 +576,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   // ---- bot を替えたとき: 語彙（承認モード）を読み、モードを整える
   async function ensureVocab(backend) {
     if (!backend || vocab.has(backend)) return;
-    const modes = await host.cmd('modes', { backend }).catch(() => null);
+    const modes = await host.loadModes(backend).catch(() => null);
     if (modes && Object.keys(modes).length) vocab.set(backend, modes);
   }
   async function setBot(id) {
@@ -764,7 +781,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   offBtn.onclick = () => setPaused(true);
   openChannelBtn.onclick = () => {
     closeSheet();
-    document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: D.channelId } }));
+    host.navigate({ kind: 'channel', id: D.channelId });
   };
   kindSeg.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-when]');
@@ -805,6 +822,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
 
   return {
     isOpen: () => dlg.open,
+    close: closeSheet,
     focus() { (dlg.querySelector('input,textarea') ?? dlg).focus(); },
     onEvent(ev) {
       if (ev?.type !== 'routinesChanged' || !D.id) return;

@@ -93,7 +93,7 @@ export function createBotPage(host) {
   // bot の名前の欄、右に ⋮ を置く（docs/design-system.md「メインの頭」。承認済み（2026-11-26））。h2 は読み上げにだけ残す。
   // 流れの部品が show/hide で見出しを替える順（流れ → 自分）の後に付け外しする。頭は流れの有無で置き場所が動くので、その都度引く
   const topEl = () => document.getElementById('channelsPageTitle')?.closest('.top') ?? null;
-  const navigate = (detail) => document.dispatchEvent(new CustomEvent('channels:show', { detail }));
+  const navigate = host.navigate;
   const vm = () => S.bot;
   const unlimited = () => M.foldersUnlimited(S.v?.modes?.[vm()?.mode]);
 
@@ -351,7 +351,7 @@ export function createBotPage(host) {
     modelName: (backend, model, account) => S.vocab.get(JSON.stringify([backend, account ?? '', botCwd(vm()), '']))?.models?.[model]?.label,
     agents: () => backends().map(b => b.id).filter(id => id !== 'fake'),
     openAccount: host.openRoutingAccount, openConns: host.openRoutingConnections,
-    cmd: host.cmd, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
+    ...host.routing, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
     refreshUsage: refreshRouting, allowDefault: true, minCandidates: 1,
   });
 
@@ -410,14 +410,14 @@ export function createBotPage(host) {
     let v = S.vocab.get(key);
     if (!v) {
       const [modes, models] = await Promise.all([
-        host.cmd('modes', { backend }).catch(() => ({})),
-        endpoint ? {} : host.cmd('models', { backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => ({})),
+        host.loadModes(backend).catch(() => ({})),
+        endpoint ? {} : host.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => ({})),
       ]);
       v = { modes: modes ?? {}, models: models ?? {}, efforts: new Map() };
       if (Object.keys(v.modes).length && (endpoint || Object.keys(v.models).length)) S.vocab.set(key, v);
     }
     if (!v.efforts.has(model)) {
-      const efforts = await host.cmd('efforts', { backend, model, cwd: cwd || undefined, ...(endpoint ? { endpoint } : acct ? { account: acct } : {}) }).catch(() => ({ '': { label: t('chat.next.useDefault') } }));
+      const efforts = await host.routing.loadEfforts({ backend, model, cwd: cwd || undefined, ...(endpoint ? { endpoint } : acct ? { account: acct } : {}) }).catch(() => ({ '': { label: t('chat.next.useDefault') } }));
       v.efforts.set(model, efforts ?? {});
     }
     return { modes: v.modes, models: v.models, efforts: v.efforts.get(model) };

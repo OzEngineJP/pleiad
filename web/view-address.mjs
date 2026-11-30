@@ -85,8 +85,32 @@ export function readAddress(storage) {
  * @param {(a: { sessionId: string, uuid?: string }) => any} o.openSession 会話を開く（uuid があればその発言へ送る）
  * @param {(detail: object) => any} o.openChannels チャンネルの面で開く（channels:show の detail）
  */
-export function createViewAddress({ storage, openSession, openChannels }) {
+const FRAME_PREFIX = '#pleiad/';
+
+function addressFromHash(hash) {
+  if (!hash.startsWith(FRAME_PREFIX)) return null;
+  try {
+    const [area, kind, id, threadId, ...extra] = hash.slice(FRAME_PREFIX.length).split('/').map(decodeURIComponent);
+    if (extra.length) return null;
+    if (area === 'chats' && !id && !threadId) return kind ? toAddress({ sessionId: kind }) : { channelId: HOME };
+    if (area !== 'channels' || !id) return null;
+    if (kind === 'channel') return toAddress({ channelId: id, threadId });
+    if (!threadId && (kind === 'bot' || kind === 'routine')) return toAddress({ kind, id });
+  } catch { /* Invalid percent encoding. */ }
+  return null;
+}
+
+function addressHash(address) {
+  const detail = toShowDetail(address);
+  const parts = address.sessionId ? ['chats', address.sessionId]
+    : !detail || detail.id === HOME ? ['chats']
+      : ['channels', detail.kind, detail.id, ...(detail.threadId ? [detail.threadId] : [])];
+  return FRAME_PREFIX + parts.map(encodeURIComponent).join('/');
+}
+
+export function createViewAddress({ storage, openSession, openChannels, location, history }) {
   let current = null;
+  const initialAddress = addressFromHash(location?.hash ?? '') ?? readAddress(storage);
   const isBotView = (a) => Boolean(a?.botId && a.botId !== 'new' || a?.routineId || a?.channelId && a.channelId !== HOME);
   let lastBot = readAddress(storage);
   if (!isBotView(lastBot)) lastBot = null;
@@ -96,6 +120,7 @@ export function createViewAddress({ storage, openSession, openChannels }) {
   } catch { /* 保存先を読めなくても開ける */ }
   const save = () => { try { storage.setItem(VIEW_KEY, JSON.stringify(storedAddress(current))); } catch { /* 覚えられなくても開ける */ } };
   return {
+    initialAddress,
     get current() { return current; },
     get lastBot() { return toShowDetail(lastBot); },
     /** 行き先へ開く。開けないもの（形がわからない）は何もしない */
@@ -103,18 +128,29 @@ export function createViewAddress({ storage, openSession, openChannels }) {
       const a = toAddress(input);
       if (!a) return undefined;
       if (isSession(a)) return openSession(a);
-      const detail = toShowDetail(a);
-      return detail ? openChannels(detail) : undefined;
+      const detail = toShowDetail(history ? storedAddress(a) : a);
+      return detail ? openChannels(detail, a.postId ?? null) : undefined;
+    },
+    restore() {
+      return this.go(addressFromHash(location?.hash ?? ''));
     },
     /** 見ている場所が替わった（開いた側が知らせる）。残す */
     note(input) {
       const a = toAddress(input);
       if (!a || sameAddress(a, current)) return;
       current = storedAddress(a);
-      save();
+      if (history) {
+        const hash = addressHash(current);
+        if (hash !== location.hash) {
+          if (location.hash.startsWith(FRAME_PREFIX)) history.pushState(history.state, '', hash);
+          else history.replaceState(history.state, '', hash);
+        }
+      } else save();
       if (isBotView(current) && !sameAddress(lastBot, current)) {
         lastBot = current;
-        try { storage.setItem(BOT_VIEW_KEY, JSON.stringify(lastBot)); } catch { /* 覚えられなくても開ける */ }
+        if (!history) {
+          try { storage.setItem(BOT_VIEW_KEY, JSON.stringify(lastBot)); } catch { /* 覚えられなくても開ける */ }
+        }
       }
     },
   };

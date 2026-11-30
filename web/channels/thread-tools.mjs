@@ -111,15 +111,15 @@ export function toolNodes(calls, { running = false, link = null, subagentTools =
 /**
  * 会話ごとの履歴を持ち、ターンの投稿に付ける行を作る。
  * @param {object} o
- * @param {(command: string, args?: object) => Promise<any>} o.cmd
+ * @param {(sessionId: string) => Promise<any>} o.loadToolSession
  * @param {(backend: string|null) => string|null} [o.modelOf]
  */
-export function createToolSource({ cmd }) {
+export function createToolSource({ loadToolSession }) {
   const sessions = new Map();   // sessionId -> { messages, at, busy, queued }
   const listeners = new Set();
 
   async function read(sessionId) {
-    const data = await cmd('loadSession', { sessionId, live: true });
+    const data = await loadToolSession(sessionId);
     const live = streamMessages(data?.stream?.events, { initialMessageId: data?.initialMessageId ?? null });
     // 仮の発言には時刻が無い。読んだ時刻を入れて、いちばん後ろの窓に入れる
     const now = Date.now();
