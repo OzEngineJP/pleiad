@@ -1,0 +1,69 @@
+export const WORKSPACE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS workspace_pages (
+  id TEXT PRIMARY KEY,
+  parent_id TEXT REFERENCES workspace_pages(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('page', 'database', 'row')),
+  inline INTEGER NOT NULL DEFAULT 0,
+  generation INTEGER NOT NULL DEFAULT 1,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  snapshot BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS workspace_page_tree ON workspace_pages(parent_id, position, id);
+CREATE TABLE IF NOT EXISTS workspace_comments (
+  id TEXT PRIMARY KEY,
+  page_id TEXT NOT NULL REFERENCES workspace_pages(id) ON DELETE CASCADE,
+  thread_id TEXT REFERENCES workspace_comments(id) ON DELETE CASCADE,
+  data TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS workspace_comment_page ON workspace_comments(page_id, thread_id);
+CREATE TABLE IF NOT EXISTS workspace_databases (
+  id TEXT PRIMARY KEY REFERENCES workspace_pages(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL DEFAULT 1,
+  properties TEXT NOT NULL,
+  views TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS workspace_rows (
+  id TEXT PRIMARY KEY REFERENCES workspace_pages(id) ON DELETE CASCADE,
+  database_id TEXT NOT NULL REFERENCES workspace_databases(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL DEFAULT 1,
+  cells TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS workspace_database_rows ON workspace_rows(database_id, id);
+CREATE TABLE IF NOT EXISTS workspace_relations (
+  source_row_id TEXT NOT NULL REFERENCES workspace_rows(id) ON DELETE CASCADE,
+  property_id TEXT NOT NULL,
+  target_row_id TEXT NOT NULL REFERENCES workspace_rows(id) ON DELETE CASCADE,
+  target_database_id TEXT NOT NULL REFERENCES workspace_databases(id) ON DELETE CASCADE,
+  PRIMARY KEY (source_row_id, property_id, target_row_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS workspace_relation_target ON workspace_relations(target_row_id, source_row_id);
+CREATE TABLE IF NOT EXISTS workspace_attachments (
+  id TEXT PRIMARY KEY,
+  page_id TEXT NOT NULL REFERENCES workspace_pages(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  media_type TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  size INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS workspace_attachment_page ON workspace_attachments(page_id);
+CREATE TABLE IF NOT EXISTS workspace_requests (
+  id TEXT PRIMARY KEY,
+  operation TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  result TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE VIRTUAL TABLE IF NOT EXISTS workspace_search USING fts5(
+  page_id UNINDEXED, block_id UNINDEXED, source UNINDEXED, text, tokenize='trigram'
+);
+`;
+
+export function checkWorkspaceSchema(db) {
+  const required = ['pages', 'comments', 'databases', 'rows', 'relations', 'attachments', 'requests', 'search'];
+  const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));
+  const missing = required.filter(name => !names.has('workspace_' + name));
+  if (missing.length) throw new Error('Missing workspace tables: ' + missing.join(', '));
+}
