@@ -1148,6 +1148,9 @@ function createConversationUpdateFlush({
   isLoading, hasUnownedDraft, saveCurrentDraft, pendingWrites, flushDrafts,
   translate = t,
 }) {
+  // 文言は呼び出し側から渡される translate（既定は t）で引くので、翻訳の検査は t('…') として数えられない。使うキーを印で示す
+  // i18n-dynamic: app.update.loading
+  // i18n-dynamic: app.update.draftNoSession
   return async function flushBeforeUpdate() {
     if (isLoading()) throw new Error(translate('app.update.loading'));
     if (hasUnownedDraft()) throw new Error(translate('app.update.draftNoSession'));

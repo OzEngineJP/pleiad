@@ -247,7 +247,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     let workspace;
     const remote = connection.remote = mountHost({ account: account.accountId, hostId: target.id,
       hostKey: target.publicKey, hostOrigin: target.origin, relayUrl: target.relayUrl ?? account.relayUrl,
-      name: 'Pleiad Plus ブラウザー', interactive,
+      name: 'Pleiad Plus ブラウザー', interactive, // i18n-ignore: ホストへ送って端末の一覧に残る固定の呼び名（画面の言語で変えない）
       async getTickets({ hostId, devicePub, prove }) {
         if (hostId !== target.id || connection.signal.aborted || connection.remote !== remote) return { error: 'host' };
         connection.devicePub = devicePub;
