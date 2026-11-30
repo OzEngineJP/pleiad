@@ -1,3 +1,4 @@
+import { createClosedQuestions, shownQuestionAnswer } from './ui/history/closed-questions.mjs';
 import { dismissPopup } from './dismiss-popup.mjs';
 import { terminalView, updateTerminal, batchTerminalUpdates } from './terminal.mjs';
 import { createSidebarDrawer } from './sidebar-drawer.mjs';
@@ -114,7 +115,7 @@ import { mountChannelHistory, mountHistoryView, startConversationPresentation } 
 import { createAutoCompactionSettings, createBrowserSettings, createDelegationPageOperations, createDeviceSettings,
   createInputSettings, createMemoryPageOperations, createNotificationSettings, createSettingsConnection, createUpdateSettings,
   registerDesktopSettings, registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
-import { setupFrame } from './frame-bridge.mjs';
+import { createFrameTheme, setupFrame } from './frame-bridge.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
@@ -603,7 +604,6 @@ const state = {
   busy: false,             // 枝の動きの最中。重ねて動かさない
   compactions: [],
   rebuilds: [],            // 記録からの組み立て直しの区切り（contextRebuild イベント・loadSession の rebuilds。ADR 0287）
-  closedQuestions: [],     // 人の回答以外（中断・再起動・失敗）で閉じた質問（questionsClosed イベント・loadSession の closedQuestions。Issue #231）
   schedules: [],
   hostTimeZone: null,
   contextWindow: null,
@@ -931,99 +931,15 @@ function paintCompactions() {
       after.querySelector(':scope .m.ai.cont')?.classList.remove('cont');
     }
   }
-  paintClosedQuestions();
+  closedQuestions.paint();
 }
 
-// ---------------------------------------------------------------- 答えられずに閉じた質問（Issue #231）
-// 中断・再起動・失敗などで、人が答える前に閉じた質問。閉じた理由と時刻を添えて、閉じた時刻の位置に同じ選択肢で出し直す。
-// 「答えを送る」は選んだ答えを発言として送り（入力欄に書きかけがあれば足すだけ）、「もう一度聞く」は同じ質問を出し直すよう頼む。
-// 後に人の発言がある（もう続けた）なら、ボタンは出さない
-const CLOSED_QUESTION_REASONS = new Set(['user', 'update', 'quit', 'hostAway', 'restart', 'limit', 'auth', 'settings', 'timeout', 'error', 'turnEnded', 'stopped']);
-const closedQuestionControls = new WeakMap();
-function closedQuestionReason(reason) {
-  // i18n-dynamic: chat.closedQuestion.reason
-  return t(`chat.closedQuestion.reason.${CLOSED_QUESTION_REASONS.has(reason) ? reason : 'stopped'}`);
-}
-function acceptClosedQuestions(event) {
-  if (event.sessionId !== state.current || !Array.isArray(event.items)) return;
-  const ids = new Set(event.items.map(item => item.id));
-  state.closedQuestions = [...(state.closedQuestions ?? []).filter(item => !ids.has(item.id)), ...event.items];
-  paintClosedQuestions();
-}
-function paintClosedQuestions() {
-  const items = state.closedQuestions ?? [];
-  const keep = new Set(items.map(item => item.id));
-  for (const row of thread.querySelectorAll('.mw[data-closed-question]')) if (!keep.has(row.dataset.closedQuestion)) row.remove();
-  const floor = paintedFloor();
-  const userAts = [...thread.querySelectorAll('.m.user[data-at]')].map(node => Date.parse(node.dataset.at)).filter(Number.isFinite);
-  for (const item of items) {
-    const at = Number(item.at);
-    let row = thread.querySelector(`.mw[data-closed-question="${CSS.escape(String(item.id))}"]`);
-    if (!row) {
-      // 手前の発言をまだ描いていない範囲の質問は描かない（区切りと同じ）
-      if (floor && Number.isFinite(floor.at) && !(at > floor.at)) continue;
-      const m = closedQuestionCard(item);
-      if (!m) continue;
-      // 中断で「別の場所で処理された」に畳まれた元のカードは、閉じた質問のカードに置き換える
-      thread.querySelector(`.mw[data-key="perm:${CSS.escape(String(item.id))}"]`)?.remove();
-      row = append(m, `closed-question:${item.id}`);
-      row.dataset.closedQuestion = item.id;
-      const after = [...thread.querySelectorAll('.mw:not([data-compaction-id]):not([data-closed-question])')].find(message => {
-        const when = Date.parse(message.querySelector('.m[data-at]')?.dataset.at ?? '');
-        return Number.isFinite(when) && when > at;
-      });
-      after?.before(row);
-    }
-    if (userAts.some(when => when > at)) closedQuestionControls.get(row.querySelector('.m.card'))?.finish('');
-  }
-}
-/** 閉じた質問のカードのボタンを下げる（答えを送った・後に発言がある）。note があれば代わりに出す */
-function closedQuestionCard(item) {
-  const questions = item.questions;
-  if (!Array.isArray(questions) || !questions.length) return null;
-  const m = el('div', 'm card closed-question');
-  const project = historyBodies.question(m);
-  const closed = [closedQuestionReason(item.reason), hhmm(Number(item.at))].filter(Boolean).join(' · ');
-  let settled;
-  let result;
-  const paint = () => project({ questions, closed, settled, result, answer, askAgain });
-  function finish(note) {
-    if (settled !== undefined) return;
-    settled = note;
-    m.classList.add('done');
-    m.closest('.mw')?.classList.add('done');
-    paint();
-  }
-  function reply(text) {
-    return replyToClosedQuestion(text, finish, (note) => { result = note; paint(); });
-  }
-  function answer(answers) {
-    return reply(t('chat.closedQuestion.answerText', {
-      answers: questions.map(q => `- ${q.question}: ${shownQuestionAnswer(q, answers[q.question])}`).join('\n'),
-    }));
-  }
-  function askAgain() {
-    return reply(t('chat.closedQuestion.askAgainText', { questions: questions.map(q => `- ${q.question}`).join('\n') }));
-  }
-  closedQuestionControls.set(m, { finish });
-  paint();
-  return m;
-}
-/** 閉じた質問への答え・聞き直しの頼みを送る。入力欄に書きかけがあれば、消さずに後ろへ足して欄へ戻す */
-async function replyToClosedQuestion(text, finish, showResult) {
-  const prompt = $('prompt');
-  if (String(prompt.value ?? '').trim()) {
-    prompt.value = `${String(prompt.value).replace(/\s+$/, '')}\n\n${text}`;
-    fitPrompt();
-    prompt.focus();
-    showResult(t('chat.closedQuestion.filled'));
-    return;
-  }
-  prompt.value = text;
-  fitPrompt();
-  finish(t('chat.closedQuestion.sent'));
-  await submit();
-}
+const closedQuestions = createClosedQuestions({
+  thread, getSession: () => state.current, paintedFloor, append,
+  projectQuestion: node => historyBodies.question(node),
+  t, hhmm: at => hhmm(at), getPrompt: () => $('prompt'), fitPrompt, submit,
+});
+
 function acceptCompaction(event) {
   if (event.phase === 'start') state.compactionPhase = event;
   else if (event.phase === 'complete' || event.phase === 'failed') {
@@ -2253,12 +2169,6 @@ function placeCard(m, ev, into) {
   m.scrollIntoView({ block: "nearest" });   // あなたを待っている。見えていないと止まったまま
 }
 
-/** 質問への答えを選択肢のラベルで読める形に戻す。 */
-function shownQuestionAnswer(q, raw) {
-  const byKey = new Map((q.options ?? []).map(o => [String(o.value ?? o.label ?? ""), o.label ?? ""]));
-  return (Array.isArray(raw) ? raw : String(raw ?? "").split(", ")).map(v => byKey.get(v) ?? v).join(", ");
-}
-
 function questionCard(ev, into = null) {
   const questions = Array.isArray(ev.questions) ? ev.questions : [];
   if (!questions.length) return null;
@@ -3146,7 +3056,7 @@ function onEvent(ev, replay = false) {
     case 'contextWindow': state.contextWindow = ev; paintContextStrip(); return;
     case 'compaction': acceptCompaction(ev); return;
     case 'contextRebuild': acceptRebuild(ev); return;
-    case 'questionsClosed': acceptClosedQuestions(ev); return;
+    case 'questionsClosed': closedQuestions.accept(ev); return;
     // 本文を描く出来事（送った発言の行・進行中のターン・稼働表示・結果・提示）は本文の面が描く。画面全体の仕事は hooks
     case 'taskInstruction':
     case 'userMessage':
@@ -3183,7 +3093,7 @@ function onEvent(ev, replay = false) {
         // 開いていた会話が消えた（未送信の削除・sessions.delete。ADR 0147）。前の会話の文脈のメーター・圧縮の予約も持ち越さない
         state.current = null; watchTaskRoot(null); clearThread(); loadDraft();
         state.messages = []; state.base = 0; state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
-        state.rebuilds = []; state.rebuildPhase = null; state.closedQuestions = [];
+        state.rebuilds = []; state.rebuildPhase = null; closedQuestions.replace();
         paintContextStrip();
         refreshContextInfo().catch(() => {});
       }
@@ -7396,69 +7306,9 @@ async function openFromCard(card, button) {
 
 $('workDialog').addEventListener('close', () => { disposeModalChild(); workComposer?.hide(); workSide.end(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; modalToc.reset(); closeModalPane(); delete $('workBody').dataset.paneKind; syncModalWatch(); });
 
-// ---------------------------------------------------------------- 配色
-// 明示的に選んだらそれを守る。選んでいなければ OS の設定に従う。端末ごとの好みなのでブラウザ側に覚える。
-
-const THEMES = ["auto", "light", "dark"];
-
-function applyTheme(mode) {
-  const m = THEMES.includes(mode) ? mode : "auto";
-  if (m === "auto") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = m;
-  try { localStorage.setItem("agent-host-theme", m); } catch { /* 保存できなくても動く */ }
-  paintShellTheme();
-  // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（ADR 0295。browserUnify を返す本体だけ）
-  if (state.hostCaps?.browserUnify) updatePanelEnvironment(m);
-}
-
-/**
- * モバイル版の殻へ、今の配色が暗いかと、画面の上端・下端の地の色を知らせる。殻は状態バー・ナビゲーションバーの下に画面を描かず
- * （2026-09-24）、バーをこの色で塗り、記号の明暗を合わせる（mobile/android の HostActivity）。古い殻には口が無いので黙って何もしない
- */
-let shellThemeSent = "";
-function paintShellTheme() {
-  const setTheme = window.plyRemote?.setTheme;
-  if (typeof setTheme !== "function") return;
-  const m = document.documentElement.dataset.theme;
-  const dark = m === "dark" || (m !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  const colors = { top: edgeColor(0), bottom: edgeColor(innerHeight - 1) };
-  const key = JSON.stringify([dark, colors]);
-  if (key === shellThemeSent) return;
-  shellThemeSent = key;
-  try { setTheme(dark, colors); } catch { /* 殻が受けなくても画面は動く */ }
-}
-
-/** 画面の横の中ほど、高さ y にある地の色（#rrggbb）。透ける面（幕など）は飛ばして下の面を見る */
-function edgeColor(y) {
-  for (let node = document.elementFromPoint(innerWidth / 2, y); node; node = node.parentElement) {
-    const c = getComputedStyle(node).backgroundColor.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
-    if (c && (c[4] === undefined || Number(c[4]) >= 1)) return `#${c.slice(1, 4).map(n => Number(n).toString(16).padStart(2, "0")).join("")}`;
-  }
-  return "";
-}
-
-/** 地の色が変わりうるとき（脇・設定の開閉、幅の変化、動きの終わり）に、次の描画で送り直す。送るのは変わったときだけ */
-function watchShellTheme() {
-  if (typeof window.plyRemote?.setTheme !== "function") return;
-  let frame = 0;
-  const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paintShellTheme(); }); };
-  const watch = new MutationObserver(soon);
-  watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
-  watch.observe(document.body, { attributes: true, attributeFilter: ["class"] });
-  addEventListener("resize", soon);
-  document.addEventListener("transitionend", soon);
-  soon();
-}
-
-function savedTheme() {
-  try { return localStorage.getItem('agent-host-theme') ?? 'auto'; } catch { return 'auto'; }
-}
-
-function initTheme() {
-  applyTheme(savedTheme());
-  // 自動のときは OS の明暗が変わると面の色も変わる。窓のボタンの地も追いかける
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintShellTheme);
-}
+const { applyTheme, savedTheme, initTheme, watchShellTheme } = createFrameTheme({
+  onChange: (theme) => { if (state.hostCaps?.browserUnify) updatePanelEnvironment(theme); },
+});
 
 // ---------------------------------------------------------------- 言語
 // 設定値（auto|ja|en）はサーバーの prefs.json に置く。サーバーが OS の言語と合わせて解決した言語が画面の正本で、
@@ -8733,7 +8583,7 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     taskChromeRows.clear(); chromeWindowRows = [];
     if (fresh) adoptUploads(id);
     state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
-    state.rebuilds = []; state.rebuildPhase = null; state.closedQuestions = [];
+    state.rebuilds = []; state.rebuildPhase = null; closedQuestions.replace();
     paintContextStrip();
     if (channelsUi.tab !== 'channels') noteNativeAddress({ sessionId: id });
     state.loadingSession = id;
@@ -9000,7 +8850,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   state.compactions = data?.compactions ?? [];
   state.rebuildPhase = null;
   state.rebuilds = data?.rebuilds ?? [];
-  state.closedQuestions = data?.closedQuestions ?? [];
+  closedQuestions.replace(data?.closedQuestions);
   restoreSwitched(id, data?.messages);
   paintContextStrip();
   // 系譜（lineage）は待たずに本文を先に描き、分岐点の印は届いてから付ける（下の family）。

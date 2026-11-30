@@ -340,3 +340,68 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     },
   };
 }
+
+export function createFrameTheme({ onChange }) {
+  const THEMES = ["auto", "light", "dark"];
+
+  function applyTheme(mode) {
+    const m = THEMES.includes(mode) ? mode : "auto";
+    if (m === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = m;
+    try { localStorage.setItem("agent-host-theme", m); } catch { /* 保存できなくても動く */ }
+    paintShellTheme();
+    // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（ADR 0295。browserUnify を返す本体だけ）
+    onChange(m);
+  }
+
+  /**
+   * モバイル版の殻へ、今の配色が暗いかと、画面の上端・下端の地の色を知らせる。殻は状態バー・ナビゲーションバーの下に画面を描かず
+   * （2026-09-24）、バーをこの色で塗り、記号の明暗を合わせる（mobile/android の HostActivity）。古い殻には口が無いので黙って何もしない
+   */
+  let shellThemeSent = "";
+  function paintShellTheme() {
+    const setTheme = window.plyRemote?.setTheme;
+    if (typeof setTheme !== "function") return;
+    const m = document.documentElement.dataset.theme;
+    const dark = m === "dark" || (m !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const colors = { top: edgeColor(0), bottom: edgeColor(innerHeight - 1) };
+    const key = JSON.stringify([dark, colors]);
+    if (key === shellThemeSent) return;
+    shellThemeSent = key;
+    try { setTheme(dark, colors); } catch { /* 殻が受けなくても画面は動く */ }
+  }
+
+  /** 画面の横の中ほど、高さ y にある地の色（#rrggbb）。透ける面（幕など）は飛ばして下の面を見る */
+  function edgeColor(y) {
+    for (let node = document.elementFromPoint(innerWidth / 2, y); node; node = node.parentElement) {
+      const c = getComputedStyle(node).backgroundColor.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
+      if (c && (c[4] === undefined || Number(c[4]) >= 1)) return `#${c.slice(1, 4).map(n => Number(n).toString(16).padStart(2, "0")).join("")}`;
+    }
+    return "";
+  }
+
+  /** 地の色が変わりうるとき（脇・設定の開閉、幅の変化、動きの終わり）に、次の描画で送り直す。送るのは変わったときだけ */
+  function watchShellTheme() {
+    if (typeof window.plyRemote?.setTheme !== "function") return;
+    let frame = 0;
+    const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paintShellTheme(); }); };
+    const watch = new MutationObserver(soon);
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
+    watch.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    addEventListener("resize", soon);
+    document.addEventListener("transitionend", soon);
+    soon();
+  }
+
+  function savedTheme() {
+    try { return localStorage.getItem('agent-host-theme') ?? 'auto'; } catch { return 'auto'; }
+  }
+
+  function initTheme() {
+    applyTheme(savedTheme());
+    // 自動のときは OS の明暗が変わると面の色も変わる。窓のボタンの地も追いかける
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintShellTheme);
+  }
+
+  return { applyTheme, savedTheme, initTheme, watchShellTheme };
+}
