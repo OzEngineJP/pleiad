@@ -54,7 +54,10 @@ export function createHistoryApprovals({ onChange, canPrune = () => true } = {})
 
   return {
     connect, disconnect: () => { ready = false; }, apply, open,
+    get host() { return host; },
+    get revision() { return revision; },
     get ready() { return ready; },
+    get cards() { return cards; },
     forSession: sessionId => Array.from(cards.values()).filter(card => card.sessionId === sessionId),
     dispose() {
       for (const id of open.ids()) open.fold(id, { by: null });

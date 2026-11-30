@@ -60,7 +60,6 @@ import { connCard, connConfirm } from './conn-card.mjs';
 // 見た目の規則は docs/design-system.md。
 import { batchToolMeasurements, renderAssistantMarkdown, renderMarkdown, applyToolHints, applySubagentTools, plainTextHtml } from "./render.mjs";
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
-import { createConversationView } from "./conversation-view.mjs";
 import { batchToolUpdates, bundleOf, clock, fadeIn, markRunning, markWaiting, swapHeight } from "./tool-bundle.mjs";
 import { localTime, syncServerClock } from "./server-clock.mjs";
 import { setupLongPress } from "./long-press.mjs";
@@ -87,7 +86,7 @@ import { approvalApps, approvalHeading, approvalSaid, lockWaitBox, relayLabel } 
 import { approvalChange, changeHeading, changeWord, settingApprovalPresentation } from "./setting-change.mjs";
 import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, groupByOwner, visibleRows } from './background-model.mjs';
 import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale, hostRowRunning, HOST_ROW_STALE_MS } from './host-view.mjs';
-import { createCardRoll } from './card-roll.mjs';
+import { createHistoryApprovals, mountSecretRequest } from './history-approvals.mjs';
 import { mergeTasks, tasksToFetch, staleTasks, treeSessions } from './task-cards.mjs';
 import { closeRiskOf, confirmCloseWindow } from './task-chrome.mjs';
 import { createBackgroundChip } from './background-chip.mjs';
@@ -120,7 +119,7 @@ import { createBotFolders, createBotIdentity, createBotOnboarding, createChannel
 import { createPlusBrowserTransport, createTransport, createWorkspaceDataTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore, createSaveOperation, createSessionSettings, nextSettingsFields } from './generated/store.mjs';
-import { startConversationPresentation } from './conversation-presentation.mjs';
+import { mountChannelHistory, mountHistoryView, startConversationPresentation } from './conversation-presentation.mjs';
 import { registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
 import { setupFrame } from './frame-bridge.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
@@ -507,9 +506,13 @@ const completionNotifications = createCompletionNotifications({ openSession: ope
   settings: () => notifyPc, isViewing: id => watchingNow() && (state.current === id || modalWatchId() === id
     || channelNoticeId(channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
 
+const approvals = createHistoryApprovals({
+  canPrune: () => !sessionLoads.isPending(state.displayLoad),
+  onChange: paintWaitingCards,
+});
 const transport = createTransport({
   message: key => t(`app.${key}`), fetchBulk,
-  canSend: (command, args) => waitingReady || command !== 'resolvePermission'
+  canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
 const conversationSupport = createConversationSupportOperations(requestHost);
@@ -527,7 +530,7 @@ mountConnectionNotice({ store: uiStore, noteHost: $('connNoteHost'), sideHost: $
   recheck: connStatus.recheck, leave: connStatus.leave });
 const historyActions = createHistoryActions(requestHost);
 const requestHandoff = (...args) =>
-  waitingReady ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected')));
+  approvals.ready ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected')));
 const handoffActions = createHistoryActions(requestHandoff);
 const historyBrowser = createSideToolOperations({ request: requestHandoff }).browser;
 const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = startConversationPresentation(uiStore, {
@@ -589,7 +592,7 @@ const state = {
   answerWaitIds: new Set(),   // waitingIds のうち、待っているものが質問への回答だけのセッション（一覧は「回答待ち」と言う。Issue #231）   // waitingIds のうち、待っているものが Chrome の操作だけのセッション（一覧は「Chrome の操作待ち」と言う）
   // 未解決の承認: id -> permission イベントの中身。会話を開き直すたびに描き直す材料。
   // running が載せるのは id と道具名だけなので、カードを組み立てられるのはこちらだけ
-  waitingCards: new Map(),
+  get waitingCards() { return approvals.cards; },
   // 会話ごとのコンピューター操作の状態（computer.state。running / waiting のものだけ。idle は消す）。waiting の行の表示に使う
   computerStates: new Map(),
   submitting: false,       // 新規セッションを送った直後（id が決まるまで）
@@ -622,7 +625,7 @@ const state = {
 const voiceDelivery = createVoiceDelivery({ cancel: (item) => cmd('messageAction', { sessionId: state.current, messageId: item.id, action: 'cancel' }) });
 // 送った直後の仮の添付（messageId -> 添付）。本物の添付が届くまで、吹き出しにその場で出す
 const provisionalByMessage = new Map();
-const mainView = createConversationView({
+const mainView = mountHistoryView({
   role: 'main',
   log, thread, frame: $("logFrame"),
   hooks: {
@@ -2321,41 +2324,14 @@ function settingChangeApproval(ev, change) {
  * カードは承認カードと同じ並びで、ターンが終わっても残る。保存・やめると 1 行に畳む。
  */
 function secretRequestCard(ev) {
-  const request = ev.secretRequest;
-  const name = request.name || request.label || "";
-  const m = el("div", "m card");
-  const project = historyBodies.secretRequest(m);
-  let status;
-  let settled;
-  const paint = () => project({ request, status, settled, save: fields => send(true, fields), cancel: () => send(false) });
-  const collapse = (message) => {
-    if (!m.isConnected) return;
-    settled = { text: message, at: settled?.at ?? hhmm(new Date()) };
-    m.classList.add("done");
-    m.closest(".mw")?.classList.add("done");
-    paint();
-  };
-  const outcomeText = (outcome) => (outcome === "allowed" ? t("chat.secretRequest.saved", { name }) : outcome === "denied" ? t("chat.secretRequest.cancelled") : t("chat.settingApproval.withdrawn"));
-  async function send(ok, fields) {
-    if (status?.sending || settled) return;
-    status = { sending: ok ? t("chat.secretRequest.saving") : t("chat.approval.sending", { action: t("chat.secretRequest.cancel") }), startedAt: performance.now() };
-    paint();
-    try {
-      if (ok) await historyActions.saveSecret(request.requestId, fields);
-      else await historyActions.decide(ev.id, { allow: false });
-    } catch (err) {
-      if (!m.isConnected || settled) return;
-      if (alreadyResolved(err, ev.id)) return collapse(resultText());
-      status = { error: `✕ ${err.message}` };
-      paint();
-      return;
-    }
-    collapse(resultText(ok ? "allowed" : "denied"));
-  }
-  paint();
-  placeCard(m, ev, null);
-  const resultText = trackSettingCard(ev, m, () => Boolean(status?.sending && !settled), collapse, outcomeText);
-  return m;
+  return mountSecretRequest(ev, {
+    project: historyBodies.secretRequest,
+    actions: historyActions,
+    place: (row, event) => placeCard(row, event, null),
+    track: trackSettingCard,
+    formatTime: hhmm,
+    alreadyResolved,
+  });
 }
 
 // ---------------------------------------------------------------- 質問カード
@@ -2747,10 +2723,9 @@ function hostOnlyCard(ev, into = null) {
 // 同じ承認のカードが 2 か所に出ることがある（ホストの子の承認は、依頼元の会話と作業の窓の詳細の両方）ので、id ごとに集合で持つ。
 // 端末の会話のカード（ev.remote）はホストのオフラインでボタンを止め、ホストで先に答えられたら 1 行に畳む。
 // ホストの側の子のカード（ev.remoteOrigin）は、端末で答えられたら 1 行に畳む（docs/remote.md §4.5、ADR 0146）。
-const openCards = createCardRoll();
+const openCards = approvals.open;
 const alreadyResolved = (err, id) => err?.code === 'ALREADY_RESOLVED' || !state.waitingCards.has(id);
 const foldElsewhere = id => openCards.fold(id, { by: 'elsewhere' });
-let waitingHost, waitingRevision = -1, waitingReady = false;
 let waitingTrace = false, waitingConnection;
 const tracedWaitingNodes = new WeakSet();
 
@@ -2762,7 +2737,7 @@ function traceWaiting(phase, revision, { id }, surface) {
 
 function traceWaitingDraw(card, node, surface) {
   if (!waitingTrace || !node || tracedWaitingNodes.has(node)) return;
-  const revision = waitingRevision;
+  const revision = approvals.revision;
   const generation = transport.generation;
   requestAnimationFrame(() => {
     if (generation !== transport.generation || !node.isConnected || tracedWaitingNodes.has(node)) return;
@@ -2772,41 +2747,21 @@ function traceWaitingDraw(card, node, surface) {
 }
 
 function applyWaitingCards(ev) {
-  if (ev.hostInstance !== waitingHost || !Number.isSafeInteger(ev.revision) || !Array.isArray(ev.cards)) return;
-  const fresh = ev.revision > waitingRevision;
+  if (ev.hostInstance !== approvals.host || !Number.isSafeInteger(ev.revision) || !Array.isArray(ev.cards)) return;
   if (waitingTrace) {
     waitingConnection = ev.connectionId;
-    for (const card of ev.cards) traceWaiting(fresh ? 'received' : 'ignored', ev.revision, card);
+    const phase = ev.revision > approvals.revision ? 'received' : 'ignored';
+    for (const card of ev.cards) traceWaiting(phase, ev.revision, card);
   }
-  if (ev.revision < waitingRevision || (!fresh && waitingReady)) return;
-  waitingReady = true;
-  if (!fresh) return;
-  waitingRevision = ev.revision;
-  const previous = state.waitingCards;
-  state.waitingCards = new Map(ev.cards.map(card => [card.id, card]));
-  const resolutions = new Map((ev.resolutions ?? []).map(r => [r.id, r]));
+  approvals.apply(ev);
+}
+
+function paintWaitingCards(ev) {
   if (!sessionLoads.isPending(state.displayLoad)) {
-    openCards.prune();
     for (const [requestId, entries] of settingCardsOpen) {
       for (const entry of entries) if (!entry.m.isConnected) entries.delete(entry);
       if (!entries.size) settingCardsOpen.delete(requestId);
     }
-  }
-  for (const id of openCards.ids()) {
-    const card = state.waitingCards.get(id);
-    if (card) {
-      const before = previous.get(id);
-      if (JSON.stringify(card.browserHandoff ?? card.chromeWait) !== JSON.stringify(before?.browserHandoff ?? before?.chromeWait))
-        openCards.update(id, card);
-      if (card.remote && card.remote.online !== before?.remote?.online)
-        for (const entry of openCards.of(id)) entry.setOnline?.(card.remote.online !== false);
-      continue;
-    }
-    const r = resolutions.get(id);
-    // The submitting card shows its own response. Other copies fold immediately.
-    const how = r?.by || (r && Object.hasOwn(r, 'by')) ? { by: r.by, allow: r.allow === true, peer: r.peer }
-      : previous.get(id)?.browserHandoff && r ? { by: 'handoff', settled: r } : { by: 'elsewhere' };
-    openCards.fold(id, how, { keepSending: true });
   }
   for (const card of state.waitingCards.values()) {
     if (modalChild?.id === card.sessionId && state.current !== card.sessionId) modalChildPermission(card);
@@ -6878,7 +6833,7 @@ function createModalChildView(item, th) {
   const modelName = (backend) => modelDisplayName(cachedVocabFor(backend, account)?.models ?? {}, item.model);
   const none = () => {};
   let view;
-  view = createConversationView({
+  view = mountHistoryView({
     sessionId: childId, role: 'child', log: $('workBody'), thread: th, frame: $('workBodyFrame'),
     hooks: {
       historyBodies,
@@ -7090,33 +7045,33 @@ async function taskThread(item) {
  * 発言者の語だけ「依頼」「追加の指示」にする。まだ子に渡っていない追加の指示は、差し込み待ち（sending）ならメインパネルの作業中の送信と同じ状態の行、
  * 待機（queued。途中送信できない子）なら末尾に時計の印、届かず終わったもの（dropped）は弱い字（ADR 0067。docs/design-system.md「バックグラウンド」）
  */
-function historyPresent(event, deferred, sessionId) {
+function historyPresent(event, deferred, sessionId, projection = historyBodies) {
   switch (event?.kind) {
     case 'git':
     case 'chromeHandover':
     case 'chromeProfile':
     case 'chromeDownload':
-      return historyBodies.timeline(event, deferred);
+      return projection.timeline(event, deferred);
     case 'chromeClosed':
-      return historyBodies.timeline(event, deferred, {
+      return projection.timeline(event, deferred, {
         agent: labelOf(state.sessions.find(s => s.id === sessionId)?.backend ?? activeBackendId()),
         screenshotUrl: closedChromeShot(event.path, sessionId),
       });
     case 'settingsChange': {
       const change = event.settingsChange ?? {};
       const agent = change.changes?.find(item => item?.field === 'backend');
-      return historyBodies.timeline(event, deferred, {
+      return projection.timeline(event, deferred, {
         makeLogo: id => backendLogo(id, ''),
         presentation: { parts: settingsTraceParts(change), handoff: agent ? settingsTraceHandoff(agent) : undefined },
       });
     }
     case 'worktree':
-      return historyBodies.timeline(event, deferred, {
+      return projection.timeline(event, deferred, {
         worktreeMode: event.worktree ? worktreeLineMode(event.worktree) : 'here',
         changeWorktree: (action, note) => action === 'back' ? backFromWorktree(note.origin) : startWorktree(),
       });
     default:
-      return historyBodies.present(event ?? {}, deferred);
+      return projection.present(event ?? {}, deferred);
   }
 }
 
@@ -8200,7 +8155,8 @@ const nativeNavigation = createNativeNavigation({
 const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
-historyBodies.observe($('channelsView'));
+const channelHistory = mountChannelHistory($('channelsView'));
+addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
 const channelsUi = setupChannels({
   openTocSheet, createTocRowsPresentation,
   botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: initialNativeRoute?.area,
@@ -8269,7 +8225,7 @@ const channelsUi = setupChannels({
   showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
   showChannelMenu,
   showSidebarMenu: (x, y, items, title, opts) => showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
-  renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId), projectTool: historyBodies,
+  renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelHistory), projectTool: channelHistory,
 }, { legacyEvents: false });
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
 const notificationInbox = createNotificationInbox({ store: uiStore,
@@ -9246,31 +9202,27 @@ function openSettingsPage(page) {
  * 発言は uuid で引く（会話の行の data-uuid と、検索の結果の uuid は同じ値）。見つからなければ語だけ引き継ぐ
  */
 async function revealMessage({ uuid, role, query, speaker }, inModal = false) {
-  // inModal: 子の会話のモーダルの筋（作業のダイアログ）。主の筋と同じ見え方で、窓の手前を読み足す仕組みは無い（子の会話は丸ごと描く）
-  const box = () => (inModal ? workThread() : thread);
-  const find = () => (inModal
-    ? [...(box()?.querySelectorAll('.m[data-hit-uuid]') ?? [])].find((x) => x.dataset.hitUuid === uuid)
-    : [...(box()?.querySelectorAll('.m[data-uuid]') ?? [])].find((x) => x.dataset.uuid === uuid)) ?? null;
-  let m = find();
-  if (!inModal) {
-    if (!m && historyPane.backfill) { flushBackfill(); m = find(); }   // 窓の中の、まだ描いていない手前
-    // 窓の手前にある発言は、見つかるまで前の発言を読み足す
-    while (!m && state.base > 0 && await loadOlder({ reach: uuid })) m = find();
-  } else if (modalChild?.view) {
-    // 実例で開いた子の会話は末尾の窓だけを描く。窓の手前にある発言は、見つかるまで前を読み足す
-    const pane = modalChild.view.historyPane;
-    if (!m && pane.backfill) { pane.flushBackfill(); m = find(); }
-    while (!m && pane.base > 0 && await pane.loadOlder({ reach: uuid })) m = find();
+  const carry = () => (inModal ? modalToc : toc).carry(query, {
+    scope: role === 'tool' ? 'tool' : speaker === 'user' ? 'user' : 'answer',
+    uuid,
+  });
+  const scroll = (row, message) => {
+    const mark = message.querySelector('mark.searchhit.active');
+    revealFold(mark ?? message);
+    const height = (inModal ? $('workBody') : log).clientHeight;
+    const target = mark && mark.getBoundingClientRect().top - row.getBoundingClientRect().top > height - 160 ? mark : row;
+    (inModal ? modalNav : nav).scrollToRow(target, 90, () => flashMessage(message, mark));
+  };
+  const view = inModal ? modalChild?.view : mainView;
+  if (view) {
+    const session = view.sessionId;
+    const found = await view.jumpTo({ uuid, beforeScroll: carry, scroll });
+    if (!found && view.sessionId === session) carry();
+    return;
   }
-  (inModal ? modalToc : toc).carry(query, { scope: role === 'tool' ? 'tool' : speaker === 'user' ? 'user' : 'answer', uuid });
-  if (!m) return;
-  const mark = m.querySelector('mark.searchhit.active');
-  revealFold(mark ?? m);   // 長い発言の畳まれた部分に一致があれば、動かさずに開く（web/fold.mjs）
-  // 発言の頭を上から 90px の位置へ。長い発言で一致が画面の下に外れるときだけ、一致そのものへ送る
-  const row = m.closest('.mw') ?? m;
-  const deep = mark && mark.getBoundingClientRect().top - row.getBoundingClientRect().top > (inModal ? $('workBody') : log).clientHeight - 160;
-  const target = deep ? mark : row;
-  (inModal ? modalNav : nav).scrollToRow(target, 90, () => flashMessage(m, mark));
+  const message = [...(workThread()?.querySelectorAll('.m[data-hit-uuid]') ?? [])].find(row => row.dataset.hitUuid === uuid);
+  carry();
+  if (message) scroll(message.closest('.mw') ?? message, message);
 }
 let flashedMessage = null, flashMessageTimer = 0;
 /** 着いた発言の吹き出しに輪を 1 度だけ（入力欄の上の一行・添付の入口と同じ note-flash）。一致のある塊があればその塊に */
@@ -9483,43 +9435,12 @@ async function syncHistory() {
   if (state.busy) { pendingHistorySync = true; return; }
   const id = state.current;
   if (!id) return;
-  // 走っている間に開いた窓は、ターンの頭を畳んだ仮の発言（live。ADR 0257）を持つ。保存された履歴とは並びが違うので、添字で照合せずに読み直す
-  if (state.messages.some(m => m?.live)) { await select(id, { reload: true }); return; }
-  const before = state.messages.length;
-  const data = await loadHistory({ sessionId: id }, { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase }, { window: true }).catch(() => null);
-  if (!data || state.current !== id) return;
-  if (state.busy) { pendingHistorySync = true; return; }
-  // 差分でつなげず窓が替わって返った（手前が書き換わった・圧縮など）: 画面の行の通し番号が合わないので、読み直して描き替える
-  if (data.base !== state.base || data.presentBase !== state.presentBase) { await select(id, { reload: true }); return; }
-  state.messages = data.messages ?? [];
+  const update = await mainView.syncSavedHistory(loadHistory);
+  if (state.current !== id) return;
+  if (update.kind === 'busy') { pendingHistorySync = true; return; }
+  if (update.kind === 'reload') { await select(id, { reload: true }); return; }
+  if (update.kind !== 'saved') return;
   restorePastSubagents(id);
-  state.presents = data.presents ?? [];
-  const claimed = new Set();
-  // text.end で uuid が分かっていた発言は、履歴の添字を uuid で引く
-  for (const m of thread.querySelectorAll('.mw[data-key^="live:"] .m[data-uuid]')) {
-    const idx = state.messages.findIndex((x) => x.uuid === m.dataset.uuid);
-    if (idx < 0 || claimed.has(idx)) continue;
-    m.closest(".mw").dataset.key = `m:${state.base + idx}`;
-    claimed.add(idx);
-  }
-  // 残り（人間の発言、uuid の来ないエージェントの発言）は、今回増えた分の中から役割と本文で
-  let j = before;
-  for (const m of thread.querySelectorAll('.mw[data-key^="live:"] .m[data-role]:not([data-uuid])')) {
-    const raw = m.querySelector(":scope > .body")?.dataset.raw ?? m.querySelector(":scope > .body")?.textContent ?? "";
-    const idx = state.messages.findIndex((x, i) => i >= j && !claimed.has(i) && x.role === m.dataset.role
-      && (m.dataset.role === "user" ? (x.text ?? "") === raw : (!raw || (x.text ?? "") === raw)));
-    if (idx < 0) continue;
-    setUuid(m, state.messages[idx].uuid);
-    m.closest(".mw").dataset.key = `m:${state.base + idx}`;
-    claimed.add(idx);
-    j = idx + 1;
-  }
-  // 履歴の添字で描いた行にも、uuid の無いものがある。走っているターンの途中で読み直した（巻き戻して送り直した直後など）ときの
-  // 人の発言は、保存前の控えとして uuid 無しで来て m:<添字> の行になる。同じ添字の発言と役割・本文が合えば uuid を付ける
-  for (const m of thread.querySelectorAll('.mw[data-key^="m:"] .m[data-role]:not([data-uuid])')) {
-    const saved = state.messages[Number(m.closest('.mw').dataset.key.slice(2)) - state.base];
-    if (saved?.uuid && saved.role === m.dataset.role && (m.dataset.role !== 'user' || (saved.text ?? '') === userRaw(m))) setUuid(m, saved.uuid);
-  }
   branches.update(id, state.messages, { base: state.base });
   if (!branches.has(id)) await loadBranches(id);
   if (state.current !== id) return;
@@ -9920,7 +9841,7 @@ async function checkToken() {
 function connect() {
   transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`), {
     open() { thread.classList.remove("activity-offline"); connStatus.opened(); },
-    close() { waitingReady = false; thread.classList.add("activity-offline"); connStatus.closed(); },
+    close() { approvals.disconnect(); thread.classList.add("activity-offline"); connStatus.closed(); },
   });
 }
 
@@ -9936,15 +9857,11 @@ function onHostMessage(m) {
       }
       // 画面を配ったのと違う版のサーバーにつながった（無停止の更新の切り替え）。下書きを保存して 1 回だけ読み直す
       if (reloadForVersion(m)) return;
-      if (waitingHost !== m.hostInstance) {
-        for (const id of openCards.ids()) openCards.fold(id, { by: null });
+      if (approvals.host !== m.hostInstance) {
         settingCardsOpen.clear();
         bg.view?.detailCards?.clear();
-        state.waitingCards = new Map();
-        waitingHost = m.hostInstance;
-        waitingRevision = -1;
       }
-      waitingReady = false;
+      approvals.connect(m.hostInstance);
       sessionStore.reconnect();
       usageSource.reconnect();
       if (m.homeDir) state.homeDir = m.homeDir;

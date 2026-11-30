@@ -4,7 +4,8 @@ import { t, onLanguageChange } from './i18n.mjs';
 
 /** A main or child conversation owns its presentation and its event subscription. */
 export function mountHistoryView({ subscribe, hooks, ...options }) {
-  const view = createConversationView({ ...options, hooks: { ...hooks, mountHistoryBodies: createThreadPresentation } });
+  const mountHistoryBodies = hooks.historyBodies ? undefined : createThreadPresentation;
+  const view = createConversationView({ ...options, hooks: { ...hooks, mountHistoryBodies } });
   const currentSession = () => options.sessionId ?? hooks.currentSession();
   let unsubscribe;
   const dispose = view.dispose;

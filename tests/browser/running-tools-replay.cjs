@@ -11,6 +11,7 @@ async page => {
     { text: 'Finished.' },
   ];
   await page.locator('#prompt').fill('steps:' + JSON.stringify({ steps }));
+  const sentAt = performance.now();
   await page.locator('#send').click();
   const active = await page.waitForFunction(() => {
     const card = [...document.querySelectorAll('.tc-at-end')].find(row => row.toolInput?.command === 'replay-running-tool');
@@ -33,9 +34,10 @@ async page => {
     return { id: card.dataset.id, start: card.toolStarted, count: document.querySelectorAll('.tc-at-end').length,
       last: card.closest('.mw') === document.querySelector('#thread > .mw:last-child') };
   });
+  const replayMs = Math.round(performance.now() - sentAt);
   const work = await page.evaluate(() => ({ ticks: window.replayTicks, longest: Math.max(0, ...window.replayTasks) }));
   if (work.ticks < 2 || work.longest > 1000) throw Error('history blocked the browser: ' + JSON.stringify(work));
   if (before.id !== after.id || Math.abs(before.start - after.start) > 250 || after.count !== 1 || !after.last) throw Error(JSON.stringify({before,after}));
   await page.waitForFunction(() => !document.querySelector('.tc-at-end'), undefined, { timeout: 90000 });
-  return { restoredSameCall: true, retainedStart: true, completedInHistory: true };
+  return { restoredSameCall: true, retainedStart: true, completedInHistory: true, replayMs, longestTaskMs: Math.round(work.longest) };
 }

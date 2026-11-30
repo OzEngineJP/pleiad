@@ -1,5 +1,5 @@
 {
-  "clientLines": 10929,
+  "clientLines": 10576,
   "counts": {
     "legacy-command web/agent-accounts.mjs invoke": 1,
     "legacy-command web/api-key-ui.mjs invoke": 1,
@@ -7,11 +7,6 @@
     "legacy-command web/api-keys-settings.mjs invoke": 1,
     "legacy-command web/api-keys-settings.mjs resolveApiKeyGuide": 2,
     "legacy-command web/api-keys-settings.mjs setApiKey": 2,
-    "legacy-command web/attach-menu.mjs listDirs": 1,
-    "legacy-command web/attach-upload.mjs attachCancel": 1,
-    "legacy-command web/attach-upload.mjs attachChunk": 2,
-    "legacy-command web/attach-upload.mjs attachFinish": 1,
-    "legacy-command web/attach-upload.mjs attachStart": 1,
     "legacy-command web/browser-settings.mjs <dynamic>": 1,
     "legacy-command web/browser-settings.mjs chromeStatus": 1,
     "legacy-command web/browser-settings.mjs invoke": 1,
@@ -79,11 +74,6 @@
     "legacy-command web/delegation-settings.mjs setApiKey": 1,
     "legacy-command web/delegation-settings.mjs setApiKeyUse": 2,
     "legacy-command web/delegation-settings.mjs setDelegationRouting": 1,
-    "legacy-command web/folder-upload.mjs uploadCancel": 2,
-    "legacy-command web/folder-upload.mjs uploadCheck": 1,
-    "legacy-command web/folder-upload.mjs uploadChunk": 1,
-    "legacy-command web/folder-upload.mjs uploadFinish": 1,
-    "legacy-command web/folder-upload.mjs uploadStart": 1,
     "legacy-command web/hooks-matrix.mjs hooksMatrix": 2,
     "legacy-command web/hooks-matrix.mjs plyHooks": 1,
     "legacy-command web/hooks-matrix.mjs repairPlyHooks": 1,
@@ -128,12 +118,11 @@
     "legacy-command web/remote.mjs setRemoteSettings": 6,
     "legacy-command web/resident-settings.mjs remoteStatus": 1,
     "legacy-command web/resident-settings.mjs setRemoteResident": 1,
-    "legacy-command web/voice/chat-send.mjs sendMessage": 1,
     "legacy-command web/voice/settings.mjs invoke": 1,
     "legacy-command web/voice/settings.mjs plusLogin": 1,
     "legacy-command web/voice/settings.mjs setApiKey": 1,
     "legacy-command web/voice/settings.mjs setApiKeyUse": 2
   },
-  "callSites": 208,
-  "callFiles": 29
+  "callSites": 191,
+  "callFiles": 24
 }
