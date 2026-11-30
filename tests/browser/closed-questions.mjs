@@ -82,6 +82,21 @@ try {
   await approvalRow.locator('.card-head.done-toggle').click();
   check(await approvalRow.locator('.done-body code').isVisible(), '許可後に承認した入力を開ける');
   await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sid, { from: approvalSince, ms: 20_000 });
+
+  otherDevice = await open({ port: server.port, token: server.token });
+  const remoteApprovalSince = client.mark();
+  await client.cmd('runTurn', { sessionId: sid, prompt: 'outlives:{"open":{"editable":true}}' });
+  const remoteApproval = await client.waitFor(e => e.type === 'permission' && e.toolName === 'fake_handoff' && e.sessionId === sid,
+    { from: remoteApprovalSince, ms: 20_000 });
+  const remoteApprovalRow = page.locator(`.mw[data-key="perm:${remoteApproval.id}"]`);
+  await remoteApprovalRow.locator('details summary').click();
+  await remoteApprovalRow.locator('[data-approval-input]').fill('local draft');
+  await otherDevice.cmd('resolvePermission', { id: remoteApproval.id, allow: true, editedInput: 'remote edit' });
+  await remoteApprovalRow.locator('.card-head.done-toggle').click();
+  check(await remoteApprovalRow.locator('.done-body code').isVisible()
+    && await remoteApprovalRow.locator('[data-approval-input]').count() === 0, '別端末で承認すると、編集中の欄が閉じて承認済みの入力を開ける');
+  await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sid, { from: remoteApprovalSince, ms: 20_000 });
+
   const secretSince = client.mark();
   await client.runTurn({ sessionId: sid, prompt: 'control:' + JSON.stringify({
     name: 'call_op', arguments: { op: 'secrets.request', args: { kind: 'secret', name: 'HISTORY_CARD_TEST', reason: '画面試験' } },
@@ -103,7 +118,6 @@ try {
     { from: compactSince, ms: 20_000 });
   await page.locator('#thread .compaction-boundary').last().waitFor();
   check(await page.locator('#thread .compaction-boundary').last().isVisible(), 'メニューの今すぐ圧縮がサーバーで完了し、履歴に出る');
-  otherDevice = await open({ port: server.port, token: server.token });
   const questionSince = client.mark();
   await client.cmd('runTurn', { sessionId: compactSid, prompt: 'question' });
   const remoteQuestion = await client.waitFor(e => e.type === 'permission' && e.kind === 'question' && e.sessionId === compactSid,
