@@ -32,8 +32,8 @@ export function RoutineIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/></svg>;
 }
 
-export function BrandIcon() {
-  return <svg className="pm-mk" viewBox="0 0 96 96" aria-hidden="true"><use href="/brand/pleiad-icon.svg#mark"/></svg>;
+export function BrandIcon({ src = '/brand/pleiad-icon.svg' }: { src?: string } = {}) {
+  return <svg className="pm-mk" viewBox="0 0 96 96" aria-hidden="true"><use href={src + '#mark'}/></svg>;
 }
 
 export function ListIcon() {
