@@ -8564,7 +8564,7 @@ const promptPlaceholder = () => (matchMedia("(pointer:coarse)").matches ? t("cha
 
 // ---------------------------------------------------------------- 脇の開閉
 // 端末ごとの好みなのでブラウザ側に覚える。最初の描画での反映は index.html の先頭の script が済ませている。
-// 設定の間は脇が設定メニューなので、開閉は受け付けない（CSS でも必ず開いて見える）
+// 設定を開くと脇は設定メニューに変わる。狭い画面では本文のボタンから設定メニューを開く。
 
 const SIDEBAR_STORE = "agent-host-sidebar";
 let sidebarMoving;
@@ -8587,7 +8587,6 @@ function setDrawer(open, { refocus = true } = {}) {
   if (drawerOpen() === open) return;
   root.classList.toggle("side-open", open);
   setOpenSidebarsExpanded(open);
-  frame.syncList();
   // 押された時点の居場所（閉じるときの戻し先の判断に使う）。続けて何度か切り替わったら最初の分を持つ
   const from = drawerSettle?.from ?? document.activeElement;
   if (drawerSettle) { cancelAnimationFrame(drawerSettle.frame); clearTimeout(drawerSettle.timer); clearTimeout(drawerSettle.safety); }
@@ -8603,6 +8602,7 @@ function settleDrawer() {
   drawerSettle = null;
   cancelAnimationFrame(pending.frame); clearTimeout(pending.timer); clearTimeout(pending.safety);
   const open = drawerOpen();
+  frame.syncList();
   if (open) side.redraw();
   // 開いている間は背後を inert にする。Tab は脇の中だけを巡り、見えない会話を操作させない（設定で会話を覆うときと同じ手）
   for (const n of document.body.children) if (n.matches("main, .file-preview, .host-bar")) n.inert = open;
