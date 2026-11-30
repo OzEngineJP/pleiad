@@ -5,11 +5,10 @@
 //   POST /alpha/decisions       wait_until の決定モデル（core/computer-use/decider.mjs。AGENT_HOST_OPENROUTER_API にこの URL を渡す）。
 //                               decisions(rec, index) が はい の確率（数）か { status } か { body }（そのまま返す JSON）か { delayMs, p } を返す。既定は 0.9
 //                               受けたモデル・キー・問い・画像の種類と大きさを records.decisions に残す
-// 台本: transcripts は (request, index) => text | { status, retryAfter } を返す関数か、順に返す文字の配列（尽きたら最後を繰り返す）。
+// 台本: transcripts は (request, index, wav) => text | { status, retryAfter } を返す関数か、順に返す文字の配列（尽きたら最後を繰り返す）。
 import http from 'node:http';
 
-const wavInfo = (b64) => {
-  const bytes = Buffer.from(b64, 'base64');
+const wavInfo = (bytes) => {
   const rate = bytes.length >= 28 ? bytes.readUInt32LE(24) : 16000;
   return { bytes: bytes.length, durationMs: Math.round(((bytes.length - 44) / 2 / rate) * 1000) };
 };
@@ -41,11 +40,12 @@ export async function startFakeOpenRouter({ transcripts = ['こんにちは'], s
       }
       if (url.pathname === '/key') { records.key++; res.writeHead(keyStatus, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ data: { label: 'fake' } })); }
       if (url.pathname === '/audio/transcriptions') {
-        const info = wavInfo(body?.input_audio?.data ?? '');
+        const wav = Buffer.from(body?.input_audio?.data ?? '', 'base64');
+        const info = wavInfo(wav);
         const rec = { model: body?.model, language: body?.language, format: body?.input_audio?.format, auth, ...info, at: Date.now() };
         records.stt.push(rec);
         const index = sttCount++;
-        const out = script(rec, index);
+        const out = script(rec, index, wav);
         const wait = sttDelay ? sttDelay(rec, index) : 0;
         if (wait) await new Promise((r) => setTimeout(r, wait));
         if (out && typeof out === 'object') {

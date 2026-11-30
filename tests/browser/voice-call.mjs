@@ -39,11 +39,14 @@ function chromiumPath() {
 /** 声のような音: 4Hz で揺れる倍音。雑音抑制に消されないよう揺らす。既定は 無音 0.3 秒 → 声 1.4 秒 → 息継ぎ 0.25 秒 → 声 1.4 秒 → 無音。bursts で声の区間（秒）を替えられる */
 function writeSpeechWav(file, bursts = [[0.3, 1.7], [1.95, 3.35]], secs = 24) {
   const rate = 16000, n = rate * secs, data = Buffer.alloc(n * 2);
-  const burst = (t) => bursts.some(([a, b]) => t >= a && t < b);
   for (let i = 0; i < n; i++) {
     const t = i / rate;
+    const burst = bursts.find(([start, end]) => t >= start && t < end);
     let v = 0;
-    if (burst(t)) v = 0.35 * (0.6 + 0.4 * Math.sin(2 * Math.PI * 4 * t)) * (Math.sin(2 * Math.PI * 180 * t) + 0.5 * Math.sin(2 * Math.PI * 360 * t) + 0.3 * Math.sin(2 * Math.PI * 540 * t)) / 1.8;
+    if (burst) {
+      const phase = 2 * Math.PI * (burst[2] ?? 180) * t;
+      v = 0.35 * (0.6 + 0.4 * Math.sin(2 * Math.PI * 4 * t)) * (Math.sin(phase) + 0.5 * Math.sin(2 * phase) + 0.3 * Math.sin(3 * phase)) / 1.8;
+    }
     data.writeInt16LE(Math.round(v * 32767), i * 2);
   }
   const head = Buffer.alloc(44);
@@ -52,12 +55,32 @@ function writeSpeechWav(file, bursts = [[0.3, 1.7], [1.95, 3.35]], secs = 24) {
   fs.writeFileSync(file, Buffer.concat([head, data]));
 }
 
+// 部分認識と確定認識の要求数は実行ごとに変わるので、声の高さで同じ発言を識別する。
+function transcriptForBurst(wav, utterances) {
+  const sampleRate = wav.readUInt32LE(24);
+  const energy = (frequency) => {
+    let cosine = 0;
+    let sine = 0;
+    for (let offset = 44; offset + 1 < wav.length; offset += 8) {
+      const phase = Math.PI * frequency * (offset - 44) / sampleRate;
+      const sample = wav.readInt16LE(offset);
+      cosine += sample * Math.cos(phase);
+      sine += sample * Math.sin(phase);
+    }
+    return cosine ** 2 + sine ** 2;
+  };
+  const ranked = utterances.map(([frequency, message]) => ({ message, energy: energy(frequency) }));
+  ranked.sort((first, second) => second.energy - first.energy);
+  return ranked[0].message;
+}
+
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-host-voice-ui-')));
 const wav = path.join(scratch, 'speech.wav');
 writeSpeechWav(wav);
 // 3 つの発言（間が 2.6 秒ずつ空いて、まとめ待ちの 1.2 秒を越える。1 つずつ別の通になる）。作業中に重なる送信の確認用
 const wavThree = path.join(scratch, 'speech-three.wav');
-writeSpeechWav(wavThree, [[0.3, 1.7], [4.3, 5.7], [8.3, 9.7]], 20);
+const threeUtterances = [[180, QUESTION], [260, 'それと lint も'], [340, 'ブランチは main から切って']];
+writeSpeechWav(wavThree, threeUtterances.map(([frequency], index) => [0.3 + index * 4, 1.7 + index * 4, frequency]), 20);
 // 2 つの発話（間が 5.3 秒空く）。失敗の知らせの確認用: 1 つ目が失敗 → 2 つ目を話し始めると行が畳まれる
 const wavFar = path.join(scratch, 'speech-far.wav');
 writeSpeechWav(wavFar, [[0.3, 1.7], [7.0, 8.4]], 24);
@@ -68,8 +91,17 @@ fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REP
 const script = ['署名の鍵はどこで', 'どこで更新する', QUESTION];
 const sttTexts = [...script];
 let sttLast = QUESTION;
+let identifyBursts = false;
 let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
-const api = await startFakeOpenRouter({ speechStatus: () => ttsStatus, transcripts: () => { if (sttTexts.length) sttLast = sttTexts.shift(); return sttLast; }, sttDelay: () => 220, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150 });
+const api = await startFakeOpenRouter({
+  speechStatus: () => ttsStatus,
+  transcripts: (_request, _index, wav) => {
+    if (identifyBursts) return transcriptForBurst(wav, threeUtterances);
+    if (sttTexts.length) sttLast = sttTexts.shift();
+    return sttLast;
+  },
+  sttDelay: () => 220, ttsMsPerChar: 110, ttsFirstByteDelayMs: 150,
+});
 const server = await startServer({
   env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_VOICE_API: api.url, AGENT_HOST_FAKE_VOICE_REPLY: replyFile, AGENT_HOST_LOCALE: 'ja', AGENT_HOST_FAKE_STEER_CONFIRM_MS: '1500' },
   dataDir: path.join(scratch, 'data'), timeoutMs: 60_000,
@@ -261,14 +293,12 @@ try {
 
   // ===== 作業中に 3 回話す（間は 2.6 秒）: 差し込み待ち → AI に渡しました / 送信待ち ＋ 取り消す =====
   browserThree = await launch(wavThree);
-  const threeTexts = ['鍵の更新を調べて', QUESTION, 'それと lint も', 'あ、ブランチは main から切って', 'それも', 'それも頼む'];
+  identifyBursts = true;
   for (const scenario of ['steer', 'queued']) {
     // 2 回目・3 回目は作業中に届く。steer: 途中送信を受ける台本（bg）→ 差し込み待ち（1.5 秒）→ 渡しました。queued: 受けない台本（長いツール）→ 送信待ち
     fs.writeFileSync(replyFile, JSON.stringify(scenario === 'steer'
       ? { when: QUESTION, script: 'bg 1 16' }
       : { when: QUESTION, steps: [{ tool: 'Grep', input: { pattern: 'x' }, result: 'x', ms: 14000 }, { text: '調べ終わりました。' }] }));
-    sttTexts.length = 0;
-    sttTexts.push('鍵の更新を', QUESTION, 'それと lint も', 'それと lint も', 'ブランチは main から', 'ブランチは main から切って');
     // 効果音: steer の場面はオフ（鳴らない）、queued の場面は「すべて」（待ちの音が鳴る）
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { sounds: scenario === 'queued' ? 'all' : 'off' } } });
     const { page, context } = await newPage(scenario === 'steer' ? { on: browserThree, width: 360, height: 760, scheme: 'dark', beeps: true } : { on: browserThree, beeps: true });
@@ -312,7 +342,7 @@ try {
     await sleep(500);
   }
   await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { sounds: 'off' } } });
-  void threeTexts;
+  identifyBursts = false;
   await browserThree.close().catch(() => {});
 
   // ===== 待っている間の声（ADR 0158）: 受け取りの一言・待ちの実況 =====
