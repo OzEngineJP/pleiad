@@ -1,0 +1,400 @@
+import { t } from '../../i18n.mjs';
+import { bindGitPanelShortcut, focusWorkPanelOpener, setupFilePreview } from '../../file-preview.mjs';
+import { configureIsolatedOrigin } from '../../visualize-frame.mjs';
+import { chromeControlStore as controlStore, createTabHolderStore } from '../../chrome-control.mjs';
+import { setupLinkMenu } from '../../link-menu.mjs';
+import { configurePreviewConfirmation } from '../../preview-confirm.mjs';
+import { createWindowTable } from '../../browser-windows.mjs';
+import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
+import { createFilePreviewPane, createFileTreePresentation } from './filePresentation';
+
+/**
+ * Own the right panel shared by the main conversation and the work dialog.
+ * Call sessionChanged after the conversation owner establishes its watch.
+ * The work dialog supplies its session and calls the returned dispose on close.
+ */
+export function mountConversationSideTools({
+  createRoot, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse,
+  worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
+}) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const windows = createWindowTable();
+  const holderStore = createTabHolderStore();
+  const deviceOperating = new Set();
+  const operations = createSideToolOperations({ request, deviceOperating });
+  const worktreeActions = {
+    ...operations.worktrees,
+    restore: (_row, ref, id) => operations.worktrees.restore(id, ref).then(() => true, () => false),
+    ...worktrees,
+  };
+  let revision = 0;
+  let child = null;
+  let mountedChild = null;
+  let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
+  let parentBrowser = null;
+  let connected = true;
+  let environment;
+  const early = new Map();
+  const createTreeViews = () => createFileTreePresentation(createRoot);
+  const preview = setupFilePreview({
+    getContext, useFile: (file, element) => useFile(file, getContext(element)?.sessionId, element),
+    canUse, onLayout, onMotion, showMenu, fileOperations: operations.files, osActions,
+    createPane: (actions, translate) => createFilePreviewPane(createRoot, actions, translate),
+    createFileTreePresentation: createTreeViews,
+    canMountChild: () => Boolean(child && getCapabilities()?.browserUnify?.pages),
+    ensureBrowser: asyncBrowserFor,
+    loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),
+  });
+  const removeLinkMenu = setupLinkMenu({ showMenu });
+  bindGitPanelShortcut(() => {
+    if (git?.isOpen()) preview.close(true);
+    else void openGit(currentSession()).catch(fail);
+  }, () => Boolean(currentSession()) && (gitOptions?.canOpen?.() ?? true), signal);
+  const resetPreviewConfirmation = previewConfirmation && configurePreviewConfirmation(previewConfirmation);
+  const dispatchPageRequest = createPageRequestHandler({
+    operations, currentSession: () => child?.sessionId ?? currentSession(), currentRevision: () => revision,
+    knownSession, useFile, useText, jump, worktrees: worktreeActions,
+    fileMenu: preview.menu, openVisualization,
+  });
+  const handlePageRequest = (message, scope) => signal.aborted ? false : dispatchPageRequest(message, scope);
+  const fail = error => notify(error?.message || t('tabs:address.failed'));
+  const active = id => !signal.aborted && (child?.sessionId ?? currentSession()) === id;
+
+  function asyncBrowserFor(element) {
+    if (!getCapabilities()?.browserUnify) return null;
+    const generation = revision;
+    const sessionId = getContext(element)?.sessionId;
+    return loadBrowserUnify().then(loaded => {
+      if (!loaded || generation !== revision) return null;
+      mountFor(sessionId, element);
+      return loaded;
+    });
+  }
+
+  function mountFor(sessionId, anchor) {
+    if (child && sessionId === child.sessionId) {
+      if (anchor && child.dialog.contains(anchor)) child.opener = anchor;
+      if (mountedChild === child) return;
+      const owner = currentSession();
+      if (browser?.chrome.isOpen() && browser.chrome.sessionId === owner) parentBrowser = owner;
+      mountedChild = child;
+      preview.mount(child.dialog, child.slot);
+    } else if (mountedChild) {
+      mountedChild = null;
+      preview.unmount();
+    }
+  }
+
+  async function loadBrowserUnify() {
+    if (signal.aborted) return null;
+    browserLoad ??= Promise.all([
+      import('../../browser-unify.mjs'), import('../../chrome-panel.mjs'),
+      import('./browserPresentation'), import('../../chrome-profile-pill.mjs'), import('../../chrome-control.mjs'),
+    ]).then(([{ createBrowserUnify }, { setupChromePanel }, { createBrowserViews }, { setupChromeProfilePill }, { createChromeControlView }]) => {
+      if (signal.aborted) return null;
+      const views = createBrowserViews(createRoot);
+      const chrome = setupChromePanel({
+        ...browserOptions.chrome, session: currentSession, preview, windows, notify,
+        operations: operations.browser, mountSurface: views.mountChromeSurface,
+        operateHere: id => takeOverOnDevice(id, { fromPc: true }),
+      });
+      const unify = createBrowserUnify({
+        ...browserOptions.unify, operations: operations.browser, preview, currentSession,
+        workingDirectory, showMenu, notify, osActions, chrome: () => chrome,
+        windows, controlStore, holderStore, deviceOperating: id => deviceOperating.has(id),
+        onPageRequest: handlePageRequest, sessionWatchOwnedByConversation: true,
+        canReissueSession: id => id === currentSession() || id === child?.sessionId,
+        createBrowserTabPresentation: views.createBrowserTabPresentation, createFileTreePresentation: createTreeViews,
+        mountBrowserOverview: views.mountBrowserOverview, mountBrowserControlBadge: views.mountBrowserControlBadge,
+        mountDownloadRows: views.mountDownloadRows,
+      });
+      const target = () => chrome.sessionId ?? currentSession();
+      const control = createChromeControlView({
+        getName: () => browserOptions.unify?.agentName?.(target()) ?? '',
+        resume: () => operations.browser.resume({ sessionId: target() }), onError: fail,
+      });
+      chrome.mountOverlay(control.overlay);
+      browserOptions.banner?.append(control.banner);
+      const profile = browserOptions.profile && setupChromeProfilePill({
+        ...browserOptions.profile, slot: chrome.profileSlot,
+        operations: operations.browser, getSessionId: target,
+        getHostCaps: getCapabilities, showMenu,
+      });
+      const paintControl = () => {
+        const id = target();
+        const row = controlStore?.get(id);
+        control.apply(row && (row.state === 'paused' || windows.has(id)) ? row : null, { banner: id === currentSession() });
+      };
+      const unsubscribe = [
+        controlStore.onChange(id => {
+          if (id === currentSession() || id === chrome.sessionId) {
+            paintControl();
+            chrome.refresh();
+            profile?.onStateChange();
+          }
+        }),
+        controlStore.onTap(tap => {
+          if (chrome.isOpen() && tap.sessionId === target()) control.ring(tap.x, tap.y, chrome.frameSize());
+        }),
+        chrome.onOpenChange(open => {
+          onPanelChange(open);
+          if (open) profile?.refresh();
+          else if (mountedChild && (document.activeElement === document.body || document.activeElement?.closest('#filePreview'))) {
+            focusWorkPanelOpener(mountedChild.dialog, mountedChild.opener);
+          }
+        }),
+        chrome.onTargetChange(() => { paintControl(); profile?.refresh(); }),
+      ];
+      browser = { chrome, unify, profile, paintControl, dispose() {
+        for (const off of unsubscribe) off?.();
+        unify.dispose();
+        chrome.dispose();
+        profile?.dispose();
+        control.banner.remove();
+        control.overlay.remove();
+      } };
+      paintControl();
+      unify.capsChanged(getCapabilities());
+      if (environment) unify.envChanged(environment);
+      for (const event of early.values()) deliver(event);
+      early.clear();
+      preview.configureBrowserUnify({
+        pageOpen: operations.browser.openPage, resolvePath: operations.files.resolve,
+        caps: () => getCapabilities()?.browserUnify, connected: () => connected && !signal.aborted,
+        tabs: unify.tabsOf, openTab: openPage,
+        focusTab: (tab, id) => { mountFor(id); return unify.focusTab(tab, id); },
+        flashTab: unify.flashTab, markViz: unify.markViz,
+      });
+      return browser;
+    }).catch(error => { browserLoad = null; throw error; });
+    return browserLoad;
+  }
+
+  async function openPage(input) {
+    const generation = revision;
+    const loaded = await loadBrowserUnify();
+    if (!loaded || generation !== revision) return null;
+    mountFor(input.sessionId);
+    return loaded.unify.openTab(input, () => generation === revision);
+  }
+
+  async function openVisualization(detail, mode) {
+    const generation = revision;
+    if (getCapabilities()?.browserUnify) await loadBrowserUnify();
+    if (signal.aborted || generation !== revision) return false;
+    mountFor(detail.sessionId);
+    return preview.openVisualization(detail, mode);
+  }
+
+  async function openBrowser(sessionId, anchor) {
+    const generation = revision;
+    const loaded = await loadBrowserUnify();
+    if (!loaded || generation !== revision || !active(sessionId)) return;
+    mountFor(sessionId, anchor);
+    if (windows.has(sessionId) || loaded.unify.tabsOf(sessionId).length) {
+      await loaded.unify.openEntry(sessionId, anchor, () => generation === revision);
+    } else {
+      await loaded.unify.openTab({ sessionId }, () => generation === revision, anchor);
+    }
+  }
+
+  async function toggleBrowser(sessionId, anchor) {
+    if (browser?.chrome.isOpen() && browser.chrome.sessionId === sessionId) {
+      browser.chrome.close();
+      return;
+    }
+    const generation = revision;
+    const loaded = await loadBrowserUnify();
+    if (!loaded || generation !== revision || !sessionId) return;
+    mountFor(sessionId, anchor);
+    loaded.chrome.open(anchor, { target: sessionId });
+  }
+
+  async function takeOverOnDevice(sessionId, { fromPc = false } = {}) {
+    const generation = revision;
+    const loaded = await loadBrowserUnify();
+    if (!loaded || generation !== revision) return false;
+    mountFor(sessionId);
+    const size = await loaded.chrome.measure(null, { target: sessionId });
+    if (generation !== revision) return false;
+    if (!size) throw new Error(t('chromeControl.failed'));
+    return operations.browser.takeOver({ sessionId, by: 'device', ...size, ...(fromPc ? { fromPc } : {}) });
+  }
+
+  function deliver(event) {
+    if (event.type === 'chromeWindow') {
+      if (browser.chrome.windowEvent(event)) browser.unify.conversationsChanged();
+      browser.paintControl();
+    }
+    else if (event.type === 'chromeProfile') browser.profile?.onProfileEvent(event);
+    else if (event.kind === 'screencast' && event.source === 'chrome') browser.chrome.onMessage(event);
+    else browser.unify.onEvent(event);
+  }
+
+  function onEvent(event) {
+    if (signal.aborted) return;
+    if (event.type === 'chromeControl' || event.type === 'chromeTap') {
+      controlStore.event(event);
+      if (event.type === 'chromeControl' && (event.state !== 'paused' || event.by !== 'device')) deviceOperating.delete(event.sessionId);
+    } else if (event.type === 'chromeWindow' && !browser) {
+      windows.apply(event);
+    } else if (!browser && ['tab:info', 'tab:holder'].includes(event.type)) {
+      holderStore.event(event);
+    } else if (event.type === 'page:moved') {
+      const port = event.ports?.isolated;
+      if (Number.isInteger(port) && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) {
+        configureIsolatedOrigin({ port, mintOnce: operations.visualizationToken });
+      }
+    }
+    if (browser) deliver(event);
+    else if (event.type === 'tab:info' || event.type === 'tab:holder' || event.type === 'tab:downloads') {
+      if (event.type === 'tab:info' && event.reset) {
+        for (const [key, prior] of early) if (prior.sessionId === event.sessionId) early.delete(key);
+      }
+      const key = JSON.stringify([event.type, event.sessionId, event.reset ? null : event.targetId]);
+      early.delete(key);
+      early.set(key, event);
+    } else if (event.type === 'tab:page-request') {
+      void loadBrowserUnify().then(loaded => loaded?.unify.onEvent(event)).catch(fail);
+    }
+    onBrowserState(event);
+  }
+
+  async function openGit(sessionId, anchor) {
+    const generation = revision;
+    gitLoad ??= Promise.all([import('../../git-panel.mjs'), import('./gitPresentation')]).then(([{ setupGitPanel }, { createGitPanelViews }]) => {
+      if (signal.aborted) return null;
+      git = setupGitPanel({
+        ...gitOptions, read: operations.git, presentation: { views: createGitPanelViews(createRoot), signal, shortcutOwnedByCaller: true },
+        preview, session: () => ({ id: currentSession(), cwd: workingDirectory() }),
+        jump: event => jump(event, child?.sessionId ?? currentSession()),
+        use: text => useText(text, child?.sessionId ?? currentSession()),
+        worktrees: worktreeActions,
+      });
+      return git;
+    }).catch(error => { gitLoad = null; throw error; });
+    const panel = await gitLoad;
+    if (!panel || generation !== revision || !active(sessionId)) return;
+    mountFor(sessionId, anchor);
+    panel.open(anchor, { sessionId });
+  }
+
+  function mountChild({ sessionId, dialog, slot, opener }) {
+    child?.dispose(false);
+    const mount = {
+      sessionId, dialog, slot, opener,
+      dispose(restore = true) {
+        if (child !== mount) return;
+        revision++;
+        child = null;
+        if (mountedChild === mount) {
+          mountedChild = null;
+          preview.unmount();
+          if (restore && opener?.isConnected) opener.focus({ preventScroll: true });
+        }
+        if (restore) restoreParentBrowser();
+      },
+    };
+    child = mount;
+    revision++;
+    void browser?.unify.reissueSession(sessionId);
+    return mount.dispose;
+  }
+
+  function restoreParentBrowser() {
+    const owner = parentBrowser;
+    parentBrowser = null;
+    if (owner && active(owner)) void openBrowser(owner).catch(fail);
+  }
+
+  return {
+    operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
+    takeOverOnDevice,
+    async openContext(anchor) {
+      if (!contextOptions || signal.aborted) return;
+      const generation = revision;
+      contextLoad ??= import('../../session-context.mjs').then(({ setupSessionContext }) => {
+        if (signal.aborted) return null;
+        contextPanel = setupSessionContext({ ...contextOptions, operations: operations.context, preview, signal });
+        return contextPanel;
+      }).catch(error => { contextLoad = null; throw error; });
+      const panel = await contextLoad;
+      if (generation === revision && !signal.aborted) panel?.open(anchor);
+    },
+    refreshContext: () => contextPanel?.refresh(),
+    isContextOpen: () => Boolean(contextPanel?.isOpen()),
+    startWorktree: input => startConversationWorktree({ ...input, currentSession, split: operations.worktrees.split }),
+    openFile: async (ref, anchor) => {
+      const generation = revision;
+      const context = getContext(anchor);
+      if (getCapabilities()?.browserUnify) await loadBrowserUnify();
+      if (signal.aborted || generation !== revision) return;
+      mountFor(context?.sessionId, anchor);
+      return preview.open(ref, anchor);
+    },
+    openPanel: (sessionId, spec) => {
+      if (!active(sessionId)) return;
+      mountFor(sessionId, spec.element);
+      return preview.openPanel(spec);
+    },
+    panelOpen: (sessionId, key) => (mountedChild?.sessionId ?? currentSession()) === sessionId && preview.panelOpen(key),
+    fileMenu: preview.menu, openVisualization, defaultAppAllowed: preview.defaultAppAllowed,
+    reveal: preview.reveal, openDefault: preview.openDefault,
+    tabsOf: id => browser?.unify.tabsOf(id) ?? tabsBeforeOpen(id),
+    browserStatus: id => ({ window: windows.has(id), control: controlStore.get(id), hasHumanTab: holderStore.anyHuman(id) }),
+    isBrowserOpen: id => Boolean(browser?.chrome.isOpen() && (!id || browser.chrome.sessionId === id)),
+    browserWindowIds: windows.ids,
+    refreshBrowserProfile: () => browser?.profile?.refresh(),
+    close: preview.close, layout: preview.layout, osChanged: preview.osChanged, gitChanged: () => git?.changed(),
+    capabilitiesChanged() {
+      const caps = getCapabilities();
+      configureIsolatedOrigin(caps?.browserUnify?.isolated && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+        ? { port: caps.browserUnify.isolated, mintOnce: operations.visualizationToken } : null);
+      browser?.unify.capsChanged(caps);
+    },
+    conversationsChanged: () => browser?.unify.conversationsChanged(),
+    reconnected() { connected = true; browser?.chrome.reconnected(); },
+    environmentChanged(env) { environment = env; browser?.unify.envChanged(env); },
+    disconnected() {
+      connected = false;
+      revision++;
+      early.clear();
+      deviceOperating.clear();
+      windows.clear();
+      controlStore.clear();
+      holderStore.clear();
+    },
+    sessionChanged(id) {
+      revision++;
+      if (parentBrowser !== id) parentBrowser = null;
+      preview.sessionChanged(id);
+      git?.reset();
+      browser?.chrome.reset();
+      browser?.unify.sessionChanged(id);
+    },
+    dispose() {
+      if (signal.aborted) return;
+      lifetime.abort();
+      early.clear();
+      child?.dispose(false);
+      browser?.dispose();
+      preview.dispose();
+      removeLinkMenu();
+      resetPreviewConfirmation?.();
+    },
+  };
+
+  function tabsBeforeOpen(id) {
+    const tabs = new Map();
+    for (const event of early.values()) {
+      if (event.type !== 'tab:info' || event.sessionId !== id) continue;
+      if (event.reset) for (const tab of event.tabs ?? []) tabs.set(tab.targetId, tab);
+      else if (event.removed) tabs.delete(event.targetId);
+      else tabs.set(event.targetId, event);
+    }
+    if (tabs.size === 0 && windows.has(id)) return [{ targetId: 'window' }];
+    return [...tabs.values()];
+  }
+}

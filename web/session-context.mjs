@@ -97,7 +97,7 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, signal = undefined }) {
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -902,7 +902,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     else if (ev.phase === 'error') logins.set(ev.name, document.createTextNode(ev.message ? t('sessionContext.login.failedWith', { error: ev.message }) : t('sessionContext.login.failed')));
     else return;
     refresh();
-  });
+  }, { signal });
 
   // ---------------------------------------------------------------- 開閉
   function open(element) {

@@ -159,6 +159,10 @@ export function createDownloadsUi({ cancelDownload, mountRows, session, store = 
   }
   return {
     button, pop, sheet, store, paint, close,
+    dispose() {
+      hide(false);
+      for (const element of [button, pop, sheet, moreDot]) element.remove();
+    },
     set(sessionId, downloads) { store.set(sessionId, downloads); },
     forget(sessionId) { store.forget(sessionId); },
     /** スマホの ⋮ のメニューの項目（ダウンロードのある会話でだけ）。右の値は進行中の全体の割合 */
