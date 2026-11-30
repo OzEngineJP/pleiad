@@ -27,15 +27,48 @@ async (page) => {
   check(input.role === 'combobox' && /Control\+Shift\+F|Meta\+Shift\+F/.test(input.keys) && /Shift\+F|⇧F/.test(input.title), `the search box is a combobox that names its shortcut (${JSON.stringify(input)})`);
 
   // 題・状態・場所は手元で即座に（本文の結果を待たずに行が出る）
+  let releaseBodySearch;
+  const bodyResults = new Map();
+  await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
+    const host = socket.connectToServer();
+    const searches = new Map();
+    socket.onMessage(raw => {
+      const message = JSON.parse(raw);
+      if (message.command === 'invoke' && message.args?.op === 'sessions.search') searches.set(message.id, message.args.args.query);
+      host.send(raw);
+    });
+    host.onMessage(raw => {
+      const message = JSON.parse(raw);
+      if (message.kind === 'response' && searches.has(message.id)) {
+        const query = searches.get(message.id);
+        searches.delete(message.id);
+        if (!message.ok) console.error('Search failed:', message.error);
+        else bodyResults.set(query, message.result.sessions);
+        if (!releaseBodySearch) {
+          releaseBodySearch = () => socket.send(raw);
+          return;
+        }
+      }
+      socket.send(raw);
+    });
+  });
+  await page.reload();
+  await page.locator('#groups [role=treeitem]').first().waitFor();
+  if (await page.locator('#onboardingDialog[open]').count()) await page.locator('#closeOnboarding').click();
   await page.locator('#q').fill('レビュー待ち');
+  await rows().first().waitFor();
   const early = await page.evaluate(() => ({ rows: document.querySelectorAll('#groups .row.res').length, snips: document.querySelectorAll('#groups .snip').length }));
-  check(early.rows === 1 && early.snips === 0, 'a status match shows at once, before the 120ms body search answers');
+  check(early.rows === 1 && early.snips === 0, 'a status match shows without the body search response');
+  for (let i = 0; !releaseBodySearch && i < 20; i++) await page.waitForTimeout(50);
+  check(Boolean(releaseBodySearch), 'body search issued a request');
+  releaseBodySearch();
   await page.waitForTimeout(450);
   check((await rows().count()) === 1, 'the status-only match stays after the server answers (no excerpt, no count badge)');
   check((await page.locator('#groups .row.res .hitc').count()) === 0, 'no hit-count badge on a match outside the messages');
 
   // 本文で当たる。誰の発言か・抜粋・一致の下線と太字・件数の札
   await search('gateway');
+  await page.locator('#groups .row.res .snip').nth(1).waitFor({ timeout: 10000 });
   const list = await page.evaluate(() => {
     const g = document.getElementById('groups');
     return { role: g.getAttribute('role'), label: g.getAttribute('aria-label'), tab: g.tabIndex, rows: [...g.querySelectorAll('.row.res')].map(r => ({
@@ -44,7 +77,7 @@ async (page) => {
       count: document.getElementById('resCount').textContent, sort: document.getElementById('resSort').textContent };
   });
   check(list.role === 'listbox' && list.tab === -1 && list.label === '検索の結果', 'with a query the list becomes one listbox');
-  check(list.rows.length === 2 && list.rows.every(r => r.role === 'option' && r.marks >= 1 && ['あなた', 'AI'].includes(r.who) && Number(r.hits) >= 1), 'body matches: one row per conversation with who, a marked excerpt and a hit count');
+  check(list.rows.length === 2 && list.rows.every(r => r.role === 'option' && r.marks >= 1 && ['あなた', 'AI'].includes(r.who) && Number(r.hits) >= 1), `body matches: one row per conversation with who, a marked excerpt and a hit count (${JSON.stringify(list.rows)})`);
   check(list.count.includes('2') && /関連度/.test(list.sort), 'the header counts the conversations and names the sort');
   check(list.rows.every(r => /一致 \d+ 件/.test(r.aria)), 'each option is named with its hit count');
   check(list.rows.every(r => r.from === null), 'delegated children are not in the results by default');
@@ -122,7 +155,9 @@ async (page) => {
 
   // 抜粋を押すとその発言へ飛び、輪（note-flash）。会話の中の検索は開かず、語だけ引き継ぐ
   await search('gateway');
-  const target = await page.evaluate(() => { const r = [...document.querySelectorAll('#groups .row.res')].find(x => x.querySelector('.row-t').textContent.includes('有料')); return { uuid: r._result.hit.uuid, id: r._result.id }; });
+  const match = bodyResults.get('gateway')?.find(result => result.sessionId === 'ss-paid');
+  const target = { uuid: match?.hits[0]?.uuid };
+  check(Boolean(target.uuid), 'the search response names the message for the targeted excerpt');
   await page.locator('#groups .row.res', { hasText: '有料モードの切り替え' }).click();
   await page.waitForFunction((uuid) => { const m = [...document.querySelectorAll('.m[data-uuid]')].find(x => x.dataset.uuid === uuid); return m && (m.querySelector('.body.flash') || m.classList.contains('flash')); }, target.uuid, { timeout: 8000 });
   const landed = await page.evaluate((uuid) => {
@@ -188,7 +223,7 @@ async (page) => {
 
   // 設定を開いている間は効かない
   await page.locator('#settings').click();
-  await page.waitForTimeout(300);
+  await page.locator('#settingsView').waitFor();
   await page.keyboard.press('Control+Shift+F');
   check(!(await page.evaluate(() => document.activeElement === document.getElementById('q'))), 'Ctrl+Shift+F does nothing while the settings are open');
   await page.locator('#backToChat').click();

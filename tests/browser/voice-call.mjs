@@ -456,7 +456,7 @@ try {
     const { page, context } = await newPage({ on: browserFar, scheme: 'dark', reduced: true });
     await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#thread .vc-ghost').count(), 'key rejected row', 30000);
-    check(/聞き取りのキーが受け付けられませんでした/.test(await ghostText(page)) && /API キーで確かめてください/.test(await ghostText(page)) && await page.locator('#thread .vc-ghost .vc-nb').isVisible(), 'キーが拒否された（401）: 1 回目から「聞き取れませんでした」ではなくキーの問題として出す');
+    check(/聞き取りのキーが受け付けられませんでした/.test(await ghostText(page)) && /秘密情報と変数で確かめてください/.test(await ghostText(page)) && await page.locator('#thread .vc-ghost .vc-nb').isVisible(), 'キーが拒否された（401）: 1 回目から「聞き取れませんでした」ではなくキーの問題として出す');
     check((await page.locator('#thread .vc-ghost').evaluate((n) => n.getAnimations().length)) === 0, '動きを減らす設定では、行は動かずに出る');
     await shot(page, 'chat-listen-fail-key-1280-dark-reduced');
     await page.locator(CHAT_CALL).click();

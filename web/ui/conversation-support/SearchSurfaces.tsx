@@ -23,7 +23,8 @@ export function mountRecentSearch(root: Root, input: HTMLInputElement) {
   return (recent?: Recent) => {
     const bounds = input.getBoundingClientRect();
     flushSync(() => root.render(recent ? <Popover id="recentPop" className="pop recent" role="listbox" opener={input}
-      anchor={{ x: bounds.left, y: bounds.bottom + 4 }} label={recent.label} focusOnOpen={false} onClose={recent.close}>
+      anchor={{ x: bounds.left, y: bounds.bottom + 4 }} label={recent.label}
+      focusOnOpen={false} dismissOutside={false} onClose={recent.close}>
       <div className="head">{recent.label}</div>
       {recent.words.map((word, index) => <Button key={word} className={`li${index === recent.active ? ' kb' : ''}`}
         id={`side-recent-${index}`} tabIndex={-1} role="option" aria-selected={index === recent.active}
