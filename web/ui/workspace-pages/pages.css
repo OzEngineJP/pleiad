@@ -12,12 +12,11 @@
 .wp-icon-button{width:var(--hit);height:var(--hit);padding:0}
 .wp-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
-.wp-list{height:100%;min-height:0;overflow:auto;padding:var(--sp-3) var(--sp-2)}
-.wp-list h2{margin:0 var(--sp-1) var(--sp-1);font-size:var(--fs-title);font-weight:600}
+.wp-list{height:100%;min-height:0;overflow:auto;padding:var(--sp-1) var(--sp-3) var(--sp-2)} /* チャットの一覧（web/style.css の .search）と同じ余白 */
 .wp-list h3{margin:var(--sp-3) var(--sp-1) var(--sp-1);color:var(--ink-weak);font-size:var(--fs-meta);font-weight:600}
 .wp-search{
-  display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding-inline:var(--sp-3);
-  border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak);font-size:var(--fs-ui)
+  display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:6px var(--sp-3);
+  border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak);font-size:var(--fs)
 }
 .wp-search:focus-within{outline:var(--hair) solid var(--line-blue)}
 .wp-search input{flex:1;min-width:0;width:100%;border:0;padding:0;background:transparent;color:var(--ink);outline:none}

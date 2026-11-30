@@ -160,7 +160,6 @@ export function PageTree({ store, path, open }: {
   }
 
   return <section className="wp-list" aria-label={t('workspacePages.pages.list')}>
-    <h2>{t('workspacePages.pages.title')}</h2>
     <label className="wp-search"><Icon name="search" /><Input type="search" placeholder={t('workspacePages.pages.search')} aria-label={t('workspacePages.pages.search')}
       value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
     <div className="wp-new-row">
