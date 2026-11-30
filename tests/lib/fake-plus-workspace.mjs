@@ -1,0 +1,146 @@
+// 偽の Plus にページ・データベースの口（/v1/tenants・/v1/workspace-data/<op>・/v1/workspace-page-sync/*）を足す。
+// 本物の Plus の代わりに、この端末のローカルのストア（core/workspace-data）を中身に使い、Plus の応答の形に直して返す。
+// デスクトップ版の中継（core/plus/workspace-pages.mjs）と、ページの画面の試験が使う。
+// 中継が Plus へ出した呼び出しは state.operations に残る（{ operation, body, authorization }）。
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+import { WorkspaceError } from '../../core/workspace-data/validation.mjs';
+
+const readBody = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString('utf8'); };
+const send = (res, status, body, headers = {}) => {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
+  res.end(JSON.stringify(body));
+};
+const statusOf = { INVALID: 400, NOT_FOUND: 404, CONFLICT: 409, GENERATION: 409, FORBIDDEN: 403, QUOTA_EXCEEDED: 413 };
+// Plus の getView / resolveView は、読み手（web/ui/data/plus-workspace.mjs）が組み立てる前の「生の行」（cells つき）と nextOffset を返す
+const rawView = (data, offset) => ({
+  view: data.view, databaseId: data.database.id, nextOffset: data.nextOffset,
+  rows: data.rows.map(({ values, date, ...row }) => ({ ...row, databaseId: data.database.id,
+    cells: Object.fromEntries(Object.entries(values).map(([id, cell]) => [id, cell.value])) })),
+  offset,
+});
+const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
+  kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
+
+/**
+ * @param {{ route: Function }} plus startFakePlus の結果
+ * @param {object} [o]
+ * @param {string} [o.dir] 中身のストアの置き場（既定は一時のフォルダー）
+ * @param {boolean} [o.honorIds] 画面が決めた id を使うか（既定 true。使わない古い Plus を真似るなら false）
+ */
+export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
+  const dataDir = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fake-plus-workspace-'));
+  fs.mkdirSync(dataDir, { recursive: true });
+  const tenantId = crypto.randomUUID();
+  const workspaceId = crypto.randomUUID();
+  const state = {
+    dataDir, tenantId, workspaceId,
+    operations: [],      // 中継からの /v1/workspace-data/<op> と page-sync の呼び出し
+    failNext: null,      // { status, body, headers } を入れると、次の呼び出し 1 回がその誤りになる
+    stage: 'write',      // 'read' なら書く呼び出しは FORBIDDEN
+    honorIds,            // false なら、画面が決めた id を使わない古い Plus を真似る
+  };
+  const open = () => openWorkspaceData(dataDir);
+  const withStore = fn => { const store = open(); try { return fn(store); } finally { store.close(); } };
+  const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
+  const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
+  const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
+    'updateRow', 'addComment', 'resolveComment']);
+
+  const operations = {
+    listPages: store => store.listPages({ all: true, showInternal: true }).map(meta),
+    getPage: (store, body) => {
+      const page = store.getPage({ id: body.id });
+      return { ...meta(page), snapshot: page.snapshot, databaseViews: [] };
+    },
+    createPage: (store, body) => meta(store.createPage({ ...(state.honorIds && body.id && { id: body.id }), parentId: body.parentId,
+      title: body.title, position: body.position, requestId: body.requestId })),
+    renamePage: (store, body) => { store.updatePage({ id: body.id, title: body.title, ifRevision: body.ifRevision }); return {}; },
+    movePage: (store, body) => {
+      store.updatePage({ id: body.id, parentId: body.parentId, position: body.position, ifRevision: body.ifRevision });
+      return {};
+    },
+    deletePage: (store, body) => store.deletePage({ id: body.id, ifRevision: body.ifRevision }),
+    restorePage: (store, body) => store.restorePage({ deletionId: body.deletionId }),
+    createDatabase: (store, body) => {
+      const result = store.createDatabase({ ...(state.honorIds && body.id && { id: body.id }), parentId: body.parentId, title: body.title,
+        inline: body.inline, requestId: body.requestId, blockId: crypto.randomUUID(),
+        views: [{ id: crypto.randomUUID(), name: 'Table', kind: body.initialView }] });
+      return { id: result.page.id, title: result.page.title, properties: result.database.properties,
+        views: result.database.views, revision: result.database.revision };
+    },
+    createRow: (store, body) => {
+      const row = store.createRow({ databaseId: body.databaseId, title: body.title, cells: body.cells, requestId: body.requestId });
+      return { id: row.id, version: row.version };
+    },
+    getRow: (store, body) => store.getRow({ id: body.id }),
+    updateRow: (store, body) => {
+      const row = store.updateRow({ id: body.id, title: body.title, cells: body.cells, ifVersion: body.ifVersion, requestId: body.requestId });
+      return { id: row.id, version: row.version };
+    },
+    listComments: (store, body) => store.listComments({ pageId: body.pageId }),
+    getDatabase: (store, body) => store.getDatabase({ id: body.id }),
+    getView: (store, body) => rawView(store.getView({ databaseId: body.databaseId, viewId: body.viewId, offset: body.offset ?? 0,
+      limit: body.limit }), body.offset ?? 0),
+    resolveView: (store, body) => {
+      const data = store.resolveView({ pageId: body.pageId, blockId: body.blockId, viewId: body.viewId, offset: body.offset ?? 0,
+        limit: body.limit });
+      if (!data) throw new WorkspaceError('NOT_FOUND', 'view');
+      return rawView(data, body.offset ?? 0);
+    },
+    getAttachment: (store, body) => { const { bytes, ...attachment } = store.getAttachment({ id: body.id }); return { ...attachment, content: bytes }; },
+  };
+
+  async function handle(req, res, run) {
+    const text = await readBody(req);
+    const body = text ? JSON.parse(text) : {};
+    if (!bearer(req)) return reject(res, 401, 'FORBIDDEN');
+    if (state.failNext) {
+      const { status, body: failure, headers } = state.failNext;
+      state.failNext = null;
+      return send(res, status, failure, headers);
+    }
+    try { return send(res, 200, withStore(store => run(store, body))); }
+    catch (error) {
+      if (error instanceof WorkspaceError) {
+        const code = error.code === 'CAPACITY' ? 'QUOTA_EXCEEDED' : error.code;
+        return reject(res, statusOf[code] ?? 400, code, code === 'QUOTA_EXCEEDED' ? { quota: { kind: 'pages', limit: 1000 } } : {});
+      }
+      throw error;
+    }
+  }
+
+  plus.route('GET', '/v1/tenants', (req, res) => bearer(req)
+    ? send(res, 200, { tenants: [{ id: crypto.randomUUID(), kind: 'organization' }, { id: tenantId, kind: 'personal' }] })
+    : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
+  plus.route('POST', new RegExp('^/v1/tenants/[^/]+/workspace$'), (req, res) => bearer(req)
+    ? send(res, 200, { workspace_id: workspaceId })
+    : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
+  plus.route('POST', new RegExp('^/v1/workspace-data/[A-Za-z]+$'), async (req, res, url) => {
+    const operation = url.pathname.split('/').at(-1);
+    return handle(req, res, (store, body) => {
+      state.operations.push({ operation, body, authorization: req.headers.authorization });
+      if (body.scope?.tenantId !== tenantId || body.scope?.workspaceId !== workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
+      if (writes.has(operation) && state.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
+      if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
+      return operations[operation](store, body);
+    });
+  });
+  plus.route('POST', new RegExp('^/v1/workspace-page-sync/(authorize|exchange)$'), async (req, res, url) => {
+    const operation = 'sync.' + url.pathname.split('/').at(-1);
+    return handle(req, res, (store, body) => {
+      state.operations.push({ operation, body, authorization: req.headers.authorization });
+      const { scope } = body;
+      const page = store.getPage({ id: scope.pageId });
+      if (page.generation !== scope.generation) throw new WorkspaceError('GENERATION', 'generation');
+      if (operation === 'sync.authorize') return { version: 1, scope, access: state.stage === 'write' ? 'edit' : 'read', ticket: 'fake-ticket' };
+      const result = store.exchange({ id: scope.pageId, generation: scope.generation, vector: body.vector, update: body.update });
+      return { version: 1, scope, ack: { requestId: body.requestId, durable: true }, update: result.update };
+    });
+  });
+
+  return { state, open, withStore, close() { fs.rmSync(dataDir, { recursive: true, force: true }); } };
+}

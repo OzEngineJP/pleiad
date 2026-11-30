@@ -4,9 +4,8 @@ import path from 'node:path';
 import { transaction } from '../db.mjs';
 import { openData } from '../data-schema.mjs';
 import {
-  applyPageUpdate, blockText, blocksOf, createPageDocument, deleteBlock, diffOf, duplicateBlock, editText, insertBlock,
-  makeRange, moveBlock, resolveRange, setBlockAttributes, snapshotOf, stateVectorOf, validateDocument,
-  formatText, ensureBlockIds,
+  applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
+  makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument,
 } from './document.mjs';
 import { field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from './database.mjs';
 import { FORMULA_LIMITS, parseFormula } from './formula.mjs';
@@ -327,19 +326,6 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     query('DELETE FROM workspace_trash WHERE id = ?').run(deletionId);
     return { restored: trash.pages.length, pageIds: trash.pages.map(entry => entry.id), page: publicPage(page(root.id)) };
   }
-  function changeBlock(doc, edit) {
-    switch (edit.type) {
-      case 'insert': return insertBlock(doc, edit.block, edit.at);
-      case 'delete': return deleteBlock(doc, edit.blockId);
-      case 'move': return moveBlock(doc, edit.blockId, edit.at);
-      case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at);
-      case 'attributes': return setBlockAttributes(doc, edit.blockId, edit.attributes);
-      case 'text': return editText(doc, edit.blockId, edit);
-      case 'format': return formatText(doc, edit.blockId, edit);
-      case 'ensureBlockIds': return ensureBlockIds(doc);
-      default: requireValue(false, 'Unknown block edit');
-    }
-  }
   function getComment(pageId, id) {
     const comment = query('SELECT data FROM workspace_comments WHERE page_id = ? AND id = ?').get(pageId, id);
     requireValue(comment, 'Comment does not exist', 'NOT_FOUND');
@@ -490,7 +476,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
               const range = resolveRange(doc, comment.range);
               return range && [range.start.blockId, range.end.blockId].includes(edit.blockId) ? [[comment, range]] : [];
             }) : [];
-            results.push(changeBlock(doc, edit) ?? null);
+            results.push(applyBlockEdit(doc, edit) ?? null);
             for (const [comment, range] of affected) {
               // A move rebuilds the XML element, so reattach ranges in the same SQLite transaction.
               try { comment.range = makeRange(doc, range); }
