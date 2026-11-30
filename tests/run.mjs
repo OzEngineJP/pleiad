@@ -1249,6 +1249,7 @@ const SUITES = [
   // 通知の一覧（ベルのボタン。ADR 0149）: 重複しない・見ている会話は既読・既読の整合・あなた待ちの決着・再起動で残る・上限・削除で消える・出来事から作る規則
   // 会話の ToDo（ADR 0342）: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
   './unit/session-todos.mjs',
+  './unit/workspace-data.mjs',
   // 会話の ToDo の面の計算（リスト ⇄ フロー・依存の正規化・配置）
   './unit/session-todo-model.mjs',
   './unit/notification-inbox.mjs',
