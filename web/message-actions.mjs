@@ -6,6 +6,7 @@ import { t } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { closeIcon } from './icons.mjs';
+import { attachmentMessageIndex } from './timeline.mjs';
 
 export const COPIED_MS = 1200;
 export function aiReportUrl() {
@@ -240,4 +241,87 @@ export function openSourceDialog({ text = '', at = '', opener = null, variants =
   body.focus({ preventScroll: true });
   openDialog = { dialog, close: shut };
   return openDialog;
+}
+
+export function createHistoryMessageActions(dependencies) {
+  const {
+    openMessageMenu,
+  } = dependencies;
+  function spine() {
+    const svg = svgEl("svg", { class: "spine", "aria-hidden": "true" });
+    svg.append(svgEl("path", { d: "M20,0 L20,0" }));
+    return svg;
+  }
+
+  // ---------------------------------------------------------------- 発言
+
+  // 発言の操作（10）。発言者の行のコピーと ⋯、⋯ と右クリック（タッチは長押し）が開く同じメニュー、キーボード（Shift+F10・メニューキー）。
+  // コピーは自分の発言なら原文、エージェントの返答なら次の自分の発言までの本文の Markdown（ツールは含めない）。
+  // 「ここから分岐」は、返答では ⋯ からその返答の終わりから、続きの発言を右クリックしたときはその発言から。
+
+  /** 発言者の行の操作を付ける（コピー・⋯）。ボタンは whoLine が置いてある。読むだけの筋（委譲の詳細）では、システム側の行だけ stripActions で外す（人の発言と返答は本体と同じ操作を持つ） */
+  function wireActions(m) {
+    const who = m.querySelector(':scope > .who');
+    const copy = who?.querySelector('.who-copy'), more = who?.querySelector('.who-more');
+    if (copy) copy.onclick = (e) => { e.stopPropagation(); copyToClipboard(messageCopyText(m), copy); };
+    if (more) more.onclick = (e) => { e.stopPropagation(); openMessageMenu({ m, part: false }, { via: more }); };
+  }
+
+  /** 読むだけの筋（委譲の詳細）の発言から、操作を外す */
+  function stripActions(m) {
+    const who = m.querySelector(':scope > .who');
+    who?.querySelectorAll('.who-btn').forEach(b => b.remove());
+    who?.classList.remove('acts');
+    return m;
+  }
+
+  /** 返答の頭（見出しの行のある発言）。続きの発言から前へ辿る */
+  function replyHead(m) {
+    if (!m.classList.contains('cont')) return m;
+    for (let w = m.closest('.mw')?.previousElementSibling; w; w = w.previousElementSibling) {
+      const x = w.querySelector?.(':scope .m.ai');
+      if (x && !x.classList.contains('cont')) return x;
+      if (w.querySelector?.(':scope .m.user:not(.cmd)')) break;
+    }
+    return m;
+  }
+
+  /** 返答（頭から、次の自分の発言・次の返答の前まで）の発言 */
+  function replyMessages(head) {
+    const out = [head];
+    for (let w = head.closest('.mw')?.nextElementSibling; w; w = w.nextElementSibling) {
+      const x = w.querySelector?.(':scope .m[data-role]');
+      if (!x) continue;
+      if (x.dataset.role === 'user' && !x.classList.contains('cmd')) break;
+      if (x.classList.contains('ai')) { if (!x.classList.contains('cont')) break; out.push(x); }
+    }
+    return out;
+  }
+
+  /** コピーする字。自分の発言は原文、返答は本文の Markdown をつなげたもの（ツール・考え中は含めない） */
+  function messageCopyText(m) {
+    if (m.dataset.role === 'user') return m.classList.contains('cmd') ? (m.commandText?.() ?? '') : dependencies.userRaw(m);
+    return replyMessages(replyHead(m))
+      .flatMap(x => [...x.querySelectorAll(':scope > .body')].map(b => b.dataset.raw ?? b.textContent ?? ''))
+      .filter(Boolean).join('\n\n');
+  }
+
+  /** ⋯ から返答の終わりへ分岐するときの発言。uuid のある最後の発言（走っている最中の末尾は uuid がまだ無い） */
+  function forkAtReplyEnd(head) {
+    return replyMessages(head).reverse().find(x => x.dataset.uuid) ?? null;
+  }
+
+  /** 発言（data.messages[index]）に人が付けた添付を、入力欄の添付の形にする（再送信・↑ の呼び出し） */
+  function messageAttachments(data, index) {
+    return (data.presents ?? []).filter(p => attachmentMessageIndex(data.messages, p) === index)
+      // 名前は captionParams.name（新しい記録）。無い過去の記録は保存された見出し「添付: 名前」から取る
+      .map(p => ({ path: p.path, name: p.captionParams?.name || p.caption?.replace(/^添付:\s*/, '') || p.path.split(/[\\/]/).at(-1),
+        mime: p.mime ?? /^data:([^;,]+)/.exec(p.dataUri ?? '')?.[1] ?? '', kind: p.kind, dataUri: p.dataUri,
+        // 出どころと大きさも引き継ぐ（入力欄の一覧が出す）
+        ...(p.origin === 'host' || p.origin === 'device' ? { from: p.origin } : {}), ...(Number.isFinite(p.size) ? { size: p.size } : {}) }));
+  }
+
+  return {
+    spine, wireActions, stripActions, replyHead, messageCopyText, forkAtReplyEnd, messageAttachments,
+  };
 }

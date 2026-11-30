@@ -1057,3 +1057,133 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     atBottom, followBottom, scrollToEnd, relayoutBranches, wrap, place, append,
   };
 }
+
+export function createHistoryLocation(dependencies) {
+  const {
+    $, filePreview, log, mainView, narrowView, nav, state, thread,
+  } = dependencies;
+  function jumpToConversation({ uuid, toolId }) {
+    const card = toolId ? state.toolCards.get(toolId) : null;
+    const message = uuid ? thread.querySelector(`.m[data-uuid="${CSS.escape(uuid)}"]`) : null;
+    const target = card?.isConnected ? card : message;
+    if (!target) return false;
+    const bundle = card?.isConnected ? bundleOf(card) : null;
+    let animated = false;
+    if (bundle && !bundle.expanded && card !== bundle.cur) { bundle.reveal(card); animated = true; }
+    for (let node = target.closest('details'); node; node = node.parentElement?.closest('details')) node.open = true;
+    revealFold(target);
+    if (narrowView.matches) filePreview.close(false);
+    const row = target.closest('.mw') ?? target;
+    if (animated) setTimeout(() => nav.scrollToRow(row, 90), 320); else nav.scrollToRow(row, 90);
+    return true;
+  }
+
+  /**
+   * 検索で探した語を会話の中の検索へ引き継ぎ（開かない。Ctrl+F の 1 手で残りの一致へ進める）、その発言へ送って輪（note-flash）を付ける。
+   * 発言は uuid で引く（会話の行の data-uuid と、検索の結果の uuid は同じ値）。見つからなければ語だけ引き継ぐ
+   */
+  async function revealMessage({ uuid, role, query, speaker }, inModal = false) {
+    const carry = () => (inModal ? dependencies.modalToc : dependencies.toc).carry(query, {
+      scope: role === 'tool' ? 'tool' : speaker === 'user' ? 'user' : 'answer',
+      uuid,
+    });
+    const scroll = (row, message) => {
+      const mark = message.querySelector('mark.searchhit.active');
+      revealFold(mark ?? message);
+      const height = (inModal ? $('workBody') : log).clientHeight;
+      const target = mark && mark.getBoundingClientRect().top - row.getBoundingClientRect().top > height - 160 ? mark : row;
+      (inModal ? dependencies.modalNav : nav).scrollToRow(target, 90, () => flashMessage(message, mark));
+    };
+    const view = inModal ? dependencies.modalChild?.view : mainView;
+    if (view) {
+      const session = view.sessionId;
+      const found = await view.jumpTo({ uuid, beforeScroll: carry, scroll });
+      if (!found && view.sessionId === session) carry();
+      return;
+    }
+    const message = [...(dependencies.workThread()?.querySelectorAll('.m[data-hit-uuid]') ?? [])].find(row => row.dataset.hitUuid === uuid);
+    carry();
+    if (message) scroll(message.closest('.mw') ?? message, message);
+  }
+
+  let flashedMessage = null, flashMessageTimer = 0;
+
+  /** 着いた発言の吹き出しに輪を 1 度だけ（入力欄の上の一行・添付の入口と同じ note-flash）。一致のある塊があればその塊に */
+  function flashMessage(m, mark) {
+    const body = mark?.closest('.body') ?? m.querySelector(':scope > .body') ?? m.querySelector('.body') ?? m;
+    clearTimeout(flashMessageTimer);
+    flashedMessage?.classList.remove('flash');
+    void body.offsetWidth;
+    body.classList.add('flash');
+    flashedMessage = body;
+    flashMessageTimer = setTimeout(() => { body.classList.remove('flash'); if (flashedMessage === body) flashedMessage = null; }, 1300);
+  }
+
+  return {
+    jumpToConversation, revealMessage, flashMessage,
+  };
+}
+
+export function createHistoryEvents({
+  state, paintContextStrip, settleSettingCards, sessionStore, onComputerState, acceptCompaction, acceptRebuild,
+  closedQuestions, trackSwitch, mainView, onChatGptError,
+}) {
+  function receiveHistorySettings(ev) {
+    // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む（ADR 0088）
+    if (ev.type === 'settingApproval') { settleSettingCards(ev); return true; }
+    if (ev.type === 'compactionSchedule') {
+      if (ev.sessionId === state.current) { state.compactionAt = ev.at; paintContextStrip(); }
+      return true;
+    }
+    if (ev.type === 'conversationAutoCompaction') {
+      const row = state.sessions.find(s => s.id === ev.sessionId);
+      if (row) row.autoCompactionOff = ev.off;
+      if (ev.sessionId === state.current) document.dispatchEvent(new Event('ply-context-usage'));
+      return true;
+    }
+    return false;
+  }
+
+  function receiveHistoryLineage(ev, replay) {
+    if (ev.type === 'fork' || (ev.type === 'sessionsChanged' && ev.deleted)) sessionStore.invalidateLineage();
+    if (!replay && ev.sessionId && (ev.type === 'rewind' || ev.type === 'turnEnd')) sessionStore.invalidateLineageHistory(ev.sessionId);
+    // コンピューターの操作の状態（別の会話が操作中で待っている）。全部の会話の分が届くので、開いている会話の分だけ行に出す
+    if (ev.type === 'computer.state') { onComputerState(ev); return true; }
+    return false;
+  }
+
+  function applyHistoryEvent(ev, replay) {
+    switch (ev.type) {
+      case 'contextWindow': state.contextWindow = ev; paintContextStrip(); return;
+      case 'compaction': acceptCompaction(ev); return;
+      case 'contextRebuild': acceptRebuild(ev); return;
+      case 'questionsClosed': closedQuestions.accept(ev); return;
+      // 本文を描く出来事（送った発言の行・進行中のターン・稼働表示・結果・提示）は本文の面が描く。画面全体の仕事は hooks
+      case 'taskInstruction':
+      case 'userMessage':
+      case 'userMessage.delivered':
+      case 'userMessage.dropped':
+      case "text.delta":
+      case "text.end":
+      case "thinking.start":
+      case "thinking.delta":
+      case "tool.start":
+      case "tool.result":
+      case "activity":
+      case 'taskNotice':
+      case 'channelEvent':
+      case 'interruptionNote':
+      case "present":
+        return mainView.apply(ev, replay);
+      case 'modelSwitch':
+      case "turnResult":
+        if (!replay && ev.outcome === 'error' && ev.sessionId === state.current && state.endpoint?.startsWith('chatgpt-')) {
+          onChatGptError();
+        }
+        trackSwitch(ev);
+        return mainView.apply(ev, replay);
+    }
+  }
+
+  return { receiveHistorySettings, receiveHistoryLineage, applyHistoryEvent };
+}
