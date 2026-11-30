@@ -284,7 +284,8 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     if (bundle && !bundle.expanded && card !== bundle.cur) { bundle.reveal(card); animated = true; }
     for (let node = inside.closest?.('details'); node; node = node.parentElement?.closest('details')) node.open = true;
     revealFold(inside);   // 長い発言の畳まれた部分（動かさずに開く。web/fold.mjs）
-    if (animated) setTimeout(() => nav.scrollToRow(target, gap), 320); else nav.scrollToRow(target, gap);
+    clearTimeout(scrollTimer);
+    if (animated) scrollTimer = setTimeout(() => nav.scrollToRow(target, gap), 320); else nav.scrollToRow(target, gap);
   }
 
   // ---- 一覧
@@ -384,7 +385,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     fill();
     // 窓の手前を読んでいない会話は、開いたあとで手前を全部読む（行が増えれば下の MutationObserver が一覧を取り直す）
     onOpen?.();
-    requestAnimationFrame(() => {
+    focusFrame = requestAnimationFrame(() => {
       if (!opened) return;
       input.focus({ preventScroll: true });
       input.select();
@@ -411,7 +412,8 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   }
   const isOpen = () => opened;
 
-  narrow.addEventListener('change', () => { if (opened) close(); });
+  const onNarrow = () => { if (opened) close(); };
+  narrow.addEventListener('change', onNarrow);
 
   // ---- 操作
   input.addEventListener('input', () => {
@@ -457,10 +459,17 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     event.preventDefault();
     if (event.key === 'ArrowUp' && i === 0) input.focus(); else rows[Math.max(0, Math.min(rows.length - 1, i + (event.key === 'ArrowDown' ? 1 : -1)))].focus();
   });
-  if (!presentEntry) button?.addEventListener('click', () => { if (opened) close(); else open(button); });
+  const onEntry = () => { if (opened) close(); else open(button); };
+  if (!presentEntry) button?.addEventListener('click', onEntry);
 
   // 会話が変わった（発言の増減・ターンの終わり）とき、開いていれば一覧を取り直す。閉じていれば次に開くときに作る
-  let refreshTimer = 0;
+  let refreshTimer = 0, scrollTimer = 0, focusFrame = 0;
+  function clearPending() {
+    clearTimeout(typing);
+    clearTimeout(refreshTimer);
+    clearTimeout(scrollTimer);
+    cancelAnimationFrame(focusFrame);
+  }
   /** 検索を取り直す。一覧の読んでいる位置と、フォーカスのある行は今のまま（検索語を打ち直したときとは違い、跳ばさない） */
   const reapply = () => {
     const top = list.scrollTop, row = list.contains(document.activeElement) ? document.activeElement.dataset?.id : null;
@@ -488,10 +497,10 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   };
   watch();
   // 筋を関数で渡された面は、更新のたびに筋が作り直される。入れ物（log）の子の入れ替わりで、見る先を付け替える
-  if (typeof threadSource === 'function') {
-    new MutationObserver((records) => { const was = watched; watch(); changed(records, { now: watched !== was }); }).observe(log, { childList: true });
-  }
-  nav.onUpdate(() => {
+  const logWatch = typeof threadSource === 'function'
+    ? new MutationObserver((records) => { const was = watched; watch(); changed(records, { now: watched !== was }); }) : null;
+  logWatch?.observe(log, { childList: true });
+  const unwatchNav = nav.onUpdate(() => {
     // 発言（自分の依頼）の無い筋（依頼文が分からない読むだけの子）でも、返答があれば探せる。nav が hasContent を持てばそれで決める
     const has = nav.hasContent ? nav.hasContent() : nav.turns().length > 0;
     if (presentEntry) presentEntry({ hidden: !has });
@@ -525,11 +534,23 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     },
     /** 会話を替えた。検索語・対象・並び順を初期に戻す */
     reset() {
+      clearPending();
       if (opened) close();
       clearMarks();
       carried = false;
       query = ''; scope = 'user'; newestFirst = false; hitIndex = -1; total = 0; input.value = '';
       entries = []; entriesDirty = true;
+    },
+    dispose() {
+      close();
+      clearPending();
+      clearMarks();
+      logWatch?.disconnect();
+      threadWatch.disconnect();
+      unwatchNav?.();
+      narrow.removeEventListener('change', onNarrow);
+      if (!presentEntry) button?.removeEventListener('click', onEntry);
+      paintRows?.dispose?.();
     },
   };
 }

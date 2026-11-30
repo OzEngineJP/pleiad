@@ -132,7 +132,7 @@ try {
   chromeWaitSession = undefined;
 
   const secretSince = client.mark();
-  await client.runTurn({ sessionId: sid, prompt: 'control:' + JSON.stringify({
+  await client.cmd('runTurn', { sessionId: sid, prompt: 'control:' + JSON.stringify({
     name: 'call_op', arguments: { op: 'secrets.request', args: { kind: 'secret', name: 'HISTORY_CARD_TEST', reason: '画面試験' } },
   }) });
   const secret = await client.waitFor(e => e.type === 'permission' && e.secretRequest?.name === 'HISTORY_CARD_TEST',

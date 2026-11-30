@@ -41,13 +41,20 @@ export function managementLink(s, contract) {
   return null;
 }
 
+/**
+ * @typedef {{ source?: string, state: string, manage?: { kind: string, url?: string },
+ *   renewsAt?: string, endsAt?: string, graceEndsAt?: string }} BillingContract
+ */
+/** @param {(BillingContract & { contracts?: BillingContract[] }) | null | undefined} billing */
 export function billingContracts(billing) {
   if (!billing || billing.state === 'invited') return [];
   const contracts = Array.isArray(billing.contracts) && billing.contracts.length ? billing.contracts : [billing];
   return contracts.filter(contract => sources.includes(contract?.source));
 }
 
+/** @param {BillingContract} contract */
 export function contractRows(contract) {
+  /** @type {[string, string][]} */
   const rows = [];
   if (states.includes(contract.state)) rows.push([billingText('state'), billingText(contract.state)]);
   if (sources.includes(contract.source)) rows.push([billingText('source'), billingText(contract.source)]);
@@ -65,6 +72,7 @@ export function contractRows(contract) {
 }
 
 export function offerRows(plan) {
+  /** @type {[string, string][]} */
   const rows = [];
   const price = plan?.price;
   const number = new Intl.NumberFormat(lang);

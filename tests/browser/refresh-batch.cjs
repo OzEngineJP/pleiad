@@ -44,10 +44,19 @@ async (page) => {
 
   await page.evaluate(() => {
     window.listCalls = 0;
-    window.rowAdds = 0;
-    const countRows = (node) => (node.nodeType === 1 ? Number(node.matches('.row')) + node.querySelectorAll('.row').length : 0);
-    window.rowObserver = new MutationObserver((records) => {
-      for (const record of records) for (const node of record.addedNodes) window.rowAdds += countRows(node);
+    window.beforeRows = new Map([...document.querySelectorAll('#groups .row[data-session]')]
+      .map(row => [row.dataset.session, { row, title: row.querySelector('.row-t')?.textContent }]));
+    const existingRows = new Set([...window.beforeRows.values()].map(({ row }) => row));
+    window.addedRows = new Set();
+    const noteRow = row => {
+      if (!existingRows.has(row)) window.addedRows.add(row);
+    };
+    window.rowObserver = new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        if (node.matches('.row[data-session]')) noteRow(node);
+        for (const row of node.querySelectorAll('.row[data-session]')) noteRow(row);
+      }
     });
     window.rowObserver.observe(document.getElementById('groups'), { subtree: true, childList: true });
     const send = WebSocket.prototype.send;
@@ -60,10 +69,20 @@ async (page) => {
   await command('setTitle', { sessionId: 'ss-nightly', title });
   await command('setTitle', { sessionId: 'ss-map', title: `${title} 2` });
   await command('setTitle', { sessionId: 'ss-dark', title: `${title} 3` });
-  await page.waitForFunction((expected) => document.querySelector('#groups .row[data-session="ss-nightly"] .row-t')?.textContent === expected, title);
+  const expectedTitles = { 'ss-nightly': title, 'ss-map': `${title} 2`, 'ss-dark': `${title} 3` };
+  await page.waitForFunction(expected => Object.entries(expected).every(([id, text]) =>
+    document.querySelector(`#groups .row[data-session="${id}"] .row-t`)?.textContent === text), expectedTitles);
   await page.waitForTimeout(450);
   checks.push(check(await page.evaluate(() => window.listCalls) === 1, '他会話の連続変更は一覧取得 1 回'));
-  checks.push(check(await page.evaluate(() => window.rowAdds) === 3, '変わった 3 行だけを差し替える'));
+  const rows = await page.evaluate(expected => ({
+    added: [...window.addedRows].map(row => row.dataset.session).sort(),
+    otherRowsStable: [...window.beforeRows].filter(([id]) => !(id in expected)).every(([id, before]) => {
+      const row = document.querySelector(`#groups .row[data-session="${id}"]`);
+      return row === before.row && row.querySelector('.row-t')?.textContent === before.title;
+    }),
+  }), expectedTitles);
+  checks.push(check(rows.otherRowsStable && JSON.stringify(rows.added) === JSON.stringify(Object.keys(expectedTitles).sort()),
+    `変わった 3 行だけを更新する (${JSON.stringify(rows)})`));
   await page.evaluate(() => window.rowObserver.disconnect());
 
   await page.evaluate(() => document.getElementById('settings').click());
@@ -93,9 +112,13 @@ async (page) => {
   const closedTitle = `${title} closed`;
   await command('setTitle', { sessionId: 'ss-nightly', title: closedTitle });
   await page.waitForTimeout(650);
-  checks.push(check(await page.evaluate((expected) => window.sideMutations === 0 &&
-    document.querySelector('#groups .row[data-session="ss-nightly"] .row-t')?.textContent !== expected, closedTitle),
-    '閉じたドロワーでは一覧を描かない'));
+  const closedDrawer = await page.evaluate((expected) => ({
+    mutations: window.sideMutations,
+    changed: document.querySelector('#groups .row[data-session="ss-nightly"] .row-t')?.textContent === expected,
+    open: document.documentElement.classList.contains('side-open'),
+  }), closedTitle);
+  checks.push(check(closedDrawer.mutations === 0 && !closedDrawer.changed && !closedDrawer.open,
+    `閉じたドロワーでは一覧を描かない (${JSON.stringify(closedDrawer)})`));
   await page.evaluate(() => document.getElementById('openSidebar').click());
   // 一覧の描き直しはタップの後ろ（開き始めた次のコマ）へ回している
   await page.waitForFunction((expected) => document.documentElement.classList.contains('side-open') &&

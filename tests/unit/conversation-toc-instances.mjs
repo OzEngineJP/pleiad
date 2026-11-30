@@ -20,7 +20,7 @@ class TN extends N {
 export default async function (t) {
   await setLanguage('ja');
   const saved = {};
-  for (const k of ['document', 'MutationObserver', 'IntersectionObserver', 'NodeFilter', 'requestAnimationFrame', 'getSelection']) saved[k] = globalThis[k];
+  for (const k of ['document', 'MutationObserver', 'IntersectionObserver', 'NodeFilter', 'requestAnimationFrame', 'cancelAnimationFrame', 'getSelection']) saved[k] = globalThis[k];
   const docEvents = {};
   const body = new TN('body'), main = new TN('main'), sidebar = new TN('aside');
   globalThis.document = {
@@ -35,9 +35,15 @@ export default async function (t) {
   globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
   globalThis.NodeFilter = { SHOW_TEXT: 4 };
   globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
   try {
     const { createConversationToc } = await import('../../web/conversation-toc.mjs');
-    const narrow = { matches: true, addEventListener() {} };   // 狭い画面: 下からのシート
+    const listeners = new Set();
+    const narrow = {
+      matches: true,
+      addEventListener(_type, listener) { listeners.add(listener); },
+      removeEventListener(_type, listener) { listeners.delete(listener); },
+    };   // 狭い画面: 下からのシート
     const preview = { openPanel() {}, close() {}, panelOpen: () => false };
     let navCalls = 0;
     const nav = { turns: () => { navCalls++; return []; }, turnInfo: () => ({ plain: '', pieces: [], at: '' }), currentIndex: () => -1, goTo() {}, scrollToRow() {}, onUpdate() {} };
@@ -80,6 +86,9 @@ export default async function (t) {
     dialogToc.reset();
     assert.equal(sheets.size, 0);
     t.ok('An unopened child conversation has no turns to read', true);
+    mainToc.dispose();
+    dialogToc.dispose();
+    t.ok('Disposing both tables of contents releases their media listeners', listeners.size === 0);
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
   }

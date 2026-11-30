@@ -2,9 +2,9 @@
 // あわせて「何をしたか」が文字として読めることも見る（安全だが空、では意味がない）。
 //
 // DOM シムは tests/run.mjs が入口で入れている。
-import { renderToolCall, applyToolResult } from "../../web/render.mjs";
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { applyToolResult } from "../../web/render.mjs";
 import { t as tr } from "../../web/i18n.mjs";
-import { audit } from "../lib/audit.mjs";
 
 export const name = "tools-render";
 export const title = "ツール表示が毒を通さない / 中身が読める";
@@ -32,17 +32,18 @@ const cases = [
   ["Read", null],
 ];
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   let empty = 0;
   for (const [i, [toolName, input]] of cases.entries()) {
     const node = renderToolCall(toolName, input);
     applyToolResult(node, { content: X, isError: toolName === "WebFetch" });
-    const problems = audit(node.outerHTML);
+    const problems = Array.from(node.querySelectorAll('script, iframe, [onerror], [onmouseover], a[href^="javascript:"]'));
+    const unsafeTags = problems.map(element => element.outerHTML);
     const text = String(node.textContent ?? "").replace(/\s+/g, " ").trim();
     if (!text) empty++;
     const poisoned = JSON.stringify(input ?? "").includes("onerror");
     t.ok(`#${i} ${toolName}${input === null ? "（引数なし）" : poisoned ? "（毒入り）" : ""}`,
-         problems.length === 0, problems.join(" / ") || text.slice(0, 74));
+         problems.length === 0, unsafeTags.join(" / ") || text.slice(0, 74));
   }
   t.ok("どのツールも中身が文字として出る", empty === 0, `空だったもの ${empty} 件`);
   const subagent = renderToolCall("invoke_subagent", { Role: "explorer" });
@@ -53,4 +54,4 @@ export default async function (t) {
   applyToolResult(subagent, { text: "done" });
   t.ok("Antigravity のサブエージェントが終わると完了を表示する",
     subagent.querySelector(".tc-res")?.textContent === tr("timeline.result.subagentCompleted"));
-}
+});

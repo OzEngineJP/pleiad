@@ -15,6 +15,35 @@ export const SUBAGENT_MIN_MS = 1000;
 /** 出来事が届く詳細の、取りこぼしに備えた読み直し（running の配信ごとに読んでいた従来の 2.5 秒の代わり） */
 export const FOLLOW_INSURANCE_MS = 10000;
 
+/** The server reserves one watch slot for the work dialog (ADR 0315). */
+export function createModalWatch(send) {
+  let target = null;
+  let announced = null;
+  let active = true;
+  let revision = 0;
+  async function select(id, force = false) {
+    if (!active || (!force && id === target && announced === id)) return;
+    target = id;
+    announced = id;
+    const request = ++revision;
+    try {
+      await send(id);
+    } catch {
+      if (request === revision) announced = undefined;
+    }
+  }
+  return {
+    get target() { return target; },
+    select,
+    reconnect: () => select(target, target !== null),
+    dispose() {
+      const released = select(null);
+      active = false;
+      return released;
+    },
+  };
+}
+
 /** 子の会話の出来事のうち読み直しのきっかけにするもの。承認は見ている会話に関わらず届く（streamEvents には含まれない） */
 const TASK_EVENTS = new Set([...streamEvents]);
 /** サブエージェントは親の会話の中で動く。親の本文の流れ（text.delta など）は関係が薄いので、道具・活動・承認・終わりだけ */

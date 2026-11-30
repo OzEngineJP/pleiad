@@ -1,102 +1,62 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import vm from 'node:vm';
+import { createSessionListRefresh } from '../../web/session-list-sync.mjs';
+import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 
 export const name = 'refresh-batch';
-export const title = '会話一覧の更新: 起動時の重複と他会話の連続イベントをまとめる';
+export const title = '会話一覧の取得・補助応答・差分の順序';
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
 
 export default async function (t) {
-  const source = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-  const code = source.slice(source.indexOf('let refreshRun ='), source.indexOf('let refreshVersion ='));
-  const runs = [], timers = [];
-  const context = vm.createContext({
-    runRefresh: () => new Promise((resolve) => runs.push(resolve)),
-    setTimeout: (fn, delay) => { timers.push({ fn, delay }); },
+  const calls = [], published = [], prefs = [];
+  const sync = createSessionListRefresh({
+    actions: createSidebarActions((command, args, options) =>
+      new Promise((resolve, reject) => calls.push({ command, args, options, resolve, reject }))),
+    publishRows: rows => published.push(rows),
+    publishPrefs: value => prefs.push(value),
+    publishStatuses() {}, publishBackends() {}, publishRunning() {},
+    hasBackends: () => false,
+    timeoutMs: 50,
   });
-  vm.runInContext(code, context);
-  const call = (name) => vm.runInContext(`${name}()`, context);
+  const take = command => calls.splice(calls.findIndex(call => call.command === command), 1)[0];
+  const first = sync.refresh();
+  assert.equal(sync.refresh({ sharePending: true }), first);
+  const listed = sync.refresh({ sharePending: true, listedOnly: true });
+  const initial = take('listSessions');
+  assert.deepEqual(initial.options, { timeoutMs: 50, bulk: true });
+  assert.equal(calls.length, 4);
+  const oldPrefs = take('prefs');
+  sync.patch({ rows: [{ id: 'a', title: 'latest' }], existingOnly: true }, []);
+  initial.resolve({ full: true, seq: 's1', rows: [{ id: 'a', title: 'old' }] });
+  await listed;
+  assert.deepEqual(published, [[{ id: 'a', title: 'latest' }]]);
+  t.ok('補助情報を待たず、取得中の差分を保って最初の一覧を出す', true);
 
-  const first = call('refresh');
-  assert.equal(vm.runInContext('refresh({ sharePending: true })', context), first);
-  assert.equal(runs.length, 1, '一覧の応答前の重複は一度だけ取得する');
-  runs.shift()();
-  await first;
-  t.ok('起動時の重複した取り直しは一度だけ', true);
+  const second = sync.refresh({ listedOnly: true });
+  const delta = take('listSessions');
+  assert.equal(delta.args.since, 's1');
+  delta.resolve({ base: 'other', rows: [] });
+  await tick();
+  const full = take('listSessions');
+  assert.deepEqual(full.args, { delta: true });
+  full.reject(new Error('timeout'));
+  await second;
+  assert.equal(published.length, 1);
+  const third = sync.refresh({ listedOnly: true });
+  take('listSessions').resolve([{ id: 'b' }]);
+  await third;
+  assert.deepEqual(published.at(-1), [{ id: 'b' }]);
+  t.ok('壊れた差分は全量を再取得し、時間切れの後も更新できる', true);
 
-  const batched = call('scheduleRefresh');
-  assert.equal(call('scheduleRefresh'), batched);
-  assert.equal(call('scheduleRefresh'), batched);
-  assert.equal(timers.length, 1);
-  assert.equal(timers[0].delay, 400);
-  assert.equal(runs.length, 0, '他会話のイベント直後はまだ取得しない');
-  timers.shift().fn();
-  assert.equal(runs.length, 1);
-  runs.shift()();
-  await batched;
-  t.ok('他会話の連続イベントは 400ms に一度だけ', true);
-
-  const active = call('refresh');
-  const newer = call('refresh');
-  assert.notEqual(newer, active, '自分の操作後は応答前でも次の写しを待つ');
-  assert.equal(call('refresh'), newer);
-  runs.shift()();
-  await active;
-  await Promise.resolve();
-  assert.equal(runs.length, 1);
-  runs.shift()();
-  await newer;
-  t.ok('自分の操作後の変更は一度だけ再取得する', true);
-
-  const alreadyRunning = call('refresh');
-  const eventDuringRun = call('scheduleRefresh');
-  timers.shift().fn();
-  assert.equal(runs.length, 1, '取得中の古い写しは共有しない');
-  runs.shift()();
-  await alreadyRunning;
-  await Promise.resolve();
-  assert.equal(runs.length, 1, '他会話の変更を次の写しで取得する');
-  runs.shift()();
-  await eventDuringRun;
-  t.ok('取得の途中に届いた他会話の変更も取りこぼさない', true);
-
-  // ---- 一覧だけを待つ呼び手（新しい会話の作成）: 補足の取り直しを待たず、本体の失敗も握る ----
-  {
-    const passes = [];
-    const ctx = vm.createContext({
-      runRefresh: (listed) => new Promise((resolve, reject) => passes.push({ listed, resolve, reject })),
-      setTimeout: () => {},
-    });
-    vm.runInContext(code, ctx);
-    const unhandled = [];
-    const onUnhandled = (e) => unhandled.push(e);
-    process.on('unhandledRejection', onUnhandled);
-    try {
-      const listedAfterFail = vm.runInContext('refresh({ sharePending: true, listedOnly: true })', ctx);
-      passes[0].reject(new Error('補足の取得に失敗'));
-      await listedAfterFail;
-      await new Promise((r) => setTimeout(r, 20));
-      t.ok('一覧だけを待つ呼び手でも、本体の失敗で unhandled rejection を出さない', unhandled.length === 0);
-
-      // 前の取り直しが一覧を載せ終え、補足（syncTopbar）の遅い取得中。新しい呼び出しはそれを待たない
-      const slowTopbar = vm.runInContext('refresh()', ctx);
-      passes[1].listed();   // 一覧を載せ終えた（補足は返らないまま）
-      await new Promise((r) => setTimeout(r, 0));
-      const created = vm.runInContext('refresh({ sharePending: true, listedOnly: true })', ctx);
-      await new Promise((r) => setTimeout(r, 0));
-      t.ok('前の取り直しが補足を待っている間でも、新しい一覧の取り直しをすぐ始める', passes.length === 3);
-      passes[2].listed();
-      const raced = await Promise.race([created.then(() => 'listed'), new Promise((r) => setTimeout(() => r('waiting'), 50))]);
-      t.ok('補足が遅いままでも、一覧を載せ終えたら listedOnly の呼び手は先へ進む', raced === 'listed');
-      const third = vm.runInContext('refresh()', ctx);   // 一覧を取っている最中の取り直し
-      await new Promise((r) => setTimeout(r, 0));
-      passes[1].resolve();   // 一番前の取り直しが、いまの取り直しより後に終わる
-      await slowTopbar;
-      t.ok('前の取り直しが後から終わっても、いま一覧を取っている取り直しの状態を壊さない', vm.runInContext('refreshRun', ctx) !== null && passes.length === 4);
-      passes[2].resolve();
-      passes[3].listed(); passes[3].resolve();
-      await third;
-    } finally {
-      process.off('unhandledRejection', onUnhandled);
-    }
-  }
+  calls.filter(call => call.command === 'prefs').at(-1).resolve({ backend: 'new' });
+  oldPrefs.resolve({ backend: 'old' });
+  await tick();
+  assert.deepEqual(prefs, [{ backend: 'new' }]);
+  const queued = sync.scheduleRefresh();
+  assert.equal(sync.scheduleRefresh(), queued);
+  sync.dispose();
+  for (const call of calls) call.resolve(null);
+  await Promise.all([queued, first]);
+  assert.deepEqual(prefs, [{ backend: 'new' }]);
+  t.ok('再取得後の古い応答と解除後の反映を抑止し、連続更新をまとめる', true);
 }

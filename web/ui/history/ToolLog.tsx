@@ -85,9 +85,9 @@ export function ToolResultReason({ text, stopped, unverified }: { text: string; 
 }
 
 export function ToolLoadNote({ failed, retry }: { failed: boolean; retry: () => void }) {
-  return failed ? <><span>{t('timeline.tool.inputFailed')}</span>
+  return failed ? <><span role="alert">{t('timeline.tool.inputFailed')}</span>
     <Button className="btn btn-quiet" onClick={retry}>{t('timeline.tool.inputRetry')}</Button></>
-    : t('timeline.tool.inputLoading');
+    : <span role="status">{t('timeline.tool.inputLoading')}</span>;
 }
 
 export type ToolInputDetail =

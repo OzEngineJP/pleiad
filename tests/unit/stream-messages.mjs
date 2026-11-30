@@ -5,7 +5,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { streamMessages } from '../../web/stream-messages.mjs';
-import { renderToolCall, applyToolResult } from '../../web/render.mjs';
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { applyToolResult } from '../../web/render.mjs';
 import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { cutFunction, readClientAndLiveTurn } from '../lib/cut-source.mjs';
@@ -17,7 +18,7 @@ export const title = '作業の詳細: 走っている子の出来事を仮の�
 const seq = (events) => events.map((e, i) => ({ sessionId: 'child', streamSeq: i + 1, ...e }));
 const json = (x) => JSON.stringify(x);
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---- 畳む関数
   t.ok('出来事が無ければ何も足さない（走っていないときは今までと同じ）',
     json(streamMessages(undefined)) === json({ messages: [], presents: [] }) && json(streamMessages([])) === json({ messages: [], presents: [] }));
@@ -114,7 +115,7 @@ export default async function (t) {
   // ---- 畳んだツール呼び出しは履歴と同じ部品でカードになる
   const card = renderToolCall(m0.toolCalls[0].name, m0.toolCalls[0].input, { id: m0.toolCalls[0].id });
   applyToolResult(card, m0.toolCalls[0].result);
-  t.ok('畳んだツールからカードが描ける（入力と結果が出る）', card.dataset.tool === 'Bash' && card.outerHTML.includes('&quot;ls&quot;') && card.outerHTML.includes('<code>a.txt</code>'), card.outerHTML.slice(0, 200));
+  t.ok('畳んだツールからカードが描ける（入力と結果が出る）', card.dataset.tool === 'Bash' && card.querySelector(".tc-input").textContent.includes('"ls"') && card.querySelector(".tc-term").textContent.includes("a.txt"), card.outerHTML.slice(0, 200));
 
   // ---- 配線（client.mjs と、履歴の面の web/history-pane.mjs。ADR 0319 段 6-4）
   const source = readClientAndLiveTurn();
@@ -172,4 +173,4 @@ export default async function (t) {
     await server.stop();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
-}
+});

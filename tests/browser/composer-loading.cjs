@@ -6,7 +6,7 @@
 async page => {
   const shots = 'temporary/composer-loading-shots';
   await page.addInitScript(() => {
-    const hold = window.__hold = { delay: { listSessions: 1500 }, once: new Set(['listSessions']), fail: new Set(), log: [], finished: new Set() };
+    const hold = window.__hold = { delay: { listSessions: 1500 }, once: new Set(['listSessions']), fail: new Set(), log: [], finished: new Set(), emptyChecks: new Set() };
     const observed = new WeakSet();
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (data) {
@@ -21,6 +21,15 @@ async page => {
         });
       }
       hold.log.push({ command: m.command, args: m.args, at: Date.now() });
+      if (m.command === 'watchSession' && m.args.checkEmpty) {
+        const confirm = ({ data }) => {
+          const reply = JSON.parse(data);
+          if (reply.kind !== 'response' || reply.id !== m.id) return;
+          this.removeEventListener('message', confirm);
+          if (reply.ok) hold.emptyChecks.add(m.args.sessionId);
+        };
+        this.addEventListener('message', confirm);
+      }
       if (m.command === 'sendMessage' && hold.holdResponse) {
         hold.holdResponse = false;
         const onmessage = this.onmessage;
@@ -60,6 +69,12 @@ async page => {
   await page.waitForFunction(() => !document.querySelector('#cbox').hasAttribute('aria-busy'), null, { timeout: 10000 });
   await page.locator('.row[data-session]').first().waitFor();
   await page.evaluate(() => { const c = document.getElementById('closeOnboarding'); if (c && c.offsetParent) c.click(); });
+  // The startup flow can create an empty chat before the test opens its seeded chat.
+  await page.waitForFunction(() => {
+    const { log, emptyChecks } = window.__hold;
+    if (!log.some(entry => entry.command === 'newSession')) return true;
+    return emptyChecks.has(document.querySelector('.row.sel')?.dataset.session);
+  });
   const seed = await page.evaluate(() => localStorage.getItem('ply-test-composer-conversation'));
   if (seed) await page.locator(`.row[data-session="${seed}"]`).click();
   await page.locator('#thread .m.user').first().waitFor();

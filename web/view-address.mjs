@@ -5,6 +5,8 @@
 //   会話（一時チャットのスレッド）は channelId 'home' と sessionId。発言へ送るなら uuid。
 //   スレッドは channelId と threadId。投稿へ送るなら postId。bot のページは botId、ルーティンは routineId。
 // web/view-state.mjs（バックグラウンドの詳細の開閉の引き継ぎ）とは別物。
+import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+
 export const HOME = 'home';
 export const VIEW_KEY = 'agent-host-view';
 const BOT_VIEW_KEY = 'agent-host-bot-view';
@@ -79,6 +81,56 @@ export function readAddress(storage) {
   } catch { return null; }
 }
 
+/** Used by the frame only when its URL has no explicit route. */
+export function readLegacyFrameRoute(storage) {
+  let tab = 'chats';
+  try {
+    if (storage.getItem('agent-host-side-tab') === 'channels') tab = 'channels';
+  } catch { /* Storage may be unavailable. */ }
+  const saved = readAddress(storage);
+  const channels = saved && !saved.sessionId && saved.channelId !== HOME ? saved : readLegacyBotView(storage);
+  return routeForNativeView(tab === 'channels' ? channels : saved, tab);
+}
+
+export function readLegacyBotView(storage) {
+  try {
+    return toAddress(JSON.parse(storage.getItem(BOT_VIEW_KEY) ?? 'null'));
+  } catch { return null; }
+}
+
+/** Translate navigation intentions and apply routes selected by the frame. */
+export function createNativeNavigation({ navigate, setTab, openSession, openChannels, onDisplayed }) {
+  let revision = 0;
+  let disposed = false;
+  return {
+    open(input) {
+      if (disposed) return;
+      const address = toAddress(input);
+      if (!address) return;
+      const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
+      return navigate(routeForNativeView(address, tab), { uuid: address.uuid, postId: address.postId });
+    },
+    async applyRoute(route, { uuid, postId, tabButton } = {}) {
+      if (disposed || (route.area !== 'chats' && route.area !== 'channels')) return false;
+      const address = toAddress(nativeViewForRoute(route));
+      if (route.path.length && !address) return false;
+      const attempt = ++revision;
+      const current = () => attempt === revision && !disposed;
+      setTab(route.area, { quiet: true, button: tabButton });
+      const outcome = route.area === 'channels'
+        ? await openChannels(toShowDetail(address), postId ?? null)
+        : address && await openSession({ ...address, ...(uuid ? { uuid } : {}) });
+      if (!current() || outcome === false) return false;
+      const displayed = toAddress(outcome) ?? address ?? (route.area === 'chats' ? { channelId: HOME } : null);
+      const displayedRoute = routeForNativeView(displayed, route.area);
+      onDisplayed?.(displayed, displayedRoute);
+      return displayedRoute;
+    },
+    invalidate() { revision++; },
+    dispose() { disposed = true; revision++; },
+  };
+}
+
 const FRAME_PREFIX = '#pleiad/';
 const CHANNELS_ROOT = { area: 'channels' };
 
@@ -94,22 +146,16 @@ export function channelAddressForPath([kind, id, threadId, ...extra]) {
 
 function addressFromHash(hash) {
   if (!hash.startsWith(FRAME_PREFIX)) return null;
-  try {
-    const [area, ...path] = hash.slice(FRAME_PREFIX.length).split('/').map(decodeURIComponent);
-    if (area === 'channels') return channelAddressForPath(path);
-    if (area === 'chats' && path.length === 0) return { channelId: HOME };
-    if (area === 'chats' && path.length === 1) return toAddress({ sessionId: path[0] });
-  } catch { /* Invalid percent encoding. */ }
-  return null;
+  const route = readFrameRoute(hash);
+  if (!route) return null;
+  if (route.area === 'channels' && !route.path.length) return CHANNELS_ROOT;
+  if (route.area === 'chats' && !route.path.length) return { channelId: HOME };
+  return toAddress(nativeViewForRoute(route));
 }
 
 function addressHash(address) {
-  if (address === CHANNELS_ROOT) return FRAME_PREFIX + 'channels';
-  const detail = toShowDetail(address);
-  const parts = address.sessionId ? ['chats', address.sessionId]
-    : !detail || detail.id === HOME ? ['chats']
-      : ['channels', detail.kind, detail.id, ...(detail.threadId ? [detail.threadId] : [])];
-  return FRAME_PREFIX + parts.map(encodeURIComponent).join('/');
+  const tab = address.sessionId || address.channelId === HOME ? 'chats' : 'channels';
+  return frameHash(routeForNativeView(address, tab));
 }
 
 export function createViewAddress({ storage, openSession, openChannels, location, history, onChange = () => {} }) {

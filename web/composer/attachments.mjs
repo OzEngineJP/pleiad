@@ -8,6 +8,7 @@ import { t, lang } from '../i18n.mjs';
 import { sendAttachment, ATTACH_MAX_BYTES, IMAGE_READ_HINT_BYTES } from '../attach-upload.mjs';
 import { formatBytes } from '../folder-upload.mjs';
 import { createPasteImages } from '../paste-images.mjs';
+import { createAttachmentOperations } from '../attachment-operations.mjs';
 import { attachFolderHints } from '../composer-layout.mjs';
 import { attachedKey, composeBody } from '../channels/ch-attach-model.mjs';
 
@@ -200,7 +201,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
     try {
       const isImage = /^image\//.test(file.type);
       const [r, thumb] = await Promise.all([
-        sendFile({ cmd: host.cmd, file, sessionId: bucketOf(u), cancelled: () => u.cancelled, online: host.whenOnline,
+        sendFile({ operations: host.operations, cmd: host.cmd, file, sessionId: bucketOf(u), cancelled: () => u.cancelled, online: host.whenOnline,
           onProgress: (sent) => { u.sent = sent; paint(u); } }),
         thumbnails && isImage ? thumbnailOf(file).catch(() => null) : null,
       ]);
@@ -242,7 +243,7 @@ export function createComposerAttachments({ host, owner, bucket = null, store = 
 
   /** 貼り付けた HTML の画像の取り込み（web/paste-images.mjs。ADR 0141）。送信中の一覧（uploads）に載せ、送れない間・下書きは添付と同じ扱い */
   const pasteImages = createPasteImages({
-    cmd: (command, args) => host.cmd(command, args),
+    operations: host.operations ?? createAttachmentOperations((name, args) => host.cmd(name, args)),
     editor: () => editor,
     entry: (base) => {
       const u = { sent: 0, owner: owner() ?? null, bucket: bucket?.() ?? null, cancelled: false, failed: null, placed: true, ...base };

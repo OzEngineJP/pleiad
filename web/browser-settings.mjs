@@ -24,7 +24,7 @@ function chromeMark() {
 export const chromeLabel = product => { const m = /^(\w+)\/(\d+)/.exec(String(product ?? '')); return m ? `${m[1]} ${m[2]}` : 'Chrome'; };
 
 // available: エージェントの Chrome を選べる画面か（既定はホストの画面＝デスクトップ版のローカルの窓）
-export function setupBrowserSettings({ available = desktopHost(), cmd, getPrefs, getAgentLabel = id => id, getHostCaps = () => null, getChromeWaiting = () => [] }) {
+export function setupBrowserSettings({ available = desktopHost(), cmd, request = cmd, getPrefs, getAgentLabel = id => id, getHostCaps = () => null, getChromeWaiting = () => [] }) {
   const $ = id => document.getElementById(id);
   const tab = $('browserTab'), root = $('browserPanel');
   tab.hidden = false;
@@ -39,7 +39,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, getPrefs,
   error.remove(); root.append(confirmation); if (available) root.append(chromeSection, profileSection, agentSection); root.append(error);
   async function save(key, value) {
     error.textContent = '';
-    try { await cmd('setPref', { key, value }); }
+    try { await request('setPref', { key, value }); }
     catch (e) { error.textContent = t('settings.browser.saveFailed', { error: e.message }); }
   }
   function siteRow(key, site, pending = false) {
@@ -108,7 +108,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, getPrefs,
   const chromeError = el('p', 'browser-setting-note browser-chrome-error'); chromeError.setAttribute('role', 'status');
   function chromeCommand(command) {
     chromeError.textContent = '';
-    return cmd(command).catch(e => { chromeError.textContent = t('settings.browser.agentBrowser.failed', { error: e.message }); });
+    return request(command).catch(e => { chromeError.textContent = t('settings.browser.agentBrowser.failed', { error: e.message }); });
   }
   function chromeButton(label, command, cls = 'btn') {
     const b = el('button', cls, label); b.type = 'button';
@@ -209,7 +209,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, getPrefs,
   function loadChrome() {
     const caps = getHostCaps();
     if (!available || caps === null || caps?.chromeBrowser === false) { paintChrome(); return Promise.resolve(); }
-    return cmd('chromeStatus').then(status => { chrome = status; paintChrome(); }).catch(() => {});
+    return request('chromeStatus').then(status => { chrome = status; paintChrome(); }).catch(() => {});
   }
 
   // ---- Chrome のプロフィール（docs/inapp-browser.md「プロフィール」）: 新しい会話の既定と、プロフィールごとのメモ（エージェントの一覧にも載る）。
@@ -218,7 +218,7 @@ export function setupBrowserSettings({ available = desktopHost(), cmd, getPrefs,
   function loadProfiles() {
     const caps = getHostCaps();
     if (!available || caps === null || caps?.chromeBrowser !== 'available') { profiles = null; paintProfiles(); return Promise.resolve(); }
-    return cmd('invoke', { op: 'browser.listProfiles', args: {} }).then(r => { profiles = r?.profiles ?? []; paintProfiles(); paintConfirmation(); }).catch(() => { profiles = null; paintProfiles(); });
+    return request('invoke', { op: 'browser.listProfiles', args: {} }).then(r => { profiles = r?.profiles ?? []; paintProfiles(); paintConfirmation(); }).catch(() => { profiles = null; paintProfiles(); });
   }
   function paintProfiles() {
     // i18n-dynamic: settings.browser.profiles.

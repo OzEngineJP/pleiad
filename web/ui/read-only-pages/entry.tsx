@@ -1,25 +1,25 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { t } from '../../i18n.mjs';
 import { initializeEnv, page, query, reportPageState, text } from '../../pages/bridge.mjs';
 import { installPageDownloads } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
-import type { gitPanelViews } from '../side-tools/entry';
+import type { CreateRoot } from '../side-tools/mountContent';
+import type { GitPanelViews } from './GitPage';
 import { PageError } from './Error';
 import { FilePage } from './FilePage';
-import { GitPage } from './GitPage';
 import { PluginList } from './Lists';
 import { readFile, readPlugins, type PageFile, type Plugins } from './model';
 import { NewPage } from './NewPage';
 import { Skeleton, skeletonKind } from './Skeleton';
 import './page.css';
 
+const GitPage = lazy(() => import('./GitPage').then(({ GitPage }) => ({ default: GitPage })));
 const filePage = ['file', 'dir', 'attachment'].includes(page);
 const watchesChanges = filePage || page === 'new' || page === 'git';
 const activity = ['pointerdown', 'keydown', 'scroll', 'input', 'selectstart', 'copy'];
 type Read = { revision: number; state: 'ready' | 'failed'; error?: unknown };
 type FileRead = { value: PageFile; revision: number };
-type RootFactory = (container: HTMLElement) => { render(element: ReactNode): void; unmount(): void };
 
 function FileSnapshot({ file, hidden, languageRevision, source, finish }: {
   file: FileRead; hidden: boolean; languageRevision: number; source: boolean; finish: (file: FileRead, error?: unknown) => void;
@@ -30,7 +30,7 @@ function FileSnapshot({ file, hidden, languageRevision, source, finish }: {
   </div>;
 }
 
-function ReadOnlyPage({ container, gitViews }: { container: HTMLElement; gitViews: typeof gitPanelViews }) {
+function ReadOnlyPage({ container, createRoot, gitViews }: { container: HTMLElement; createRoot: CreateRoot; gitViews?: GitPanelViews }) {
   const [ready, setReady] = useState(false);
   const [envError, setEnvError] = useState<unknown>();
   const [revision, setRevision] = useState(0);
@@ -105,7 +105,9 @@ function ReadOnlyPage({ container, gitViews }: { container: HTMLElement; gitView
     {Boolean(failed) ? <PageError error={failed} /> : ready && (
       page === 'new' ? <div className="new-page">
         <NewPage revision={revision} finish={finish} />
-      </div> : page === 'git' ? <GitPage revision={revision} finish={finish} reread={reread} views={gitViews} />
+      </div> : page === 'git' ? <Suspense fallback={<DelayedWait label={String(t('ui:git.loading'))}><Skeleton kind="git" /></DelayedWait>}>
+        <GitPage revision={revision} finish={finish} reread={reread} createRoot={createRoot} views={gitViews} />
+      </Suspense>
         : file ? [shownFile, file === shownFile ? undefined : file].filter((value): value is FileRead => Boolean(value)).map(snapshot =>
           <FileSnapshot key={snapshot.revision} file={snapshot} languageRevision={languageRevision}
             hidden={Boolean(shownFile && shownFile !== snapshot)} source={source} finish={finishFile} />)
@@ -119,9 +121,9 @@ function ReadOnlyPage({ container, gitViews }: { container: HTMLElement; gitView
   </>;
 }
 
-export function mount(container: HTMLElement, createRoot: RootFactory, gitViews: typeof gitPanelViews) {
+export function mount(container: HTMLElement, createRoot: CreateRoot, gitViews?: GitPanelViews) {
   installPageDownloads();
   const root = createRoot(container);
-  root.render(<ReadOnlyPage container={container} gitViews={gitViews} />);
+  root.render(<ReadOnlyPage container={container} createRoot={createRoot} gitViews={gitViews} />);
   return () => root.unmount();
 }

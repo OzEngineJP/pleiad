@@ -1,10 +1,12 @@
 import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
-import { useReducer, useEffect, useState } from 'react';
+import { lazy, Suspense, useReducer, useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
+import { t } from '../i18n.mjs';
+import { Button } from './components/Button';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
@@ -60,13 +62,12 @@ import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
+import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
-import { t } from '../i18n.mjs';
-import { Button } from './components/Button';
-import { createWorkspaceHttpTransport } from './data/workspace-http';
-import { createPagesArea, createWorkspaceClient } from './workspace-pages';
-import { DatabaseBlock, DatabasePage, DatabaseLinkPicker } from './workspace-pages/database';
+import { SolidRailIcon } from './frame/icons';
+import { createWorkspaceDataTransport } from '../transport.mjs';
+import type { WorkspaceTransport } from './data/workspace-http';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -153,6 +154,7 @@ export function openChangeLog(props: Omit<ChangeLogProps, 'onClose'>) {
 }
 
 export { createChannelActions } from './data/channel-actions.mjs';
+export { createConversationDrafts } from './data/conversation-drafts.mjs';
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createNotificationInbox } from './data/notification-inbox.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
@@ -172,7 +174,9 @@ export const createSidebarViewport = (scroll: HTMLElement, store: ReturnType<typ
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
-export { createConversationWrites } from './data/conversation-writes.mjs';
+export { createConversationRequests, createConversationSchedules, createConversationWrites } from './data/conversation-writes.mjs';
+export { mountConversationSideTools } from './side-tools/entry';
+export { createRoot };
 export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountCompactionControls(target: HTMLElement) {
@@ -390,15 +394,62 @@ export function registerAppSetting(entry: SettingsEntry) {
   return register('settings', entry);
 }
 
-export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
-  const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
-  return registerAppArea(createPagesArea({ client, translate, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
+export { createSettingsConnection } from './data/settings-connection.mjs';
+export { createInputSettings, createNotificationSettings } from './data/desktop-settings.mjs';
+export { createBrowserSettings } from './data/browser-settings.mjs';
+export { createDeviceSettings } from './data/device-settings.mjs';
+export { createUpdateSettings } from './data/update-settings.mjs';
+export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
+export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
+export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
+
+export function registerDesktopSettings(sources: DesktopSettingsSources) {
+  for (const entry of desktopSettingsEntries(sources, t)) {
+    registerAppSetting(entry);
+    if (entry.id === 'general') sources.device?.general.subscribeAvailability(() => {
+      applicationStore?.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } }));
+    });
+  }
 }
-export function registerPlusBrowserSettings(open: (section: 'organization' | 'billing') => Promise<unknown>) {
-  const remove = (['organization', 'billing'] as const).map(section =>
+
+export function registerWorkspacePages(store: Store, translate: (key: string) => string,
+  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => createWorkspaceDataTransport()) {
+  const loadArea = () => Promise.all([
+    import('./workspace-pages'),
+    import('./workspace-pages/database'),
+    loadTransport(),
+  ]).then(([pages, database, transport]) => {
+    const client = pages.createWorkspaceClient(store, transport);
+    return pages.createPagesArea({ client, translate, ...database });
+  });
+  let area: ReturnType<typeof loadArea> | undefined;
+  const load = () => area ??= loadArea();
+  const List = lazy(() => load().then(area => ({ default: area.List })));
+  const Body = lazy(() => load().then(area => ({ default: area.Body })));
+  return registerAppArea({
+    id: 'pages',
+    get label() { return translate('app.frame.pages'); },
+    icon: <SolidRailIcon name="pages" />,
+    providesHeader: true,
+    List: props => <Suspense><List {...props} /></Suspense>,
+    Body: props => <Suspense fallback={<div role="status">{translate('workspacePages.pages.loading')}</div>}>
+      <Body {...props} />
+    </Suspense>,
+  });
+}
+
+export function registerPlusBrowserSettings(open: (
+  section: 'organization' | 'billing', kind: 'personal' | 'organization'
+) => Promise<unknown>) {
+  const entries = [
+    { id: 'organization', group: 'organization', section: 'organization', kind: 'organization' },
+    { id: 'billing', group: 'account', section: 'billing', kind: 'personal' },
+    { id: 'organization-billing', group: 'organization', section: 'billing', kind: 'organization' },
+  ] as const;
+  const remove = entries.map(({ id, group, section, kind }) =>
     registerAppSetting({
-      id: section,
-      group: section === 'organization' ? 'organization' : 'consumption',
+      id,
+      group,
       get label() { return section === 'organization' ? t('app.frame.organization') : t('app.frame.consumption'); },
       requiresPlus: true,
       Body() {
@@ -408,7 +459,7 @@ export function registerPlusBrowserSettings(open: (section: 'organization' | 'bi
           <Button disabled={pending} onClick={() => {
             setPending(true);
             setFailed(false);
-            void open(section).catch(() => { setFailed(true); setPending(false); });
+            void open(section, kind).catch(() => setFailed(true)).finally(() => setPending(false));
           }}>{section === 'organization' ? t('app.frame.openOrganization') : t('app.frame.openBilling')}</Button>
           {failed && <p role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
         </>;

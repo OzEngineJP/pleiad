@@ -94,7 +94,10 @@ async function japaneseCases(t) {
   $('usagePanel').hidden = false;
   const handlers = {};
   const savedWindow = globalThis.window;
-  globalThis.window = { addEventListener: (type, fn) => { handlers[type] = fn; } };
+  globalThis.window = {
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+    removeEventListener: (type, fn) => { if (handlers[type] === fn) delete handlers[type]; },
+  };
   try {
     let release, calls = 0, mode = 'ok';
     const result = used => ({ label: 'Codex', quota: { plan: 'plus', windows: [win('5時間', used)], checkedAt: new Date().toISOString() },

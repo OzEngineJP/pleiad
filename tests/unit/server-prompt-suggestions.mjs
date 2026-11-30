@@ -120,5 +120,5 @@ export default async function (t) {
     /chatRecall\.release\(\);[\s\S]*?if \(!fresh\) saveDraft\(\)[\s\S]*?state\.current = id;/.test(select));
   t.ok('共通設定の「入力」から入力欄の設定を開ける',
     settingsPages.some(([page, tab, panel]) => page === 'input' && tab === 'inputTab' && panel === 'inputPanel') &&
-    read('web/ui/frame/ExistingSettingsPanels.tsx').includes('id="inputPanel"'));
+    read('web/ui/frame/desktopSettings.tsx').includes("import('./settings/InputSettings')"));
 }

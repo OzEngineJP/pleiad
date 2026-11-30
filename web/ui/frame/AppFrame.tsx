@@ -1,12 +1,13 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ExistingSettingsPanels } from './ExistingSettingsPanels';
+import { LazySettingBody } from './LazySettingBody';
+import { SettingsNavigation } from './SettingsNavigation';
+import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
-import { Input } from '../components/Input';
 import { TabList, TabPanel } from '../components/Tabs';
-import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
-import { accountSettings, frameSettings, plusSettings, settingsGroups, settingsPages } from '../../frame-settings.mjs';
+import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SolidRailIcon } from './icons';
+import { frameSettings, plusSettings, settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry } from './types';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
@@ -18,7 +19,8 @@ export interface AppFrameProps extends FrameState {
   onNavigate: (route: AppRoute) => void;
   onListChange: (open: boolean) => void;
   onExternal: (url: string) => void;
-  legacyNativeTabs?: boolean;
+  nativeRailTabs?: boolean;
+  desktopSettings?: DesktopSettingsSources;
 }
 
 const nativeTabs = {
@@ -26,7 +28,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, legacyNativeTabs }: AppFrameProps) {
+function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, nativeRailTabs }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLSpanElement>(null);
   const tabs = useRef(new Map<string, HTMLButtonElement>());
@@ -64,7 +66,7 @@ function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, 
       tabIndex={position === area.id ? 0 : -1}
       ref={node => { if (node) tabs.current.set(area.id, node); else tabs.current.delete(area.id); }}
       onFocus={() => setFocused(area.id)}
-      onClick={extras['data-face'] && legacyNativeTabs ? undefined : () => onNavigate({ area: area.id, path: [] })}>
+      onClick={extras['data-face'] && nativeRailTabs ? undefined : () => onNavigate({ area: area.id, path: [] })}>
       {extras.children ?? area.icon}<span className="frame-label">{area.label}</span>
     </Button>;
   }
@@ -119,57 +121,29 @@ function Opener({ id, listOpen, translate: t, onListChange }: { id: string } & A
     onClick={() => onListChange(true)}><MenuIcon /></Button>;
 }
 
-function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, legacyNativeTabs }: AppFrameProps) {
-  const [query, setQuery] = useState('');
-  const matches = (label: string) => label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-  return <nav className="settings-menu" id="settingsNav" aria-label={t('app.settings')}>
-    <label className="settings-search"><SearchIcon />
-      <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
-        aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
-    </label>
-    {settingsGroups.map(([group, heading, rows]) => <section className="settings-group" key={group}>
-      <h3>{t(heading)}</h3>
-      {rows.map(([id, button, panel, key]) => {
-        const extension = settings.find(entry => entry.id === id);
-        const label = extension?.label ?? t(key);
-        const hostControlled = ['general', 'browser', 'plus'].includes(id);
-        const plusHidden = plusSettings.has(id) && (!plus.connected || (id === 'operator' && !plus.operator));
-        const legacy = legacyNativeTabs && !frameSettings.includes(id);
-        return <Button key={id} id={button} aria-controls={panel}
-          aria-pressed={route.path[0] === id && ['settings', 'account'].includes(route.area)}
-          hidden={hostControlled || plusHidden} className={matches(label) ? undefined : 'setting-mismatch'}
-          onClick={legacy ? undefined : () => onNavigate({ area: accountSettings.has(id) ? 'account' : 'settings', path: [id] })}>
-          <SettingsIcon name={id} />{label}
-        </Button>;
-      })}
-      {settings.filter(entry => entry.group === group && !settingsPages.some(([id]) => id === entry.id)).map(entry =>
-        <Button key={entry.id} id={`frame-setting-${entry.id}`} aria-controls="frameSettingBody"
-          aria-pressed={route.path[0] === entry.id && ['settings', 'account'].includes(route.area)}
-          hidden={!matches(entry.label) || (entry.requiresPlus && !plus.connected)}
-          onClick={() => onNavigate({ area: ['profile', 'account', 'organization', 'operator'].includes(group) ? 'account' : 'settings', path: [entry.id] })}>
-          <SettingsIcon name={entry.id} />{entry.label}
-        </Button>)}
-    </section>)}
-  </nav>;
-}
-
 function SettingsPanels({ route, settings, plus, translate: t, onNavigate, onExternal, onListChange, narrow }: AppFrameProps) {
   const id = route.path[0];
-  const available = (!plusSettings.has(id) || plus.connected) && (id !== 'operator' || plus.operator);
+  const available = (!plusSettings.has(id) || plus.connected) && (id !== 'operator' || plus.operator)
+    && (id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody));
   const active = available && ['settings', 'account'].includes(route.area) ? id : '';
   const entry = settings.find(setting => setting.id === active);
-  const Body = !entry?.requiresPlus || plus.connected ? entry?.Body : undefined;
+  const allowed = entry?.visible !== false && (!entry?.requiresPlus || plus.connected);
+  const Body = allowed ? entry?.Body : undefined;
+  const loadBody = allowed ? entry?.loadBody : undefined;
   const details = { path: route.path.slice(1), active: true,
     navigate: (path: readonly string[]) => onNavigate({ area: route.area, path: [active, ...path] }),
     closeList: () => { if (narrow) onListChange(false); } };
+  const body = loadBody ? <LazySettingBody key={active} load={loadBody} section={details} translate={t} /> : Body && <Body {...details} />;
+  const desktopRow = body && !frameSettings.includes(active) && settingsPages.find(([id]) => id === active);
   return <>
     {settingsPages.filter(([id]) => frameSettings.includes(id)).map(([id, , panel]) => {
       return <section key={id} id={panel} hidden={id !== active}>
-        {id === active && (Body ? <Body {...details} /> : <SettingFallback id={id} plus={plus} translate={t} onExternal={onExternal} />)}
+        {id === active && (body || <SettingFallback id={id} plus={plus} translate={t} onExternal={onExternal} />)}
       </section>;
     })}
-    <section id="frameSettingBody" hidden={!Body || frameSettings.includes(active)}>
-      {Body && !frameSettings.includes(active) && <Body {...details} />}
+    {desktopRow && <section id={desktopRow[2]} aria-label={entry?.label ?? t(desktopRow[3])}>{body}</section>}
+    <section id="frameSettingBody" hidden={!body || Boolean(desktopRow) || frameSettings.includes(active)}>
+      {body && !desktopRow && !frameSettings.includes(active) && body}
     </section>
   </>;
 }
@@ -190,6 +164,10 @@ function SettingFallback({ id, plus, translate: t, onExternal }: Pick<AppFramePr
 }
 
 export function AppFrame(props: AppFrameProps) {
+  const desktopEntries = useMemo(() => props.desktopSettings
+    ? desktopSettingsEntries(props.desktopSettings, props.translate) : [],
+  [props.desktopSettings, props.translate]);
+  const settings = [...props.settings, ...desktopEntries.filter(entry => !props.settings.some(setting => setting.id === entry.id))];
   const { route, translate: t, outlets, onNavigate, onListChange, narrow } = props;
   const areas = [
     { id: 'chats', label: t('channels:side.face.chats'), icon: <ChatIcon /> },
@@ -200,7 +178,7 @@ export function AppFrame(props: AppFrameProps) {
   const area = areas.find(item => item.id === route.area);
   const label = area?.label ?? (route.area === 'account' ? t('app.frame.account') : t('app.settings'));
   const settingId = route.path[0];
-  const setting = props.settings.find(entry => entry.id === settingId);
+  const setting = settings.find(entry => entry.id === settingId);
   const settingRow = settingsPages.find(([id]) => id === settingId);
   const settingLabel = setting?.label ?? (settingRow ? t(settingRow[3]) : t('app.settings'));
   const section: FrameSectionProps = {
@@ -216,7 +194,7 @@ export function AppFrame(props: AppFrameProps) {
   return <>
     {createPortal(<Rail {...props} areas={areas} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
-    {createPortal(<SettingsNavigation {...props} />, outlets.settingsNav)}
+    {createPortal(<SettingsNavigation {...props} settings={settings} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}
@@ -232,9 +210,6 @@ export function AppFrame(props: AppFrameProps) {
       <h2>{settingLabel}</h2>
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
-    {createPortal(<>
-      <SettingsPanels {...props} />
-      <ExistingSettingsPanels />
-    </>, outlets.settingsBody)}
+    {createPortal(<SettingsPanels {...props} settings={settings} />, outlets.settingsBody)}
   </>;
 }

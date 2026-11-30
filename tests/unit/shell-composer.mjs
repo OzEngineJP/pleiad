@@ -106,8 +106,12 @@ export default function (t) {
   const runFn = client.slice(client.indexOf('async function runShellFromComposer'), client.indexOf('/** 入力欄に字を入れる'));
   t.ok('submit はシェルの形なら走らせ、使えない会話では光らせるだけ（文として黙って送らない）',
     /if \(shellComposer\.active\) return runShellFromComposer\(\);\s*if \(shellComposer\.blocked\) return shellComposer\.flash\(\);/.test(client));
-  t.ok('走らせるのは runShell だけ（sendMessage・receipts に積まない）', runFn.includes("cmd('runShell'") && !runFn.includes('sendMessage') && !runFn.includes('receipts'));
-  t.ok('走らせたら欄はすぐ空に戻る', runFn.indexOf("$('prompt').value = ''") < runFn.indexOf("cmd('runShell'"));
+  const run = runFn.indexOf('conversationRequests.runShell(');
+  const clear = runFn.indexOf("$('prompt').value = ''");
+  const requests = read('web/ui/data/conversation-writes.mjs');
+  t.ok('走らせるのは runShell だけ（sendMessage・receipts に積まない）',
+    run >= 0 && requests.includes("runShell: args => request('runShell', args)") && !runFn.includes('sendMessage') && !runFn.includes('receipts'));
+  t.ok('走らせたら欄はすぐ空に戻る', clear >= 0 && clear < run);
   t.ok('beforeinput で `!` を見る（貼り付け・復元は insertText ではない）', read('web/composer/composer.mjs').includes("prompt.addEventListener('beforeinput', (e) => parts.shell.beforeinput(e))") && client.includes('chatComposer.useShell({'));
   const server = read('core/server.mjs');
   const protocol = read('core/protocol.mjs');

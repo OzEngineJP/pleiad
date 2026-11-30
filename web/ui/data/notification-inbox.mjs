@@ -25,6 +25,8 @@ export function createNotificationInbox({ store, invoke, openTarget }) {
   /** @param {Partial<InboxState>} patch */
   const update = patch => store.setState(state => ({ notificationInbox: { ...state.notificationInbox, ...patch } }));
   let request = 0, countRevision = 0, pageRequest = 0, listRequest = 0;
+  let disposed = false;
+  const marking = new Set();
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
 
@@ -59,6 +61,7 @@ export function createNotificationInbox({ store, invoke, openTarget }) {
     update({ open: false });
   }
   async function reconnected() {
+    if (disposed) return;
     if (read().open) return load();
     const revision = ++countRevision;
     try {
@@ -68,7 +71,7 @@ export function createNotificationInbox({ store, invoke, openTarget }) {
   }
   return {
     show() {
-      if (read().open) return;
+      if (disposed || read().open) return;
       update({ open: true });
       void load();
     },
@@ -76,28 +79,32 @@ export function createNotificationInbox({ store, invoke, openTarget }) {
     get isOpen() { return read().open; },
     /** @param {InboxFilter} next */
     selectFilter(next) {
-      if (next === read().filter) return;
+      if (disposed || next === read().filter) return;
       update({ filter: next, hasMore: false });
       void load();
     },
     loadMore,
     async markAllRead() {
+      if (disposed) return;
       try { await invoke('notifications.markRead', { all: true }); } catch { return; }
       if (read().open) void load();
     },
     /** @param {InboxItem} notice */
     visit(notice) {
+      if (disposed) return;
       close();
-      if (notice.unread) {
+      if (notice.unread && !marking.has(notice.id) && read().items.find(item => item.id === notice.id)?.unread !== false) {
+        marking.add(notice.id);
         const { unread, items } = read();
         countRevision++;
         update({ unread: Math.max(0, unread - 1), items: items.map(item => item.id === notice.id ? { ...item, unread: false } : item) });
-        void invoke('notifications.markRead', { ids: [notice.id] }).catch(reconnected);
+        void invoke('notifications.markRead', { ids: [notice.id] }).catch(reconnected).finally(() => marking.delete(notice.id));
       }
       openTarget(notificationTarget(notice));
     },
     /** @param {unknown} event */
     onEvent(event) {
+      if (disposed) return;
       const result = counts.safeParse(event);
       if (!result.success) return;
       countRevision++;
@@ -105,5 +112,6 @@ export function createNotificationInbox({ store, invoke, openTarget }) {
       if (read().open) { clearTimeout(timer); timer = setTimeout(load, 120); }
     },
     reconnected,
+    dispose() { if (!disposed) { disposed = true; countRevision++; close(); marking.clear(); } },
   };
 }

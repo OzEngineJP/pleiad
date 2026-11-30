@@ -3,12 +3,11 @@ import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 // 委譲カードの振り分けの理由と設定 › 委譲の組み立て（web/delegation-routing-view.mjs・web/delegation-settings.mjs）。DOM の大半は触らず、文と並びだけ見る
 import assert from 'node:assert/strict';
 import { lang, setLanguage, fmt } from '../../web/i18n.mjs';
-import { routingLine, skippedPhrase, judgeLine, tierLine, yesSignals, fallbackText, retryCandidates, retryOptions, usageRows, usageSummary, isAutoRouting, fallbackName, routingDetail, pinnedDetail, compactionLine,
+import { routingLine, skippedPhrase, judgeLine, tierLine, yesSignals, fallbackText, retryCandidates, retryOptions, usageRows, usageSummary, isAutoRouting, fallbackName, routingFacts, pinnedFacts, compactionLine,
   skipText, parseRoutingFailure, groupSkipped, groupText, routingFailureView } from '../../web/delegation-routing-view.mjs';
 import { diffFromDefaults, setupDelegationSettings } from '../../web/delegation-settings.mjs';
 import { el } from '../../web/dom.mjs';
 import { N, stubPickerGeometry } from '../lib/dom-stub.mjs';
-import { readFileSync } from 'node:fs';
 
 export const name = 'delegation-routing-view';
 export const title = '委譲カードの理由・内訳の文、やり直しの候補の並び、設定の差分と自動選択の面の描き直し';
@@ -55,7 +54,7 @@ async function japaneseCases(t) {
   assert.equal(judgeLine({ ...routing, judge: 'none', fallback: 'same_level' }), '難しさによらず同じレベルのため、判定を省略');
   const sameLevel = { ...routing, judge: 'none', fallback: 'same_level', skipped: [] };
   assert.equal(routingLine(sameLevel, names), '実装 → Codex gpt-6-sol');
-  assert.ok(!routingDetail(sameLevel, { names }).textContent.includes('難しさ中'), '判定を省略した会話に難しさを判定したような表示を出さない');
+  assert.ok(!routingFacts(sameLevel, { names }).facts.some(row => row.label === '難しさ'), '判定を省略した会話に難しさを判定したような表示を出さない');
   assert.equal(judgeLine({ ...routing, judge: 'none', fallback: 'no_key' }), '自動選択できなかった: キーが無い（難しさは中）');
   assert.equal(fallbackText('http_503'), 'HTTP 503');
   assert.equal(fallbackText('something_new'), 'something_new', '知らない理由はコードのまま');
@@ -102,16 +101,13 @@ async function japaneseCases(t) {
   assert.ok(!plain.name.includes('ログイン中'), 'アカウントを登録していないエージェントの候補はアカウントを出さない');
   t.ok('やり直しの候補は、今使えるものを元の段から上へ、次に下の段の順', true);
 
-  let listed;
-  const showCandidates = (_host, candidates) => { listed = candidates; };
-  const detail = routingDetail(routing, { names, showCandidates });
-  assert.deepEqual(listed.map(item => item.used), [false, true], '飛ばした候補と使った候補を順に');
-  routingDetail({ ...routing, target: { backend: 'claude', model: 'opus', account: 'oz', accountLabel: 'OZ' },
+  const { candidates } = routingFacts(routing, { names });
+  assert.deepEqual(candidates.map(item => item.used), [false, true]);
+  const { candidates: accounts } = routingFacts({ ...routing, target: { backend: 'claude', model: 'opus', account: 'oz', accountLabel: 'OZ' },
     skipped: [{ candidate: 'claude:opus', tier: 't4', account: '', accountLabel: 'main', reason: 'quota_full', window: { label: '5時間', usedPercent: 100 } },
-      { candidate: 'claude:opus', tier: 't4', account: 'second', accountLabel: 'second', reason: 'quota_high', window: { label: '週次', usedPercent: 83 } }] }, { names, showCandidates });
-  assert.equal(listed.length, 3, 'Claude の認証を使ったものも含めて個別のカードにする');
-  assert.ok(listed[0].name.includes('main') && listed[1].name.includes('second') && listed[2].name.includes('OZ'));
-  assert.equal(detail.querySelector('.rt-retry-open'), null, 'onRetry が無ければやり直しの口を出さない');
+      { candidate: 'claude:opus', tier: 't4', account: 'second', accountLabel: 'second', reason: 'quota_high', window: { label: '週次', usedPercent: 83 } }] }, { names });
+  assert.equal(accounts.length, 3);
+  assert.ok(accounts[0].name.includes('main') && accounts[1].name.includes('second') && accounts[2].name.includes('OZ'));
   t.ok('内訳は試した候補を順に並べ、使ったものに印', true);
 
   // 依頼元が委譲先を書いた（固定の）委譲: 自動と同じ「委譲」の形で、1 行は「種類 → 委譲先」。内訳は種類・委譲先・承認モード・作業場所だけ
@@ -123,18 +119,12 @@ async function japaneseCases(t) {
   assert.equal(routingLine({ ...pinned, target: { backend: 'codex', model: 'gpt-6-sol' }, changed }, names), '実装 → Codex gpt-6-sol · 依頼元が変更（元: Claude Code Sonnet）');
   assert.equal(routingLine({ ...routing, changed }, names), '実装・中 → Codex gpt-6-sol · 依頼元が変更（元: Claude Code Sonnet）');
   t.ok('依頼元が替えた委譲は、新しい委譲先と元の委譲先を 1 行に出す', true);
-  const facts = pinnedDetail(pinned, { names, mode: '都度確認', cwd: String.raw`D:\dev\pleiad` });
-  const factText = facts.textContent;
-  assert.ok(factText.includes('Codex（依頼元が指定）') && factText.includes('都度確認') && factText.includes('pleiad'), factText);
-  assert.equal(facts.querySelectorAll('.rt-cand').length, 0, '候補は出さない');
-  assert.equal(facts.querySelector('.rt-retry-open'), null, 'やり直しは出さない');
-  let retryHost;
-  const retryFacts = pinnedDetail(pinned, { names, onRetry: host => { retryHost = host; } });
-  assert.equal(retryHost, retryFacts.querySelector('.rt-actions'));
-  assert.ok(retryFacts.querySelector('.rt-retried'));
-  const clientSource = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-  assert.match(clientSource, /pinnedDetail\(routing, \{ \.\.\.pinnedFacts\(card, routing\), onRetry: host => mountRetryEntry\(host,/);
-  t.ok('固定の委譲でも共通の候補選択を開き、やり直しの記録を表示する', true);
+  const pinnedView = pinnedFacts(pinned, { names, mode: '都度確認', cwd: 'D:/dev/pleiad' });
+  assert.deepEqual(pinnedView.candidates, []);
+  assert.ok(pinnedView.facts.some(({ value }) => value === 'Codex（依頼元が指定）'));
+  assert.ok(pinnedView.facts.some(({ value }) => value === '都度確認'));
+  assert.ok(pinnedView.facts.some(({ value }) => value.endsWith('pleiad')));
+  t.ok('固定の委譲の内訳は委譲先・承認モード・作業場所を持つ', true);
 
   // 委譲の子の自動圧縮の閾値と内訳（ADR 0166）。タスクの記録の compaction を内訳に 1 行で出す
   const compaction = { threshold: 171000, base: 71003, source: 'own', headroom: 100000 };
@@ -142,9 +132,9 @@ async function japaneseCases(t) {
   assert.equal(compactionLine({ ...compaction, source: 'default', base: 70000, threshold: 170000 }), '170k（固定 70k + 空き 100k） · 固定はまだ測った値が無いので見積もり');
   assert.equal(compactionLine({ ...compaction, source: 'unknown' }), '171k（固定 71k + 空き 100k）', '知らない出どころは数だけ');
   assert.equal(compactionLine(null), '');
-  assert.ok(routingDetail(routing, { names, compaction }).textContent.includes('圧縮の閾値') && routingDetail(routing, { names, compaction }).textContent.includes('171k'));
-  assert.ok(pinnedDetail(pinned, { names, compaction }).textContent.includes('171k（固定 71k + 空き 100k）'));
-  assert.ok(!routingDetail(routing, { names }).textContent.includes('圧縮の閾値'), '閾値の記録が無い（オフ・Claude 以外）なら出さない');
+  assert.ok(routingFacts(routing, { names, compaction }).facts.some(({ label, value }) => label === '圧縮の閾値' && value.includes('171k')));
+  assert.ok(pinnedFacts(pinned, { names, compaction }).facts.some(({ value }) => value.includes('171k（固定 71k + 空き 100k）')));
+  assert.ok(!routingFacts(routing, { names }).facts.some(({ label }) => label === '圧縮の閾値'), '閾値の記録が無い（オフ・Claude 以外）なら出さない');
   t.ok('委譲の内訳に、子の自動圧縮の閾値と内訳（固定の部分・空き・出どころ）を出す', true);
 
   const defaults = { judge: JUDGE_MODEL, tiers: { t1: ['a:b'], t2: ['c:d'] }, avoidPercent: 80 };
@@ -445,12 +435,4 @@ async function judgePanel(t) {
     N.prototype.focus = saved.focus;
   }
 
-  // ---- 配線（client.mjs）: 失敗したカードも入力・出力を「入力・出力（JSON）」の折りたたみの奥へ
-  {
-    const client = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-    const failed = client.slice(client.indexOf('function decorateFailedDelegate('), client.indexOf('function paintRouteLine('));
-    const ok = client.slice(client.indexOf('function decorateDelegateCard('), client.indexOf('function decorateFailedDelegate('));
-    t.ok('自動の委譲が失敗したカードも、成功・固定のカードと同じく JSON を折りたたみの奥へ（開くとそのまま出ていた）',
-      /foldDelegateJson\(card\);/.test(failed) && /foldDelegateJson\(card\);/.test(ok));
-  }
 }

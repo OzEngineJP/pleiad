@@ -44,7 +44,7 @@ export const sheetMatchers = ({ overrides, agent, targets }) =>
   Object.fromEntries(Object.entries(overrides).filter(([a, v]) => v && a !== agent && targets.includes(a)));
 
 /** Pleiad の登録の詳細（行を開いたとき）。onChanged(view, true) は編集・削除の後 */
-export function plyPeek(h, { cmd, onChanged, work }) {
+export function plyPeek(h, { cmd, request = cmd, onChanged, work }) {
   const box = el('div', 'cx-peek hk-peek');
   const facts = el('div', 'fm facts');
   const put = (k, v) => { if (v !== null && v !== undefined && v !== '') facts.append(el('span', 'k', k), el('span', 'v', String(v))); };
@@ -59,7 +59,7 @@ export function plyPeek(h, { cmd, onChanged, work }) {
   const how = el('div', 'fm facts hk-how');
   how.append(el('span', 'k', t('hooks.unify.howTitle')), el('span', 'v', '…'));
   box.append(how);
-  cmd('plyHookPreview', { value: { ...h, command: 'x' } }).then(r => {
+  request('plyHookPreview', { value: { ...h, command: 'x' } }).then(r => {
     how.replaceChildren();
     for (const [a, label] of UNIFY_TARGETS) { const d = r.targets[a]; if (!d) continue; how.append(el('span', 'k', label), el('span', 'v' + (d.status === 'ok' ? '' : ' cx-strong'), deliveryText(a, d))); }
   }).catch(() => how.replaceChildren());
@@ -69,18 +69,18 @@ export function plyPeek(h, { cmd, onChanged, work }) {
   const del = button(t('hooks.delete'), 'btn', () => {
     const ask = el('div', 'acts hk-ask');
     ask.append(el('span', 'cx-sub', t('hooks.unify.deleteConfirm', { name: h.name })), button(t('mcp.cancel'), 'btn', () => ask.replaceWith(acts)),
-      button(t('hooks.confirm.delete'), 'btn btn-primary', () => work(async () => onChanged(await cmd('removePlyHook', { id: h.id }), true))));
+      button(t('hooks.confirm.delete'), 'btn btn-primary', () => work(async () => onChanged(await request('removePlyHook', { id: h.id }), true))));
     acts.replaceWith(ask);
     ask.querySelector('.btn-primary')?.focus();
   });
-  acts.append(button(t('hooks.edit'), 'btn', () => openPlyHookSheet({ cmd, hook: h, onSaved: v => onChanged(v, true) })), del);
+  acts.append(button(t('hooks.edit'), 'btn', () => openPlyHookSheet({ request, hook: h, onSaved: v => onChanged(v, true) })), del);
   box.append(acts);
   return box;
 }
 
 // ---------------------------------------------------------------- 追加・編集のシート（Pleiad の登録）
 /** hook があれば編集。保存の前に、エージェントごとの渡し方（plyHookPreview）を確かめる */
-export async function openPlyHookSheet({ cmd, hook = null, onSaved }) {
+export async function openPlyHookSheet({ cmd, request = cmd, hook = null, onSaved }) {
   document.querySelector('dialog.hk-sheet')?.remove();
   const dialog = el('dialog', 'mcp-sheet hk-sheet hk-ply-sheet');
   const form = el('form');
@@ -91,8 +91,8 @@ export async function openPlyHookSheet({ cmd, hook = null, onSaved }) {
   heading.tabIndex = -1;
   dialog.setAttribute('aria-label', heading.textContent);
   let full = hook;
-  if (hook) { try { full = await cmd('readPlyHook', { id: hook.id }); } catch (e) { form.append(heading, el('p', 'mcp-error', e.message), button(t('mcp.cancel'), 'btn', () => dialog.close())); dialog.showModal(); return; } }
-  const scan = await cmd('scanHooks', { scope: 'user' }).catch(() => null);
+  if (hook) { try { full = await request('readPlyHook', { id: hook.id }); } catch (e) { form.append(heading, el('p', 'mcp-error', e.message), button(t('mcp.cancel'), 'btn', () => dialog.close())); dialog.showModal(); return; } }
+  const scan = await request('scanHooks', { scope: 'user' }).catch(() => null);
   const events = scan?.events ?? {};
   const field = (text, control, ...notes) => { const box = el('div', 'mcp-field'), label = el('label', 'hk-label'); label.append(text, control); box.append(label, ...notes); return box; };
   const input = (value, placeholder, mono = false) => { const i = el('input'); i.className = `hk-input${mono ? ' mono' : ''}`; i.value = value ?? ''; i.placeholder = placeholder; i.autocomplete = 'off'; i.spellcheck = false; return i; };
@@ -164,7 +164,7 @@ export async function openPlyHookSheet({ cmd, hook = null, onSaved }) {
     form.onsubmit = e => e.preventDefault();
     box.append(el('p', 'cx-sub', t('hooks.unify.reviewLoading')));
     let r;
-    try { r = await cmd('plyHookPreview', { value: v }); } catch (e) { box.replaceChildren(el('p', 'mcp-error', e.message)); return; }
+    try { r = await request('plyHookPreview', { value: v }); } catch (e) { box.replaceChildren(el('p', 'mcp-error', e.message)); return; }
     box.replaceChildren(el('p', 'hk-q', t('hooks.unify.reviewLead')), el('p', 'cx-strong hk-warn', t('hooks.unify.reviewWarn')));
     for (const [a, label] of UNIFY_TARGETS) {
       const d = r.targets[a];
@@ -191,7 +191,7 @@ export async function openPlyHookSheet({ cmd, hook = null, onSaved }) {
     ack.onchange = () => { save.disabled = !ack.checked; };
     save.onclick = async () => {
       save.disabled = true;
-      try { const view = await cmd('savePlyHook', { value: v }); dialog.close(); onSaved?.(view); }
+      try { const view = await request('savePlyHook', { value: v }); dialog.close(); onSaved?.(view); }
       catch (e) { status.textContent = e.message; save.disabled = false; }
     };
     const a = el('div', 'mcp-acts');

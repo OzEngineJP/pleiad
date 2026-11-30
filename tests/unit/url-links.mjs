@@ -1,7 +1,8 @@
 // 文中の URL のリンク（docs/design-system.md「文中の URL」）: 範囲の判定・リンクにする場所としない場所・行き先と右クリックのメニュー
 import assert from 'node:assert/strict';
 import { bareUrl, wholeUrl, findUrls } from '../../web/url-detect.mjs';
-import { renderMarkdown, plainTextHtml, renderToolCall } from '../../web/render.mjs';
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { renderMarkdown, plainTextHtml } from '../../web/render.mjs';
 import { sysFold } from '../../web/system-messages.mjs';
 import { statusParts, linkMenuItems, menuTitle } from '../../web/link-menu.mjs';
 import { appLinkOf } from '../../web/link-open.mjs';
@@ -13,7 +14,7 @@ export const title = '文中の URL をリンクにする（範囲は ASCII の�
 const urls = s => findUrls(s).map(x => x.url);
 const hrefs = html => [...html.matchAll(/<a class="md-link[^"]*" href="([^"]*)" target="_blank"/g)].map(m => m[1]);
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---- 範囲の判定（モックの 02 の表の各行）----
   const cases = [
     ['仕様は https://developer.mozilla.org/ja/docs/Web/API/URL にあります。', ['https://developer.mozilla.org/ja/docs/Web/API/URL']],
@@ -119,4 +120,4 @@ export default async function (t) {
   assert.equal(appLinkOf(anchor('https://example.com/', '_self')), null);
   assert.equal(appLinkOf(null), null);
   t.ok('既定のブラウザーへ回すのは target=_blank の http(s) の a.md-link だけ（会話の列の外も）', true);
-}
+});

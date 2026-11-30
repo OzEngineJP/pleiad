@@ -138,7 +138,7 @@ const samePath = (a, b) => {
  * scanPlaces: 追加したスキャン場所 { added() → [{ path, from, here }], addControl() → 要素, remove(path) → Promise }。
  * onCount(n, { changes }): タブの件数と、この場所の差分の数（全体なら全部の場所の合計。hooks.matrix の changes）
  */
-export function createHooksMatrix({ cmd, work, saved, failed, status, opened = new Set(), onCount, scope = null, onGo = null, scan: scanPlaces = null }) {
+export function createHooksMatrix({ cmd, request = cmd, work, saved, failed, status, opened = new Set(), onCount, scope = null, onGo = null, scan: scanPlaces = null }) {
   const root = el('section', 'cx-card hk-card');
   root.dataset.kind = 'hooks';
   let grid = null, ply = null, scan = null, loading = false, loadError = null, home = '';
@@ -157,7 +157,7 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     const mine = ++ticket;
     loading = true; render();
     try {
-      const [m, view, sc] = await Promise.all([cmd('hooksMatrix', withCwd({ trust: false })), cmd('plyHooks', {}).catch(() => null), cmd('scanHooks', { scope: 'user' }).catch(() => null)]);
+      const [m, view, sc] = await Promise.all([request('hooksMatrix', withCwd({ trust: false })), request('plyHooks', {}).catch(() => null), request('scanHooks', { scope: 'user' }).catch(() => null)]);
       if (mine !== ticket) return;
       grid = m; ply = view; scan = sc; home = sc?.home ?? home; loadError = null;
       rememberAgentLabels(m?.labels);
@@ -168,8 +168,8 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     } finally { if (mine === ticket) loading = false; }
     render();
     if (!grid?.trustPending && !scan?.trustPending) return;
-    const [m2, sc2] = await Promise.all([grid?.trustPending ? cmd('hooksMatrix', withCwd({ trust: true })).catch(() => null) : null,
-      scan?.trustPending ? cmd('scanHooks', { scope: 'user', trust: true }).catch(() => null) : null]);
+    const [m2, sc2] = await Promise.all([grid?.trustPending ? request('hooksMatrix', withCwd({ trust: true })).catch(() => null) : null,
+      scan?.trustPending ? request('scanHooks', { scope: 'user', trust: true }).catch(() => null) : null]);
     if (mine !== ticket) return;
     if (m2) { grid = m2; rememberAgentLabels(m2.labels); forgetGone(); }
     if (sc2) scan = sc2;
@@ -223,7 +223,7 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     const staysOn = on || Object.entries(row.cells).some(([a, c]) => a !== agent && c.state === 'on');
     focus = `[data-cx-fk="${CSS.escape(staysOn ? fk : `sw:${row.key}`)}"]`;
     mutate(g => { const r = g.rows.find(x => x.key === row.key); if (r) applyCellLocal(r, agent, on); },
-      revision => cmd('setHookAgent', withCwd({ key: row.key, agent, on, revision })));
+      revision => request('setHookAgent', withCwd({ key: row.key, agent, on, revision })));
   }
   /** 行のスイッチ。押すと Devin の取り込みが止まり始める行（core の switchConfirm）は、保存の前に確認の帯を出す（覚えない）。now: 帯で押した後 */
   function toggleRow(row, now = false) {
@@ -240,11 +240,11 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     focus = `[data-cx-fk="${CSS.escape(`sw:${row.key}`)}"]`;
     // この場所で使わない（skipHere）にした行は、この場所で使うに戻す（hooks.setPlace）。表は保存の後に読み直す
     if (row.skipHere && at()) {
-      mutate(() => {}, revision => cmd('setHookPlace', { place: at(), key: row.key, use: true, revision }), { rowSwitch: true });
+      mutate(() => {}, revision => request('setHookPlace', { place: at(), key: row.key, use: true, revision }), { rowSwitch: true });
       return;
     }
     mutate(g => { const r = g.rows.find(x => x.key === row.key); if (r) applyRowLocal(r, on); },
-      revision => cmd('setHookRow', withCwd({ key: row.key, on, revision })), { rowSwitch: true });
+      revision => request('setHookRow', withCwd({ key: row.key, on, revision })), { rowSwitch: true });
   }
   /** 行の「戻す」: このフォルダーの差分を消して、上の場所（無ければ全体の設定）の選択に戻す。戻すと取り込みが止まり始めるなら先に確認の帯 */
   function revertRow(row, now = false) {
@@ -261,7 +261,7 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     if (ask?.key === row.key) ask = null;
     focus = `[data-cx-fk="${CSS.escape(`sw:${row.key}`)}"]`;
     work(async () => {
-      await cmd('revertHookRow', { cwd: place, key: row.key, revision: grid?.revision });
+      await request('revertHookRow', { cwd: place, key: row.key, revision: grid?.revision });
       await load();
       saved(t('context.scope.reverted', { from }));
     });
@@ -352,12 +352,12 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     put(t('hooks.matrix.fact.locked'), joinLockReasons(locks));
     return box;
   }
-  const sheetCtx = () => ({ cmd, scan, short, onSaved: async () => { saved(t('hooks.saved')); await reload(); } });
+  const sheetCtx = () => ({ cmd: request, scan, short, onSaved: async () => { saved(t('hooks.saved')); await reload(); } });
   /** Antigravity の enabled（定義の名前ごと）を元のファイルへ書く */
   function agyToggle(e, enabled) {
     const file = scan?.files?.find(f => f.path === e.path);
     return work(async () => {
-      const r = await cmd('saveHooks', { items: [{ op: 'enable', agent: e.agent, scope: e.scope, base: e.base, file: e.path, revision: file?.revision, loc: { name: e.name }, enabled }] });
+      const r = await request('saveHooks', { items: [{ op: 'enable', agent: e.agent, scope: e.scope, base: e.base, file: e.path, revision: file?.revision, loc: { name: e.name }, enabled }] });
       if (!r.results[0].ok) { await reload(); throw new Error(r.results[0].error); }
       saved(t('hooks.saved')); await reload();
     });
@@ -367,7 +367,7 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     box.append(facts(row));
     if (row.kind === 'reg') {
       const h = ply?.hooks?.find(x => x.id === row.key);
-      if (h) box.append(plyPeek(h, { cmd, work, onChanged: async (_view, didSave) => { if (didSave) saved(t('hooks.saved')); await reload(); } }));
+      if (h) box.append(plyPeek(h, { request, work, onChanged: async (_view, didSave) => { if (didSave) saved(t('hooks.saved')); await reload(); } }));
       return box;
     }
     const entries = (row.scanIds ?? []).map(id => scan?.entries?.find(e => e.id === id)).filter(Boolean);
@@ -524,7 +524,7 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     const fix = button(t('context.repairDocAgents'), 'btn', async () => {
       fix.disabled = true;
       try {
-        const r = await cmd('repairPlyHooks', {});
+        const r = await request('repairPlyHooks', {});
         await load();
         const file = r?.agentsBackup ?? r?.backup;
         saved(file ? t('context.repairedDocAgents', { file: short(file) }) : t('hooks.matrix.repaired'));
@@ -586,7 +586,7 @@ export function createHooksMatrix({ cmd, work, saved, failed, status, opened = n
     const regRows = grid.rows.filter(r => r.group === 'ply');
     for (const row of regRows) hookRow(regList, row);
     if (!regRows.length) regList.append(el('p', 'cx-empty', t('hooks.matrix.regEmpty')));
-    if (global) regList.append(addButton(t('hooks.add'), () => openPlyHookSheet({ cmd, onSaved: async () => { saved(t('hooks.saved')); await reload(); } })));
+    if (global) regList.append(addButton(t('hooks.add'), () => openPlyHookSheet({ request, onSaved: async () => { saved(t('hooks.saved')); await reload(); } })));
     reg.append(regList);
     root.append(reg);
     root.append(agentLegend(grid.agents));

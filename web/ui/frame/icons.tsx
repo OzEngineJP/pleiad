@@ -32,8 +32,8 @@ export function RoutineIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/></svg>;
 }
 
-export function BrandIcon() {
-  return <svg className="pm-mk" viewBox="0 0 96 96" aria-hidden="true"><use href="/brand/pleiad-icon.svg#mark"/></svg>;
+export function BrandIcon({ src = '/brand/pleiad-icon.svg' }: { src?: string } = {}) {
+  return <svg className="pm-mk" viewBox="0 0 96 96" aria-hidden="true"><use href={src + '#mark'}/></svg>;
 }
 
 export function ListIcon() {
@@ -65,6 +65,7 @@ export function AccountIcon() {
 }
 
 const settingsPaths = new Map([
+  ['setup', 'M12 7V4m-8 9H2m20 0h-2M9 11v2m6-2v2M7 7h10a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-6a3 3 0 0 1 3-3z'],
   ['usage', 'M4 17a8 8 0 0 1 16 0H4zm8 0 3-5'],
   ['organization', 'M15 19v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m16 0v-2a4 4 0 0 0-2.5-3.7M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zm3-3a3 3 0 0 1 0 6'],
   ['remote', 'M10 13a4 4 0 0 0 5.7 0l4-4a4 4 0 0 0-5.7-5.7l-2 2m2 5.7a4 4 0 0 0-5.7 0l-4 4a4 4 0 0 0 5.7 5.7l2-2'],
@@ -77,13 +78,12 @@ const settingsPaths = new Map([
   ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
 ]);
 const settingsIconAliases = new Map([
-  ['billing', 'usage'], ['delegation', 'organization'], ['plus', 'remote'], ['operator', 'apiKeys'],
+  ['billing', 'usage'], ['organization-billing', 'usage'], ['integrations', 'remote'], ['delegation', 'organization'], ['plus', 'remote'], ['operator', 'apiKeys'],
 ]);
 
 export function SettingsIcon({ name }: { name: string }) {
   if (['profile', 'local-account'].includes(name)) return <AccountIcon />;
   if (name === 'notify') return <BellIcon />;
-  if (name === 'setup') return <BotIcon />;
   if (name === 'memory') return <PagesIcon />;
   if (['context', 'browser'].includes(name)) return <ListIcon />;
   const key = settingsIconAliases.get(name) ?? name;

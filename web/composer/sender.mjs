@@ -33,8 +33,9 @@ export const sendAttachments = (ordered) => ordered.map((a) => ({ path: a.path, 
  * @param {(text: string) => void} d.say 理由の一行（成功のときは ''）
  */
 export function createSender(d) {
-  const accept = d.accept ?? (request => d.cmd('sendMessage', request, { timeoutMs: 15_000 }));
-  let scheduleAttempt = null;   // 予定を置く応答が届かず送り直しても、同じ予定を二重に作らない
+  const accept = d.accept ?? ((request, options) => d.cmd('sendMessage', request, options));
+  const scheduleSend = d.scheduleSend ?? (request => d.limitOp('sessions.scheduleSend', request));
+  const scheduleAttempts = new Map();   // 予定を置く応答が届かず送り直しても、同じ予定を二重に作らない
   return {
     capture({ sessionId, text, ordered, agentLang, inDoc, attachedKey, attachmentLine, settings, revision }) {
       const attachments = sendAttachments(ordered);
@@ -45,7 +46,7 @@ export function createSender(d) {
       let receipt = d.receipts.get(key);
       if (receipt && receipt.revision === undefined) {
         const { sessionId, messageId } = receipt;
-        await accept(receipt);
+        await accept(receipt, { timeoutMs: 15_000 });
         d.receipts.delete(key);
         d.saveReceipts();
         return { sessionId, messageId, revision: undefined };
@@ -63,7 +64,7 @@ export function createSender(d) {
       }
       const { revision, creationRequest, ...request } = receipt;
       // 失敗しても受け取りは残す。送れなかった発言は会話の中の吹き出しに残り、［再送する］は同じ発言（同じ messageId）として送り直す
-      await accept(request);
+      await accept(request, { timeoutMs: 15_000 });
       d.receipts.delete(key);
       d.saveReceipts();
       return receipt;
@@ -88,11 +89,15 @@ export function createSender(d) {
       const args = { sessionId, prompt: full, cwd: cwd || undefined, mode, ...(attachments.length ? { attachments } : {}) };
       // 日時を指定した送信は、送信待ちではなく予定として置く（時刻が来たら同じ送信待ちへ入る。core/send-schedule.mjs）
       if (at) {
-        const key = `${sessionId}\n${full}\n${at}`;
-        if (scheduleAttempt?.key !== key) scheduleAttempt = { key, messageId: d.randomId() };
-        await d.limitOp('sessions.scheduleSend', { sessionId, prompt: full, at, messageId: scheduleAttempt.messageId,
+        const key = `${full}\n${at}`;
+        let scheduleAttempt = scheduleAttempts.get(sessionId);
+        if (scheduleAttempt?.key !== key) {
+          scheduleAttempt = { key, messageId: d.randomId() };
+          scheduleAttempts.set(sessionId, scheduleAttempt);
+        }
+        await scheduleSend({ sessionId, prompt: full, at, messageId: scheduleAttempt.messageId,
           ...(args.cwd ? { cwd: args.cwd } : {}), ...(args.mode ? { mode: args.mode } : {}), ...(attachments.length ? { attachments } : {}) });
-        scheduleAttempt = null;
+        if (scheduleAttempts.get(sessionId) === scheduleAttempt) scheduleAttempts.delete(sessionId);
         d.scheduled(sessionId);
         d.clearSent(sessionId, text, attachments, revision);
         d.say('');
@@ -103,7 +108,7 @@ export function createSender(d) {
         const known = (await d.refreshOutbox(sessionId)).find((m) => m.id === previous.messageId);
         if (!known && previous.prompt !== full) throw new Error(d.t('chat.send.unknownPrevious'));
         if (known && previous.prompt === full) {
-          d.clearSent(sessionId, text, attachments);
+          d.clearSent(sessionId, text, attachments, revision);
           d.receipts.delete(sessionId); d.saveReceipts();
           return true;
         }
@@ -111,9 +116,9 @@ export function createSender(d) {
       const request = previous && previous.prompt === full ? previous : { ...args, messageId: d.randomId() };
       d.receipts.set(sessionId, request); d.saveReceipts();
       d.beforeSend(sessionId, request, full, ordered);
-      await d.cmd('sendMessage', request);
+      await accept(request);
       d.afterSend(sessionId, request, full);
-      d.clearSent(sessionId, text, attachments);
+      d.clearSent(sessionId, text, attachments, revision);
       d.receipts.delete(sessionId); d.saveReceipts();
       d.say('');
       return true;

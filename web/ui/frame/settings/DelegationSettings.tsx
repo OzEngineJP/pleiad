@@ -1,0 +1,428 @@
+import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
+import { createRoutingLevels, diffFromDefaults } from '../../../routing-levels.mjs';
+import { kindText, difficultyText } from '../../../delegation-routing-view.mjs';
+import { keepFocus, keySelect, manageLink, registerForm, statusLine } from '../../../api-key-ui.mjs';
+import { keyRadioGroup, keyRadioRow, plusKeyRow, plusRowVisible } from '../../../plus-key-row.mjs';
+import { fmt } from '../../../i18n.mjs';
+import { Button } from '../../components/Button';
+import { Input, Textarea } from '../../components/Input';
+import { DelayedWait } from '../../components/DelayedWait';
+import type { createDelegationPageOperations } from '../../data/delegation-page-settings.mjs';
+import type { Translate } from '../types';
+
+type LevelOptions = Parameters<typeof createRoutingLevels>[0];
+type Operations = ReturnType<typeof createDelegationPageOperations>;
+type RoutingData = Awaited<ReturnType<Operations['read']>>;
+type Patch = Parameters<ReturnType<Operations['createEditor']>['update']>[0];
+type Level = { id: string; name?: string };
+type Kind = { id: string; name?: string; desc?: string };
+type MenuItem = { label: string; hint?: string; checked?: boolean; onClick: () => void } | { sep: true };
+
+export interface DelegationSettingsSource extends Pick<LevelOptions, 'labelOf' | 'modelName'
+  | 'agents' | 'recheckEndpoint' | 'loadEfforts' | 'createCandidateUsage' | 'workingDirectory'> {
+  operations: Operations;
+  openPage: Parameters<typeof manageLink>[0];
+  showMenu: (x: number, y: number, items: MenuItem[], title: string, options?: { onClose: () => void }) => unknown;
+  modelsOf: (agent: string, account?: string) => Promise<unknown>;
+  openAccount: (agent: string, account: string) => void;
+  openConns: (agent: string) => void;
+}
+
+const difficulties = ['low', 'mid', 'high'];
+const restoreFieldFocus = keepFocus as (root: HTMLElement, field?: string) => () => void;
+
+function openMenu(event: MouseEvent<HTMLButtonElement>, source: DelegationSettingsSource, items: MenuItem[], title: string) {
+  const button = event.currentTarget;
+  const rect = button.getBoundingClientRect();
+  source.showMenu(rect.left, rect.bottom + 4, items, title, {
+    onClose: () => button.setAttribute('aria-expanded', 'false'),
+  });
+  button.setAttribute('aria-expanded', 'true');
+}
+
+function KeyChoices({ data, keyList, source, changed, failed, selectControl, t }: {
+  data: RoutingData;
+  keyList: Awaited<ReturnType<Operations['readKeys']>> | null;
+  source: DelegationSettingsSource;
+  changed: () => Promise<void>;
+  failed: (error: unknown) => void;
+  selectControl: React.RefObject<HTMLButtonElement | null>;
+  t: Translate;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const renderedGroup = useRef<HTMLElement | null>(null);
+  const [registering, setRegistering] = useState(false);
+  const [focus, setFocus] = useState('');
+  const registration = useRef<HTMLElement | null>(null);
+  const { operations } = source;
+  const info = data.key ?? {};
+  useEffect(() => {
+    const node = host.current!;
+    const restoreFocus = restoreFieldFocus(node);
+    const rows: HTMLElement[] = [];
+    let selectButton: HTMLButtonElement | undefined;
+    const choose = async (id: string | null) => {
+      setRegistering(false);
+      try { await operations.chooseKey(id); await changed(); }
+      catch (error) { failed(error); }
+      setFocus(id === 'plus' ? 'plus' : 'sel:openrouter');
+    };
+    if (plusRowVisible(info.plus)) {
+      rows.push(plusKeyRow({ info: info.plus, checked: info.via === 'plus',
+        onChoose: () => void choose('plus'), onLogin: () => void operations.login().catch(() => {}) }).row);
+    }
+    const name = t('routing.settings.service.openrouter');
+    const choices = (keyList?.keys ?? []).filter((key: { provider: string }) => key.provider === 'openrouter');
+    const current = choices.find((key: { id: string }) => key.id === info.keyRef);
+    if (keyList?.migration?.state === 'deferred') {
+      rows.push(keyRadioRow({ name, checked: info.via === 'key', disabled: true,
+        sub: info.hasKey ? t('apiKeys.deferredInUse') : t('apiKeys.deferredShort'), onChoose: undefined }));
+    } else {
+      const select = keySelect({ keys: choices, current: current?.id ?? null,
+        noneLabel: choices.length ? undefined : t('apiKeys.delegation.selectKey'),
+        label: t('apiKeys.delegation.selectLabel', { service: name }), focusKey: 'sel:openrouter', provider: 'openrouter',
+        choose, register: () => { setRegistering(true); setFocus('regin:openrouter'); } });
+      selectButton = select.button;
+      const status = info.via === 'key' && current ? statusLine(current) : null;
+      status?.append(' · ', manageLink(source.openPage));
+      select.element.addEventListener('click', (event: Event) => event.stopPropagation());
+      rows.push(keyRadioRow({ name, checked: info.via === 'key', disabled: !keyList,
+        sub: status ?? (current ? null : t('apiKeys.delegation.selectKey')), end: select.element,
+        onChoose: select.open, focusKey: 'row:openrouter' }));
+      if (registering && keyList) registration.current ??= registerForm({
+        provider: 'openrouter', label: t('routing.settings.keyInput', { service: name }),
+        storage: keyList.storage ?? data.storage, focusKey: 'regin:openrouter',
+        onCancel: () => { setRegistering(false); setFocus('sel:openrouter'); },
+        onSubmit: async (value: string) => {
+          try {
+            await operations.registerKey(value);
+            setRegistering(false);
+            await changed();
+            setFocus('sel:openrouter');
+          } catch (error) { failed(error); }
+        },
+      });
+      if (registering && registration.current) rows.push(registration.current);
+    }
+    if (!registering || keyList?.migration?.state === 'deferred') registration.current = null;
+    const group = keyRadioGroup(t('apiKeys.delegation.title'), rows);
+    renderedGroup.current?.remove();
+    renderedGroup.current = group;
+    node.append(group);
+    selectControl.current = selectButton ?? null;
+    restoreFocus();
+    return () => {
+      if (selectButton?.getAttribute('aria-expanded') === 'true') selectButton.click();
+      selectControl.current = null;
+    };
+  }, [data.key, data.storage, keyList, source, changed, failed, registering, selectControl, t]);
+  useEffect(() => {
+    if (focus && host.current) restoreFieldFocus(host.current, focus)();
+    setFocus('');
+  }, [focus]);
+  return <>
+    <div className="rm-gh">{t('apiKeys.delegation.title')}</div>
+    <div ref={host} />
+    <p className="mp-note">{t('apiKeys.delegation.note')}</p>
+  </>;
+}
+
+function RoutingLevels({ source, data, root, save, refresh, modelsRevision }: {
+  source: DelegationSettingsSource; data: RoutingData; root: React.RefObject<HTMLDivElement | null>;
+  save: (patch: Patch) => void; refresh: () => Promise<void>; modelsRevision: number;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const latest = useRef(data);
+  const controller = useRef<ReturnType<typeof createRoutingLevels> | null>(null);
+  const [status, setStatus] = useState('');
+  const [paintVersion, redraw] = useState(0);
+  const dirty = useRef(false);
+  useEffect(() => { latest.current = data; }, [data]);
+  useEffect(() => {
+    // The shared level editor predates TypeScript annotations for its callbacks.
+    const options = {
+      ...source, root: root.current!, advancedBody: host.current!, getData: () => latest.current,
+      save, paintAdvanced: () => redraw(value => value + 1), announceOrder: setStatus,
+      refreshUsage: refresh, needsRepaint: () => dirty.current,
+    };
+    const levels = createRoutingLevels(options as unknown as LevelOptions);
+    controller.current = levels;
+    return () => { levels.replace([]); controller.current = null; };
+  }, [root, save, source, refresh]);
+  const settings = JSON.stringify(data.settings);
+  useEffect(() => {
+    const levels = controller.current!;
+    dirty.current = levels.busy;
+    if (!levels.busy) levels.replace([levels.block()]);
+  }, [settings, paintVersion, save, source, refresh, modelsRevision]);
+  useEffect(() => { controller.current?.paintUsage(); }, [data]);
+  return <><div ref={host} /><div className="visually-hidden" role="status" aria-atomic="true">{status}</div></>;
+}
+
+function CommitField({ value, commit, children }: {
+  value: string;
+  commit: (value: string) => void;
+  children: (value: string, change: (value: string) => void, commit: () => void) => ReactNode;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return children(draft ?? value, setDraft, () => {
+    if (draft !== null && draft !== value) commit(draft);
+    setDraft(null);
+  });
+}
+
+function KindTable({ data, source, save, t }: {
+  data: RoutingData; source: DelegationSettingsSource; save: (patch: Patch) => void; t: Translate;
+}) {
+  const [openKind, setOpenKind] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [focus, setFocus] = useState('');
+  const tableArea = useRef<HTMLDivElement>(null);
+  const { kinds, levels, table } = data.settings as { kinds: Kind[]; levels: Level[]; table: Record<string, string[]> };
+  const name = (kind: Kind) => kind.name || kindText(kind.id);
+  const label = (level: Level, index: number) => level.name || t('routing.settings.levelName', { n: String(index + 1) });
+  const saveKinds = (list: Kind[], assignments?: Record<string, string[]>) => save({
+    kinds: diffFromDefaults(list, data.defaults.kinds),
+    ...(assignments && { table: diffFromDefaults(assignments, data.defaults.table) }),
+  });
+  const update = (id: string, patch: Partial<Kind>) =>
+    saveKinds(kinds.map(kind => kind.id === id ? { ...kind, ...patch } : kind));
+  useEffect(() => {
+    if (!focus) return;
+    if (tableArea.current) restoreFieldFocus(tableArea.current, focus)();
+    setFocus('');
+  }, [focus, kinds]);
+  return <div ref={tableArea}>
+    <div className="table-wrap rt-table"><table>
+      <thead><tr><th>{t('routing.settings.tableKind')}</th>
+        {difficulties.map(difficulty => <th key={difficulty}>{difficultyText(difficulty)}</th>)}</tr></thead>
+      <tbody>{kinds.map((kind, index) => {
+        const open = kind.id === openKind;
+        const rowClass = index % 2 ? 'ev' : undefined;
+        return <Fragment key={kind.id}>
+          <tr className={rowClass}><th scope="row">
+            <Button className="rt-kind" data-fk={`kname:${kind.id}`} aria-expanded={open}
+              aria-controls={open ? `rt-kind-ed-${kind.id}` : undefined}
+              onClick={() => { setOpenKind(open ? '' : kind.id); setDeleting(false); }}>
+              <span className="t">{name(kind)}</span>
+            </Button>
+          </th>{difficulties.map((difficulty, column) => {
+            const id = table[kind.id]?.[column];
+            const position = levels.findIndex(level => level.id === id);
+            const tier = position < 0 ? id : label(levels[position], position);
+            return <td key={difficulty}><Button className="btn rt-cell" aria-haspopup="menu" aria-expanded={false}
+              aria-label={t('routing.settings.tableCell', { kind: name(kind), difficulty: difficultyText(difficulty), tier })}
+              onClick={event => openMenu(event, source, levels.map((level, i) => ({
+                label: label(level, i), hint: String(i + 1), checked: level.id === id, onClick: () => {
+                  if (level.id === id) return;
+                  const row = [...table[kind.id]];
+                  row[column] = level.id;
+                  save({ table: diffFromDefaults({ ...table, [kind.id]: row }, data.defaults.table) });
+                },
+              })), `${name(kind)} · ${difficultyText(difficulty)}`)}>
+              {position < 0 ? tier : position + 1}
+            </Button></td>;
+          })}</tr>
+          {open && <tr className={`rt-kind-ed ${rowClass ?? ''}`} id={`rt-kind-ed-${kind.id}`}><td colSpan={4}>
+            <label className="mp-field"><span>{t('routing.settings.kindName')}</span>
+              <CommitField value={kind.name || name(kind)} commit={value => { if (value.trim()) update(kind.id, { name: value.trim() }); }}>
+                {(value, change, commit) => <Input data-fk={`kin:${kind.id}`} value={value}
+                  onChange={event => change(event.currentTarget.value)} onBlur={commit} />}
+              </CommitField>
+            </label>
+            <label className="mp-field"><span>{t('routing.settings.kindDesc')}</span>
+              <CommitField value={kind.desc || data.kindDescriptions?.[kind.id] || ''} commit={desc => update(kind.id, { desc })}>
+                {(value, change, commit) => <>
+                  <Textarea rows={2} maxLength={300} aria-describedby={`rt-kind-cnt-${kind.id}`}
+                    value={value} onChange={event => change(event.currentTarget.value)} onBlur={commit} />
+                  <small className="rt-count" id={`rt-kind-cnt-${kind.id}`}>{value.length} / 300</small>
+                </>}
+              </CommitField>
+            </label>
+            {deleting ? <div className="mp-confirm">
+              <p className="q">{t('routing.settings.kindDelConfirm', { name: name(kind) })}</p>
+              <span className="acts">
+                <Button className="btn" data-fk="cancel-delete" onClick={() => {
+                  setDeleting(false); setFocus(`kdel:${kind.id}`);
+                }}>{t('routing.settings.delCancel')}</Button>
+                <Button className="btn danger" onClick={() => {
+                  const remaining = kinds.filter(item => item.id !== kind.id);
+                  const assignments = { ...table }; delete assignments[kind.id];
+                  setOpenKind(''); setDeleting(false);
+                  saveKinds(remaining, assignments);
+                  setFocus(`kname:${remaining[Math.min(index, remaining.length - 1)].id}`);
+                }}>{t('routing.settings.delYes')}</Button>
+              </span>
+            </div> : <div className="rt-kind-foot">
+              <Button className="btn danger" disabled={kinds.length < 2} data-fk={`kdel:${kind.id}`} onClick={() => {
+                setDeleting(true); setFocus('cancel-delete');
+              }}>{t('routing.settings.kindDelete')}</Button>
+            </div>}
+          </td></tr>}
+        </Fragment>;
+      })}</tbody>
+    </table></div>
+    <Button className="btn rt-add" disabled={kinds.length >= 30} onClick={() => {
+      const id = `k_${Math.random().toString(36).slice(2, 8)}`;
+      const next = { id, name: t('routing.settings.kindNew'), desc: '' };
+      const assignments = [1, 2, 3].map(index => levels[Math.min(index, levels.length - 1)]?.id);
+      saveKinds([...kinds, next], { ...table, [id]: assignments });
+      setOpenKind(id); setDeleting(false); setFocus(`kin:${id}`);
+    }}>{t('routing.settings.kindAdd')}</Button>
+  </div>;
+}
+
+export function DelegationSettings({ source, t }: { source: DelegationSettingsSource; t: Translate }) {
+  const { operations } = source;
+  const [editor] = useState(operations.createEditor);
+  const snapshot = useSyncExternalStore(editor.store.subscribe, editor.store.getState);
+  const data = editor.value(snapshot);
+  const [keys, setKeys] = useState<Awaited<ReturnType<Operations['readKeys']>> | null>(null);
+  const [modelsRevision, setModelsRevision] = useState(0);
+  const [error, setError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [reset, setReset] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const keyCard = useRef<HTMLElement>(null);
+  const keySelectControl = useRef<HTMLButtonElement>(null);
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const advancedSummary = useRef<HTMLElement>(null);
+  const judgeLabel = useId();
+  const enableSwitch = useId();
+  const readKeysVersion = useRef(0);
+  const refresh = useCallback(async (usageOnly = false, force = false) => {
+    if (!usageOnly) setError('');
+    try {
+      await editor.read(force);
+      if (usageOnly) return;
+      const at = ++readKeysVersion.current;
+      const current = editor.value();
+      const models = new Map<string, [string, string]>();
+      for (const candidate of current?.candidates ?? []) if (candidate.backend) {
+        const account = candidate.account ?? '';
+        models.set(JSON.stringify([candidate.backend, account]), [candidate.backend, account]);
+      }
+      const [list] = await Promise.all([operations.readKeys().catch(() => null),
+        Promise.all([...models.values()].map(([agent, account]) => source.modelsOf(agent, account).catch(() => null)))]);
+      if (at === readKeysVersion.current) {
+        setKeys(list);
+        setModelsRevision(value => value + 1);
+      }
+    } catch (cause) {
+      setError(t('routing.settings.loadFailed', { error: String((cause as Error)?.message ?? cause) }));
+    }
+  }, [editor, operations, source, t]);
+  const saveFailed = useCallback((cause: unknown) => {
+    setError(t('routing.settings.saveFailed', { error: String((cause as Error)?.message ?? cause) }));
+  }, [t]);
+  const save = useCallback((patch: Patch) => {
+    setError('');
+    void editor.update(patch).catch(saveFailed);
+  }, [editor, saveFailed]);
+  const readUsage = useCallback(() => refresh(true), [refresh]);
+  useEffect(() => {
+    const unsubscribe = operations.subscribe((change?: string) => void refresh(change === 'usage' || change === 'endpoints'));
+    void refresh();
+    return () => { readKeysVersion.current++; unsubscribe(); };
+  }, [operations, refresh]);
+
+  const settings = data?.settings;
+  const judgeOptions = settings ? [...new Set<string>([data.defaults.judge, settings.judge])]
+    .filter(judge => judge && judge !== 'none') : [];
+  const judgeName = (judge: string) => judge === 'none' ? t('routing.settings.judgeNone') : judge;
+  const candidates = data?.candidates ?? [];
+  const lacksKey = settings?.judge !== 'none' && !data?.key?.hasKey;
+  const lacksCandidates = !candidates.some((candidate: { usable: boolean }) => candidate.usable);
+  const checkedAt = candidates.map((candidate: { checkedAt?: string }) => candidate.checkedAt).filter(Boolean).sort()[0];
+  const timeStyle = { hour: '2-digit', minute: '2-digit', second: '2-digit' };
+  return <div ref={root} aria-busy={!settings && !error}>
+    <div className="rm-switch">
+      <label className="rm-switch-label" htmlFor={enableSwitch}>{t('routing.settings.enable')}</label>
+      {settings ? <Button id={enableSwitch} className="cx-sw" role="switch" aria-label={t('routing.settings.enable')} aria-checked={settings.enabled}
+        onClick={() => save({ enabled: !settings.enabled })} />
+        : !error && <DelayedWait as="span" label={t('routing.settings.loading')}><span className="rm-skel" /></DelayedWait>}
+    </div>
+    {error && <p className="rm-state rm-strong" role="status">{error}{!settings && <> <Button className="btn btn-quiet rt-load-retry"
+      onClick={() => void refresh()}>{t('routing.settings.retry')}</Button></>}</p>}
+    {settings && <>
+      {settings.enabled && (lacksKey || lacksCandidates) && <div className="rt-eff" role="status">
+        {lacksKey && <p>⚠ {t('routing.settings.effective.noKey')}
+          <Button className="btn link" onClick={() => {
+            keyCard.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            const select = keySelectControl.current;
+            select?.focus({ preventScroll: true }); select?.click();
+          }}>{t('apiKeys.delegation.selectKey')}</Button></p>}
+        {lacksCandidates && <p>⚠ {t('routing.settings.effective.noCandidates')}
+          <Button className="btn link" onClick={() => {
+            if (!advanced.current) return;
+            advanced.current.open = true;
+            advanced.current.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            advancedSummary.current?.focus({ preventScroll: true });
+          }}>{t('routing.settings.effective.viewCandidates')}</Button></p>}
+      </div>}
+      <section className="mp-panel rt-judges">
+        <h3>{t('routing.settings.judgeTitle')}</h3>
+        <div className="rt-judge-row"><span id={judgeLabel}>{t('routing.settings.judgeModel')}</span>
+          <Button className="ef-btn" aria-haspopup="menu" aria-expanded={false} aria-describedby={judgeLabel}
+            onClick={event => openMenu(event, source, [...judgeOptions.map(judge => ({
+              label: judgeName(judge), checked: settings.judge === judge, onClick: () => {
+                if (settings.judge !== judge) save({ judge: judge === data.defaults.judge ? null : judge });
+              },
+            })), { sep: true }, { label: judgeName('none'), checked: settings.judge === 'none',
+              onClick: () => { if (settings.judge !== 'none') save({ judge: 'none' }); },
+            }], t('routing.settings.judgeModel'))}>{judgeName(settings.judge)}</Button>
+        </div>
+      </section>
+      <section className="mp-panel rt-keys" ref={keyCard}>
+        <KeyChoices data={data} keyList={keys} source={source} changed={refresh} failed={saveFailed} selectControl={keySelectControl} t={t} />
+      </section>
+      <details className="mp-panel rt-advanced" ref={advanced}>
+        <summary ref={advancedSummary}>{t('routing.settings.advanced')}</summary>
+        <div>
+          <div className="rt-sub-head"><h3>{t('routing.settings.levelsTitle')}</h3></div>
+          <div className="rt-usage-at"><small>{checkedAt ? t('routing.settings.usageAt', {
+            time: fmt.time(checkedAt, timeStyle),
+          }) : t('routing.settings.usageNever')}</small>
+            <Button className="btn rt-refresh" disabled={refreshing || !settings.enabled} onClick={async () => {
+              setRefreshing(true);
+              try { await refresh(false, true); } finally { setRefreshing(false); }
+            }}>{t(refreshing ? 'routing.settings.refreshing' : 'routing.settings.refresh')}</Button>
+          </div>
+          <RoutingLevels source={source} data={data} root={root} save={save} refresh={readUsage} modelsRevision={modelsRevision} />
+          <h3 className="rt-sub-title">{t('routing.settings.tableTitle')}</h3>
+          <KindTable data={data} source={source} save={save} t={t} />
+          <h3 className="rt-sub-title">{t('routing.settings.policyTitle')}</h3>
+          <div className="rt-policy">
+            {([
+              ['avoidPercent', t('routing.settings.avoid'), t('routing.settings.avoidUnit'), 1, 100, 1],
+              ['paceLimit', t('routing.settings.pace'), t('routing.settings.paceUnit'), 0.1, 10, 0.1],
+            ] as const).map(([key, label, unit, min, max, step]) => <label className="mp-field rt-number" key={key}>
+              <span>{label}</span>
+              <span className="rt-number-row">
+                <CommitField value={String(settings[key])} commit={value => {
+                  const number = Number(value);
+                  if (Number.isFinite(number)) save({ [key]: number === data.defaults[key] ? null : number });
+                }}>{(value, change, commit) => <Input type="number" min={min} max={max} step={step} value={value}
+                  onChange={event => change(event.currentTarget.value)} onBlur={commit} onKeyDown={event => {
+                    if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+                  }} />}</CommitField>
+                <span className="rt-unit">{unit}</span>
+              </span>
+            </label>)}
+          </div>
+        </div>
+      </details>
+      <div className="rt-reset">{reset ? <div className="mp-confirm">
+        <p>{t('routing.settings.resetConfirm')}</p>
+        <div className="mp-card-actions">
+          <Button className="btn" onClick={() => setReset(false)}>{t('routing.settings.keyCancel')}</Button>
+          <Button className="btn" onClick={() => {
+            setReset(false); save(Object.fromEntries(Object.keys(data.defaults).map(key => [key, null])));
+          }}>{t('routing.settings.reset')}</Button>
+        </div>
+      </div> : <Button className="btn" disabled={JSON.stringify(settings) === JSON.stringify(data.defaults)}
+        onClick={() => setReset(true)}>{t('routing.settings.reset')}</Button>}</div>
+    </>}
+  </div>;
+}

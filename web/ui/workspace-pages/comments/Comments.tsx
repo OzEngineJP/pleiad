@@ -11,7 +11,7 @@ export type CommentTarget = {
 
 export function CommentPopover({ target, comments, close, post, resolve }: {
   target: CommentTarget; comments: Comment[]; close: () => void;
-  post: (body: string, target: CommentTarget) => Promise<void>; resolve: (id: string, resolved: boolean) => void;
+  post?: (body: string, target: CommentTarget) => Promise<void>; resolve?: (id: string, resolved: boolean) => void;
 }) {
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
@@ -20,7 +20,7 @@ export function CommentPopover({ target, comments, close, post, resolve }: {
   const title = thread ? t('workspacePages.comments.thread') : t('workspacePages.comments.add');
   function send(event?: FormEvent) {
     event?.preventDefault();
-    if (!body.trim() || sending) return;
+    if (!post || !body.trim() || sending) return;
     const sent = body;
     setSending(true);
     void post(sent, target).then(() => {
@@ -36,24 +36,24 @@ export function CommentPopover({ target, comments, close, post, resolve }: {
     {messages.map(message => <div className="wp-comment-message" key={message.id}>
       <strong>{message.author}</strong><p>{message.body}</p>
     </div>)}
-    {thread?.resolvedAt ? <Button autoFocus type="button" onClick={() => resolve(thread.id, false)}>{t('workspacePages.comments.reopen')}</Button> :
+    {post && (thread?.resolvedAt ? <Button autoFocus type="button" onClick={() => resolve?.(thread.id, false)}>{t('workspacePages.comments.reopen')}</Button> :
       <form onSubmit={send}>
         <TextArea autoFocus spellCheck={false} rows={2} aria-label={thread ? t('workspacePages.comments.reply') : t('workspacePages.comments.title')}
           placeholder={thread ? t('workspacePages.comments.writeReply') : t('workspacePages.comments.writeComment')} value={body} onChange={event => setBody(event.target.value)}
           onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') send(event); }} />
         <div className="wp-comment-actions">
-          {thread && <Button type="button" onClick={() => resolve(thread.id, true)}>{t('workspacePages.comments.resolve')}</Button>}
+          {thread && <Button type="button" onClick={() => resolve?.(thread.id, true)}>{t('workspacePages.comments.resolve')}</Button>}
           <Button type="submit" className="wp-primary" disabled={sending || !body.trim()}>
             <Icon name="send" />{sending ? t('workspacePages.actions.pending') : thread ? t('workspacePages.comments.reply') : t('workspacePages.comments.post')}
           </Button>
         </div>
-      </form>}
+      </form>)}
   </Popover>;
 }
 
 export function CommentsPanel({ comments, excerpts, close, open, add }: {
   comments: Comment[]; excerpts: ReadonlyMap<string, string>; close: () => void;
-  open: (id: string, anchor: HTMLElement) => void; add: (anchor: HTMLElement) => void;
+  open: (id: string, anchor: HTMLElement) => void; add?: (anchor: HTMLElement) => void;
 }) {
   const threads = comments.filter(comment => !comment.threadId);
   const latestReplies = new Map(comments.filter(comment => comment.threadId).map(comment => [comment.threadId, comment.body]));
@@ -67,7 +67,7 @@ export function CommentsPanel({ comments, excerpts, close, open, add }: {
         <Icon name="comment" /><span><strong>{excerpts.get(thread.id) ?? thread.author}{thread.resolvedAt && t('workspacePages.comments.resolvedSuffix')}</strong>
           <small>{latestReplies.get(thread.id) ?? thread.body}</small></span>
       </Button>) : <p>{t('workspacePages.comments.empty')}</p>}
-      <Button type="button" onClick={event => add(event.currentTarget)}><Icon name="plus" />{t('workspacePages.comments.addToPage')}</Button>
+      {add && <Button type="button" onClick={event => add(event.currentTarget)}><Icon name="plus" />{t('workspacePages.comments.addToPage')}</Button>}
     </div>
   </aside>;
 }

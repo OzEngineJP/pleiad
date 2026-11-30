@@ -134,6 +134,7 @@ import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createPlusConfig } from './plus/config.mjs';
 import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusSession } from './plus/session.mjs';
+import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
@@ -3323,7 +3324,8 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     place: (extra.delegation || HIDDEN_BOT_KINDS.has(extra.bot?.kind) || typeof extra.cwd !== 'string' || !extra.cwd.trim()) ? null : extra.cwd.trim(),
     // Pleiad で保存したターンは次のネイティブ照合を待たずに並び順へ反映する。
     lastModified: nativeModified === null || (savedModified !== null && savedModified > nativeModified) ? savedModified : nativeModified,
-    createdAt: s?.createdAt ?? extra.createdAt ?? null,
+    // A conversation already listed from saved metadata keeps its creation time when first seen in native history.
+    createdAt: extra.createdAt ?? s?.createdAt ?? null,
   };
 }
 
@@ -12074,6 +12076,9 @@ wss.on("connection", (ws, req) => {
           return await viaOp('plus.status');
         case 'plusBillingRefresh':
           return reply(true, await plusSession.billingRefresh({ reconcile: msg.args?.reconcile === true }));
+        case 'plusSettingsLink':
+          if (msg.args?.section === 'navigation') return reply(true, await plusSettingsNavigation(plusSession.client));
+          return reply(true, { url: await plusSettingsLink(plusSession.client, msg.args) });
         case 'plusLogin':
           return reply(true, await plusSession.login());
         case 'plusLoginCancel':

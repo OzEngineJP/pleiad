@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide as createSidebar } from '../../web/side.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
+import { createSidebarThreads, threadOfRow } from '../../web/sidebar-threads.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER } from '../../web/channels/thread-folders.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 
@@ -30,7 +31,7 @@ function createSide(options) {
       }
     },
     reveal: () => {},
-    section: () => null,
+    createLists: () => ({}),
   }) });
 }
 
@@ -324,15 +325,14 @@ export default async function (t) {
       state: { draft: { status: null } },
       side: { keep: (s) => calls.push(['keep', s]) },
       renderSessions: () => calls.push(['renderSessions']),
-      channelActions: createChannelActions(request),
-      loadThreadIndex: () => calls.push(['loadThreadIndex']),
-      sideNote: (text) => calls.push(['note', text]),
-      t: (key) => key,
+      threadOfRow,
+      setThreadStatusOf: createSidebarThreads({
+        channelActions: createChannelActions(request),
+        loadThreadIndex: () => calls.push(['loadThreadIndex']),
+      }).setThreadStatusOf,
       setStatusOf: (id, status) => calls.push(['setStatusOf', id, status]),
       Promise, setTimeout,
     });
-    vm.runInContext(cut('const threadOfRow =', '\n\nconst sidebarRequest'), context);
-    vm.runInContext(cut('function setThreadStatusOf', '\n\nfunction organizeThreads'), context);
     let code = cut('onSetStatus: (id, status)', 'onSetIcon:');
     code = code.slice(code.indexOf(':') + 1).trim().replace(/,\s*$/, '');
     const onSetStatus = vm.runInContext(`(${code})`, context);
@@ -390,8 +390,9 @@ export default async function (t) {
 
   // ---- 3 つのメニュー（スレッドの行・グループの見出し・会話の行。一時チャットの流れは ADR 0362 で無い）は、どれも side.statusChoices を使う
   {
-    const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-    const body = (head) => { const at = source.indexOf(head); return source.slice(at, source.indexOf('\n}\n', at) + 2); };
+    const source = (await Promise.all(['sidebar-threads.mjs', 'sidebar-menus.mjs'].map(file =>
+      fs.readFile(new URL(`../../web/${file}`, import.meta.url), 'utf8')))).join('\n').replace(/\r\n/g, '\n');
+    const body = (head) => { const at = source.indexOf(head); return source.slice(at, source.indexOf('\n  }\n', at) + 4); };
     const menus = ['function threadMenu(', 'function familyMenu(', 'function rowMenu('];
     t.ok('状態の候補を組む 3 つのメニューが side.statusChoices を使い、state.sessions から候補を集めない',
       menus.every((m) => body(m).includes('side.statusChoices()') && !/state\.sessions\.map\(\(z\) => z\.status\)/.test(body(m))),
@@ -400,15 +401,15 @@ export default async function (t) {
     // スレッドの行のメニューを実際に組み、候補の項目が statusChoices どおりで、今の状態（候補に無い）は hint に出ることを見る
     const shown = [];
     const moves = [];
-    const context = vm.createContext({
+    const threads = createSidebarThreads({
       side: { statusChoices: () => ['A', '残した器'] },
-      ARCHIVE_FOLDER, ROOT_FOLDER, organizeThreads: move => moves.push(move),
+      channelActions: { organizeThreads: move => { moves.push(move); return Promise.resolve(); } },
+      getIndex: () => null,
       showSidebarMenu: (x, y, items) => shown.push(items),
-      viewAddress: { go: () => {} }, threadCwd: () => null, copy: () => {}, setThreadStatusOf: () => {},
+      navigate: () => {}, copy: () => {},
       t: (key) => key,
     });
-    vm.runInContext(body('function threadMenu('), context);
-    vm.runInContext('threadMenu', context)({ id: 'thread:c1:t1', thread: { channelId: 'c1', threadId: 't1' }, title: 'x', status: 'チャンネルのスレッドだけ' }, 0, 0, { folderId: ROOT_FOLDER, folders: [] });
+    threads.threadMenu({ id: 'thread:c1:t1', thread: { channelId: 'c1', threadId: 't1' }, title: 'x', status: 'チャンネルのスレッドだけ' }, 0, 0, { folderId: ROOT_FOLDER, folders: [] });
     const change = shown[0]?.find((i) => i.label === 'session.menu.changeStatus');
     const labels = change?.sub().filter((i) => i.label && !i.input).map((i) => i.label);
     t.ok('メニューの候補は statusChoices の順。候補に無い今の状態は足さず hint で示す',

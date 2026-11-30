@@ -13,8 +13,35 @@ type Row = HTMLElement & { sidebarSearchIndex?: number; sidebarParts?: RowPart[]
 type Layout = {
   entries: Entry[];
   paint: (items: VirtualItem[], total: number) => Row[];
+  afterPaint?: () => void;
   wait?: { target: HTMLElement; label: string; count: number };
 };
+
+export function createSidebarListSections(scroll: HTMLElement, connect: (face: 'chats' | 'channels', props: FrameSectionProps) => () => void) {
+  let hadFocus = false;
+  function section(face: 'chats' | 'channels') {
+    return function SidebarList(props: FrameSectionProps) {
+      const host = useRef<HTMLDivElement>(null);
+      useLayoutEffect(() => {
+        const parent = scroll.parentNode;
+        const next = scroll.nextSibling;
+        const offset = scroll.scrollTop;
+        host.current?.append(scroll);
+        scroll.scrollTop = offset;
+        if (hadFocus) scroll.focus({ preventScroll: true });
+        return () => {
+          hadFocus = scroll.contains(document.activeElement);
+          const top = scroll.scrollTop;
+          parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
+          scroll.scrollTop = top;
+        };
+      }, []);
+      useLayoutEffect(() => connect(face, props), [props]);
+      return <div className="sidebar-frame-list" ref={host} />;
+    };
+  }
+  return { chats: section('chats'), channels: section('channels') };
+}
 
 const skeletonWidths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
 
@@ -66,6 +93,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
       for (const row of mountedRows) virtual.measureElement(row);
       virtual.measureElement(null);
     }, [mountedRows, virtual]);
+    useLayoutEffect(() => { layout?.afterPaint?.(); }, [mountedRows, layout]);
     const wait = layout?.wait;
     return <>
       {mountedRows.map(row => {
@@ -89,28 +117,6 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
     destroy: () => root.unmount(),
-    section(attach: (props: FrameSectionProps) => void, detach: () => void) {
-      let hadFocus = false;
-      return function SidebarList(props: FrameSectionProps) {
-        const host = useRef<HTMLDivElement>(null);
-        useLayoutEffect(() => {
-          const parent = scroll.parentNode;
-          const next = scroll.nextSibling;
-          const offset = scroll.scrollTop;
-          host.current?.append(scroll);
-          scroll.scrollTop = offset;
-          if (hadFocus) scroll.focus({ preventScroll: true });
-          return () => {
-            hadFocus = scroll.contains(document.activeElement);
-            detach();
-            const top = scroll.scrollTop;
-            parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
-            scroll.scrollTop = top;
-          };
-        }, []);
-        useLayoutEffect(() => { attach(props); });
-        return <div className="sidebar-frame-list" ref={host} />;
-      };
-    },
+    createLists: (connect: Parameters<typeof createSidebarListSections>[1]) => createSidebarListSections(scroll, connect),
   };
 }

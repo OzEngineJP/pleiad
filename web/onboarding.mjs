@@ -2,6 +2,7 @@ import { isComposingKey } from './keyboard.mjs';
 import { t } from './i18n.mjs';
 import { usableReport, gateKind } from './agent-usable.mjs';
 import { settingsPages as pages } from './frame-settings.mjs';
+import { createSettingsOperations } from './settings-operations.mjs';
 
 /**
  * folderBrowser はブラウザー版の「フォルダーを選ぶ…」の簡易ブラウザー（web/composer-controls.mjs。入力欄の面と同じ部品）
@@ -12,7 +13,8 @@ import { settingsPages as pages } from './frame-settings.mjs';
  * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/desktop-onboarding.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ
  */
-export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView }) {
+export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView }) {
+  const operations = createSettingsOperations(request);
   const $ = id => document.getElementById(id);
   const welcome = $('onboardingDialog');
   let status = null, selected = '', checked = false, locked = false;
@@ -29,8 +31,7 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
   let shown = null;
   function page(active = 'setup') {
     if (locked || !pages.some(([name]) => name === active)) return false;
-    for (const [name, button, panel] of pages) {
-      $(panel).hidden = name !== active;
+    for (const [name, button] of pages) {
       $(button).setAttribute('aria-pressed', String(name === active));
       // ページの名前は選んだメニューのボタンが持つ（本文の上に重複する見出しは置かない）
       if (name === active) $('settingsView').setAttribute('aria-labelledby', button);
@@ -154,7 +155,7 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
     }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900);
   }
   async function refresh() {
-    status = await cmd('onboardingStatus');
+    status = await operations.onboardingStatus();
     await loadEndpoints?.();
     paintCwd();
     if (!checked) {
@@ -162,8 +163,13 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
       const report = usableReport({ agents: agentsOf(), auth: getAuth(), endpoints: getEndpoints?.() ?? null });
       gate = gateKind({ status, report, remote: Boolean(globalThis.window?.plyRemote) });
       if (gate === 'first') {
-        try { await cmd('onboardingSeen'); status.seen = true; }
-        catch (e) { $('setupError').textContent = t('onboarding.seenFailed', { error: e.message }); }
+        try { await operations.markOnboardingSeen(); status.seen = true; }
+        catch (e) {
+          const message = t('onboarding.seenFailed', { error: e.message });
+          const setupError = $('setupError');
+          if (setupError) setupError.textContent = message;
+          else error(message);
+        }
       }
       // 起動時の判定が済んだ印（見た目には使わない。実画面の試験が、判定の前に状態を変えないよう待つ）
       document.documentElement.dataset.agentGate = gate ?? 'off';
@@ -187,14 +193,6 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
     if (gate && !leaving) setTimeout(() => { if (gate && !welcome.open && !isOpen() && !leaving) showGate(); }, 0);
   });
   $('onboardingGear').onclick = () => { welcome.close(); open('setup'); };
-  $('setupTab').onclick = () => page();
-  $('generalTab').onclick = () => page('general');
-  $('appearanceTab').onclick = () => page('appearance');
-  $('inputTab').onclick = () => page('input');
-  $('autoCompactionTab').onclick = () => page('autoCompaction');
-  $('memoryTab').onclick = () => page('memory');
-  $('browserTab').onclick = () => page('browser');
-  $('computerTab').onclick = () => page('computer');
   $('backToChat').onclick = () => close();
   // Esc でも会話へ戻る。重なった dialog と、combo・メニューが既に受け取った Esc は横取りしない
   document.addEventListener('keydown', event => {
@@ -202,16 +200,10 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
     if (document.querySelector('dialog[open]')) return;
     close();
   });
-  $('refreshAgents').onclick = async () => {
-    $('refreshAgents').disabled = true; $('setupError').textContent = '';
-    try { await refreshAuth(); }
-    catch (e) { $('setupError').textContent = e.message; }
-    finally { $('refreshAgents').disabled = false; }
-  };
   $('completeSetup').onclick = async () => {
     $('completeSetup').disabled = true;
     try {
-      status = { ...status, ...await cmd('completeSetup', { backend: selected, ...(currentCwd() ? { cwd: currentCwd() } : {}) }) };
+      status = { ...status, ...await operations.completeSetup({ backend: selected, ...(currentCwd() ? { cwd: currentCwd() } : {}) }) };
       await begin({ backend: status.backend, cwd: status.cwd }, '');
       gate = null;
       welcome.close();
@@ -259,5 +251,5 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
   welcome.addEventListener('close', () => { browseBox.hidden = true; browseBox.replaceChildren(); cwdError.textContent = ''; });
 
   page();
-  return { open, close, isOpen, lock, refresh, paint, page, gated: () => gate, agents: agentsOf };
+  return { open, close, isOpen, lock, refresh, paint, gated: () => gate, agents: agentsOf };
 }

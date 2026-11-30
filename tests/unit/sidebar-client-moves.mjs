@@ -1,12 +1,11 @@
-// 脇の移動の受け口（web/client.mjs の sidebarChange・restore・deleteSessionRow）。列そのものは tests/unit/sidebar-moves.mjs が見る。
-// ここでは client が列へ渡す対象と、削除・元に戻す・失敗の札の扱いを、client.mjs の該当部分を vm で走らせて確かめる。
-import fs from 'node:fs/promises';
+// 脇の移動の受け口。保存の列そのものは tests/unit/sidebar-moves.mjs が見る。
 import vm from 'node:vm';
-import { createMoveLanes, settleAll } from '../../web/sidebar-moves.mjs';
+import { settleAll } from '../../web/sidebar-moves.mjs';
+import { createSidebarWrites } from '../../web/sidebar-writes.mjs';
 import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
 import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
-import { overlaySessions, currentRows } from '../../web/pending-sidebar.mjs';
+import { overlaySessions } from '../../web/pending-sidebar.mjs';
 
 export const name = 'sidebar-client-moves';
 export const title = '脇の移動の受け口: 削除は移動の保存の後・元に戻すは生きている行だけ・失敗の札は覆われない行を知らせる';
@@ -19,30 +18,13 @@ function gate() {
 }
 
 export default async function (t) {
-  const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
-  const moveCode = cut('const pendingRows = new Map();', '/** その行と同じグループに居る行');
-  const deleteCode = cut('async function deleteSessionRow(', '/**\n * 会話の操作のメニュー');
-
   const calls = [];
   const holds = new Map();   // `${command}:${sessionId}` → 手で終わらせる保存
   const notes = [], undos = [];
   const state = { sessions: [], drafts: new Map() };
   const list = createSessionListSync();
   const context = vm.createContext({
-    state, createMoveLanes, settleAll, overlaySessions, currentRows, createSaveOperation,
-    applySessionListDelta: delta => { state.sessions = list.patch(delta, state.sessions); },
-    sidebarActions: createSidebarActions((command, args) => context.cmd(command, args)),
-    t: (key, params) => (params?.reason ? `${key}: ${params.reason}` : key),
-    statusWord: (s) => s || 'none', rowLabel: (s) => s.id, refreshVersion: 0,
-    renderSessions: () => {}, refresh: async () => {}, refreshVersionBump: () => {},
-    setTimeout, clearTimeout, DRAFT_STORE: 'drafts', localStorage: { setItem() {} },
-    document: { querySelector: () => null }, CSS: { escape: (x) => x },
-    familiesOf: () => [],
-    side: { showUndo: (text, fn, opts) => { if (text) undos.push({ text, fn, opts }); } },   // null は札を消す呼び出し
-    sideNote: (text) => notes.push(text),
-    transport: { request: (command, args) => context.cmd(command, args) },
-    REFRESH_REPLY_TIMEOUT_MS: 1000, requestAnimationFrame: () => 1,
+    settleAll,
     cmd: async (command, args = {}) => {
       calls.push(`${command}:${args.sessionId}${args.status !== undefined ? `=${args.status}` : ''}`);
       const hold = holds.get(`${command}:${args.sessionId}`);
@@ -54,7 +36,17 @@ export default async function (t) {
       return value;
     },
   });
-  vm.runInContext(moveCode + '\n' + deleteCode, context);
+  const writes = createSidebarWrites({
+    actions: createSidebarActions(context.cmd), createSaveOperation,
+    sessions: () => state.sessions, statuses: () => [],
+    patch: delta => { state.sessions = list.patch(delta, state.sessions); },
+    publishStatuses() {}, refresh: async () => {}, paint() {},
+    showUndo: (text, fn, opts) => { if (text) undos.push({ text, fn, opts }); },
+    notice: text => notes.push(text), clearDraft() {}, animateDelete() {}, bounce() {},
+    t: (key, params) => params?.reason ? `${key}: ${params.reason}` : key,
+    enqueuePaint: () => 1, cancelPaint() {},
+  });
+  Object.assign(context, writes);
   const run = (js) => vm.runInContext(js, context);
   const reset = () => {
     calls.length = 0; notes.length = 0; undos.length = 0; holds.clear();
@@ -94,7 +86,7 @@ export default async function (t) {
   await moving;
   await deleting;
   t.ok('移動の保存が終わった後に削除する', calls.join() === 'setStatus:a=完了,deleteSession:a', calls.join());
-  t.ok('削除が済んだ行は一覧から消える', !state.sessions.some((row) => row.id === 'a') && run("pendingDeletedRows.size") === 0);
+  t.ok('削除が済んだ行は一覧から消える', !state.sessions.some((row) => row.id === 'a') && !writes.pendingRows.has('a'));
 
   // ---- 失敗の札: 全対象が後続の移動に覆われるときだけ静かにする ----
   // 全部覆われる: 先行（単体 a）が失敗、後続が同じ行に居る
@@ -170,4 +162,5 @@ export default async function (t) {
   holds.delete('setStatus:a');
   await Promise.all([grp, after]);
   t.ok('グループの一部が保存できた後の成功には、戻し先が確かでないので「元に戻す」を出さない', !undos.some((u) => u.text === 'moved'), JSON.stringify(undos.map((u) => u.text)));
+  writes.dispose();
 }

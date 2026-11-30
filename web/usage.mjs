@@ -1,3 +1,5 @@
+import { createUsageSource } from './usage-source.mjs';
+export { carryConnections, carryQuota, createUsageSource } from './usage-source.mjs';
 import { el } from './dom.mjs';
 import { fmt, has, t } from './i18n.mjs';
 import { REFRESH_MS, STALE_MS } from './usage-timing.mjs';
@@ -11,17 +13,6 @@ export const connectionLabel = w => {
   const prefix = connectionName(w?.provider);
   return prefix && w.label.startsWith(prefix + ' ') ? w.label.slice(prefix.length + 1) : w.label;
 };
-/** Each account owns its connection snapshots. Only a failed read in the same
- * credential generation may inherit a value; removed connections stay removed. */
-export function carryConnections(row, old) {
-  const connections = row.connections.map(c => {
-    const was = old?.connections?.find(o => o.provider === c.provider && o.identity === c.identity);
-    return c.state === 'failed' && !c.windows?.length && was?.windows?.length
-      ? { ...c, windows: was.windows, checkedAt: was.checkedAt, staleSince: was.staleSince ?? was.checkedAt } : c;
-  });
-  return { ...row, connections, windows: connections.flatMap(c => c.windows ?? []) };
-}
-
 export function renderConnections(parent, row, { model = '', renderWindows, retry, showPlan = false, request = {} } = {}) {
   const selected = connectionOf(row, model), others = (row?.connections ?? []).filter(c => c !== selected);
   const paint = (target, c) => {
@@ -200,132 +191,14 @@ export function renderEndpoints(parent, endpoints) {
   }
   parent.append(el('p', 'usage-note', t('usage.endpointCost')));
 }
-/**
- * 取れなかった行（枠が空）には前回取れた枠を引き継ぐ。行はアカウントごと（accountId。ログイン中は無し）。
- * 1 アカウントの読み取りの失敗・タイムアウト・rate_limits の無い応答で、札や一覧の行ごと消えないように。薄くはしない
- * （枠の時刻が過ぎれば isExpired で「—」になる）。使用量の認可が済んでいない行（needsUsageLogin）は引き継がない。
- * reauth の行は枠を出したうえで、認可のやり直しのボタンと文言を残す
- */
-export function carryQuota(quota, prev) {
-  if (!quota || !prev) return quota;
-  const fill = (row, old) => Array.isArray(row.connections) ? carryConnections(row, old) : !old?.windows?.length || row.windows?.length || row.needsUsageLogin ? row
-    : { ...row, windows: old.windows, plan: row.plan ?? old.plan, fetchState: row.fetchState === 'retry-wait' ? 'retry-wait' : 'failed',
-      staleSince: row.staleSince ?? old.staleSince ?? old.checkedAt ?? prev.checkedAt };
-  if (Array.isArray(quota.accounts)) {
-    const old = new Map((prev.accounts ?? []).map(a => [a.accountId ?? '', a]));
-    return { ...quota, accounts: quota.accounts.map(a => fill(a, old.get(a.accountId ?? ''))) };
-  }
-  return prev.accounts ? quota : fill(quota, prev);
-}
-/**
- * providerUsage の取得。設定の「使用量」と会話のヘッダーのチップ（web/header-usage.mjs）が共有する。
- * 同じエージェントの取得が走っている間は、それに相乗りする（同時に 2 本投げない）。届いた結果は onResult で両方へ配る。
- * 前回の枠の引き継ぎ（carryQuota）もここでするので、両方に同じ値が出る。
- * force は人の読み直し（ボタン）。読めない間に延ばした読む間隔を待たず、すぐ読み直す（delegation.usageRefresh）
- */
-export function createUsageSource(cmd, { now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
-  visible = () => typeof document === 'undefined' || !document.hidden,
-  readUsage = args => cmd('providerUsage', args) } = {}) {
-  const pending = new Map(), listeners = new Set(), last = new Map(), dirty = new Map(), states = new Map(), stateListeners = new Set();
-  const accepted = new Map(), boundaries = new Map(), consumed = new Map();
-  let serial = 0, connection = 0, timer = null, disposed = false;
-  const emitState = backend => { for (const fn of stateListeners) fn(backend); };
-  function schedule() {
-    clearTimer(timer); timer = null;
-    if (disposed || !visible() || !boundaries.size) return;
-    const at = Math.min(...boundaries.values());
-    timer = setTimer(resume, Math.min(2_147_483_647, Math.max(0, at - now() + 50)));
-    timer?.unref?.();
-  }
-  function rememberBoundary(backend, result) {
-    const quota = result?.quota;
-    const rows = Array.isArray(quota?.accounts) ? quota.accounts : [quota];
-    const times = [...rows.flatMap(row => (row?.windows ?? []).map(w => new Date(w.resetsAt).getTime())),
-      ...(result?.held ?? []).map(s => new Date(s.until).getTime())];
-    const old = boundaries.get(backend), used = consumed.get(backend);
-    if (used) for (const at of used) if (!times.includes(at)) used.delete(at);
-    const next = times.filter(at => Number.isFinite(at) && !used?.has(at) && (at > now() || at === old));
-    if (next.length) boundaries.set(backend, Math.min(...next)); else boundaries.delete(backend);
-    schedule();
-  }
-  function resume() {
-    if (!visible()) { schedule(); return; }
-    for (const [backend, at] of boundaries) if (at <= now()) {
-      boundaries.delete(backend);
-      if (!consumed.has(backend)) consumed.set(backend, new Set());
-      consumed.get(backend).add(at);
-      if (pending.has(backend)) dirty.set(backend, false);
-      else load(backend).catch(() => {});
-    }
-    schedule();
-  }
-  function load(backend, { force = false, snapshot = false } = {}) {
-    const running = pending.get(backend);
-    if (running && (running.force || !force)) return running.task;
-    const request = ++serial, epoch = connection;
-    states.set(backend, { pending: true, failed: false, force });
-    const read = force ? cmd('invoke', { op: 'delegation.usageRefresh', args: { backend } }) : readUsage({ backend, ...(snapshot ? { snapshot: true } : {}) });
-    const task = read.then(raw => {
-      if (epoch !== connection) return last.get(backend) ?? raw;
-      const prev = last.get(backend), before = accepted.get(backend), quota = raw?.quota;
-      const older = before && (quota?.generation != null && before.generation != null && quota.generation !== before.generation
-        ? quota.generation < before.generation : quota?.revision != null && before.revision != null && quota.revision !== before.revision
-          ? quota.revision < before.revision : request < before.request);
-      if (older) return prev ?? raw;
-      // 再起動・認可の切替後の結果へ、別の世代の枠を引き継がない。
-      const sameGeneration = quota?.generation == null || prev?.quota?.generation == null || quota.generation === prev.quota.generation;
-      const result = quota ? { ...raw, quota: carryQuota(quota, sameGeneration ? prev?.quota : null) } : raw;
-      accepted.set(backend, { generation: quota?.generation, revision: quota?.revision, request });
-      const rows = Array.isArray(quota?.accounts) ? quota.accounts : [quota];
-      if (pending.get(backend)?.task === task) states.set(backend, { pending: true, force,
-        failed: !rows.some(row => row?.windows?.length || row?.fetchState === 'pending') });
-      // 枠もアカウントの行も無い結果（取得の失敗）では前回を捨てない。次に 1 行だけ読めなかったときに引き継げなくなる
-      if (!sameGeneration || result?.quota?.windows?.length || result?.quota?.accounts?.length) last.set(backend, result);
-      rememberBoundary(backend, last.get(backend) ?? result);
-      for (const listener of listeners) listener(backend, result);
-      return result;
-    }).catch(error => {
-      if (epoch === connection && pending.get(backend)?.task === task) states.set(backend, { pending: false, failed: true });
-      throw error;
-    }).finally(() => {
-      if (pending.get(backend)?.task !== task) return;
-      pending.delete(backend);
-      states.set(backend, { pending: false, failed: states.get(backend)?.failed ?? false });
-      emitState(backend);
-      if (dirty.has(backend)) {
-        const snapshot = dirty.get(backend); dirty.delete(backend);
-        load(backend, { snapshot }).catch(() => {});
-      }
-    });
-    pending.set(backend, { task, force }); emitState(backend); return task;
-  }
-  function changed(backend) {
-    if (pending.has(backend)) { if (!dirty.has(backend)) dirty.set(backend, true); return pending.get(backend).task; }
-    return load(backend, { snapshot: true });
-  }
-  return {
-    load, changed, resume,
-    ensure: backend => pending.get(backend)?.task ?? (accepted.has(backend) ? Promise.resolve(last.get(backend)) : load(backend)),
-    refreshKnown: backend => backend && (states.has(backend) || accepted.has(backend)) ? changed(backend) : Promise.resolve(),
-    state: backend => states.get(backend) ?? { pending: false, failed: false },
-    onState: listener => stateListeners.add(listener),
-    dispose() { disposed = true; clearTimer(timer); },
-    /** 前回取れた値（同期）。無ければ null。bot ページ・スレッド・入力欄が取得を待たずに描くのに使う */
-    get: backend => last.get(backend) ?? null,
-    /** 取得済みのエージェントを全部取り直す（サーバーから usageChanged の無効化が届いたとき） */
-    reload() { return Promise.allSettled([...new Set([...last.keys(), ...states.keys(), ...pending.keys()])].map(changed)); },
-    reconnect() {
-      const ids = [...new Set([...last.keys(), ...states.keys(), ...pending.keys()])];
-      connection++; pending.clear(); dirty.clear(); states.clear();
-      return Promise.allSettled(ids.map(id => load(id)));
-    },
-    onResult: listener => listeners.add(listener),
-  };
-}
-export function setupUsage({ $, cmd, source = createUsageSource(cmd), getBackends, page, isOpen, onUsageLogin, onAccountLogin, current = () => ({}), endpoints = async () => [] }) {
+export function setupUsage({ $, cmd, source, managedLifecycle = false, getBackends, page, isOpen, onUsageLogin, onAccountLogin, current = () => ({}), endpoints = async () => [] }) {
+  const ownsSource = !source;
+  source ??= createUsageSource(cmd);
   let loading = false;
+  let disposed = false;
   // エージェントごとのカード。取り直しの間も前の表示を残し、取れてから差し替える（初回だけ「読み込み中…」）
   const cards = new Map();
+  const reading = new Set();
   const versions = new Map();
   async function renderCard(backend, card, result) {
     const version = (versions.get(backend.id) ?? 0) + 1; versions.set(backend.id, version);
@@ -338,13 +211,13 @@ export function setupUsage({ $, cmd, source = createUsageSource(cmd), getBackend
     if (result.quota.checkedAt && !(result.quota.accounts ?? [result.quota]).some(a => a.connections?.some(c => c.staleSince))) body.append(el('p', 'usage-note', t('usage.checkedAt', { when: fmt.dateTime(result.quota.checkedAt) })));
     renderEndpoints(body, await endpoints(backend.id).catch(() => []));
     renderLocal(body, result.local);
-    if (versions.get(backend.id) !== version) return;
+    if (disposed || versions.get(backend.id) !== version) return;
     const opened = [...card.querySelectorAll('details')].map(d => d.open);
     card.replaceChildren(...body.children); card.dataset.loaded = '1';
     [...card.querySelectorAll('details')].forEach((d, i) => { d.open = opened[i] ?? false; });
   }
   async function refresh({ force = false } = {}) {
-    if (loading) return;
+    if (loading || disposed) return;
     loading = true; $('refreshUsage').disabled = true;
     const root = $('usageCards'), list = getBackends();
     try {
@@ -359,23 +232,45 @@ export function setupUsage({ $, cmd, source = createUsageSource(cmd), getBackend
           cards.set(backend.id, card); root.append(card);
         }
         try {
+          reading.add(backend.id);
           const result = await source.load(backend.id, { force });
+          reading.delete(backend.id);
           await renderCard(backend, card, result);
-        } catch { if (!card.dataset.loaded) card.replaceChildren(el('h3', null, backend.label), el('p', 'usage-note', t('usage.failed'))); }
+        } catch { if (!disposed && !card.dataset.loaded) card.replaceChildren(el('h3', null, backend.label), el('p', 'usage-note', t('usage.failed'))); }
+        finally { reading.delete(backend.id); }
       }));
     } finally { loading = false; $('refreshUsage').disabled = false; }
   }
   // サーバーから新しい値が届いた（usageChanged → source.load）ら、出ているカードを描き直す
-  source.onResult((backend, result) => { const card = cards.get(backend); if (card && result) renderCard({ id: backend }, card, result).catch(() => {}); });
-  source.onState?.(backend => {
+  const unsubscribeResult = source.onResult((backend, result) => { const card = cards.get(backend); if (!reading.has(backend) && card && result) renderCard({ id: backend }, card, result).catch(() => {}); });
+  const unsubscribeState = source.onState?.(backend => {
     const card = cards.get(backend), result = source.get(backend);
-    if (card && result) renderCard({ id: backend }, card, result).catch(() => {});
+    if (!reading.has(backend) && card && result) renderCard({ id: backend }, card, result).catch(() => {});
   });
-  $('usageTab').onclick = () => { page('usage'); refresh(); };
-  $('refreshUsage').onclick = () => refresh({ force: true });
+  const tab = $('usageTab'), button = $('refreshUsage');
+  const show = () => { page('usage'); refresh(); };
+  const force = () => refresh({ force: true });
+  tab.onclick = show;
+  button.onclick = force;
   const visible = () => !document.hidden && isOpen() && !$('usagePanel').hidden;
   const timer = setInterval(() => { if (visible()) refresh(); }, REFRESH_MS);
   timer.unref?.();
-  document.addEventListener?.('visibilitychange', () => { source.resume?.(); if (visible()) refresh(); });
-  globalThis.window?.addEventListener('pagehide', () => clearInterval(timer), { once: true });
+  function foreground() { if (visible()) refresh(); }
+  function visibilityChanged() { source.resume?.(); foreground(); }
+  function dispose() {
+    disposed = true;
+    clearInterval(timer);
+    if (tab.onclick === show) tab.onclick = null;
+    if (button.onclick === force) button.onclick = null;
+    document.removeEventListener?.('visibilitychange', visibilityChanged);
+    globalThis.window?.removeEventListener('pagehide', dispose);
+    if (typeof unsubscribeResult === 'function') unsubscribeResult();
+    if (typeof unsubscribeState === 'function') unsubscribeState();
+    if (ownsSource) source.dispose();
+  }
+  if (!managedLifecycle) {
+    document.addEventListener?.('visibilitychange', visibilityChanged);
+    globalThis.window?.addEventListener('pagehide', dispose, { once: true });
+  }
+  return { refresh, foreground, dispose };
 }

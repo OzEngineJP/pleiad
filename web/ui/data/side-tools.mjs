@@ -61,9 +61,84 @@ export function createSideToolOperations({ request, deviceOperating }) {
       hookRequest: (command, args) => request(command, args),
     },
     worktrees: {
+      split: ({ sessionId, cwd }) => request('worktreeSplit', { ...(sessionId ? { sessionId } : {}), cwd }),
       keep: (id, kept) => request('worktreeKeep', { id, kept }),
       archive: (row) => request('worktreeArchive', { id: row.id }),
       restore: (sessionId, ref) => request('worktreeRestore', { ...(sessionId ? { sessionId } : {}), ref }),
     },
   };
+}
+
+/** Dispatch requests after the browser layer has verified their source and origin. */
+export function createPageRequestHandler({
+  operations, currentSession, currentRevision = () => 0, knownSession, fileMenu, openVisualization, useFile, useText, jump, worktrees,
+}) {
+  return async (request, { sessionId } = {}) => {
+    if (!request || typeof sessionId !== 'string' || !sessionId) return false;
+    const revision = currentRevision();
+    const here = () => currentSession() === sessionId && currentRevision() === revision;
+    const path = typeof request.path === 'string' && request.path ? request.path : null;
+    switch (request.type) {
+      case 'file-menu':
+        if ((!path && !request.viz?.hash) || !Number.isFinite(request.x) || !Number.isFinite(request.y)) return false;
+        await fileMenu(request.x, request.y, {
+          path, sessionId, kind: request.kind === 'directory' ? 'directory' : 'file',
+          ...(request.viz ? { viz: request.viz } : {}), missing: request.missing === true,
+          ...(typeof request.base === 'string' ? { base: request.base } : {}),
+        });
+        return true;
+      case 'open-viz':
+        if (!request.viz?.hash) return false;
+        return (await openVisualization({
+          sessionId, path: path ?? '', missing: request.missing === true,
+          hash: request.viz.hash, entry: request.viz.entry, title: request.viz.title,
+        })) !== false;
+      case 'use-file': {
+        if (!here() || !path) return false;
+        const where = await operations.files.resolve({ path, sessionId });
+        if (!here() || !where?.path) return false;
+        return useFile({ path: where.path, name: where.path.split(/[\\/]/).at(-1), mime: '' }, sessionId);
+      }
+      case 'use-text':
+        if (!here() || typeof request.text !== 'string') return false;
+        useText(request.text, sessionId);
+        return true;
+      case 'jump':
+        return here() && jump(request.event ?? {}, sessionId);
+      case 'worktree': {
+        const { action, id, kept, row, ask, ref } = request;
+        if (action === 'keep' && typeof id === 'string') { await worktrees.keep(id, kept === true); return true; }
+        if (action === 'ask' && row && knownSession(row.mergeSessionId)) return worktrees.ask(row);
+        if (action === 'unask' && knownSession(ask?.sessionId) && typeof ask.messageId === 'string') return worktrees.unask(ask);
+        if (action === 'archive' && typeof row?.id === 'string') return worktrees.archive(row);
+        if (action === 'restore' && row && (ref == null || typeof ref === 'string')) return worktrees.restore(row, ref, sessionId);
+        throw new Error('unavailable');
+      }
+      default:
+        return false;
+    }
+  };
+}
+
+/** Reserve the returned directory for the conversation that started the split. */
+export async function startConversationWorktree({
+  split, sessionId, cwd, draft, currentSession, currentDraft, reserve, applyDirectory, setError, refresh,
+}) {
+  const visible = () => currentSession() === sessionId && (sessionId || currentDraft() === draft);
+  try {
+    const result = await split({ sessionId, cwd });
+    const target = sessionId ?? draft.sessionId;
+    if (target) await reserve({ cwd: result.cwd, worktreePending: false }, target);
+    else {
+      draft.cwd = result.cwd;
+      if (visible()) await applyDirectory(result.cwd);
+    }
+    if (visible() || target && currentSession() === target) setError(null);
+    return true;
+  } catch (error) {
+    if (visible()) setError(error);
+    return false;
+  } finally {
+    void Promise.resolve().then(refresh).catch(() => {});
+  }
 }

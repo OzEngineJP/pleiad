@@ -15,9 +15,6 @@ export const glyph = (d, cls = 'i') => {
   return svg;
 };
 
-/** 旧一覧からシートを開く。detail: { routineId } で編集、{ channelId?, botId? } で新規 */
-export const openRoutine = (detail = {}) => document.dispatchEvent(new CustomEvent('channels:routine', { detail }));
-
 /** 次に動く時刻の言い回し: 今日 23:00 / 明日 9:00 / 10/6（月）9:00 */
 export function whenText(at, now = Date.now()) {
   if (!Number.isFinite(at)) return '';

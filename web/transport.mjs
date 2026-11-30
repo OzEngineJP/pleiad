@@ -120,6 +120,17 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   return { loadSession, loadScope, workspaceRequest, syncRequest };
 }
 
+/** Read the host's capabilities for the connection that requested them. */
+export function createHostStartupOperations({ request, transport }) {
+  return {
+    async hostCapabilities(apply) {
+      const generation = transport.generation;
+      const capabilities = await request('hostCapabilities');
+      if (transport.connected && transport.generation === generation) apply(capabilities);
+    },
+  };
+}
+
 /**
  * Owns one connection generation, including replies fetched outside the socket.
  * @param {{

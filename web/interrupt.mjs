@@ -19,6 +19,101 @@ export const reasonOf = (interrupted) => (REASONS.includes(interrupted?.reason) 
 /** 中断状態か。interrupted が null・undefined なら違う */
 export const isInterrupted = (session) => Boolean(session?.interrupted && typeof session.interrupted === "object");
 
+/** A successful resume keeps its pending state until the host starts or ends the turn. */
+export function createResumeController({ resume, holdMs = 15_000 }) {
+  const pending = new Map();
+  const listeners = new Set();
+  let disposed = false;
+  function publish(id) { for (const listener of listeners) listener(id); }
+  function settle(id) {
+    const entry = pending.get(id);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    pending.delete(id);
+    publish(id);
+    return true;
+  }
+  async function start(id) {
+    if (!id || disposed || pending.has(id)) return false;
+    const entry = { timer: null };
+    pending.set(id, entry);
+    publish(id);
+    try {
+      await resume(id);
+    } catch (error) {
+      if (pending.get(id) === entry) settle(id);
+      throw error;
+    }
+    if (pending.get(id) === entry) entry.timer = setTimeout(() => settle(id), holdMs);
+    return true;
+  }
+  return {
+    start, settle,
+    pending: id => pending.has(id),
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    model({ id, interrupted, running, waiting, text = '', attached = false, paused = 0 }) {
+      if (!interrupted) return {};
+      return {
+        show: resumeVisible({ interrupted, running, waiting, text, attached }),
+        label: resumeLabel(paused), disabled: pending.has(id),
+        note: running ? '' : resumeNoteText(paused), quiet: !(text.trim() || attached),
+        placeholder: running ? '' : t('interrupt.placeholder'),
+      };
+    },
+    async startAll(ids, eligible) {
+      const failed = [];
+      for (const id of ids) {
+        if (!eligible(id)) continue;
+        try { await start(id); }
+        catch (error) { if (error.code !== 'NOT_INTERRUPTED') failed.push(error); }
+      }
+      return failed;
+    },
+    dispose() {
+      disposed = true;
+      listeners.clear();
+      for (const id of pending.keys()) settle(id);
+    },
+  };
+}
+
+const RESUME_STRIP_KEY = 'ply-update-interrupts-dismissed';
+
+export function createResumeStrip({ resume, sessions, startedAt, applying, storage, present }) {
+  let busy = false, error = '', disposed = false, dismissed = 0;
+  try { dismissed = Number(storage.getItem(RESUME_STRIP_KEY)) || 0; } catch { /* Storage can be unavailable in embedded browsers. */ }
+  const summary = cutoff => updateInterrupted(sessions(), cutoff, { startedAt: startedAt() ?? 0 });
+  function sync() {
+    if (disposed) return;
+    const { ids, show } = summary(dismissed);
+    present({ visible: !applying() && Boolean(show || error), failed: Boolean(error),
+      text: error || t('interrupt.strip', { count: ids.length }), canResume: Boolean(ids.length), busy });
+  }
+  return {
+    sync,
+    async startAll() {
+      if (busy || disposed) return;
+      busy = true;
+      error = '';
+      sync();
+      try {
+        const failed = await resume.startAll(summary(0).ids, id => {
+          const session = sessions().find(item => item.id === id);
+          return !disposed && !session?.deletedBot && isInterrupted(session) && !resume.pending(id);
+        });
+        if (failed.length) error = t('interrupt.resumeAllFailed', { count: failed.length, error: failed[0].message });
+      } finally { busy = false; sync(); }
+    },
+    dismiss() {
+      dismissed = Math.max(summary(0).maxAt, dismissed);
+      try { storage.setItem(RESUME_STRIP_KEY, String(dismissed)); } catch { /* Keep the in-memory dismissal. */ }
+      error = '';
+      sync();
+    },
+    dispose() { disposed = true; },
+  };
+}
+
 /**
  * 未読か。readAt は確認済みの完了時刻（サーバーの markRead が completedAt までに丸める）。
  * 中断で終わったターンは interrupted.at と completedAt がほぼ同じなので、小さい方と比べる
