@@ -108,8 +108,9 @@ export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
     const ch = text[i], nx = text[i + 1];
     if (ch === '\n') { line++; i++; continue; }
     if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\uFEFF') { i++; continue; }
-    // JSX の閉じタグは正規表現の始まりではない。
-    if (jsx && ch === '<' && nx === '/') { push('</'); i += 2; pendingCall = null; continue; }
+    if (jsx && ((ch === '<' && nx === '/') || (ch === '/' && nx === '>'))) {
+      push(ch + nx); i += 2; pendingCall = null; continue;
+    }
     // コメント
     if (ch === '/' && nx === '/') {
       const end = text.indexOf('\n', i);
@@ -282,7 +283,8 @@ export function scanHtml(text) {
 /** name は ROOT からの相対（/ 区切り）。日本語の件数・印の問題・使っているキーを返す */
 export function scanFile(name, text) {
   const ext = path.extname(name);
-  const r = ext === '.html' ? scanHtml(text) : ext === '.css' ? scanCss(text) : scanJs(text, 0, { jsx:ext === '.tsx' });
+  const jsx = ext === '.tsx' || ext === '.jsx';
+  const r = ext === '.html' ? scanHtml(text) : ext === '.css' ? scanCss(text) : scanJs(text, 0, { jsx });
   const lines = text.split('\n');
   const problems = [];
   // i18n-ignore の印。行 → 理由
@@ -309,6 +311,11 @@ export function scanFile(name, text) {
   const attrKeys = r.keys ?? [];
   // JS の中の data-i18n*="…"（innerHTML で組む塊）と dataset.i18n* = '…'
   if (ext !== '.html') for (const l of r.literals) for (const m of l.text.matchAll(/data-i18n(?:-[\w-]+)?=\\?["']([\w.:-]+)\\?["']/g)) attrKeys.push({ line: l.line, key: m[1] });
+  if (jsx) {
+    for (const m of text.matchAll(/\sdata-i18n(?:-[\w-]+)?\s*=\s*(['"])([\w.:-]+)\1/g)) {
+      attrKeys.push({ line: 1 + (text.slice(0, m.index + 1).match(/\n/g)?.length ?? 0), key: m[2] });
+    }
+  }
   for (const m of text.matchAll(/\bdataset\.i18n\w*\s*=\s*(['"])([\w.:-]+)\1/g)) attrKeys.push({ line: 1 + (text.slice(0, m.index).match(/\n/g)?.length ?? 0), key: m[2] });
   for (const k of attrKeys) used.push({ file: name, line: k.line, ...splitKey(k.key, 'ui') });
   const dynamic = [];
@@ -570,6 +577,10 @@ export function selftest(log = console.log) {
       return used === 'agent:tasks.x,server:y,server:z,agent:w';
     }],
     ['理由の無い i18n-ignore は落ちる', () => scanFile('web/a.mjs', "const a = '外す'; // i18n-ignore").problems.some((p) => p.rule === 'ignore-reason')],
+    ['JSX の終了タグと自己終了タグの前後にある翻訳キーを拾う', () => {
+      const { used } = scanFile('web/ui/a.tsx', "<><p>{t('first')}</p><Item label={t('second')} /><p>{t('third')}</p></>");
+      return used.map(({ key }) => key).join(',') === 'first,second,third';
+    }],
     ['HTML のテキストと属性を数え、コメントとほかの属性は数えない', () => count('web/a.html', '<!-- コメント -->\n<p title="題" data-x="値">本文</p>\n<input placeholder="入力" aria-label="欄" alt="絵">\n<script>const s = \'中\';</script>\n<style>.a::before{content:"既定"}</style>') === 7],
     ['CSS の content: を数え、コメントは数えない', () => count('web/a.css', '/* content:"注" */\n.a::before{content:"既定"}\n.b::after{content:"✓"}') === 1],
     ['t() と data-i18n のキーを拾い、名前空間の既定は置き場で決まる', () => {
@@ -581,6 +592,10 @@ export function selftest(log = console.log) {
       const p = scanFile('web/pages/a.mjs', "text('a.b'); t('ui:c'); x.text('no');").used.map((u) => `${u.ns}:${u.key}`).join(',');
       const react = scanFile('web/ui/read-only-pages/a.tsx', "<><p>{text('a.b')}</p><p>{text('a.c')}</p></>").used.map((u) => `${u.ns}:${u.key}`).join(',');
       return p === 'pages:a.b,ui:c' && react === 'pages:a.b,pages:a.c' && scanFile('web/a.mjs', "text('a.b');").used.length === 0;
+    }],
+    ['React の data-i18n 属性も使用箇所として拾う', () => {
+      const { used } = scanFile('web/ui/a.tsx', '<Button\n  data-i18n-aria-label="settings.agents.recheck" />');
+      return used.length === 1 && used[0].line === 2 && used[0].key === 'settings.agents.recheck';
     }],
     ['基準より増えたら落ち、基準に無いファイルも落ちる', () => {
       const p = checkBaseline({ 'web/a.mjs': 3, 'web/b.mjs': 1 }, { 'web/a.mjs': 2 });

@@ -2,7 +2,7 @@
 //   - どの区画も件数で絞らずに全部を出す（ADR 0260）。同じ状態の会話 12 件・スレッド 9 件のチャンネルがすべて並び、「ほか N 件」「表示を減らす」は無い
 //   - 前の版が保存した好み（chMore・statusMore）が残っていても崩れず、次の保存で消える
 //   - 状態の見出し・チャンネルの開閉・行の「…」・フィルターを押しても閉じない
-//   - 会話の行・チャンネルの名前・チャンネルの ＋・スレッドの行を押すと（移動する）閉じる。＋ は閉じた後に流れの入力欄へ居場所を置く
+//   - 会話の行・チャンネルの名前・チャンネルの新規スレッド・スレッドの行を押すと閉じる。新規スレッドは流れの入力欄に居場所を置く
 // 実行: node tests/browser/drawer-stays-open.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す。会話 12 件（同じ状態）と返信のあるスレッド 9 件のチャンネルを WS で作る
 import fs from 'node:fs';
@@ -33,6 +33,8 @@ try {
   fs.mkdirSync(work);
   server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
   ws = await open({ port: server.port, token: server.token });
+  await ws.cmd('authLogin', { backend: 'fake' });
+  await ws.cmd('completeSetup', { backend: 'fake', cwd: work });
   const invoke = (op, args) => ws.cmd('invoke', { op, args });
   // 一時チャットの同じ状態（状態なし）に 12 件
   for (let i = 1; i <= CHATS; i++) await ws.runTurn({ backend: 'fake', cwd: work, prompt: `echo:会話 ${i}` });
@@ -57,9 +59,7 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
-  await page.locator('#prompt').waitFor();
-  await page.waitForTimeout(1500);
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await page.waitForSelector('html[data-agent-gate=off]');
 
   const isOpen = () => page.evaluate(() => document.documentElement.classList.contains('side-open'));
   // 脇を開く入口は見えている面で替わる（会話の頭 #openSidebar・チャンネルの流れ #chOpenSidebar・スレッド #chThreadOpenSidebar）。いま押せるものを押す
@@ -94,7 +94,6 @@ try {
 
   // 件数で絞らずに全部を出す
   check(await count(madeRows) === CHATS, `同じ状態の会話 ${CHATS} 件がすべて並ぶ`, await count(madeRows));
-  check(await count(threadRows) === THREADS, `チャンネルのスレッド ${THREADS} 件がすべて並ぶ`, await count(threadRows));
   const leftovers = await page.evaluate(() => [...document.querySelectorAll('#groups .row.more, #groups .cs-more')].length
     + [...document.querySelectorAll('#groups .row-t, #groups button')].filter(n => /^ほか \d+ 件|表示を減らす|少なく表示/.test(n.textContent.trim())).length);
   check(leftovers === 0, '「ほか N 件」「表示を減らす」の行やボタンは無い', leftovers);
@@ -107,9 +106,6 @@ try {
   check(!('chMore' in saved) && !('statusMore' in saved) && Array.isArray(saved.collapsed), '前の版の chMore・statusMore は次の保存で消える', saved);
   await tapKeeps(page.locator(`${home} .grp > .grp-head .grp-name`).first(), '状態の見出し（開く）');
   check(await count(madeRows) === CHATS, '開き直しても全部が並ぶ');
-  await tapKeeps(page.locator(`${chan} > .grp-head .chsec-chev`), 'チャンネルの開閉');
-  await tapKeeps(page.locator(`${chan} > .grp-head .chsec-chev`), 'チャンネルの開閉（戻す）');
-  check(await count(threadRows) === THREADS, 'チャンネルを開き直してもスレッドが全部並ぶ');
   await tapKeeps(page.locator('#filterBtn'), 'フィルター');
   await page.keyboard.press('Escape');
   await page.evaluate(() => document.body.click());
@@ -124,16 +120,25 @@ try {
   await page.locator(`${sessionRows}[data-session="${target}"]`).click();
   await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
   check(true, '会話の行を押すと閉じる');
-  // チャンネルの名前・＋ は channels:show で閉じる（行ではないので、押した場所では決まらない）
+  // スレッドは bot の一覧を開いて確かめる（ADR 0362）。
   await openDrawer();
+  await page.locator('#faceChannels').click();
+  await page.waitForFunction(() => document.querySelector('#sideFace')?.dataset.on === 'channels');
+  await openDrawer();
+  await page.locator(chan).waitFor();
+  check(await count(threadRows) === THREADS, `チャンネルのスレッド ${THREADS} 件がすべて並ぶ`, await count(threadRows));
+  await tapKeeps(page.locator(`${chan} > .grp-head .chsec-chev`), 'チャンネルの開閉');
+  await tapKeeps(page.locator(`${chan} > .grp-head .chsec-chev`), 'チャンネルの開閉（戻す）');
+  check(await count(threadRows) === THREADS, 'チャンネルを開き直してもスレッドが全部並ぶ');
   await page.locator(`${chan} > .grp-head .chsec-name`).click();
   await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
   check(true, 'チャンネルの名前を押すと閉じる');
   await openDrawer();
-  await page.locator(`${chan} > .grp-head .grp-add`).click();
+  await tapKeeps(page.locator(`${chan} > .grp-head .row-more`), 'チャンネルの行の「…」');
+  await page.getByRole('menuitem', { name: /新しいスレッド/ }).click();
   await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
   await page.waitForTimeout(500);
-  check(await page.evaluate(() => Boolean(document.activeElement?.closest('#chFeed .ch-input'))), 'チャンネルの ＋ を押すと閉じ、流れの入力欄に居場所が置かれる',
+  check(await page.evaluate(() => Boolean(document.activeElement?.closest('#chFeed .ch-input'))), '新しいスレッドを押すと閉じ、流れの入力欄に居場所が置かれる',
     await page.evaluate(() => document.activeElement?.id || document.activeElement?.className));
   await openDrawer();
   await page.locator(threadRows).last().click();   // 前の版なら畳まれていた、いちばん古いスレッド

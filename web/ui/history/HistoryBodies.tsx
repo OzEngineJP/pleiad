@@ -9,8 +9,8 @@ import { TimelineEvent, type TimelineEventData } from './TimelineEvent';
 import { QuestionCardContents } from './QuestionCard';
 import { ActionApprovalContents, ComputerApprovalBody, HostApprovalNotice, InlinePermissionContents, PermissionCardContents, SettingApprovalBody } from './PermissionCard';
 import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard';
-import { ToolCode, ToolInputDetails, ToolInputPairs, ToolLoadNote, ToolResultContents, ToolResultFiles, ToolResultImage,
-  toolInputEntries } from './ToolLog';
+import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
+  ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 
 interface Placement {
@@ -181,23 +181,23 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         target.scrollTop = follow ? target.scrollHeight : position;
       };
     },
-    toolInput(input: Record<string, unknown>, deferred: boolean) {
-      const entries = toolInputEntries(input);
-      if (!entries.length) return null;
-      const target = document.createElement('div');
-      target.className = 'tc-kv';
-      const placement = { target, key: key++, content: <ToolInputPairs entries={entries} /> };
-      if (deferred) pending.push(placement);
-      else mount([placement]);
-      return target;
-    },
-    toolCode(target: HTMLElement, input: unknown, deferred: boolean) {
-      const placement = { target, key: key++, content: <ToolCode text={JSON.stringify(input ?? {}, null, 2)} language="json" /> };
+    toolInput(target: HTMLElement, input: Record<string, unknown>, outputSlot: HTMLElement, delegated: boolean, tabbed: boolean, deferred: boolean) {
+      const content = tabbed ? <ToolInput input={input} delegated={delegated} outputSlot={outputSlot} />
+        : <ToolInputJson input={input} outputSlot={outputSlot} />;
+      const placement = { target, key: key++, content };
       if (deferred) pending.push(placement);
       else mount([placement]);
     },
     toolResult(target: HTMLElement, text: string, partial: boolean, deferred: boolean) {
       const placement = { target, key: key++, content: <ToolResultContents text={text} partial={partial} /> };
+      if (deferred) pending.push(placement);
+      else mount([placement]);
+    },
+    toolResultDetails(target: HTMLElement, { reason, actions }: {
+      reason?: ComponentProps<typeof ToolResultReason>; actions?: ComponentProps<typeof ToolComputerActions>['actions'];
+    }, deferred: boolean) {
+      const content = reason ? <ToolResultReason {...reason} /> : actions && <ToolComputerActions actions={actions} />;
+      const placement = { target, key: key++, content };
       if (deferred) pending.push(placement);
       else mount([placement]);
     },

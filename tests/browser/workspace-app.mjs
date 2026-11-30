@@ -1,0 +1,295 @@
+// Pleiad's built web app with the real local-workspace API and the shared frame.
+import assert from 'node:assert/strict';
+import { randomUUID as id } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+import { startServer } from '../lib/server.mjs';
+import { open } from '../lib/ws-client.mjs';
+
+const artifactDir = process.env.PLY_WORKSPACE_COMPARISON;
+const mockPath = process.env.PLY_WORKSPACE_MOCK;
+const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-app-'));
+const dataDir = path.join(work, 'data');
+const cwd = path.join(work, 'work');
+await fs.mkdir(dataDir);
+await fs.mkdir(cwd);
+await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
+
+const text = (value, type = 'paragraph', attrs = {}) => ({
+  type, attrs: { blockId: id(), ...attrs }, content: value ? [{ type: 'text', text: value }] : [],
+});
+
+function seed() {
+  const store = openWorkspaceData(dataDir);
+  try {
+    const page = store.createPage({ title: '公開準備' });
+    const child = store.createPage({ title: '公開チェックリスト', parentId: page.id });
+    const review = store.createPage({ title: '週次レビュー' });
+    const intro = text('12月3日の公開に向けて、案内と確認項目をまとめます。');
+    const diagram = text('flowchart TD\n  A[原稿を確認] --> B[画像を更新]\n  B --> C[公開]', 'codeBlock', { language: 'mermaid' });
+    const blocks = [intro, text('公開前にやること', 'heading', { level: 2 }),
+      { type: 'bulletList', attrs: { blockId: id() }, content: ['ヘルプの画像を更新', 'スマートフォンで初回ログインを確認']
+        .map(value => ({ type: 'listItem', content: [text(value)] })) },
+      { type: 'childPage', attrs: { blockId: id(), pageId: child.id } },
+      { type: 'markdownTable', attrs: { blockId: id(), header: ['項目', '担当', '期限'], align: [null, null, null],
+        rows: [['掲載文', '佐藤 美咲', '12/1'], ['画面の確認', '田中 翔', '12/2']] } },
+      { type: 'blockquote', attrs: { blockId: id() }, content: [text('公開当日の連絡はリリースチャンネルにまとめる。')] },
+      text('pnpm run preview', 'codeBlock', { language: 'sh' }),
+      { type: 'horizontalRule', attrs: { blockId: id() } },
+      diagram,
+    ];
+    store.editBlocks({ id: page.id, ifRevision: page.revision, edits: blocks.map(block => ({ type: 'insert', block })) });
+    const blockId = intro.attrs.blockId;
+    store.addComment({ pageId: page.id, author: '田中 翔', body: '公開日の表記を案内ページと揃えました。',
+      range: { start: { blockId, leaf: 0, offset: 0 }, end: { blockId, leaf: 0, offset: 8 } } });
+    const amount = id();
+    const estimates = store.createDatabase({ title: '見積もり', properties: [{ id: amount, name: '金額', kind: 'number' }] }).database;
+    const references = [['設計', 240000], ['実装', 420000], ['運用', 80000]].map(([title, value]) =>
+      store.createRow({ databaseId: estimates.id, title, cells: { [amount]: value } }).id);
+    const status = id(), person = id(), date = id(), relation = id(), rollup = id(), formula = id();
+    const options = ['未着手', '進行中', '完了'].map(label => ({ id: id(), label }));
+    const views = [
+      { id: id(), kind: 'table', name: '表', settings: { titleName: '案件名', columnWidths: { title: 176, [status]: 108 } } },
+      { id: id(), kind: 'board', name: 'ボード', settings: { propertyId: status } },
+      { id: id(), kind: 'list', name: 'リスト' },
+      { id: id(), kind: 'calendar', name: 'カレンダー', settings: { propertyId: date } },
+    ];
+    const { database, blockId: databaseBlock } = store.createDatabase({
+      title: '案件', parentId: page.id, inline: true, views, properties: [
+        { id: status, name: '状態', kind: 'select', options },
+        { id: person, name: '担当', kind: 'person' },
+        { id: date, name: '期限', kind: 'date' },
+        { id: relation, name: '見積もり', kind: 'relation', databaseId: estimates.id, multiple: true },
+        { id: rollup, name: '見積合計', kind: 'rollup', relationId: relation, propertyId: amount, operation: 'sum' },
+      ],
+    });
+    const calculation = store.parseFormula({ databaseId: database.id, source: 'round(prop("見積合計") * 1.10, 0)' });
+    store.saveDatabase({ id: database.id, ifRevision: database.revision,
+      properties: [...database.properties, { id: formula, name: '税込見積', kind: 'formula', formula: calculation }],
+      views: database.views });
+    store.editBlocks({ id: review.id, ifRevision: review.revision, edits: [
+      { type: 'insert', block: { type: 'databaseView', attrs: { databaseId: database.id, viewId: views[1].id, display: 'linked' } } },
+    ] });
+    const rows = [
+      ['ヘルプの更新', 1, '佐藤 美咲', '2026-12-02', references.slice(0, 2), '公開前に新しい設定画面の画像へ差し替える。'],
+      ['オンボーディング改善', 0, '田中 翔', '2026-12-04', [references[1]], '初回ログインから新規チャット開始までを確認する。'],
+      ['公開チェック', 2, '鈴木 彩', '2026-11-30', [references[2]], 'ライトとダークの表示を確認した。'],
+    ];
+    for (const [title, stage, owner, day, related, body] of rows) {
+      const row = store.createRow({ databaseId: database.id, title,
+        cells: { [status]: options[stage].id, [person]: owner, [date]: { date: day }, [relation]: related } });
+      store.editBlocks({ id: row.id, ifRevision: row.revision, edits: [
+        { type: 'insert', block: text('内容', 'heading', { level: 2 }) },
+        { type: 'insert', block: text(body) },
+      ] });
+    }
+    return { doc: page.id, review: review.id, database: database.id, databaseBlock, views };
+  } finally { store.close(); }
+}
+
+async function comparison(context, preview, page, name, viewport, theme) {
+  if (!artifactDir || !mockPath) return;
+  const [left, right] = await Promise.all([
+    typeof preview === 'string' ? fs.readFile(preview) : preview.screenshot({ animations: 'disabled' }),
+    page.screenshot({ animations: 'disabled' }),
+  ]);
+  const pair = await context.newPage();
+  try {
+    await pair.setViewportSize({ width: viewport.width * 2, height: viewport.height + 32 });
+    const figure = (caption, image) => `<figure><figcaption>${caption}</figcaption>
+      <img width="${viewport.width}" src="data:image/png;base64,${image.toString('base64')}"></figure>`;
+    await pair.setContent('<style>body{margin:0;display:flex;font:14px sans-serif;background:#fff}figure{margin:0}figcaption{line-height:32px;padding-inline:12px}img{display:block}</style>' +
+      figure('承認済みモック', left) + figure('統合した Pleiad', right));
+    await pair.screenshot({ path: path.join(artifactDir, `${name}-${viewport.width}-${theme}.png`), fullPage: true });
+  } finally { await pair.close(); }
+}
+
+let server, browser;
+try {
+  const fixture = seed();
+  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const client = await open(server);
+  let bot;
+  try {
+    await client.cmd('authLogin', { backend: 'fake' });
+    await client.cmd('completeSetup', { backend: 'fake', cwd });
+    await client.runTurn({ backend: 'fake', cwd, prompt: 'echo:今週の公開準備を確認する' });
+    bot = await client.cmd('invoke', { op: 'bots.create', args: { name: 'Mochi', backend: 'fake',
+      persona: '公開前の確認を手伝います。確認したことを短く共有します。' } });
+  } finally { client.close(); }
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
+  if (artifactDir) await fs.mkdir(artifactDir, { recursive: true });
+  const base = `http://127.0.0.1:${server.port}/?token=${server.token}`;
+  const appRoute = `#pleiad/pages/${fixture.doc}`;
+  for (const width of [1280, 360]) for (const theme of artifactDir ? ['light', 'dark'] : ['light']) {
+    const viewport = { width, height: width === 360 ? 800 : 900 };
+    const context = await browser.newContext({ viewport, colorScheme: theme, locale: 'ja-JP',
+      hasTouch: width === 360, reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const fromMock = name => path.join(path.dirname(mockPath), 'plus-app-redesign-shots', `${name}-${width}-${theme}.png`);
+    const shot = async (name, source = name) => {
+      if (mockPath) await comparison(context, fromMock(source), page, name, viewport, theme);
+    };
+    try {
+      await page.goto(base);
+      await page.waitForSelector('html[data-agent-gate=off]');
+      await page.waitForURL(/#pleiad\/chats/);
+      if (width === 360) await page.locator('#openSidebar').click();
+      await shot('layout', width === 360 ? 'layout-a-drawer' : 'layout');
+      if (width === 360) await page.keyboard.press('Escape');
+      await shot('chat', 'layout-chat');
+      if (width === 360) await page.locator('#openSidebar').click();
+      await page.locator('#faceChannels').click();
+      await page.waitForURL(/#pleiad\/channels/);
+      if (width === 360 && await page.locator('html').evaluate(el => el.classList.contains('side-open'))) {
+        await page.keyboard.press('Escape');
+      }
+      await page.evaluate(id => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id } })), bot.id);
+      await page.locator('#botView:not([hidden]) #botPersona').waitFor();
+      await shot('bot', 'layout-bot');
+      await page.evaluate(hash => { location.hash = hash; }, appRoute);
+      const title = page.getByRole('textbox', { name: 'ページの題' });
+      await title.waitFor();
+      assert.equal(await page.locator('#channelsView').isVisible(), false);
+      assert.equal(await title.inputValue(), '公開準備');
+      assert.equal(await title.evaluate(el => getComputedStyle(el).fontSize), await titleFontSize(page));
+      const quote = page.locator('.wp-block > blockquote');
+      assert.equal(await quote.evaluate(el => getComputedStyle(el, '::before').width), '2px');
+      const diagram = page.locator('md-mermaid img.md-mermaid-image');
+      await page.locator('md-mermaid').scrollIntoViewIfNeeded();
+      await diagram.waitFor();
+      await diagram.evaluate(img => img.decode());
+      assert.equal(await page.locator('.wp-markdown-table table').evaluate(el => getComputedStyle(el).borderCollapse), 'separate');
+      await title.scrollIntoViewIfNeeded();
+      await shot('editor', 'editor-markdown');
+      await diagram.scrollIntoViewIfNeeded();
+      await shot('editor-diagram');
+      const commentsButton = page.locator('.wp-top').getByRole('button', { name: 'コメント', exact: true });
+      await commentsButton.click();
+      await page.getByText('公開日の表記を案内ページと揃えました。').first().waitFor();
+      const commentsPanel = page.getByRole('complementary', { name: 'すべてのコメント' });
+      await commentsPanel.getByText('12月3日の公開', { exact: true }).waitFor();
+      const panelBounds = await commentsPanel.boundingBox();
+      if (width === 360) {
+        assert.deepEqual(panelBounds, await page.locator('.wp-editor').boundingBox());
+        assert.equal(await commentsButton.isVisible(), false);
+      } else {
+        assert.equal(panelBounds.width, 320);
+        assert.equal(await commentsButton.isVisible(), true);
+      }
+      await shot('editor-comments');
+      await page.getByRole('button', { name: 'コメントを閉じる' }).click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'コメント');
+      const gap = page.locator('.wp-block-gap').nth(2);
+      await gap.hover();
+      await shot('editor-block-insert');
+      await gap.locator('button').click();
+      await page.getByRole('listbox', { name: 'ブロックを追加' }).waitFor();
+      await page.keyboard.press('Escape');
+      const inline = page.locator('.wp-editor .workspace-db[data-display=inline]');
+      const openFull = inline.getByRole('button', { name: '全面で開く' });
+      await openFull.waitFor();
+      await openFull.scrollIntoViewIfNeeded();
+      await shot('database-inline', 'database');
+      await openFull.click();
+      await page.waitForFunction(db => location.hash.startsWith('#pleiad/pages/' + db), fixture.database);
+      const database = page.locator('.workspace-db[data-display=full]');
+      await database.getByRole('heading', { name: '案件', exact: true }).waitFor();
+      assert.equal(await database.locator('h1').evaluate(el => getComputedStyle(el).fontSize),
+        await titleFontSize(page));
+      if (width === 360) {
+        const addView = database.getByRole('button', { name: 'ビューを追加', exact: true });
+        const filter = database.getByRole('button', { name: '絞り込み', exact: true });
+        assert.equal((await addView.boundingBox()).y, (await filter.boundingBox()).y);
+      }
+      const mock = mockPath && artifactDir ? await context.newPage() : undefined;
+      let preview;
+      if (mock) {
+        const mockUrl = pathToFileURL(mockPath);
+        mockUrl.search = new URLSearchParams({ focus: 'database', theme }).toString();
+        await mock.goto(mockUrl.href);
+        preview = mock.locator('.capture-view > .app');
+        await preview.locator('[data-act=db-full]').first().click();
+      }
+      try {
+        for (const view of fixture.views) {
+          await database.getByRole('tab', { name: view.name, exact: true }).click();
+          await database.locator(`.workspace-db-${view.kind}`).first().waitFor();
+          if (preview) {
+            await preview.locator(`[data-act=db-view][data-value$=":${view.kind}"]`).first().click();
+            await comparison(context, preview, page, 'database-' + view.kind, viewport, theme);
+          }
+        }
+        await database.getByRole('tab', { name: '表', exact: true }).click();
+        const status = database.locator('.workspace-db-status-icon[data-status=active]').first();
+        await status.waitFor();
+        assert.equal(await status.textContent(), '◐');
+        await database.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).click();
+        await database.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
+        const detail = database.locator('.workspace-db-detail');
+        assert.equal(await detail.getAttribute('data-overlay'), width === 360 ? 'true' : null);
+        assert.equal(await detail.locator('h2').first().evaluate(el => getComputedStyle(el).fontSize), await titleFontSize(page));
+        if (width === 1280) assert.equal(await database.locator('h1').isVisible(), false);
+        if (preview) {
+          await preview.locator('[data-act=db-view][data-value$=":table"]').first().click();
+          await preview.locator('[data-act=open-row]').first().evaluate(button => button.click());
+          await preview.locator('.detail-title').waitFor();
+          await comparison(context, preview, page, 'database-row', viewport, theme);
+        }
+        await database.getByRole('button', { name: '行を閉じる', exact: true }).click();
+      } finally { await mock?.close(); }
+      await page.goBack();
+      await title.waitFor();
+      await page.evaluate(hash => { location.hash = hash; }, `#pleiad/pages/${fixture.review}`);
+      const linked = page.locator('.wp-editor .workspace-db[data-display=linked]');
+      await linked.getByRole('tab', { name: 'ボード', exact: true, selected: true }).waitFor();
+      await linked.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).waitFor();
+      if (width === 360) await page.locator('#appAreaOpener').click();
+      await page.locator('#settings').click();
+      await page.locator('#setupPanel').waitFor();
+      if (width === 360) await page.locator('#settingsOpener').click();
+      await shot('settings', 'settings-agents');
+      await page.locator('#inputTab').click();
+      await page.locator('#inputPanel:not([hidden]) .nf-section').waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.deepEqual(errors, []);
+      console.log('OK workspace frame, editor, shared Markdown, database views, row, settings', width, theme);
+    } finally { await context.close(); }
+  }
+
+  const preferences = await open({ port: server.port, token: server.token });
+  try { await preferences.cmd('setPref', { key: 'locale', value: 'en' }); }
+  finally { preferences.close(); }
+  const english = await browser.newPage({ locale: 'en-US' });
+  try {
+    await english.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages/${fixture.doc}`);
+    await english.locator('html[lang=en]').waitFor({ state: 'attached' });
+    await english.getByRole('textbox', { name: 'Page title', exact: true }).waitFor();
+    await english.getByRole('button', { name: 'Open ヘルプの更新', exact: true }).waitFor();
+    console.log('OK English uses the shared dictionaries for page and database controls');
+  } finally { await english.close(); }
+} catch (error) {
+  throw new Error(server ? String(error.stack ?? error).replaceAll(server.token, '[test token]') : String(error));
+} finally {
+  await browser?.close();
+  await server?.stop();
+  await fs.rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+function titleFontSize(page) {
+  return page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.fontSize = 'calc(var(--fs-xl) + var(--sp-3))';
+    document.body.append(probe);
+    const size = getComputedStyle(probe).fontSize;
+    probe.remove();
+    return size;
+  });
+}

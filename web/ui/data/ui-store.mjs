@@ -11,7 +11,7 @@ export { createSessionSettings, nextSettingsFields } from './session-settings.mj
 /** @typedef {{ current: string | null, loadingSession: string | null, historyWait: HistoryWait | null, header: ConversationHeader, origin: string, sessions: Array<object>, more: { hidden: boolean, changed: boolean }, toc: { hidden: boolean, expanded: boolean }, todo: TodoEntry, browser: BrowserEntry, forkPending: number | null, notificationInbox: import('./notification-inbox.mjs').InboxState, resumeStrip: ResumeStrip, connectionNotice: import('../conversation-support/ConnectionNotice').ConnectionView, connectionAnnouncement: string }} ConversationUI */
 
 export function createUiStore() {
-  return createStore(/** @returns {ConversationUI & ConversationSupport} */ () => ({
+  return createStore(/** @returns {ConversationUI & ConversationSupport & { frame: import('../frame/types').FrameState }} */ () => ({
     sessions: [],
     current: null,
     loadingSession: null,
@@ -29,5 +29,14 @@ export function createUiStore() {
     todoItems: [],
     sidebarSearch: { rows: [], footer: '' },
     browser: { hidden: true, label: '', title: '', expanded: false, count: 0, mark: '', shortcut: '' },
+    frame: {
+      route: { area: 'chats', path: [] }, areas: [], settings: [], narrow: false, listOpen: true,
+      plus: { available: false, connected: false, email: '', operator: false },
+    },
   }));
+}
+
+/** @template T @param {T} initial */
+export function createWorkspaceUiStore(initial) {
+  return createStore(() => initial);
 }

@@ -4,39 +4,41 @@
 
 
 /* ---- 脇の 2 面（チャット / bot。web/channels/side-tabs.mjs）と新しいチャット（#newSession） */
-.side-face-row{display:flex;margin:2px 10px 8px;flex:none}
-.side-face{flex:1;min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:3px;border-radius:var(--r-pill);background:var(--surface-3);position:relative}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .side-face{background:var(--surface-1)}}
-:root[data-theme="dark"] .side-face{background:var(--surface-1)}
-.side-face-plate{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 4px);border-radius:var(--r-pill);background:var(--surface-paper);box-shadow:0 1px 2px var(--shadow);transition:transform var(--dur) var(--ease-out);z-index:0;pointer-events:none}
+.side-face{position:relative;display:flex;flex:1;flex-direction:column;align-items:center;
+  gap:var(--sp-2);min-height:0;width:100%;margin-top:var(--sp-4)}
+#railGap{flex:1}
+.side-face-plate{position:absolute;top:0;width:var(--rail-hit);height:var(--rail-hit);border-radius:var(--r-m);
+  background:var(--surface-paper);transition:transform var(--dur) var(--ease-out);pointer-events:none}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .side-face-plate{background:var(--surface-3)}}
 :root[data-theme="dark"] .side-face-plate{background:var(--surface-3)}
-.side-face[data-on="channels"] .side-face-plate{transform:translateX(calc(100% + 2px))}
-.side-face button{height:26px;min-width:0;border-radius:var(--r-pill);color:var(--ink-weak);font-size:var(--fs-ui);display:flex;align-items:center;justify-content:center;gap:5px;background:transparent;position:relative;z-index:1;cursor:pointer;white-space:nowrap}
-.side-face button[aria-pressed="true"]{color:var(--ink-strong);font-weight:700}
+.side-face button{position:relative;display:grid;place-items:center;width:var(--rail-hit);height:var(--rail-hit);
+  flex:none;padding:0;border:0;border-radius:var(--r-m);background:transparent;color:var(--ink-weak);cursor:pointer}
+@media (hover:hover){.side-face button:not([aria-selected="true"]):hover{background:var(--surface-hover)}}
+.side-face button[aria-selected="true"]{color:var(--ink-strong)}
 .side-face button:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px;z-index:2}
+.frame-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .side-face-ico-wrap{position:relative;display:inline-flex;flex:none}
 .side-face-ico-wrap > .unread-mark{position:absolute;width:11px;height:11px;top:-5px;right:-6px}
 .side-face-ico-wrap.has-wait::after{content:"";position:absolute;top:-3px;right:-4px;width:7px;height:7px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:0 0 0 1.5px var(--surface-3)}
-.side-face button[aria-pressed="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-paper)}
+.side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-paper)}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-1)}
-  :root:not([data-theme="light"]) .side-face button[aria-pressed="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-3)}
+  :root:not([data-theme="light"]) .side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-3)}
 }
 :root[data-theme="dark"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-1)}
-:root[data-theme="dark"] .side-face button[aria-pressed="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-3)}
+:root[data-theme="dark"] .side-face button[aria-selected="true"] .side-face-ico-wrap.has-wait::after{box-shadow:0 0 0 1.5px var(--surface-3)}
 .side-face-ico{width:16px;height:16px;flex:none;overflow:visible}
-.side-face-chat .sf-body{fill:currentColor}
+.side-face-ico .sf-body{fill:currentColor}
 .side-face-chat .sf-dot{fill:var(--surface-3)}
-.side-face button[aria-pressed="true"] .side-face-chat .sf-dot{fill:var(--surface-paper)}
+.side-face button[aria-selected="true"] .side-face-chat .sf-dot{fill:var(--surface-paper)}
 @media (prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .side-face-chat .sf-dot{fill:var(--surface-1)}
-  :root:not([data-theme="light"]) .side-face button[aria-pressed="true"] .side-face-chat .sf-dot{fill:var(--surface-3)}
+  :root:not([data-theme="light"]) .side-face button[aria-selected="true"] .side-face-chat .sf-dot{fill:var(--surface-3)}
 }
 :root[data-theme="dark"] .side-face-chat .sf-dot{fill:var(--surface-1)}
-:root[data-theme="dark"] .side-face button[aria-pressed="true"] .side-face-chat .sf-dot{fill:var(--surface-3)}
+:root[data-theme="dark"] .side-face button[aria-selected="true"] .side-face-chat .sf-dot{fill:var(--surface-3)}
 .side-face-bot .sf-body{fill:var(--ink-weak)}
-.side-face button[aria-pressed="true"] .side-face-bot .sf-body{fill:var(--fill-primary)}
+.side-face button[aria-selected="true"] .side-face-bot .sf-body{fill:var(--fill-primary)}
 /* 切り替えの 1 回だけの動き（A: bot はまばたき 180ms、チャットは点が 240ms・60ms ずつ遅れて弾む） */
 .side-face-ico .sf-eyes,.side-face-ico .sf-dot{transform-box:fill-box;transform-origin:center}
 .side-face-ico.play .sf-eyes{animation:side-face-blink calc(var(--dur) * .75) var(--ease-out)}
@@ -45,7 +47,7 @@
 .side-face-ico.play .sf-dot:nth-of-type(3){animation-delay:calc(var(--dur) * .5)}
 @keyframes side-face-blink{0%,100%{transform:scaleY(1)}45%{transform:scaleY(.1)}}
 @keyframes side-face-wave{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
-@media (pointer:coarse){.side-face button{height:36px}}
+
 @media (prefers-reduced-motion:reduce){
   .side-face-plate{transition:none}
   .side-face-ico.play,.side-face-ico.play *{animation:none!important}
@@ -276,7 +278,7 @@
 /* ---- メインの面（#channelsView）。設定の画面と同じく会話を覆う（会話は描いたまま、スクロール位置も残す） */
 .channels-view{display:none}
 /* 角は枠（main の左上の丸み）が持つ。中の面（bot のページなど）が角の外を塗らないよう、ここで 1 か所だけ切る */
-body.channels:not(.settings) .channels-view{display:flex;flex-direction:column;position:absolute;inset:0;z-index:1;background:var(--surface-paper);border-radius:inherit;overflow:clip}
+body.channels:not(.settings,.app-area-open) .channels-view{display:flex;flex-direction:column;position:absolute;inset:0;z-index:1;background:var(--surface-paper);border-radius:inherit;overflow:clip}
 /* 頭の行は Chats と同じ .top（style.css）。題は Chats の題の欄と同じ字（--fs-title・600） */
 .channels-view .top > h2{flex:1;min-width:0;margin:0;padding:5px 10px;font-size:var(--fs-title);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (min-width:701px){.channels-view .top{min-height:48px}}

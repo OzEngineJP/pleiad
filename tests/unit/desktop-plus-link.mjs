@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 export const name = 'desktop-plus-link';
 export const title = 'pleiad://plus/enable|disable リンクを解析する';
 
-const { plusLinkAction, plusLinkArgv } = createRequire(import.meta.url)('../../desktop/plus-link.cjs');
+const { plusLinkAction, plusLinkArgv, isAppReturnLink } = createRequire(import.meta.url)('../../desktop/plus-link.cjs');
 
 export default async function (t) {
   t.ok('enable を受ける', plusLinkAction('pleiad://plus/enable') === 'enable');
@@ -30,4 +30,7 @@ export default async function (t) {
   t.ok('argv から最初のリンクを拾う', plusLinkArgv(['Ply.exe', '--hidden', 'pleiad://plus/enable']) === 'enable');
   t.ok('argv に無ければ null', plusLinkArgv(['Ply.exe', '--hidden']) === null);
   t.ok('argv が無ければ null', plusLinkArgv(undefined) === null && plusLinkArgv('x') === null);
+  t.ok('アプリへ戻るリンクを受ける', isAppReturnLink('pleiad://app') && isAppReturnLink('PLEIAD://App/'));
+  t.ok('他のリンクで前面表示しない', ['pleiad://app/other', 'pleiad://app@other', 'pleiad://app?x',
+    'pleiad://plus/enable', 'https://app.pleiad.dev', null].every(url => !isAppReturnLink(url)));
 }

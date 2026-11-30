@@ -1,0 +1,208 @@
+// Run through the worktree test lock. PAGES_APPROVED_SHOTS optionally adds comparison images.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import react from '@vitejs/plugin-react';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
+import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+
+const output = path.resolve('temporary/plus-ux/impl/e1-pages-shots');
+mkdirSync(output, { recursive: true });
+const dataDir = mkdtempSync(path.join(output, 'test-data-'));
+const text = (value, type = 'paragraph', attrs = {}) => ({
+  type, attrs: { blockId: randomUUID(), ...attrs }, content: value ? [{ type: 'text', text: value }] : [],
+});
+const opening = text('12月3日の公開に向けて、案内と確認項目をまとめます。');
+let server;
+let browser;
+try {
+  const data = openWorkspaceData(dataDir);
+  const root = data.createPage({ title: '公開準備' });
+  const child = data.createPage({ title: '公開チェックリスト', parentId: root.id });
+  data.createDatabase({ title: '案件管理', views: [{ id: randomUUID(), name: 'テーブル', kind: 'table' }] });
+  data.createPage({ title: '週次レビュー' });
+  const blocks = [
+    opening,
+    text('公開前にやること', 'heading', { level: 2 }),
+    { type: 'bulletList', attrs: { blockId: randomUUID() }, content: ['ヘルプの画像を更新', 'スマートフォンで初回ログインを確認']
+      .map(value => ({ type: 'listItem', content: [text(value)] })) },
+    { type: 'childPage', attrs: { blockId: randomUUID(), pageId: child.id } },
+    { type: 'markdownTable', attrs: { blockId: randomUUID(), header: ['項目', '担当', '期限'],
+      rows: [['掲載文', '佐倉 美咲', '12/1'], ['画面の確認', '田中 翔', '12/2']], align: [null, null, null] } },
+    text(''),
+    { type: 'blockquote', attrs: { blockId: randomUUID() }, content: [text('公開当日の連絡はリリースチャンネルにまとめる。')] },
+    text('pnpm run preview', 'codeBlock', { language: 'sh' }),
+    { type: 'horizontalRule', attrs: { blockId: randomUUID() } },
+    text('flowchart TD\n  A[原稿を確認] --> B[画像を更新]\n  B --> C[公開]', 'codeBlock', { language: 'mermaid' }),
+  ];
+  data.editBlocks({ id: root.id, ifRevision: root.revision, edits: blocks.map(block => ({ type: 'insert', block })) });
+  const blockId = opening.attrs.blockId;
+  data.addComment({ pageId: root.id, author: '田中 翔', body: '公開日の表記を案内ページと揃えました。',
+    range: { start: { blockId, leaf: 0, offset: 0 }, end: { blockId, leaf: 0, offset: '12月3日の公開'.length } } });
+  data.close();
+
+  const api = makeWorkspaceDataHttp(dataDir, { authorize: () => true, log: message => console.error(message) });
+  server = await createServer({ configFile: false, cacheDir: path.join(dataDir, 'vite-cache'), plugins: [react(), {
+    name: 'test-workspace-data',
+    configureServer(vite) {
+      vite.middlewares.use((req, res, next) => {
+        if (req.url?.startsWith('/workspace-data/')) void api(req, res, req.url);
+        else next();
+      });
+    },
+  }], optimizeDeps: { entries: ['tests/browser/fixtures/workspace-pages.html'] },
+  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, clearScreen: false });
+  await server.listen();
+  const { port } = server.httpServer.address();
+  const url = `http://127.0.0.1:${port}/tests/browser/fixtures/workspace-pages.html?page=${root.id}`;
+  if (process.env.PAGES_FIXTURE_ONLY === '1') {
+    console.log(url);
+    await once(process, 'SIGINT');
+  } else await runBrowser(url, blockId);
+} finally {
+  await browser?.close();
+  await server?.close();
+  rmSync(dataDir, { recursive: true, force: true });
+}
+
+async function runBrowser(url, blockId) {
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
+  const errors = [];
+
+  for (const [width, height] of [[1280, 900], [360, 800]]) {
+    for (const theme of ['light', 'dark']) {
+      const page = await browser.newPage({ viewport: { width, height }, hasTouch: width === 360, reducedMotion: 'reduce' });
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(url + '&theme=' + theme);
+      await page.getByRole('textbox', { name: 'ページの題' }).waitFor();
+      await page.getByRole('button', { name: 'コメント 1 件' }).waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.equal(await page.locator('.wp-top').evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+      await capture(page, `editor-markdown-${width}-${theme}.png`, width, height);
+      const empty = page.getByRole('textbox', { name: 'テキスト', exact: true }).filter({ hasText: /^$/ });
+      await empty.focus();
+      await page.keyboard.insertText('/');
+      await page.getByRole('listbox', { name: 'ブロックを追加' }).waitFor();
+      await capture(page, `editor-${width}-${theme}.png`, width, height);
+      await page.keyboard.press('Backspace');
+      await empty.waitFor();
+      await page.locator('.wp-meta [role=status]').filter({ hasText: '保存済み' }).waitFor();
+      await page.close();
+    }
+  }
+
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(7000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(url);
+  const tree = page.getByRole('tree', { name: 'ワークスペースのページ' });
+  const parent = tree.getByRole('treeitem', { name: '公開準備', exact: true });
+  await parent.focus();
+  await parent.press('ArrowLeft');
+  assert.equal(await parent.getAttribute('aria-expanded'), 'false');
+  await parent.press('ArrowRight');
+  assert.equal(await parent.getAttribute('aria-expanded'), 'true');
+  await parent.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '公開チェックリスト');
+  assert.match(await tree.ariaSnapshot(), /treeitem "公開準備"[^\n]*\[expanded\]/);
+  const review = tree.getByRole('treeitem', { name: '週次レビュー', exact: true });
+  await review.locator(':scope > .wp-tree-row').dragTo(parent.locator(':scope > .wp-tree-row'));
+  await parent.getByRole('treeitem', { name: '週次レビュー' }).waitFor();
+  const search = page.getByRole('searchbox', { name: 'ページを検索' });
+  await search.fill('週次レビュー');
+  await page.getByRole('button', { name: '週次レビュー' }).waitFor();
+  await search.fill('');
+
+  await page.getByRole('button', { name: '新規ページを追加' }).click();
+  const title = page.getByRole('textbox', { name: 'ページの題' });
+  assert.equal(await title.inputValue(), '');
+  assert.equal(await title.evaluate(input => input === document.activeElement), true);
+  await tree.getByRole('treeitem', { name: '新規ページ', exact: true }).waitFor();
+  await title.fill('操作の試験');
+  await tree.getByRole('treeitem', { name: '操作の試験', exact: true }).waitFor();
+  await title.press('Enter');
+  const body = page.locator('.wp-blocks');
+  const field = body.getByRole('textbox', { name: 'テキスト', exact: true });
+  await field.waitFor();
+  await field.pressSequentially('/見出し');
+  const options = page.getByRole('listbox', { name: 'ブロックを追加' });
+  await options.getByRole('option', { name: /見出し/ }).first().waitFor();
+  assert.equal(await options.getByRole('option', { selected: true }).count(), 1);
+  await page.keyboard.press('Enter');
+  await body.getByRole('heading').waitFor();
+  const headingField = body.getByRole('textbox');
+  await headingField.fill('確認メモ');
+  assert.equal(await headingField.evaluate(element => getComputedStyle(element).outlineStyle), 'none');
+  await page.keyboard.insertText('/引用');
+  await options.getByRole('option', { name: /引用/, selected: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await headingField.fill('確認メモ');
+
+  const insert = body.getByRole('button', { name: 'ここにブロックを挿入' });
+  await insert.focus();
+  await insert.press('Enter');
+  await page.getByRole('combobox', { name: 'ブロックを検索' }).fill('引用');
+  await page.keyboard.press('Enter');
+  await body.locator('blockquote').waitFor();
+  assert.equal(await body.locator('[data-wp-block]').first().locator('blockquote').count(), 1);
+  await page.getByRole('button', { name: '公開準備', exact: true }).click();
+
+  await page.getByRole('button', { name: '表の 2 行目の前に行を挿入' }).press('Enter');
+  await page.getByRole('textbox', { name: '3 行 1 列', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: '2 行 1 列' }).evaluate(input => input === document.activeElement), true);
+  const paragraph = page.locator(`[data-wp-block="${blockId}"] .wp-editable`);
+  await paragraph.evaluate(element => {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.getByRole('toolbar', { name: '書式' }).getByRole('button', { name: 'コメント' }).click();
+  const composer = page.getByRole('dialog', { name: 'コメントを追加' });
+  await composer.getByRole('textbox', { name: 'コメント' }).fill('公開日の確認をお願いします。');
+  await composer.getByRole('button', { name: '投稿' }).click();
+  const thread = page.getByRole('dialog', { name: 'コメントのスレッド' });
+  await thread.getByText('公開日の確認をお願いします。').waitFor();
+  await thread.getByRole('button', { name: '解決' }).click();
+  const reopen = thread.getByRole('button', { name: '再開' });
+  await reopen.waitFor();
+  assert.equal(await reopen.evaluate(button => button === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  await thread.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'コメント 1 件' }).click();
+  await thread.getByText('公開日の表記を案内ページと揃えました。').waitFor();
+  await thread.press('Escape');
+  await page.getByRole('button', { name: 'コメント', exact: true }).click();
+  await page.getByRole('complementary', { name: 'すべてのコメント' }).getByText('佐倉 美咲 · 解決済み').waitFor();
+  assert.deepEqual(errors, []);
+  await page.close();
+
+  const mobile = await browser.newPage({ viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true });
+  await mobile.goto(url);
+  await mobile.getByRole('button', { name: 'ページの一覧を切り替える' }).tap();
+  await mobile.getByRole('button', { name: '公開準備の子ページを閉じる' }).tap();
+  await mobile.getByRole('button', { name: '公開準備の子ページを開く' }).waitFor();
+  await mobile.getByRole('button', { name: '公開準備に子ページを追加' }).tap();
+  await mobile.getByRole('textbox', { name: 'ページの題' }).waitFor();
+  assert.equal(await mobile.getByRole('textbox', { name: 'ページの題' }).inputValue(), '');
+  assert.equal(await mobile.getByRole('textbox', { name: 'ページの題' }).evaluate(input => input === document.activeElement), true);
+  console.log('PASS Pages tree, immediate creation, insertion, comments, keyboard, accessibility tree and touch');
+}
+
+async function capture(page, name, width, height) {
+  const current = await page.screenshot({ path: path.join(output, name) });
+  const approvedDir = process.env.PAGES_APPROVED_SHOTS;
+  if (approvedDir) {
+    const approved = readFileSync(path.join(approvedDir, name));
+    const comparison = await browser.newPage({ viewport: { width: width * 2, height } });
+    await comparison.setContent(`<body style="margin:0;display:flex"><img alt="承認モック" src="data:image/png;base64,${approved.toString('base64')}"><img alt="React 実装" src="data:image/png;base64,${current.toString('base64')}"></body>`);
+    await comparison.screenshot({ path: path.join(output, 'compare-' + name) });
+    await comparison.close();
+  }
+  console.log('Captured', name);
+}

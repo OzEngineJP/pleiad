@@ -11,6 +11,7 @@ import path from 'node:path';
 import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import * as P from '../../core/protocol.mjs';
+import { settingsPages } from '../../web/frame-settings.mjs';
 
 export const name = 'server-prompt-suggestions';
 export const title = '次の発言の候補（ターンの後に作って流す・オフなら作らない）と、送信済みのメッセージの呼び出し（sessions.sentMessages）';
@@ -114,9 +115,9 @@ export default async function (t) {
   t.ok('候補の Tab と ↑ の呼び出しは、`!`・「/」の候補の後にキーを取る', client.includes('(e) => slashSkills.keydown(e), (e) => chatSuggestion.keydown(e), (e) => chatRecall.keydown(e)'));
   t.ok('Esc で消した候補は、会話ごとの候補からも捨てる（次の返答まで出さない）', client.includes('dismiss: () => suggestions.delete(state.current)'));
   t.ok('タッチの履歴のボタンは、候補のボタンが出ている間は譲り、候補の出し入れのたびに決め直す', client.includes('covered: () => chatSuggestion.visible') && client.includes('painted: () => chatRecall.refresh()'));
-  const select = client.slice(client.indexOf('async function select('), client.indexOf('const openFromSearch'));
   t.ok('会話を替える前に、呼び出し中なら下書きへ戻してから保存する',
-    /chatRecall\.release\(\);[\s\S]*?if \(!fresh\) saveDraft\(\)[\s\S]*?state\.current = id;/.test(select));
-  const html = read('web/index.html');
-  t.ok('設定に「入力」のページがあり、外観の次に並ぶ', /id="appearanceTab"[^\n]*\n\s*<button type="button" id="inputTab"/.test(html) && html.includes('id="inputPanel"') && read('web/onboarding.mjs').includes("['input', 'inputTab', 'inputPanel']"));
+    /chatRecall\.release\(\);[^{}]*?if \(!fresh\) saveDraft\(\)/.test(client));
+  t.ok('共通設定の「入力」から入力欄の設定を開ける',
+    settingsPages.some(([page, tab, panel]) => page === 'input' && tab === 'inputTab' && panel === 'inputPanel') &&
+    read('web/ui/frame/ExistingSettingsPanels.tsx').includes('id="inputPanel"'));
 }

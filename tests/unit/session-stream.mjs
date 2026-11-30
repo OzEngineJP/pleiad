@@ -61,7 +61,7 @@ export default async function (t) {
     trackSwitch: noop, restoreSwitched: noop,
     // 狭い画面の引き出し（client.mjs の setDrawer）。会話を開くと閉じる。このテストの対象外
     setDrawer: noop,
-    performance, uiStore, historyWaitId: 0, historyWaitRoot: Promise.resolve(), openingDraft: null, draftRevision: 'initial', bootHold: null,
+    performance, uiStore, historyWaitId: 0, historyWaitMounted: true, openingDraft: null, draftRevision: 'initial', bootHold: null,
     // 入力欄の待ち（web/composer-wait.mjs）。tests/unit/composer-wait.mjs が見る。このテストの対象外
     composerWait: { busy: noop, idle: noop, failed: noop, cancel: noop, queued: false }, freshSessionId: null,
     promptPlaceholder: () => "chat.composer.placeholder",

@@ -112,7 +112,7 @@ function addressHash(address) {
   return FRAME_PREFIX + parts.map(encodeURIComponent).join('/');
 }
 
-export function createViewAddress({ storage, openSession, openChannels, location, history }) {
+export function createViewAddress({ storage, openSession, openChannels, location, history, onChange = () => {} }) {
   let current = null;
   let initialPending = true;
   const route = addressFromHash(location.hash);
@@ -167,11 +167,12 @@ export function createViewAddress({ storage, openSession, openChannels, location
       current = storedAddress(a);
       const hash = addressHash(current);
       const previous = addressFromHash(location.hash);
-      if (hash !== location.hash) {
+      if (history && hash !== location.hash) {
         if (previous) history.pushState(history.state, '', hash);
         else if (!location.hash.startsWith(FRAME_PREFIX)) history.replaceState(history.state, '', hash);
       }
       if (isBotView(current)) lastBot = current;
+      onChange(current);
     },
   };
 }

@@ -1,0 +1,87 @@
+import {
+  useLayoutEffect, useRef, type ComponentPropsWithRef, type ReactNode,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { t } from '../../i18n.mjs';
+
+export function DatabaseButton({ type = 'button', ...props }: ComponentPropsWithRef<'button'>) {
+  return <button type={type} {...props} />;
+}
+export function DatabaseInput(props: ComponentPropsWithRef<'input'>) {
+  return <input {...props} />;
+}
+export function DatabaseSelect(props: ComponentPropsWithRef<'select'>) {
+  return <select {...props} />;
+}
+export function DatabaseTextarea(props: ComponentPropsWithRef<'textarea'>) {
+  return <textarea {...props} />;
+}
+
+export function DatabasePopover({ anchor, label, modal = false, onClose, children }: {
+  anchor: HTMLElement;
+  label: string;
+  modal?: boolean;
+  onClose: (restoreFocus: boolean) => void;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  useLayoutEffect(() => { close.current = onClose; }, [onClose]);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!modal || !node) return;
+    node.showModal();
+    return () => node.close();
+  }, [modal]);
+
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node) return;
+    function place() {
+      if (!node || !anchor.isConnected) return;
+      const rect = anchor.getBoundingClientRect();
+      const margin = 8;
+      const gap = 4;
+      const { innerWidth, innerHeight } = window;
+      const left = Math.max(margin, Math.min(rect.left, innerWidth - node.offsetWidth - margin));
+      const below = rect.bottom + gap;
+      const above = rect.top - gap - node.offsetHeight;
+      const top = below + node.offsetHeight <= innerHeight - margin || above < margin ? below : above;
+      node.style.left = `${left}px`;
+      node.style.top = `${Math.max(margin, Math.min(top, innerHeight - node.offsetHeight - margin))}px`;
+    }
+    function dismiss(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Node && !panel.current?.contains(target) && !anchor.contains(target)) close.current(false);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close.current(true);
+    }
+    place();
+    if (!node.contains(document.activeElement)) node.focus({ preventScroll: true });
+    const size = new ResizeObserver(place);
+    size.observe(node);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      size.disconnect();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [anchor]);
+
+  return createPortal(modal ? <dialog className="workspace-db workspace-db-popover workspace-db-modal" aria-label={label}
+    ref={dialog} onCancel={event => { event.preventDefault(); onClose(true); }}>
+    <header><h2>{label}</h2><DatabaseButton aria-label={t('workspacePages.actions.closeNamed', { name: label })} onClick={() => onClose(true)}>×</DatabaseButton></header>
+    {children}
+  </dialog> : <div className="workspace-db workspace-db-popover" role="dialog"
+    aria-label={label} tabIndex={-1} ref={panel}>{children}</div>, document.body);
+}

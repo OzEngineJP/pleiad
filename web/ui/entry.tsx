@@ -1,6 +1,8 @@
 import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
+import { useReducer, useEffect } from 'react';
+import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
 import { createHistoryBodies } from './history/HistoryBodies';
@@ -58,6 +60,12 @@ import { BrowserTab, type BrowserTabProps } from './side-tools/BrowserTab';
 import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools/BrowserControlBadge';
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
+import { AppFrame, type AppFrameProps } from './frame/AppFrame';
+import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
+import { frameId } from '../frame-routes.mjs';
+import { createWorkspaceHttpTransport } from './data/workspace-http';
+import { createPagesArea, createWorkspaceClient } from './workspace-pages';
+import { DatabaseBlock, DatabasePage, DatabaseLinkPicker } from './workspace-pages/database';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -349,3 +357,47 @@ export const mountRoutingFailure = mountAt(routingRetry.mountRoutingFailure);
 export const showRoutingCandidates = mountAt(routingRetry.showRoutingCandidates);
 export const showRetriedTasks = (...args: [HTMLElement, Parameters<typeof routingRetry.showRetriedTasks>[2], Parameters<typeof routingRetry.showRetriedTasks>[3]]) =>
   routingRetry.showRetriedTasks(createRoot, ...args);
+type FrameWiring = Omit<AppFrameProps, keyof FrameState> & { subscribeLanguage: Translations['subscribe'] };
+type Store = ReturnType<typeof createUiStore>;
+let applicationStore: Store | undefined;
+
+function ConnectedFrame({ store, subscribeLanguage, ...wiring }: FrameWiring & { store: Store }) {
+  const snapshot = useStore(store, state => state.frame);
+  const [, refreshLanguage] = useReducer((revision: number) => revision + 1, 0);
+  useEffect(() => subscribeLanguage(refreshLanguage), [subscribeLanguage]);
+  return <AppFrame {...snapshot} {...wiring} />;
+}
+
+export function mountAppFrame(element: HTMLElement, store: Store, wiring: FrameWiring) {
+  applicationStore = store;
+  const root = createRoot(element);
+  // Existing controllers attach to the generated buttons once during client startup.
+  flushSync(() => root.render(<ConnectedFrame store={store} {...wiring} />));
+}
+
+function register<K extends 'areas' | 'settings'>(key: K, entry: FrameState[K][number]) {
+  const store = applicationStore;
+  if (!store) throw new Error('The application frame has not been mounted');
+  const update = (entries: Array<FrameArea | SettingsEntry>) =>
+    store.setState(({ frame }) => ({ frame: { ...frame, [key]: entries } }));
+  const current = store.getState().frame[key];
+  if (current.some(item => item.id === entry.id)) throw new Error(`Already registered: ${entry.id}`);
+  update([...current, entry]);
+  return () => update(store.getState().frame[key].filter(item => item !== entry));
+}
+
+export function registerAppArea(area: FrameArea) {
+  if (!frameId.test(area.id)) throw new Error(`Invalid application area ID: ${area.id}`);
+  if (['settings', 'account'].includes(area.id)) throw new Error('Use registerAppSetting for settings');
+  return register('areas', area);
+}
+
+export function registerAppSetting(entry: SettingsEntry) {
+  if (!entry.id) throw new Error('A settings entry needs an ID');
+  return register('settings', entry);
+}
+
+export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
+  const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
+  return registerAppArea(createPagesArea({ client, translate, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
+}

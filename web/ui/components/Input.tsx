@@ -1,9 +1,9 @@
-import { forwardRef, type ComponentPropsWithoutRef } from 'react';
+import type { ComponentPropsWithRef } from 'react';
 
-export const Input = forwardRef<HTMLInputElement, ComponentPropsWithoutRef<'input'>>(
-  (props, ref) => <input {...props} ref={ref} />,
-);
+export function Input(props: ComponentPropsWithRef<'input'>) {
+  return <input {...props} />;
+}
 
-export const Textarea = forwardRef<HTMLTextAreaElement, ComponentPropsWithoutRef<'textarea'>>(
-  (props, ref) => <textarea {...props} ref={ref} />,
-);
+export function Textarea(props: ComponentPropsWithRef<'textarea'>) {
+  return <textarea {...props} />;
+}

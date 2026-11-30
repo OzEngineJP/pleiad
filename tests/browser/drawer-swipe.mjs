@@ -19,15 +19,15 @@ const check = (ok, label, detail = '') => { if (!ok) throw new Error(`${label} $
 try {
   server = await startServer({ dataDir: path.join(scratch, 'data'), env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
   ws = await open({ port: server.port, token: server.token });
+  await ws.cmd('authLogin', { backend: 'fake' });
+  await ws.cmd('completeSetup', { backend: 'fake', cwd: scratch });
   await ws.runTurn({ backend: 'fake', cwd: scratch, prompt: 'echo:スワイプを確認する本文です。' });
   browser = await chromium.launch({ executablePath });
   const ctx = await browser.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true, locale: 'ja-JP' });
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}`, { waitUntil: 'load' });
-  await page.locator('#prompt').waitFor();
-  await page.waitForTimeout(1000);
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
+  await page.waitForSelector('html[data-agent-gate=off]');
   const cdp = await ctx.newCDPSession(page);
   const touch = async (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y, id: 1 }] });
   const wait = ms => page.waitForTimeout(ms);
@@ -69,17 +69,28 @@ try {
   });
   const bounds = await page.locator('#swipeText').boundingBox();
   const y = bounds.y + 80;
+  const width = await page.locator('#sidebar').evaluate(el => el.getBoundingClientRect().width);
+  const start = await page.evaluate(async y => {
+    const { drawerBlockingOverlay, excludedDrawerTarget } = await import('/drawer-swipe.mjs');
+    const target = document.elementFromPoint(65, y);
+    return { id: target?.id, overlay: drawerBlockingOverlay(document),
+      excluded: excludedDrawerTarget(target, { open: false, boundary: document.documentElement }),
+      overlays: [...document.querySelectorAll('dialog[open], .pop')].filter(n => n.getClientRects().length).map(n => n.id || n.className) };
+  }, y);
+  check(start.id === 'swipeText' && !start.overlay && !start.excluded, '本文のスワイプを始められる', start);
   await swipe(65, y, 245, y, { pause: 120, during: async () => {
     const state = await page.evaluate(() => ({ x: document.getElementById('sidebar').getBoundingClientRect().x,
       opacity: +getComputedStyle(document.getElementById('sideVeil')).opacity,
       dragging: document.documentElement.classList.contains('side-dragging'), transition: getComputedStyle(document.getElementById('sidebar')).transitionDuration }));
-    check(state.dragging && Math.abs(state.x + 129.6) < 3 && Math.abs(state.opacity - 180 / 309.6) < .02 && state.transition === '0s', '指の距離と幕の濃さが追従し、追従中の遷移は0ms', state);
+    check(state.dragging && Math.abs(state.x + width - 180) < 3 && Math.abs(state.opacity - 180 / width) < .02
+      && state.transition === '0s', '指の距離と幕の濃さが追従し、追従中の遷移は0ms', state);
   } });
   check(await isOpen(), '右へのスワイプで開く');
   await wait(100);
   check(await page.evaluate(() => document.querySelector('main').inert && document.activeElement.id === 'closeSidebar'), '既存のinertと閉じるボタンへのフォーカスを通る');
   const rowBounds = await row.boundingBox();
-  await swipe(220, rowBounds.y + rowBounds.height / 2, 30, rowBounds.y + rowBounds.height / 2, { pause: 120 });
+  const rowX = rowBounds.x + rowBounds.width * 0.75;
+  await swipe(rowX, rowBounds.y + rowBounds.height / 2, Math.max(30, rowX - width * 0.65), rowBounds.y + rowBounds.height / 2, { pause: 120 });
   check(!await isOpen(), '開いた脇の会話の行から左へスワイプして閉じる');
   check(await page.evaluate(() => !document.querySelector('main').inert && !document.documentElement.classList.contains('side-dragging')), '閉じた後の操作制限と追従の印が残らない');
   await swipe(65, y, 125, y, { pause: 120 });
@@ -92,7 +103,7 @@ try {
   await page.keyboard.press('Escape'); await wait(300);
   check(!await isOpen(), 'Escで閉じる');
   await swipe(65, y, 245, y, { pause: 120 });
-  await page.locator('#sideVeil').tap({ position: { x: 340, y: 250 } }); await wait(300);
+  await page.locator('#sideVeil').tap({ position: { x: 355, y: 250 } }); await wait(300);
   check(!await isOpen(), '外側のタップで閉じる');
   await swipe(65, y, 245, y, { pause: 120 });
   await row.click(); await wait(300);

@@ -122,6 +122,8 @@ jobs:
             node tests/browser/session-open.mjs
           fi
 
+      - run: node tests/browser/sidebar-rail.mjs
+
   ui-perf:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
     runs-on: ubuntu-latest
