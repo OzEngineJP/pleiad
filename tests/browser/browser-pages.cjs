@@ -26,7 +26,21 @@ localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({open:true,width:
 window.openFile=path=>ui.openTab({sessionId:'one',kind:'file',path});
 await openFile('D:/work/docs/plan.md'); window.ready=true;
 </script>`;
-  const pageContent = `<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="stylesheet" href="/web/tokens.css"><style>body{margin:0;padding:32px 40px;color:var(--ink);background:var(--surface-paper);font:14px/1.8 system-ui}h1{font-size:24px}input{font:inherit;color:inherit;background:var(--surface-paper);border:1px solid var(--line);padding:8px}main{max-width:680px}li{padding:5px}html{height:100%}body{min-height:1300px} @media(max-width:600px){body{padding:20px}}</style><main><h1>ブラウザーをひとつに</h1><p>ファイル・フォルダー・可視化を、会話の右側で確認できます。</p><h2>ファイルを開く</h2><ul><li>左のツリーから資料を選ぶ</li><li>タブを切り替えて見比べる</li><li>変更が届いたら内容を確認する</li></ul><label>メモ <input aria-label="メモ"></label><p id="count"></p></main><script>window.loads=Date.now();addEventListener('message',e=>{if(e.data?.type==='pleiad:env')document.documentElement.dataset.theme=e.data.env.theme;const c=e.data;if(c?.type==='pleiad:page-command'){if(c.command?.type==='reload')location.reload();else if(c.command?.type==='navigate')location.replace(c.command.url)}});</script><script type="module">import {installPageActivity} from "/web/pages/activity.mjs";installPageActivity();</script>`;
+  const pageContent = `<!doctype html><html lang="ja"><meta charset="utf-8"><link rel="stylesheet" href="/web/tokens.css"><style>body{margin:0;padding:32px 40px;color:var(--ink);background:var(--surface-paper);font:14px/1.8 system-ui}h1{font-size:24px}input{font:inherit;color:inherit;background:var(--surface-paper);border:1px solid var(--line);padding:8px}main{max-width:680px}li{padding:5px}html{height:100%}body{min-height:1300px} @media(max-width:600px){body{padding:20px}}</style><main><h1>ブラウザーをひとつに</h1><p>ファイル・フォルダー・可視化を、会話の右側で確認できます。</p><h2>ファイルを開く</h2><ul><li>左のツリーから資料を選ぶ</li><li>タブを切り替えて見比べる</li><li>変更が届いたら内容を確認する</li></ul><label>メモ <input aria-label="メモ"></label><p id="count"></p></main><script>
+  const pageState = state => parent.postMessage({ type:'pleiad:page-state', state }, location.origin);
+  addEventListener('message', ({ source, origin, data }) => {
+    if (source !== parent || origin !== location.origin) return;
+    if (data?.type === 'pleiad:env') document.documentElement.dataset.theme = data.env.theme;
+    if (data?.type !== 'pleiad:page-command') return;
+    if (data.command?.type === 'reread') {
+      delete window.persist;
+      document.querySelector('input').value = '';
+      pageState('ready');
+    } else if (data.command?.type === 'reload') location.reload();
+    else if (data.command?.type === 'navigate') location.replace(data.command.url);
+  });
+  pageState('ready');
+</script><script type="module">import {installPageActivity} from "/web/pages/activity.mjs";installPageActivity();</script>`;
   const tree = [{id:'D:/work',name:'work',kind:'directory',children:[{id:'D:/work/docs',name:'docs',kind:'directory',open:true,children:[{id:'D:/work/docs/plan.md',name:'plan.md',kind:'file'},{id:'D:/work/docs/report.html',name:'report.html',kind:'file'},{id:'D:/work/docs/notes.md',name:'notes.md',kind:'file'}]},{id:'D:/work/src',name:'src',kind:'directory'}]}];
   const previewOwners=[];
   const server=http.createServer(async(req,res)=>{try{
