@@ -9,6 +9,7 @@ import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
 import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
 import { BrowserControlBadge } from '../../web/ui/side-tools/BrowserControlBadge';
+import { ChromeSurface } from '../../web/ui/side-tools/ChromeSurface';
 import { ContextAmount } from '../../web/ui/side-tools/ContextAmount';
 import { instructionAmount } from '../../web/instruction-amount.mjs';
 import { createFileTreePresentation } from '../../web/ui/entry';
@@ -71,6 +72,27 @@ test('keeps the browser control button while switching between takeover and retu
   expect(button.classList.contains('nudge')).toBe(false);
   fireEvent.click(button);
   expect(onPress).toHaveBeenCalledOnce();
+});
+
+test('changing browser state keeps the current frame and embedded page mounted', () => {
+  const props = { translate: (key: string) => key, onOperate: vi.fn(async () => {}) };
+  const view = render(<ChromeSurface {...props} suspended canOperateHere loading />);
+  const surface = screen.getByRole('img');
+  const frame = surface.querySelector('.cp-frame');
+  frame?.setAttribute('src', 'data:image/png;base64,AQ==');
+  const page = document.createElement('iframe');
+  surface.append(page);
+  fireEvent.click(screen.getByRole('button', { name: 'browser.chromeWindow.operateHere' }));
+  expect(props.onOperate).toHaveBeenCalledOnce();
+  expect(view.container.querySelector('.cp-skeleton')?.hasAttribute('hidden')).toBe(false);
+
+  view.rerender(<ChromeSurface {...props} localPage noWindow />);
+  expect(surface.hasAttribute('role')).toBe(false);
+  expect(surface.hasAttribute('hidden')).toBe(false);
+  expect(surface.querySelector('.cp-frame')).toBe(frame);
+  expect(frame?.getAttribute('src')).toBe('data:image/png;base64,AQ==');
+  expect(page.parentElement).toBe(surface);
+  expect(view.container.querySelector('.cp-skeleton')?.hasAttribute('hidden')).toBe(true);
 });
 
 test('opens directory entries through the caller and keeps a source line selected', () => {

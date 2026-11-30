@@ -13,11 +13,26 @@ export function mountChromeSurfaceFixture(root, { onOperate, translate }) {
   screen.setAttribute('aria-label', translate('browser.chromeWindow.screenUnified'));
   part('img', 'frame', screen, false);
   part('img', 'ghost', screen, false);
-  part('div', 'skeleton', screen);
+  const skeleton = part('div', 'skeleton', screen);
   const veil = part('div', 'veil', screen);
-  part('span', 'veil-text', veil, false);
-  part('button', 'veil-here', veil).onclick = onOperate;
-  part('div', 'lag', screen);
-  part('div', 'stale', screen);
-  part('div', 'empty', root);
+  const veilText = part('span', 'veil-text', veil, false);
+  const here = part('button', 'veil-here', veil);
+  here.onclick = onOperate;
+  const lag = part('div', 'lag', screen), stale = part('div', 'stale', screen), empty = part('div', 'empty', root);
+  return { update(model) {
+    screen.hidden = model.noWindow && !model.localPage;
+    screen.classList.toggle('ended', model.ended);
+    screen.toggleAttribute('data-pinned', model.pinned);
+    if (model.localPage) screen.removeAttribute('role');
+    else screen.setAttribute('role', 'img');
+    screen.tabIndex = model.localPage ? -1 : 0;
+    empty.hidden = !model.noWindow || model.localPage;
+    empty.textContent = translate('browser.chromeWindow.none');
+    veil.hidden = !model.suspended;
+    veilText.textContent = translate(model.canOperateHere ? 'browser.chromeWindow.operatingOnPc' : 'browser.chromeWindow.suspended');
+    here.hidden = !model.canOperateHere;
+    lag.hidden = !model.lag;
+    stale.hidden = !model.stale;
+    skeleton.hidden = !model.loading;
+  } };
 }

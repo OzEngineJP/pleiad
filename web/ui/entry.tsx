@@ -81,10 +81,8 @@ export const mountGitChangeBox = (container: HTMLElement, props: GitChangeBoxPro
 export const mountWorktreeList = (container: HTMLElement, props: WorktreeListProps) =>
   mountContent(container, WorktreeList, props);
 
-export function mountChromeSurface(container: HTMLElement, props: ChromeSurfaceProps) {
-  const root = createRoot(container);
-  flushSync(() => root.render(<ChromeSurface {...props} />));
-}
+export const mountChromeSurface = (container: HTMLElement, props: ChromeSurfaceProps) =>
+  mountContent(container, ChromeSurface, props, true);
 
 export const mountDownloadRows = (container: HTMLElement, props: DownloadRowsProps) =>
   mountContent(container, DownloadRows, props, true);

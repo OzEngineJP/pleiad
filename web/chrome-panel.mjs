@@ -10,7 +10,7 @@
 //   - 見ているウィンドウが閉じたら、映像を薄くして約 1 秒おいてから、エージェントが操作するウィンドウへ戻る
 //   - 映像の描画と ack は web/screencast-frame.mjs
 import { el } from './dom.mjs';
-import { t } from './i18n.mjs';
+import { lang, t } from './i18n.mjs';
 import { notify } from './file-actions.mjs';
 import { createFrameSink, createScreencastInput } from './screencast-frame.mjs';
 import { containRect, pageMetadata } from './page-coords.mjs';
@@ -94,19 +94,15 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
   let watchGeneration = 0, pinGeneration = 0, stateVersion = 0;
   let pendingTab = null, pinRequest = null, targetListeners = new Set();   // 開始待ちのタブと、送信後の完了待ちを分ける
   const inFlightPins = new Set();
-  let frameWait = null, skeletonTimer = 0;   // frameWait: タブを替えた後、そのタブの最初の絵を待っている（{ sessionId, tabId, follow, timer }）
+  let frameWait = null, skeletonTimer = 0, skeletonVisible = false;   // frameWait: タブを替えた後、そのタブの最初の絵を待っている（{ sessionId, tabId, follow, timer }）
+  let surfaceState = null, surfaceLanguage = null;
   let opener = null, openListeners = new Set(), notifyOpenChange = open => { for (const fn of openListeners) { try { fn(open); } catch {} } }, hold = null, holdTimer = 0, fadeTimer = 0, fadePending = false, lastShown;   // hold: 閉じたウィンドウを薄くして残している間
   const profileSlot = el('div', 'cp-profile-slot');
   profileSlot.dataset.slot = 'chrome-profile';
 
   function build() {
     const node = el('div', 'cp');
-    mountSurface(node, { translate: t, async onOperate() {
-      const id = sessionId;
-      if (!id || !operateHere) return;
-      try { await operateHere(id); }
-      catch (error) { notify(error?.message || t('chromeControl.failed')); }
-    } });
+    const surface = mountSurface(node, { translate: t, onOperate });
     const part = name => node.querySelector('.cp-' + name);
     const screen = part('screen'), img = part('frame');
     if (unifiedHeader) { node.classList.add('bu-panel'); node.prepend(unifiedHeader); }
@@ -118,8 +114,14 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
       const w = Number(metadata?.deviceWidth), h = Number(metadata?.deviceHeight);
       if (w > 0 && h > 0) { const ratio = `${Math.round(w)} / ${Math.round(h)}`; if (screen.style.aspectRatio !== ratio) screen.style.aspectRatio = ratio; }
     };
-    return { node, profileSlot, screen, img, sink, fit, ghost: part('ghost'), skeleton: part('skeleton'),
-      veil: part('veil'), veilText: part('veil-text'), here: part('veil-here'), empty: part('empty'), lag: part('lag'), stale: part('stale') };
+    return { node, profileSlot, screen, img, sink, fit, ghost: part('ghost'), surface };
+  }
+
+  async function onOperate() {
+    const id = sessionId;
+    if (!id || !operateHere) return;
+    try { await operateHere(id); }
+    catch (error) { notify(error?.message || t('chromeControl.failed')); }
   }
 
   const isOpen = () => preview.panelOpen(KEY);
@@ -207,31 +209,37 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
   /** 骨組みを出し入れする。待ちが 150ms を超えたときだけ出す（すぐ絵が届けば出さない。溶かして入れるのは CSS の 240ms） */
   function setSkeleton(on) {
     if (!parts) return;
-    if (!on) { clearTimeout(skeletonTimer); skeletonTimer = 0; parts.skeleton.hidden = true; return; }
-    if (skeletonTimer || !parts.skeleton.hidden) return;
-    skeletonTimer = setTimeout(() => { skeletonTimer = 0; if (parts) parts.skeleton.hidden = false; }, SKELETON_DELAY_MS);
+    if (!on) { clearTimeout(skeletonTimer); skeletonTimer = 0; skeletonVisible = false; return; }
+    if (skeletonTimer || skeletonVisible) return;
+    skeletonTimer = setTimeout(() => { skeletonTimer = 0; skeletonVisible = true; paintSurface(); }, SKELETON_DELAY_MS);
   }
   function endFrameWait() { if (frameWait) { clearTimeout(frameWait.timer); frameWait = null; } }
   const waitingFirstFrame = () => Boolean(sessionId) && !ended && !hold && !('localPage' in (parts?.screen.dataset ?? {})) && windows.has(sessionId) && !parts?.sink.frame;
 
-  function paint() {
+  function paintSurface() {
     if (!parts) return;
     setSkeleton(isOpen() && !pagePaused && (frameWait !== null || waitingFirstFrame()));
-    // 右の欄の映像は、そのまま触れる（誰が操作中かはアドレスバーの札が示す）
-    parts.screen.setAttribute('aria-label', t('browser.chromeWindow.screenUnified'));
-    parts.veil.hidden = !state?.suspended || ended;
-    const here = Boolean(operateHere) && canOperateHere(sessionId) === true;
-    parts.veilText.textContent = here ? t('browser.chromeWindow.operatingOnPc') : t('browser.chromeWindow.suspended');
-    parts.here.hidden = !here;
-    parts.screen.classList.toggle('ended', ended || hold !== null);
-    const noWindow = !windows.has(sessionId) && !connecting;
-    const localPage = 'localPage' in parts.screen.dataset;
-    parts.screen.hidden = noWindow && !localPage; parts.empty.hidden = !noWindow || localPage;
-    parts.empty.textContent = t('browser.chromeWindow.none');
-    parts.lag.hidden = !video.lag || ended;
-    parts.stale.hidden = !video.stale || ended;
-    // 固定中は映像の左上にピンの印（人の固定・タブの列で選んだタブの固定・送った直後の待ちを含む）
-    parts.screen.toggleAttribute('data-pinned', pinnedNow() != null || state?.pinnedWindowId != null || state?.pinnedTabId != null || pendingTab != null || pinRequest != null);
+    const next = {
+      localPage: 'localPage' in parts.screen.dataset,
+      noWindow: !windows.has(sessionId) && !connecting,
+      ended: ended || hold !== null,
+      suspended: Boolean(state?.suspended) && !ended,
+      canOperateHere: Boolean(operateHere) && canOperateHere(sessionId) === true,
+      lag: video.lag && !ended,
+      stale: video.stale && !ended,
+      pinned: pinnedNow() != null || state?.pinnedWindowId != null || state?.pinnedTabId != null || pendingTab != null || pinRequest != null,
+      loading: skeletonVisible,
+    };
+    // Reuse the committed surface while receiving frames with the same presentation state.
+    if (surfaceLanguage === lang && surfaceState && Object.keys(next).every(key => next[key] === surfaceState[key])) return;
+    surfaceState = next;
+    surfaceLanguage = lang;
+    parts.surface.update({ translate: t, onOperate, ...next });
+  }
+
+  function paint() {
+    if (!parts) return;
+    paintSurface();
     for (const listener of tabListeners) listener();
     // 映すウィンドウが替わる（エージェントが別のウィンドウへ移った）ときは前の絵を重ねて溶かす。最初の描画・閉じたウィンドウの保持中は溶かさない
     const shown = shownNow();
@@ -477,17 +485,18 @@ export function setupChromePanel({ operations, mountSurface, preview, session = 
       const mounted = parts.screen.querySelector('[data-slot="page"]');
       if (mounted) mounted.hidden = !node;
       if (node) {
-        parts.screen.hidden = false; parts.empty.hidden = true;
-        node.dataset.slot = 'page'; node.hidden = false; if (node.parentElement !== parts.screen) parts.screen.append(node); parts.screen.dataset.localPage = ''; parts.screen.removeAttribute('role'); parts.screen.tabIndex = -1;
+        node.dataset.slot = 'page'; node.hidden = false; if (node.parentElement !== parts.screen) parts.screen.append(node); parts.screen.dataset.localPage = '';
         if (!pagePaused && isOpen() && sessionId) {
           watchGeneration++; connecting = false;
           pagePaused = true;
           clearTimeout(resizeTimer);
           operations.stopScreencast({ sessionId, source: 'chrome' }).catch(() => {});
         }
+        paintSurface();
         return;
       }
-      if ('localPage' in parts.screen.dataset) { delete parts.screen.dataset.localPage; parts.screen.setAttribute('role', 'img'); parts.screen.tabIndex = 0; }
+      delete parts.screen.dataset.localPage;
+      paintSurface();
       if (!pagePaused) return;
       pagePaused = false;
       if (isOpen() && sessionId && !ended) start().catch(() => { connecting = false; });
