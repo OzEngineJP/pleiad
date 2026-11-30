@@ -22,7 +22,8 @@ import { createSessionStore } from '../../web/session-store.mjs';
 import { createSessionSettings, nextSettingsFields } from '../../web/ui/data/session-settings.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
-import { createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
+import { createSideToolOperations, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
+import { createConversationRequests, createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
@@ -108,7 +109,16 @@ export default async function (t) {
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
-    state, $, cmd, refresh, performance, uiStore: createUiStore(), historyWaitId: 0, openingDraft: null,
+    state, $, cmd, refresh, performance,
+    conversationRequests: createConversationRequests((...args) => context.cmd(...args)),
+    watchTaskRoot: noop, noteNativeAddress: noop, displayed: { clearShown: noop },
+    panels: {
+      isContextOpen: () => false,
+      startWorktree: input => startConversationWorktree({
+        ...input, currentSession: () => state.current,
+        split: createSideToolOperations({ request: (...args) => context.cmd(...args) }).worktrees.split,
+      }),
+    }, uiStore: createUiStore(), historyWaitId: 0, openingDraft: null,
     draftRevision: 'initial', provisionalByMessage: new Map(), provisionalPresent: item => item,
     composerSelection: () => {
       const session = state.sessions.find(s => s.id === state.current);
@@ -118,7 +128,7 @@ export default async function (t) {
     browserEmbedded: false, repaintTasks: noop,
     cancelBackfill: noop, maybeLoadOlder: noop, hideOlder: noop, splitFirstPaint: () => null, paintedFloor: () => 0, requestAnimationFrame: noop, loadBranches: (id) => context.branches.load(id), retainThread: noop, holdReading: noop, t: (k, params) => params?.error ? `${k}: ${params.error}` : k, html: { t: k => k }, sys: noop, escText: x => x, NL: '\n',
     creatingSession: null, freshSessionId: null, draftTimer: null, draftSavedAt: 0, DRAFT_THROTTLE_MS: 400, settingsFailures: turnSettings.failures, syncSettingsHold: noop,
-    turnSettings, sessionListSync, nextSettingsFields, scheduleSessionPaint: noop, paintWorktreeLines: noop, shellComposer: { sync: noop },
+    turnSettings, sessionList: sessionListSync, sessionListSync, nextSettingsFields, scheduleSessionPaint: noop, paintWorktreeLines: noop, shellComposer: { sync: noop },
     settingsWrites: turnSettings.writes, modeWrites: new Map(),
     refreshWorktree: async () => {}, activeBackendId: () => 'fake',
     vocabRequests: createSessionStore({ cmd }).vocab, vocabCwd: () => '', vocabCache: () => '["fake","",""]',

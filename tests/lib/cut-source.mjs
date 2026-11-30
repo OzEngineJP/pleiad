@@ -55,6 +55,7 @@ export function openBridge(viewSource = readConversationView()) {
   const apply = cutFunction(viewSource, "apply").replaceAll("displayLoad", "state.displayLoad");   // 本物では実例の持ち物。ここでは state の同名の項目
   return `const mainView = (() => {
   let replaying = false, seq = 0;
+  const disposed = false;
   const loads = sessionLoads;
   const here = () => state.current;
   const isCurrent = (id, load) => state.current === id && state.displayLoad === load;

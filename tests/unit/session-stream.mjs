@@ -9,6 +9,7 @@ import { createSessionLoads } from "../../web/session-stream.mjs";
 import { createSessionStore } from "../../web/session-store.mjs";
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
+import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createCompletionNotifications } from '../../web/notifications.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
 import { serveFrom, serveHistory, syncRequest, joinReply, retainPlan, WINDOW_MESSAGES, WINDOW_BYTES } from '../../web/history-sync.mjs';
@@ -20,7 +21,7 @@ export const title = "途中で開いたセッションを履歴と受信イベ�
 
 export default async function (t) {
   const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
-  const functions = ["onEvent", "applyWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "canEditDraft", "beginHistoryWait", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
+  const functions = ["onEvent", "applyWaitingCards", "paintWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "canEditDraft", "beginHistoryWait", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
   const noop = () => {};
   const notices = [];
   const completionNotifications = createCompletionNotifications({ host: { plyDesktop: { notifyCompletion: notice => notices.push(notice) } }, openSession: noop });
@@ -55,7 +56,9 @@ export default async function (t) {
     // 見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     viewAddress: { note: noop },
     // 脇のスレッドの行の読み直し（channels.threads）。このテストの対象外
-    THREAD_INDEX_EVENTS: new Set(), loadThreadIndexSoon: noop,
+    threadIndex: { onEvent: noop }, noteNativeAddress: noop, watchTaskRoot: noop,
+    displayed: { clearShown: id => shownUpTo.delete(id), acknowledge: noop, onEvent: () => false },
+    panels: { refreshContext: noop, isContextOpen: () => false, isGitOpen: () => false, gitChanged: noop },
     paintContextStrip: noop, paintCompactions: noop,
     // 安全装置のモデルの切り替えの印（client.mjs の trackSwitch・restoreSwitched）。tests/unit/model-switch.mjs が見る。このテストの対象外
     trackSwitch: noop, restoreSwitched: noop,
@@ -70,8 +73,8 @@ export default async function (t) {
     displayedCompletions: new Map(), document: { visibilityState: "visible" },
     renderPermission: ev => renderedPermissions.push(ev),
     browserEntry: null, browserSettings: { chromeRepaint: noop },
-    waitingHost: 'host', waitingRevision: -1, waitingReady: false, waitingTrace: false, traceWaiting: noop,
-    settingCardsOpen: new Map(), openCards: { ids: () => [], prune: noop }, bg: { view: null },
+    waitingTrace: false, traceWaiting: noop,
+    settingCardsOpen: new Map(), bg: { view: null },
     syncWaitingStatus: () => false, syncStopAndResume: noop, controls: { fit: noop }, paintDelegateCards: noop,
     paintPendingPerms: id => { for (const ev of state.waitingCards.values()) if (ev.sessionId === id) context.renderPermission(ev); }, paintComputerWait: noop,
     // 描き終えた履歴の時点（閲覧状況の報告に載せ、通知の一覧の既読に使う。ADR 0347 第 3 段）
@@ -113,6 +116,16 @@ export default async function (t) {
     // createHistoryPane が主の会話から受ける値（clearThread が使う）
     toolCardMap: () => state.toolCards,
   });
+  const approvals = context.approvals = createHistoryApprovals({
+    canPrune: () => !loads.isPending(state.displayLoad),
+    onChange: ev => {
+      state.waitingCards = approvals.cards;
+      context.snapshot = ev;
+      vm.runInContext('paintWaitingCards(snapshot)', context);
+    },
+  });
+  approvals.connect('host');
+  context.openCards = approvals.open;
   context.loadHistory = createSessionStore({ cmd: context.cmd }).loadHistory;
   context.loadBranches = (id) => context.branches.load(id);   // client.mjs の const loadBranches（窓の先頭を添えて系譜を読む）
   bindLiveState(state, context);
@@ -120,7 +133,7 @@ export default async function (t) {
   const event = (text, streamSeq) => ({ type: "text.delta", sessionId: "target", text, streamSeq });
   const deliver = ev => { context.event = ev; vm.runInContext("onEvent(event)", context); };
   const waiting = (revision, cards, hostInstance = 'host') => {
-    context.snapshot = { hostInstance, revision, cards };
+    context.snapshot = { type: 'waitingCards', hostInstance, revision, cards };
     vm.runInContext('applyWaitingCards(snapshot)', context);
   };
   deliver(event("先頭", 1)); // Not viewing this session yet.
@@ -182,9 +195,9 @@ export default async function (t) {
   t.ok("分割再生の本文と到着した末尾を一度ずつ残し、最後に履歴を同期する", bodies[0]?.dataset.raw === many.map(e => e.text).join('') + 'tail' && syncs === beforeSync + 1 && state.loadingSession === null);
   t.ok('再生後に受信した承認を一度だけ描く', renderedPermissions.length === 1 && renderedPermissions[0].id === 'during-replay');
   const previousWaiting = state.waitingCards;
-  context.waitingReady = false;
+  approvals.disconnect();
   waiting(2, [...previousWaiting.values()]);
-  t.ok('同じホストに同じ番号で戻ったら回答を再開し、カードは描き直さない', context.waitingReady && state.waitingCards === previousWaiting && renderedPermissions.length === 1);
+  t.ok('同じホストに同じ番号で戻ったら回答を再開し、カードは描き直さない', approvals.ready && state.waitingCards === previousWaiting && renderedPermissions.length === 1);
   waiting(10, [], 'previous-host');
   t.ok('古いホストの番号が大きくても待ち一覧を替えない', state.waitingCards === previousWaiting);
   waiting(3, []);
