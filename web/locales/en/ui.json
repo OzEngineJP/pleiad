@@ -2935,6 +2935,23 @@
     "groupMore": "Actions for status \"{{status}}\""
   },
   "app": {
+    "frame": {
+      "navigation": "App navigation",
+      "pages": "Pages",
+      "account": "Account",
+      "emptyPages": "No pages yet",
+      "localAccount": "You are using Pleiad without a Plus connection.",
+      "searchSettings": "Search settings",
+      "profile": "Profile",
+      "consumption": "Usage and billing",
+      "billing": "Billing",
+      "organization": "Organization",
+      "connections": "Connections",
+      "application": "App",
+      "operator": "Operator administration",
+      "openOrganization": "Manage organization",
+      "openBilling": "Manage billing"
+    },
     "listSeparator": ", ",
     "notConnected": "Not connected",
     "backToChat": "Back to chat",
