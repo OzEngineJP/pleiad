@@ -10930,7 +10930,6 @@ function onHostMessage(m) {
       // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
       void plusSettings.reconnected().then(status => {
         if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
-        paintSideFoot();   // 起動のときの状態を、下端の丸と左の列（ページの出し入れ）へ反映する
       });
       paintSideFoot();
       // この PC の通知の設定。見ている会話を知らせ直す（つなぎ直した接続には、まだ印が無い）

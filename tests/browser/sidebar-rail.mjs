@@ -65,10 +65,43 @@ try {
     return { width, height, fill, stroke, backgroundColor };
   });
 
+  // つなぎの形: デスクトップ版（この画面）は、Plus のページへ届く道ができるまで、ログインしていてもページを出さない。
+  // 道ができたら（registerWorkspacePages が pagesReady を立てたら）true にして、ページを開く節も動かす。
+  const PAGES_REACHABLE = false;
+
   if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
 
+  if (!PAGES_REACHABLE) {
+    // ログインしていても、左の列にページが出ない。ページの住所で開いても会話へ戻る
+    await withPage(1280, {}, async page => {
+      const tabs = () => page.locator('#sideFace [role=tab]').evaluateAll(items => items.map(tab => tab.dataset.area));
+      const backToChats = () => page.waitForFunction(() => location.hash.startsWith('#pleiad/chats'));
+      const signedIn = email => page.waitForFunction(value => document.querySelector('#sidePlusName')?.textContent === value, email);
+      if (server.signedIn) await server.signOut(); // 比較用の画像を撮ったあと（captureComparisons がログインする）
+      assert.equal(await page.locator('#facePages').count(), 0);
+      assert.deepEqual(await tabs(), ['chats', 'channels', 'settings', 'account']);
+      await server.signIn();
+      await signedIn('user@example.com');
+      assert.equal(await page.locator('#facePages').count(), 0);
+      assert.deepEqual(await tabs(), ['chats', 'channels', 'settings', 'account']);
+      await page.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages`);
+      await backToChats();
+      assert.equal(await page.locator('#pagesList').count(), 0);
+      assert.equal(await selected(page), 'chats');
+      await page.evaluate(() => { location.hash = '#pleiad/pages'; });
+      await backToChats();
+      assert.equal(await page.locator('#pagesList').count(), 0);
+      assert.equal(await page.locator('#facePages').count(), 0);
+      await server.signOut();
+      await page.waitForFunction(() => document.querySelector('#sidePlusName')?.textContent !== 'user@example.com');
+      assert.equal(await page.locator('#facePages').count(), 0);
+      await server.signIn();
+      console.log('OK 1280: Pages stay out of the rail, signed in or out, until the screen can reach the Plus pages');
+    });
+  }
+
   // ログインしていない: 左の列にページが出ない。ページの住所で開いても会話へ戻る。ログインすると出る
-  await withPage(1280, {}, async page => {
+  if (PAGES_REACHABLE) await withPage(1280, {}, async page => {
     if (server.signedIn) { // 比較用の画像を撮ったあと（captureComparisons がログインする）
       await server.signOut();
       await page.locator('#facePages').waitFor({ state: 'detached' });
@@ -129,7 +162,7 @@ try {
     await chatTab.hover();
     const hoveredChatIcon = await railIconAppearance(chatTab);
     assert.notEqual(hoveredChatIcon.backgroundColor, idleChatIcon.backgroundColor);
-    for (const selector of ['#facePages', '#settings', '#sideAvatar']) {
+    for (const selector of PAGES_REACHABLE ? ['#facePages', '#settings', '#sideAvatar'] : ['#settings', '#sideAvatar']) {
       const tab = page.locator(selector);
       assert.deepEqual(await railIconAppearance(tab), idleChatIcon, selector);
       await tab.hover();
@@ -140,26 +173,36 @@ try {
     await page.locator('#faceChannels').focus();
     await page.keyboard.press('Tab');
     assert.notEqual(await focused(page), 'facePages');
-    await page.locator('#facePages').click();
-    await page.waitForURL(/#pleiad\/pages$/);
-    assert.deepEqual(await railIconAppearance(page.locator('#facePages')), activeChatIcon);
-    assert.equal(await page.locator('#pagesList').isVisible(), true);
-    assert.equal(await page.locator('#groups').isVisible(), false);
-    await page.goBack();
-    await page.locator('#faceChannels[aria-selected=true]').waitFor();
-    assert.equal(await selected(page), 'channels');
-    await page.goForward();
-    await page.locator('#facePages[aria-selected=true]').waitFor();
-    assert.equal(await selected(page), 'pages');
+    if (PAGES_REACHABLE) {
+      await page.locator('#facePages').click();
+      await page.waitForURL(/#pleiad\/pages$/);
+      assert.deepEqual(await railIconAppearance(page.locator('#facePages')), activeChatIcon);
+      assert.equal(await page.locator('#pagesList').isVisible(), true);
+      assert.equal(await page.locator('#groups').isVisible(), false);
+      await page.goBack();
+      await page.locator('#faceChannels[aria-selected=true]').waitFor();
+      assert.equal(await selected(page), 'channels');
+      await page.goForward();
+      await page.locator('#facePages[aria-selected=true]').waitFor();
+      assert.equal(await selected(page), 'pages');
 
-    await page.locator('#pagesList').getByRole('treeitem', { name: 'チーム / 計画', exact: true }).click();
-    await page.waitForFunction(id => location.hash === '#pleiad/pages/' + id, documentId);
-    const pageTitle = page.getByRole('textbox', { name: 'ページの題' });
-    await pageTitle.waitFor();
-    assert.equal(await pageTitle.inputValue(), 'チーム / 計画');
-    await page.goBack();
-    await page.locator('#appAreaBodies').getByRole('button', { name: '新規ページを追加' }).waitFor();
+      await page.locator('#pagesList').getByRole('treeitem', { name: 'チーム / 計画', exact: true }).click();
+      await page.waitForFunction(id => location.hash === '#pleiad/pages/' + id, documentId);
+      const pageTitle = page.getByRole('textbox', { name: 'ページの題' });
+      await pageTitle.waitFor();
+      assert.equal(await pageTitle.inputValue(), 'チーム / 計画');
+      await page.goBack();
+      await page.locator('#appAreaBodies').getByRole('button', { name: '新規ページを追加' }).waitFor();
+    } else {
+      await page.locator('#faceChannels').click();
+      await page.waitForURL(/#pleiad\/channels(?:\/|$)/);
+    }
 
+    // 起動のときのログインの状態は、画面の入口が frame.plus(status) を呼ぶまで枠へ届かない（⑥ I の配線）。
+    // それまでは Plus の知らせ（ログイン・ログアウト）が来たときだけ届くので、一度出し入れして届ける
+    await server.signOut();
+    await server.signIn();
+    await page.waitForFunction(() => document.querySelector('#sidePlusName')?.textContent === 'user@example.com');
     await page.locator('#settings').click();
     await page.locator('#setupPanel').waitFor();
     assert.deepEqual(await railIconAppearance(page.locator('#settings')), activeChatIcon);
@@ -180,7 +223,7 @@ try {
     await page.goBack();
     await page.locator('#setupPanel').waitFor();
     await page.keyboard.press('Escape');
-    assert.equal(await selected(page), 'pages');
+    assert.equal(await selected(page), PAGES_REACHABLE ? 'pages' : 'channels');
     await page.locator('#sideAvatar').click();
     await page.locator('#localAccountPanel').waitFor();
     assert.equal(await selected(page), 'account');
@@ -199,7 +242,7 @@ try {
     await page.keyboard.press('Control+b');
     await page.locator('#railRoutines').click();
     await page.waitForFunction(() => localStorage.getItem('agent-host-side-routines-open') === '1');
-    console.log('OK 1280: navigation, history, registered Pages, settings, notifications, search, routines');
+    console.log(`OK 1280: navigation, history, ${PAGES_REACHABLE ? 'registered Pages, ' : ''}settings, notifications, search, routines`);
   });
 
   await withPage(1280, { desktop: true }, async page => {
@@ -251,13 +294,17 @@ try {
     const bounds = await page.locator('#sidebar').boundingBox();
     assert.equal(bounds.x, 0);
     assert.ok(bounds.width < 360);
-    await page.locator('#facePages').click();
-    await page.locator('#pagesList').waitFor();
-    await drawer(page, true);
+    // ページの画面（登録した部品の一覧は引き出しの中）が無い間は、会話の頭の ≡ で出し入れを見る
+    const opener = PAGES_REACHABLE ? 'appAreaOpener' : 'openSidebar';
+    if (PAGES_REACHABLE) {
+      await page.locator('#facePages').click();
+      await page.locator('#pagesList').waitFor();
+      await drawer(page, true);
+    }
     await page.keyboard.press('Escape');
     await drawer(page, false);
-    assert.equal(await focused(page), 'appAreaOpener');
-    await openDrawer(page, 'appAreaOpener');
+    assert.equal(await focused(page), opener);
+    await openDrawer(page, opener);
     await drawer(page, true);
     await page.locator('#settings').click();
     await drawer(page, false);
@@ -268,8 +315,8 @@ try {
     await drawer(page, false);
     await page.locator('#appearancePanel').waitFor();
     await page.locator('#backToChat').click();
-    assert.equal(await selected(page), 'pages');
-    await openDrawer(page, 'appAreaOpener');
+    assert.equal(await selected(page), PAGES_REACHABLE ? 'pages' : 'chats');
+    await openDrawer(page, opener);
     await drawer(page, true);
     await page.locator('#sideVeil').click({ position: { x: 355, y: 200 } });
     await drawer(page, false);
@@ -279,13 +326,15 @@ try {
   const offline = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' });
   await offline.routeWebSocket('**/ws**', () => {});
   try {
-    await offline.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages`);
-    await offline.locator('#pagesList').waitFor({ timeout: 8000 });
+    const area = PAGES_REACHABLE ? 'pages' : 'channels';
+    const body = PAGES_REACHABLE ? '#pagesList' : '#faceChannels[aria-selected=true]';
+    await offline.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/${area}`);
+    await offline.locator(body).waitFor({ timeout: 8000 });
     await offline.locator('#sideAvatar').click({ timeout: 8000 });
     await offline.locator('#localAccountPanel').waitFor({ timeout: 8000 });
     await offline.goBack();
-    await offline.locator('#pagesList').waitFor({ timeout: 8000 });
-    console.log('OK offline: Pages, local account, browser history');
+    await offline.locator(body).waitFor({ timeout: 8000 });
+    console.log(`OK offline: ${PAGES_REACHABLE ? 'Pages' : 'Channels'}, local account, browser history`);
   } finally {
     await offline.close();
   }
@@ -300,8 +349,8 @@ try {
           if (width === 360) {
             await openDrawer(page);
             await drawer(page, true);
-            await page.locator('#facePages').click();
-            await page.locator('#pagesList').waitFor();
+            await page.locator(PAGES_REACHABLE ? '#facePages' : '#faceChannels').click();
+            await page.locator(PAGES_REACHABLE ? '#pagesList' : '#faceChannels[aria-selected=true]').waitFor({ state: PAGES_REACHABLE ? 'visible' : 'attached' });
           }
           await shot(page, `frame-${width}-${theme}`);
           await page.locator('#settings').click();

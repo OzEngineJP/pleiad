@@ -33,8 +33,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   let counts = {};
   // Plus の状態が最初に届くまでは「ログインしていない」と見分けがつかない。届いてからだけ、ページの画面を閉じる。
   // （ログアウト中は起動のときに状態の知らせが来ない。ログアウトの知らせを受けたあとから閉じられる。左の列は、知らせが来るまでは出さない）
+  // 画面からページへ届く道（pagesReady）がまだ無い間は、ログインしていてもページを出さない。
   let plusKnown = false;
-  const pagesClosed = () => plusKnown && !frame().plus.connected;
+  const pagesClosed = () => !frame().pagesReady || (plusKnown && !frame().plus.connected);
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);

@@ -9,6 +9,15 @@ import { chromium } from 'playwright-core';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
+// つなぎの形: デスクトップ版（この画面）は、Plus のページへ届く道ができるまで、ログインしていてもページを出さない。
+// ページの画面はその間開けないので、この試験は動かさない。道ができたら（registerWorkspacePages が pagesReady を立てたら）
+// true にして、偽の Plus を相手に動かし直す。
+const PAGES_REACHABLE = false;
+if (!PAGES_REACHABLE) {
+  console.log('SKIP workspace-app.mjs: the desktop screen keeps Pages hidden until it can reach the Plus pages');
+  process.exit(0);
+}
+
 
 const artifactDir = process.env.PLY_WORKSPACE_COMPARISON;
 const mockPath = process.env.PLY_WORKSPACE_MOCK;

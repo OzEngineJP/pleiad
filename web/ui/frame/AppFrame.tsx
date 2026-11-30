@@ -214,7 +214,7 @@ export function AppFrame(props: AppFrameProps) {
   const Body = area?.Body;
   const empty = t('app.frame.emptyPages');
   return <>
-    {createPortal(<Rail {...props} areas={areas.filter(item => !item.requiresPlus || props.plus.connected)} />, outlets.rail)}
+    {createPortal(<Rail {...props} areas={areas.filter(item => !item.requiresPlus || (props.plus.connected && (item.id !== 'pages' || props.pagesReady)))} />, outlets.rail)}
     {createPortal(<ListHeader {...props} label={label} />, outlets.header)}
     {createPortal(<SettingsNavigation {...props} />, outlets.settingsNav)}
     {createPortal((List || pageArea) && <section className="app-area-list" id={`${area?.id}List`} aria-label={label}>

@@ -13,7 +13,7 @@ function renderFrame(changes: Partial<AppFrameProps> = {}) {
     .map(name => [name, document.body.appendChild(document.createElement('div'))])) as FrameOutlets;
   const props: AppFrameProps = {
     outlets, route: { area: 'chats', path: [] }, areas: [], settings: [],
-    plus: { available: true, connected: false, email: '', operator: false }, listOpen: true, narrow: true,
+    plus: { available: true, connected: false, email: '', operator: false }, pagesReady: true, listOpen: true, narrow: true,
     translate: key => key, onNavigate: vi.fn(), onExternal: vi.fn(), onListChange: vi.fn(), ...changes,
   };
   const view = render(<AppFrame {...props} />);
@@ -30,6 +30,15 @@ test('the rail shows Pages only while signed in to Pleiad Plus', () => {
   expect(names()).toEqual(['chats', 'channels', 'pages', 'settings', 'account']);
   update({ plus: { ...signedIn, connected: false, email: '' } });
   expect(names()).toEqual(['chats', 'channels', 'settings', 'account']);
+});
+
+test('the rail keeps Pages out, even signed in, until this screen can reach the Plus pages', () => {
+  const { update } = renderFrame({ pagesReady: false });
+  const names = () => within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
+  update({ plus: signedIn });
+  expect(names()).toEqual(['chats', 'channels', 'settings', 'account']);
+  update({ plus: signedIn, pagesReady: true });
+  expect(names()).toEqual(['chats', 'channels', 'pages', 'settings', 'account']);
 });
 
 test('the rail uses one Tab stop and arrows move focus before activation', () => {

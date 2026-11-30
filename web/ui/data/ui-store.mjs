@@ -31,7 +31,7 @@ export function createUiStore() {
     browser: { hidden: true, label: '', title: '', expanded: false, count: 0, mark: '', shortcut: '' },
     frame: {
       route: { area: 'chats', path: [] }, areas: [], settings: [], narrow: false, listOpen: true,
-      plus: { available: false, connected: false, email: '', operator: false },
+      plus: { available: false, connected: false, email: '', operator: false }, pagesReady: false,
     },
   }));
 }

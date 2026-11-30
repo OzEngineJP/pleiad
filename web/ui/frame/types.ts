@@ -42,6 +42,8 @@ export interface FrameState {
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];
   plus: { available: boolean; connected: boolean; email: string; operator: boolean };
+  /** True once this screen has a way to reach the Plus pages. Until then Pages stay out of the rail, even when signed in. */
+  pagesReady: boolean;
   listOpen: boolean;
   narrow: boolean;
 }
