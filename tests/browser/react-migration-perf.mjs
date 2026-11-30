@@ -16,6 +16,7 @@ const { startRig, makeRoot, runScript, historyScript, writeScript } =
   await import(pathToFileURL(fixturePath).href);
 
 const viewport = { width: 1536, height: 900 };
+const checkOnly = process.argv[2] === '--check';
 const iterations = Number(process.env.PLEIAD_PERF_ITERATIONS ?? 30);
 assert(Number.isSafeInteger(iterations) && iterations > 0);
 const listSize = 6933;
@@ -41,7 +42,7 @@ try {
     [large, 'large fixture 299', 'openLarge'],
   ];
 
-  for (let iteration = -1; iteration < iterations; iteration++) {
+  for (let iteration = -1; iteration < (checkOnly ? 0 : iterations); iteration++) {
     const context = await rig.browser.newContext({ viewport, locale: 'en-US', reducedMotion: 'reduce' });
     try {
       const page = await context.newPage();
@@ -106,15 +107,17 @@ try {
         });
       });
 
-      await page.addInitScript(recordTrace => {
+      await page.addInitScript(({ recordTrace, checkOnly }) => {
         localStorage.setItem('agent-host-lang', 'en');
-        performance.setResourceTimingBufferSize(2000);
         window.perfTasks = [];
-        new PerformanceObserver(list => window.perfTasks.push(...list.getEntries().map(task => ({
-          start: task.startTime, duration: task.duration,
-        })))).observe({ type: 'longtask', buffered: true });
+        if (!checkOnly) {
+          performance.setResourceTimingBufferSize(2000);
+          new PerformanceObserver(list => window.perfTasks.push(...list.getEntries().map(task => ({
+            start: task.startTime, duration: task.duration,
+          })))).observe({ type: 'longtask', buffered: true });
+        }
         window.perfWatch = (operation, checks) => {
-          const start = operation === 'startup' ? 0 : performance.now();
+          const start = checkOnly || operation === 'startup' ? 0 : performance.now();
           const mark = (label, startTime) => {
             if (recordTrace) performance.mark(`perf:${operation}:${label}`, { startTime });
           };
@@ -127,12 +130,13 @@ try {
                 if (times[label] === undefined && node?.getClientRects().length &&
                     (!editable || (!node.readOnly && !node.disabled && !node.closest('[inert]'))) &&
                     (!content || node.textContent.includes(content))) {
-                  const at = performance.now();
+                  const at = checkOnly ? 0 : performance.now();
                   times[label] = at - start;
                   mark(label, at);
                 }
               }
               if (Object.keys(times).length !== Object.keys(checks).length) return requestAnimationFrame(frame);
+              if (checkOnly) return resolve();
               const end = performance.now();
               // Allow observer delivery of work overlapping the final frame.
               setTimeout(() => resolve({ times, tasks: window.perfTasks.filter(task =>
@@ -142,7 +146,7 @@ try {
           });
         };
         window.perfWatch('startup', { first: { selector: '#groups .row[data-session]' } });
-      }, recordTrace);
+      }, { recordTrace, checkOnly });
       const collect = async operation => {
         const result = await page.evaluate(() => Promise.race([
           window.perfResult,
@@ -161,7 +165,7 @@ try {
       // empty conversation. Measure later clicks from the prepared screen.
       await page.locator('#groups .row.sel[data-session]:not([data-session^="pending-"])').waitFor({ state: 'visible' });
       await settle('#groups', '#thread');
-      if (iteration === -1) {
+      if (iteration === -1 && !checkOnly) {
         // Size the startup graph once its background imports are also complete.
         await page.waitForLoadState('networkidle');
         initialPaths = await page.evaluate(() => [...new Set(performance.getEntriesByType('resource')
@@ -244,6 +248,26 @@ try {
       await context.close();
     }
   }
+  if (checkOnly) console.log('Display milestones passed in one browser context.');
+  else sizes = await collectSizes();
+} finally {
+  const chromium = rig.browser.version();
+  await rig.close();
+  if (!checkOnly) {
+    const summary = summarize(raw);
+    await mkdir(path.dirname(output), { recursive: true });
+    await writeFile(output, JSON.stringify({
+      commit: process.env.PLEIAD_PERF_COMMIT ?? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: target, encoding: 'utf8' }).trim(),
+      script: execFileSync('git', ['hash-object', fileURLToPath(import.meta.url)], { cwd: root, encoding: 'utf8' }).trim(),
+      fixture: execFileSync('git', ['hash-object', fixturePath], { cwd: root, encoding: 'utf8' }).trim(),
+      node: process.version, platform: process.platform, chromium,
+      viewport, iterations, listSize, historyDelay, sizes, raw, summary,
+    }, null, 2));
+    console.log(JSON.stringify(summary, null, 2));
+  }
+}
+
+async function collectSizes() {
   const base = new URL(rig.url);
   const fetchAsset = (name, headers) => {
     const url = new URL(name, base);
@@ -275,18 +299,5 @@ try {
   reuse.search = base.search;
   reuse.searchParams.set('have', key);
   assert.equal((await fetch(reuse)).status, 304);
-  sizes = { initialJs: js.reduce((total, size) => total + size, 0), staticGzip, staticBytes: bytes.length, initialPaths, key };
-} finally {
-  const chromium = rig.browser.version();
-  await rig.close();
-  const summary = summarize(raw);
-  await mkdir(path.dirname(output), { recursive: true });
-  await writeFile(output, JSON.stringify({
-    commit: process.env.PLEIAD_PERF_COMMIT ?? execFileSync('git', ['rev-parse', 'HEAD'], { cwd: target, encoding: 'utf8' }).trim(),
-    script: execFileSync('git', ['hash-object', fileURLToPath(import.meta.url)], { cwd: root, encoding: 'utf8' }).trim(),
-    fixture: execFileSync('git', ['hash-object', fixturePath], { cwd: root, encoding: 'utf8' }).trim(),
-    node: process.version, platform: process.platform, chromium,
-    viewport, iterations, listSize, historyDelay, sizes, raw, summary,
-  }, null, 2));
-  console.log(JSON.stringify(summary, null, 2));
+  return { initialJs: js.reduce((total, size) => total + size, 0), staticGzip, staticBytes: bytes.length, initialPaths, key };
 }
