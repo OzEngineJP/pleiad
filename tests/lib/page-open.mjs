@@ -5,7 +5,8 @@ export function pageOpenFixture(origin) {
   return async ({ sessionId, kind, path, hash, entry, tab }) => {
     const owner = `screen:${sessionId}/page:${tab ?? ''}`;
     const params = new URLSearchParams({ sessionId, kind, path:path ?? '', hash:hash ?? '', entry:entry ?? '', watchOwner:owner });
-    const url = kind === 'file' && path?.endsWith('/actual.md')
+    const url = kind === 'git' ? `${origin}/_pleiad/s/${encodeURIComponent(sessionId)}/git`
+      : kind === 'file' && path?.endsWith('/actual.md')
       ? `${origin}/_pleiad/s/${encodeURIComponent(sessionId)}/file?${new URLSearchParams({ path, watchOwner:owner })}`
       : `${origin}/fixture-page?${params}`;
     return {

@@ -1,8 +1,15 @@
 import { isComposingKey } from './keyboard.mjs';
 
+const foreground = new WeakMap();
+
 // The first outside gesture belongs to dismissal, including its later click.
 export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
-  outside = () => true, escape = null }) {
+  outside = () => true, escape = null, stacked = false }) {
+  const stack = foreground.get(doc) ?? [];
+  foreground.set(doc, stack);
+  const layer = { isOpen };
+  if (stacked) stack.push(layer);
+  const isFront = () => (stack.findLast(entry => entry.isOpen()) ?? layer) === layer;
   const target = () => typeof opener === 'function' ? opener() : opener;
   const finish = () => { close(); target()?.focus({ preventScroll: true }); };
   let swallowClick = false, disposed = false;
@@ -10,7 +17,7 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
   const pointer = e => {
     swallowClick = false;
     if (disposed) { detach(); return; }
-    if (!isOpen()) return;
+    if (!isOpen() || !isFront()) return;
     const path = e.composedPath?.() ?? [];
     const hit = node => node && (path.includes(node) || node.contains?.(e.target));
     const anchor = target();
@@ -24,7 +31,7 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
   };
   const up = e => { if (swallowClick) consume(e); };
   const key = e => {
-    if (!isOpen() || e.key !== 'Escape' || isComposingKey(e)) return;
+    if (!isOpen() || !isFront() || e.key !== 'Escape' || isComposingKey(e)) return;
     consume(e);
     if (!escape || escape(e) !== false) finish();
   };
@@ -38,7 +45,9 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
     doc.removeEventListener('pointerup', up, true);
   }
   return () => {
+    if (disposed) return;
     disposed = true;
+    if (stacked) stack.splice(stack.indexOf(layer), 1);
     if (!swallowClick) detach();
     doc.removeEventListener('keydown', key, true);
   };

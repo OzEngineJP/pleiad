@@ -1,0 +1,311 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
+import { FilePreviewPane } from '../../web/ui/side-tools/FilePreviewPane';
+import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
+import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
+import { GitChangeBox } from '../../web/ui/side-tools/GitChangeBox';
+import { GitCommitGraph } from '../../web/ui/side-tools/GitCommitGraph';
+import { GitBranch, GitTabs } from '../../web/ui/side-tools/GitPanelHeader';
+import { layoutGraph, WT_KEY } from '../../web/git-graph.mjs';
+import { refModel } from '../../web/git-panel.mjs';
+import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
+import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
+import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
+import { BrowserControlBadge } from '../../web/ui/side-tools/BrowserControlBadge';
+import { ChromeSurface } from '../../web/ui/side-tools/ChromeSurface';
+import { ContextAmount } from '../../web/ui/side-tools/ContextAmount';
+import { ContextPlace } from '../../web/ui/side-tools/ContextPlace';
+import { instructionAmount } from '../../web/instruction-amount.mjs';
+import { createFileTreePresentation } from '../../web/ui/entry';
+
+vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
+afterEach(cleanup);
+
+test('shared side panel actions still work when the panel changes mode', () => {
+  const close = vi.fn(), reload = vi.fn(), view = vi.fn();
+  const noop = () => {};
+  const { container } = render(<FilePreviewPane translate={key => key} actions={{
+    toggleTree: noop, more: noop, widen: noop, close, view, location: noop, reload,
+    copyPath: noop, locate: noop, collapse: noop, reveal: noop, use: noop,
+  }} />);
+  const closeButton = container.querySelector('[data-file-control="close"]')!;
+  const reloadButton = container.querySelector('[data-file-control="reload"]')!;
+  const headerActions = container.querySelector('.file-preview-actions')!;
+  const toolbarActions = container.querySelector('.file-preview-tools')!;
+  headerActions.replaceChildren(closeButton);
+  toolbarActions.replaceChildren(reloadButton);
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.close' }));
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.reload' }));
+  toolbarActions.replaceChildren();
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.original' }));
+  expect(close).toHaveBeenCalledOnce();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(view).toHaveBeenCalledWith(true);
+  expect(screen.queryByRole('button', { name: 'filePreview.reload' })).toBeNull();
+});
+
+test('Git change rows keep paths and commit metadata as text and preserve the row key', () => {
+  const text = '"><img src=x>.js';
+  const { container } = render(<GitChangeBox tree message="" translate={key => key}
+    commit={{ author: text, date: '2026-11-30', fullDate: '2026-11-30', relative: 'today', short: 'abcd', parents: '', here: false }}
+    items={[{ kind: 'folder', id: 'a', label: 'src', level: 0, open: true, children: [
+      { kind: 'file', level: 1, showDirectory: false, file: { name: text, label: text, key: 'group:0', type: 'JS', directory: 'src', state: 'M', stateTitle: 'modified', added: 1, removed: 0 } },
+    ] }]} />);
+  expect(container.querySelector('img')).toBeNull();
+  const row = screen.getByRole('treeitem', { name: text });
+  expect(row.textContent).toContain(text);
+  expect(row.getAttribute('aria-level')).toBe('2');
+  expect(row.getAttribute('data-key')).toBe('group:0');
+});
+
+test('Git commit graph draws the working tree and displays ref names as text', () => {
+  const hostile = '\"><img src=x>';
+  const layout = layoutGraph([{ hash: 'head', parents: [] }], { withWorktree: true, headHash: 'head' });
+  const { container } = render(<GitCommitGraph layout={layout} opened={WT_KEY} clean={false} failed={false} loading={false} loadMore={null}
+    rows={[{ key: WT_KEY, subject: 'Working tree', label: 'One change', count: 1 },
+      { key: 'head', subject: hostile, label: hostile, head: true, refs: [refModel({ kind: 'head', name: hostile })] }]}
+    translate={key => key} />);
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('.headc .rn')?.textContent).toBe(hostile);
+  expect(container.querySelector('.wt .e')?.getAttribute('stroke-dasharray')).toBe('3 3');
+  expect(screen.getByRole('button', { name: 'One change' }).getAttribute('aria-expanded')).toBe('true');
+  expect(container.querySelector('#ins-1')?.hasAttribute('inert')).toBe(true);
+});
+
+test('Git panel tabs preserve their button and focus as change counts arrive', () => {
+  const hostile = '"><img src=x>';
+  const { container, rerender } = render(<GitBranch label={hostile} git linked="Worktree"
+    counts={[{ text: '↑2', title: hostile }]} />);
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('.bn span')?.textContent).toBe(hostile);
+  expect(container.querySelector('.meta [title]')?.getAttribute('title')).toBe(hostile);
+  const tabs = [{ id: 'changes' as const, label: 'Graph', name: 'Graph' },
+    { id: 'worktrees' as const, label: 'Worktree', name: 'Worktree' }];
+  rerender(<GitTabs selected="changes" tabs={tabs} />);
+  const graph = screen.getByRole('tab', { name: 'Graph' });
+  graph.focus();
+  rerender(<GitTabs selected="changes" tabs={[{ ...tabs[0], name: 'Graph, 2 changes' }, tabs[1]]} />);
+  expect(screen.getByRole('tab', { name: 'Graph, 2 changes' })).toBe(graph);
+  expect(document.activeElement).toBe(graph);
+});
+
+test('the context budget measures the user instructions and the details show the Pleiad portion', () => {
+  const parts = [{ id: 'browser', tokens: 1000 }];
+  const amount = instructionAmount({ rows: [{ scope: 'user', tokens: 200 }], parts, budget: 400 });
+  const retry = vi.fn();
+  const { container } = render(<ContextAmount amount={amount} estimated unknown={false} status={{ text: 'Try again', retry }}
+    parts={parts} expanded onExpand={() => {}} translate={key => key} number={String} />);
+  expect((container.querySelector('.scx-limit') as HTMLElement).style.left).toBe('33.33%');
+  expect(container.querySelector('.scx-over')).toBeNull();
+  expect(screen.getByText('sessionContext.amount.part.browser')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.state.retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+test('the context opens the settings for the visible conversation folder even after a failed refresh', () => {
+  const openSettings = vi.fn(), retry = vi.fn();
+  const cwd = '/workspace/folder';
+  const { container } = render(<ContextPlace cwd={cwd} summary={{ text: 'Two changes', changed: true }}
+    status={{ text: 'Could not read settings', error: true, retry }} openSettings={openSettings} translate={key => key} />);
+  expect(container.querySelector('code')?.textContent).toBe(cwd);
+  expect(container.querySelector('.s.chg')?.textContent).toBe('Two changes');
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.place.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.state.retry' }));
+  expect(openSettings).toHaveBeenCalledWith(cwd);
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+test('context findings retain their results on refresh and open the matching line', () => {
+  const onOpen = vi.fn();
+  const request = vi.fn();
+  const retry = vi.fn();
+  const { container } = render(<ContextAmount amount={instructionAmount({ rows: [], parts: [], budget: 400 })}
+    estimated={false} unknown={false} status={null} parts={[]} expanded={false} onExpand={() => {}} translate={key => key} number={String}
+    findings={{ known: true, count: 1, more: 0, status: { text: 'Offline', error: true, retry }, duplicates: [], expanded: true, onExpand: () => {}, onOpen,
+      missing: [{ path: '/instructions.md', displayPath: '/instructions.md', label: 'Open instructions on line 8', scope: 'Folder', line: 8, target: 'missing.txt', hint: 'Missing file' }] }}
+    review={{ urged: true, disabled: true, error: 'Request failed', request }} />);
+  expect(container.querySelector('details.scx-issues')?.hasAttribute('open')).toBe(true);
+  expect(screen.getByText('missing.txt')).toBeTruthy();
+  const open = screen.getByRole('button', { name: 'Open instructions on line 8' });
+  fireEvent.click(open);
+  expect(onOpen).toHaveBeenCalledWith('/instructions.md', 8, open);
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.state.retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+  expect(screen.getByRole('alert').textContent).toBe('Request failed');
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.review.ask' }));
+  expect(request).not.toHaveBeenCalled();
+});
+
+test('a file tree menu click does not activate the native tree row', () => {
+  const row = document.createElement('div');
+  const onMenu = vi.fn();
+  const onSelect = vi.fn();
+  row.onclick = onSelect;
+  const present = createFileTreePresentation();
+  present([{ row, key: '/a.txt', props: { name: 'a.txt', directory: false, menuLabel: 'File actions', browser: true, onMenu } }]);
+  fireEvent.click(row.querySelector('button')!);
+  expect(onMenu).toHaveBeenCalledWith(0, 0);
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(row.querySelector('.nm')!);
+  expect(onSelect).toHaveBeenCalledOnce();
+  present([]);
+});
+
+test('keeps the browser control button while switching between takeover and return', () => {
+  const onPress = vi.fn();
+  const props = { ai: true, label: 'AI is operating Chrome', action: 'Take over', busy: true, nudged: true, runPath: 'M 7 2', onPress };
+  const view = render(<BrowserControlBadge {...props} />);
+  const button = screen.getByRole('button', { name: 'Take over' });
+  fireEvent.click(button);
+  expect(onPress).not.toHaveBeenCalled();
+  expect(button.classList.contains('nudge')).toBe(true);
+  view.rerender(<BrowserControlBadge {...props} ai={false} action="Return to AI" busy={false} nudged={false} />);
+  expect(screen.getByRole('button', { name: 'Return to AI' })).toBe(button);
+  expect(button.classList.contains('nudge')).toBe(false);
+  fireEvent.click(button);
+  expect(onPress).toHaveBeenCalledOnce();
+});
+
+test('changing browser state keeps the current frame and embedded page mounted', () => {
+  const props = { translate: (key: string) => key, onOperate: vi.fn(async () => {}) };
+  const view = render(<ChromeSurface {...props} suspended canOperateHere loading />);
+  const surface = screen.getByRole('img');
+  const frame = surface.querySelector('.cp-frame');
+  frame?.setAttribute('src', 'data:image/png;base64,AQ==');
+  const page = document.createElement('iframe');
+  surface.append(page);
+  fireEvent.click(screen.getByRole('button', { name: 'browser.chromeWindow.operateHere' }));
+  expect(props.onOperate).toHaveBeenCalledOnce();
+  expect(view.container.querySelector('.cp-skeleton')?.hasAttribute('hidden')).toBe(false);
+
+  view.rerender(<ChromeSurface {...props} localPage noWindow />);
+  expect(surface.hasAttribute('role')).toBe(false);
+  expect(surface.hasAttribute('hidden')).toBe(false);
+  expect(surface.querySelector('.cp-frame')).toBe(frame);
+  expect(frame?.getAttribute('src')).toBe('data:image/png;base64,AQ==');
+  expect(page.parentElement).toBe(surface);
+  expect(view.container.querySelector('.cp-skeleton')?.hasAttribute('hidden')).toBe(true);
+});
+
+test('opens directory entries through the caller and keeps a source line selected', () => {
+  const onOpen = vi.fn();
+  const onMenu = vi.fn();
+  const view = render(<FilePreviewContent file={{ kind: 'directory', name: 'src', path: '/src', items: [
+    { kind: 'file', name: 'index.js', path: '/src/index.js', size: 3 },
+  ] }} onOpen={onOpen} onMenu={onMenu} />);
+  const entry = screen.getByRole('button', { name: /index.js/ });
+  fireEvent.click(entry);
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ path: '/src/index.js' }), expect.any(HTMLElement));
+  fireEvent.contextMenu(entry, { clientX: 15, clientY: 20 });
+  expect(onMenu).toHaveBeenCalledWith(expect.objectContaining({ path: '/src/index.js' }), 15, 20, entry);
+  view.rerender(<FilePreviewContent file={{ kind: 'text', name: 'index.js', path: '/src/index.js', text: 'one\ntwo' }} line={2} />);
+  expect(view.container.querySelector('.file-preview-line.on')?.textContent).toBe('2two');
+});
+
+test('zooms an image and resets the zoom on another image', () => {
+  const file = { kind: 'image', name: 'a.png', path: '/a.png', mime: 'image/png', data: '' };
+  const view = render(<FilePreviewContent file={file} />);
+  fireEvent.click(screen.getByText('＋'));
+  expect(screen.getByText('125%')).toBeTruthy();
+  view.rerender(<FilePreviewContent file={{ ...file, name: 'b.png', path: '/b.png' }} />);
+  expect(screen.getByText('100%')).toBeTruthy();
+});
+
+test('PDF page and zoom controls preserve the drawing canvas while text arrives', () => {
+  const canvasRef = vi.fn();
+  const onPage = vi.fn();
+  const onZoom = vi.fn();
+  const props = { page: 1, pages: 2, name: 'report.pdf', translate: (key: string) => key, canvasRef, onPage, onZoom };
+  const view = render(<PdfPreview {...props} />);
+  const canvas = screen.getByRole('img');
+  expect(canvasRef).toHaveBeenCalledWith(canvas);
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.pdf.prev' }));
+  expect(onPage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.pdf.next' }));
+  expect(onPage).toHaveBeenCalledWith(1);
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.pdf.zoomIn' }));
+  expect(onZoom).toHaveBeenCalledWith(0.25);
+  view.rerender(<PdfPreview {...props} text="Text on the first page" />);
+  expect(screen.getByRole('img')).toBe(canvas);
+  expect(screen.getByText('Text on the first page')).toBeTruthy();
+});
+
+test('opens hidden Git lines and reports a failed diff', () => {
+  const diff = { after: ['context', 'new'], hunks: [
+    { oldStart: 2, newStart: 2, oldCount: 1, newCount: 1, lines: [{ t: '-', s: 'old' }, { t: '+', s: 'new' }] },
+  ] };
+  const view = render(<GitDiffContent diff={diff} />);
+  fireEvent.click(screen.getByRole('button'));
+  expect(screen.getByText('context')).toBeTruthy();
+  view.rerender(<GitDiffContent diff={diff} failed />);
+  expect(screen.queryByText('new')).toBeNull();
+  expect(screen.getByRole('alert')).toBeTruthy();
+});
+
+test('the Git toolbar keeps navigation and fixed wrapping consistent with the active view', () => {
+  const onAction = vi.fn();
+  const props = { file: { name: 'a.js', directory: 'src', type: 'JS', state: 'M', stateTitle: 'Modified', added: 1, removed: 0 },
+    index: 0, total: 2, currentChange: -1, narrow: false, wide: true, onAction };
+  const view = render(<GitDiffView {...props} mode="side" wrap />);
+  fireEvent.click(screen.getByRole('button', { name: 'git.prevFile' }));
+  fireEvent.click(screen.getByRole('button', { name: 'git.wrap' }));
+  expect(onAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'git.nextFile' }));
+  expect(onAction).toHaveBeenLastCalledWith('nf');
+  view.rerender(<GitDiffView {...props} mode="inline" />);
+  fireEvent.click(screen.getByRole('button', { name: 'git.wrap' }));
+  expect(onAction).toHaveBeenLastCalledWith('wrap');
+});
+
+test('the worktree list preserves its row while a keep operation reports success or failure', () => {
+  const onToggle = vi.fn();
+  const keep = vi.fn(async () => {});
+  const props = { failed: false, partial: false, onToggle, translate: (key: string) => key };
+  const row = { path: '/work/repo/task', shortPath: 'repo/task', branch: 'task', badge: '', badgeClass: '', summary: '', date: '', open: false };
+  const view = render(<WorktreeList {...props} rows={[row]} />);
+  const button = screen.getByRole('button', { name: /task/ });
+  fireEvent.click(button);
+  expect(onToggle).toHaveBeenCalledWith(row.path);
+  view.rerender(<WorktreeList {...props} rows={[{ ...row, open: true, actions: { kind: 'ready', message: '', busy: false, keep } }]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'worktree.left.keep' }));
+  expect(keep).toHaveBeenCalledOnce();
+  view.rerender(<WorktreeList {...props} rows={[{ ...row, open: true, actions: { kind: 'ready', message: 'Keep rejected', busy: false, keep } }]} />);
+  expect(screen.getByRole('alert').textContent).toBe('Keep rejected');
+  view.rerender(<WorktreeList {...props} rows={[{ ...row, open: true, actions: { kind: 'kept', message: 'Kept', busy: false } }]} />);
+  expect(screen.getByRole('status').textContent).toBe('Kept');
+  expect(screen.getByRole('button', { name: /task/ })).toBe(button);
+});
+
+test('the enlarged image exposes the existing file actions', async () => {
+  const { showModal, close } = HTMLDialogElement.prototype;
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const callbacks = { onClose: vi.fn(), copyPath: vi.fn(), openPreview: vi.fn(), reveal: vi.fn(), openDefault: vi.fn(), download: vi.fn() };
+  try {
+    const view = render(<ImageLightbox src="data:image/png;base64," caption="figure.png" path="/work/figure.png"
+      translate={key => key} defaultAppAllowed={async () => true} {...callbacks} />);
+    const dialog = screen.getByRole('dialog', { name: 'figure.png' });
+    expect(screen.getByRole('img', { name: 'figure.png' })).toBeTruthy();
+    const copy = screen.getByRole('button', { name: 'files.menu.copyPath' });
+    fireEvent.click(copy);
+    expect(callbacks.copyPath).toHaveBeenCalledWith(copy);
+    fireEvent.click(screen.getByRole('button', { name: 'files.menu.revealFile' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'files.menu.openDefault' }));
+    fireEvent.click(screen.getByRole('button', { name: 'files.menu.save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'files.menu.openInPreview' }));
+    expect(callbacks.reveal).toHaveBeenCalledOnce();
+    expect(callbacks.openDefault).toHaveBeenCalledOnce();
+    expect(callbacks.download).toHaveBeenCalledOnce();
+    expect(callbacks.openPreview).toHaveBeenCalledOnce();
+    expect(callbacks.onClose).toHaveBeenCalledOnce();
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(callbacks.onClose).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    cleanup();
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = close;
+  }
+});

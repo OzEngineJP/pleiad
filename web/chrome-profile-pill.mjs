@@ -14,7 +14,7 @@ const CHEV_ICON_SVG = '<svg class="i chev cp-profile-chev" viewBox="0 0 24 24" a
  * プロフィール選択の pill とメニューを管理する。
  * @param {object} options
  * @param {HTMLElement} options.slot 差し込み口（.cp-profile-slot）
- * @param {(command: string, args: object) => Promise<any>} options.cmd WS 通信
+ * @param {(command: string, args: object) => Promise<any>} options.operations プロフィールの操作
  * @param {(x: number, y: number, items: any[], title: string, opts?: object) => void} options.showMenu コンテキストメニュー表示
  * @param {() => string | null} options.getSessionId 今の会話の id
  * @param {() => object} [options.getPrefs] 設定
@@ -26,7 +26,7 @@ const CHEV_ICON_SVG = '<svg class="i chev cp-profile-chev" viewBox="0 0 24 24" a
  */
 export function setupChromeProfilePill({
   slot,
-  cmd,
+  operations,
   showMenu,
   getSessionId,
   getPrefs = () => ({}),
@@ -118,10 +118,7 @@ export function setupChromeProfilePill({
             const id = getSessionId?.();
             if (!id) return;
             try {
-              const res = await cmd('invoke', {
-                op: 'browser.useProfile',
-                args: { sessionId: id, browser: ref.browser, profile: ref.dir },
-              });
+              const res = await operations.useProfile({ sessionId: id, browser: ref.browser, profile: ref.dir });
               if (res && res.dir) {
                 current = { browser: res.browser, dir: res.dir };
               } else {
@@ -192,7 +189,7 @@ export function setupChromeProfilePill({
 
     loading = true;
     try {
-      const res = await cmd('invoke', { op: 'browser.listProfiles', args: { sessionId: id } });
+      const res = await operations.listProfiles({ sessionId: id });
       if (seq !== loadSeq) return;
       if (!res || !Array.isArray(res.profiles)) {
         hide();

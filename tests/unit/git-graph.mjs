@@ -1,5 +1,5 @@
 // git パネルのグラフ（web/git-graph.mjs）: レーンの割り当て（合流・分岐・作業ツリーの行）と、範囲の帯に入るコミットの判定。
-import { lanesBelow, laneX, layoutGraph, rangeNodes, rowSvg, WT_KEY } from '../../web/git-graph.mjs';
+import { lanesBelow, laneX, layoutGraph, rangeNodes, rowGeometry, WT_KEY } from '../../web/git-graph.mjs';
 
 export const name = 'git-graph';
 export const title = 'git のグラフ: レーン・合流・分岐・作業ツリーの行・範囲の帯';
@@ -24,7 +24,7 @@ export default async function (t) {
   // 作業ツリーの行
   const wt = layoutGraph([c('h', 'p'), c('p')], { withWorktree: true, headHash: 'h' });
   t.ok('作業ツリーの行は先頭で、HEAD へ点線の辺', wt.rows[0].wt === true && wt.rows[0].key === WT_KEY && wt.edges[0].dash === true && wt.edges[0].a === 0 && wt.edges[0].b === 1);
-  t.ok('SVG は作業ツリーの点を wt、HEAD の点を head にする', rowSvg(wt, 0).includes('class="n wt') && rowSvg(wt, 1).includes('class="n head'));
+  t.ok('SVG は作業ツリーの点を wt、HEAD の点を head にする', rowGeometry(wt, 0).nodeClass.includes('n wt') && rowGeometry(wt, 1).nodeClass.includes('n head'));
 
   // 作業ツリーの行が無く、HEAD より新しい別のブランチがある: HEAD の筋がレーン 0（青）のまま
   const newer = layoutGraph([c('x', 'h'), c('h', 'p'), c('p')], { headHash: 'h' });

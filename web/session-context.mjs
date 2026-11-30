@@ -15,7 +15,6 @@
 //   - Hooks（ADR 0045）: この場所で見つかった定義は「登録あり · 読み込み未確認」まで（有効・実行済みにしない）。
 //     発火の記録は受け取った事実だけ（Claude の hook_started / hook_response）。受け取れない接続は「観測できません」
 import { el } from './dom.mjs';
-import { lineDiff, diffView } from './line-diff.mjs';
 import { t, fmt } from './i18n.mjs';
 import { runMark } from './arc.mjs';
 import { renderMarkdown } from './render.mjs';
@@ -98,7 +97,7 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ cmd, preview, session, info, refreshInfo, openSettings, labelOf, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -106,9 +105,13 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
   let plyOpen = false;          // 指示の量の面の「Pleiad が足す分」を開いているか
   const findingsCache = new Map(); // 会話|場所|エージェント -> contextFindings の結果（結果と取得状態）。パネルを開くたびに計算し直す
   let issuesOpen = true;        // 「気になる所」を開いているか（最初は開く）
-  let reviewing = false, reviewError = ''; // 「見直しを頼む」で会話を作っている途中か（二度押しで 2 つ作らない）・作れなかった理由
+  let reviewing = null, reviewError = ''; // 「見直しを頼む」で会話を作っている途中か（二度押しで 2 つ作らない）・作れなかった理由
   let diff = null, diffOpen = false, busy = false, notice = '';
+  let diffPending = null, refreshPending = null;
   let refreshLoadingVisible = false;
+  let changesContent = null;
+  let amountContent = null;
+  let placeContent = null;
   const removedPending = new Map();
   let chip = null;
   // 作業場所の設定（contextSettings。Skills の定義の選択に使う）と、保存したフォルダーの一覧（contextScopes。面の一言に使う）。placeBusy は保存の途中か
@@ -133,14 +136,14 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
   const here = () => place.view?.places?.find(p => p.current) ?? null;
 
   // 結果と取得状態を別々に保つ。再取得や失敗でも、前回届いた部分を空にしない。
-  function readPart(cache, key, command, args) {
+  function readPart(cache, key, read, args) {
     let part = cache.get(key);
     if (!part) cache.clear(); // 開いている対象の前回結果だけを保つ。
     if (!part || (part.stale && !part.pending)) {
       part = { value: part?.value ?? null, pending: true, error: false };
       cache.set(key, part);
       const current = part;
-      cmd(command, args).then(value => {
+      read(args).then(value => {
         if (cache.get(key) !== current) return;
         Object.assign(current, { value, pending: false }); refresh();
       }).catch(() => {
@@ -165,10 +168,30 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
 
   // ---------------------------------------------------------------- 描画
   let shownFor = null;
+  function disposeChanges() {
+    changesContent?.view.dispose();
+    changesContent = null;
+  }
+  function disposeAmount() {
+    amountContent?.view.dispose();
+    amountContent = null;
+  }
+  function disposePlace() {
+    placeContent?.view.dispose();
+    placeContent = null;
+  }
   function render() {
     // 別の会話へ移った。前の会話の差分・ログインの途中経過は持ち越さない
-    if (session()?.id !== shownFor) { shownFor = session()?.id ?? null; diff = null; diffOpen = false; notice = ''; reviewError = ''; logins.clear(); removedPending.clear(); choiceOpen.clear(); }
+    if (session()?.id !== shownFor) {
+      disposeChanges();
+      shownFor = session()?.id ?? null;
+      diff = null; diffOpen = false; notice = ''; reviewing = null; reviewError = ''; busy = false; refreshLoadingVisible = false;
+      diffPending = null; refreshPending = null;
+      logins.clear(); removedPending.clear(); choiceOpen.clear();
+    }
     const data = info();
+    if (!data?.report || !data.changed?.differs) disposeChanges();
+    if (!data?.report) { disposeAmount(); disposePlace(); }
     const box = el('div', 'scx');
     if (data?.pending || data?.error) box.append(stateLine(t(data.pending
       ? (data.report ? 'sessionContext.state.refreshing' : 'sessionContext.state.loading') : 'sessionContext.state.error'),
@@ -181,7 +204,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     }
     const report = data.report;
     loadPlace(cwdOf(data));
-    readPart(backendCache, 'backends', 'backends', {});
+    readPart(backendCache, 'backends', operations.backends, {});
     box.append(placeFace(data));
     box.append(amountFace(data));
     if (data.changed?.differs) box.append(changedNotice(data));
@@ -240,14 +263,18 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
   function nativeFound(data) {
     const where = cwdOf(data), agent = session()?.backend ?? '';
     const key = `${where}|${agent}`;
-    return readPart(nativeCache, key, 'nativeInstructions', { cwd: where, backend: agent });
+    return readPart(nativeCache, key, operations.nativeInstructions, { cwd: where, backend: agent });
+  }
+  function nativeStatusInfo(part) {
+    if (part.error) return { text: t('sessionContext.state.nativeError'), error: true, retry: () => retryPart(part) };
+    if (part.pending) return { text: t(part.value ? 'sessionContext.state.nativeRefreshing' : 'sessionContext.amount.reading', { agent: backendLabel() }), pending: true };
+    if (!Array.isArray(part.value?.entries)) return { text: t('sessionContext.amount.unknown', { agent: backendLabel() }) };
+    if (!part.value.entries.length) return { text: t('sessionContext.amount.nativeNone', { agent: backendLabel() }) };
+    return null;
   }
   function nativeStatus(part) {
-    if (part.error) return stateLine(t('sessionContext.state.nativeError'), { error: true, retry: () => retryPart(part) });
-    if (part.pending) return stateLine(t(part.value ? 'sessionContext.state.nativeRefreshing' : 'sessionContext.amount.reading', { agent: backendLabel() }), { pending: true });
-    if (!Array.isArray(part.value?.entries)) return stateLine(t('sessionContext.amount.unknown', { agent: backendLabel() }));
-    if (!part.value.entries.length) return stateLine(t('sessionContext.amount.nativeNone', { agent: backendLabel() }));
-    return null;
+    const status = nativeStatusInfo(part);
+    return status ? stateLine(status.text, status) : null;
   }
 
   function amountFace(data) {
@@ -258,106 +285,43 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const rows = managedHere ? data.report.entries.filter(e => e.kind === 'instruction' && (e.status === 'supplied' || e.status === 'native')) : native?.value?.entries ?? [];
     const parts = data.plyParts ?? null;
     const a = instructionAmount({ rows, parts: parts ?? [], budget: budget() });
-    const n = v => fmt.number(v);
     const k = el('section', 'scx-kind scx-amount');
-    const h = el('h4', null, t('sessionContext.amount.title'));
-    h.id = 'scxAmountTitle';
-    k.setAttribute('aria-labelledby', h.id);
-    const head = el('div', 'cx-khead');
-    head.append(h);
-    if (estimated) { const est = el('span', 'scx-est', t('sessionContext.amount.estimated')); est.title = t('sessionContext.amount.estimatedNote'); head.append(est); }
-    head.append(el('span', 'scx-total', about(a.total)));
-    k.append(head);
-    if (!managedHere) {
-      const status = nativeStatus(native);
-      if (status) k.append(status);
-      else if (estimated) k.append(el('p', 'cx-sub', t('sessionContext.amount.estimatedNote')));
-    }
-
-    // 積み上げの棒。全長は合計か目安の大きい方。目安の線は自分で書いた分にだけ当てる（左端から測る）
-    const pct = v => `${(a.scale ? v / a.scale * 100 : 0).toFixed(2)}%`;
-    const meter = el('div', 'scx-meter');
-    meter.setAttribute('role', 'img');
-    meter.setAttribute('aria-label', t('sessionContext.amount.aria', { total: n(a.total), user: n(a.user), dir: n(a.dir), ply: n(a.ply), own: n(a.own), budget: n(a.budget) }));
-    if (a.own) {
-      const own = el('div', 'scx-own');
-      own.style.width = `calc(${pct(a.own)} - 1px)`;
-      own.append(el('span', null, t('sessionContext.amount.own', { n: n(a.own) })));
-      meter.append(own);
-    }
-    const bar = el('div', 'scx-bar');
-    for (const [side, v] of [['user', a.user], ['dir', a.dir], ['ply', a.ply]]) {
-      if (!v) continue;
-      const seg = el('span', `scx-seg sw-${side}`);
-      seg.style.flexBasis = pct(v);
-      bar.append(seg);
-    }
-    const at = a.scale ? a.budget / a.scale * 100 : 100;
-    const limit = el('span', 'scx-limit' + (at > 80 ? ' end' : ''));
-    limit.style.left = `${at.toFixed(2)}%`;
-    limit.append(el('b', null, t('sessionContext.amount.budget', { n: n(a.budget) })));
-    bar.append(limit);
-    meter.append(bar);
-    k.append(meter);
-
-    // 凡例。色だけに頼らず、印と数字を並べる。Pleiad が足す分は開くと内訳（見せるだけ）
-    const legend = el('ul', 'scx-legend');
-    const li = (tag, side, label, value) => {
-      const row = el(tag, 'scx-li');
-      const sw = el('span', `sw sw-${side}`); sw.setAttribute('aria-hidden', 'true');
-      row.append(sw, el('span', 'n', label), el('span', 'v', value));
-      return row;
-    };
-    const ownValue = v => unknown ? '—' : about(v);
-    for (const [side, v] of [['user', a.user], ['dir', a.dir]]) { const r = el('li'); r.append(li('span', side, t(`sessionContext.group.${side}`), ownValue(v))); legend.append(r); }
-    const plyRow = el('li');
-    if (!parts) plyRow.append(li('span', 'ply', t('sessionContext.amount.ply'), t('sessionContext.amount.plyPending')));
-    else {
-      const d = el('details', 'scx-ply');
-      d.open = plyOpen;
-      d.addEventListener('toggle', () => { plyOpen = d.open; });
-      const list = el('ul', 'scx-plylist');
-      list.setAttribute('aria-label', t('sessionContext.amount.plyAria'));
-      for (const p of parts) { const r = el('li'); r.append(el('span', null, t(`sessionContext.amount.part.${p.id}`)), el('span', null, about(p.tokens))); list.append(r); }
-      list.append(el('li', 'cx-sub', t('sessionContext.amount.plyNote')));
-      d.append(li('summary', 'ply', t('sessionContext.amount.ply'), about(a.ply)), list);
-      plyRow.append(d);
-    }
-    legend.append(plyRow);
-    k.append(legend);
-
-    // 目安を超えた。何倍かを 1 行で知らせるだけで、会話は止めない
-    if (a.ratio) {
-      const over = el('p', 'scx-over');
-      const g = el('span', 'g', '▲'); g.setAttribute('aria-hidden', 'true');
-      const text = el('span', null, t('sessionContext.amount.over', { ratio: fmt.number(a.ratio, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }));
-      text.append(el('span', 'w', t('sessionContext.amount.overDetail', { own: n(a.own), budget: n(a.budget) })));
-      over.append(g, text);
-      k.append(over);
-    }
+    k.setAttribute('aria-labelledby', 'scxAmountTitle');
     const found = findingsOf(data);
-    k.append(issuesFace(found));
-    if (askReview && rows.length) k.append(reviewActs({ rows, amount: a, found, cwd: cwdOf(data) }));
+    const props = {
+      amount: a, estimated, unknown, parts, status: native ? nativeStatusInfo(native) : null,
+      findings: findingsModel(found), review: askReview && rows.length ? reviewModel({ rows, amount: a, found, cwd: cwdOf(data) }) : null,
+      expanded: plyOpen, onExpand: open => { plyOpen = open; }, translate: t, number: (value, options) => fmt.number(value, options),
+    };
+    if (amountContent) amountContent.view.update(props);
+    else {
+      const host = el('div', 'scx-amount-content');
+      amountContent = { host, view: mountAmount(host, props) };
+    }
+    k.append(amountContent.host);
     return k;
   }
 
   // ---------------------------------------------------------------- 見直しを頼む（ADR 0056「③ 見直しを頼む」）
   // 目安を超えたか気になる所があれば主要操作、どちらも無ければ控えめ。押すと同じ作業場所に未送信の新しい会話を作り、
   // 入力欄に依頼文の下書き（web/context-review.mjs）を入れて開く。自動では送らない
-  function reviewActs({ rows, amount, found, cwd }) {
-    const acts = el('div', 'scx-acts');
-    const ask = button(t('sessionContext.review.ask'), reviewUrged(amount, found.value) ? 'btn btn-primary' : 'btn', async () => {
-      if (reviewing) return;
-      reviewing = true; reviewError = ''; ask.disabled = true;
-      try { await askReview({ cwd, text: reviewDraft({ rows, amount, findings: found.value }) }); }
-      catch (e) { reviewError = t('sessionContext.review.failed', { error: e?.message ?? String(e) }); }
-      finally { reviewing = false; refresh(); }
-    });
-    // 気になる所を計算している間は押せない（下書きに見つかった所が入らないため）
-    ask.disabled = reviewing || found.pending || found.error || !found.value;
-    acts.append(ask, el('span', 'cx-sub', t('sessionContext.review.note')));
-    if (reviewError) { const err = el('p', 'cx-sub scx-err', reviewError); err.setAttribute('role', 'alert'); acts.append(err); }
-    return acts;
+  function reviewModel({ rows, amount, found, cwd }) {
+    const id = shownFor;
+    const disabled = Boolean(reviewing || found.pending || found.error || !found.value);
+    return {
+      urged: reviewUrged(amount, found.value), disabled, error: reviewError,
+      async request() {
+        if (disabled || reviewing || session()?.id !== id) return;
+        const pending = Symbol();
+        reviewing = pending; reviewError = ''; refresh();
+        try { await askReview({ cwd, text: reviewDraft({ rows, amount, findings: found.value }) }); }
+        catch (e) {
+          if (reviewing === pending && session()?.id === id) reviewError = t('sessionContext.review.failed', { error: e?.message ?? String(e) });
+        } finally {
+          if (reviewing === pending) { reviewing = null; refresh(); }
+        }
+      },
+    };
   }
 
   // ---------------------------------------------------------------- 気になる所（ADR 0056「② 気になる所を知らせる」）
@@ -366,78 +330,27 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
   function findingsOf(data) {
     const id = session()?.id ?? '', where = cwdOf(data), agent = session()?.backend ?? '';
     const key = `${id}|${where}|${agent}`;
-    return readPart(findingsCache, key, 'contextFindings', { sessionId: id, cwd: where, backend: agent });
+    return readPart(findingsCache, key, operations.findings, { sessionId: id, cwd: where, backend: agent });
   }
-  /** 件数付きで開閉する区画。重複は 2 か所を上下に並べて共通の部分を太字に、無いパスはどのファイルのどのパスか。各側に「開く」（その行へ） */
-  function issuesFace(part) {
+  function findingsModel(part) {
     const found = part.value;
-    const count = findingCount(found);
-    const box = el('div', 'scx-issues');
-    if (part.pending || part.error || !found || !count) {
-      if (!found || !count) box.append(el('span', 'scx-issues-title', t('sessionContext.findings.title')));
-      if (part.error) box.append(stateLine(t('sessionContext.state.findingsError'), { error: true, retry: () => retryPart(part) }));
-      else if (part.pending) box.append(stateLine(t(found ? 'sessionContext.state.findingsRefreshing' : 'sessionContext.state.checking'), { pending: true }));
-      else if (!found) box.append(stateLine(t('sessionContext.state.unknown')));
-      else {
-        box.replaceChildren();
-        const check = el('span', 'scx-state-mark', '✓'); check.setAttribute('aria-hidden', 'true');
-        box.append(check, el('span', null, t('sessionContext.state.noFindings')));
-      }
-      if (!count) {
-        if (found && (part.pending || part.error)) {
-          const result = el('p', 'scx-empty-result');
-          const check = el('span', 'scx-state-mark', '✓'); check.setAttribute('aria-hidden', 'true');
-          result.append(check, el('span', null, t('sessionContext.state.noFindings'))); box.append(result);
-        }
-        return box;
-      }
-    }
-    const d = el('details', 'scx-issues');
-    d.open = issuesOpen;
-    d.addEventListener('toggle', () => { issuesOpen = d.open; });
-    const summary = el('summary', null, t('sessionContext.findings.title'));
-    summary.append(el('span', 'scx-n', fmt.number(count)));
-    d.append(summary);
+    let status = null;
+    if (part.error) status = { text: t('sessionContext.state.findingsError'), error: true, retry: () => retryPart(part) };
+    else if (part.pending) status = { text: t(found ? 'sessionContext.state.findingsRefreshing' : 'sessionContext.state.checking'), pending: true };
+    else if (!found) status = { text: t('sessionContext.state.unknown') };
     const where = side => {
-      const row = el('div', 'scx-where');
       const scope = side.root ? 'extra' : side.scope === 'user' ? 'user' : 'dir';
-      const go = button(t('sessionContext.findings.open'), 'btn', () => preview.open({ path: side.path, line: side.line ?? null }, go));
-      go.setAttribute('aria-label', t('sessionContext.findings.openAria', { name: base(side.path), line: side.line }));
-      const p = el('span', 'cx-path', shortPath(side.path));
-      p.title = side.path;
-      row.append(el('span', 'sc', t(`sessionContext.findings.scope.${scope}`)), p, go);
-      return row;
+      return { path: side.path, line: side.line, displayPath: shortPath(side.path), scope: t(`sessionContext.findings.scope.${scope}`),
+        label: t('sessionContext.findings.openAria', { name: base(side.path), line: side.line }) };
     };
-    const head = (label, rest) => {
-      const h = el('p', 'scx-ih');
-      h.append(el('span', 'scx-ik', label), rest);
-      return h;
+    return {
+      known: Boolean(found), count: findingCount(found), more: (found?.more?.duplicates ?? 0) + (found?.more?.missing ?? 0), status,
+      duplicates: (found?.duplicates ?? []).map(item => item.sides.map(side => ({ ...where(side), segments: side.segments }))),
+      missing: (found?.missing ?? []).map(item => ({ ...where(item), target: item.target,
+        hint: item.from === 'folder' ? t('sessionContext.findings.missingFolder') : t('sessionContext.findings.missingRepo') })),
+      expanded: issuesOpen, onExpand: open => { issuesOpen = open; },
+      onOpen: (path, line, element) => preview.open({ path, line }, element),
     };
-    for (const item of found.duplicates) {
-      const box = el('div', 'scx-issue');
-      box.append(head(t('sessionContext.findings.duplicate'), el('span', null, t('sessionContext.findings.duplicateNote'))));
-      item.sides.forEach((side, i) => {
-        if (i) { const vs = el('span', 'scx-vs', '＝'); vs.setAttribute('aria-hidden', 'true'); box.append(vs); }
-        const quote = el('p', 'scx-quote');
-        for (const seg of side.segments) quote.append(seg.common ? el('b', null, seg.text) : document.createTextNode(seg.text));
-        const s = el('div', 'scx-side');
-        s.append(where(side), quote);
-        box.append(s);
-      });
-      d.append(box);
-    }
-    for (const item of found.missing) {
-      const box = el('div', 'scx-issue');
-      box.append(head(t('sessionContext.findings.missing'), el('code', null, item.target)));
-      const s = el('div', 'scx-side');
-      s.append(where(item), el('p', 'scx-quote', item.from === 'folder' ? t('sessionContext.findings.missingFolder') : t('sessionContext.findings.missingRepo')));
-      box.append(s);
-      d.append(box);
-    }
-    const more = (found.more?.duplicates ?? 0) + (found.more?.missing ?? 0);
-    if (more) d.append(el('p', 'cx-sub scx-more', t('sessionContext.findings.more', { count: more })));
-    if (part.pending || part.error) { box.append(d); return box; }
-    return d;
   }
 
   // ---------------------------------------------------------------- 作業場所の面
@@ -447,7 +360,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const same = place.cwd === cwd;
     const current = { cwd, view: same ? place.view : null, scopes: same ? place.scopes : null, loading: true, error: false };
     place = current;
-    Promise.all([cmd('contextSettings', { cwd }), cmd('contextScopes', {})]).then(([view, scopes]) => {
+    Promise.all([operations.settings({ cwd }), operations.scopes({})]).then(([view, scopes]) => {
       if (place !== current) return;
       Object.assign(place, { view, scopes: Array.isArray(scopes?.places) ? scopes.places : [], loading: false }); refresh();
     }).catch(() => {
@@ -457,23 +370,21 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
   }
   /** 「<場所>  <一言>  [この場所の設定を開く]」。押すと設定 › プラグインを、範囲をこのフォルダーにして開く */
   function placeFace(data) {
-    const face = el('section', 'scx-place');
-    face.setAttribute('aria-label', t('sessionContext.place.aria'));
     const cwd = cwdOf(data) ?? '';
-    const text = el('div', 't');
-    text.append(el('code', null, cwd));
     const known = Boolean(place.view && place.scopes);
-    if (known) {
-      const st = placeLine(cwd, place.scopes);
-      text.append(el('span', 's' + (st.changed ? ' chg' : ''), st.text));
+    const status = place.loading || place.error || !known ? {
+      text: t(place.error ? 'sessionContext.state.settingsError'
+        : place.loading ? (known ? 'sessionContext.state.settingsRefreshing' : 'sessionContext.state.settingsLoading') : 'sessionContext.state.settingsUnknown'),
+      pending: place.loading, error: place.error, retry: place.error ? () => { place.stale = true; refresh(); } : null,
+    } : null;
+    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings, translate: t };
+    if (placeContent) placeContent.view.update(props);
+    else {
+      const host = el('section', 'scx-place');
+      host.setAttribute('aria-label', t('sessionContext.place.aria'));
+      placeContent = { host, view: mountPlace(host, props) };
     }
-    if (place.loading || place.error || !known) text.append(stateLine(t(place.error ? 'sessionContext.state.settingsError'
-      : place.loading ? (known ? 'sessionContext.state.settingsRefreshing' : 'sessionContext.state.settingsLoading') : 'sessionContext.state.settingsUnknown'),
-      { pending: place.loading, error: place.error, retry: place.error ? () => { place.stale = true; refresh(); } : null }));
-    const go = button(t('sessionContext.place.open'), 'tbtn', () => openSettings(cwd || null));
-    go.dataset.act = 'placeOpen';
-    face.append(text, go);
-    return face;
+    return placeContent.host;
   }
   /** この場所の設定を 1 つ変えて保存する。focus は描き直した後に戻す先 */
   async function placeWork(fn, focus) {
@@ -604,7 +515,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     return placeWork(async () => {
       const value = structuredClone(view?.kinds.skill.value ?? place.view.defaults.kinds.skill.value);
       value.prefer = { ...(value.prefer ?? {}), [name]: file };
-      place.view = await cmd('setContextSettings', { cwd: place.cwd, place: target, kind: 'skill', value });
+      place.view = await operations.saveSetting({ cwd: place.cwd, place: target, kind: 'skill', value });
       place.stale = true;   // 変えた数（contextScopes）も読み直す
     }, focus);
   }
@@ -756,7 +667,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const cached = agentCache.get(where);
     if (!cached) {
       k.append(el('p', 'cx-sub', t('sessionContext.nativeMcp.reading', { agent: label })));
-      cmd('agentMcp', { cwd: where }).then(r => { agentCache.set(where, r); refresh(); }).catch(() => { agentCache.set(where, { agents: {} }); refresh(); });
+      operations.agentMcp({ cwd: where }).then(r => { agentCache.set(where, r); refresh(); }).catch(() => { agentCache.set(where, { agents: {} }); refresh(); });
       return;
     }
     // 読み方を知っているエージェント（エージェントの記述の contextSources）だけが返りに載る
@@ -789,12 +700,12 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     const keep = hooks.key?.split('|')[0] === s?.id ? hooks.data : null;
     hooks = { key, data: keep, running };
     const args = { sessionId: s?.id, cwd, backend: s?.backend };
-    cmd('sessionHooks', args)
+    operations.hooks(args)
       .then(r => {
         if (hooks.key !== key) return;
         hooks.data = r; refresh();
         // Codex の信頼状態は一覧を出した後に重ねる（app-server の起動を待たせない）
-        if (r?.report?.trustPending) cmd('sessionHooks', { ...args, trust: true }).then(t2 => { if (hooks.key === key) { hooks.data = t2; refresh(); } }).catch(() => {});
+        if (r?.report?.trustPending) operations.hooks({ ...args, trust: true }).then(t2 => { if (hooks.key === key) { hooks.data = t2; refresh(); } }).catch(() => {});
       })
       .catch(e => { if (hooks.key === key) { hooks.data = { failed: e.message }; refresh(); } });
   }
@@ -817,7 +728,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     if (h.unify?.unsupportedAgent || (h.owner === 'ply' && !h.agent)) { k.append(el('p', 'cx-sub', unsupportedAgentText(hookAgentNames()))); return [k]; }
     if (!h.agent || !h.report) { k.append(el('p', 'cx-sub', t('sessionContext.hooks.unknownAgent', { agent: backendLabel() }))); return [k]; }
     k.append(el('p', 'cx-sub', h.observable ? t('sessionContext.hooks.lead') : t('sessionContext.hooks.leadUnobserved')));
-    const ctx = { cmd, scan: h.report, short: shortPath, onSaved: async () => { showToast(); loadHooks(info() ?? data, true); } };
+    const ctx = { cmd: operations.hookRequest, scan: h.report, short: shortPath, onSaved: async () => { showToast(); loadHooks(info() ?? data, true); } };
     for (const f of h.report.files.filter(f => f.status === 'error')) k.append(el('p', 'cx-strong', t('sessionContext.hooks.fileError', { path: shortPath(f.path), error: f.error ?? '' })));
     const entries = h.report.entries.slice().sort((a, b) => order(h.report, a.event) - order(h.report, b.event));
     // 出どころの区切りは他の種類と同じ（ユーザー／この場所と親フォルダー）。Skill の hooks は Skill の置き場で分ける
@@ -900,80 +811,79 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
 
   function changedNotice(data) {
     const files = data.changed.files ?? (data.changed.paths ?? []).map(path => ({ path, name: base(path) }));
-    const box = el('div', 'scx-notice'); box.setAttribute('role', 'status');
-    const head = el('p');
-    head.append(el('span', 'cx-strong', t('sessionContext.changed.title', { count: files.length || 1 })));
-    for (const f of files.slice(0, 3)) {
+    const descriptions = files.slice(0, 3).map(f => {
       const name = f.name ?? base(f.path);
-      const what = f.after === null && f.before ? t('sessionContext.changed.removed', { name }) : !f.before ? t('sessionContext.changed.added', { name })
+      return f.after === null && f.before ? t('sessionContext.changed.removed', { name }) : !f.before ? t('sessionContext.changed.added', { name })
         : f.modifiedAt ? t('sessionContext.changed.updatedAt', { name, time: stamp(f.modifiedAt, !sameDay(f.modifiedAt, Date.now())) }) : t('sessionContext.changed.updated', { name });
-      head.append(el('br'), el('span', 'cx-sub', what));
+    });
+    if (files.length > 3) descriptions.push(t('sessionContext.more', { count: files.length - 3 }));
+    const props = { count: files.length || 1, descriptions, difference: diff, expanded: diffOpen,
+      busy, loading: busy && refreshLoadingVisible, running: isRunning(), translate: t, onToggle: toggleDiff, onRefresh: refreshNow };
+    if (changesContent) changesContent.view.update(props);
+    else {
+      const host = el('div');
+      changesContent = { host, view: mountChanges(host, props) };
     }
-    if (files.length > 3) head.append(el('br'), el('span', 'cx-sub', t('sessionContext.more', { count: files.length - 3 })));
-    const acts = el('div', 'acts');
-    const go = button(t('sessionContext.changed.continue'), 'btn btn-primary', () => refreshNow(go));
-    if (busy && refreshLoadingVisible) go.replaceChildren(runMark(t('pending.reloading')), t('pending.reloading'));
-    go.disabled = busy || isRunning();
-    if (isRunning()) go.title = t('sessionContext.changed.afterReply');
-    acts.append(go, button(diffOpen ? t('sessionContext.changed.hideDiff') : t('sessionContext.changed.showDiff'), 'btn', toggleDiff));
-    box.append(head, acts, el('p', 'cx-sub', t('sessionContext.changed.note')));
-    if (diffOpen) box.append(diffBody());
-    return box;
-  }
-  function diffBody() {
-    const box = el('div', 'scx-diff');
-    if (!diff) { box.append(el('p', 'cx-sub', t('sessionContext.diff.loading'))); return box; }
-    if (diff.error) { box.append(el('p', 'cx-strong', diff.error)); return box; }
-    if (!diff.files.length) { box.append(el('p', 'cx-sub', t('sessionContext.diff.noChange'))); return box; }
-    for (const f of diff.files) {
-      box.append(el('h5', null, f.path));
-      if (f.beforeMissing) box.append(el('p', 'cx-sub', t('sessionContext.diff.beforeMissing')));
-      if (f.removed) { box.append(el('p', 'cx-sub', t('sessionContext.diff.removed'))); continue; }
-      if (f.after === null) { box.append(el('p', 'cx-sub', t('sessionContext.diff.tooLarge'))); continue; }
-      box.append(diffView(lineDiff(f.beforeMissing ? '' : f.before ?? '', f.after)));
-    }
-    return box;
+    return changesContent.host;
   }
   async function toggleDiff() {
     diffOpen = !diffOpen;
-    if (diffOpen && !diff) {
+    if (diffOpen && !diff && !diffPending) {
       refresh();
       const id = session()?.id;
-      diff = await cmd('contextDiff', { sessionId: id }).catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
-      if (session()?.id !== id) return;
+      const pending = operations.diff({ sessionId: id });
+      diffPending = pending;
+      const result = await pending.catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
+      if (session()?.id !== id || diffPending !== pending) return;
+      diffPending = null; diff = result;
     }
     refresh();
   }
-  async function refreshNow(go) {
-    if (busy) return;
-    busy = true; go.disabled = true; notice = '';
+  async function refreshNow() {
+    if (busy || isRunning()) return;
+    busy = true; notice = '';
     refreshLoadingVisible = false;
-    const timer = setTimeout(() => { refreshLoadingVisible = true; refresh(); }, 150);
+    refresh();
     const id = session()?.id;
+    const pending = {};
+    refreshPending = pending;
+    const current = () => session()?.id === id && refreshPending === pending;
+    const timer = setTimeout(() => {
+      if (!current()) return;
+      refreshLoadingVisible = true; refresh();
+    }, 150);
     try {
-      await cmd('refreshContext', { sessionId: id });
-      diff = null; diffOpen = false;
+      await operations.refresh({ sessionId: id });
+      if (!current()) return;
+      diff = null; diffOpen = false; diffPending = null;
       await refreshInfo(true);
-    } catch (e) { notice = t('sessionContext.refreshFailed', { error: e.message }); }
-    finally { clearTimeout(timer); busy = false; refreshLoadingVisible = false; refresh(); }
+    } catch (e) { if (current()) notice = t('sessionContext.refreshFailed', { error: e.message }); }
+    finally {
+      clearTimeout(timer);
+      if (current()) { refreshPending = null; busy = false; refreshLoadingVisible = false; refresh(); }
+    }
   }
   async function setRemoved(name, removed) {
     if (removedPending.has(name)) return;
     notice = '';
     const pending = { removed, visible: false };
+    const id = session()?.id;
     removedPending.set(name, pending);
     refresh();
-    const timer = setTimeout(() => { pending.visible = true; refresh(); }, 150);
+    const current = () => session()?.id === id && removedPending.get(name) === pending;
+    const timer = setTimeout(() => { if (current()) { pending.visible = true; refresh(); } }, 150);
     try {
-      await cmd('setSessionMcp', { sessionId: session()?.id, name, removed });
-      await refreshInfo(true);
-    } catch (e) { notice = e.message; }
-    finally { clearTimeout(timer); removedPending.delete(name); }
-    refresh();
+      await operations.setMcp({ sessionId: id, name, removed });
+      if (current()) await refreshInfo(true);
+    } catch (e) { if (current()) notice = e.message; }
+    finally {
+      clearTimeout(timer);
+      if (current()) { removedPending.delete(name); refresh(); }
+    }
   }
   async function startLogin(name) {
     try {
-      const started = await cmd('mcpAuthStart', { name });
+      const started = await operations.startMcpAuth({ name });
       const span = el('span');
       span.append(t('sessionContext.login.continue'));
       if (/^https?:\/\//i.test(started.url ?? '')) {
@@ -1003,7 +913,7 @@ export function setupSessionContext({ cmd, preview, session, info, refreshInfo, 
     for (const part of backendCache.values()) if (!part.pending) part.stale = true;
     for (const cache of [nativeCache, findingsCache]) for (const part of cache.values()) if (!part.pending) part.stale = true;
     preview.openPanel({ key: KEY, title, subtitle: data.report ? subtitle(data) : '', body: render(), label: title, element: chip,
-      onClose: () => { chip?.setAttribute('aria-expanded', 'false'); } });
+      onClose: () => { disposeChanges(); disposeAmount(); disposePlace(); chip?.setAttribute('aria-expanded', 'false'); } });
   }
   /** 記録が変わったとき（ターンの開始・読み込み直し・外す）。開いていれば描き直す */
   function refresh() {

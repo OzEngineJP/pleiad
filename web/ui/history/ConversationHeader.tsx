@@ -22,7 +22,7 @@ export interface HeaderTranslations {
   forkLabel: () => string;
 }
 
-function RunArc() {
+export function RunArc() {
   return <svg viewBox="0 0 14 14"><path d="M7.00,2.00 A5,5 0 1 1 2.00,7.00" /></svg>;
 }
 

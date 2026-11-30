@@ -1,24 +1,8 @@
 import { t } from './i18n.mjs';
-import { runMark } from './arc.mjs';
 import { createSpring, reducedMotion } from './motion.mjs';
 
-const paths = {
-  back: 'm14 5-7 7 7 7', forward: 'm10 5 7 7-7 7', reload: 'M20 10a8 8 0 1 0-1 8M20 4v6h-6',
-  close: 'm6 6 12 12M6 18 18 6', plus: 'M12 5v14M5 12h14',
-  download: 'M12 4v11M8 12l4 4 4-4M5 19h14', dots: 'M5 12v.01M12 12v.01M19 12v.01',
-  file: 'M14 2H6v20h12V6l-4-4v5h5M9 12h6M9 16h6', dir: 'M3 6h7l2 3h9v11H3z',
-  viz: 'M4 19V9m8 10V3m8 16v-7M2 21h20',
-  web: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z',
-  tree: 'M4 3v14h6M4 8h6M13 6h7v4h-7zM13 15h7v4h-7z',
-  source: 'm8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 20', preview: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
-  more: 'M12 4v.01M12 12v.01M12 20v.01', panel: 'M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4ZM3 9.5h18M10.5 4v5.5',
-  git: 'M6 3v12a4 4 0 0 0 8 0V9M6 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4M14 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4',
-  plugins: 'M9 3v4M15 3v4M6 7h12v4a6 6 0 0 1-12 0zM12 17v4',
-  profile: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21a8 8 0 0 1 16 0', chat: 'M4 5h16v11H9l-5 4z', window: 'M3 4h18v16H3zM3 9h18',
-  new: 'M12 5v14M5 12h14', attachment: 'm9 12 6-6a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l9-9',
-  saved: 'M12 7v5l3.5 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z', external: 'M14 4h6v6M20 4l-9 9M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4',
-  chevron: 'm6 9 6 6 6-6',
-};
+import { browserIconPaths as paths, tabFavicon } from './browser-icon-paths.mjs';
+
 /** 線の絵。strokeWidth を渡すと線の太さを替える（タブの ✕ は 16px に 1.9 = 1.27px。パネルの ✖ 18px × 1.7 と同じ太さ） */
 export function browserIcon(kind, strokeWidth = null) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -32,9 +16,8 @@ export function browserButton(kind, label, run) {
 
 export function tabIcon(tab) {
   let icon = browserIcon(tab.page?.kind ?? 'web');
-  if (!tab.page && typeof tab.favicon === 'string' && /^data:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml|x-icon|vnd.microsoft.icon);base64,/i.test(tab.favicon) && tab.favicon.length <= 87520) {
-    icon = document.createElement('img'); icon.src = tab.favicon; icon.alt = '';
-  }
+  const favicon = tabFavicon(tab);
+  if (favicon) { icon = document.createElement('img'); icon.src = favicon; icon.alt = ''; }
   icon.classList.add('bu-favicon'); icon.classList.toggle('bu-loading', tab.loading === true);
   return icon;
 }
@@ -70,8 +53,8 @@ let listSeq = 0;
  * 開く・閉じる・幅の変化は web/motion.mjs の smooth のばね、一覧（∨）だけ snappy。update は差分で描く:
  * 消えたタブは縮んで消え、1 枚だけ増えたタブは 0 から伸びる。全部入れ替わったとき（会話の切り替え）は動かさずに描き直す
  */
-export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = () => {}, onMenu = () => {}, onPanelClose = null, shortcut = null,
-  label = tab => tab.title || tab.page?.path || tab.url || t('tabs:strip.new') } = {}) {
+export function createTabStrip({ presentation, onPick = () => {}, onClose = () => {}, onNew = () => {}, onMenu = () => {}, onPanelClose = null, shortcut = null,
+  label = tab => tab.title || tab.page?.path || tab.url || t('tabs:strip.new') }) {
   const root = document.createElement('div'); root.className = 'bu-tabs'; root.setAttribute('role', 'tablist'); root.setAttribute('aria-label', t('tabs:strip.label'));
   const add = browserButton('plus', t('tabs:strip.new'), () => onNew()); add.classList.add('bu-new');
   const gap = document.createElement('span'); gap.className = 'bu-tabrow-gap'; gap.setAttribute('aria-hidden', 'true');
@@ -84,8 +67,9 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
   panelClose.hidden = !onPanelClose;
 
   let tabs = [], selected = null;
-  const items = new Map();   // targetId → 生きているタブ（{ id, el, pick, close, tab, sig, spring, mode, nat, w0, onGrown }）
+  const items = new Map();   // targetId → 生きているタブ
   const ghosts = new Set();  // 閉じて縮んでいるタブ
+  let nextKey = 0, changed = false, destroyed = false;
   let closing = false, closeRect = null, touchTimer = 0, follow = false, pointerType = 'mouse';
   let spacer = null, spacerTarget = 0, listState = null;
   const spacerSpring = createSpring(0, { onUpdate: w => { if (spacer) spacer.style.width = `${Math.max(0, w)}px`; } });
@@ -223,7 +207,11 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     spacerTarget += w; spacerSpring.to(spacerTarget);
   }
   function dropSpacer() { spacerSpring.stop(); spacer?.remove(); spacer = null; spacerTarget = 0; }
-  function dropGhosts() { for (const entry of ghosts) { entry.spring?.stop(); entry.el.remove(); } ghosts.clear(); }
+  function dropGhosts() {
+    if (ghosts.size) changed = true;
+    for (const entry of ghosts) { entry.spring?.stop(); entry.el.remove(); }
+    ghosts.clear();
+  }
 
   function ghostify(entry) {
     const w = nowWidth(entry), overflowing = root.scrollWidth > root.clientWidth + 1;
@@ -231,48 +219,45 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     entry.mode = 'ghost'; entry.w0 = w || 1; entry.onGrown = null; ghosts.add(entry);
     springOf(entry, w);
     if (closing && overflowing) growSpacer(w);
-    entry.spring.to(0, { onEnd: () => { ghosts.delete(entry); entry.el.remove(); } });
+    entry.spring.to(0, { onEnd: () => {
+      ghosts.delete(entry); entry.el.remove(); changed = true;
+      queueMicrotask(renderEntries);
+    } });
   }
 
   // ---- 1 枚のタブ ----
   function makeEntry(id) {
     const el = document.createElement('div'); el.className = 'bu-tab'; el.dataset.target = id; el.setAttribute('role', 'presentation');
-    const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'bu-tab-pick'; pick.setAttribute('role', 'tab');
-    const close = document.createElement('button'); close.type = 'button'; close.className = 'bu-tab-close';
-    close.append(browserIcon('close', 1.9));
-    const entry = { id, el, pick, close, tab: null, sig: null, spring: null, mode: null, nat: 0, w0: 0, onGrown: null };
+    const entry = { id, el, key: ++nextKey, pick: null, tab: null, sig: null, props: null, spring: null, mode: null, nat: 0, w0: 0, onGrown: null };
     el.oncontextmenu = event => onMenu(entry.tab, event);
-    pick.onclick = () => onPick(entry.tab);
-    pick.onkeydown = event => onPickKey(entry, event);
-    close.addEventListener('pointerdown', event => { pointerType = event.pointerType || 'mouse'; });
-    // ポインターで閉じたら、残りのタブの幅をその場で止める（✕ が指の下に来続ける）。キーボードでは止めない
-    close.onclick = event => { if (event?.detail > 0) enterClosing(pointerType); onClose(entry.tab); };
-    el.append(pick, close);
+    entry.actions = {
+      pickRef: node => { entry.pick = node; },
+      onPick: () => onPick(entry.tab),
+      onKey: event => onPickKey(entry, event),
+      onPointerDown: event => { pointerType = event.pointerType || 'mouse'; },
+      // ポインターで閉じたときだけ、残りのタブの幅をその場で止める
+      onClose: event => { if (event?.detail > 0) enterClosing(pointerType); onClose(entry.tab); },
+    };
     return entry;
   }
   function paintEntry(entry, tab, index) {
     entry.tab = tab;
     const name = label(tab), running = Boolean(tab.agent && tab.agentRunning);
-    const sig = [name, tab.page?.kind ?? '', tab.favicon ?? '', tab.loading === true, running, tab.agentName ?? ''].join('\u0000');
-    if (sig !== entry.sig) {
-      entry.sig = sig;
-      const { pick, close } = entry;
-      pick.title = name;
-      const title = document.createElement('span'); title.className = 'bu-tab-title'; title.textContent = name;
-      // エージェントの印（inapp-browser.md。操作中だけ弧。最後に操作した idle の点は出さない）
-      if (running) {
-        const mark = document.createElement('span'); mark.className = 'bu-agent'; mark.setAttribute('aria-hidden', 'true'); mark.append(runMark());
-        pick.setAttribute('aria-label', `${name}, ${t('browser.chromeWindow.chipAgentRunning', { name: tab.agentName || t('browser.agentFallback') })}`);
-        pick.replaceChildren(stripIcon(tab), mark, title);
-      } else { pick.removeAttribute('aria-label'); pick.replaceChildren(stripIcon(tab), title); }
-      const closeName = t('tabs:strip.close', { title: name });
-      close.title = closeName; close.setAttribute('aria-label', closeName);
-    }
     const on = entry.id === selected;
     entry.el.classList.toggle('on', on);
-    entry.pick.setAttribute('aria-selected', String(on));
     // 今のタブの題と ✕ だけが Tab の順に入る（ほかのタブへは矢印で移る。docs/design-system.md「PC のタブとアドレスバー」）
-    entry.pick.tabIndex = entry.close.tabIndex = on || (selected == null && index === 0) ? 0 : -1;
+    const tabIndex = on || (selected == null && index === 0) ? 0 : -1;
+    const closeName = t('tabs:strip.close', { title: name });
+    const runningLabel = running ? `${name}, ${t('browser.chromeWindow.chipAgentRunning', { name: tab.agentName || t('browser.agentFallback') })}` : null;
+    const sig = [name, tab.page?.kind ?? '', tab.favicon ?? '', tab.loading === true, closeName, runningLabel, on, tabIndex].join('\u0000');
+    if (sig === entry.sig) return;
+    entry.sig = sig; changed = true;
+    entry.props = { tab, name, closeName, runningLabel, selected: on, tabIndex, ...entry.actions };
+  }
+  function renderEntries() {
+    if (!changed || destroyed) return;
+    changed = false;
+    presentation.render([...items.values(), ...ghosts]);
   }
 
   function onPickKey(entry, event) {
@@ -315,7 +300,7 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     const before = selected;
     for (const id of prevIds) {
       if (nextSet.has(id)) continue;
-      const entry = items.get(id); items.delete(id);
+      const entry = items.get(id); items.delete(id); changed = true;
       if (animate) ghostify(entry); else { entry.spring?.stop(); entry.el.remove(); }
     }
     if (!animate) { dropGhosts(); dropSpacer(); resetClosing(); scrollSpring.stop(); follow = false; }
@@ -337,6 +322,7 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
       paintEntry(entry, tab, index);
       prev = entry;
     });
+    renderEntries();
     if (grow) {
       const entry = items.get(grow);
       scrollSpring.stop(); follow = true;
@@ -474,6 +460,7 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     focusCurrent: () => { const id = selected ?? (tabs[0] ? String(tabs[0].targetId) : null); if (id) focusPick(id); return Boolean(id && pickOf(id)); },
     closeList: () => closeList(false),
     destroy() {
+      destroyed = true; presentation.dispose();
       observer?.disconnect(); closeList(false); docOff('keydown', onDocumentKey); resetClosing();
       scrollSpring.stop(); dropSpacer(); dropGhosts();
       for (const entry of items.values()) { entry.spring?.stop(); entry.onGrown = null; }

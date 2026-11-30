@@ -1,3 +1,5 @@
+import { mountChromeSurfaceFixture } from '../lib/chrome-surface-fixture.mjs';
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // 状態通知とコマンド応答を別々に動かす。要求した対象との一致を、要求完了の条件にはしない。
 export async function checkTabState(setupChromePanel, createWindowTable, t) {
   async function ready(panel) {for(let n=0;n<100 && !panel.screencastState;n++)await new Promise(resolve=>setTimeout(resolve,5));}
@@ -5,10 +7,10 @@ export async function checkTabState(setupChromePanel, createWindowTable, t) {
     let opened=false, onClose;
     const pins=[], events=[], windows=createWindowTable();
     windows.apply({sessionId:'one',windows:1,windowIds:[1],currentWindowId:1});
-    const panel=setupChromePanel({session:()=> 'one',windows,
+    const panel=setupChromePanel({mountSurface:mountChromeSurfaceFixture,session:()=> 'one',windows,
       preview:{panelOpen:()=>opened,openPanel(options){opened=true;onClose=options.onClose;},close(){opened=false;onClose?.();}},
-      async cmd(name){if(name==='browserScreencast')return {state:{tabId:'A',sequence:1}};
-        if(name==='chromePinWindow')return new Promise((resolve,reject)=>pins.push({resolve,reject}));return {};}});
+      operations: createSideToolOperations({ request: async (name) => {if(name==='browserScreencast')return {state:{tabId:'A',sequence:1}};
+        if(name==='chromePinWindow')return new Promise((resolve,reject)=>pins.push({resolve,reject}));return {};} }).browser});
     panel.onTabChange(e=>{if(e?.type==='state')events.push(panel.tabId);});
     const state=(tabId,sequence)=>panel.onMessage({source:'chrome',sessionId:'one',type:'state',state:{tabId,sequence}});
     panel.open();await ready(panel);events.length=0;

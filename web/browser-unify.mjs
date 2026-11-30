@@ -1,5 +1,5 @@
 import { t, has } from './i18n.mjs';
-import { createTabStrip, browserButton, browserIcon, tabIcon } from './tab-strip.mjs';
+import { createTabStrip, browserButton, browserIcon } from './tab-strip.mjs';
 import { createCombo } from './combo.mjs';
 import { runMark } from './arc.mjs';
 import { createAddressBar, hasFileViews } from './address-bar.mjs';
@@ -200,7 +200,7 @@ export function tabLabel(tab) {
 /**
  * 右の欄（タブの列・アドレスバー・ファイルツリー・スマホの入口）。web/client.mjs は本体が browserUnify を返したときに読む（ADR 0294 の段 C1 から常に返す）。
  * deps:
- *   - cmd・state・chrome（web/chrome-panel.mjs）・showMenu・notify
+ *   - operations・state・chrome（web/chrome-panel.mjs）・showMenu・notify
  *   - preview: web/file-preview.mjs（タブの ⋮ と右クリックのファイルの操作 tabMenu）。osActions(): サーバーのある PC の画面か（外で開く操作を出す）
  *   - controlStore: web/chrome-control.mjs の chromeControlStore（エージェントが動いているか・止めたか）
  *   - holderStore: web/chrome-control.mjs の createTabHolderStore（タブの持ち手。頭の行の印と同じ置き場を頭の行と分け合う。無ければ自分で持つ）
@@ -212,7 +212,7 @@ export function tabLabel(tab) {
  *   - deviceOperating(id): この端末が「端末で操作」で引き継いでいる（自分が操作している間は切り替えられる）
  */
 export function createBrowserUnify(deps = {}) {
-  const { cmd, state = {}, chrome = () => null, showMenu = () => {}, notify = () => {}, osActions = () => false } = deps;
+  const { operations, state = {}, chrome = () => null, showMenu = () => {}, notify = () => {}, osActions = () => false } = deps;
   // 待ちを見せ始めるまでと失敗とみなす上限（ms）。試験が短い値へ替えられる（ADR 0320）
   const loadDelay = deps.loadDelay ?? LOAD_DELAY, loadLimit = deps.loadLimit ?? LOAD_LIMIT;
   // 上の列（会話の題・ウィンドウの番号）の元: chromeWindow イベントの表と、窓のある子の会話の一覧（browser.chromeWindows の行）
@@ -225,10 +225,10 @@ export function createBrowserUnify(deps = {}) {
   const session = () => chrome()?.sessionId ?? state.current;
   /** 欄が別の会話を映していれば、その会話に向けて開く（chrome-panel の open の target。閉じていれば開き、開いていれば映す会話だけ替える）。向いたら true */
   const aim = sessionId => { if (sessionId && sessionId !== session()) chrome()?.open?.(null, { target:sessionId }); return sessionId === session(); };
-  const pages = createPageTabs({ pageOpen:input => (deps.pageOpen ?? (args => cmd('pageOpen', args)))(input), origin:location.origin, changed:() => { if (enabled) paint(); },
+  const pages = createPageTabs({ pageOpen:input => operations.openPage(input), origin:location.origin, changed:() => { if (enabled) paint(); },
     // 「触った」はページが送る活動だけでなく、映像側の持ち手も数える（Chrome の映像のタブを人が操作中なら、戻ったときの上書きも「触った」）
     touched:tab => holderOf(tab.sessionId, tab.chromeId ?? tab.targetId).holder === 'human',
-    release:tab => { if (['file', 'dir', 'html'].includes(tab.page?.kind) && tab.page.path) cmd('pageWatch', { sessionId:tab.sessionId, path:tab.page.path, kind:tab.page.kind === 'dir' ? 'dir' : 'file', tab:tab.targetId }).catch(() => {}); },
+    release:tab => { if (['file', 'dir', 'html'].includes(tab.page?.kind) && tab.page.path) operations.watchPage({ sessionId:tab.sessionId, path:tab.page.path, kind:tab.page.kind === 'dir' ? 'dir' : 'file', tab:tab.targetId }).catch(() => {}); },
     onError:error => failed(error) });
   const allTabs = id => { const local = pages.list(id), linked = new Set(local.map(tab => tab.chromeId).filter(Boolean)); const merged = [...local, ...(rows.get(id) ?? []).filter(tab => !linked.has(tab.targetId))];
     for (const tab of merged) { const key = `${id}:${tab.targetId}`; if (!orders.has(key)) orders.set(key, ++order); }
@@ -252,7 +252,7 @@ export function createBrowserUnify(deps = {}) {
    * 今あるタブへの chromeNavigate。サーバーが 'view-only' で断った（画面の持ち手が古かった）ら、文を出さずに AI の形へ描き直して促し、blocked を返す。
    * アドレスバー・タブの列・メニューのどの入口から来ても同じにする（アドレスバーは自分で失敗の文を出すので、ここで受ける。ADR 0321）
    */
-  const chromeNavigate = args => cmd('chromeNavigate', args).catch(error => {
+  const chromeNavigate = args => operations.navigate(args).catch(error => {
     if ((error?.code ?? error?.message) !== 'view-only') throw error;
     refusedViewOnly(args.targetId ?? undefined); return { blocked:true };
   });
@@ -289,7 +289,7 @@ export function createBrowserUnify(deps = {}) {
       if (page && decodeURIComponent(page[1]) === sessionId) {
         kind = page[2]; path = parsed.searchParams.get('path'); line = parsed.searchParams.get('line');
         if (path && ['file', 'dir'].includes(kind)) {
-          const resolved = await cmd('resolvePath', { sessionId, path, base:parsed.searchParams.get('base') || undefined });
+          const resolved = await operations.resolvePath({ sessionId, path, base:parsed.searchParams.get('base') || undefined });
           path = resolved.path; kind = resolved.kind === 'directory' ? 'dir' : 'file';
         }
       }
@@ -297,10 +297,10 @@ export function createBrowserUnify(deps = {}) {
       else if (isolatedHost && /^\/f\//.test(parsed.pathname)) {
         kind = 'html'; url = parsed.href; title = parsed.searchParams.get('title');
         // 鍵を開いて中身のファイルを引く（アドレスバーのパンくず・ツリー・変化の見張り。pageResolve はサーバーが登り直す）
-        const resolved = await cmd('pageResolve', { sessionId, url:parsed.href }).catch(() => null);
+        const resolved = await operations.resolvePage({ sessionId, url:parsed.href }).catch(() => null);
         if (resolved?.kind === 'html') path = resolved.path;
       }
-      else if (/^(?:[a-z]:[\\/]|[./~])/i.test(input)) { const resolved = await cmd('resolvePath', { sessionId, path:input }); kind = resolved.kind === 'directory' ? 'dir' : 'file'; path = resolved.path; }
+      else if (/^(?:[a-z]:[\\/]|[./~])/i.test(input)) { const resolved = await operations.resolvePath({ sessionId, path:input }); kind = resolved.kind === 'directory' ? 'dir' : 'file'; path = resolved.path; }
       else return null;
     }
     // 置き換え先のタブ自身と同じパスなら、そのタブを読み直す（アドレスバーに同じパスを入れ直した）。別のタブが持っているパスならそのタブへ移る
@@ -428,7 +428,7 @@ export function createBrowserUnify(deps = {}) {
   async function pick(tab) {
     const selection = active = { sessionId:session(), targetId:tab.targetId };
     clearLoading();   // 前の待ち（別のタブへ替えた・古い線）はここで下ろす
-    overview.hidden = true;
+    closeOverview();
     if (tab.local && tab.mode !== 'chrome') {
       chrome()?.cancelTabPin?.();
       const entry = frames.get(tab.targetId);
@@ -442,7 +442,7 @@ export function createBrowserUnify(deps = {}) {
       const pin = follow ? { windowId:null, tabId:null } : { windowId:tab.windowId ?? null, tabId:target };
       // 最初の絵が届くまでの骨組み（150ms を超えたら。ADR 0321）。もう映しているタブで絵が来ないときは、線も出さない（60 秒残さない）
       if (chrome()?.expectFrame?.({ tabId:target, follow }) !== false) beginLoad({ targetId:tab.targetId, chrome:target, follow });
-      const pending = chrome()?.pinTab ? chrome().pinTab(selection.sessionId, pin) : cmd('chromePinWindow', { sessionId:selection.sessionId, ...pin });
+      const pending = chrome()?.pinTab ? chrome().pinTab(selection.sessionId, pin) : operations.pinWindow({ sessionId:selection.sessionId, ...pin });
       paint(); await pending;
     } catch (error) { if (active === selection) { clearLoading(); chrome()?.cancelFrameWait?.(); } pinFailed(error); }
   }
@@ -471,7 +471,7 @@ export function createBrowserUnify(deps = {}) {
       const url = new URL(tab.url); url.hostname = 'localhost'; url.port = String(pagePort); input = url.href;
     }
     if (!tab.chromeId) {
-      const result = await cmd('chromeNavigate', { sessionId:session(), action:'new', input });
+      const result = await operations.navigate({ sessionId:session(), action:'new', input });
       if (!result?.targetId) throw new Error('NO_WINDOW');
       tab.chromeId = result.targetId;
     }
@@ -486,7 +486,7 @@ export function createBrowserUnify(deps = {}) {
     const size = phoneQuery.matches ? await chrome()?.measure?.().catch(() => null) : null;
     // 画面が映している AI のタブを添える。サーバーの AI のタブと違えば（入れ違い）引き継がず、届く状態で描き直す（ADR 0321）
     const tabId = control().agentTab ?? undefined;
-    await cmd('chromeTakeOver', { sessionId, by:'screen', tabId, ...(size ?? {}) }).catch(failed);
+    await operations.takeOver({ sessionId, by:'screen', tabId, ...(size ?? {}) }).catch(failed);
     paint();
     chrome()?.focusScreen?.();
   }
@@ -504,7 +504,7 @@ export function createBrowserUnify(deps = {}) {
   }
   const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
   // タブの列の右端の ✖ はパネルを閉じる（開いている間は頭のアイコンを隠し、ここへ受け渡す。docs/design-system.md「会話の頭の行のアイコン」）
-  const strip = createTabStrip({ label:tabLabel, onPick:pick, onClose:tab => navigate('close', { targetId:tab.targetId }).catch(failed), onNew:() => navigate('new').catch(failed),
+  const strip = createTabStrip({ presentation:deps.createBrowserTabPresentation(), label:tabLabel, onPick:pick, onClose:tab => navigate('close', { targetId:tab.targetId }).catch(failed), onNew:() => navigate('new').catch(failed),
     onPanelClose:() => { chrome()?.close(); deps.focusEntry?.(); }, shortcut:{ label:browserShortcutLabel(mac), aria:mac ? 'Meta+Shift+B' : 'Control+Shift+B' },
     // タブの右クリック: 今のタブの操作、その下に再読み込み・タブを閉じる（モック v6 の「タブを右クリック」。題は付けない）
     onMenu(tab, event) {
@@ -516,8 +516,8 @@ export function createBrowserUnify(deps = {}) {
     },
     });
   // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/inapp-browser.md「ダウンロード」
-  const downloads = createDownloadsUi({ cmd, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
-  const address = createAddressBar({ navigate, cwd:() => state.cwd ?? '', extra:[downloads.button], suggest:input => cmd('chromeAddress', { sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
+  const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
+  const address = createAddressBar({ navigate, cwd:() => state.cwd ?? '', extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
     externalFor:tab => tab?.page?.kind === 'html' && tab.page.path && osActions() ? () => deps.preview?.openExternal?.({ path:tab.page.path, sessionId:tab.sessionId }) : null,
     onDisplay:(anchor, tab) => { const rect = anchor.getBoundingClientRect(); showMenu(rect.left, rect.bottom, [
@@ -583,41 +583,43 @@ export function createBrowserUnify(deps = {}) {
   address.root.append(loadLine);
   // ---- スマホの一覧（[N]）: 上段は閉じる・会話の切替・＋。カードは選んだ会話のタブだけ ----
   const overview = document.createElement('div'); overview.className = 'bu-overview'; overview.hidden = true;
-  const ovBack = browserButton('back', t('tabs:strip.closeList'), () => { overview.hidden = true; paintControl(); });
-  const ovNew = browserButton('plus', t('tabs:strip.new'), () => { overview.hidden = true; navigate('new').catch(failed); });
+  const ovBack = browserButton('back', t('tabs:strip.closeList'), () => { closeOverview(); paintControl(); });
+  const ovNew = browserButton('plus', t('tabs:strip.new'), () => { closeOverview(); navigate('new').catch(failed); });
   const ovConv = createCombo({ ariaLabel: t('browser.chromeWindow.pickConversation'), cls: 'bu-conv', strict: true, options: convOptions,
     onCommit: id => onPickConv(id) });
   const ovRun = runMark(); ovRun.hidden = true; ovConv.root.prepend(ovRun);
   const ovCards = document.createElement('div'); ovCards.className = 'bu-ov-cards';
   const ovHead = document.createElement('div'); ovHead.className = 'bu-ov-head'; ovHead.append(ovBack, ovConv.root, ovNew);
   overview.append(ovHead, ovCards); root.append(overview, downloads.pop, downloads.sheet);
-  let badge = null, ovSig = null;
+  let badge = null, overviewContent = null;
+  const thumbnail = ({ sessionId, targetId }) => operations.address({ sessionId, input: '', targetId, thumbnail: true });
   function paintOverview() {
     if (overview.hidden) return;
     const convs = convList();
     ovConv.root.hidden = convs.length < 2;
     if (convs.length >= 2) ovConv.set(session());
-    // タブの並びだけでなく題・選択・持ち手の変化でもカードを張り直す（同じ枚数で中身が替わると見逃すため）
-    const list = tabs(), cur = current()?.targetId;
-    const sig = list.map(tab => `${tab.targetId}|${tabLabel(tab)}|${tab.targetId === cur ? 1 : 0}`).join(',');
-    if (sig === ovSig) return;
-    ovSig = sig;
-    ovCards.replaceChildren(...list.map(tab => {
-      const card = document.createElement('div'); card.className = 'bu-card' + (tab.targetId === current()?.targetId ? ' on' : '');
-      const pickButton = document.createElement('button'); pickButton.type = 'button'; pickButton.className = 'bu-card-pick';
-      const img = document.createElement('img'); img.alt = ''; img.className = 'bu-card-preview';
-      const title = document.createElement('span'); title.className = 'bu-card-title'; title.textContent = tabLabel(tab);
-      const label = document.createElement('div'); label.className = 'bu-card-label'; label.append(tabIcon(tab), title);
-      if (!tab.local) pickButton.append(img); pickButton.append(label); pickButton.onclick = () => pick(tab); card.append(pickButton);
-      const close = browserButton('close', t('tabs:strip.close', { title:title.textContent }), () => navigate('close', { targetId:tab.targetId }).then(result => { if (result?.blocked) return; overview.hidden = true; showOverview(); }).catch(failed)); close.classList.add('bu-card-close'); card.append(close);
-      !tab.local && cmd('chromeAddress', { sessionId:session(), input:'', targetId:tab.targetId, thumbnail:true }).then(result => { if (img.isConnected && result?.data) img.src = `data:image/jpeg;base64,${result.data}`; }).catch(() => {});
-      return card;
-    }));
+    const props = {
+      tabs: tabs(), current: current()?.targetId, label: tabLabel, thumbnail, translate: t, onPick: pick,
+      onClose: tab => {
+        void navigate('close', { targetId: tab.targetId }).then(result => {
+          if (result?.blocked || session() !== tab.sessionId) return;
+          if (overview.hidden) showOverview();
+          else paintOverview();
+        }).catch(failed);
+      },
+    };
+    if (overviewContent) overviewContent.update(props);
+    else overviewContent = deps.mountBrowserOverview(ovCards, props);
+  }
+  function closeOverview() {
+    overview.hidden = true;
+    overviewContent?.dispose(); overviewContent = null;
   }
   function showOverview() {
-    overview.hidden = !overview.hidden; paintControl(); if (overview.hidden) return;
+    if (!overview.hidden) { closeOverview(); paintControl(); return; }
+    overview.hidden = false;
     downloads.close();
-    ovSig = null; paintOverview();
+    paintControl(); paintOverview();
   }
   /** 映像の再開操作（アドレスバーのすぐ下の 1 行）を今の状態にする */
   function paintControl() {
@@ -659,9 +661,9 @@ export function createBrowserUnify(deps = {}) {
   function paintLocal() {
     const tab = current(), sessionId = session();
     if (!enabled) return;
-    if (!explorer && chrome()?.workspace) explorer = createBrowserTree({ host:chrome().workspace,
+    if (!explorer && chrome()?.workspace) explorer = createBrowserTree({ host:chrome().workspace, createFileTreePresentation:deps.createFileTreePresentation,
       open:(path, fresh) => navigate(fresh ? 'new' : 'navigate', { input:path }).catch(failed),
-      menu:(item, x, y) => { const target = { page:{ path:item.id, kind:item.kind === 'directory' ? 'dir' : 'file' } };
+      menu:(item, x, y) => { const target = { sessionId:session(), page:{ path:item.id, kind:item.kind === 'directory' ? 'dir' : 'file' } };
         showMenu(x, y, [{ label:t('tabs:tree.new'), onClick:() => navigate('new', { input:item.id }).catch(failed) }, ...tabMenu(target)]); } });
     explorer?.show(tab, sessionId);
     // 映像の中のファイル・フォルダーのページは、映像の中のバーが受け持つ（HTML は中にバーを出せないので、ここに出す。P10）
@@ -763,7 +765,7 @@ export function createBrowserUnify(deps = {}) {
     if (!('page' in event)) return;
     const page = event.page;
     if (page?.kind === 'html' && event.url) {
-      void cmd('pageResolve', { sessionId:tab.sessionId, url:event.url, tab:tab.targetId }).then(resolved => {
+      void operations.resolvePage({ sessionId:tab.sessionId, url:event.url, tab:tab.targetId }).then(resolved => {
         if (resolved?.kind !== 'html' || tab.chromeId !== event.targetId) return;
         tab.page = { ...tab.page, kind:'html', path:resolved.path, ...(page.title ? { title:page.title } : {}) };
         tab.url = event.url;
@@ -813,14 +815,14 @@ export function createBrowserUnify(deps = {}) {
       entry.resolvingUrl = at.href;
       entry.url = at.href; entry.pendingNav = null;
       const before = entry.tab.page?.path;
-      const resolved = await cmd('pageResolve', { sessionId:entry.sessionId, url:at.href, tab:entry.targetId }).catch(() => null);
+      const resolved = await operations.resolvePage({ sessionId:entry.sessionId, url:at.href, tab:entry.targetId }).catch(() => null);
       if (entry.resolvingUrl === at.href) entry.resolvingUrl = null;
       if (entry.url !== at.href) return;
       entry.lastResolvedUrl = at.href;
       // 別のファイルへ移った: 前のファイルのこのタブぶんの見張りを外す（ほかの画面・タブが見ている分は残る。指摘 3）
       const nextPath = resolved?.kind === 'html' ? resolved.path : null;
       if (before && (!nextPath || !samePath(before, nextPath))) {
-        cmd('pageWatch', { sessionId:entry.sessionId, path:before, kind:'file', tab:entry.targetId }).catch(() => {});
+        operations.watchPage({ sessionId:entry.sessionId, path:before, kind:'file', tab:entry.targetId }).catch(() => {});
       }
       pages.locate(entry.tab, { url:at.href, title:typeof event.data.title === 'string' ? event.data.title : null, resolved, sameDocument:event.data.replace === true });
       return;
@@ -832,7 +834,7 @@ export function createBrowserUnify(deps = {}) {
       if (!/^https?:$/.test(link.protocol) || link.username || link.password) return;
       // 新しい窓・Ctrl/中クリックは新しいタブで開く。同じタブの移動は今のタブを差し替える（P5）
       if (await openInput(link.href, entry.sessionId, (event.data.newWindow === true || event.data.external === true) ? null : entry.tab).catch(() => null)) return;
-      const result = await cmd('chromeNavigate', { sessionId:entry.sessionId, action:'new', input:link.href }).catch(() => null);
+      const result = await operations.navigate({ sessionId:entry.sessionId, action:'new', input:link.href }).catch(() => null);
       if (result?.targetId && entry.sessionId === session()) await pick(tabs().find(item => item.targetId === result.targetId) ?? { targetId:result.targetId });
       return;
     }
@@ -864,7 +866,7 @@ export function createBrowserUnify(deps = {}) {
     const checked = pageRequestOf({ type:'pleiad:page-request', request }, sessionId);
     if (!checked || !deps.onPageRequest) return;
     request = checked;
-    const reply = (ok, value) => cmd('pageResult', { sessionId, targetId, requestId:request.requestId, ok,
+    const reply = (ok, value) => operations.pageResult({ sessionId, targetId, requestId:request.requestId, ok,
       ...(ok ? { result:value ?? null } : { error:String(value?.message ?? value ?? 'unavailable').slice(0, 200) }) }).catch(() => {});
     try {
       const point = request.type === 'file-menu' && chrome()?.tabId === targetId ? chrome()?.toScreen?.({ x:request.x, y:request.y }) : null;
@@ -891,7 +893,7 @@ export function createBrowserUnify(deps = {}) {
         if (aim(sessionId)) await pick(tab);
       } else { aim(sessionId); tab = await openInput(url, sessionId); }
       if (!tab) {
-        const result = await cmd('chromeNavigate', { sessionId, action:'new', input:url });
+        const result = await operations.navigate({ sessionId, action:'new', input:url });
         if (sessionId === session() && result?.targetId) await pick(tabs().find(item => item.targetId === result.targetId) ?? { targetId:result.targetId });
         tab = result;
       }
@@ -921,7 +923,7 @@ export function createBrowserUnify(deps = {}) {
         if (same) await pick(held);
         else {
           const pin = { windowId:held.windowId ?? null, tabId:held.chromeId ?? held.targetId };
-          try { await (chrome()?.pinTab ? chrome().pinTab(sessionId, pin) : cmd('chromePinWindow', { sessionId, ...pin })); }
+          try { await (chrome()?.pinTab ? chrome().pinTab(sessionId, pin) : operations.pinWindow({ sessionId, ...pin })); }
           catch (error) { pinFailed(error); }
         }
         open(); return;
@@ -937,13 +939,13 @@ export function createBrowserUnify(deps = {}) {
         if (same) await pick(tab);
         else {
           const pin = { windowId:tab.windowId ?? null, tabId:tab.chromeId ?? tab.targetId };
-          try { await (chrome()?.pinTab ? chrome().pinTab(sessionId, pin) : cmd('chromePinWindow', { sessionId, ...pin })); }
+          try { await (chrome()?.pinTab ? chrome().pinTab(sessionId, pin) : operations.pinWindow({ sessionId, ...pin })); }
           catch (error) { pinFailed(error); }
         }
         open(); return;
       }
       if (same) await openInput(null, sessionId);
-      else await cmd('chromeNavigate', { sessionId, action:'new' }).catch(failed);
+      else await operations.navigate({ sessionId, action:'new' }).catch(failed);
       open();
     },
     /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（inapp-browser.md 32 行） */
@@ -951,10 +953,10 @@ export function createBrowserUnify(deps = {}) {
       if (!enabled || typeof id !== 'string' || !id) return;
       const needTab = () => chrome()?.isOpen?.() === true && !allTabs(id).length && !windowsTbl?.has?.(id);
       // watchSession の返事を待ってからもう一度確かめる（先に tab:info の棚が届くことがある）
-      if (needTab()) void cmd('watchSession', { sessionId:id }).catch(() => {}).then(() => { if (needTab()) return openInput(null, id).catch(() => {}); });
+      if (needTab()) void operations.watchSession({ sessionId:id }).catch(() => {}).then(() => { if (needTab()) return openInput(null, id).catch(() => {}); });
       // 別の会話を見ている間・つなぎが切れている間に変わったファイルは、戻って見たときに追いつく（入力のあるタブは「更新を表示」）
       if (pages.list(id).some(tab => tab.local && ['file', 'dir', 'html', 'attachment'].includes(tab.page?.kind))) {
-        void cmd('watchSession', { sessionId:id }).catch(() => {}).then(() => pages.catchUp(id));
+        void operations.watchSession({ sessionId:id }).catch(() => {}).then(() => pages.catchUp(id));
       }
       paint();
     },
@@ -976,7 +978,8 @@ export function createBrowserUnify(deps = {}) {
       if (!enabled) {
         enabled = true; const style = document.createElement('style'); style.dataset.browserUnify = ''; style.textContent = css; document.head.append(style); document.body.classList.add('browser-unify');
         // 札は止める・任せるだけ（映像に触れるだけでは引き継がない。ADR 0296）
-        badge = createControlBadge({ onResume:() => cmd('chromeResume', { sessionId:session() }).catch(failed), onTakeOver:takeOver });
+        badge = createControlBadge({ mountContent:deps.mountBrowserControlBadge,
+          onResume:() => operations.resume({ sessionId:session() }).catch(failed), onTakeOver:takeOver });
         // AI のタブの映像は引き継ぐまで見るだけ。触れたら [引き継ぐ] を強調する（ADR 0321）
         chrome()?.useInput?.({ phone:() => phoneQuery.matches, showMenu, viewOnly:() => control().viewOnly, onBlocked:() => badge?.nudge(), onRefused:tabId => refusedViewOnly(tabId ?? undefined) });
         chrome()?.onOpenChange(attach);
@@ -1002,7 +1005,7 @@ export function createBrowserUnify(deps = {}) {
             for (const id of pages.sessionIds()) {
               const list = pages.list(id).filter(tab => tab.local && ['file', 'dir', 'html', 'attachment', 'viz'].includes(tab.page?.kind));
               if (!list.length) continue;
-              await cmd('watchSession', { sessionId:id }).catch(() => {});
+              await operations.watchSession({ sessionId:id }).catch(() => {});
               for (const tab of list) pages.reissue(tab).catch(failed);
             }
           })();
@@ -1027,7 +1030,7 @@ export function createBrowserUnify(deps = {}) {
         window.addEventListener('message', event => { localRequest(event).catch(failed); });
         document.dispatchEvent(new CustomEvent('ply-browser-availability'));
       }
-      attach(); if (state.current) cmd('watchSession', { sessionId:state.current }).catch(failed);
+      attach(); if (state.current) operations.watchSession({ sessionId:state.current }).catch(failed);
     },
     /** 配色が変わった（端末内のページにも渡す） */
     envChanged(env) { pageEnv = env; for (const entry of frames.values()) entry.frame.contentWindow?.postMessage({ type:'pleiad:env', env }, new URL(entry.url).origin); },

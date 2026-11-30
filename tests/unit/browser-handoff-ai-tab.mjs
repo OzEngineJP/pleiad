@@ -11,6 +11,7 @@ import { createTabHolder, HUMAN_TIMEOUT_MS } from '../../core/chrome/tab-holder.
 import { createControlBadge } from '../../web/chrome-control.mjs';
 import { createScreencastInput } from '../../web/screencast-frame.mjs';
 import { N } from '../lib/dom-stub.mjs';
+import { mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 
 export const name = 'browser-handoff-ai-tab';
 export const title = 'AI のタブを別に持つ・引き継ぐまで映像は見るだけ（ADR 0321）: 中継の今のタブ・サーバーの view-only・[引き継ぐ] の行・映像の封じ（偽の Chrome・DOM の代役）';
@@ -314,20 +315,21 @@ export default async function (t) {
   globalThis.document = doc; globalThis.window = new N('window');
   try {
     const taken = [], resumed = [];
-    const badge = createControlBadge({ mount: new N('div'), onTakeOver: () => taken.push(1), onResume: () => resumed.push(1) });
+    const badge = createControlBadge({ mountContent:mountBrowserControlBadge, mount: new N('div'), onTakeOver: () => taken.push(1), onResume: () => resumed.push(1) });
+    const button = badge.element.querySelector('.b2-action');
     badge.update({ visible: true, mode: 'ai', name: 'Claude' });
-    t.ok('AI のタブを見ている間の行: 「Claude が Chrome を操作中」と [引き継ぐ]', badge.element.hidden === false && badge.button.textContent === '引き継ぐ' && /Claude/.test(badge.element.textContent) && badge.element.getAttribute('role') === 'status' && badge.element.dataset.mode === 'ai', badge.element.outerHTML);
-    badge.button.onclick();
+    t.ok('AI のタブを見ている間の行: 「Claude が Chrome を操作中」と [引き継ぐ]', badge.element.hidden === false && button.textContent === '引き継ぐ' && /Claude/.test(badge.element.textContent) && badge.element.getAttribute('role') === 'status' && badge.element.dataset.mode === 'ai', badge.element.outerHTML);
+    button.onclick();
     t.ok('[引き継ぐ] は onTakeOver を呼ぶ（AI に戻すは呼ばない）', taken.length === 1 && resumed.length === 0);
     await sleep(0);
     badge.update({ visible: true, mode: 'human' });
-    t.ok('引き継ぐと行は「あなたが操作中 [AI に戻す]」になる（同じ行・名前の字は変わる）', badge.button.textContent === 'AI に戻す' && badge.element.dataset.mode === 'human' && /あなたが操作中/.test(badge.element.textContent), badge.element.outerHTML);
+    t.ok('引き継ぐと行は「あなたが操作中 [AI に戻す]」になる（同じ行・名前の字は変わる）', button.textContent === 'AI に戻す' && badge.element.dataset.mode === 'human' && /あなたが操作中/.test(badge.element.textContent), badge.element.outerHTML);
     badge.update({ visible: true, mode: 'ai', name: 'Claude' });
     badge.nudge();
-    t.ok('見るだけの映像に触れると [引き継ぐ] を強調する（nudge）', badge.button.classList.contains('nudge'));
+    t.ok('見るだけの映像に触れると [引き継ぐ] を強調する（nudge）', button.classList.contains('nudge'));
     badge.update({ visible: true, mode: 'human' });
     badge.nudge();
-    t.ok('人が操作中の行は強調しない', !badge.button.classList.contains('nudge'));
+    t.ok('人が操作中の行は強調しない', !button.classList.contains('nudge'));
     badge.destroy();
 
     // ===== 4. 画面の部品: 映像の封じ =====

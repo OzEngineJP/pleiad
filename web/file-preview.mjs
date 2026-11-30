@@ -6,7 +6,7 @@ import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { visualizationFrame, configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
-import { copyIcon, closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, locateIcon, collapseAllIcon, historyIcon, openInBrowserIcon, downloadIcon } from './icons.mjs';
+import { closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
 import { applySlots, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';
@@ -52,12 +52,12 @@ export function fileActionErrorMessage(error) {
 }
 
 /**
- * showMenu は web/client.mjs の右クリックメニュー（1 つを共有する）。cmd はサーバーへのコマンド。
+ * showMenu は web/client.mjs の右クリックメニュー（1 つを共有する）。
  * osActions() はサーバーのある PC の画面から見ているか（OS の操作を出してよいか。判定はサーバー）。
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify。ADR 0294）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, cmd, osActions = () => false }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, createFileTreePresentation, osActions = () => false }) {
   let unified = null, openPage = null;
   let sessionGeneration = 0;
   const resolvedFiles = new Map();
@@ -73,19 +73,51 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     configureVisualizationTabs(options ? { connected: options.connected, openTab: options.openTab, open:openVisualization,
       osActions, sessionId:element => getContext(element)?.sessionId, onError:failed } : null);
     if (!options) { openPage = null; return; }
-    openPage = createFilePageRouter({ ...options, cmd, resolved: rememberFile,
+    openPage = createFilePageRouter({ ...options, cmd: fileOperations.pageRequest, resolved: rememberFile,
       getGeneration:() => sessionGeneration });
   }
   const panel = el('aside', 'file-preview'); panel.id = 'filePreview'; panel.hidden = true;
   panel.setAttribute('aria-label', t('filePreview.panel')); panel.tabIndex = -1;
-  const head = el('header', 'file-preview-head'), title = el('div', 'file-preview-title');
-  // 見出しは名前と種類の印
-  const heading = el('h2'), name = el('span', 'file-preview-name'), kind = el('span', 'file-preview-kind');
-  heading.append(name, kind);
-  const path = el('div', 'file-preview-path'); title.append(heading, path);
-  const wide = iconButton(expandIcon, t('filePreview.expand'), () => { hostNode().classList.toggle('file-preview-wide'); layout(); });
-  wide.classList.add('btn-wide');
-  const closeButton = iconButton(closeIcon, t('filePreview.close'), () => close());
+  mountPane(panel, {
+    toggleTree: () => setTreeOpen(treePane.classList.contains('collapsed')),
+    more: () => {
+      if (!file) return;
+      const r = more.getBoundingClientRect();
+      menu(r.left, r.bottom + 4, { path:file.path, kind:file.kind === 'directory' ? 'directory' : 'file', cwd:file.cwd, current:true });
+    },
+    widen: () => { hostNode().classList.toggle('file-preview-wide'); layout(); },
+    close: () => close(),
+    view: original => { source = original; paint(); },
+    location: () => {
+      location.hidden = !location.hidden;
+      locationButton.setAttribute('aria-expanded', String(!location.hidden));
+      if (!location.hidden) { fullPath.focus(); fullPath.select(); }
+    },
+    reload: () => load(),
+    copyPath: () => copyText(copyPath, fullPath.value, t('filePreview.copyPath')),
+    locate: () => revealCurrent({ force:true }),
+    collapse: () => tree.collapseAll(),
+    reveal: () => file && osAction('revealPath', { path:file.path }),
+    use: () => {
+      if (!file || context.sessionId !== getContext().sessionId) return;
+      const selectedFile = file;
+      hostNode().classList.remove('file-preview-wide');
+      if (narrow()) close(false); else layout();
+      useFile(selectedFile, panel);
+    },
+  }, t);
+  const part = name => panel.querySelector(`.file-preview-${name}`);
+  const control = name => panel.querySelector(`[data-file-control="${name}"]`);
+  const name = part('name'), kind = part('kind'), path = part('path'), actions = part('actions');
+  const toolbar = part('toolbar'), switcher = part('switch'), tools = part('tools');
+  const location = part('location'), fullPath = location.querySelector('input'), note = part('note');
+  const treePane = part('tree-pane'), treeRoot = part('tree');
+  const content = part('content'), browserContent = part('browser-content');
+  const footer = part('foot'), footActions = part('foot-actions'), status = footer.querySelector('[role="status"]');
+  const handle = part('resize');
+  const treeToggle = control('tree'), more = control('more'), wide = control('wide'), closeButton = control('close');
+  const rendered = control('rendered'), original = control('original'), locationButton = control('path');
+  const reload = control('reload'), copyPath = control('copy'), reveal = control('reveal'), save = control('save'), use = control('use');
   // ツリーは畳んで始める（本文を広く読む）。開いたら今のファイルまで祖先を開いて、その行を見える位置へ送る。
   // 開閉は同じパネルの中では保ち、閉じたら畳みに戻す（docs/design-system.md「右パネル」）
   const setTreeOpen = (on) => {
@@ -93,62 +125,15 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     treeToggle.setAttribute('aria-expanded', String(on));
     if (on) revealCurrent();
   };
-  const treeToggle = iconButton(folderIcon, t('filePreview.tree'), () => setTreeOpen(treePane.classList.contains('collapsed')));
-  treeToggle.setAttribute('aria-expanded', 'false');
-  // 今のファイルの操作。道具の列を増やさず、ツリー・会話のリンクと同じメニューにまとめる
-  const more = iconButton(moreIcon, t('files.currentActions'), () => {
-    const r = more.getBoundingClientRect();
-    if (!file) return;
-    menu(r.left, r.bottom + 4, { path:file.path, kind:file.kind === 'directory' ? 'directory' : 'file', cwd:file.cwd, current:true });
-  });
-  more.setAttribute('aria-haspopup', 'menu');
-  // 並べるのは show()（web/side-panel.mjs の applySlots）。モードの設定に無いボタンはここに入らない
-  const actions = el('div', 'file-preview-actions'); head.append(title, actions);
-  const toolbar = el('div', 'file-preview-toolbar'), switcher = el('div', 'file-preview-switch');
-  switcher.setAttribute('aria-label', t('filePreview.viewMode'));
-  const rendered = button(t('filePreview.preview'), () => { source = false; paint(); });
-  const original = button(t('filePreview.original'), () => { source = true; paint(); }); switcher.append(rendered, original);
-  const locationButton = button(t('filePreview.path'), () => { location.hidden = !location.hidden; locationButton.setAttribute('aria-expanded', String(!location.hidden)); if (!location.hidden) { fullPath.focus(); fullPath.select(); } });
-  locationButton.setAttribute('aria-expanded', 'false');
-  const reload = button(t('filePreview.reload'), () => load());
-  const tools = el('div', 'file-preview-tools');
-  toolbar.append(switcher, tools);
-  const location = el('div', 'file-preview-location'); location.hidden = true;
-  const fullPath = el('input'); fullPath.readOnly = true; fullPath.setAttribute('aria-label', t('filePreview.fullPath'));
-  const copyPath = iconButton(copyIcon, t('filePreview.copyPath'), () => copyText(copyPath, fullPath.value, t('filePreview.copyPath')));
-  location.append(fullPath, copyPath);
-  const note = el('div', 'file-preview-note'); note.hidden = true; note.setAttribute('role', 'status');
-  const bodyLayout = el('div', 'file-preview-body-layout');
-  const treePane = el('div', 'file-preview-tree-pane collapsed');
-  const treeHeader = el('div', 'file-preview-tree-header');
-  // 見出しの道具: 祖先を開き直して今のファイルを選び直す・根の直下だけ残して畳む（docs/design-system.md「右パネル」）
-  const treeTools = el('div', 'file-preview-tree-tools');
-  treeTools.append(iconButton(locateIcon, t('filePreview.treeLocate'), () => revealCurrent({ force:true })),
-    iconButton(collapseAllIcon, t('filePreview.treeCollapseAll'), () => tree.collapseAll()));
-  treeHeader.append(el('span', null, t('filePreview.explorer')), treeTools);
-  const treeRoot = el('div', 'tree file-preview-tree');
-  treePane.append(treeHeader, treeRoot);
-  const content = el('div', 'file-preview-content'); content.setAttribute('aria-label', t('filePreview.contents')); content.tabIndex = 0;
-  // Keep page browsing contexts connected when another panel is displayed.
-  const browserContent = el('div', 'file-preview-content file-preview-browser-content'); browserContent.hidden = true;
-  bodyLayout.append(treePane, content, browserContent);
+  const renderTreeRows = createFileTreePresentation();
   const tree = createTree(treeRoot, {
     nodes: [],
-    render(node, row) {
-      const ic = el('span', 'ic');
-      ic.innerHTML = node.kind === 'directory' ? folderIcon : fileIcon;
-      const nm = el('span', 'nm', node.name);
-      // 名前は省略せず横にスクロールする（scrollX）。どこの行かは title の作業ディレクトリからのパスでも分かる
-      // （分からなければツリーの根から。外ならフルパス）
-      row.title = relativeTo(node.id, file?.cwd) ?? relativeTo(node.id, file?.tree?.[0]?.id) ?? node.id;
-      // ⋯ は触れた・選んだ行に出る。フォーカスはツリー 1 つのまま（tabindex -1）。支援技術には出さない
-      // （行の名前に混ざる）。キーボードは Shift+F10・ContextMenu キーで同じメニュー
-      const dots = el('button', 'btn btn-icon tree-more'); dots.type = 'button'; dots.tabIndex = -1;
-      setIcon(dots, moreIcon, t('files.actionsFor', { name: node.name })); dots.setAttribute('aria-hidden', 'true');
-      dots.onclick = e => { e.stopPropagation(); const r = dots.getBoundingClientRect(); treeMenu(node, r.left, r.bottom + 4); };
-      dots.ondblclick = e => e.stopPropagation();
-      row.append(ic, nm);
-      row.append(dots);
+    renderRows(rows) {
+      renderTreeRows(Array.from(rows).filter(([node]) => !node.action).map(([node, row]) => {
+        row.title = relativeTo(node.id, file?.cwd) ?? relativeTo(node.id, file?.tree?.[0]?.id) ?? node.id;
+        return { row, key:node.id, props:{ name:node.name, directory:node.kind === 'directory',
+          menuLabel:t('files.actionsFor', { name:node.name }), onMenu:(x, y) => treeMenu(node, x, y) } };
+      }));
     },
     onSelect(node) {
       activate({ path: node.id });
@@ -208,25 +193,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   function treeMenu(node, x, y) {
     menu(x, y, { path:node.id, kind:node.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd, current:samePath(node.id, file?.path) });
   }
-  const footer = el('footer', 'file-preview-foot'), status = el('span'); status.setAttribute('role', 'status');
-  const reveal = button(t('files.menu.revealFile'), () => file && osAction('revealPath', { path:file.path }));
-  const save = el('a', 'btn', t('filePreview.save')); save.download = '';
-  save.title = t('filePreview.saveFile');
-  const use = button(t('filePreview.use'), () => {
-    if (!file || context.sessionId !== getContext().sessionId) return;
-    const selectedFile = file;
-    hostNode().classList.remove('file-preview-wide');
-    if (narrow()) close(false); else layout();
-    useFile(selectedFile, panel);
-  });
-  const footActions = el('div', 'file-preview-foot-actions');
-  footer.append(status, footActions);
   // 枠の部品。どれを出すかはモードの設定（web/side-panel.mjs）が決め、show() だけが当てる
   const parts = { panel, name, kind, path, actions, toolbar, switcher, tools, location, note, treePane, footer, footActions, status, content,
     buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reveal, save, use } };
-  const handle = el('div', 'file-preview-resize'); handle.tabIndex = 0; handle.setAttribute('role', 'separator');
-  handle.setAttribute('aria-label', t('filePreview.width')); handle.setAttribute('aria-orientation', 'vertical'); handle.setAttribute('aria-valuemin', '30'); handle.setAttribute('aria-valuemax', '65');
-  panel.append(handle, head, toolbar, location, note, bodyLayout, footer); document.body.append(panel);
+  document.body.append(panel);
   const main = document.querySelector('body > main'), sidebar = document.getElementById('sidebar');
   const mobile = matchMedia('(max-width:760px)');
   // 右の欄を置いている場所。会話の本体（body）が既定で、作業のダイアログを開いている間はそのダイアログ（mountIn）。
@@ -240,7 +210,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   let opener, context = {}, reference, file, source = false, abort, generation = 0, paintId = 0, percentage = 48;
   let treeKey = null;   // 今のツリーの会話と根。変わったら前に読んだフォルダーの中身を引き継がない
   let custom = null;   // ファイル以外の中身（この会話のコンテキストなど）を出しているときの { key, label }
-  let pdfTask, pdfDoc, pdfPage = 1, pdfZoom = 1, imageZoom = 1, renderTask;
+  let pdfTask, pdfDoc, pdfPage = 1, pdfZoom = 1, renderTask;
+  let previewContent, previewKind;
   const layout = () => {
     const open = !panel.hidden, expanded = hostNode().classList.contains('file-preview-wide');
     // ダイアログの中では、幅を決める前に開閉を知らせる。一覧の畳み方（web/work-side.mjs）がここで決まり、その列の幅で欄の幅を測る
@@ -336,10 +307,16 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     leaving = null;
     if (shown.moving) { shown.stop(); place(0); }
     panel.classList.remove('fp-leaving'); panel.inert = false; hostNode().classList.remove('file-preview-leaving');
-    if (panel.hidden) { leaveCustom(); content.replaceChildren(); file = null; setTreeOpen(false); }
+    if (panel.hidden) { leaveCustom(); disposePreviewContent(); content.replaceChildren(); file = null; setTreeOpen(false); }
     layout(); paintMotion();
   }
   function disposePdf() { renderTask?.cancel(); renderTask = null; pdfTask?.destroy().catch(() => {}); pdfTask = null; pdfDoc = null; }
+  function disposePreviewContent() { previewContent?.dispose(); previewContent = null; previewKind = null; }
+  function renderPreview(kind, mount, props) {
+    if (previewKind !== kind) disposePreviewContent();
+    if (previewContent) previewContent.update(props);
+    else { previewContent = mount(content, props); previewKind = kind; }
+  }
   /** 今のモードの設定。状態（custom・file）から毎回作り直す */
   function slots() {
     if (custom?.key === 'chrome-window') return chromeSlots({ label:custom.label, toolbar:custom.toolbar ?? [] });
@@ -373,13 +350,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       shown.to(0, { onEnd:finishLeave }); paintMotion();
     } else {
       leaveCustom();
-      content.replaceChildren(); file = null; setTreeOpen(false); layout();
+      disposePreviewContent(); content.replaceChildren(); file = null; setTreeOpen(false); layout();
     }
     was?.onClose?.();
     if (restore && opener?.isConnected) opener.focus({ preventScroll:true });
   }
   function setNote(text) { note.textContent = text; note.hidden = !text; }
   function stateMessage(title, description) {
+    disposePreviewContent();
     const box = el('div', 'file-preview-state'); box.append(el('h3', null, title)); if (description) box.append(el('p', null, description)); content.replaceChildren(box);
   }
   async function request(raw, base, signal = abort?.signal, resource = false) {
@@ -392,7 +370,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   async function load() {
     abort?.abort(); abort = new AbortController(); const current = ++generation; paintId++; disposePdf();
-    file = null; source = false; pdfPage = 1; pdfZoom = imageZoom = 1;
+    file = null; source = false; pdfPage = 1; pdfZoom = 1;
     use.disabled = true;
     show({ note:'', status:t('filePreview.loading'), statusTitle:'' }); stateMessage(t('filePreview.loading'));
     try {
@@ -424,22 +402,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
   }
   /** 「原文」の中身 */
-  function sourceView(text, line = null) {
-    const lines = String(text ?? '').split(/\r?\n/), target = line || 1;
-    const start = Math.max(0, Math.min(lines.length - 5000, target - 2500));
-    const end = Math.min(lines.length, start + 5000);
-    const pre = el('pre', 'file-preview-source');
-    for (let i = start; i < end; i++) {
-      const row = el('span', 'file-preview-line' + (i + 1 === line ? ' on' : ''));
-      const number = el('span', 'file-preview-line-number', String(i + 1)); number.setAttribute('aria-hidden', 'true');
-      row.append(number, document.createTextNode(lines[i] || ' ')); pre.append(row);
-    }
-    content.replaceChildren(pre);
-    if (lines.length > 5000) setNote(t('filePreview.source.truncated', { start: start + 1, end, total: lines.length }));
-    if (line > lines.length) setNote(t('filePreview.source.noLine', { line, total: lines.length }));
-    if (line) requestAnimationFrame(() => { const row = pre.querySelector('.on'); if (row?.isConnected) content.scrollTop = row.offsetTop - pre.offsetTop - 60; });
-  }
-  async function paintPdf(ticket) {
+  async function paintPdf(ticket, mount) {
     const current = generation;
     if (!pdfDoc) {
       const pdf = await import('/vendor/pdfjs/build/pdf.mjs');
@@ -453,14 +416,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       pdfDoc = doc;
     }
     if (ticket !== paintId || current !== generation) return;
-    const tools = el('div', 'file-preview-media-tools');
-    const prev = button(t('filePreview.pdf.prev'), () => { pdfPage--; paint(); }); prev.disabled = pdfPage <= 1;
-    const next = button(t('filePreview.pdf.next'), () => { pdfPage++; paint(); }); next.disabled = pdfPage >= pdfDoc.numPages;
-    tools.append(prev, el('span', null, `${pdfPage} / ${pdfDoc.numPages}`), next,
-      button('−', () => { pdfZoom = Math.max(.5, pdfZoom - .25); paint(); }), button('＋', () => { pdfZoom = Math.min(3, pdfZoom + .25); paint(); }));
-    tools.children[3].setAttribute('aria-label',t('filePreview.pdf.zoomOut')); tools.children[4].setAttribute('aria-label',t('filePreview.pdf.zoomIn'));
-    const canvas = el('canvas'); canvas.setAttribute('role','img'); canvas.setAttribute('aria-label', t('filePreview.pdf.page', { name: file.name, page: pdfPage }));
-    const stage = el('div','file-preview-pdf'); stage.append(canvas); content.replaceChildren(tools, stage);
+    let canvas;
+    const props = {
+      page: pdfPage, pages: pdfDoc.numPages, name: file.name, translate: t,
+      canvasRef: node => { canvas = node; },
+      onPage: offset => { pdfPage += offset; paint(); },
+      onZoom: offset => { pdfZoom = Math.min(3, Math.max(0.5, pdfZoom + offset)); paint(); },
+    };
+    renderPreview('pdf', mount, props);
     const page = await pdfDoc.getPage(pdfPage);
     if (ticket !== paintId || current !== generation) return;
     const fit = Math.max(200, content.clientWidth - 40) / page.getViewport({scale:1}).width;
@@ -473,7 +436,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (ticket !== paintId || current !== generation) return;
     const text = await page.getTextContent();
     if (ticket !== paintId || current !== generation) return;
-    const accessible = el('details','file-preview-pdf-text'); accessible.append(el('summary',null,t('filePreview.pdf.text')),el('p',null,text.items.map(item=>item.str).join(' '))); content.append(accessible);
+    renderPreview('pdf', mount, { ...props, text: text.items.map(item => item.str).join(' ') });
   }
   const setPressed = () => {
     rendered.setAttribute('aria-pressed', String(!source));
@@ -493,73 +456,19 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return asset;
     };
     try {
-      if (file.kind === 'directory') {
-        const dirView = el('div', 'directory-view');
-        const dirHead = el('div', 'dir-head');
-        const dirTitle = el('h3', 'dir-title', file.name);
-        const dirDesc = el('p', 'dir-desc', t('filePreview.dir.items', { count: (file.items || []).length }));
-        dirHead.append(dirTitle, dirDesc);
-
-        const grid = el('div', 'directory-grid');
-        for (const item of (file.items || [])) {
-          const card = el('button', 'dir-card');
-          card.type = 'button';
-          const iconSpan = el('span', 'dir-card-icon');
-          iconSpan.innerHTML = item.kind === 'directory' ? folderIcon : fileIcon;
-          const info = el('div', 'dir-card-info');
-          const nameSpan = el('span', 'dir-card-name', item.name);
-          const metaSpan = el('span', 'dir-card-meta', item.kind === 'directory' ? t('filePreview.dir.folder') : formatSize(item.size));
-          info.append(nameSpan, metaSpan);
-          card.append(iconSpan, info);
-          card.onclick = () => {
-            activate({ path: item.path }, card, file.path);
-          };
-          card.oncontextmenu = e => {
-            e.preventDefault();
-            const at = pointAt(e, card);
-            menu(at.x, at.y, { path:item.path, kind:item.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd });
-          };
-          grid.append(card);
-        }
-        if (!file.items || file.items.length === 0) {
-          dirView.append(dirHead, el('div', 'dir-empty', t('filePreview.dir.empty')));
-        } else {
-          dirView.append(dirHead, grid);
-        }
-        content.replaceChildren(dirView);
-        return;
-      }
-      // HTML は原文だけ（描画はブラウザーの仕事。docs/file-preview.md）
-      if (source || file.kind === 'text' || file.kind === 'html') {
-        sourceView(file.text, reference?.line ?? null);
-        if (browserEmbedded && file.kind === 'html') {
-          setNote([note.textContent, unavailablePreview()].filter(Boolean).join(' '));
-        }
-        return;
-      }
-      if (file.kind === 'unsupported') return stateMessage(t('filePreview.error.unsupported'), file.reason);
-      if (file.kind === 'markdown') {
-        const result = await markdownContent(file.text, loadAsset);
-        if (ticket !== paintId) return;
-        content.replaceChildren(result.article); setNote(result.note);
-      } else if (file.kind === 'table') {
-        const { rows, truncated } = parseTable(file.text, file.delimiter);
-        const table = el('table'), head = el('thead'), body = el('tbody');
-        rows.forEach((row,i) => { const tr = el('tr'); row.forEach(value => { const cell = el(i ? 'td' : 'th', null, value); if (!i) cell.scope = 'col'; tr.append(cell); }); (i ? body : head).append(tr); });
-        table.append(head, body); const wrapper = el('div', 'file-preview-table'); wrapper.append(table); content.replaceChildren(wrapper);
-        setNote(truncated ? t('filePreview.table.truncated')
-          : `${t('filePreview.table.rows', { count: Math.max(0, rows.length - 1) })} · ${t('filePreview.table.columns', { count: Math.max(0, ...rows.map(row => row.length)) })}`);
-      } else if (file.kind === 'image') {
-        const tools = el('div', 'file-preview-media-tools');
-        const minus = button('−', () => { imageZoom = Math.max(.25, imageZoom - .25); paint(); }); minus.setAttribute('aria-label',t('filePreview.image.zoomOut'));
-        const plus = button('＋', () => { imageZoom = Math.min(3, imageZoom + .25); paint(); }); plus.setAttribute('aria-label',t('filePreview.image.zoomIn'));
-        tools.append(minus,el('span',null,`${Math.round(imageZoom * 100)}%`),plus,button(t('filePreview.image.fit'),()=>{ imageZoom=1; paint(); }));
-        const img = el('img'); img.alt = file.name; img.src = `data:${file.mime};base64,${file.data}`;
-        img.style.width = `${imageZoom * 100}%`;
-        img.onload = () => { if (ticket === paintId) setNote(`${img.naturalWidth} × ${img.naturalHeight}`); };
-        img.onerror = () => { if (ticket === paintId) stateMessage(t('filePreview.image.failed'), t('filePreview.image.failedHint')); };
-        const stage = el('div', 'file-preview-image'); stage.append(img); content.replaceChildren(tools,stage);
-      } else if (file.kind === 'pdf') await paintPdf(ticket);
+      const { mountFilePreviewContent, mountPdfPreview } = await import('./generated/react.mjs');
+      if (ticket !== paintId || signal.aborted) return;
+      if (!source && snapshot.kind === 'pdf') { await paintPdf(ticket, mountPdfPreview); return; }
+      const previewNote = browserEmbedded && snapshot.kind === 'html' ? unavailablePreview() : '';
+      const props = {
+        file: snapshot, source, line: reference?.line ?? null, translate: t,
+        renderMarkdown: markdownContent, parseTable, formatSize, loadAsset,
+        onOpen: (item, element) => activate({ path: item.path }, element, snapshot.path),
+        onMenu: (item, x, y, element) => menu(x, y, { path: item.path, kind: item.kind === 'directory' ? 'directory' : 'file',
+          cwd: snapshot.cwd, sessionId: context.sessionId, base: snapshot.path, element }),
+        onNote: text => setNote([text, previewNote].filter(Boolean).join(' ')),
+      };
+      renderPreview('file', mountFilePreviewContent, props);
     } catch (error) {
       if (ticket !== paintId || error.name === 'AbortError' || error.name === 'RenderingCancelledException') return;
       stateMessage(t('filePreview.error.preview'), file.kind === 'pdf' ? t('filePreview.error.pdfHint') : t('filePreview.error.previewHint'));
@@ -583,7 +492,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (resume) { leaving = null; panel.classList.remove('fp-leaving'); panel.inert = false; hostNode().classList.remove('file-preview-leaving'); }
     const wasShown = !panel.hidden;
     const previous = custom;
-    abort?.abort(); generation++; paintId++; disposePdf();
+    abort?.abort(); generation++; paintId++; disposePdf(); disposePreviewContent();
     if (previous && previous.key !== key && !resume) { leaveCustom(); previous.onClose?.(); }
     opener = element ?? null; file = null; reference = null;
     // 下の行のボタン（git の「再読み込み」「会話で使う」など）。枠の部品の表（parts.buttons）へ名前を付けて足し、モードの設定が並べる
@@ -620,8 +529,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   function open(ref, element, base) {
     finishLeave();
-    if (!base) opener = element;
+    const previous = custom;
     leaveCustom();
+    previous?.onClose?.();
+    if (!base) opener = element;
     reference = ref; file = null; context = { ...getContext(element), ...(base ? {base} : {}) };
     panel.hidden = false; hostNode().classList.add('file-preview-open');
     save.download = '';
@@ -659,7 +570,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!tab?.page?.path) return [];
     const where = resolvedFiles.get(tab.page.path) ?? tab.page;
     const items = fileMenuItems(where, { osActions:osActions(), defaultAppAllowed:where.defaultAppAllowed === true,
-      canUse:canUseHere(tab.element), run:action => run(action, { ...where, element:tab.element }) });
+      canUse:canUseHere(tab.element), run:action => run(action, { ...where, sessionId:tab.sessionId ?? where.sessionId, element:tab.element }) });
     const viz = savedVizOf(tab);
     if (viz) {
       const target = { path:viz.path, sessionId:tab.sessionId, element:tab.element,
@@ -672,14 +583,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     return items;
   }
   async function osAction(command, target) {
-    if (!cmd || (unifiedEnabled() && !osActions())) return;
-    try { await cmd(command, whereFrom(target)); }
+    if (!fileOperations || (unifiedEnabled() && !osActions())) return;
+    try { await fileOperations.open(command, whereFrom(target)); }
     catch (error) { failed(error); }
   }
   /** 完全なパスと作業ディレクトリ。分かっていればそのまま、相対なら発言の時点の作業ディレクトリでサーバーが解く */
   async function resolve(target) {
     if (/^(?:[a-z]:[\\/]|\/)/i.test(target.path) && target.cwd) return { path:target.path, cwd:target.cwd };
-    return cmd('resolvePath', whereFrom(target));
+    return fileOperations.resolve(whereFrom(target));
   }
   const copy = copyPathText;
   async function run(action, target) {
@@ -818,10 +729,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
    * viz のある対象は可視化のメニュー（元のパスが無くても開ける。パスが消えていても保存版の操作は出す。消失以外の失敗は通常の知らせ）
    */
   async function menu(x, y, target) {
-    if (!showMenu || !cmd || (!target?.path && !target?.viz)) return;
+    if (!showMenu || !fileOperations || (!target?.path && !target?.viz)) return;
     try {
       const generation = sessionGeneration;
-      const where = target.path ? await cmd('resolvePath', whereFrom(target)).catch(error => {
+      const where = target.path ? await fileOperations.resolve(whereFrom(target)).catch(error => {
         if (!target.viz) throw error;
         // 消えた元のファイルだけ missing を立てる。権限など消失以外の失敗は missing にせずメニューは残す
         // （保存版・HTML の保存・パスのコピーは元ファイルの読み取り権限と無関係。OS の操作は押した先の検査で断られる）
@@ -847,7 +758,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   /** 会話・Markdown プレビューの中のファイル（リンク・画像・⋯）から操作の対象を作る */
   function targetOf(node) {
     const holder = node.closest('[data-file-path],[data-file-menu]');
-    if (!holder || (!holder.closest('#log') && !holder.closest('#channelsView') && !holder.closest('.file-preview-document') && !holder.closest('#lightbox') && !(holder.closest('#workBody') && getContext(holder)?.sessionId))) return null;
+    if (!holder || (!holder.closest('#log') && !holder.closest('#channelsView') && !holder.closest('.file-preview-document') && !(holder.closest('#workBody') && getContext(holder)?.sessionId))) return null;
     const path = holder.dataset.filePath ?? holder.dataset.fileMenu;
     if (!path) return null;
     return { path, line:Number(holder.dataset.fileLine) || null, element:holder, base:holder.closest('.file-preview-document') ? file?.path : undefined };
@@ -890,7 +801,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const anchor = event.target.closest('a');
     if (!anchor || (!anchor.closest('#log') && !anchor.closest('#channelsView') && !anchor.closest('#workBody') && !anchor.closest('.file-preview-document'))) return;
     const ref = anchor.dataset.filePath ? { path:anchor.dataset.filePath } : fileReference(anchor.getAttribute('href'));
-    if (!ref || !cmd) return;
+    if (!ref || !fileOperations) return;
     event.preventDefault();
     if (!inModalPane(anchor)) anchor.closest('dialog[open]')?.close();
     const base = anchor.closest('.file-preview-document') ? file?.path : undefined;
@@ -956,8 +867,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     openVisualization,
     /** 拡大表示の「既定のアプリで開く」を出してよいか（ホストの画面で、サーバーが許した種類の実体だけ） */
     defaultAppAllowed: async (target) => {
-      if (!cmd || !unifiedEnabled() || !osActions() || !target?.path) return false;
-      try { return (await cmd('resolvePath', whereFrom(target)))?.defaultAppAllowed === true; } catch { return false; }
+      if (!fileOperations || !unifiedEnabled() || !osActions() || !target?.path) return false;
+      try { return (await fileOperations.resolve(whereFrom(target)))?.defaultAppAllowed === true; } catch { return false; }
     },
     openDefault: (target) => run('default', target),
     /** 見ている場所（OS の操作の可否）が分かった・変わった */
