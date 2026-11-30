@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountContextPlace, mountDownloadRows, mountFilePreviewPane } from './generated/react.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, gitPanelViews, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountContextPlace, mountDownloadRows, mountFilePreviewPane } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -11664,7 +11664,7 @@ const modalToc = createConversationToc({ thread: workThread, log: $('workBody'),
   onOpen: () => modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする。ADR 0182）。読むだけの筋（modalChild なし）は全部描いてある
   inertNodes: () => [$('workOpenList'), $('workCloseList'), $('workDialog').querySelector(':scope > header'), $('workSplit')] });
 // 会話の右パネル「git」（ADR 0085）。返答の下の要約行・委譲カードの「変更」・狭い画面の「…」・近道（Ctrl+Shift+G）から開く
-gitPanel = setupGitPanel({ read: sideTools.git, preview: filePreview, session: () => ({ id: state.current ?? null, cwd: state.cwd }),
+gitPanel = setupGitPanel({ read: sideTools.git, presentation:{ views:gitPanelViews }, preview: filePreview, session: () => ({ id: state.current ?? null, cwd: state.cwd }),
   jump: jumpToConversation, use: useGitText, worktrees: worktreeOps, canOpen: () => Boolean(state.current && state.git.data),
   onState: (git, { foreign }) => { if (!foreign) { state.git.data = git; state.git.dataOwner = ''; state.git.status = 'confirmed'; paintGit(); } } });
 // 会話の右パネル「Chrome の窓」（ADR 0148 第 5 段）。窓のある会話の頭の行の入口から開く。映像は見るだけ（ホストの画面もリモートの端末も）

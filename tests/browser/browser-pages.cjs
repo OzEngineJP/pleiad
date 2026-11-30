@@ -8,7 +8,7 @@ module.exports = async function({browser,check,screenshots}) {
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/tree.css"><link rel="stylesheet" href="/web/pages/pages.css">
 <style>body{margin:0;display:flex;height:100vh;background:var(--surface-paper);color:var(--ink);font:14px system-ui}#conversation{flex:1;padding:32px}#filePreview{width:820px;display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}.file-preview-head,.file-preview-toolbar,.file-preview-resize,.file-preview-foot{display:none!important}.file-preview-body-layout,.file-preview-content{display:flex;flex:1;min-height:0;min-width:0}.file-preview-content[hidden],#filePreview[hidden],.file-preview-tree-pane[hidden]{display:none!important}.cp-screen{position:relative;overflow:hidden}.cp-screen>img,.cp-ghost,.cp-veil,.cp-empty,.cp-lag,.cp-stale,.cp-profile-slot,.cp-crop{display:none!important}.i{width:18px;height:18px}#menu{position:fixed;z-index:99;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;padding:10px;background:none;border:0;color:inherit}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#filePreview{width:100%}}</style>
 <nav id="sidebar"></nav><main id="conversation"><h2>ファイルを確認</h2><p>計画と資料を開いています。</p><div id="composer"></div></main><div id="menu" hidden></div>
-<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountFilePreviewPane } from '/web/generated/react.mjs';
+<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, gitPanelViews, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountFilePreviewPane } from '/web/generated/react.mjs';
 
 import {createBrowserUnify} from '/web/browser-unify.mjs';
 import {setupFilePreview} from '/web/file-preview.mjs';
@@ -20,10 +20,14 @@ window.appState={current:'one',cwd:'D:/work'};window.sent=[]; window.errors=[]; 
 const cmd=async(command,args)=>{sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
 window.preview=setupFilePreview({createFileTreePresentation,mountPane:mountFilePreviewPane,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
 window.cp=setupChromePanel({mountSurface: mountChromeSurface, operations: createSideToolOperations({ request: cmd }).browser,preview,session:()=>current});
-window.gitPanel=setupGitPanel({preview,session:()=>({id:current}),jump:()=>false,use(){},worktrees:{},
+window.gitReads=[];window.gitPanel=setupGitPanel({preview,session:()=>({id:current}),jump:()=>false,use(){},worktrees:{},
+  presentation:{ views:gitPanelViews,onRead:error=>gitReads.push(error?.message??null) },
   async read(command,args) {
     sent.push({command,args});
-    if(command==='gitPanel')return {git:{root:'D:/work',branch:'main'},changes:{files:[{path:'src/item.txt',state:'M',add:1,del:1}],total:{files:1,add:1,del:1}},timeline:[]};
+    if(command==='gitPanel'){
+      if(window.gitUnavailable)throw new Error('git offline');
+      return {git:{root:'D:/work',branch:'main'},changes:{files:[{path:'src/item.txt',state:'M',add:1,del:1}],total:{files:1,add:1,del:1}},timeline:[]};
+    }
     if(command==='gitHistory')return {history:{commits:[],head:null}};
     if(command==='gitWorktrees')return {worktrees:{rows:[],total:0}};
     if(command==='gitDiff') {
@@ -186,6 +190,10 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     check('a delayed diff cannot replace the refreshed result', (await page.locator('.gp .dgap-lines').innerText()).includes('keep'));
     check('the child conversation owns the Git diff request', await page.evaluate(() =>
       sent.some(x => x.command === 'gitDiff' && x.args.sessionId === 'two' && x.args.path === 'src/item.txt')));
+    check('the shared Git panel reports successful reads', await page.evaluate(() => gitReads.length >= 2 && gitReads.every(value => value === null)));
+    await page.evaluate(() => { window.gitUnavailable=true; gitPanel.reload(); });
+    await page.waitForFunction(() => gitReads.at(-1)==='git offline');
+    check('the shared panel reports a failed read', await page.evaluate(() => gitReads.at(-1)==='git offline'));
     await page.evaluate(() => {
       cp.close(); preview.open({ path:'D:/work/raw.txt', line:2 }, document.querySelector('#conversation'));
     });

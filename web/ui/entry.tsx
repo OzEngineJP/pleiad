@@ -96,6 +96,10 @@ export const mountGitTabs = (container: HTMLElement, props: GitTabsProps) =>
 export const mountWorktreeList = (container: HTMLElement, props: WorktreeListProps) =>
   mountContent(container, WorktreeList, props);
 
+export const gitPanelViews = {
+  mountGitBranch, mountGitTabs, mountGitCommitGraph, mountGitChangeBox, mountGitDiffView, mountWorktreeList,
+};
+
 export const mountContextPlace = (container: HTMLElement, props: ContextPlaceProps) =>
   mountContent(container, ContextPlace, props, true);
 

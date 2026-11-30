@@ -51,7 +51,7 @@ export function fileRowModel(f, key) {
     label:`${f.path} ${stateTitle} ${add ? `+${add}` : ''} ${del ? `−${del}` : ''}`, added:f.binary ? 0 : add, removed:f.binary ? 0 : del };
 }
 
-export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
+export function setupGitPanel({ read, cmd: readPage, presentation, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
   // 返事が来ない問い合わせで「読み込み中…」のまま止まらないよう、30 秒で諦めて「取れませんでした」にする
   const ask = read ?? ((command, args) => new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('timeout')), 30_000);
@@ -67,8 +67,13 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   let st = fresh(null);
   let opener = null, ticket = 0, noteTimer = 0, target = null, wide = false;
   const sid = () => target ?? session().id;
-  const isOpen = () => preview.panelOpen(KEY);
+  const signal = presentation?.signal;
+  const isOpen = () => !signal?.aborted && preview.panelOpen(KEY);
   const foreign = () => Boolean(target && target !== session().id);
+  // The unbundled page can load the legacy entry on demand. A bundled caller supplies the same view functions.
+  const generatedEntry = './generated/react.mjs';
+  let viewEntry;
+  const viewsReady = () => viewEntry ??= Promise.resolve(presentation?.views ?? import(/* @vite-ignore */ generatedEntry));
 
   // ---------------------------------------------------------------- 枠に渡す部品（頭・タブ）
   const root = document.createElement('div');
@@ -95,7 +100,8 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   });
   // 頭の PR の行（この会話と、委譲した子の会話の PR。ADR 0206）。道具の列のタブの上に置く
   const prs = createPrsRow({ ask });
-  new ResizeObserver(() => { const w = root.clientWidth >= WIDE_PX; if (w !== wide) { wide = w; if (st.diff) paint(); } }).observe(root);
+  const resize = new ResizeObserver(() => { const w = root.clientWidth >= WIDE_PX; if (w !== wide) { wide = w; if (st.diff) paint(); } });
+  resize.observe(root);
 
   function selectTab(tab, focus = false) {
     if (st.tab === tab && !st.diff) { if (focus) tabs.querySelector(`[data-t="${tab}"]`)?.focus(); return; }
@@ -151,7 +157,8 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
 
   function drawHeader() {
     if (branchView) { branchView.update(branchProps()); tabView.update(tabsProps()); return; }
-    headerEntry ??= import('./generated/react.mjs').then(({ mountGitBranch, mountGitTabs }) => {
+    headerEntry ??= viewsReady().then(({ mountGitBranch, mountGitTabs }) => {
+      if (signal?.aborted) return;
       branchView = mountGitBranch(title, branchProps());
       tabView = mountGitTabs(tabs, tabsProps());
       if (isOpen()) paintHead();
@@ -275,7 +282,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     if (!st.base && props.loading) view.setAttribute('aria-busy', 'true');
     if (mountGraph) graphContent = mountGraph(view, props);
     else if (!graphEntry) {
-      graphEntry = import('./generated/react.mjs').then(module => {
+      graphEntry = viewsReady().then(module => {
         mountGraph = module.mountGitCommitGraph;
         if (st.tab === 'changes' && !st.diff) paint({ keepScroll: true });
       });
@@ -338,7 +345,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
       else changeBoxes.set(container, mountChangeBox(container, props));
     };
     if (mountChangeBox) render();
-    else void import('./generated/react.mjs').then(module => { mountChangeBox = module.mountGitChangeBox; render(); });
+    else void viewsReady().then(module => { mountChangeBox = module.mountGitChangeBox; render(); });
   }
   // ---------------------------------------------------------------- 一覧の畳み
   function toggleFold(r) {
@@ -381,7 +388,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   function renderWorktrees() {
     const view = document.createElement('div'); view.className = 'gp-view wtv';
     if (!st.wt && !st.wtFailed) view.setAttribute('aria-busy', 'true');
-    void import('./generated/react.mjs').then(({ mountWorktreeList }) => {
+    void viewsReady().then(({ mountWorktreeList }) => {
       if (view.isConnected && isOpen()) worktreeList = mountWorktreeList(view, worktreeProps());
     });
     return view;
@@ -417,7 +424,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const wrap = mode === 'side' ? true : narrow ? prefs.wrapNarrow : prefs.wrap;
     const view = document.createElement('div');
     view.className = 'gp-view dv'; view.tabIndex = -1;
-    void import('./generated/react.mjs').then(({ mountGitDiffView }) => {
+    void viewsReady().then(({ mountGitDiffView }) => {
       if (!view.isConnected || st.diff !== d || !isOpen()) return;
       const props = {
         file: { name: nm, directory: f.orig ? `${f.orig} → ${dir}` : dir, type: ftOf(f.path), state: stateOfFile(f.state),
@@ -698,15 +705,19 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
    */
   async function load({ force = false } = {}) {
     const id = sid();
-    if (!id) return;
+    if (!id || signal?.aborted) return;
     const mine = ++ticket;
     st.loading = true; st.failed = false;
     if (!st.base) paint();
-    let data = null;
-    try { data = await ask('gitPanel', { sessionId: id, only: 'light' }); } catch { /* 取れなかった */ }
-    if (mine !== ticket || sid() !== id) return;
+    let data = null, error;
+    try { data = await ask('gitPanel', { sessionId: id, only: 'light' }); } catch (reason) { error = reason; }
+    if (mine !== ticket || sid() !== id || signal?.aborted) return;
     st.loading = false; st.at = Date.now();
-    if (!data?.git) { st.base = null; st.failed = true; onState(null, { foreign: foreign() }); paint(); return; }
+    if (!data?.git) {
+      st.base = null; st.failed = true; onState(null, { foreign: foreign() }); paint();
+      presentation?.onRead?.(error ?? new Error(t('git.failed')));
+      return;
+    }
     const had = Boolean(st.base);
     // コミットの中身は変わらないので、取れたものは読み直しても残す
     st.base = data; st.changes = { uncommitted: data.changes };
@@ -721,6 +732,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     if (st.diff) { st.diff.cache.clear(); st.diff.failed.clear(); st.diff.pending = new Set(); loadDiffAt(st.diff.index); }
     // 段 1。ここに PR の行など、gitPanel の軽い答えだけで描ける頭の部品を足す（履歴・作業場所を待たせない）
     paint({ keepScroll: had });
+    presentation?.onRead?.(null);
     // 段 2
     const jobs = [];
     if (!sameHead) jobs.push(loadHistory().then((ok) => { if (ok && mine === ticket) paintGraph(); }));
@@ -769,7 +781,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     if (boxOpen && active?.closest?.('.cg-row, .ins .fr, .ins .grp')) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (st.diff) closeDiff(); else { const row = rowOfKey(st.open); const inside = Boolean(active?.closest?.('.ins')); toggleBox(st.open); if (inside) row?.focus({ preventScroll: true }); }
-  }, true);
+  }, { capture: true, signal });
 
   // Ctrl+Shift+G（macOS は ⌘⇧G）で開閉。IME の変換中・ダイアログ・設定の画面では奪わない
   document.addEventListener('keydown', (e) => {
@@ -778,7 +790,17 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     if (document.body.classList.contains('settings') || document.querySelector('dialog[open]') || !canOpen()) return;
     e.preventDefault();
     toggle(null);
-  });
+  }, { signal });
+
+  signal?.addEventListener('abort', () => {
+    ticket++;
+    resize.disconnect();
+    st = fresh(null);
+    disposeContent();
+    branchView?.dispose(); tabView?.dispose();
+    clearTimeout(noteTimer);
+    leftovers.reset(); prs.reset();
+  }, { once: true });
 
   return {
     open, toggle, isOpen, reload: () => { if (isOpen()) load({ force: true }); },
