@@ -5,7 +5,6 @@ import { createWorkspaceHttpTransport } from '../../../web/ui/data/workspace-htt
 import { createPagesArea, createWorkspaceClient } from '../../../web/ui/workspace-pages';
 import { Icon } from '../../../web/ui/workspace-pages/Icon';
 import '../../../web/tokens.css';
-import '../../../web/style.css';
 import { installMarkdownMermaid } from '../../../web/md-mermaid-browser.mjs';
 import { t } from '../../../web/i18n.mjs';
 

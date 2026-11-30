@@ -28,7 +28,7 @@ function seed() {
   try {
     const page = store.createPage({ title: '公開準備' });
     const child = store.createPage({ title: '公開チェックリスト', parentId: page.id });
-    store.createPage({ title: '週次レビュー' });
+    const review = store.createPage({ title: '週次レビュー' });
     const intro = text('12月3日の公開に向けて、案内と確認項目をまとめます。');
     const diagram = text('flowchart TD\n  A[原稿を確認] --> B[画像を更新]\n  B --> C[公開]', 'codeBlock', { language: 'mermaid' });
     const blocks = [intro, text('公開前にやること', 'heading', { level: 2 }),
@@ -46,10 +46,14 @@ function seed() {
     const blockId = intro.attrs.blockId;
     store.addComment({ pageId: page.id, author: '田中 翔', body: '公開日の表記を案内ページと揃えました。',
       range: { start: { blockId, leaf: 0, offset: 0 }, end: { blockId, leaf: 0, offset: 8 } } });
-    const status = id(), person = id(), date = id();
+    const amount = id();
+    const estimates = store.createDatabase({ title: '見積もり', properties: [{ id: amount, name: '金額', kind: 'number' }] }).database;
+    const references = [['設計', 240000], ['実装', 420000], ['運用', 80000]].map(([title, value]) =>
+      store.createRow({ databaseId: estimates.id, title, cells: { [amount]: value } }).id);
+    const status = id(), person = id(), date = id(), relation = id(), rollup = id(), formula = id();
     const options = ['未着手', '進行中', '完了'].map(label => ({ id: id(), label }));
     const views = [
-      { id: id(), kind: 'table', name: '表' },
+      { id: id(), kind: 'table', name: '表', settings: { titleName: '案件名', columnWidths: { title: 176, [status]: 108 } } },
       { id: id(), kind: 'board', name: 'ボード', settings: { propertyId: status } },
       { id: id(), kind: 'list', name: 'リスト' },
       { id: id(), kind: 'calendar', name: 'カレンダー', settings: { propertyId: date } },
@@ -59,19 +63,31 @@ function seed() {
         { id: status, name: '状態', kind: 'select', options },
         { id: person, name: '担当', kind: 'person' },
         { id: date, name: '期限', kind: 'date' },
+        { id: relation, name: '見積もり', kind: 'relation', databaseId: estimates.id, multiple: true },
+        { id: rollup, name: '見積合計', kind: 'rollup', relationId: relation, propertyId: amount, operation: 'sum' },
       ],
     });
-    const rows = [['ヘルプの更新', 1, '佐藤 美咲'], ['オンボーディング改善', 0, '田中 翔'], ['公開チェック', 2, '鈴木 彩']];
-    for (const [index, [title, stage, owner]] of rows.entries()) {
-      const day = `2026-12-0${index + 2}`;
+    const calculation = store.parseFormula({ databaseId: database.id, source: 'round(prop("見積合計") * 1.10, 0)' });
+    store.saveDatabase({ id: database.id, ifRevision: database.revision,
+      properties: [...database.properties, { id: formula, name: '税込見積', kind: 'formula', formula: calculation }],
+      views: database.views });
+    store.editBlocks({ id: review.id, ifRevision: review.revision, edits: [
+      { type: 'insert', block: { type: 'databaseView', attrs: { databaseId: database.id, viewId: views[1].id, display: 'linked' } } },
+    ] });
+    const rows = [
+      ['ヘルプの更新', 1, '佐藤 美咲', '2026-12-02', references.slice(0, 2), '公開前に新しい設定画面の画像へ差し替える。'],
+      ['オンボーディング改善', 0, '田中 翔', '2026-12-04', [references[1]], '初回ログインから新規チャット開始までを確認する。'],
+      ['公開チェック', 2, '鈴木 彩', '2026-11-30', [references[2]], 'ライトとダークの表示を確認した。'],
+    ];
+    for (const [title, stage, owner, day, related, body] of rows) {
       const row = store.createRow({ databaseId: database.id, title,
-        cells: { [status]: options[stage].id, [person]: owner, [date]: { date: day } } });
+        cells: { [status]: options[stage].id, [person]: owner, [date]: { date: day }, [relation]: related } });
       store.editBlocks({ id: row.id, ifRevision: row.revision, edits: [
         { type: 'insert', block: text('内容', 'heading', { level: 2 }) },
-        { type: 'insert', block: text('公開前に新しい設定画面の画像へ差し替える。') },
+        { type: 'insert', block: text(body) },
       ] });
     }
-    return { doc: page.id, database: database.id, databaseBlock, views };
+    return { doc: page.id, review: review.id, database: database.id, databaseBlock, views };
   } finally { store.close(); }
 }
 
@@ -176,6 +192,11 @@ try {
       await database.getByRole('heading', { name: '案件', exact: true }).waitFor();
       assert.equal(await database.locator('h1').evaluate(el => getComputedStyle(el).fontSize),
         await titleFontSize(page));
+      if (width === 360) {
+        const addView = database.getByRole('button', { name: 'ビューを追加', exact: true });
+        const filter = database.getByRole('button', { name: '絞り込み', exact: true });
+        assert.equal((await addView.boundingBox()).y, (await filter.boundingBox()).y);
+      }
       const mock = mockPath && artifactDir ? await context.newPage() : undefined;
       let preview;
       if (mock) {
@@ -213,11 +234,17 @@ try {
       } finally { await mock?.close(); }
       await page.goBack();
       await title.waitFor();
+      await page.evaluate(hash => { location.hash = hash; }, `#pleiad/pages/${fixture.review}`);
+      const linked = page.locator('.wp-editor .workspace-db[data-display=linked]');
+      await linked.getByRole('tab', { name: 'ボード', exact: true, selected: true }).waitFor();
+      await linked.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).waitFor();
       if (width === 360) await page.locator('#appAreaOpener').click();
       await page.locator('#settings').click();
       await page.locator('#setupPanel').waitFor();
       if (width === 360) await page.locator('#settingsOpener').click();
       await shot('settings', 'settings-agents');
+      await page.locator('#inputTab').click();
+      await page.locator('#inputPanel:not([hidden]) .nf-section').waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.deepEqual(errors, []);
       console.log('OK workspace frame, editor, shared Markdown, database views, row, settings', width, theme);

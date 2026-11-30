@@ -390,6 +390,8 @@
   .workspace-db-toolbar { flex-wrap: wrap; }
   .workspace-db-view-tabs { flex-basis: calc(100% + var(--sp-2)); }
   .workspace-db-view-tabs .workspace-db-action { padding-inline: var(--sp-2); }
+  .workspace-db-tools { gap: 0; }
+  .workspace-db[data-display="full"] .workspace-db-content { padding-inline: var(--sp-4); }
   .workspace-db-split[data-split] { display: block; }
   .workspace-db .workspace-db-resize { display: none; }
   .workspace-db-column { padding-inline-end: var(--sp-2); }
@@ -397,13 +399,12 @@
 }
 
 @media (pointer: coarse) {
-  .workspace-db-insert .workspace-db-action {
-    position: relative;
-    inset: auto;
-    transform: none;
+  .workspace-db .workspace-db-insert .workspace-db-action {
+    min-inline-size: var(--sp-5);
+    min-block-size: var(--sp-5);
     opacity: 1;
   }
-  .workspace-db-table .workspace-db-insert > td { padding: 0 var(--sp-2); }
+  .workspace-db-table .workspace-db-insert > td { block-size: var(--sp-2); }
 }
 
 @media (prefers-reduced-motion: reduce) {
