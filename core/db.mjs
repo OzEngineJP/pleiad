@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { assertNotGuarded } from './test-guard.mjs';
+import { WORKSPACE_SCHEMA } from './workspace-data/schema.mjs';
 
 export const DB_FILE = 'pleiad.db';
 // PRAGMA user_version。データ置き場の形式番号（data-schema.json）と同じ値
@@ -237,6 +238,7 @@ export function openRaw(file, { readOnly = false, create = false } = {}) {
       db.exec(SCHEMA_SQL);
       db.exec(LATE_TABLES_SQL);
       db.exec(TODOS_SQL);
+      db.exec(WORKSPACE_SCHEMA);
       db.exec(`PRAGMA user_version = ${DB_VERSION}`);
     }
   }

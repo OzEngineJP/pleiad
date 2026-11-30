@@ -1,28 +1,34 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { t } from './i18n.mjs';
-import { acquire, checkDb, createDb, dbPath } from './db.mjs';
+import { acquire, checkDb, createDb, dbPath, openRaw, transaction } from './db.mjs';
+import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.mjs';
 import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
-import { migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
+import { migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
 
 // 2: 件数とともに増える記録は SQLite（pleiad.db）の行（ADR 0115）。1 は記録ごとの JSON ファイル。
 // 形式番号を上げる変更は、バックアップ → 移行 → 突き合わせ → 番号の更新を、ここと同じ形（core/schema-migration.mjs）で足す。
 // 3: bot 削除後の閲覧用状態と、行単位で消せる記憶履歴。旧版の起動を拒否する。
 // 4: 会話の ToDo（todos・todo_scopes の表。ADR 0342）。旧版は ToDo を知らずに会話を消し、ToDo だけが残るので起動を拒否する。
-export const DATA_SCHEMA = 4;
+// 5: 手元のページとデータベース、本文、索引、添付の目録。
+export const DATA_SCHEMA = 5;
 
 const reasonOf = e => String(e?.message ?? e);
 
 /**
- * 形式 2 の置き場の確認。DB が無い・形式番号（user_version）が違う・必要な表が無いなら、空の DB を作らずに止める
+ * 現行形式の置き場の確認。DB が無い・形式番号（user_version）が違う・必要な表が無いなら、空の DB を作らずに止める
  * （作って起動すると、記録が消えたことに気付かずに新しい記録を書き始める）。
  * 前の移行で元の JSON を外し切れなかった（Windows の削除拒否など）なら、写しにあることを確かめてから外し直す。外せなくても止めない
  */
 function verifyCurrent(directory, options) {
   const reason = checkDb(dbPath(directory));
   if (reason) throw new Error(t('data.dbInvalid', { reason }));
-  try { finishMemoryLogMigration(directory, options); }
+  try {
+    const db = openRaw(dbPath(directory), { readOnly: true });
+    try { checkWorkspaceSchema(db); } finally { db.close(); }
+    finishMemoryLogMigration(directory, options);
+  }
   catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
   const left = legacyFiles(directory);
   if (left.length) removeLegacy(directory, left, options);
@@ -37,6 +43,9 @@ function createFresh(directory) {
   if (fs.existsSync(file)) {
     const reason = checkDb(file);
     if (reason) throw new Error(t('data.dbInvalid', { reason }));
+    const db = openRaw(file);
+    try { transaction(db, () => { db.exec(WORKSPACE_SCHEMA); checkWorkspaceSchema(db); }); }
+    finally { db.close(); }
   } else {
     try { createDb(file).close(); }
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) })); }
@@ -66,12 +75,16 @@ export function ensureDataSchemaSync(directory, options = {}) {
   // 形式番号が無い置き場（形式番号を導入する前の版・新しい置き場）と形式 1 は、同じ扱いで移行する
   const unlock = acquireDataLock(directory);
   try {
-    if (schema === 2 || schema === 3) {
+    if (schema === 2 || schema === 3 || schema === 4) {
       let result;
       try {
         if (schema === 2) result = migrateSchema2To3(directory, options);
-        const todos = migrateSchema3To4(directory, options);
-        result ??= todos;
+        if (schema <= 3) {
+          const todos = migrateSchema3To4(directory, options);
+          result ??= todos;
+        }
+        const workspace = migrateSchema4To5(directory, options);
+        result ??= workspace;
       } catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
       verifyCurrent(directory, options);
       return result;
@@ -82,7 +95,7 @@ export function ensureDataSchemaSync(directory, options = {}) {
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     try { finishSchema1To2(directory, result.present, options); }
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-    try { migrateSchema2To3(directory, options); migrateSchema3To4(directory, options); }
+    try { migrateSchema2To3(directory, options); migrateSchema3To4(directory, options); migrateSchema4To5(directory, options); }
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     return { backup: result.backup, counts: result.counts };
   } finally { unlock(); }
