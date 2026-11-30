@@ -5273,7 +5273,9 @@ function pendingChoice(session) {
 }
 function composerSelection() {
   const session = state.sessions.find(s => s.id === state.current);
-  const draft = !session || justCreated() ? draftView(state.draft.changes, state.draft.base) : pendingChoice(session);
+  const pending = state.current ? pendingChoice(session ?? { id: state.current }) : null;
+  const draft = !session || justCreated() ? draftView(state.draft.changes, state.draft.base) : pending;
+  if (pending?.cwd !== undefined) draft.cwd = pending.cwd;
   const backend = draft?.backend ?? session?.nextSettings?.backend ?? activeBackendId();
   const account = composerAccount({ backend, session, draft, prefs: state.prefs, kind: capsOf(backend).accounts });
   const endpoint = draft?.endpoint ?? (draft?.reset ? '' : endpointOf(session));
@@ -5426,12 +5428,8 @@ const connChoices = {
 
 /** 作業ディレクトリを変える（入力欄のチップ・フォルダーを送り終えたとき）。送信済みの会話は次のターンから */
 function applyCwd(v) {
-  if (!state.current || justCreated()) state.draft.cwd = v;
-  if (state.current) {
-    const write = reserveSettings({ cwd: v });
-    return write;
-  }
-  state.cwd = v;
+  if (state.current) return reserveSettings({ cwd: v });
+  state.draft.cwd = state.cwd = v;
   controls.paint();
   adoptEfforts().catch(() => {});
 }
@@ -5468,10 +5466,10 @@ function syncAttachButton() {
 }
 
 /** モデルの一覧・エフォートの段が見る作業場所。会話があればその次のターンの場所、まだ無い草稿では選んでいる場所。
- *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える（作ったばかりの会話は予約が届くまで下書きの場所） */
+ *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える。 */
 function vocabCwd(s, choice = null) {
-  if (s) return (justCreated() && state.draft.cwd) || choice?.cwd || s.nextSettings?.cwd || s.cwd || '';
-  return state.draft.cwd || state.cwd || '';
+  if (s) return choice?.cwd ?? pendingChoice(s)?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? '';
+  return choice?.cwd ?? (state.draft.cwd || state.cwd || '');
 }
 /** いま入力欄で選んでいるものの、エフォートの段の問い合わせ（モデル・作業場所・接続先まで。表示の鍵と取得の鍵は同じ） */
 function effortSelection() {
@@ -9418,6 +9416,9 @@ async function sidebarChange({ rows, patches, run, success, retry, coalesceKey }
     sideNote(t('pending.saveUnknown'));
     return;
   }
+  requestAnimationFrame(() => {
+    for (const { id } of rows) document.querySelector(`#groups .row[data-session="${CSS.escape(id)}"]`)?.classList.add('pending-bounce');
+  });
   const reason = result.error?.message ?? String(result.error);
   // 再試行は操作の全対象をやり直す。後続の移動に覆われた行まで巻き戻さないよう、再試行の札は全対象が落ち着いたときだけ付ける
   if (settledRows) side.showUndo(t('pending.failed', { reason }), retry, { retry: true });
@@ -10173,8 +10174,8 @@ async function syncTopbar() {
   // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
   if (id && !s && !listLoaded.sessions) return;
   const prefs = (state.prefs.backends ? state.prefs.backends[bid] : state.prefs) ?? {};
-  const cwd = s ? ((justCreated() && state.draft.cwd) || (chosen?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? state.homeDir ?? ''))
-    : state.draft.cwd || state.homeDir || state.cwd;
+  const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? state.homeDir ?? ''
+    : state.draft.cwd || state.homeDir || state.cwd);
   const workingDirectory = vocabCwd(s, chosen);
   const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
     chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,

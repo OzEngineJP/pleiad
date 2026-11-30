@@ -1,4 +1,4 @@
-// 設定を書いている間の選択（web/client.mjs の reserveSettings・pendingChoice・settleNext・composerSelection・syncTopbar・runRefresh）。
+// 設定を書いている間の選択と、一覧・操作結果の適用。
 // エージェントを選んだ直後（setTurnSettings の応答待ち）に別の会話の変更などで一覧の取り直しが走っても、入力欄が前のエージェントへ戻らない。
 //   - 最後に選んだ意図を、書く前の一覧の写しや保存の応答より優先して見せる（モデル・エフォート・承認モード・接続先・アカウントは新しいエージェントの既定）
 //   - 書けた後に届く、書く前に始まった取り直しの写しは、書けた値で載せ直す。書けた後に始まった取り直しは正本として任せる
@@ -31,7 +31,7 @@ export default async function (t) {
     return source.slice(start, source.indexOf('\n}', start) + 2);
   };
   const FUNCTIONS = ['reserveSettings', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'pendingChoice', 'receiveNextSettings', 'repaintSavedSettings', 'applySessionListDelta', 'syncMoveRows', 'composerSelection',
-    'endpointOf', 'selectedMode', 'syncTopbar', 'paintComposerHeader', 'runRefresh', 'activeBackendId', 'capsOf', 'vocabCwd'];
+    'endpointOf', 'selectedMode', 'syncTopbar', 'paintComposerHeader', 'runRefresh', 'activeBackendId', 'capsOf', 'vocabCwd', 'applyCwd'];
   const onBackend = /^\s+backend: (\(v\) => \{.*\}),$/m.exec(source);
   if (!onBackend) throw new Error('client.mjs の on.backend が見つからない');
   const code = `const turnSettings = createSessionSettings({ request: args => cmd("setTurnSettings", args), changed: repaintSavedSettings, generation: () => 1 });
@@ -152,6 +152,17 @@ const onBackend = ${onBackend[1]};`;
   t.ok('書けなかった予約は控えに残らない', vm.runInContext("turnSettings.operations('A').length", context) === 0);
   t.ok('失敗は入力欄の上の通知へ渡る（失敗した予約と理由）', vm.runInContext("settingsFailures.get('A')?.error", context) === 'disk');
   await failing.catch(() => {});
+
+  reset();
+  state.draft = { created: 'A', cwd: '/original-draft' };
+  state.sessions[0].nextSettings = { backend: 'claude', cwd: '/reserved' };
+  const folder = vm.runInContext("applyCwd('/rejected')", context);
+  await settle();
+  t.ok('作成直後も作業フォルダーの保存中は選択を表示する', state.cwd === '/rejected' && sel().draft?.cwd === '/rejected');
+  writes[0].reject(Object.assign(new Error('missing folder'), { commandRejected: true }));
+  await folder.catch(() => {});
+  await settle();
+  t.ok('作成直後の拒否でも直前の確定済みフォルダーに戻る', state.cwd === '/reserved');
 
   // ---------------------------------------------------------------- 続けた選択・取り消し・ほかの会話
   reset();
