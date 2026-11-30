@@ -21,7 +21,7 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTocRowsPresentation, createTodoMenu, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
+import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -11992,7 +11992,8 @@ memorySettings = setupMemorySettings({
   onLogin: (b) => { if (b) { authLogin(b); onboarding.open('setup'); } },
 });
 const cliSetup = setupCliSetup({ cmd });
-updatesUi = setupUpdates({ page: onboarding.page, open: onboarding.open, lock: onboarding.lock });
+updatesUi = setupUpdates({ page: onboarding.page, open: onboarding.open, lock: onboarding.lock,
+  presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')) });
 async function flushUpdateDrafts() {
   if (creatingSession || state.loadingSession) throw new Error(t('app.update.loading'));
   if (!state.current && ($('prompt').value || state.attached.length)) throw new Error(t('app.update.draftNoSession'));

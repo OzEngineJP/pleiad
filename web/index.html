@@ -143,13 +143,7 @@
       <button type="button" id="updatesTab" aria-controls="updatesPanel" data-i18n="settings.nav.about"></button>
     </nav>
     <div class="pop" id="iconPop" hidden></div>
-    <div class="update-notice" id="updateNotice" hidden><span id="updateNoticeText"></span><button type="button" class="btn" id="viewUpdateNotes" data-i18n="app.update.viewNotes"></button><button type="button" class="btn" id="dismissUpdateNotice" data-i18n="app.update.dismiss"></button></div>
-    <div class="update-notice" id="updatePrompt" hidden>
-      <span id="updatePromptText" role="status" aria-live="polite"></span>
-      <progress id="updatePromptProgress" max="100" hidden data-i18n-aria-label="app.update.progress"></progress>
-      <button type="button" class="btn" id="viewAvailableUpdate" data-i18n="app.update.view"></button>
-      <button type="button" class="btn" id="deferUpdate" data-i18n="app.update.later"></button>
-    </div>
+    <div id="updateNoticesHost" class="support-host"></div>
     <!-- 更新で中断した会話が残っている間の一行（docs/design-system.md「中断と再開」）。× は閉じたときの最大の中断時刻を覚える -->
     <div id="resumeStripHost"></div>
     <!-- 一覧にキーボードのフォーカスがある間だけ出る操作キーの一行（web/side.mjs）。読み上げには役割と aria-keyshortcuts で伝える -->

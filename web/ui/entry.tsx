@@ -20,6 +20,7 @@ import { openMountedDialog } from './components/Dialog';
 import { WorkDetailHead, type WorkDetailHeadProps } from './conversation-support/WorkDetailHead';
 import { DelegateOutcome, type DelegateOutcomeProps } from './conversation-support/DelegateOutcome';
 import { WorkCommandDetail } from './conversation-support/WorkCommandDetail';
+import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/UpdateNotices';
 import { mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
 import { createSearchResultsPresentation as presentSearchResults } from './conversation-support/SearchResults';
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
@@ -50,6 +51,11 @@ export function mountWorkDialog(host: HTMLDialogElement, labels: WorkDialogLabel
 export function mountConnectionNotice(props: ConnectionNoticeProps) {
   const root = createRoot(document.createDocumentFragment());
   root.render(<ConnectionNotice {...props} />);
+}
+
+export function createUpdateNoticesPresentation(host: HTMLElement) {
+  const root = createRoot(host);
+  return (props: UpdateNoticesProps) => root.render(<UpdateNotices {...props} />);
 }
 
 export function createTocRowsPresentation(host: HTMLElement) {
