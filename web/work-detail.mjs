@@ -1,3 +1,20 @@
+import { compactNumber } from "./context-strip.mjs";
+import { batchTerminalUpdates } from "./terminal.mjs";
+import { captureViewState, restoreViewState } from "./view-state.mjs";
+import { markFocus, restoreFocus, FOLLOW_MIN_MS } from "./detail-follow.mjs";
+import { batchToolMeasurements } from "./render.mjs";
+import { ACTIVITY_LABEL } from "./live-turn.mjs";
+import { batchToolUpdates, bundleOf, markWaiting } from "./tool-bundle.mjs";
+import { modelDisplayName } from "./composer-labels.mjs";
+import { runMark } from "./arc.mjs";
+import { el, svgEl } from "./dom.mjs";
+import { t } from "./i18n.mjs";
+import { savedEvent } from "./saved-text.mjs";
+import { workStop } from "./work-stop.mjs";
+import { streamMessages } from "./stream-messages.mjs";
+import { hhmm } from "./client-format.mjs";
+import { createConversationToc } from "./conversation-toc.mjs";
+import { createThreadNav } from "./thread-nav.mjs";
 import { createDetailGate, createModalWatch, followMode, followsEvent, FOLLOW_INSURANCE_MS, gapFor, selectingIn, shouldHold, SUBAGENT_MIN_MS, typingIn } from './detail-follow.mjs';
 import { HOST_ROW_STALE_MS, hostRowRunning, hostViewCursor, joinHostView, mergeHostTree } from './host-view.mjs';
 
@@ -266,5 +283,876 @@ export function createWorkHostTree({ changed, now = Date.now }) {
     get: root => trees.get(root) ?? [],
     seenAt: (root, task) => seen.get(root)?.has(task) ? seen.get(root).get(task) - HOST_ROW_STALE_MS : null,
     dispose() { clearTimeout(timer); trees.clear(); seen.clear(); },
+  };
+}
+
+export function createClientWorkDetail(dependencies) {
+  const taskWaiting = (task) => task.host ? [...dependencies.state.waitingCards.values()].some(p => p.remote?.taskId === task.taskId)
+    : [...dependencies.state.waitingCards.values()].some(p => p.sessionId === task.sessionId && !p.relay);
+
+  /** ホストに任せたタスクの「⇄ ホスト名」の印（リモートのバッジと同じ差しの青）。ホストがオフラインの間は中抜きの丸（色だけに頼らず title と読み上げ名にも）。docs/remote.md §4.5 */
+  function hostMark(host) {
+    const online = dependencies.state.work.remoteHosts?.[host?.hostId]?.online !== false;
+    const name = dependencies.state.work.remoteHosts?.[host?.hostId]?.name ?? host?.name ?? "";
+    const mark = el("span", `host-mark${online ? "" : " off"}`, t("chat.approval.relay.host", { host: name }));
+    mark.title = online ? name : `${name} (${t("chat.approval.relay.hostOffline")})`;
+    if (!online) mark.setAttribute("aria-label", `${t("chat.approval.relay.host", { host: name })} (${t("chat.approval.relay.hostOffline")})`);
+    return mark;
+  }
+
+  let hostTree;
+
+  let hostSeen;
+
+  const hostInfo = (hostId) => dependencies.state.work.remoteHosts?.[hostId] ?? null;
+
+  const hostOnlineNow = (hostId) => hostInfo(hostId)?.online !== false;
+
+  /** オフラインの間の「ここまでの分」の時刻（ms）。線が使えなくなった時刻、無ければ最後に読めた時刻・台帳の更新 */
+  const hostUntil = (hostId, taskId, updatedAt) => hostInfo(hostId)?.since ?? hostSeen.get(taskId) ?? (dependencies.timeOf(updatedAt) || null);
+
+  const clockOf = (ms) => (ms ? hhmm(new Date(ms)) : "");
+
+  function mountHostTree() {
+    // ---- ホストに任せた子の経過（docs/remote.md §4.5「経過の読み出し」、docs/design-system.md「バックグラウンド」） ----
+    // 詳細を開いている間だけ、ホストの子の会話を delegation.hostView で読む（今の読み直し refreshDetail と同じ作り。購読は持たない）。
+    /** 根のタスク id → 読み出しで知ったホストの子孫の要約。一覧へ字下げの行で出す（端末の台帳には保存しない。詳細を一度でも開いた後に出る） */
+    hostTree = createWorkHostTree({ changed: () => setTimeout(dependencies.repaintTasks, 0) });
+    /** タスク id → 最後に読み出しの答えに入った時刻（読んだタスク自身と、答えの子孫の要約の行。オフラインの「HH:MM までの分」・孫の行が古いかの目安） */
+    hostSeen = new Map();
+    return { hostTree };
+  }
+
+  let childContext;
+
+  let childCompaction;
+
+  /** モーダルの入力欄の使用量のチップ（メインの headerUsage の 2 つ目。ポップはモーダルの中に置く）。下の操作の節で作る */
+  let workUsage = null;
+
+  function syncWorkUsage() {
+    if (!workUsage) return;
+    const id = dependencies.workComposer?.childId;
+    const s = id ? dependencies.workControls.selection(id) : null;
+    // 互換の接続先で動く子はサブスクの枠を使わない（メインの syncTopbar と同じ）
+    workUsage.show(s?.backend ? { backend: s.backend, account: s.endpoint ? '' : s.account, endpoint: s.endpoint, model: s.model, models: dependencies.workControls.get(id).models } : { backend: null });
+  }
+
+  function compactFromDialog(id) {
+    dependencies.conversationSupport.compact(id).catch((e) => { childCompaction.set(id, { phase: 'failed', reason: String(e?.message ?? e) }); syncWorkContext(); });
+  }
+
+  function syncWorkContext() {
+    if (!dependencies.workComposer) return;
+    const id = dependencies.workComposer.childId;
+    syncWorkUsage();
+    const usage = id ? childContext.get(id) : null;
+    const phase = id ? childCompaction.get(id) ?? null : null;
+    const hasUsage = Boolean(usage && usage.windowTokens > 0);
+    if (!id || (!hasUsage && !phase)) { dependencies.workComposer.setContext(null); return; }
+    const backend = dependencies.workControls.selection(id).backend;
+    const canCompact = Boolean(dependencies.capsOf(backend).compact);
+    const parts = { canCompact, compacting: phase?.phase === 'start', why: canCompact ? '' : t('compaction.agentManaged', { agent: dependencies.labelOf(backend) }), actions: [] };
+    parts.phase = phase?.phase === 'start' ? 'running' : phase?.phase === 'failed' ? 'failed' : '';
+    // 狭い形では、圧縮中・失敗はメーターの位置に状態のチップを出す（メインと同じ）
+    if (hasUsage && !(dependencies.workComposer.narrow && parts.phase)) {
+      const rate = Math.round(100 * usage.usedTokens / usage.windowTokens);
+      const amounts = { rate, used: compactNumber(usage.usedTokens), window: compactNumber(usage.windowTokens) };
+      const bar = el('span', 'context-meter-bar');
+      const fill = el('span');
+      fill.style.width = `${Math.min(100, Math.max(0, rate))}%`;
+      bar.append(fill);
+      const caret = svgEl('svg', { class: 'i caret', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+      caret.append(svgEl('path', { d: 'M7 10l5 5 5-5' }));
+      parts.nodes = [document.createTextNode(t('compaction.context')), bar, document.createTextNode(dependencies.workComposer.narrow ? t('compaction.meterShort', { rate }) : t('compaction.meter', amounts)), caret];
+      parts.label = [t('compaction.meterLabel', amounts), t('compaction.openActions')].join(t('compaction.spokenJoin'));
+    }
+    if (phase?.phase === 'start') parts.text = [runMark(), document.createTextNode(t('compaction.running'))];
+    else if (phase?.phase === 'failed') {
+      parts.text = [document.createTextNode(t('compaction.failed'))];
+      parts.title = phase.reason ?? '';
+      if (canCompact) {
+        const retry = el('button', null, t('compaction.retry'));
+        retry.type = 'button';
+        retry.onclick = () => compactFromDialog(id);
+        parts.actions.push(retry);
+      }
+      if (phase.reason && !dependencies.workComposer.narrow) parts.actions.push(el('small', null, phase.reason));
+    }
+    dependencies.workComposer.setContext(parts);
+  }
+
+  function initializeChildContext() {
+    /** 子ごとの文脈の使用量（モーダルの入力欄の上の帯）。読み込み（loadSession）と contextWindow の出来事で更新する */
+    childContext = new Map();
+    /** 子ごとの圧縮の状態（compaction の出来事。start = 圧縮中、failed = 失敗。終われば消す）。メインの state.compactionPhase の子の版 */
+    childCompaction = new Map();
+  }
+
+  function receiveChildContext(ev) {
+    if (!ev.sessionId) return;
+    if (ev.type === 'contextWindow') childContext.set(ev.sessionId, ev);
+    else if (ev.type === 'compaction') {
+      if (ev.phase === 'start' || ev.phase === 'failed') childCompaction.set(ev.sessionId, ev);
+      else childCompaction.delete(ev.sessionId);
+    } else return;
+    if (ev.sessionId === dependencies.workComposer?.childId) syncWorkContext();
+  }
+
+  function stopFromDialog(item) {
+    const plan = workStop({
+      item,
+      running: Boolean(item.childId) && dependencies.state.runningIds.has(item.childId),
+      approval: Boolean(item.childId) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === item.childId),
+      grandchild: Boolean(item.childId) && dependencies.allTasks().some((task) => task.parentSessionId === item.childId && dependencies.TASK_LIVE.has(task.status)),
+    });
+    if (!plan.show) return;
+    if (plan.via === 'cancelAgentTask') {
+      dependencies.conversationSupport.cancelTask(item.taskId).catch((e) => detailNote(e.message));
+      return;
+    }
+    const id = item.childId;
+    // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（メインの中断ボタンと同じ）。ターンの外（順番待ち・承認待ち・孫の待ち）は止まり終える待ちが無い
+    if (dependencies.state.runningIds.has(id)) { dependencies.state.stopping.add(id); dependencies.syncRunState(); }
+    dependencies.conversationSupport.abort(id).catch((e) => {
+      dependencies.state.stopping.delete(id);
+      dependencies.syncRunState();
+      detailNote(e.message);
+    });
+  }
+
+  /** 詳細の下に一行（失敗の理由など）。読み直しで消える */
+  function detailNote(text) {
+    dependencies.$('workBody').append(el('div', 'work-head', text));
+  }
+
+  /** 詳細を描く。項目の種類ごとに読み方が違うだけで、描く部品は会話と同じ */
+  function openDetail(item) {
+    const body = dependencies.$('workBody');
+    disposeModalChild();
+    dependencies.bg.view?.command?.dispose();
+    clearTimeout(dependencies.bg.view?.commandTimer);
+    dependencies.bg.view?.follow?.cancel();
+    flushDetailSettled(dependencies.bg.view);
+    dependencies.bg.view = item ? { key: item.key, item, busy: false, wasLive: item.live, at: 0, hostOffline: item.host ? item.hostOffline : undefined, settleWaiters: [] } : null;
+    if (dependencies.bg.view) dependencies.bg.view.follow = followGate(dependencies.bg.view);
+    body.replaceChildren();
+    modalToc.reset();
+    delete body.dataset.sessionId; delete body.dataset.paneKind;
+    // 別の項目へ切り替えたら、前の子の欄は閉じる（映す会話が違う）
+    syncModalWatch();
+    dependencies.paintDetailHead(item);
+    dependencies.workComposer?.show(item);
+    dependencies.syncWorkStop();
+    if (!item) return;
+    if (item.source === 'task' && item.childId && !item.host) dependencies.refreshOutbox(item.childId).then(() => dependencies.workComposer?.paintOutbox()).catch(() => {});
+    // 最初の描画が終わる約束。外から開いた（openConversation）とき、描けた後に検索の発言へ送るために待つ
+    if (liveChildEligible(item)) { dependencies.bg.view.liveChild = true; dependencies.bg.view.firstPaint = openLiveChild(dependencies.bg.view); return; }
+    body.append(el('div', 'work-head', t('dialog.work.loading')));
+    dependencies.bg.view.firstPaint = refreshDetail({ first: true });
+  }
+
+  /**
+   * 詳細の「読み直しが済んだ」印（外から開いた openConversation が、検索の発言へ送る前に待つ）。
+   * refreshDetail が、続けて読み直す予定が無い形で終わる・読み直しを見送る・別の項目へ替わる・ダイアログが閉じる、のどれかで待っている人を起こす。
+   * 待つ側は上限（max ms）も持つ（読み直しが続く間・見送られ続けても、そこで待つのをやめる）
+   */
+  function flushDetailSettled(view) {
+    const waiters = view?.settleWaiters;
+    if (!waiters?.length) return;
+    view.settleWaiters = [];
+    for (const wake of waiters) wake();
+  }
+
+  function waitDetailSettled(view, max) {
+    return new Promise((resolve) => {
+      if (!view || dependencies.bg.view !== view || !view.settleWaiters || (!view.busy && !view.pendingRefresh)) return resolve();
+      const timer = setTimeout(resolve, max);
+      view.settleWaiters.push(() => { clearTimeout(timer); resolve(); });
+    });
+  }
+
+  /** 読み直しの間隔。出来事が届かない詳細は、running の配信（4 秒ごと）に合わせて読み直す */
+  const DETAIL_MIN_MS = 2500;
+
+  /**
+   * 出来事が届く詳細（委譲した子・開いている会話のサブエージェント）は、出来事ごとに間引いて読み直す（ADR 0315 の段 2）。
+   * 配信での読み直しは取りこぼしに備えた長い間隔に残す。ホストに任せた子・コマンド・親が別の会話のサブエージェントは出来事が届かないので従来どおり。
+   */
+  const followGate = (view) => createDetailGate({
+    gap: () => gapFor(view.lastReadMs, followMode(view.item, dependencies.state.current) === 'subagent' ? SUBAGENT_MIN_MS : FOLLOW_MIN_MS),
+    run: ({ urgent }) => { if (dependencies.bg.view === view && dependencies.$('workDialog').open) refreshDetail({ force: true, urgent }); },
+  });
+
+  /** 詳細の出来事（承認のカード・本文の流れ）を受けたら、読み直しを頼む。承認の出入りは一覧の行と見出しも今に合わせる */
+  function followDetail(ev) {
+    const view = dependencies.bg.view;
+    if (!view?.follow || !dependencies.$('workDialog').open) return;
+    const hit = followsEvent(view.item, dependencies.state.current, ev);
+    if (!hit) return;
+    if (!view.liveChild) view.follow.poke(hit);   // 実例で開いている子は、出来事が本文へ流れる。読み直さない
+    if (hit.urgent) queueMicrotask(() => { if (dependencies.bg.view === view && dependencies.$('workDialog').open) dependencies.renderBackground(); });
+  }
+
+  /** 打っている途中・文字を選んでいる間に待たせた読み直しは、欄を離れた・選びを解いたときに続ける */
+  function releaseHeldDetail() {
+    const view = dependencies.bg.view;
+    if (view?.held && dependencies.$('workDialog').open) view.follow?.poke();
+  }
+
+  /** 見出しの経過時間だけを今にする（見出しを描き直さないので、回っている印やフォーカスは動かない） */
+  function tickDetailHead(item) {
+    if (!item?.live) return;
+    const node = dependencies.$('workHead').querySelector('.bg-elapsed');
+    const text = dependencies.elapsedText(item);
+    if (node && text && node.textContent !== text) node.textContent = text;
+  }
+
+  async function refreshDetail({ first = false, force = false, urgent = false } = {}) {
+    const view = dependencies.bg.view;
+    if (!view || !dependencies.$('workDialog').open || view.liveChild) return;
+    if (view.busy) { if (force) view.pendingRefresh = true; return; }
+    const driven = Boolean(followMode(view.item, dependencies.state.current));
+    if (!first && !force && Date.now() - view.at < (driven ? FOLLOW_INSURANCE_MS : DETAIL_MIN_MS)) return;
+    const body = dependencies.$('workBody');
+    // 打っている途中・文字を選んでいる間は読み直さない（作り直すと消える）。欄を離れたら続きを読む
+    if (!first && shouldHold({ typing: typingIn(body, document.activeElement), selecting: selectingIn(body, window.getSelection()), urgent })) { view.held = true; flushDetailSettled(view); return; }
+    view.held = false;
+    view.busy = true;
+    view.at = Date.now();
+    view.follow?.note();
+    const nearBottom = () => body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    let stick = first || nearBottom();
+    try {
+      const item = view.item;
+      if (item.group === 'command') await paintCommandDetail(view);
+      else {
+        const content = item.source === 'task' ? await taskThread(item) : await subagentThread(item);
+        if (dependencies.bg.view !== view) return;
+        // 読み込みの間に読む位置を上げていたら、底へ引き戻さない
+        stick = first || (stick && nearBottom());
+        // 作り直すと開いていたツールの詳細・まとまり・畳みが閉じるので、読み込みの間に開いたものまで控えて戻す。位置も今のまま。フォーカスも同じ場所へ戻す
+        const keep = body.scrollTop;
+        const focus = markFocus(body, document.activeElement);
+        restoreViewState(content, captureViewState(body));
+        body.replaceChildren(content);
+        body.scrollTop = keep;
+        restoreFocus(body, focus);
+      }
+      view.lastReadMs = Date.now() - view.at;
+      tickDetailHead(view.item);
+      view.wasLive = view.item.live;
+      view.instructionRevision = view.item.instructionRevision;
+      if (stick) body.scrollTop = body.scrollHeight;
+      // 最初の読み込みの間は、この会話の出来事の口がまだ開いていない。開く間に流れた分を、間隔を空けて 1 回だけ追いかける
+      // 終わっている子は出来事が来ないので追いかけない（読み直すと、開いたばかりの画面の DOM が無駄に作り直される）
+      if (first && driven && view.item.live) view.follow?.poke();
+    } catch (e) {
+      if (dependencies.bg.view === view) body.replaceChildren(el('div', 'work-head', t('dialog.work.readFailed', { error: e.message })));
+    } finally {
+      view.busy = false;
+      clearTimeout(view.commandTimer);
+      // The running list suppresses identical broadcasts; command output still changes.
+      if (dependencies.bg.view === view && view.item.group === 'command' && view.item.live && dependencies.$('workDialog').open) {
+        view.commandTimer = setTimeout(() => { if (dependencies.bg.view === view) refreshDetail(); }, 4000);
+      }
+      if (view.pendingRefresh && dependencies.bg.view === view) {
+        view.pendingRefresh = false;
+        queueMicrotask(() => refreshDetail({ force: true }));   // 続けて読み直す。待っている人は、その読み直しの終わりで起こす
+      } else flushDetailSettled(view);
+    }
+  }
+
+  /** ネイティブのサブエージェントの会話。依頼文は記録に入らないエージェントがあるので、親の委譲ツールの入力から補う */
+  async function subagentThread(item) {
+    const data = await dependencies.conversationSupport.loadSubagent(item.parentId, item.agentId);
+    dependencies.$('workBody').dataset.sessionId = item.parentId;
+    dependencies.$('workBody').dataset.paneKind = 'subagent';
+    syncModalWatch();
+    const origin = data.origin ?? item.origin;
+    const prompt = data.prompt ?? requestOf(origin);
+    // モデルは記録から分かることがある（一覧の配信より先に読めたとき）
+    const model = (data.messages ?? []).findLast(m => m.model)?.model;
+    if (model && !item.model) { item.model = model; dependencies.paintDetailHead(item); }
+    return dependencies.readonlyThread(data.messages ?? [], { backend: item.backend, prompt, live: item.live, item, sessionId: item.parentId });
+  }
+
+  /** 親の会話のツール呼び出し（id）の入力にある依頼文 */
+  function requestOf(toolId) {
+    if (!toolId) return null;
+    for (const m of dependencies.state.messages ?? []) {
+      const call = (m.toolCalls ?? []).find(c => c.id === toolId);
+      if (call) return typeof call.input?.prompt === 'string' ? call.input.prompt : null;
+    }
+    return null;
+  }
+
+  /**
+   * Pleiad タスクの子の会話。普通の会話なので、会話を開くときと同じ読み込み（live）の結果を描く。
+   * 走っている間はターン前の履歴と、ここまでの出来事（stream.events）が返る。出来事は仮の発言に畳んで後ろに足す
+   * （web/stream-messages.mjs。Antigravity はターンが終わるまで履歴に何も書かない）。
+   * watch は付けない（付けると、この接続がメインパネルで見ている会話が子へ書き換わる）
+   */
+  /** ホストの子の会話を、そのホストのリモートの窓で開く（手元の窓だけ。見るための補助） */
+  function openOnHost(item) {
+    const view = window.plyDesktop?.openRemoteSession;
+    if (!view || window.plyRemote || !item.remoteSessionId) return;
+    view(item.host.hostId, item.remoteSessionId)
+      .then((r) => { if (r && r.ok === false) detailNote(t('chat.approval.relay.viewChildFailed', { error: r.message ?? '' })); })
+      .catch((e) => detailNote(t('chat.approval.relay.viewChildFailed', { error: e?.message ?? '' })));
+  }
+
+  /**
+   * ホストに任せたタスクの詳細（docs/remote.md §4.5「経過の読み出し」）。子の会話はホストにあるので、端末のサーバーが /agent 越しに読み、
+   * 手元の委譲と同じ筋（readonlyThread）で描く。読み出しは詳細を開いている間だけ（refreshDetail の読み直しに乗る）。続きは cursor から、
+   * 終わったタスクは 1 回読んで止まる。読めないホスト（古い版・許可が無い）や読めなかったときも同じ筋で、端末の台帳にある分（依頼と、
+   * 便りで写した結果）だけを描いて、理由やオフラインはシステムの行・活動の行で添える
+   */
+  async function hostTaskThread(item) {
+    const view = dependencies.bg.view;
+    const held = view.host ??= { base: 0, messages: [], sigs: [], total: 0, userCount: null, instructions: [], descendantsOmitted: 0, ok: false, lastOk: 0 };
+    // 読み出しを知らない古いホストは、ready の view で先に分かる（読み出しの往復を待たずに、台帳の分だけの筋）
+    const info = hostInfo(item.host.hostId);
+    if (!held.ok && info?.online && info.view !== true) return ledgerThread(item, t('dialog.work.readFailed', { error: t('dialog.work.hostViewUnsupported') }));
+    const args = { taskId: item.taskId, hostId: item.host.hostId };
+    const cursor = held.ok ? hostViewCursor(held) : null;
+    const r = await dependencies.conversationSupport.hostTaskView(args, cursor).catch(() => ({ state: 'failed' }));
+    const rootId = item.hostDescendant ? item.rootTaskId : item.taskId;
+    if (r.state === 'ok') {
+      Object.assign(held, joinHostView(held, r), { ok: true, instructions: r.instructions ?? [], lastOk: Date.now(),
+        userCount: Number.isInteger(r.userCount) ? r.userCount : null, ...(item.hostDescendant ? {} : { descendantsOmitted: r.descendantsOmitted ?? 0 }) });
+      const now = Date.now();
+      hostSeen.set(item.taskId, now);
+      for (const d of r.descendants ?? []) if (typeof d?.taskId === 'string') hostSeen.set(d.taskId, now);
+      if (hostSeen.size > 2000) hostSeen.delete(hostSeen.keys().next().value);
+      // 孫を読んだときは孫自身の状態も更新する。根を読んだときは一覧全体を置き換える。
+      hostTree.update(rootId, [...(r.descendants ?? []), ...(item.hostDescendant && r.task ? [r.task] : [])],
+        { replace: !item.hostDescendant, seenAt: now });
+      const running = hostTree.get(rootId).some(hostRowRunning);
+      // 根が終わっていても、孫が走っている間は根の詳細を読み直す（走っている根は running の配信で読み直す）
+      clearTimeout(view.treeTimer);
+      if (running && !item.live && !item.hostDescendant) view.treeTimer = setTimeout(() => { if (dependencies.bg.view === view && dependencies.$('workDialog').open) refreshDetail(); }, 4000);
+    } else if (r.state === 'offline' && !held.ok) {
+      // まだ一度も読めていないうちにオフライン（端末の再起動の後など）。台帳の分だけの筋に、走っているタスクならオフラインの活動の行（衛星の印）を付ける
+      const until = r.since ?? item.hostUntil;
+      return ledgerThread(item, null, { hostOffline: item.live ? { time: clockOf(until) } : null });
+    } else if (r.state !== 'offline' && (!held.ok || r.state === 'unsupported' || r.state === 'denied')) {
+      // 読めない（古いホスト・許可が無い・読めなかった）。台帳の分だけの筋に、読めなかった旨の 1 行
+      held.ok = false;
+      const why = r.state === 'unsupported' ? t('dialog.work.hostViewUnsupported') : r.state === 'denied' ? t('dialog.work.hostViewDenied') : hostViewError(r);
+      return ledgerThread(item, t('dialog.work.readFailed', { error: why }));
+    }
+    const offline = item.live && (item.hostOffline || r.state === 'offline');
+    const until = (r.state === 'offline' ? r.since : null) ?? item.hostUntil ?? held.lastOk;
+    const messages = held.messages;
+    const th = dependencies.readonlyThread(messages, { backend: item.backend, prompt: held.base === 0 ? item.request : null, live: item.live, item, base: held.base,
+      instructions: held.instructions,
+      hostOffline: offline ? { time: clockOf(until) } : null, omitted: held.base > 0 ? { count: held.base, item } : null });
+    // 子孫の要約は、走っているもの・新しいものから 40 件まで。省いた分は件数だけ
+    if (!item.hostDescendant && held.descendantsOmitted > 0) th.querySelector('.spine').after(el('div', 'work-head omitted', t('dialog.work.hostDescendantsOmitted', { count: held.descendantsOmitted })));
+    paintDetailWaitingCards(th, item, view);
+    // 読み出しはできるが指示の受付位置・即時配送を名乗らない（古い）ホスト: 追加指示の見え方が旧い動きになる旨の 1 行
+    if (info?.view === true && info.features?.instructionAnchor !== true) th.append(dependencies.wrap(el('div', 'm sys', t('dialog.work.hostOldInstructions'))));
+    if (r.state === 'failed' && held.ok) th.append(dependencies.wrap(el('div', 'm sys', t('dialog.work.readFailed', { error: hostViewError(r) }))));
+    if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
+    return th;
+  }
+
+  function paintDetailWaitingCards(th, item, view) {
+    const rootId = item.rootTaskId ?? item.taskId;
+    // 承認・質問は、依頼元の会話の中継のカードと同じカード・同じ答えの道で、ここでも答えられる（常に許可は出さない）。
+    // 根の詳細にはホストの木の分すべて、孫の詳細にはその子の分だけ。ホストの画面でしか答えられない承認は知らせの 1 行。
+    // 読み直しのたびに作り直さず、前の筋のカードを新しい筋へ移す（送っている途中の形を保つ・外れたカードを名簿に溜めない）
+    const cards = view.detailCards ??= new Map();
+    const shown = new Set();
+    for (const pending of dependencies.state.waitingCards.values()) {
+      if (item.host) {
+        if (pending.remote?.taskId !== rootId) continue;
+        if (item.hostDescendant && pending.remote.childSessionId !== item.remoteSessionId) continue;
+      } else if (pending.sessionId !== item.childId) continue;
+      shown.add(pending.id);
+      if (th.querySelector(`.mw[data-key="perm:${CSS.escape(pending.id)}"]`)) continue;
+
+      let node = cards.get(pending.id);
+      if (!node) {
+        const ev = pending;
+        const card = dependencies.renderDetailApproval(ev, th);
+        node = card?.closest('.mw') ?? null;
+        if (node) cards.set(pending.id, node);
+        dependencies.traceWaitingDraw(ev, node, 'detail');
+      }
+      if (!node) continue;
+      const act = th.querySelector('.mw.activity');
+      if (act) act.before(node); else th.append(node);
+    }
+    for (const id of [...cards.keys()]) if (!shown.has(id)) cards.delete(id);
+  }
+
+  let HOST_VIEW_ERRORS;
+
+  const hostViewError = (r) => (HOST_VIEW_ERRORS[r?.code] ?? (() => t('dialog.work.hostViewFailed')))();
+
+  /**
+   * 経過を読めないホストの詳細: 端末の台帳にある分（依頼と、ホストの便りで写した結果）だけを、手元の委譲と同じ筋（readonlyThread）で描く。
+   * 結果は 1 つの AI の発言として、note は読めなかった理由の 1 行（システムの行）、hostOffline は走っているタスクのオフラインの活動の行
+   */
+  async function ledgerThread(item, note, { hostOffline = null } = {}) {
+    const r = await dependencies.conversationSupport.taskStatus(item.taskId).catch(() => null);
+    const at = Number.isFinite(r?.updatedAt) ? new Date(r.updatedAt).toISOString() : null;
+    const messages = r?.result?.trim() ? [{ role: 'assistant', text: r.result, at, backend: r.backend ?? item.backend }] : [];
+    const th = dependencies.readonlyThread(messages, { backend: item.backend, prompt: item.request, live: item.live, item, hostOffline });
+    if (note) th.append(dependencies.wrap(el('div', 'm sys', note)));
+    if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
+    return th;
+  }
+
+  // { view, id, owner（bg.view）, ready, instrStale, instrBusy, instrAgain }
+
+  /** 子の会話のモーダルの描き方。'live'（既定）か 'reread'（従来の読み直し）。URL の ?childThread=reread が設定より先 */
+  function childThreadRenderer() {
+    try { if (new URLSearchParams(location.search).get('childThread') === 'reread') return 'reread'; } catch {}
+    return dependencies.state.prefs?.childThreadRenderer === 'reread' ? 'reread' : 'live';
+  }
+
+  const liveChildEligible = (item) => Boolean(item) && item.source === 'task' && item.group === 'agent' && Boolean(item.childId)
+    && !item.host && !item.hostDescendant && childThreadRenderer() === 'live';
+
+  const MODAL_CHILD_EVENTS = new Set(['userMessage', 'userMessage.delivered', 'userMessage.dropped', 'text.delta', 'text.end', 'thinking.start', 'thinking.delta', 'tool.start', 'tool.result', 'activity',
+    'taskNotice', 'channelEvent', 'interruptionNote', 'modelSwitch', 'turnResult', 'present', 'turnEnd']);
+
+  function modalChildPermission(ev) {
+    const mc = dependencies.modalChild;
+    if (!mc || !mc.ready) return;
+    const th = mc.view.thread;
+    if (th.querySelector(`.mw[data-key="perm:${CSS.escape(ev.id)}"], [data-perm-id="${CSS.escape(ev.id)}"]`)) return;
+    // ツールの承認は、主と同じに、走っているツールの行の中に出す（renderPermission のツール行の分岐と同じ条件・同じ手順。持ち主は子の実例）
+    const lt = mc.view.liveTurn;
+    const row = ev.kind !== 'question' && !ev.lazyInput && !ev.browserSite && !ev.browserHandoff && !(ev.chromeWait && ev.remote) && !ev.computerApp && !ev.settingChange && !ev.secretRequest && ev.toolUseID
+      ? lt.toolCards.get(ev.toolUseID) : null;
+    if (row?.isConnected && (row.classList.contains('tc-at-end') || bundleOf(row)?.live)) {
+      markWaiting(row);
+      lt.activity.suspend();
+      dependencies.traceWaitingDraw(ev, dependencies.rowApprovalCard(ev, row, { activity: lt.activity }), 'detail');
+      return;
+    }
+    const card = ev.kind === 'question' ? dependencies.questionCard(ev, th) : dependencies.permissionCard(ev, th);
+    if (!card) return;
+    const act = th.querySelector('.mw.activity');
+    if (act) act.before(card.closest('.mw')); else th.append(card.closest('.mw'));
+    dependencies.traceWaitingDraw(ev, card, 'detail');
+  }
+
+  /** 追加の指示の一覧を読み直して、描いてある行の状態を替える（まとめて 1 回）。読み込みの途中なら、描き終えた後に 1 回 */
+  function refreshModalInstructions() {
+    const mc = dependencies.modalChild;
+    if (!mc) return;
+    if (!mc.ready) { mc.instrStale = true; return; }
+    if (mc.instrBusy) { mc.instrAgain = true; return; }
+    mc.instrBusy = true;
+    dependencies.conversationSupport.instructions(mc.owner.item.taskId)
+      .then((r) => { if (dependencies.modalChild === mc) mc.view.syncInstructions(r.instructions ?? []); })
+      .catch(() => {})
+      .finally(() => { mc.instrBusy = false; if (mc.instrAgain && dependencies.modalChild === mc) { mc.instrAgain = false; refreshModalInstructions(); } });
+  }
+
+  /**
+   * onEvent から。モーダルの子の会話の出来事なら、この実例へ流す（true で処理済み）。
+   * 主が同じ会話を開いているときは主が描く（呼ぶ側が見る）。承認の覚え（state.waitingCards）は全体のまま、カードの置き場だけここで決める
+   */
+  function routeModalChild(ev) {
+    const mc = dependencies.modalChild;
+    if (!mc || ev.sessionId !== mc.id || dependencies.state.current === mc.id) return false;
+    const { view } = mc;
+    if (view.isInstructionEvent(ev)) { refreshModalInstructions(); return true; }
+    if (!MODAL_CHILD_EVENTS.has(ev.type)) return false;
+    if (view.loads.capture(ev, mc.id)) return true;
+    view.apply(ev, false);
+    return true;
+  }
+
+  function modalChildNotes(item) {
+    const mc = dependencies.modalChild;
+    if (!mc) return;
+    const { view } = mc;
+    const note = (key, text) => {
+      const old = view.thread.querySelector(`:scope > .mw[data-key="${key}"]`);
+      if (!text) { old?.remove(); return; }
+      if (old?.textContent === text) return;
+      old?.remove();
+      view.place(view.wrap(el('div', 'm sys', text), key));
+    };
+    note('note:error', item.error || '');
+    note('note:notification', item.notification === 'unknown' ? t('dialog.tasks.notificationUnknown') : '');
+  }
+
+  /** 同じ項目を見ている間の一覧の更新（見出し以外）。走っているか・待っているか・指示の受付が変わったら、実例に伝える */
+  function syncModalChildItem(item) {
+    const mc = dependencies.modalChild;
+    if (!mc || mc.owner !== dependencies.bg.view || !mc.ready) return;
+    const { view } = mc;
+    const was = view.childState.live;
+    view.setChild({ live: item.live, waiting: item.waiting === true });
+    const owner = dependencies.bg.view;
+    if (!item.live && was) {
+      view.liveTurn.settleStrays?.();
+      view.liveTurn.activity.hide();
+      view.relayoutBranches();   // 稼働表示の行が消えたので、筋の終わりを最後の節に戻す
+    } else if (item.live && (!view.liveTurn.activity.el?.isConnected || (item.waiting && !view.thread.querySelector('.tc-appr') && view.liveTurn.activity.text !== t('activity.waitingApproval')))) {
+      view.liveTurn.activity.show(modalChildActivityText(view, item));
+    }
+    if (owner.instructionRevision !== item.instructionRevision || was !== item.live) { owner.instructionRevision = item.instructionRevision; refreshModalInstructions(); }
+    owner.wasLive = item.live;
+    modalChildNotes(item);
+    dependencies.paintDelegateStates(view.thread);
+    tickDetailHead(item);
+  }
+
+  /** 実例を閉じる（項目を替える・ダイアログを閉じる・'reread' へ替えるとき）。取り置き・タイマー・描く仕事を止める。nav・toc は 1 つを使い回す */
+  function disposeModalChild() {
+    const mc = dependencies.modalChild;
+    if (!mc) return;
+    dependencies.modalChild = null;
+    mc.view.dispose();
+  }
+
+  function createModalChildView(item, th) {
+    const childId = item.childId;
+    const account = dependencies.itemAccount(item);
+    const modelName = (backend) => modelDisplayName(dependencies.cachedVocabFor(backend, account)?.models ?? {}, item.model);
+    const none = () => {};
+    let view;
+    view = dependencies.mountHistoryView({
+      sessionId: childId, role: 'child', log: dependencies.$('workBody'), thread: th, frame: dependencies.$('workBodyFrame'),
+      hooks: {
+        historyBodies: dependencies.historyBodies,
+        present: dependencies.historyPresent,
+        isRunning: () => view.childState.live,
+        stopping: () => dependencies.state.stopping.has(childId),
+        behind: () => null,
+        backgroundCounts: () => ({ live: 0 }),
+        turnStart: () => null,
+        aiMsg: (opts) => {
+          const backend = opts?.backend ?? item.backend;
+          const m = dependencies.aiMsg({ ...opts, uuid: undefined, backend });
+          if (item.model) m.querySelector('.who > span:not(.row-be)').textContent = modelName(backend);
+          return m;
+        },
+        onActivity: none,
+        stopComputer: none,
+        spine: () => dependencies.spine(),
+        placeJunctions: () => [],
+        paintDelegateStates: () => dependencies.paintDelegateStates(th),
+        paintCompactions: none,
+        syncEdit: none,
+        paintable: (p) => { const e = savedEvent(p); return p?.lazy ? { ...e, lazy: { ...p.lazy, sessionId: childId } } : e; },
+        updateBranches: none,
+        loadOlderHistory: dependencies.sessionStore.loadOlderHistory,
+        // 手前の読み足しがつながらなかったとき（historyPane.loadOlder）の読み直し。主の select(reload) と同じく、窓を読み直して描き替える
+        select: (_id, opts) => (opts?.reload ? syncModalChildHistory(view, { force: true }) : undefined),
+        finalizing: (on) => modalNav.finalizing?.(on),
+        systemHistoryNode: (m) => dependencies.systemHistoryNode(m),
+        stripActions: (node) => dependencies.stripActions(node),
+        userMsg: (text, opts) => dependencies.userMsg(text, opts),
+        noteEndpointFailure: (card, result, sessionId) => dependencies.noteEndpointFailure(card, result, sessionId),
+        linkDelegateCard: (card, input, result, ctx) => dependencies.linkDelegateCard(card, input, result, ctx),
+        activeBackendId: () => item.backend ?? dependencies.activeBackendId(),
+        subagentToolsOf: (id) => dependencies.subagentToolsOf(id),
+        isBoundaryTool: (name, tools) => dependencies.isBoundaryTool(name, tools),
+        setUuid: none,   // 子の行は data-uuid を持たない（主の発言の分岐・検索が拾わない）。検索の飛び先は data-hit-uuid
+        isEditing: () => false,
+        // 送った発言の吹き出しの下（送信待ち・保留・結果不明・送れなかった）。主と同じ描きで、［編集］は入力欄へ戻す
+        outbox: () => dependencies.outboxes.get(childId) ?? [],
+        messageAction: (messageId, action) => dependencies.conversationWrites.messageAction(childId, messageId, action),
+        editQueued: (queued) => dependencies.workComposer.editQueued(queued),
+        paintOutbox: () => { if (dependencies.workComposer?.childId === childId) dependencies.workComposer.paintOutbox(); },
+        onEvent: (ev, replay) => {
+          if (dependencies.modalChild?.view !== view) return;
+          if (view.isInstructionEvent(ev)) { if (replay) dependencies.modalChild.instrStale = true; return; }
+          if (MODAL_CHILD_EVENTS.has(ev.type)) view.apply(ev, replay);
+        },
+        batchPaint: (fn) => batchToolMeasurements(() => batchTerminalUpdates(() => batchToolUpdates(() => view.liveTurn.runningTools.batch(fn)))),
+        userRaw: (m) => dependencies.userRaw(m),
+        paintUser: (m, text, presents) => dependencies.paintUser(m, text, presents),
+        paintUserTools: (m) => dependencies.paintUserTools(m),
+        markSentBy: (m, sentBy) => dependencies.markSentBy(m, sentBy),
+        markSentLate: (m, at, planned) => dependencies.markSentLate(m, at, planned),
+        hhmm: (at) => hhmm(at),
+        taskNoticeNode: (text, at) => dependencies.taskNoticeNode(text, at),
+        paintInterruptLine: none,
+        turnFailedRow: (ev) => dependencies.turnFailedRow(ev),
+        syncHistory: () => { void syncModalChildHistory(view); },
+        currentSession: () => childId,
+        isBusy: () => false,
+        isLoadingSession: () => false,
+        backendVocab: (backend, acct = '') => dependencies.cachedVocabFor(backend, acct || account),
+      },
+    });
+    return view;
+  }
+
+  /** 子の実例の稼働表示の文言。ツールの行の中に承認が出ていれば、主と同じにその行が待ちを語り、稼働表示は走っているままの文言（承認の札が別の行のときだけ「承認を待っている」） */
+  function modalChildActivityText(view, item) {
+    if (item.waiting && !view.thread.querySelector('.tc-appr')) return t('activity.waitingApproval');
+    return view.liveTurn.activity.text || ACTIVITY_LABEL.running;
+  }
+
+  /** 描き終えた子の実例の仕上げ: 承認待ち・通知・稼働表示・委譲カードの状態。開いた直後と、ターンの終わりの読み直しで同じ手順 */
+  function settleModalChild(mc, data) {
+    const { view, id } = mc, item = mc.owner.item, th = view.thread;
+    // 子が承認を待っていれば、ここで答えられる（子の会話へ移らなくてよい）。同じ承認は依頼元の会話にも中継されている
+    for (const ev of dependencies.state.waitingCards.values()) if (ev.sessionId === id) modalChildPermission(ev);
+    modalChildNotes(item);
+    const cur = dependencies.bg.view.item;
+    view.setChild({ live: cur.live, waiting: cur.waiting === true });
+    if (cur.live && !view.liveTurn.activity.el?.isConnected) view.liveTurn.activity.show(modalChildActivityText(view, cur));
+    if (!th.querySelector(':scope > .mw') && !cur.live) th.append(el('div', 'work-head', t('dialog.work.noMessages')));
+    dependencies.paintDelegateStates(th);
+    tickDetailHead(cur);
+    return cur;
+  }
+
+  /**
+   * ターンの終わりに、子の実例の履歴を保存された履歴から描き直す（主の syncHistory と同じ時機。ライブで描いた行を履歴の並びに揃える）。
+   * 走っている間に開いた窓・ライブで描いた行（data-key が live:）があるときだけ。静かな読み直し（今の位置を保つ）で、
+   * 読み込みの間に届いた出来事は loads が取り置いて流し直す。重なって呼ばれたら 1 回だけやり直す
+   */
+  async function syncModalChildHistory(view, { force = false } = {}) {
+    const mc = dependencies.modalChild;
+    if (!mc || mc.view !== view || !mc.ready) return;
+    if (mc.syncing) { mc.syncAgain = true; if (force) mc.syncForce = true; return; }
+    const th = view.thread;
+    if (!force && !view.historyPane.messages.some(m => m?.live) && !th.querySelector(':scope > .mw[data-key^="live:"]')) return;
+    mc.syncing = true;
+    const id = mc.id;
+    const alive = () => dependencies.modalChild === mc && dependencies.bg.view === mc.owner && dependencies.$('workDialog').open;
+    try {
+      const load = view.loads.begin(id);
+      view.displayLoad = load;
+      // 主の静かな読み直し（loadAndPaint）と同じ読み方: 今持っている窓の続きだけを頼み（差分。ADR 0062）、大きい返事は WS の外で受ける（bulk。ADR 0179）。
+      // 返事は出来事より後に届くが、読み込み（load）を頼む前に始めてあるので、その間の出来事は取り置かれ、streamSeq で流し直される（順序は保たれる）。
+      // 描く行は残さず全部描き直す（retainPlan の items は子の項目＝追加の指示・依頼を含まない並びなので、子の筋の添字と合わない）
+      const pane = view.historyPane;
+      const prev = pane.messages.length ? { messages: pane.messages, presents: pane.presents, base: pane.base, presentBase: pane.presentBase } : null;
+      const data = await dependencies.loadHistory({ sessionId: id, live: true }, prev, { window: true, bulk: true });
+      if (!alive() || view.displayLoad !== load) return;
+      view.adopt(data);
+      const res = await view.paint(data, { id, load, quiet: true });
+      if (!res || !alive()) return;
+      view.finish(res, { quiet: true });
+      dependencies.noteShown(id, data?.shownAt);
+      settleModalChild(mc, data);
+      if (load.syncHistory) mc.syncAgain = true;   // 流し直しの間にターンが終わった（主の loadAndPaint の後と同じ。下の finally がもう 1 回読む）
+      dependencies.modalToc.refresh();   // 筋が作り直されたので、会話内検索の印を待たずに付け直す（開いていれば。debounce の間だけ印が消えるのを避ける）
+    } catch { /* 読み直しが切れただけなら今の表示を残す */ }
+    finally {
+      mc.syncing = false;
+      const syncForce = mc.syncForce === true;
+      mc.syncForce = false;
+      if (mc.syncAgain && alive()) { mc.syncAgain = false; void syncModalChildHistory(view, { force: syncForce }); }
+    }
+  }
+
+  /** 子の会話を実例で開く。順序は、見張り（watch）→ 末尾の窓の読み込み → 取り置いた出来事の流し直し */
+  async function openLiveChild(owner) {
+    const item = owner.item;
+    const body = dependencies.$('workBody');
+    const id = item.childId;
+    disposeModalChild();
+    const th = el('div', 'thread bg-thread live-child');   // live-child: 画面外の行を省く（style.css の content-visibility）。実寸の確定は historyPane の担当で、読むだけの筋（readonlyThread）には付けない
+    th.append(svgEl('svg', { class: 'spine', 'aria-hidden': 'true' }));   // 線は layoutBranchSpine が引く（主と同じ筋）
+    const loading = el('div', 'work-head', t('dialog.work.loading'));
+    body.replaceChildren(th, loading);
+    modalToc.reset();
+    body.dataset.sessionId = id;
+    body.dataset.paneKind = 'task';
+    syncModalWatch();
+    const view = createModalChildView(item, th);
+    const mc = dependencies.modalChild = { view, id, owner, ready: false, instrStale: false, instrBusy: false, instrAgain: false };
+    owner.liveChild = true;
+    dependencies.displayed.clearShown(id);
+    view.setChild({ backend: item.backend, live: item.live, steer: dependencies.capsOf(item.backend)?.steer !== false, prompt: item.request, waiting: item.waiting === true });
+    const load = view.loads.begin(id);
+    view.displayLoad = load;
+    const alive = () => dependencies.modalChild === mc && dependencies.bg.view === owner && dependencies.$('workDialog').open;
+    try {
+      const [data, instr] = await Promise.all([
+        dependencies.loadHistory({ sessionId: id, live: true }, null, { window: true, bulk: true }),   // 主の openConversation と同じく大きい返事は WS の外（bulk）で受ける
+        dependencies.conversationSupport.instructions(item.taskId),
+      ]);
+      if (!alive()) return;
+      view.setInstructions(instr.instructions ?? []);
+      view.adopt(data);
+      dependencies.workComposer?.offerDraft(id, data.draft);
+      if (data.contextWindow) { childContext.set(id, data.contextWindow); syncWorkContext(); }
+      loading.remove();
+      const res = await view.paint(data, { id, load });
+      if (!res || !alive()) return;
+      view.finish(res, {});
+      dependencies.noteShown(id, data?.shownAt);
+      mc.ready = true;
+      owner.lastReadMs = 0;
+      owner.wasLive = item.live;
+      owner.instructionRevision = item.instructionRevision;
+      settleModalChild(mc, data);
+      if (load.syncHistory) void syncModalChildHistory(view);   // 読み込みの間にターンが終わっていた（主の loadAndPaint の後と同じ）
+      if (mc.instrStale) { mc.instrStale = false; refreshModalInstructions(); }
+    } catch (e) {
+      if (alive()) { loading.remove(); body.replaceChildren(el('div', 'work-head', t('dialog.work.readFailed', { error: e.message }))); }
+    } finally {
+      flushDetailSettled(owner);
+    }
+  }
+
+  async function taskThread(item) {
+    if (item.host) return hostTaskThread(item);
+    const view = dependencies.bg.view;
+    // 出来事の見張りは読み込みより先に送る（同じ WebSocket なので順に届く）。読み込みの間に子が出した出来事を落とさず、読み込みの後に追いかけられる
+    dependencies.$('workBody').dataset.sessionId = item.childId;
+    dependencies.$('workBody').dataset.paneKind = 'task';
+    syncModalWatch();
+    const [data, instructionData] = await Promise.all([
+      dependencies.conversationSupport.childTimeline(item.childId), dependencies.conversationSupport.instructions(item.taskId),
+    ]);
+    dependencies.workComposer?.offerDraft(item.childId, data.draft);
+    if (data.contextWindow) { childContext.set(item.childId, data.contextWindow); syncWorkContext(); }
+    const live = streamMessages(data.stream?.events, { backend: item.backend, model: item.model, initialMessageId: data.initialMessageId });
+    const messages = [...(data.messages ?? []), ...live.messages];
+    const th = dependencies.readonlyThread(messages, { presents: [...(data.presents ?? []), ...live.presents], backend: item.backend, prompt: item.request, live: item.live, item,
+      sessionId: item.childId, instructions: instructionData.instructions ?? [] });
+    // 子が承認を待っていれば、ここで答えられる（子の会話へ移らなくてよい）。同じ承認は依頼元の会話にも中継されている
+    if (view === dependencies.bg.view) paintDetailWaitingCards(th, item, view);
+    if (item.error) th.append(dependencies.wrap(el('div', 'm sys', item.error)));
+    if (item.notification === 'unknown') th.append(dependencies.wrap(el('div', 'm sys', t('dialog.tasks.notificationUnknown'))));
+    return th;
+  }
+
+  function initializeDetail() {
+    document.addEventListener('selectionchange', releaseHeldDetail);
+    dependencies.$('workBody').addEventListener('focusout', () => setTimeout(releaseHeldDetail, 0));
+    /** 読み出しが失敗したときの理由の 1 行。ホストの英語の文やコードはそのまま出さず、よくあるものは訳した文にする */
+    HOST_VIEW_ERRORS = {
+      NOT_FOUND: () => t('dialog.work.hostViewNotFound'), TOO_LARGE: () => t('dialog.work.hostViewTooLarge'),
+      TIMEOUT: () => t('dialog.work.hostViewTimeout'), RATE_LIMITED: () => t('dialog.work.hostViewBusy'),
+    };
+  }
+
+  /** 裏のコマンドの詳細。表示中は定期的に出力を取り直す。 */
+  async function paintCommandDetail(view) {
+    const body = dependencies.$('workBody');
+    view.commandNote?.remove();
+    if (!view.command) {
+      const host = el('div', 'work-command-presentation');
+      body.replaceChildren(host);
+      view.command = dependencies.mountWorkCommand(host, view.item, {
+        createRoot: dependencies.createRoot,
+        read: (sessionId, taskId) => dependencies.conversationSupport.loadBackground(sessionId, taskId),
+        canRead: ({ entry }) => (entry.capabilities ?? dependencies.capsOf(entry.backend)).backgroundDetails,
+        changed: patch => {
+          Object.assign(view.item, patch);
+          dependencies.paintDetailHead(view.item);
+          dependencies.syncWorkStop();
+        },
+        note: message => {
+          view.commandNote = el('div', 'work-head', message);
+          body.append(view.commandNote);
+        },
+        autoRefresh: false,
+      });
+    }
+    const { task, entry } = view.item;
+    const live = dependencies.backgroundHere().some(x => x.entry.sessionId === entry.sessionId && x.task.id === task.id);
+    view.command.update({ ...view.item, live });
+    await view.command.refresh();
+  }
+
+  /**
+   * 裏の作業を 1 本止める。
+   * 消えたかどうかはサーバが codex に数え直させて `running` で配るので、**先回りして消さない**
+   * （止めたつもりで生きている端末の印を落とす方が、消え遅れるより悪い）。
+   */
+  async function stopBackground(button, sessionId, task) {
+    button.disabled = true;
+    button.textContent = t("dialog.work.stopping");
+    try {
+      const result = await dependencies.conversationSupport.stopBackground(sessionId, task.id);
+      if (result.stopped === false) throw new Error(t('dialog.work.stopUnconfirmed'));
+      button.textContent = t('dialog.work.stopRequested');
+      if (dependencies.bg.view) { dependencies.bg.view.at = 0; await refreshDetail(); }
+    } catch (e) {
+      button.textContent = t("dialog.work.stopAgain");
+      button.disabled = false;
+      detailNote(t("dialog.work.stopFailed", { error: e.message }));
+    }
+  }
+
+  // 同じ対象に対する送信は、失敗しても再接続または対象の切り替えまで繰り返さない。
+  const modalWatch = createModalWatch(id => dependencies.conversationSupport.watchModal(id).catch(() => {}));
+
+  function modalPaneTarget() {
+    const { paneKind, sessionId } = dependencies.$('workBody')?.dataset ?? {};
+    return dependencies.$('workDialog')?.open && paneKind ? sessionId || null : null;
+  }
+
+  function modalWatchId() { return dependencies.$('workBody')?.dataset.paneKind === 'task' ? modalPaneTarget() : null; }
+
+  function syncModalWatch({ force = false } = {}) {
+    dependencies.syncDialogPanels(modalPaneTarget());
+    void modalWatch.select(modalWatchId(), force);
+    dependencies.modalPresence.report(force);
+  }
+
+  function reconnect() {
+    dependencies.modalPresence.reset();
+    syncModalWatch({ force: true });
+    const view = dependencies.bg.view;
+    // 見張りを先に張り直してから、切れていた間の履歴を読み直す。
+    if (view?.liveChild) {
+      if (dependencies.modalChild?.owner === view) void openLiveChild(view);
+    } else view?.follow?.poke({ urgent: true });
+  }
+
+  // 作業のダイアログの会話内検索（2 つ目。同じ部品・同じ右の欄。見る先は選んでいる子の会話で、シートも最前面のダイアログの中に出す）
+  const workThread = () => dependencies.$('workBody').querySelector(':scope > .thread.bg-thread');
+
+  let modalNav;
+
+  let modalToc;
+
+  function mountChildNavigation() {
+    // 最新へのボタンと Alt+↑↓・End も主と同じ（作業のダイアログが最前面で開いている間、前面の筋に効く。一覧・右の欄・シートの中では奪わない）
+    // 表示の世代は映している項目（bg.view.key）。合わせ直しの途中で別の項目・子へ移ったら、前の位置へ送り続けない（ADR 0347 第 3 段）
+    modalNav = createThreadNav({ log: dependencies.$('workBody'), thread: workThread, frame: dependencies.$('workBodyFrame'), keys: dependencies.$('workDialog'), skip: '.work-side, #filePreview, .toc, .toc-sheet', isRunning: () => dependencies.bg.view?.item?.live === true,
+      generation: () => dependencies.bg.view?.key ?? null });
+    modalToc = createConversationToc({ thread: workThread, log: dependencies.$('workBody'), nav: modalNav,
+      preview: {
+        openPanel: spec => dependencies.panels.openPanel(dependencies.dialogPanelId, spec),
+        close: (...args) => dependencies.filePreview.close(...args),
+        panelOpen: key => Boolean(dependencies.dialogPanelId) && dependencies.panels.panelOpen(dependencies.dialogPanelId, key),
+      },
+      narrow: dependencies.navNarrow, button: dependencies.$('workTocEntry'), openSheet: dependencies.openTocSheet, createRows: dependencies.createTocRowsPresentation,
+      onOpen: () => dependencies.modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする。ADR 0182）。読むだけの筋（modalChild なし）は全部描いてある
+    });
+    return { modalNav, modalToc };
+  }
+
+  function mountChildUsage() {
+    // 子の会話のモーダルには子の使用量を出す。詳細もモーダルの中に置く（body に置くと下に隠れる）
+    {
+      const pop = el('div', 'pop usage-pop');
+      pop.id = 'wkUsagePop'; pop.setAttribute('role', 'dialog'); pop.hidden = true;
+      workUsage = dependencies.setupComposerUsage({
+        openSettings: () => { dependencies.$('workDialog').close(); void dependencies.settingsConnection.openSettings('usage'); },
+        onVisibility: () => dependencies.workComposer?.syncStrip(), chip: dependencies.workComposer.els.usageChip, pop, host: dependencies.$('workDialog'), column: dependencies.$('workDialog') });
+      syncWorkUsage();
+    }
+  }
+
+  return {
+    taskWaiting, hostMark, hostOnlineNow, hostUntil, clockOf, mountHostTree, syncWorkUsage,
+    compactFromDialog, syncWorkContext, initializeChildContext, receiveChildContext, stopFromDialog, openDetail,
+    flushDetailSettled, waitDetailSettled, followDetail, refreshDetail, openOnHost,
+    paintDetailWaitingCards, modalChildPermission, routeModalChild, syncModalChildItem,
+    disposeModalChild, syncModalChildHistory, taskThread, initializeDetail, stopBackground, modalPaneTarget,
+    modalWatchId, syncModalWatch, reconnect, workThread, mountChildNavigation, mountChildUsage,
   };
 }

@@ -1,5 +1,5 @@
 // モーダルで委譲の子を開くとき、出来事の見張り（watchSession の modal の口）を読み込み（loadSession）より先に送る順（ADR 0315・段 6-2）。
-//   - 画面の側: taskThread が watch を先に送る（client.mjs の中の並びを文字列で見る）
+//   - 画面の側: 作業詳細の公開口から子を読むと、watch を先に送る。
 //   - サーバーの側: 同じ WebSocket に watchSession → loadSession を続けて送ると、読み込みの返り値の streamCursor より後の子の出来事が、
 //     欠けずにこの接続へ届く（見張りが読み込みの前に立っているので、読み込みの間に子が出した分も落ちない）。
 //     主の見張りだけを宣言した接続は、modal の口を立てる前は子の出来事を受け取らない（見張りの効き目の確かめ）
@@ -7,25 +7,41 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { createClientWorkDetail } from '../../web/work-detail.mjs';
 
 export const name = 'child-modal-watch-order';
 export const title = 'モーダルで子を開く: 見張りを読み込みの前に送り、読み込みの間の子の出来事を落とさない';
 
-const clientSource = await fs.readFile(path.join(ROOT, 'web', 'client.mjs'), 'utf8');
-const fnSource = (head) => {
-  const start = clientSource.indexOf(head);
-  return start < 0 ? '' : clientSource.slice(start, clientSource.indexOf('\n}', start));
-};
-
 export default async function (t) {
   // ---- 画面の側の並び
-  const task = fnSource('async function taskThread(');
-  const watchAt = task.indexOf('syncModalWatch()');
-  const loadAt = task.indexOf('conversationSupport.childTimeline(');
-  const paneAt = task.indexOf("dataset.paneKind = 'task'");
-  t.ok('taskThread: 見張り（syncModalWatch）を loadSession より前に呼ぶ', watchAt > 0 && loadAt > 0 && watchAt < loadAt, `watch=${watchAt} load=${loadAt}`);
-  t.ok('taskThread: 見張りの元の印（paneKind）は見張りより前に置く（modalWatchId が読む）', paneAt > 0 && paneAt < watchAt, `pane=${paneAt} watch=${watchAt}`);
-  t.ok('taskThread: 読み込みの後には syncModalWatch を呼ばない', task.indexOf('syncModalWatch()', loadAt) === -1);
+  const calls = [];
+  const body = { dataset: {} };
+  const detail = createClientWorkDetail({
+    $: id => id === 'workBody' ? body : { open: true },
+    bg: { view: {} },
+    syncDialogPanels: id => calls.push(['panel', id]),
+    modalPresence: { report: () => calls.push(['presence']) },
+    conversationSupport: {
+      watchModal: async id => {
+        calls.push(['watch', id, body.dataset.paneKind]);
+        throw new Error('disconnected');
+      },
+      childTimeline: async id => { calls.push(['load', id]); return {}; },
+      instructions: async () => ({}),
+    },
+    readonlyThread: () => ({}),
+    state: { waitingCards: new Map() },
+  });
+  await detail.taskThread({ childId: 'child-1' });
+  const watchAt = calls.findIndex(([kind]) => kind === 'watch');
+  const loadAt = calls.findIndex(([kind]) => kind === 'load');
+  t.ok('見張りを読み込みより前に送る', watchAt >= 0 && watchAt < loadAt);
+  t.ok('見張りの前に子の会話と表示の種類が分かる', calls[watchAt]?.slice(1).join() === 'child-1,task');
+  t.ok('読み込みの後には見張りも在席も送り直さない', calls.slice(loadAt + 1).every(([kind]) => kind !== 'watch' && kind !== 'presence'));
+  detail.syncModalWatch();
+  t.ok('同じ対象への見張りは失敗直後も重ねない', calls.filter(([kind]) => kind === 'watch').length === 1);
+  detail.syncModalWatch({ force: true });
+  t.ok('接続し直した場合は同じ対象への見張りを送り直す', calls.filter(([kind]) => kind === 'watch').length === 2);
 
   // ---- サーバーの側
   await fs.mkdir(path.join(ROOT, 'temporary'), { recursive: true });

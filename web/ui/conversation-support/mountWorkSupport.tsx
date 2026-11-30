@@ -1,9 +1,9 @@
 import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
-import { backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows } from '../../background-model.mjs';
+import { createChildSubagentIndex, groupByOwner, visibleRows } from '../../background-model.mjs';
 import { t } from '../../i18n.mjs';
 import { createWorkDetail, createWorkHostTree } from '../../work-detail.mjs';
-import { createWorkSide } from '../../work-side.mjs';
+import { createWorkSide, workDialogState } from '../../work-side.mjs';
 import { DelayedWait } from '../components/DelayedWait';
 import { WorkDialog, type WorkDialogLabels } from './WorkDialog';
 import { WorkDetailHead, type WorkDetailHeadProps } from './WorkDetailHead';
@@ -118,9 +118,9 @@ export function mountWorkSupport(options: WorkOptions) {
     const previous = detail.item as WorkItem | null;
     const item = items.find(row => row.key === selected) ?? (previous?.group === 'command' && previous.key === selected ? previous : items[0]) ?? null;
     selected = item?.key ?? null;
-    const totals = backgroundTotals(items);
-    count.textContent = t('dialog.work.count', { live: totals.live, ended: totals.ended });
-    side.setWaiting(items.some(row => row.waiting));
+    const { live: liveCount, ended: endedCount, waiting } = workDialogState(items);
+    count.textContent = t('dialog.work.count', { live: liveCount, ended: endedCount });
+    side.setWaiting(waiting);
     split.classList.toggle('showing', Boolean(selected && narrowDetail));
     const agents = items.filter(row => row.group !== 'command');
     const live = agents.filter(row => row.rootLive ?? row.live);
