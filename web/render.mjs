@@ -506,8 +506,7 @@ function updateWhen(card) {
   if (head) head.title = parts.join(" · ");
   card.paintTiming(toolTimeShort(start), parts);
   // 重ねた矢印（.tc-go）は「値の列」の幅から位置を引く。時刻ボタンが値の列の右に居るので、分だけ --res-w を広げる
-  const res = card.querySelector(".tc-res");
-  if (res) {
+  if (card.querySelector(".tc-go")) {
     if (measuringBatch) timeMeasurements.add(card);
     else card.style.setProperty("--res-w", `${timeWidth(card)}px`);
   }
