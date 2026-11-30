@@ -78,7 +78,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
     },
     getRow: (store, body) => store.getRow({ id: body.id }),
     updateRow: (store, body) => {
-      const row = store.updateRow({ id: body.id, title: body.title, cells: body.cells, ifVersion: body.ifVersion, requestId: body.requestId });
+      const row = store.updateRow({ id: body.id, title: body.title, cells: body.cells, ifVersion: body.ifVersion, requestId: body.requestId,
+        ...(body.beforeId === undefined ? {} : { beforeRowId: body.beforeId }) });
       return { id: row.id, version: row.version };
     },
     listComments: (store, body) => store.listComments({ pageId: body.pageId }),

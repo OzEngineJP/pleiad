@@ -5,6 +5,7 @@
 // 読む操作はブラウザー版の読み手（web/ui/data/plus-workspace.mjs）をそのまま使う。
 // 本文の編集（editBlocks）は、ブラウザー版と同じページ同期（Yjs の exchange）で書く。
 // ローカルの SQLite のページはここを通らない（画面から見えない）。ファイルは消さず動かさない。
+import { createHash } from 'node:crypto';
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
@@ -46,6 +47,12 @@ export function relayErrorOf(error) {
 }
 
 const publicPage = ({ snapshot: _snapshot, databaseViews: _views, ...page }) => page;
+/** requestId から決まる別の requestId（同じ元なら同じ値。再送を Plus に「同じ要求」と見せる） */
+function derivedRequestId(requestId, label) {
+  if (!requestId) return undefined;
+  const hex = createHash('sha256').update(label + ':' + requestId).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 const unsupported = operation => () => { throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet'); };
 
 /**
@@ -184,14 +191,25 @@ export function createPlusWorkspacePages({ session }) {
     }
   }
 
-  async function createRow({ databaseId, title = '', cells, requestId }) {
+  // Plus の createRow は末尾にしか足せない。「この行の前に」と言われたら、足したあとで updateRow の beforeId で動かす
+  // （動かせなくても行は足してある。並びだけ末尾のまま）。動かす要求は元の requestId から決めて、再送でも二重にならない。
+  async function createRow({ databaseId, title = '', cells, beforeRowId, requestId }) {
     const created = await send('createRow', { databaseId, title, cells, requestId });
-    return { ...created, databaseId, title };
+    let version = created.version;
+    if (beforeRowId) {
+      try {
+        const moved = await send('updateRow', { id: created.id, databaseId, beforeId: beforeRowId, ifVersion: created.version,
+          requestId: derivedRequestId(requestId, 'move-row') });
+        version = moved.version ?? version;
+      } catch { /* 並びは末尾のまま */ }
+    }
+    return { ...created, version, databaseId, title };
   }
 
-  async function updateRow({ id, databaseId, title, cells, ifVersion, requestId }) {
+  async function updateRow({ id, databaseId, title, cells, beforeRowId, ifVersion, requestId }) {
     const target = databaseId ?? (await send('getRow', { id })).databaseId;
-    await send('updateRow', { id, databaseId: target, title, cells, ifVersion, requestId });
+    await send('updateRow', { id, databaseId: target, title, cells, ifVersion, requestId,
+      ...(beforeRowId === undefined ? {} : { beforeId: beforeRowId }) });
     return read('getRow', { id, databaseId: target });
   }
 

@@ -123,6 +123,25 @@ export default async function (t) {
     t.ok('行の更新は databaseId を補って Plus に届く', sent('updateRow')[0].body.databaseId === databaseId
       && plusPage(row.id).title === '一行目' && updated.id === row.id);
 
+    // 行の順: Plus の createRow は末尾に足すだけなので、「この行の前に」は足したあとに beforeId で動かす
+    const positionOf = id => fake.withStore(store => store.getRow({ id }).position);
+    const second = await ok('createRow', { databaseId, title: '二', requestId: randomUUID() });
+    const beforeRequest = randomUUID();
+    const inserted = await ok('createRow', { databaseId, title: '先頭', beforeRowId: row.id, requestId: beforeRequest });
+    const move = sent('updateRow').find(item => item.body.id === inserted.id);
+    t.ok('「この行の前に」足した行は beforeId で動き、画面へ動かしたあとの版を返す',
+      move?.body.beforeId === row.id && move.body.ifVersion === 1 && positionOf(inserted.id) < positionOf(row.id)
+      && positionOf(row.id) < positionOf(second.id) && inserted.version === 2);
+    const again = await ok('createRow', { databaseId, title: '先頭', beforeRowId: row.id, requestId: beforeRequest });
+    t.ok('同じ要求の再送は、行を二重にも、動かす要求を別物にもしない',
+      again.id === inserted.id && sent('createRow').filter(item => item.body.requestId === beforeRequest).length === 2
+      && new Set(sent('updateRow').filter(item => item.body.id === inserted.id).map(item => item.body.requestId)).size === 1);
+    const rowVersion = fake.withStore(store => store.getRow({ id: row.id }).version);
+    await ok('updateRow', { id: row.id, ifVersion: rowVersion, beforeRowId: second.id, requestId: randomUUID() });
+    t.ok('行の並べ替え（beforeRowId）は updateRow の beforeId で届く',
+      sent('updateRow').some(item => item.body.id === row.id && item.body.beforeId === second.id)
+      && positionOf(row.id) < positionOf(second.id));
+
     // 誤り: 上限・読み取り専用・つながらない・ログアウト・まだ無い機能
     fake.state.failNext = { status: 413, body: { version: 1, code: 'QUOTA_EXCEEDED', quota: { kind: 'pages', limit: 50, used: 50, requested: 1 } } };
     const quota = await call('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' });
