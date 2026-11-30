@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows } from './generated/react.mjs';
+import { createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountContextChanges, mountDownloadRows } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -9262,14 +9262,18 @@ function whenOnline(err) {
 const showImageLightbox = createImageLightbox();
 function openLightbox(src, caption, path, origin) {
   const target = { path, element: origin ?? null };
-  const sessionId = channelsUi.contextForPanel(origin)?.sessionId ?? workContext(origin)?.sessionId ?? state.current;
+  const child = workContext(origin);
+  const sessionId = channelsUi.contextForPanel(origin)?.sessionId ?? child?.sessionId ?? state.current;
   const name = (path ?? caption ?? "image").split(/[\\/]/).at(-1) || "image";
   const absolute = path && /^(?:[a-z]:[\\/]|\/)/i.test(path);
   const downloadable = absolute || /^data:image\//.test(src);
   showImageLightbox({
     src, caption, path, origin, translate: t,
     copyPath: button => copyText(button, path, t("files.menu.copyPath")),
-    openPreview: () => filePreview.open({ path, line: null }, origin),
+    openPreview: () => {
+      if (child?.modal && modalPaneFor(child.sessionId)) mountModalPane();
+      filePreview.open({ path, line: null }, origin);
+    },
     defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
     reveal: path && state.osActions === true ? () => filePreview.reveal(target) : undefined,
     openDefault: path && state.osActions === true ? () => filePreview.openDefault(target) : undefined,
@@ -11623,7 +11627,7 @@ const context = setupContext({ button: $('openContext'), cmd, showMenu,
   openDelegation: () => { $('delegationTab').click(); $('delegationTab').focus(); },
   openClaudeAccount: o => claudeAccounts.open(o) });
 // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
-const sessionContext = setupSessionContext({ operations: sideTools.context, preview: filePreview,
+const sessionContext = setupSessionContext({ operations: sideTools.context, preview: filePreview, mountChanges: mountContextChanges,
   session: () => state.sessions.find(s => s.id === state.current) ?? null,
   info: () => (state.contextInfoId === state.current ? state.contextInfo : null),
   refreshInfo: (force) => refreshContextInfo({ force }),

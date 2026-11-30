@@ -600,7 +600,13 @@ export function createBrowserUnify(deps = {}) {
     if (convs.length >= 2) ovConv.set(session());
     const props = {
       tabs: tabs(), current: current()?.targetId, label: tabLabel, thumbnail, translate: t, onPick: pick,
-      onClose: tab => { void navigate('close', { targetId: tab.targetId }).catch(failed); },
+      onClose: tab => {
+        void navigate('close', { targetId: tab.targetId }).then(result => {
+          if (result?.blocked || session() !== tab.sessionId) return;
+          if (overview.hidden) showOverview();
+          else paintOverview();
+        }).catch(failed);
+      },
     };
     if (overviewContent) overviewContent.update(props);
     else overviewContent = deps.mountBrowserOverview(ovCards, props);

@@ -19,7 +19,7 @@ function Thumbnail({ sessionId, targetId, load }: { sessionId: string; targetId:
   const [data, setData] = useState<string>();
   useEffect(() => {
     let current = true;
-    void load({ sessionId, targetId }).then(value => { if (current) setData(value.data); }, () => {});
+    void load({ sessionId, targetId }).then(value => { if (current) setData(value?.data); }, () => {});
     return () => { current = false; };
   }, [sessionId, targetId, load]);
   return <img alt="" className="bu-card-preview" src={data ? `data:image/jpeg;base64,${data}` : undefined} />;

@@ -8,7 +8,8 @@ module.exports = async function({browser,check,screenshots}) {
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/tree.css"><link rel="stylesheet" href="/web/pages/pages.css">
 <style>body{margin:0;display:flex;height:100vh;background:var(--surface-paper);color:var(--ink);font:14px system-ui}#conversation{flex:1;padding:32px}#filePreview{width:820px;display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}.file-preview-head,.file-preview-toolbar,.file-preview-resize,.file-preview-foot{display:none!important}.file-preview-body-layout,.file-preview-content{display:flex;flex:1;min-height:0;min-width:0}.file-preview-content[hidden],#filePreview[hidden],.file-preview-tree-pane[hidden]{display:none!important}.cp-screen{position:relative;overflow:hidden}.cp-screen>img,.cp-ghost,.cp-veil,.cp-empty,.cp-lag,.cp-stale,.cp-profile-slot,.cp-crop{display:none!important}.i{width:18px;height:18px}#menu{position:fixed;z-index:99;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;padding:10px;background:none;border:0;color:inherit}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#filePreview{width:100%}}</style>
 <nav id="sidebar"></nav><main id="conversation"><h2>ファイルを確認</h2><p>計画と資料を開いています。</p><div id="composer"></div></main><div id="menu" hidden></div>
-<script type="module">import { createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows } from '/web/generated/react.mjs';
+<script type="module">import { createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountGitDiffContent } from '/web/generated/react.mjs';
+window.mountGitDiffContent = mountGitDiffContent;
 
 import {createBrowserUnify} from '/web/browser-unify.mjs';
 import {setupFilePreview} from '/web/file-preview.mjs';
@@ -36,7 +37,11 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     if(p==='/_pleiad/s/one/file' && url.searchParams.get('path')?.endsWith('actual.md')){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end((await fs.readFile(path.join(repo,'web/pages/index.html'),'utf8')).replace('<head>','<head><script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs"}}</script>'))}
     if(p==='/fixture'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(fixture)}
     if(p==='/fixture-page'||p.startsWith('/_pleiad/')){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(pageContent)}
-    if(p==='/file-preview'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({tree,children:[]}))}
+    if(p==='/file-preview'){
+      const target=url.searchParams.get('path');
+      const file=target?.endsWith('/raw.txt:2') ? {path:target.slice(0,-2),cwd:'D:/work',kind:'text',name:'raw.txt',text:'first\nsecond',fetchedAt:new Date().toISOString()} : {};
+      res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({tree,children:[],...file}))
+    }
     const file=p==='/vendor/i18next.mjs'?path.join(repo,'node_modules/i18next/dist/esm/i18next.js'):path.resolve(repo,'.'+p);
     if(!file.startsWith(path.join(repo,'web')+path.sep)&&p!=='/vendor/i18next.mjs'&&p!=='/tests/lib/page-open.mjs'){res.writeHead(404);return res.end()}
     res.setHeader('Content-Type',p.endsWith('.css')?'text/css':p.endsWith('.json')?'application/json':'text/javascript');res.end(await fs.readFile(file));
@@ -134,6 +139,27 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     await page.frameLocator('.bu-local-page:not([hidden])').getByRole('link',{name:'Related',exact:true}).click();
     await page.waitForFunction(()=>sent.some(x=>x.command==='resolvePath'&&x.args.base==='D:/work/docs/actual.md'));
     check('real Markdown links resolve relative to the containing file',await page.evaluate(()=>sent.some(x=>x.command==='resolvePath'&&x.args.base==='D:/work/docs/actual.md'&&x.args.path==='./related.md')));
+    const hash = 'ab'.repeat(32);
+    await page.evaluate(hash => ui.openTab({ sessionId:'one', kind:'viz', vizHash:hash, entry:'chart.html' }), hash);
+    const viz = page.locator('.bu-local-page:not([hidden])');
+    await viz.waitFor();
+    check('the visualization reuses the isolated page frame with its bundle hash',
+      (await viz.getAttribute('src')).includes('hash='+hash));
+    await page.evaluate(() => {
+      const wrap = document.createElement('div'); wrap.id = 'side-tools-diff-test';
+      Object.assign(wrap.style, { position:'fixed', top:'0', left:'0', zIndex:'100' }); document.body.append(wrap);
+      window.mountGitDiffContent(wrap, { diff: { after:['keep', 'new'], hunks:[{
+        oldStart:2, newStart:2, oldCount:1, newCount:1, lines:[{ t:'-', s:'old' }, { t:'+', s:'new' }],
+      }] } });
+    });
+    await page.locator('#side-tools-diff-test .dgap').click();
+    check('the React Git diff reveals hidden context', await page.locator('#side-tools-diff-test .dgap-lines').innerText().then(text => text.includes('keep')));
+    await page.evaluate(() => {
+      document.querySelector('#side-tools-diff-test').remove();
+      cp.close(); preview.open({ path:'D:/work/raw.txt', line:2 }, document.querySelector('#conversation'));
+    });
+    await page.locator('.file-preview-line.on').waitFor();
+    check('the right panel loads the source and highlights the requested line', (await page.locator('.file-preview-line.on').innerText()).includes('second'));
     check('no runtime errors',errors.length===0,errors.join(';'));
     check('no failed commands',await page.evaluate(()=>window.errors.length===0),await page.evaluate(()=>window.errors.join(';')));
   }finally{await page.close();await new Promise(r=>server.close(r))}

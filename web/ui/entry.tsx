@@ -15,6 +15,7 @@ import { WorktreeActions, type WorktreeActionsProps } from './side-tools/Worktre
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
 import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
+import { ContextChanges, type ContextChangesProps } from './side-tools/ContextChanges';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createSideToolOperations } from './data/side-tools.mjs';
@@ -75,6 +76,9 @@ export const mountDownloadRows = (container: HTMLElement, props: DownloadRowsPro
 
 export const mountBrowserOverview = (container: HTMLElement, props: BrowserOverviewProps) =>
   mountContent(container, BrowserOverview, props, true);
+
+export const mountContextChanges = (container: HTMLElement, props: ContextChangesProps) =>
+  mountContent(container, ContextChanges, props);
 
 export function createImageLightbox() {
   let root: ReturnType<typeof createRoot> | undefined;

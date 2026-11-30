@@ -19,7 +19,7 @@ const APP = 'D:\\dev\\website\\app';
 const scope = (path, total, parent = null) => ({ id: path.toLowerCase(), path, missing: false, changes: { total }, parent: parent ? { id: parent.toLowerCase(), path: parent } : null });
 
 export default async function (t) {
-  const { lang: originalLanguage, setLanguage, t: tText } = await import('../../web/i18n.mjs');
+  const { lang: originalLanguage, setLanguage } = await import('../../web/i18n.mjs');
   const saved = { document: globalThis.document, window: globalThis.window, raf: globalThis.requestAnimationFrame };
   globalThis.document = {
     createElement: tag => new N(tag), createElementNS: (_ns, tag) => new N(tag),
@@ -50,16 +50,18 @@ export default async function (t) {
 
     // ---------------- 右パネルの 1 行
     const opened = [];
-    let body, open = false, scopesCalls = 0, failScopes = false, activeId = 'session', finishDiff;
+    let body, changes, open = false, scopesCalls = 0, failScopes = false, activeId = 'session', finishDiff;
+    const diffSessions = [];
     let places = [scope(SITE, 2)];
     const kinds = Object.fromEntries(['instruction', 'skill', 'mcp'].map(kind => [kind, { value: { owner: 'native', user: null, directory: null } }]));
     const view = { defaults: { kinds }, places: [{ current: true, saved: true, overrides: 2, kinds, roots: {} }] };
-    const cmd = async (command) => {
+    const cmd = async (command, args) => {
       if (command === 'contextSettings') return view;
       if (command === 'contextScopes') { scopesCalls++; if (failScopes) throw new Error('offline'); return { places }; }
       if (command === 'backends') return [{ id: 'claude', capabilities: { plyContext: 'turn' } }];
       if (command === 'nativeInstructions' || command === 'scanContext') return { entries: [] };
       if (command === 'contextDiff') {
+        diffSessions.push(args.sessionId);
         if (finishDiff) return { files: [{ path: 'other.txt', before: '', after: 'other' }] };
         return new Promise(resolve => { finishDiff = resolve; });
       }
@@ -68,6 +70,10 @@ export default async function (t) {
     const panel = setupSessionContext({ operations: createSideToolOperations({ request: cmd }).context, preview: {
       panelOpen: () => open, openPanel: opts => { open = true; body = opts.body; }, updatePanel: (_key, opts) => { body = opts.body; },
     }, session: () => ({ id: activeId, backend: 'claude', cwd: SITE }), labelOf: () => 'Claude',
+    mountChanges: (_host, props) => {
+      changes = props;
+      return { update: next => { changes = next; }, dispose: () => { changes = null; } };
+    },
     info: () => ({ changed: { differs: true, files: [] }, report: { status: 'native', cwd: SITE, entries: [] }, owners: { instruction: 'native', skill: 'native', mcp: 'native' } }),
     refreshInfo() {}, openSettings: (place) => opened.push(place ?? null) });
 
@@ -104,13 +110,13 @@ export default async function (t) {
     await settle();
     t.ok('再試行で読み直すと一言に戻る', scopesCalls === 4 && status()?.textContent === 'dev の設定どおり' && !row().textContent.includes('再試行'));
 
-    const showDiff = () => nodes(body).find(n => n.tagName === 'BUTTON' && n.textContent === tText('sessionContext.changed.showDiff')).onclick();
-    const previousDiff = showDiff();
+    const previousDiff = changes.onToggle();
     activeId = 'other'; panel.refresh();
     finishDiff({ files: [{ path: 'old.txt', before: '', after: 'old' }] });
     await previousDiff;
-    await showDiff();
-    t.ok('別の会話に移った後は、その会話の差分を読む', body.textContent.includes('other.txt') && !body.textContent.includes('old.txt'));
+    await changes.onToggle();
+    t.ok('別の会話に移った後は、その会話の差分を読む', diffSessions.join(',') === 'session,other'
+      && changes.difference?.files?.map(file => file.path).join(',') === 'other.txt');
 
     await setLanguage('en');
     t.ok('英語は数で単数・複数を分ける',
