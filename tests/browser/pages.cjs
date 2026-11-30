@@ -1,6 +1,6 @@
 // Run against createFixture() from tests/unit/pages-routes.mjs, with page already on
 // its origin. The optional shots directory records desktop, narrow and dark views.
-async (page, { shots = '' } = {}) => {
+module.exports = async (page, { shots = '' } = {}) => {
   const prefix = new URL('/_pleiad/s/alpha/', page.url()).href;
   const results = [], errors = [];
   const check = (condition, label) => { if (!condition) throw new Error(label); results.push(label); };
@@ -26,9 +26,9 @@ async (page, { shots = '' } = {}) => {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-command', { detail:{ type:'view', view:'source' } })));
   await page.locator('.source-line').first().waitFor();
   check((await page.locator('.source').innerText()).includes('<script>'), 'Source shows literal file content');
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-command', { detail:{ type:'tree', open:true } })));
-  await page.locator('#tree:not([hidden]) .tree-line').first().waitFor();
-  check(await page.locator('#tree a').count() > 0, 'Outer toolbar command exposes the existing file tree');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-command', { detail:{ type:'view', view:'preview' } })));
+  await page.locator('article h1').waitFor();
+  check(await page.locator('#tree').count() === 0, 'The outer toolbar switches the preview while the host owns the file tree');
   await open('dir', '.');
   check(await page.locator('.directory .file-name').count() >= 8, 'Folder lists file names and metadata');
   await shot('folder-1280');
@@ -64,13 +64,12 @@ async (page, { shots = '' } = {}) => {
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-result', { detail:{ requestId:globalThis.__requests.at(-1).requestId, ok:false, error:'cancelled' } })));
   await page.locator('.wt-item [role=alert]').waitFor();
   check(await keepButton.isEnabled() && await page.locator('.wt-item[data-state=keep]').count() === 0, 'A rejected host write cannot display a successful keep');
-  check(await page.evaluate(async () => {
-    const { requestResult } = await import('/_pleiad/assets/pages/bridge.mjs');
-    const result = requestResult('worktree', { action:'keep', id:'notes', kept:true });
-    const requestId = globalThis.__requests.at(-1).requestId;
-    window.dispatchEvent(new CustomEvent('pleiad:page-result', { detail:{ requestId, ok:true, result:true } }));
-    return await result;
-  }), 'Host completion replies resolve the matching request');
+  await keepButton.click();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-result', { detail:{ requestId:globalThis.__requests[0].requestId, ok:true, result:true } })));
+  check(await keepButton.isDisabled(), 'A late completion cannot resolve a different request');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('pleiad:page-result', { detail:{ requestId:globalThis.__requests.at(-1).requestId, ok:true, result:true } })));
+  await page.locator('.wt-item[data-state=keep]').waitFor();
+  check(true, 'Host completion replies resolve the matching request');
   await page.locator('.wrow:not(.sk)').nth(1).click();
   await page.setViewportSize({ width:360, height:800 }); await shot('git-360');
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Git fits 360 pixels');

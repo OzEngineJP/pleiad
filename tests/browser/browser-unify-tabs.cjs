@@ -20,7 +20,7 @@ import { createBrowserUnify } from '/web/browser-unify.mjs';
 import { setupBrowserEntry } from '/web/header-entries.mjs';
 import { createTabHolderStore } from '/web/chrome-control.mjs';
 import { createWindowTable } from '/web/chrome-panel.mjs';
-import { renderFile } from '/web/pages/file.mjs';
+import { markdownContent } from '/web/file-preview-content.mjs';
 window.sent=[]; window.notices=[]; window.pageRequests=[];
 window.filePath='D:/dev/pleiad/docs/file-preview.md';
 window.rows=[{sessionId:'one',targetId:'file',windowId:1,title:'file-preview.md',url:'http://localhost/_pleiad/s/one/file?path='+encodeURIComponent(filePath),page:{kind:'file',path:filePath},canGoBack:true},{sessionId:'one',targetId:'web',windowId:1,title:'GitHub · Pleiad',url:'https://github.com/tekalu1/pleiad',favicon:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="gray"/></svg>')}];
@@ -40,7 +40,7 @@ window.enable=()=>ui.capsChanged({browserUnify:true});
 window.entry=setupBrowserEntry({button:document.querySelector('#browserEntry'),chrome:()=>chromeFixture,windows:{has:()=>false,operating:()=>window.agentOperating===true},getSessionId:()=>window.entrySid||'one',chromeAvailable:()=>true,getChromeState:()=>window.agentState||'idle',humanHeld:id=>holderStore.anyHuman(id),mobile:()=>matchMedia('(max-width:600px)').matches,tabs:id=>ui.tabsOf(id),openEntry:id=>ui.openEntry(id)});
 holderStore.onChange(()=>window.entry?.paint());
 matchMedia('(max-width:600px)').addEventListener('change',()=>window.entry?.paint());
-await renderFile(document.querySelector('#content'),{name:'file-preview.md',path:filePath,kind:'markdown',fetchedAt:'2026-11-06T03:30:00Z',size:18022,text:__SAMPLE__});
+document.querySelector('#content').append((await markdownContent(__SAMPLE__)).article);
 window.ready=true;
 </script></html>`.replace('__SAMPLE__', JSON.stringify(sample).replaceAll('<', '\\u003c'));
   const server = http.createServer(async (req, res) => {
