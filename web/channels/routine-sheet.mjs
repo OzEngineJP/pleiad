@@ -262,7 +262,9 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
       choiceOpener = chip.btn;
       choiceOpener.setAttribute('aria-expanded', 'true');
       surface.choose({ title, width, opener: choiceOpener, onClose: closeChoices,
-        items: items().map(item => ({ ...item, avatar: item.avatar ? botIcon(item.avatar, 'av xs') : null })),
+        items: items().map(({ avatar, ...item }) => ({ ...item,
+          paintAvatar: avatar ? slot => slot.replaceChildren(botIcon(avatar, 'av xs')) : undefined,
+        })),
       });
     };
     chip.btn.onclick = () => choiceOpener === chip.btn ? closeChoices() : open();
