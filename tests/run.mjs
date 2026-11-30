@@ -864,6 +864,8 @@ const SUITES = [
   './unit/outline-digest.mjs',
   // 見た目の規則。web/ の CSS と index.html を lint する（docs/design-system.md §5）
   './unit/design-lint.mjs',
+  './unit/react-ui-lint.mjs',
+  './unit/react-stage1-sync.mjs',
   './unit/design-tokens.mjs',
   // 操作のメニューを開く「…」はどこでも縦の 3 点（docs/design-system.md「「…」の形」・ADR 0313）
   './unit/more-icon.mjs',

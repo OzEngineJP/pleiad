@@ -35,14 +35,14 @@ function setup() {
 export default function (t) {
   {
     const s = setup();
-    s.w.busy('history');
+    s.w.busy('connect');
     t.ok('書けない待ちは readonly（disabled ではない。キーボードを閉じず IME を切らない）', s.prompt.readOnly === true && !s.prompt.disabled);
     t.ok('箱に aria-busy、欄の説明に待機文言', s.box.getAttribute('aria-busy') === 'true' && s.prompt.getAttribute('aria-describedby') === 'composerBusyText'
-      && s.busyText.textContent === '[chat.composer.historyLoading]');
+      && s.busyText.textContent === '[chat.composer.connecting]');
     t.ok('150ms までは見た目を変えない（ちらつかせない）', s.busyLine.hidden === true && !s.box.hasAttribute('data-wait') && s.pending() === 1);
     t.ok('送信は押せない', s.w.blocksSend() && !s.w.accepts());
     s.flush();
-    t.ok('150ms を越えたら弧・流れる棒・data-wait', s.busyLine.hidden === false && s.box.getAttribute('data-wait') === 'history'
+    t.ok('150ms を越えたら弧・流れる棒・data-wait', s.busyLine.hidden === false && s.box.getAttribute('data-wait') === 'connect'
       && s.busyLine.querySelector('.run') && s.busyLine.querySelector('.composer-busy-bar'));
     s.w.idle();
     t.ok('解くと書ける・aria-busy と弧を外す', s.prompt.readOnly === false && !s.box.hasAttribute('aria-busy') && !s.box.hasAttribute('data-wait')
@@ -57,8 +57,11 @@ export default function (t) {
   }
   {
     const s = setup();
-    s.w.busy('history');
-    s.flush();
+    s.w.busy('access');
+    t.ok('アクセス確認では履歴の待ち表示を重ねず、入力と送信を保留する', s.pending() === 0 && s.prompt.readOnly && !s.w.accepts());
+    s.w.failed(() => {}, true);
+    t.ok('アクセスを確認できない場合は再試行まで入力を保留する', s.prompt.readOnly && s.w.blocksSend() && !s.w.accepts());
+    s.w.idle();
     let retried = 0;
     s.w.failed(() => retried++);
     t.ok('読み込みに失敗したら欄を書けるように戻す', s.prompt.readOnly === false && !s.prompt.disabled && !s.box.hasAttribute('aria-busy') && s.w.accepts());
@@ -67,7 +70,7 @@ export default function (t) {
     t.ok('欄の上に理由と「もう一度読む」', !s.note.hidden && s.note.shown.includes('[chat.composer.historyNotLoaded]') && button?.textContent === '[chat.composer.historyRetry]');
     button.onclick();
     t.ok('「もう一度読む」で読み直す', retried === 1);
-    s.w.busy('history');
+    s.w.busy('access');
     t.ok('読み直し始めたら理由を消し、title を戻す', s.note.hidden && s.send.getAttribute('title') === 'send');
     s.w.idle();
     t.ok('読めたら送信できる', !s.w.blocksSend());
@@ -76,7 +79,7 @@ export default function (t) {
     const s = setup();
     t.ok('送信を待たせる部品（queue・unqueue・cancel・queued）は持たない', !('queue' in s.w) && !('unqueue' in s.w) && !('cancel' in s.w) && !('queued' in s.w));
     s.prompt.value = 'hello';
-    s.w.busy('history'); s.flush(); s.w.idle();
+    s.w.busy('connect'); s.flush(); s.w.idle();
     t.ok('待ちを解くと欄は書ける・字は保つ・送信ボタンは弧に差し替えない', s.prompt.readOnly === false && s.prompt.value === 'hello'
       && s.send.children[0] === s.icon && !s.send.classList.contains('wait'));
   }
@@ -91,9 +94,9 @@ export default function (t) {
       && s.note.querySelectorAll('button').length === 2);
     s.note.querySelector('button').onclick();
     t.ok('保留: 操作のボタンを押せる', retried === 1);
-    s.w.busy('history'); s.flush(); s.w.failed(() => {});
+    s.w.busy('access'); s.w.failed(() => {});
     t.ok('読み込みの失敗の一行が優先する', s.note.dataset.kind === 'failed');
-    s.w.busy('history'); s.w.idle();
+    s.w.busy('access'); s.w.idle();
     t.ok('失敗が解けたら保留の一行を出し直す', !s.note.hidden && s.note.dataset.kind === 'held');
     const first = s.note.querySelector('button');
     let focused = null;
@@ -111,9 +114,9 @@ export default function (t) {
   t.ok('新しい会話: select は fresh（欄に触らない）で開き、欄の字をこの会話の下書きにする', /select\(result\.sessionId, \{ fresh: true(, after: listing)? \}\)/.test(startNew) && /saveDraft\(\)/.test(startNew) && /dropBlankDraft\(\)/.test(startNew));
   t.ok('新しい会話: 別の会話から移ったときだけ欄を空にする', /if \(source\) \{\s*draftRevision = randomId\(\);\s*\$\('prompt'\)\.value = ''/.test(startNew));
   const select = client.slice(client.indexOf('async function select('), client.indexOf('async function paintSession('));
-  t.ok('会話を開く: disabled ではなく readonly + aria-busy（composerWait.busy）', !/prompt"\)\.disabled = true/.test(select) && /composerWait\.busy\("history"\)/.test(select));
+  t.ok('会話を開く: アクセスが確定した会話は下書き入力を解く', /if \(editable\) [^\n]*composerWait\.idle\(\)/.test(select) && /composerWait\.busy\('access'\)/.test(select));
   t.ok('会話を開く: fresh では下書きを読み直さない', /if \(!fresh\) loadDraft\(\)/.test(select));
-  t.ok('読み込みの失敗: 欄を戻して「もう一度読む」（composerWait.failed → select retry）', /composerWait\.failed\(\(\) => select\(id, \{ retry: true \}\)\)/.test(select));
+  t.ok('読み込みの失敗: 欄を戻して「もう一度読む」（composerWait.failed → select retry）', /composerWait\.failed\(\(\) => select\(id, \{ retry: true \}\),/.test(select));
   t.ok('初めての接続まで「接続しています…」', /composerWait\.busy\("connect"\);/.test(client)
     && /reason.*update-restart/.test(client) && /composerWait\.busy\("connect"\);[\s\S]*?connect\(\);/.test(client));
   t.ok('作成中の送信は入力欄で待たせず、吹き出しを出して作る（composerWait.queue は無い）', !/composerWait\.queue\(/.test(client) && /creatingSession \?\? startNew\(\)/.test(client));
@@ -128,7 +131,7 @@ export default function (t) {
   t.ok('index.html に欄の上の一行と欄の中の待機表示', /id="composerNote"[^>]*role="status"/.test(html) && /id="composerBusy"/.test(html) && /id="composerBusyText"/.test(html));
   const css = read('web/style.css');
   t.ok('style.css: 待ちは 150ms 後の data-wait で字を隠し、流れる棒は reduced-motion で止める', /\.cbox\[data-wait\] :is\(#prompt,#thPrompt,#wkPrompt\)/.test(css) && /\.composer-busy-bar\{animation:none\}/.test(css));
-  const keys = ['historyLoading', 'connecting', 'historyNotLoaded', 'historyRetry'];
+  const keys = ['connecting', 'historyNotLoaded', 'historyRetry'];
   const missing = ['ja', 'en'].flatMap(lang => { const c = JSON.parse(read(`web/locales/${lang}/ui.json`)).chat.composer; return keys.filter(k => !c[k]).map(k => `${lang}:${k}`); });
   t.ok('文言は ja・en の辞書にある', missing.length === 0, missing.join(' '));
 

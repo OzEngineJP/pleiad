@@ -128,17 +128,18 @@ async page => {
   await page.evaluate(() => Object.assign(window.__hold.delay, { newSession: 0, loadSession: 1500 }));
   const other = page.locator('.row[data-session]:not(.sel)').first();
   await other.click();
-  await page.waitForFunction(() => document.querySelector('#cbox').dataset.wait === 'history');
+  await page.locator('#historyWait [role="status"]').waitFor();
   s = await ui();
-  check('会話を開く: readonly + aria-busy・「履歴を読み込み中…」・送信は押せない', s.readOnly && !s.disabled && s.busy === 'true' && s.busyShown && s.busyText === '履歴を読み込み中…' && s.sendDisabled, JSON.stringify(s));
+  check('会話を開く: 履歴に骨組みが出て、入力できる。送信は押せない', !s.readOnly && !s.disabled && !s.busy && s.sendDisabled, JSON.stringify(s));
   const valueBefore = s.value;
   await page.locator('#prompt').press('z');
-  check('会話を開く: 打鍵を受け付けない', (await ui()).value === valueBefore);
+  check('会話を開く: 打鍵を受け付ける', (await ui()).value !== valueBefore);
+  const typed = (await ui()).value;
   await page.screenshot({ path: `${shots}/6-opening-session.png` });
   await page.locator('#cbox').screenshot({ path: `${shots}/6b-opening-composer.png` });
-  await page.waitForFunction(() => !document.querySelector('#cbox').hasAttribute('aria-busy'), null, { timeout: 10000 });
+  await page.waitForFunction(() => !document.querySelector('#send').disabled, null, { timeout: 10000 });
   s = await ui();
-  check('会話を開く: 読めたら書ける', !s.readOnly && !s.sendDisabled, JSON.stringify(s));
+  check('会話を開く: 履歴が届いても入力が残る', !s.readOnly && !s.sendDisabled && s.value === typed, JSON.stringify(s));
 
   // ---- 読み込みの失敗 → もう一度読む
   await page.evaluate(() => { window.__hold.delay.loadSession = 400; window.__hold.fail.add('loadSession'); });
@@ -154,7 +155,7 @@ async page => {
   check('失敗: 書ける', valFail.endsWith('typed-after-fail'), `got: "${valFail}"`);
   await page.screenshot({ path: `${shots}/7-load-failed.png` });
   await page.locator('#composerNote button').click();
-  await page.waitForFunction(() => document.querySelector('#composerNote').hidden && !document.querySelector('#cbox').hasAttribute('aria-busy'), null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#composerNote').hidden && !document.querySelector('#send').disabled, null, { timeout: 10000 });
   s = await ui();
   check('もう一度読む: 読めたら書けて送れる。失敗の後に書いた字は残る', !s.readOnly && !s.sendDisabled && s.value.endsWith('typed-after-fail'), JSON.stringify(s));
   await page.screenshot({ path: `${shots}/8-retried.png` });

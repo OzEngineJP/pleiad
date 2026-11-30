@@ -18,7 +18,7 @@
 
 ## 構成
 
-core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。ビルド無し）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`adr/`）。Node.js 22.16 以上。
+core/（サーバー。backends/ はエージェント 1 種類 1 ファイル、ops/ は画面・MCP・CLI へ出す操作の正本）・web/（画面。既存のモジュールと、Vite でビルドする `web/ui/`）・desktop/（Electron）・mobile/・relay/・bin/（CLI）・tests/・scripts/・docs/（`design.md`・`design-system.md`・`adr/`）。Node.js 22.16 以上。画面の開発・検証手順は [開発中の確かめ方](docs/dev-verification.md#本体の画面)。
 
 環境変数: `AGENT_HOST_PORT`（既定 7420。使用中なら空きへ移る）・`AGENT_HOST_DATA`（既定 `~/.agent-host`）・`AGENT_HOST_BACKENDS`・各 CLI の実行ファイル（`AGENT_HOST_CLAUDE_BIN`・`AGENT_HOST_CODEX_BIN`・`AGENT_HOST_AGY_BIN`・`AGENT_HOST_OPENCODE_BIN`・`AGENT_HOST_DEVIN_BIN`・`AGENT_HOST_GROK_BIN`・`AGENT_HOST_PLEIAD_AGENT_BIN`）。ほかの `AGENT_HOST_*` は使う所のコードと ADR にある（`git grep <名前>`）。
 
@@ -56,4 +56,4 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 
 - マージ後はメインの作業ディレクトリで `npm start`（依存が変わったら先に `npm ci`）。実際の URL は起動ログで見て、トークン付きの URL で画面が取れることを確かめる（401 だけでは確かめたことにならない）。トークンをコミット・ログに残さない。文書だけの変更なら、今のサーバーの応答の確認でよい。
 - **再起動すると走っているターンが終わる。** 止める前に画面か WS の `running` で 0 件を確かめ、走っていれば待つ。確かめられない・中断が要るときはユーザーに聞く。止めるのは確かめた対象だけ（Node を一括で止めない）。
-- Windows で裏に立てるなら `Start-Process -WindowStyle Hidden`。`-RedirectStandardOutput`・`-RedirectStandardError` は付けない（シェルのツールが戻らなくなる）。ログは `Start-Process cmd -WindowStyle Hidden -ArgumentList '/c','node core/server.mjs > <ログ> 2>&1'`。
+- Windows で裏に立てるなら `Start-Process -WindowStyle Hidden`。`-RedirectStandardOutput`・`-RedirectStandardError` は付けない（シェルのツールが戻らなくなる）。ログは `Start-Process cmd -WindowStyle Hidden -ArgumentList '/c','npm start > <ログ> 2>&1'`。`node core/server.mjs` を直接起動する場合は、先に `npm run build:web` を実行する。

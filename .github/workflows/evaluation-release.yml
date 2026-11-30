@@ -87,8 +87,19 @@ jobs:
           "TEMP=$testTemp" >> $env:GITHUB_ENV
           "TMP=$testTemp" >> $env:GITHUB_ENV
       - run: npm ci
+      - run: npm run build:web
       - name: Full test (main CI result not reusable)
         run: node tests/run.mjs --jobs 2 --retry-failed 1
+      - run: node node_modules/playwright-core/cli.js install --only-shell chromium
+      - run: npm run test:web
+      - run: node tests/browser/react-stage1-drafts.mjs
+      - run: npm run compare:web
+      - name: Upload UI measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-react-ui-measurements
+          path: temporary/react-perf/comparison/*.json
   # macOS 固有の実行環境と、認証用ディレクトリ・CLI の接続・Keychain を公開前に検査する。実サービスや利用者の資格情報は使わない。
   # 署名・公証のビルド（mac）とは別のジョブにして並べ、ビルドを遅らせない。publish がこの結果を待つ
   mac-smoke:
