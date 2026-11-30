@@ -167,17 +167,18 @@ export function setupChannels(host) {
       const pending = parts.map(part => part.show?.(view));
       if (!postId || view.threadId) host.noteView(view);
       await Promise.all(pending);
-      if (revision !== displayRevision) return;
+      const current = () => revision === displayRevision;
+      if (!current()) return;
       if (view.threadId) {
         const loading = thread.openThread(view.id, view.threadId);
         document.dispatchEvent(new CustomEvent('channels:openthread', { detail: { channelId: view.id, threadId: view.threadId } }));
         await loading;
-        if (revision === displayRevision && postId) thread.revealPost(postId, () => revision === displayRevision);
+        if (current() && postId) thread.revealPost(postId, current);
       } else if (postId && feed.isArchivedThread(postId)) {
         await api.show({ ...view, threadId: postId }, postId);
       } else if (postId) {
         host.noteView(view);
-        feed.revealPost(postId);
+        await feed.revealPost(postId, current);
       }
     },
     hide() { each('hide'); tabs.set('chats'); },

@@ -25,6 +25,7 @@ import { headingButton } from './routine-entry.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { findPostByPaging, flashPost } from './post-navigation.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -38,7 +39,7 @@ export function createFeed(host) {
 
   const S = {
     id: null, channel: null, posts: [], index: new Map(), summaries: {}, threads: {}, nextBefore: null,
-    bots: new Map(), loadingOlder: false, seq: 0, readSent: 0, ready: false,
+    bots: new Map(), loadingOlder: null, seq: 0, readSent: 0, ready: false,
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
   };
   const titleI18n = title.getAttribute('data-i18n');
@@ -296,7 +297,7 @@ export function createFeed(host) {
     const seq = ++S.seq;
     archiveRevision += 1;
     archivePostChanges = null;
-    S.loadingOlder = false;
+    S.loadingOlder = null;
     S.ready = false;
     S.queue = [];
     posts.show({ loading: t('channels:feed.loading') });
@@ -326,9 +327,16 @@ export function createFeed(host) {
     }
   }
 
-  async function loadOlder() {
-    if (S.loadingOlder || archivePostChanges || !S.nextBefore || !S.ready) return;
-    S.loadingOlder = true;
+  function loadOlder() {
+    if (S.loadingOlder) return S.loadingOlder;
+    if (archivePostChanges || !S.nextBefore || !S.ready) return;
+    const loading = readOlder();
+    S.loadingOlder = loading;
+    void loading.then(() => { if (S.loadingOlder === loading) S.loadingOlder = null; });
+    return loading;
+  }
+
+  async function readOlder() {
     const seq = S.seq;
     const revision = archiveRevision;
     try {
@@ -345,7 +353,7 @@ export function createFeed(host) {
       paintAll();
       repaintAll();
       log.scrollTop = log.scrollHeight - before;
-    } catch { /* 次のスクロールで取り直す */ } finally { if (seq === S.seq) S.loadingOlder = false; }
+    } catch { /* 次のスクロールで取り直す */ }
   }
 
   // ---------------------------------------------------------------- 既読
@@ -604,14 +612,11 @@ export function createFeed(host) {
   };
 
   /** 流れの投稿へ送って、一瞬（1.2 秒）だけ強調する（通知の一覧から。動きを減らす設定では滑らせず、明滅もしない） */
-  function revealPost(postId) {
-    const node = postEls.get(postId);
-    if (!node) return;
-    node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    node.classList.remove('flash');
-    void node.offsetWidth;
-    node.classList.add('flash');
-    setTimeout(() => node.classList.remove('flash'), 1300);
+  async function revealPost(postId, current) {
+    const seq = S.seq;
+    const here = () => current() && seq === S.seq && S.ready;
+    const node = await findPostByPaging({ current: here, find: () => postEls.get(postId), cursor: () => S.nextBefore, loadOlder });
+    if (node && here()) flashPost(node);
   }
 
   return {

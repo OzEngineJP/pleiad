@@ -34,6 +34,7 @@ import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } fr
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
+import { findPostByPaging, flashPost } from './post-navigation.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -827,13 +828,7 @@ export function createThread(host) {
     for (const x of S.posts.slice(idx + 1)) postElement(x.id)?.classList.add('doomed');
   }
   function resendLocate(id) {
-    const node = postElement(id);
-    if (!node) return;
-    node.scrollIntoView?.({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    node.classList.remove('flash');
-    void node.offsetWidth;
-    node.classList.add('flash');
-    setTimeout(() => node.classList.remove('flash'), 1300);
+    flashPost(postElement(id));
   }
   /** 編集して再送信（edit）・再送信。後ろに消えるもの（投稿・作業中の返事）があれば入力欄の上の帯に出す。押した時点では何も消さない */
   function beginResend(p, edit) {
@@ -988,13 +983,7 @@ export function createThread(host) {
 
   /** 目次・通知の一覧から: 投稿へ送って、一瞬（1.2 秒）だけ強調する。動きを減らす設定では滑らせず、明滅もしない（CSS の .flash） */
   function goTo(p) {
-    const node = postElement(p.id);
-    if (!node) return;
-    node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    node.classList.remove('flash');
-    void node.offsetWidth;
-    node.classList.add('flash');
-    setTimeout(() => node.classList.remove('flash'), 1300);
+    flashPost(postElement(p.id));
   }
   /** 通知の一覧（ADR 0149）から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
   let pendingReveal = null;
@@ -1003,14 +992,9 @@ export function createThread(host) {
     const { id, current } = pendingReveal;
     const seq = S.seq;
     pendingReveal = null;
-    while (current() && seq === S.seq && !pendingReveal) {
-      const post = S.index.get(id);
-      if (post) { goTo(post); return; }
-      const before = S.nextBefore;
-      if (!before) return;
-      await loadOlder();
-      if (before === S.nextBefore) return;
-    }
+    const here = () => current() && seq === S.seq && !pendingReveal;
+    const post = await findPostByPaging({ current: here, find: () => S.index.get(id), cursor: () => S.nextBefore, loadOlder });
+    if (post && here()) goTo(post);
   }
 
   // ---------------------------------------------------------------- 承認のカード
