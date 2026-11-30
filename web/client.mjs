@@ -89,7 +89,8 @@ import { createSidebarMenus } from './sidebar-menus.mjs';
 import { createSidebarThreads, threadOfRow } from './sidebar-threads.mjs';
 import { createThreadIndex } from './channels/thread-index.mjs';
 import { vocabKey, vocabReady, defaultModelOf, createEffortsView } from './composer-vocab.mjs';
-import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
+import { createRepositoryStatus } from './repository-status.mjs';
+import { createShellHistory } from './shell-history.mjs';
 import { behindOfTasks, liveTasksOf } from './work-status.mjs';
 
 import { isAutoRouting, routingLine, routingDetail, pinnedDetail, retryOptions, retryCandidates, splitCandidate, fallbackName, parseRoutingFailure, routingFailureView, kindText, difficultyText } from './delegation-routing-view.mjs';
@@ -146,7 +147,7 @@ import { createSessionTodo } from './session-todo.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
 import { createThreadNav } from './thread-nav.mjs';
 
-import { busyPlan, paintWorktreeLine, setWorktreeLineMode, askText, shortPath } from './worktree-ui.mjs';
+import { paintWorktreeLine, setWorktreeLineMode, askText, shortPath } from './worktree-ui.mjs';
 import { closedChromeShot, setChromeHandoverAgentName, setChromeClosedSession } from './chrome-control.mjs';
 import { setSettingsTraceLabels, settingsTraceParts, settingsTraceHandoff } from './settings-trace.mjs';
 import { branchIcon, closeIcon } from './icons.mjs';
@@ -564,10 +565,6 @@ const state = {
   submitting: false,       // 新規セッションを送った直後（id が決まるまで）
   contextInfo: null,   // 今のセッションの読み込み記録（sessionContext の戻り）。右パネル「この会話のコンテキスト」と「…」の変更ありの点に使う
   contextInfoId: null, // 上の記録がどのセッションのものか
-  // worktree（ADR 0136）。worktreeCheck の結果（今の場所・作成できるか・同じリポジトリに書き込み中の別の会話）。
-  // 「このまま元の場所で始める」を選んだ会話×場所は stay（今回だけ。メモリだけで、送ったら外す）
-  worktree: createAuxSlot(),   // worktreeCheck の答え（web/composer-aux.mjs。確認中・失敗・確定を区別する）
-  git: { ...createAuxSlot(), fetchKey: null, sessionId: null },   // 作業場所の git の状態（gitStatus。ADR 0085）。入力欄のブランチ・「…」のメニューに使う
   auth: new Map(),         // backendId -> authStatus の戻り（{ supported, loggedIn, account?, detail?, pending?, unconfirmed? }。unconfirmed は受動では分からない = 未ログインと断定しない）
   authUrl: new Map(),      // backendId -> { url, message } ログインの途中で出た URL
   authNote: new Map(),     // backendId -> 直前のログインの時間切れ・失敗の一文（カードの中に出す。次のログインで消える。ADR 0243）
@@ -581,6 +578,31 @@ const state = {
   compactionPhase: null,
   rebuildPhase: null,      // 組み立て中（contextRebuild phase start）の帯の印
 };
+
+const repository = createRepositoryStatus({
+  sessionStore, embedded: browserEmbedded,
+  selection() {
+    const sessionId = state.current;
+    const session = state.sessions.find(row => row.id === sessionId);
+    return {
+      sessionId, session, cwd: state.cwd, mode: state.mode,
+      backend: state.shownBackend ?? session?.backend ?? state.backendId ?? null,
+      running: Boolean(sessionId && state.runningIds.has(sessionId)),
+    };
+  },
+  gitChanged({ reset } = {}) {
+    if (reset) panels.resetGit();
+    paintMoreEntry();
+    controls.paint();
+  },
+  worktreeChanged() {
+    controls.paint();
+    paintSettingsNotice();
+    paintWorktreeLines();
+  },
+});
+const { refreshGit, refreshWorktree, worktreeTurnsChanged, worktreeLineMode,
+  worktreeBusyPlan, worktreeCheckState, worktreeNextText } = repository;
 
 // 会話の本文の面（web/conversation-view.mjs。ADR 0319 段 6-5）。進行中のターン（live-turn.mjs）と履歴の面（history-pane.mjs）の実例、
 // 履歴を読む間の出来事の取り置き、筋への行の置き方をこの実例が持つ。今の関数名は、この実例への薄い委任として残す。
@@ -1488,8 +1510,8 @@ function commandMsg(m, presentation = null) {
   // ホストで走らせる会話は、渡す前なら行ごとに「渡さない」を選べる。渡さなかった行は「{agent} に渡していない」で残る（ADR 0055）
   const agent = labelOf(m.backend ?? activeBackendId()) || t('browser.agentFallback');
   // 操作は ⋯ のメニュー（コピー・`!` は「入力欄に写す」・ここから分岐）。走らせ直した行の内容は、その時点の行から読む
-  node.commandText = () => (m.runId ? shellRows.get(m.runId)?.m : null)?.command ?? m.command ?? '';
-  node.shellCommand = () => { const x = (m.runId ? shellRows.get(m.runId)?.m : null) ?? m; return !retiredHere() && x.kind === 'shell' && x.command && !x.running ? x.command : null; };
+  node.commandText = () => (m.runId ? shellHistory.message(m.runId) : null)?.command ?? m.command ?? '';
+  node.shellCommand = () => { const x = (m.runId ? shellHistory.message(m.runId) : null) ?? m; return !retiredHere() && x.kind === 'shell' && x.command && !x.running ? x.command : null; };
   const stop = m.runId ? () => historyActions.stopShell(m.runId).catch(() => {}) : undefined;
   node.append(who);
   const update = () => {
@@ -1506,7 +1528,7 @@ function commandMsg(m, presentation = null) {
   update();
   if (m.runId) {
     node.dataset.runId = m.runId;
-    shellRows.set(m.runId, { m, node, update });
+    shellHistory.register(m, node, update);
   }
   wireActions(node);
   if (m.uuid) node.dataset.uuid = m.uuid;
@@ -1525,76 +1547,21 @@ function copyShellToComposer(command) {
   prompt.focus();
 }
 
-// ---------------------------------------------------------------- 入力欄の `!`（シェルの行。ADR 0054）
-// 走らせた行は会話にすぐ積み、出力を流しながら出す。行は runId で引く（履歴の行も commandMsg が登録する）
-const shellRows = new Map();   // runId -> { m, node, update }
-const shellPaints = new Map(); // runId -> requestAnimationFrame の番号（出力が速いときは 1 フレームにまとめて描き直す）
+const shellHistory = createShellHistory({
+  currentSession: () => state.current, atBottom,
+  followBottom: () => { log.scrollTop = log.scrollHeight; },
+  appendRun: message => append(commandMsg(message, 'live'), 'shell:' + message.runId),
+});
 
 async function changeShellSkip(m, skip) {
   if (retiredHere()) return;
   const sessionId = state.current;
   try {
     const result = await historyActions.skipShell(sessionId, m.runId, skip);
-    if (sessionId === state.current) { m.skip = result.skip; updateShellRow(m.runId); }
+    if (sessionId === state.current) { m.skip = result.skip; shellHistory.update(m.runId); }
     $('settingsError').textContent = '';
   } catch (error) {
     $('settingsError').textContent = t('chat.shell.skipFailed', { error: error.message });
-  }
-}
-
-function updateShellRow(runId) {
-  const entry = shellRows.get(runId);
-  if (!entry?.node.isConnected) return;
-  const stick = atBottom();
-  entry.update();
-  if (stick) log.scrollTop = log.scrollHeight;
-}
-function scheduleShellRow(runId) {
-  if (shellPaints.has(runId)) return;
-  shellPaints.set(runId, requestAnimationFrame(() => { shellPaints.delete(runId); updateShellRow(runId); }));
-}
-
-/** shell.* の出来事（core/shell-runs.mjs）。開いている会話の分だけ描く */
-function onShellEvent(ev) {
-  // 開いている会話の分と、スレッドに出している行（宛先の bot の会話の `!`。web/channels/thread.mjs）の分を描く
-  if (ev.sessionId !== state.current && !(ev.type !== 'shell.start' && shellRows.get(ev.runId)?.node.isConnected)) return;
-  if (ev.type === 'shell.start') {
-    if (shellRows.get(ev.runId)?.node.isConnected) return;
-    const m = { role: 'user', kind: 'shell', text: `! ${ev.command}`, command: ev.command, stdout: '', stderr: '', at: ev.at, backend: ev.backend,
-      runId: ev.runId, pending: true, running: true, live: true };
-    append(commandMsg(m, 'live'), `shell:${ev.runId}`);
-    return;
-  }
-  if (ev.type === 'shell.handed') {
-    for (const runId of ev.runIds ?? []) {
-      const entry = shellRows.get(runId);
-      if (entry) { entry.m.pending = false; updateShellRow(runId); }
-    }
-    // 渡さなかった行（ADR 0055）
-    for (const runId of ev.keptIds ?? []) {
-      const entry = shellRows.get(runId);
-      if (entry) { Object.assign(entry.m, { pending: false, skip: false, kept: true }); updateShellRow(runId); }
-    }
-    return;
-  }
-  if (ev.type === 'shell.skip') {
-    const entry = shellRows.get(ev.runId);
-    if (entry && entry.m.pending) { entry.m.skip = Boolean(ev.skip); updateShellRow(ev.runId); }
-    return;
-  }
-  const entry = shellRows.get(ev.runId);
-  if (!entry) return;
-  const m = entry.m;
-  if (ev.type === 'shell.output') {
-    m[ev.stream] = (m[ev.stream] || '') + ev.text;
-    return scheduleShellRow(ev.runId);
-  }
-  if (ev.type === 'shell.done') {
-    Object.assign(m, { running: false, exitCode: ev.exitCode ?? null, stopped: ev.stopped, timedOut: ev.timedOut, truncated: ev.truncated,
-      error: ev.error ?? null, ...(ev.timeoutMs ? { timeoutMs: ev.timeoutMs } : {}), ...(typeof ev.stdout === 'string' ? { stdout: ev.stdout } : {}) });
-    cancelAnimationFrame(shellPaints.get(ev.runId));
-    shellPaints.delete(ev.runId);
-    updateShellRow(ev.runId);
   }
 }
 
@@ -2015,7 +1982,7 @@ function onEvent(ev, replay = false) {
   if (channelsUi.onEvent(ev, replay)) return;
   if (ev.type === 'notificationsChanged') { notificationInbox.onEvent(ev); return; }
   if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { sessionTodo.onEvent(ev); return; }
-  if (ev.type?.startsWith('shell.')) return onShellEvent(ev);
+  if (ev.type?.startsWith('shell.')) return shellHistory.receive(ev);
   if (ev.type === 'completionReady') {
     completionNotifications.completed(ev, state.sessions.find(s => s.id === ev.sessionId), replay);
     // スマホのアプリでは、最初の作業が終わったときに「離れていても知らせますか？」を尋ねる
@@ -2330,7 +2297,7 @@ function onEvent(ev, replay = false) {
       mainView.apply(ev, replay);
       // git の状態（ブランチ・変更の数）はターンの終わりに取り直す。開いている git パネルも（ADR 0085）
       if (ev.sessionId && ev.sessionId === state.current) {
-        state.git.fetchKey = null;
+        repository.invalidateGit();
         refreshGit({ force: panels.isGitOpen() }).catch(() => {});
         panels.gitChanged();
       }
@@ -3937,8 +3904,8 @@ const controls = chatComposer.useControls({
         // エージェントの一覧の下の「使用量」（使用量の画面を開く）
         openUsage: () => { void settingsConnection.openSettings('usage'); },
       },
-      git: state.git.data,
-      worktree: state.worktree.data,
+      git: repository.git,
+      worktree: repository.worktree,
       worktreePending: Boolean(state.sessions.find(s => s.id === state.current)?.worktreePending),
       // 別の会話が同じリポジトリに書き込み中なら { who }。チップと面に知らせる
       worktreeBusy: worktreeBusyPlan(),
@@ -6621,9 +6588,9 @@ const panels = mountConversationSideTools({
     restore: (row, ref, id) => worktreeOps.restore(row, ref, id),
   },
   gitOptions: {
-    canOpen: () => Boolean(state.current && state.git.data),
+    canOpen: () => Boolean(state.current && repository.git),
     onState: (git, { foreign }) => {
-      if (!foreign) { state.git.data = git; state.git.dataOwner = ''; state.git.status = 'confirmed'; paintGit(); }
+      if (!foreign) repository.receiveGit(git);
     },
   },
   contextOptions: {
@@ -6863,7 +6830,7 @@ const channelsUi = setupChannels({
     });
     return inst;
   },
-  // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは onShellEvent が描き直す
+  // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは shellHistory が描き直す
   shellRow: (m) => commandMsg(m),
   showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
   showChannelMenu,
@@ -7131,7 +7098,7 @@ const { pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove, sc
 const menus = createSidebarMenus({
   side, writes: sidebarWrites, sidebarActions, sessions: () => state.sessions, statuses: () => sidebarWrites.visibleStatuses(),
   currentId: () => state.current, showGitEntry: () => narrowView.matches && !phoneView.matches,
-  gitData: () => state.git.data, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
+  gitData: () => repository.git, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
   patch: applySessionListDelta, paintSidebar: renderSessions, refresh: () => refresh(), showMenu, sideNote, t,
   openConversation, commitTitle, capsOf, labelOf, forkTail, showRowCompactionError, selectedMode, endpointOf,
   loadVocab, effortsLoader, rowConnItems, openChangeLog, formatDate: fmt.dateTime,
@@ -7154,7 +7121,7 @@ function paintHeaderEntries() {
 /** 「…」の右上の変更ありの点。700px 以下の「…」のメニューにあるプラグイン・git の状態を見る。 */
 function paintMoreEntry() {
   // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
-  const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (state.git.data?.dirty ?? 0) > 0 || sessionTodo.hasUnseen());
+  const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (repository.git?.dirty ?? 0) > 0 || sessionTodo.hasUnseen());
   updateHeaderEntry('more', { changed });
 }
 /** 今のセッションの読み込み記録を取り直す。固定された会話ではサーバが今のファイルと突き合わせる */
@@ -7188,76 +7155,6 @@ async function refreshContextInfo({ force = false } = {}) {
   return state.contextInfo;
 }
 
-// ---------------------------------------------------------------- git の状態（ADR 0085）
-// 入力欄の作業場所のチップのブランチ・狭い画面の「…」の項目と変更ありの点。
-// 取り直しは、会話・作業場所が変わったとき、会話を開いたとき、ターンの終わり、パネルの再読み込み。git が無い・git 管理外は null（何も出さない）
-async function refreshGit({ force = false } = {}) {
-  const sessionId = state.current ?? null;
-  const cwd = state.cwd;
-  const s = state.sessions.find(x => x.id === sessionId);
-  // 次のターンから別の作業場所へ変える予約があるときは、その場所（使ったことのある場所だけサーバーが通す）
-  const reserved = Boolean(s && state.cwd && s.cwd && state.cwd !== s.cwd);
-  const key = JSON.stringify([sessionId, cwd, reserved]);
-  if (browserEmbedded || !state.cwd || !force && state.git.fetchKey === key) return;
-  // 作業場所（scope）が同じなら、会話の id が変わっただけ（新しい会話ができた）では消さず、静かに取り直す。
-  // 別の会話へ移るときは面だけ畳む（面の中身は会話ごと）。作業場所が変われば前の場所の値を捨てる
-  const previous = state.git.scope, switched = Boolean(state.git.sessionId && sessionId && state.git.sessionId !== sessionId);
-  const ticket = beginAux(state.git, { scope: state.cwd ?? '' });
-  if (previous !== state.git.scope || switched) { panels.resetGit(); paintGit(); }
-  state.git.fetchKey = key; state.git.sessionId = sessionId;
-  const result = await sessionStore.gitStatus(reserved || !sessionId ? { cwd } : { sessionId }, { cwd, fresh: force })
-    .then((res) => ({ ok: true, data: res?.git ?? null }), () => ({ ok: false }));
-  if (sessionId !== state.current || cwd !== state.cwd || !settleAux(state.git, ticket, result)) return;
-  if (result.ok) sessionStore.rememberGitRoot(cwd, result.data?.root);
-  paintGit();
-}
-function paintGit() { paintMoreEntry(); controls.paint(); }
-
-// ---------------------------------------------------------------- worktree（ADR 0089）
-const normDir = (p) => String(p ?? '').replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
-const insideDir = (dir, parent) => { const d = normDir(dir), p = normDir(parent); return Boolean(d && p) && (d === p || d.startsWith(`${p}/`)); };
-function worktreeTurnsChanged(before, after) {
-  const key = turn => JSON.stringify([turn.sessionId, turn.cwd, turn.mode, turn.backend]);
-  const old = new Set(before.map(key)), next = new Set(after.map(key));
-  const changed = [...before.filter(turn => !next.has(key(turn))), ...after.filter(turn => !old.has(key(turn)))];
-  if (!changed.length) return;
-  let refreshCurrent = false;
-  sessionStore.invalidateWorktrees((args, result, root) => {
-    const affected = changed.some(turn => turn.sessionId !== args.sessionId &&
-      (insideDir(turn.cwd, root || args.cwd) || insideDir(args.cwd, turn.cwd) ||
-        result?.conflicts?.some(conflict => conflict.sessionId && conflict.sessionId === turn.sessionId)));
-    if (affected && args.sessionId === state.current && args.cwd === state.cwd) refreshCurrent = true;
-    return affected;
-  });
-  if (refreshCurrent) refreshWorktree().catch(() => {});
-}
-/** 次のターンの予約の行の文。予約が worktree なら「worktree（短い名前）」、そうでなければ null（作業ディレクトリのパスのまま） */
-function worktreeNextText(cwd) {
-  const current = state.worktree.data?.current;
-  return current && insideDir(cwd, current.path) ? t('worktree.next', { path: shortPath(current.path) }) : null;
-}
-/** 会話・場所・エージェント・モードが同じ確認はストアで共有する。 */
-async function refreshWorktree() {
-  const sessionId = state.current;
-  const cwd = state.cwd;
-  const backend = state.shownBackend ?? activeBackendId();
-  const mode = state.mode;
-  const owner = sessionId ?? '';
-  if (!cwd || browserEmbedded) { clearAux(state.worktree, owner); paintWorktree(); return; }
-  const ticket = beginAux(state.worktree, { scope: JSON.stringify([cwd, backend, mode]), owner });
-  paintWorktree();
-  const result = await sessionStore.worktree({ ...(sessionId ? { sessionId } : {}), cwd, backend, mode })
-    .then(res => res === undefined ? null : { ok: true, data: res?.git ? res : null }, () => ({ ok: false }));
-  if (result && state.current === sessionId && settleAux(state.worktree, ticket, result)) paintWorktree();
-}
-
-function paintWorktree() { controls.paint(); paintSettingsNotice(); paintWorktreeLines(); }
-/** ほかの会話が同じリポジトリに書き込み中なら、チップと面に知らせる。確認中・取得失敗は「書き込み中」とも「なし」とも扱わない（worktreeCheckState） */
-function worktreeBusyPlan() {
-  return busyPlan(auxData(state.worktree, state.current ?? ''), { running: Boolean(state.current && state.runningIds.has(state.current)) });
-}
-/** 書き込み中の確認の状態: 'confirmed'（答えがある）/ 'checking' / 'failed' */
-function worktreeCheckState() { return auxState(state.worktree, state.current ?? ''); }
 /** worktree を作り、次のターンの作業場所に予約する（下書きなら作業場所をそれにする） */
 function startWorktree() {
   return panels.startWorktree({
@@ -7267,18 +7164,11 @@ function startWorktree() {
   });
 }
 /** 元の場所へ戻す（次のターンから）。origin を言わなければ、今の worktree の元 */
-async function backFromWorktree(origin = state.worktree.data?.current?.origin) {
+async function backFromWorktree(origin = repository.worktree?.current?.origin) {
   if (!origin) return;
   try { await applyCwd(origin); $('settingsError').textContent = ''; }
   catch (e) { $('settingsError').textContent = e.message; }
   refreshWorktree().catch(() => {});
-}
-/** 会話の中の「worktree で始めました」の行の今の状態。会話の cwd と次のターンの予約から決める */
-function worktreeLineMode(note) {
-  const s = state.sessions.find((x) => x.id === state.current);
-  const actual = s?.cwd ?? state.cwd ?? '', reserved = s?.nextSettings?.cwd ?? '';
-  if (!note?.path || !insideDir(actual, note.path)) return 'back';
-  return reserved && !insideDir(reserved, note.path) ? 'backing' : 'here';
 }
 setWorktreeLineMode(worktreeLineMode);
 function paintWorktreeLines() {
@@ -7818,15 +7708,12 @@ function openNotificationSettings(page, pane) {
     return;
   }
   // 端末の承認待ち（ADR 0248）は 設定 › リモート
-  openSettingsPage(page);
+  onboarding.open(page);
 }
 // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）
-document.addEventListener('ply-open-settings', e => { if (e.detail?.page) openSettingsPage(e.detail.page); });
-/** 設定のそのページを開く（通知から。リモートなら状態も読み直す） */
-function openSettingsPage(page) {
-  onboarding.open(page);
-  if (page === 'remote') remoteSettings.refresh();
-}
+document.addEventListener('ply-open-settings', e => {
+  if (e.detail?.page) onboarding.open(e.detail.page);
+});
 
 /**
  * 検索で探した語を会話の中の検索へ引き継ぎ（開かない。Ctrl+F の 1 手で残りの一致へ進める）、その発言へ送って輪（note-flash）を付ける。
@@ -8839,7 +8726,7 @@ function openConversationMenu(s, r) {
   const items = conversationMenuItems({
     todo: Boolean(state.current) && sessionTodo.sessionId() === state.current && { label: sessionTodo.label(), hint: sessionTodo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => sessionTodo.open() },
     plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
-    git: Boolean(state.current && state.git.data) && { label: state.git.data.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
+    git: Boolean(state.current && repository.git) && { label: repository.git.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
     browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
     usage: { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => headerUsage.open($('sessionMore')) },
     compact: { label: t('compaction.short'), disabled: !supported,

@@ -9,6 +9,7 @@ import { liveSnapshot } from '../../core/live-snapshot.mjs';
 import { createSessionLoads } from "../../web/session-stream.mjs";
 import { createSessionStore } from "../../web/session-store.mjs";
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
+import { createConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
@@ -30,7 +31,7 @@ export default async function (t) {
   let bodies = [], releaseHistory, releaseBranches, syncs = 0;
   const renderedPermissions = [];
   const uiStore = createUiStore();
-  const state = { current: "other", sessions: [], auth: new Map(), git: { fetchKey: null }, drafts: new Map(), runningIds: new Set(["target"]), stopping: new Set(), waitingCards: new Map() };
+  const state = { current: "other", sessions: [], auth: new Map(), runningIds: new Set(["target"]), stopping: new Set(), waitingCards: new Map() };
   const shownUpTo = new Map();
   let failHistory = null;
   const loads = createSessionLoads();
@@ -72,7 +73,7 @@ export default async function (t) {
     composerWait: { busy: noop, idle: noop, failed: noop, cancel: noop, queued: false }, freshSessionId: null,
     connStatus: { blocksSend: () => false },
     promptPlaceholder: () => "chat.composer.placeholder",
-    state, sessionLoads: loads, outboxes: new Map(), paintOutbox: noop, syncOutboxRows: noop, refreshOutbox: async () => [],
+    state, drafts: createConversationDrafts({}), repository: { invalidateGit: noop }, sessionLoads: loads, outboxes: new Map(), paintOutbox: noop, syncOutboxRows: noop, refreshOutbox: async () => [],
     displayedCompletions: new Map(), document: { visibilityState: "visible" },
     renderPermission: ev => renderedPermissions.push(ev),
     browserEntry: null, browserSettings: { receiveWaiting: noop },
