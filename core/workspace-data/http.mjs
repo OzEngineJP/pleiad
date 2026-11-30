@@ -14,7 +14,11 @@ const operations = new Set([
 const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
   ['FORBIDDEN', 403], ['CAPACITY', 413]]);
 
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {} }) {
+/**
+ * backend を渡すと、ローカルの SQLite を開かずにそこへ回す（デスクトップ版は core/plus/workspace-pages.mjs の中継）。
+ * backend の誤りは WorkspaceError（status・quota を持てる）で返す。
+ */
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -42,10 +46,14 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {} }) {
     if (!isObject(input)) return send(res, 400, { code: 'INVALID' });
     let data;
     try {
+      if (backend) return send(res, 200, await backend.run(operation, input));
       data = openWorkspaceData(dataDir);
       return send(res, 200, data[operation](input));
     } catch (error) {
-      if (error instanceof WorkspaceError) return send(res, errorStatus.get(error.code) ?? 400, { code: error.code, message: error.message });
+      if (error instanceof WorkspaceError) {
+        return send(res, error.status ?? errorStatus.get(error.code) ?? 400,
+          { code: error.code, message: error.message, ...(error.quota && { quota: error.quota }) });
+      }
       log(operation + ': ' + String(error?.code ?? error?.name ?? 'error'));
       return send(res, 500, { code: 'INTERNAL' });
     } finally { data?.close(); }

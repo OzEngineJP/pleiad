@@ -8,27 +8,19 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
-// つなぎの形: デスクトップ版（この画面）は、Plus のページへ届く道ができるまで、ログインしていてもページを出さない。
-// ページの画面はその間開けないので、この試験は動かさない。道ができたら（registerWorkspacePages が pagesReady を立てたら）
-// true にして、偽の Plus を相手に動かし直す。
-const PAGES_REACHABLE = false;
-if (!PAGES_REACHABLE) {
-  console.log('SKIP workspace-delete.mjs: the desktop screen keeps Pages hidden until it can reach the Plus pages');
-  process.exit(0);
-}
-
+// ページ・データベースは Plus のもの。デスクトップ版のこの画面はホストの中継（core/plus/workspace-pages.mjs）経由で
+// 偽の Plus を読み書きする。中身（ページ）は偽の Plus のストアに置き、ホストのローカルの SQLite には何も置かない。
 
 const shots = process.env.PLY_DELETE_SHOTS;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-delete-'));
 
 const text = value => ({ type: 'paragraph', attrs: { blockId: id() }, content: [{ type: 'text', text: value }] });
 
-function seed(dataDir) {
-  const store = openWorkspaceData(dataDir);
-  try {
+function seed(store) {
+  {
     const top = store.createPage({ title: '公開準備' });
     const child = store.createPage({ title: '議事録', parentId: top.id });
     const weekly = store.createPage({ title: '週次の振り返り' });
@@ -43,7 +35,7 @@ function seed(dataDir) {
       views: [{ id: id(), kind: 'table', name: '表', settings: { titleName: '案件名' } }] });
     store.createRow({ databaseId: database.id, title: 'ヘルプの更新', cells: { [status]: options[1].id } });
     return { top: top.id, child: child.id, weekly: weekly.id, database: database.id };
-  } finally { store.close(); }
+  }
 }
 
 // 試験ごとに、データの置き場とホストを新しく作る（この試験はページを全部消すため）
@@ -53,8 +45,9 @@ async function start(name) {
   await fs.mkdir(dataDir, { recursive: true });
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
-  const fixture = seed(dataDir);
   const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus') });
+  const fixture = plus.withStore(seed);
   try {
     const client = await open(server);
     try {
@@ -62,7 +55,7 @@ async function start(name) {
       await client.cmd('completeSetup', { backend: 'fake', cwd });
     } finally { client.close(); }
   } catch (error) { await server.stop(); throw error; }
-  return { fixture, server };
+  return { fixture, server, plus };
 }
 
 let server, browser;

@@ -1,4 +1,5 @@
-// Pleiad's built web app with the real local-workspace API and the shared frame.
+// Pleiad's built web app with the shared frame. The pages and databases live in (a fake) Pleiad Plus; the desktop screen
+// reaches them through the host's relay (core/plus/workspace-pages.mjs), signed in with the host's own Plus login.
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -6,18 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
-import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
-// つなぎの形: デスクトップ版（この画面）は、Plus のページへ届く道ができるまで、ログインしていてもページを出さない。
-// ページの画面はその間開けないので、この試験は動かさない。道ができたら（registerWorkspacePages が pagesReady を立てたら）
-// true にして、偽の Plus を相手に動かし直す。
-const PAGES_REACHABLE = false;
-if (!PAGES_REACHABLE) {
-  console.log('SKIP workspace-app.mjs: the desktop screen keeps Pages hidden until it can reach the Plus pages');
-  process.exit(0);
-}
-
 
 const artifactDir = process.env.PLY_WORKSPACE_COMPARISON;
 const mockPath = process.env.PLY_WORKSPACE_MOCK;
@@ -32,9 +24,9 @@ const text = (value, type = 'paragraph', attrs = {}) => ({
   type, attrs: { blockId: id(), ...attrs }, content: value ? [{ type: 'text', text: value }] : [],
 });
 
-function seed() {
-  const store = openWorkspaceData(dataDir);
-  try {
+// 偽の Plus のストア（ページ・データベースの置き場）へ、見本を置く
+function seed(store) {
+  {
     const page = store.createPage({ title: '公開準備' });
     const child = store.createPage({ title: '公開チェックリスト', parentId: page.id });
     const review = store.createPage({ title: '週次レビュー' });
@@ -97,7 +89,7 @@ function seed() {
       ] });
     }
     return { doc: page.id, review: review.id, database: database.id, databaseBlock, views };
-  } finally { store.close(); }
+  }
 }
 
 async function comparison(context, preview, page, name, viewport, theme) {
@@ -119,9 +111,10 @@ async function comparison(context, preview, page, name, viewport, theme) {
 
 let server, browser;
 try {
-  const fixture = seed();
   // ページとデータベースは Pleiad Plus のログインが要る
   server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
+  const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, 'plus') });
+  const fixture = plus.withStore(seed);
   const client = await open(server);
   let bot;
   try {

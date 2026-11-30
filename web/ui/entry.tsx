@@ -393,7 +393,10 @@ export function registerAppSetting(entry: SettingsEntry) {
 
 export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
   const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
-  return registerAppArea(createPagesArea({ client, translate, notify, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
+  const remove = registerAppArea(createPagesArea({ client, translate, notify, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
+  // ページの呼び出しはホストが Plus へ中継する（core/plus/workspace-pages.mjs）。この画面から届くので、レールに出してよい
+  store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
+  return remove;
 }
 export function registerPlusBrowserSettings(open: (section: 'organization' | 'billing') => Promise<unknown>) {
   const remove = (['organization', 'billing'] as const).map(section =>
