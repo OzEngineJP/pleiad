@@ -1,13 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { LazySettingBody } from './LazySettingBody';
+import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
-import { Input } from '../components/Input';
 import { TabList, TabPanel } from '../components/Tabs';
-import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SettingsIcon, SolidRailIcon } from './icons';
-import { accountSettings, frameSettings, plusSettings, settingsGroups, settingsPages } from '../../frame-settings.mjs';
+import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SolidRailIcon } from './icons';
+import { frameSettings, plusSettings, settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry } from './types';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
@@ -119,40 +119,6 @@ function Opener({ id, listOpen, translate: t, onListChange }: { id: string } & A
   return <Button className="btn btn-icon side-toggle side-opener" id={id} title={t('app.openSidebarTitle', { key: shortcutLabel('B') })}
     aria-controls="sidebar" aria-expanded={listOpen} aria-label={t('app.openSidebar')} aria-keyshortcuts={shortcutAria('B')}
     onClick={() => onListChange(true)}><MenuIcon /></Button>;
-}
-
-function SettingsNavigation({ route, settings, plus, translate: t, onNavigate }: AppFrameProps) {
-  const [query, setQuery] = useState('');
-  const matches = (label: string) => label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
-  return <nav className="settings-menu" id="settingsNav" aria-label={t('app.settings')}>
-    <label className="settings-search"><SearchIcon />
-      <Input type="search" id="settingsSearch" value={query} onChange={event => setQuery(event.target.value)}
-        aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
-    </label>
-    {settingsGroups.map(([group, heading, rows]) => <section className="settings-group" key={group}>
-      <h3>{t(heading)}</h3>
-      {rows.map(([id, button, panel, key]) => {
-        const extension = settings.find(entry => entry.id === id);
-        const label = extension?.label ?? t(key);
-        const hostControlled = ['general', 'browser', 'plus'].includes(id);
-        const plusHidden = plusSettings.has(id) && (!plus.connected || (id === 'operator' && !plus.operator));
-        return <Button key={id} id={button} aria-controls={panel}
-          aria-pressed={route.path[0] === id && ['settings', 'account'].includes(route.area)}
-          hidden={plusHidden || (id === 'plus' && extension?.loadBody && !plus.available) || (extension?.requiresPlus && !plus.connected)
-            || (extension?.visible === false) || (hostControlled && !extension)} className={matches(label) ? undefined : 'setting-mismatch'}
-          onClick={() => onNavigate({ area: accountSettings.has(id) ? 'account' : 'settings', path: [id] })}>
-          <SettingsIcon name={id} />{label}
-        </Button>;
-      })}
-      {settings.filter(entry => entry.group === group && !settingsPages.some(([id]) => id === entry.id)).map(entry =>
-        <Button key={entry.id} id={`frame-setting-${entry.id}`} aria-controls="frameSettingBody"
-          aria-pressed={route.path[0] === entry.id && ['settings', 'account'].includes(route.area)}
-          hidden={entry.visible === false || !matches(entry.label) || (entry.requiresPlus && !plus.connected)}
-          onClick={() => onNavigate({ area: ['profile', 'account', 'organization', 'operator'].includes(group) ? 'account' : 'settings', path: [entry.id] })}>
-          <SettingsIcon name={entry.id} />{entry.label}
-        </Button>)}
-    </section>)}
-  </nav>;
 }
 
 function SettingsPanels({ route, settings, plus, translate: t, onNavigate, onExternal, onListChange, narrow }: AppFrameProps) {

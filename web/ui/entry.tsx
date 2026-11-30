@@ -433,11 +433,18 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   });
 }
 
-export function registerPlusBrowserSettings(open: (section: 'organization' | 'billing') => Promise<unknown>) {
-  const remove = (['organization', 'billing'] as const).map(section =>
+export function registerPlusBrowserSettings(open: (
+  section: 'organization' | 'billing', kind: 'personal' | 'organization'
+) => Promise<unknown>) {
+  const entries = [
+    { id: 'organization', group: 'organization', section: 'organization', kind: 'organization' },
+    { id: 'billing', group: 'account', section: 'billing', kind: 'personal' },
+    { id: 'organization-billing', group: 'organization', section: 'billing', kind: 'organization' },
+  ] as const;
+  const remove = entries.map(({ id, group, section, kind }) =>
     registerAppSetting({
-      id: section,
-      group: section === 'organization' ? 'organization' : 'consumption',
+      id,
+      group,
       get label() { return section === 'organization' ? t('app.frame.organization') : t('app.frame.consumption'); },
       requiresPlus: true,
       Body() {
@@ -447,7 +454,7 @@ export function registerPlusBrowserSettings(open: (section: 'organization' | 'bi
           <Button disabled={pending} onClick={() => {
             setPending(true);
             setFailed(false);
-            void open(section).catch(() => { setFailed(true); setPending(false); });
+            void open(section, kind).catch(() => setFailed(true)).finally(() => setPending(false));
           }}>{section === 'organization' ? t('app.frame.openOrganization') : t('app.frame.openBilling')}</Button>
           {failed && <p role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
         </>;

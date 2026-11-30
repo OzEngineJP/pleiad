@@ -34,21 +34,21 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   const entries: SettingsEntry[] = [];
   const { input, notifications, usage, browser, plus, context, apiKeys, remote, setup } = sources;
   if (plus) entries.push({
-    id: 'plus', group: 'account', get label() { return t('settings.nav.plus'); },
+    id: 'plus', group: 'application', get label() { return t('settings.nav.plus'); },
     loadBody: async () => {
       const { PlusSettings } = await import('./settings/PlusSettings');
       return ({ path, navigate }) => <PlusSettings {...plus} inbox={path[0] === 'inbox'} navigate={navigate} t={t} />;
     },
   });
   if (usage) entries.push({
-    id: 'usage', group: 'consumption', get label() { return t('settings.nav.usage'); },
+    id: 'usage', group: 'application', get label() { return t('settings.nav.usage'); },
     loadBody: async () => {
       const { UsageSettings } = await import('./settings/UsageSettings');
       return () => <UsageSettings {...usage} t={t} />;
     },
   });
   if (remote) entries.push({
-    id: 'remote', group: 'connections', get label() { return t('settings.nav.remote'); },
+    id: 'remote', group: 'application', get label() { return t('settings.nav.remote'); },
     loadBody: async () => {
       const [{ RemoteSettings }] = await Promise.all([import('./settings/RemoteSettings'), remote.prepare()]);
       return () => <RemoteSettings source={remote} />;
