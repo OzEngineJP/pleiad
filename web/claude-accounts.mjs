@@ -32,6 +32,7 @@ const sel = {
 const KINDS = { lg: 'usage-login' };
 const MAX_NAME = 60;
 const AGENT = 'claude';   // backend-allow: この面は Claude のアカウント専用。id の置き場はここ 1 つ（web/client.mjs は claudeAccounts.agent で引く）
+export { AGENT as CLAUDE_ACCOUNTS_KEY };
 
 // isDefault(id) / makeDefault(id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ。ADR 0359）。
 // onAddEnd: 追加のカードを閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す）

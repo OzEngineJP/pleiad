@@ -85,7 +85,7 @@ ${cutFunction(source, 'receiveNextSettings')}
     models: {}, modes: {},
   };
   const context = vm.createContext({
-    state, seen, syncs, nextSettingsFields, sessionListSync: createSessionListSync(), scheduleSessionPaint: () => {},
+    state, seen, syncs, nextSettingsFields, sessionList: createSessionListSync(), scheduleSessionPaint: () => {},
     $: (id) => nodes.get(id),
     t: (key) => key,
     el: (tag, cls, value) => {
@@ -149,7 +149,7 @@ ${cutFunction(source, 'receiveNextSettings')}
 
   // ---------------------------------------------------------------- チップ変更の取り直しが、送信より前に始まって後から届く
   begin(row('s1'));
-  const snapshot = context.sessionListSync.beginSnapshot();
+  const snapshot = context.sessionList.beginSnapshot();
   run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null, applied: true })');
   state.sessions = snapshot.finish([row('s1')]);
   const stale = state.sessions[0];
@@ -167,13 +167,13 @@ ${cutFunction(source, 'receiveNextSettings')}
     claudeAccount: 'acc-2', compatEndpoint: 'ep-2', nextSettings: null,
   });
   state.sessions = [fresh];
-  state.sessions = context.sessionListSync.beginSnapshot().finish([fresh]);
+  state.sessions = context.sessionList.beginSnapshot().finish([fresh]);
   t.ok('その後に始まった取り直しは、サーバーの一覧を正本にして控えを捨てる',
     state.sessions[0] === fresh && fresh.nextSettings == null && fresh.model === 'new-model');
 
   // ---------------------------------------------------------------- 取り消しは、消した予約を会話の値へ写さない
   begin(row('s1'));
-  const cancelledSnapshot = context.sessionListSync.beginSnapshot();
+  const cancelledSnapshot = context.sessionList.beginSnapshot();
   run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null })');
   state.sessions = cancelledSnapshot.finish([row('s1')]);
   const cancelled = state.sessions[0];
@@ -191,7 +191,7 @@ ${cutFunction(source, 'receiveNextSettings')}
   // そのあと書く前に始まった読み直しが Sonnet の予約のまま届いても、チップと行のモデルを Sonnet にしない。
   const sonnet = { backend: 'claude', model: 'sonnet' };
   begin(row('s1', { model: 'opus', nextSettings: null }));
-  const overlapping = [context.sessionListSync.beginSnapshot(), context.sessionListSync.beginSnapshot()];
+  const overlapping = [context.sessionList.beginSnapshot(), context.sessionList.beginSnapshot()];
   run(`receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: ${JSON.stringify(sonnet)} })`);
   run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null })');
   const rereads = overlapping.map(snapshot => snapshot.finish([row('s1', { model: 'opus', nextSettings: sonnet })])[0]);

@@ -19,8 +19,7 @@ const matches = (node, sel) => sel.split(',').some(one => {
 });
 
 export default function(t) {
-  const src = fs.readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const cut = name => { const at = src.indexOf(`function ${name}(`); return src.slice(at, src.indexOf('\n}', at) + 2); };
+  const stripSource = fs.readFileSync(new URL('../../web/context-strip.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const viewSrc = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（ADR 0319 段 6-5）
   const cutView = name => cutFunction(viewSrc, name);
   const liveSrc = readLiveTurn();   // 稼働表示の本体は web/live-turn.mjs（ADR 0319 段 6-3）
@@ -51,11 +50,11 @@ export default function(t) {
     turnStart: () => 1, behind: () => behind, stopping: () => false, isRunning: () => running, relayout() {},
     toolCards: new Map(), placeRow: (node, key) => ctx.append(node, key), onActivity() { ctx.syncStripVisible(); },
     ACTIVITY_LABEL: { running: 'working' }, clock: String, state: { bundle: null, busy: true }, closeMeterPop() {},
-    narrowView: { get matches() { return narrow; } }, get contextShown() { return context; },
+    isNarrow: () => narrow, get contextShown() { return context; },
     stripIsNarrow: () => narrow,
     syncWorkEntry() { ctx.syncStripVisible(); },
   });
-  vm.runInContext(`${cut('syncStripVisible')}\nconst pinned = new Set();\n${cutView('firstPinned')}\n${cutView('wrap')}\n${cutView('place')}\n${cutView('append')}\n${actor}\nthis.activity = activity;`, ctx);
+  vm.runInContext(`${cutFunction(stripSource, 'syncStripVisible')}\nconst pinned = new Set();\n${cutView('firstPinned')}\n${cutView('wrap')}\n${cutView('place')}\n${cutView('append')}\n${actor}\nthis.activity = activity;`, ctx);
   const a = ctx.activity;
   const say = text => { const m = make('div', 'm ai'); m.textContent = text; ctx.append(m); return m; };
 

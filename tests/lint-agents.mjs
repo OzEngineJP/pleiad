@@ -43,7 +43,7 @@ const rel = (root, f) => path.relative(root, f).split(path.sep).join('/');
 const ID_SCAN_DIRS = ['core', 'web', 'desktop', 'bin', 'scripts', 'site'];
 /* エージェントの知識を置いてよい場所・作られたもの・外の CLI の写し（数えない） */
 const ID_EXCLUDE = [
-  /^core\/backends\//, /^web\/locales\//, /(^|\/)node_modules\//, /(^|\/)dist\//, /(^|\/)\.astro\//,
+  /^core\/backends\//, /^web\/locales\//, /^web\/generated\//, /(^|\/)node_modules\//, /(^|\/)dist\//, /(^|\/)\.astro\//,
   /^site\/docs\/src\//,
   /^scripts\/zero-downtime\/(agy|claude|codex)\//,
 ];
@@ -55,7 +55,8 @@ function walk(dir, out = [], skip = () => false) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) { if (!skip(e.name)) walk(full, out, skip); continue; }
-    if (JS_EXT.has(path.extname(e.name))) out.push(full);
+    const ext = path.extname(e.name);
+    if (JS_EXT.has(ext) || (['.ts', '.tsx'].includes(ext) && /[/\\]web[/\\]ui[/\\]/.test(full))) out.push(full);
   }
   return out;
 }
@@ -419,7 +420,7 @@ export function lintLists({ root = ROOT, allowed = ALLOWED, expected = null } = 
     if (!fs.existsSync(abs)) continue;
     for (const f of walk(abs, [], (name) => LIST_SKIP_DIRS.has(name))) {
       const file = rel(root, f);
-      if (LIST_SKIP_FILE(file) || file.startsWith('core/backends/')) continue;
+      if (LIST_SKIP_FILE(file) || file.startsWith('core/backends/') || file.startsWith('web/generated/')) continue;
       files.set(file, scanCollections(fs.readFileSync(f, 'utf8')));
     }
   }

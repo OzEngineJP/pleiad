@@ -4511,7 +4511,6 @@
       "targetChanged": "{{target}} (changed by the requester)",
       "mode": "Approval mode",
       "cwd": "Working directory",
-      "json": "Input and output (JSON)",
       "effort": "Thinking effort",
       "usedWith": "{{effort}} · Used",
       "effortLine": {

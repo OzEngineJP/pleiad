@@ -9,11 +9,12 @@ export type ContextSettingsOptions = Omit<Parameters<typeof mountContextSettings
 };
 type Controller = ReturnType<typeof mountContextSettings>;
 type CliSetup = { json?: string; claude?: string };
+type CopyAction = 'json' | 'claudeCommand';
 const recentScope = new WeakMap<ContextSettingsOptions, string | null>();
 
 function ExternalCli({ request, t }: { request: ContextSettingsOptions['request']; t: Translate }) {
   const [setup, setSetup] = useState<CliSetup | null>(null);
-  const [result, setResult] = useState<{ field: keyof CliSetup; ok: boolean } | null>(null);
+  const [result, setResult] = useState<{ action: CopyAction; ok: boolean } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const active = useRef(false);
   useEffect(() => {
@@ -23,27 +24,27 @@ function ExternalCli({ request, t }: { request: ContextSettingsOptions['request'
     return () => { closed = true; active.current = false; clearTimeout(timer.current); };
   }, [request]);
   if (!setup) return null;
-  async function copy(field: keyof CliSetup) {
+  async function copy(action: CopyAction, text: string | undefined) {
     let ok = false;
     try {
-      const text = setup?.[field];
       if (!text || !navigator.clipboard?.writeText) throw new Error();
       await navigator.clipboard.writeText(text);
       ok = true;
     } catch { /* Use the same feedback as the desktop control. */ }
     if (!active.current) return;
-    setResult({ field, ok });
+    setResult({ action, ok });
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setResult(null), 1800);
   }
-  const copyLabel = (field: keyof CliSetup, label: string) => t(result?.field === field
-    ? result.ok ? 'settings.updates.copied' : 'settings.updates.copyFailed' : label);
+  const copyLabel = (action: CopyAction, label: string) => result?.action === action
+    ? result.ok ? t('settings.updates.copied') : t('settings.updates.copyFailed')
+    : label;
   return <section className="cx-card" id="cliSetup" aria-labelledby="cliSetupTitle">
     <div className="cx-khead"><h4 id="cliSetupTitle">{t('settings.updates.mcpTitle')}</h4></div>
     <p className="cx-sub">{t('settings.updates.mcpMigration')}</p>
     <div className="acts">
-      <Button className="btn btn-quiet" id="copyMcpJson" onClick={() => void copy('json')}>{copyLabel('json', 'settings.updates.copyMcpJson')}</Button>
-      <Button className="btn btn-quiet" id="copyMcpClaude" onClick={() => void copy('claude')}>{copyLabel('claude', 'settings.updates.copyMcpClaude')}</Button>
+      <Button className="btn btn-quiet" id="copyMcpJson" onClick={() => void copy('json', setup.json)}>{copyLabel('json', t('settings.updates.copyMcpJson'))}</Button>
+      <Button className="btn btn-quiet" id="copyMcpClaude" onClick={() => void copy('claudeCommand', setup.claude)}>{copyLabel('claudeCommand', t('settings.updates.copyMcpClaude'))}</Button>
     </div>
   </section>;
 }

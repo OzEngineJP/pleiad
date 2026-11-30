@@ -4401,7 +4401,6 @@
       "targetChanged": "{{target}}（依頼元が変更）",
       "mode": "承認モード",
       "cwd": "作業場所",
-      "json": "入力・出力（JSON）",
       "effort": "思考の強さ",
       "usedWith": "{{effort}} · 使った",
       "effortLine": {

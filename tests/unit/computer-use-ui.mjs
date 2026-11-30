@@ -230,14 +230,18 @@ export default withReactHistory(async function (t) {
     actions.decide("permission", { allow: true, scope: "session" });
     actions.decide("permission", { allow: true, scope: "always", always: true });
     actions.decide("permission", { allow: false });
+    const cards = readFileSync(new URL("../../web/history-approval-cards.mjs", import.meta.url), "utf8");
     t.ok("止める: computerStop に会話の id を送る", sent[0].operation === "computerStop" && sent[0].sessionId === "session"
-      && client.includes("historyActions.stopComputer(state.current)"));
+      && cards.includes("historyActions.stopComputer(currentSession())"));
     t.ok("承認の答えは scope（session / always）と、拒否の印（messageKey）を送る", sent.slice(1).every(x => x.operation === "resolvePermission" && x.id === "permission")
       && sent[1].allow && sent[1].scope === "session" && !sent[1].always
       && sent[2].allow && sent[2].scope === "always" && sent[2].always
       && !sent[3].allow && sent[3].messageKey === "userDenied");
-    t.ok("computer.state は会話ごとに覚え、開いている会話の分だけ行に出す", /ev\.type === 'computer\.state'/.test(client) && /state\.computerStates\.set\(ev\.sessionId, ev\)/.test(client));
-    t.ok("permission の computerApp は塊の最新の行か単独のカードに出す", /ev\.computerApp \? approvalApps\(ev\.computerApp\)/.test(client) && /computerApproval\(ev, computerApp, row\)/.test(client));
+    t.ok("computer.state は会話ごとに覚え、開いている会話の分だけ行に出す",
+      /ev\.type === 'computer\.state'\) \{ onComputerState\(ev\)/.test(client)
+      && /computerStates\.set\(ev\.sessionId, ev\)/.test(cards)
+      && /computerStates\.get\(currentSession\(\)\)/.test(cards));
+    t.ok("permission の computerApp は塊の最新の行か単独のカードに出す", /ev\.computerApp \? approvalApps\(ev\.computerApp\)/.test(cards) && /computerApproval\(ev, computerApp, row\)/.test(cards));
     // 履歴の描画は web/history-pane.mjs へ移した（ADR 0319 段 6-4）。client.mjs と並べて同じ検査をする
     const clientAndPane = `${client}\n${readHistoryPane()}`;
     t.ok("履歴を開いたときの塊も kind で分ける（1 件でも塊）", /isComputerTool\(card\.dataset\.tool\) \? "computer" : "tools"/.test(clientAndPane) && /seg\.kind !== "computer"/.test(clientAndPane));

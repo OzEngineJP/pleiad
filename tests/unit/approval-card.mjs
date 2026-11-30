@@ -25,7 +25,7 @@ export default function (t) {
   t.ok('改行は 1 行に詰め、長いものは切る', approvalTarget({ command: 'a\n  b' }) === 'a b' && approvalTarget({ command: 'x'.repeat(300) }).length === 201);
   t.ok('配列の command（Codex）は空白でつなぐ', approvalTarget({ command: ['git', 'status'] }) === 'git status');
 
-  const client = read('web/client.mjs');
+  const client = read('web/history-approval-cards.mjs').replaceAll('\r\n', '\n');
   const perm = cutFunction(client, 'permissionCard');
   const sendAt = perm.indexOf('await historyActions.decide');
   t.ok('承認: サーバーの受け取りを待ってから決着の形にする', sendAt > 0 && perm.indexOf('finish(`${result}', sendAt) > sendAt);

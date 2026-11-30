@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import { createSessionListRefresh, REFRESH_REPLY_TIMEOUT_MS } from '../../web/session-list-sync.mjs';
+import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 
 export const name = 'command-reply';
 export const title = '画面のコマンドの返事: 操作が投げても返事をし、画面の取り直しは返事が来なければ時間切れにする';
@@ -52,9 +54,16 @@ export default async function (t) {
   reply(true);
   t.ok('timeoutMs を渡さないコマンドは今までどおり待つ（見張りを付けない）', withoutTimer && await untimed);
 
-  const refresh = client.slice(client.indexOf('async function runRefresh('), client.indexOf('refreshSnapshotReady = true;'));
-  // 一覧は差分で受ける口（listSessions(wait)）を通す。その口も同じ時間切れで cmd を呼ぶ（ADR 0179）
-  const listing = client.slice(client.indexOf('async function listSessions(wait)'), client.indexOf('async function runRefresh('));
-  t.ok('取り直しの一覧・状態・設定は時間切れ付きで読む', /listSessions\(wait\)/.test(refresh) && /cmd\("listSessions", sessionListSync\.args\(\), \{ \.\.\.wait, bulk: true \}\)/.test(listing)
-    && /cmd\("listStatuses", \{\}, wait\)/.test(refresh) && /cmd\("prefs", \{\}, wait\)/.test(refresh));
+  const requests = new Map();
+  const actions = createSidebarActions(async (name, args, options) => {
+    requests.set(name, options);
+    return name === 'listSessions' ? [] : null;
+  });
+  const refresh = createSessionListRefresh({
+    actions, hasBackends: () => true, publishRows() {}, publishStatuses() {}, publishPrefs() {},
+  });
+  await refresh.refresh();
+  t.ok('取り直しの一覧・状態・設定は時間切れ付きで読む',
+    ['listSessions', 'listStatuses', 'prefs'].every(name => requests.get(name)?.timeoutMs === REFRESH_REPLY_TIMEOUT_MS)
+    && requests.get('listSessions')?.bulk === true);
 }

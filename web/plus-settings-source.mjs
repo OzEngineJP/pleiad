@@ -191,7 +191,7 @@ export function createPlusSettings({ request, getPrefs = () => ({}),
       : { op: 'plus.syncDeny', args: { hostId: a.hostId } });
     if (out?.status && typeof out.status === 'object') syncStatus = out.status;
     if (yes && out?.shared === false && out.reason !== 'changed') {
-      syncMessage = t(out.reason === 'no_key' ? 'settings.plus.syncApprove.noKey' : 'settings.plus.syncApprove.gone');
+      syncMessage = out.reason === 'no_key' ? t('settings.plus.syncApprove.noKey') : t('settings.plus.syncApprove.gone');
     }
     return out;
   }

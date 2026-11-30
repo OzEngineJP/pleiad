@@ -198,7 +198,7 @@ export default async function (t) {
   {
     const html = await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
     const css = await fs.readFile(new URL('../../web/style.css', import.meta.url), 'utf8');
-    const client = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
+    const drawer = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
     const side = await fs.readFile(new URL('../../web/side.mjs', import.meta.url), 'utf8');
     const chSide = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
     const chIndex = await fs.readFile(new URL('../../web/channels/index.mjs', import.meta.url), 'utf8');
@@ -215,16 +215,16 @@ export default async function (t) {
       /id="notifBell"[\s\S]{0,600}id="closeSidebar"/.test(appFrame) && /ic-side/.test(appFrame) && /<CloseIcon/.test(appFrame)
         && /#closeSidebar \.ic-x\{display:none\}/.test(css) && /#closeSidebar \.ic-x\{display:block\}/.test(css));
     t.ok('レールの検索は脇を開いて検索欄へ、ルーティンは脇を開いてルーティンの見出しを開いて指す',
-      /\$\("railSearch"\)\.onclick[\s\S]{0,120}side\.focusSearch\(\)/.test(client)
-        && /\$\("railRoutines"\)\.onclick[\s\S]{0,160}focusKey\("c:routines"\)/.test(client));
+      /\$\("railSearch"\)\.addEventListener\("click"[^;\n]*\{ setSidebar\(true\); side\.focusSearch\(\)/.test(drawer)
+        && /\$\("railRoutines"\)\.addEventListener\("click"[^;\n]*\{ setSidebar\(true\); openRoutines\(\); side\.focusKey\("c:routines"\)/.test(drawer));
     t.ok('ルーティンの見出しを外から開ける（openRoutines → setRoutinesOpen）。木の項目を指す focusKey',
       /openRoutines\(\)\s*\{\s*setRoutinesOpen\(true\)\s*;?\s*\}/.test(chSide)
         && /openRoutines\(\)\s*\{\s*each\('openRoutines'\)\s*;?\s*\}/.test(chIndex)
         && /focusKey\(key\)/.test(side) && /'c:routines'/.test(chSide));
     t.ok('Plus の丸・名前は接続状態から設定する',
-      /function paintSideFoot\(\)/.test(client) && /plus-off/.test(client) && /signedIn/.test(client));
+      /function paintSideFoot\(\)/.test(drawer) && /plus-off/.test(drawer) && /signedIn/.test(drawer));
     t.ok('「ログインが要る」ときは設定に点を付ける',
-      /\$\("settingsAuthDot"\)\.hidden = !need/.test(client) && /id="settingsAuthDot"/.test(appFrame));
+      /\$\("settingsAuthDot"\)\.hidden = !need/.test(drawer) && /id="settingsAuthDot"/.test(appFrame));
     const ja = JSON.parse(await fs.readFile(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8'));
     const en = JSON.parse(await fs.readFile(new URL('../../web/locales/en/ui.json', import.meta.url), 'utf8'));
     t.ok('レールの検索の title の鍵（app.searchTitle）は日英にある',

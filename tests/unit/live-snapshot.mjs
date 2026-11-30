@@ -7,7 +7,7 @@ import path from 'node:path';
 import { splitLive, streamMessages } from '../../web/stream-messages.mjs';
 import { liveSnapshot } from '../../core/live-snapshot.mjs';
 import { MAX_RESULT_CHARS } from '../../core/backends/shared.mjs';
-import { joinOlder, WINDOW_MESSAGES, WINDOW_BYTES, anchorSig } from '../../web/history-sync.mjs';
+import { joinOlder, WINDOW_MESSAGES, WINDOW_BYTES, anchorSig, readHistoryUpdate } from '../../web/history-sync.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -150,10 +150,10 @@ export default async function (t) {
   t.ok('再生する末尾の結果は切らない（走っているカードの全文）', snap.events.find(e => e.type === 'tool.result')?.text === big);
 
   // ---- 画面の配線（client.mjs は文字列で）
-  const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
-  const sync = source.slice(source.indexOf('async function syncHistory('), source.indexOf('\n}', source.indexOf('async function syncHistory(')));
+  let requested = false;
+  const update = await readHistoryUpdate(async () => { requested = true; return null; }, 'conversation', { messages: [{ live: true }] });
   t.ok('ターンの終わりの読み直しは、畳んだ発言を持つ窓なら添字で照合せずに読み直す',
-    sync.includes('state.messages.some(m => m?.live)') && sync.indexOf('m?.live') < sync.indexOf('loadHistory('));
+    update.kind === 'reload' && !requested);
 
   // ---- サーバー越し: 長いターンの途中で開く
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-live-snapshot-'));

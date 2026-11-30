@@ -72,7 +72,8 @@ export function createSidebarWrites({
     const affected = sessions().filter(row => row.status === from);
     const progress = {
       from, to: next, done: 0, total: affected.length, visible: false,
-      text: t(deleting ? 'pending.deletingProgress' : 'pending.movingProgress', { done: 0, total: affected.length }),
+      text: deleting ? t('pending.deletingProgress', { done: 0, total: affected.length })
+        : t('pending.movingProgress', { done: 0, total: affected.length }),
     };
     pendingStatuses.set(key, progress);
     if (!deleting) renames.set(from, next);
@@ -108,7 +109,7 @@ export function createSidebarWrites({
     if (disposed || !pending || pending.from !== from || pending.to !== to) return;
     pending.done = done;
     pending.total = total;
-    pending.text = t(to ? 'pending.movingProgress' : 'pending.deletingProgress', { done, total });
+    pending.text = to ? t('pending.movingProgress', { done, total }) : t('pending.deletingProgress', { done, total });
     if (pending.visible) paint();
   }
 

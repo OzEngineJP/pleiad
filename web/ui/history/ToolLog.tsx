@@ -62,7 +62,7 @@ export function ToolInputJson({ input, result, outputSlot }: { input: unknown; r
 }
 
 export function ToolResultContents({ text, partial }: { text: string; partial: boolean }) {
-  return <><div className="tc-section-label">{t(partial ? 'timeline.result.outputPartial' : 'timeline.result.output')}</div>
+  return <><div className="tc-section-label">{partial ? t('timeline.result.outputPartial') : t('timeline.result.output')}</div>
     <ToolCode className="tc-output" text={text || t('timeline.result.empty')} /></>;
 }
 

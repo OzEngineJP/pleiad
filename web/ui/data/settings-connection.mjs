@@ -2,6 +2,7 @@ import { accountSettings } from '../../frame-settings.mjs';
 import { gateKind, usableReport } from '../../agent-usable.mjs';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../preview-confirm.mjs';
 import { createSettingsOperations } from '../../settings-operations.mjs';
+import { CLAUDE_ACCOUNTS_KEY } from '../../claude-accounts.mjs';
 
 const eventTypes = new Set([
   'auth', 'claudeLogin', 'claudeSdk', 'compatEndpointsChanged', 'apiKeysChanged', 'secretsChanged',
@@ -42,7 +43,7 @@ export function createSettingsConnection({ transport, accounts, navigate }) {
     openSettings(page = 'setup', path = []) {
       return navigate({ area: accountSettings.has(page) ? 'account' : 'settings', path: [page, ...path] });
     },
-    listClaudeAccounts: (options = {}) => accounts.claude.get('claude', options),
+    listClaudeAccounts: (options = {}) => accounts.claude.get(CLAUDE_ACCOUNTS_KEY, options),
     listAgentAccounts: (backend, options = {}) => accounts.accounts.get(backend, options),
     listEndpoints: (options = {}) => accounts.endpoints.get('endpoints', options),
     async readOnboarding({ auth, capabilities, remote }) {

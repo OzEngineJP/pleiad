@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import {
   REASONS, reasonOf, isInterrupted, interruptUnread, interruptReadPoint, showsReasonInMeta, interruptLabel, interruptLineText,
   warnMark, pausedCount, resumeLabel, resumeNoteText, resumeVisible, updateInterrupted,
-  limitLineNote, limitTime, versionReload,
+  limitLineNote, limitTime, versionReload, createResumeController, createResumeStrip,
 } from '../../web/interrupt.mjs';
 
 export const name = 'web-interrupt';
@@ -13,7 +13,7 @@ export const title = '中断と再開の画面: 三角の未読・理由の文�
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
-export default function (t) {
+export default async function (t) {
   // ---- 状態と理由
   t.ok('interrupted が null なら中断ではない', !isInterrupted({ interrupted: null }) && !isInterrupted({}) && isInterrupted({ interrupted: { at: 1, reason: 'user' } }));
   t.ok('知らない理由・欠けた理由は user と読む', reasonOf({ reason: 'nope' }) === 'user' && reasonOf({}) === 'user' && reasonOf(null) === 'user' && reasonOf({ reason: 'update' }) === 'update');
@@ -103,13 +103,49 @@ export default function (t) {
   t.ok('style.css: 三角は --ink、既読は --ink-weak（差し色は使わない）', /\.warn-mark\{[^}]*color:var\(--ink\)/.test(css) && /\.warn-mark\.read\{color:var\(--ink-weak\)\}/.test(css) && !/\.warn-mark[^{]*\{[^}]*--ink-mark/.test(css));
   t.ok('旧サーバーの通常停止には 30 秒の上限がある', read('desktop/switch.cjs').includes('STOP_TIMEOUT_MS = 30_000'));
   // 再開の後、中断の印はターンの開始（applyRunning・turnEnd）まで下ろさない。ボタンは送っている間押せない
-  const resumeFn = client.slice(client.indexOf('async function resumeSession('), client.indexOf("$('resume').onclick"));
-  t.ok('再開で中断の印を先に下ろさない', resumeFn.length > 0 && !resumeFn.includes('interrupted = null') && resumeFn.includes('resuming.set(sessionId'));
+  const pendingResume = createResumeController({ resume: async () => {} });
+  const resumable = sessions.find(session => session.id === 'u1');
+  const started = pendingResume.start(resumable.id);
+  const pendingOnSend = pendingResume.pending(resumable.id);
+  await started;
+  t.ok('再開で中断の印を先に下ろさない', pendingOnSend && pendingResume.pending(resumable.id) && isInterrupted(resumable));
+  pendingResume.dispose();
   t.ok('ターンの開始・終わりで再開の受け付けを解く', /for \(const id of running\) if \(resumeSettled\(id\)\)/.test(client) && client.includes('resumeSettled(ev.sessionId)'));
-  const resumeAll = client.slice(client.indexOf('async function resumeAll('), client.indexOf('function dismissResumeStrip('));
-  t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない', resumeAll.includes('if (session?.deletedBot || !isInterrupted(session) || resuming.has(id)) continue;') && resumeAll.includes("e.code !== 'NOT_INTERRUPTED'"));
-  t.ok('更新の後の一行は、サーバーの起動時刻より前の中断だけ・更新を進めている間は出さない',
-    client.includes('startedAt: state.serverStartedAt ?? 0') && client.includes('updatesUi?.applying') && client.includes('state.serverStartedAt = Number.isFinite(m.startedAt)'));
+  const rows = ['first', 'already-resumed', 'read-only', 'race', 'after-start'].map((id, index) => ({
+    id, interrupted: { at: index + 1, reason: 'update' },
+  }));
+  const calls = [];
+  const resume = createResumeController({ resume: async id => {
+    calls.push(id);
+    if (id === 'first') {
+      rows[1].interrupted = null;
+      rows[2].deletedBot = { id: 'gone' };
+    }
+    if (id === 'race') throw Object.assign(new Error('Already resumed'), { code: 'NOT_INTERRUPTED' });
+  } });
+  let applying = false;
+  let model;
+  const resumeStrip = createResumeStrip({
+    resume, sessions: () => rows, startedAt: () => 5, applying: () => applying,
+    storage: { getItem: () => null }, present: value => { model = value; },
+  });
+  try {
+    resumeStrip.sync();
+    const visibleAfterStartup = model.visible;
+    applying = true;
+    resumeStrip.sync();
+    t.ok('更新を進めている間は再開の一行を隠す', visibleAfterStartup && !model.visible);
+    applying = false;
+    await resumeStrip.startAll();
+    t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない',
+      JSON.stringify(calls) === '["first","race"]' && !model.failed);
+    t.ok('更新の後の一行にはサーバーの起動時刻を渡す',
+      client.includes('startedAt: () => state.serverStartedAt') && client.includes('applying: () => updatesUi?.applying')
+        && client.includes('state.serverStartedAt = Number.isFinite(m.startedAt)'));
+  } finally {
+    resumeStrip.dispose();
+    resume.dispose();
+  }
   t.ok('更新の確認に実行作業の一覧や中断確認を持たない', !updates.includes('stopWork') && !updates.includes('workRows') && !html.includes('updatePromptWork'));
 
   // ---- 版の違うサーバーにつながったときの読み直し（無停止の更新 1-6。docs/zero-downtime-update/design.md §8）

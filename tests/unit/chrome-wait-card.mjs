@@ -107,7 +107,7 @@ export default async function (t_) {
     && line({ by: 'device', allow: false }) === 'Chrome を使わずに続けてもらいました' && line({ by: 'host', allow: false }) === 'MSI で断りました' && line({ by: 'abort', allow: false }) === '子が待つのをやめました');
 
   // 枠の配線: 決着したら本文を外して ◇ の 1 行だけに縮む（本文が残ると、つながった後も古い案内が読める）
-  const client = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../../web/history-approval-cards.mjs', import.meta.url), 'utf8');
   const card = client.slice(client.indexOf('function chromeWaitCard('), client.indexOf('function permissionCard('));
   t_.ok('決着した内容を Chrome の操作待ちの部品に渡す', /project\(\{[\s\S]*?busy, settled, ownSettlement/.test(card)
     && /drawFold: \(line, own\) => \{ settled = line; ownSettlement = own;[^}]*paint\(\)/.test(card));

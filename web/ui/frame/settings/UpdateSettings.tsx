@@ -88,7 +88,7 @@ export function UpdateSettings({ source, t }: { source: Source; t: Translate }) 
         <span>{status}</span><span className="t-last" hidden={!showLast}>{showLast ? lastChecked : ''}</span>
       </p>
       <div className={applying || progress === null ? 't-bar ind' : 't-bar'} role="progressbar" hidden={!progressing}
-        aria-label={stage} aria-valuenow={downloading && !applying ? progress ?? undefined : undefined}>
+        aria-label={downloading && !applying ? t('settings.updates.downloadProgress') : stage} aria-valuenow={downloading && !applying ? progress ?? undefined : undefined}>
         <i style={{ width: downloading && !applying && progress !== null ? `${progress}%` : undefined }} />
       </div>
       <p className="t-note" hidden={!note}>{note}</p>
