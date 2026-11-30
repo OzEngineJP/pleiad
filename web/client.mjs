@@ -117,7 +117,7 @@ import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
 import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
-import { createPlusBrowserTransport, createTransport, createWorkspaceDataTransport } from './transport.mjs';
+import { createHostStartupOperations, createPlusBrowserTransport, createTransport, createWorkspaceDataTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore, createSaveOperation, createSessionSettings, nextSettingsFields } from './generated/store.mjs';
 import { mountChannelHistory, mountHistoryView, startConversationPresentation } from './conversation-presentation.mjs';
@@ -517,6 +517,7 @@ const transport = createTransport({
   canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
+const hostStartup = createHostStartupOperations({ request: requestHost, transport });
 const conversationSupport = createConversationSupportOperations(requestHost);
 const uiStore = createUiStore();
 const plusStartup = document.querySelector('meta[name="pleiad-plus-startup"]');
@@ -9828,7 +9829,7 @@ function onHostMessage(m) {
       cliSetup.load();
       // OS の操作（エクスプローラー・ブラウザーで開く）を出してよいか。接続元を見てサーバーが答える（遠隔なら false）
       // 同じ答えで、添付の札に出どころを付けるか（ホストの画面でない接続）も決める（composer-layout.mjs の attachSources）
-      cmd("hostCapabilities").then((c) => {
+      hostStartup.hostCapabilities((c) => {
         state.hostCaps = c ?? null;
         remoteSettings.setReviewMode(c?.reviewMode === true);
         computerSettings.paint();
