@@ -1,0 +1,382 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import * as Y from 'yjs';
+import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
+import { createPageDocument, diffOf, editText, insertBlock, snapshotOf } from '../../core/workspace-data/document.mjs';
+import { rowCalculator } from '../../core/workspace-data/database.mjs';
+import { pageSync } from '../../core/workspace-data/sync.mjs';
+import { parseCsv } from '../../core/workspace-data/transfer.mjs';
+import { parseMarkdown, writeMarkdown } from '../../core/workspace-data/markdown.mjs';
+import { fromBase64, toBase64 } from '../../core/workspace-data/validation.mjs';
+import { createDb, dbPath, openRaw } from '../../core/db.mjs';
+import { DATA_SCHEMA, ensureDataSchemaSync } from '../../core/data-schema.mjs';
+
+export const name = 'workspace-data';
+export const title = 'ページ・データベースの保存、参照、移行、共同編集';
+const code = name => ({ code: name });
+const uuid = randomUUID;
+const paragraph = text => ({ type: 'paragraph', content: [{ type: 'text', text }] });
+const parse = (s, db, source) => s.parseFormula({ databaseId: db.id, source });
+const values = (s, db, view) => s.getView({ databaseId: db.id, viewId: view ?? db.views[0].id }).rows;
+
+function pageTests(t, s) {
+  const key = uuid();
+  const root = s.createPage({ title: '手元の文書', requestId: key });
+  assert.deepEqual(s.createPage({ title: '手元の文書', requestId: key }), root);
+  assert.throws(() => s.createPage({ title: 'different', requestId: key }), code('CONFLICT'));
+  const child = s.createPage({ parentId: root.id });
+  const child2 = s.createPage({ parentId: root.id, title: '挿入', position: 0 });
+  assert.deepEqual(s.listPages({ parentId: root.id }).map(p => p.id), [child2.id, child.id]);
+  assert.equal(child.title, '');
+  assert.throws(() => s.updatePage({ id: root.id, parentId: child.id }), code('INVALID'));
+  s.updatePage({ id: child.id, parentId: null, position: 0, ifRevision: child.revision });
+  assert.throws(() => s.updatePage({ id: child.id, title: '古い版', ifRevision: child.revision }), code('CONFLICT'));
+  assert.deepEqual(s.listPages().map(p => p.id), [child.id, root.id]);
+  t.ok('手元だけでページを作り、木の順番と親を更新し、循環と古い版を断る', true);
+
+  const blockId = uuid();
+  const added = s.editBlocks({ id: root.id, ifRevision: root.revision, edits: [
+    { type: 'insert', block: { ...paragraph('alphabet'), attrs: { blockId } } },
+    { type: 'insert', block: { type: 'childPage', attrs: { pageId: child2.id } } },
+    { type: 'insert', block: { type: 'horizontalRule' } },
+  ] });
+  const position = offset => ({ blockId, offset });
+  const thread = s.addComment({ pageId: root.id, range: { start: position(2), end: position(6) }, author: 'A', body: 'range' });
+  const reply = s.addComment({ pageId: root.id, threadId: thread.id, author: 'B', body: 'reply' });
+  assert.throws(() => s.addComment({ pageId: root.id, threadId: reply.id, author: 'A', body: 'nested' }), code('INVALID'));
+  const edited = s.editBlocks({ id: root.id, ifRevision: added.page.revision, edits: [
+    { type: 'text', blockId, at: 0, insert: 'prefix ' },
+    { type: 'move', blockId, at: 2 },
+    { type: 'duplicate', blockId },
+  ] });
+  const read = () => s.listComments({ pageId: root.id }).find(comment => comment.id === thread.id);
+  assert.deepEqual(read().selection, { start: { blockId, leaf: 0, offset: 9 }, end: { blockId, leaf: 0, offset: 13 } });
+  assert.ok(s.resolveComment({ pageId: root.id, id: thread.id, resolved: true }).resolvedAt);
+  assert.equal(s.resolveComment({ pageId: root.id, id: thread.id, resolved: false }).resolvedAt, null);
+  assert.ok(s.search({ text: 'alphabet' }).some(hit => hit.blockId === blockId));
+  assert.equal(s.search({ text: '文書' })[0].pageId, root.id);
+  assert.throws(() => s.editBlocks({ id: root.id, ifRevision: edited.page.revision, edits: [
+    { type: 'delete', blockId }, { type: 'delete', blockId: uuid() },
+  ] }), code('NOT_FOUND'));
+  assert.ok(read().selection);
+  s.editBlocks({ id: root.id, ifRevision: edited.page.revision, edits: [{ type: 'delete', blockId }] });
+  assert.equal(read().selection, null);
+  t.ok('コメントの範囲が文字の追加とブロック移動に追従し、削除で外れる。スレッド、解決、索引、失敗時の巻き戻しも保存する', true);
+  return root;
+}
+
+function databaseTests(t, s, root) {
+  const amount = uuid(), status = uuid(), active = uuid(), options = uuid(), due = uuid(), notes = uuid();
+  const estimates = s.createDatabase({ title: '見積もり', properties: [{ id: amount, name: 'Amount', kind: 'number' }] }).database;
+  const a = s.createRow({ databaseId: estimates.id, title: '見積A', cells: { [amount]: 12.5 } });
+  const b = s.createRow({ databaseId: estimates.id, title: '見積B', cells: { [amount]: 7.5 } });
+  const related = uuid(), aggregate = uuid(), formula = uuid(), failed = uuid(), created = uuid();
+  const list = uuid(), board = uuid(), calendar = uuid(), table = uuid();
+  const requestId = uuid();
+  const description = {
+    title: '案件', parentId: root.id, inline: true, requestId,
+    properties: [{ id: status, name: 'Status', kind: 'select', options: [{ id: active, label: 'Doing' }] },
+      { id: due, name: 'Due', kind: 'date' }, { id: notes, name: 'Notes', kind: 'text' },
+      { id: options, name: 'Tags', kind: 'multi_select', options: [{ id: active, label: 'Doing' }] },
+      { id: related, name: 'Related', kind: 'relation', databaseId: estimates.id, multiple: true },
+      { id: aggregate, name: 'Total', kind: 'rollup', relationId: related, propertyId: amount, operation: 'sum' },
+      { id: created, name: 'Created', kind: 'created_time' }],
+    views: [
+      { id: table, kind: 'table', name: 'All' },
+      { id: board, kind: 'board', name: 'Doing', settings: { propertyId: status, columns: ['title', aggregate],
+        filters: [{ propertyId: options, op: 'contains', value: active }], sorts: [{ propertyId: aggregate, direction: 'desc' }] } },
+      { id: list, kind: 'list', name: 'List', settings: { groupBy: status, filters: [{ propertyId: aggregate, op: 'gte', value: 12 }] } },
+      { id: calendar, kind: 'calendar', name: 'Dates', settings: { propertyId: due } },
+    ],
+  };
+  const anchor = s.createDatabase(description);
+  assert.deepEqual(s.createDatabase(description), anchor);
+  assert.ok(!s.listPages({ parentId: root.id }).some(p => p.id === anchor.database.id));
+  let db = anchor.database;
+  const x = s.createRow({ databaseId: db.id, title: '案件X', cells: {
+    [status]: active, [options]: [active], [related]: [a.id, b.id], [due]: { date: '2024-02-29' }, [notes]: '再見積もり' } });
+  const y = s.createRow({ databaseId: db.id, title: '案件Y', cells: { [status]: active, [options]: [active], [related]: [b.id] } });
+  const z = s.createRow({ databaseId: db.id, title: '案件Z', cells: { [related]: [a.id] } });
+  assert.throws(() => s.updateRow({ id: y.id, ifVersion: y.version, cells: { [related]: [x.id] } }), code('INVALID'));
+  assert.throws(() => s.updateRow({ id: y.id, ifVersion: y.version, cells: { [due]: { date: '2023-02-29' } } }), code('FORMULA_TYPE'));
+  assert.equal(s.getPage({ id: x.id }).kind, 'row');
+  const linkedPage = s.createPage({ title: 'リンクしたビュー' });
+  const { results: [linkedBlock] } = s.editBlocks({ id: linkedPage.id, ifRevision: linkedPage.revision,
+    edits: [{ type: 'insert', block: { type: 'databaseView', attrs: { databaseId: db.id, viewId: board, display: 'linked' } } }] });
+  assert.deepEqual(s.resolveView({ pageId: linkedPage.id, blockId: linkedBlock }).rows.map(row => row.id), [x.id, y.id]);
+  assert.equal(s.resolveView({ pageId: root.id, blockId: anchor.blockId }).rows.length, 3);
+  assert.deepEqual(values(s, db, list).map(row => row.id), [x.id, z.id]);
+  assert.deepEqual(values(s, db, calendar)[0].date, { date: '2024-02-29' });
+  assert.equal(s.getView({ databaseId: db.id, viewId: board, limit: 1 }).nextOffset, 1);
+  assert.equal(s.getView({ databaseId: db.id, viewId: board }).groups[0].value, active);
+  t.ok('インラインと別ページからの参照は同じ行を表示し、表・ボード・リスト・カレンダーに絞り込み、並べ替え、まとめを適用する', true);
+
+  const expression = parse(s, db, 'if(empty(prop("Due")), 0, round(prop("Total") * 1.1, 2))');
+  const failing = parse(s, db, '2 / 0');
+  const badTypes = parse(s, db, 'prop("Notes") / 3');
+  const props = [...db.properties, { id: formula, name: 'Taxed', kind: 'formula', formula: expression },
+    { id: failed, name: 'Broken', kind: 'formula', formula: failing }];
+  assert.throws(() => s.saveDatabase({ id: db.id, properties: [...props, { id: uuid(), name: 'Bad', kind: 'formula', formula: badTypes }],
+    views: db.views, ifRevision: db.revision }), code('FORMULA_TYPE'));
+  db = s.saveDatabase({ id: db.id, properties: props, views: db.views, ifRevision: db.revision });
+  const calc = (id, row = x.id) => values(s, db, table).find(candidate => candidate.id === row).values[id];
+  assert.equal(calc(formula).value, 22);
+  assert.equal(calc(formula, y.id).value, 0);
+  assert.equal(calc(failed).error.code, 'FORMULA_VALUE');
+  assert.equal(calc(created).value.timeZone, 'UTC');
+  assert.throws(() => parse(s, db, 'constructor(2).eval()'), code('FORMULA_SYNTAX'));
+  assert.throws(() => parse(s, db, '('.repeat(40) + '2' + ')'.repeat(40)), code('FORMULA_LIMIT'));
+  const circular = { version: 1, ast: { op: 'prop', id: formula } };
+  assert.throws(() => s.saveDatabase({ id: db.id, properties: db.properties.map(p => p.id === formula ? { ...p, formula: circular } : p),
+    views: db.views, ifRevision: db.revision }), code('FORMULA_CYCLE'));
+  const readArgs = { getRow: id => s.getRow({ id }), getDatabase: id => s.getDatabase({ id }), now: '2026-01-01T00:00:00.000Z' };
+  const row = s.getRow({ id: x.id });
+  assert.equal(rowCalculator({ ...readArgs, canReadRow: row => row.id !== b.id })(db, row, aggregate).value, 12.5);
+  assert.equal(rowCalculator({ ...readArgs, canReadDatabase: () => false })(db, row, formula).value, null);
+  assert.equal(rowCalculator({ ...readArgs, limits: { steps: 1, depth: 30 } })(db, row, aggregate).error.code, 'FORMULA_LIMIT');
+  assert.equal(s.backlinks({ rowId: b.id }).length, 2);
+  db = s.saveDatabase({ id: db.id, properties: db.properties.map(p => p.id === aggregate ? { ...p, name: 'Sum' } : p),
+    views: db.views, ifRevision: db.revision });
+  assert.equal(calc(formula).value, 22);
+  s.updateRow({ id: b.id, cells: { [amount]: 20 }, ifVersion: b.version });
+  assert.throws(() => s.updateRow({ id: b.id, cells: { [amount]: 8 }, ifVersion: b.version }), code('CONFLICT'));
+  assert.equal(calc(aggregate).value, 32.5);
+  const target = s.getPage({ id: b.id });
+  s.deletePage({ id: b.id, ifRevision: target.revision });
+  assert.deepEqual(s.getRow({ id: x.id }).cells[related], [a.id]);
+  assert.equal(calc(aggregate).value, 12.5);
+  assert.equal(calc(aggregate, y.id).value, 0);
+  assert.ok(s.search({ text: '再見積' }).some(hit => hit.pageId === x.id));
+  t.ok('関係と集計が参照先更新・削除に追従し、数式は型・循環・予算・アクセス範囲を確認し、列名の変更にも追従する', true);
+  return { db, x, a, related, formula, board, notes, status };
+}
+
+function transferTests(t, s, copy, fixture) {
+  const { db, x, a, related, formula, board, notes, status } = fixture;
+  const source = '# 見出し\n\n本文 **太字** と *強調*\n\n- [x] 完了\n- 項目\n\n> 引用\n\n---\n\n'
+    + '| 識別子 | 空 | 配置 |\n| :--- | ---: | :---: |\n| 日\\|本 | | 中央 |\n\n'
+    + '~~~mermaid\ngraph TD\n~~~\n\n~~~js\nlet i = 0\n~~~\n';
+  const md = parseMarkdown(source);
+  assert.deepEqual(md.map(block => block.type), ['heading', 'paragraph', 'checklistItem', 'bulletList', 'blockquote', 'horizontalRule', 'markdownTable', 'mermaid', 'codeBlock']);
+  const table = md.find(block => block.type === 'markdownTable');
+  assert.deepEqual(table.attrs.rows, [['日|本', '', '中央']]);
+  assert.deepEqual(parseMarkdown(writeMarkdown(md)).find(b => b.type === 'markdownTable').attrs, table.attrs);
+  const { rootIds: [folder] } = s.importMarkdown({ files: {
+    'sample/index.md': '# Sample\n\n[Sub](nested/index.md)\n\n![picture](../assets/picture.png)\n\n[doc](../assets/doc.pdf)',
+    'sample/nested/index.md': '# Sub\n\n' + source,
+  }, attachments: {
+    'assets/picture.png': { bytes: 'AAE=', mediaType: 'image/png' },
+    'assets/doc.pdf': { bytes: 'AAI=', mediaType: 'application/pdf' },
+  } });
+  const page = s.getPage({ id: folder });
+  assert.deepEqual(page.blocks.map(block => block.type), ['childPage', 'image', 'file']);
+  assert.deepEqual(s.listPages({ parentId: folder }).map(p => p.id), [page.blocks[0].attrs.pageId]);
+  const attachmentId = page.blocks[1].attrs.attachmentId;
+  assert.equal(s.getAttachment({ id: attachmentId }).bytes, 'AAE=');
+  const { rootIds: [top], files } = s.importMarkdown({ files: {
+    'index.md': '# Top\n\n[Article](nested/deeper/article.md)',
+    'nested/deeper/article.md': '# Article\n\n[unsafe](javascript:alert%281%29)',
+  } });
+  const [nested] = s.listPages({ parentId: top });
+  assert.equal(nested.title, 'nested');
+  const [deeper] = s.listPages({ parentId: nested.id });
+  const article = s.getPage({ id: files['nested/deeper/article.md'] });
+  assert.equal(article.parentId, deeper.id);
+  assert.equal(s.getPage({ id: top }).blocks[0].attrs.pageId, article.id);
+  assert.ok(!JSON.stringify(article.blocks).includes('"type":"link"'));
+  assert.throws(() => s.importMarkdown({ files: { '../wrong.md': '# Wrong' } }), code('INVALID'));
+  const current = s.getPage({ id: x.id });
+  const { results: [block] } = s.editBlocks({ id: x.id, ifRevision: current.revision, edits: [{ type: 'insert', block: paragraph('comment range') }] });
+  s.addComment({ pageId: x.id, author: 'A', body: 'tested', range: { start: { blockId: block, offset: 0 }, end: { blockId: block, offset: 7 } } });
+  t.ok('Markdown の階層、相対リンク、添付、ブロック、エスケープされたパイプと空セルの往復', true);
+
+  const csv = 'Title,Status,Notes\r\n"引用""を含む,題",Doing,"1行\n2行"\r\n';
+  assert.equal(s.previewCsv({ databaseId: db.id, csv }).rows[0].cells[notes], '1行\n2行');
+  assert.equal(s.previewCsv({ databaseId: db.id, csv: 'Title,Status\nX,Invalid' }).errors.length, 1);
+  const requestId = uuid();
+  const args = { databaseId: db.id, csv, requestId, ifRevision: db.revision };
+  const imported = s.importCsv(args);
+  assert.deepEqual(s.importCsv(args), imported);
+  assert.equal(s.getRow({ id: imported.rowIds[0] }).cells[status], db.properties.find(p => p.id === status).options[0].id);
+  const guard = s.createRow({ databaseId: db.id, title: '=1+1' });
+  assert.ok(parseCsv(s.exportCsv({ databaseId: db.id, viewId: db.views[0].id }).csv).some(row => row[0] === "'=1+1"));
+  assert.ok(parseCsv(s.exportCsv({ databaseId: db.id, viewId: db.views[0].id }).csv).some(row => row.includes('["見積A"]')));
+  assert.throws(() => s.importCsv({ databaseId: db.id, csv: 'Title,Status\nThis would be valid,Doing\nX,Invalid' }), code('INVALID'));
+  assert.ok(!values(s, db).some(row => row.title === 'This would be valid'));
+  assert.throws(() => parseCsv('"unclosed'), code('INVALID'));
+  t.ok('CSV は列の割り当て、型の検査、引用符・改行、再試行、行の一括追加、関係の表示名と式の保護に対応する', true);
+
+  const packageFile = s.exportWorkspace();
+  const exported = s.exportMarkdown();
+  assert.ok(Object.values(exported.files).find(source => source.includes('日\\|本')));
+  assert.ok(copy.previewWorkspace({ bundle: packageFile }).attachments >= 2);
+  const wrong = structuredClone(packageFile);
+  wrong.rows.find(row => row.id === x.id).cells[related] = [uuid()];
+  assert.throws(() => copy.importWorkspace({ bundle: wrong }), code('INVALID'));
+  assert.equal(copy.listPages().length, 0);
+  const key = uuid();
+  const { pageIds } = copy.importMarkdown({ ...exported, requestId: key });
+  assert.deepEqual(copy.importMarkdown({ ...exported, requestId: key }).pageIds, pageIds);
+  const importedDb = copy.getDatabase({ id: pageIds[db.id] });
+  assert.deepEqual(importedDb.views, db.views);
+  assert.deepEqual(copy.getRow({ id: pageIds[x.id] }).cells[related], [pageIds[a.id]]);
+  assert.deepEqual(copy.getPage({ id: pageIds[folder] }).blocks[0].attrs.pageId, pageIds[page.blocks[0].attrs.pageId]);
+  assert.equal(copy.getAttachment({ id: copy.getPage({ id: pageIds[folder] }).blocks[1].attrs.attachmentId }).bytes, 'AAE=');
+  assert.equal(copy.listComments({ pageId: pageIds[x.id] })[0].selection.end.offset, 7);
+  assert.ok(values(copy, importedDb, board).some(row => row.id === pageIds[x.id]));
+  assert.equal(values(copy, importedDb).find(row => row.id === pageIds[x.id]).values[formula].value, 13.75);
+  assert.ok(pageIds[guard.id]);
+  const selected = s.exportWorkspace({ pageIds: [x.id] });
+  assert.deepEqual(new Set(selected.pages.map(page => page.id)), new Set([db.id, x.id]));
+  assert.ok(selected.externalIds.includes(a.id));
+  const { pageIds: selectedIds } = copy.importWorkspace({ bundle: selected });
+  assert.deepEqual(copy.getRow({ id: selectedIds[x.id] }).cells[related], []);
+  assert.equal(values(copy, copy.getDatabase({ id: selectedIds[db.id] })).length, 1);
+  t.ok('構造データで親子・行ページ・列型・ビュー・関係・数式・添付・コメントを復元し、再試行と失敗を原子的に扱う', true);
+  return attachmentId;
+}
+
+async function syncTests(t, s) {
+  const { id, generation } = s.createPage({ title: 'Collaborative' });
+  // The existing Plus editor writes a ProseMirror XML fragment with formatted XmlText.
+  const legacy = new Y.Doc();
+  const checklist = new Y.XmlElement('checklistItem');
+  const legacyId = uuid();
+  checklist.setAttribute('blockId', legacyId);
+  checklist.setAttribute('checked', true);
+  const marked = new Y.XmlText();
+  marked.insert(0, 'Plus', { bold: {} });
+  checklist.insert(0, [marked]);
+  legacy.getXmlFragment('default').insert(0, [checklist]);
+  const updated = s.exchange({ id, generation, update: toBase64(Y.encodeStateAsUpdate(legacy)) });
+  assert.deepEqual(s.getPage({ id }).blocks[0], { type: 'checklistItem', attrs: { blockId: legacyId, checked: true },
+    content: [{ type: 'text', text: 'Plus', marks: [{ type: 'bold', attrs: {} }] }] });
+  Y.applyUpdate(legacy, fromBase64(updated.update));
+  assert.equal(legacy.getXmlFragment('default').get(0).getAttribute('checked'), true);
+  legacy.destroy();
+  const another = s.createPage({ title: 'Concurrent edits' });
+  await retryTests(t, s, another);
+}
+
+async function retryTests(t, s, { id, generation }) {
+  const initial = s.getPage({ id });
+  const primary = createPageDocument(fromBase64(initial.snapshot));
+  const secondary = createPageDocument(fromBase64(initial.snapshot));
+  const blockId = insertBlock(primary, paragraph('base'));
+  const withBase = s.exchange({ id, generation, update: toBase64(snapshotOf(primary)) });
+  const scope = { tenantId: 't', workspaceId: uuid(), pageId: id, generation };
+  let loseAck = true, grants = 0, nextGeneration = generation;
+  const requests = [];
+  const sync = pageSync({ doc: secondary, scope, transport: {
+    authorize: async () => { grants++; return { version: 1, scope: { ...scope, generation: nextGeneration }, access: 'edit', ticket: 'short-ticket' }; },
+    exchange: async request => {
+      requests.push(request);
+      const result = s.exchange({ id, generation, update: request.update, vector: request.vector });
+      if (requests.length > 1 && loseAck) { loseAck = false; throw new Error('disconnected after save'); }
+      return { version: 1, scope, update: result.update, ack: { requestId: request.requestId, durable: true } };
+    },
+  } });
+  try {
+    await sync.sync();
+    assert.equal(requests[0].update, undefined);
+    editText(primary, blockId, { at: 4, insert: '-A' });
+    editText(secondary, blockId, { at: 0, insert: 'B-' });
+    s.exchange({ id, generation, update: toBase64(diffOf(primary, fromBase64(withBase.vector))) });
+    await assert.rejects(sync.sync(), /disconnected/);
+    assert.equal(sync.close(), false);
+    await sync.sync({ reconnect: true });
+    assert.equal(grants, 2);
+    assert.equal(requests[1].requestId, requests[2].requestId);
+    assert.equal(requests[1].update, requests[2].update);
+    assert.equal(s.getPage({ id }).blocks[0].content[0].text, 'B-base-A');
+    assert.equal(sync.status().dirty, false);
+    assert.throws(() => s.exchange({ id, generation: 999 }), code('GENERATION'));
+    nextGeneration++;
+    editText(secondary, blockId, { at: 0, insert: 'unsent' });
+    await assert.rejects(sync.sync({ reconnect: true }), code('GENERATION'));
+    assert.equal(requests.length, 3);
+    assert.deepEqual(sync.status(), { status: 'blocked', dirty: true });
+    assert.equal(sync.close({ discard: true }), true);
+    t.ok('Yjs の同時編集が合流し、保存応答を失っても同じ差分を再送し、世代が変わったら送らない', true);
+  } finally {
+    sync.close({ discard: true });
+    primary.destroy();
+    secondary.destroy();
+  }
+}
+
+async function httpTests(t, dir) {
+  const handle = makeWorkspaceDataHttp(dir, { authorize: req => req.headers.cookie === 'test=yes' });
+  const server = http.createServer((req, res) => handle(req, res, req.url));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port + '/workspace-data/';
+  const post = (operation, headers = {}, body = '{}') => fetch(origin + operation, { method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers }, body });
+  try {
+    assert.equal((await post('listPages')).status, 401);
+    assert.equal((await post('createPage', { cookie: 'test=yes', 'sec-fetch-site': 'cross-site' })).status, 401);
+    assert.equal((await post('createPage', { cookie: 'test=yes', 'content-type': 'text/plain' })).status, 415);
+    assert.equal((await post('constructor', { cookie: 'test=yes' })).status, 404);
+    const res = await post('createPage', { cookie: 'test=yes' }, '{"title":"HTTP"}');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal((await res.json()).title, 'HTTP');
+    t.ok('ホストへの入口は同じオリジンの認証 Cookie と JSON を確認し、公開した操作だけを通す', true);
+  } finally {
+    server.close();
+    await once(server, 'close');
+  }
+}
+
+export default async function (t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-data-'));
+  const dir = path.join(root, 'original'), copyDir = path.join(root, 'copy'), restoreDir = path.join(root, 'restore');
+  fs.mkdirSync(dir);
+  fs.mkdirSync(copyDir);
+  let s = openWorkspaceData(dir, { clock: () => new Date('2026-11-30T00:00:00Z') });
+  const copy = openWorkspaceData(copyDir);
+  try {
+    const page = pageTests(t, s);
+    const fixture = databaseTests(t, s, page);
+    const attachmentId = transferTests(t, s, copy, fixture);
+    await syncTests(t, s);
+    s.close();
+    s = openWorkspaceData(dir);
+    assert.equal(s.getPage({ id: page.id }).title, page.title);
+    const backup = spawnSync(process.execPath, [fileURLToPath(new URL('../../scripts/copy-data-dir.mjs', import.meta.url)),
+      restoreDir, '--source', dir, '--light'], { encoding: 'utf8' });
+    assert.equal(backup.status, 0, backup.stderr);
+    const restored = openWorkspaceData(restoreDir);
+    try { assert.equal(restored.getAttachment({ id: attachmentId }).bytes, 'AAE='); }
+    finally { restored.close(); }
+    t.ok('データの置き場を開き直し、既存の控え作成コマンドで本文・添付を復元できる', true);
+    const legacyDir = path.join(root, 'legacy');
+    fs.mkdirSync(legacyDir);
+    const db = createDb(dbPath(legacyDir));
+    db.exec('DROP TABLE workspace_search; DROP TABLE workspace_requests; DROP TABLE workspace_attachments; DROP TABLE workspace_relations;'
+      + ' DROP TABLE workspace_rows; DROP TABLE workspace_databases; DROP TABLE workspace_comments; DROP TABLE workspace_pages;');
+    db.close();
+    fs.writeFileSync(path.join(legacyDir, 'data-schema.json'), '{"schema":4}');
+    const migration = ensureDataSchemaSync(legacyDir);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(migration.backup, 'data-schema.json'))).schema, 4);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(legacyDir, 'data-schema.json'))).schema, DATA_SCHEMA);
+    const prior = openRaw(dbPath(migration.backup), { readOnly: true });
+    try { assert.equal(prior.prepare("SELECT name FROM sqlite_master WHERE name = 'workspace_pages'").get(), undefined); }
+    finally { prior.close(); }
+    t.ok('データ形式 4 は元のデータベースと形式番号の控えを残して移行する', true);
+    await httpTests(t, dir);
+  } finally {
+    s.close();
+    copy.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}

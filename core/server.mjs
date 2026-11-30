@@ -484,7 +484,8 @@ import { createIsolatedRoutes } from './isolated-routes.mjs';
 import { createHtmlKeys } from './html-keys.mjs';
 import { loadPageSecrets, movedPageUrl } from './isolated-origins.mjs';
 import { createPageWatch } from './page-watch.mjs';
-import { PAGES_PATH, pageRequestOk, pagesCookie } from './page-auth.mjs';
+import { PAGES_PATH, mainCookieOk, pageRequestOk, pagesCookie } from './page-auth.mjs';
+import { makeWorkspaceDataHttp, WORKSPACE_DATA_PATH } from './workspace-data/http.mjs';
 import { COMMON_HEADERS, sendStatus } from './page-listener.mjs';
 
 // /tool-input の返事（数 MiB の入力）を縮める
@@ -2989,7 +2990,11 @@ async function startPageListeners() {
 
 const AGY_RELAY_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH];
 watchMcpContacts();
-const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH];
+const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PATH, BROWSER_MCP_PATH, CONTROL_MCP_PATH, SHELL_MCP_PATH, OPENCODE_RELAY_PATH, OPS_PATH, WORKSPACE_DATA_PATH];
+const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
+  authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
+  log: message => console.warn('[workspace-data] ' + message),
+});
 const browserConnections = new WeakMap();
 
 async function browserCanUseSession(scope, id) {
@@ -3027,6 +3032,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith(`${OPENCODE_RELAY_PATH}/`)) return opencodeRelay.handle(req, res, url);
   // CLI の口。画面のトークンは受けず、CLI 用トークンか会話の接続のトークンだけを受ける（core/ops/surfaces/http.mjs）
   if (url.pathname === OPS_PATH || url.pathname.startsWith(`${OPS_PATH}/`)) return opsHttp(req, res, url);
+  if (url.pathname.startsWith(WORKSPACE_DATA_PATH + '/')) return workspaceDataHttp(req, res, url.pathname);
   // webhook の受け口（P3。/hooks/<id>。画面のトークンの前。ADR 0113）。自分の要求でなければ false
   if (!browserScope && !isReviewMode() && await botHost?.handleHttp(req, res)) return;
   // Pleiad のページの本体の入口（画面の iframe。ADR 0295 の 2 の 3）。本体の Cookie だけで認証し、?token= は受けない
