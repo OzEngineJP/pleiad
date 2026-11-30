@@ -8978,7 +8978,8 @@ registerDesktopSettings({
   memory: memorySettings, autoCompaction: autoCompactionSettings, delegation: delegationSettings,
   input: inputSettings, notifications: notifySettings, usage: usageSettings,
   apiKeys: apiKeysSettings, context: contextSettings,
-  plus: { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
+  // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
+  plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
   browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
 });
 clearThread();

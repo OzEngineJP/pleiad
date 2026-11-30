@@ -311,6 +311,10 @@ test('the account menu is one avatar under the settings gear and carries login, 
   fireEvent.click(person);
   const menu = await screen.findByRole('menu', { name: 'app.frame.account' });
   expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['settings.remote.groups.plusLogin', 'app.settings']);
+  // どの行も、自分のアイコン（共通の Menu の icon に渡した svg）が付く。行ごとに別の絵
+  const icons = (container: HTMLElement) => within(container).getAllByRole('menuitem').map(item => item.querySelector('svg.i')?.innerHTML);
+  expect(icons(menu).every(Boolean)).toBe(true);
+  expect(new Set(icons(menu)).size).toBe(2);
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'settings.remote.groups.plusLogin' }));
   expect(accountActions.signIn).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('menu')).toBeNull();
@@ -322,7 +326,10 @@ test('the account menu is one avatar under the settings gear and carries login, 
   fireEvent.click(avatar);
   const open = await screen.findByRole('menu', { name: 'app.frame.account' });
   expect(open.querySelector('.head')?.textContent).toBe('test@example.invalid');
+  expect(open.querySelector('.head svg')).toBeNull();
   expect(within(open).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.frame.operator', 'app.settings', 'settings.plus.signOut']);
+  expect(icons(open).every(Boolean)).toBe(true);
+  expect(new Set(icons(open)).size).toBe(3);
   fireEvent.click(within(open).getByRole('menuitem', { name: 'app.frame.operator' }));
   expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
   fireEvent.click(avatar);
@@ -336,11 +343,24 @@ test('the account menu is one avatar under the settings gear and carries login, 
 test('the account menu stays out of the way when Plus is unavailable or the page has no login of its own', () => {
   const { props, update } = renderFrame({ plus: { available: false, connected: false, email: '', operator: false } });
   expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
-  // ブラウザー版（Plus が配る画面）にはログイン・ログアウトが無い。ログイン後は「設定」だけ
+  // ログイン・ログアウトの操作が登録されていなければ、ログイン後は「設定」だけ
   update({ plus: signedIn });
   fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
   expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.settings']);
   // 未ログインでログインの入口も無ければ、入れるものが無いので出さない
+  update({ plus: { available: true, connected: false, email: '', operator: false } });
+  expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
+});
+
+test('the browser form registers only a logout, so the signed-in menu has settings and logout and no login', async () => {
+  const signOut = vi.fn();
+  const { props, update } = renderFrame({ plus: signedIn, accountActions: { signOut } });
+  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  const menu = await screen.findByRole('menu');
+  expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.settings', 'settings.plus.signOut']);
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'settings.plus.signOut' }));
+  expect(signOut).toHaveBeenCalledTimes(1);
+  // ログインの操作は無いので、ログインしていなければ入口ごと出さない
   update({ plus: { available: true, connected: false, email: '', operator: false } });
   expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
 });

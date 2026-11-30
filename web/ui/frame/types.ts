@@ -51,8 +51,11 @@ export interface PlusSettingsNavigation {
 /** Plus の組織・請求の画面を開く（ブラウザー版は Plus が配る別の画面へ移る）。 */
 export type PlusSectionOpen = (section: 'organization' | 'billing', kind: 'personal' | 'organization') => Promise<unknown>;
 
-/** アイコンの列のいちばん下の丸（アカウントのメニュー）の「ログイン」「ログアウト」。この PC に Plus の操作がある（デスクトップ版）ときだけ登録される。 */
-export interface AccountActions { signIn: () => void; signOut: () => void }
+/**
+ * アイコンの列のいちばん下の丸（アカウントのメニュー）の「ログイン」「ログアウト」。
+ * デスクトップ版は両方、Plus が配る画面（ブラウザー版）はログアウトだけを登録する（ログインは入口の画面が受け持つ）。
+ */
+export interface AccountActions { signIn?: () => void; signOut?: () => void }
 
 export interface FrameState {
   nativeLists?: NativeLists;

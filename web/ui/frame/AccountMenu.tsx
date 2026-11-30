@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from '../components/Button';
 import { Menu, type MenuItem } from '../components/Menu';
-import { SolidRailIcon } from './icons';
+import { GearIcon, LoginIcon, LogoutIcon, OperatorIcon, SolidRailIcon } from './icons';
 import { operatorUrl } from './settings/plus-page';
 import type { AppRoute, FrameState, Translate } from './types';
 
@@ -10,7 +10,7 @@ interface Props {
   translate: Translate;
   onNavigate: (route: AppRoute) => void;
   onExternal: (url: string) => void;
-  /** デスクトップ版だけ渡る。ブラウザー版（Plus が配る画面）には、ここからのログイン・ログアウトは無い。 */
+  /** ログインはデスクトップ版だけ、ログアウトはデスクトップ版とブラウザー版（Plus が配る画面）に渡る。渡らなければ、その行は出さない。 */
   signIn?: () => void;
   signOut?: () => void;
 }
@@ -22,15 +22,15 @@ interface Props {
  */
 export function AccountMenu({ plus, translate: t, onNavigate, onExternal, signIn, signOut }: Props) {
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
-  // 行は文字だけにそろえる（アイコンを付けた行と付けない行が混ざると、文字の頭がずれる）
+  // 操作の行にはすべてアイコンを付ける（メールの見出しはメニューの title で、行ではない）。共通の Menu の icon に React の svg を渡す
   const items: MenuItem[] = [];
-  const openSettings = { label: t('app.settings'), onClick: () => onNavigate({ area: 'settings', path: ['plus'] }) };
+  const openSettings = { label: t('app.settings'), icon: <GearIcon />, onClick: () => onNavigate({ area: 'settings', path: ['plus'] }) };
   if (plus.connected) {
-    if (plus.operator) items.push({ label: t('app.frame.operator'), onClick: () => onExternal(operatorUrl) });
+    if (plus.operator) items.push({ label: t('app.frame.operator'), icon: <OperatorIcon />, onClick: () => onExternal(operatorUrl) });
     items.push(openSettings);
-    if (signOut) items.push({ sep: true }, { label: t('settings.plus.signOut'), onClick: signOut });
+    if (signOut) items.push({ sep: true }, { label: t('settings.plus.signOut'), icon: <LogoutIcon />, onClick: signOut });
   } else if (signIn) {
-    items.push({ label: t('settings.remote.groups.plusLogin'), onClick: signIn }, openSettings);
+    items.push({ label: t('settings.remote.groups.plusLogin'), icon: <LoginIcon />, onClick: signIn }, openSettings);
   }
   // Plus が使えない・メニューに入れるものが無いときは、入口ごと出さない（脇の下の行を出さなかったときと同じ）
   if (!plus.available || items.length === 0) return null;

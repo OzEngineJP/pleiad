@@ -36,13 +36,16 @@ export default defineConfig(({ mode }) => {
         if (browserModules.has(relative)) return { id: `/${relative}`, external: true };
       },
       transform(code, id) {
+        // BrandIcon の既定の src（'/brand/pleiad-icon.svg'）と、href に直接書いた形の両方を対象にする
         const mark = 'href="/brand/pleiad-icon.svg#mark"';
-        if (distribution === source || !id.endsWith('.tsx') || !code.includes(mark)) return;
+        const literal = "'/brand/pleiad-icon.svg'";
+        if (distribution === source || !id.endsWith('.tsx') || !(code.includes(mark) || code.includes(literal))) return;
         // In the standalone build, Vite emits the existing SVG under the
         // release prefix. The host serves the original URL in desktop builds.
         const asset = path.relative(path.dirname(id), path.join(source, 'brand/pleiad-icon.svg')).split(path.sep).join('/');
         const url = JSON.stringify(asset + '?no-inline');
-        return code.replaceAll(mark, `href={new URL(${url}, import.meta.url).href + '#mark'}`);
+        const resolved = `new URL(${url}, import.meta.url).href`;
+        return code.replaceAll(mark, `href={${resolved} + '#mark'}`).replaceAll(literal, resolved);
       },
       async buildStart() {
         if (distribution === source) return;

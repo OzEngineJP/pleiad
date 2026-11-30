@@ -7,6 +7,7 @@ import { shortcutLabel } from './keyboard.mjs';
 import { currentFrameRoute, frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
+import { signOutPlus } from './plus-account.mjs';
 import { settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
@@ -48,6 +49,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const entry = frame().settings.find(item => item.id === id);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
     if (entry?.loadBody) return entry.visible !== false && (id !== 'plus' || frame().plus.available);
+    // ブラウザー版の Plus のページは、ログインしていれば出す（旧画面の plusTab は使わない）
+    if (plusBrowser && id === 'plus') return frame().plus.connected;
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
 
@@ -217,6 +220,22 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   update({ narrow: narrow.matches, listOpen: listOpen() });
+  if (plusBrowser) {
+    // ブラウザー版のログアウト。ログインは入口の画面が受け持つので、ここには出さない（デスクトップ版は registerDesktopSettings が登録）
+    let leaving = false;
+    update({
+      accountActions: {
+        signOut() {
+          if (leaving) return;
+          leaving = true;
+          void signOutPlus(plusBrowser, { leave: url => location.assign(url) }).catch(error => {
+            leaving = false;
+            console.error(error);
+          });
+        },
+      },
+    });
+  }
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: route => { void navigate(route).catch(console.error); },
