@@ -179,7 +179,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   function noteNative(address) {
     const tab = nativeTab();
-    selectedNative = routeForNativeView(address, tab);
+    selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
     if (!changingNative && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {
       commit(selectedNative, { replace: !nativeReady });
     }
@@ -296,6 +296,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (started) return;
       started = true;
       if (getNativeNavigation?.()) {
+        if (nativeAlreadyRestored && (!initial || nativeArea(initial.area))) {
+          commit(selectedNative, { replace: true });
+          return;
+        }
         const route = initial ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
         void restore(route, { replace: true }).catch(console.error);
         return;

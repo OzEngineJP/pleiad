@@ -1,6 +1,6 @@
 import { dismissPopup } from './dismiss-popup.mjs';
 import { terminalView, updateTerminal, batchTerminalUpdates } from './terminal.mjs';
-import { setupDrawerSwipe, drawerBlockingOverlay } from './drawer-swipe.mjs';
+import { createSidebarDrawer } from './sidebar-drawer.mjs';
 import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegate-result.mjs';
 import { isComposingKey, shortcutLabel } from "./keyboard.mjs";
 import { createCompletionNotifications } from './notifications.mjs';
@@ -28,7 +28,7 @@ import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
 import { authLinks } from './auth-links.mjs';
 import { mountFold, revealFold } from './fold.mjs';
-import { isSearchShortcut } from './session-find.mjs';
+
 import { captureViewState, restoreViewState } from './view-state.mjs';
 import { followMode, followsEvent, createDetailGate, gapFor, shouldHold, typingIn, selectingIn, markFocus, restoreFocus, FOLLOW_MIN_MS, SUBAGENT_MIN_MS, FOLLOW_INSURANCE_MS } from './detail-follow.mjs';
 setupCodeCopy();
@@ -78,13 +78,14 @@ import { setupAttachMenu } from "./attach-menu.mjs";
 import { promptMaxHeight, attachSources, attachFolderHints } from "./composer-layout.mjs";
 import { sendAttachment, ATTACH_MAX_BYTES, IMAGE_READ_HINT_BYTES } from "./attach-upload.mjs";
 import { formatBytes } from "./folder-upload.mjs";
-import { modelRowIds, modelDisplayName } from "./composer-labels.mjs";
+import { modelDisplayName } from "./composer-labels.mjs";
 import { modelSwitchNode } from "./model-switch.mjs";
 import { setupSlashSkills } from "./slash-skills.mjs";
 import { createMarkdownEditor } from "./md-editor.mjs";
 import { attachedImageSrc } from "./composer/attachments.mjs";
 import { createComposer, composerEls, rememberComposerTemplate } from "./composer/composer.mjs";
-import { channelNoticeAddress, channelNoticeId, createViewAddress } from "./view-address.mjs";
+import { channelNoticeAddress, channelNoticeId, createNativeNavigation, readLegacyBotView, readLegacyFrameRoute, toAddress, toShowDetail } from "./view-address.mjs";
+import { nativeViewForRoute, readFrameRoute } from './frame-routes.mjs';
 import { childRoute, restoredSession, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
 import { approvalTarget } from "./approval-summary.mjs";
@@ -96,16 +97,18 @@ import { createCardRoll } from './card-roll.mjs';
 import { mergeTasks, tasksToFetch, staleTasks, treeSessions } from './task-cards.mjs';
 import { closeRiskOf, confirmCloseWindow } from './task-chrome.mjs';
 import { createBackgroundChip } from './background-chip.mjs';
-import { overlaySessions, currentRows } from './pending-sidebar.mjs';
-import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
+import { createSidebarWrites } from './sidebar-writes.mjs';
+import { createSidebarMenus } from './sidebar-menus.mjs';
+import { createSidebarThreads, threadOfRow } from './sidebar-threads.mjs';
+import { createThreadIndex } from './channels/thread-index.mjs';
 import { vocabKey, vocabReady, defaultModelOf, createEffortsView } from './composer-vocab.mjs';
 import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
 import { behindOfTasks, liveTasksOf } from './work-status.mjs';
-import { ARCHIVE_FOLDER, ROOT_FOLDER } from './channels/thread-folders.mjs';
+
 import { isAutoRouting, routingLine, routingDetail, pinnedDetail, retryOptions, retryCandidates, splitCandidate, fallbackName, parseRoutingFailure, routingFailureView, kindText, difficultyText } from './delegation-routing-view.mjs';
 import { setupDelegationSettings } from './delegation-settings.mjs';
-import { threadFolderItems } from './sidebar-thread-menu.mjs';
-import { sidebarRows } from './sidebar-rows.mjs';
+
+import { paintSidebar } from './sidebar-rows.mjs';
 import { createSide, backendLogo } from "./side.mjs";
 import { setAgentBrands } from "./agent-brands.mjs";
 import { preloadBrandMarks } from "./brand-marks.mjs";
@@ -115,7 +118,7 @@ import { createVoiceDelivery } from "./voice/delivery.mjs";
 import { createChatVoiceSender } from "./voice/chat-send.mjs";
 import { setupVoiceSettings } from "./voice/settings.mjs";
 import { setupApiKeysSettings } from "./api-keys-settings.mjs";
-import { familiesOf } from "./family.mjs";
+
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createConversationWrites, createImageLightbox, createSideToolOperations, gitPanelViews, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountContextPlace, mountDownloadRows, mountFilePreviewPane } from './generated/react.mjs';
@@ -137,8 +140,8 @@ import { buildItems, attachmentMessageIndex, attachmentLine, ATTACHMENT_LINE, no
 import { sysFold, teammateNode, shellFailed } from "./system-messages.mjs";
 import { parseTaskNotice, parseSettingNotices } from "./task-notice.mjs";
 import { createShellComposer } from "./shell-composer.mjs";
-import { createReadCompletions } from "./unread.mjs";
-import { isInterrupted, interruptUnread, interruptReadPoint, interruptLineText, reasonOf, stopMark, pausedCount, resumeLabel,
+import { createReadCompletions, createDisplayedCompletions } from "./unread.mjs";
+import { isInterrupted, interruptReadPoint, interruptLineText, reasonOf, stopMark, pausedCount, resumeLabel,
   resumeNoteText, resumeVisible, updateInterrupted, limitLineNote, versionReload } from './interrupt.mjs';
 import { workStop } from './work-stop.mjs';
 import { setupContext } from './context.mjs';
@@ -146,13 +149,13 @@ import { setupSessionContext } from './session-context.mjs';
 import { budgetOf } from './instruction-amount.mjs';
 import { renderOutbox } from './outbox.mjs';
 import { injectTaskInstructions, waitsForNextTurn } from './task-instructions.mjs';
-import { changeRows } from './change-log.mjs';
+
 import { mergeToolTurns } from './tool-turns.mjs';
 import { streamMessages } from './stream-messages.mjs';
 import { createComposerWait } from './composer-wait.mjs';
 import { createSlowClient } from './slow-client.mjs';
 import { createConnectionStatus } from './connection-status.mjs';
-import { attentionCounts, paintOpenSidebars, setOpenSidebarsExpanded, paintOpenList } from './open-sidebar-mark.mjs';
+import { paintOpenSidebars, setOpenSidebarsExpanded, paintOpenList } from './open-sidebar-mark.mjs';
 import { createWorkSide, SIDE_STORE as WORK_SIDE_STORE } from './work-side.mjs';
 import { createConversationNav } from './conversation-nav-view.mjs';
 import { createConversationRail } from './conversation-rail.mjs';
@@ -161,13 +164,13 @@ import { createSessionTodo } from './session-todo.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { createThreadNav } from './thread-nav.mjs';
 import { setupGitPanel } from './git-panel.mjs';
-import { branchLabel } from './git-view.mjs';
+
 import { busyPlan, paintWorktreeLine, setWorktreeLineMode, askText, shortPath } from './worktree-ui.mjs';
 import { chromeControlStore, createChromeControlView, createTabHolderStore, closedChromeShot, setChromeHandoverAgentName, setChromeClosedSession } from './chrome-control.mjs';
 import { setSettingsTraceLabels, settingsTraceParts, settingsTraceHandoff } from './settings-trace.mjs';
 import { branchIcon, closeIcon } from './icons.mjs';
 import { watchModalTitleBar } from './modal-title-bar.mjs';
-import { createSessionListSync } from './session-list-sync.mjs';
+import { createSessionListRefresh } from './session-list-sync.mjs';
 import { whileStill, rightPanelMoving } from './panel-moving.mjs';
 import { createSender } from './composer/sender.mjs';
 import { createWorkComposer } from './composer/work-composer.mjs';
@@ -321,7 +324,12 @@ let readStorage;
 try { readStorage = localStorage; } catch {}
 // 確認済みはホストのもの（markRead / read イベント / 一覧の readAt）。どの窓・端末から見ても同じ（web/unread.mjs）
 const readCompletions = createReadCompletions({ storage: readStorage, send: reads => conversationSupport.markCompletionsRead(reads) });
-const displayedCompletions = new Map();
+const displayed = createDisplayedCompletions({
+  reads: readCompletions,
+  isVisible: () => document.visibilityState === "visible",
+  onChange: () => renderSessions(),
+});
+const { acknowledge: acknowledgeDisplayed, noteShown } = displayed;
 // 更新の知らせ（web/updates.mjs）。実行中の件数が変わったら脇の知らせの一行を描き直す。setupUpdates が下で入れる
 let updatesUi = null;
 
@@ -503,7 +511,7 @@ let shellStopped = false;
 const watchingNow = () => !shellStopped && document.visibilityState === 'visible';
 function openNotificationTarget(id, options) {
   const address = channelNoticeAddress(id);
-  return address ? viewAddress.go(address) : openConversation(id, options);
+  return address ? nativeNavigation.open(address) : openConversation(id, options);
 }
 const completionNotifications = createCompletionNotifications({ openSession: openNotificationTarget, openSettings: page => openSettingsPage(page),
   // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話。ADR 0315・0318）
@@ -517,8 +525,8 @@ const transport = createTransport({
 });
 const conversationSupport = createConversationSupportOperations(requestHost);
 const uiStore = createUiStore();
-const frame = setupFrame(uiStore, { setSidebar, getSettings: () => onboarding, openPlus: () => plusSettings.openMain(),
-  getNativeView: () => ({ current: () => viewAddress.current, go: viewAddress.go, setTab: channelsUi.setTab }) });
+const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding, openPlus: () => plusSettings.openMain(),
+  getNativeNavigation: () => nativeNavigation });
 registerWorkspacePages(uiStore, t);
 mountConnectionNotice({ store: uiStore, noteHost: $('connNoteHost'), sideHost: $('connLostHost'), liveHost: $('connLiveHost'),
   recheck: connStatus.recheck, leave: connStatus.leave });
@@ -3127,7 +3135,7 @@ function onEvent(ev, replay = false) {
   }
   // bot・Channels・ルーティンの画面（web/channels/）。この画面の出来事ならここで終わる。ほかの出来事（permission など）も部品へ渡る
   // スレッドが動いた・投稿が増えた・既読が進んだ: 脇のスレッドの行を読み直す（まとめて 1 回）
-  if (THREAD_INDEX_EVENTS.has(ev.type)) loadThreadIndexSoon();
+  threadIndex.onEvent(ev);
   if (channelsUi.onEvent(ev, replay)) return;
   if (ev.type === 'notificationsChanged') { notificationInbox.onEvent(ev); return; }
   if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { sessionTodo.onEvent(ev); return; }
@@ -3157,8 +3165,7 @@ function onEvent(ev, replay = false) {
     // 中断で終わったら {at, reason}、ほかは null（docs/design-system.md「中断と再開」）。載せない古いサーバーでは触らない
     if (s && !ev.requeued && 'interrupted' in ev) s.interrupted = ev.interrupted ?? null;
     if (ev.sessionId === state.current && !state.loadingSession && !ev.requeued) {
-      displayedCompletions.set(ev.sessionId, ev.completedAt);
-      if (document.visibilityState === "visible") readCompletions.mark(ev.sessionId, ev.completedAt);
+      displayed.acknowledge(ev.sessionId, ev.completedAt);
     }
     // Process completion for every session, before filtering events to the open conversation.
     state.runningIds.delete(ev.sessionId);
@@ -3204,7 +3211,7 @@ function onEvent(ev, replay = false) {
     return;
   }
   // 別の窓・別の端末（この窓も含む）で完了を確認した。一覧の青い丸だけが変わる
-  if (ev.type === "read") { if (readCompletions.apply(ev.reads)) renderSessions(); return; }
+  if (displayed.onEvent(ev)) return;
   // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › コンテキストと会話の右パネル（web/context.mjs・web/session-context.mjs）へ渡す
   if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('ply:mcp-auth', { detail: ev })); return; }
   // Claude のアカウントの claude.ai のログイン（claude auth login）の進み具合。設定のアカウントの画面へ渡す
@@ -3397,17 +3404,8 @@ function onEvent(ev, replay = false) {
       if (!ev.sessionId) return refresh();
       return receiveSessionMove(ev.sessionId, { status: ev.status });
 
-    case 'statusProgress': {
-      // i18n-dynamic: pending.movingProgress
-      // i18n-dynamic: pending.deletingProgress
-      const pending = pendingStatuses.get(ev.to || ev.from);
-      if (pending && pending.from === ev.from && pending.to === ev.to) {
-        pending.done = ev.done; pending.total = ev.total;
-        pending.text = t(pending.to ? 'pending.movingProgress' : 'pending.deletingProgress', { done: ev.done, total: ev.total });
-        if (pending.visible) renderSessions();
-      }
-      return;
-    }
+    case 'statusProgress':
+      return sidebarWrites.receiveStatusProgress(ev);
 
     case "statusIcon":
       return refresh();
@@ -5277,28 +5275,26 @@ const channelExtraNodes = [...document.querySelectorAll('#channelsSide .cs-sec[d
 // メインの面（会話 / Channels）。channelsUi はこの後で作るので、作る前（起動の途中）は会話の面とみなす
 const surface = () => { try { return channelsUi.tab; } catch { return 'chats'; } };
 /** 脇の行の id がスレッドの行（"thread:<チャンネル>:<根>"）なら { channelId, threadId } */
-const threadOfRow = (id) => { const m = /^thread:([^:]+):(.+)$/.exec(String(id ?? '')); return m ? { channelId: m[1], threadId: m[2] } : null; };
-
-const sidebarRequest = requestHost;
-const sidebarActions = createSidebarActions(sidebarRequest);
-const channelActions = createChannelActions(sidebarRequest);
+const sidebarActions = createSidebarActions(requestHost);
+const channelActions = createChannelActions(requestHost);
 const side = createSide({
   setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
   mountRecentSearch,
   createViewport: root => createSidebarViewport(root, uiStore),
   onOpen: (id, jump) => {
     const thread = threadOfRow(id);
-    if (thread) return viewAddress.go(thread);
+    if (thread) return nativeNavigation.open(thread);
     channelsUi.setTab('chats');
     return id == null ? startNew(state.draft) : openFromSearch(id, jump);
   },
-  onOpenChannel: (channelId) => viewAddress.go({ channelId }),
+  onNavigate: address => nativeNavigation.open(address),
+  onOpenChannel: (channelId) => nativeNavigation.open({ channelId }),
   onNewBot: async (anchor) => {
-    if (await botEnablement.request(anchor)) viewAddress.go({ kind: 'bot', id: 'new' });
+    if (await botEnablement.request(anchor)) nativeNavigation.open({ kind: 'bot', id: 'new' });
   },
   // チャンネルの見出しの ＋: 流れを開いて、流れの入力欄（新しいスレッドを書く所）へ
   onNewInChannel: (channelId) => {
-    viewAddress.go({ channelId });
+    nativeNavigation.open({ channelId });
     // 狭い画面では移ると引き出しが閉じる（channels:show）。背後の inert を外してから置く
     requestAnimationFrame(() => { settleDrawer(); document.querySelector('#chFeed .ch-input')?.focus({ preventScroll: true }); });
   },
@@ -5323,10 +5319,10 @@ const side = createSide({
   onSetIcon: (status, icon) => sidebarActions.setIcon(status, icon)
     .catch((e) => sideNote(t("session.menu.iconFailed", { error: e.message }))),
   onContext: (s, x, y, placement) => (s.thread ? threadMenu(s, x, y, placement) : rowMenu(s, x, y)),
-  onOrganizeThreads: organizeThreads,
-  onThreadFolderMenu: threadFolderMenu,
+  onOrganizeThreads: (...args) => threads.organizeThreads(...args),
+  onThreadFolderMenu: (...args) => threads.threadFolderMenu(...args),
   onGroupContext: (st, x, y) => groupMenu(st, x, y),
-  onFamilyContext: familyMenu,
+  onFamilyContext: (...args) => menus.familyMenu(...args),
   onSetGrouped: (s, ungrouped) => setGrouped(s, ungrouped),
   onJoinGroup: (s, root) => joinGroup(s, root),
   onMoveGroup: (root, status) => moveGroup(root, status),
@@ -5337,122 +5333,36 @@ const side = createSide({
 });
 
 // ---- 脇のスレッドの行（channels.threads の索引。web/side.mjs の置き場所の木）
-const THREAD_INDEX_EVENTS = new Set(['channelThread', 'channelPost', 'channelsChanged', 'channelRead', 'botsChanged']);
-let threadIndexTimer = 0;
-let threadIndexRequest = 0;
-const listLoaded = { sessions: false, threads: false };
-async function loadThreadIndex() {
-  clearTimeout(threadIndexTimer);
-  const request = ++threadIndexRequest;
-  const index = await transport.request('invoke', { op: 'channels.threads', args: { all: true } }).catch(() => null);
-  if (request !== threadIndexRequest || (listLoaded.threads && !index)) return;
-  const hasRows = state.threadIndex.threads.length || index?.threads.length;
-  if (index) state.threadIndex = index;
-  listLoaded.threads = true;
-  if (hasRows) renderSessions();
-  else side.clearThreadIndexWait();
-}
-function loadThreadIndexSoon() {
-  clearTimeout(threadIndexTimer);
-  threadIndexTimer = setTimeout(loadThreadIndex, 150);
-}
-
-/** スレッドの bot の会話の作業場所（最初に見つかった会話の cwd）。無ければ空 */
-function threadCwd(s) {
-  const th = (state.threadIndex?.threads ?? []).find((x) => x.channelId === s.thread.channelId && x.threadId === s.thread.threadId);
-  for (const sid of Object.values(th?.sessions ?? {})) { const cwd = state.sessions.find((z) => z.id === sid)?.cwd; if (cwd) return cwd; }
-  return '';
-}
-
-/** スレッドの状態を変える（脇の行のメニュー。会話と同じ状態のグループ） */
-function setThreadStatusOf({ channelId, threadId }, status) {
-  return channelActions.setThreadStatus({ channelId, threadId }, status)
-    .then(() => loadThreadIndex())
-    .catch((e) => sideNote(t('session.statusFailed', { error: e.message })));
-}
-
-function organizeThreads(args) {
-  return channelActions.organizeThreads(args)
-    .catch(e => sideNote(t('channels:side.organizeFailed', { error: e.message })));
-}
-
-function threadFolderMenu(context, x, y) {
-  showSidebarMenu(x, y, threadFolderItems(context, organizeThreads), context.folder?.name ?? context.channel.name);
-}
-
-/** 開く・作業フォルダーと ID のコピー・スレッドの所属と状態 */
-function threadMenu(s, x, y, placement) {
-  const { channelId, threadId } = s.thread;
-  const known = side.statusChoices();   // 脇の見出しと同じ候補（web/side.mjs の statusChoices）
-  const setStatus = (status) => setThreadStatusOf({ channelId, threadId }, status);
-  const move = (folderId, beforeId) => organizeThreads({ channelId, threadId, action: 'moveThread', folderId, beforeId });
-  const destinations = placement ? [
-    { id: ROOT_FOLDER, name: t('channels:side.noFolder') },
-    ...placement.folders,
-    { id: ARCHIVE_FOLDER, name: t('channels:side.threadArchive') },
-  ] : [];
-  showSidebarMenu(x, y, [
-    { label: t('channels:side.openThread'), onClick: () => viewAddress.go({ channelId, threadId }) },
-    { label: t('channels:side.openFeed'), onClick: () => viewAddress.go({ channelId }) },
-    ...(placement ? [
-      { label: t('channels:side.moveThread'), sub: () => [
-        ...destinations.map(({ id, name }) => ({
-          label: name, checked: id === placement.folderId,
-          disabled: id === placement.folderId,
-          onClick: () => move(id),
-        })),
-        ...(placement.previousId ? [{ label: t('channels:side.moveUp'), onClick: () => move(placement.folderId, placement.previousId) }] : []),
-        ...(placement.nextId ? [{ label: t('channels:side.moveDown'), onClick: () => move(placement.folderId, placement.afterNextId) }] : []),
-      ] },
-      ...(placement.folderId === ARCHIVE_FOLDER ? [{
-        label: t('channels:side.restoreThread'), onClick: () => organizeThreads({ channelId, threadId, action: 'restoreThread' }),
-      }] : []),
-    ] : []),
-    // 作業フォルダー（スレッドの bot の会話の作業場所）と ID のコピー（Chats の会話の行と同じ）
-    ...(threadCwd(s) ? [{ label: t("session.menu.copyCwd"), hint: threadCwd(s), onClick: () => copy(threadCwd(s), t("session.menu.cwdCopied"), t("session.menu.cwdCopyFailed")) }] : []),
-    { label: t("session.menu.copyId"), onClick: () => copy(threadId, t("session.menu.idCopied"), t("session.menu.idCopyFailed")) },
-    { label: t('session.menu.changeStatus'), hint: s.status || t('session.status.none'), sub: () => [
-      { input: { placeholder: t('session.menu.newStatus'), onCommit: (v) => setStatus(v) } },
-      ...known.map((k) => ({ label: k, checked: k === s.status, onClick: () => setStatus(k) })),
-      { sep: true },
-      { label: t('session.menu.clearStatus'), onClick: () => setStatus('') },
-    ] },
-  ], s.title || t('session.untitled'));
-}
+const listLoaded = { sessions: false };
+let threadRowsChanged = false;
+const threadIndex = createThreadIndex({
+  loadThreadIndex: channelActions.loadThreadIndex,
+  onIndex(index) {
+    threadRowsChanged = Boolean(state.threadIndex.threads.length || index.threads.length);
+    state.threadIndex = index;
+  },
+  onReady() {
+    if (threadRowsChanged) renderSessions();
+    else side.clearThreadIndexWait();
+  },
+});
+const { refresh: loadThreadIndex } = threadIndex;
+const threads = createSidebarThreads({
+  side, channelActions, loadThreadIndex, getIndex: () => state.threadIndex, sessions: () => state.sessions,
+  showSidebarMenu: (...args) => showSidebarMenu(...args), sideNote, t,
+  navigate: address => nativeNavigation.open(address), copy: (...args) => copy(...args),
+});
+const { setThreadStatusOf, threadMenu } = threads;
 
 function renderSessions() {
-  workComposer?.paintControls();   // 子の行（モデル・予約）が変わったら、モーダルの入力欄のチップも今に合わせる
-  const { listed, unreadIds, runningIds, waitingIds, bgWaiting, threadRows } =
-    sidebarRows(state, visibleSessionRows(), row => readCompletions.hasUnread(row));
-  // 脇で選ばれて見える行: Channels の面ではそのスレッド、会話の面では開いている会話
-  const where = (() => { try { return viewAddress.current; } catch { return null; } })();   // 起動の途中（アドレスを作る前）は無い
-  const currentId = surface() === 'channels' ? (where?.threadId ? `thread:${where.channelId}:${where.threadId}` : null)
-    : state.current;
-  // 脇が見えていない間の印（web/open-sidebar-mark.mjs）。今の会話は数えない。閉じたレールの P の印にも同じ印を付ける
-  const attention = attentionCounts(listed, { currentId: state.current, waitingIds: state.waitingIds, unreadIds,
-    busyIds: new Set([...state.runningIds, ...state.bgWaiting.keys()]) });
-  paintOpenSidebars(attention, t);
-  frame.attention(attention);
-  frame.syncList();
-  if (!listLoaded.sessions && surface() !== 'channels') side.skeleton();
-  else side.render(listed, {
-    statuses: state.statuses,
-    currentId,
-    runningIds,
-    waitingIds,
-    chromeWaitIds: state.chromeWaitIds,
-    answerWaitIds: state.answerWaitIds,
-    threads: threadRows,
-    threadsPending: !listLoaded.threads,
-    bgWaiting,
-    unreadIds,
-    // 中断した会話（注意の三角）。未読は --ink、既読は --ink-weak（web/interrupt.mjs）
-    interrupted: new Map(listed.filter(isInterrupted).map(s => [s.id, { ...s.interrupted, unread: interruptUnread(s, readCompletions.readAt(s.id)) }])),
-    draft: null,      // 新規のときだけ。予約は current が無いときに意味を持つ
-    backendLabels: backendLabels(),
-    pendingRows,
-    pendingStatuses,
-    schedules: sideSchedules(),
+  workComposer?.paintControls();
+  paintSidebar({
+    side, frame, t, reads: readCompletions, rows: visibleSessionRows(), statuses: sidebarWrites.visibleStatuses(),
+    sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: listLoaded.sessions, threadsLoaded: threadIndex.loaded,
+    currentId: state.current, route: surface(), address: surface() === 'channels' ? nativeAddress : null,
+    runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
+    chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
+    pendingRows, pendingStatuses, schedules: sideSchedules(),
   });
   syncResumeStrip();
   syncResume();
@@ -5667,21 +5577,8 @@ mountResumeStrip($('resumeStripHost'), { store: uiStore, resumeLabel: t('interru
 
 // 会話 → 描き終えた履歴の時点（loadSession の返事の shownAt。サーバーの時計）。閲覧状況の報告（presence）に載せ、
 // ホストは通知の一覧をここまでだけ既読にする。読み込みを始めたら消し、描き終えたら付ける（読み込みに失敗した会話は既読にしない。ADR 0347 第 3 段）
-const shownUpTo = new Map();
-function noteShown(id, at) {
-  if (!id || !Number.isFinite(at)) return;
-  shownUpTo.set(id, Math.max(shownUpTo.get(id) ?? 0, at));
-}
-function acknowledgeDisplayed(id, completedAt) {
-  displayedCompletions.set(id, Math.max(displayedCompletions.get(id) ?? 0, completedAt ?? 0));
-  if (document.visibilityState === "visible") readCompletions.mark(id, displayedCompletions.get(id));
-  renderSessions();
-}
-
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && state.current && !state.loadingSession) {
-    acknowledgeDisplayed(state.current, displayedCompletions.get(state.current));
-  }
+  displayed.foregroundChanged({ sessionId: state.current, loading: state.loadingSession });
 });
 
 /** 新しいセッション。絞り込みの条件（一意に定まるもの）を引き継ぐ */
@@ -7208,7 +7105,7 @@ async function openLiveChild(owner) {
   const view = createModalChildView(item, th);
   const mc = modalChild = { view, id, owner, ready: false, instrStale: false, instrBusy: false, instrAgain: false };
   owner.liveChild = true;
-  shownUpTo.delete(id);
+  displayed.clearShown(id);
   view.setChild({ backend: item.backend, live: item.live, steer: capsOf(item.backend)?.steer !== false, prompt: item.request, waiting: item.waiting === true });
   const load = view.loads.begin(id);
   view.displayLoad = load;
@@ -8074,150 +7971,16 @@ const promptPlaceholder = () => (matchMedia("(pointer:coarse)").matches ? t("cha
 // 端末ごとの好みなのでブラウザ側に覚える。最初の描画での反映は index.html の先頭の script が済ませている。
 // 設定を開くと脇は設定メニューに変わる。狭い画面では本文のボタンから設定メニューを開く。
 
-const SIDEBAR_STORE = "agent-host-sidebar";
-let sidebarMoving;
-// 狭い画面（style.css の「狭い画面・タッチ」と同じ 700px）では、脇は会話の上に重ねる引き出し（docs/remote.md §8.4）。
-// 開閉は side-open で持ち、覚えない（広い画面の好み side-closed はそのまま残す）。会話を選ぶ・幕を押す・Esc で閉じる
-const narrowView = matchMedia("(max-width:700px)");
-narrowView.addEventListener('change', syncStripVisible);
-// 頭の行の [N] の幅（アドレスバー・札のスマホ判定と同じ 600px。web/browser-unify.mjs の phoneQuery）
+const sidebarDrawer = createSidebarDrawer({
+  side, frame, t, getPlusStatus: () => plusSettings.status,
+  openPlusSettings: () => { onboarding.open("plus"); plusSettings.openMain(); },
+  openRoutines: () => channelsUi.openRoutines?.(),
+  toggleWorkList: () => workSide.set(!workSide.folded()),
+  syncStripVisible, paintMoreEntry,
+  onLayout: () => { filePreview.layout(); relayoutBranches(); },
+});
+const { setDrawer, settleDrawer, drawerOpen, setSidebar, paintSideFoot, openPlusPage, syncAuthDot, narrowView } = sidebarDrawer;
 const phoneEntryView = matchMedia("(max-width:600px)");
-const drawerOpen = () => document.documentElement.classList.contains("side-open");
-
-// タップの中では開閉の印（side-open・aria-expanded）だけを付け、動き（--dur）を次のフレームから始める。
-// 一覧の描き直し・背後の inert・フォーカスは、開き始めた後（settleDrawer）へ回す。長い会話では main への inert の付け外しと
-// たまった一覧の描き直しだけで 200ms 以上かかり、押してから動くまでが止まって見えた（docs/remote.md §8.4）
-let drawerSwipe = null;
-let drawerSettle = null;   // { frame, timer, safety, from, refocus }
-function setDrawer(open, { refocus = true } = {}) {
-  drawerSwipe?.cancel();
-  const root = document.documentElement;
-  if (drawerOpen() === open) return;
-  root.classList.toggle("side-open", open);
-  setOpenSidebarsExpanded(open);
-  // 押された時点の居場所（閉じるときの戻し先の判断に使う）。続けて何度か切り替わったら最初の分を持つ
-  const from = drawerSettle?.from ?? document.activeElement;
-  if (drawerSettle) { cancelAnimationFrame(drawerSettle.frame); clearTimeout(drawerSettle.timer); clearTimeout(drawerSettle.safety); }
-  const pending = drawerSettle = { frame: 0, timer: 0, safety: 0, from, refocus: refocus && (drawerSettle?.refocus ?? true) };
-  // 描いたコマの後ろで 1 回（rAF の後の timer）。コマが来ない（隠れたタブ）ときの保険の timer も付ける
-  pending.frame = requestAnimationFrame(() => { pending.timer = setTimeout(settleDrawer, 0); });
-  pending.safety = setTimeout(settleDrawer, 300);
-}
-/** 開閉の後始末。今の開閉の状態に合わせるだけなので、何度呼んでも同じ（待っていなければ何もしない） */
-function settleDrawer() {
-  const pending = drawerSettle;
-  if (!pending) return;
-  drawerSettle = null;
-  cancelAnimationFrame(pending.frame); clearTimeout(pending.timer); clearTimeout(pending.safety);
-  const open = drawerOpen();
-  frame.syncList();
-  if (open) side.redraw();
-  // 開いている間は背後を inert にする。Tab は脇の中だけを巡り、見えない会話を操作させない（設定で会話を覆うときと同じ手）
-  for (const n of document.body.children) if (n.matches("main, .file-preview, .host-bar")) n.inert = open;
-  const { from, refocus } = pending;
-  // 検索欄には置かない（スマホでキーボードが出る）。閉じるボタンへ。閉じたら開いたボタンへ戻す。
-  // 開くときは style.css が visibility をすぐ visible にするので、この場で置ける。置けなかったら（まだ隠れていた）次のフレームで置き直す
-  if (open) {
-    const close = $("closeSidebar");
-    close.focus({ preventScroll: true });
-    if (document.activeElement !== close) requestAnimationFrame(() => { if (drawerOpen() && !$("sidebar").contains(document.activeElement)) close.focus({ preventScroll: true }); });
-  }
-  else if (refocus && (!from || from === document.body || $("sidebar").contains(from))) visibleOpener().focus({ preventScroll: true });
-}
-/** 今見えている ≡（Chats・チャンネル・スレッドの頭のどれか）。Channels の面に覆われた Chats の頭（inert）は数えない。見えていなければ Chats の #openSidebar */
-const visibleOpener = () => [...document.querySelectorAll(".side-opener")].find(b => b.getClientRects().length && !b.closest("[inert]")) ?? $("openSidebar");
-
-// 脇の下端の一行: Pleiad Plus の丸と名（設定 › Pleiad Plus の status で塗る。web/plus-settings.mjs）。
-//   ログイン中は頭文字の丸とメール、ログアウト中は人の形の丸と「Pleiad Plus にログイン」、
-//   使えない（status.available === false）は左を出さず設定だけ。どれも押すと設定 › Pleiad Plus を開く
-function paintSideFoot() {
-  const s = plusSettings.status;
-  const off = !s || s.available === false;
-  $("sidebar").classList.toggle("plus-off", off);
-  const email = s?.account?.email ?? s?.email ?? "";
-  const signedIn = Boolean(s?.signedIn && email);
-  const face = signedIn ? document.createTextNode((email.trim()[0] ?? "?").toUpperCase())
-    : (() => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("class", "i"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
-      svg.innerHTML = '<circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/>';
-      return svg; })();
-  $("sidePlusAv").replaceChildren(face);
-  frame.plus(s);
-  $("sidePlusName").textContent = signedIn ? email : t("settings.remote.groups.plusLogin");
-  $("sidePlus").setAttribute("aria-label", signedIn ? `Pleiad Plus（${email}）` : t("settings.remote.groups.plusLogin"));
-}
-/** 設定 › Pleiad Plus のページを開く（脇の下端の丸・名・レールの丸から）。引き出しは閉じておく */
-function openPlusPage() { setDrawer(false); onboarding.open("plus"); plusSettings.openMain(); }
-
-// 「ログインが要る」の印は #authNeed の行と、下端・レールの設定の点の両方に出す
-function syncAuthDot() {
-  const need = !$("authNeed").hidden;
-  $("settingsAuthDot").hidden = !need;
-}
-
-function setSidebar(open) {
-  const root = document.documentElement;
-  if (narrowView.matches) return setDrawer(open);
-  if (root.classList.contains("side-closed") !== open) return;
-  document.body.classList.add("side-moving");
-  root.classList.toggle("side-closed", !open);
-  if (open) side.redraw();
-  try { localStorage.setItem(SIDEBAR_STORE, open ? "open" : "closed"); } catch { /* 保存できなくても動く */ }
-  frame.syncList();
-  // 押したボタンは消える。居場所を body に落とさず、反対側のボタンへ移す（閉じると P の印、開くと閉じるボタン）
-  const from = document.activeElement;
-  if (!open && $("sidebar").contains(from) && !$("sideRail").contains(from)) $("sideMark").focus();
-  else if (open && (from === $("sideMark") || from?.matches?.(".side-opener"))) $("closeSidebar").focus();
-  // 動き終わったら動きを外し、会話の幅が変わった分だけプレビューの幅と枝のグラフを測り直す。--dur（240ms）より少し待つ
-  clearTimeout(sidebarMoving);
-  sidebarMoving = setTimeout(() => { document.body.classList.remove("side-moving"); filePreview.layout(); relayoutBranches(); }, motionDuration(240) + 40);
-}
-
-function initSidebar() {
-  drawerSwipe = setupDrawerSwipe({ sidebar: $("sidebar"), veil: $("sideVeil"), narrowView, isOpen: drawerOpen, setDrawer });
-  $("openSidebar").onclick = () => setSidebar(true);
-  $("sideVeil").onclick = () => setDrawer(false);
-  $("railSearch").onclick = () => { setSidebar(true); side.focusSearch(); };
-  $("railRoutines").onclick = () => { setSidebar(true); channelsUi.openRoutines?.(); side.focusKey("c:routines"); };
-  $("sidePlus").onclick = () => openPlusPage();
-  // 引き出しは移動したときだけ閉じる。脇の中で済む操作（見出しの開閉・フィルター・「…」）では閉じない。
-  // 押して閉じるのは会話の行（開いている会話の行は会話へ戻る）と設定。メニューから開く・新しく始めるときは select / startNew が、
-  // チャンネルの面へ移るとき（チャンネルの名前・＋・スレッドの行・bot）は channels:show が閉じる
-  $("sidebar").addEventListener("click", (e) => {
-    if (!narrowView.matches || !drawerOpen()) return;
-    if (e.target.closest(".row, #authNeed")) setDrawer(false);
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !drawerOpen() || e.defaultPrevented || isComposingKey(e)) return;
-    if (drawerBlockingOverlay(document)) return;
-    setDrawer(false);
-  });
-  // 広い画面へ戻ったら引き出しの印を外す（幕が残らないように）。P・レール・Plus の押し方も画面の幅に合わせる
-  narrowView.addEventListener("change", () => { setDrawer(false, { refocus: false }); side.redraw(); paintMoreEntry(); frame.syncList(); });
-  // Ctrl+B（macOS は ⌘B）。入力欄でも太字などの既定の意味は無いので、どこからでも効かせる。
-  // macOS の Ctrl+B は入力欄で「1 文字戻る」なので奪わない
-  const mac = /Mac/.test(navigator.platform);
-  document.addEventListener("keydown", (e) => {
-    if (isComposingKey(e) || e.altKey || e.shiftKey || (mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "b") return;
-    // 作業のダイアログが一番上に開いている間は、その一覧を開け閉めする（脇は動かさない）。ほかのダイアログが上なら何もしない
-    const dialogs = [...document.querySelectorAll("dialog[open]")];
-    if (dialogs.length) {
-      if (dialogs.at(-1) === $("workDialog") && workSide.set(!workSide.folded())) e.preventDefault();
-      return;
-    }
-    e.preventDefault();
-    setSidebar(!frame.listOpen());
-  });
-  // Ctrl+Shift+O（macOS は ⌘⇧O）で新しいチャット。一時チャットの見出しの ＋ と同じく絞り込みを引き継ぐ。脇を閉じていても効く
-  document.addEventListener("keydown", (e) => {
-    if (isComposingKey(e) || e.altKey || !e.shiftKey || (mac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "o") return;
-    if (document.querySelector("dialog[open]") || document.body.classList.contains("settings")) return;
-    e.preventDefault();
-    side.newChat();
-  });
-  // P の印・レール・Plus の丸の押し方と名前（閉じている間だけボタンになる）
-  frame.syncList();
-}
 
 // ---------------------------------------------------------------- 下書き
 // 書きかけの文章と添付をセッションごとに持つ。共有にすると A で書いたものが B から送れてしまう。
@@ -8462,7 +8225,7 @@ const modalPaneTarget = () => {
 const modalWatchId = () => $('workBody').dataset.paneKind === 'task' ? modalPaneTarget() : null;
 const modalPresence = createPresenceReporter({
   send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt, 'modal'),
-  current: modalWatchId, visible: watchingNow, shown: id => shownUpTo.get(id) ?? null });
+  current: modalWatchId, visible: watchingNow, shown: displayed.shownUpTo });
 function syncModalWatch({ force = false } = {}) {
   const want = modalWatchId();
   if (force || want !== modalWatched) {
@@ -8531,12 +8294,27 @@ const workMore = $('workMore');
   watch.observe($('workBody'), { attributes: true, attributeFilter: ['data-session-id', 'data-pane-kind'] });
   watch.observe($('workDialog'), { attributes: true, attributeFilter: ['open'] });
 }
-const viewAddress = createViewAddress({ storage: localStorage, location, onChange: frame.noteNative,
+const explicitFrameRoute = readFrameRoute(location.hash);
+const initialNativeRoute = explicitFrameRoute ?? (location.hash ? null : readLegacyFrameRoute(localStorage));
+const initialNativeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
+let nativeAddress = null;
+let lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
+function noteNativeAddress(view) {
+  nativeAddress = toAddress(view);
+  const channel = toShowDetail(nativeAddress);
+  if (channel && channel.id !== 'home' && channel.id !== 'new') lastChannelAddress = channel;
+  frame.noteNative(nativeAddress);
+}
+const nativeNavigation = createNativeNavigation({
+  navigate: frame.navigate,
+  setTab: (tab, options) => channelsUi.setTab(tab, options),
   openSession: async ({ sessionId, uuid }) => {
-    channelsUi.setTab('chats', { quiet: true });
     await openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null);
+    return state.current ? { sessionId: state.current } : false;
   },
-  openChannels: (detail, postId) => !detail || detail.id === 'home' ? channelsUi.setTab(detail ? 'chats' : 'channels', { quiet: true }) : channelsUi.show(detail, postId) });
+  openChannels: (detail, postId) => channelsUi.show(detail, postId),
+  onDisplayed: noteNativeAddress,
+});
 // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
 const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
@@ -8544,8 +8322,8 @@ const botEnablement = createBotEnablement((op, args) => transport.request('invok
 historyBodies.observe($('channelsView'));
 const channelsUi = setupChannels({
   openTocSheet, createTocRowsPresentation,
-  botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: viewAddress.initialTab,
-  lastBotView: () => viewAddress.lastBot, navigate: (address) => viewAddress.go(address),
+  botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: initialNativeRoute?.area,
+  lastBotView: () => lastChannelAddress, navigate: (address) => nativeNavigation.open(address),
   voice: voiceUi,
   ...channelActions,
   onOpenView: () => { if (narrowView.matches) setDrawer(false); },
@@ -8554,12 +8332,12 @@ const channelsUi = setupChannels({
   openImage: (src, caption, path, origin) => openLightbox(src, caption, path, origin),   // 添付の画像を大きく見る（会話と同じライトボックス）
   traceWaitingDraw: (ev, node) => traceWaitingDraw(ev, node, 'thread'),
   permissionCard: (ev, into) => (ev.kind === 'question' ? questionCard(ev, into) : permissionCard(ev, into)),   // 質問も同じ口（bot の質問）
-  openSession: (id) => viewAddress.go({ sessionId: id }),
+  openSession: (id) => nativeNavigation.open({ sessionId: id }),
   completionPresenceChanged: () => queueMicrotask(() => channelPresence.report()),
   isForeground: watchingNow,
   // 見ている場所が替わった（Channels の面・スレッドの開閉）・Chats の側へ戻った
   noteView: (view) => {
-    viewAddress.note(view);
+    noteNativeAddress(view);
     queueMicrotask(() => channelPresence.report());
     renderSessions();
   },
@@ -8582,7 +8360,7 @@ const channelsUi = setupChannels({
   openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
     : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
   openRoutingConnections: (backend) => openAgentConns(backend),
-  noteChats: () => { viewAddress.note(state.current ? { sessionId: state.current } : { channelId: 'home' }); queueMicrotask(() => channelPresence.report()); renderSessions(); },
+  noteChats: () => { noteNativeAddress(state.current ? { sessionId: state.current } : { channelId: 'home' }); queueMicrotask(() => channelPresence.report()); renderSessions(); },
   // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md「バックグラウンド」「委譲カード」）
   background: {
     watch: (ids) => watchSessions(ids),
@@ -8611,7 +8389,7 @@ const channelsUi = setupChannels({
   showChannelMenu,
   showSidebarMenu: (x, y, items, title, opts) => showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
   renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId), projectTool: historyBodies,
-});
+}, { legacyEvents: false });
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
 const notificationInbox = createNotificationInbox({ store: uiStore,
   invoke: conversationSupport.invoke, openTarget: openFromNotification });
@@ -8858,483 +8636,37 @@ function showChannelMenu({ x, y, alignRight }, items, title, opener, onClose) {
   return showMenu(x, y, items, title, { alignRight, opener, onClose });
 }
 
-function showSidebarMenu(x, y, items, title, opener = document.activeElement, onClose) {
-  return showMenu(x, y, items, title, { opener: () => opener?.isConnected && opener !== document.body ? opener : $('groups'), onClose });
-}
-
-/** クリップボードへ写し、結果を脇の帯に出す（脇の行のメニューの操作）。done / failed は出す文 */
-const copy = (text, done, failed) => {
-  navigator.clipboard?.writeText(String(text ?? ""))
-    .then(() => sideNote(done, { failed: false }))
-    .catch(() => sideNote(failed));
-};
-
-function setStatusOf(sessionId, status) {
-  const s = state.sessions.find((x) => x.id === sessionId);
-  if (s) return changeStatus(s, status);
-  writeSessionMove("setStatus", { sessionId, status, reasonKey: "menu" })
-    .catch((e) => sideNote(t("session.statusFailed", { error: e.message })));
-}
-
-// ---------------------------------------------------------------- グループ（fork のまとまり、§4.1）
-// グループは持ち物ではなく、親子・状態・「人が外した印」から決まる。だから操作は 2 つしかない:
-// 状態を変える（setStatus）と、外した印を付け外しする（setGrouped）。
-// 状態が黙って動く操作なので、どれも脇の下に「元に戻す」を出す。
-
-const rowLabel = (s) => (s.title && s.title !== "(no title)" ? s.title : t("session.untitled"));
-const statusWord = (st) => st || t("session.status.none");
-const pendingRows = new Map();
-const pendingPatches = new Map();
-const pendingStatuses = new Map();
-const pendingStatusRenames = new Map();
-const pendingDeletedRows = new Map();
-
-function pendingAfterDelay(entry, repaint = renderSessions) {
-  const timer = setTimeout(() => { entry.visible = true; repaint(); }, 150);
-  return () => clearTimeout(timer);
-}
-
-/** Keep local changes while an older listSessions response is in flight. */
-function applyPendingPatches(sessions) {
-  return overlaySessions(sessions, pendingPatches, pendingDeletedRows);
-}
-function applyPendingStatuses(statuses) {
-  return statuses.map(s => pendingStatusRenames.has(s.status) ? { ...s, status: pendingStatusRenames.get(s.status) } : s);
-}
-
-function visibleSessionRows() {
-  const patches = moveLanes.patches();
-  return patches.size ? overlaySessions(state.sessions, patches) : state.sessions;
-}
-function writeSessionMove(command, args) {
-  return transport.request(command, args);
-}
-function receiveSessionMove(id, patch) {
-  applySessionListDelta({ rows: [{ id, ...patch }], existingOnly: true });
-  if (patch.status && !state.statuses.some(row => row.status === patch.status)) {
-    state.statuses = [...state.statuses, { status: patch.status }];
-  }
-  scheduleSessionPaint();
-}
-let sessionPaintFrame = 0;
-function scheduleSessionPaint() {
-  if (sessionPaintFrame) return;
-  sessionPaintFrame = requestAnimationFrame(() => { sessionPaintFrame = 0; renderSessions(); });
-}
-const moveLanes = createMoveLanes({
-  createSaveOperation,
-  onChange: () => { syncMoveRows(); scheduleSessionPaint(); },
-  describe: ({ unknown, queued, target }) => unknown ? t('pending.saveUnknown')
-    : queued ? t('pending.movingTo', { status: statusWord(target) }) : t('pending.moving'),
-});
-function syncMoveRows() {
-  // 削除を受理した行は「削除中」の印を保つ（移動の印で上書きしない）
-  for (const [id, entry] of moveLanes.entries) if (!pendingDeletedRows.has(id)) pendingRows.set(id, entry);
-  for (const [id, entry] of pendingRows) if (entry.kind === 'move' && !moveLanes.entries.has(id)) pendingRows.delete(id);
-}
-
-/**
- * 移動を受理する。rows・patches・run は受理の時点で確定したものを渡す（run の中で画面の状態を読み直さない）。
- * coalesceKey が同じで、まだ送っていない移動は、この最新の 1 件へまとまる
- */
-async function sidebarChange({ rows, patches, run, success, retry, coalesceKey }) {
-  rows = [...new Map(currentRows(rows, visibleSessionRows()).map(row => [row.id, row])).values()];
-  if (rows.some(row => pendingDeletedRows.has(row.id))) return;
-  side.showUndo(null);
-  const before = snapOf(rows);
-  const result = await moveLanes.accept({ rows, patches, before: new Map(before.map(b => [b.sessionId, b])), coalesceKey, run });
-  if (result.status === 'superseded') return;
-  const settledRows = !rows.some(row => moveLanes.isActive(row.id));
-  // 全対象の意図が後続の移動に覆われていれば、失敗は札にしない（最新の意図がこの後に保存される）。一部の行だけ覆われるなら、覆われない行の失敗は知らせる
-  const covered = rows.every(row => moveLanes.isActive(row.id));
-  const snapshots = [...result.before.values()];
-  if (result.status === 'done') {
-    // 先行の失敗が一部だけ保存できていたかもしれない行（uncertain）は、戻す先が確かでない。確かでない過去の値を「元に戻す」として書かない
-    if (success && settledRows && !snapshots.some(b => b.uncertain)) side.showUndo(success, () => restore(snapshots));
-    return;
-  }
-  if (!result.error?.commandRejected) {
-    sideNote(t('pending.saveUnknown'));
-    return;
-  }
-  requestAnimationFrame(() => {
-    for (const { id } of rows) document.querySelector(`#groups .row[data-session="${CSS.escape(id)}"]`)?.classList.add('pending-bounce');
-  });
-  const reason = result.error?.message ?? String(result.error);
-  // 再試行は操作の全対象をやり直す。後続の移動に覆われた行まで巻き戻さないよう、再試行の札は全対象が落ち着いたときだけ付ける
-  if (settledRows) side.showUndo(t('pending.failed', { reason }), retry, { retry: true });
-  else if (!covered) sideNote(t('pending.failed', { reason }));
-}
-
-/** 取り消し用に、触る前の状態と所属を覚える */
-const snapOf = (rows) => rows.map((s) => ({ sessionId: s.id, status: s.status ?? "", ungrouped: Boolean(s.ungrouped) }));
-
-/** 覚えた通りに戻す。1 本ずつ戻すので、途中の伝播（根を動かすと中も動く）は起こさない。全部の応答が決着してから結果を返す */
-function restoreServer(before) {
-  return settleAll(before.map(async (b) => {
-    await writeSessionMove("setStatus", { sessionId: b.sessionId, status: b.status, reasonKey: "undo", alone: true });
-    await writeSessionMove("setGrouped", { sessionId: b.sessionId, ungrouped: b.ungrouped });
-  }));
-}
-/** 元に戻す。ほかの移動と同じ列に並べるので、保存中の移動と重ならない */
-function restore(before) {
-  // 受理の時点で一覧に居る行だけを戻す（消えた行へは書かない。表示の対象と保存の対象を同じにする）
-  const rows = before.map(b => state.sessions.find(row => row.id === b.sessionId)).filter(Boolean);
-  const live = before.filter(b => rows.some(row => row.id === b.sessionId));
-  if (!live.length) return;
-  return sidebarChange({ rows, patches: new Map(live.map(b => [b.sessionId, { status: b.status, ungrouped: b.ungrouped }])),
-    run: () => restoreServer(live), retry: () => restore(before) });
-}
-
-/** その行と同じグループに居る行（描画と同じ規則。web/family.mjs） */
-function groupOf(root) {
-  const rows = visibleSessionRows();
-  const fam = familiesOf(rows, rows).find((f) => f.root.id === root.id);
-  return fam ? [fam.root, ...fam.kin] : [root];
-}
-
-/**
- * 行の状態を変える。グループの根なら、まとまりごと移る（サーバが根の移動として広げる）。
- * 中の行なら、その 1 本だけが出る。どちらも脇の下に「元に戻す」を出す
- */
-function changeStatus(s, status) {
-  const rows = visibleSessionRows();
-  const families = familiesOf(rows, rows);
-  const fam = families.find((f) => f.kin.length && f.root.id === s.id);
-  if (fam) return moveGroup(s, status);
-  const wasIn = families.some((f) => f.kin.some((k) => k.id === s.id));
-  return sidebarChange({ rows: [s], patches: new Map([[s.id, { status }]]),
-    run: () => writeSessionMove("setStatus", { sessionId: s.id, status, reasonKey: "manual", alone: true }),
-    success: wasIn ? t("session.undo.statusLeft", { title: rowLabel(s), status: statusWord(status) }) : t("session.undo.status", { title: rowLabel(s), status: statusWord(status) }),
-    retry: () => changeStatus(s, status), coalesceKey: `status:${s.id}` });
-}
-
-/** グループごと別の状態へ。中の会話も一緒に動く（サーバが根の移動として広げる） */
-function moveGroup(root, status) {
-  const rows = groupOf(root);
-  return sidebarChange({ rows, patches: new Map(rows.map(s => [s.id, { status }])),
-    run: async () => {
-      await writeSessionMove("setStatus", { sessionId: root.id, status, reasonKey: "groupMove", alone: true });
-      await settleAll(rows.filter(row => row.id !== root.id).map(row => writeSessionMove("setStatus", { sessionId: row.id, status, reasonKey: "groupMove", alone: true })));
-    },
-    success: t("session.undo.groupMoved", { title: rowLabel(root), status: statusWord(status), count: rows.length }),
-    retry: () => moveGroup(root, status), coalesceKey: `status:${root.id}` });
-}
-
-/** グループから外す / 戻す。外すだけなら状態は動かさない */
-function setGrouped(s, ungrouped) {
-  return sidebarChange({ rows: [s], patches: new Map([[s.id, { ungrouped }]]),
-    run: () => writeSessionMove("setGrouped", { sessionId: s.id, ungrouped }),
-    success: ungrouped ? t("session.undo.left", { title: rowLabel(s) }) : t("session.undo.rejoined", { title: rowLabel(s) }),
-    retry: () => setGrouped(s, ungrouped), coalesceKey: `grouped:${s.id}` });
-}
-
-/** そのグループへ入れる。状態を根に合わせるところまでが 1 つの操作 */
-function joinGroup(s, root) {
-  s = state.sessions.find(row => row.id === s.id) ?? s;
-  root = state.sessions.find(row => row.id === root.id) ?? root;
-  const rows = groupOf(s);
-  const status = root.status ?? '';
-  return sidebarChange({ rows, patches: new Map(rows.map(row => [row.id, { status, ungrouped: false }])),
-    run: async () => {
-      await writeSessionMove("setGrouped", { sessionId: s.id, ungrouped: false });
-      await settleAll(rows.map(row => writeSessionMove("setStatus", { sessionId: row.id, status, reasonKey: row.id === s.id ? "joinGroup" : "groupMove", alone: true })));
-    },
-    success: t("session.undo.joined", { title: rowLabel(s), group: rowLabel(root), status: statusWord(status) }),
-    retry: () => joinGroup(s, root), coalesceKey: `join:${s.id}` });
-}
-
-/** グループを解除する。中の会話は独立した行になり、状態はそのまま */
-function ungroupFamily(root, members) {
-  return sidebarChange({ rows: members, patches: new Map(members.map(m => [m.id, { ungrouped: true }])),
-    run: () => settleAll(members.map(m => writeSessionMove("setGrouped", { sessionId: m.id, ungrouped: true }))),
-    success: t("session.undo.ungrouped", { title: rowLabel(root), count: members.length }),
-    retry: () => ungroupFamily(root, members), coalesceKey: `ungroup:${root.id}` });
-}
-
-/** 散らばっている枝をまとめてグループにする。状態は根に揃える */
-function gatherKin(root, loose) {
-  root = state.sessions.find(row => row.id === root.id) ?? root;
-  loose = loose.map(m => state.sessions.find(row => row.id === m.id) ?? m);
-  const rows = [root, ...loose];
-  const status = root.status ?? '';
-  const different = new Set(rows.filter(m => (m.status ?? null) !== (root.status ?? null)).map(m => m.id));
-  return sidebarChange({ rows, patches: new Map(rows.map(m => [m.id, { ungrouped: false, status }])),
-    run: () => settleAll(rows.map(async (m) => {
-    await writeSessionMove("setGrouped", { sessionId: m.id, ungrouped: false });
-    if (different.has(m.id)) {
-      await writeSessionMove("setStatus", { sessionId: m.id, status, reasonKey: "mergeBranches", alone: true });
-    }
-  })), success: t("session.undo.gathered", { title: rowLabel(root), count: loose.length, status: statusWord(status) }),
-    retry: () => gatherKin(root, loose), coalesceKey: `gather:${root.id}` });
-}
-
-/** その行の系譜（fork でつながった会話。グループに入っているかどうかは見ない） */
-function kinOf(s) {
-  const byId = new Map(state.sessions.map((r) => [r.id, r]));
-  const rootOf = (r) => {
-    let cur = r;
-    const seen = new Set([r.id]);
-    for (let i = 0; i < 64; i++) {
-      const p = cur.parent?.sessionId;
-      if (!p || seen.has(p) || !byId.has(p)) break;
-      seen.add(p);
-      cur = byId.get(p);
-    }
-    return cur;
-  };
-  const root = rootOf(s);
-  return { root, all: state.sessions.filter((r) => rootOf(r).id === root.id) };
-}
-
-/** 行の右クリックに出すグループの項目。当てはまらないときは何も出さない */
-function groupItems(s) {
-  const fams = familiesOf(state.sessions, state.sessions);
-  const mine = fams.find((f) => f.kin.length && (f.root.id === s.id || f.kin.some((k) => k.id === s.id)));
-  if (mine && mine.root.id === s.id) {
-    const members = [mine.root, ...mine.kin];
-    return [{ label: t("session.menu.ungroup"), hint: t("session.menu.count", { count: members.length }), onClick: () => ungroupFamily(mine.root, members) }];
-  }
-  if (mine) return [{ label: t("session.menu.leaveGroup"), hint: t("session.menu.keepStatus"), onClick: () => setGrouped(s, true) }];
-  // 外に居る行。入れる先（同じ系譜にできているグループ）があれば入れる、無ければ枝をまとめる
-  const { root, all } = kinOf(s);
-  if (all.length < 2) return [];
-  const host = fams.find((f) => f.kin.length && all.some((r) => r.id === f.root.id));
-  if (host) return [{ label: t("session.menu.joinGroup", { title: rowLabel(host.root) }), hint: t("session.menu.joinStatus", { status: statusWord(host.root.status) }),
-    onClick: () => joinGroup(s, host.root) }];
-  const loose = all.filter((r) => r.id !== root.id);
-  return [{ label: t("session.menu.gather"), hint: t("session.menu.count", { count: loose.length }), onClick: () => gatherKin(root, loose) }];
-}
-
-/** 親の会話の操作に、グループごとの状態変更を加える。 */
-function familyMenu(root, members, x, y) {
-  const count = members.length;
-  const ungroup = t("session.menu.ungroup");
-  rowMenu(root, x, y, [
-    // 絞り込みで元の親が隠れた場合も、表示中のまとまりを解除できる。
-    ...(groupItems(root).some(item => item.label === ungroup) ? [] : [
-      { label: ungroup, hint: t("session.menu.count", { count }), onClick: () => ungroupFamily(root, members) },
-    ]),
-    { label: t("session.menu.groupStatus"), hint: statusWord(root.status), sub: () => [
-      { input: { placeholder: t("session.menu.newStatus"), onCommit: (v) => moveGroup(root, v) } },
-      ...side.statusChoices().map((k) => ({ label: k, hint: t("session.menu.count", { count }), checked: k === root.status, onClick: () => moveGroup(root, k) })),
-      { sep: true },
-      { label: t("session.menu.clearStatus"), onClick: () => moveGroup(root, "") },
-    ] },
-  ]);
-}
-
-/** 会話を消す。未送信は deleteUnsentSession、送った会話は deleteSession（sessions.delete。ADR 0147） */
-async function deleteSessionRow(s, command = 'deleteUnsentSession') {
-  const pending = { kind: 'delete', text: t('pending.deleting'), visible: false };
-  pendingRows.set(s.id, pending);
-  pendingDeletedRows.set(s.id, s);
-  renderSessions();
-  const cancel = pendingAfterDelay(pending);
-  try {
-    // 受理済みの移動（待っているものも含む）の保存が決着してから消す（削除済みの会話へ移動の保存が走らない）。
-    // 削除を受理した後の新しい移動は sidebarChange が受けない
-    await moveLanes.idle(s.id);
-    await sidebarActions.deleteSession(s.id, command);
-    state.drafts.delete(s.id);
+const sidebarWrites = createSidebarWrites({
+  actions: sidebarActions, createSaveOperation, sessions: () => state.sessions, statuses: () => state.statuses,
+  patch: applySessionListDelta, publishStatuses: statuses => { state.statuses = statuses; },
+  refresh: () => refresh(), paint: renderSessions, showUndo: (...args) => side.showUndo(...args), notice: sideNote, t,
+  clearDraft(id) {
+    state.drafts.delete(id);
     try { localStorage.setItem(DRAFT_STORE, JSON.stringify([...state.drafts])); } catch {}
-    const row = document.querySelector(`[data-session="${CSS.escape(s.id)}"]`);
-    if (row) { row.style.height = `${row.offsetHeight}px`; row.getBoundingClientRect(); row.classList.add('pending-gone'); await new Promise(resolve => setTimeout(resolve, 240)); }
-    pendingRows.delete(s.id); pendingDeletedRows.delete(s.id);
-    applySessionListDelta({ removed: [s.id] });
-    renderSessions();
-    await refresh().catch(() => {});
-  } catch (e) {
-    pendingRows.delete(s.id); pendingDeletedRows.delete(s.id);
-    await refresh().catch(() => {});
-    renderSessions();
-    document.querySelector(`[data-session="${CSS.escape(s.id)}"]`)?.classList.add('pending-bounce');
-    side.showUndo(t('pending.failed', { reason: e.message }), () => deleteSessionRow(s, command), { retry: true });
-  } finally { cancel(); }
-}
-
-/**
- * 会話の操作のメニュー（脇の行の右クリック・「…」、701px以上のタイトル行の「…」）。lead は先頭への追加項目。
- */
-function rowMenu(s, x, y, lead = []) {
-  let vocab = null, efforts = null, conns = null;
-  let waitingVisible = false;
-  const known = side.statusChoices();   // 脇の見出しと同じ候補（web/side.mjs の statusChoices）
-  const parentId = s.parent?.sessionId;
-  const parent = parentId ? state.sessions.find(row => row.id === parentId) : null;
-  // 枝の行き来。親があるか子がある行だけ。家族は開いている間に取り寄せる（メニューは同期で組む）
-  const hasKin = Boolean(parentId) || state.sessions.some((z) => z.parent?.sessionId === s.id);
-  let kin = null;
-  if (hasKin) sidebarActions.lineage(s.id).then((r) => { kin = r; }).catch(() => {});
-  const kinItems = () => !kin ? [{ label: t("session.menu.loading") }]
-    : kin.sessions.map((r) => ({ label: r.title && r.title !== "(no title)" ? r.title : t("session.untitled"),
-        hint: r.id === s.id ? t("session.menu.thisRow") : r.parent?.sessionId ? t("session.menu.branch") : t("session.menu.root"), checked: r.id === state.current, onClick: () => openConversation(r.id) }));
-  const paint = () => {
-  const mode = vocab ? selectedMode(s, s.nextSettings?.backend ?? s.backend, vocab.modes) : '';
-  const items = [
-    ...lead, ...(lead.length ? [{ sep: true }] : []),
-    // 頭の「…」（開いている会話。先頭に「開く」の見出しを足したとき）では、同じ語の「開く」（この会話を開く）を出さない
-    ...(lead.length && s.id === state.current ? [] : [{ label: t("session.menu.open"), onClick: () => openConversation(s.id) }]),
-    ...(parentId ? [{ label: t("session.menu.openParent"), hint: parent ? rowLabel(parent).slice(0, 20) : "", onClick: () => openConversation(parentId) }] : []),
-    ...(hasKin ? [{ label: t("session.menu.branches"), sub: kinItems }] : []),
-    { label: t("session.menu.rename"), sub: () => [
-      { input: { placeholder: t("session.menu.newTitle"), value: s.title === "(no title)" ? "" : s.title,
-        onCommit: (v) => commitTitle(s.id, v, "menu") } },
-    ] },
-    { label: t('compaction.compact'), disabled: !capsOf(s.nextSettings?.backend ?? s.backend).compact,
-      note: !capsOf(s.nextSettings?.backend ?? s.backend).compact ? t('compaction.agentManaged', { agent: labelOf(s.nextSettings?.backend ?? s.backend) }) : '',
-      onClick: () => sidebarActions.compact(s.id).catch(error => showRowCompactionError(s, error)) },
-    ...(!capsOf(s.nextSettings?.backend ?? s.backend).compact ? [] : [{ label: t('compaction.disableConversation'), checked: Boolean(s.autoCompactionOff),
-      onClick: () => sidebarActions.setAutoCompaction(s.id, !s.autoCompactionOff)
-        .then(({ off }) => { applySessionListDelta({ rows: [{ id: s.id, autoCompactionOff: off }], existingOnly: true }); renderSessions(); }).catch(error => showRowCompactionError(s, error, true)) }]),
-    { label: t("session.menu.changeStatus"), hint: s.status ?? t("session.status.none"), sub: () => [
-      { input: { placeholder: t("session.menu.newStatus"), onCommit: (v) => setStatusOf(s.id, v) } },
-      ...known.map((k) => ({ label: k, checked: k === s.status, onClick: () => setStatusOf(s.id, k) })),
-      { sep: true },
-      { label: t("session.menu.clearStatus"), onClick: () => setStatusOf(s.id, "") },
-    ] },
-    // 会話の設定を誰がいつ変えたか（AI が変えた状態・タイトルもここで辿れる。会話の中には行を出さない。ADR 0067）
-    { label: t("changeLog.menu"), onClick: () => showChangeLog(s) },
-    ...(capsOf(s.backend).fork === false ? [] : [{ label: t("session.menu.forkTail"), disabled: Boolean(s.deletedBot), onClick: () => forkTail(s.id) }]),
-    ...groupItems(s),
-    { sep: true },
-    { label: t("session.menu.mode"), pending: !vocab && waitingVisible, hint: vocab?.modes[mode]?.label ?? mode, sub: () =>
-      Object.entries(vocab?.modes ?? {}).map(([id, m]) => ({
-        label: m.label, hint: m.note, checked: id === mode,
-        onClick: () => (s.nextSettings?.backend && s.nextSettings.backend !== s.backend
-          ? sidebarActions.setTurnSettings(s.id, { backend: s.nextSettings.backend, mode: id, rememberMode: true })
-          : sidebarActions.setMode(s.id, id))
-          .then(refresh).catch((e) => sideNote(t("session.menu.modeFailed", { error: e.message }))),
-      })) },
-    // 名前は版付き（入力欄のチップと同じ）。「既定に従う」には実際に当たるモデルを添える。隠した別名は選んでいるときだけ。
-    // 段違いを系統にまとめた一覧（antigravity）は系統ごとに 1 行（composer-labels.mjs の modelRowIds）
-    { label: t("session.menu.model"), pending: !vocab && waitingVisible, hint: vocab ? (endpointOf(s) && (s.nextSettings?.model ?? s.model) ? compatModelText(s.nextSettings?.model ?? s.model) : resolvedModel(vocab.models, s.nextSettings?.model ?? s.model ?? "").label) : '', sub: () =>
-      Object.entries(vocab?.models ?? {}).filter(([id]) => id === "" || modelRowIds(vocab.models, s.nextSettings?.model ?? s.model ?? "").includes(id)).map(([id, m]) => ({
-        label: id === "" && m.resolvesTo ? `${m.label}（${vocab?.models[m.resolvesTo]?.label ?? m.resolvesTo}）` : m.label,
-        hint: m.note, checked: id === (s.nextSettings?.model ?? s.model ?? ""),
-        onClick: () => sidebarActions.setTurnSettings(s.id, { backend: s.nextSettings?.backend ?? s.backend, model: id, rememberModel: true })
-          .then(refresh).catch((e) => sideNote(t("session.menu.modelFailed", { error: e.message }))),
-      })) },
-    ...(conns ?? (capsOf(s.nextSettings?.backend ?? s.backend).compatEndpoints || capsOf(s.nextSettings?.backend ?? s.backend).accounts ? [{ label: t('session.menu.endpoint'), pending: waitingVisible, sub: () => [] }] : [])),
-    { sep: true },
-    { label: t("session.menu.effort"), pending: !efforts && waitingVisible, hint: efforts ? ((s.nextSettings?.effort ?? s.effort) || efforts[""]?.resolvesTo || t("chat.model.default")) : '', sub: () =>
-      Object.entries(efforts ?? {}).map(([effort, m]) => ({
-        label: effort === "" && m.resolvesTo ? `${m.label}（${m.resolvesTo}）` : m.label,
-        hint: m.note, checked: effort === (s.nextSettings?.effort ?? s.effort ?? ""),
-        onClick: () => sidebarActions.setTurnSettings(s.id, { effort, rememberEffort: true })
-          .then(refresh).catch(e => sideNote(t("session.menu.effortFailed", { error: e.message }))),
-      })) },
-    // サイドバーの全操作メニューにも git の入口を残す。
-    ...(s.id === state.current && narrowView.matches && !phoneView.matches && state.git.data ? [{ label: t('git.entry'), hint: branchLabel(state.git.data), onClick: () => gitPanel?.open($('sessionMore')) }] : []),
-    { label: t("session.menu.copyCwd"), hint: s.cwd ?? "", onClick: () => copy(s.cwd, t("session.menu.cwdCopied"), t("session.menu.cwdCopyFailed")) },
-    { label: t("session.menu.copyId"), onClick: () => copy(s.id, t("session.menu.idCopied"), t("session.menu.idCopyFailed")) },
-    ...(s.unsent ? [{ label: t("session.menu.deleteUnsent"), sub: () => [
-      { label: t("session.menu.deleteWithDraft"), onClick: () => deleteSessionRow(s) },
-    ] }] : [{ label: t("session.menu.delete"), onClick: () => confirmDeleteSession(s, x, y) }]),
-  ];
-  return items;
-  };
-  const title = s.title && s.title !== "(no title)" ? s.title : t("session.untitled");
-  const update = showSidebarMenu(x, y, paint(), title);
-  const repaint = () => update(paint(), title);
-  setTimeout(() => { waitingVisible = true; repaint(); }, 150);
-  const bid = s.nextSettings?.backend ?? s.backend;
-  (async () => { try { vocab = await loadVocab(bid, s.nextSettings?.account ?? s.claudeAccount ?? '', s.nextSettings?.cwd || s.cwd || ''); } catch { vocab = { modes: {}, models: {} }; } repaint(); })();
-  effortsLoader.load({ backend: bid, account: s.nextSettings?.account ?? s.claudeAccount ?? '', endpoint: endpointOf(s),
-    model: s.nextSettings?.model ?? s.model ?? "", cwd: s.nextSettings?.cwd || s.cwd || '' })
-    .then(value => { efforts = value; repaint(); }).catch(() => { efforts = {}; repaint(); });
-  rowConnItems(s).then(value => { conns = value; repaint(); });
-}
-
-/** 脇の会話の行の「変更の記録」。会話の記録の history を、時刻・誰が・前 → 後・理由で並べる面を開く */
-async function showChangeLog(s) {
-  const opener = document.querySelector(`[data-session="${CSS.escape(s.id)}"]`);
-  try {
-    const { changes } = await sidebarActions.changes(s.id);
-    openChangeLog({ title: rowLabel(s), rows: changeRows(changes), opener, formatDate: fmt.dateTime, labels: {
-      heading: t('changeLog.title'), close: t('changeLog.close'), closeHint: t('dialog.closeWithEscape'), empty: t('changeLog.empty'),
-    } });
-  } catch (e) { sideNote(t("changeLog.failed", { error: e.message })); }
-}
-
-/** 「新しいグループを作る…」。その場に名前の欄が出て、Enter で作る。空のままでも一覧に残る（statuses.json） */
-function newGroupItem() {
-  return { label: t("session.menu.newStatusEllipsis"), sub: () => [
-    { input: { placeholder: t("session.menu.statusName"), onCommit: (v) =>
-      sidebarActions.createStatus(v).then(refresh)
-        .catch((e) => sideNote(t("session.menu.createStatusFailed", { error: e.message }))) } },
-  ] };
-}
-
-async function changeStatusName(from, to) {
-  const next = to.trim();
-  if (!from || next === from || pendingStatuses.has(from) || pendingStatuses.has(next)) return;
-  const rows = state.sessions.filter(s => s.status === from);
-  const deleting = !next;
-  const key = next || from;
-  const pending = { from, to: next, done: 0, total: rows.length, visible: false,
-    text: t(deleting ? 'pending.deletingProgress' : 'pending.movingProgress', { done: 0, total: rows.length }) };
-  pendingStatuses.set(key, pending);
-  if (!deleting) {
-    pendingStatusRenames.set(from, next);
-    state.statuses = applyPendingStatuses(state.statuses);
-    for (const row of rows) { row.status = next; pendingPatches.set(row.id, { status: next }); }
-  }
-  renderSessions();
-  const cancel = pendingAfterDelay(pending);
-  try {
-    await sidebarActions.renameStatus(from, next);
-    if (deleting) {
-      for (const row of rows) row.status = '';
-      state.statuses = state.statuses.filter(s => s.status !== from);
-    }
-    await refresh().catch(() => {});
-    pendingStatuses.delete(key); pendingStatusRenames.delete(from);
-    for (const row of rows) pendingPatches.delete(row.id);
-    renderSessions();
-    if (deleting) side.showUndo(t('pending.deletedStatus', { status: from }));
-  } catch (e) {
-    pendingStatuses.delete(key); pendingStatusRenames.delete(from);
-    for (const row of rows) pendingPatches.delete(row.id);
-    await refresh().catch(() => {});
-    renderSessions();
-    side.showUndo(t('pending.failed', { reason: e.message }), () => changeStatusName(from, next), { retry: true });
-  } finally { cancel(); }
-}
-
-/** 送った会話を消す前の確かめ。戻せないことと、エージェント側の会話の記録は残ることを書く（ADR 0147） */
-function confirmDeleteSession(s, x, y) {
-  const title = s.title && s.title !== "(no title)" ? s.title : t("session.untitled");
-  showSidebarMenu(x, y, [
-    { label: t('pending.cancel'), onClick: () => {} },
-    { label: t('session.menu.deleteConfirm'), onClick: () => deleteSessionRow(s, 'deleteSession') },
-  ], { text: t('pending.deleteSessionConfirm', { title }), wrap: true });
-}
-
-function confirmDeleteStatus(st, count, x, y) {
-  showSidebarMenu(x, y, [
-    { label: t('pending.cancel'), onClick: () => {} },
-    { label: t('session.menu.deleteStatus'), onClick: () => changeStatusName(st, '') },
-  ], { text: t('pending.deleteStatusConfirm', { status: st, count, destination: t('session.status.none') }), wrap: true });
-}
-
-function groupMenu(st, x, y) {
-  if (st == null) return showSidebarMenu(x, y, [newGroupItem()], t("session.status.none"));
-  const n = state.sessions.filter((s) => s.status === st).length;
-  showSidebarMenu(x, y, [
-    // 見出しの ＋ と同じ。キーボード（Shift+F10）からも届くように
-    { label: t("sidebar.group.newSession"), onClick: () => side.newIn(st) },
-    { label: t("session.menu.changeIcon"), hint: state.statuses.find((s) => s.status === st)?.icon ?? "", onClick: () => side.pickIcon(st) },
-    { label: t("session.menu.renameStatus"), sub: () => [
-      { input: { placeholder: t("session.menu.newName"), value: st, onCommit: (v) =>
-        changeStatusName(st, v) } },
-    ] },
-    newGroupItem(),
-    { sep: true },
-    { label: t("session.menu.deleteStatus"), hint: n ? t("session.menu.deleteStatusHint", { count: n }) : t("session.menu.empty"),
-      onClick: () => confirmDeleteStatus(st, n, x, y) },
-  ], st);
-}
+  },
+  async animateDelete(id) {
+    const row = document.querySelector(`[data-session="${CSS.escape(id)}"]`);
+    if (!row) return;
+    row.style.height = `${row.offsetHeight}px`;
+    row.getBoundingClientRect();
+    row.classList.add('pending-gone');
+    await new Promise(resolve => setTimeout(resolve, 240));
+  },
+  bounce(ids) {
+    for (const id of ids) document.querySelector(`#groups .row[data-session="${CSS.escape(id)}"]`)?.classList.add('pending-bounce');
+  },
+});
+const { pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove, schedulePaint: scheduleSessionPaint,
+  setGrouped, joinGroup, moveGroup } = sidebarWrites;
+const menus = createSidebarMenus({
+  side, writes: sidebarWrites, sidebarActions, sessions: () => state.sessions, statuses: () => sidebarWrites.visibleStatuses(),
+  currentId: () => state.current, showGitEntry: () => narrowView.matches && !phoneView.matches,
+  gitData: () => state.git.data, openGit: opener => gitPanel?.open(opener),
+  patch: applySessionListDelta, paintSidebar: renderSessions, refresh: () => refresh(), showMenu, sideNote, t,
+  openConversation, commitTitle, capsOf, labelOf, forkTail, showRowCompactionError, selectedMode, endpointOf,
+  loadVocab, effortsLoader, rowConnItems, openChangeLog, formatDate: fmt.dateTime,
+});
+const { showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } = menus;
 
 // ---------------------------------------------------------------- 読み込んだコンテキスト
 // タイトル行の入口と、共通読み込みの会話に残る一行（docs/design-system.md §9）。
@@ -9698,7 +9030,7 @@ function rememberTitle(id, title) {
 }
 function readBootTitle() {
   try {
-    const saved = viewAddress.initialTab === 'chats' ? viewAddress.initialAddress?.sessionId : null;
+    const saved = initialNativeRoute?.area === 'chats' ? initialNativeAddress?.sessionId : null;
     const rec = JSON.parse(localStorage.getItem(BOOT_TITLE_KEY) ?? "null");
     return saved && rec?.id === saved && typeof rec.title === "string" && rec.title ? { id: saved, title: rec.title } : null;
   } catch { return null; }
@@ -9778,132 +9110,56 @@ async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEn
   if (list) renderSessions();
 }
 
-/**
- * 一覧・状態・設定を取り直す。他の会話の出来事（完了・状態・タイトル…）のたびに呼ばれ、続けて来ることが多い。
- * 1 回ごとに一覧（数百 KB）と入力欄の上の設定を往復するので、中継を通るスマホでは重なると操作全体が重くなっていた。
- * 走っている取り直しがあれば、それが終わった後に 1 回だけ取り直す（その間に来た呼び出しは全部その 1 回を待つ）。
- * 走っている分は呼ばれる前に始まったので、それだけを待つと、呼んだ側が直前にした変更（fork など）が載らない
- */
-let refreshRun = null, refreshAgain = null, refreshSnapshotReady = false;
-let scheduledRefresh = null;
-function scheduleRefresh() {
-  if (scheduledRefresh) return scheduledRefresh;
-  scheduledRefresh = new Promise((resolve, reject) => {
-    setTimeout(() => {
-      scheduledRefresh = null;
-      refresh().then(resolve, reject);
-    }, 400);
-  });
-  return scheduledRefresh;
-}
-function refresh({ sharePending = false, listedOnly = false } = {}) {
-  const run = startRefresh(sharePending);
-  if (!listedOnly) return run;
-  run.catch(() => {});   // 一覧だけを待つ呼び手は通信の失敗を受けない。
-  return run.listed;
-}
-/**
- * refresh の本体。返す約束には、一覧・状態を載せ終えた時点の約束（listed）が付く。
- * listed は失敗しても拒否せず終える（呼び手は一覧が古いままでも先へ進む）。
- */
-function startRefresh(sharePending) {
-  // 起動時の重複だけは未受信の写しを共有する。出来事や自分の操作後は新しい写しを取り直す。
-  if (!refreshRun) {
-    let listed, run;
-    const listedPromise = new Promise((resolve) => { listed = resolve; });
-    const doneListing = () => { listed(); if (refreshRun === run) { refreshRun = null; refreshSnapshotReady = false; } };
-    run = runRefresh(doneListing).finally(doneListing);
-    run.listed = listedPromise;
-    return refreshRun = run;
-  }
-  if (sharePending && !refreshSnapshotReady) return refreshRun;
-  if (!refreshAgain) {
-    let listed;
-    const listedPromise = new Promise((resolve) => { listed = resolve; });
-    const again = refreshRun.listed.then(() => {
-      refreshAgain = null;
-      const next = startRefresh(false);
-      next.listed.then(listed);
-      return next;
-    });
-    again.listed = listedPromise;
-    refreshAgain = again;
-  }
-  return refreshAgain;
-}
+const sessionList = createSessionListRefresh({
+  actions: sidebarActions,
+  hasBackends: () => state.backends.length > 0,
+  beforeSnapshot: () => ({
+    title: titleSaves.beforeSnapshot(),
+    moves: sidebarWrites.beforeSnapshot(),
+    settings: turnSettings.unknownSnapshot(),
+  }),
+  publishRows(sessions, snapshot) {
+    titleSaves.receiveSnapshot(sessions, snapshot.title);
+    sidebarWrites.reconcile(snapshot.moves);
+    turnSettings.reconcile(snapshot.settings);
+    state.sessions = sessions;
+    renameHandoffCards();
+    syncSettingsHold();
+    readCompletions.fromSessions(sessions);
+    const draft = openingDraft;
+    if (draft?.restoreAccess && !draft.editable && state.current === draft.id && state.loadingSession === draft.id
+        && composerWait.mode === 'access' && canEditDraft(sessions.find(row => row.id === draft.id))
+        && !childRoute(draft.id, sessions)) {
+      draft.editable = true;
+      $("prompt").disabled = false;
+      composerWait.idle();
+    }
+    listLoaded.sessions = true;
+    renderSessions();
+    syncTopbar().catch(() => {});
+  },
+  publishStatuses(statuses) {
+    state.statuses = statuses;
+    renderSessions();
+  },
+  publishPrefs(prefs) {
+    state.prefs = prefs ?? {};
+    paintAutoCompactionSettings();
+    browserSettings.paint();
+    computerSettings.paint();
+    refreshPreviewConfirmation();
+    syncTopbar().catch(() => {});
+  },
+  publishBackends: loadBackends,
+  publishRunning: applyRunning,
+});
+const { refresh, scheduleRefresh } = sessionList;
 
-let refreshVersion = 0;
-let openRecentOnList = null;
-// 一覧は前に受けた写しからの差分で受ける（web/session-list-sync.mjs。ADR 0179）
-const sessionListSync = createSessionListSync();
 function applySessionListDelta(delta) {
-  const next = sessionListSync.patch(delta, state.sessions);
+  const next = sessionList.patch(delta, state.sessions);
   if (next === state.sessions) return false;
   state.sessions = next;
   return true;
-}
-async function listSessions(wait) {
-  const ask = () => cmd("listSessions", sessionListSync.args(), { ...wait, bulk: true }).then((r) => sessionListSync.apply(r));
-  // 差分を組み立てられなければ（写しが崩れた）、全部を頼み直す
-  return ask().catch((e) => (e?.listSync ? ask() : Promise.reject(e)));
-}
-// 取り直しの返事を待つ上限。後の refresh() は走っている分の終わりを待つので、返事が来ないと一覧が二度と更新されず、
-// それを待つ操作（脇の移動の「移動中」など）も止まったままになる
-const REFRESH_REPLY_TIMEOUT_MS = 60_000;
-async function runRefresh(listed) {
-  const version = ++refreshVersion;
-  const titleSnapshot = titleSaves.beforeSnapshot();
-  const listSnapshot = sessionListSync.beginSnapshot();
-  const unknownMoves = moveLanes.unknownIds();
-  const unknownSettings = turnSettings.unknownSnapshot();
-  const wait = { timeoutMs: REFRESH_REPLY_TIMEOUT_MS };
-  // 互いに待たない問い合わせ（エージェントの一覧・走っている作業）も最初に一緒に出す。順に待つと中継を通るスマホでは往復の数だけ遅くなる
-  const [snapshotRows, statuses, prefs, backends, running] = await Promise.all([
-    listSessions(wait).then(sessions => {
-      // 起動時に先に履歴を頼んだ会話は、一覧で書けると分かった時点で入力を解く。
-      const draft = openingDraft;
-      if (draft?.restoreAccess && !draft.editable && state.current === draft.id && state.loadingSession === draft.id
-          && composerWait.mode === 'access' && canEditDraft(sessions.find(row => row.id === draft.id))
-          && !childRoute(draft.id, sessions)) {
-        draft.editable = true;
-        $("prompt").disabled = false;
-        composerWait.idle();
-      }
-      const open = openRecentOnList;
-      openRecentOnList = null;
-      open?.(sessions);
-      return sessions;
-    }),
-    cmd("listStatuses", {}, wait).catch(() => []),
-    cmd("prefs", {}, wait).catch(() => ({})),
-    state.backends.length ? null : cmd("backends").catch(() => []),
-    cmd("running").catch(() => null),
-  ]).finally(listSnapshot.cancel);
-  const sessions = listSnapshot.finish(snapshotRows);
-  refreshSnapshotReady = true;
-  if (version !== refreshVersion) return;
-  titleSaves.receiveSnapshot(sessions, titleSnapshot);
-  moveLanes.reconcile(unknownMoves);
-  turnSettings.reconcile(unknownSettings);
-  syncMoveRows();
-  state.sessions = applyPendingPatches(sessions);
-  renameHandoffCards();
-  syncSettingsHold();
-  readCompletions.fromSessions(sessions);
-  state.statuses = applyPendingStatuses(statuses);
-  state.prefs = prefs ?? {};
-  paintAutoCompactionSettings();
-  browserSettings.paint();
-  computerSettings.paint();
-  refreshPreviewConfirmation();
-  await loadBackends(backends);
-  if (version !== refreshVersion) return;
-  // 走っている作業の印は、最初の一覧を描く前に載せる（描いた後に印が足されて行が変わらないように）
-  if (running) applyRunning(running);
-  listLoaded.sessions = true;
-  renderSessions();
-  listed();
-  syncTopbar().catch(() => {});
 }
 
 // ---------------------------------------------------------------- 履歴と枝（web/branches.mjs）
@@ -10053,7 +9309,7 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
     state.rebuilds = []; state.rebuildPhase = null; state.closedQuestions = [];
     paintContextStrip();
-    if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
+    if (channelsUi.tab !== 'channels') noteNativeAddress({ sessionId: id });
     state.loadingSession = id;
     syncWorkEntry();
     if (fresh) freshSessionId = id;
@@ -10174,7 +9430,7 @@ async function openFromNotification(target) {
   }
   // 端末の承認待ち（ADR 0248）は 設定 › リモート
   if (target?.settings) { openSettingsPage(target.settings); return; }
-  await viewAddress.go(target);
+  await nativeNavigation.open(target);
 }
 // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）
 document.addEventListener('ply-open-settings', e => { if (e.detail?.page) openSettingsPage(e.detail.page); });
@@ -10242,7 +9498,7 @@ function mostRecentSession(sessions = state.sessions) {
 async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   sessionLoads.cancel(state.displayLoad);
   // 開き直し・枝の切り替えは描き終えるまで「表示した」と言わない（静かな読み直しの間は、今の表示が映している位置のまま）
-  if (!quiet) shownUpTo.delete(id);
+  if (!quiet) displayed.clearShown(id);
   const load = sessionLoads.begin(id);
   state.displayLoad = load;
   const draftAtOpen = openingDraft?.id === id ? openingDraft : null;
@@ -10314,7 +9570,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
   paintOutbox();
   if (!empty) refreshOutbox(id).catch(() => {});
-  if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
+  if (channelsUi.tab !== 'channels') noteNativeAddress({ sessionId: id });
   state.awaitingSession = false;
   state.submitting = false;
   mainView.adopt(data);   // 発言・窓の先頭・提示・開いた直後の発言の id は本文の面の持ち物
@@ -10966,8 +10222,8 @@ function onHostMessage(m) {
       else bg.view?.follow?.poke({ urgent: true });
       // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
       const wanted = mobileNotify.takeOpenRequest();
-      const initial = viewAddress.start(wanted);
-      const restore = viewAddress.initialTab === 'channels' ? null : initial ? initial.sessionId : state.current;
+      if (!wanted && initialNativeRoute?.area === 'channels') frame.start();
+      const restore = initialNativeRoute?.area === 'channels' ? null : initialNativeAddress?.sessionId ?? state.current;
       const restored = restore && restoredSession(restore, state.sessions);
       const notification = openGate.checkpoint();
       async function openWanted() {
@@ -10989,14 +10245,14 @@ function onHostMessage(m) {
       opened?.catch(() => {});
       const bootSelection = state.current;
       const ticket = wanted && channelNoticeAddress(wanted) ? null : openGate.checkpoint();
-      openRecentOnList = !opened && !wanted && channelsUi.tab === 'chats' && inMobileShell() ? sessions => {
+      sessionList.onNextList(!opened && !wanted && channelsUi.tab === 'chats' && inMobileShell() ? sessions => {
         if (ticket?.stale() || state.current) return;
         const recent = mostRecentSession(sessions);
         if (recent) {
           opened = select(recent.id, { keepDrawer: true });
           opened.catch(() => {});
         }
-      } : null;
+      } : null);
       loadThreadIndex();
       const listing = refresh({ sharePending: true, listedOnly: true });
       return listing.then(async () => {
@@ -11285,15 +10541,6 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   (inWork ? modalToc : toc).focusSearch();
 });
-// 脇の会話検索へ移る（Ctrl+Shift+F。macOS は ⌘⇧F）。Ctrl+F は会話の中の検索のまま。脇が閉じていれば開く（狭い画面は引き出し）
-document.addEventListener('keydown', event => {
-  if (!isSearchShortcut(event)) return;
-  if (document.body.classList.contains('settings') || document.querySelector('dialog[open]')) return;
-  event.preventDefault();
-  if (narrowView.matches) setDrawer(true);
-  else if (document.documentElement.classList.contains('side-closed')) setSidebar(true);
-  side.focusSearch();
-});
 function openAutoCompactionSettings() { closeMeterPop(); onboarding.open('autoCompaction'); }
 $('contextMeter').onclick = () => {
   const pop = $('contextMeterPop');
@@ -11524,7 +10771,7 @@ memorySettings = setupMemorySettings({
   memoryDirectory: () => ({ sessions: state.sessions }),
   openSource: (target) => {
     onboarding.close();
-    viewAddress.go(target);
+    nativeNavigation.open(target);
   },
   // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
   // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）
@@ -11621,7 +10868,7 @@ window.plyRemote?.onOpenSession?.(id => { if (id) openNotificationTarget(id); })
 // 見ている会話をホストへ知らせる。スマホへの通知を送らない・消すのに使う
 // shownAt（描き終えた履歴の時点）があるときだけ、ホストは通知の一覧を既読にする（ADR 0347 第 3 段）
 const presenceReporter = createPresenceReporter({ send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt),
-  current: () => state.current, visible: watchingNow, shown: id => shownUpTo.get(id) ?? null });
+  current: () => state.current, visible: watchingNow, shown: displayed.shownUpTo });
 const channelPresence = createPresenceReporter({
   send: channelActions.reportPresence,
   current: () => channelNoticeId(channelsUi.completionScope() ?? undefined), visible: watchingNow,
@@ -11653,7 +10900,7 @@ const delegationSettings = setupDelegationSettings({ cmd, routingOperations: cha
 clearThread();
 initTheme();
 initLocale();
-initSidebar();
+sidebarDrawer.start();
 uiStore.setState(({ frame }) => ({ frame: { ...frame, nativeLists: side.frameLists } }));
 frame.startLocal();
 $("prompt").placeholder = promptPlaceholder();

@@ -1,5 +1,5 @@
 {
-  "clientLines": 12131,
+  "clientLines": 10929,
   "counts": {
     "legacy-command web/agent-accounts.mjs invoke": 1,
     "legacy-command web/api-key-ui.mjs invoke": 1,
@@ -31,7 +31,7 @@
     "legacy-command web/client.mjs authLogout": 1,
     "legacy-command web/client.mjs authStatus": 2,
     "legacy-command web/client.mjs authSubmit": 1,
-    "legacy-command web/client.mjs backends": 2,
+    "legacy-command web/client.mjs backends": 1,
     "legacy-command web/client.mjs chatGptConnection": 1,
     "legacy-command web/client.mjs claudeSdkInstall": 1,
     "legacy-command web/client.mjs compactConversation": 1,
@@ -39,16 +39,12 @@
     "legacy-command web/client.mjs hostCapabilities": 1,
     "legacy-command web/client.mjs invoke": 2,
     "legacy-command web/client.mjs listMessages": 1,
-    "legacy-command web/client.mjs listSessions": 1,
-    "legacy-command web/client.mjs listStatuses": 1,
     "legacy-command web/client.mjs loadSession": 4,
     "legacy-command web/client.mjs messageAction": 6,
     "legacy-command web/client.mjs newSession": 1,
     "legacy-command web/client.mjs pageEnv": 1,
-    "legacy-command web/client.mjs prefs": 1,
     "legacy-command web/client.mjs remoteStatus": 2,
     "legacy-command web/client.mjs runShell": 1,
-    "legacy-command web/client.mjs running": 1,
     "legacy-command web/client.mjs saveDraft": 1,
     "legacy-command web/client.mjs sendMessage": 2,
     "legacy-command web/client.mjs setAutoCompaction": 1,
@@ -142,6 +138,6 @@
     "legacy-command web/voice/settings.mjs setApiKey": 1,
     "legacy-command web/voice/settings.mjs setApiKeyUse": 2
   },
-  "callSites": 272,
-  "callFiles": 33
+  "callSites": 208,
+  "callFiles": 29
 }
