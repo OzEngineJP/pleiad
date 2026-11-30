@@ -156,6 +156,7 @@ export default async function(t) {
   {
     const dialog = await fs.readFile(new URL('../../web/ui/conversation-support/WorkDialog.tsx', import.meta.url), 'utf8');
     const client = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
+    const drawer = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
     const css = await fs.readFile(new URL('../../web/style.css', import.meta.url), 'utf8');
     const openTag = /<Button[^>]*id="workOpenList"[^>]*>/.exec(dialog)?.[0] ?? '';
     const closeTag = /<Button[^>]*id="workCloseList"[^>]*>/.exec(dialog)?.[0] ?? '';
@@ -169,6 +170,7 @@ export default async function(t) {
     const ja = JSON.parse(await fs.readFile(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8')).dialog.work;
     t.ok('日本語の名前は「一覧を開く」「一覧を閉じる」「一覧を開く（承認待ちあり）」', ja.openList === '一覧を開く' && ja.closeList === '一覧を閉じる' && ja.openListWaiting === '一覧を開く（承認待ちあり）');
     t.ok('CSS は --rail-w・--dur・--ease-out を使い、動きを減らす設定で動きを切る', /#workDialog\{--rail-w:52px\}/.test(css) && /list-folded \.work-side\{width:var\(--rail-w\)\}/.test(css) && /list-moving \.work-side\{transition:width var\(--dur\) var\(--ease-out\)\}/.test(css) && /prefers-reduced-motion:reduce\)\{\s*\.work-side[^}]*transition:none!important/.test(css));
-    t.ok('Ctrl+B は、いちばん上が作業のダイアログのときはその一覧を動かし、メインの脇へ抜けない', /dialogs\.at\(-1\) === \$\("workDialog"\) && workSide\.set\(!workSide\.folded\(\)\)/.test(client));
+    t.ok('Ctrl+B は、いちばん上が作業のダイアログのときはその一覧を動かし、メインの脇へ抜けない', /dialogs\.at\(-1\) === \$\("workDialog"\) && toggleWorkList\(\)\) e\.preventDefault\(\);\s+return;/.test(drawer)
+      && /toggleWorkList: \(\) => workSide\.set\(!workSide\.folded\(\)\)/.test(client));
   }
 }

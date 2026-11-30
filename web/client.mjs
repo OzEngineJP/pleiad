@@ -78,7 +78,7 @@ import { channelNoticeId, createNativeNavigation, readLegacyBotView, readLegacyF
 import { nativeViewForRoute, readFrameRoute } from './frame-routes.mjs';
 import { childRoute, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
-import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, groupByOwner, visibleRows } from './background-model.mjs';
+import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, createChildSubagentIndex, groupByOwner, visibleRows } from './background-model.mjs';
 import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale, hostRowRunning, HOST_ROW_STALE_MS } from './host-view.mjs';
 import { createHistoryApprovals } from './history-approvals.mjs';
 import { createHistoryApprovalCards } from './history-approval-cards.mjs';
@@ -4542,7 +4542,7 @@ function backgroundHere() {
 const timeOf = (v) => (v ? new Date(v).getTime() || 0 : 0);
 
 /** history は過去のツールカードから findSubagent で引き直した子。 */
-const bg = { scope: null, selected: null, extra: new Map(), history: new Map(), childHistory: new Map(), childNames: new Map(), childFinding: new Set(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10 };
+const bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10 };
 
 /**
  * Past native subagents no longer appear in runningWork; resolve their tool IDs from the loaded history.
@@ -4593,53 +4593,19 @@ function nativeItem(a, extra = {}) {
   };
 }
 
-/** 終わった子の会話のサブエージェント（孫）を一度に読む上限。見つかった分を全部出すが、読み出しは 1 回 */
-const CHILD_SUBS_MAX = 100;
-/** 委譲した子の会話のネイティブのサブエージェント（孫）。走っている分は配信（work.subagents）、終わった分は読み出し済みの分（bg.childHistory） */
-const childNatives = (task) => {
-  if (task.host) return [];
-  const rows = nativeChildren(task.sessionId, state.work.subagents, bg.childHistory.get(task.sessionId)?.rows);
-  // 走っている間に見た題（委譲ツールの description）を、終わって読み出した行にも使う（題が途中で替わらないように）
-  return rows.map((a) => {
-    if (!a.origin) return a;
-    const key = `${a.sessionId}:${a.origin}`;
-    if (state.work.subagents?.includes(a)) { if (a.description) bg.childNames.set(key, a.description); return a; }
-    const name = bg.childNames.get(key);
-    return name ? { ...a, description: name } : a;
-  });
-};
+const childSubagents = createChildSubagentIndex({
+  subagents: conversationSupport.subagents,
+  changed: () => {
+    syncWorkEntry();
+    if ($('workDialog').open) renderBackground();
+  },
+});
 
-/**
- * 終わった委譲の子の会話が生んだサブエージェントを、子の会話ごとに 1 回だけ読む（ターンが終わると配信から外れるため）。
- * 子の履歴のメッセージを読まず、サーバーの sessions.subagents（listSubagents・origin・状態・見出し）だけで済ませる。
- * 読み直すのは、子が次のターンで更新された（updatedAt が変わった）とき・走っている孫が残っていそうなときだけ。
- * 作業ダイアログを開いている間に同時に 4 つまで読む。
- */
 function restoreChildSubagents() {
   if (browserEmbedded || !$('workDialog').open) return;
-  const now = Date.now();
-  const trees = [...plyTasksHere(), ...(bg.scope ? [...bg.scope.sessions()].flatMap(id => taskTree(allTasks(), id)) : [])];
-  for (const { task } of trees) {
-    const id = task.sessionId;
-    if (!id || task.host || TASK_LIVE.has(task.status) || bg.childFinding.has(id)) continue;
-    const held = bg.childHistory.get(id);
-    if (held && held.updatedAt === (task.updatedAt ?? null)
-      && !(held.failed && now - held.at > 30000) && !(held.rows.some(subagentLive) && now - held.at > 15000)) continue;
-    if (bg.childFinding.size >= 4) break;
-    bg.childFinding.add(id);
-    conversationSupport.subagents(id, CHILD_SUBS_MAX).then((r) => {
-      const rows = (r?.subagents ?? []).filter(s => s?.agentId).map(s => ({ id: s.agentId, sessionId: id, backend: task.backend, origin: s.origin ?? null,
-        description: s.description || s.agentId, status: s.status ?? 'completed', startedAt: s.startedAt ?? null, endedAt: s.endedAt ?? null }));
-      bg.childHistory.set(id, { updatedAt: task.updatedAt ?? null, at: Date.now(), rows, failed: false });
-    }).catch(() => {
-      bg.childHistory.set(id, { updatedAt: task.updatedAt ?? null, at: Date.now(), rows: bg.childHistory.get(id)?.rows ?? [], failed: true });
-    }).finally(() => {
-      bg.childFinding.delete(id);
-      syncWorkEntry();
-      if ($('workDialog').open) renderBackground();
-      restoreChildSubagents();
-    });
-  }
+  const roots = new Set(bg.scope?.sessions() ?? []);
+  if (state.current) roots.add(state.current);
+  childSubagents.update([...roots].flatMap(id => taskTree(allTasks(), id).map(({ task }) => task)));
 }
 
 function backgroundItems(scope = null) {
@@ -4673,7 +4639,9 @@ function backgroundItems(scope = null) {
     };
     items.push(item);
     // 委譲した子の会話が生んだネイティブのサブエージェント（孫）も、手元の孫と同じ字下げの行で出す。親の行の「委譲 N」にも数える
-    for (const a of childNatives(task)) {
+    const liveSubagents = state.work.subagents ?? [];
+    const archived = task.host ? [] : childSubagents.rows(task.sessionId, liveSubagents);
+    for (const a of task.host ? [] : nativeChildren(task.sessionId, liveSubagents, archived)) {
       const sub = nativeItem(a, { depth: depth + 1, rootLive, parentSessionId: task.sessionId, ...childNativeEntry(a, live) });
       if (nativeKeys.has(sub.key)) continue;
       nativeKeys.add(sub.key);
@@ -6348,7 +6316,7 @@ async function openFromCard(card, button) {
   finally { button.disabled = false; }
 }
 
-$('workDialog').addEventListener('close', () => { disposeModalChild(); workComposer?.hide(); workSide.end(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; modalToc.reset(); closeModalPane(); delete $('workBody').dataset.paneKind; syncModalWatch(); });
+$('workDialog').addEventListener('close', () => { disposeModalChild(); workComposer?.hide(); workSide.end(); childSubagents.close(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; modalToc.reset(); closeModalPane(); delete $('workBody').dataset.paneKind; syncModalWatch(); });
 
 const { applyTheme, savedTheme, initTheme, watchShellTheme } = createFrameTheme({
   onChange: (theme) => { if (state.hostCaps?.browserUnify) updatePanelEnvironment(theme); },
@@ -6832,6 +6800,7 @@ addEventListener('pagehide', event => {
   if (event.persisted) return;
   resumeStrip.dispose();
   resume.dispose();
+  childSubagents.dispose();
   notificationNavigation.dispose();
   unregisterPlusBrowserSettings?.();
 });
