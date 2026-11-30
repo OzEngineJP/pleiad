@@ -8966,7 +8966,7 @@ const memorySettings = {
   onLogin: (b) => { if (b) { authLogin(b); onboarding.open('setup'); } },
 };
 updatesUi = createUpdateSettings({
-  desktop: window.plyDesktop, remote: Boolean(window.plyRemote),
+  desktop: window.plyDesktop, remote: Boolean(window.plyRemote), releaseInfoUrl: new URL('./release-info.json', import.meta.url),
   open: () => {
     if ($('onboardingDialog').open) $('onboardingDialog').close();
     onboarding.open('updates');

@@ -12,6 +12,7 @@ import { t } from '../../i18n.mjs';
  * @param {{
  * desktop?: { update?: (action: string, value?: string | Preferences) => Promise<State>, onUpdate?: (listen: (state: State) => void) => (() => void) },
  * remote?: boolean,
+ * releaseInfoUrl?: URL | string,
  * open: () => void,
  * lock: (applying: boolean) => void,
  * hasUpdate: (available: boolean) => void,
@@ -19,7 +20,7 @@ import { t } from '../../i18n.mjs';
  * presentNotices: (value: import('../conversation-support/UpdateNotices').UpdateNoticesProps) => void,
  * }} options
  */
-export function createUpdateSettings({ desktop, remote = false, open, lock, hasUpdate, focusSettings, presentNotices }) {
+export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', open, lock, hasUpdate, focusSettings, presentNotices }) {
   const store = createStore(() => ({
     info: /** @type {ReleaseInfo | null} */ (null),
     state: /** @type {State | null} */ (null),
@@ -99,7 +100,7 @@ export function createUpdateSettings({ desktop, remote = false, open, lock, hasU
   const initial = eventVersion;
   void (async () => {
     try {
-      const response = await fetch('./release-info.json', { signal: stopped.signal });
+      const response = await fetch(releaseInfoUrl, { signal: stopped.signal });
       if (!response.ok) throw new Error(t('updates.notesFailed'));
       const info = await response.json();
       if (!disposed) store.setState({ info });
