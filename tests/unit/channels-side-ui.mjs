@@ -89,7 +89,7 @@ export default function (t) {
   const html = read('web/index.html');
   const frame = read('web/ui/frame/AppFrame.tsx'), icons = read('web/ui/frame/icons.tsx');
   t.ok('React のアイコン列に板 1 枚とチャット・bot・ページがあり、新規チャットはこれまでの一覧にある',
-    /id="sideFace"[^>]*role="tablist"/.test(frame) && frame.match(/className="side-face-plate"/g)?.length === 1
+    /<TabList[^>]*id="sideFace"/.test(frame) && frame.match(/className="side-face-plate"/g)?.length === 1
     && /id: 'faceChats'/.test(frame) && /id: 'faceChannels'/.test(frame) && /id: 'pages'/.test(frame)
     && /side-face-chat/.test(icons) && /side-face-bot/.test(icons) && /id="newSession"/.test(html));
   const prevDoc = globalThis.document, prevLoc = globalThis.location, prevStorage = globalThis.localStorage;

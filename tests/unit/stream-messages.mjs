@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { streamMessages } from '../../web/stream-messages.mjs';
 import { renderToolCall, applyToolResult } from '../../web/render.mjs';
+import { createConversationSupportOperations } from '../../web/ui/data/conversation-support.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { cutFunction, readClientAndLiveTurn } from '../lib/cut-source.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
@@ -119,8 +120,12 @@ export default async function (t) {
   const source = readClientAndLiveTurn();
   const body = (name) => cutFunction(source, name);
   const task = body('taskThread');
+  const reads = [];
+  const conversationSupport = createConversationSupportOperations((...args) => reads.push(args));
+  conversationSupport.childTimeline('child');
   t.ok('詳細は live で読み、watch は付けない（メインパネルで見ている会話を書き換えない）',
-    task.includes("cmd('loadSession', { sessionId: item.childId, live: true })") && !task.includes('watch'));
+    task.includes('conversationSupport.childTimeline(item.childId)')
+    && json(reads) === json([['loadSession', { sessionId: 'child', live: true }]]));
   t.ok('詳細は出来事を畳んで保存済みの履歴の後ろに足す',
     task.includes('streamMessages(data.stream?.events') && task.includes('[...(data.messages ?? []), ...live.messages]'));
   t.ok('指示の行は畳んだ発言を含めた一覧へ受け付けた位置で置く（件数ではなく ID で照合）', task.includes('instructions: instructionData.instructions ?? []'));
