@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { CLI_DIR, CLI_SCRIPT, STORE_CLI_ENTRY, addCliToPath, mcpSetup, pathKey, prependPath, stableCli } from '../../core/cli-launcher.mjs';
-import { agentDefinition } from '../../core/backends/antigravity-context.mjs';
+import { relayMcpServers } from '../../core/backends/antigravity-context.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
@@ -113,9 +113,9 @@ export default async function (t) {
     t.ok('Store 版の -e 入口は起動した版のスクリプトを読み、mcp 引数を渡す', run.status === 0 && argv[1] === fakeScript && argv[2] === 'mcp', run.stderr);
   } finally { await fs.rm(fakeInstall, { recursive: true, force: true }); }
   // agy の relay: サーバーが実行場所の pleiad-node.exe（素の Node）で走ると、relay も同じ実行ファイルで、Electron 用の env は付かない
-  const relayNode = String(agentDefinition({ owners: {}, prompt: 'p', cwd: home, home, execPath: 'C:/rt/node/24.21.0-abc/pleiad-node.exe', electron: false }));
+  const relayNode = JSON.stringify(relayMcpServers({ contextEnabled: true, execPath: 'C:/rt/node/24.21.0-abc/pleiad-node.exe', electron: false }));
   t.ok('agy の relay: 実行場所の pleiad-node.exe で走り、ELECTRON_RUN_AS_NODE を付けない', relayNode.includes('pleiad-node.exe') && !relayNode.includes('ELECTRON_RUN_AS_NODE'), relayNode.slice(0, 400));
-  const relayElectron = String(agentDefinition({ owners: {}, prompt: 'p', cwd: home, home, execPath: 'C:/Pleiad/Ply.exe', electron: true }));
+  const relayElectron = JSON.stringify(relayMcpServers({ contextEnabled: true, execPath: 'C:/Pleiad/Ply.exe', electron: true }));
   t.ok('agy の relay: 今のデスクトップ版（Ply.exe）は ELECTRON_RUN_AS_NODE=1 を付ける（変えない）', relayElectron.includes('ELECTRON_RUN_AS_NODE'));
 
   // ---- 起動口と同梱

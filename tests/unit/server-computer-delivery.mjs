@@ -62,8 +62,8 @@ export default async function (t) {
     const listed = await c.runTurn({ backend: 'antigravity', cwd: ROOT, prompt: 'mcp-tools' });
     const recorded = JSON.parse(await fs.readFile(agentFile, 'utf8').catch(() => 'null'));
     // 中継は 1 本に束ねる（--computer・--control・全会話の委譲の橋 --agents・Pleiad のコンテキスト --context を載せ得る）
-    const relay = (recorded?.front?.mcpServers ?? []).find(s => s.args?.includes('--computer'));
-    t.ok('agy: agent.md に ply_computer の中継（--computer。全会話に渡す ply_control の --control と 1 本に束ねる）。接続先とトークンは env だけ', relay?.args?.includes('--computer') && relay?.args?.includes('--control') && /\/mcp\/computer$/.test(recorded?.computerUrl ?? '') && /^Bearer [a-f0-9]{64}$/.test(recorded?.computerAuthorization ?? '')
+    const relay = (recorded?.mcpServers ?? []).find(s => s.args?.includes('--computer'));
+    t.ok('agy: ACP の mcpServers に ply_computer の中継（--computer。全会話に渡す ply_control の --control と 1 本に束ねる）。接続先とトークンは env だけ', relay?.args?.includes('--computer') && relay?.args?.includes('--control') && /\/mcp\/computer$/.test(recorded?.computerUrl ?? '') && /^Bearer [a-f0-9]{64}$/.test(recorded?.computerAuthorization ?? '')
       && !JSON.stringify(recorded?.front ?? {}).includes(recorded?.computerAuthorization ?? '-'), JSON.stringify({ relay, url: recorded?.computerUrl }));
     t.ok('agy: 指示文に共通の文・画像をファイルで見る指示・agy での呼び方', String(recorded?.body ?? '').includes(common) && String(recorded?.body ?? '').includes(agentT('ja', 'computer.pathInstructions')) && String(recorded?.body ?? '').includes(agentT('ja', 'computerDelivery.antigravity')));
     const tools = JSON.parse((await c.cmd('loadSession', { sessionId: listed.sessionId })).messages.findLast(m => m.role === 'assistant')?.text || '[]');

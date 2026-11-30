@@ -41,8 +41,10 @@ export default async function (t) {
     && contextRefusal({ instruction: 'ply', skill: 'native', mcp: 'native' }) === null && contextRefusal({ instruction: 'native', skill: 'native', mcp: 'native' }) === null);
   const partial = agentDefinition({ owners: { instruction: 'ply', skill: 'native', mcp: 'ply' }, prompt: 'P', cwd: 'C:/w', home: 'C:/h' });
   t.ok('Skills がエージェント担当ならネイティブの読み込みを残し、MCP は切る', /\ninheritCustomizations: true\n/.test(partial) && /\ninheritMcp: false\n/.test(partial));
-  const full = agentDefinition({ owners: { instruction: 'ply', skill: 'ply', mcp: 'native' }, prompt: 'P', cwd: 'C:/w', home: 'C:/h', electron: true });
-  t.ok('Skills が Pleiad ならネイティブを切り、MCP がエージェント担当なら残す。Electron では Node として動かす印を付ける', /\ninheritCustomizations: false\n/.test(full) && /\ninheritMcp: true\n/.test(full) && full.includes('"ELECTRON_RUN_AS_NODE":"1"'));
+  const full = agentDefinition({ owners: { instruction: 'ply', skill: 'ply', mcp: 'native' }, prompt: 'P', cwd: 'C:/w', home: 'C:/h' });
+  t.ok('Skills が Pleiad ならネイティブを切り、MCP がエージェント担当なら残す', /\ninheritCustomizations: false\n/.test(full) && /\ninheritMcp: true\n/.test(full));
+  // agent.md の mcpServers は 1 ターン目の preload に間に合わず、サーバー名も空になる（issue #256）。中継は ACP の mcpServers で渡す
+  t.ok('エージェント定義には中継を書かない（mcpServers は空）', /\nmcpServers: \[\]\n/.test(partial) && /\nmcpServers: \[\]\n/.test(full));
   // tools を書かないと agy は書き込み系ツールを 1 つも渡さない（antigravity-context.mjs の TOOLS）
   const tools = JSON.parse(/\ntools: (\[[^\n]*\])\n/.exec(partial)?.[1] ?? 'null');
   t.ok('書き込みとコマンド実行のツールを明示する', Array.isArray(tools) && ['write_to_file', 'replace_file_content', 'run_command', 'view_file'].every(name => tools.includes(name)), JSON.stringify(tools));
@@ -82,6 +84,13 @@ export default async function (t) {
     for (const kind of ['instruction', 'skill', 'mcp']) await client.cmd('setContextSettings', { cwd, place: cwd, kind,
       value: { owner: 'ply', user: kind === 'mcp' ? { sources: [], excludePaths: [] } : null, directory: { sources: ['claude'], excludePaths: [] } } });
 
+    // 新しい会話の 1 ターン目から中継のツールを呼べる（agy は session/new の応答の前に ACP の mcpServers を preload する。issue #256）
+    const opening = await client.runTurn({ prompt: 'mcp-call:fixture / echo', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
+    const openingCall = opening.events.find(e => e.type === 'tool.start');
+    t.ok('制限した会話の 1 ターン目から中継の MCP を ply_context の名前で呼べる', opening.outcome === 'ok' && opening.events.some(e => e.type === 'tool.result' && e.text.includes('echo:AGY_ENV_SECRET'))
+      && openingCall?.input?.ServerName === 'ply_context', JSON.stringify(opening.events.filter(e => e.type === 'tool.start' || e.type === 'tool.result' || e.type === 'text.delta')).slice(0, 400));
+
+    const acpBefore = JSON.parse(await fs.readFile(argsFile, 'utf8')).filter(a => a[0] === 'acp').length;
     const first = await client.runTurn({ prompt: 'agent-body', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     const body = first.events.filter(e => e.type === 'text.delta').map(e => e.text).join('');
     t.ok('指示と Skills の一覧が agy のシステムプロンプト（エージェントの本文）に入る', first.outcome === 'ok' && body.includes('PROJECT-RULE-AGY') && /demo: Demo skill/.test(body), body.slice(0, 400));
@@ -89,11 +98,12 @@ export default async function (t) {
     // 引数の控えには会話の起こし（先頭の引数が acp）のほか、送信の関所・裏の一覧取得（--version・/usage・agy models）も残る
     const allArgs = JSON.parse(await fs.readFile(argsFile, 'utf8'));
     const convArgs = allArgs.filter((a) => a[0] === 'acp');
-    const args = convArgs[0] ?? allArgs[0];
+    const args = convArgs[acpBefore] ?? allArgs[0];
     const home = args[args.lastIndexOf('--add-dir') + 1];
     t.ok('Pleiad の置き場に作ったエージェントを --add-dir と --agent で渡す', agent.found && args.includes('--agent') && args[args.indexOf('--agent') + 1] === 'ply-context'
       && path.relative(path.join(dataDir, 'antigravity', 'context'), home).split(path.sep).length === 1 && args.includes(cwd), JSON.stringify(args));
-    t.ok('ネイティブの Skills と MCP を切り、中継を MCP として持つ', agent.front.inheritCustomizations === false && agent.front.inheritMcp === false && agent.front.mcpServers?.[0]?.serverName === 'ply_context');
+    t.ok('ネイティブの Skills と MCP を切り、中継は agent.md ではなく ACP の mcpServers で渡す', agent.front.inheritCustomizations === false && agent.front.inheritMcp === false
+      && Array.isArray(agent.front.mcpServers) && agent.front.mcpServers.length === 0 && agent.mcpServers?.[0]?.serverName === 'ply_context', JSON.stringify({ front: agent.front.mcpServers, acp: agent.mcpServers }));
     const definition = await fs.readFile(agent.file, 'utf8');
     t.ok('トークンはエージェント定義に書かず、agy の env でだけ渡す', /^Bearer [a-f0-9]{64}$/.test(agent.authorization ?? '') && !definition.includes(agent.authorization.slice(7)) && !definition.includes('AGY_ENV_SECRET'));
 
@@ -111,7 +121,7 @@ export default async function (t) {
     t.ok('Skill の本文を ply_context から読める', skill.events.some(e => e.type === 'tool.result' && e.text.includes('DEMO-SKILL-BODY')), JSON.stringify(skill.events.filter(e => e.type === 'tool.result')).slice(0, 300));
     const pids = JSON.parse(await fs.readFile(pidFile, 'utf8'));
     const latestArgs = JSON.parse(await fs.readFile(argsFile, 'utf8'));
-    const convPids = pids.filter((_, i) => latestArgs[i]?.[0] === 'acp');
+    const convPids = pids.filter((_, i) => latestArgs[i]?.[0] === 'acp').slice(acpBefore);
     // ACP は会話ごとに 1 本。既定の明示もモデルの切り替えで足りるので起こし直さない（新しい会話・別トークンにはならない）
     t.ok('agy は会話のあいだ 1 本のまま（トークンは会話ごと）', convPids.length === 1, JSON.stringify({ pids: pids.length, convPids }));
 
@@ -179,6 +189,10 @@ export default async function (t) {
     client = await open({ ...host, autoAllow: true });
     const left = await fs.readdir(path.join(dataDir, 'antigravity', 'context')).catch(() => []);
     t.ok('持ち主の居ない置き場は次の起動で消える', !left.includes('999999-deadbeef0000') && !left.includes(path.basename(home)), JSON.stringify(left));
+    // サーバーを起こし直した後の最初のターン（新しい agy が session/resume で続ける）でも、中継を preload してから呼べる（issue #256）
+    const resumed = await client.runTurn({ prompt: 'mcp-call:fixture / echo', sessionId, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
+    t.ok('起こし直した agy の最初のターンでも中継の MCP を呼べる', resumed.outcome === 'ok' && resumed.events.some(e => e.type === 'tool.result' && e.text.includes('echo:AGY_ENV_SECRET'))
+      && resumed.events.find(e => e.type === 'tool.start')?.input?.ServerName === 'ply_context', JSON.stringify(resumed.events.filter(e => e.type === 'tool.start' || e.type === 'tool.result' || e.type === 'text.delta')).slice(0, 400));
   } finally {
     client?.close(); await host?.stop(); await cleanupTestHolder(dataDir);
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

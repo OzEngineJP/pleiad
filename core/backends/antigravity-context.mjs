@@ -5,8 +5,12 @@
 //   - `--agent <名前>` はワークスペースの `.agents/agents/<名前>/agent.md` を探す。`--add-dir` で足した
 //     ディレクトリも対象になる。絶対パスは受け付けない（「not found, falling back to default」）
 //     → Pleiad の置き場に作って `--add-dir` で見せる。利用者の作業ツリーにも ~/.gemini にも書かない
-//   - frontmatter の `mcpServers`（リスト）に書いた stdio の MCP は、agy の環境変数を引き継いで起動する
-//     → 接続先とトークンはファイルに書かず、agy を起こす env で渡す（core/agy-context-relay.mjs）
+//   - frontmatter の `mcpServers`（リスト）に書いた stdio の MCP は、agy の環境変数を引き継いで起動する。
+//     ただし agy 1.5.20 では session/new の前に preload されず、最初の session/prompt と競り合って
+//     1 ターン目（と agy を起こし直した直後のターン）のツール宣言から call_mcp_tool が落ちる。
+//     `{ serverName }` で書くと <mcp_servers> のサーバー名も空になる（issue #256。2026-11-30 実測）
+//     → frontmatter の mcpServers は空にし、中継は制限の有無によらず ACP の session/new・resume・load の
+//       mcpServers で渡す（agy はその応答を返す前に preload を終える）。接続先とトークンは env で渡す（core/agy-context-relay.mjs）
 //   - 本文（H1 から）はシステムプロンプトに入る。MCP の initialize の instructions は入らない
 //   - `inheritCustomizations: false` でネイティブの Skills と MCP が消える。`inheritMcp` で MCP だけ切り替えられる
 //   - **`tools` を書かないとエージェントは書き込み系ツールを持たない**（agy 1.2.7、2026-09-20 実測）。
@@ -114,19 +118,10 @@ export function systemPromptAppend({ prompt, cwd, home, locale }) {
 
 /**
  * agent.md の中身。frontmatter の値は JSON で書く（YAML としても読める）。
- * locale は会話の言語（説明・見出し・注意書きはエージェントが読むので、その言語で書く。agent 名前空間）
- * computerEnabled は ply_computer（`--computer`）を足すか（docs/computer-use.md「エージェントへの渡し方」）。
- * browserEnabled は ply_browser（`--browser`）を足すか（docs/inapp-browser.md）。controlEnabled は ply_control（`--control`。ADR 0081）を足すか。
- * 2 つ以上を足すときは 1 本の中継に束ねる（servers）
+ * locale は会話の言語（説明・見出し・注意書きはエージェントが読むので、その言語で書く。agent 名前空間）。
+ * Pleiad の中継（ply_context・ply_agents など）はここに書かず、relayMcpServers を ACP の mcpServers で渡す
  */
-export function agentDefinition({ owners, prompt, cwd, home, locale, contextEnabled = true, computerEnabled = false, browserEnabled = false, controlEnabled = false, agentsEnabled = false, execPath = process.execPath, electron = Boolean(process.versions.electron) }) {
-  // 配布版の Pleiad は Electron。Node として動かす印が無いと、中継ではなく Pleiad 本体が立ち上がる
-  const relay = (serverName, args) => ({ serverName, command: execPath, args, ...(electron ? { env: { ELECTRON_RUN_AS_NODE: '1' } } : {}) });
-  // agy は mcpServers の先頭の 1 本しか起こさない（1.2.14 で実測）ので、2 つ以上を渡すときは 1 本の中継に束ねる（agy-context-relay.mjs）。
-  // 1 つだけなら従来どおりそのサーバー名と旗
-  const kinds = [contextEnabled && 'context', agentsEnabled && 'agents', computerEnabled && 'computer', browserEnabled && 'browser', controlEnabled && 'control'].filter(Boolean);
-  const servers = kinds.length > 1 ? [relay(`ply_${kinds[0]}`, [RELAY, ...kinds.map(kind => `--${kind}`)])]
-    : kinds[0] === 'context' ? [relay('ply_context', [RELAY])] : kinds.length ? [relay(`ply_${kinds[0]}`, [RELAY, `--${kinds[0]}`])] : [];
+export function agentDefinition({ owners, prompt, cwd, home, locale }) {
   const front = [
     `name: ${AGENT_NAME}`,
     `description: ${JSON.stringify(agentT(locale, 'antigravity.description'))}`,
@@ -136,7 +131,8 @@ export function agentDefinition({ owners, prompt, cwd, home, locale, contextEnab
     // Skills を Pleiad が持つならネイティブの Skills（と plugins・subagents）を切る。MCP は別に切り替える
     `inheritCustomizations: ${owners.skill !== 'ply'}`,
     `inheritMcp: ${owners.mcp !== 'ply'}`,
-    `mcpServers: ${JSON.stringify(servers)}`,
+    // 中継はここに書かず ACP の mcpServers で渡す（冒頭の注。書くと 1 ターン目に preload が間に合わない）
+    'mcpServers: []',
     // 書かないと書き込み系ツールが 1 つも渡らない（TOOLS のコメント）
     `tools: ${JSON.stringify(TOOLS)}`,
   ];
@@ -160,7 +156,7 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
   if (context && restricted) {
     const file = path.join(home, '.agents', 'agents', AGENT_NAME, 'agent.md');
     await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    await fs.promises.writeFile(file, agentDefinition({ owners, prompt, cwd, home, locale, contextEnabled: Boolean(url), agentsEnabled: Boolean(agents?.url), computerEnabled: Boolean(computer?.url), browserEnabled: Boolean(browser?.url), controlEnabled: Boolean(control?.url) }), { encoding: 'utf8', mode: 0o600 });
+    await fs.promises.writeFile(file, agentDefinition({ owners, prompt, cwd, home, locale }), { encoding: 'utf8', mode: 0o600 });
   }
   // Hooks を Pleiad がそろえる会話（ADR 0049）: 置き場の .agents/hooks.json に登録（pleiad-<id>、アダプター越し）と、ネイティブの名前ごとの
   // { enabled: false } を書く。agy は --add-dir の .agents/hooks.json も読み、同じ名前の enabled:false はスコープをまたいで止める（実機で確認。2026-09-28）。
@@ -188,8 +184,8 @@ export async function prepareAgent({ owners, prompt, cwd, url, authorization, lo
     home,
     runs,
     env,
-    // 制限しない会話は、中継を session/new の mcpServers に直に渡す（agent.md を経由しない）。制限した会話は agent.md が持つ
-    mcpServers: restricted || !context ? [] : relayMcpServers({ env, contextEnabled: Boolean(url), agentsEnabled: Boolean(agents?.url), computerEnabled: Boolean(computer?.url), browserEnabled: Boolean(browser?.url), controlEnabled: Boolean(control?.url) }),
+    // 中継は制限の有無によらず session/new・resume・load の mcpServers に直に渡す（agent.md には書かない。冒頭の注）
+    mcpServers: !context ? [] : relayMcpServers({ env, contextEnabled: Boolean(url), agentsEnabled: Boolean(agents?.url), computerEnabled: Boolean(computer?.url), browserEnabled: Boolean(browser?.url), controlEnabled: Boolean(control?.url) }),
     cleanup: () => { ownHomes.delete(name); fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }); },
   };
 }
