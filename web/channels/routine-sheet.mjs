@@ -189,6 +189,10 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     kindSeg.append(b);
   }
   const whenBody = el('div', 'rs-when');
+  const whenControls = el('div');
+  const webhookControls = el('div');
+  whenControls.style.display = webhookControls.style.display = 'contents';
+  whenBody.append(whenControls, webhookControls);
   const fWhen = fld('trigger', kindSeg, whenBody);
 
   // 誰が・どこで
@@ -243,13 +247,27 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     return p;
   };
   let choiceOpener = null;
+  let triggerChoice = null;
   const closeChoices = () => {
     if (!choiceOpener) return;
     choiceOpener.setAttribute('aria-expanded', 'false');
     choiceOpener = null;
     surface.choose(null);
+    if (triggerChoice) {
+      triggerChoice = null;
+      paintTrigger();
+    }
   };
-  /** チップ + 面。items() は { key, main, sub?, on, pick } の配列 */
+  const openChoices = (opener, { title, width, items }) => {
+    modePanel.hide(false);
+    choiceOpener = opener;
+    choiceOpener.setAttribute('aria-expanded', 'true');
+    surface.choose({ title, width, opener, onClose: closeChoices,
+      items: items.map(({ avatar, ...item }) => ({ ...item,
+        paintAvatar: avatar ? slot => slot.replaceChildren(botIcon(avatar, 'av xs')) : undefined,
+      })),
+    });
+  };
   const chooser = (chip, { title, width = 300, items, when }) => {
     chip.btn.dataset.title = title;
     chip.btn.setAttribute('aria-label', `${title}: ${chip.label.textContent}`);
@@ -257,15 +275,8 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     chip.btn.setAttribute('aria-expanded', 'false');
     const open = () => {
       if (when && !when()) return;
-      modePanel.hide(false);
       closeChoices();
-      choiceOpener = chip.btn;
-      choiceOpener.setAttribute('aria-expanded', 'true');
-      surface.choose({ title, width, opener: choiceOpener, onClose: closeChoices,
-        items: items().map(({ avatar, ...item }) => ({ ...item,
-          paintAvatar: avatar ? slot => slot.replaceChildren(botIcon(avatar, 'av xs')) : undefined,
-        })),
-      });
+      openChoices(chip.btn, { title, width, items: items() });
     };
     chip.btn.onclick = () => choiceOpener === chip.btn ? closeChoices() : open();
     chip.btn.onkeydown = (event) => {
@@ -331,141 +342,80 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const syncKinds = () => { for (const b of kindSeg.querySelectorAll('button')) { const on = b.dataset.when === D.trigger.kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
 
   // ---- いつ（種類ごとの欄）
-  const timeInput = (value, label, onInput) => {
-    const i = el('input', 'fin rs-time');
-    i.type = 'time';
-    i.value = M.isHHMM(value) ? value : '';
-    i.setAttribute('aria-label', label);
-    i.addEventListener('input', () => onInput(i.value));
-    return i;
-  };
   const row2 = (...nodes) => { const r = el('div', 'row2'); r.append(...nodes); return r; };
-  let nextNote = null;
-  function paintNext() {
-    if (!nextNote) return;
-    const tr = D.trigger;
-    let text = '';
+  function nextText(tr) {
     if (tr.kind === 'cron') {
-      const d = M.describeCron(tr.expr);
-      const nx = M.nextRun(tr);
-      if (!M.parseCron(tr.expr)) text = t('channels:routines.cron.hint');
-      else text = [d ? cronText(d) : '', nx ? t('channels:routines.next', { when: whenText(nx) }) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
-    } else if (tr.kind === 'daily' || tr.kind === 'weekly') {
-      const nx = M.nextRun(tr);
-      text = nx ? t('channels:routines.next', { when: whenText(nx) }) : '';
-    } else if (tr.kind === 'interval') {
-      text = t('channels:routines.interval.hint');
-    } else if (tr.kind === 'event') {
-      text = t(`channels:routines.event.hint.${tr.on}`);   // i18n-dynamic: channels:routines.event.hint.
+      if (!M.parseCron(tr.expr)) return t('channels:routines.cron.hint');
+      const described = M.describeCron(tr.expr);
+      const next = M.nextRun(tr);
+      return [described ? cronText(described) : '', next ? t('channels:routines.next', { when: whenText(next) }) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
     }
-    nextNote.textContent = text;
+    if (tr.kind === 'daily' || tr.kind === 'weekly') {
+      const next = M.nextRun(tr);
+      return next ? t('channels:routines.next', { when: whenText(next) }) : '';
+    }
+    if (tr.kind === 'interval') return t('channels:routines.interval.hint');
+    if (tr.kind === 'event') return t(`channels:routines.event.hint.${tr.on}`);   // i18n-dynamic: channels:routines.event.hint.
+    return '';
   }
   const cronText = (d) => (d.kind === 'daily' ? t('channels:routines.cron.daily', { time: M.timeText(d.at) })
     : d.kind === 'weekdays' ? t('channels:routines.cron.weekdays', { time: M.timeText(d.at) })
       : t('channels:routines.cron.weekly', { days: M.daysText(d.days, t), time: M.timeText(d.at) }));
 
+  function updateTrigger(fields) {
+    Object.assign(D.trigger, fields);
+    paintTrigger();
+  }
+
+  function paintTrigger() {
+    surface.paintTrigger(whenControls, {
+      trigger: D.trigger, next: nextText(D.trigger), selected: triggerChoice,
+      t, update: updateTrigger, choose: chooseTrigger,
+    });
+  }
+
+  function chooseTrigger(key, opener) {
+    const wasOpen = choiceOpener === opener;
+    closeChoices();
+    if (!opener || wasOpen) return;
+    const tr = D.trigger;
+    let title, items;
+    if (key === 'weekdays') {
+      title = t('channels:routines.daily.label');
+      items = [
+        { key: 'every', main: t('channels:routines.daily.everyday'), on: !tr.weekdaysOnly, pick: () => updateTrigger({ weekdaysOnly: false }) },
+        { key: 'weekdays', main: t('channels:routines.daily.weekdays'), on: tr.weekdaysOnly, pick: () => updateTrigger({ weekdaysOnly: true }) },
+      ];
+    } else if (key === 'every') {
+      title = t('channels:routines.interval.label');
+      const list = M.INTERVAL_MINUTES.includes(tr.minutes) ? M.INTERVAL_MINUTES
+        : [...M.INTERVAL_MINUTES, tr.minutes].filter(value => value >= 1).sort((a, b) => a - b);
+      items = list.map(minutes => ({
+        key: `min:${minutes}`, main: t('channels:routines.text.interval', { every: M.minutesText(minutes, t) }),
+        on: minutes === tr.minutes, pick: () => updateTrigger({ minutes }),
+      }));
+    } else {
+      title = t('channels:routines.interval.windowLabel');
+      items = [
+        { key: 'allday', main: t('channels:routines.interval.allDay'), on: !tr.window, pick: () => {
+          delete D.trigger.window;
+          paintTrigger();
+        } },
+        { key: 'window', main: t('channels:routines.interval.window'), on: Boolean(tr.window),
+          pick: () => updateTrigger({ window: tr.window ?? { from: '09:00', to: '19:00' } }) },
+      ];
+    }
+    triggerChoice = key;
+    paintTrigger();
+    openChoices(opener, { title, width: 220, items });
+  }
+
   function paintWhen() {
     closeChoices();
     syncKinds();
+    paintTrigger();
     const tr = D.trigger;
-    nextNote = el('span', 'nt rs-next');
-    nextNote.id = 'rsNext';
     const nodes = [];
-    if (tr.kind === 'daily') {
-      const at = timeInput(tr.at, t('channels:routines.time'), (v) => { D.trigger.at = v; paintNext(); });
-      at.id = 'rsAt';
-      const chip = chipButton('rsWeekdays');
-      const set = (only) => { D.trigger.weekdaysOnly = only; labelOf(chip, document.createTextNode(t(only ? 'channels:routines.daily.weekdays' : 'channels:routines.daily.everyday'))); paintNext(); };
-      labelOf(chip, document.createTextNode(t(tr.weekdaysOnly ? 'channels:routines.daily.weekdays' : 'channels:routines.daily.everyday')));
-      chooser(chip, { title: t('channels:routines.daily.label'), width: 220, items: () => [
-        { key: 'every', main: t('channels:routines.daily.everyday'), on: !D.trigger.weekdaysOnly, pick: () => set(false) },
-        { key: 'weekdays', main: t('channels:routines.daily.weekdays'), on: D.trigger.weekdaysOnly, pick: () => set(true) },
-      ] });
-      nodes.push(row2(at, chip.btn));
-    } else if (tr.kind === 'weekly') {
-      const days = el('div', 'dayp');
-      days.setAttribute('role', 'group');
-      days.setAttribute('aria-label', t('channels:routines.weekly.label'));
-      for (const d of M.WEEK_ORDER) {
-        const b = el('button', null, t(`channels:routines.day.${d}`));   // i18n-dynamic: channels:routines.day.
-        b.type = 'button';
-        b.dataset.day = String(d);
-        const on = tr.days?.includes(d);
-        b.classList.toggle('on', Boolean(on));
-        b.setAttribute('aria-pressed', String(Boolean(on)));
-        b.addEventListener('click', () => {
-          const set = new Set(D.trigger.days ?? []);
-          if (set.has(d)) set.delete(d); else set.add(d);
-          D.trigger.days = [...set];
-          b.classList.toggle('on', set.has(d));
-          b.setAttribute('aria-pressed', String(set.has(d)));
-          paintNext();
-        });
-        days.append(b);
-      }
-      const at = timeInput(tr.at, t('channels:routines.time'), (v) => { D.trigger.at = v; paintNext(); });
-      at.id = 'rsAt';
-      nodes.push(days, row2(at));
-    } else if (tr.kind === 'interval') {
-      const every = chipButton('rsEvery');
-      const paintEvery = () => labelOf(every, document.createTextNode(t('channels:routines.text.interval', { every: M.minutesText(D.trigger.minutes, t) })));
-      paintEvery();
-      chooser(every, { title: t('channels:routines.interval.label'), width: 220, items: () => {
-        const list = M.INTERVAL_MINUTES.includes(D.trigger.minutes) ? M.INTERVAL_MINUTES : [...M.INTERVAL_MINUTES, D.trigger.minutes].filter((x) => x >= 1).sort((a, b) => a - b);
-        return list.map((m) => ({ key: `min:${m}`, main: t('channels:routines.text.interval', { every: M.minutesText(m, t) }), on: m === D.trigger.minutes, pick: () => { D.trigger.minutes = m; paintEvery(); } }));
-      } });
-      const win = chipButton('rsWindow');
-      const winBox = el('span', 'rs-win');
-      const paintWin = () => {
-        const w = D.trigger.window;
-        labelOf(win, document.createTextNode(w ? t('channels:routines.interval.window') : t('channels:routines.interval.allDay')));
-        winBox.replaceChildren();
-        if (w) {
-          const from = timeInput(w.from, t('channels:routines.interval.from'), (v) => { D.trigger.window.from = v; });
-          const to = timeInput(w.to, t('channels:routines.interval.to'), (v) => { D.trigger.window.to = v; });
-          from.id = 'rsFrom';
-          to.id = 'rsTo';
-          winBox.append(from, el('span', 'weak', '–'), to);
-        }
-      };
-      paintWin();
-      chooser(win, { title: t('channels:routines.interval.windowLabel'), width: 220, items: () => [
-        { key: 'allday', main: t('channels:routines.interval.allDay'), on: !D.trigger.window, pick: () => { delete D.trigger.window; paintWin(); } },
-        { key: 'window', main: t('channels:routines.interval.window'), on: Boolean(D.trigger.window), pick: () => { D.trigger.window ??= { from: '09:00', to: '19:00' }; paintWin(); } },
-      ] });
-      nodes.push(row2(every.btn, el('span', 'weak', t('channels:routines.interval.during')), win.btn, winBox));
-    } else if (tr.kind === 'cron') {
-      const expr = el('input', 'fin mono');
-      expr.id = 'rsCron';
-      expr.type = 'text';
-      expr.value = tr.expr ?? '';
-      expr.spellcheck = false;
-      expr.autocomplete = 'off';
-      expr.style.width = '11em';
-      expr.setAttribute('aria-label', t('channels:routines.cron.label'));
-      expr.addEventListener('input', () => { D.trigger.expr = expr.value; paintNext(); });
-      nodes.push(row2(expr, nextNote));
-    } else if (tr.kind === 'event') {
-      const seg = el('div', 'seg');
-      seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', t('channels:routines.event.label'));
-      for (const on of M.EVENT_ONS) {
-        const b = el('button', null, t(`channels:routines.event.${on}`));   // i18n-dynamic: channels:routines.event.
-        b.type = 'button';
-        b.dataset.on = on;
-        const sel = tr.on === on;
-        b.classList.toggle('on', sel);
-        b.setAttribute('aria-pressed', String(sel));
-        b.addEventListener('click', () => {
-          D.trigger.on = on;
-          for (const x of seg.querySelectorAll('button')) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
-          paintNext();
-        });
-        seg.append(b);
-      }
-      const n = tr.scope?.sessionIds?.length;
-      nodes.push(row2(seg), row2(el('span', 'weak', t('channels:routines.event.scope')), el('span', 'rs-scope', n ? t('channels:routines.event.scopeSome', { count: n }) : t('channels:routines.event.scopeAll'))));
-    }
     if (tr.kind === 'webhook') {
       const savedHook = current?.trigger?.kind === 'webhook' ? current.trigger.hookId : null;
       if (savedHook) {
@@ -505,9 +455,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
       } else nodes.push(el('span', 'nt', t('channels:routines.webhook.saveFirst')));
       nodes.push(el('span', 'nt', t('channels:routines.webhook.tunnel')));
     }
-    if (tr.kind !== 'cron') nodes.push(nextNote);
-    whenBody.replaceChildren(...nodes);
-    paintNext();
+    webhookControls.replaceChildren(...nodes);
   }
 
   // ---- 選べる面の定義

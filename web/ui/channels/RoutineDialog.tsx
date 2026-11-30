@@ -1,11 +1,12 @@
 import { useRef, type KeyboardEvent } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { Input, Textarea } from '../components/Input';
 import { Popover } from '../components/Popover';
 import { isComposingKey } from '../../keyboard.mjs';
+import { RoutineTrigger } from './RoutineTrigger';
 
 type Labels = {
   title: string; cancel: string; save: string; tryRun: string;
@@ -69,6 +70,7 @@ function RoutineChoices({ container, title, width, items, opener, onClose }: Cho
 export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: boolean, clockPath: string, closePath: string, actions: Actions) {
   const root = createRoot(document.createDocumentFragment());
   const choices = createRoot(document.createDocumentFragment());
+  const trigger = createRoot(document.createDocumentFragment());
   let form: HTMLFormElement | null = null;
   const fields = [
     ['name', labels.name, <Input id="rsName" className="fin" type="text" maxLength={80}
@@ -125,6 +127,8 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
   return {
     dialog, form: mountedForm,
     choose: (props: Choices | null) => flushSync(() => choices.render(props && <RoutineChoices {...props} container={dialog} />)),
-    close: () => { choices.unmount(); root.unmount(); },
+    paintTrigger: (container: HTMLElement, props: Parameters<typeof RoutineTrigger>[0]) =>
+      flushSync(() => trigger.render(createPortal(<RoutineTrigger {...props} />, container))),
+    close: () => { choices.unmount(); trigger.unmount(); root.unmount(); },
   };
 }
