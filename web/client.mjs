@@ -4,15 +4,9 @@ import { createSidebarDrawer } from './sidebar-drawer.mjs';
 import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegate-result.mjs';
 import { isComposingKey, shortcutLabel } from "./keyboard.mjs";
 import { createCompletionNotifications } from './notifications.mjs';
-import { setupFilePreview } from './file-preview.mjs';
 import { isManagedContext, setupBrowserEntry } from './header-entries.mjs';
-import { setupChromePanel, createWindowTable } from './chrome-panel.mjs';
-import { setupChromeProfilePill } from './chrome-profile-pill.mjs';
 import { setupBrowserSettings } from './browser-settings.mjs';
 import { setupComputerSettings } from './computer-settings.mjs';
-import { configurePreviewConfirmation, refreshPreviewConfirmation } from './preview-confirm.mjs';
-import { configureIsolatedOrigin } from './visualize-frame.mjs';
-import { setupLinkMenu } from './link-menu.mjs';
 import { download, notify, copyPathText } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket, installHostDownloads } from './remote/browser-view.mjs';
 import { paintUserBody, showAttachmentList, userTools, attachmentImageSrc } from './user-message.mjs';
@@ -121,7 +115,7 @@ import { setupApiKeysSettings } from "./api-keys-settings.mjs";
 
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createConversationWrites, createImageLightbox, createSideToolOperations, gitPanelViews, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountContextPlace, mountDownloadRows, mountFilePreviewPane } from './generated/react.mjs';
+import { createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
 import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
@@ -145,7 +139,6 @@ import { isInterrupted, interruptReadPoint, interruptLineText, reasonOf, stopMar
   resumeNoteText, resumeVisible, updateInterrupted, limitLineNote, versionReload } from './interrupt.mjs';
 import { workStop } from './work-stop.mjs';
 import { setupContext } from './context.mjs';
-import { setupSessionContext } from './session-context.mjs';
 import { budgetOf } from './instruction-amount.mjs';
 import { renderOutbox } from './outbox.mjs';
 import { injectTaskInstructions, waitsForNextTurn } from './task-instructions.mjs';
@@ -163,10 +156,9 @@ import { createConversationToc } from './conversation-toc.mjs';
 import { createSessionTodo } from './session-todo.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { createThreadNav } from './thread-nav.mjs';
-import { setupGitPanel } from './git-panel.mjs';
 
 import { busyPlan, paintWorktreeLine, setWorktreeLineMode, askText, shortPath } from './worktree-ui.mjs';
-import { chromeControlStore, createChromeControlView, createTabHolderStore, closedChromeShot, setChromeHandoverAgentName, setChromeClosedSession } from './chrome-control.mjs';
+import { closedChromeShot, setChromeHandoverAgentName, setChromeClosedSession } from './chrome-control.mjs';
 import { setSettingsTraceLabels, settingsTraceParts, settingsTraceHandoff } from './settings-trace.mjs';
 import { branchIcon, closeIcon } from './icons.mjs';
 import { watchModalTitleBar } from './modal-title-bar.mjs';
@@ -2552,7 +2544,7 @@ function browserHandoffCard(ev, into = null) {
   async function choose(action) {
     if (busy || settled) return;
     const id = target();
-    if (action === 'openScreen') { chromePanel?.openAiTab(id); return; }
+    if (action === 'openScreen') { void panels.openBrowserScreen(id, { follow: true }).catch(reportPanelError); return; }
     busy = true;
     status = undefined;
     paint();
@@ -2561,12 +2553,7 @@ function browserHandoffCard(ev, into = null) {
         case 'decline': await handoffActions.decide(ev.id, { allow: false }); break;
         case 'resume': await historyBrowser.resume({ sessionId: id }); break;
         case 'takeOver': await historyBrowser.takeOver({ sessionId: id }); break;
-        case 'operateHere': {
-          const viewport = await chromePanel?.measure(null, { target: id });
-          if (!viewport) throw new Error(t('chat.browserHandoff.noWindow'));
-          await historyBrowser.takeOver({ ...viewport, sessionId: id, by: 'device' });
-          break;
-        }
+        case 'operateHere': await panels.takeOverOnDevice(id); break;
         case 'enable': await handoffActions.enableChrome(); break;
         case 'consent': await handoffActions.consentChrome(); break;
         case 'connect': await handoffActions.connectChrome(); break;
@@ -3123,16 +3110,8 @@ function syncOutboxRows(messages) { mainView.syncOutboxRows(messages); }
 
 function onEvent(ev, replay = false) {
   if (ev.type === 'botEnablementChanged') { memorySettings?.refresh(); return; }
-  if (['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads'].includes(ev.type)) { loadBrowserUnify().then(ui => ui.onEvent(ev)); return; }
-  // 開いているファイルが変わった・ページの port が替わった（ADR 0295 の 6・8）。画面の中のタブは browser-unify がページへ届ける
-  if (ev.type === 'page:changed') { loadBrowserUnify().then(ui => ui.onEvent(ev)).catch(() => {}); return; }
-  if (ev.type === 'page:moved') {
-    const port = ev.ports?.isolated;
-    if (Number.isInteger(port) && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) {
-      configureIsolatedOrigin({ port, mintOnce: sideTools.visualizationToken });
-    }
-    loadBrowserUnify().then(ui => ui.onEvent(ev)).catch(() => {}); return;
-  }
+  if (['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads', 'page:changed', 'page:moved',
+    'chromeControl', 'chromeTap', 'chromeWindow', 'chromeProfile'].includes(ev.type)) { panels.onEvent(ev); return; }
   // bot・Channels・ルーティンの画面（web/channels/）。この画面の出来事ならここで終わる。ほかの出来事（permission など）も部品へ渡る
   // スレッドが動いた・投稿が増えた・既読が進んだ: 脇のスレッドの行を読み直す（まとめて 1 回）
   threadIndex.onEvent(ev);
@@ -3183,7 +3162,7 @@ function onEvent(ev, replay = false) {
   if (!replay && sessionLoads.capture(ev, state.current)) return;
   // 作業のダイアログが子の会話の実例で開いているなら、その会話の出来事は実例が描く（主が同じ会話を開いているときは主が描く）
   if (!replay && modalChild && routeModalChild(ev)) return;
-  if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; if (connPrefsSig() !== connPrefsSeen) { connPrefsSeen = connPrefsSig(); repaintConn(); } applyLocale(ev.locale); paintAutoCompactionSettings(); memorySettings?.refresh(); browserSettings.paint(); computerSettings.paint(); refreshPreviewConfirmation(); sessionContext.refresh(); inputSettings.paint(); chatSuggestion.refresh(); return; }
+  if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; if (connPrefsSig() !== connPrefsSeen) { connPrefsSeen = connPrefsSig(); repaintConn(); } applyLocale(ev.locale); paintAutoCompactionSettings(); memorySettings?.refresh(); browserSettings.paint(); computerSettings.paint(); panels.refreshPreviewConfirmation(); panels.refreshContext(); inputSettings.paint(); chatSuggestion.refresh(); return; }
   if (ev.type === 'autoCompactionSettings') { state.prefs.autoCompaction = ev.settings; paintAutoCompactionSettings(); document.dispatchEvent(new Event('ply-context-usage')); return; }
   if (ev.type === 'schedules') {
     state.schedules = ev.entries ?? [];
@@ -3233,7 +3212,7 @@ function onEvent(ev, replay = false) {
   // worktree が増えた・消えた。開いている右パネルの「残っている worktree」を取り直す
   // 委譲の子の worktree が片付くと、カードの「未取り込み」の印が変わる（worktree.live）
   if (ev.type === 'worktreesChanged') {
-    gitPanel?.changed();
+    panels.gitChanged();
     sessionStore.invalidateWorktrees();
     sessionStore.invalidateTaskTrees();
     refreshWorktree().catch(() => {});
@@ -3257,11 +3236,6 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'computer.state') { onComputerState(ev); return; }
   // エージェントのブラウザー（PC の Chrome）への接続の状態。ホストの画面だけに届く（設定 › ブラウザー）
   if (ev.type === 'chromeBrowser') { chromeLink = ev.state ?? null; browserSettings.chromeEvent(ev); return; }
-  // エージェントの Chrome の窓の状態（会話ごと。running・idle・stopped・paused）と、エージェントが押した位置。右パネルの「Chrome の窓」が置き場から引く（web/chrome-control.mjs）
-  if (ev.type === 'chromeControl' || ev.type === 'chromeTap') { chromeControlStore.event(ev); if (ev.type === 'chromeControl') refreshTaskChromeWindows(); return; }
-  // 会話の Chrome の窓の有無と、エージェントが操作中か（リモートの端末にも届く）
-  if (ev.type === 'chromeWindow') { if (chromePanel ? chromePanel.windowEvent(ev) : chromeWindows.apply(ev)) { browserEntry?.paint(); paintChromeControl(); refreshTaskChromeWindows(); browserUnifyUi?.conversationsChanged?.(); } return; }
-  if (ev.type === 'chromeProfile') { chromeProfilePill?.onProfileEvent(ev); refreshTaskChromeWindows(); return; }
   // 次のメッセージの候補（どの会話のものも覚える。開いている会話なら出す）。発言が入った会話の候補は捨てる
   if (ev.type === 'promptSuggestion' && ev.sessionId) {
     suggestions.set(ev.sessionId, ev.text);
@@ -3439,7 +3413,7 @@ function onEvent(ev, replay = false) {
       if (state.contextInfo && state.contextInfoId === ev.sessionId) {
         state.contextInfo = { ...state.contextInfo, changed: { differs: false, paths: [], files: [] } };
         paintHeaderEntries();
-        sessionContext.refresh();
+        panels.refreshContext();
       }
       return;
     }
@@ -3453,7 +3427,7 @@ function onEvent(ev, replay = false) {
         plyParts: ev.plyParts ?? prev?.plyParts ?? null };
       state.contextInfoId = id;
       paintHeaderEntries();
-      sessionContext.refresh();
+      panels.refreshContext();
       return;
     }
 
@@ -3467,11 +3441,11 @@ function onEvent(ev, replay = false) {
       // git の状態（ブランチ・変更の数）はターンの終わりに取り直す。開いている git パネルも（ADR 0085）
       if (ev.sessionId && ev.sessionId === state.current) {
         state.git.fetchKey = null;
-        refreshGit({ force: gitPanel?.isOpen() === true }).catch(() => {});
-        gitPanel?.changed();
+        refreshGit({ force: panels.isGitOpen() }).catch(() => {});
+        panels.gitChanged();
       }
       // 右パネルの Hooks の「発火の記録」はターンの終わりに会話へ残る。開いていれば取り直す
-      if (ev.sessionId && ev.sessionId === state.current && sessionContext.isOpen()) sessionContext.refresh();
+      if (ev.sessionId && ev.sessionId === state.current && panels.isContextOpen()) panels.refreshContext();
       return refresh();
   }
 }
@@ -3570,9 +3544,6 @@ function cmd(command, args = {}, options) {
 
 function requestHost(command, args = {}, options) {
   const sent = transport.request(command, args, options);
-  // この端末が「端末で操作」で引き継いだ会話を覚える（上の列の切り替えは、自分が操作している間は押せる。inapp-browser.md）
-  if (command === 'chromeTakeOver' && args?.by === 'device' && typeof args?.sessionId === 'string') sent.then(() => deviceOperating.add(args.sessionId), () => {});
-  else if (command === 'chromeResume' && typeof args?.sessionId === 'string') sent.then(() => deviceOperating.delete(args.sessionId), () => {});
   return typeof slowClient !== 'undefined' ? slowClient.track(command, args, sent) : sent;
 }
 
@@ -5780,7 +5751,10 @@ const handoffWaiting = id => [...state.waitingCards.values()].some(ev => ev.sess
  * 今の会話の子でなければ（Channels のスレッドのカードなど）、子の会話へ移ってから開く（会話が替わる時に閉じるので、移った後に開く）
  */
 async function openChildChromeWindow(sessionId) {
-  if (state.current && chromeWindowRows.some(row => row.sessionId === sessionId && row.taskId)) { chromePanel?.open($('browserEntry'), { target: sessionId }); return; }
+  if (state.current && chromeWindowRows.some(row => row.sessionId === sessionId && row.taskId)) {
+    void panels.openBrowserScreen(sessionId, { anchor: $('browserEntry') }).catch(reportPanelError);
+    return;
+  }
   // 窓が右パネルの行に無い（Channels のスレッドのカードなど）: 子の会話をモーダルで開いてから、モーダルの入口で映す（ADR 0318）
   await openConversation(sessionId);
   if (modalPaneTarget() === sessionId) modalRightPane.open();
@@ -5812,7 +5786,7 @@ async function refreshTaskChromeWindows({ opening = false } = {}) {
   taskChromeRows.clear();
   chromeWindowRows = Array.isArray(rows) ? rows : [];
   for (const row of chromeWindowRows) if (row.taskId) taskChromeRows.set(row.taskId, row);
-  browserUnifyUi?.conversationsChanged?.();
+  panels.conversationsChanged();
   paintDelegateCards();
   browserEntry?.paint();
 }
@@ -6528,7 +6502,6 @@ function openDetail(item) {
   modalToc.reset();
   delete body.dataset.sessionId; delete body.dataset.paneKind;
   // 別の項目へ切り替えたら、前の子の欄は閉じる（映す会話が違う）
-  if (filePreview.mounted() === $('workDialog') && chromePanel?.isOpen()) chromePanel.close();
   syncModalWatch();
   paintDetailHead(item);
   workComposer?.show(item);
@@ -7849,7 +7822,7 @@ function applyTheme(mode) {
   for (const b of $("themeSeg").querySelectorAll("button")) b.classList.toggle("on", b.dataset.theme === m);
   paintShellTheme();
   // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（ADR 0295。browserUnify を返す本体だけ）
-  if (state.hostCaps?.browserUnify) { cmd('pageEnv', { theme: m }).catch(() => {}); browserUnifyLoad?.then((ui) => ui.envChanged({ theme: m })); }
+  if (state.hostCaps?.browserUnify) updatePanelEnvironment(m);
 }
 
 /**
@@ -8094,139 +8067,128 @@ setSettingsTraceLabels({
   logo: (id) => backendLogo(id, ''),
 });
 setChromeClosedSession(() => state.current);
-let modalEntry = null;   // 作業のダイアログの見出しのパネルのボタン（下の setupBrowserEntry。2 つ目）
-let browserEntry = null;   // 頭の行のボタン（下の setupBrowserEntry）。状態の知らせが先に届いても落ちないよう先に宣言する
-// エージェントの Chrome の窓（右パネル「Chrome の窓」。web/chrome-panel.mjs）。会話ごとの窓の有無はサーバーの chromeWindow イベントで届く。知らせが先に届いても受けられるよう表を先に作る
-const chromeWindows = createWindowTable();
-let chromePanel = null, chromeControlView = null, chromeProfilePill = null;   // 状態の知らせが先に届いても落ちないよう先に宣言する
-// 会話の右の欄（ADR 0294〜0297）。サーバーの hostCapabilities.browserUnify（ページと隔離の origin の口）が届いてから読む
-let browserUnifyLoad = null, browserUnifyUi = null;
-// タブの持ち手の置き場（web/chrome-control.mjs。会話に人が触っているタブがあるか。頭の行の印と右の欄の札が同じ置き場を見る。ADR 0296）
-const tabHolderStore = createTabHolderStore();
-// この端末が「端末で操作」（chromeTakeOver by:'device'）で引き継いでいる会話（ほかの端末の操作中と区別する。上の列の切り替えが押せる）
-const deviceOperating = new Set();
-const sideTools = createSideToolOperations({ request: (command, args, options) =>
-  slowClient.track(command, args ?? {}, transport.request(command, args, options)), deviceOperating });
-const loadBrowserUnify = () => (browserUnifyLoad ??= import("./browser-unify.mjs").then((m) => (browserUnifyUi = m.createBrowserUnify({ operations: sideTools.browser, createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, state, chrome:() => chromePanel, showMenu, notify, preview:filePreview,
-  controlStore:chromeControlStore, holderStore:tabHolderStore, agentName:id => chromeAgentName(id), onPageRequest:handlePageRequest,
-  // 上の列: 窓の表・窓のある子の一覧・依頼待ち・この端末が端末で操作しているか（inapp-browser.md「見るウィンドウを選ぶ」）
-  windows:chromeWindows, conversations:() => chromeWindowRows, waiting:handoffWaiting, deviceOperating:id => deviceOperating.has(id),
-  // タブの列を描き直したら、頭の行の [N] も数を追う（スマホの入口。承認済み 2026-11-08）
-  onTabsChange:() => { browserEntry?.paint(); modalEntry?.paint(); }, osActions:() => state.osActions === true,
-  // ✖ で閉じたら頭のアイコンへフォーカスを戻す（docs/design-system.md「会話の頭の行のアイコン」）
-  focusEntry:() => $('browserEntry')?.focus({ preventScroll:true }) }))));
-const filePreview = setupFilePreview({
-  // サブエージェントの会話（作業のダイアログ）は、親の会話の sessionId を data-session-id に持つ
-  // Channels の中のリンクは、そのスレッドの bot の会話を基準にする（web/channels/）。それ以外は今の会話
-  // 要素の無い問い合わせ（右の欄の ⋮ の「今のタブ」の操作など）でも、欄がいまダイアログに付いている間は、そのダイアログの子の会話の内容を答える
-  getContext: anchor => channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal(null) ? $('workBody') : null)) ?? ({ sessionId:state.current, at:anchor?.closest('.m')?.dataset.at }),
-  onLayout: () => { requestAnimationFrame(() => relayoutBranchesStill()); browserEntry?.paint(); modalEntry?.paint(); },
-  // 内蔵ブラウザーの開け閉めのばね。頭のアイコンと ✖ の受け渡しが追う（web/panel-handoff.mjs）
-  onMotion: (p, phase, px) => browserEntry?.motion?.(p, phase, px),
-  // ファイルの操作メニューは会話一覧と同じ 1 つを使う。OS の操作はサーバーが「この PC の画面」と答えたときだけ
-  showMenu: (x, y, items, title) => showMenu(x, y, items, title),
-  fileOperations: sideTools.files, createFileTreePresentation, mountPane:mountFilePreviewPane,
-  osActions: () => state.osActions === true,
-  // 作業のダイアログの中（子の会話・その右の欄）で押したら、いま選んでいる子の入力欄へ。そのほかはメインの入力欄へ
-  useFile: (file, element) => {
-    if (inWorkModal(element)) { workComposer?.insert({ files: [file] }); return; }
-    if (attachHostFiles([file])) $('prompt').focus();
+let modalEntry = null, browserEntry = null, chromeLink = null;
+const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
+const panels = mountConversationSideTools({
+  createRoot, request: requestHost,
+  currentSession: () => state.current, workingDirectory: () => state.cwd,
+  getContext: anchor => channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
+    ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },
+  knownSession: id => state.sessions.some(session => session.id === id),
+  useFile: (file, id, element) => {
+    if (inWorkModal(element) || dialogPanelId === id) return workComposer?.insert({ files: [file] });
+    if (!attachHostFiles([file])) return false;
+    $('prompt').focus();
+    return true;
   },
-  canUse: element => (inWorkModal(element) ? Boolean(workComposer?.visible) : undefined),
+  useText: (text, id) => dialogPanelId === id ? workComposer?.insert({ text }) : useGitText(text),
+  jump: jumpToConversation, showMenu, notify,
+  getCapabilities: () => state.hostCaps,
+  onLayout: () => { requestAnimationFrame(relayoutBranchesStill); paintBrowserEntries(); },
+  onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
+  osActions: () => state.osActions === true,
+  canUse: element => inWorkModal(element) ? Boolean(workComposer?.visible) : undefined,
+  worktrees: {
+    ask: row => worktreeOps.ask(row), unask: sent => worktreeOps.unask(sent),
+    restore: (row, ref, id) => worktreeOps.restore(row, ref, id),
+  },
+  gitOptions: {
+    canOpen: () => Boolean(state.current && state.git.data),
+    onState: (git, { foreign }) => {
+      if (!foreign) { state.git.data = git; state.git.dataOwner = ''; state.git.status = 'confirmed'; paintGit(); }
+    },
+  },
+  contextOptions: {
+    mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace,
+    session: () => state.sessions.find(s => s.id === state.current) ?? null,
+    info: () => state.contextInfoId === state.current ? state.contextInfo : null,
+    refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,
+    isRunning: () => Boolean(state.current && state.runningIds.has(state.current)), budget: () => budgetOf(state.prefs),
+    askReview: draftReview, openAccount: options => claudeAccounts.open(options),
+  },
+  previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => openBrowserSettings('browserAllowedSites') },
+  browserOptions: {
+    banner: $('chromeBanner'),
+    chrome: {
+      canOperateHere: id => Boolean(window.plyRemote) && panelControl(id).state === 'paused' && panelControl(id).by === 'pc',
+      menuItems: id => window.plyRemote && panelControl(id).state !== 'paused'
+        ? [{ label: t('chromeControl.takeOverPc'), onClick: () => sideTools.browser.takeOver({ sessionId: id }).catch(reportPanelError) }] : [],
+      openConversation: async id => { await openConversation(id); if (modalPaneTarget() === id) modalRightPane.open(); },
+    },
+    unify: {
+      agentName: chromeAgentName, conversations: () => chromeWindowRows, waiting: handoffWaiting,
+      onTabsChange: paintBrowserEntries, focusEntry: () => $('browserEntry')?.focus({ preventScroll: true }),
+    },
+    profile: {
+      getPrefs: () => state.prefs,
+      showMenu: (x, y, items, title, options) => {
+        const box = document.querySelector('.bu-more')?.getBoundingClientRect();
+        showMenu(box ? box.left : x, box ? box.bottom + 4 : y, items, title, options);
+      },
+      openSettings: () => openBrowserSettings($('browserNewProfile') ? 'browserNewProfile' : 'browserAllowedSites'),
+    },
+  },
+  onBrowserState: event => {
+    paintBrowserEntries();
+    if (['chromeControl', 'chromeWindow', 'chromeProfile'].includes(event.type)) refreshTaskChromeWindows();
+  },
+  onPanelChange: paintBrowserEntries,
 });
-/** 作業のダイアログの中の操作か。押した要素があればその位置で、無ければ（右の欄の ⋮ の今のタブの操作）右の欄がいまダイアログに付いているかで決める */
+const sideTools = panels.operations;
+const chromeWindows = { has: id => panels.browserStatus(id).window };
+const panelControl = id => panels.browserStatus(id).control;
+const reportPanelError = error => notify(error?.message || t('tabs:address.failed'));
+const filePreview = {
+  open: panels.openFile, menu: panels.fileMenu, close: panels.close, layout: panels.layout,
+  defaultAppAllowed: panels.defaultAppAllowed, reveal: panels.reveal, openDefault: panels.openDefault,
+  mounted: () => inWorkModal() ? $('workDialog') : null,
+  openPanel: spec => panels.openPanel(state.current, spec),
+  panelOpen: key => panels.panelOpen(state.current, key),
+};
+function updatePanelEnvironment(theme) {
+  const environment = { theme };
+  panels.environmentChanged(environment);
+  void sideTools.browser.environment(environment).catch(() => {});
+}
+function openBrowserSettings(id) {
+  onboarding.open('browser');
+  const target = $(id);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'start' });
+}
 function inWorkModal(element) {
   return element ? Boolean(element.closest?.('#workDialog')) : $('filePreview')?.parentElement?.id === 'workSplit';
 }
-// 頭の行の右の欄のボタンと近道（web/header-entries.mjs）。会話を開いていない間は出さない
-// 右の欄の開け閉め。Chrome の窓かタブがあればその窓を映す。つないであって窓がまだ無ければ、新しいタブ（Pleiad の新しいタブのページ）で窓を作る
-// （ADR 0294 の 4 の 5 と同じ。Chrome の窓はいつもタブを 1 つ持つ）。Chrome が無ければ、新しいタブのページを 1 枚の iframe で出す
-// （4 の 2。git・プラグイン・作業フォルダーへの入口はこのページだけ。5 の 5）
-let chromeLink = null;   // 中継の接続の状態（chromeBrowser の便り。ホストの PC の画面だけに届く）
+function workContext(anchor) {
+  const sessionId = anchor?.closest?.('#workBody')?.dataset.sessionId;
+  return sessionId ? { sessionId, at: anchor.closest('.m')?.dataset.at, modal: modalPaneTarget() === sessionId } : null;
+}
 const rightPane = {
-  isOpen: () => chromePanel?.isOpen() === true,
-  close() { if (chromePanel?.isOpen()) chromePanel.close(); },
+  isOpen: () => panels.isBrowserOpen(), close: panels.closeBrowser,
   open(anchor) {
-    const id = state.current; if (!id) return;
     refreshTaskChromeWindows({ opening: true });
-    loadBrowserUnify().then(unify => {
-      if (state.current !== id) return;
-      // 入口を押したときの規則（inapp-browser.md 32 行）: 操作中・依頼待ち・あなたが操作中なら Chrome のタブ、それ以外は最後に見た方
-      if (chromeWindows.has(id) || unify.tabsOf(id).length) unify.openEntry(id, anchor).catch(error => notify(error?.message || t('tabs:address.failed')));
-      else unify.openTab({ sessionId: id }).catch(error => notify(error?.message || t('tabs:address.failed')));
-      browserEntry?.paint();
-    });
+    void panels.openBrowser(state.current, anchor).catch(reportPanelError);
   },
 };
-
-// ---------------------------------------------------------------- 作業のダイアログの中の右の欄（ADR 0315）
-// 子の会話のダイアログの中のリンクは、ダイアログを閉じずに、同じ右の欄をダイアログの中に出して開く。
-// 欄は画面に 1 つだけ。ダイアログを開いている間は #workSplit の右へ載せ替え、閉じたらメインへ戻す。
-/** その要素がいるダイアログの会話の内容。子の会話（task）・サブエージェント（subagent）だけが右の欄を持てる。委譲先ホストの会話（hostTaskThread）は持たない */
-function workContext(anchor) {
-  const body = anchor?.closest?.('#workBody');
-  const sessionId = body?.dataset.sessionId;
-  if (!sessionId) return null;
-  return { sessionId, at: anchor.closest('.m')?.dataset.at, modal: modalPaneFor(sessionId) };
+let dialogPanelId = null, disposeDialogPanels;
+function syncDialogPanels(id) {
+  if (dialogPanelId === id) return;
+  disposeDialogPanels?.(!id);
+  dialogPanelId = id;
+  disposeDialogPanels = id ? panels.mountChild({ sessionId: id, dialog: $('workDialog'), slot: $('workSplit') }) : undefined;
 }
-/** 選択したローカルの子の会話の右の欄を、委譲のダイアログの中に出せるか */
-function modalPaneFor(sessionId) {
-  return Boolean(sessionId) && modalPaneTarget() === sessionId;
-}
-const modalPane = { wasMain: false, owner: null, opener: null, openerPath: '' };
-/** 欄をダイアログの中へ載せ替える（載せ替え済みなら何もしない）。メインで開いていた欄は閉じて、ダイアログを閉じたら開き直す */
-function mountModalPane() {
-  const dialog = $('workDialog');
-  if (filePreview.mounted() === dialog) return;
-  modalPane.wasMain = rightPane.isOpen();
-  modalPane.owner = state.current;
-  if (modalPane.wasMain) rightPane.close();
-  filePreview.mount(dialog, $('workSplit'));
-}
-/** ダイアログの中で右の欄を開く前の支度: 欄を載せ替え、映す会話をこの子の会話にする */
-async function prepareModalPane(sessionId) {
-  if (!modalPaneFor(sessionId)) return;
-  await loadBrowserUnify();
-  if (!modalPaneFor(sessionId)) return;
-  mountModalPane();
-  if (!chromePanel.isOpen() || chromePanel.sessionId !== sessionId) chromePanel.open(null, { target: sessionId });
-}
-/** ダイアログを閉じた（別の子へ切り替えた）とき: 欄をメインへ戻し、メインで開いていたなら親のタブで開き直す */
-function closeModalPane() {
-  if (filePreview.mounted() !== $('workDialog')) return;
-  const reopen = modalPane.wasMain && modalPane.owner === state.current;
-  filePreview.unmount();
-  modalPane.wasMain = false; modalPane.owner = null; modalPane.opener = null; modalPane.openerPath = '';
-  if (reopen) rightPane.open();
-}
-/** 欄を閉じたら、開いたときに押したリンクへフォーカスを戻す（一覧が描き直されて消えていたら、同じパスのリンク。それも無ければ会話の本文） */
-function restoreModalOpener() {
-  const dialog = $('workDialog');
-  if (!dialog.open || filePreview.mounted() !== dialog) return;
-  const { opener, openerPath } = modalPane;
-  let target = opener?.isConnected ? opener : null;
-  if (!target && openerPath) target = [...$('workBody').querySelectorAll('[data-file-path]')].find(node => node.dataset.filePath === openerPath) ?? null;
-  const body = $('workBody');
-  if (!target) { body.tabIndex = -1; target = body; }
-  target.focus({ preventScroll: true });
-}
-$('workBody').addEventListener('click', event => {
-  const hit = event.target.closest?.('a,button');
-  if (!hit) return;
-  modalPane.opener = hit;
-  modalPane.openerPath = hit.closest('[data-file-path]')?.dataset.filePath ?? '';
-}, true);
-// ダイアログが見ている会話。子の会話を見ている間は、メインの会話とは別にホストへ伝える（ホストは窓口ごとに許可する会話を決める）
+function closeModalPane() { syncDialogPanels(null); }
 let modalWatched = null;
-const modalPaneTarget = () => {
-  const { paneKind, sessionId } = $('workBody').dataset;
-  return $('workDialog').open && paneKind ? sessionId || null : null;
-};
-const modalWatchId = () => $('workBody').dataset.paneKind === 'task' ? modalPaneTarget() : null;
+function modalPaneTarget() {
+  const { paneKind, sessionId } = $('workBody')?.dataset ?? {};
+  return $('workDialog')?.open && paneKind ? sessionId || null : null;
+}
+function modalWatchId() { return $('workBody')?.dataset.paneKind === 'task' ? modalPaneTarget() : null; }
 const modalPresence = createPresenceReporter({
   send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt, 'modal'),
   current: modalWatchId, visible: watchingNow, shown: displayed.shownUpTo });
 function syncModalWatch({ force = false } = {}) {
+  syncDialogPanels(modalPaneTarget());
   const want = modalWatchId();
   if (force || want !== modalWatched) {
     modalWatched = want;
@@ -8237,45 +8199,34 @@ function syncModalWatch({ force = false } = {}) {
 browserEntry = setupBrowserEntry({ button: $('browserEntry'),
   present: patch => updateHeaderEntry('browser', patch),
   chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
-  getChromeState: id => chromeControlStore.get(id).state,
-  humanHeld: id => tabHolderStore.anyHuman(id),
+  getChromeState: id => panelControl(id).state,
+  humanHeld: id => panels.browserStatus(id).hasHumanTab,
   waiting: handoffWaiting, announce,
   chromeAvailable: () => state.hostCaps?.chromeWindow === true,
   // スマホは窓のアイコンでなくタブの数の四角（承認済み 2026-11-08）。押すと人の操作中・最後に見たタブを全画面で開く（数が 0 でもファイル・フォルダー・git の入口として出す）
   mobile: () => phoneEntryView.matches,
-  tabs: id => browserUnifyUi?.tabsOf(id) ?? (chromeWindows.has(id) ? [{ targetId: 'window' }] : []),
-  openEntry: id => {
-    refreshTaskChromeWindows({ opening: true });
-    loadBrowserUnify().then(ui => ui.openEntry(id)).catch(error => notify(error?.message || t('tabs:address.failed')));
-  },
+  tabs: panels.tabsOf,
+  openEntry: () => rightPane.open(),
   panelClose: () => document.querySelector('#filePreview .bu-panel-close:not([hidden])'),
   blocked: () => document.body.classList.contains('settings') || !!document.querySelector('dialog[open]') });
 phoneEntryView.addEventListener('change', () => { browserEntry?.paint(); modalEntry?.paint(); });
 // 作業のダイアログの見出しの「パネルを開く」（主の #browserEntry と同じ部品の 2 つ目。見る先は選んでいる子の会話）。
 // 子の会話（task）は子のタブ、サブエージェント（subagent）は親のタブ。委譲先ホストの子は欄を持たないので隠れる（sessionId が無い）
 const modalRightPane = {
-  isOpen: () => { const id = modalPaneTarget(); return Boolean(id) && chromePanel?.isOpen() === true && filePreview.mounted() === $('workDialog') && chromePanel.sessionId === id; },
-  close() { if (modalRightPane.isOpen()) chromePanel.close(); },
-  open(anchor) {
-    const id = modalPaneTarget(); if (!id) return;
-    // 主と同じ入口の規則（操作中なら Chrome のタブ、それ以外は最後に見た方、無ければ新しいタブ）。欄はダイアログの中へ載せ替えてから開く
-    loadBrowserUnify().then(unify => {
-      if (modalPaneTarget() !== id) return;
-      mountModalPane();
-      return unify.openEntry(id, anchor);
-    }).catch(error => notify(error?.message || t('tabs:address.failed'))).finally(() => modalEntry?.paint());
-  },
+  isOpen: () => Boolean(dialogPanelId) && panels.isBrowserOpen(dialogPanelId),
+  close: panels.closeBrowser,
+  open: anchor => panels.openBrowser(dialogPanelId, anchor).catch(reportPanelError).finally(paintBrowserEntries),
 };
 const workMore = $('workMore');
 {
   const entry = setupBrowserEntry({ button: $('workBrowserEntry'),
     chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(modalPaneTarget()), getSessionId: modalPaneTarget,
-    getChromeState: id => chromeControlStore.get(id).state,
-    humanHeld: id => tabHolderStore.anyHuman(id),
+    getChromeState: id => panelControl(id).state,
+    humanHeld: id => panels.browserStatus(id).hasHumanTab,
     waiting: handoffWaiting,
     chromeAvailable: () => state.hostCaps?.chromeWindow === true,
     mobile: () => phoneEntryView.matches,
-    tabs: id => browserUnifyUi?.tabsOf(id) ?? (chromeWindows.has(id) ? [{ targetId: 'window' }] : []),
+    tabs: panels.tabsOf,
     openEntry: () => modalRightPane.open(),
     panelClose: () => (filePreview.mounted() === $('workDialog') ? document.querySelector('#filePreview .bu-panel-close:not([hidden])') : null),
     // 近道（Ctrl+Shift+B）は最前面の面に効かせる: 作業のダイアログだけが開いている間はこちら、主の側は dialog[open] で止まる
@@ -8290,7 +8241,10 @@ const workMore = $('workMore');
       label: chromeLink === 'connected' || chromeWindows.has(id) ? t('browser.unifiedEntryLabel') : (modalRightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')),
       onClick: () => entry.toggle(workMore) }], null, { alignRight: true });
   };
-  const watch = new MutationObserver(() => modalEntry?.paint());
+  const watch = new MutationObserver(() => {
+    syncDialogPanels(modalPaneTarget());
+    modalEntry?.paint();
+  });
   watch.observe($('workBody'), { attributes: true, attributeFilter: ['data-session-id', 'data-pane-kind'] });
   watch.observe($('workDialog'), { attributes: true, attributeFilter: ['open'] });
 }
@@ -8423,13 +8377,6 @@ voiceUi.mount({
   sendTo: (target, text) => submitVoiceText(text, { sessionId: target.sessionId ?? null }),
   follow: () => { const log = $('log'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight; },
 });
-// 文中の URL・名前付きのリンクの、行き先の一行と右クリックのメニュー（web/link-menu.mjs）。押したリンクは既定のブラウザーへ（web/link-open.mjs）
-setupLinkMenu({ showMenu: (x, y, items, title) => showMenu(x, y, items, title) });
-configurePreviewConfirmation({ getPrefs: () => state.prefs, openSettings: () => {
-  onboarding.open('browser');
-  const heading = $('browserAllowedSites'); heading?.focus({ preventScroll: true }); heading?.scrollIntoView({ block: 'start' });
-} });
-
 /** ホストのファイルをパスのまま添付に積む（送らない。ファイルプレビューの「会話で使う」とホストのファイルの面）。積めたら true */
 function attachHostFiles(files, o) {
   return chatAttach.attachHost(files, o);
@@ -8525,10 +8472,7 @@ function openLightbox(src, caption, path, origin) {
   showImageLightbox({
     src, caption, path, origin, translate: t,
     copyPath: button => copyText(button, path, t("files.menu.copyPath")),
-    openPreview: () => {
-      if (child?.modal && modalPaneFor(child.sessionId)) mountModalPane();
-      filePreview.open({ path, line: null }, origin);
-    },
+    openPreview: () => panels.openFile({ path, line: null }, origin),
     defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
     reveal: path && state.osActions === true ? () => filePreview.reveal(target) : undefined,
     openDefault: path && state.osActions === true ? () => filePreview.openDefault(target) : undefined,
@@ -8661,7 +8605,7 @@ const { pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove, sc
 const menus = createSidebarMenus({
   side, writes: sidebarWrites, sidebarActions, sessions: () => state.sessions, statuses: () => sidebarWrites.visibleStatuses(),
   currentId: () => state.current, showGitEntry: () => narrowView.matches && !phoneView.matches,
-  gitData: () => state.git.data, openGit: opener => gitPanel?.open(opener),
+  gitData: () => state.git.data, openGit: opener => panels.openGit(state.current, opener).catch(reportPanelError),
   patch: applySessionListDelta, paintSidebar: renderSessions, refresh: () => refresh(), showMenu, sideNote, t,
   openConversation, commitTitle, capsOf, labelOf, forkTail, showRowCompactionError, selectedMode, endpointOf,
   loadVocab, effortsLoader, rowConnItems, openChangeLog, formatDate: fmt.dateTime,
@@ -8679,7 +8623,7 @@ function openContextPage(place = null) {
 }
 /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */
 function paintHeaderEntries() {
-  chromePanel?.reset(); browserUnifyUi?.sessionChanged?.(state.current); browserEntry?.paint(); paintChromeControl();   // 会話が替わった
+  panels.sessionChanged(state.current); paintBrowserEntries();   // 会話が替わった
   paintMoreEntry();
 }
 /** 「…」の右上の変更ありの点。700px 以下の「…」のメニューにあるプラグイン・git の状態を見る。 */
@@ -8701,7 +8645,7 @@ async function refreshContextInfo({ force = false } = {}) {
     state.contextInfo = pending;
     state.contextInfoId = id;
     paintHeaderEntries();
-    sessionContext.refresh();
+    panels.refreshContext();
     try {
       const info = await sideTools.context.load({ sessionId: id });
       if (state.current !== id || contextInfoRequest !== request) return state.contextInfo;
@@ -8715,14 +8659,13 @@ async function refreshContextInfo({ force = false } = {}) {
     }
   } else return state.contextInfo;
   paintHeaderEntries();
-  sessionContext.refresh();
+  panels.refreshContext();
   return state.contextInfo;
 }
 
 // ---------------------------------------------------------------- git の状態（ADR 0085）
 // 入力欄の作業場所のチップのブランチ・狭い画面の「…」の項目と変更ありの点。
 // 取り直しは、会話・作業場所が変わったとき、会話を開いたとき、ターンの終わり、パネルの再読み込み。git が無い・git 管理外は null（何も出さない）
-let gitPanel = null;
 async function refreshGit({ force = false } = {}) {
   const sessionId = state.current ?? null;
   const cwd = state.cwd;
@@ -8735,7 +8678,7 @@ async function refreshGit({ force = false } = {}) {
   // 別の会話へ移るときは面だけ畳む（面の中身は会話ごと）。作業場所が変われば前の場所の値を捨てる
   const previous = state.git.scope, switched = Boolean(state.git.sessionId && sessionId && state.git.sessionId !== sessionId);
   const ticket = beginAux(state.git, { scope: state.cwd ?? '' });
-  if (previous !== state.git.scope || switched) { gitPanel?.reset(); paintGit(); }
+  if (previous !== state.git.scope || switched) { panels.resetGit(); paintGit(); }
   state.git.fetchKey = key; state.git.sessionId = sessionId;
   const result = await sessionStore.gitStatus(reserved || !sessionId ? { cwd } : { sessionId }, { cwd, fresh: force })
     .then((res) => ({ ok: true, data: res?.git ?? null }), () => ({ ok: false }));
@@ -8791,26 +8734,12 @@ function worktreeBusyPlan() {
 /** 書き込み中の確認の状態: 'confirmed'（答えがある）/ 'checking' / 'failed' */
 function worktreeCheckState() { return auxState(state.worktree, state.current ?? ''); }
 /** worktree を作り、次のターンの作業場所に予約する（下書きなら作業場所をそれにする） */
-async function startWorktree() {
-  const sessionId = state.current;
-  const draft = state.draft;
-  const visible = () => state.current === sessionId && (sessionId || state.draft === draft);
-  try {
-    const res = await cmd('worktreeSplit', { ...(sessionId ? { sessionId } : {}), cwd: state.cwd });
-    const target = sessionId ?? draft.sessionId;
-    if (target) await reserveSettings({ cwd: res.cwd, worktreePending: false }, target);
-    else {
-      draft.cwd = res.cwd;
-      if (visible()) await applyCwd(res.cwd);
-    }
-    if (visible() || target && state.current === target) $('settingsError').textContent = '';
-    refreshWorktree().catch(() => {});
-    return true;
-  } catch (e) {
-    if (visible()) $('settingsError').textContent = t('worktree.splitFailed', { error: e.message });
-  }
-  refreshWorktree().catch(() => {});
-  return false;
+function startWorktree() {
+  return panels.startWorktree({
+    sessionId: state.current, cwd: state.cwd, draft: state.draft, currentDraft: () => state.draft,
+    reserve: reserveSettings, applyDirectory: applyCwd, refresh: refreshWorktree,
+    setError: error => { $('settingsError').textContent = error ? t('worktree.splitFailed', { error: error.message }) : ''; },
+  });
 }
 /** 元の場所へ戻す（次のターンから）。origin を言わなければ、今の worktree の元 */
 async function backFromWorktree(origin = state.worktree.data?.current?.origin) {
@@ -8865,73 +8794,6 @@ function jumpToConversation({ uuid, toolId }) {
   const row = target.closest('.mw') ?? target;
   if (animated) setTimeout(() => nav.scrollToRow(row, 90), 320); else nav.scrollToRow(row, 90);
   return true;
-}
-/**
- * ファイル・フォルダー・git のページを、Chrome の接続にかかわらず画面内のタブへつなぐ。
- */
-let filePagesConnected = false;
-function connectFilePages(unify) {
-  if (filePagesConnected) return;
-  filePagesConnected = true;
-  filePreview.configureBrowserUnify({
-    pageOpen: sideTools.browser.openPage,
-    resolvePath: sideTools.files.resolve,
-    caps: () => state.hostCaps?.browserUnify ?? null,
-    connected: () => true,
-    tabs: (id) => unify.tabsOf(id),
-    openTab: async (args) => { await prepareModalPane(args.sessionId); return unify.openTab(args); },
-    focusTab: async (tab, id) => { await prepareModalPane(id); return unify.focusTab(tab, id); },
-    flashTab: (tab, id) => unify.flashTab(tab, id),
-    markViz: (tab, viz) => unify.markViz?.(tab, viz),
-  });
-}
-/**
- * ファイルのページからの頼み（web/pages/bridge.mjs の request）。ページは書き込まず、ここで Pleiad の画面の操作にする。
- * 入力欄・会話の場所に触る頼みは今の会話の分だけ。worktree の頼みは戻り値・例外をページへ返す（web/browser-unify.mjs・web/page-frame.mjs）
- */
-async function handlePageRequest(request, { sessionId } = {}) {
-  const here = typeof sessionId === 'string' && sessionId === state.current;
-  const path = typeof request?.path === 'string' && request.path ? request.path : null;
-  switch (request?.type) {
-    case 'file-menu':
-      if ((!path && !request?.viz?.hash) || !Number.isFinite(request.x) || !Number.isFinite(request.y)) return false;
-      await filePreview.menu(request.x, request.y, { path, kind: request.kind === 'directory' ? 'directory' : 'file', sessionId,
-        ...(request.viz ? { viz: request.viz } : {}), missing: request.missing === true,
-        ...(typeof request.base === 'string' ? { base: request.base } : {}) });
-      return true;
-    case 'open-viz':
-      // 新しいタブの可視化の行。元の HTML・保存した版・消失の切り替えは filePreview 側（pageOpen がパスを確かめる）
-      if (!request?.viz?.hash) return false;
-      return filePreview.openVisualization({ sessionId, path:path ?? '', missing:request.missing === true,
-        hash:request.viz.hash, entry:request.viz.entry, title:request.viz.title }) !== false;
-    case 'use-file': {
-      if (!here || !path) return false;
-      const where = await sideTools.files.resolve({ path, sessionId });
-      if (sessionId !== state.current || !where?.path) return false;
-      if (!attachHostFiles([{ path: where.path, name: where.path.split(/[\\/]/).at(-1), mime: '' }])) return false;
-      $('prompt').focus();
-      return true;
-    }
-    case 'use-text':
-      if (!here || typeof request.text !== 'string') return false;
-      useGitText(request.text);
-      return true;
-    case 'jump':
-      return here && jumpToConversation(request.event ?? {});
-    case 'worktree':
-      return pageWorktree(request);
-  }
-  return false;
-}
-/** git のページの「残っている worktree」の操作。右パネルの git と同じ worktreeOps を通す。取り込みを頼む先は知っている会話だけ */
-async function pageWorktree({ action, id, kept, row, ask, ref }) {
-  const known = (sessionId) => typeof sessionId === 'string' && state.sessions.some((s) => s.id === sessionId);
-  if (action === 'keep' && typeof id === 'string') { await worktreeOps.keep(id, kept === true); return true; }
-  if (action === 'ask' && row && known(row.mergeSessionId)) return worktreeOps.ask(row);
-  if (action === 'unask' && known(ask?.sessionId) && typeof ask.messageId === 'string') return worktreeOps.unask(ask);
-  if (action === 'archive' && typeof row?.id === 'string') return worktreeOps.archive(row);
-  if (action === 'restore' && row && (ref == null || typeof ref === 'string')) return worktreeOps.restore(row, ref);
-  throw new Error('unavailable');
 }
 /** 「会話で使う」: 入力欄の末尾へ字を足す */
 function useGitText(text) {
@@ -9147,7 +9009,7 @@ const sessionList = createSessionListRefresh({
     paintAutoCompactionSettings();
     browserSettings.paint();
     computerSettings.paint();
-    refreshPreviewConfirmation();
+    panels.refreshPreviewConfirmation();
     syncTopbar().catch(() => {});
   },
   publishBackends: loadBackends,
@@ -9293,7 +9155,6 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
   if (!viaOpen && keepUpTo === undefined && !reload && !retry) openGate.interrupt();
   const quiet = reload && !retry && id === state.current && keepUpTo === undefined && !state.loadingSession;
   if (keepUpTo === undefined && !quiet && !fresh && !keepDrawer) setDrawer(false);
-  filePreview.sessionChanged(id);
   if (keepUpTo === undefined && !quiet) {
     // 開き直し: 先に空にして「読み込み中」。切り替え（keepUpTo）は剥がれた後に一緒に描くので、ここでは触らない
     // ↑ で呼び出している間は、下書きへ戻してから保存する（呼び出した文を下書きにしない）
@@ -9561,7 +9422,6 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
  */
 async function paintSession(id, data, { keepUpTo, transition, load, quiet = false, fresh = false, empty = false, plan = null, draftAtOpen = null } = {}) {
   mainView.prepare({ keepUpTo, plan });
-  filePreview.sessionChanged(id);
   const snapshots = branchSnapshots();
   if (keepUpTo !== undefined) saveDraft().catch(() => {});
   if (state.current !== id) { taskChromeRows.clear(); chromeWindowRows = []; }
@@ -9643,7 +9503,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   if (transition) {
     for (const node of res.added) node.animate([{ opacity: .15 }, { opacity: 1 }], { duration: motionDuration(420), easing: EASING });
   }
-  if (sessionContext.isOpen()) refreshContextInfo().catch(() => {});
+  if (panels.isContextOpen()) refreshContextInfo().catch(() => {});
   if (rightPane.isOpen() || $('workDialog').open) refreshTaskChromeWindows();
   loadTaskCards(id).then(() => {
     if (state.current === id && (!load || state.displayLoad === load)) repaintTasks();
@@ -10167,7 +10027,9 @@ function onHostMessage(m) {
       folderUpload?.online();
       for (const wake of [...onlineWaiters]) wake();
       // Chrome の窓の表はつなぎ直しで作り直す（サーバーは続けて今の分を送る）
-      chromeWindows.clear(); chromeControlStore.clear(); tabHolderStore.clear(); deviceOperating.clear(); browserEntry?.paint(); paintChromeControl();
+      panels.disconnected();
+      panels.reconnected();
+      paintBrowserEntries();
       // 設定 › プラグインの「外の AI から Pleiad を使う」。ホストの画面でだけ取れて、取れたら出す（web/cli-setup.mjs）
       cliSetup.load();
       // OS の操作（エクスプローラー・ブラウザーで開く）を出してよいか。接続元を見てサーバーが答える（遠隔なら false）
@@ -10182,20 +10044,17 @@ function onHostMessage(m) {
         remoteSettings.setHostScreen(state.osActions);
         // 可視化を隔離の origin（ADR 0295 の 3）の localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
         // （端末のアプリは端末の中のプロキシの port が来る）
-        const loopbackScreen = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
-        configureIsolatedOrigin(c?.browserUnify?.isolated && loopbackScreen ? { port: c.browserUnify.isolated,
-          mintOnce: sideTools.visualizationToken } : null);
-        filePreview.osChanged();
+        panels.capabilitiesChanged();
+        panels.osChanged();
         syncAttachButton();
         renderAttached();
-        chromePanel?.reconnected();
-        browserEntry?.paint(); chromeProfilePill?.refresh();
-        if (c?.browserUnify) loadBrowserUnify().then((unify) => {
-          unify.capsChanged(c);
-          connectFilePages(unify);
-          sideTools.browser.environment({ theme: document.documentElement.dataset.theme ?? 'auto' }).catch(() => {});
-          if (state.osActions) sideTools.browser.status().then((status) => { chromeLink = status?.state ?? null; }, () => {});
-        }).catch(() => {});
+        paintBrowserEntries();
+        panels.refreshBrowserProfile();
+        if (c?.browserUnify) updatePanelEnvironment(document.documentElement.dataset.theme ?? 'auto');
+        if (c?.browserUnify && state.osActions) sideTools.browser.status().then(status => {
+          chromeLink = status?.state ?? null;
+          paintBrowserEntries();
+        }, () => {});
       }).catch(() => {});
       // 開く前から承認待ちがあれば、ここでダイアログに出す
       remoteSettings.refresh();
@@ -10289,7 +10148,7 @@ function onHostMessage(m) {
       return onEvent(savedEvent(m.event));
     }
     // PC の内蔵ブラウザーの画面（見ている接続にだけ届く）
-    if (m.kind === "screencast") return m.source === 'chrome' ? chromePanel?.onMessage(m) : undefined;
+    if (m.kind === "screencast") return m.source === 'chrome' ? panels.onEvent(m) : undefined;
 
     if (m.kind === "error") sys(`error: ${escText(m.error)}`);
 }
@@ -10406,13 +10265,6 @@ const context = setupContext({ button: $('openContext'), cmd, showMenu,
   openDelegation: () => { $('delegationTab').click(); $('delegationTab').focus(); },
   openClaudeAccount: o => claudeAccounts.open(o) });
 // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
-const sessionContext = setupSessionContext({ operations: sideTools.context, preview: filePreview, mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace,
-  session: () => state.sessions.find(s => s.id === state.current) ?? null,
-  info: () => (state.contextInfoId === state.current ? state.contextInfo : null),
-  refreshInfo: (force) => refreshContextInfo({ force }),
-  openSettings: (place) => openContextPage(place), labelOf,
-  isRunning: () => Boolean(state.current && state.runningIds.has(state.current)), budget: () => budgetOf(state.prefs), askReview: draftReview,
-  openAccount: o => claudeAccounts.open(o) });
 // 会話の目次と検索（右パネル。狭い画面は下からのシート）。見出しの虫眼鏡と、会話の画面にいるときの Ctrl+F（macOS は ⌘F）で開く
 const toc = createConversationToc({ thread, log, nav, preview: filePreview, narrow: navNarrow, button: $('tocEntry'),
   onOpen: loadAllOlder, presentEntry: patch => updateHeaderEntry('toc', patch), openSheet: openTocSheet, createRows: createTocRowsPresentation });
@@ -10437,21 +10289,13 @@ const modalNav = createThreadNav({ log: $('workBody'), thread: workThread, frame
   generation: () => bg.view?.key ?? null });
 const modalToc = createConversationToc({ thread: workThread, log: $('workBody'), nav: modalNav,
   preview: {
-    openPanel: (spec) => { mountModalPane(); return filePreview.openPanel(spec); },
+    openPanel: spec => panels.openPanel(dialogPanelId, spec),
     close: (...args) => filePreview.close(...args),
-    panelOpen: (key) => filePreview.mounted() === $('workDialog') && filePreview.panelOpen(key),
+    panelOpen: key => Boolean(dialogPanelId) && panels.panelOpen(dialogPanelId, key),
   },
   narrow: navNarrow, button: $('workTocEntry'), openSheet: openTocSheet, createRows: createTocRowsPresentation,
   onOpen: () => modalChild?.view.historyPane.loadAllOlder(),   // 主と同じ（窓の手前の発言を全部読んでから目次・検索の一覧にする。ADR 0182）。読むだけの筋（modalChild なし）は全部描いてある
 });
-// 会話の右パネル「git」（ADR 0085）。返答の下の要約行・委譲カードの「変更」・狭い画面の「…」・近道（Ctrl+Shift+G）から開く
-gitPanel = setupGitPanel({ read: sideTools.git, presentation:{ views:gitPanelViews }, preview: filePreview, session: () => ({ id: state.current ?? null, cwd: state.cwd }),
-  jump: jumpToConversation, use: useGitText, worktrees: worktreeOps, canOpen: () => Boolean(state.current && state.git.data),
-  onState: (git, { foreign }) => { if (!foreign) { state.git.data = git; state.git.dataOwner = ''; state.git.status = 'confirmed'; paintGit(); } } });
-// 会話の右パネル「Chrome の窓」（ADR 0148 第 5 段）。窓のある会話の頭の行の入口から開く。映像は見るだけ（ホストの画面もリモートの端末も）
-/** 右パネルの Chrome が映している会話（開いていなければ今の会話）。状態の一行・引き継ぎ・押した位置の輪はこの会話に向く */
-function chromeTarget() { return (chromePanel?.isOpen() && chromePanel.sessionId) || state.current || null; }
-/** その会話のエージェントの名前（子の会話を映しているときは子のエージェント） */
 function chromeAgentName(id) {
   // 一覧に無い会話（子・別の PC の子・件数の上限の外）の名前を、今の会話のエージェントで代用しない。分からなければ空（呼ぶ側が辞書の既定名にする）。
   // エージェントの一覧がまだ届いていなければ、id（claude など）を字にしない
@@ -10459,75 +10303,9 @@ function chromeAgentName(id) {
   const backend = own ? activeBackendId() : state.sessions.find(s => s.id === id)?.backend;
   return state.backends.find(b => b.id === backend)?.label ?? '';
 }
-/** リモートの端末で、映像の箱の大きさを測ってその会話を端末から引き継ぐ（fromPc は PC で引き継いでいる窓を端末へ移す） */
-async function takeOverOnDevice(id, { fromPc = false } = {}) {
-  const size = await chromePanel?.measure(null, { target: id });
-  if (!size) throw new Error(t('chromeControl.failed'));
-  return sideTools.browser.takeOver({ sessionId: id, by: 'device', ...size, ...(fromPc ? { fromPc: true } : {}) });
-}
-chromePanel = setupChromePanel({ operations: sideTools.browser, mountSurface: mountChromeSurface, preview: filePreview,
-  session: () => state.current ?? null, windows: chromeWindows,
-  // PC で操作している間のリモートの端末: 幕に「この端末で操作する」（PC の窓を隠して端末へ移す）
-  canOperateHere: id => Boolean(window.plyRemote) && chromeControlStore.get(id).state === 'paused' && chromeControlStore.get(id).by === 'pc',
-  operateHere: id => takeOverOnDevice(id, { fromPc: true }),
-  // リモートの端末の「引き継ぐ」は端末で操作するので、PC で操作するのは ⋯ から
-  menuItems: id => (window.plyRemote && chromeControlStore.get(id).state !== 'paused'
-    ? [{ label: t('chromeControl.takeOverPc'), onClick: () => sideTools.browser.takeOver({ sessionId: id }).catch(error => notify(error?.message || t('chromeControl.failed'))) }] : []),
-  // 子の会話はモーダルで開く（ADR 0318）。Chrome の窓を見ていたなら、モーダルの入口から続けて開く
-  openConversation: async id => { await openConversation(id); if (modalPaneTarget() === id) modalRightPane.open(); } });
 document.addEventListener('ply-browser-toggle', event => {
-  if (chromePanel?.isOpen() && chromePanel.sessionId === event.detail?.sessionId) chromePanel.close();
-  else chromePanel?.open(event.target, { target:event.detail?.sessionId });
+  void panels.toggleBrowser(event.detail?.sessionId, event.target).catch(reportPanelError);
 });
-chromePanel.onOpenChange(open => {
-  browserEntry?.paint(); modalEntry?.paint();
-  // ダイアログの中で欄を閉じたら、開いたリンクへフォーカスを戻す（別の所へ移していたら動かさない）
-  if (!open && (document.activeElement === document.body || document.activeElement?.closest?.('#filePreview'))) restoreModalOpener();
-});
-// エージェントの Chrome の一時停止中の帯と押した位置の輪（web/chrome-control.mjs。ADR 0154）。誰が操作中かと止める・任せるはアドレスバーの札（ADR 0296）。
-// 押した位置の輪は映像の上、一時停止中の帯は会話の側（入力欄の上）。撮影を断っている間の幕は映像の側が出す。窓があるか一時停止中の会話だけに出す
-chromeControlView = createChromeControlView({
-  getName: () => chromeAgentName(chromeTarget()),
-  resume: () => sideTools.browser.resume({ sessionId: chromeTarget() }),
-  onError: (error) => notify(error?.message || t('chromeControl.failed')),
-});
-chromePanel.mountOverlay(chromeControlView.overlay);
-$('chromeBanner').append(chromeControlView.banner);
-chromeProfilePill = setupChromeProfilePill({
-  slot: chromePanel.profileSlot,
-  operations: sideTools.browser,
-  showMenu: (x, y, items, title, opts) => {
-    const anchor = document.querySelector('.bu-more');
-    const box = anchor?.getBoundingClientRect();
-    showMenu(box ? box.left : x, box ? box.bottom + 4 : y, items, title, opts);
-  },
-  getSessionId: () => chromeTarget(),
-  getPrefs: () => state.prefs,
-  getHostCaps: () => state.hostCaps,
-  openSettings: () => {
-    onboarding.open('browser');
-    const target = $('browserNewProfile') || $('browserAllowedSites');
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'start' });
-  },
-});
-chromePanel.onOpenChange((open) => { if (open) chromeProfilePill?.refresh(); });
-function paintChromeControl() {
-  const id = chromeTarget();
-  const row = id ? chromeControlStore.get(id) : null;
-  chromeControlView?.apply(row && (row.state === 'paused' || chromeWindows.has(id)) ? row : null, { banner: id === state.current });
-  chromeProfilePill?.onStateChange();
-}
-chromeControlStore.onChange((id) => {
-  const ctl = chromeControlStore.get(id);
-  if (ctl.state !== 'paused' || ctl.by !== 'device') deviceOperating.delete(id);   // 引き継ぎが解けた・ほかへ移った
-  if (id === state.current || id === chromePanel.sessionId) { paintChromeControl(); chromePanel.refresh(); browserEntry?.paint(); }
-});
-// 人がタブを触った／AI に戻った: 頭の行の印（⏸）を更新する。右の欄の札・帯は browser-unify の paint が描く
-tabHolderStore.onChange((id) => { if (id === state.current) browserEntry?.paint(); });
-chromeControlStore.onTap((tap) => { if (tap.sessionId === chromeTarget() && chromePanel.isOpen()) chromeControlView?.ring(tap.x, tap.y, chromePanel.frameSize()); });
-// 右パネルが映す会話を替えた（子の会話の Chrome を映した・戻した・閉じた）: 一時停止の帯とプロフィールをその会話に合わせる
-chromePanel.onTargetChange(() => { paintChromeControl(); chromeProfilePill?.refresh(); });
 document.addEventListener('keydown', event => {
   const mac = /Mac/.test(navigator.platform);
   if (event.defaultPrevented || isComposingKey(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f' || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
@@ -10674,8 +10452,8 @@ function openConversationMenu(s, r) {
   const supported = capsOf(s.backend).compact;
   const items = conversationMenuItems({
     todo: Boolean(state.current) && sessionTodo.sessionId() === state.current && { label: sessionTodo.label(), hint: sessionTodo.hasUnseen() ? () => el('span', 'hint todo-menu-dot') : null, onClick: () => sessionTodo.open() },
-    plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => sessionContext.open($('sessionMore')) },
-    git: Boolean(state.current && state.git.data) && { label: state.git.data.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => gitPanel?.open($('sessionMore')) },
+    plugins: Boolean(state.current) && { label: t('session.context.label'), onClick: () => panels.openContext($('sessionMore')).catch(reportPanelError) },
+    git: Boolean(state.current && state.git.data) && { label: state.git.data.dirty > 0 ? t('git.entryChanged') : t('git.entry'), onClick: () => panels.openGit(state.current, $('sessionMore')).catch(reportPanelError) },
     browser: browserEntry?.available() && { label: chromeLink === 'connected' || chromeWindows.has(state.current) ? t('browser.unifiedEntryLabel') : (rightPane.isOpen() ? t('tabs:address.closePanel') : t('tabs:address.openPagePanel')), onClick: () => browserEntry.toggle($('sessionMore')) },
     usage: { label: t('usage.header.title'), hint: used == null ? null : () => menuMeter(used), onClick: () => headerUsage.open($('sessionMore')) },
     compact: { label: t('compaction.short'), disabled: !supported,

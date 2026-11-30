@@ -3,7 +3,7 @@ import { bindGitPanelShortcut, focusWorkPanelOpener, setupFilePreview } from '..
 import { configureIsolatedOrigin } from '../../visualize-frame.mjs';
 import { chromeControlStore as controlStore, createTabHolderStore } from '../../chrome-control.mjs';
 import { setupLinkMenu } from '../../link-menu.mjs';
-import { configurePreviewConfirmation } from '../../preview-confirm.mjs';
+import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../preview-confirm.mjs';
 import { createWindowTable } from '../../browser-windows.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
 import { createFilePreviewPane, createFileTreePresentation } from './filePresentation';
@@ -30,6 +30,7 @@ export function mountConversationSideTools({
     ...worktrees,
   };
   let revision = 0;
+  let sessionId = currentSession();
   let child = null;
   let mountedChild = null;
   let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
@@ -120,7 +121,7 @@ export function mountConversationSideTools({
       const profile = browserOptions.profile && setupChromeProfilePill({
         ...browserOptions.profile, slot: chrome.profileSlot,
         operations: operations.browser, getSessionId: target,
-        getHostCaps: getCapabilities, showMenu,
+        getHostCaps: getCapabilities, showMenu: browserOptions.profile.showMenu ?? showMenu,
       });
       const paintControl = () => {
         const id = target();
@@ -210,6 +211,15 @@ export function mountConversationSideTools({
     if (!loaded || generation !== revision || !sessionId) return;
     mountFor(sessionId, anchor);
     loaded.chrome.open(anchor, { target: sessionId });
+  }
+
+  async function openBrowserScreen(sessionId, { follow = false, anchor } = {}) {
+    const generation = revision;
+    const loaded = await loadBrowserUnify();
+    if (!loaded || generation !== revision || !sessionId) return;
+    mountFor(sessionId, anchor);
+    if (follow) loaded.chrome.openAiTab(sessionId);
+    else loaded.chrome.open(anchor, { target: sessionId });
   }
 
   async function takeOverOnDevice(sessionId, { fromPc = false } = {}) {
@@ -311,7 +321,10 @@ export function mountConversationSideTools({
 
   return {
     operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
-    takeOverOnDevice,
+    takeOverOnDevice, openBrowserScreen,
+    closeBrowser: () => browser?.chrome.close(),
+    isGitOpen: () => Boolean(git?.isOpen()),
+    resetGit: () => git?.reset(),
     async openContext(anchor) {
       if (!contextOptions || signal.aborted) return;
       const generation = revision;
@@ -356,6 +369,7 @@ export function mountConversationSideTools({
     },
     conversationsChanged: () => browser?.unify.conversationsChanged(),
     reconnected() { connected = true; browser?.chrome.reconnected(); },
+    refreshPreviewConfirmation: () => refreshPreviewConfirmation(),
     environmentChanged(env) { environment = env; browser?.unify.envChanged(env); },
     disconnected() {
       connected = false;
@@ -367,6 +381,8 @@ export function mountConversationSideTools({
       holderStore.clear();
     },
     sessionChanged(id) {
+      if (sessionId === id) return;
+      sessionId = id;
       revision++;
       if (parentBrowser !== id) parentBrowser = null;
       preview.sessionChanged(id);

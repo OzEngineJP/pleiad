@@ -180,6 +180,8 @@ export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
 export { createConversationWrites } from './data/conversation-writes.mjs';
+export { mountConversationSideTools } from './side-tools/entry';
+export { createRoot };
 export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountCompactionControls(target: HTMLElement) {
