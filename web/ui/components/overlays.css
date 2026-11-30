@@ -1,0 +1,23 @@
+.shared-popover.shared-popover {
+  position: fixed;
+  z-index: 50;
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.shared-dialog {
+  box-sizing: border-box;
+  max-inline-size: 100vw;
+  max-block-size: 100dvh;
+}
+.shared-dialog-content {
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.shared-tablist {
+  display: flex;
+  flex-wrap: wrap;
+}
