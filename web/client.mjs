@@ -1,4 +1,4 @@
-import { createClosedQuestions, shownQuestionAnswer } from './ui/history/closed-questions.mjs';
+import { createClosedQuestions, shownQuestionAnswer } from './history-closed-questions.mjs';
 import { dismissPopup } from './dismiss-popup.mjs';
 import { terminalView, updateTerminal, batchTerminalUpdates } from './terminal.mjs';
 import { createSidebarDrawer } from './sidebar-drawer.mjs';

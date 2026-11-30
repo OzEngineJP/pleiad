@@ -1,4 +1,4 @@
-import { el } from '../../dom.mjs';
+import { el } from './dom.mjs';
 
 /** 質問への答えを選択肢のラベルで読める形に戻す。 */
 export function shownQuestionAnswer(q, raw) {
