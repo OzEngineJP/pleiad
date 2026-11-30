@@ -1,0 +1,5 @@
+.tc-tabs.seg.shared-tablist button[aria-selected="true"] {
+  background: var(--surface-paper);
+  color: var(--ink);
+  box-shadow: 0 1px 4px var(--shadow);
+}
