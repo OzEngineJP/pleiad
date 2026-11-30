@@ -22,9 +22,12 @@
 }
 .workspace-db-main { min-inline-size: 0; }
 .workspace-db[data-display="full"] .workspace-db-content { padding: var(--sp-5); }
-#appAreaBodies > .workspace-db[data-display="full"], #appAreaBodies > .workspace-db[data-display="full"] .workspace-db-split {
+#appAreaBodies > .workspace-db[data-display="full"] {
+  display: flex;
+  flex-direction: column;
   block-size: 100%;
 }
+#appAreaBodies > .workspace-db[data-display="full"] .workspace-db-split { flex: 1; min-block-size: 0; }
 #appAreaBodies > .workspace-db[data-display="full"] .workspace-db-split[data-split] {
   grid-template-columns: minmax(0, 1fr) clamp(15rem, 38%, 21.25rem);
   align-items: stretch;
@@ -315,6 +318,8 @@
 .workspace-db-detail-fields dt { display: flex; gap: var(--sp-2); align-items: center; color: var(--ink-weak); overflow-wrap: anywhere; }
 .workspace-db-detail-fields dd { margin: 0; min-inline-size: 0; }
 .workspace-db-row-content { margin-block-start: var(--sp-4); }
+.workspace-db-row-content .wp-document { padding: 0; }
+.workspace-db-row-content .wp-blocks { padding-inline-end: 0; }
 .workspace-db-popover {
   position: fixed;
   z-index: 120;

@@ -235,11 +235,11 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   }
 
   return <section className="workspace-db" data-display={display} aria-label={name}>
+    {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
+      {listOpener}{onBack && <Action icon="back" label="前のページへ戻る" onClick={onBack} />}<strong>{name}</strong>
+    </header>}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>
-        {display === 'full' && <header className="wp-top">
-          {listOpener}{onBack && <Action icon="back" label="前のページへ戻る" onClick={onBack} />}<strong>{name}</strong>
-        </header>}
         <div className="workspace-db-content">
           <div className="workspace-db-heading">
             {!page.data ? <LoadState error={page.error} retry={page.retry} /> :
