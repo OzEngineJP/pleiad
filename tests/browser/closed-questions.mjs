@@ -44,6 +44,27 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   const decisions = new Map();
+  let chromeWaitSession, chromeWaitId;
+  await page.routeWebSocket('**/ws?*', socket => {
+    const host = socket.connectToServer();
+    host.onMessage(raw => {
+      const frame = JSON.parse(raw);
+      const ev = frame.event;
+      // The isolated fake backend supplies the wait and its settlement. Present its
+      // snapshots as the relay would for a Chrome login on another host.
+      if (chromeWaitSession && ev?.type === 'waitingCards') {
+        ev.cards = ev.cards.map(card => {
+          if (card.sessionId !== chromeWaitSession || card.toolName !== 'fake_handoff') return card;
+          chromeWaitId = card.id;
+          return { ...card, remote: { hostName: '試験 PC', online: true },
+            chromeWait: { reason: 'login', state: 'asked', message: 'Chrome のログインを済ませてください' } };
+        });
+        ev.resolutions = ev.resolutions?.map(resolution => resolution.id === chromeWaitId
+          ? { ...resolution, by: 'host' } : resolution);
+        socket.send(JSON.stringify(frame));
+      } else socket.send(raw);
+    });
+  });
   page.on('websocket', ws => ws.on('framesent', ({ payload }) => {
     if (typeof payload !== 'string') return;
     const match = JSON.parse(payload);
@@ -96,6 +117,19 @@ try {
   check(await remoteApprovalRow.locator('.done-body code').isVisible()
     && await remoteApprovalRow.locator('[data-approval-input]').count() === 0, '別端末で承認すると、編集中の欄が閉じて承認済みの入力を開ける');
   await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sid, { from: remoteApprovalSince, ms: 20_000 });
+
+  chromeWaitSession = sid;
+  const chromeSince = client.mark();
+  await client.cmd('runTurn', { sessionId: sid, prompt: 'outlives:{"open":{"editable":true}}' });
+  const chromeWait = await client.waitFor(e => e.type === 'permission' && e.toolName === 'fake_handoff' && e.sessionId === sid,
+    { from: chromeSince, ms: 20_000 });
+  const chromeCard = page.locator(`.mw[data-key="perm:${chromeWait.id}"] .cw-card`);
+  await chromeCard.getByText('Chrome のログインを済ませてください').waitFor();
+  await otherDevice.cmd('resolvePermission', { id: chromeWait.id, allow: true });
+  await chromeCard.getByText('試験 PC での操作が済みました', { exact: false }).waitFor();
+  check(await chromeCard.locator('button').count() === 0, '別端末で済ませた Chrome の操作待ちは同じカードに決着を表示する');
+  await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === sid, { from: chromeSince, ms: 20_000 });
+  chromeWaitSession = undefined;
 
   const secretSince = client.mark();
   await client.cmd('runTurn', { sessionId: sid, prompt: 'control:' + JSON.stringify({

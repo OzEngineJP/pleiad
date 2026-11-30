@@ -30,10 +30,19 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.on('response', response => { if (response.status() >= 400) errors.push(`${response.status()} ${new URL(response.url()).pathname}`); });
-  const script = new URL(process.argv.includes('--history-window') ? 'history-window.cjs' : 'session-open.cjs', import.meta.url);
+  const home = `http://127.0.0.1:${server.port}/?token=${server.token}`;
+  const runningTools = process.argv.includes('--running-tools');
+  const script = new URL(runningTools ? 'running-tools.cjs'
+    : process.argv.includes('--history-window') ? 'history-window.cjs' : 'session-open.cjs', import.meta.url);
   const check = runInThisContext(await readFile(script, 'utf8'), { filename: script.pathname });
   try {
-    console.log(await check(page, `http://127.0.0.1:${server.port}/?token=${server.token}`));
+    if (runningTools) {
+      await page.goto(home);
+      await page.locator('html[data-agent-gate="off"]').waitFor();
+      await page.locator('.row[data-session="history-window"]').click();
+      await page.locator('#thread .m.user').first().waitFor({ state: 'attached' });
+    }
+    console.log(await check(page, home));
   } catch (error) {
     const screen = await page.evaluate(() => ({ title: document.title, prompt: document.getElementById('prompt')?.disabled,
       thread: document.getElementById('thread')?.textContent?.slice(0, 120), groups: document.getElementById('groups')?.childElementCount }));
