@@ -21,7 +21,6 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createMessageOverlays } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -84,7 +83,7 @@ import { setupSlashSkills } from "./slash-skills.mjs";
 import { createMarkdownEditor } from "./md-editor.mjs";
 import { attachedImageSrc } from "./composer/attachments.mjs";
 import { createComposer, composerEls, rememberComposerTemplate } from "./composer/composer.mjs";
-import { channelNoticeAddress, channelNoticeId, createViewAddress, toShowDetail } from "./view-address.mjs";
+import { channelNoticeAddress, channelNoticeId, createViewAddress, storedSession } from "./view-address.mjs";
 import { createChannelActions } from "./ui/data/channel-actions.mjs";
 import { childRoute, restoredSession, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
@@ -118,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createConversationTitleSaves } from './generated/react.mjs';
+import { createBotOnboarding, createChannelComposer, createChannelPosts, createConversationTitleSaves, createMessageOverlays, openRoutineDialog } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -9048,26 +9047,20 @@ const workMore = $('workMore');
   watch.observe($('workBody'), { attributes: true, attributeFilter: ['data-session-id', 'data-pane-kind'] });
   watch.observe($('workDialog'), { attributes: true, attributeFilter: ['open'] });
 }
-// いま見ている場所のアドレス（web/view-address.mjs）。通知の一覧・検索・脇の行・スレッドの開閉はここを通り、見ている場所を 1 つで残す。
-// 前の回に見ていた場所は、会話を開く（select が残す）前に読んでおく（起動時に Channels の面の位置を戻す）
-let viewRestored = false;
 const viewAddress = createViewAddress({ storage: localStorage, history, location,
   openSession: async ({ sessionId, uuid }) => {
     channelsUi.setTab('chats', { quiet: true });
     await openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null);
   },
-  openChannels: (detail, postId) => channelsUi.show(detail, postId) });
+  openChannels: (detail, postId) => detail.id === 'home' ? channelsUi.setTab('chats', { quiet: true }) : channelsUi.show(detail, postId) });
 addEventListener('popstate', () => { void viewAddress.restore(); });
 // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
 const voiceUi = setupVoice({ token, invoke: async (op, args = {}) => cmd('invoke', { op, args }), openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
-const channelActions = createChannelActions((command, args) => {
-  const sent = transport.request(command, args);
-  return typeof slowClient !== 'undefined' ? slowClient.track(command, args, sent) : sent;
-});
+const channelActions = createChannelActions((command, args) => slowClient.track(command, args, transport.request(command, args)));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
-  botEnablement, listFolders: sessionStore.listFolders,
+  botEnablement, listFolders: sessionStore.listFolders, createBotOnboarding, createChannelComposer, createChannelPosts, openRoutineDialog, initialTab: viewAddress.initialTab,
   lastBotView: () => viewAddress.lastBot,
   voice: voiceUi,
   ...channelActions,
@@ -9099,14 +9092,13 @@ const channelsUi = setupChannels({
   openUsage: () => { onboarding.open('usage'); $('usageTab').click(); },
   // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
   openMemory: () => openMemorySettings(),
-  // 送信の日時の面の一言（窓を閉じても動き続けるか・ホストの時刻帯）。会話の入力欄と同じ材料
   scheduleEnvironment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
   // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
   conn: connChoices,
   openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
     : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
   openRoutingConnections: (backend) => openAgentConns(backend),
-  noteChats: () => { if (state.current) viewAddress.note({ sessionId: state.current }); queueMicrotask(() => channelPresence.report()); renderSessions(); },
+  noteChats: () => { viewAddress.note(state.current ? { sessionId: state.current } : { channelId: 'home' }); queueMicrotask(() => channelPresence.report()); renderSessions(); },
   // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md「バックグラウンド」「委譲カード」）
   background: {
     watch: (ids) => watchSessions(ids),
@@ -9131,6 +9123,7 @@ const channelsUi = setupChannels({
   // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは onShellEvent が描き直す
   shellRow: (m) => commandMsg(m),
   showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
+  showChannelMenu,
   renderAssistantMarkdown, renderPresent,
 });
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
@@ -9393,6 +9386,10 @@ const contextMenu = createContextMenu();
 const messageOverlays = createMessageOverlays();
 const closeMenu = () => { messageOverlays.closeMenu(); contextMenu.close(); };
 function showMenu(x, y, items, title, opts) { messageOverlays.closeMenu(); side.closePops(); return contextMenu.open(x, y, items, title, opts); }
+function showChannelMenu(anchor, items, title, opener, onClose = () => {}) {
+  closeMenu(); side.closePops();
+  messageOverlays.menu(anchor, items, title, opener, onClose);
+}
 
 /** クリップボードへ写し、結果を脇の帯に出す（脇の行のメニューの操作）。done / failed は出す文 */
 const copy = (text, done, failed) => {
@@ -11456,12 +11453,9 @@ function onHostMessage(m) {
       if (bg.view?.liveChild) { if (modalChild && modalChild.owner === bg.view) openLiveChild(bg.view); }   // 見張りを先に張り直し、窓を読み直す（取り置いた出来事の流し直しまで）
       else bg.view?.follow?.poke({ urgent: true });
       // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
-      let saved;
-      try { saved = localStorage.getItem("agent-host-current"); } catch {}
       const wanted = mobileNotify.takeOpenRequest();
-      const initial = !viewRestored && viewAddress.initialAddress;
-      const initialChannel = initial && toShowDetail(initial);
-      const restore = state.current ?? (initial?.sessionId || saved);
+      const initial = viewAddress.start(wanted);
+      const restore = initial?.sessionId ?? state.current ?? storedSession(localStorage);
       const restored = restore && restoredSession(restore, state.sessions);
       const notification = openGate.checkpoint();
       async function openWanted() {
@@ -11477,10 +11471,6 @@ function onHostMessage(m) {
           if (notification.stale()) return;
         }
         await openNotificationTarget(wanted, { keepDrawer: true });
-      }
-      if (!viewRestored) {
-        viewRestored = true;
-        if (!wanted && initialChannel && (initialChannel.id !== 'home')) void viewAddress.go(initial);
       }
       let opened = wanted ? openWanted()
         : restored ? select(restored, { reload: restored === state.current, keepDrawer: true }) : null;
@@ -12029,8 +12019,7 @@ memorySettings = setupMemorySettings({
   memoryDirectory: () => ({ sessions: state.sessions }),
   openSource: (target) => {
     onboarding.close();
-    if (target.sessionId) viewAddress.go(target);
-    else viewAddress.go(target);
+    viewAddress.go(target);
   },
   // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
   // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）

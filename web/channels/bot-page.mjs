@@ -154,17 +154,9 @@ export function createBotPage(host) {
   };
 
   // 作る 3 段（名前 → 色 → 人格）。右の面の中ほどに置く。段は点で示す（ADR 0362）
-  const obFace = el('div', 'bp-ob-face');
-  const obDots = el('div', 'bp-ob-dots');
-  obDots.setAttribute('aria-hidden', 'true');
-  obDots.append(el('i'), el('i'), el('i'));
-  const obStep = el('div', 'bp-ob-step');
-  const obErr = el('p', 'bp-err');
-  obErr.setAttribute('role', 'alert');
-  obErr.hidden = true;
   const ob = el('div', 'bp-ob');
   ob.hidden = true;
-  ob.append(obFace, el('h3', 'bp-ob-t', t('channels:side.newBot')), obDots, obStep, obErr);
+  const renderOnboarding = host.createBotOnboarding(ob);
 
   const err = el('p', 'bp-err');
   err.setAttribute('role', 'alert');
@@ -688,80 +680,32 @@ export function createBotPage(host) {
 
   // ---------------------------------------------------------------- 作る 3 段（名前 → 色 → 人格。ADR 0362）
   let createBusy = false;
-  const obButton = (label, primary, onClick) => {
-    const b = el('button', primary ? 'btn btn-primary' : 'btn', label);
-    b.type = 'button';
-    b.onclick = onClick;
-    return b;
+  let createError = '';
+  const onboardingIcon = (color, className, size) => botIcon({ ...S.draft, color }, className, size);
+  const labels = {
+    title: t('channels:side.newBot'), name: t('channels:bot.nameLabel'),
+    namePlaceholder: t('channels:bot.namePlaceholder'), color: t('channels:bot.color.title'),
+    colors: COLOR_NAMES.map(key => t(key)), persona: t('channels:bot.persona.label'),
+    personaPlaceholder: t('channels:bot.persona.placeholder'), back: t('channels:bot.onboard.back'),
+    next: t('channels:bot.onboard.next'), create: t('channels:bot.createButton'),
   };
-  /** 段を描き直す。段が変わったら（focus = true）その段の入力へカーソルを置く */
   function paintOb(focus = false) {
-    const d = S.draft;
-    if (!d) return;
-    obFace.replaceChildren(botIcon(d, 'bp-ob-av', 32));
-    obDots.querySelectorAll('i').forEach((dot, i) => dot.classList.toggle('on', i === d.step - 1));
-    const actions = el('div', 'bp-ob-actions');
-    let first = null;
-    if (d.step === 1) {
-      const input = el('input', 'bp-ob-in');
-      input.id = 'botObName';
-      input.type = 'text';
-      input.maxLength = 64;
-      input.autocomplete = 'off';
-      input.spellcheck = false;
-      input.placeholder = t('channels:bot.namePlaceholder');
-      input.value = d.name;
-      const next = obButton(t('channels:bot.onboard.next'), true, () => go(2));
-      next.disabled = !d.name.trim();
-      input.addEventListener('input', () => { d.name = input.value; next.disabled = !d.name.trim(); });
-      input.addEventListener('keydown', (e) => {
-        if (isComposingKey(e) || e.key !== 'Enter') return;
-        e.preventDefault();
-        if (d.name.trim()) go(2);
-      });
-      const label = el('label', 'bp-ob-l', t('channels:bot.nameLabel'));
-      label.htmlFor = input.id;
-      actions.append(next);
-      obStep.replaceChildren(label, input, actions);
-      first = input;
-    } else if (d.step === 2) {
-      const pick = swatches(d.color, (c) => { d.color = c; paintOb(); obStep.querySelector(`[data-color="${c}"]`)?.focus(); });
-      actions.append(obButton(t('channels:bot.onboard.back'), false, () => go(1)), obButton(t('channels:bot.onboard.next'), true, () => go(3)));
-      obStep.replaceChildren(el('span', 'bp-ob-l', t('channels:bot.color.title')), pick, actions);
-      first = pick.querySelector('[aria-pressed="true"]');
-    } else {
-      const area = el('textarea', 'bp-ob-in bp-ob-persona');
-      area.id = 'botObPersona';
-      area.rows = 4;
-      area.maxLength = 6000;
-      area.spellcheck = false;
-      area.placeholder = t('channels:bot.persona.placeholder');
-      area.value = d.persona;
-      area.addEventListener('input', () => { d.persona = area.value; });
-      const label = el('label', 'bp-ob-l', t('channels:bot.persona.label'));
-      label.htmlFor = area.id;
-      const make = obButton(t('channels:bot.createButton'), true, create);
-      make.classList.add('bp-create');
-      make.disabled = createBusy;
-      actions.append(obButton(t('channels:bot.onboard.back'), false, () => go(2)), make);
-      obStep.replaceChildren(label, area, actions);
-      first = area;
-    }
-    if (focus) first?.focus();
+    if (!S.draft) return;
+    renderOnboarding({ draft: S.draft, focus, busy: createBusy, error: createError, labels,
+      icon: onboardingIcon, go, create, pick: color => { S.draft.color = color; paintOb(); } });
   }
   function go(step) {
-    if (!S.draft || createBusy) return;
+    if (!S.draft || createBusy || step > 1 && !S.draft.name.trim()) return;
     S.draft.step = step;
-    obErr.hidden = true;
+    createError = '';
     paintOb(true);
   }
-
   async function create() {
     const d = S.draft;
     if (!d || createBusy) return;
     const name = d.name.trim();
     if (!name) { go(1); return; }
-    obErr.hidden = true;
+    createError = '';
     createBusy = true;
     paintOb();
     try {
@@ -771,9 +715,9 @@ export function createBotPage(host) {
       const bot = await host.invoke('bots.create', { name, color: d.color, ...(backend ? { backend } : {}), ...(d.persona.trim() ? { persona: d.persona } : {}) });
       S.bots.set(bot.id, bot);
       // 作った後は話しかける場面（DM）を開く。入力欄へのカーソルは DM の流れが開くときに置く（feed.mjs の show）。DM がまだ無ければ bot のページ
-      navigate(bot.dmChannelId ? { kind: 'channel', id: bot.dmChannelId } : { kind: 'bot', id: bot.id });
+      if (S.draft === d) navigate(bot.dmChannelId ? { kind: 'channel', id: bot.dmChannelId } : { kind: 'bot', id: bot.id });
     } catch (e) {
-      if (S.draft === d) { obErr.textContent = t('channels:bot.createFailed', { error: message(e) }); obErr.hidden = false; }
+      if (S.draft === d) { createError = t('channels:bot.createFailed', { error: message(e) }); }
     } finally {
       createBusy = false;
       if (S.draft === d) paintOb();
@@ -895,6 +839,7 @@ export function createBotPage(host) {
     if (id === 'new') {
       // 色は作った順に回すので、先に今の bot を読む（core の bots.create の nextColor と同じ選び方）
       S.bot = null;
+      createError = '';
       S.draft = M.newDraft([...S.bots.values()]);
       paintAll();
       paintOb(true);

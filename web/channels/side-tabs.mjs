@@ -9,7 +9,7 @@ const TABS = ['chats', 'channels'];
 // 読み上げの名前（キーは直書きで持つ。i18n-lint が使われているかを見るため）
 const waitingLabel = (name) => (name === 'chats' ? t('channels:side.face.waitingChats') : t('channels:side.face.waitingChannels'));
 
-export function createSideTabs({ onChange = () => {}, onSelect = () => {} } = {}) {
+export function createSideTabs({ initialTab, saveSelection = true, onChange = () => {}, onSelect = () => {} } = {}) {
   const root = document.documentElement;
   const side = document.getElementById('channelsSide');
   const view = document.getElementById('channelsView');
@@ -24,6 +24,7 @@ export function createSideTabs({ onChange = () => {}, onSelect = () => {} } = {}
   const covered = () => [...(document.querySelector('body > main')?.children ?? [])].filter((n) => n.matches('.top, #logFrame, .composer'));
   let tab = 'chats';
   try { if (localStorage.getItem(KEY) === 'channels') tab = 'channels'; } catch { /* 覚えていなければ会話の面 */ }
+  if (TABS.includes(initialTab)) tab = initialTab;
 
   function paint() {
     const on = tab === 'channels';
@@ -81,7 +82,9 @@ export function createSideTabs({ onChange = () => {}, onSelect = () => {} } = {}
     paint();
     if (changed) {
       playSwitchIcon();
-      try { localStorage.setItem(KEY, tab); } catch { /* 覚えられなくても切り替わる */ }
+      if (saveSelection) {
+        try { localStorage.setItem(KEY, tab); } catch { /* 覚えられなくても切り替わる */ }
+      }
       onChange(tab);
     }
   }

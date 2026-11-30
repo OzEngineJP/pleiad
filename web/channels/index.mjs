@@ -117,7 +117,7 @@ export function setupChannels(host) {
       // Keep bot actions unavailable until a later selection can read the setting.
     } finally { attempt.checking = false; }
   }
-  const tabs = createSideTabs({ onSelect: (tab, button) => {
+  const tabs = createSideTabs({ initialTab: host.initialTab, saveSelection: !host.initialTab, onSelect: (tab, button) => {
     if (tab === 'channels') void checkAccess(button);
   }, onChange: (tab) => {
     each('sideTabChanged', tab);
@@ -162,7 +162,7 @@ export function setupChannels(host) {
       }
       routines.dismiss();
       const pending = parts.map(part => part.show?.(view));
-      host.noteView(view);
+      if (!postId || view.threadId) host.noteView(view);
       await Promise.all(pending);
       if (revision !== displayRevision) return;
       if (view.threadId) {
@@ -172,7 +172,10 @@ export function setupChannels(host) {
         if (revision === displayRevision && postId) thread.revealPost(postId);
       } else if (postId && feed.isArchivedThread(postId)) {
         await api.show({ ...view, threadId: postId }, postId);
-      } else if (postId) feed.revealPost(postId);
+      } else if (postId) {
+        host.noteView(view);
+        feed.revealPost(postId);
+      }
     },
     hide() { each('hide'); tabs.set('chats'); },
     sideTabChanged(tab) { each('sideTabChanged', tab); },

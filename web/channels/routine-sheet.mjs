@@ -45,21 +45,21 @@ export function createRoutineSheet(host, { onClose, onOpen }) {
     const oldSheet = sheet;
     sheet = null;
     oldSheet?.close();
-      const read = (op, args) => host.invoke(op, args).catch(() => null);
-      const [bl, cl, fresh] = await Promise.all([
-        read('bots.list', {}), read('channels.list', {}),
-        detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
-      ]);
-      if (ticket !== opening) return;
-      const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
-      if (detail.routineId && !routine) return;   // 消えている
-      const made = buildSheet({ host, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
-        if (sheet !== made) return;
-        sheet = null;
-        if (targetId) onClose();
-      } });
-      sheet = made;
-      routineId = targetId;
+    const read = (op, args) => host.invoke(op, args).catch(() => null);
+    const [bl, cl, fresh] = await Promise.all([
+      read('bots.list', {}), read('channels.list', {}),
+      detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
+    ]);
+    if (ticket !== opening) return;
+    const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
+    if (detail.routineId && !routine) return;   // 消えている
+    const made = buildSheet({ host, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
+      if (sheet !== made) return;
+      sheet = null;
+      if (targetId) onClose();
+    } });
+    sheet = made;
+    routineId = targetId;
   }
   function dismiss() {
     opening++;
@@ -132,9 +132,12 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const vocab = new Map();                         // backend → modes
 
   // ---- DOM
-  const dlg = el('dialog', 'routine-sheet');
-  dlg.id = 'routineSheet';
-  dlg.setAttribute('aria-labelledby', 'rsTitle');
+  const surface = host.openRoutineDialog(t('channels:routines.title'), () => {
+    const picker = pops.find(p => p.open);
+    if (picker) picker.hide();
+    else closeSheet();
+  });
+  const dlg = surface.dialog;
   const form = el('form', 'rs-form');
   form.noValidate = true;
   form.method = 'dialog';
@@ -268,8 +271,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const body = el('div', 'rs-body');
   body.append(fName.f, fState.f, fWhen.f, fWho.f, fPrompt.f, fMode.f, fTimeout.f, err);
   form.append(head, body, foot);
-  dlg.append(form);
-  document.body.append(dlg);
+  surface.formSlot.append(form);
 
   // ---- 選べる面（入力欄の .cpop と同じ。チップの下に出す）
   const pops = [];
@@ -749,7 +751,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
 
   // ---- 閉じる（試しのために作った下書きは、確定しなければ消す）
   let closed = false;
-  const closeSheet = () => { if (dlg.open) dlg.close(); };
   /** 試すために作った下書きを、確定しないまま閉じたら消す */
   function dropTemp() {
     if (!tempCreated || finalized || !D.id) return;
@@ -758,16 +759,15 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     host.invoke('routines.delete', { routineId: id }).then(() => store.drop(id)).catch(() => {});
   }
   // Esc・［取り消す］・× のどれで閉じても通る後始末
-  dlg.addEventListener('close', () => {
+  function closeSheet() {
+    if (closed) return;
     closed = true;
     closePops();
     clearTimeout(deleteArmed);
     dropTemp();
-    dlg.remove();
-    done();
-    returnTo?.focus?.({ preventScroll: true });
-  });
-  const returnTo = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    surface.close();
+    queueMicrotask(done);
+  }
   // 背後の押下: 打った内容があれば閉じない（誤って押して失わないように）
   dlg.addEventListener('click', (e) => { if (e.target === dlg && !dirty() && !tried) closeSheet(); });
 
@@ -817,7 +817,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     paintMode();
   })();
   paintMode();
-  dlg.showModal();
   (isNew ? nameIn : promptIn).focus();
 
   return {

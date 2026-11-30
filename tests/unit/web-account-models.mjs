@@ -14,6 +14,7 @@ import { cutFunction, readClientAndLiveTurn, readHistoryPane } from '../lib/cut-
 import { setupDelegationSettings } from '../../web/delegation-settings.mjs';
 import { routingLine, skippedPhrase, parseRoutingFailure, routingFailureParts, retryPanel } from '../../web/delegation-routing-view.mjs';
 import { createBotPage } from '../../web/channels/bot-page.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { createThreadComposer } from '../../web/channels/thread-composer.mjs';
 import { COMPOSER_PARTS, rememberComposerTemplate } from '../../web/composer/composer.mjs';
 import { el } from '../../web/dom.mjs';
@@ -208,6 +209,7 @@ export default async function (t) {
 
       const ui = setupDelegationSettings({
         cmd: async (n) => (n === 'invoke' ? { keys: [] } : state()),
+        routingOperations: createChannelActions(async () => ({})).routing,
         page() {},
         showMenu() {},
         labelOf: (id) => ({ claude: 'Claude' })[id] ?? id,
@@ -315,7 +317,7 @@ export default async function (t) {
           if (op === 'models') return (await pageHost.vocab(args.backend, args.cwd, { account: args.account })).models;
           return {};
         },
-        efforts: async () => ({ '': { label: '既定' }, high: { label: '高' } }),
+        createBotOnboarding: () => () => {},
         backends: () => [{ id: 'claude', label: 'Claude', capabilities: { accounts: 'token', compatEndpoints: true } }],
         // 接続先の候補の取得口（web/client.mjs の connChoices と同じ形。入力欄と同じ部品が読む）
         conn: connChoicesFake(),
@@ -337,6 +339,8 @@ export default async function (t) {
           return {};
         },
       };
+      const { routing, loadModes, loadModels } = createChannelActions(pageHost.cmd);
+      Object.assign(pageHost, { routing, loadModes, loadModels });
 
       const page = createBotPage(pageHost);
       page.show({ kind: 'bot', id: 'b_1' });
@@ -385,8 +389,11 @@ export default async function (t) {
         document.getElementById = (id) => ({ channelsBody: body2, channelsPageTitle: title2 })[id] ?? null;
         const calls = [];
         const shown = [];
+        let screen;
         const host2 = {
           ...pageHost,
+          createBotOnboarding: () => props => { screen = props; },
+          navigate: detail => { shown.push(detail); page2.show(detail); },
           invoke: async (op, args) => {
             calls.push([op, args]);
             if (fail && op === 'bots.create') throw new Error('bots.create failed');
@@ -394,37 +401,22 @@ export default async function (t) {
           },
         };
         const page2 = createBotPage(host2);
-        // 実際は web/channels/index.mjs が channels:show を聞いて、各部品の show を同期で呼ぶ。同じ順で聞く
-        const onShow = (ev) => { shown.push(ev.detail); page2.show(ev.detail); };
-        document.addEventListener('channels:show', onShow);
-        try {
-          page2.show({ kind: 'bot', id: 'new' });
-          for (let i = 0; i < 5; i++) await tick();
-          const view = body2.querySelector('#botView');
-          const btn = (label) => view.querySelector('.bp-ob-actions').querySelectorAll('button').find((b) => b.textContent === label);
-          const nameIn = view.querySelector('#botObName');
-          assert.ok(Boolean(nameIn), '作る画面は 1 段目（名前）から');
-          assert.equal(btn(tr('channels:bot.onboard.next')).disabled, true, '名前が空のうちは次へ進めない');
-          nameIn.value = 'Kite';
-          nameIn.dispatchEvent({ type: 'input' });
-          assert.equal(btn(tr('channels:bot.onboard.next')).disabled, false);
-          btn(tr('channels:bot.onboard.next')).click();
-          // 2 段目: 8 色。今の bot（橙）の次の色（緑）が選ばれている。桃を選ぶ
-          const sw = view.querySelector('.bp-ob-step').querySelectorAll('.bp-swatch');
-          assert.equal(sw.length, 8);
-          assert.equal(sw.find((b) => b.getAttribute('aria-pressed') === 'true')?.dataset.color, '3', '作った順の次の色が選ばれている');
-          sw.find((b) => b.dataset.color === '4').click();
-          btn(tr('channels:bot.onboard.next')).click();
-          // 3 段目: 人格（空でもよい）
-          const area = view.querySelector('#botObPersona');
-          area.value = '短く答える';
-          area.dispatchEvent({ type: 'input' });
-          view.querySelector('.bp-create').click();
-          for (let i = 0; i < 8; i++) await tick();
-          return { shown, view, calls };
-        } finally {
-          document.removeEventListener('channels:show', onShow);
-        }
+        page2.show({ kind: 'bot', id: 'new' });
+        for (let i = 0; i < 5; i++) await tick();
+        assert.equal(screen.draft.step, 1);
+        screen.go(2);
+        assert.equal(screen.draft.step, 1, '名前が空のうちは次へ進めない');
+        screen.draft.name = 'Kite';
+        screen.go(2);
+        assert.equal(screen.draft.step, 2);
+        assert.equal(screen.labels.colors.length, 8);
+        assert.equal(screen.draft.color, 3, '作った順の次の色が選ばれている');
+        screen.pick(4);
+        screen.go(3);
+        assert.equal(screen.draft.step, 3);
+        screen.draft.persona = '短く答える';
+        await screen.create();
+        return { shown, screen, calls };
       };
       const ok = await createWith(false);
       const made = ok.calls.filter(([op]) => /^bots\.(create|setMode|setAccount|update)$/.test(op));
@@ -433,10 +425,9 @@ export default async function (t) {
       assert.deepEqual(ok.shown, [{ kind: 'channel', id: 'c_dm_new' }], '作ったら DM へ移る');
       const bad = await createWith(true);
       assert.deepEqual(bad.shown, [], '作れなかったときは移らない');
-      const obErr = bad.view.querySelector('.bp-ob').querySelector('.bp-err');
-      assert.equal(obErr.textContent, tr('channels:bot.createFailed', { error: 'bots.create failed' }));
-      assert.equal(obErr.hidden, false);
-      assert.ok(Boolean(bad.view.querySelector('.bp-create')), '3 段目に留まり、やり直せる');
+      assert.equal(bad.screen.error, tr('channels:bot.createFailed', { error: 'bots.create failed' }));
+      assert.equal(bad.screen.draft.step, 3, '3 段目に留まり、やり直せる');
+      assert.equal(bad.screen.busy, false);
       t.ok('bot-page: 作る 3 段（名前 → 色 → 人格）で bots.create を 1 回呼び、DM へ移る。落ちたら 3 段目に留まる', true);
     }
 
@@ -455,6 +446,7 @@ export default async function (t) {
         const cmds = [];
         const backendRows = [{ id: 'claude', label: 'Claude', capabilities: { accounts: 'token', compatEndpoints: true } }];
         const host = {
+          createBotOnboarding: () => () => {},
           state: { backend: 'claude', cwd: '/w', account: '', sessions: [], backends: backendRows },
           backends: () => backendRows,
           backendLabel: (id) => ({ claude: 'Claude' })[id] ?? id,
@@ -477,7 +469,8 @@ export default async function (t) {
             return {};
           },
         };
-        return { host, calls, cmds };
+        const { routing, loadModes, loadModels } = createChannelActions(host.cmd);
+        return { host: { ...host, routing, loadModes, loadModels }, calls, cmds };
       };
       const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
       // 互換で動く bot: 見出しと候補に接続先の名前。公式と互換の接続先を切り替えて保存できる

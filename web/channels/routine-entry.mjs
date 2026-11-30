@@ -61,12 +61,12 @@ export function headingButton(host, channel) {
   paint();
   b.onclick = (e) => {
     const mine = store.forChannel(channel.id);
-    if (!mine.length || !host.showMenu) { openRoutine({ ...(mine.length === 1 ? { routineId: mine[0].id } : { channelId: channel.id }) }); return; }
+    if (!mine.length) { openRoutine({ channelId: channel.id }); return; }
     const r = b.getBoundingClientRect();
-    host.showMenu(Math.round(r.left), Math.round(r.bottom + 4), [
+    host.showChannelMenu({ x: Math.round(r.left), y: Math.round(r.bottom + 4) }, [
       ...mine.map((x) => ({ label: `${x.name}${x.paused ? ` · ${t('channels:routines.paused')}` : ''}`, onClick: () => openRoutine({ routineId: x.id }) })),
       { label: t('channels:routines.new'), onClick: () => openRoutine({ channelId: channel.id }) },
-    ], t('channels:routines.headingMenu', { name: channel.name }));
+    ], t('channels:routines.headingMenu', { name: channel.name }), b);
     e.stopPropagation();
   };
   return b;

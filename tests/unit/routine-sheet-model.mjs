@@ -143,7 +143,7 @@ export default async function (t) {
 
   // ---- 配線（ソースの文字列。画面を持たないテストで、つなぎ忘れを見つける）
   const index = read('web/channels/index.mjs'), sidebar = read('web/channels/sidebar.mjs'), feed = read('web/channels/feed.mjs'), sheet = read('web/channels/routine-sheet.mjs');
-  t.ok('入口: index.mjs が部品を並べる・脇が行と＋を持つ・見出しがボタンを置く', /parts\.push\(createRoutineSheet\(host\)\)/.test(index) && /openRoutine\(\{ routineId/.test(sidebar) && /sortForSide/.test(sidebar) && /headingButton\(host, ch\)/.test(feed));
+  t.ok('入口: index.mjs がルーティンの経路を開く・脇が行と＋を持つ・見出しがボタンを置く', /routines\.open\(\{ routineId: view\.id \}\)/.test(index) && /openRoutine\(\{ routineId/.test(sidebar) && /sortForSide/.test(sidebar) && /headingButton\(host, ch\)/.test(feed));
   t.ok('シートは routines.* の操作だけを呼ぶ（新しい WS コマンドを足さない）', ['create', 'update', 'pause', 'resume', 'delete', 'run', 'get'].every((op) => sheet.includes(`routines.${op}`)) && !/cmd\('(?!modes)/.test(sheet.replace(/host\.cmd\('modes'/g, '')));
   t.ok('試しに動かすは dryRun: true で呼ぶ', /routines\.run', \{ routineId: id, dryRun: true \}/.test(sheet));
   t.ok('選べない種類はモデルに従う', /DISABLED_KINDS/.test(sheet));

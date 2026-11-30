@@ -31,7 +31,7 @@ const newId = prefix => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
 
 
 export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced, save, showMenu, labelOf, modelsOf, modelName,
-  agents = () => [], openConns = null, openAccount = () => {}, recheckEndpoint, loadEfforts, announceOrder = () => {}, refreshUsage = async () => {},
+  agents = () => [], openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint, loadEfforts, announceOrder = () => {}, refreshUsage = async () => {},
   workingDirectory = () => '', allowDefault = false, minCandidates = 0, needsRepaint = () => false }) {
   const ui = { selLv: null, renLv: false, delLv: null, delTo: null };
   let levelMenu = null, activePicker = null, rechecking = '', orderFocus = '';
@@ -173,7 +173,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     if (rechecking) return;
     rechecking = id; paintUsage();
     try {
-      const r = await recheckEndpoint(id);
+      const r = await checkEndpoint(id);
       announceOrder(r?.ok ? t('compat.list.recheckOk', { name }) : t('compat.list.recheckFailed', { name, error: r?.error ?? '' }));
     } catch (e) { announceOrder(e.message); }
     rechecking = '';
