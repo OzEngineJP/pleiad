@@ -156,7 +156,7 @@ export function unifyConfirm({ entries, onConfirm, onCancel }) {
   return box;
 }
 
-export function createMcpSection() {
+export function createMcpSection({ dialogParent = document.body, schedule = setTimeout, cancelScheduled = clearTimeout } = {}) {
   const messages = new Map();   // 行に出す直近の結果（接続の確認・取り込み・ログイン）
 
   // ---------------------------------------------------------------- 描画
@@ -226,17 +226,17 @@ export function createMcpSection() {
       const del = button(t('mcp.delete'), 'btn');
       let armed = null;
       del.onclick = () => {
-        if (!armed) { del.textContent = t('mcp.deleteConfirm'); armed = setTimeout(() => { armed = null; del.textContent = t('mcp.delete'); }, 3000); return; }
-        clearTimeout(armed);
+        if (!armed) { del.textContent = t('mcp.deleteConfirm'); armed = schedule(() => { armed = null; del.textContent = t('mcp.delete'); }, 3000); return; }
+        cancelScheduled(armed);
         del.disabled = true;
         box.classList.add('pending-delete');
         const mark = el('span', 'pending-label');
         mark.append(runMark(t('pending.deleting')), t('pending.deleting'));
-        const timer = setTimeout(() => acts.append(mark), 150);
+        const timer = schedule(() => acts.append(mark), 150);
         ctx.work(async () => {
           try { await ctx.cmd('deletePlyMcp', { name }); messages.delete(name); ctx.opened.delete(`mcp:${name}`); await ctx.reload(); ctx.toast(); }
           catch (e) { box.classList.remove('pending-delete'); del.disabled = false; throw e; }
-          finally { clearTimeout(timer); mark.remove(); }
+          finally { cancelScheduled(timer); mark.remove(); }
         });
       };
       acts.append(del);
@@ -507,7 +507,7 @@ export function createMcpSection() {
       finally { go.disabled = false; }
     };
     dialog.addEventListener('close', () => dialog.remove());
-    document.body.append(dialog);
+    dialogParent.append(dialog);
     paint();
     dialog.showModal();
     heading.focus();

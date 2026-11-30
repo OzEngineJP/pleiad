@@ -3,7 +3,8 @@
 //   - serveHistory / serveOlder: 頼みに lazyInput: true があるときだけ入力を印にする。無い頼み（古い画面）は全文のまま。窓の大きさ・署名は運ぶ形で数える
 //   - 画面（renderToolCall）: 閉じた行は頭だけの入力で描く。開いたら /tool-input から全文を取って、開いた中身を描き直す。失敗は「もう一度」。古い呼び出しは取りに行かない
 // サーバーを起動して /tool-input と応答の量を確かめる試験は tests/unit/server-tool-input.mjs
-import { renderToolCall, applyToolResult } from "../../web/render.mjs";
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { applyToolResult } from "../../web/render.mjs";
 import { lazyInputOf, toolInputUrl, isLazyInput, fetchToolInput } from "../../web/tool-input-lazy.mjs";
 import {
   stubMessage, inputSig, serveHistory, syncRequest, joinReply, joinOlder, messageSig, anchorSig, windowStart,
@@ -37,16 +38,11 @@ async function withFetch(impl, fn) {
 }
 const jsonReply = (body, status = 200) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-/** 開く操作（stub の details は open を読めないので、読める口を足して toggle を流す） */
 function openRow(card) {
-  const details = card.querySelector(".tc-details");
-  let opened = false;
-  Object.defineProperty(details, "open", { configurable: true, get: () => opened, set: (v) => { opened = Boolean(v); } });
-  details.open = true;
-  details.dispatchEvent({ type: "toggle" });
+  card.querySelector('summary').click();
 }
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---------------------------------------------------------------- 頭だけにして印を付ける
   const bash = { id: "c1", name: "Bash", input: { command: bigCommand(1), description: "実行" }, result: { text: "ok" } };
   const message = { role: "assistant", backend: "claude", toolCalls: [bash] };
@@ -179,18 +175,23 @@ export default async function (t) {
   t.ok("toolInputUrl: sessionId・id・sig を URL に入れる（sig が覚えの鍵になる）", toolInputUrl({ sessionId: "a b", id: "t/1", sig: 5 }) === "/tool-input?sessionId=a+b&id=t%2F1&sig=5");
 
   // 閉じた行は頭だけの入力で描き、取りに行かない。開くと取って、開いた中身を全文で描き直す
-  const urls = await withFetch(() => jsonReply(fullInput), async (asked) => {
+  let release;
+  const urls = await withFetch(() => new Promise(resolve => { release = () => resolve(jsonReply(fullInput)); }), async (asked) => {
     const card = renderToolCall("Bash", stubCall.input, { id: "r77", lazyInput: lazy });
     t.ok("行: 閉じている間は頭だけで描き、全文の末尾は出さず、取りにも行かない", !card.outerHTML.includes("TAIL-77") && card.outerHTML.includes("head-77") && asked.length === 0 && card.toolInputLazy === true);
     t.ok("行: 行の右端の量（toolChange）は印の change を使う（量を持たないツールは null）", card.toolChange === null);
     applyToolResult(card, { text: "終わりました", isError: false });
     openRow(card);
+    await tick();
     t.ok("行: 開いたら全文を取りに行き、その間は「読み込み中」の印を出す", asked.length === 1 && asked[0] === toolInputUrl(lazy) && card.outerHTML.includes("tc-lazy-note") && card.classList.contains("tc-lazy-loading"));
+    release();
     await tick(); await tick();
-    t.ok("行: 取れたら開いた中身が全文になり、読み込み中の印は消える", card.outerHTML.includes("TAIL-77") && !card.outerHTML.includes("tc-lazy-note") && !card.classList.contains("tc-lazy-loading") && card.toolInputLazy === false);
+    t.ok("行: 取れたら開いた中身が全文になり、読み込み中の印は消える", card.outerHTML.includes("TAIL-77") && !card.querySelector(".tc-lazy-note [role]") && !card.classList.contains("tc-lazy-loading") && card.toolInputLazy === false);
     t.ok("行: 描き直しても結果（出力）は積み直される", card.outerHTML.includes("終わりました") && card.toolResult?.text === "終わりました");
     t.ok("行: 描き直しても閉じた行の面（1 行目のラベル）は 1 つのまま", card.querySelectorAll(".tc-line").length === 1 && card.querySelectorAll(".tc-label").length === 1);
-    card.querySelector(".tc-details").dispatchEvent({ type: "toggle" });
+    card.querySelector("summary").click();
+    await tick();
+    openRow(card);
     await tick();
     t.ok("行: 開き直しても取り直さない（同じ呼び出しは 1 回だけ）", asked.length === 1);
     const second = renderToolCall("Bash", stubCall.input, { id: "r77", lazyInput: lazy });
@@ -229,9 +230,9 @@ export default async function (t) {
     openRow(card); await tick(); await tick();
     const retry = card.querySelector(".btn");
     t.ok("失敗: 全文を読めなかったら理由の一文と「もう一度」を出し、頭だけの表示は残す", Boolean(retry) && card.outerHTML.includes("tc-lazy-note") && card.outerHTML.includes("role=\"alert\"") && !card.outerHTML.includes("TAIL-55") && !card.classList.contains("tc-lazy-loading"));
-    retry.onclick({ preventDefault() {}, stopPropagation() {} });
+    retry.click();
     await tick(); await tick();
-    t.ok("失敗: 「もう一度」で取り直せて、取れたら全文になる（失敗は覚えない）", asked.length === 2 && card.outerHTML.includes("TAIL-55") && !card.outerHTML.includes("tc-lazy-note"));
+    t.ok("失敗: 「もう一度」で取り直せて、取れたら全文になる（失敗は覚えない）", asked.length === 2 && card.outerHTML.includes("TAIL-55") && !card.querySelector(".tc-lazy-note [role]"));
   });
 
   // 古い呼び出し（印なし）は今までどおり: 全文で描き、取りに行かない
@@ -259,4 +260,4 @@ export default async function (t) {
     t.ok("fetchToolInput: 失敗は覚えず、次の頼みは取り直す", first === "failed" && second.ok === 2 && count === 2);
   });
   t.ok("窓の大きさ（WINDOW_BYTES）は今までどおり", WINDOW_BYTES === 256 * 1024);
-}
+});

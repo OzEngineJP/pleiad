@@ -3,6 +3,7 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 
 export type DatabaseClient = {
+  readOnly?: boolean;
   request(operation: string, input: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<unknown>;
   // The workspace host can advance the scope on reconnect or on an access change.
   scope?: { subscribe(listener: () => void): () => void; getSnapshot(): string | number };

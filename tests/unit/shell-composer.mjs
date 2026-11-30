@@ -4,9 +4,11 @@
 //   - 使えない会話では `!` を残し、頭に理由を出して送信を止める見た目にする（押せる。押すと光らせる）
 //   - 「文として送る」は `!` を頭に戻して送る。下書きには `!` 付きで残す（復元ではシェルの形に入らない）
 //   - 入力欄に写す: 空の欄で走らせられる会話なら、シェルの形でコマンドを入れる
-// client.mjs の配線（submit の分岐・送信待ちに入れないこと）はコードの文字列で確かめる。
+// 送信の分岐は、メインの入力欄と同じ公開口を呼んで確かめる。
 import { readFileSync } from 'node:fs';
 import { N } from '../lib/dom-stub.mjs';
+import { createChatDelivery } from '../../web/composer/chat-delivery.mjs';
+import { createChatShell } from '../../web/composer/chat-shell.mjs';
 import { createShellComposer } from '../../web/shell-composer.mjs';
 
 export const name = 'shell-composer';
@@ -37,7 +39,7 @@ function setup({ ok = true, text = 'この会話ではシェルを実行でき�
 }
 const texts = (n) => (n.children ?? []).map(x => x.textContent).join('|');
 
-export default function (t) {
+export default async function (t) {
   {
     const s = setup();
     t.ok('空の欄の先頭で `!` を打つとシェルの形（`!` は欄に入れない）', s.key('!') === true && s.c.active && s.prompt.value === '' && s.box.classList.contains('shell'));
@@ -101,14 +103,33 @@ export default function (t) {
     t.ok('エージェントを替えて使えなくなったら、`!` を戻して理由を出す', x.c.blocked && x.prompt.value === '!a' && texts(x.head).includes('no'));
   }
 
-  // client.mjs の配線（submit の分岐・送信待ちに積まない・走らせたら欄を空に）
-  const client = read('web/client.mjs');
-  const runFn = client.slice(client.indexOf('async function runShellFromComposer'), client.indexOf('/** 入力欄に字を入れる'));
+  // 入力欄の配線（submit の分岐・送信待ちに積まない・走らせたら欄を空に）
+  const prompt = { value: 'echo ok' }, settingsError = { textContent: '' };
+  const commands = [];
+  let clearedAtRun, mounted, flashes = 0;
+  const shellComposer = { active: true, blocked: false, exit() {}, flash() { flashes++; } };
+  const ports = {
+    $: id => ({ prompt, settingsError })[id], current: 'chat', cwd: 'D:/work',
+    connStatus: { blocksSend: () => false }, retiredHere: () => false, chatEdit: { active: false },
+    chatRecall: { sent() {} }, noteSent() {}, fitPrompt() {}, saveDraft: async () => {},
+    conversationRequests: { async runShell(args) { commands.push(args); clearedAtRun = prompt.value === ''; } },
+    chatComposer: { useShell(options) { mounted = options; return shellComposer; } },
+    get shellComposer() { return shellComposer; },
+  };
+  const shell = createChatShell(ports);
+  shell.mountShell();
+  ports.runShellFromComposer = shell.runShellFromComposer;
+  const { submit } = createChatDelivery(ports);
+  await submit({ at: null });
+  shellComposer.active = false;
+  shellComposer.blocked = true;
+  await submit({ at: null });
   t.ok('submit はシェルの形なら走らせ、使えない会話では光らせるだけ（文として黙って送らない）',
-    /if \(shellComposer\.active\) return runShellFromComposer\(\);\s*if \(shellComposer\.blocked\) return shellComposer\.flash\(\);/.test(client));
-  t.ok('走らせるのは runShell だけ（sendMessage・receipts に積まない）', runFn.includes("cmd('runShell'") && !runFn.includes('sendMessage') && !runFn.includes('receipts'));
-  t.ok('走らせたら欄はすぐ空に戻る', runFn.indexOf("$('prompt').value = ''") < runFn.indexOf("cmd('runShell'"));
-  t.ok('beforeinput で `!` を見る（貼り付け・復元は insertText ではない）', read('web/composer/composer.mjs').includes("prompt.addEventListener('beforeinput', (e) => parts.shell.beforeinput(e))") && client.includes('chatComposer.useShell({'));
+    commands.length === 1 && flashes === 1);
+  t.ok('走らせるのは runShell だけ（sendMessage・receipts に積まない）',
+    commands[0]?.command === 'echo ok' && commands[0]?.sessionId === 'chat' && commands[0]?.cwd === 'D:/work');
+  t.ok('走らせたら欄はすぐ空に戻る', clearedAtRun);
+  t.ok('beforeinput で `!` を見る（貼り付け・復元は insertText ではない）', read('web/composer/composer.mjs').includes("prompt.addEventListener('beforeinput', (e) => parts.shell.beforeinput(e))") && typeof mounted?.availability === 'function');
   const server = read('core/server.mjs');
   const protocol = read('core/protocol.mjs');
   t.ok('runShell / stopShell / skipShell はサーバーの case とプロトコルの COMMANDS の両方にある',

@@ -14,6 +14,7 @@ export type TitleEnd = 'enter' | 'escape' | 'blur';
 type LayoutProps = {
   data: ViewData;
   selected?: string;
+  readOnly?: boolean;
   // The row that was just added: its title is edited in place instead of asking for a name first.
   titleEdit?: string;
   finishTitle: (row: ViewRow, title: string | null, end: TitleEnd) => void;
@@ -108,12 +109,12 @@ function WidthHandle({ property, width, onPreview, onSave }: {
     }}><span aria-hidden="true" /></DatabaseButton>;
 }
 
-function Table({ data, selected, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, resizeColumn }: LayoutProps) {
+function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, resizeColumn }: LayoutProps) {
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
-  const count = properties.length + (hasTitle ? 1 : 2);
+  const count = properties.length + Number(!hasTitle) + Number(!readOnly);
   const [preview, setPreview] = useState<{ id: string; width: number }>();
-  const insert = !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
+  const insert = !readOnly && !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
   return <div className="table-wrap workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}>
     <table className="workspace-db-table" aria-label={data.view.name}>
       <colgroup>
@@ -121,38 +122,38 @@ function Table({ data, selected, titleEdit, finishTitle, openRow, openCell, open
         {properties.map(property => <col key={property.id} style={{
           width: preview?.id === property.id ? preview.width : columnWidth(property.id, data.view),
         }} />)}
-        <col style={{ width: 'var(--hit)' }} />
+        {!readOnly && <col style={{ width: 'var(--hit)' }} />}
       </colgroup>
       <thead><tr>
         {!hasTitle && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.pages.title')}</span></th>}
         {properties.map(property => {
           const width = columnWidth(property.id, data.view);
           return <th key={property.id} scope="col" style={{ width: preview?.id === property.id ? preview.width : width }}>
-            <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
+            {readOnly ? property.name : <><Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
               onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>
             <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
-              onSave={value => resizeColumn(property.id, value)} />
+              onSave={value => resizeColumn(property.id, value)} /></>}
           </th>;
         })}
-        <th scope="col" className="workspace-db-add-column"><Action icon="plus" label={t('workspacePages.properties.add')}
-          onClick={event => openProperty(undefined, event.currentTarget)} /></th>
+        {!readOnly && <th scope="col" className="workspace-db-add-column"><Action icon="plus" label={t('workspacePages.properties.add')}
+          onClick={event => openProperty(undefined, event.currentTarget)} /></th>}
       </tr></thead>
       {sections(data).map(section => <tbody key={JSON.stringify(section.group?.value ?? null)}>
         {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>{section.label}</th></tr>}
         {section.rows.map((row, index) => <TableRow key={row.id} row={row} count={count} insert={insert && index > 0} stripe={index % 2 === 1}
-          properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} titleEdit={titleEdit} finishTitle={finishTitle}
-          openRow={openRow} openCell={openCell} createRow={createRow} />)}
+          properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly}
+          titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow} />)}
       </tbody>)}
-      <tfoot><tr><td colSpan={count}><Action icon="plus" label={t('workspacePages.database.appendRow')}
-        onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>
+      {!readOnly && <tfoot><tr><td colSpan={count}><Action icon="plus" label={t('workspacePages.database.appendRow')}
+        onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>}
     </table>
   </div>;
 }
 
-function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, titles, titleEdit, finishTitle, openRow, openCell, createRow }: {
+function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, titles, readOnly, titleEdit, finishTitle, openRow, openCell, createRow }: {
   row: ViewRow; count: number; insert: boolean; stripe: boolean; properties: Property[]; hasTitle: boolean;
   selected?: string; titles: Record<string, string>;
-} & Pick<LayoutProps, 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow'>) {
+} & Pick<LayoutProps, 'readOnly' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow'>) {
   return <>
     {insert && <tr className="workspace-db-insert"><td colSpan={count}>
       <Action icon="plus" label={t('workspacePages.database.insertBefore', { row: rowTitle(row.title) })} onClick={() => createRow(row.id)} />
@@ -161,6 +162,7 @@ function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, 
       {!hasTitle && <td><Action icon="file" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => <td key={property.id}>
         {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} /> :
+          readOnly ? <CellValue property={property} cell={row.values[property.id]} titles={titles} compact /> :
           <DatabaseButton className="workspace-db-cell" data-number={typeof row.values[property.id]?.value === 'number' || undefined}
             aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
             ? t('workspacePages.actions.error') : displayValue(property, row.values[property.id]?.value ?? null, titles) || t('workspacePages.properties.empty')}`}
@@ -168,7 +170,7 @@ function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, 
             <CellValue property={property} cell={row.values[property.id]} titles={titles} compact />
           </DatabaseButton>}
       </td>)}
-      <td className="workspace-db-empty-cell" />
+      {!readOnly && <td className="workspace-db-empty-cell" />}
     </tr>
   </>;
 }
@@ -183,9 +185,9 @@ function Summary({ row, data, skip }: { row: ViewRow; data: ViewData; skip?: str
   })}</span>;
 }
 
-function Board({ data, selected, titleEdit, finishTitle, openRow, createRow, updateRow }: LayoutProps) {
+function Board({ data, selected, readOnly, titleEdit, finishTitle, openRow, createRow, updateRow }: LayoutProps) {
   const property = groupingField(data);
-  const canMove = property?.kind === 'select';
+  const canMove = !readOnly && property?.kind === 'select';
   const [dragging, setDragging] = useState<ViewRow>();
   const [over, setOver] = useState<string>();
   const [moving, setMoving] = useState<string>();
@@ -209,7 +211,7 @@ function Board({ data, selected, titleEdit, finishTitle, openRow, createRow, upd
         onDrop={event => { if (dragging && canMove) { event.preventDefault(); drop(dragging, value); } }}>
         <header className="workspace-db-board-header">
           <h3><SelectLabel label={section.label ?? t('workspacePages.database.row')} /> <span>{section.rows.length}</span></h3>
-          <Action icon="plus" label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })} onClick={() => createRow(undefined, canMove ? { [property.id]: value } : undefined)} />
+          {!readOnly && <Action icon="plus" label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })} onClick={() => createRow(undefined, canMove ? { [property.id]: value } : undefined)} />}
         </header>
         {section.rows.map(row => <div key={row.id} className="workspace-db-card"
           onDrop={event => {
@@ -239,7 +241,7 @@ function Board({ data, selected, titleEdit, finishTitle, openRow, createRow, upd
   </div>;
 }
 
-function List({ data, selected, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
+function List({ data, selected, readOnly, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
   return <div className="workspace-db-list">
     {sections(data).map(section => <section key={JSON.stringify(section.group?.value ?? null)}>
       {section.label && <h3>{section.label}</h3>}
@@ -247,7 +249,7 @@ function List({ data, selected, titleEdit, finishTitle, openRow, createRow }: La
         <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} /><Summary row={row} data={data} />
       </li>)}</ul>
     </section>)}
-    <Action icon="plus" label={t('workspacePages.database.appendRow')} onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action>
+    {!readOnly && <Action icon="plus" label={t('workspacePages.database.appendRow')} onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action>}
   </div>;
 }
 

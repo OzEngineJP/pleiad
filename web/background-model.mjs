@@ -1,4 +1,5 @@
 import { brandedAgents } from './agent-brands.mjs';
+import { hostRowStale, hostTreeRows } from './host-view.mjs';
 /** The persisted title may be absent on tasks created before title was added. */
 export function backgroundTitle(task) {
   return [...(task.title?.trim() || String(task.task ?? '').split(/\r?\n/).find(line => line.trim())?.trim().replace(/\s+/g, ' ') || task.taskId || '')].slice(0, 40).join('');
@@ -118,4 +119,153 @@ export function visibleRows(rows, limit) {
     return shown.has(root);
   });
   return { rows: visible, remaining: finishedRoots.length - shown.size };
+}
+const liveTasks = new Set(['queued', 'running', 'cancelling', 'waiting']);
+const subagentLive = agent => agent.status === 'running' || agent.status == null;
+const taskMarks = { queued: 'running', running: 'running', cancelling: 'running', waiting: 'running',
+  completed: 'completed', failed: 'failed', cancelled: 'stopped', interrupted: 'stopped', stopUnconfirmed: 'waiting' };
+const hostKey = id => `hs:${id}`;
+const timeValue = value => new Date(value ?? 0).getTime() || 0;
+
+/** Reads the archived native children of finished local delegations while the dialog is open. */
+export function createChildSubagentIndex({ subagents, changed, now = Date.now }) {
+  const history = new Map(), pending = new Map(), names = new Map();
+  let tasks = [];
+  let active = false;
+  let disposed = false;
+
+  function fill() {
+    if (!active) return;
+    for (const task of tasks) {
+      if (pending.size >= 4) break;
+      const id = task.sessionId;
+      if (!id || task.host || liveTasks.has(task.status) || pending.has(id)) continue;
+      const before = history.get(id);
+      const updatedAt = task.updatedAt ?? null;
+      const age = now() - (before?.at ?? 0);
+      if (before?.updatedAt === updatedAt && !(before.failed && age > 30_000)
+        && !(before.rows.some(subagentLive) && age > 15_000)) continue;
+      const save = (rows, failed) => {
+        if (disposed) return;
+        history.set(id, { updatedAt, rows, failed, at: now() });
+      };
+      const read = Promise.resolve().then(() => subagents(id, 100)).then(result => {
+        const rows = (result?.subagents ?? []).filter(agent => agent?.agentId).map(agent => ({
+          ...agent, id: agent.agentId, sessionId: id, backend: task.backend,
+          description: agent.description || agent.agentId, status: agent.status ?? 'completed',
+        }));
+        save(rows, false);
+      }, () => save(before?.rows ?? [], true)).finally(() => {
+        pending.delete(id);
+        if (active) { changed(); fill(); }
+      });
+      pending.set(id, read);
+    }
+  }
+  return {
+    update(rows) { if (!disposed) { tasks = rows; active = true; fill(); } },
+    rows(sessionId, live) {
+      for (const agent of live) {
+        if (agent.sessionId === sessionId && agent.origin && agent.description) names.set(`${sessionId}:${agent.origin}`, agent.description);
+      }
+      return (history.get(sessionId)?.rows ?? []).map(agent => {
+        const description = names.get(`${sessionId}:${agent.origin}`);
+        return description ? { ...agent, description } : agent;
+      });
+    },
+    close() { active = false; tasks = []; },
+    dispose() { disposed = true; active = false; tasks = []; history.clear(); names.clear(); },
+  };
+}
+
+/** Normalizes the task ledger, native subagents and commands for the dialog and its entry chip. */
+export function workItems({ roots, tasks, subagents = [], past = [], commands = [], extra = [],
+  hostTree, childSubagents, hostState, waiting, backend, scoped = false, now = Date.now() }) {
+  const items = [];
+  const nativeKeys = new Set();
+  function native(agent, extra = {}) {
+    const live = subagentLive(agent);
+    return {
+      key: `a:${agent.sessionId}:${agent.id}`, group: 'agent', source: 'native',
+      title: agent.description || agent.saying || agent.id, backend: agent.backend ?? backend,
+      model: agent.model ?? null, status: agent.status, live, startedAt: agent.startedAt, endedAt: agent.endedAt,
+      messages: agent.messages, origin: agent.origin, parentId: agent.sessionId, agentId: agent.id, ...extra,
+    };
+  }
+  for (const root of roots) {
+    const nativeRows = root
+      ? nativeChildren(root, subagents, scoped ? [] : past.filter(agent => agent.sessionId === root))
+      : subagents.filter(agent => !agent.sessionId);
+    for (const agent of nativeRows) {
+      const item = native(agent);
+      if (nativeKeys.has(item.key)) continue;
+      nativeKeys.add(item.key);
+      items.push(item);
+    }
+  }
+  for (const root of roots) {
+    if (!root) continue;
+    for (const { task, depth, rootLive, childCount } of taskTree(tasks, root)) {
+      const live = liveTasks.has(task.status), isWaiting = task.status === 'waiting' || (live && waiting(task));
+      const host = task.host && hostState(task, live);
+      const item = {
+        ...task, key: `t:${task.taskId}`, group: 'agent', source: 'task', title: backgroundTitle(task), request: task.task,
+        depth, rootLive, childCount, status: taskMarks[task.status], taskStatus: isWaiting ? 'waiting' : task.status,
+        waiting: isWaiting, live, childId: task.sessionId, startedAt: task.createdAt, endedAt: live ? null : task.updatedAt,
+        limit: task.status === 'failed' ? task.limit : null,
+        ...(host ? { ...host, childId: task.remoteSessionId ? hostKey(task.remoteSessionId) : `ht:${task.taskId}` } : {}),
+      };
+      items.push(item);
+      if (!task.host) {
+        const cached = childSubagents?.rows(task.sessionId, subagents) ?? [];
+        const archived = nativeChildren(task.sessionId, cached, past.filter(agent => agent.sessionId === task.sessionId));
+        for (const agent of nativeChildren(task.sessionId, subagents, archived)) {
+          const child = native(agent, { depth: depth + 1, rootLive, parentSessionId: task.sessionId, ...childNativeEntry(agent, live) });
+          if (nativeKeys.has(child.key)) continue;
+          nativeKeys.add(child.key);
+          items.push(child);
+          item.childCount++;
+        }
+        continue;
+      }
+      const descendants = hostTreeRows(task.taskId, task.remoteSessionId, hostTree.get(task.taskId), hostKey);
+      item.childCount = descendants.filter(row => row.depth === 1).length;
+      for (const { row, parentKey, depth: childDepth, childCount: count } of descendants) {
+        const id = row.taskId, raw = row.rawStatus ?? row.status, seenAt = hostTree.seenAt(task.taskId, id);
+        const stale = hostRowStale(row, seenAt, now), childLive = liveTasks.has(raw) && !stale;
+        const childWaiting = childLive && row.status === 'waiting';
+        items.push({
+          ...row, key: `t:${id}`, group: 'agent', source: 'task', title: row.title || id,
+          depth: depth + childDepth, childCount: count, parentSessionId: parentKey, rootLive,
+          childId: row.sessionId ? hostKey(row.sessionId) : `ht:${id}`, status: taskMarks[raw], taskStatus: childWaiting ? 'waiting' : raw,
+          waiting: childWaiting, live: childLive, host: task.host,
+          hostDescendant: true, rootTaskId: task.taskId, remoteSessionId: row.sessionId,
+          hostOffline: childLive && item.hostOffline, hostStale: stale, hostUntil: childLive && item.hostOffline ? item.hostUntil : stale ? seenAt : null,
+          startedAt: row.createdAt, endedAt: childLive || stale ? null : row.updatedAt,
+        });
+      }
+    }
+  }
+  if (!scoped) for (const { task, entry, kindLabel } of commands) items.push({
+    key: `c:${entry.sessionId}:${task.id}`, group: 'command', title: task.label || task.id,
+    kindLabel, status: 'running', live: true, startedAt: task.startedAtMs, task, entry,
+  });
+  for (const item of extra) if (!scoped || roots.includes(item.parentId)) items.push(item);
+  const top = [], children = new Map(), ordered = [], seen = new Set();
+  for (const item of items) {
+    if (!item.depth) top.push(item);
+    else {
+      if (!children.has(item.parentSessionId)) children.set(item.parentSessionId, []);
+      children.get(item.parentSessionId).push(item);
+    }
+  }
+  function add(item, owner) {
+    if (seen.has(item.key)) return;
+    seen.add(item.key);
+    ordered.push({ ...item, owner });
+    for (const child of children.get(item.childId) ?? []) add(child, owner);
+  }
+  top.sort((a, b) => Number(!a.live) - Number(!b.live) || timeValue(b.startedAt) - timeValue(a.startedAt));
+  for (const item of top) add(item, item.parentSessionId ?? item.parentId ?? null);
+  return ordered;
 }

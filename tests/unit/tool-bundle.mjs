@@ -4,7 +4,8 @@
 //
 // DOM シムは tests/run.mjs が入口で入れている。
 import { bundleStats, splitToolCalls, clock, secs } from "../../web/tool-bundle.mjs";
-import { renderToolCall, applyToolResult, applyToolHints, applySubagentTools, toolChange, exitCodeOf, failureLine, isDelegateToolName, isPlyDelegateToolName } from "../../web/render.mjs";
+import { historyBodies, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { applyToolResult, applyToolHints, applySubagentTools, toolChange, exitCodeOf, failureLine, isDelegateToolName, isPlyDelegateToolName } from "../../web/render.mjs";
 import { terminalView, updateTerminal, batchTerminalUpdates } from '../../web/terminal.mjs';
 import { toolNodes } from "../../web/channels/thread-tools.mjs";
 import { parseTaskNotice } from "../../web/task-notice.mjs";
@@ -15,7 +16,7 @@ export const title = "ツールのまとまり: 数え方・区切り・1 行の
 const text = (node) => String(node?.textContent ?? "").replace(/\s+/g, " ").trim();
 const item = (verb, extra = {}) => ({ verb, ...extra });
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   t.ok("ツールの経過は1分未満も m:ss、1時間以上は h:mm:ss", secs(0) === "0:00" && secs(59000) === "0:59" && secs(61000) === "1:01" && secs(3661000) === "1:01:01");
   {
     const boxes = [terminalView(), terminalView()];
@@ -78,9 +79,9 @@ export default async function (t) {
       { id: "b", name: "task", input: { description: "子へ" }, result: { text: "y" } },
       { id: "c", name: "Grep", input: {}, result: { text: "z" } },
     ];
-    const declared = toolNodes(calls, { subagentTools: ["task", "subagent"] });
+    const declared = toolNodes(calls, { projectTool: historyBodies(), subagentTools: ["task", "subagent"] });
     t.ok("作業ログ: 申告された task は委譲としてまとまりの外に 1 件ずつ", declared.nodes.length === 3 && declared.bundles.length === 0);
-    const plain = toolNodes(calls);
+    const plain = toolNodes(calls, { projectTool: historyBodies() });
     t.ok("作業ログ: 申告が無ければ task はまとまりの中（既定の一覧のまま）", plain.nodes.length === 1 && plain.bundles.length === 1);
   }
 
@@ -176,4 +177,4 @@ export default async function (t) {
     t.ok("完了通知（英語）", en?.backend === "claude" && en.status === "failed" && en.result === "Could not.", JSON.stringify(en));
     t.ok("まとめ通知・別の文は読まない", parseTaskNotice("[Pleiad タスク完了通知 / 3 件]\n…") === null && parseTaskNotice("こんにちは") === null && parseTaskNotice("") === null);
   }
-}
+});

@@ -244,6 +244,7 @@ button.rm-row:hover { background:var(--surface-hover); }
 .rm-kv dt { color:var(--ink-weak); }
 .rm-kv dd { margin:0; min-width:0; color:var(--ink); overflow-wrap:anywhere; }
 .rm-acts { display:flex; gap:8px; flex-wrap:wrap; margin:20px 8px 0; }
+.rm-acts:empty { display:none; }
 .rm-confirm { margin:20px 8px 0; display:flex; flex-direction:column; gap:12px; max-width:560px; }
 .settings-content .rm-confirm p { margin:0; line-height:var(--lh); }
 .rm-confirm .rm-acts, .rm-wiz .rm-acts { margin:0; }

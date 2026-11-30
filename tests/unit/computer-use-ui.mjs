@@ -6,7 +6,8 @@
 import { readFileSync } from "node:fs";
 import { readHistoryPane } from "../lib/cut-source.mjs";
 import { Bundle, splitToolCalls } from "../../web/tool-bundle.mjs";
-import { renderToolCall, applyToolResult } from "../../web/render.mjs";
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { applyToolResult } from "../../web/render.mjs";
 import { createCompletionNotifications } from "../../web/notifications.mjs";
 import { createHistoryActions } from "../../web/history-actions.mjs";
 import {
@@ -31,7 +32,7 @@ function row(tool, input, result) {
 }
 const ok = (extra = {}) => ({ text: "押しました", isError: false, computer: { tool: "left_click", state: "ok", title: "x", app: "メモ帳", display: 1, ...extra.computer }, ...extra.rest });
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---- 名前と状態の読み取り
   t.ok("ply_computer のツール名だけがコンピューターの操作", isComputerTool(`${P}screenshot`) && !isComputerTool("mcp__ply_agents__ply_delegate") && !isComputerTool("Bash") && !isComputerTool(undefined));
   {
@@ -146,14 +147,14 @@ export default async function (t) {
     const b = new Bundle({ kind: "computer" });
     b.addAll(cards);
     const wraps = b.hist.children;
-    const shown = wraps.map((w, i) => (w.classList.contains("hid") ? null : i)).filter((i) => i !== null);
+    const shown = Array.from(wraps).map((w, i) => (w.classList.contains("hid") ? null : i)).filter((i) => i !== null);
     t.ok("終わった塊は閉じていても 3 行（失敗・最後の画面・その前）を見せる", shown.join() === "6,7,8", shown.join());
     t.ok("見出しは「コンピューターを操作しました」・件数・✕ 失敗 1（止めたものは数えない）", text(b.head.querySelector(".mix")) === "コンピューターを操作しました" && text(b.nEl) === "9" && text(b.xmEl) === "✕ 失敗 1");
     t.ok("「ほか N 件」で残りを開ける", b.moreEl.hidden === false && text(b.moreEl) === "ほか 6 件");
-    b.moreEl.onclick();
-    t.ok("開くと全部が見え、「ほか」は消える", wraps.every((w) => !w.classList.contains("hid")) && b.moreEl.hidden === true);
+    b.moreEl.click();
+    t.ok("開くと全部が見え、「ほか」は消える", Array.from(wraps).every((w) => !w.classList.contains("hid")) && b.moreEl.hidden === true);
     b.collapse();
-    t.ok("閉じると見せる行に戻る", wraps.filter((w) => !w.classList.contains("hid")).length === 3 && b.moreEl.hidden === false);
+    t.ok("閉じると見せる行に戻る", Array.from(wraps).filter((w) => !w.classList.contains("hid")).length === 3 && b.moreEl.hidden === false);
     t.ok("コンピューターの塊は kind と cu の印", b.computer === true && b.el.classList.contains("cu") && new Bundle().computer === false);
   }
   {
@@ -223,6 +224,7 @@ export default async function (t) {
   // ---- client.mjs の配線（ソースの検査。動きは実ブラウザーで）
   {
     const client = readFileSync(new URL("../../web/client.mjs", import.meta.url), "utf8");
+    const approvals = readFileSync(new URL("../../web/history-approval-cards.mjs", import.meta.url), "utf8");
     const sent = [];
     const actions = createHistoryActions((operation, args) => sent.push({ operation, ...args }));
     actions.stopComputer("session");
@@ -230,15 +232,21 @@ export default async function (t) {
     actions.decide("permission", { allow: true, scope: "always", always: true });
     actions.decide("permission", { allow: false });
     t.ok("止める: computerStop に会話の id を送る", sent[0].operation === "computerStop" && sent[0].sessionId === "session"
-      && client.includes("historyActions.stopComputer(state.current)"));
+      && approvals.includes("historyActions.stopComputer(currentSession())"));
     t.ok("承認の答えは scope（session / always）と、拒否の印（messageKey）を送る", sent.slice(1).every(x => x.operation === "resolvePermission" && x.id === "permission")
       && sent[1].allow && sent[1].scope === "session" && !sent[1].always
       && sent[2].allow && sent[2].scope === "always" && sent[2].always
       && !sent[3].allow && sent[3].messageKey === "userDenied");
-    t.ok("computer.state は会話ごとに覚え、開いている会話の分だけ行に出す", /ev\.type === 'computer\.state'/.test(client) && /state\.computerStates\.set\(ev\.sessionId, ev\)/.test(client));
-    t.ok("permission の computerApp は塊の最新の行か単独のカードに出す", /ev\.computerApp \? approvalApps\(ev\.computerApp\)/.test(client) && /computerApproval\(ev, computerApp, row\)/.test(client));
+    // computer.state の受け口は会話の表示（web/conversation-view.mjs）へ移った
+    const conversationView = readFileSync(new URL("../../web/conversation-view.mjs", import.meta.url), "utf8");
+    t.ok("computer.state は会話ごとに覚え、開いている会話の分だけ行に出す",
+      /ev\.type === 'computer\.state'\) \{ onComputerState\(ev\)/.test(conversationView)
+      && /computerStates\.set\(ev\.sessionId, ev\)/.test(approvals)
+      && /computerStates\.get\(currentSession\(\)\)/.test(approvals) && /ev\.sessionId === currentSession\(\)/.test(approvals));
+    t.ok("permission の computerApp は塊の最新の行か単独のカードに出す", /ev\.computerApp \? approvalApps\(ev\.computerApp\)/.test(approvals)
+      && /computerApproval\(ev, computerApp, row\)/.test(approvals) && /computerApproval\(ev, computerApp, null\)/.test(approvals));
     // 履歴の描画は web/history-pane.mjs へ移した（ADR 0319 段 6-4）。client.mjs と並べて同じ検査をする
     const clientAndPane = `${client}\n${readHistoryPane()}`;
     t.ok("履歴を開いたときの塊も kind で分ける（1 件でも塊）", /isComputerTool\(card\.dataset\.tool\) \? "computer" : "tools"/.test(clientAndPane) && /seg\.kind !== "computer"/.test(clientAndPane));
   }
-}
+});

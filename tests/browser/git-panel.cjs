@@ -4,7 +4,7 @@
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (token git-panel-test, port 7433, AGENT_HOST_LOCALE=ja). Never run against live data.
 // 「コミットしていない分」の一覧はグラフの下に出さず、「未コミットの変更」の行の箱にまとめる（作業場所に未コミットの変更があれば、その箱を初めから開く。
 // 無いと、その節は「変更が無い」の 1 行を確かめる。両方を通すなら、ROOT に未コミットの変更（ステージ済みと変更の両方）がある状態と無い状態で 1 回ずつ流す）。
-// 作業場所に使うのはこのリポジトリ自身（コミットが 2 つ以上あり、ファイルを足したコミットが直近 40 件のどこかにある git の作業場所なら何でもよい）。
+// 作業場所に使うのはこのリポジトリ自身（コミットが 3 つ以上あり、ファイルを足したコミットが直近 40 件のどこかにある git の作業場所なら何でもよい）。
 async (page) => {
   // run-code は Node のモジュールも process も使えない。このリポジトリの絶対パスを書いてから実行する。
   const ROOT = 'C:/path/to/ply';
@@ -43,13 +43,14 @@ async (page) => {
   check(/^グラフ、\d+ 件$/.test(tabs[0].label) && tabs[0].title === tabs[0].label, 'the graph tab keeps its count in the accessible name');
   check(await page.locator('.gp-tab svg path, .gp-tab svg circle').count() >= 4, 'the tab icons are drawn');
 
-  await page.locator('.cg-row').first().waitFor();
-  await page.waitForFunction(() => [...document.querySelectorAll('.cg-row:not(.wt)')].filter((r) => r.getBoundingClientRect().height > 0).length >= 3);
+  // 読み込み中の仮行には開く箱も山形もない。履歴が届いてから実際の行を数える。
+  const graphRows = page.locator('.cg-row:not(.sk)');
+  await page.waitForFunction(() => document.querySelectorAll('.cg-row:not(.wt, .sk)').length >= 3);
   // 範囲の切り替え（「この会話の間」）は ADR 0354 で消した。残る範囲は「コミットしていない変更」と履歴だけなので、切り替えは出さない
   check(await page.locator('.rbar, [data-rg]').count() === 0, 'no range switch: only the uncommitted changes and the history remain');
-  const rowCount = await page.locator('.cg-row').count();
+  const rowCount = await graphRows.count();
   check(rowCount >= 3, 'the graph has commit rows');
-  check(await page.locator('.cg-row .chev').count() === rowCount, 'every row ends with a chevron');
+  check(await graphRows.locator('.chev').count() === rowCount, 'every row ends with a chevron');
 
   // 「コミットしていない分」の一覧はグラフの下に出さない。未コミットの変更があれば「未コミットの変更」の行が初めから開いている
   check(await page.locator('.cl .cl-h, .cl .tree, .cl .fr').count() === 0, 'no file list under the graph for the uncommitted range');
@@ -69,10 +70,10 @@ async (page) => {
   } else {
     check(await page.locator('[data-clean]').count() === 1, 'a clean tree says so, in place of the uncommitted row');
   }
-  check(await page.locator('.cg-row[aria-expanded="false"]').count() === rowCount, 'no box is open now');
+  check(await page.locator('.cg-row:not(.sk)[aria-expanded="false"]').count() === rowCount, 'no box is open now');
 
   // コミットの行を押すと、その行のすぐ下に箱が開く（同時に 1 つ。札も薄くもならない）
-  const commitRows = page.locator('.cg-row:not(.wt)');
+  const commitRows = page.locator('.cg-row:not(.wt, .sk)');
   const a = commitRows.nth(0), b = commitRows.nth(1);
   // 箱の開閉の動きの途中は行が動くので、行は DOM の click で押す
   const tap = (loc) => loc.evaluate((x) => x.click());
@@ -224,11 +225,12 @@ async (page) => {
 
   // 作業場所タブ
   await page.locator('.gp-tab[data-t="worktrees"]').click();
-  await page.locator('.wrow').first().waitFor();
+  const worktreeRows = page.locator('.wrow:not(.sk)');
+  await worktreeRows.first().locator('.m:not(.ph)').waitFor();
   check(/Worktree、\d+ 件/.test(await page.locator('.gp-tab[data-t="worktrees"]').getAttribute('aria-label')), 'the worktree tab keeps its count in the accessible name');
   check(await page.locator('.wrow .wbadge.here').count() === 1, 'the current worktree is marked');
   check(flat(await iconBox('.gp .wrow > svg.i'), '13px'), 'worktree row icons are 13px with no face');
-  await page.locator('.wrow').first().click();
+  await worktreeRows.first().click();
   check(await page.locator('.wrow[aria-expanded="true"]').count() === 1, 'a worktree row opens');
 
   // 作業場所のファイルを押すと差分が開く（行の識別子にパスを入れない）
@@ -237,7 +239,7 @@ async (page) => {
     await page.locator('.dv .dl .ln').first().waitFor();
     check(true, 'a file inside a worktree row opens its diff');
     await page.keyboard.press('Escape');
-    await page.locator('.wrow').first().waitFor();
+    await worktreeRows.first().waitFor();
   }
 
   // 閉じる

@@ -24,26 +24,53 @@ export interface FrameArea {
   requiresPlus?: boolean;
 }
 
-export type SettingsGroup = 'profile' | 'account' | 'consumption' | 'organization' | 'connections' | 'application' | 'operator';
+/**
+ * 設定の左のまとまりは「Pleiad Plus」と「アプリ」の 2 つだけ。Plus 側が古い名前（profile・account・organization・operator）で
+ * 登録した項目は、型は受け付け、実行時に Plus のまとまりへ寄せて出す（SettingsNavigation）。
+ */
+export type LegacySettingsGroup = 'profile' | 'account' | 'organization' | 'operator';
+export type SettingsGroup = 'plus' | 'application' | LegacySettingsGroup;
+export type Translate = (key: string, values?: Record<string, string>) => string;
 
 export interface SettingsEntry {
   id: string;
   label: string;
   group: SettingsGroup;
   Body?: ComponentType<FrameSectionProps>;
+  loadBody?: () => Promise<ComponentType<FrameSectionProps>>;
+  visible?: boolean;
   requiresPlus?: boolean;
 }
 
 export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;
+
+export interface PlusSettingsNavigation {
+  organizationName: string;
+  personalBilling: boolean;
+  organizationBilling: boolean;
+}
+
+/** Plus の組織・請求の画面を開く（ブラウザー版は Plus が配る別の画面へ移る）。 */
+export type PlusSectionOpen = (section: 'organization' | 'billing', kind: 'personal' | 'organization') => Promise<unknown>;
+
+/**
+ * アイコンの列のいちばん下の丸（アカウントのメニュー）の「ログイン」「ログアウト」。
+ * デスクトップ版は両方、Plus が配る画面（ブラウザー版）はログアウトだけを登録する（ログインは入口の画面が受け持つ）。
+ */
+export interface AccountActions { signIn?: () => void; signOut?: () => void }
 
 export interface FrameState {
   nativeLists?: NativeLists;
   route: AppRoute;
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];
-  plus: { available: boolean; connected: boolean; email: string; operator: boolean };
+  plus: { available: boolean; connected: boolean; email: string; operator: boolean; settings?: PlusSettingsNavigation };
   /** True once this screen has a way to reach the Plus pages. Until then Pages stay out of the rail, even when signed in. */
   pagesReady: boolean;
+  /** 登録されていれば、Pleiad Plus のページの「使用状況と請求」「組織」がこれで開く。無ければ既定の外部リンクを開く。 */
+  plusSections?: PlusSectionOpen;
+  /** 登録されていれば、アカウントのメニューに「ログイン」「ログアウト」が出る。無ければ「設定」（と運営の画面）だけ。 */
+  accountActions?: AccountActions;
   listOpen: boolean;
   narrow: boolean;
 }

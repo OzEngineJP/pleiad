@@ -1,8 +1,8 @@
 // 圧縮の区切り（「自動で圧縮しました · 599k → 7k トークン」）が、発言を送るたびに最新の発言の前へ動かない
-// （web/client.mjs の userMessage の case・paintCompactions を、最小の DOM で流す）。
+// （履歴の区切りと userMessage の描画を、最小の DOM で流す）。
 //   - 区切りの後ろに発言を 2 通送っても、区切りは元の位置のまま（以前は 2 通目の直前へ移り、今圧縮したように見えた）
 //   - 放置中の圧縮で区切りが末尾に付いた後に送った発言では、区切りがその発言の前に残る
-import fs from 'node:fs/promises';
+import { createHistoryBoundaries } from '../../web/history/boundaries.mjs';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { cutFunction, readConversationView } from '../lib/cut-source.mjs';
@@ -58,13 +58,8 @@ function compound(node, sel) {
 const at = (n) => new Date(Date.UTC(2026, 8, 29, 0, n)).toISOString();
 
 export default async function (t) {
-  const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   const view = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（ADR 0319 段 6-5）
-  const functions = ['firstPinned', 'wrap', 'place', 'append', 'ensureMessageRow'].map(name => cutFunction(view, name)).join('\n') + '\n' + ['compactionBoundary', 'paintCompactions', 'acceptCompaction'].map(name => {
-    const start = source.indexOf(`function ${name}(`);
-    if (start < 0) throw new Error(`client.mjs に ${name} が無い`);
-    return source.slice(start, source.indexOf('\n}', start) + 2);
-  }).join('\n');
+  const functions = ['firstPinned', 'wrap', 'place', 'append', 'ensureMessageRow'].map(name => cutFunction(view, name)).join('\n');
   const head = view.indexOf("case 'userMessage': {");   // 出来事を描く仕事は view.apply（ADR 0319 段 6-5）
   const tail = view.indexOf("case 'userMessage.delivered'", head);
   if (head < 0 || tail < 0) throw new Error("conversation-view.mjs に case 'userMessage' が無い");
@@ -96,7 +91,7 @@ export default async function (t) {
       node.append(details);
     } },
     state, thread, el, userMsg, t: k => k, noop, liveUserWord: () => null, log: { scrollTop: 0, scrollHeight: 0, clientHeight: 0 },
-    atBottom: () => false, relayoutBranches: noop, canCompactHere: () => false, compactNumber: String, paintContextStrip: noop, paintClosedQuestions: noop,
+    atBottom: () => false, relayoutBranches: noop, paintContextStrip: noop,
     historyPane: { painting: false, paintBefore: null }, replaying: false, isBusy: () => state.busy, paintedFloor: () => 0, provisionalByMessage: new Map(),
     // 本文の面（view）の中の名前と、その面が呼ぶ hooks
     here: () => state.current, hooks: { userMsg, userRaw: (m) => m.querySelector('.body')?.textContent ?? '', paintUser: noop, hhmm: x => x, markSentLate: noop, markSentBy: noop, paintCompactions: () => context.paintCompactions(), outbox: () => [] },
@@ -107,6 +102,18 @@ export default async function (t) {
   });
   vm.runInContext(`let seq = 0, initialMessageId;\nconst replaying_ = false;\nconst pinned = new Set();\n${functions}`, context);
   vm.runInContext(`function onUserMessage(ev, replay = false) {\n${userMessage}\n}`, context);
+  const withDocument = fn => (...args) => {
+    const previousDocument = globalThis.document;
+    globalThis.document = { createElement: tag => new Node(tag) };
+    try { return fn(...args); }
+    finally { globalThis.document = previousDocument; }
+  };
+  const boundaries = createHistoryBoundaries({
+    thread, state, historyBodies: context.historyBodies, paintContextStrip: noop,
+    paintedFloor: () => context.paintedFloor(), append: vm.runInContext('append', context),
+  });
+  context.paintCompactions = withDocument(boundaries.paintCompactions);
+  const acceptCompaction = withDocument(boundaries.acceptCompaction);
   const send = (id, text, when) => { context.ev = { type: 'userMessage', messageId: id, text, at: when }; vm.runInContext('onUserMessage(ev)', context); };
   const history = (id, text, when) => {
     const row = vm.runInContext('append', context)(userMsg(text, { at: when }), `history:${id}`);
@@ -136,7 +143,7 @@ export default async function (t) {
   reset();
   history('u1', '最初', at(1)); reply(at(2));
   context.ev = compaction('c1', 30);
-  vm.runInContext('acceptCompaction(ev)', context);
+  acceptCompaction(context.ev);
   t.ok('（前提）放置中の圧縮の区切りは末尾に付く', order() === 'U1 A2 [圧縮]', order());
   send('m1', '圧縮の後の 1 通目', at(40));
   t.ok('その後に送った発言の前に区切りが残る', order() === 'U1 A2 [圧縮] U40', order());
@@ -203,12 +210,19 @@ export default async function (t) {
   vm.runInContext('paintCompactions()', context);
   t.ok('実測時刻が一部だけの圧縮も、再描画後の順序を保つ', timeline() === 'u1 c1 c2 u2', timeline());
 
+  reset();
+  history('u1', 'no timestamp', undefined);
+  state.compactions = [compaction('c1', 30)];
+  context.paintedFloor = () => ({ mi: 2, at: NaN });
+  vm.runInContext('paintCompactions()', context);
+  t.ok('窓の発言の時刻が不明な場合、時刻で置く区切りは除外しない', timeline() === 'u1 c1', timeline());
+
   // ---------------------------------------------------------------- 送信待ちの行の後ろに付いた区切り・開いていた「要約を表示」
   reset();
   history('u1', '最初', at(1)); reply(at(2));
   vm.runInContext('ensureMessageRow', context)('m1', '送信待ち', undefined);   // 圧縮より先に出ていた送信待ちの行（まだ at が無い）
   context.ev = { ...compaction('c1', 30), summary: '要約' };
-  vm.runInContext('acceptCompaction(ev)', context);
+  acceptCompaction(context.ev);
   t.ok('（前提）送信待ちの行の後ろに区切りが付く', order() === 'U1 A2 ? [圧縮]', order());
   const boundaryNode = () => thread.children.find(w => w.dataset.compactionId);
   boundaryNode().querySelector('details').open = true;

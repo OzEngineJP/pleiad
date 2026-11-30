@@ -380,7 +380,7 @@ export function createHistoryPane(hooks) {
           const res = c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result;
           applyToolResult(card, res, true); noteEndpointFailure(card, c.result, sessionId);
         }
-        if (!readonly || linkCards) linkDelegateCard(card, c.input, c.result, { backend: m.backend ?? backend ?? activeBackendId() });
+        if (!readonly || linkCards) linkDelegateCard?.(card, c.input, c.result, { backend: m.backend ?? backend ?? activeBackendId() });
         if (c.id && (!readonly || linkCards)) toolCardMap().set(c.id, card);
         return card;
       });

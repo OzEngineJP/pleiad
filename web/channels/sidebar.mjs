@@ -6,7 +6,7 @@
 // ルーティンとチャンネルの作成欄は #channelsSide に置き、絞り込んでいないとき channelExtras が #groups へ入れる。
 // 検索は Chats と同じ欄（#q）で両方を横断する（side.connectChannels。結果の行に「Chats」「#チャンネル」）。
 // 読むのは channels.list・bots.list・channels.search・routines.list（routine-store.mjs）、更新は出来事 channelsChanged・channelPost・channelRead・channelThread・botsChanged・routinesChanged。
-// 開く入口は document の channels:show（{ kind: 'channel', id, threadId? } / { kind: 'bot', id }。web/channels/index.mjs）。
+// 開く操作は Channels の公開口へ渡す。
 import { el, icon } from '../dom.mjs';
 import { sideAddRow, sideDisclosure } from '../side.mjs';
 import { t } from '../i18n.mjs';
@@ -15,7 +15,7 @@ import { botState, tabDots, channelNameRows, postRows, showDetail, selectedRow }
 import { shownBot } from './plain-bot.mjs';
 import { getRoutineStore } from './routine-store.mjs';
 import { sortForSide, lastFailed } from './routine-model.mjs';
-import { openRoutine, whenText, stateText } from './routine-entry.mjs';
+import { whenText, stateText } from './routine-entry.mjs';
 
 const ICONS = {
   clock: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17zM12 7.5V12l3 2',
@@ -47,7 +47,8 @@ export function createSidebar(host, getTabs) {
   try { S.routinesOpen = localStorage.getItem(ROUTINES_OPEN_KEY) === '1'; } catch { /* 覚えていなければ畳む */ }
   const secs = Object.fromEntries(['channels', 'routines'].map((k) => [k, panel.querySelector(`.cs-sec[data-sec="${k}"]`)]));
 
-  const navigate = (detail) => document.dispatchEvent(new CustomEvent('channels:show', { detail }));
+  const navigate = detail => host.navigate(detail);
+  const openRoutine = detail => host.openRoutine(detail);
   const newRoutine = () => openRoutine(S.view?.kind === 'channel' ? { channelId: S.view.id } : {});
 
   const channelForm = secs.channels;
@@ -96,19 +97,22 @@ export function createSidebar(host, getTabs) {
   if (q) { q.placeholder = t('channels:side.searchPlaceholder'); q.setAttribute('aria-label', t('channels:side.searchPlaceholder')); }
 
   // ---------------------------------------------------------------- 読み込み
-  let reloadTimer = 0, loading = null;
+  let reloadTimer = 0, loading = null, disposed = false;
   function reloadSoon() {
+    if (disposed) return;
     S.stale = true;
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(load, RELOAD_WAIT_MS);
   }
   async function load() {
+    if (disposed) return;
     clearTimeout(reloadTimer);
     if (loading) { S.stale = true; return loading; }
     S.stale = false;
     loading = (async () => {
       try {
         const [c, b] = await Promise.all([host.invoke('channels.list', {}), host.invoke('bots.list', {})]);
+        if (disposed) return;
         S.channels = c?.channels ?? [];
         S.bots = (b?.bots ?? []).map((x) => shownBot(x, t));
         S.loaded = true;
@@ -117,7 +121,7 @@ export function createSidebar(host, getTabs) {
       } catch {
         // まだつながっていない・切れている。次の出来事（つながると一覧の出来事が届く）で読み直す
         S.stale = true;
-        if (!S.loaded) paint();
+        if (!disposed && !S.loaded) paint();
       } finally {
         loading = null;
       }
@@ -324,30 +328,42 @@ export function createSidebar(host, getTabs) {
     if (author?.kind === 'agent') return t('sidebar.search.who.assistant');
     return '';
   };
-  side?.connectChannels?.({
+  const disconnectSearch = side?.connectChannels?.({
     matchNames: (terms) => channelNameRows(S.channels, terms),
     searchPosts: async (query) => postRows((await host.invoke('channels.search', { query: query.slice(0, 200) }))?.hits ?? [], whoOf),
     open: (row) => navigate(showDetail(row)),
   });
   // Chats の一覧が描き直されたら（走る・待つ・既読が動いた）、bot の状態とタブの点を合わせる
-  side?.onRender?.(() => { if (S.stale && !loading) load(); else paintDots(); });
+  const disconnectRender = side?.onRender?.(() => { if (S.stale && !loading) load(); else paintDots(); });
 
   // タブは setupChannels が部品を並べた直後に作る。それを待ってから描く
-  queueMicrotask(() => { side?.setFace?.(getTabs?.()?.tab ?? 'chats'); paint(); load(); });
+  queueMicrotask(() => {
+    if (disposed) return;
+    side?.setFace?.(getTabs?.()?.tab ?? 'chats');
+    paint();
+    load();
+  });
 
   // bot の面で、まだ何も開いていない: 最初の bot の DM、bot が 0 なら初めての bot の段（ADR 0362）
   let wantDefault = false;
-  async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels' } = {}) {
-    if (refresh) await load();
-    if (!current()) return;
-    if (!S.loaded) { wantDefault = true; return; }
-    wantDefault = false;
+  function defaultDestination() {
     const first = S.bots.find((b) => !b.plain);
     const channel = S.channels.find(c => c.kind === 'channel' && !c.home && !c.archivedAt)
       ?? S.channels.find(c => c.kind === 'channel' && !c.home);
-    navigate(first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId }
+    return first?.dmChannelId ? { kind: 'channel', id: first.dmChannelId }
       : channel ? { kind: 'channel', id: channel.id }
-        : first ? { kind: 'bot', id: first.id } : { kind: 'bot', id: 'new' });
+        : first ? { kind: 'bot', id: first.id } : { kind: 'bot', id: 'new' };
+  }
+  async function defaultView({ refresh = false } = {}) {
+    if (refresh || !S.loaded) await load();
+    if (!disposed && S.loaded) return defaultDestination();
+  }
+  async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels' } = {}) {
+    if (refresh) await load();
+    if (disposed || !current()) return;
+    if (!S.loaded) { wantDefault = true; return; }
+    wantDefault = false;
+    navigate(defaultDestination());
   }
 
   async function validView(view) {
@@ -372,8 +388,15 @@ export function createSidebar(host, getTabs) {
     hide() { S.view = null; paint(); },
     sideTabChanged(tab) { side?.setFace?.(tab); paintDots(); if (S.stale) load(); },
     /** bot の面へ切り替えたが、その面で開いたものが無い（web/channels/index.mjs） */
-    openDefault, validView,
+    defaultView, openDefault, validView,
     /** ルーティンの見出しを開く（閉じたレールの時計から。中身は次の描き直しで出る） */
     openRoutines() { setRoutinesOpen(true); },
+    dispose() {
+      disposed = true;
+      clearTimeout(reloadTimer);
+      disconnectRender?.();
+      disconnectSearch?.();
+      if (channelForm) delete channelForm.startCreate;
+    },
   };
 }

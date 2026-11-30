@@ -1,5 +1,6 @@
 // いま見ている場所のアドレス（web/view-address.mjs）。通知の一覧・検索・脇の行が渡す行き先の形を 1 つにし、見ている場所を 1 つで残す。
 import { toAddress, toShowDetail, storedAddress, sameAddress, readAddress, createViewAddress, channelAddressForPath, HOME, VIEW_KEY } from '../../web/view-address.mjs';
+import { createNativeNavigation, readLegacyFrameRoute } from '../../web/view-address.mjs';
 
 export const name = 'view-address';
 export const title = '見ている場所のアドレス: 通知・検索・channels:show の形をまとめる・残す・前の版の印を読む';
@@ -10,6 +11,29 @@ const memoryStorage = (init = {}) => {
 };
 
 export default async function (t) {
+  const events = [];
+  const opening = Promise.withResolvers();
+  const nav = createNativeNavigation({
+    navigate: (route, detail) => events.push({ route, detail }),
+    setTab: tab => events.push(tab),
+    openSession: () => opening.promise,
+    openChannels: (view, postId) => {
+      if (!view) return { kind: 'bot', id: 'default' };
+      return postId ? { kind: 'channel', id: 'c', threadId: postId } : true;
+    },
+    onDisplayed: (address, route) => events.push({ address, route }),
+  });
+  nav.open({ channelId: 'c', postId: 'p' });
+  t.ok('投稿の位置を URL 用の経路と分けて枠に渡す', events[0].route.path.join('/') === 'channel/c' && events[0].detail.postId === 'p');
+  const old = nav.applyRoute({ area: 'chats', path: ['s'] });
+  const redirect = await nav.applyRoute({ area: 'channels', path: ['channel', 'c'] }, { postId: 'p' });
+  opening.resolve();
+  t.ok('スレッドへ移った表示結果を枠へ返し、先に開いた会話は完了を通知しない', redirect.path.join('/') === 'channel/c/p' && await old === false && events.filter(e => e.address).length === 1);
+  const defaultRoute = await nav.applyRoute({ area: 'channels', path: [] });
+  t.ok('Channels の既定の行き先は新しい移動を始めずに枠へ返す', defaultRoute.path.join('/') === 'bot/default' && events.filter(e => e.detail).length === 1);
+  nav.dispose();
+  t.ok('解除した移動口を呼んでも表示しない', await nav.applyRoute({ area: 'chats', path: [] }) === false);
+  t.ok('旧版の会話を枠の経路へ復元できる', readLegacyFrameRoute(memoryStorage({ 'agent-host-current': 's9' })).path[0] === 's9');
   // ---- 形をまとめる
   const j = (v) => JSON.stringify(v);
   t.ok('会話（通知の target）は一時チャットのスレッド。発言へ送るなら uuid', j(toAddress({ sessionId: 's1', uuid: 'u1' })) === j({ channelId: HOME, sessionId: 's1', uuid: 'u1' }));

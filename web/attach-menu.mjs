@@ -16,6 +16,7 @@ import { panel } from './composer-controls.mjs';
 import { renderUpload, pickFolder, glyph, FOLDER, formatBytes } from './folder-upload.mjs';
 import { searchTerms, matchesTerms } from './search-terms.mjs';
 import { crumbs, joinPath } from './composer-layout.mjs';
+import { createAttachmentOperations } from './attachment-operations.mjs';
 
 const CLIP = 'M21.4 11.05l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.9-9.9a4 4 0 0 1 5.66 5.66l-9.9 9.9a2 2 0 0 1-2.83-2.83l9.2-9.2';
 const FOLDER_UP = 'M12 16.5v-6M9.5 13l2.5-2.5 2.5 2.5';
@@ -36,7 +37,7 @@ const NEXT = 'M9 6l6 6-6 6';
  * @param {string} [o.id] 面の id（入力欄ごとに違える）
  * @param {Element|null} [o.anchor] 面をこの要素の前に置く（省けば Chats の入力欄の作業ディレクトリの面の前）
  */
-export function setupAttachMenu({ button, sources, upload = null, pickFiles, recent = () => [], cmd, hostName = () => '', startDir = () => '', attachHost, id = 'attachPop', anchor = document.getElementById('cwdPop') }) {
+export function setupAttachMenu({ button, sources, upload = null, pickFiles, recent = () => [], cmd, listFiles = createAttachmentOperations(cmd).listFiles, hostName = () => '', startDir = () => '', attachHost, id = 'attachPop', anchor = document.getElementById('cwdPop') }) {
   const pop = el('div', 'pop cpop fu-pop at-pop');
   pop.id = id;
   pop.hidden = true;
@@ -117,7 +118,7 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
     host.busy = true;
     if (view === 'host' && self.open) paintBusy();
     let r;
-    try { r = await cmd('listDirs', { path: dir, files: true }); }
+    try { r = await listFiles(dir); }
     catch (e) {
       if (seq !== host.seq) return;
       host.busy = false;
@@ -274,7 +275,8 @@ export function setupAttachMenu({ button, sources, upload = null, pickFiles, rec
       pop.focus();
     },
     /** 会話を替えたら、ホストのファイルの面で選んでいたものは捨てる（場所は作業ディレクトリから開き直す） */
-    reset() { host.selected.clear(); host.dir = null; host.listing = null; host.filter = ''; host.error = ''; },
+    reset() { host.seq++; host.busy = false; host.selected.clear(); host.dir = null; host.listing = null; host.filter = ''; host.error = ''; },
+    destroy() { host.seq++; self.hide(false); pop.remove(); },
     panel: self,
   };
 }

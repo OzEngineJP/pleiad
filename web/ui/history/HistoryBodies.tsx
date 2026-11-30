@@ -12,7 +12,8 @@ import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard
 import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
   ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
-import { HistoryIcon, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
+import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
+import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
 import { Tabs } from '../components/Tabs';
 import { t } from './history-text';
 
@@ -32,15 +33,20 @@ interface HistoryRoot {
 // together before scroll restoration, and keep retained rows mounted.
 export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot, workDialog?: HTMLElement) {
   const batches = new Map<HistoryRoot, Placement[]>();
+  const attached = new WeakMap<Element, HistoryRoot>();
   const users = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
+  let liveTool: Placement[] | undefined;
   let key = 0;
+  let active = true;
   const render = (root: HistoryRoot, placements: Placement[]) => root.render(
     placements.map(({ key, target, content }) => createPortal(content, target, key)),
   );
   function mount(placements: Placement[]) {
+    if (!active) return;
     const root = makeRoot();
     batches.set(root, placements);
+    for (const { target } of placements) attached.set(target, root);
     flushSync(() => render(root, placements));
     for (const placement of placements) {
       placement.afterCommit?.(root);
@@ -48,18 +54,22 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     }
   }
   function projector(target: HTMLElement) {
-    const root = makeRoot();
+    let root: HistoryRoot | undefined;
     const id = key++;
     return (content: ReactNode) => {
+      if (!active || (root && !batches.has(root))) return;
+      const mounted = root ??= makeRoot();
       const placements = [{ key: id, target, content }];
-      batches.set(root, placements);
-      flushSync(() => render(root, placements));
+      batches.set(mounted, placements);
+      attached.set(target, mounted);
+      flushSync(() => render(mounted, placements));
     };
   }
   function bind(target: HTMLElement, deferred: boolean) {
-    if (!deferred) return projector(target);
+    const queue = deferred ? pending : liveTool;
+    if (!queue) return projector(target);
     const placement: Placement = { target, key: key++, content: null };
-    pending.push(placement);
+    queue.push(placement);
     let batch: HistoryRoot | undefined;
     placement.afterCommit = root => { batch = root; };
     return (content: ReactNode) => {
@@ -70,10 +80,27 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     };
   }
   const observer = new MutationObserver(records => {
-    if (!records.some(record => record.removedNodes.length)) return;
-    for (const [root, placements] of batches) {
+    const affected = new Set<HistoryRoot>();
+    for (const record of records) {
+      for (const removed of record.removedNodes) {
+        if (!(removed instanceof HTMLElement) || removed.isConnected) continue;
+        const detached: Element[] = [removed];
+        while (detached.length) {
+          const target = detached.pop()!;
+          const root = attached.get(target);
+          if (root) affected.add(root);
+          for (const child of target.children) detached.push(child);
+        }
+      }
+    }
+    for (const root of affected) {
+      const placements = batches.get(root);
+      if (!placements) continue;
       const kept = placements.filter(({ target }) => target.isConnected);
       if (kept.length === placements.length) continue;
+      for (const { target } of placements) {
+        if (!target.isConnected && attached.get(target) === root) attached.delete(target);
+      }
       if (kept.length) {
         batches.set(root, kept);
         render(root, kept);
@@ -87,9 +114,35 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    isActive: () => active,
+    mountTool<T>(draw: () => T) {
+      const previous = liveTool;
+      const placements: Placement[] = [];
+      liveTool = placements;
+      try { return draw(); }
+      finally {
+        liveTool = previous;
+        if (placements.length) mount(placements);
+      }
+    },
+    toolElapsed(target: HTMLElement) {
+      const paint = projector(target);
+      return (since: number | null, format: (ms: number) => string) =>
+        paint(since == null ? null : <ToolElapsed since={since} format={format} />);
+    },
+    fork(container: HTMLElement) {
+      return createHistoryBodies(container, makeRoot);
+    },
     toolHeading(target: HTMLElement, deferred: boolean) {
       const paint = bind(target, deferred);
       return (props: ComponentProps<typeof ToolHeading>) => paint(<ToolHeading {...props} />);
+    },
+    delegate(details: HTMLElement, action: HTMLElement) {
+      const paintDetails = projector(details), paintAction = projector(action);
+      return (data: DelegateCardData | null) => {
+        paintDetails(data && <DelegateDetails key={data.taskId} data={data} />);
+        paintAction(data && <DelegateOpen key={data.taskId} data={data} />);
+      };
     },
     toolTiming(target: HTMLElement, deferred: boolean) {
       const paint = bind(target, deferred);
@@ -193,10 +246,11 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       return (props: ComponentProps<typeof ShellHeading>) => paint(<ShellHeading {...props} />);
     },
     terminal(target: HTMLElement, deferred: boolean) {
-      let paint = deferred ? null : projector(target);
+      const queue = deferred ? pending : liveTool;
+      let paint = queue ? null : projector(target);
       const placement: Placement = { target, key: key++, content: null };
-      if (deferred) {
-        pending.push(placement);
+      if (queue) {
+        queue.push(placement);
         placement.afterCommit = root => {
           target.scrollTop = target.scrollHeight;
           paint = content => {
@@ -216,12 +270,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         target.scrollTop = follow ? target.scrollHeight : position;
       };
     },
-    toolInput(target: HTMLElement, input: Record<string, unknown>, outputSlot: HTMLElement, delegated: boolean, tabbed: boolean, deferred: boolean) {
-      const content = tabbed ? <ToolInput input={input} delegated={delegated} outputSlot={outputSlot} />
-        : <ToolInputJson input={input} outputSlot={outputSlot} />;
-      const placement = { target, key: key++, content };
-      if (deferred) pending.push(placement);
-      else mount([placement]);
+    toolInput(target: HTMLElement, outputSlot: HTMLElement, delegated: boolean, tabbed: boolean, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (input: Record<string, unknown>) => paint(tabbed ? <ToolInput input={input} delegated={delegated} outputSlot={outputSlot} />
+        : <ToolInputJson input={input} outputSlot={outputSlot} />);
     },
     toolResult(target: HTMLElement, text: string, partial: boolean, deferred: boolean) {
       const placement = { target, key: key++, content: <ToolResultContents text={text} partial={partial} /> };
@@ -236,14 +288,13 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       if (deferred) pending.push(placement);
       else mount([placement]);
     },
-    toolDetails(target: HTMLElement, detail: ComponentProps<typeof ToolInputDetails>['detail'], deferred: boolean) {
-      const placement = { target, key: key++, content: <ToolInputDetails detail={detail} /> };
-      if (deferred) pending.push(placement);
-      else mount([placement]);
+    toolDetails(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (detail: ComponentProps<typeof ToolInputDetails>['detail'] | null) => paint(detail && <ToolInputDetails detail={detail} />);
     },
-    toolLoad(target: HTMLElement) {
-      const paint = projector(target);
-      return (props: ComponentProps<typeof ToolLoadNote>) => paint(<ToolLoadNote {...props} />);
+    toolLoad(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof ToolLoadNote> | null) => paint(props && <ToolLoadNote {...props} />);
     },
     toolFiles(target: HTMLElement, files: ComponentProps<typeof ToolResultFiles>['files'], deferred: boolean) {
       const placement = { target, key: key++, content: <ToolResultFiles files={files} /> };
@@ -311,6 +362,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       mount(placements);
     },
     dispose() {
+      if (!active) return;
+      active = false;
+      pending = [];
       observer.disconnect();
       for (const root of batches.keys()) root.unmount();
       batches.clear();

@@ -9,6 +9,40 @@ const valid = (id, at) => typeof id === "string" && id !== "" && Number.isFinite
 
 export const isUnreadCompletion = (completedAt, readAt = 0) => Number.isFinite(completedAt) && completedAt > readAt;
 
+/** Visibility and host events are supplied by the application lifecycle. */
+export function createDisplayedCompletions({ reads, isVisible, onChange }) {
+  const completed = new Map();
+  const shown = new Map();
+  let disposed = false;
+  function noteCompletion(id, at) {
+    if (!disposed && valid(id, at)) completed.set(id, Math.max(completed.get(id) ?? 0, at));
+  }
+  function acknowledge(id, at) {
+    if (disposed) return;
+    noteCompletion(id, at);
+    if (isVisible()) reads.mark(id, completed.get(id));
+    onChange();
+  }
+  return {
+    acknowledge,
+    noteCompletion,
+    noteShown(id, at) {
+      if (!disposed && valid(id, at)) shown.set(id, Math.max(shown.get(id) ?? 0, at));
+    },
+    shownUpTo: id => shown.get(id) ?? null,
+    clearShown: id => shown.delete(id),
+    foregroundChanged({ sessionId, loading }) {
+      if (sessionId && !loading && isVisible()) acknowledge(sessionId);
+    },
+    onEvent(event) {
+      if (disposed || event.type !== 'read') return false;
+      if (reads.apply(event.reads)) onChange();
+      return true;
+    },
+    dispose() { disposed = true; completed.clear(); shown.clear(); },
+  };
+}
+
 /**
  * @param {object} o
  * @param {Storage} [o.storage] 旧版の確認済みを読む（移したら消す）
@@ -72,4 +106,31 @@ export function createReadCompletions({ storage, send } = {}) {
       return isUnreadCompletion(session.completedAt, read.get(session.id));
     },
   };
+}
+
+export function createConversationReadState(ports) {
+  const {
+    readStorage,
+  } = ports;
+
+  // 確認済みはホストのもの（markRead / read イベント / 一覧の readAt）。どの窓・端末から見ても同じ（web/unread.mjs）
+  const readCompletions = createReadCompletions({ storage: readStorage, send: reads => ports.conversationSupport.markCompletionsRead(reads) });
+  const displayed = createDisplayedCompletions({
+    reads: readCompletions,
+    isVisible: () => document.visibilityState === "visible",
+    onChange: () => ports.renderSessions(),
+  });
+  const { acknowledge: acknowledgeDisplayed, noteShown } = displayed;
+
+  return {
+    readCompletions, displayed, acknowledgeDisplayed, noteShown,
+  };
+}
+
+export function watchDisplayedCompletions({ displayed, state }) {
+  // 会話 → 描き終えた履歴の時点（loadSession の返事の shownAt。サーバーの時計）。閲覧状況の報告（presence）に載せ、
+  // ホストは通知の一覧をここまでだけ既読にする。読み込みを始めたら消し、描き終えたら付ける（読み込みに失敗した会話は既読にしない。ADR 0347 第 3 段）
+  document.addEventListener("visibilitychange", () => {
+    displayed.foregroundChanged({ sessionId: state.current, loading: state.loadingSession });
+  });
 }

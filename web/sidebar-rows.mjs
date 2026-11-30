@@ -1,4 +1,6 @@
 import { threadActivity } from './work-status.mjs';
+import { isInterrupted, interruptUnread } from './interrupt.mjs';
+import { attentionCounts, paintOpenSidebars } from './open-sidebar-mark.mjs';
 
 export function sidebarRows(state, visibleRows, hasUnread) {
   // 委譲された子の会話（Pleiad タスク）は一覧に出さない。開くのは「Pleiad タスク」の一覧から。
@@ -23,4 +25,33 @@ export function sidebarRows(state, visibleRows, hasUnread) {
       title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: th.stopped };
   });
   return { listed, unreadIds, runningIds, waitingIds, bgWaiting, threadRows };
+}
+
+export function paintSidebar({
+  side, frame, t, reads, rows, statuses, sessions, threadIndex, sessionsLoaded, threadsLoaded,
+  currentId, route, address, runningIds, waitingIds, bgWaiting, chromeWaitIds, answerWaitIds,
+  backendLabels, pendingRows, pendingStatuses, schedules,
+}) {
+  const projection = sidebarRows({ sessions, threadIndex, runningIds, waitingIds, bgWaiting }, rows, row => reads.hasUnread(row));
+  const { listed, unreadIds, threadRows } = projection;
+  const selected = route === 'channels'
+    ? address?.threadId && `thread:${address.channelId}:${address.threadId}`
+    : currentId;
+  const attention = attentionCounts(listed, {
+    currentId, waitingIds, unreadIds, busyIds: new Set([...runningIds, ...bgWaiting.keys()]),
+  });
+  paintOpenSidebars(attention, t);
+  frame.attention(attention);
+  frame.syncList();
+  if (!sessionsLoaded && route !== 'channels') {
+    side.skeleton();
+    return;
+  }
+  side.render(listed, {
+    statuses, currentId: selected ?? null, runningIds: projection.runningIds, waitingIds: projection.waitingIds,
+    chromeWaitIds, answerWaitIds, threads: threadRows, threadsPending: !threadsLoaded, bgWaiting: projection.bgWaiting,
+    unreadIds, interrupted: new Map(listed.filter(isInterrupted).map(row =>
+      [row.id, { ...row.interrupted, unread: interruptUnread(row, reads.readAt(row.id)) }])),
+    draft: null, backendLabels, pendingRows, pendingStatuses, schedules,
+  });
 }

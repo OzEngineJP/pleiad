@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Popover, type OverlayAnchor } from '../components/Popover';
+import { RunningMark } from '../components/RunningMark';
 import { t } from './history-text';
 
 export type HeadingPart = {
@@ -19,10 +20,11 @@ export function HistoryIcon({ paths }: { paths: readonly [string, Record<string,
   </svg>;
 }
 
-export function ToolHeading({ icon, label, parts }: {
-  icon: readonly [string, Record<string, string>][]; label: string; parts: HeadingPart[];
+export function ToolHeading({ icon, label, parts, running }: {
+  icon: readonly [string, Record<string, string>][]; label: string; parts: HeadingPart[]; running?: boolean;
 }) {
-  return <><span className="tic" aria-hidden="true"><HistoryIcon paths={icon} /></span>
+  return <>{running && <span className="running-tool-mark" aria-hidden="true"><RunningMark /></span>}
+    <span className="tic" aria-hidden="true"><HistoryIcon paths={icon} /></span>
     <span className="tc-label">{label}</span>
     {parts.map(({ tag: Tag, className, text, attrs }, index) =>
       <Tag key={index} className={className} {...attrs}>{text}</Tag>)}</>;
@@ -64,7 +66,7 @@ type StatusProps = {
   kind?: 'running' | 'stopped' | 'unverified';
   shot?: { url: string; title: string; app: string; width: number; height: number };
   openShot?: (button: HTMLButtonElement) => void;
-  delegate?: { unmerged: boolean; when?: string };
+  delegate?: { unmerged: boolean; when?: string; canOpen?: boolean };
 };
 
 function ToolScreenshot({ shot, open }: {
@@ -83,16 +85,26 @@ function ToolScreenshot({ shot, open }: {
   </Button>;
 }
 
-function ToolElapsed({ since, format, delegate }: {
-  since: number; format?: StatusProps['elapsed']; delegate: boolean;
+const clocks = new Set<() => void>();
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+
+export function ToolElapsed({ since, format, delegate = false }: {
+  since: number; format?: StatusProps['elapsed']; delegate?: boolean;
 }) {
   const [now, setNow] = useState(Date.now);
   const clock = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const tick = () => { if (!clock.current?.closest('.activity-offline')) setNow(Date.now()); };
     tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
+    clocks.add(tick);
+    clockTimer ??= setInterval(() => clocks.forEach(update => update()), 1000);
+    return () => {
+      clocks.delete(tick);
+      if (!clocks.size) {
+        clearInterval(clockTimer);
+        clockTimer = undefined;
+      }
+    };
   }, [since]);
   return <span ref={clock} className={delegate ? 'tc-el' : 'tc-elapsed'} aria-hidden="true">
     {format?.(now - since)}
@@ -101,7 +113,7 @@ function ToolElapsed({ since, format, delegate }: {
 
 export function ToolStatus({ text, error, runningSince, elapsed, kind, runningPath, marker, shot, openShot, delegate }: StatusProps) {
   return <>
-    {delegate && <span className="tc-go-slot" />}
+    {delegate && delegate.canOpen !== false && <span className="tc-go-slot" />}
     {delegate?.unmerged && <span className="wt-unm">{t('worktree.delegate.unmerged')}</span>}
     {shot && openShot && <ToolScreenshot key={shot.url} shot={shot} open={openShot} />}
     {kind === 'running' && <span className="run" title={t('timeline.bundle.running')}>

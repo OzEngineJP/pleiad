@@ -81,9 +81,9 @@ function paint(field: HTMLElement, parts: Block[], highlights: Highlight[]) {
   field.append(fragment);
 }
 
-export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, onValue, onKey, onThread }: {
+export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, onValue, onKey, onThread }: {
   target: Segment; leaf: number; parts: Block[]; highlights: Highlight[]; label: string; placeholder?: string;
-  focus: boolean; multiline?: boolean; menuId?: string;
+  focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
   onValue: (field: TextField, value: string) => void;
   onKey: (event: KeyboardEvent<HTMLSpanElement>, field: TextField) => void;
   onThread: (id: string, anchor: HTMLElement) => void;
@@ -130,8 +130,9 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
     changed(element);
   }
 
-  return <span ref={node} className="wp-editable" contentEditable="plaintext-only" role="textbox" aria-label={label}
-    aria-multiline="true" aria-controls={menuId} aria-haspopup={menuId ? 'listbox' : undefined}
+  return <span ref={node} className="wp-editable" contentEditable={readOnly ? undefined : 'plaintext-only'} role={readOnly ? undefined : 'textbox'}
+    aria-label={readOnly ? undefined : label} aria-multiline={readOnly ? undefined : true}
+    aria-controls={menuId} aria-haspopup={menuId ? 'listbox' : undefined}
     data-wp-path={target.path.join('.')} data-wp-segment={target.segment} data-wp-leaf={leaf}
     data-placeholder={placeholder} spellCheck={false}
     onCompositionStart={() => { composing.current = true; }}
@@ -140,11 +141,12 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
       if (!composing.current) changed(event.currentTarget);
     }}
     onPaste={event => {
+      if (readOnly) return;
       event.preventDefault();
       insertPlain(event.currentTarget, event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'));
     }}
     onKeyDown={event => {
-      if (event.nativeEvent.isComposing || composing.current) return;
+      if (readOnly || event.nativeEvent.isComposing || composing.current) return;
       if (event.key === 'Enter' && (event.shiftKey || multiline)) {
         event.preventDefault();
         insertPlain(event.currentTarget, '\n');

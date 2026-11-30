@@ -2,7 +2,8 @@
 // 時刻のボタンは、始まりの時刻（サーバーの at・履歴の at/endAt）があるときだけ出る。
 //
 // DOM シムは tests/run.mjs が入口で入れている（セレクタは単純なクラス・タグだけ）。
-import { renderToolCall, applyToolResult, applyToolHints } from "../../web/render.mjs";
+import { flushSync, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { applyToolResult, applyToolHints } from "../../web/render.mjs";
 import { markRunning } from "../../web/tool-bundle.mjs";
 import { toolTimeShort, toolTimeLong, toolDuration, syncServerClock } from "../../web/server-clock.mjs";
 import { transcriptToMessages } from "../../core/backends/claude-normalize.mjs";
@@ -14,7 +15,7 @@ export const title = "ツールの行: アイコン・時刻ボタン・主面�
 const json = (x) => JSON.stringify(x);
 const HHMM = /^\d\d:\d\d$/;
 
-export default function (t) {
+export default withReactHistory(function (t) {
   syncServerClock(undefined);
   const at = Date.parse("2026-10-20T14:32:05");
   const end = Date.parse("2026-10-20T14:32:08");
@@ -58,7 +59,8 @@ export default function (t) {
     t.ok("実行の結果は主面の端末面（$ コマンド＋出力）", Boolean(term) && term.textContent.includes("$ npm run lint") && term.textContent.includes("Exit code 1"), term?.textContent?.slice(0, 80));
     t.ok("失敗の終了コードは端末面の末尾", term?.textContent.includes("exit 1"), term?.textContent);
     t.ok("結果が主面に入ったら主タブが選ばれる", card.querySelector(".tc-pane-main")?.classList.contains("on"));
-    const pop = card.querySelector(".tc-when-pop");
+    flushSync(() => card.querySelector(".tc-time").click());
+    const pop = document.querySelector('[role="dialog"].tc-when-pop');
     t.ok("ポップオーバーに開始・終了・所要・終了コード",
       pop?.textContent.includes("開始") && pop?.textContent.includes("終了") && pop?.textContent.includes("所要") && pop?.textContent.includes("終了コード 1"), pop?.textContent);
     t.ok("失敗の印（✕ 失敗）は残る", card.querySelector(".tc-res")?.textContent.includes("失敗"), card.querySelector(".tc-res")?.textContent);
@@ -101,7 +103,7 @@ export default function (t) {
   applyToolResult(plan, { text: 'Error: rejected', isError: true });
   t.ok('Plan failure selects main', plan.querySelector('.tc-pane-main').classList.contains('on'));
   const picked = renderToolCall('Read', { file_path: 'a' });
-  picked.querySelector('.tc-tabs').children[1].onclick({ preventDefault() {}, stopPropagation() {} });
+  flushSync(() => picked.querySelector('[role="tab"][data-tab-key="input"]').click());
   applyToolResult(picked, { text: 'arrived' });
   t.ok('Person-selected input survives arriving results', picked.querySelector('.tc-pane-input').classList.contains('on'));
   const opened = renderToolCall('Read', { file_path: 'a' }, { open: true });
@@ -110,7 +112,8 @@ export default function (t) {
   const terminal = renderToolCall('PowerShell', { command: 'Get-Date' });
   t.ok('Pending shell has a prompt and cursor', terminal.querySelector('.tc-term').textContent.includes('PS> Get-Date') && Boolean(terminal.querySelector('.tc-term-cursor')));
   const surface = terminal.querySelector('.tc-term');
-  Object.assign(surface, { scrollTop: 12, scrollHeight: 900, clientHeight: 200 });
+  Object.defineProperties(surface, { scrollHeight: { value: 900 }, clientHeight: { value: 200 } });
+  surface.scrollTop = 12;
   applyToolResult(terminal, { text: 'done exit 0' });
   t.ok('Result reuses terminal, preserves scrollback, removes cursor and shows exit 0', terminal.querySelector('.tc-term') === surface && surface.scrollTop === 12 && !surface.querySelector('.tc-term-cursor') && surface.textContent.endsWith('exit 0'));
   surface.scrollTop = 700;
@@ -163,7 +166,8 @@ export default function (t) {
     // 画面が受け取るのと同じ渡し方（client.mjs の履歴行と同じ）
     const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at });
     applyToolResult(card, c.result);
-    t.ok("再生した呼び出しにも開始・終了・所要が出る",
-      card.querySelector(".tc-when-pop")?.textContent.includes("終了"), card.querySelector(".tc-when-pop")?.textContent);
+    flushSync(() => card.querySelector(".tc-time").click());
+    const pop = document.querySelector(".tc-when-pop");
+    t.ok("再生した呼び出しにも開始・終了・所要が出る", pop?.textContent.includes("終了"), pop?.textContent);
   }
-}
+});

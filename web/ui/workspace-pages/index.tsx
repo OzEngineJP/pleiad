@@ -58,7 +58,8 @@ export function createPagesArea(options: PagesAreaOptions): {
   // The route on screen right now: a delete finishes later, and where to go (or come back to) depends on where the person is by then.
   const route: { path: readonly string[] } = { path: [] };
   const useFollow = (path: readonly string[]) => useEffect(() => { route.path = path; });
-  const remove = (store: PagesStore, navigate: (path: string[]) => void) => (id: string) => {
+  // A read-only workspace (the Plus browser reader) cannot delete, so no entry for it is offered.
+  const remove = (store: PagesStore, navigate: (path: string[]) => void) => client.readOnly ? undefined : (id: string) => {
     void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
   };
   function usePages() {
@@ -66,6 +67,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     if (!current || !Object.is(snapshot, current.snapshot)) {
       const scoped: WorkspaceClient = {
         scope,
+        readOnly: client.readOnly,
         request(operation, input, requestOptions) {
           if (!Object.is(snapshot, scope?.getSnapshot())) {
             return Promise.reject(new DOMException('Workspace scope changed', 'AbortError'));
@@ -94,9 +96,9 @@ export function createPagesArea(options: PagesAreaOptions): {
       onDelete={remove(store, navigate)} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <div className="wp-empty">
-        <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
+        {store.client.readOnly ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
-        </Button>
+        </Button>}
       </div></>;
   }
   return {

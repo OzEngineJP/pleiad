@@ -130,7 +130,8 @@ export default async function (t) {
   t.ok("引き出しは開くとき visibility を遷移させない（隠れたままで閉じるボタンにフォーカスが入らず body に落ちていた）",
     /@media \(max-width:700px\)\{[^@]*:root\.side-open body > #sidebar\{transition:transform var\(--dur\) var\(--ease-out\),visibility 0s\}/s.test(css));
   const client = fs.readFileSync(new URL("../../web/client.mjs", import.meta.url), "utf8");
-  const drawer = client.slice(client.indexOf("function setDrawer("), client.indexOf("function setSidebar("));
+  const drawerSource = fs.readFileSync(new URL("../../web/sidebar-drawer.mjs", import.meta.url), "utf8");
+  const drawer = drawerSource.slice(drawerSource.indexOf("function setDrawer("), drawerSource.indexOf("function setSidebar("));
   t.ok("引き出しを開いたら閉じるボタンへ。置けなければ次のフレームで置き直す",
     /close\.focus\(\{ preventScroll: true \}\);\s*if \(document\.activeElement !== close\) requestAnimationFrame\(/.test(drawer));
   // 開閉のタップでは印だけ付け、一覧の描き直し・背後の inert・フォーカスは開き始めた後（rAF の次の timer）へ回す
@@ -148,11 +149,14 @@ export default async function (t) {
       && /requestAnimationFrame\(\(\) => \{ pending\.timer = setTimeout\(settleDrawer, 0\)/.test(setDrawerBody) && /pending\.safety = setTimeout\(settleDrawer/.test(setDrawerBody));
   t.ok("開閉の後始末は今の状態に合わせるだけ（開いていれば一覧を描き直し、背後を inert に）",
     /const open = drawerOpen\(\)/.test(settleBody) && /if \(open\) side\.redraw\(\)/.test(settleBody) && /n\.inert = open/.test(settleBody));
+  const startup = fs.readFileSync(new URL("../../web/conversation-startup.mjs", import.meta.url), "utf8");
+  const writes = fs.readFileSync(new URL("../../web/ui/data/conversation-writes.mjs", import.meta.url), "utf8");   // select・startNew は入口の分割で client.mjs から移った
   t.ok("起動・つなぎ直しの select / startNew は脇のパネルを閉じない（keepDrawer）。行を押す道は今まで通り閉じる",
-    /if \(keepUpTo === undefined && !quiet && !fresh && !keepDrawer\) setDrawer\(false\)/.test(client) && /if \(!keepDrawer\) setDrawer\(false\)/.test(client)
-      && /select\(restored, \{[^}]*\bkeepDrawer: true\b[^}]*\}\)/.test(client) && /startNew\(\{ keepDrawer: true \}\)/.test(client));
+    /if \(keepUpTo === undefined && !quiet && !fresh && !keepDrawer\) ports\.setDrawer\(false\)/.test(writes) && /if \(!keepDrawer\) ports\.setDrawer\(false\)/.test(writes)
+      && /select\(restored, \{[^}]*\bkeepDrawer: true\b[^}]*\}\)/.test(startup) && /startNew\(\{ keepDrawer: true \}\)/.test(startup));
+  const rows = fs.readFileSync(new URL("../../web/sidebar-rows.mjs", import.meta.url), "utf8");
   t.ok("脇の会話一覧は、スレッドの索引を待たずに使える",
-    /if \(!listLoaded\.sessions && surface\(\) !== 'channels'\) side\.skeleton\(\)/.test(client) && client.includes('threadsPending: !listLoaded.threads'));
+    /if \(!sessionsLoaded && route !== 'channels'\) \{[\s\S]*?side\.skeleton\(\)/.test(rows) && rows.includes('threadsPending: !threadsLoaded'));
   t.ok("pointer:coarse で入力欄を 16px 以上", /@media \(pointer:coarse\)\{[^@]*font-size:max\(16px/s.test(css));
   t.ok("hover:none で「…」と ＋ を常に見せる", /@media \(hover:none\)\{[^@]*\.row-more[^@]*\.grp-add\{opacity:1\}/s.test(css));
   t.ok("モバイル版の殻の帯（.host-bar）", css.includes(":root.remote-mobile .host-bar"));

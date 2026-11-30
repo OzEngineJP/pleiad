@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { isComposingKey } from '../../keyboard.mjs';
 import { Button } from './Button';
+import { Glyph } from './Glyph';
 import { Input } from './Input';
 import { Popover, type OverlayAnchor } from './Popover';
 import { RunningMark } from './RunningMark';
@@ -46,6 +47,11 @@ function Decoration({ value }: { value: Content }) {
     return () => { if (node.parentNode === slot) slot.removeChild(node); };
   }, [node]);
   return node ? <span className="shared-menu-decoration" ref={ref} /> : <>{value as ReactNode}</>;
+}
+
+// An item's icon is a ReactNode, a DOM node, or the shared `<svg>` markup of web/icons.mjs.
+function Icon({ value }: { value: Content }) {
+  return <Decoration value={typeof value === 'string' && value.startsWith('<svg') ? <Glyph markup={value} /> : value} />;
 }
 
 export function Menu(props: Props) {
@@ -136,7 +142,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       aria-disabled={item.disabled || undefined} disabled={item.disabled} data-menu-key={item.key}
       className={`li${item.danger ? ' danger' : ''}${item.checked ? ' on' : ''}${item.note ? ' has-note' : ''}`}
       {...(hasSubmenu && !item.action ? triggerProps : { onClick: () => choose(item), onPointerEnter: () => delay(() => setSubmenu(null), 250) })}>
-      <Decoration value={item.icon} /><span className="lbl">{item.label}</span>
+      <Icon value={item.icon} /><span className="lbl">{item.label}</span>
       {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading}</span>
         : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className="hint">{item.hint}</span>}
       {item.note && <span className="note">{item.note}</span>}
@@ -165,7 +171,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
         if ('tools' in item) return <div key={key} className="tools" role="group">{item.tools.map(tool =>
           <Button key={tool.label} className="tool" role="menuitem" ref={focusRef(!tool.disabled)} aria-label={tool.label}
             title={tool.label} disabled={tool.disabled} onClick={() => choose(tool)} onPointerEnter={() => delay(() => setSubmenu(null), 250)}>
-            <Decoration value={tool.icon} />
+            <Icon value={tool.icon} />
           </Button>)}</div>;
         if ('input' in item) return <Input key={key} ref={focusRef(true)} className="field" placeholder={item.input.placeholder}
           defaultValue={item.input.value} aria-label={item.input.placeholder || (typeof titleText === 'string' ? titleText : labels.input)}

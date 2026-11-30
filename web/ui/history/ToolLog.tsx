@@ -62,7 +62,7 @@ export function ToolInputJson({ input, result, outputSlot }: { input: unknown; r
 }
 
 export function ToolResultContents({ text, partial }: { text: string; partial: boolean }) {
-  return <><div className="tc-section-label">{t(partial ? 'timeline.result.outputPartial' : 'timeline.result.output')}</div>
+  return <><div className="tc-section-label">{partial ? t('timeline.result.outputPartial') : t('timeline.result.output')}</div>
     <ToolCode className="tc-output" text={text || t('timeline.result.empty')} /></>;
 }
 
@@ -85,9 +85,9 @@ export function ToolResultReason({ text, stopped, unverified }: { text: string; 
 }
 
 export function ToolLoadNote({ failed, retry }: { failed: boolean; retry: () => void }) {
-  return failed ? <><span>{t('timeline.tool.inputFailed')}</span>
+  return failed ? <><span role="alert">{t('timeline.tool.inputFailed')}</span>
     <Button className="btn btn-quiet" onClick={retry}>{t('timeline.tool.inputRetry')}</Button></>
-    : t('timeline.tool.inputLoading');
+    : <span role="status">{t('timeline.tool.inputLoading')}</span>;
 }
 
 export type ToolInputDetail =

@@ -1,3 +1,6 @@
+import { ACTIVITY_LABEL } from "./live-turn.mjs";
+import { el } from "./dom.mjs";
+import { hhmm } from "./client-format.mjs";
 // 中断した会話の見せ方（docs/design-system.md「中断と再開」、ADR 0036）。
 // 中断はサーバーが会話ごとの状態として持つ（client のセッションの interrupted: {at, reason} | null、turnEnd にも載る）。
 // 次のターンが始まったら消える。ここは印・文言・数え方だけを持ち、DOM の置き場所は client.mjs と side.mjs が決める。
@@ -18,6 +21,101 @@ export const reasonOf = (interrupted) => (REASONS.includes(interrupted?.reason) 
 
 /** 中断状態か。interrupted が null・undefined なら違う */
 export const isInterrupted = (session) => Boolean(session?.interrupted && typeof session.interrupted === "object");
+
+/** A successful resume keeps its pending state until the host starts or ends the turn. */
+export function createResumeController({ resume, holdMs = 15_000 }) {
+  const pending = new Map();
+  const listeners = new Set();
+  let disposed = false;
+  function publish(id) { for (const listener of listeners) listener(id); }
+  function settle(id) {
+    const entry = pending.get(id);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    pending.delete(id);
+    publish(id);
+    return true;
+  }
+  async function start(id) {
+    if (!id || disposed || pending.has(id)) return false;
+    const entry = { timer: null };
+    pending.set(id, entry);
+    publish(id);
+    try {
+      await resume(id);
+    } catch (error) {
+      if (pending.get(id) === entry) settle(id);
+      throw error;
+    }
+    if (pending.get(id) === entry) entry.timer = setTimeout(() => settle(id), holdMs);
+    return true;
+  }
+  return {
+    start, settle,
+    pending: id => pending.has(id),
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    model({ id, interrupted, running, waiting, text = '', attached = false, paused = 0 }) {
+      if (!interrupted) return {};
+      return {
+        show: resumeVisible({ interrupted, running, waiting, text, attached }),
+        label: resumeLabel(paused), disabled: pending.has(id),
+        note: running ? '' : resumeNoteText(paused), quiet: !(text.trim() || attached),
+        placeholder: running ? '' : t('interrupt.placeholder'),
+      };
+    },
+    async startAll(ids, eligible) {
+      const failed = [];
+      for (const id of ids) {
+        if (!eligible(id)) continue;
+        try { await start(id); }
+        catch (error) { if (error.code !== 'NOT_INTERRUPTED') failed.push(error); }
+      }
+      return failed;
+    },
+    dispose() {
+      disposed = true;
+      listeners.clear();
+      for (const id of pending.keys()) settle(id);
+    },
+  };
+}
+
+const RESUME_STRIP_KEY = 'ply-update-interrupts-dismissed';
+
+export function createResumeStrip({ resume, sessions, startedAt, applying, storage, present }) {
+  let busy = false, error = '', disposed = false, dismissed = 0;
+  try { dismissed = Number(storage.getItem(RESUME_STRIP_KEY)) || 0; } catch { /* Storage can be unavailable in embedded browsers. */ }
+  const summary = cutoff => updateInterrupted(sessions(), cutoff, { startedAt: startedAt() ?? 0 });
+  function sync() {
+    if (disposed) return;
+    const { ids, show } = summary(dismissed);
+    present({ visible: !applying() && Boolean(show || error), failed: Boolean(error),
+      text: error || t('interrupt.strip', { count: ids.length }), canResume: Boolean(ids.length), busy });
+  }
+  return {
+    sync,
+    async startAll() {
+      if (busy || disposed) return;
+      busy = true;
+      error = '';
+      sync();
+      try {
+        const failed = await resume.startAll(summary(0).ids, id => {
+          const session = sessions().find(item => item.id === id);
+          return !disposed && !session?.deletedBot && isInterrupted(session) && !resume.pending(id);
+        });
+        if (failed.length) error = t('interrupt.resumeAllFailed', { count: failed.length, error: failed[0].message });
+      } finally { busy = false; sync(); }
+    },
+    dismiss() {
+      dismissed = Math.max(summary(0).maxAt, dismissed);
+      try { storage.setItem(RESUME_STRIP_KEY, String(dismissed)); } catch { /* Keep the in-memory dismissal. */ }
+      error = '';
+      sync();
+    },
+    dispose() { disposed = true; },
+  };
+}
 
 /**
  * 未読か。readAt は確認済みの完了時刻（サーバーの markRead が completedAt までに丸める）。
@@ -127,4 +225,227 @@ export function versionReload(served, ready, done = null) {
   if (!served) return null;
   const key = `${ready?.version ?? ""}+${ready?.build ?? ""}`;
   return key === served || key === done ? null : key;
+}
+
+export function createClientInterrupt(dependencies) {
+  /**
+   * 履歴に残った中断（CLI の `[Request interrupted by user]`）。吹き出しにせず、保存された中断と同じ 1 行にする。
+   * 末尾の中断は paintInterruptLine が同じ行を保存された理由・時刻で描き直すので、二重にならない
+   */
+  function interruptHistoryLine(m) {
+    const line = el('div', 'm sys interrupted');
+    line.dataset.interrupted = 'user';
+    line.append(stopMark(), el('span', null, interruptLineText({ reason: 'user' })));
+    const at = hhmm(m.at);
+    if (at) line.append(el('span', null, '·'), el('span', 't', at));
+    return line;
+  }
+
+  const currentSession = () => dependencies.state.sessions.find(s => s.id === dependencies.state.current) ?? null;
+
+  let resume;
+
+  let resumeSettled;
+
+  /**
+   * 会話の末尾の「■ 中断しました · 14:32」。保存された中断（セッションの interrupted）から描くので読み直しても消えない。
+   * ライブの中断（turnResult）も同じ関数で描く。最後の人間の発言より後に既に 1 行あれば、文だけ合わせて足さない
+   */
+  function paintInterruptLine(live) {
+    const s = currentSession();
+    const interrupted = live ?? (isInterrupted(s) ? s.interrupted : null);
+    if (!interrupted || (!live && isRunningHere())) return;
+    const last = [...dependencies.thread.querySelectorAll('.m.sys[data-interrupted]')].at(-1);
+    const lastUser = [...dependencies.thread.querySelectorAll('.m.user')].at(-1);
+    const line = last && (!lastUser || lastUser.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING) ? last : null;
+    // ライブの行は届いた理由・時刻で描いてある。保存された方が正なので、同じ行を描き直す
+    if (reasonOf(interrupted) === 'auth') { paintAuthInterrupt(interrupted, line, lastUser, s); return; }
+    const m = line ?? el('div', 'm sys interrupted');
+    m.dataset.interrupted = reasonOf(interrupted);
+    const at = Number(interrupted.at);
+    if (reasonOf(interrupted) === 'limit') {
+      // 1 行目は「■ 使用量の上限に達したため中断しました（private · 5 時間枠）· 01:43」。2 行目に解除の時刻
+      const scope = [dependencies.capsOf(interrupted.backend).accounts ? dependencies.accountLabel(interrupted.account) : '',
+        interrupted.window === 'five_hour' ? t('interrupt.limitWindowFiveHour') : interrupted.window ?? ''].filter(Boolean).join(' · ');
+      // ■・本文・時刻は 1 つの流れの文にする（狭い幅でも ■ は本文の 1 文字目の前に付いたまま、時刻は本文の末尾に続く）
+      const head = el('span', 'limit-interrupt-head');
+      head.append(stopMark(), el('span', null, scope ? t('interrupt.limitHead', { line: interruptLineText(interrupted), scope }) : interruptLineText(interrupted)));
+      if (Number.isFinite(at) && at > 0) head.append(el('span', 'sep', '·'), el('span', 't', hhmm(at)));
+      const sub = el('span', 'limit-interrupt-sub');
+      sub.append(el('span', null, limitLineNote(interrupted)));
+      m.classList.add('limit');
+      m.replaceChildren(head, sub);
+    } else {
+      m.classList.remove('limit');
+      m.replaceChildren(stopMark(), el('span', null, interruptLineText(interrupted)));
+      if (Number.isFinite(at) && at > 0) m.append(el('span', null, '·'), el('span', 't', hhmm(at)));
+    }
+    if (!line) dependencies.append(m);
+  }
+
+  /**
+   * ログインが切れて止まった会話の末尾（Issue #232）。「ログインが切れたため止まりました · 時刻」と、何が切れたか（アカウントの名前）・
+   * ログインし直す入口（web/auth-expired.mjs。ライブの失敗の行と同じ）。止まったばかりで同じターンのライブの行があれば、そちらに任せて足さない
+   */
+  function paintAuthInterrupt(interrupted, line, lastUser, s) {
+    const after = (n) => !lastUser || (lastUser.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const liveRow = [...dependencies.thread.querySelectorAll('.m.sys.auth-fail:not([data-interrupted])')].at(-1);
+    if (liveRow && after(liveRow)) { line?.remove(); return; }
+    // 描いた行は描き直さない（ログインの途中の状態を消さない）
+    if (line?.dataset.interrupted === 'auth' && line.dataset.authAt === String(interrupted.at)) return;
+    const m = el('div', 'm sys interrupted');
+    m.dataset.interrupted = 'auth';
+    m.dataset.authAt = String(interrupted.at);
+    dependencies.authFailureRow(m, { backend: interrupted.backend, auth: interrupted.auth ?? { mode: 'cli' }, sessionId: s?.id ?? dependencies.state.current, pristine: false, stored: true });
+    const head = m.firstElementChild;
+    const at = Number(interrupted.at);
+    if (head) {
+      head.replaceChildren(stopMark(), el('b', null, interruptLineText(interrupted)), ...[...head.childNodes].slice(1));
+      if (Number.isFinite(at) && at > 0) head.append(el('span', 'sep', ' · '), el('span', 't', hhmm(at)));
+    }
+    if (line) line.replaceWith(m); else dependencies.append(m);
+  }
+
+  /**
+   * 入力欄の「▶ 再開」。中断状態・走っていない・欄が空のときだけ「中断」の位置に出す。
+   * 字を書くと再開を隠す。保留の未送信があるときは、欄の下に注記を出す。
+   * 中断中だけプレースホルダを「指示を変えて続ける…」にする
+   */
+  function syncResume() {
+    const s = currentSession();
+    const interrupted = isInterrupted(s) && !dependencies.retiredHere() && dependencies.state.current !== dependencies.freshSessionId;
+    const running = isRunningHere() || dependencies.submittingMessages.has(dependencies.state.current);
+    const text = dependencies.$('prompt').value;
+    const attached = dependencies.state.attached.length > 0 || dependencies.uploadsHere().length > 0;   // 送っている途中の添付も「書いてある」に数える
+    const { show = false, label = resumeLabel(0), disabled = false, note: noteText = '', quiet = false, placeholder: resumePlaceholder } = resume.model({
+      id: dependencies.state.current, interrupted, running, waiting: isWaitingHere(), text, attached, paused: pausedCount(dependencies.outboxes.get(dependencies.state.current)),
+    });
+    const button = dependencies.$('resume');
+    if (dependencies.$('resumeLabel').textContent !== label) {
+      dependencies.$('resumeLabel').textContent = label;
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    }
+    // 上限で止まった会話も、解除前から押せる（先回りして待たせない。まだ上限ならもう一度止まるだけ。ADR 0352）
+    button.disabled = disabled;
+    const note = dependencies.$('resumeNote');
+    // 保留があれば、送った指示は保留の後ろに並ぶ（サーバーが保留を先に送り直す。sendMessage）
+    note.hidden = !noteText;
+    if (note.textContent !== noteText) note.textContent = noteText;
+    // 書いていない間も高さは取っておく（書き始めたときに入力欄が跳ねない）
+    note.classList.toggle('quiet', !note.hidden && quiet);
+    const placeholder = t('interrupt.placeholder');
+    if (!dependencies.$('prompt').disabled) {
+      if (resumePlaceholder) dependencies.$('prompt').placeholder = resumePlaceholder;
+      else if (dependencies.$('prompt').placeholder === placeholder) dependencies.$('prompt').placeholder = dependencies.promptPlaceholder();
+    }
+    if (button.hidden === show) { button.hidden = !show; dependencies.controls.fit(); }
+    dependencies.syncSendMore();
+    syncWorkResume();   // モーダルの子の「再開」も同じ流れで描き直す
+  }
+
+  /**
+   * 再開。サーバーが保留・送れなかった未送信を送るか、理由に合った「続けて」の文を普通の送信で送る（WS resume）。
+   * 中断の印はここでは下ろさない。ターンが始まれば applyRunning と turnEnd が下ろす。それまでボタンは押せない
+   */
+  async function resumeSession(sessionId) {
+    try { return await resume.start(sessionId); }
+    finally { dependencies.renderSessions(); }
+  }
+
+  /**
+   * 子の会話のモーダルの「▶ 再開」と欄の下の一行。出す条件と字はメインの syncResume と同じ（web/interrupt.mjs）。
+   * 子が中断状態・走っていない・承認待ちでない・欄が空のときだけ再開を出す。
+   */
+  function syncWorkResume() {
+    if (!dependencies.workComposer) return;
+    const id = dependencies.workComposer.childId;
+    const s = id ? dependencies.state.sessions.find(x => x.id === id) : null;
+    const interrupted = Boolean(s) && isInterrupted(s) && !s.deletedBot && !s.retired;
+    if (!interrupted) { dependencies.workComposer.setResume({}); return; }
+    const running = dependencies.state.runningIds.has(id) || dependencies.submittingMessages.has(id);
+    const waiting = [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === id);
+    dependencies.workComposer.setResume(resume.model({
+      id, interrupted, running, waiting, attached: dependencies.workComposer.hasDraft(), paused: pausedCount(dependencies.outboxes.get(id)),
+    }));
+  }
+
+  function bindResume() {
+    resume = createResumeController({ resume: sessionId => dependencies.conversationSupport.resume(sessionId) });
+    resumeSettled = resume.settle;
+    resume.subscribe(() => syncResume());
+    dependencies.$('resume').onclick = () => {
+      const sessionId = dependencies.state.current;
+      dependencies.completionNotifications.requestPermission();
+      dependencies.$('settingsError').textContent = '';
+      resumeSession(sessionId).catch(e => { dependencies.$('settingsError').textContent = t('interrupt.resumeFailed', { error: e.message }); });
+    };
+    return { resume, resumeSettled };
+  }
+
+  let resumeStrip;
+
+  const syncResumeStrip = () => resumeStrip.sync();
+
+  function mountResume() {
+    resumeStrip = createResumeStrip({
+      resume, sessions: () => dependencies.state.sessions, startedAt: () => dependencies.runtime.serverStartedAt ?? 0,
+      applying: () => dependencies.updatesUi?.applying, storage: { getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
+      present: resumeStrip => dependencies.uiStore.setState({ resumeStrip }),
+    });
+    dependencies.mountResumeStrip(dependencies.$('resumeStripHost'), { store: dependencies.uiStore, resumeLabel: t('interrupt.resumeAll'),
+      closeLabel: t('interrupt.stripClose'), resume: resumeStrip.startAll, dismiss: resumeStrip.dismiss });
+    return { resumeStrip };
+  }
+
+  /** いま表示しているセッションが走っているか。並行実行するので画面ごとに違う。 */
+  function isRunningHere() {
+    return dependencies.state.current ? dependencies.state.runningIds.has(dependencies.state.current) : dependencies.state.submitting;
+  }
+
+  // 設定の変更の承認（detached）はターンを止めていない。中断しても残るので、中断・再開の判断には数えない（ADR 0088）
+  const isWaitingHere = () => [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && dependencies.belongsHere(p));
+
+  /** いま表示している会話の中断を受け付けて、止まり終えるのを待っているか */
+  function stoppingHere() {
+    return Boolean(dependencies.state.current) && dependencies.state.stopping.has(dependencies.state.current);
+  }
+
+  function syncStopAndResume() {
+    const running = isRunningHere();
+    dependencies.$("abort").hidden = !(running || isWaitingHere());
+    // 受け付けた中断は、止まり終えるまで押し直せない。
+    dependencies.$("abort").disabled = running && stoppingHere();
+    dependencies.syncWorkStop();
+    syncResume();
+  }
+
+  function bindStop() {
+    // 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする
+    dependencies.$("abort").onclick = () => {
+      const sessionId = dependencies.state.current;
+      // 走っているターンの中断は、押した瞬間に受け付けた見た目にする（サーバの running が追って確かめる）。
+      // 承認を待っているだけ（ターンの外）なら止まり終える待ちは無いので印を立てない
+      const running = isRunningHere();
+      if (sessionId && running) {
+        dependencies.state.stopping.add(sessionId);
+        dependencies.syncRunState();
+        dependencies.activity.show(ACTIVITY_LABEL.stopping);
+      }
+      dependencies.conversationRequests.abort(sessionId).catch(() => {
+        if (sessionId) dependencies.state.stopping.delete(sessionId);
+        dependencies.syncRunState();
+      });
+    };
+  }
+
+  function bindResumeInput() {
+    dependencies.$("prompt").addEventListener("input", () => syncResume());
+  }
+
+  return {
+    interruptHistoryLine, paintInterruptLine, syncResume, resumeSession, syncWorkResume,
+    bindResume, syncResumeStrip, mountResume, isRunningHere, stoppingHere, syncStopAndResume,
+    bindStop, bindResumeInput,
+  };
 }

@@ -3,7 +3,6 @@
 // その数は会話の長さによらない。確定で高さが変わっても、見ている位置は動かない（末尾なら末尾に、読み返しなら基準の行の位置に）。
 // 行の高さ・#log のスクロールだけを持つ作りものの画面の上で、本物のモジュールと
 // client.mjs の historyAnchor を走らせる。本物の Chromium での確認は tests/browser/history-heights.cjs
-import fs from "node:fs/promises";
 import vm from "node:vm";
 import { cutFunction, readHistoryPane, readConversationView } from "../lib/cut-source.mjs";
 import { createHeightSettler, TAIL_MAX_ROWS } from "../../web/history-heights.mjs";
@@ -108,7 +107,6 @@ export function screen(count, logWidth = 988, { fractional = false, heights = AC
 }
 
 export default async function (t) {
-  const source = (await fs.readFile(new URL("../../web/client.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
   // historyAnchor は web/history-pane.mjs の createHistoryPane の中（ADR 0319 段 6-4）。字下げされているので cutFunction で切る
   const anchorSource = cutFunction(readHistoryPane(), "historyAnchor");
   const atBottomSource = readConversationView().match(/^ *const atBottom = .*$/m)?.[0];   // 本体は web/conversation-view.mjs（段 6-5）

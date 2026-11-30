@@ -622,7 +622,7 @@ export default async function (t) {
       // 配線: 詳細の筋・子の会話の面・主の面が、会話のアカウントの一覧（cachedVocabFor）を引く。最後に読んだ一覧（state.vocab）を引かない
       const body = (name) => cutFunction(source, name);
       t.ok('詳細の筋は historyRow へ項目のアカウントを渡す', body('readonlyThread').includes('account: itemAccount(item)'));
-      t.ok('子の会話の面の backendVocab は、その会話のアカウントの一覧を引く', body('createModalChildView').includes('backendVocab: (backend, acct = \'\') => cachedVocabFor(backend, acct || account)'));
+      t.ok('子の会話の面の backendVocab は、その会話のアカウントの一覧を引く', body('createModalChildView').includes('backendVocab: (backend, acct = \'\') => dependencies.cachedVocabFor(backend, acct || account)'));   // 作業の詳細は web/work-detail.mjs の factory。client の部品は dependencies 越しに読む
       t.ok('主の面の backendVocab も、渡されたアカウントの一覧を引く', source.includes('backendVocab: (backend, account = \'\') => cachedVocabFor(backend, account)')
         && !source.includes('backendVocab: (backend) => state.vocab.get(backend)'));
       t.ok('固定の委譲の内訳の承認モードの見出しも、委譲先のアカウントの一覧を引く', body('pinnedFacts').includes('cachedVocabFor(routing.target.backend, routing.target.account ?? task.account ?? \'\')'));

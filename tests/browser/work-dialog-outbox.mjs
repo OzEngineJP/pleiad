@@ -119,7 +119,7 @@ try {
   }, [name, body]);
   const childOf = () => evaluate(() => document.getElementById('workBody').dataset.sessionId);
   const chips = () => evaluate(() => [...document.querySelectorAll('#workDialog .wk-composer .att-chip, #workDialog .wk-composer [data-attachment], #workDialog .wk-composer .att')].map(n => n.textContent.trim()).filter(Boolean));
-  const outboxText = () => evaluate(() => (document.getElementById('wkOutbox')?.textContent ?? '').replace(/\s+/g, ' ').trim());
+  const outboxText = () => evaluate(() => ([...document.querySelectorAll('#workBody [data-unsent="queued"]')].map(row => row.textContent).join(' ')).replace(/\s+/g, ' ').trim());
 
   // ---- 1. 走っている子: 添付つきで送る → 送信待ち → ［編集］で本文と添付が戻る ----
   await openCard(running.taskId, 'running');
@@ -138,7 +138,7 @@ try {
   console.log('queued send', JSON.stringify(queuedSend));
   assert.ok(queuedSend?.attachments?.length === 1, 'the send carries the attachment');
   const cancelMark = cmds('messageAction').length;
-  evaluate(() => { const b = [...document.querySelectorAll('#wkOutbox button')].find(x => /編集/.test(x.textContent)); b?.click(); });
+  evaluate(() => { const b = [...document.querySelectorAll('#workBody [data-unsent="queued"] .outbox-status button')].find(x => /編集/.test(x.textContent)); b?.click(); });
   await wait(() => cmds('messageAction').length > cancelMark && cmds('messageAction').at(-1).action === 'cancel', 'edit cancels the queued message');
   await wait(() => evaluate(() => (document.getElementById('wkPrompt').value ?? '').includes('つぎの指示A')), 'the text came back into the composer');
   await wait(() => !/つぎの指示A/.test(outboxText()), 'queued row gone after edit');
@@ -157,7 +157,7 @@ try {
   assert.equal((again.prompt.match(/memo\.txt/g) ?? []).length, 1, 'the attachment mark appears once');
   assert.equal(again.attachments?.length, 1, 'one attachment');
   console.log('PASS: sending the restored text again does not double the attachment mark');
-  evaluate(() => { const b = [...document.querySelectorAll('#wkOutbox button')].find(x => /取り消す/.test(x.textContent)); b?.click(); });
+  evaluate(() => { const b = [...document.querySelectorAll('#workBody [data-unsent="queued"] .outbox-status button')].find(x => /取り消す/.test(x.textContent)); b?.click(); });
   await sleep(500);
 
   // ---- 3. 終わった子へ添付つきで送る ----

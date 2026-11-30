@@ -3,7 +3,7 @@ import { t } from './i18n.mjs';
 import { savedTitle } from './saved-text.mjs';
 import { approvalApps, approvalNotice } from './computer-use.mjs';
 import { approvalChange, changeNotice } from './setting-change.mjs';
-import { channelNoticeId } from './view-address.mjs';
+import { channelNoticeAddress, channelNoticeId } from './view-address.mjs';
 
 /** 人に見せない bot の会話（夜の整理・心拍。core/channels/types.mjs の HIDDEN_BOT_KINDS と同じ） */
 const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
@@ -20,25 +20,29 @@ const SETTINGS_TARGET = 'settings:';
  * openSettings(page) は設定のそのページを開く
  */
 export function createCompletionNotifications({ host = window, openSession, openSettings = () => {}, settings = () => ({ done: true, reply: true, failed: true }),
-  isViewing = () => false, isFocused = () => false }) {
+  isViewing = () => false, isFocused = () => false, managedLifecycle = false }) {
   const seen = new Map();
   const seenReplies = new Set();
-  let requested = false;
-  const openTarget = id => String(id).startsWith(SETTINGS_TARGET) ? openSettings(String(id).slice(SETTINGS_TARGET.length)) : openSession(id);
-  host.plyDesktop?.onNotificationClick?.(id => { void openTarget(id); });
+  let requested = false, disposed = false;
+  const openTarget = id => disposed ? undefined
+    : String(id).startsWith(SETTINGS_TARGET) ? openSettings(String(id).slice(SETTINGS_TARGET.length)) : openSession(id);
+  const release = managedLifecycle ? null : host.plyDesktop?.onNotificationClick?.(id => { void openTarget(id); });
   const show = notice => {
+    if (disposed) return;
     try {
       if (host.plyDesktop?.notifyCompletion) {
         Promise.resolve(host.plyDesktop.notifyCompletion(notice)).catch(() => {});
       } else if (host.Notification?.permission === 'granted') {
         const notification = new host.Notification(notice.title, { body: notice.body,
           tag: notice.kind === 'reply' || notice.kind === 'device' ? `ply:${notice.kind}:${notice.noticeId}` : `ply:${notice.sessionId}` });
-        notification.onclick = () => { notification.close(); host.focus(); void (notice.kind === 'device' ? openSettings('remote') : openSession(notice.sessionId)); };
+        notification.onclick = () => { notification.close(); if (!disposed) { host.focus(); void openTarget(notice.sessionId); } };
       }
     } catch { /* Unsupported OS / denied permission must not affect the conversation. */ }
   };
   const body = title => String(title ? savedTitle(title) : t('notify.untitled')).slice(0, 200);
   return {
+    openTarget,
+    dispose() { disposed = true; if (typeof release === 'function') release(); seen.clear(); seenReplies.clear(); },
     requestPermission() {
       if (host.plyDesktop || requested || host.Notification?.permission !== 'default') return;
       requested = true;
@@ -85,5 +89,116 @@ export function createCompletionNotifications({ host = window, openSession, open
       const name = String(request.name || t('settings.remote.devices.unnamed')).slice(0, 100);
       show({ kind: 'device', noticeId: request.id, sessionId: `${SETTINGS_TARGET}remote`, title: t('notify.deviceWaiting'), body: t('notify.deviceBody', { name }) });
     },
+  };
+}
+
+/** Open a notification through the owning conversation, channel or settings surface. */
+export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer }) {
+  let active = null;
+  let disposed = false;
+  function open(value, options = {}) {
+    if (!value || disposed) return Promise.resolve(false);
+    const target = typeof value === 'string'
+      ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
+      : value;
+    if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
+    const key = JSON.stringify([target.settings, target.pane, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
+    if (active?.key === key) return active.promise;
+    const visit = { key, promise: null };
+    active = visit;
+    const isCurrent = () => visit === active;
+    visit.promise = (async () => {
+      if (!options.keepDrawer) closeDrawer();
+      if (target.settings) return openSettings(target.settings, target.pane);
+      if (!target.sessionId && target.channelId) return openChannel(target);
+      if (target.uuid && openSessionMessage) return openSessionMessage(target);
+      const opened = await openSession(target.sessionId, { ...options, isCurrent });
+      if (!opened || !isCurrent()) return false;
+      if (target.uuid) await jumpToMessage(target.uuid, { sessionId: target.sessionId, isCurrent });
+      return isCurrent();
+    })().finally(() => { if (active === visit) active = null; });
+    return visit.promise;
+  }
+  return { open, dispose() { disposed = true; active = null; } };
+}
+
+export function createClientCompletionNotifications(ports) {
+  // この PC の通知（設定 › 通知 › この PC）。切った種類と、いま見ている会話は出さない（ADR 0086）
+  // スマホのアプリの殻が背面に回っている間は、画面が可視でも見ていない（殻が plyremote:stop / plyremote:start を投げる）
+  const watchingNow = () => !ports.shellStopped && document.visibilityState === 'visible';
+  const openNotificationTarget = (target, options) => ports.notificationNavigation.open(target, options);
+  const completionNotifications = createCompletionNotifications({ openSession: openNotificationTarget, openSettings: ports.openNotificationSettings,
+    // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話。ADR 0315・0318）
+    settings: () => ports.notifyPc, isViewing: id => watchingNow() && (ports.state.current === id || ports.modalWatchId() === id
+      || channelNoticeId(ports.channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
+
+  return {
+    watchingNow, openNotificationTarget, completionNotifications,
+  };
+}
+
+export function createNotificationEvents(ports) {
+  const { completionNotifications, inbox, mobile, settings } = ports;
+  const sessionFor = event => ports.state.sessions.find(session => session.id === event.sessionId);
+  return {
+    inboxChanged(event) {
+      if (event.type !== 'notificationsChanged') return false;
+      inbox().onEvent(event);
+      return true;
+    },
+    completion(event, replay) {
+      if (event.type === 'notifyStatus') return true;
+      if (event.type !== 'completionReady') return false;
+      completionNotifications.completed(event, sessionFor(event), replay);
+      // 隠れた bot の作業は、スマホの通知案内を出すための完了として数えない。
+      if (event.outcome !== 'error' && !event.bot) void mobile().completed(replay);
+      return true;
+    },
+    permission(event, replay) {
+      if (event.type !== 'permission') return false;
+      completionNotifications.waiting(event, sessionFor(event), replay);
+      return true;
+    },
+    reconnected() {
+      settings().refresh();
+      inbox().reconnected();
+    },
+  };
+}
+
+export function mountNotificationNavigation(ports) {
+  const {
+    openConversation, nativeNavigation, narrowView, setDrawer, $,
+  } = ports;
+
+  /**
+   * 通知の一覧の行を押した（web/notification-inbox.mjs）。行き先は見ている場所のアドレス（web/view-address.mjs）の go が開く:
+   * 会話なら Chats の会話（発言 uuid があればその発言へ送って輪を付ける）、チャンネルなら channels:show（スレッド・投稿まで。着いた投稿は
+   * web/channels/thread.mjs・feed.mjs が輪を付ける）
+   */
+  const notificationNavigation = createNotificationNavigation({
+    openSession: (id, options) => openConversation(id, options),
+    openSessionMessage: target => nativeNavigation.open(target),
+    openChannel: target => nativeNavigation.open(target),
+    closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
+    openSettings: openNotificationSettings,
+  });
+  function openNotificationSettings(page, pane) {
+    // 同期で届いた変更（ADR 0250）は 設定 › Pleiad Plus の「届いた変更」、鍵を待つ PC（同期の鍵の承認）は Plus の面を開く
+    if (page === 'plus') {
+      if ($('onboardingDialog').open) $('onboardingDialog').close();
+      void ports.settingsConnection.openSettings('plus', pane === 'inbox' ? ['inbox'] : []);
+      return;
+    }
+    // 端末の承認待ち（ADR 0248）は 設定 › リモート
+    ports.onboarding.open(page);
+  }
+  // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）
+  document.addEventListener('ply-open-settings', e => {
+    if (e.detail?.page) ports.onboarding.open(e.detail.page);
+  });
+
+  return {
+    notificationNavigation, openNotificationSettings,
   };
 }

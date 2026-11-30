@@ -1,0 +1,307 @@
+import { setupOnboarding } from '../../onboarding.mjs';
+import { folderBrowser } from '../../composer-controls.mjs';
+import { t } from '../../i18n.mjs';
+import { setupNoAgent } from '../../no-agent.mjs';
+import { createNoAgentPresentation, createSettingsConnection, createDeviceSettings, createAutoCompactionSettings, createMemoryPageOperations, createUpdateSettings, createUpdateNoticesPresentation, createBrowserSettings, createInputSettings, createNotificationSettings, createDelegationPageOperations, createRoutingCandidateUsage, registerDesktopSettings } from '../../generated/react.mjs';
+import { listKind } from '../../agent-usable.mjs';
+import { createRecheck } from '../../agent-recheck.mjs';
+import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs';
+import { setupHeaderUsage } from '../../header-usage.mjs';
+import { createRemoteSettings } from '../../remote-settings-source.mjs';
+import { createPlusSettings } from '../../plus-settings-source.mjs';
+import { mountPlusApproval } from '../../plus-approval.mjs';
+import { authLinks } from '../../auth-links.mjs';
+import { openExternalLink, desktopHost } from '../../link-open.mjs';
+
+export function bindAuthenticationSettingsButton(element, closePops, openSettings) {
+  element.onclick = event => {
+    event.stopPropagation();
+    closePops();
+    openSettings();
+  };
+}
+
+export function createComposerUsage({ $, source, getBackends, claudeAccounts, accountList, openSettings }) {
+  // 使用量の認可が済んでいないアカウントは、アカウントの画面を開いて認可を始める
+  function usageLogin(accountId) { claudeAccounts.open({ usageLogin: accountId }); }
+
+  function usageAccountName(backend, id) {
+    const accounts = accountList(backend);
+    return id ? accounts.find(a => a.id === id)?.name : accounts.length ? t('conn.cliLogin') : '';
+  }
+
+  function setupComposerUsage(options) {
+    return setupHeaderUsage({ $, source, getBackends, onUsageLogin: usageLogin, accountName: usageAccountName,
+      openSettings, ...options });
+  }
+
+  return { setupComposerUsage, usageLogin };
+}
+
+export function createClientSettings(dependencies) {
+  const {
+    state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
+    claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
+    renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, agentRows, loadConfirmedEndpoints,
+    settingsOperations, authUrlBox, sessionStore, side, startNew, hasFailedOutbox, usableNow,
+    refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement, channelsUi,
+    nativeNavigation, authLogin, setDrawer, controls, syncStripVisible, capsOf,
+    agentAccounts, openAgentConns, cwdOptions, showMenu, subscribeBrands, channelActions, routingNames,
+    loadVocab, authListeners, rowAgent, askConnLists, connCounts, checkAuthNow, askLogout,
+    toggleAgentConn, connPanel, parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns,
+    revealAgentConns,
+    labelOf, plusBrowser
+  } = dependencies;
+  let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
+    headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
+    notifySettings, apiKeysSettings,
+    contextSettings;
+
+  const onboarding = setupOnboarding({ request: requestHost,
+    getAuth: () => new Map([...state.auth].map(([id, st]) => [id, authCancelling.has(id) ? { ...st, cancelling: true } : st])),
+    kit: agentRows, capabilities: (id) => state.backends.find((b) => b.id === id)?.capabilities,
+    loadEndpoints: () => loadConfirmedEndpoints(true), getEndpoints: () => dependencies.confirmedEndpoints,
+    // 「使えるエージェントがありません」が自分で閉じたとき、使えるようになったものを会話の既定にする
+    onGate: () => dependencies.noAgent?.sync(),
+    onUsable: (id) => { if (id && state.backendId !== id) { state.backendId = id; state.prefs.backend = id; settingsOperations.setPreference('backend', id).catch(() => {}); } },
+    authUrlBox,
+    authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, listFolders: sessionStore.listFolders,
+    onClose: () => side.redraw(), onView: frame.settingsChanged,
+    begin: async (settings, prompt) => {
+      if (state.busy || dependencies.creatingSession) throw new Error(t("dialog.onboarding.busy"));
+      const id = await startNew(settings);
+      if (!id || state.current !== id) throw new Error(t("dialog.onboarding.openFailed"));
+      $("prompt").value = prompt;
+      $("prompt").dispatchEvent(new Event("input", { bubbles: true }));
+    },
+  });
+  // 会話の途中で使えるエージェントが 0 件になったときの、空の会話の中央の一覧と、案内・設定の面が見えている間の裏の読み直し
+  dependencies.noAgent = setupNoAgent({
+    present: createNoAgentPresentation($('noAgent'), { renderAgentRows: host => agentRows.paint(host, onboarding.agents(), { desc: true }) }),
+    suppressed: () => Boolean(onboarding.gated()),
+    wanted: () => !onboarding.gated() && !state.messages.length && !hasFailedOutbox() && listKind(usableNow()),
+    recheck: () => refreshAuth(), onChange: () => syncRunState(),
+  });
+  createRecheck({
+    // 見ているのは 4 つ: 初回・出し直しの窓、会話の中の一覧、設定の「エージェント設定」のページ（ほかの設定のページでは走らない）
+    visible: () => $("onboardingDialog").open || dependencies.noAgent.visible() || $("authSec")?.getClientRects().length > 0,
+    // 読み直しが 1 巡した回数の印（見た目には使わない。実画面の試験が、始まっていた確かめの終わりを待つ）
+    check: () => refreshAuth({ unsettled: true }).finally(() => { const d = document.documentElement.dataset; d.agentRechecks = String((Number(d.agentRechecks) || 0) + 1); }),
+  });
+  // 設定 › bot（web/memory-settings.mjs。毎晩の整理の入切・時刻・引き継ぎと、状態・明示操作・bot ごとの記憶への入口。［ログイン］はエージェント設定へ移す）
+
+  function openMemorySettings() {
+    return settingsConnection.openSettings('memory');
+  }
+
+  // 狭い画面の引き出しから開いたなら閉じておく（docs/design-system.md「幕・会話の行・設定・Esc で閉じる」）。
+  // 設定の間は引き出しの見た目が効かないので、閉じないと「会話に戻る」で会話ではなく引き出しが出ていた
+  function openSettings() { setDrawer(false); onboarding.open(); }
+
+  function preferencesEvent(ev) {
+    if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; agentConnections.refreshDefaults(); applyLocale(ev.locale); panels.refreshPreviewConfirmation(); panels.refreshContext(); chatSuggestion.refresh(); return true; }
+    if (ev.type === 'autoCompactionSettings') { state.prefs = { ...state.prefs, autoCompaction: ev.settings }; document.dispatchEvent(new Event('ply-context-usage')); return true; }
+    return false;
+  }
+
+  function settingsChangeEvent(ev) {
+    // どの口（画面・AI・CLI）から設定を変えても届く。prefs などの既存の配信が無い設定（コンテキストの既定）は、開いている設定の画面がここで取り直す
+    if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('ply:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return true; }
+    // 通話に使うキーの選び直し・差し替え・削除（設定 › 通話。core/voice/host.mjs）
+    if (ev.type === 'voiceChanged') { voiceUi.refresh({ changed: true }); return true; }
+    // API キーの登録・差し替え・削除・割り当て・確認の結果（設定 › API キー。core/api-keys.mjs）。キーを選ぶ 3 つの画面も取り直す
+    if (ev.type === 'apiKeysChanged') { plusSettings.event(ev); compatEndpoints.keysChanged(); return true; }
+    if (ev.type === 'secretsChanged') return true;
+    return false;
+  }
+
+  function accountSettingsEvent(ev) {
+    // Pleiad に登録した外部 MCP のログインの進み具合。会話には出さず、設定 › コンテキストと会話の右パネル（web/context.mjs・web/session-context.mjs）へ渡す
+    if (ev.type === 'mcpAuth') { window.dispatchEvent(new CustomEvent('ply:mcp-auth', { detail: ev })); return true; }
+    // Claude のアカウントの claude.ai のログイン（claude auth login）の進み具合。設定のアカウントの画面へ渡す
+    if (ev.type === 'claudeLogin') { claudeAccounts.loginEvent(ev); connectorsLoginEvent(ev); return true; }
+    // リモート（ホスト側）の状態とペアリング。承認のダイアログはどの画面にいても出す（web/remote.mjs）
+    if (ev.type === 'remoteStatus' || ev.type === 'remotePairing') {
+      // 端末の追加の承認待ちは、ホストの画面だけが OS の通知でも知らせる（端末の画面では許可できない）
+      if (ev.type === 'remotePairing' && ev.phase === 'request' && runtime.osActions === true) completionNotifications.deviceWaiting(ev.request);
+      remoteSettings.event(ev); return true;
+    }
+    // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
+    if (ev.type === 'plusStatus') {
+      sessionTodo.onEvent(ev);
+      plusSettings.event(ev); remoteSettings.event(ev); paintSideFoot();
+      if (state.backends.some(b => b.id === agentConnections.openAgent && b.defaultConnectionLabel)) renderAuth();
+      return true;
+    }
+    if (ev.type === 'plusSyncStatus') { plusSettings.event(ev); paintSideFoot(); return true; }
+    return false;
+  }
+
+  function usageEvent(ev) {
+    // 委譲の振り分けの設定・キー・使用量が変わった。設定 › 委譲を開いていれば取り直す
+    // 使用枠の正本に新しい値が届いた・無効化した（backend が無ければ全部）。購読している面へ結果を配る
+    if (ev.type === 'usageChanged') { ev.backend ? usageSource.changed(ev.backend).catch(() => {}) : usageSource.reload(); return true; }
+    return false;
+  }
+
+  function reconnectSettings() {
+    // 開く前から承認待ちがあれば、ここでダイアログに出す
+    remoteSettings.refresh();
+    // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
+    void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('plus') && $('plusTab').getAttribute('aria-pressed') === 'true' }).then(status => {
+      if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
+      paintSideFoot();
+    });
+    paintSideFoot();
+  }
+
+  function startSettings() {
+    settingsTransport = { request: requestHost, subscribe: transport.subscribe };
+    settingsConnection = createSettingsConnection({
+      transport: settingsTransport, accounts: sessionStore.connections, navigate: frame.navigate,
+    });
+    deviceSettings = createDeviceSettings({
+      transport: settingsTransport, connection: settingsConnection,
+      initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
+      loginItem: !window.plyRemote ? window.plyDesktop?.loginItem : undefined,
+      platform: window.plyDesktop?.platform, voiceUnavailable: browserEmbedded ? unavailableVoice() : undefined,
+    });
+    autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
+    memorySettings = {
+      operations: createMemoryPageOperations(settingsTransport, botEnablement),
+      getPrefs: () => state.prefs,
+      getAuth: (id) => state.auth.get(id),
+      // 設定を閉じて、その bot のページへ（記憶の欄がそこにある）
+      openBot: (id) => { onboarding.close(); channelsUi.show({ kind: 'bot', id, memory: true }); },
+      memoryDirectory: () => ({ sessions: state.sessions }),
+      openSource: (target) => {
+        onboarding.close();
+        nativeNavigation.open(target);
+      },
+      // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
+      // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）
+      learnBackend: () => {
+        const wanted = state.prefs.memoryLearnBackend || state.prefs.backend;
+        return wanted ? state.backends.find((b) => b.id === wanted) ?? null : state.backends[0] ?? null;
+      },
+      onLogin: (b) => { if (b) { authLogin(b); onboarding.open('setup'); } },
+    };
+    dependencies.updatesUi = createUpdateSettings({
+      desktop: window.plyDesktop, remote: Boolean(window.plyRemote), releaseInfoUrl: new URL('../../release-info.json', import.meta.url),
+      open: () => {
+        if ($('onboardingDialog').open) $('onboardingDialog').close();
+        onboarding.open('updates');
+      },
+      lock: onboarding.lock,
+      hasUpdate(available) {
+        $('settings').classList.toggle('has-update', available);
+        $('settings').title = t(available ? 'updates.settingsHasUpdate' : 'app.settings');
+      },
+      focusSettings: () => $('settings').focus(),
+      presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')),
+    });
+    return { settingsConnection, deviceSettings, autoCompactionSettings };
+  }
+
+  function startUsage() {
+    usageSource.onResult(() => { if (controls.panels.model.open) controls.paint(); });
+    headerUsage = setupComposerUsage({ onVisibility: syncStripVisible });
+    return { headerUsage };
+  }
+
+  function startSettingsSources() {
+    usageSettings = {
+      source: usageSource,
+      get backends() { return state.backends; },
+      endpoints: async agent => (await compatEndpoints.load(true)).filter(e => e.agent === agent),
+      onUsageLogin: usageLogin,
+      onAccountLogin: (backend, account) => account && capsOf(backend).accounts === 'agent' ? agentAccounts.open(backend, { focus: account })
+        : account && capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account }) : openAgentConns(backend),
+      get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
+    };
+    remoteSettings = createRemoteSettings({ request: requestHost, open: onboarding.open });
+    // 設定 › Pleiad Plus（docs/plus.md「設定 › Pleiad Plus」）
+    plusSettings = createPlusSettings({
+      request: requestHost, getPrefs: () => state.prefs,
+      refreshBilling(reconcile) {
+        const command = 'plusBillingRefresh';
+        const args = { reconcile };
+        return requestHost(command, args);
+      },
+    });
+    mountPlusApproval(plusSettings);
+    return { remoteSettings, plusSettings };
+  }
+
+  function startDesktopSources() {
+    // 設定 › 全般 › 常駐（デスクトップ版だけ。状態は remoteStatus の resident）
+    // 設定 › 通知。この PC の設定とスマホの一覧（スマホの種類・ロック画面の会話名はスマホのアプリで変える）
+    browserSettings = createBrowserSettings(settingsTransport, { prefs: state.prefs, chromeCapability: null, chromeWaiting: [] });
+    inputSettings = createInputSettings(settingsConnection, { prefs: state.prefs, backends: state.backends });
+    notifySettings = createNotificationSettings(settingsConnection, pc => { dependencies.notifyPc = pc; });
+    // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
+    apiKeysSettings = { request: requestHost, subscribe: settingsConnection.subscribe,
+      openEndpoints: openAgentConns, recentFolders: () => cwdOptions().map((o) => o.value) };
+    contextSettings = {
+      request: requestHost, subscribe: settingsConnection.subscribe, showMenu,
+      recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
+      openDelegation: () => settingsConnection.openSettings('delegation'),
+      openClaudeAccount: options => claudeAccounts.open(options),
+      subscribeBrands,
+    };
+    return { browserSettings, inputSettings, notifySettings };
+  }
+
+  function registerSettings() {
+    const delegationSettings = {
+      operations: createDelegationPageOperations(settingsTransport),
+      ...channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, showMenu, labelOf: routingNames.backend,
+      modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
+      modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
+      openPage: name => settingsConnection.openSettings(name),
+      workingDirectory: () => state.cwd || '',
+      // 使えないアカウントの候補の「ログインし直す」: エージェント設定のそのエージェントのアカウントを開き、その行へフォーカス（ADR 0264）
+      openAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
+        : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
+      // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
+      agents: () => state.backends.map((b) => b.id).filter((id) => id !== 'fake'),
+      // 候補の面の「接続先を管理…」: エージェント設定のそのエージェントの接続先の一覧（ADR 0361）
+      openConns: openAgentConns,
+    };
+    const setupSettings = {
+      recheck: refreshAuth,
+      presentation: {
+        read: () => state,
+        subscribe(listener) {
+          authListeners.add(listener);
+          return () => authListeners.delete(listener);
+        },
+        agentRows, rowAgent, isRemote: () => Boolean(window.plyRemote), askConnLists, connCounts,
+        checkAuthNow, askLogout, toggleAgentConn, connPanel, authLinks, authUrlBox,
+        parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns, openAgent: revealAgentConns,
+        focusTargets: {
+          get auth() { return dependencies.authFocus; },
+          set auth(value) { dependencies.authFocus = value; },
+          get logout() { return agentConnections.logoutFocus; },
+          set logout(value) { agentConnections.logoutFocus = value; },
+        },
+      },
+    };
+    registerDesktopSettings({
+      setup: setupSettings, device: deviceSettings, updates: dependencies.updatesUi,
+      memory: memorySettings, autoCompaction: autoCompactionSettings, delegation: delegationSettings,
+      input: inputSettings, notifications: notifySettings, usage: usageSettings,
+      apiKeys: apiKeysSettings, context: contextSettings,
+      // ブラウザー版（Plus が配る画面）には、この PC の Plus の設定（plusSettings）が無い。枠が組み立てるページを出す
+      plus: plusBrowser ? undefined : { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
+      browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
+    });
+  }
+
+  return {
+    onboarding, openMemorySettings, openSettings, preferencesEvent,
+    settingsChangeEvent, accountSettingsEvent, usageEvent, reconnectSettings, startSettings, startUsage,
+    startSettingsSources, startDesktopSources,
+    registerSettings
+  };
+}

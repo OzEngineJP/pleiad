@@ -1,3 +1,5 @@
+import { t } from './i18n.mjs';
+import { relTime } from './dom.mjs';
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。docs/design-system.md「通知の一覧」、ADR 0149）。
 // 脇の頭（ロゴの右）のベル → 浮く面（広い幅はポップ、700px 以下は下からのシート）。サーバーの notifications.*（core/ops/notifications.mjs）を読む。
 //
@@ -94,4 +96,22 @@ export function notificationTarget(n) {
     return place;
   }
   return target.settings === 'plus' && n.ask === 'syncInbox' ? { ...target, pane: 'inbox' } : target;
+}
+
+export function mountClientNotificationInbox({
+  uiStore, conversationSupport, openNotificationTarget, $, state, narrowView,
+  createNotificationInbox, mountNotificationInbox,
+}) {
+  // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
+  const notificationInbox = createNotificationInbox({ store: uiStore,
+    invoke: conversationSupport.invoke, openTarget: openNotificationTarget });
+  mountNotificationInbox({
+    store: uiStore, actions: notificationInbox, bell: $('notifBell'), t, relTime,
+    titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
+    narrow: narrowView, anchor: () => $('sidebar'),
+  });
+
+  return {
+    notificationInbox,
+  };
 }

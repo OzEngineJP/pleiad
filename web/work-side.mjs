@@ -1,3 +1,20 @@
+import { notify } from "./file-actions.mjs";
+import { browserEmbedded } from "./remote/browser-view.mjs";
+import { clock } from "./tool-bundle.mjs";
+import { resolvedModel } from "./composer-controls.mjs";
+import { modelDisplayName } from "./composer-labels.mjs";
+import { satMark } from "./arc.mjs";
+import { taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from "./background-model.mjs";
+import { hostRowRunning } from "./host-view.mjs";
+import { createBackgroundChip } from "./background-chip.mjs";
+import { backendLogo } from "./side.mjs";
+import { subagentCalls } from "./history-sync.mjs";
+import { motionDuration } from "./branch-view.mjs";
+import { t } from "./i18n.mjs";
+import { workStop } from "./work-stop.mjs";
+import { paintOpenList } from "./open-sidebar-mark.mjs";
+import { createSessionTodo } from "./session-todo.mjs";
+import { openExternalLink } from "./link-open.mjs";
 // 作業のダイアログ（#workDialog）の一覧の開け閉め。メインの脇の決まり（web/client.mjs の「脇の開閉」・web/file-preview.css の
 // 761〜1150px で脇を畳む決まり）に合わせ、違いはモーダルが 0 ではなく 52px のレールを残すこと（docs/design-system.md「バックグラウンド」）。
 //   ・広さの決まり（RAIL・LIST・CONV_MIN・自動で畳む幅）と、右の欄の幅の式はこのファイルが持つ（web/file-preview.mjs も使う）。
@@ -112,8 +129,482 @@ export function createWorkSide({ dialog, openButton, closeButton, width, duratio
     setWaiting(value) { waiting = Boolean(value); paint?.(waiting); },
     folded: () => state.folded,
     state: () => ({ ...state }),
+    dispose() { api.end(); openButton.onclick = null; closeButton.onclick = null; },
   };
   openButton.onclick = () => api.set(false);
   closeButton.onclick = () => api.set(true);
   return api;
+}
+
+export function workDialogState(items) {
+  return { ...backgroundTotals(items), waiting: items.some(item => item.waiting) };
+}
+
+/** The shared entry calls each mount at its existing startup phase. */
+export function createClientWorkSupport(dependencies) {
+  let showWorkDialog;
+
+  function mountDialog() {
+    showWorkDialog = dependencies.mountWorkDialog(dependencies.$('workDialog'), {
+      openListTitle: t('dialog.work.openListTitle'), closeListTitle: t('dialog.work.closeListTitle'),
+      closeList: t('dialog.work.closeList'), list: t('dialog.work.listLabel'),
+    });
+  }
+
+  let workSide;
+
+  function mountListSide() {
+    // 作業のダイアログの一覧の開け閉め（web/work-side.mjs）。ボタンの名前は ◆ の有無で替わるので、HTML の data-i18n には置かない。
+    // 右の欄の幅の測り直しは filePreview（後で作る）へ。Ctrl+B はダイアログが開いている間、この一覧を開け閉めする（脇には効かない）
+    workSide = createWorkSide({
+      dialog: dependencies.$("workDialog"), openButton: dependencies.$("workOpenList"), closeButton: dependencies.$("workCloseList"),
+      width: () => innerWidth, duration: () => motionDuration(240), steps: () => matchMedia("(max-width:700px)").matches,
+      store: { get: () => { try { return localStorage.getItem(SIDE_STORE); } catch { return null; } }, set: v => localStorage.setItem(SIDE_STORE, v) },
+      relayout: () => { if (dependencies.filePreview.mounted() === dependencies.$("workDialog")) dependencies.filePreview.layout(); },
+      paint: waiting => paintOpenList(dependencies.$("workOpenList"), waiting, t),
+    });
+    dependencies.$("workDialog").addEventListener("file-preview:layout", e => workSide.layout(e.detail.open));
+    workSide.setWaiting(false);
+    return { workSide };
+  }
+
+  let KIND_SUB;
+
+  /**
+   * この会話で裏に動いているコマンドを、行ごとに平らにする。
+   *
+   * 2 つある。ターンの外に残っているもの（Codex の端末）と、
+   * 走っているターンが抱えているもの（Claude のバックグラウンドのコマンド）。
+   * ターンの中のサブエージェントは会話を読む専用の行が別にあるので、ここでは重ねない。
+   */
+  function backgroundHere() {
+    const rows = (dependencies.state.work.background ?? []).filter(dependencies.belongsHere)
+      .flatMap((entry) => (entry.tasks ?? []).map((task) => ({ task, entry })));
+    for (const turn of (dependencies.state.work.turns ?? []).filter(dependencies.belongsHere)) {
+      for (const task of turn.background ?? []) {
+        if (task.kind === "agent") continue;
+        rows.push({ task, entry: { sessionId: turn.sessionId, backend: turn.backend } });
+      }
+    }
+    return rows;
+  }
+
+  const timeOf = (v) => (v ? new Date(v).getTime() || 0 : 0);
+
+  let bg;
+
+  /**
+   * Past native subagents no longer appear in runningWork; resolve their tool IDs from the loaded history.
+   * 窓の手前の分（state.earlierCalls）も同じに引く。窓の外の子が過去の一覧から消えない
+   */
+  function pastSubagentCalls() {
+    const backend = dependencies.activeBackendId();
+    return [...(dependencies.state.earlierCalls ?? []), ...subagentCalls(dependencies.state.messages ?? [], 0, (dependencies.state.messages ?? []).length, id => dependencies.subagentToolsOf(id ?? backend))];
+  }
+
+  function restorePastSubagents(sessionId) {
+    if (browserEmbedded || !dependencies.$('workDialog').open || !sessionId || dependencies.state.current !== sessionId) return;
+    if (dependencies.isRunningHere()) return;
+    const backend = dependencies.activeBackendId();
+    const liveOrigins = new Set(dependencies.subagentsHere().map(a => a.origin));
+    for (const call of pastSubagentCalls()) {
+      if (liveOrigins.has(call.id)) continue;
+      const lookup = `${sessionId}:${call.id}`;
+      if ((bg.history.has(lookup) && !dependencies.subagentLive(bg.history.get(lookup))) || bg.finding.has(lookup) || bg.notFound.has(lookup)) continue;
+      bg.finding.add(lookup);
+      dependencies.conversationSupport.findSubagent(sessionId, call.id).then(({ agentId, status, startedAt, endedAt }) => {
+        if (!agentId) {
+          if (call.done) {
+            bg.notFound.add(lookup);
+            if (dependencies.state.current === sessionId) syncWorkEntry();
+          }
+          return;
+        }
+        bg.history.set(lookup, { id: agentId, sessionId, backend, origin: call.id,
+          description: call.said || agentId,
+          status: status ?? (call.failed ? 'failed' : 'completed'), startedAt: startedAt ?? call.at ?? null,
+          endedAt: endedAt ?? call.at ?? null });
+        if (dependencies.state.current === sessionId) { syncWorkEntry(); if (dependencies.$('workDialog').open) renderBackground(); }
+      }).catch(() => {}).finally(() => bg.finding.delete(lookup));
+    }
+  }
+
+  let childSubagents;
+
+  function restoreChildSubagents() {
+    if (browserEmbedded || !dependencies.$('workDialog').open) return;
+    const roots = new Set(bg.scope?.sessions() ?? []);
+    if (dependencies.state.current) roots.add(dependencies.state.current);
+    childSubagents.update([...roots].flatMap(id => taskTree(dependencies.allTasks(), id).map(({ task }) => task)));
+  }
+
+  function backgroundItems(scope = null) {
+    const roots = scope ? [...scope.sessions()] : [dependencies.state.current];
+    return workItems({
+      roots,
+      tasks: dependencies.allTasks(),
+      subagents: (dependencies.state.work.subagents ?? []).filter(agent => agent.sessionId || (!scope && dependencies.belongsHere(agent))),
+      past: [...bg.history.values()],
+      commands: scope ? [] : backgroundHere().map(({ task, entry }) => ({ task, entry, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other })),
+      extra: bg.extra.values(),
+      scoped: Boolean(scope),
+      backend: dependencies.activeBackendId(),
+      hostTree: dependencies.hostTree,
+      childSubagents,
+      waiting: dependencies.taskWaiting,
+      hostState(task, live) {
+        const hostOffline = live && !dependencies.hostOnlineNow(task.host.hostId);
+        return { hostOffline, hostUntil: hostOffline ? dependencies.hostUntil(task.host.hostId, task.taskId, task.updatedAt) : null };
+      },
+    });
+  }
+
+  function backgroundCounts() {
+    return backgroundTotals(backgroundItems());
+  }
+
+  let workChip;
+
+  function syncWorkEntry() {
+    const items = backgroundItems();
+    if (dependencies.state.current && !dependencies.state.loadingSession && !browserEmbedded && !dependencies.isRunningHere()) {
+      const known = new Set(items.filter(item => item.source === 'native').map(item => item.origin));
+      for (const call of pastSubagentCalls()) {
+        if (known.has(call.id) || bg.notFound.has(`${dependencies.state.current}:${call.id}`)) continue;
+        items.push({ group: 'agent', live: false });
+        known.add(call.id);
+      }
+    }
+    const { live, ended } = backgroundTotals(items);
+    dependencies.$('workEntry').hidden = !live && !ended;
+    workChip.update(items, dependencies.state.current);
+    dependencies.syncStripVisible();
+    dependencies.notifyWatchers();
+  }
+
+  /** 作業の項目の会話のアカウント（項目が持つか、無ければタスクの記録から。ログイン中・持たないものは ''）。モデルの表示名はこのアカウントの一覧で引く */
+  function itemAccount(item) {
+    return item?.account ?? (item?.taskId && dependencies.taskById(item.taskId)?.account) ?? '';
+  }
+
+  let vocabAsked;
+
+  /** モデルの表示名。語彙がまだ無いエージェントは取りに行き、取れたら描き直す */
+  function modelText(item) {
+    const account = itemAccount(item);
+    const vocab = dependencies.cachedVocabFor(item.backend, account, { exact: true });
+    const askedKey = JSON.stringify([item.backend, account]);
+    if (!vocab && item.backend && !vocabAsked.has(askedKey)) {
+      vocabAsked.add(askedKey);
+      dependencies.loadVocab(item.backend, account, (item.taskId && dependencies.taskById(item.taskId)?.cwd) || '').then(() => { if (dependencies.$('workDialog').open) renderBackground(); }).catch(() => {});
+    }
+    const models = (vocab ?? dependencies.cachedVocabFor(item.backend, account))?.models ?? {};
+    const name = item.model ? modelDisplayName(models, item.model) : item.source === 'task' ? resolvedModel(models, '').label : '';
+    return name && item.effort ? `${name} · ${item.effort}` : name;
+  }
+
+  /**
+   * 状態の字。弧・印で足りる状態（実行中・待機中・完了・停止）は字にしない（読み上げ名・title は印が持つ）。
+   * 字を残すのは、人を待っている「承認待ち」（差し色）と「✕ 失敗」だけ（ADR 0067）
+   */
+  function statusText(item) {
+    if (item.group === 'command') return item.kindLabel;
+    if (item.waiting) return dependencies.TASK_STATUS.waiting;
+    const failed = item.source === 'task' ? item.taskStatus === 'failed' : item.status === 'failed';
+    return failed ? t('timeline.result.failed') : '';
+  }
+
+  /** 経過の形は 1 つ。`m:ss`、1 時間以上は `h:mm:ss`（会話の中のカード・一覧・詳細で同じ。web/tool-bundle.mjs の clock） */
+  const clockText = (ms) => clock(ms / 1000);
+
+  /** 経過時間。走っている間は今まで（m:ss）、終わったら終わった時刻（今日は HH:MM） */
+  function elapsedText(item) {
+    // 古い孫の行（しばらく読めていない）は、最後に読んだ時刻までの経過で止める（終わった時刻ではない）
+    if (item.hostStale) { const start = timeOf(item.startedAt); return start && item.hostUntil ? clockText(item.hostUntil - start) : ''; }
+    if (!item.live) {
+      const end = timeOf(item.endedAt);
+      if (!end) return '';
+      const date = new Date(end), now = new Date();
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      if (end >= day) return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+      if (end >= day - 86400000) return t('dialog.work.yesterday');
+      return `${date.getMonth() + 1}/${date.getDate()}`;
+    }
+    const start = timeOf(item.startedAt);
+    // ホストがオフラインの間は、知らないことを進めない（最後に届いた時刻までで止める）
+    if (item.hostOffline) return start && item.hostUntil ? clockText(item.hostUntil - start) : '';
+    return start ? clockText(Date.now() - start) : '';
+  }
+
+  /** 行・詳細の頭の状態の印。字は出さないので、名前（読み上げ・title）は印が持つ。Pleiad タスクはタスクの状態の語（待機中・承認待ち…） */
+  function markOf(item) {
+    // ホストがオフラインの間は、走っている弧の代わりに衛星（「裏で待っている」の既存の印）。時計も止める（elapsedText）
+    if ((item.hostOffline && item.live && !item.waiting) || item.hostStale) {
+      const label = item.hostStale ? t('dialog.work.hostStaleMark') : t('dialog.work.hostOfflineMark');
+      const sat = satMark(1, label);
+      sat.setAttribute('role', 'img');
+      sat.setAttribute('aria-label', label);
+      return sat;
+    }
+    const mark = item.waiting ? dependencies.stateMark('running') : dependencies.stateMark(item.status);
+    if (!mark) return mark;
+    if (item.waiting) mark.classList.add('waiting');
+    const name = item.waiting ? dependencies.TASK_STATUS.waiting : item.source === 'task' ? dependencies.TASK_STATUS[item.taskStatus] : '';
+    if (name) { mark.setAttribute('aria-label', name); mark.title = name; }
+    return mark;
+  }
+
+  function workListRow(item) {
+    const command = item.group === 'command';
+    const details = [];
+    const add = (text, className) => { if (text) details.push({ text, className }); };
+    if (command) {
+      add(item.kindLabel);
+      add(item.task?.cwd, 'mono');
+    } else {
+      add(modelText(item), 'bg-model');
+      add(statusText(item), item.waiting ? 'bg-waiting' : undefined);
+      if (item.hostOffline) add(item.hostUntil ? t('dialog.work.hostOfflineRow', { time: dependencies.clockOf(item.hostUntil) }) : t('chat.approval.relay.hostOffline'));
+      else if (item.hostStale) add(item.hostUntil ? t('dialog.work.hostStaleRow', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostStaleRowNoTime'));
+      if (item.source === 'task' && item.pendingMessages > 0) add(t('dialog.work.instructionsWaiting', { count: item.pendingMessages }));
+      if (item.childCount) add(t('dialog.work.delegated', { count: item.childCount }));
+    }
+    return {
+      key: item.key, depth: item.depth ?? 0, title: item.title, command, elapsed: elapsedText(item), details,
+      mark: markOf(item), logo: command ? null : backendLogo(item.backend, dependencies.labelOf(item.backend)),
+      host: item.host ? dependencies.hostMark(item.host) : null,
+    };
+  }
+
+  const dialogItems = () => backgroundItems(bg.scope);
+
+  let paintWorkList;
+
+  const moreWork = remaining => remaining > 0 ? t('dialog.work.showMore', { count: remaining }) : undefined;
+
+  function workListGroups(items) {
+    if (bg.scope) return [...groupByOwner(items)].map(([owner, rows]) => {
+      const who = bg.scope.group(owner);
+      const { rows: visible, remaining } = visibleRows(rows, bg.shownEnded);
+      return { id: owner, name: who.name, logo: who.icon?.(), rows: visible.map(workListRow), more: moreWork(remaining) };
+    });
+    const groups = [];
+    const agents = items.filter(x => x.group === 'agent');
+    const active = agents.filter(x => x.rootLive ?? x.live);
+    const finished = agents.filter(x => !(x.rootLive ?? x.live));
+    if (active.length) groups.push({ id: 'running', name: t('dialog.work.groupRunning'), rows: active.map(workListRow) });
+    if (finished.length) {
+      let roots = 0;
+      const rows = finished.filter(item => {
+        if (!item.depth) roots++;
+        return roots <= bg.shownEnded;
+      });
+      groups.push({ id: 'ended', name: t('dialog.work.groupEnded'), rows: rows.map(workListRow), more: moreWork(roots - bg.shownEnded) });
+    }
+    const commands = items.filter(x => x.group === 'command');
+    if (commands.length) groups.push({ id: 'commands', name: t('dialog.work.groupCommands'), rows: commands.map(workListRow) });
+    return groups;
+  }
+
+  /** 一覧を更新し、選択が変わったときに詳細を読み直す。 */
+  function renderBackground({ skipDetailRead = false } = {}) {
+    const items = dialogItems();
+    if (!items.some(x => x.key === bg.selected) && !(bg.view?.item.group === 'command' && bg.view.key === bg.selected)) bg.selected = items[0]?.key ?? null;
+    const { live, ended, waiting } = workDialogState(items);
+    workSide.setWaiting(waiting);
+    dependencies.$('workCount').textContent = t('dialog.work.count', { live, ended });
+    paintWorkList({ groups: workListGroups(items), selected: bg.selected, empty: t('dialog.work.none'),
+      select: selectBackground, showMore: () => { bg.shownEnded += 10; renderBackground(); } });
+    dependencies.$('workSplit').classList.toggle('showing', bg.narrowDetail && Boolean(bg.selected));
+    let item = items.find(x => x.key === bg.selected) ?? null;
+    // Keep an open command's last output when it leaves the running list.
+    if (!item && bg.view?.item.group === 'command' && bg.view.key === bg.selected) item = { ...bg.view.item, live: false };
+    if (!bg.view || bg.view.key !== item?.key) return dependencies.openDetail(item);
+    // 同じ項目。見出し（状態・経過時間）だけ更新し、動いている子は続きを読み直す
+    bg.view.item = item;
+    paintDetailHead(item);
+    dependencies.workComposer?.show(item);
+    syncWorkStop();
+    if (bg.view.liveChild) { dependencies.syncModalChildItem(item); return; }
+    if (skipDetailRead) return;
+    const changed = item?.source === 'task' && bg.view.instructionRevision !== item.instructionRevision;
+    const becameIdle = bg.view.wasLive && !item?.live;
+    // ホストの線がオフライン・オンラインに変わったら、すぐ読み直す（筋の末尾の「ホストがオフライン」の行を替える・追いつく）
+    const hostFlipped = Boolean(item?.host) && bg.view.hostOffline !== undefined && bg.view.hostOffline !== item.hostOffline;
+    if (hostFlipped) bg.view.hostOffline = item.hostOffline;
+    // ホストの根の詳細は、根が終わっていても孫が走っている間は読み直す（孫の行を新しく保つ）
+    const treeLive = Boolean(item?.host) && !item.hostDescendant && (dependencies.hostTree.get(item.taskId) ?? []).some(hostRowRunning);
+    if (item?.live || treeLive || becameIdle || changed || hostFlipped) dependencies.refreshDetail({ force: changed || becameIdle || hostFlipped });
+  }
+
+  function selectBackground(key) {
+    bg.selected = key;
+    bg.narrowDetail = true;
+    renderBackground();
+  }
+
+  /** ダイアログを開く。key を渡すとその項目を選んだ状態で開く（会話の中のカードから） */
+  function openWork(key, scope = null) {
+    bg.scope = scope;
+    dependencies.$('workTitle').textContent = scope ? t('dialog.work.titleSub') : t('dialog.work.title');
+    bg.shownEnded = 10;
+    if (typeof key === 'string') {
+      const rows = dialogItems().filter(x => x.group === 'agent' && !(x.rootLive ?? x.live));
+      let root = 0;
+      for (const row of rows) {
+        if (!row.depth) root++;
+        if (row.key === key) { bg.shownEnded = Math.max(10, Math.ceil(root / 10) * 10); break; }
+      }
+    }
+    bg.narrowDetail = typeof key === 'string';
+    if (typeof key === 'string') bg.selected = key;
+    else if (!bg.selected || !dialogItems().some(x => x.key === bg.selected && x.live)) bg.selected = dialogItems()[0]?.key ?? null;
+    dependencies.disposeModalChild();
+    bg.view?.command?.dispose();
+    clearTimeout(bg.view?.commandTimer);
+    bg.view?.follow?.cancel();
+    dependencies.flushDetailSettled(bg.view);
+    bg.view = null;
+    // 先に開く。詳細の読み込みは開いているときだけ走る
+    if (!dependencies.$('workDialog').open) workSide.begin();
+    showWorkDialog();
+    restorePastSubagents(dependencies.state.current);
+    dependencies.refreshTaskChromeWindows();
+    renderBackground();
+    restoreChildSubagents();
+    // 配信の間に始まって終わった子孫の委譲も一覧に出すため、会話の分を読み直す
+    if (scope) dependencies.watchSessions([...scope.sessions()], { force: true });
+    else void dependencies.loadTaskCards(dependencies.state.current);
+    if (typeof key !== 'string') dependencies.$('workList').scrollTop = 0;
+    else dependencies.$('workList').querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  let presentWorkDetailHead;
+
+  let workDetailEntries;
+
+  function paintDetailHead(item) {
+    if (!item) {
+      dependencies.$('workEntries').append(...workDetailEntries);
+      presentWorkDetailHead(null);
+      return;
+    }
+    const agent = item.group === 'agent';
+    const command = item.group === 'command';
+    const canOpenHost = item.source === 'task' && item.host && window.plyDesktop?.openRemoteSession && !window.plyRemote && item.remoteSessionId;
+    const canStop = command && item.live !== false && (item.entry.capabilities ?? dependencies.capsOf(item.entry.backend)).stopBackground;
+    const stop = canStop ? {
+      label: t('dialog.work.stopLabel', { name: item.task.label || item.task.id }),
+      text: t('dialog.work.stop'),
+      run: button => dependencies.stopBackground(button, item.entry.sessionId, item.task),
+    } : null;
+    presentWorkDetailHead({
+      title: item.title, request: item.request ?? item.title, command, mark: markOf(item),
+      host: agent && item.host ? dependencies.hostMark(item.host) : null,
+      model: agent ? { label: modelText(item) || dependencies.labelOf(item.backend), logo: backendLogo(item.backend, dependencies.labelOf(item.backend)) } : null,
+      status: statusText(item), waiting: Boolean(item.waiting),
+      elapsed: item.hostOffline ? (item.hostUntil ? t('dialog.work.hostOfflineUntil', { time: dependencies.clockOf(item.hostUntil) }) : t('dialog.work.hostOfflineThread')) : elapsedText(item),
+      backLabel: t('dialog.work.backToList'),
+      back: () => { bg.narrowDetail = false; dependencies.$('workSplit').classList.remove('showing'); },
+      entries: workDetailEntries, remote: canOpenHost ? { label: t('dialog.work.openOnHost'), open: () => dependencies.openOnHost(item) } : null, stop,
+    });
+  }
+
+  /**
+   * 子の会話のモーダルの中断ボタンを今に合わせる（出す条件と押せるかは web/work-stop.mjs）。
+   * 子のターンの出入り・承認の出入り・タスクの状態が変わるたびに呼ぶ
+   */
+  function syncWorkStop() {
+    if (!dependencies.workComposer) return;
+    const item = dependencies.workComposer.item;
+    const id = item?.childId ?? null;
+    const live = (task) => dependencies.TASK_LIVE.has(task.status);
+    dependencies.workComposer.setStop(workStop({
+      item,
+      running: Boolean(id) && dependencies.state.runningIds.has(id),
+      approval: Boolean(id) && [...dependencies.state.waitingCards.values()].some((p) => (p.blocking ?? !p.detached) && p.sessionId === id),
+      grandchild: Boolean(id) && dependencies.allTasks().some((task) => task.parentSessionId === id && live(task)),
+      stopping: Boolean(id) && dependencies.state.stopping.has(id),
+    }));
+    dependencies.syncWorkContext();
+    dependencies.syncWorkResume();
+  }
+
+  function mountWorkList() {
+    /** 詳細の中に置く中継のカード（registerRelayCard が「詳細を見る」を出さない・同じ id のカードを重ねて持つ） */
+
+    KIND_SUB = {
+      terminal: t("dialog.work.kind.terminal"),
+      agent: t("dialog.work.kind.agent"),
+      shell: t("dialog.work.kind.shell"),
+      other: t("dialog.work.kind.other"),
+    };
+    /** history は過去のツールカードから findSubagent で引き直した子。 */
+    bg = { scope: null, selected: null, extra: new Map(), history: new Map(), finding: new Set(), notFound: new Set(), view: null, narrowDetail: false, shownEnded: 10 };
+    childSubagents = createChildSubagentIndex({
+      subagents: dependencies.conversationSupport.subagents,
+      changed: () => {
+        syncWorkEntry();
+        if (dependencies.$('workDialog').open) renderBackground();
+      },
+    });
+    workChip = createBackgroundChip(dependencies.$('workEntryButton'));
+    dependencies.$('workEntryButton').onclick = () => openWork();
+    vocabAsked = new Set();
+    paintWorkList = dependencies.createWorkListPresentation(dependencies.$('workList'));
+    presentWorkDetailHead = dependencies.createWorkDetailHeadPresentation(dependencies.$('workHead'));
+    workDetailEntries = ['workTocEntry', 'workBrowserEntry', 'workMore'].map(dependencies.$);
+    return { bg, childSubagents };
+  }
+
+  async function openFromCard(card, button) {
+    const ctx = dependencies.cardCtx.get(card) ?? null, scope = ctx?.scope ?? null;
+    if (card.dataset.taskId) return openWork(`t:${card.dataset.taskId}`, scope);
+    const toolId = card.dataset.id;
+    const live = backgroundItems(scope).find(x => x.origin === toolId);
+    if (live) return openWork(live.key, scope);
+    const sessionId = ctx?.sessionId ?? dependencies.state.current;
+    button.disabled = true;
+    try {
+      const { agentId, status, startedAt, endedAt } = await dependencies.conversationSupport.findSubagent(sessionId, toolId);
+      if (!agentId) throw new Error(t('dialog.work.notFound'));
+      const key = `a:${sessionId}:${agentId}`;
+      const title = card.dataset.bgTitle;
+      bg.extra.set(key, { key, group: 'agent', source: 'native', title: title || agentId, backend: ctx?.backend ?? dependencies.activeBackendId(), model: null, effort: null,
+        status: status ?? (card.classList.contains('tc-fail') ? 'failed' : 'completed'), live: status === 'running', extra: true,
+        startedAt: startedAt ?? null, endedAt: endedAt ?? null, origin: toolId, parentId: sessionId, agentId });
+      openWork(key, scope);
+    } catch (e) { dependencies.cardNote(card, t('dialog.work.openFailed', { error: e.message })); }
+    finally { button.disabled = false; }
+  }
+
+  function bindDialogClose() {
+    dependencies.$('workDialog').addEventListener('close', () => { dependencies.disposeModalChild(); dependencies.workComposer?.hide(); workSide.end(); childSubagents.close(); bg.view?.command?.dispose(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); dependencies.flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; dependencies.modalToc.reset(); dependencies.closeModalPane(); delete dependencies.$('workBody').dataset.paneKind; dependencies.syncModalWatch(); });
+  }
+
+  let sessionTodo;
+
+  function mountTodo() {
+    // 会話の ToDo（承認済み 2026-11-19。web/session-todo.mjs。ADR 0342）。PC は頭の ToDo の入口、700px 以下は ⋮ のメニューの先頭から開く。
+    // 成果物はファイルのリンクと同じ開き方（ファイル・フォルダーは Pleiad のページ、URL は既定のブラウザー）。右クリックはファイルのメニュー
+    sessionTodo = createSessionTodo({
+      mountControls: dependencies.mountTodoControls, mountRow: dependencies.mountTodoRow, createMenu: dependencies.createTodoMenu, mountCanvas: dependencies.mountTodoCanvas, mountTabs: dependencies.mountTodoTabs, mountRename: dependencies.mountTodoRename, mountEdges: dependencies.mountTodoEdges, mountMap: dependencies.mountTodoMap, mountStack: dependencies.mountTodoStack,
+      items: { get: () => dependencies.uiStore.getState().todoItems, set: todoItems => dependencies.uiStore.setState({ todoItems }) },
+      host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: dependencies.$('todoEntry'), narrow: dependencies.navNarrow,
+      moreButton: dependencies.$('sessionMore'), invoke: dependencies.conversationSupport.invoke, login: dependencies.conversationSupport.plusLogin, notify, labelOf: dependencies.labelOf, logo: (backend) => backendLogo(backend, ''),
+      presentEntry: patch => dependencies.updateHeaderEntry('todo', patch),
+      openTask: taskId => { sessionTodo.close(); openWork(`t:${taskId}`); },
+      openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : dependencies.filePreview.open({ path: link.path, line: null }, null)),
+      linkMenu: (x, y, link, missing) => dependencies.filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: dependencies.state.current, missing }),
+      onChange: () => dependencies.paintMoreEntry(),
+    });
+    return { sessionTodo };
+  }
+
+  return {
+    mountDialog, mountListSide, backgroundHere, timeOf, restorePastSubagents,
+    restoreChildSubagents, backgroundItems, backgroundCounts, syncWorkEntry, itemAccount,
+    modelText, clockText, elapsedText, markOf, renderBackground, openWork, paintDetailHead,
+    syncWorkStop, mountWorkList, openFromCard, bindDialogClose, mountTodo,
+  };
 }

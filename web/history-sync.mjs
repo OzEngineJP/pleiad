@@ -105,6 +105,15 @@ export function retainPlan(old, next) {
  */
 export const TAIL = 2;
 
+/** Decide whether a saved reply can be adopted without rebuilding the visible window. */
+export async function readHistoryUpdate(loadHistory, sessionId, previous) {
+  if (previous.messages.some(message => message?.live)) return { kind: 'reload' };
+  const data = await loadHistory({ sessionId }, previous, { window: true }).catch(() => null);
+  if (!data) return { kind: 'unavailable' };
+  if (data.base !== previous.base || data.presentBase !== previous.presentBase) return { kind: 'reload' };
+  return { kind: 'saved', data };
+}
+
 /** list の [a, b) の署名の並びを 1 つにまとめた値。a = 0 は先頭 b 件（窓が無いときの、これまでの値と同じ） */
 function digestOf(list, b, sigOf, a = 0) {
   let text = "";

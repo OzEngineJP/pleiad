@@ -4,7 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../Icon';
 import type { Block } from '../model';
 
-export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attrs']>; write: (attrs: Block['attrs']) => void }) {
+export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attrs']>; write?: (attrs: Block['attrs']) => void }) {
   const { header = [], rows = [], align = [] } = attrs;
   const [draft, setDraft] = useState<{ header: string[]; rows: string[][] } | null>(null);
   const table = draft ?? { header, rows };
@@ -22,10 +22,11 @@ export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attr
   // Keep rapid edits to different cells together until the latest values are read back.
   function patch(next: typeof table) {
     setDraft(next);
-    write(next);
+    write?.(next);
   }
 
   function cell(column: number, value: string, row?: number) {
+    if (!write) return value;
     const label = row === undefined ? t('workspacePages.editor.columnHeading', { column: column + 1 }) : t('workspacePages.editor.tableCell', { row: row + 1, column: column + 1 });
     return <Input aria-label={label} value={value} ref={input => {
       const key = `${row}-${column}`;
@@ -63,10 +64,10 @@ export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attr
     <table aria-label={t('workspacePages.editor.markdownTable')}>
       <thead><tr>{table.header.map((text, column) => <th key={column} scope="col" data-align={align[column]}>{cell(column, text)}</th>)}</tr></thead>
       <tbody>
-        {table.rows.map((row, index) => <Fragment key={index}>{gap(index)}
+        {table.rows.map((row, index) => <Fragment key={index}>{write && gap(index)}
           <tr data-stripe={index % 2 === 1 || undefined}>{row.map((text, column) => <td key={column} data-align={align[column]}>{cell(column, text, index)}</td>)}</tr>
         </Fragment>)}
-        {gap(table.rows.length)}
+        {write && gap(table.rows.length)}
       </tbody>
     </table>
   </div>;

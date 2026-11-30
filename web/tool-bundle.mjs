@@ -11,7 +11,7 @@
 // 1 件だけでも見出しを出す（「止める」の置き場）。
 import { el, svgEl, chevron } from "./dom.mjs";
 import { t } from "./i18n.mjs";
-import { ARC_PATH, runMark } from "./arc.mjs";
+import { ARC_PATH } from "./run-arc-path.mjs";
 import { pickRows, computerSummary, reasonShort } from "./computer-use.mjs";
 
 const DUR = 240, FAST = 120, STAG = 30, EASE = "cubic-bezier(.2,.7,.2,1)";
@@ -108,25 +108,11 @@ function anchored(anchor, fn) {
 
 // ---------------------------------------------------------------- 走っている印と経過
 
-const ticking = new Set();   // 経過を刻む要素（行の右端 .tc-res と、走っているまとまりの見出し）
-let timer = 0;
 /** ツールの経過は m:ss、1 時間以上は h:mm:ss。 */
 export const secs = (ms) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return clock(s);
 };
-function tickAll() {
-  const now = Date.now();
-  for (const n of ticking) {
-    if (!n.isConnected || !n.paint) { ticking.delete(n); continue; }   // 切り離された・結果が届いて印を外した要素は刻まない
-    if (!n.closest?.(".activity-offline")) n.paint(now);
-  }
-  if (!ticking.size) { clearInterval(timer); timer = 0; }
-}
-function keepTicking(node) {
-  ticking.add(node);
-  if (!timer) timer = setInterval(tickAll, 1000);
-}
 
 /**
  * 承認を待っているツールの行: 行そのものは隠れ、最新の行の場所が承認カードになる（web/client.mjs の rowApprovalCard）。
@@ -140,12 +126,7 @@ export function markWaiting(card) {
 }
 
 export function clearToolStatus(card) {
-  if (card.paintStatus) { card.paintStatus(); return; }
-  const res = card.querySelector(".tc-res");
-  if (!res) return;
-  ticking.delete(res);
-  res.paint = null;
-  res.replaceChildren();
+  card.paintStatus();
 }
 
 /** 入れ替わりで出てくる側の不透明度 0 → 1（240ms）。動きを減らす設定では何もしない */
@@ -179,19 +160,7 @@ export function markRunning(card, since = null) {
   card.updateWhen?.();
   card.classList.remove("tc-waiting");
   card.classList.add("tc-running");
-  if (card.paintStatus) {
-    card.paintStatus({ kind: "running", runningPath: ARC_PATH, runningSince: since, elapsed: secs });
-    card.resumeToolRow?.();
-    return;
-  }
-  const res = card.querySelector(".tc-res");
-  if (!res) return;
-  const sec = el("span", "tc-elapsed");
-  sec.setAttribute("aria-hidden", "true");
-  res.replaceChildren(runMark(t("timeline.bundle.running")), sec);
-  res.paint = (now) => { sec.textContent = secs(now - since); };
-  res.paint(Date.now());
-  keepTicking(res);
+  card.paintStatus({ kind: "running", runningPath: ARC_PATH, runningSince: since, elapsed: secs });
   card.resumeToolRow?.();
 }
 
@@ -249,7 +218,7 @@ export class Bundle {
    *   kind: "computer" はコンピューターの操作の塊。onStop はその「止める」（走っている間だけ）。
    *   since: 見出しの経過の起点（最初のツールの始まり。この画面の時計の ms）。無ければ今
    */
-  constructor({ live = false, kind = "tools", onStop = null, since = null } = {}) {
+  constructor({ live = false, kind = "tools", onStop = null, since = null, projectTool } = {}) {
     this.kind = kind;
     this.computer = kind === "computer";
     this.onStop = onStop;
@@ -309,8 +278,8 @@ export class Bundle {
     });
 
     if (live) {
-      this.head.paint = () => { this.elEl.textContent = clock((Date.now() - this.t0) / 1000); };
-      keepTicking(this.head);
+      this.elapsed = projectTool?.toolElapsed(this.elEl);
+      this.elapsed?.(this.t0, secs);
     }
   }
 
@@ -391,10 +360,10 @@ export class Bundle {
   close() {
     if (!this.live) return;
     this.live = false;
+    this.elapsed?.(null, secs);
     this.el.classList.remove("live");
     this.stopEl?.remove();
     this.stopEl = null;
-    ticking.delete(this.head);
     const card = this.cur;
     this.cur = null;
     // 1 件だけなら見出しは要らない。行のまま置く（コンピューターの操作は 1 件でも見出しを残す）
@@ -528,7 +497,6 @@ export class Bundle {
       this.head.classList.toggle("xm-err", st.errors > 0);
 
     } else this.xmEl.textContent = st.errors ? t("timeline.bundle.failed", { count: st.errors, n: st.errors }) : "";
-    this.elEl.textContent = this.live ? clock((Date.now() - this.t0) / 1000) : "";   // 終わったまとまりに経過は出さない
     const open = this.head.getAttribute("aria-expanded") === "true";
     this.head.setAttribute("aria-label",
       (this.computer ? t("timeline.computer.bundle.label", { count: st.count, n: st.count }) : t("timeline.bundle.label", { count: st.count, n: st.count }))

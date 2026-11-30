@@ -1,3 +1,5 @@
+import { setupMobileNotify } from './mobile-notify.mjs';
+import { channelNoticeId } from './view-address.mjs';
 // 「いま見ている会話」をホストへ知らせる（presence。core/server.mjs の 'presence'、ADR 0086）。
 // 画面が可視で、その会話を開いているときだけ見ていることになる。ホストはこれで、スマホへの通知を送らない・消す。
 //
@@ -43,5 +45,41 @@ export function createPresenceReporter({ send, current, visible, shown = () => n
     stop() { stopped = true; if (timer) clearTimer(timer); timer = null; },
     /** つながっていなかった間に送れなかった分を送り直す */
     reset() { lastKey = null; },
+  };
+}
+
+export function mountConversationPresence(ports) {
+  const {
+    $, openNotificationTarget, conversationSupport, state, watchingNow,
+    displayed, channelActions, channelsUi, modalPresence,
+  } = ports;
+
+  // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
+  const mobileNotify = setupMobileNotify({ band: $('notifyBand'), openSession: openNotificationTarget });
+  // 手元の窓の中継のカードの「子の会話を見る」で、このリモートの窓の会話を開く（desktop/remote-windows.cjs の openHost）
+  window.plyRemote?.onOpenSession?.(id => { if (id) openNotificationTarget(id); });
+  // 見ている会話をホストへ知らせる。スマホへの通知を送らない・消すのに使う
+  // shownAt（描き終えた履歴の時点）があるときだけ、ホストは通知の一覧を既読にする（ADR 0347 第 3 段）
+  const presenceReporter = createPresenceReporter({ send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt),
+    current: () => state.current, visible: watchingNow, shown: displayed.shownUpTo });
+  const channelPresence = createPresenceReporter({
+    send: channelActions.reportPresence,
+    current: () => channelNoticeId(channelsUi.completionScope() ?? undefined), visible: watchingNow,
+    shown: () => channelsUi.completionScope()?.shownAt ?? null,
+  });
+  const reportPresence = (force = false) => {
+    presenceReporter.report(force);
+    modalPresence.report(force);
+    channelPresence.report(force);
+  };
+  document.addEventListener('visibilitychange', () => reportPresence());
+  addEventListener('plyremote:stop', () => { ports.shellStopped = true; channelsUi.foregroundChanged(); reportPresence(); });
+  addEventListener('plyremote:start', () => { ports.shellStopped = false; channelsUi.foregroundChanged(); reportPresence(true); });
+  presenceReporter.start();
+  modalPresence.start();
+  channelPresence.start();
+
+  return {
+    mobileNotify, presenceReporter, channelPresence,
   };
 }

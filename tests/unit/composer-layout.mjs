@@ -100,7 +100,7 @@ export default async function (t) {
       && /\n\.draft-fail\{display:none;/.test(css)
       && box.indexOf('id="draftFail"') > box.indexOf('id="prompt"') && box.indexOf('id="draftFail"') < box.indexOf('class="crow"')
       && /id="draftFail"[^>]*role="status"[^>]*hidden/.test(html) && /id="draftFailRetry"[^>]*data-i18n="chat\.draft\.retry"/.test(html));
-  const clientSrc = fs.readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
+  const clientSrc = fs.readFileSync(new URL('../../web/ui/data/conversation-drafts.mjs', import.meta.url), 'utf8');
   const noteFn = clientSrc.slice(clientSrc.indexOf('function setDraftNote('), clientSrc.indexOf('function loadDraft('));
   t.ok('保存の失敗の一行は failed のときだけ出し、字はそのときに入れる（読み上げのため）',
     /\$\("draftFail"\)\.hidden = !failed/.test(noteFn) && /\$\("draftFailText"\)\.textContent = failed \? t\("chat\.draft\.saveFailedNote"\) : ""/.test(noteFn)

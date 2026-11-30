@@ -20,7 +20,7 @@ const ROWS = [
  * @param getPrefs   () => prefs（client.mjs の state.prefs。prefs イベントで新しくなる）
  * @param getBackends () => エージェントの一覧（describeBackends。capabilities.promptSuggestions が来る分だけ候補を出せる）
  */
-export function setupInputSettings({ cmd, getPrefs, getBackends = () => [] }) {
+export function setupInputSettings({ cmd, request = cmd, getPrefs, getBackends = () => [] }) {
   const root = document.getElementById('inputPanel');
   const section = el('section', 'nf-section');
   const state = el('p', 'mp-state');
@@ -33,7 +33,7 @@ export function setupInputSettings({ cmd, getPrefs, getBackends = () => [] }) {
     busy = key;
     state.textContent = '';
     paint();
-    try { await cmd('setPref', { key, value }); }
+    try { await request('setPref', { key, value }); }
     catch (e) { state.textContent = t('settings.input.saveFailed', { error: e.message }); }
     busy = null;
     paint();

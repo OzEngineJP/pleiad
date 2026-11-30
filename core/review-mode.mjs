@@ -94,7 +94,7 @@ export const COMMAND_REFUSE = [
   'hooksMatrix', 'setHookAgent', 'setHookRow', 'setHookGroup', 'setHookPlace', 'revertHookRow', 'removeHookPlace', 'resetHooksAgents',
   'setAutoCompaction', 'setConversationAutoCompaction', 'runShell', 'stopShell', 'skipShell', 'switchBackend', 'setMode',
   'revealPath', 'openPath', 'openDefault', 'authLogin', 'authLogout', 'authSubmit', 'authCancel', 'chatGptConnection',
-  'plusStatus', 'plusBillingRefresh', 'plusLogin', 'plusLoginCancel', 'plusLogout',
+  'plusStatus', 'plusBillingRefresh', 'plusSettingsLink', 'plusLogin','plusLoginCancel', 'plusLogout',
   'attachFile', 'attachStart', 'attachChunk', 'attachFinish', 'attachCancel', 'attachImport', 'attachImportCancel',
   'uploadCheck', 'uploadStart', 'uploadChunk', 'uploadFinish', 'uploadCancel',
   'browserScreencast', 'browserScreencastStop', 'browserScreencastAck', 'browserScreencastInput', 'computerStop',

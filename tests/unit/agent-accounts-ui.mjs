@@ -3,8 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
 import { readFile } from 'node:fs/promises';
-import vm from 'node:vm';
+import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
+import { createClientRuntime } from '../../web/client-runtime.mjs';
+import { endpointOf } from '../../web/agent-connections.mjs';
 
 export const name = 'agent-accounts-ui';
 export const title = 'Account UI keeps login attempts, views and cache generations separate across delayed responses';
@@ -218,14 +220,6 @@ export default async function test(t) {
       check('composer account priority matches draft, reservation, session, default and home-bot login policy');
     }
     {
-      // Execute the actual client functions with transport/DOM boundaries only;
-      // importing the whole client would start its application lifecycle.
-      const source = await readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-      const functionSource = name => {
-        const match = new RegExp(`(?:async )?function ${name}\\(`).exec(source);
-        assert.ok(match, name);
-        return source.slice(match.index, source.indexOf('\n}', match.index) + 2);
-      };
       const accountReads = [], vocabReads = [], effortReads = [], headers = [];
       const state = { sessions: [], current: null, prefs: { backends: { codex: { account: 'default-A' } } }, draft: { changes: [] }, backendId: 'codex' };
       // syncTopbar は語彙の鍵（vocabKey・vocabReady・defaultModelOf）とエフォートの取得（adoptEfforts → effortsView）を使う。
@@ -234,7 +228,8 @@ export default async function test(t) {
       const effortsLoader = createEffortsLoader({ cmd: effortCmd });
       const effortsView = createEffortsView({ loader: effortsLoader });
       const sessionStore = createSessionStore({ cmd: effortCmd });
-      const sandbox = vm.createContext({ state, composerAccount, sessionStore, browserEmbedded: false, bootHold: null, document: globalThis.document,
+      const runtime = createClientRuntime({ isConnected: () => true });
+      const ports = { ...state, runtime, sessionStore, draftView: () => ({}), endpointOf,
         vocabKey, vocabReady, defaultModelOf, effortsLoader, effortsView, noEfforts: () => ({ '': {} }),
         justCreated: () => false, activeBackendId: () => 'codex', turnSettings: createSessionSettings({}),
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),
@@ -243,18 +238,20 @@ export default async function test(t) {
         headerUsage: { show: info => headers.push(info) }, refreshGit: async () => {}, refreshWorktree: async () => {},
         paintSettingsNotice() {}, syncResume() {}, paintContextStrip() {}, renderSessions() {}, selectedMode: () => 'default',
         loadVocab: async (backend, account) => { vocabReads.push({ backend, account }); return { modes: { default: {} }, models: { '': {} } }; },
-        cmd: effortCmd,
+        chatComposer: { useControls: () => ({ paint() {} }), useSlash: () => {} },
+        conversationRequests: {},
         loadAccounts: backend => { const response = deferred(); accountReads.push({ backend, ...response }); return response.promise; },
-        compatEndpoints: { load: async () => [] }, connWarnings: { account: '', endpoint: '' }, connWarning: '',
-      });
-      vm.runInContext(['draftView', 'endpointOf', 'pendingChoice', 'composerSelection', 'paintConnWarning', 'syncEndpoint', 'syncAccount', 'vocabCwd', 'effortSelection', 'adoptEfforts', 'syncTopbar', 'paintComposerHeader'].map(functionSource).join('\n'), sandbox);
-      const old = sandbox.syncTopbar(); await tick();
+        compatEndpoints: { load: async () => [] },
+      };
+      const controls = createMainControls(ports);
+      controls.mountControls();
+      const old = controls.syncTopbar(); await tick();
       assert.equal(accountReads.length, 1);
       state.prefs.backends.codex.account = 'default-B';
-      const current = sandbox.syncTopbar(); await tick();
+      const current = controls.syncTopbar(); await tick();
       accountReads[1].resolve([{ id: 'default-B', name: 'B', ready: true }]); await current;
       accountReads[0].resolve([{ id: 'default-A', name: 'A', ready: true }]); await old;
-      assert.equal(state.account, 'default-B');
+      assert.equal(ports.account, 'default-B');
       assert.equal(vocabReads[0].account, 'default-A'); assert.equal(vocabReads[1].account, 'default-B');
       assert.equal(effortReads[1].account, 'default-B'); assert.equal(headers[1].account, 'default-B');
       check('real client synchronization uses the same effective account for header/models/efforts, discards stale account-list continuation');

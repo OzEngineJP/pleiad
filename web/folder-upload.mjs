@@ -20,6 +20,7 @@ import { t, fmt } from './i18n.mjs';
 import { el, svgEl } from './dom.mjs';
 import { createCombo } from './combo.mjs';
 import { isComposingKey } from './keyboard.mjs';
+import { createAttachmentOperations } from './attachment-operations.mjs';
 
 export const DEFAULT_EXCLUDES = Object.freeze(['.git', 'node_modules']);
 export const CHUNK_BYTES = 512 * 1024;
@@ -127,7 +128,7 @@ export const readChunk = (blob) => new Promise((res, rej) => {
  *   makeCwd が偽なら作業フォルダーは変えない（'other' を返す）
  * @param {() => void} [o.onChange]
  */
-export function createFolderUpload({ cmd, connected, session, onDone, onChange = () => {} }) {
+export function createFolderUpload({ cmd, operations = createAttachmentOperations(cmd), connected, session, onDone, onChange = () => {} }) {
   const s = {
     phase: 'empty', name: '', entries: [], excludes: [...DEFAULT_EXCLUDES], summary: null,
     dest: '', plan: null, planError: '', checking: false,
@@ -152,7 +153,7 @@ export function createFolderUpload({ cmd, connected, session, onDone, onChange =
     s.planError = '';
     changed();
     try {
-      const plan = await cmd('uploadCheck', { name: s.name, dest: s.dest || undefined, paths: s.summary.included.map((e) => e.path) });
+      const plan = await operations.checkFolder({ name: s.name, dest: s.dest || undefined, paths: s.summary.included.map((e) => e.path) });
       if (seq !== checkSeq) return;
       s.plan = plan;
       if (!s.dest) { s.dest = plan.dest; s.defaultDest = plan.dest; }
@@ -210,13 +211,13 @@ export function createFolderUpload({ cmd, connected, session, onDone, onChange =
   /** uploadStart（続きの位置を取り直す）→ 断片 → uploadFinish。切れたら paused で止まる */
   async function run(my) {
     try {
-      const r = await cmd('uploadStart', {
+      const r = await operations.startFolder({
         name: s.name, dest: s.plan?.dest || s.dest || undefined, overwrite: s.overwrite,
         files: s.files.map(({ path, size, mtime }) => ({ path, size, mtime })),
       });
       if (my !== gen) {
         // 応答を待つ間に中断された。置き場にできた途中のものを捨てる
-        if (cancelled === my && r.uploadId) cmd('uploadCancel', { uploadId: r.uploadId }).catch(() => {});
+        if (cancelled === my && r.uploadId) await operations.cancelFolder(r.uploadId).catch(() => {});
         return;
       }
       if (r.needsConfirm) {
@@ -243,7 +244,7 @@ export function createFolderUpload({ cmd, connected, session, onDone, onChange =
             if (my !== gen) return;
             s.current = f.path;
             // 1 つ失敗したら、ほかの投げ手も次を取らない（切れたなら続きは uploadStart からやり直す）
-            const res = await cmd('uploadChunk', { uploadId: s.uploadId, file: i, offset: off, data }).catch((e) => { stop = true; throw e; });
+            const res = await operations.writeFolder({ uploadId: s.uploadId, file: i, offset: off, data }).catch((e) => { stop = true; throw e; });
             if (my !== gen) return;
             s.received[i] = res.received;
             changed();
@@ -251,10 +252,11 @@ export function createFolderUpload({ cmd, connected, session, onDone, onChange =
         }));
         if (my !== gen) return;
       }
-      const done = await cmd('uploadFinish', { uploadId: s.uploadId });
+      const done = await operations.finishFolder(s.uploadId);
       if (my !== gen) return;
       if (done.needsConfirm) { s.plan = done; s.dest = done.dest; s.phase = 'ready'; return changed(); }
       const applied = await onDone(done.dest, s.sessionId, { makeCwd: s.makeCwd }).catch(() => 'other');
+      if (my !== gen) return;
       s.result = { ...done, applied };
       s.phase = 'done';
       s.uploadId = null;
@@ -284,13 +286,15 @@ export function createFolderUpload({ cmd, connected, session, onDone, onChange =
     s.uploadId = null;
     s.phase = s.entries.length ? 'ready' : 'empty';
     changed();
-    if (id) await cmd('uploadCancel', { uploadId: id }).catch(() => {});
+    if (id) await operations.cancelFolder(id).catch(() => {});
     if (s.entries.length) check();
   }
 
   function reset() {
     gen++;
+    checkSeq++;
     Object.assign(s, { phase: 'empty', name: '', entries: [], summary: null, dest: '', plan: null, planError: '', error: '', result: null, uploadId: null, files: [], received: [], makeCwd: true });
+    s.checking = false;
     changed();
   }
 

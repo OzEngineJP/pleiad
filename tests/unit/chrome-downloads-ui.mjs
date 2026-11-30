@@ -1,7 +1,7 @@
 // 会話の Chrome のウィンドウのダウンロードの画面（web/chrome-downloads.mjs。docs/inapp-browser.md「ダウンロード」、ADR 0328）。
 // 一覧の置き場と字は素の Node で、ボタン・一覧・スマホの入口は B1_BROWSER_TEST=1 のときだけ本物のブラウザーで確かめる。
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { routeBrowserEvent } from '../../web/ui/side-tools/browser-windows.mjs';
 import { TAB_EVENTS } from '../../core/chrome/relay.mjs';
 import { createDownloadStore, downloadProgress, downloadSubText, renderChromeDownloadLine } from '../../web/chrome-downloads.mjs';
 import { renderPresent } from '../lib/legacy-history-present.mjs';
@@ -69,10 +69,12 @@ export default async function (t) {
 
   // ---- 画面の入口の配線: サーバーが出すタブの出来事（TAB_EVENTS）は、どれも右の欄（browser-unify）へ回す。
   // ここから漏れた出来事は、サーバーに記録があっても画面に出ない（fixture の試験では見つからない）。
-  const client = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-  const route = client.split(/\r?\n/).find(line => line.includes("'tab:info'") && line.includes('loadBrowserUnify')) || '';
-  const unrouted = TAB_EVENTS.filter(type => !route.includes(`'${type}'`));
-  t.ok('client.mjs は、タブの出来事をどれも右の欄へ回す（tab:downloads を含む）', route !== '' && unrouted.length === 0, `回していない: ${unrouted.join(', ') || '（行が見つからない）'}`);
+  const unrouted = TAB_EVENTS.filter(type => {
+    const event = { type };
+    const received = [];
+    return !routeBrowserEvent(event, routed => received.push(routed)) || received.length !== 1 || received[0] !== event;
+  });
+  t.ok('タブの出来事をどれも右の欄へ回す（tab:downloads を含む）', TAB_EVENTS.length > 0 && unrouted.length === 0, unrouted.join(', '));
 
   if (process.env.B1_BROWSER_TEST !== '1') { t.note('ボタン・一覧・スマホの入口は B1_BROWSER_TEST=1 のときだけ本物のブラウザーで確かめる。'); return; }
   const require = createRequire(import.meta.url);

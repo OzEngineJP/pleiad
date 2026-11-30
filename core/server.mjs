@@ -60,6 +60,7 @@ import { writeAtomic } from './atomic-file.mjs';
 import os from "node:os";
 import { readLocalFile } from "./local-files.mjs";
 import { createStaticBundle } from './static-bundle.mjs';
+import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
   browserCommandTarget, browserHttpResource } from './remote/browser-workspace.mjs';
@@ -135,6 +136,7 @@ import { createPlusConfig } from './plus/config.mjs';
 import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
 import { createPlusSession } from './plus/session.mjs';
+import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
@@ -2767,7 +2769,6 @@ const MIME = {
 };
 
 /** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/zero-downtime-update/design.md §8） */
-const publishedWebFile = rel => !/^(ui|generated\/\.vite)(\/|$)/.test(rel);
 async function stampBuild(body) {
   const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
   return Buffer.from(String(body)
@@ -3327,7 +3328,8 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     place: (extra.delegation || HIDDEN_BOT_KINDS.has(extra.bot?.kind) || typeof extra.cwd !== 'string' || !extra.cwd.trim()) ? null : extra.cwd.trim(),
     // Pleiad で保存したターンは次のネイティブ照合を待たずに並び順へ反映する。
     lastModified: nativeModified === null || (savedModified !== null && savedModified > nativeModified) ? savedModified : nativeModified,
-    createdAt: s?.createdAt ?? extra.createdAt ?? null,
+    // A conversation already listed from saved metadata keeps its creation time when first seen in native history.
+    createdAt: extra.createdAt ?? s?.createdAt ?? null,
   };
 }
 
@@ -12078,6 +12080,9 @@ wss.on("connection", (ws, req) => {
           return await viaOp('plus.status');
         case 'plusBillingRefresh':
           return reply(true, await plusSession.billingRefresh({ reconcile: msg.args?.reconcile === true }));
+        case 'plusSettingsLink':
+          if (msg.args?.section === 'navigation') return reply(true, await plusSettingsNavigation(plusSession.client));
+          return reply(true, { url: await plusSettingsLink(plusSession.client, msg.args) });
         case 'plusLogin':
           return reply(true, await plusSession.login());
         case 'plusLoginCancel':

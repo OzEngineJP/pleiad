@@ -52,12 +52,37 @@ export function fileActionErrorMessage(error) {
 }
 
 /**
+ * Restore focus when the right panel closes inside the work dialog.
+ */
+export function focusWorkPanelOpener(dialog, opener) {
+  if (!dialog.open) return;
+  const path = opener?.closest('[data-file-path]')?.dataset.filePath;
+  const replacement = path && [...dialog.querySelectorAll('[data-file-path]')].find(node => node.dataset.filePath === path);
+  const body = dialog.querySelector('#workBody');
+  if (body) body.tabIndex = -1;
+  (opener?.isConnected ? opener : replacement || body)?.focus({ preventScroll: true });
+}
+
+export function bindGitPanelShortcut(toggle, canOpen, signal) {
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || !event.shiftKey || event.altKey || event.code !== 'KeyG') return;
+    if (!(/Mac/.test(navigator.platform) ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+    if (document.body.classList.contains('settings') || document.querySelector('dialog[open]') || !canOpen()) return;
+    event.preventDefault();
+    toggle();
+  }, { signal });
+}
+
+/**
  * showMenu は web/client.mjs の右クリックメニュー（1 つを共有する）。
  * osActions() はサーバーのある PC の画面から見ているか（OS の操作を出してよいか。判定はサーバー）。
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify。ADR 0294）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, createFileTreePresentation, osActions = () => false }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, createFileTreePresentation, osActions = () => false, createPane = null, ensureBrowser, canMountChild, loadContentViews }) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const listen = (type, handler, capture = false) => document.addEventListener(type, handler, { signal, capture });
   let unified = null, openPage = null;
   let sessionGeneration = 0;
   const resolvedFiles = new Map();
@@ -76,9 +101,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     openPage = createFilePageRouter({ ...options, resolved: rememberFile,
       getGeneration:() => sessionGeneration });
   }
-  const panel = el('aside', 'file-preview'); panel.id = 'filePreview'; panel.hidden = true;
-  panel.setAttribute('aria-label', t('filePreview.panel')); panel.tabIndex = -1;
-  mountPane(panel, {
+  const actionsForPane = {
     toggleTree: () => setTreeOpen(treePane.classList.contains('collapsed')),
     more: () => {
       if (!file) return;
@@ -105,7 +128,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       if (narrow()) close(false); else layout();
       useFile(selectedFile, panel);
     },
-  }, t);
+  };
+  const mountedPane = createPane?.(actionsForPane, t);
+  const panel = mountedPane?.element ?? el('aside', 'file-preview');
+  if (!mountedPane) {
+    panel.id = 'filePreview'; panel.hidden = true;
+    panel.setAttribute('aria-label', t('filePreview.panel')); panel.tabIndex = -1;
+    mountPane(panel, actionsForPane, t);
+  }
   const part = name => panel.querySelector(`.file-preview-${name}`);
   const control = name => panel.querySelector(`[data-file-control="${name}"]`);
   const name = part('name'), kind = part('kind'), path = part('path'), actions = part('actions');
@@ -406,7 +436,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const current = generation;
     if (!pdfDoc) {
       const assets = new URL('./vendor/pdfjs/', import.meta.url);
-      const pdf = await import(new URL('build/pdf.mjs', assets).href);
+      const pdfModule = new URL('build/pdf.mjs', assets).href;
+      const pdf = await import(/* @vite-ignore */ pdfModule);
       if (ticket !== paintId || current !== generation) return;
       pdf.GlobalWorkerOptions.workerSrc = new URL('build/pdf.worker.mjs', assets).href;
       const task = pdf.getDocument({ data:Uint8Array.from(atob(file.data), c => c.charCodeAt(0)), isEvalSupported:false,
@@ -458,7 +489,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return asset;
     };
     try {
-      const { mountFilePreviewContent, mountPdfPreview } = await import('./generated/react.mjs');
+      const legacyEntry = './generated/react.mjs';
+      const { mountFilePreviewContent, mountPdfPreview } = await (loadContentViews?.() ?? import(/* @vite-ignore */ legacyEntry));
       if (ticket !== paintId || signal.aborted) return;
       if (!source && snapshot.kind === 'pdf') { await paintPdf(ticket, mountPdfPreview); return; }
       const previewNote = browserEmbedded && snapshot.kind === 'html' ? unavailablePreview() : '';
@@ -560,6 +592,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   const failed = error => notify(fileActionErrorMessage(error));
   /** ファイルを開く入口（リンク・パスのチップ・ツリー・ファイルのカード・添付・コンテキストの「開く」）。Pleiad のページで開く（ページの口がまだ無ければ右パネル） */
   function activate(ref, element, base) {
+    if (!unified) {
+      const loading = ensureBrowser?.(element);
+      if (loading) return loading.then(ready => {
+        if (ready && !signal.aborted) return activate(ref, element, base);
+      }).catch(failed);
+    }
     if (unifiedEnabled()) return openPage(ref, whereFrom({ path:ref.path, element, base }), element).catch(failed);
     return open(ref, element, base);
   }
@@ -765,7 +803,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!path) return null;
     return { path, line:Number(holder.dataset.fileLine) || null, element:holder, base:holder.closest('.file-preview-document') ? file?.path : undefined };
   }
-  document.addEventListener('contextmenu', event => {
+  listen('contextmenu', event => {
     if (event.defaultPrevented) return;
     const target = targetOf(event.target);
     if (!target) return;
@@ -773,7 +811,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     const at = pointAt(event, target.element);
     menu(at.x, at.y, target);
   });
-  document.addEventListener('click', event => {
+  listen('click', event => {
     const more = event.target.closest('[data-file-menu]');
     if (!more) return;
     const target = targetOf(more);
@@ -783,8 +821,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     menu(r.left, r.bottom + 4, target);
   });
   /** 作業のダイアログの中のリンクで、そのダイアログの右の欄に開けるか（web/client.mjs の getContext が決める） */
-  const inModalPane = anchor => Boolean(anchor.closest('#workBody') && unifiedEnabled() && getContext(anchor)?.modal === true);
-  document.addEventListener('click', event => {
+  const inModalPane = anchor => Boolean(anchor.closest('#workBody') &&
+    (unifiedEnabled() || canMountChild?.(anchor)) && getContext(anchor)?.modal === true);
+  listen('click', event => {
     // 会話の行の中のファイル名のボタン（.cc-file。ダウンロードした行）もリンクと同じに開く
     const anchor = event.target.closest('a,button.cc-file');
     if (!anchor || (!anchor.closest('#log') && !anchor.closest('#channelsView') && !anchor.closest('#workBody') && !anchor.closest('.file-preview-document'))) return;
@@ -798,7 +837,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     activate(ref, anchor, base);
   });
   // 中クリックも同じ Pleiad のページへ（click は左ボタンだけなので auxclick で受ける。ブラウザーが相対パスをそのまま新しいタブで開かないように）
-  document.addEventListener('auxclick', event => {
+  listen('auxclick', event => {
     if (event.button !== 1) return;
     const anchor = event.target.closest('a');
     if (!anchor || (!anchor.closest('#log') && !anchor.closest('#channelsView') && !anchor.closest('#workBody') && !anchor.closest('.file-preview-document'))) return;
@@ -811,21 +850,23 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   });
   // 可視化のカードの「ページで開く」: 元の HTML をページタブで開く。無い・消えたものは保存した版（隔離オリジンの写し）。
   // Chrome が無ければ右の欄へ（その場で広げるのは別の「広げる」ボタン。web/render.mjs・ADR 0295 の 4）
-  document.addEventListener('ply-visualize-browser', event => {
+  listen('ply-visualize-browser', async event => {
     const d = event.detail;
     if (!d || !event.target?.isConnected) return;
     const sessionId = getContext(event.target)?.sessionId;
+    const loading = ensureBrowser?.(event.target);
+    if (loading && !await loading.catch(failed)) return;
     if (openVisualization({ sessionId, path:d.path ?? '', hash:d.bundle?.hash, entry:d.bundle?.entry, title:d.title, element:event.target }))
       return;
     return openPanel({ key:'visualization', title:d.title, body:visualizationFrame(d.content, d.title, { fill:true, bundle:d.bundle }), element:event.target });
   });
   // カードの「外で開く」: 元の HTML を既定のブラウザーへ（元のパスがあって、サーバーのある PC の画面のときだけボタンが出る）
-  document.addEventListener('ply-visualize-external', event => {
+  listen('ply-visualize-external', event => {
     const d = event.detail;
     if (d?.path && event.target?.isConnected) run('external', { path:d.path, element:event.target });
   });
   // カードの「⋯」: 可視化のメニュー（元のファイルをエクスプローラー・保存した版・パスをコピー・HTML を保存）
-  document.addEventListener('ply-visualize-menu', event => {
+  listen('ply-visualize-menu', event => {
     const d = event.detail;
     if (!d || !event.target?.isConnected) return;
     menu(d.x ?? 0, d.y ?? 0, { path:d.path ?? '', element:event.target, variant:'card',
@@ -833,12 +874,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   });
   // ダイアログの Esc（cancel）は、欄を閉じた同じ押下では受けない。欄が開いているなら cancel でも欄を先に閉じる（スマホの戻る・requestClose）
   let closedByEscape = false;
-  document.addEventListener('cancel', event => {
+  listen('cancel', event => {
     if (!host || event.target !== host) return;
     if (closedByEscape) { event.preventDefault(); return; }
     if (!panel.hidden) { event.preventDefault(); close(); }
   }, true);
-  document.addEventListener('keydown', event => {
+  listen('keydown', event => {
     if (panel.hidden || isComposingKey(event) || event.defaultPrevented) return;
     // 開いているダイアログが、この欄を載せているダイアログだけなら受ける（Esc は 1 段ずつ。欄 → ダイアログ）
     if ([...document.querySelectorAll('dialog[open]')].some(dialog => dialog !== host)) return;
@@ -855,9 +896,22 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     handle.onpointerup = handle.onpointercancel = () => { handle.onpointermove = null; };
   };
   handle.onkeydown = event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); percentage = Math.max(30,Math.min(65,percentage + (event.key === 'ArrowLeft' ? 2 : -2))); layout(); } };
-  addEventListener('resize', layout);
-  new MutationObserver(() => { if (!panel.hidden && document.body.classList.contains('settings')) close(false); }).observe(document.body,{attributes:true,attributeFilter:['class']});
+  addEventListener('resize', layout, { signal });
+  const observer = new MutationObserver(() => { if (!panel.hidden && document.body.classList.contains('settings')) close(false); });
+  observer.observe(document.body,{attributes:true,attributeFilter:['class']});
   return { close, layout, mount, unmount, mounted: () => host, openPanel, updatePanel, panelOpen: key => !panel.hidden && custom?.key === key,
+    dispose() {
+      if (signal.aborted) return;
+      lifetime.abort();
+      observer.disconnect();
+      if (unified) configureBrowserUnify(null);
+      if (!panel.hidden) close(false);
+      if (host) unmount();
+      finishLeave();
+      renderTreeRows([]);
+      mountedPane?.dispose();
+      panel.remove();
+    },
     configureBrowserUnify, tabMenu,
     /** 右パネルでファイルを開く（拡大表示の「右パネルで開く」） */
     open: (ref, element) => activate(ref, element),

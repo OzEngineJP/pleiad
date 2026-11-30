@@ -73,6 +73,8 @@ try {
     timeoutMs: 60_000 });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   const admin = await open({ port: server.port, token: server.token });
+  await admin.cmd('authLogin', { backend: 'fake' });
+  await admin.cmd('completeSetup', { backend: 'fake' });
   // 偽のマイクはエコー除去の制約を受け付けないので切る（voice-call.mjs と同じ）
   await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: false, ackPhrase: false, narration: false } } });
   browser = await chromium.launch({ executablePath: chromiumPath(),
@@ -104,25 +106,20 @@ try {
   page.on('console', m => console.log('PAGE', m.type(), m.text().slice(0, 200)));
   await page.addInitScript(() => { try { localStorage.setItem('ply-voice-debug', '1'); } catch {} });
   await page.goto(url, { waitUntil: 'load' });
-  await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 5000 }).catch(() => {});
-  await page.waitForFunction(() => document.getElementById('send'));
+  const callButton = page.locator('main > header.top .vc-call');
 
   const openVoiceSettings = async () => {
-    await page.evaluate(() => document.getElementById('settings')?.click());
-    await page.waitForSelector('#settingsView:not([hidden])');
-    await page.locator('#voiceTab').click();
+    await page.locator('#settings').click();
+    await page.locator('#settingsNav #voiceTab').click();
     await page.waitForSelector('#voicePanel:not([hidden]) .rm-opts');
   };
   const plusRow = page.locator('#voicePanel .rm-opt', { hasText: 'Pleiad Plus' });
   const orRow = page.locator('#voicePanel .rm-opt', { hasText: 'OpenRouter' });
-  const closeSettings = () => page.locator('#settingsClose, button:has-text("閉じる")').first().click().catch(async () => {
-    await page.evaluate(() => { document.getElementById('settingsView').hidden = true; });
-  });
 
   // ---- 2. 途中で credit_exhausted → 同じ文言で通話を終える ----
   const resetAt = new Date(Date.now() + 10 * 86400_000).toISOString();
   plus.state.proxy[STT_PATH] = { status: 429, body: { error: { code: 'credit_exhausted', message: 'x', resetAt } } };
-  await page.locator('header.top .vc-call').click({ force: true });   // glow が載るので force。AudioWorklet には活性化の実クリックが要る
+  await callButton.click({ force: true });   // glow が載るので force。AudioWorklet には活性化の実クリックが要る
   await until(async () => (await page.locator('.vc-note.show .vc-nt').innerText().catch(() => '')).includes('今月の Pleiad Plus の上限に達したため'), '途中の上限の一行');
   {
     const note = await page.locator('.vc-note.show .vc-nt').innerText();
@@ -145,7 +142,7 @@ try {
   {
     const sttCallsBefore = plus.state.calls.filter(c => c.path === STT_PATH).length;
     await page.locator('.vc-note.show .vc-nx').click();
-    await page.locator('header.top .vc-call').click({ force: true });   // glow が載るので force。ユーザー活性化のため実クリック
+    await callButton.click({ force: true });   // glow が載るので force。ユーザー活性化のため実クリック
     await until(async () => (await page.locator('.vc-note.show .vc-nt').innerText().catch(() => '')).includes('今月の Pleiad Plus の上限に達したため'), '始められない一行');
     await page.waitForTimeout(800);
     ok('始められない: 上流（中継の書き起こし）へは送らない', plus.state.calls.filter(c => c.path === STT_PATH).length === sttCallsBefore);

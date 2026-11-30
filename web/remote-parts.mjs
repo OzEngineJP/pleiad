@@ -83,7 +83,7 @@ export function listRow({ icon, name, sub = '', onclick, key }) {
   return row;
 }
 
-export function setupPcWorkspaces({ cmd, onChange, account }) {
+export function setupPcWorkspaces({ cmd, request = cmd, onChange, account }) {
   const open = new Map();
   let revision = 0;
   const changed = () => { revision += 1; onChange(); };
@@ -95,7 +95,7 @@ export function setupPcWorkspaces({ cmd, onChange, account }) {
     state.error = false;
     changed();
     try {
-      const { workspaces } = await cmd('remotePcWorkspaces', { hostId, ...change });
+      const { workspaces } = await request('remotePcWorkspaces', { hostId, ...change });
       state.rows = workspaces;
     } catch {
       state.error = true;
@@ -481,6 +481,15 @@ export function createWizard({ id, onCancel, steps: stepKeys = STEP_KEYS }) {
 export function setText(root, selector, text) {
   const node = root.querySelector(selector);
   if (node && node.textContent !== text) node.textContent = text;
+}
+
+export function focusRemoteControl(root, { keys, whenOutside }) {
+  if (whenOutside && root.contains(document.activeElement)) return;
+  const controls = Array.from(root.querySelectorAll('[data-fk]'));
+  for (const key of keys) {
+    const control = controls.find(control => control.dataset.fk === key);
+    if (control) { control.focus(); break; }
+  }
 }
 
 /**

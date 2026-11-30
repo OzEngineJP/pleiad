@@ -22,6 +22,10 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     return !source?.isDeletedNative(id) && (!owner || owner === id || !managed.has(owner));
   }
 
+  function listedIndependentlyOfNativeHistory(id) {
+    return managed.has(id) || Boolean(backendOf(side.get(id)?.backend));
+  }
+
   function detachPlace(entry) {
     const group = places.get(entry?.place);
     group?.ids.delete(entry.id);
@@ -140,7 +144,9 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     const dirty = new Set();
     for (const id of source.rows.keys()) if (!incoming.has(id)) dirty.add(id);
     for (const [id, row] of incoming) if (!isDeepStrictEqual(row, source.rows.get(id))) dirty.add(id);
-    const membershipChanged = !isDeepStrictEqual(source.recent, recent);
+    // Managed and saved rows are listed independently of the native recent set.
+    const listedRecent = ids => new Set([...ids].filter(id => !listedIndependentlyOfNativeHistory(id)));
+    const membershipChanged = !isDeepStrictEqual(listedRecent(source.recent), listedRecent(recent));
     source.rows = incoming;
     source.recent = recent;
     let changed = membershipChanged;
@@ -228,7 +234,7 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
         const id = entry.id;
         if (!includeInternal && entry.hidden) return false;
         if (workspaceId !== undefined && ((managed.get(id) ?? managed.get(owners.get(id)))?.info?.workspaceId ?? null) !== workspaceId) return false;
-        if (managed.has(id) || backendOf(side.get(id)?.backend)) return true;
+        if (listedIndependentlyOfNativeHistory(id)) return true;
         const source = native.get(entry.row.backend);
         return limit > NORMAL_LIMIT || source?.recent.has(id);
       }).map(entry => entry.row);

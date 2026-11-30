@@ -30,11 +30,21 @@ export const readHistoryPane = () => readWeb("history-pane.mjs");
 /** web/conversation-view.mjs（会話の本文の面。筋への置き方・本文の面の束ね）のソース */
 export const readConversationView = () => readWeb("conversation-view.mjs");
 
+/** web/history/*.mjs（履歴の面の分割先: 境界・発言の行・委譲のカードなど）のソースをつないだもの */
+export const readHistoryParts = () => fs.readdirSync(new URL("../../web/history/", import.meta.url))
+  .filter(file => file.endsWith(".mjs")).sort().map(file => readWeb(`history/${file}`)).join("\n");
+
 /**
- * conversation-view.mjs・client.mjs・live-turn.mjs・history-pane.mjs をつないだソース。どれにある関数でも cutFunction で切り出せる。
- * client.mjs の同名の関数は 1 行の委任（本体は view の中）なので、view を先に置いて本体の方を先に見つける
+ * conversation-view.mjs・client.mjs・live-turn.mjs・history-pane.mjs・web/history/*.mjs をつないだソース。どれにある関数でも cutFunction で切り出せる。
+ * client.mjs の同名の関数は 1 行の委任（本体は view の中）なので、view を先に置いて本体の方を先に見つける。
+ * 入口の分割で client.mjs から移った先も足す: 会話を開く・選ぶ書き込み（web/ui/data/conversation-writes.mjs の loadAndPaint・syncHistory・changeBranch など。
+ * client.mjs の syncHistory は 1 行の委任なので、本体のある書き込みを client.mjs より前に置く）、履歴の面の分割先（web/history/）、
+ * 作業の側の欄（work-side.mjs・work-detail.mjs の taskThread）、読み取り専用の筋（conversation-presentation.mjs の readonlyThread）
  */
-export const readClientAndLiveTurn = () => `${readConversationView()}\n${readWeb("client.mjs")}\n${readLiveTurn()}\n${readHistoryPane()}`;
+export const readClientAndLiveTurn = () => [
+  readConversationView(), readWeb("ui/data/conversation-writes.mjs"), readWeb("client.mjs"), readLiveTurn(), readHistoryPane(), readHistoryParts(),
+  readWeb("work-side.mjs"), readWeb("work-detail.mjs"), readWeb("conversation-presentation.mjs"),
+].join("\n");
 
 
 /**
@@ -55,6 +65,7 @@ export function openBridge(viewSource = readConversationView()) {
   const apply = cutFunction(viewSource, "apply").replaceAll("displayLoad", "state.displayLoad");   // 本物では実例の持ち物。ここでは state の同名の項目
   return `const mainView = (() => {
   let replaying = false, seq = 0;
+  const disposed = false;
   const loads = sessionLoads;
   const here = () => state.current;
   const isCurrent = (id, load) => state.current === id && state.displayLoad === load;

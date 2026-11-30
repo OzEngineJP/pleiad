@@ -1,4 +1,4 @@
-import { createReadCompletions, READ_STORE } from "../../web/unread.mjs";
+import { createDisplayedCompletions, createReadCompletions, READ_STORE } from "../../web/unread.mjs";
 
 export const name = "unread";
 export const title = "完了と確認を区別し、確認はホストへ送る・古い確認で巻き戻らない・旧版の確認済みを 1 度だけ移す";
@@ -6,6 +6,26 @@ export const title = "完了と確認を区別し、確認はホストへ送る�
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 export default async function(t) {
+  const displayedReads = createReadCompletions();
+  let visible = false;
+  let changes = 0;
+  const displayed = createDisplayedCompletions({ reads: displayedReads, isVisible: () => visible, onChange: () => changes++ });
+  displayed.acknowledge('visible', 100);
+  displayed.noteCompletion('visible', 80);
+  displayed.noteShown('visible', 100);
+  displayed.noteShown('visible', 80);
+  visible = true;
+  displayed.foregroundChanged({ sessionId: 'visible', loading: true });
+  t.ok('背面または履歴の読み込み中は既読にせず、表示した時刻は巻き戻さない', displayedReads.readAt('visible') === 0 && displayed.shownUpTo('visible') === 100);
+  displayed.foregroundChanged({ sessionId: 'visible', loading: false });
+  displayed.clearShown('visible');
+  t.ok('前面で履歴を表示して完了を既読にし、表示時刻は個別に消去できる', displayedReads.readAt('visible') === 100 && displayed.shownUpTo('visible') === null);
+  const before = changes;
+  displayed.onEvent({ type: 'read', reads: [['visible', 120]] });
+  displayed.dispose();
+  displayed.onEvent({ type: 'read', reads: [['visible', 130]] });
+  t.ok('ホストの既読を反映し、解除した後は配布しない', displayedReads.readAt('visible') === 120 && changes === before + 1);
+
   const values = new Map();
   const storage = { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) };
   const sent = [];

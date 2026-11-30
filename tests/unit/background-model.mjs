@@ -1,6 +1,6 @@
 import { taskTitle } from '../../core/task-title.mjs';
 import { setAgentBrands } from '../../web/agent-brands.mjs';
-import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows } from '../../web/background-model.mjs';
+import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, backgroundKind, backgroundSummary, groupByOwner, visibleRows, workItems } from '../../web/background-model.mjs';
 
 export const name = 'background-model';
 export const title = 'バックグラウンドのタイトル・集計・子孫の順序・入口の種類のまとめ';
@@ -70,6 +70,22 @@ export default async function(t) {
   t.ok('チップも、終わった根の孫は種類にも数にも出さない', summaryWith.live === 1 && summaryWith.groups.map(g => `${g.kind}:${g.n}`).join() === 'claude:1' && summaryWith.ended === 1);
   t.ok('ホストの孫の hostStale は、稼働中にも完了にも数えない（チップの完了も合わせる）',
     backgroundSummary([{ group: 'agent', live: false, hostStale: true }]).ended === 0 && backgroundTotals([{ group: 'agent', live: false, hostStale: true }]).ended === 0);
+
+  const provisional = workItems({ roots: [null], tasks, subagents: [{ id: 'new' }, ...subs] });
+  t.ok('正式な会話 ID が付く前は、送信中のサブエージェントだけを出す', provisional.length === 1 && provisional[0].agentId === 'new');
+  const scoped = workItems({ roots: ['top', 'a'], tasks, scoped: true, waiting: () => false,
+    subagents: [{ id: 'direct', sessionId: 'a' }], commands: [{ task: { id: 'cmd' }, entry: { sessionId: 'a' } }] });
+  t.ok('チャンネルの根の会話に直接属するサブエージェントは、別の根の孫として重複しない',
+    scoped.filter(item => item.agentId === 'direct').length === 1 && scoped.find(item => item.agentId === 'direct').owner === 'a'
+    && scoped.find(item => item.taskId === 'root-old').childCount === 1 && scoped.every(item => item.group !== 'command'));
+  const remote = { taskId: 'host-root', parentSessionId: 'top', status: 'running', host: { hostId: 'remote' } };
+  const child = { taskId: 'host-child', status: 'waiting', rawStatus: 'running', updatedAt: 1 };
+  const workHost = now => workItems({ roots: ['top'], tasks: [remote], now, waiting: () => false,
+    hostState: () => ({ hostOffline: true, hostUntil: 4000 }), hostTree: { get: () => [child], seenAt: () => 1000 } });
+  const recent = workHost(2000)[1], expired = workHost(25_000)[1];
+  t.ok('別ホストが切れた直後は承認待ちを出し、古くなった孫は最後に読んだ時刻を残して入口の数から外す',
+    recent?.waiting === true && recent.hostOffline && recent.hostUntil === 4000
+    && expired?.hostStale === true && !expired.live && expired.hostUntil === 1000);
 
   // ---- Channels のスレッドの一覧: bot（根の会話）ごとに分け、終わった親は limit 件までなど
   const row = (key, owner, live, extra = {}) => ({ key, group: 'agent', owner, live, ...extra });

@@ -17,6 +17,7 @@ export function createChannelActions(request) {
     watchSession: args => request('watchSession', { slot: 'thread', ...args }),
     loadToolSession: sessionId => request('loadSession', { sessionId, live: true }),
     setThreadStatus: ({ channelId, threadId }, status) => invoke('channels.setThreadStatus', { channelId, threadId, status }),
+    loadThreadIndex: () => invoke('channels.threads', { all: true }),
     organizeThreads: args => invoke('channels.organizeThreads', args),
     reportPresence: (visible, sessionId, shownAt) => request('presence', { slot: 'channel', visible, sessionId, shownAt }),
     async scheduleEnvironment(hostZone) {

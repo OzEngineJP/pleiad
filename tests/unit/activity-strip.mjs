@@ -1,6 +1,8 @@
 // 稼働表示（web/client.mjs の activity）は会話の筋の末尾の節。入力欄の上の帯（#contextStrip）には入れない（ADR 0265）。
 // 帯は作業ボタン・文脈・使用量だけで出し入れし、稼働表示の有無で変えない。
-import fs from 'node:fs';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { el } from '../../web/dom.mjs';
@@ -18,18 +20,51 @@ const matches = (node, sel) => sel.split(',').some(one => {
   return has.every(c => classes.includes(c)) && not.every(c => !classes.includes(c));
 });
 
-export default function(t) {
-  const src = fs.readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const cut = name => { const at = src.indexOf(`function ${name}(`); return src.slice(at, src.indexOf('\n}', at) + 2); };
+// この試験で文脈の帯は再構築の状態を使う。使用量の React 部品は取付不要。
+async function contextStripModule() {
+  const result = await build({
+    entryPoints: [fileURLToPath(new URL('../../web/context-strip.mjs', import.meta.url))],
+    bundle: true, platform: 'node', format: 'esm', write: false,
+    plugins: [{ name: 'unused-context-meter', setup(build) {
+      build.onResolve({ filter: /generated\/react\.mjs$/ }, () => ({ path: 'meter', namespace: 'stub' }));
+      build.onLoad({ filter: /meter/, namespace: 'stub' }, () => ({
+        contents: 'export function mountContextMeterMenu() {} export function mountContextStripMeter() {}',
+      }));
+    } }],
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
+}
+
+export default async function(t) {
   const viewSrc = readConversationView();   // wrap・place・append の本体は web/conversation-view.mjs（ADR 0319 段 6-5）
   const cutView = name => cutFunction(viewSrc, name);
   const liveSrc = readLiveTurn();   // 稼働表示の本体は web/live-turn.mjs（ADR 0319 段 6-3）
   const actor = liveSrc.slice(liveSrc.indexOf('const activity = {'), liveSrc.indexOf('// ---------------------------------------------------------------- thinking'));
-  const thread = new N('div'), strip = new N('div');
-  const nodes = { contextStrip: strip, usageChip: new N('button'), workEntry: new N('div') };
-  for (const n of Object.values(nodes)) strip.append(n);
-  nodes.usageChip.hidden = nodes.workEntry.hidden = true;
-  let narrow = true, context = false, live = 0, running = true, behind = null;
+  const thread = new N('div');
+  const dom = new JSDOM(`<div id="contextStrip"><div id="contextMeterWrap"><button id="contextMeter"></button></div>
+    <div id="contextMeterPop"></div><div id="contextStripStatus"><span id="contextStripText"></span></div>
+    <button hidden id="usageChip"></button><div hidden id="workEntry"></div></div>`);
+  const { createContextStrip } = await contextStripModule();
+  const get = id => dom.window.document.getElementById(id);
+  const strip = get('contextStrip'), usageChip = get('usageChip'), workEntry = get('workEntry');
+  const state = { current: 's' };
+  let narrow = true, live = 0, running = true, behind = null;
+  const globals = { document: dom.window.document, Event: dom.window.Event,
+    matchMedia: () => ({ matches: false, addEventListener() {} }), ResizeObserver: class { observe() {} } };
+  const withDom = run => {
+    const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    try {
+      for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, writable: true, configurable: true });
+      return run();
+    } finally {
+      for (const [key, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
+      }
+    }
+  };
+  const contextStrip = withDom(() => createContextStrip({ state, isNarrow: () => narrow }));
+  const syncStripVisible = () => withDom(contextStrip.syncStripVisible);
+  const paintContextStrip = () => withDom(() => contextStrip.paintContextStrip(false));
   const timers = new Set();
   const connected = node => { for (let x = node; x; x = x.parent) if (x === thread || x === strip) return true; return false; };
   const make = (...args) => {
@@ -39,7 +74,7 @@ export default function(t) {
     Object.defineProperty(node, 'isConnected', { get: () => connected(node) });
     return node;
   };
-  const ctx = vm.createContext({ el: make, $: id => nodes[id], runMark, satMark, t: key => key, thread, log: {},
+  const ctx = vm.createContext({ el: make, runMark, satMark, t: key => key, thread, log: {},
     runningTools: { size: 0, clear() {}, el: new N("div") }, matchMedia: () => ({ matches: true }),
     historyPane: { painting: false, paintBefore: null }, replaying: false, atBottom: () => false, isBusy: () => true,
     get liveTurn() { return { activity: ctx.activity }; },
@@ -50,12 +85,10 @@ export default function(t) {
     // live-turn.mjs が受ける hooks の名前（client の関数へ通す）
     turnStart: () => 1, behind: () => behind, stopping: () => false, isRunning: () => running, relayout() {},
     toolCards: new Map(), placeRow: (node, key) => ctx.append(node, key), onActivity() { ctx.syncStripVisible(); },
-    ACTIVITY_LABEL: { running: 'working' }, clock: String, state: { bundle: null, busy: true }, closeMeterPop() {},
-    narrowView: { get matches() { return narrow; } }, get contextShown() { return context; },
-    stripIsNarrow: () => narrow,
-    syncWorkEntry() { ctx.syncStripVisible(); },
+    ACTIVITY_LABEL: { running: 'working' }, clock: String, state: { bundle: null, busy: true }, syncStripVisible,
+    syncWorkEntry: syncStripVisible,
   });
-  vm.runInContext(`${cut('syncStripVisible')}\nconst pinned = new Set();\n${cutView('firstPinned')}\n${cutView('wrap')}\n${cutView('place')}\n${cutView('append')}\n${actor}\nthis.activity = activity;`, ctx);
+  vm.runInContext(`const pinned = new Set();\n${cutView('firstPinned')}\n${cutView('wrap')}\n${cutView('place')}\n${cutView('append')}\n${actor}\nthis.activity = activity;`, ctx);
   const a = ctx.activity;
   const say = text => { const m = make('div', 'm ai'); m.textContent = text; ctx.append(m); return m; };
 
@@ -65,7 +98,7 @@ export default function(t) {
   a.show('working');
   const first = a.el, row = first.closest('.mw');
   t.ok('稼働表示は筋（#thread）の最後の子の節で、帯には入れない',
-    row.parent === thread && thread.lastChild === row && row.classList.contains('activity') && !strip.contains(first));
+    row.parent === thread && thread.lastChild === row && row.classList.contains('activity'));
   t.ok('待ちだけでは帯を出さない（帯は稼働表示に左右されない）', strip.hidden);
   t.ok('節の点は溝が描き、印・文言・経過は本文の列に並ぶ',
     row.children[0].className === 'mw-gutter' && row.children[0].children.length === 0 &&
@@ -84,21 +117,21 @@ export default function(t) {
   a.sync();
   t.ok('衛星の点は 3 個まで', first.querySelectorAll('circle').length === 3);
 
-  nodes.workEntry.hidden = false;
+  workEntry.hidden = false;
   ctx.syncStripVisible();
   t.ok('作業があれば帯を出す', !strip.hidden);
   a.hide();
   t.ok('待ちが消えれば筋から節を外し、作業のある帯は残す', !thread.children.some(c => c.classList?.contains('activity')) && !strip.hidden && timers.size === 0);
-  nodes.workEntry.hidden = true;
+  workEntry.hidden = true;
   ctx.syncStripVisible();
   t.ok('作業もなくなれば帯を隠す', strip.hidden);
-  narrow = false; context = true;
-  ctx.syncStripVisible();
+  narrow = false; state.rebuildPhase = { phase: 'start' };
+  paintContextStrip();
   t.ok('PCでは文脈だけの帯を残す', !strip.hidden);
-  context = false; nodes.usageChip.hidden = false;
-  ctx.syncStripVisible();
+  state.rebuildPhase = null; usageChip.hidden = false;
+  paintContextStrip();
   t.ok('PCでは使用量だけの帯も残す', !strip.hidden);
-  nodes.usageChip.hidden = true;
+  usageChip.hidden = true;
   ctx.syncStripVisible();
   t.ok('PCでも何も無ければ帯を隠す', strip.hidden);
 

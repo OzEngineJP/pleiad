@@ -1,5 +1,14 @@
+import { createSide } from './side.mjs';
+import { threadOfRow, createSidebarThreads } from './sidebar-threads.mjs';
+import { t } from './i18n.mjs';
+import { createThreadIndex } from './channels/thread-index.mjs';
+import { paintSidebar } from './sidebar-rows.mjs';
+import { childRoute } from './child-route.mjs';
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手。ADR 0179）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
+
+export const REFRESH_REPLY_TIMEOUT_MS = 60_000;
+
 function applyPatch(rows, { rows: changes = [], removed = [], existingOnly = false, insertOnly = false }) {
   const byId = new Map(changes.map(row => [row.id, row]));
   const deleted = new Set(removed);
@@ -20,6 +29,113 @@ function applyPatch(rows, { rows: changes = [], removed = [], existingOnly = fal
     changed = true;
   }
   return changed ? next : rows;
+}
+
+/** Synchronize the positional list and deliver independent snapshots to their owners. */
+export function createSessionListRefresh({
+  actions, publishRows, publishStatuses, publishPrefs, publishBackends, publishRunning,
+  hasBackends, beforeSnapshot = () => undefined, timeoutMs = REFRESH_REPLY_TIMEOUT_MS,
+  list = createSessionListSync(),
+}) {
+  const wait = { timeoutMs };
+  let active = null;
+  let queued = null;
+  let scheduled = null;
+  let generation = 0;
+  let disposed = false;
+  let onNextList = null;
+
+  async function listSessions(current) {
+    const ask = async () => {
+      const reply = await actions.listSessions(list.args(), wait);
+      return current() ? list.apply(reply) : [];
+    };
+    try { return await ask(); }
+    catch (error) {
+      if (!error.listSync || !current()) throw error;
+      return ask();
+    }
+  }
+
+  function startRefresh() {
+    const version = ++generation;
+    const current = () => !disposed && generation === version;
+    const snapshot = list.beginSnapshot();
+    const context = beforeSnapshot();
+    const deliver = async (read, fallback, publish) => {
+      const value = await read(wait).catch(() => fallback);
+      if (current()) await publish(value, current);
+    };
+    const rows = listSessions(current).then(result => {
+      if (!current()) return;
+      const sessions = snapshot.finish(result);
+      publishRows(sessions, context);
+      const open = onNextList;
+      onNextList = null;
+      open?.(sessions);
+    }).finally(snapshot.cancel);
+
+    const listed = rows.catch(() => {}).finally(() => {
+      if (active === run) active = null;
+    });
+    const auxiliary = [
+      deliver(actions.listStatuses, [], publishStatuses),
+      deliver(actions.loadPrefs, {}, publishPrefs),
+      hasBackends() ? null : deliver(actions.listBackends, [], publishBackends),
+      deliver(actions.loadRunning, null, async value => {
+        await listed;
+        if (current() && value) publishRunning(value);
+      }),
+    ];
+    const run = Object.assign(Promise.all([listed, rows, ...auxiliary]).then(() => {}), { listed });
+    active = run;
+    return run;
+  }
+
+  function refresh({ sharePending = false, listedOnly = false } = {}) {
+    if (disposed) return Promise.resolve();
+    let run = active;
+    if (queued && !sharePending) run = queued;
+    else if (!run) run = startRefresh();
+    else if (!sharePending) {
+      const next = run.listed.then(() => {
+        queued = null;
+        return disposed ? null : active ?? startRefresh();
+      });
+      run = queued = Object.assign(next.then(pass => pass), {
+        listed: next.then(pass => pass?.listed).catch(() => {}),
+      });
+    }
+    if (!listedOnly) return run;
+    run.catch(() => {});
+    return run.listed;
+  }
+
+  return {
+    refresh,
+    patch: list.patch,
+    onNextList(fn) { onNextList = fn; },
+    scheduleRefresh() {
+      if (disposed) return Promise.resolve();
+      if (scheduled) return scheduled.promise;
+      const { promise, resolve, reject } = Promise.withResolvers();
+      const timer = setTimeout(() => {
+        scheduled = null;
+        refresh().then(resolve, reject);
+      }, 400);
+      scheduled = { timer, promise, resolve };
+      return scheduled.promise;
+    },
+    dispose() {
+      disposed = true;
+      onNextList = null;
+      if (scheduled) {
+        clearTimeout(scheduled.timer);
+        scheduled.resolve();
+        scheduled = null;
+      }
+    },
+  };
 }
 
 export function createSessionListSync() {
@@ -88,5 +204,248 @@ export function createSessionListSync() {
       }
     },
     reset,
+  };
+}
+
+export function setSessionSidebarRowStatus(id, status, { state, keep, renderSessions, setThreadStatusOf, setStatusOf }) {
+  if (id == null) {
+    state.draft.status = status || null;
+    keep(status);
+    renderSessions();
+    return;
+  }
+  const thread = threadOfRow(id);
+  if (thread) {
+    setThreadStatusOf(thread, status);
+    return;
+  }
+  keep(status);
+  setStatusOf(id, status);
+}
+
+export function mountSessionSidebar(ports) {
+  const {
+    requestHost, uiStore, state, sideNote, frame,
+    readCompletions, backendLabels,
+    createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
+  } = ports;
+
+  // ルーティンの見出しと「チャンネル ＋」の節（web/channels/sidebar.mjs が描く）。絞り込んでいないとき一覧に入る（web/side.mjs の buildPlaces）
+  const channelExtraNodes = [...document.querySelectorAll('#channelsSide .cs-sec[data-sec="routines"], #channelsSide .cs-sec[data-sec="channels"]')];
+  // メインの面（会話 / Channels）。channelsUi はこの後で作るので、作る前（起動の途中）は会話の面とみなす
+  const surface = () => { try { return ports.channelsUi.tab; } catch { return 'chats'; } };
+  /** 脇の行の id がスレッドの行（"thread:<チャンネル>:<根>"）なら { channelId, threadId } */
+  const sidebarActions = createSidebarActions(requestHost);
+  const channelActions = createChannelActions(requestHost);
+  const overlays = createClientOverlays({ closeSidebarPops: () => side.closePops() });
+
+  const side = createSide({
+    setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
+    mountRecentSearch,
+    createViewport: root => createSidebarViewport(root, uiStore),
+    onOpen: (id, jump) => {
+      const thread = threadOfRow(id);
+      if (thread) return ports.nativeNavigation.open(thread);
+      ports.channelsUi.setTab('chats');
+      return id == null ? ports.startNew(state.draft) : ports.openFromSearch(id, jump);
+    },
+    onNavigate: address => ports.nativeNavigation.open(address),
+    onOpenChannel: (channelId) => ports.nativeNavigation.open({ channelId }),
+    onNewBot: async (anchor) => {
+      if (await ports.botEnablement.request(anchor)) ports.nativeNavigation.open({ kind: 'bot', id: 'new' });
+    },
+    // チャンネルの見出しの ＋: 流れを開いて、流れの入力欄（新しいスレッドを書く所）へ
+    onNewInChannel: (channelId) => {
+      ports.nativeNavigation.open({ channelId });
+      // 狭い画面では移ると引き出しが閉じる（channels:show）。背後の inert を外してから置く
+      requestAnimationFrame(() => { ports.settleDrawer(); document.querySelector('#chFeed .ch-input')?.focus({ preventScroll: true }); });
+    },
+    channelExtras: () => channelExtraNodes,
+    // 本文まで探す。画面は新しい WS コマンドを足さず、操作の一覧の sessions.search を汎用の invoke で呼ぶ（core/ops/sessions.mjs）
+    onSearch: sidebarActions.search,
+    // 新しいチャットは会話の面で始める（Channels の面を見ていたら戻す）
+    onNew: (o) => { ports.channelsUi.setTab('chats'); return ports.startNew(o); },
+    onSetStatus: (id, status) => setSessionSidebarRowStatus(id, status, {
+      state, keep: status => side.keep(status), renderSessions, setThreadStatusOf, setStatusOf: ports.setStatusOf,
+    }),
+    onSetIcon: (status, icon) => sidebarActions.setIcon(status, icon)
+      .catch((e) => sideNote(t("session.menu.iconFailed", { error: e.message }))),
+    onContext: (s, x, y, placement) => (s.thread ? threadMenu(s, x, y, placement) : ports.rowMenu(s, x, y)),
+    onOrganizeThreads: (...args) => threads.organizeThreads(...args),
+    onThreadFolderMenu: (...args) => threads.threadFolderMenu(...args),
+    onGroupContext: (st, x, y) => ports.groupMenu(st, x, y),
+    onFamilyContext: (...args) => ports.menus.familyMenu(...args),
+    onSetGrouped: (s, ungrouped) => ports.setGrouped(s, ungrouped),
+    onJoinGroup: (s, root) => ports.joinGroup(s, root),
+    onMoveGroup: (root, status) => ports.moveGroup(root, status),
+    onListContext: (x, y) => ports.showSidebarMenu(x, y, [ports.newGroupItem()]),
+    onSettings: () => ports.openSettings(),
+    cwdNow: () => state.cwd,
+    visible: () => !document.body.classList.contains("settings") && (ports.narrowView.matches ? ports.drawerOpen() : !document.documentElement.classList.contains("side-closed")),
+  });
+
+  // ---- 脇のスレッドの行（channels.threads の索引。web/side.mjs の置き場所の木）
+  const listLoaded = { sessions: false };
+  let threadRowsChanged = false;
+  const threadIndex = createThreadIndex({
+    loadThreadIndex: channelActions.loadThreadIndex,
+    onIndex(index) {
+      threadRowsChanged = Boolean(state.threadIndex.threads.length || index.threads.length);
+      state.threadIndex = index;
+    },
+    onReady() {
+      if (threadRowsChanged) renderSessions();
+      else side.clearThreadIndexWait();
+    },
+  });
+  const { refresh: loadThreadIndex } = threadIndex;
+  const threads = createSidebarThreads({
+    side, channelActions, loadThreadIndex, getIndex: () => state.threadIndex, sessions: () => state.sessions,
+    showSidebarMenu: (...args) => ports.showSidebarMenu(...args), sideNote, t,
+    navigate: address => ports.nativeNavigation.open(address), copy: (...args) => ports.copy(...args),
+  });
+  const { setThreadStatusOf, threadMenu } = threads;
+
+  function renderSessions() {
+    ports.workComposer?.paintControls();
+    paintSidebar({
+      side, frame, t, reads: readCompletions, rows: ports.visibleSessionRows(), statuses: ports.sidebarWrites.visibleStatuses(),
+      sessions: state.sessions, threadIndex: state.threadIndex, sessionsLoaded: listLoaded.sessions, threadsLoaded: threadIndex.loaded,
+      currentId: state.current, route: surface(), address: surface() === 'channels' ? ports.nativeAddress : null,
+      runningIds: state.runningIds, waitingIds: state.waitingIds, bgWaiting: state.bgWaiting,
+      chromeWaitIds: state.chromeWaitIds, answerWaitIds: state.answerWaitIds, backendLabels: backendLabels(),
+      pendingRows: ports.pendingRows, pendingStatuses: ports.pendingStatuses, schedules: ports.schedules.sidebar(),
+    });
+    ports.syncResumeStrip();
+    ports.syncResume();
+  }
+
+  return {
+    sidebarActions, channelActions, overlays, side, listLoaded, threadIndex,
+    loadThreadIndex, renderSessions,
+    onChannelEvent(ev, replay) {
+      threadIndex.onEvent(ev);
+      return ports.channelsUi.onEvent(ev, replay);
+    },
+  };
+}
+
+export function createClientSessionList(ports) {
+  const {
+    sidebarActions, state, titleSaves, sidebarWrites, turnSettings,
+    renameHandoffCards, syncSettingsHold, readCompletions, composerWait, $,
+    listLoaded, renderSessions, syncTopbar, panels, loadBackends,
+    applyRunning,
+  } = ports;
+
+  const sessionList = createSessionListRefresh({
+    list: ports.list,
+    actions: sidebarActions,
+    hasBackends: () => state.backends.length > 0,
+    beforeSnapshot: () => ({
+      title: titleSaves.beforeSnapshot(),
+      moves: sidebarWrites.beforeSnapshot(),
+      settings: turnSettings.unknownSnapshot(),
+    }),
+    publishRows(sessions, snapshot) {
+      titleSaves.receiveSnapshot(sessions, snapshot.title);
+      sidebarWrites.reconcile(snapshot.moves);
+      turnSettings.reconcile(snapshot.settings);
+      state.sessions = sessions;
+      renameHandoffCards();
+      syncSettingsHold();
+      readCompletions.fromSessions(sessions);
+      const draft = ports.openingDraft;
+      if (draft?.restoreAccess && !draft.editable && state.current === draft.id && state.loadingSession === draft.id
+          && composerWait.mode === 'access' && ports.canEditDraft(sessions.find(row => row.id === draft.id))
+          && !childRoute(draft.id, sessions)) {
+        draft.editable = true;
+        $("prompt").disabled = false;
+        composerWait.idle();
+      }
+      listLoaded.sessions = true;
+      renderSessions();
+      syncTopbar().catch(() => {});
+    },
+    publishStatuses(statuses) {
+      state.statuses = statuses;
+      renderSessions();
+    },
+    publishPrefs(prefs) {
+      state.prefs = prefs ?? {};
+      ports.inputSettings.receivePrefs(state.prefs);
+      ports.autoCompactionSettings.receivePrefs(state.prefs);
+      ports.browserSettings.receivePrefs(state.prefs);
+      ports.deviceSettings.receivePrefs(state.prefs);
+      panels.refreshPreviewConfirmation();
+      syncTopbar().catch(() => {});
+    },
+    publishBackends: loadBackends,
+    publishRunning: applyRunning,
+  });
+  const { refresh, scheduleRefresh } = sessionList;
+
+  function applySessionListDelta(delta) {
+    const next = sessionList.patch(delta, state.sessions);
+    if (next === state.sessions) return false;
+    state.sessions = next;
+    return true;
+  }
+
+  function receiveNewSession(event) {
+    if (event.type !== 'sessionsChanged' || !event.sessionId || event.session?.id !== event.sessionId) return false;
+    const creatingHere = ports.creatingSession && event.requestId && event.requestId === state.draft.creationRequest?.requestId;
+    if (applySessionListDelta({ rows: [event.session], insertOnly: true }) && !creatingHere) renderSessions();
+    return true;
+  }
+
+  function receiveOtherSessionEvent(event) {
+    if (!['status', 'group', 'title', 'fork', 'mode', 'model', 'cwd', 'backend', 'nextSettings'].includes(event.type)) return;
+    // 家族の枝の名前や系譜の変化は、今開いている会話にも反映する。
+    if (event.type === 'title' && ports.branches.has(event.sessionId)) return scheduleRefresh().then(ports.paintBranchNames).catch(() => {});
+    if (event.type === 'fork') return scheduleRefresh().then(() => ports.reloadBranches(event)).catch(() => {});
+    scheduleRefresh().catch(() => {});
+  }
+
+  function receiveSessionsChanged(event) {
+    if (event.places) {
+      if (applySessionListDelta({ rows: event.places, existingOnly: true })) renderSessions();
+      return;
+    }
+    if (event.deleted === state.current) {
+      // 開いていた会話が消えたときは、文脈や圧縮の状態も持ち越さない（ADR 0147）。
+      state.current = null;
+      ports.watchTaskRoot(null);
+      ports.clearThread();
+      ports.loadDraft();
+      Object.assign(state, {
+        messages: [], base: 0, contextWindow: null, compactionAt: null, compactionPhase: null, compactions: [],
+        rebuilds: [], rebuildPhase: null,
+      });
+      ports.closedQuestions.replace();
+      ports.paintContextStrip();
+      ports.refreshContextInfo().catch(() => {});
+    }
+    return refresh();
+  }
+
+  function receiveSelectedSessionEvent(event) {
+    switch (event.type) {
+      case 'status':
+        return event.sessionId ? sidebarWrites.receiveSessionMove(event.sessionId, { status: event.status }) : refresh();
+      case 'statusProgress':
+        return sidebarWrites.receiveStatusProgress(event);
+      case 'statusIcon':
+        return refresh();
+      case 'group':
+        return sidebarWrites.receiveSessionMove(event.sessionId, { ungrouped: event.ungrouped });
+      case 'title':
+        return refresh().then(ports.paintBranchNames);
+    }
+  }
+
+  return {
+    sessionList, refresh, scheduleRefresh, applySessionListDelta,
+    receiveNewSession, receiveOtherSessionEvent, receiveSessionsChanged, receiveSelectedSessionEvent,
   };
 }

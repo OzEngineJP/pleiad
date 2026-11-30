@@ -6,20 +6,16 @@
 //         新規へ移った先でも自分の分に見えた
 //  3度目: ボタンの数はこのセッションの分なのに、押して開く一覧が全セッションのターン・承認待ち・
 //         サブエージェントを並べていた
+import { createClientTaskCards } from "../../web/task-cards.mjs";
+
 export const name = "work-attribution";
 export const title = "動いているものの帰属";
 
-// client.mjs の belongsHere と同じ規則
-function belongsHere(state, x) {
-  if (state.current) return x.sessionId === state.current;
-  return state.submitting && !x.sessionId;
-}
-// client.mjs の subagentsHere と同じ規則。ボタンの数と一覧はこれで数える
-const subagentsHere = (state, work) => (work.subagents ?? []).filter((x) => belongsHere(state, x));
+const subagentsHere = (state, work) => createClientTaskCards({ state: { ...state, work } }).subagentsHere();
 const ids = (list) => list.map((x) => x.id).join(",");
 const countFor = (state, work) =>
   [...(work.turns ?? []), ...(work.permissions ?? []), ...(work.subagents ?? [])]
-    .filter((x) => belongsHere(state, x)).length;
+    .filter(createClientTaskCards({ state }).belongsHere).length;
 
 export default function (t) {
   const A = "sess-A";

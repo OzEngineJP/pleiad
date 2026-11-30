@@ -9,7 +9,8 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import WebSocket from 'ws';
 import { looksLikePath, findWindowsPaths, fileReference } from '../../web/file-reference.mjs';
-import { renderMarkdown, renderToolCall, applyToolResult } from '../../web/render.mjs';
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { renderMarkdown, applyToolResult } from '../../web/render.mjs';
 import { renderPresent } from '../lib/legacy-history-present.mjs';
 import { fileMenuItems, relativeTo, samePath } from '../../web/file-actions.mjs';
 import { launchPlan, launch, isLocalRequest, createRateLimit, bridgeError } from '../../core/os-open.mjs';
@@ -24,7 +25,7 @@ export const title = 'パスの自動リンク・画像の所在・ファイル�
 
 const labels = items => items.filter(i => !i.sep).map(i => i.label);
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---- インラインコードの判定
   const yes = { 'web/render.mjs': 'web/render.mjs', 'docs/a.md:42': 'docs/a.md', './x': './x', '../a/b': '../a/b',
     'C:\\Program Files\\a b.txt': 'C:\\Program Files\\a b.txt', 'D:/work/logo.png': 'D:/work/logo.png', 'src\\app.ts': 'src\\app.ts',
@@ -219,4 +220,4 @@ export default async function (t) {
     await server.stop();
     await fs.rm(scratch, { recursive: true, force: true });
   }
-}
+});

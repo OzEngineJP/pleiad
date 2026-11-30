@@ -24,7 +24,6 @@ const PROVIDER_CHOICES = ['openrouter', 'openai', 'anthropic', 'custom'];
 const KINDS = ['api', 'login', 'secret', 'var'];
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const wait = ms => new Promise(r => setTimeout(r, reduced() ? 0 : ms));
 const when = iso => fmt.dateTime(iso, { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 let counter = 0;
 const uid = prefix => `${prefix}${++counter}`;
@@ -37,14 +36,40 @@ const sameScope = (a, b) => JSON.stringify(a ?? 'all') === JSON.stringify(b ?? '
  * @param {(agent: string) => void} [o.openEndpoints]  設定 › エージェント設定の接続先の面を開く
  * @param {() => string[]} [o.recentFolders]  最近の会話のフォルダー（渡す場所の候補）
  */
-export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, recentFolders = () => [] }) {
-  const $ = id => document.getElementById(id);
-  const root = $('apiKeysPanel');
-  const tab = $('apiKeysTab');
+export function setupApiKeysSettings({ cmd, request = cmd, page, openEndpoints = () => {}, recentFolders = () => [] }) {
+  const root = document.getElementById('apiKeysPanel');
+  const tab = document.getElementById('apiKeysTab');
   if (!root || !tab) return { event() {}, load() {} };
-  const invoke = (op, args = {}) => cmd('invoke', { op, args });
+  const controller = mountApiKeysSettings({ root, request, openEndpoints, recentFolders });
+  tab.onclick = () => { page('apiKeys'); controller.load(); };
+  return controller;
+}
+
+/** @param {{
+ * root: HTMLElement,
+ * request: ReturnType<typeof import('./transport.mjs').createTransport>['request'],
+ * openEndpoints?: (agent: string) => void,
+ * recentFolders?: () => string[],
+ * includeLead?: boolean,
+ * }} options */
+export function mountApiKeysSettings({ root, request: send, openEndpoints = () => {}, recentFolders = () => [], includeLead = true }) {
+  let disposed = false;
+  const scopeMenus = new Set();
+  const waits = new Map();
+  const request = async (command, args) => {
+    if (disposed) throw new DOMException('API keys page closed', 'AbortError');
+    const result = await send(command, args);
+    if (disposed) throw new DOMException('API keys page closed', 'AbortError');
+    return result;
+  };
+  const wait = ms => new Promise(resolve => {
+    const timer = setTimeout(() => { waits.delete(timer); resolve(); }, reduced() ? 0 : ms);
+    waits.set(timer, resolve);
+  });
+  const invoke = (op, args = {}) => request('invoke', { op, args });
 
   let data = null, sec = null, loadError = '';
+  let loadVersion = 0;
   const ui = { adding: null, editing: null, deleting: '', importing: null, result: null, merge: null, expanded: new Set(), checking: new Set(), message: '', shown: new Set(), focus: null };
   let pending = [];
 
@@ -55,10 +80,16 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
   const fail = e => { say(t('apiKeys.failed', { error: e?.message ?? String(e) })); };
 
   async function load() {
+    const version = ++loadVersion;
     try {
-      [data, sec] = await Promise.all([apiKeyList(cmd), invoke('secrets.list').catch(e => ({ items: [], keyUses: {}, broken: false, error: e?.message ?? String(e) }))]);
+      const result = await Promise.all([apiKeyList(request), invoke('secrets.list').catch(e => ({ items: [], keyUses: {}, broken: false, error: e?.message ?? String(e) }))]);
+      if (disposed || version !== loadVersion) return;
+      [data, sec] = result;
       loadError = '';
-    } catch (e) { loadError = e?.message ?? String(e); }
+    } catch (e) {
+      if (disposed || version !== loadVersion) return;
+      loadError = e?.message ?? String(e);
+    }
     paint();
   }
 
@@ -131,6 +162,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
       if (!pop) return;
       pop.remove(); pop = null; btn.setAttribute('aria-expanded', 'false');
       document.removeEventListener('pointerdown', onDoc, true);
+      scopeMenus.delete(close);
       if (refocus) btn.focus();
     }
     const pick = scope => { close(false); btn.focus(); onChange(scope); };
@@ -152,6 +184,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
         if (window.plyDesktop?.chooseFolder) {
           const picked = await window.plyDesktop.chooseFolder().catch(() => null);
           const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
+          if (disposed) return;
           if (chosen) onChange({ folders: [chosen] }); else btn.focus();
           return;
         }
@@ -166,6 +199,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
       wrap.append(pop);
       btn.setAttribute('aria-expanded', 'true');
       document.addEventListener('pointerdown', onDoc, true);
+      scopeMenus.add(close);
       (opts.find(x => x.classList.contains('on')) ?? opts[0]).focus();
       pop.onkeydown = e => {
         const i = opts.indexOf(document.activeElement);
@@ -444,7 +478,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
         if (!value) return;
         const uses = envOf(a);
         if (uses.error) { a.error = uses.error; paint(); return; }
-        const { id } = await cmd('setApiKey', { provider: a.provider, label: a.provider === 'custom' ? a.label.trim() : '', key: value });
+        const { id } = await request('setApiKey', { provider: a.provider, label: a.provider === 'custom' ? a.label.trim() : '', key: value });
         forget();
         if (uses.env || a.note.trim()) await invoke('secrets.setUses', { id, env: uses.env, note: a.note.trim() }).catch(e => fail(e));
         await afterAdd({ keyId: id });
@@ -568,7 +602,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
       if (d.kind === 'api') {
         const k = findKey(id);
         const value = d.value.trim();
-        if (value) await cmd('setApiKey', { id, key: value });
+        if (value) await request('setApiKey', { id, key: value });
         forget();
         await invoke('secrets.setUses', { id, env: uses.env, note: d.note.trim() });
         await collapse('edit:' + id);
@@ -621,7 +655,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
     const uses = k ? [...k.uses] : [];
     const card = root.querySelector(`[data-id="${id}"]`);
     try {
-      if (k) await cmd('deleteApiKey', { id }); else await invoke('secrets.delete', { id });
+      if (k) await request('deleteApiKey', { id }); else await invoke('secrets.delete', { id });
       if (card && !reduced()) {
         // カードは高さ・不透明度・余白を 240ms · ease-out で畳んで消す
         card.style.height = card.offsetHeight + 'px'; card.style.overflow = 'hidden';
@@ -653,7 +687,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
       actions.append(
         button(t('apiKeys.guide.merge'), () => { ui.merge = { pick: null }; ui.focus = 'pick:' + keys[0].id; paint(); }, 'btn btn-primary', { 'data-fk': 'gmerge' }),
         button(t('apiKeys.guide.keep'), async () => {
-          try { await cmd('resolveApiKeyGuide', { keep: null }); await collapse('guide'); say(t('apiKeys.guide.kept')); ui.focus = 'add'; await load(); } catch (e) { fail(e); paint(); }
+          try { await request('resolveApiKeyGuide', { keep: null }); await collapse('guide'); say(t('apiKeys.guide.kept')); ui.focus = 'add'; await load(); } catch (e) { fail(e); paint(); }
         }, 'btn', { 'data-fk': 'gkeep' }));
       card.append(actions);
     } else {
@@ -679,7 +713,7 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
     const keep = ui.merge?.pick;
     if (!keep) return;
     try {
-      await cmd('resolveApiKeyGuide', { keep });
+      await request('resolveApiKeyGuide', { keep });
       await collapse('guide');
       ui.merge = null; ui.focus = 'edit:' + keep;
       await load();
@@ -831,18 +865,17 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
   const lead = () => el('p', 'ak-lead', t('secrets.lead'));
 
   function paint() {
+    if (disposed) return;
     const restore = keepFocus(root, ui.focus);
     ui.focus = null;
     pending = [];
     const seen = new Set();
-    const out = [];
+    const out = includeLead ? [lead()] : [];
     if (!data) {
-      out.push(lead());
       if (loadError) out.push(el('p', 'mp-state mp-warn', t('apiKeys.loadFailed', { error: loadError })));
       root.replaceChildren(...out);
       return;
     }
-    out.push(lead());
     const panel = el('div', 'mp-panel ak-panel');
     const deferred = data.migration?.state === 'deferred';
     if (deferred) {
@@ -902,10 +935,19 @@ export function setupApiKeysSettings({ cmd, page, openEndpoints = () => {}, rece
     restore();
   }
 
-  tab.onclick = () => { page('apiKeys'); load(); };
   return {
     /** apiKeysChanged・secretsChanged が届いたとき。開いているときだけ取り直す（編集の途中は描き直さない） */
-    event(ev) { if (!root.hidden && ['apiKeysChanged', 'secretsChanged'].includes(ev?.type) && !ui.editing && !ui.adding && !ui.importing) load(); },
+    event(ev) { if (!disposed && !root.hidden && ['apiKeysChanged', 'secretsChanged'].includes(ev?.type) && !ui.editing && !ui.adding && !ui.importing) load(); },
     load,
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const close of scopeMenus) close(false);
+      for (const [timer, resolve] of waits) { clearTimeout(timer); resolve(); }
+      waits.clear();
+      data = sec = null;
+      ui.adding = ui.editing = ui.importing = null;
+      root.replaceChildren();
+    },
   };
 }

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer, ROOT } from '../lib/server.mjs';
+import { open } from '../lib/ws-client.mjs';
 import { startFakeOpenRouter } from '../lib/fake-openrouter.mjs';
 import { startFakeCompatApi } from '../lib/fake-compat-api.mjs';
 import { createSecretStore, plainCipher } from '../../core/secret-store.mjs';
@@ -48,6 +49,13 @@ try {
 
   server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake,codex', AGENT_HOST_VOICE_API: fakeOr.url,
     AGENT_HOST_CODEX_BIN: `node "${path.join(ROOT, 'tests/lib/fake-codex.mjs')}"`, FAKE_CODEX_LOG: path.join(dataDir, 'fake-codex.log') } });
+  const admin = await open({ port: server.port, token: server.token });
+  try {
+    await admin.cmd('authLogin', { backend: 'fake' });
+    await admin.cmd('completeSetup', { backend: 'fake' });
+  } finally {
+    admin.ws.close();
+  }
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
   browser = await chromium.launch({ executablePath: chromiumPath() });
 
@@ -55,18 +63,31 @@ try {
     const ctx = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: scheme, locale: 'ja-JP' });
     const page = await ctx.newPage();
     await page.goto(url, { waitUntil: 'load' });
-    await page.waitForTimeout(1500);
-    await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-    await page.evaluate(() => document.getElementById('settings')?.click());
+    await openSettings(page);
     return { ctx, page };
   }
-  const tab = async (page, id) => { await page.evaluate(x => document.getElementById(x)?.click(), id); await page.waitForTimeout(500); };
+  async function openSettings(page) {
+    await page.waitForSelector('html[data-agent-gate]', { state: 'attached' });
+    const settings = page.locator('#settings');
+    if (await page.locator('#openSidebar').isVisible()) await page.locator('#openSidebar').click();
+    await settings.click();
+    await page.locator('#settingsView').waitFor({ state: 'visible' });
+  }
+  const tab = async (page, id) => {
+    const target = page.locator('#settingsNav #' + id);
+    const opener = page.locator('#settingsOpener');
+    if (await opener.isVisible() && await opener.getAttribute('aria-expanded') === 'false') await opener.click();
+    const panel = await target.getAttribute('aria-controls');
+    await target.click();
+    await page.locator('#' + panel).waitFor({ state: 'visible' });
+  };
   const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `api-keys-${name}.png`) }); };
   const text = (page, sel) => page.locator(sel).innerText();
 
   const { ctx, page } = await session();
   await tab(page, 'apiKeysTab');
   const panel = '#apiKeysPanel';
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 4, `${panel} .ak-card`);
   check((await page.locator(`${panel} .ak-card`).count()) === 4, '移行: 4 件（OpenRouter ×2（自動選択 A・通話 B）・custom ×2（OpenRouter 互換・社内 LiteLLM）。Cerebras の自動選択のキーは取り込まない。URL のホストが openrouter.ai でない接続先は OpenRouter のキーにならない）', await page.locator(`${panel} .ak-card strong`).allInnerTexts());
   check((await text(page, panel)).includes('OpenRouter のキーが 2 つあります'), '移行の案内が先頭に 1 回出る');
   const html = await page.locator(panel).innerHTML();
@@ -82,22 +103,22 @@ try {
   check((await text(page, `${panel} .ak-result`)).includes('すべてつながりました'), 'まとめた後は使っている所を確かめ直して、結果を並べる');
   await shot(page, 'merged');
   await page.reload({ waitUntil: 'load' });
-  await page.waitForTimeout(1200);
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.evaluate(() => document.getElementById('settings')?.click());
+  await openSettings(page);
   await tab(page, 'apiKeysTab');
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 3, `${panel} .ak-card`);
   check(!(await text(page, panel)).includes('キーが 2 つあります'), '案内は二度と出ない（再読み込みしても）');
 
   // 差し替え: Esc で閉じて元のボタンへ戻る
   const orCard = page.locator(`${panel} .ak-card`, { hasText: 'OpenRouter 互換' }).first();
-  await orCard.locator('button[aria-label^="差し替える"]').click();
-  await page.waitForTimeout(400);
-  check(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')?.includes('新しいキー')), '差し替えの欄を開くと入力へフォーカス');
+  const editKey = orCard.getByRole('button', { name: /^編集 · / });
+  const newKey = page.getByLabel(/の新しいキー$/);
+  await editKey.click();
+  check(await newKey.evaluate(input => document.activeElement === input), '差し替えの欄を開くと入力へフォーカス');
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(500);
-  check(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')?.startsWith('差し替える')), 'Esc で閉じて元の［差し替える］へ戻る');
-  await orCard.locator('button[aria-label^="差し替える"]').click();
-  await page.locator(`${panel} .rt-key-form input`).first().fill(A);
+  await newKey.waitFor({ state: 'detached' });
+  check(await editKey.evaluate(button => document.activeElement === button), 'Esc で閉じて元の［編集］へ戻る');
+  await editKey.click();
+  await newKey.fill(A);
   await page.locator(`${panel} .rt-key-form button[type=submit]`).first().click();
   await page.waitForSelector(`${panel} .ak-result button:has-text("閉じる")`, { timeout: 20000 });
   check((await text(page, `${panel} .ak-result`)).includes('つながりました'), '差し替え: 使っている接続先を確かめ直して ✓ を並べる');
@@ -118,21 +139,24 @@ try {
   check((await page.locator('#voicePanel [role=listbox] [role=option]').count()) >= 2, '通話: 使うキーの選択に登録済みのキーと「使わない」');
   await shot(page, 'voice-popup');
   await page.locator('#voicePanel [role=option]', { hasText: '使わない' }).click();
-  await page.waitForTimeout(800);
-  check((await text(page, '#voicePanel')).includes('通話は使えません'), '通話: 「使わない」にすると通話は使えない');
+  await page.getByText('通話にキーを使わないようにしました。', { exact: true }).waitFor();
+  const selectedVoiceKey = '#voicePanel .rm-opt[role=radio][aria-checked=true]';
+  await page.locator(selectedVoiceKey).waitFor({ state: 'detached' });
+  check(await page.locator(selectedVoiceKey).count() === 0, '通話: 「使わない」にすると通話に使うキーの選択が外れる');
   check(!(await fs.promises.readFile(path.join(dataDir, 'voice-secrets.json'), 'utf8')).includes('"openrouter"'), '通話: 古い置き場の通話のキーも消える（古い版も送らない）');
 
   // 委譲: 自動選択の判定は OpenRouter のキー 1 つ
   await tab(page, 'delegationTab');
-  check((await page.locator('#delegationPanel .rt-key').count()) === 1 && (await text(page, '#delegationPanel')).includes('委譲先の自動選択に使うキー') && !(await text(page, '#delegationPanel')).includes('Cerebras'),
+  check((await page.locator('#delegationPanel .rt-keys .rm-opt').filter({ hasText: 'OpenRouter' }).count()) === 1 && (await text(page, '#delegationPanel')).includes('委譲先の自動選択に使うキー') && !(await text(page, '#delegationPanel')).includes('Cerebras'),
     '委譲: 自動選択の「使うキー」は OpenRouter の 1 つだけで、Cerebras は出ない');
 
   // 接続先のフォーム: 登録済みのキーが既定
   await tab(page, 'setupTab');
-  await page.locator('#setupPanel button:has-text("接続先")').first().click();
-  await page.waitForTimeout(700);
-  await page.locator('#compatEndpointsPanel button:has-text("追加")').first().click();
-  await page.waitForTimeout(500);
+  const codex = page.locator('#setupPanel .agent-card[data-agent="codex"]');
+  await codex.locator('.connect').click();
+  await codex.locator('[data-add]').click();
+  await codex.locator('[data-kind="openrouter"]').click();
+  await page.locator('#compatEndpointsPanel input[type=radio]').first().waitFor();
   check((await text(page, '#compatEndpointsPanel')).includes('登録済み') && await page.locator('#compatEndpointsPanel input[type=radio]').count() === 2, '接続先: 「登録済みのキー／別のキーを入れる」');
   check(!(await page.locator('#compatEndpointsPanel input[type=password]').count()), '接続先: 登録済みを選んでいる間は貼る欄が無い');
   await page.locator('#compatEndpointsPanel label:has-text("別のキーを入れる")').click();

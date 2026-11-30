@@ -67,3 +67,73 @@ export function createSessionLoads() {
     cancel(load) { pending.delete(load); },
   };
 }
+
+export function createMainSessionRouting(ports) {
+  const {
+    state,
+  } = ports;
+
+  /**
+   * このイベントを今の画面に描いてよいか。
+   * サーバは全部のタブに配るので、別セッションの流れが混ざりうる。
+   * 自分が走らせているターンのものか、いま開いているセッションのものだけを描く。
+   * ※ tests/unit/stream-routing.mjs に同じ規則を写してある。変えたら合わせること。
+   */
+  function isMine(ev) {
+    if (ev.type === "running") return true;      // 全体の状況。セッションに紐づかない
+    const id = ev.sessionId;
+    if (!id) return true;                       // セッションに紐づかないものは通す
+
+    // 基準は「実行中かどうか」ではなく「いま何を表示しているか」。
+    if (state.current) return id === state.current;
+
+    // 新規セッションは最初の session イベントまで id が分からない。
+    // 自分が送った直後だけ、しかも `first` の付いた session からのみ採用する
+    // （本文の流れから拾うと、別タブが走らせたターンを取り違えうる。first の無い session は
+    // 再開ターンのモデル通知でも流れるので、それを掴むと他所の id を自分のものにしてしまう）。
+    if (state.awaitingSession && ev.type === "session" && ev.first) {
+      state.current = id;
+      ports.syncWorkEntry();
+      state.awaitingSession = false;
+      // 自分が走らせたターン。サーバの running が id を載せて来るまでの間も「走っている」扱いにする
+      // （ここで止まっていると見なすと、追記中の発言が途中で閉じられる）
+      state.runningIds.add(id);
+      state.submitting = false;
+      ports.syncTopbar();
+      return true;
+    }
+    return false;
+  }
+
+  function turnEnd(ev, replay) {
+    if (ev.type !== 'turnEnd' || !ev.sessionId) return;
+    if (ev.sessionId === state.current && !ev.requeued) ports.mainView.settleSending();
+    const session = state.sessions.find(row => row.id === ev.sessionId);
+    // 送信待ちに戻った場合は完了時刻と既読を更新しない。
+    if (session && !ev.requeued) {
+      session.completedAt = ev.completedAt;
+      if ('interrupted' in ev) session.interrupted = ev.interrupted ?? null;
+    }
+    if (ev.sessionId === state.current && !state.loadingSession && !ev.requeued) {
+      ports.displayed.acknowledge(ev.sessionId, ev.completedAt);
+    }
+    state.runningIds.delete(ev.sessionId);
+    if (!replay && !ev.requeued) ports.headerUsage.turnEnded(session?.backend);
+    ports.renderSessions();
+    if (ev.sessionId !== state.current) ports.scheduleRefresh().catch(() => {});
+  }
+
+  function adoptSession(ev) {
+    if (ev.sessionId && state.current !== ev.sessionId) {
+      state.current = ev.sessionId;
+      ports.syncTopbar();
+    }
+  }
+
+  function rewind(ev) {
+    // 自分の送り直しは、送った側が終わってから履歴を読み直す。
+    if (ports.rewindingNow !== ev.sessionId) ports.select(ev.sessionId, { reload: true }).catch(() => {});
+  }
+
+  return { isMine, turnEnd, adoptSession, rewind };
+}

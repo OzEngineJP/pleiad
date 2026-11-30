@@ -1,0 +1,33 @@
+import { createPortal, flushSync } from 'react-dom';
+import { ChromeSurface, type ChromeSurfaceProps } from './ChromeSurface';
+import { DownloadRows, type DownloadRowsProps } from './DownloadRows';
+import { BrowserOverview, type BrowserOverviewProps } from './BrowserOverview';
+import { BrowserTab, type BrowserTabProps } from './BrowserTab';
+import { BrowserControlBadge, type BrowserControlBadgeProps } from './BrowserControlBadge';
+import { mountContent, type CreateRoot } from './mountContent';
+
+function createBrowserTabPresentation(createRoot: CreateRoot) {
+  let root: ReturnType<CreateRoot> | undefined;
+  return {
+    render(entries: { el: HTMLElement; props: BrowserTabProps; key: number }[]) {
+      if (!root && entries.length === 0) return;
+      const view = root ??= createRoot(document.createDocumentFragment());
+      flushSync(() => view.render(entries.map(({ el, props, key }) => createPortal(<BrowserTab {...props} />, el, key))));
+    },
+    dispose() { root?.unmount(); root = undefined; },
+  };
+}
+
+export function createBrowserViews(createRoot: CreateRoot) {
+  return {
+    mountChromeSurface: (container: HTMLElement, props: ChromeSurfaceProps) =>
+      mountContent(createRoot, container, ChromeSurface, props, true),
+    mountDownloadRows: (container: HTMLElement, props: DownloadRowsProps) =>
+      mountContent(createRoot, container, DownloadRows, props, true),
+    mountBrowserOverview: (container: HTMLElement, props: BrowserOverviewProps) =>
+      mountContent(createRoot, container, BrowserOverview, props, true),
+    mountBrowserControlBadge: (container: HTMLElement, props: BrowserControlBadgeProps) =>
+      mountContent(createRoot, container, BrowserControlBadge, props, true),
+    createBrowserTabPresentation: () => createBrowserTabPresentation(createRoot),
+  };
+}

@@ -3,14 +3,17 @@ import { isComposingKey } from './keyboard.mjs';
 const foreground = new WeakMap();
 
 // The first outside gesture belongs to dismissal, including its later click.
-export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
+// `opener` gets the focus back and, by default, is also the element whose presses do not dismiss.
+// `exempt` replaces the second role when focus restore must not decide what counts as "inside".
+export function dismissPopup({ doc = document, isOpen, surfaces, opener, exempt = opener, close,
   outside = () => true, escape = null, captureEscape = true, stacked = false }) {
   const stack = foreground.get(doc) ?? [];
   foreground.set(doc, stack);
   const layer = { isOpen };
   if (stacked) stack.push(layer);
   const isFront = () => (stack.findLast(entry => entry.isOpen()) ?? layer) === layer;
-  const target = () => typeof opener === 'function' ? opener() : opener;
+  const resolve = element => typeof element === 'function' ? element() : element;
+  const target = () => resolve(opener);
   const finish = () => { close(); target()?.focus({ preventScroll: true }); };
   let swallowClick = false, disposed = false;
   const consume = e => { e.preventDefault?.(); e.stopImmediatePropagation?.(); };
@@ -20,7 +23,7 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
     if (!isOpen() || !isFront()) return;
     const path = e.composedPath?.() ?? [];
     const hit = node => node && (path.includes(node) || node.contains?.(e.target));
-    const anchor = target();
+    const anchor = resolve(exempt);
     if (surfaces().some(hit) || (anchor !== doc.body && anchor !== doc.documentElement && hit(anchor)) || !outside()) return;
     consume(e); swallowClick = true; finish();
   };

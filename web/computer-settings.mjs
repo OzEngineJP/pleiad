@@ -31,7 +31,7 @@ function switchRow(id, label) {
   return { head, sw };
 }
 
-export function setupComputerSettings({ cmd, getPrefs, getHostCaps = () => null, openPage = () => {} }) {
+export function setupComputerSettings({ cmd, request = cmd, getPrefs, getHostCaps = () => null, openPage = () => {} }) {
   const $ = id => document.getElementById(id);
   const root = $('computerPanel');
 
@@ -68,7 +68,7 @@ export function setupComputerSettings({ cmd, getPrefs, getHostCaps = () => null,
   function save(patch) {
     error.textContent = '';
     // 続けて押しても順に保存し、そのたびに最新の保存済みの値へ重ねる（旧い一覧で上書きしない）
-    saving = saving.then(() => cmd('setPref', { key: 'computerUse', value: { ...computerUsePrefs(getPrefs()), ...patch } }))
+    saving = saving.then(() => request('setPref', { key: 'computerUse', value: { ...computerUsePrefs(getPrefs()), ...patch } }))
       .catch(e => { error.textContent = t('settings.computer.saveFailed', { error: e.message }); paint(); });
     return saving;
   }
@@ -79,7 +79,7 @@ export function setupComputerSettings({ cmd, getPrefs, getHostCaps = () => null,
   // wait_until の問いに使うキー。取れなければ選ぶ欄だけ出さない（ほかの設定は見せる）
   let keys = null, keyBusy = false, registering = false, keyMessage = '', focusKey = null;
   async function loadKeys() {
-    keys = await apiKeyList(cmd).catch(() => null);
+    keys = await apiKeyList(request).catch(() => null);
     paintKeys();
   }
   async function keyCommand(run, done, focus = 'sel:decider') {
@@ -90,15 +90,15 @@ export function setupComputerSettings({ cmd, getPrefs, getHostCaps = () => null,
     keyBusy = false;
     await loadKeys();
   }
-  const chooseKey = id => keyCommand(() => cmd('setApiKeyUse', { use: 'computer:decider', id }), id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen'));
-  const choosePlus = () => keyCommand(() => cmd('setApiKeyUse', { use: 'computer:decider', id: 'plus' }), t('apiKeys.computer.plusChosen'), 'plus');
-  const chooseNone = () => keyCommand(() => cmd('setApiKeyUse', { use: 'computer:decider', id: null }), t('apiKeys.computer.unchosen'), 'row:none');
+  const chooseKey = id => keyCommand(() => request('setApiKeyUse', { use: 'computer:decider', id }), id ? t('apiKeys.computer.chosen') : t('apiKeys.computer.unchosen'));
+  const choosePlus = () => keyCommand(() => request('setApiKeyUse', { use: 'computer:decider', id: 'plus' }), t('apiKeys.computer.plusChosen'), 'plus');
+  const chooseNone = () => keyCommand(() => request('setApiKeyUse', { use: 'computer:decider', id: null }), t('apiKeys.computer.unchosen'), 'row:none');
   /** その場で登録して、wait_until の問いに使う（登録先は API キー）。登録の直後に確かめる（キーそのもの。料金はかからない） */
   const registerKey = value => keyCommand(async () => {
-    const { id } = await cmd('setApiKey', { provider: 'openrouter', label: '', key: value });
-    await cmd('setApiKeyUse', { use: 'computer:decider', id });
+    const { id } = await request('setApiKey', { provider: 'openrouter', label: '', key: value });
+    await request('setApiKeyUse', { use: 'computer:decider', id });
     registering = false;
-    await cmd('invoke', { op: 'apiKeys.check', args: { id } }).catch(() => null);
+    await request('invoke', { op: 'apiKeys.check', args: { id } }).catch(() => null);
   }, t('apiKeys.computer.registered'));
 
   /** 設定 › コンピューターの操作 の「wait_until の問いに使うキー」。Pleiad Plus / OpenRouter / 使わない の 3 択（承認 2026-11-13） */
@@ -117,7 +117,7 @@ export function setupComputerSettings({ cmd, getPrefs, getHostCaps = () => null,
     const rows = [];
     // 1. Pleiad Plus（state: off・AGENT_HOST_PLUS=0 なら行ごと出さない。メンテナンス中は出して選べなくする）
     if (keys && plusRowVisible(keys.plus)) {
-      const { row, selectable } = plusKeyRow({ info: keys.plus, checked: viaPlus, onChoose: choosePlus, onLogin: () => cmd('plusLogin').catch(() => {}) });
+      const { row, selectable } = plusKeyRow({ info: keys.plus, checked: viaPlus, onChoose: choosePlus, onLogin: () => request('plusLogin').catch(() => {}) });
       rows.push(row);
       // 選んでいる口が使えないとき: Pleiad Plus の行のすぐ下（枠の中）に 1 文と、直す操作（アカウントを管理）。モック 03 と通話の設定と同じ位置
       if (viaPlus && (!selectable || keys.plus?.limitReached === true)) {

@@ -30,6 +30,8 @@ const SUITES = [
   './unit/usage-reset.mjs',
   // Pleiad Plus（core/plus/）: セッション（ログイン・保管・更新・状態。偽の Plus だけと話す）と ID トークンの検証
   './unit/plus-session.mjs',
+  './unit/plus-settings-link.mjs',
+  './unit/plus-browser-signout.mjs',
   './unit/plus-verify.mjs',
   './unit/review-plus-login.mjs',
   // 券（core/plus/tickets.mjs）: 取り方・確かめ方・公開鍵の覚え・jti の一度きり
@@ -97,6 +99,7 @@ const SUITES = [
   './unit/side-panel.mjs',
   './unit/refresh-batch.mjs',
   './unit/command-reply.mjs',
+  './unit/plus-host-transport.mjs',
   // 遅い命令・イベントループ・送信待ちの診断記録
   './unit/slow-log.mjs',
   './unit/app-cpu-profile.mjs',
@@ -391,6 +394,7 @@ const SUITES = [
   './unit/background-model.mjs',
   // 委譲の行: running は終わっていない・通知が届いていない短い行だけ。会話の分は agentTasks の tree・taskIds で読み、running を重ねる
   './unit/task-cards.mjs',
+  './unit/work-support-lifecycle.mjs',
   './unit/server-running-slim.mjs',
   './unit/task-instructions.mjs',
   // 委譲した子の詳細: ツールだけの発言を本文が来るまで 1 つにまとめる・変更の記録の行（新しい順・項目・誰がの訳）
@@ -686,6 +690,7 @@ const SUITES = [
   './unit/detail-follow.mjs',
   // 入力欄の配送の核: 送る先の会話ごとの受け取り・文中の添付の印・予定の冪等（ADR 0315 の段 4）
   './unit/composer-sender.mjs',
+  './unit/conversation-operations.test.mjs',
   './unit/timeline-images.mjs',
   './unit/attachment-order.mjs',
   // 自分の発言: 添付の印を本文の位置に置く（コードブロック内・一致しないパスは残す・古い形式は末尾）・畳み込み・別カードを二重に出さない
@@ -972,6 +977,8 @@ const SUITES = [
   './unit/server-claude-connectors-list.mjs',
   // Claude Agent SDK を配布物に入れず npm から取る（ADR 0208）: 固定の版と package-lock・配布の設定から外す行／integrity・外へ出るパス・途中で止まった展開・オフライン・版の切り替え・peer 依存の解決・同意
   './unit/claude-sdk-pin.mjs',
+  // 画面として配る web/ の範囲（client.mjs が直接読む web/ui の .mjs を、ホスト・vite・配布物が揃って配る）
+  './unit/published-web.mjs',
   './unit/claude-sdk.mjs',
   // 前の版から Claude を使っていた人は、取得への同意を済ませたものとみなして取る（ADR 0208）
   './unit/claude-sdk-legacy.mjs',

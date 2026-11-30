@@ -32,15 +32,16 @@ const sel = {
 const KINDS = { lg: 'usage-login' };
 const MAX_NAME = 60;
 const AGENT = 'claude';   // backend-allow: この面は Claude のアカウント専用。id の置き場はここ 1 つ（web/client.mjs は claudeAccounts.agent で引く）
+export { AGENT as CLAUDE_ACCOUNTS_KEY };
 
 // isDefault(id) / makeDefault(id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ。ADR 0359）。
 // onAddEnd: 追加のカードを閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す）
-export function setupClaudeAccounts({ cmd, openSettings, requests = createAccountRequestCache({ read: () => cmd('claudeAccounts') }), onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
+export function setupClaudeAccounts({ cmd, request = cmd, openSettings, requests = createAccountRequestCache({ read: () => request('claudeAccounts') }), onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
   const panel = document.createElement('section');
   // 面の中の要素は面の中で探す。面はカードの枠へ移り、カードの描き直しで文書から外れることがある（そのときも例外で止めない）
   const $ = s => panel.querySelector(s);
   panel.className = 'mp-panel'; panel.id = 'claudeAccountsPanel'; panel.hidden = true;
-  document.getElementById('agentControls').append(panel);
+  document.getElementById('agentControls')?.append(panel);
 
   let accounts = [], envKey = false;
   let openId = '';                 // 開いているカード（追加のカードは draftId）
@@ -183,7 +184,7 @@ export function setupClaudeAccounts({ cmd, openSettings, requests = createAccoun
       if (how === 'done' && e) { err[id] = e; focusAfter = sel.name(id); draw(); return false; }
       if (how !== 'esc' && !e && v !== a.name) {
         saving = true;
-        try { await cmd('saveClaudeAccount', { id, name: v }); await load(true); onChange(); }
+        try { await request('saveClaudeAccount', { id, name: v }); await load(true); onChange(); }
         catch (ex) { err[id] = ex.message; focusAfter = sel.name(id); saving = false; draw(); return false; }
         saving = false;
       }
@@ -209,7 +210,7 @@ export function setupClaudeAccounts({ cmd, openSettings, requests = createAccoun
       flow.popup?.close?.();
       const lid = flow.loginId, live = !['done', 'error'].includes(flow.phase);
       flow = null;
-      if (lid && live) cmd('claudeLoginCancel', { loginId: lid }).catch(() => {});
+      if (lid && live) request('claudeLoginCancel', { loginId: lid }).catch(() => {});
     }
     cerr = '';
   }
@@ -229,7 +230,7 @@ export function setupClaudeAccounts({ cmd, openSettings, requests = createAccoun
     await startLogin({ id, kind, accountId: a.draft ? undefined : id, name });
   }
   async function startLogin({ id, kind, accountId, name }) {
-    if (flow?.loginId && !['done', 'error'].includes(flow.phase)) await cmd('claudeLoginCancel', { loginId: flow.loginId }).catch(() => {});
+    if (flow?.loginId && !['done', 'error'].includes(flow.phase)) await request('claudeLoginCancel', { loginId: flow.loginId }).catch(() => {});
     flow?.popup?.close?.();
     let popup = null;
     if (!desktop()) {
@@ -240,7 +241,7 @@ export function setupClaudeAccounts({ cmd, openSettings, requests = createAccoun
     confirmId = ''; focusAfter = sel.slot(keyOf(id), kind); draw();
     const mine = flow;
     try {
-      const { loginId } = await cmd('claudeLoginStart', { kind: KINDS[kind], ...(accountId ? { accountId } : { name }), open: desktop() });
+      const { loginId } = await request('claudeLoginStart', { kind: KINDS[kind], ...(accountId ? { accountId } : { name }), open: desktop() });
       if (flow === mine) {
         flow.loginId = loginId;
         // イベントが応答より先に届いていたら、そちらを当てる
@@ -266,7 +267,7 @@ export function setupClaudeAccounts({ cmd, openSettings, requests = createAccoun
     const code = String(form.querySelector('[data-code]')?.value ?? '').trim();
     if (!code) { cerr = t('accounts.flow.codeRequired'); focusAfter = sel.code(f.id); draw(); return; }
     f.phase = 'verifying'; f.message = ''; cerr = ''; focusAfter = sel.slot(keyOf(f.id), f.kind); draw();
-    try { await cmd('claudeLoginCode', { loginId: f.loginId, code }); }
+    try { await request('claudeLoginCode', { loginId: f.loginId, code }); }
     catch (e) { if (flow === f) { f.phase = 'code'; f.message = e.message; focusAfter = sel.code(f.id); draw(); } }
   }
   // claudeLoginStart の応答より先に届いたイベント（loginId がまだ分からない）
@@ -336,7 +337,7 @@ export function setupClaudeAccounts({ cmd, openSettings, requests = createAccoun
     message = '';
     const order = entries().filter(x => !x.draft).map(x => x.id), next = order.filter(x => x !== id)[Math.min(order.indexOf(id), order.length - 2)];
     try {
-      await cmd('deleteClaudeAccount', { id });
+      await request('deleteClaudeAccount', { id });
     } catch (e) { confirmId = ''; message = t('accounts.deleteFailed', { error: e.message }); draw(); return; }
     confirmId = '';
     if (flow?.id === id) stopFlow(id);   // 流れのあるアカウントの削除は、その流れに取り消しを送る

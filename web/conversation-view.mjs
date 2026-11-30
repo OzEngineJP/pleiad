@@ -22,7 +22,7 @@ import { createSessionLoads } from "./session-stream.mjs";
 import { createLiveTurn, ACTIVITY_LABEL } from "./live-turn.mjs";
 import { createHistoryPane } from "./history-pane.mjs";
 import { t } from "./i18n.mjs";
-import { renderToolCall, applyToolResult } from "./render.mjs";
+import { renderToolCall, applyToolResult, showDelegateCard } from "./render.mjs";
 import { bundleOf, markRunning } from "./tool-bundle.mjs";
 import { toolStartedAt } from "./server-clock.mjs";
 import { isComputerTool } from "./computer-use.mjs";
@@ -32,6 +32,8 @@ import { runMark, satMark } from "./arc.mjs";
 import { paintUnsent } from "./outbox.mjs";
 import { CHILD_MENU } from "./message-actions.mjs";
 import { waitsForNextTurn, injectTaskInstructions } from "./task-instructions.mjs";
+import { revealFold } from "./fold.mjs";
+import { readHistoryUpdate } from "./history-sync.mjs";
 
 /**
  * 役ごとの設定。主は今の動きのまま（読むのは child の仕事だけ。主の行は client.mjs の既存の経路が描く）。
@@ -64,7 +66,12 @@ const ROLES = {
  */
 export function createConversationView({ sessionId = null, log, thread, frame, role = "main", hooks }) {
   const config = ROLES[role] ?? ROLES.main;
+  const ownedBodies = hooks.mountHistoryBodies?.(thread);
+  if (ownedBodies) hooks = { ...hooks, historyBodies: ownedBodies };
   const { isBusy, isLoadingSession } = hooks;
+  const linkDelegateCard = hooks.delegateData
+    ? (card, input, result, context) => showDelegateCard(card, result, hooks.delegateData({ card, input, result, ...context }))
+    : hooks.linkDelegateCard;
   // この実例の会話。主は固定の id を持たないので今の会話を hooks に問い、子は自分の会話
   const here = () => sessionId ?? hooks.currentSession();
 
@@ -72,6 +79,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   let replaying = false;    // 読み込み中に取り置いた出来事を流し直している間（読むだけの印。末尾の判定・追従をしない）
   let seq = 0;              // 履歴でない行（live:N）の通し番号
   const loads = createSessionLoads();
+  let disposed = false;
 
   // ---------------------------------------------------------------- 筋への置き方
 
@@ -194,6 +202,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   const liveTurn = createLiveTurn({
     thread, log,
+    projectTool: hooks.historyBodies,
     isRunning: hooks.isRunning,
     stopping: hooks.stopping,
     behind: hooks.behind,
@@ -246,7 +255,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     aiMsg: hooks.aiMsg,
     thinkFromText: (text) => liveTurn.thinkFromText(text),
     noteEndpointFailure: hooks.noteEndpointFailure,
-    linkDelegateCard: hooks.linkDelegateCard,
+    linkDelegateCard,
     activeBackendId: hooks.activeBackendId,
     subagentToolsOf: hooks.subagentToolsOf,
     isBoundaryTool: hooks.isBoundaryTool,
@@ -530,6 +539,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
    * 戻り値は、描いた行（あれば）
    */
   function apply(ev, replay = false) {
+    if (disposed || !ev) return;
     switch (ev.type) {
       case 'taskInstruction':
       case 'userMessage': {
@@ -634,7 +644,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         const stick = atBottom();
         const card = renderToolCall(ev.name, ev.input, { id: ev.id, at: ev.at, startedAt: ev.startedAt,
           projectTool: hooks.historyBodies });
-        hooks.linkDelegateCard(card, ev.input);
+        linkDelegateCard?.(card, ev.input);
         const boundary = hooks.isBoundaryTool(ev.name, hooks.subagentToolsOf(ev.backend ?? hooks.activeBackendId()));
         if (boundary) { closeBundle(); ensureTurnEl().append(card); }
         else {
@@ -657,7 +667,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
       // ツールの戻り。対応するカードに結果を差し込む（別の吹き出しにはしない）
       case "tool.result": {
         const card = toolCards.get(ev.id);
-        if (card) { applyToolResult(card, ev); hooks.noteEndpointFailure(card, ev); hooks.linkDelegateCard(card, null, ev); bundleOf(card)?.paint(); }
+        if (card) { applyToolResult(card, ev); hooks.noteEndpointFailure(card, ev); linkDelegateCard?.(card, null, ev); bundleOf(card)?.paint(); }
         activity.afterTool();
         return;
       }
@@ -918,6 +928,8 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
 
   /** 実例を閉じる: 取り置き・描く仕事・タイマーを止める。行は残す（呼ぶ側が本文ごと捨てる）。閉じた実例は使わない */
   function dispose() {
+    if (disposed) return;
+    disposed = true;
     spineWatch?.disconnect();
     spineLife.abort();
     if (spineFrame !== null) cancelAnimationFrame(spineFrame);
@@ -928,6 +940,84 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     historyPane.dispose();
     liveTurn.resetLiveTurn();
     liveTurn.runningTools.clear();
+    ownedBodies?.dispose();
+  }
+
+  async function jumpTo({ uuid, toolId, scroll = target => target.scrollIntoView({ block: "center" }), beforeScroll }) {
+    const session = here();
+    const find = () => {
+      const card = toolId && Array.from(thread.querySelectorAll(".tc[data-id]")).find(row => row.dataset.id === toolId);
+      if (card) return card;
+      return uuid && Array.from(thread.querySelectorAll(".m[data-uuid], .m[data-hit-uuid]"))
+        .find(row => (row.dataset.uuid ?? row.dataset.hitUuid) === uuid);
+    };
+    let target = find();
+    if (!target && historyPane.backfill) { historyPane.flushBackfill(); target = find(); }
+    while (!target && uuid && historyPane.base > 0 && await historyPane.loadOlder({ reach: uuid })) {
+      if (disposed || here() !== session) return false;
+      target = find();
+    }
+    if (!target || disposed || here() !== session) return false;
+    const bundle = target.classList.contains("tc") ? bundleOf(target) : null;
+    const animated = bundle && !bundle.expanded && target !== bundle.cur;
+    if (animated) bundle.reveal(target);
+    for (let details = target.closest("details"); details; details = details.parentElement?.closest("details")) details.open = true;
+    revealFold(target);
+    beforeScroll?.();
+    if (animated) await new Promise(resolve => setTimeout(resolve, 320));
+    if (disposed || here() !== session || !thread.contains(target)) return false;
+    scroll(target.closest(".mw") ?? target, target);
+    return true;
+  }
+
+  function summary() {
+    return {
+      sessionId: here(),
+      oldestIndex: historyPane.base,
+      oldestPresentIndex: historyPane.presentBase,
+      hasOlder: historyPane.base > 0,
+      messages: historyPane.messages,
+      presents: historyPane.presents,
+    };
+  }
+
+  async function syncSavedHistory(loadHistory) {
+    const { sessionId, oldestIndex: base, oldestPresentIndex: presentBase, messages, presents } = summary();
+    if (!sessionId || disposed) return { kind: "unavailable" };
+    if (isBusy()) return { kind: "busy" };
+    const update = await readHistoryUpdate(loadHistory, sessionId, { base, presentBase, messages, presents });
+    if (disposed || here() !== sessionId || historyPane.messages !== messages) return { kind: "unavailable" };
+    if (isBusy()) return { kind: "busy" };
+    if (update.kind !== "saved") return update;
+    const saved = update.data.messages ?? [];
+    const claimed = new Set();
+    for (const message of thread.querySelectorAll('.mw[data-key^="live:"] .m[data-uuid]')) {
+      const index = saved.findIndex(row => row.uuid === message.dataset.uuid);
+      if (index < 0 || claimed.has(index)) continue;
+      message.closest(".mw").dataset.key = `m:${base + index}`;
+      claimed.add(index);
+    }
+    let next = messages.length;
+    for (const message of thread.querySelectorAll('.mw[data-key^="live:"] .m[data-role]:not([data-uuid])')) {
+      const body = message.querySelector(":scope > .body");
+      const raw = body?.dataset.raw ?? body?.textContent ?? "";
+      const index = saved.findIndex((row, i) => i >= next && !claimed.has(i) && row.role === message.dataset.role
+        && (row.role === "user" ? (row.text ?? "") === raw : (!raw || (row.text ?? "") === raw)));
+      if (index < 0) continue;
+      hooks.setUuid(message, saved[index].uuid);
+      message.closest(".mw").dataset.key = `m:${base + index}`;
+      claimed.add(index);
+      next = index + 1;
+    }
+    for (const message of thread.querySelectorAll('.mw[data-key^="m:"] .m[data-role]:not([data-uuid])')) {
+      const row = saved[Number(message.closest(".mw").dataset.key.slice(2)) - base];
+      if (row?.uuid && row.role === message.dataset.role && (row.role !== "user" || (row.text ?? "") === hooks.userRaw(message))) {
+        hooks.setUuid(message, row.uuid);
+      }
+    }
+    historyPane.messages = saved;
+    historyPane.presents = update.data.presents ?? [];
+    return update;
   }
 
   /** 走っている子は末尾に稼働表示（弧だけ）を置く。ホストに届かない間・承認を待つ間は、その言い方に替える */
@@ -959,10 +1049,141 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     get initialMessageId() { return initialMessageId; },
     set initialMessageId(id) { initialMessageId = id; },
     nextSeq: () => ++seq,
-    prepare, adopt, paint, finish, branchAnchor,
+    prepare, adopt, paint, finish, branchAnchor, jumpTo, summary, syncSavedHistory,
+    historyBodies: hooks.historyBodies,
     apply, messageRow, markDelivery, ensureMessageRow, paintUnsentRow, syncOutboxRows, settleSending, clearDeliveryTimer,
     userWord, historyRowOptions, skipsPresent, instructionRow, activityRow,
     childState, childItems, setChild, setInstructions, syncInstructions, isInstructionEvent, dispose,
     atBottom, followBottom, scrollToEnd, relayoutBranches, wrap, place, append,
   };
+}
+
+export function createHistoryLocation(dependencies) {
+  const {
+    $, filePreview, log, mainView, narrowView, nav, state, thread,
+  } = dependencies;
+  function jumpToConversation({ uuid, toolId }) {
+    const card = toolId ? state.toolCards.get(toolId) : null;
+    const message = uuid ? thread.querySelector(`.m[data-uuid="${CSS.escape(uuid)}"]`) : null;
+    const target = card?.isConnected ? card : message;
+    if (!target) return false;
+    const bundle = card?.isConnected ? bundleOf(card) : null;
+    let animated = false;
+    if (bundle && !bundle.expanded && card !== bundle.cur) { bundle.reveal(card); animated = true; }
+    for (let node = target.closest('details'); node; node = node.parentElement?.closest('details')) node.open = true;
+    revealFold(target);
+    if (narrowView.matches) filePreview.close(false);
+    const row = target.closest('.mw') ?? target;
+    if (animated) setTimeout(() => nav.scrollToRow(row, 90), 320); else nav.scrollToRow(row, 90);
+    return true;
+  }
+
+  /**
+   * 検索で探した語を会話の中の検索へ引き継ぎ（開かない。Ctrl+F の 1 手で残りの一致へ進める）、その発言へ送って輪（note-flash）を付ける。
+   * 発言は uuid で引く（会話の行の data-uuid と、検索の結果の uuid は同じ値）。見つからなければ語だけ引き継ぐ
+   */
+  async function revealMessage({ uuid, role, query, speaker }, inModal = false) {
+    const carry = () => (inModal ? dependencies.modalToc : dependencies.toc).carry(query, {
+      scope: role === 'tool' ? 'tool' : speaker === 'user' ? 'user' : 'answer',
+      uuid,
+    });
+    const scroll = (row, message) => {
+      const mark = message.querySelector('mark.searchhit.active');
+      revealFold(mark ?? message);
+      const height = (inModal ? $('workBody') : log).clientHeight;
+      const target = mark && mark.getBoundingClientRect().top - row.getBoundingClientRect().top > height - 160 ? mark : row;
+      (inModal ? dependencies.modalNav : nav).scrollToRow(target, 90, () => flashMessage(message, mark));
+    };
+    const view = inModal ? dependencies.modalChild?.view : mainView;
+    if (view) {
+      const session = view.sessionId;
+      const found = await view.jumpTo({ uuid, beforeScroll: carry, scroll });
+      if (!found && view.sessionId === session) carry();
+      return;
+    }
+    const message = [...(dependencies.workThread()?.querySelectorAll('.m[data-hit-uuid]') ?? [])].find(row => row.dataset.hitUuid === uuid);
+    carry();
+    if (message) scroll(message.closest('.mw') ?? message, message);
+  }
+
+  let flashedMessage = null, flashMessageTimer = 0;
+
+  /** 着いた発言の吹き出しに輪を 1 度だけ（入力欄の上の一行・添付の入口と同じ note-flash）。一致のある塊があればその塊に */
+  function flashMessage(m, mark) {
+    const body = mark?.closest('.body') ?? m.querySelector(':scope > .body') ?? m.querySelector('.body') ?? m;
+    clearTimeout(flashMessageTimer);
+    flashedMessage?.classList.remove('flash');
+    void body.offsetWidth;
+    body.classList.add('flash');
+    flashedMessage = body;
+    flashMessageTimer = setTimeout(() => { body.classList.remove('flash'); if (flashedMessage === body) flashedMessage = null; }, 1300);
+  }
+
+  return {
+    jumpToConversation, revealMessage, flashMessage,
+  };
+}
+
+export function createHistoryEvents({
+  state, paintContextStrip, settleSettingCards, sessionStore, onComputerState, acceptCompaction, acceptRebuild,
+  closedQuestions, trackSwitch, mainView, onChatGptError,
+}) {
+  function receiveHistorySettings(ev) {
+    // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む（ADR 0088）
+    if (ev.type === 'settingApproval') { settleSettingCards(ev); return true; }
+    if (ev.type === 'compactionSchedule') {
+      if (ev.sessionId === state.current) { state.compactionAt = ev.at; paintContextStrip(); }
+      return true;
+    }
+    if (ev.type === 'conversationAutoCompaction') {
+      const row = state.sessions.find(s => s.id === ev.sessionId);
+      if (row) row.autoCompactionOff = ev.off;
+      if (ev.sessionId === state.current) document.dispatchEvent(new Event('ply-context-usage'));
+      return true;
+    }
+    return false;
+  }
+
+  function receiveHistoryLineage(ev, replay) {
+    if (ev.type === 'fork' || (ev.type === 'sessionsChanged' && ev.deleted)) sessionStore.invalidateLineage();
+    if (!replay && ev.sessionId && (ev.type === 'rewind' || ev.type === 'turnEnd')) sessionStore.invalidateLineageHistory(ev.sessionId);
+    // コンピューターの操作の状態（別の会話が操作中で待っている）。全部の会話の分が届くので、開いている会話の分だけ行に出す
+    if (ev.type === 'computer.state') { onComputerState(ev); return true; }
+    return false;
+  }
+
+  function applyHistoryEvent(ev, replay) {
+    switch (ev.type) {
+      case 'contextWindow': state.contextWindow = ev; paintContextStrip(); return;
+      case 'compaction': acceptCompaction(ev); return;
+      case 'contextRebuild': acceptRebuild(ev); return;
+      case 'questionsClosed': closedQuestions.accept(ev); return;
+      // 本文を描く出来事（送った発言の行・進行中のターン・稼働表示・結果・提示）は本文の面が描く。画面全体の仕事は hooks
+      case 'taskInstruction':
+      case 'userMessage':
+      case 'userMessage.delivered':
+      case 'userMessage.dropped':
+      case "text.delta":
+      case "text.end":
+      case "thinking.start":
+      case "thinking.delta":
+      case "tool.start":
+      case "tool.result":
+      case "activity":
+      case 'taskNotice':
+      case 'channelEvent':
+      case 'interruptionNote':
+      case "present":
+        return mainView.apply(ev, replay);
+      case 'modelSwitch':
+      case "turnResult":
+        if (!replay && ev.outcome === 'error' && ev.sessionId === state.current && state.endpoint?.startsWith('chatgpt-')) {
+          onChatGptError();
+        }
+        trackSwitch(ev);
+        return mainView.apply(ev, replay);
+    }
+  }
+
+  return { receiveHistorySettings, receiveHistoryLineage, applyHistoryEvent };
 }

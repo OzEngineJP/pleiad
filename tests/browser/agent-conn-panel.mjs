@@ -150,10 +150,17 @@ try {
       await toggle(page, id);
       await recheck(page);
       await filled(page, id, `${id}: 開いたまま再確認`);
+      const slots = page.locator(`${card(id)} .conn-slot > [id]`);
+      const panelsBefore = await slots.evaluateAll(nodes => nodes.map(node => node.id));
+      const originalPanels = await page.evaluateHandle(ids => ids.map(id => document.getElementById(id)), panelsBefore);
       await recheck(page);
       await filled(page, id, `${id}: 開いたまま 2 回目の再確認`);
-      const panels = await page.evaluate(() => ['claudeAccountsPanel', 'agentAccountsPanel', 'compatEndpointsPanel'].map(x => document.querySelectorAll(`#${x}`).length));
-      check(panels.every(n => n === 1), `${id}: 管理の面は文書に 1 つずつのまま（作り直さない）`, panels);
+      const samePanels = await slots.evaluateAll((nodes, before) => nodes.length === before.length &&
+        nodes.every((node, index) => node === before[index] && document.querySelectorAll(`#${CSS.escape(node.id)}`).length === 1),
+      originalPanels);
+      await originalPanels.dispose();
+      check(panelsBefore.length === expect[id].length && samePanels,
+        `${id}: 開いている管理の面は再確認後も同じ要素が 1 つずつ`, panelsBefore);
       // 打ちかけのフォームは描き直しても残る（アカウントの追加の名前。フォーカスも）
       // 追加は一覧の下の［＋ 接続先を追加］→ 種類の「公式のアカウント」（互換を持たない OpenCode は種類を挟まない）
       const form = id === 'claude' ? { name: '[data-account^="new"] .mp-name-in' } : { name: '#aaName' };

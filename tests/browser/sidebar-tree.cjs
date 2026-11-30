@@ -101,6 +101,7 @@ async (page, { url = page.url() } = {}) => {
         const p = pending.get(m.id); pending.delete(m.id); m.ok ? p.resolve(m.result) : p.reject(Error(m.error));
       }
     }));
+    await window.__sidebarCmd('runTurn', { prompt: 'echo:sidebar unread', backend: 'fake', mode: 'default', cwd: window.__sidebarHome });
     window.__sidebarAsk = window.__sidebarCmd('runTurn', { prompt: 'ask', backend: 'fake', mode: 'default', cwd: window.__sidebarHome }).catch(e => String(e));
   });
   const waitFor = async (fn) => { for (let i = 0; i < 80; i++) { const result = await page.evaluate(fn); if (result) return result; await page.waitForTimeout(100); } throw Error('waiting state timeout'); };
@@ -115,6 +116,7 @@ async (page, { url = page.url() } = {}) => {
   await page.locator('#notifPanel .nrow', { hasText: '承認を待っています' }).click();
   check(await page.locator('#notifBell .bell-badge .mark').count() === 1, 'opening a waiting notification preserves the bell diamond');
   await page.locator('#notifBell').click();
+  await page.locator('#notifPanel .nrow.unread', { hasText: '会話が完了しました' }).waitFor();
   await page.locator('#notifPanel .nhead .btn').click();
   await waitFor(() => document.querySelector('#notifBell .bell-badge')?.textContent === '◆');
   check(true, 'read all removes the unread count but preserves unresolved waiting');

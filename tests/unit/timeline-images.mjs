@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { renderMarkdown, renderToolCall, applyToolResult, applyToolHints } from "../../web/render.mjs";
+import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { renderMarkdown, applyToolResult, applyToolHints } from "../../web/render.mjs";
 import { backend, threadToMessages } from "../../core/backends/codex.mjs";
 import { rpc } from "../../core/backends/codex-rpc.mjs";
 import { startServer } from "../lib/server.mjs";
@@ -10,7 +11,7 @@ export const name = "timeline-images";
 export const title = "ツール折りたたみ・生成画像・ローカルファイルの回帰";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=";
 
-export default async function(t) {
+export default withReactHistory(async function (t) {
   const md = renderMarkdown("[生成プロンプト](D:/work/my-app/prompts.md)\n\n![Harmonic](D:/work/my-app/logo.png)");
   t.ok("Windows パスのリンクを無効化しない", md.includes('href="/local-file?path=D%3A') && !md.includes("md-link-blocked"));
   t.ok("Windows パスを画像として描く", md.includes('<img class="md-img" src="/local-file?path=D%3A'));
@@ -22,7 +23,7 @@ export default async function(t) {
   applyToolHints(backend.toolHints);
   const card = renderToolCall("commandExecution", {command:"echo private-command"});
   applyToolResult(card, {text:"short output"});
-  t.ok("閉じた見出しは動詞から始まり、中身は開くまで閉じている", card.querySelector(".tc-label").textContent === "実行" && card.querySelector("details").getAttribute("open") === undefined);
+  t.ok("閉じた見出しは動詞から始まり、中身は開くまで閉じている", card.querySelector(".tc-label").textContent === "実行" && !card.querySelector("details").open);
   t.ok("短い入力・出力も折りたたみの中に保存", card.querySelector("details").outerHTML.includes("private-command") && card.querySelector("details").outerHTML.includes("short output"));
   const item = {type:"imageGeneration", id:"image-1",status:"completed",revisedPrompt:"organic",result:png};
   const messages = threadToMessages({turns:[{id:"t", items:[item,item,{type:"agentMessage",id:"a",text:"done"}]}]});
@@ -80,4 +81,4 @@ export default async function(t) {
     await fs.mkdir(path.dirname(upload),{recursive:true}); await fs.copyFile(local,upload);
     t.ok("添付は画像として読める",(await fetch(url(upload),auth)).headers.get('content-type')==='image/png');
   } finally {await server.stop(); await fs.rm(scratch,{recursive:true,force:true});}
-}
+});

@@ -5,11 +5,21 @@ export function frameHash({ area, path }) {
   return PREFIX + [area, ...path].map(encodeURIComponent).join('/');
 }
 
+// アカウントの入口は設定の「Pleiad Plus」1 つにまとめた。古い履歴・ブックマークの住所（#pleiad/account/… と、なくなった項目）は
+// 同じ中身を持つ Pleiad Plus のページへ読み替える。
+const retiredSettings = new Set(['profile', 'local-account', 'billing', 'organization', 'organization-billing', 'operator']);
+
+export function currentFrameRoute({ area, path }) {
+  if (area === 'account') return { area: 'settings', path: path.length === 0 || retiredSettings.has(path[0]) ? ['plus'] : path };
+  if (area === 'settings' && retiredSettings.has(path[0])) return { area, path: ['plus'] };
+  return { area, path };
+}
+
 export function readFrameRoute(hash) {
   if (!hash.startsWith(PREFIX)) return null;
   try {
     const [area, ...path] = hash.slice(PREFIX.length).split('/').map(decodeURIComponent);
-    return frameId.test(area) && path.every(Boolean) ? { area, path } : null;
+    return frameId.test(area) && path.every(Boolean) ? currentFrameRoute({ area, path }) : null;
   } catch {
     return null;
   }

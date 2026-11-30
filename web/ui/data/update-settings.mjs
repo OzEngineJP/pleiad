@@ -1,0 +1,149 @@
+import { createStore } from 'zustand/vanilla';
+import { t } from '../../i18n.mjs';
+
+/** @typedef {{ version?: string, phase: string, enabled?: boolean, store?: boolean, error?: string,
+ * lastChecked?: string, target?: string, progress?: number, autoCheck?: boolean, autoDownload?: boolean,
+ * channel?: string, releases?: object[], notice?: boolean, previousVersion?: string, notes?: string }} State */
+/** @typedef {{ version?: string, releases?: object[] }} ReleaseInfo */
+/** @typedef {{ channel: string, autoCheck: boolean, autoDownload: boolean }} Preferences */
+
+/**
+ * Owns the desktop updater and notices for the lifetime of the window.
+ * @param {{
+ * desktop?: { update?: (action: string, value?: string | Preferences) => Promise<State>, onUpdate?: (listen: (state: State) => void) => (() => void) },
+ * remote?: boolean,
+ * releaseInfoUrl?: URL | string,
+ * open: () => void,
+ * lock: (applying: boolean) => void,
+ * hasUpdate: (available: boolean) => void,
+ * focusSettings: () => void,
+ * presentNotices: (value: import('../conversation-support/UpdateNotices').UpdateNoticesProps) => void,
+ * }} options
+ */
+export function createUpdateSettings({ desktop, remote = false, releaseInfoUrl = './release-info.json', open, lock, hasUpdate, focusSettings, presentNotices }) {
+  const store = createStore(() => ({
+    info: /** @type {ReleaseInfo | null} */ (null),
+    state: /** @type {State | null} */ (null),
+    busy: false, installing: false, failure: '', notesRequest: 0,
+  }));
+  const deferred = new Set();
+  let shownNotice;
+  let pageOpen = false;
+  let disposed = false;
+  let eventVersion = 0;
+  const readFlag = key => { try { return sessionStorage.getItem(key); } catch { return null; } };
+  const writeFlag = (key, value) => { try { sessionStorage.setItem(key, value); } catch {} };
+  const isApplying = () => store.getState().installing || store.getState().state?.phase === 'installing';
+  const noticeKey = state => `${state.target}:${state.phase}`;
+  const onView = () => open();
+  function onNotes() {
+    store.setState(({ notesRequest }) => ({ notesRequest: notesRequest + 1 }));
+    open();
+    void action('dismiss');
+  }
+  function onLater() {
+    const { state } = store.getState();
+    if (!state) return;
+    const key = noticeKey(state);
+    deferred.add(key);
+    writeFlag(`ply-update-deferred:${key}`, 'yes');
+    publish();
+    focusSettings();
+  }
+  function publish() {
+    const { state, installing } = store.getState();
+    if (!state || disposed) return;
+    const { applying, downloading, progressing, progress, stage } = updateProgress(state, installing, t);
+    lock(applying);
+    hasUpdate(['available', 'downloaded'].includes(state.phase));
+    const show = Boolean(state.notice && (shownNotice === state.version || readFlag('ply-update-notice') !== state.version));
+    if (show) { shownNotice = state.version; writeFlag('ply-update-notice', state.version); }
+    const ready = state.phase === 'downloaded';
+    const key = noticeKey(state);
+    const postponed = deferred.has(key) || readFlag(`ply-update-deferred:${key}`) === 'yes';
+    const visible = !pageOpen && state.enabled && Boolean(state.target)
+      && (progressing || (!postponed && (ready || (state.phase === 'available' && !state.autoDownload))));
+    const text = progressing ? `Pleiad ${state.target} · ${stage}`
+      : ready ? t('updates.promptReady', { target: state.target }) : t('updates.promptAvailable', { target: state.target });
+    presentNotices({
+      notice: { visible: show, text: t('updates.updated', { version: state.version }), notesLabel: t('app.update.viewNotes'), dismissLabel: t('app.update.dismiss') },
+      prompt: { visible: Boolean(visible), text, stage: progressing ? stage : t('app.update.progress'),
+        progress: downloading && !applying ? progress : null, progressing, applying,
+        viewLabel: t('app.update.view'), laterLabel: t('app.update.later') },
+      onNotes, onDismiss: () => action('dismiss'), onView, onLater,
+    });
+  }
+  /** @param {State} state */
+  function receive(state) {
+    const old = store.getState().state;
+    store.setState({ state: state.releases === undefined && old ? { ...state, releases: old.releases } : state });
+    publish();
+  }
+  /** @param {string} name @param {string | Preferences} [value] */
+  async function action(name, value) {
+    const { busy, state } = store.getState();
+    if (busy || !desktop?.update || disposed) return;
+    const at = eventVersion;
+    store.setState({ busy: true, failure: '', installing: name === 'install' });
+    publish();
+    try {
+      const next = await desktop.update(name, name === 'install' ? state?.target : value);
+      if (!disposed && at === eventVersion) receive(next);
+    } catch (error) {
+      if (!disposed) store.setState({ failure: String(error.message).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') });
+    } finally {
+      if (!disposed) { store.setState({ busy: false, installing: false }); publish(); }
+    }
+  }
+  const unsubscribe = desktop?.onUpdate?.(state => { eventVersion++; receive(state); });
+  const stopped = new AbortController();
+  const initial = eventVersion;
+  void (async () => {
+    try {
+      const response = await fetch(releaseInfoUrl, { signal: stopped.signal });
+      if (!response.ok) throw new Error(t('updates.notesFailed'));
+      const info = await response.json();
+      if (!disposed) store.setState({ info });
+    } catch (error) {
+      if (!disposed) store.setState({ failure: error.message });
+    }
+    if (disposed || eventVersion !== initial) return;
+    const unavailable = { version: store.getState().info?.version ?? '', phase: 'unavailable', enabled: false };
+    try {
+      const state = desktop?.update ? await desktop.update('status') : unavailable;
+      if (!disposed && eventVersion === initial) receive(state);
+    } catch (error) {
+      if (!disposed && eventVersion === initial) {
+        store.setState(({ failure }) => ({ failure: failure || error.message }));
+        receive(unavailable);
+      }
+    }
+  })();
+  let displayedNotes = 0;
+  return {
+    getSnapshot: store.getState, subscribe: store.subscribe, action,
+    get applying() { return isApplying(); },
+    get remote() { return remote && !desktop?.update; },
+    get desktop() { return Boolean(desktop?.update); },
+    /** @param {boolean} visible */
+    setPageOpen(visible) { if (pageOpen !== visible) { pageOpen = visible; publish(); } },
+    /** @param {number} request */
+    consumeNotesRequest(request) {
+      if (request <= displayedNotes) return false;
+      displayedNotes = request;
+      return true;
+    },
+    dispose() { disposed = true; stopped.abort(); unsubscribe?.(); },
+  };
+}
+
+/** @param {State} state @param {boolean} installing @param {import('../frame/types').Translate} translate */
+export function updateProgress(state, installing, translate) {
+  const applying = installing || state.phase === 'installing';
+  const downloading = state.phase === 'downloading';
+  const progress = typeof state.progress === 'number' && Number.isFinite(state.progress)
+    ? Math.max(0, Math.min(100, Math.round(state.progress))) : null;
+  const stage = applying ? (state.phase === 'installing' ? translate('updates.stage.installing') : translate('updates.stage.saving'))
+    : progress === null ? translate('updates.stage.downloading') : translate('updates.stage.downloadingPercent', { percent: progress });
+  return { applying, downloading, progressing: applying || downloading, progress, stage };
+}

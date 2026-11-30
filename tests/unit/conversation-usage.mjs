@@ -56,6 +56,7 @@ export default async function(t) {
     doc.body = new N('body'); doc.documentElement = { clientWidth: 390 };
     doc.addEventListener = events.addEventListener.bind(events);
     doc.removeEventListener = events.removeEventListener.bind(events);
+    doc.removeEventListener = events.removeEventListener.bind(events);
     doc.createElement = tag => {
       const node = new N(tag);
       if (tag === 'dialog') {
@@ -66,7 +67,8 @@ export default async function(t) {
       return node;
     };
     globalThis.matchMedia = () => ({ matches: true, addEventListener() {} });
-    globalThis.window = { addEventListener: (name, fn) => { if (name === 'pagehide') pagehide.push(fn); } };
+    globalThis.window = { addEventListener: (name, fn) => { if (name === 'pagehide') pagehide.push(fn); },
+      removeEventListener: (name, fn) => { if (name === 'pagehide' && pagehide.includes(fn)) pagehide.splice(pagehide.indexOf(fn), 1); } };
     const chip = new N('button'), pop = new N('div'); pop.hidden = true;
     const callbacks = [];
     const source = { onResult: fn => callbacks.push(fn), onState() {}, state: () => ({}),
@@ -93,7 +95,7 @@ export default async function(t) {
     assert.equal(pop.getAttribute('role'), 'dialog');
     t.ok('スマホの使用量シートは使用枠だけを出し（コンテキストは別のシート）、他のエージェントを畳む。PC用の役割に戻して閉じる', true);
   } finally {
-    pagehide.forEach(stop => stop());
+    [...pagehide].forEach(stop => stop());
     globalThis.document = previous; globalThis.window = previousWindow; globalThis.matchMedia = previousMedia;
   }
 }

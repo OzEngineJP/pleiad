@@ -1,10 +1,11 @@
 import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
-import { useReducer, useEffect, useState } from 'react';
+import { lazy, Suspense, useReducer, useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
+import { t } from '../i18n.mjs';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
@@ -27,7 +28,6 @@ import { ConnectionNotice, type ConnectionNoticeProps } from './conversation-sup
 import { WorkDialog, type WorkDialogLabels } from './conversation-support/WorkDialog';
 import { openMountedDialog } from './components/Dialog';
 import { WorkDetailHead, type WorkDetailHeadProps } from './conversation-support/WorkDetailHead';
-import { WorkCommandDetail } from './conversation-support/WorkCommandDetail';
 import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/UpdateNotices';
 import { mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
@@ -60,14 +60,13 @@ import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
+import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
+import { SolidRailIcon } from './frame/icons';
+import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
-import { t } from '../i18n.mjs';
-import { Button } from './components/Button';
-import { createWorkspaceHttpTransport } from './data/workspace-http';
-import { createPagesArea, createWorkspaceClient } from './workspace-pages';
-import { DatabaseBlock, DatabasePage, DatabaseLinkPicker } from './workspace-pages/database';
+import type { WorkspaceTransport } from './data/workspace-http';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -126,11 +125,7 @@ export function createWorkDetailHeadPresentation(host: HTMLElement) {
   return (props: WorkDetailHeadProps | null) => flushSync(() => root.render(props ? <WorkDetailHead {...props} /> : null));
 }
 
-export function createWorkCommandDetailPresentation(host: HTMLElement, terminal: HTMLElement) {
-  const root = createRoot(host);
-  return (status: string, location: string) =>
-    flushSync(() => root.render(<WorkCommandDetail status={status} location={location} terminal={terminal} />));
-}
+export { mountWorkCommand } from './conversation-support/mountWorkCommand';
 
 export function createNoAgentPresentation(host: HTMLElement, fixed: Pick<NoAgentView, 'renderAgentRows'>) {
   const root = createRoot(host);
@@ -154,6 +149,7 @@ export function openChangeLog(props: Omit<ChangeLogProps, 'onClose'>) {
 }
 
 export { createChannelActions } from './data/channel-actions.mjs';
+export { createConversationDrafts } from './data/conversation-drafts.mjs';
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createNotificationInbox } from './data/notification-inbox.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
@@ -173,7 +169,9 @@ export const createSidebarViewport = (scroll: HTMLElement, store: ReturnType<typ
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
-export { createConversationWrites } from './data/conversation-writes.mjs';
+export { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites } from './data/conversation-writes.mjs';
+export { mountConversationSideTools } from './side-tools/entry';
+export { createRoot };
 export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountCompactionControls(target: HTMLElement) {
@@ -391,32 +389,73 @@ export function registerAppSetting(entry: SettingsEntry) {
   return register('settings', entry);
 }
 
-export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
-  const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
-  const remove = registerAppArea(createPagesArea({ client, translate, notify, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
-  // ページの呼び出しはホストが Plus へ中継する（core/plus/workspace-pages.mjs）。この画面から届くので、レールに出してよい
+export { createSettingsConnection } from './data/settings-connection.mjs';
+export { createInputSettings, createNotificationSettings } from './data/desktop-settings.mjs';
+export { createBrowserSettings } from './data/browser-settings.mjs';
+export { createDeviceSettings } from './data/device-settings.mjs';
+export { createUpdateSettings } from './data/update-settings.mjs';
+export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
+export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
+export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
+
+export function registerDesktopSettings(sources: DesktopSettingsSources) {
+  for (const entry of desktopSettingsEntries(sources, t)) {
+    registerAppSetting(entry);
+    if (entry.id === 'general') sources.device?.general.subscribeAvailability(() => {
+      applicationStore?.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } }));
+    });
+  }
+  // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
+  const store = applicationStore;
+  const plus = sources.plus;
+  if (!store || !plus) return () => {};
+  const actions = { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } };
+  store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
+  return () => store.setState(({ frame }) => frame.accountActions === actions
+    ? { frame: { ...frame, accountActions: undefined } }
+    : { frame });
+}
+
+export function registerWorkspacePages(store: Store, translate: (key: string) => string,
+  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => createWorkspaceDataTransport()) {
+  const loadArea = () => Promise.all([
+    import('./workspace-pages'),
+    import('./workspace-pages/database'),
+    loadTransport(),
+  ]).then(([pages, database, transport]) => {
+    const client = pages.createWorkspaceClient(store, transport);
+    // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
+    return pages.createPagesArea({ client, translate, notify, ...database });
+  });
+  let area: ReturnType<typeof loadArea> | undefined;
+  const load = () => area ??= loadArea();
+  const List = lazy(() => load().then(area => ({ default: area.List })));
+  const Body = lazy(() => load().then(area => ({ default: area.Body })));
+  const remove = registerAppArea({
+    id: 'pages',
+    get label() { return translate('app.frame.pages'); },
+    icon: <SolidRailIcon name="pages" />,
+    providesHeader: true,
+    List: props => <Suspense><List {...props} /></Suspense>,
+    Body: props => <Suspense fallback={<div role="status">{translate('workspacePages.pages.loading')}</div>}>
+      <Body {...props} />
+    </Suspense>,
+  });
+  // ブラウザー版は Plus を直接読む。デスクトップ版は、ホストが Plus へ中継する（core/plus/workspace-pages.mjs）。
+  // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
   store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
   return remove;
 }
-export function registerPlusBrowserSettings(open: (section: 'organization' | 'billing') => Promise<unknown>) {
-  const remove = (['organization', 'billing'] as const).map(section =>
-    registerAppSetting({
-      id: section,
-      group: section === 'organization' ? 'organization' : 'consumption',
-      get label() { return section === 'organization' ? t('app.frame.organization') : t('app.frame.consumption'); },
-      requiresPlus: true,
-      Body() {
-        const [pending, setPending] = useState(false);
-        const [failed, setFailed] = useState(false);
-        return <>
-          <Button disabled={pending} onClick={() => {
-            setPending(true);
-            setFailed(false);
-            void open(section).catch(() => { setFailed(true); setPending(false); });
-          }}>{section === 'organization' ? t('app.frame.openOrganization') : t('app.frame.openBilling')}</Button>
-          {failed && <p role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
-        </>;
-      },
-    }));
-  return () => remove.forEach(unregister => unregister());
+
+/**
+ * Plus が配る画面（ブラウザー版）と、デスクトップ版の両方が、組織・請求の設定を開く関数をここへ渡す。
+ * 設定の項目は増やさず、Pleiad Plus のページの「使用状況と請求・組織」の行が、この関数で開く。
+ */
+export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSections']>) {
+  const store = applicationStore;
+  if (!store) throw new Error('The application frame has not been mounted');
+  store.setState(({ frame }) => ({ frame: { ...frame, plusSections: open } }));
+  return () => store.setState(({ frame }) => frame.plusSections === open
+    ? { frame: { ...frame, plusSections: undefined } }
+    : { frame });
 }

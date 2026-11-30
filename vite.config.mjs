@@ -3,6 +3,7 @@ import { cp, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { copiedToStandalone } from './core/published-web.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
@@ -10,9 +11,13 @@ const browserModules = new Set([
   'chrome-control.mjs', 'file-actions.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
   'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
   'user-message.mjs', 'visualize-frame.mjs',
+  // Plus ホストの通信。ワーカー（new Worker）と実行時の URL（/shell/host-cache.mjs）を持つので束ねず、
+  // 普通のホストが配る web/ のファイルをそのまま読む（client.mjs が読むものと同じ実体）。
+  'plus-host-transport.mjs',
 ]);
 const hostEntries = {
   react: 'web/ui/entry.tsx',
+  'client-conversation': 'web/ui/data/client-conversation.mjs',
   store: 'web/ui/data/ui-store.mjs',
   query: 'web/ui/data/query-engine.mjs',
 };
@@ -36,19 +41,31 @@ export default defineConfig(({ mode }) => {
         if (browserModules.has(relative)) return { id: `/${relative}`, external: true };
       },
       transform(code, id) {
+        // BrandIcon の既定の src（'/brand/pleiad-icon.svg'）と、href に直接書いた形の両方を対象にする
         const mark = 'href="/brand/pleiad-icon.svg#mark"';
-        if (distribution === source || !id.endsWith('.tsx') || !code.includes(mark)) return;
+        const literal = "'/brand/pleiad-icon.svg'";
+        if (distribution === source || !id.endsWith('.tsx') || !(code.includes(mark) || code.includes(literal))) return;
         // In the standalone build, Vite emits the existing SVG under the
         // release prefix. The host serves the original URL in desktop builds.
         const asset = path.relative(path.dirname(id), path.join(source, 'brand/pleiad-icon.svg')).split(path.sep).join('/');
         const url = JSON.stringify(asset + '?no-inline');
-        return code.replaceAll(mark, `href={new URL(${url}, import.meta.url).href + '#mark'}`);
+        const resolved = `new URL(${url}, import.meta.url).href`;
+        return code.replaceAll(mark, `href={${resolved} + '#mark'}`).replaceAll(literal, resolved);
+      },
+      renderChunk(code, chunk) {
+        // 下の output.paths は assets/ の中の chunk（generated/assets/*.mjs）を前提に ../../ と書く。
+        // generated/ の直下に出す入口（store.mjs）は 1 つ浅いので ../ にする。../../ のままだと、
+        // /_app/releases/<id>/ の下で配る Plus の画面では release の外（/_app/releases/i18n.mjs）を読んで 404 になる
+        // （ふつうのホストは URL が根で止まるので、気づかずに動く）
+        if (chunk.fileName.includes('/')) return null;
+        const shared = [...browserModules].map(file => file.replace(/\./g, '\\.')).join('|');
+        return { code: code.replace(new RegExp(`(["'])\\.\\./\\.\\./(${shared})\\1`, 'g'), '$1../$2$1'), map: null };
       },
       async buildStart() {
         if (distribution === source) return;
         for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
           const file = path.join(entry.parentPath, entry.name);
-          if (entry.isFile() && !/^(ui|generated)[\\/]/.test(path.relative(source, file))) this.addWatchFile(file);
+          if (entry.isFile() && copiedToStandalone(path.relative(source, file))) this.addWatchFile(file);
         }
       },
       async writeBundle() {
@@ -74,7 +91,7 @@ export default defineConfig(({ mode }) => {
         if (distribution !== source) {
           await cp(source, distribution, {
             recursive: true,
-            filter: file => !/^(ui|generated)([\\/]|$)/.test(path.relative(source, file)),
+            filter: file => copiedToStandalone(path.relative(source, file)),
           });
           // The desktop server supplies these package files at runtime. A
           // standalone distribution must carry them at the same relative URLs.

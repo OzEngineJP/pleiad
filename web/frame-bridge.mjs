@@ -4,20 +4,28 @@ import { applyDom, onLanguageChange, t } from './i18n.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
 import { adoptOpenSidebar, paintOpenSidebar } from './open-sidebar-mark.mjs';
 import { shortcutLabel } from './keyboard.mjs';
-import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
-import { accountSettings, frameSettings, plusSettings, settingsPages } from './frame-settings.mjs';
+import { currentFrameRoute, frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { readLegacyFrameRoute } from './view-address.mjs';
+import { plusSettingsDestination } from './plus-settings-destination.mjs';
+import { signOutPlus } from './plus-account.mjs';
+import { settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
-const settingsArea = area => area === 'settings' || area === 'account';
+const settingsArea = area => area === 'settings';
 const nativeArea = area => area === 'chats' || area === 'channels';
 const emptyRoute = area => ({ area, path: [] });
 const addressForTab = id => byId(id === 'chats' ? 'faceChats' : 'faceChannels');
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, openPlus }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, beforeSignOut, loadPlusNavigation }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
-  const initial = readFrameRoute(location.hash);
+  const query = new URLSearchParams(location.search);
+  const page = query.get('page');
+  const view = query.get('view');
+  const browserRoute = { area: 'pages', path: page ? [page, ...(view ? [view] : [])] : [] };
+  const fromHash = readFrameRoute(location.hash);
+  const initial = plusBrowser && !fromHash ? browserRoute : fromHash;
   const outlets = {
     rail: byId('appFrameRailMount'), header: byId('appFrameHeaderMount'), list: byId('appFrameListMount'),
     body: byId('appFrameBodyMount'), settingsNav: byId('appFrameSettingsNavMount'),
@@ -29,19 +37,25 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   const update = changes => store.setState(({ frame }) => ({ frame: { ...frame, ...changes } }));
   const listOpen = () => root.classList.contains(narrow.matches ? 'side-open' : 'side-closed') === narrow.matches;
   let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false, changingNative = false;
-  let selectedNative = emptyRoute(lastTab), settingsParent = selectedNative;
+  let selectedNative = emptyRoute(lastTab), settingsParent = plusBrowser ? browserRoute : selectedNative;
+  const nativeRoutes = { chats: selectedNative, channels: emptyRoute('channels') };
+  let routeRevision = 0;
   let counts = {};
   // Plus の状態が最初に届くまでは「ログインしていない」と見分けがつかない。届いてからだけ、ページの画面を閉じる。
   // （ログアウト中は起動のときに状態の知らせが来ない。ログアウトの知らせを受けたあとから閉じられる。左の列は、知らせが来るまでは出さない）
   // 画面からページへ届く道（pagesReady）がまだ無い間は、ログインしていてもページを出さない。
   let plusKnown = false;
   const pagesClosed = () => !frame().pagesReady || (plusKnown && !frame().plus.connected);
+  let plusAccount = null;
+  let pendingPlusNavigation = null;
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
-    if (plusSettings.has(id)) return frame().plus.connected && (id !== 'operator' || frame().plus.operator);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
+    if (entry?.loadBody) return entry.visible !== false && (id !== 'plus' || frame().plus.available);
+    // ブラウザー版の Plus のページは、ログインしていれば出す（旧画面の plusTab は使わない）
+    if (plusBrowser && id === 'plus') return frame().plus.connected;
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
 
@@ -65,7 +79,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     body.classList.toggle('app-area-open', custom);
     body.classList.toggle('frame-custom-area', custom && !nativeArea(route.area));
     body.classList.toggle('frame-list-replaced', Boolean(extension?.List || nativeLists?.[route.area]));
-    body.classList.toggle('frame-settings-replaced', settingsOpen && Boolean(settings.find(entry => entry.id === route.path[0])?.Body));
+    const setting = settings.find(entry => entry.id === route.path[0]);
+    body.classList.toggle('frame-settings-replaced', settingsOpen && Boolean(setting?.Body || setting?.loadBody));
     for (const node of covered) {
       const isChannels = node.id === 'channelsView';
       node.inert = custom || settingsOpen || (nativeTab() === 'channels') !== isChannels;
@@ -82,6 +97,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
 
   function settingsChanged(id) {
     if (changing) return;
+    routeRevision++;
+    getNativeNavigation?.()?.invalidate();
     const current = frame().route;
     if (!id) {
       commit(nativeArea(settingsParent.area) ? selectedNative : settingsParent);
@@ -96,23 +113,38 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
       if (!narrow.matches && !listOpen()) setSidebar(true);
     }
     if (narrow.matches && listOpen()) setSidebar(false);
-    const area = accountSettings.has(id) ? 'account' : 'settings';
-    if (current.area !== area || current.path[0] !== id) commit({ area, path: [id] });
+    if (current.area !== 'settings' || current.path[0] !== id) commit({ area: 'settings', path: [id] });
+  }
+
+  const ownsSettingBody = id => frame().settings.some(entry => entry.id === id && entry.loadBody);
+
+  function syncPlus(plus, learned = false) {
+    const before = frame().plus;
+    const same = plus.available === before.available && plus.connected === before.connected && plus.email === before.email &&
+      plus.operator === before.operator && plus.settings === before.settings;
+    if (same && !learned) return;
+    if (!same) update({ plus });
+    const route = frame().route;
+    // ログインしていないとき、ページは左の列から消す。開いていたページの画面からは、直前の会話・チャンネルへ戻す
+    if (route.area === 'pages' && pagesClosed()) { commit(selectedNative, { replace: true }); return; }
+    if (same) return;
+    if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
+      showSettings({ area: 'settings', path: [visibleSettings('plus') ? 'plus' : 'setup'] });
+    }
   }
 
   function showSettings(route) {
     const settings = getSettings();
-    const id = route.path[0] ?? (route.area === 'account' ? 'local-account' : 'setup');
+    const id = route.path[0] ?? 'setup';
     if (!visibleSettings(id)) return false;
     const row = settingsPages.find(([key]) => key === id);
-    if (!settingsArea(frame().route.area)) settingsParent = frame().route;
-    const wasOpen = settings.isOpen();
+    if (!settingsArea(frame().route.area) && !(plusBrowser && !started && nativeArea(frame().route.area))) settingsParent = frame().route;
+    const lazyBody = ownsSettingBody(id);
     changing = true;
     try {
       if (!settings.open(row ? id : 'setup')) return false;
       if (!row) byId('settingsView').setAttribute('aria-labelledby', `frame-setting-${id}`);
-      if (id === 'plus' && !wasOpen) openPlus();
-      if (restoring && row && !frameSettings.includes(id)) byId(row[1]).click();
+      if (restoring && row && !lazyBody) byId(row[1]).click();
     } finally {
       changing = false;
     }
@@ -122,8 +154,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     return true;
   }
 
-  async function apply(route) {
+  async function apply(requested, target, { replace = false } = {}) {
+    // 古い呼び出しが渡す account の住所は、設定の Pleiad Plus のページへ読み替える
+    const route = requested?.area === 'account' ? currentFrameRoute(requested) : requested;
     if (!route) return false;
+    const revision = ++routeRevision;
+    const navigation = getNativeNavigation?.();
+    if (!nativeArea(route.area)) navigation?.invalidate();
     if (settingsArea(route.area)) return showSettings(route);
     if (!nativeArea(route.area)) {
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
@@ -132,8 +169,21 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
       commit(route);
       return true;
     }
+    // Plus のブラウザーは、会話・Channels に入るときにホストへつなぐ（画面は同じ入口の中で出す）
+    if (plusBrowser) enterHost?.();
     const address = nativeViewForRoute(route);
     if ((route.path.length && !address) || !closeSettings()) return false;
+    if (navigation) {
+      selectedNative = nativeRoutes[route.area] = route;
+      commit(route, { replace });
+      const shown = await navigation.applyRoute(route, target);
+      if (!shown || revision !== routeRevision) return false;
+      if (frameHash(shown) !== frameHash(route)) {
+        selectedNative = nativeRoutes[route.area] = shown;
+        commit(shown, { replace: true });
+      }
+      return true;
+    }
     const native = getNativeView();
     changingNative = true;
     try { native.setTab(route.area); } finally { changingNative = false; }
@@ -143,33 +193,55 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     return true;
   }
 
-  async function restore(route) {
+  let restoreRevision = 0;
+  async function restore(route, options) {
+    const revision = ++restoreRevision;
     restoring = true;
     try {
-      if (!await apply(route)) record(frame().route, true);
+      if (!await apply(route, undefined, options) && revision === restoreRevision) record(frame().route, true);
     } finally {
-      restoring = false;
+      if (revision === restoreRevision) restoring = false;
     }
+  }
+
+  function navigate(route, target) {
+    restoreRevision++;
+    restoring = false;
+    if (!started) {
+      started = true;
+      if (!location.hash) record(frame().route, true);
+    }
+    return apply(route, target);
   }
 
   function noteNative(address) {
     const tab = nativeTab();
-    selectedNative = routeForNativeView(address, tab);
+    selectedNative = nativeRoutes[tab] = routeForNativeView(address, tab);
     if (!changingNative && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {
       commit(selectedNative, { replace: !nativeReady });
     }
   }
 
   update({ narrow: narrow.matches, listOpen: listOpen() });
+  if (plusBrowser) {
+    // ブラウザー版のログアウト。ログインは入口の画面が受け持つので、ここには出さない（デスクトップ版は registerDesktopSettings が登録）
+    let leaving = false;
+    update({
+      accountActions: {
+        signOut() {
+          if (leaving) return;
+          leaving = true;
+          void signOutPlus(plusBrowser, { leave: url => location.assign(url), beforeLogout: beforeSignOut }).catch(error => {
+            leaving = false;
+            console.error(error);
+          });
+        },
+      },
+    });
+  }
   mountAppFrame(byId('appFrameMount'), store, {
-    outlets, translate: t, subscribeLanguage: onLanguageChange, legacyNativeTabs: true, onListChange: setSidebar,
-    onNavigate(route) {
-      if (!started) {
-        started = true;
-        if (!location.hash) record(frame().route, true);
-      }
-      void apply(route).catch(console.error);
-    },
+    outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
+    onNavigate: route => { void navigate(route).catch(console.error); },
     onExternal(url) {
       if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
       else location.assign(url);
@@ -183,26 +255,34 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
 
   for (const area of ['chats', 'channels']) {
     addressForTab(area).addEventListener('click', event => {
+      if (getNativeNavigation?.()) {
+        event.stopImmediatePropagation();
+        if (frame().route.area !== area || area === 'channels') {
+          void navigate(nativeRoutes[area], { tabButton: event.currentTarget }).catch(console.error);
+        }
+        if (!narrow.matches && !listOpen()) setSidebar(true);
+        return;
+      }
       if (nativeTab() === area) {
         if (!closeSettings()) {
           event.stopImmediatePropagation();
           return;
         }
-        noteNative(getNativeView().current());
+        if (getNativeView) noteNative(getNativeView().current());
       }
       if (!narrow.matches && !listOpen()) setSidebar(true);
     }, true);
   }
   byId('railSearch').addEventListener('click', () => {
-    if (closeSettings()) noteNative(getNativeView().current());
+    if (closeSettings() && getNativeView) noteNative(getNativeView().current());
   }, true);
   byId('railRoutines').addEventListener('click', () => {
-    if (closeSettings()) noteNative(getNativeView().current());
+    if (closeSettings() && getNativeView) noteNative(getNativeView().current());
   }, true);
   new MutationObserver(() => {
     if (lastTab === nativeTab()) { paintOutlets(); return; }
     lastTab = nativeTab();
-    if ((nativeReady || nativeArea(frame().route.area)) && closeSettings()) noteNative(getNativeView().current());
+    if (getNativeView && (nativeReady || nativeArea(frame().route.area)) && closeSettings()) noteNative(getNativeView().current());
     else paintOutlets();
   }).observe(tablist, { attributes: true, attributeFilter: ['data-on'] });
   new MutationObserver(records => {
@@ -228,7 +308,15 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   });
 
   return {
-    settingsChanged, noteNative, listOpen,
+    settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
+    async openPlusBrowserSettings(section, kind) {
+      const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
+      const url = await plusSettingsDestination(plusBrowser, section, {
+        origin: location.origin, pageId, viewId, kind,
+        theme: root.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+      });
+      location.assign(url);
+    },
     syncList() {
       const open = listOpen();
       if (frame().listOpen !== open || frame().narrow !== narrow.matches) update({ listOpen: open, narrow: narrow.matches });
@@ -242,30 +330,32 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
       }
     },
     attention(next) { counts = next; },
-    plus(status) {
+    plus(status, settings) {
       const available = Boolean(status && status.available !== false);
       const connected = available && Boolean(status.signedIn);
       const email = connected ? status.account?.email ?? status.email ?? '' : '';
       const operator = connected && (status.account?.operator === true || status.operator === true);
-      const before = frame().plus;
-      const same = available === before.available && connected === before.connected && email === before.email && operator === before.operator;
+      const account = connected ? status.uid ?? email : null;
+      if (account !== plusAccount) pendingPlusNavigation = null;
+      settings ??= account !== null && account === plusAccount ? frame().plus.settings : undefined;
+      plusAccount = account;
+      // 状態が最初に届いたときだけ、同じ値でも「ページを閉じるか」を見直す
       const learned = status != null && !plusKnown;
       if (status != null) plusKnown = true;
-      if (same && !learned) return;
-      if (!same) update({ plus: { available, connected, email, operator } });
-      const route = frame().route;
-      // ログインしていないとき、ページは左の列から消す。開いていたページの画面からは、直前の会話・チャンネルへ戻す
-      if (route.area === 'pages' && pagesClosed()) { commit(selectedNative, { replace: true }); return; }
-      if (same) return;
-      if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
-        showSettings({ area: 'account', path: ['local-account'] });
+      syncPlus({ available, connected, email, operator, settings }, learned);
+      if (connected && loadPlusNavigation && !settings && !pendingPlusNavigation) {
+        const pending = pendingPlusNavigation = loadPlusNavigation();
+        void pending.then(settings => {
+          if (pendingPlusNavigation === pending) syncPlus({ ...frame().plus, settings });
+        }).catch(() => {}).finally(() => {
+          if (pendingPlusNavigation === pending) pendingPlusNavigation = null;
+        });
       }
     },
     startLocal() {
-      if (!initial || nativeArea(initial.area)) return;
+      if (plusBrowser || !initial || nativeArea(initial.area)) return;
       if (settingsArea(initial.area)) {
-        const id = initial.path[0] ?? (initial.area === 'account' ? 'local-account' : 'setup');
-        if (!visibleSettings(id)) return;
+        if (!visibleSettings(initial.path[0] ?? 'setup')) return;
       } else if (initial.area !== 'pages' && !frame().areas.some(area => area.id === initial.area)) return;
       started = true;
       void restore(initial).catch(console.error);
@@ -274,8 +364,82 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
       nativeReady = true;
       if (started) return;
       started = true;
+      if (getNativeNavigation?.()) {
+        if (nativeAlreadyRestored && (!initial || nativeArea(initial.area))) {
+          commit(selectedNative, { replace: true });
+          return;
+        }
+        const route = initial ?? (location.hash ? selectedNative : readLegacyFrameRoute(localStorage));
+        void restore(route, { replace: true }).catch(console.error);
+        return;
+      }
       if (initial && !(nativeAlreadyRestored && nativeArea(initial.area))) void restore(initial).catch(console.error);
       else commit(selectedNative, { replace: true });
     },
   };
+}
+
+export function createFrameTheme({ onChange }) {
+  const THEMES = ["auto", "light", "dark"];
+
+  function applyTheme(mode) {
+    const m = THEMES.includes(mode) ? mode : "auto";
+    if (m === "auto") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = m;
+    try { localStorage.setItem("agent-host-theme", m); } catch { /* 保存できなくても動く */ }
+    paintShellTheme();
+    // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（ADR 0295。browserUnify を返す本体だけ）
+    onChange(m);
+  }
+
+  /**
+   * モバイル版の殻へ、今の配色が暗いかと、画面の上端・下端の地の色を知らせる。殻は状態バー・ナビゲーションバーの下に画面を描かず
+   * （2026-09-24）、バーをこの色で塗り、記号の明暗を合わせる（mobile/android の HostActivity）。古い殻には口が無いので黙って何もしない
+   */
+  let shellThemeSent = "";
+  function paintShellTheme() {
+    const setTheme = window.plyRemote?.setTheme;
+    if (typeof setTheme !== "function") return;
+    const m = document.documentElement.dataset.theme;
+    const dark = m === "dark" || (m !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+    const colors = { top: edgeColor(0), bottom: edgeColor(innerHeight - 1) };
+    const key = JSON.stringify([dark, colors]);
+    if (key === shellThemeSent) return;
+    shellThemeSent = key;
+    try { setTheme(dark, colors); } catch { /* 殻が受けなくても画面は動く */ }
+  }
+
+  /** 画面の横の中ほど、高さ y にある地の色（#rrggbb）。透ける面（幕など）は飛ばして下の面を見る */
+  function edgeColor(y) {
+    for (let node = document.elementFromPoint(innerWidth / 2, y); node; node = node.parentElement) {
+      const c = getComputedStyle(node).backgroundColor.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/);
+      if (c && (c[4] === undefined || Number(c[4]) >= 1)) return `#${c.slice(1, 4).map(n => Number(n).toString(16).padStart(2, "0")).join("")}`;
+    }
+    return "";
+  }
+
+  /** 地の色が変わりうるとき（脇・設定の開閉、幅の変化、動きの終わり）に、次の描画で送り直す。送るのは変わったときだけ */
+  function watchShellTheme() {
+    if (typeof window.plyRemote?.setTheme !== "function") return;
+    let frame = 0;
+    const soon = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paintShellTheme(); }); };
+    const watch = new MutationObserver(soon);
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
+    watch.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    addEventListener("resize", soon);
+    document.addEventListener("transitionend", soon);
+    soon();
+  }
+
+  function savedTheme() {
+    try { return localStorage.getItem('agent-host-theme') ?? 'auto'; } catch { return 'auto'; }
+  }
+
+  function initTheme() {
+    applyTheme(savedTheme());
+    // 自動のときは OS の明暗が変わると面の色も変わる。窓のボタンの地も追いかける
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintShellTheme);
+  }
+
+  return { applyTheme, savedTheme, initTheme, watchShellTheme };
 }

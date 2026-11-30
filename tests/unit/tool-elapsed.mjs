@@ -8,7 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { markRunning, Bundle, secs, clock } from '../../web/tool-bundle.mjs';
-import { renderToolCall } from '../../web/render.mjs';
+import { historyBodies, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { streamMessages } from '../../web/stream-messages.mjs';
 import { localTime, syncServerClock, toolStartedAt } from '../../web/server-clock.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
@@ -23,7 +23,7 @@ const elapsedOf = (card) => card.querySelector('.tc-elapsed')?.textContent ?? ''
 /** 8s・2:05・1:02:05 を秒にする */
 const secondsOf = (text) => (text.endsWith('s') ? Number.parseInt(text, 10) : text.split(':').map(Number).reduce((a, n) => a * 60 + n, 0));
 
-export default async function (t) {
+export default withReactHistory(async function (t) {
   // ---- 画面の時計とサーバーの時計
   {
     syncServerClock(undefined);
@@ -52,39 +52,32 @@ export default async function (t) {
   {
     const card = renderToolCall('Bash', { command: 'sleep 9999' }, { id: 'c1' });
     markRunning(card, Date.now() - 120_000);
-    const res = card.querySelector('.tc-res');
-    res.paint(Date.now());
     t.ok('2 分前に始まったツールの行は、描き直しても 2:00 以上を出す（1 分以上は m:ss）', /^\d+:\d\d$/.test(elapsedOf(card)) && secondsOf(elapsedOf(card)) >= 120, elapsedOf(card));
 
     const long = renderToolCall('Bash', { command: 'npm run build' }, { id: 'c3' });
     markRunning(long, Date.now() - (12 * 3600 + 125) * 1000);
-    long.querySelector('.tc-res').paint(Date.now());
     t.ok('12 時間前に始まったツールの行は h:mm:ss（12:02:05 以上。43325s とは出さない）',
       /^\d+:\d\d:\d\d$/.test(elapsedOf(long)) && secondsOf(elapsedOf(long)) >= 12 * 3600 + 125 && elapsedOf(long).startsWith('12:02:'), elapsedOf(long));
 
     const fresh = renderToolCall('Bash', { command: 'ls' }, { id: 'c2' });
     markRunning(fresh);
-    fresh.querySelector('.tc-res').paint(Date.now());
     t.ok('始まりが分からないときは今から数える（0:00 から）', /^\d+:\d\d$/.test(elapsedOf(fresh)) && secondsOf(elapsedOf(fresh)) < 2, elapsedOf(fresh));
     t.ok('行の経過の形: 1 分未満も m:ss、1 時間以上は h:mm:ss',
       secs(8_000) === '0:08' && secs(59_999) === '0:59' && secs(60_000) === '1:00' && secs(125_000) === '2:05'
       && secs(3_600_000) === '1:00:00' && secs((3600 + 62) * 1000) === '1:01:02' && secs(-5) === '0:00',
       [8_000, 59_999, 60_000, 125_000, 3_600_000, (3600 + 62) * 1000].map(secs).join());
 
-    const bundle = new Bundle({ live: true, since: Date.now() - 125_000 });
+    const bundle = new Bundle({ live: true, projectTool: historyBodies(), since: Date.now() - 125_000 });
     for (const id of ['b1', 'b2']) {
       const c = renderToolCall('Read', { file_path: `D:/x/${id}.txt` }, { id });
       markRunning(c, Date.now() - 125_000);
       bundle.add(c);
     }
-    bundle.head.paint();
     t.ok('まとまりの見出しの経過は、最初のツールの始まりから（2:05 前なら 2:05 以上）', secondsOf(bundle.elEl.textContent) >= 125, bundle.elEl.textContent);
-    const longBundle = new Bundle({ live: true, since: Date.now() - (3600 + 125) * 1000 });
-    longBundle.head.paint();
+    const longBundle = new Bundle({ live: true, projectTool: historyBodies(), since: Date.now() - (3600 + 125) * 1000 });
     t.ok('1 時間を越えたまとまりの見出しは h:mm:ss（1:02:05）', longBundle.elEl.textContent === '1:02:05', longBundle.elEl.textContent);
     t.ok('見出しの形: m:ss、1 時間以上は h:mm:ss', clock(0) === '0:00' && clock(3599) === '59:59' && clock(3600) === '1:00:00' && clock(12 * 3600 + 125) === '12:02:05');
-    const plain = new Bundle({ live: true });
-    plain.head.paint();
+    const plain = new Bundle({ live: true, projectTool: historyBodies() });
     t.ok('起点を渡さないまとまりは今から（0:00）', plain.elEl.textContent === '0:00', plain.elEl.textContent);
   }
 
@@ -106,14 +99,16 @@ export default async function (t) {
     const client = await read('web/client.mjs');
     const liveTurn = await read('web/live-turn.mjs');   // 進行中のターン（ADR 0319 段 6-3）
     const view = await read('web/conversation-view.mjs');   // 出来事を本文へ描く仕事（ADR 0319 段 6-5）
+    const workStatus = await read('web/work-status.mjs');   // 作業の状況（入口の分割で client.mjs から移った）
     const thread = await read('web/channels/thread-tools.mjs');
     const server = await read('core/server.mjs');
     t.ok('tool.start の行と、新しく作るまとまりの見出しに、始まりの時刻を渡す',
       view.includes('const since = toolStartedAt(ev);') && view.includes('markRunning(card, since);')
-      && view.includes('liveBundle(isComputerTool(ev.name) ? "computer" : "tools", since)') && liveTurn.includes('new Bundle({ live: true, kind, since,'));
-    t.ok('ready の now で時計のずれを覚える', client.includes('syncServerClock(m.now);') && /startedAt: SERVER_STARTED_AT,\s*\n(\s*\/\/[^\n]*\n)*\s*now: Date\.now\(\),/.test(server));
+      && view.includes('liveBundle(isComputerTool(ev.name) ? "computer" : "tools", since)') && liveTurn.includes('new Bundle({ live: true, kind, since, projectTool: hooks.projectTool,'));
+    const runtime = await read('web/client-runtime.mjs');
+    t.ok('ready の now で時計のずれを覚える', client.includes('runtime.receiveClock(m);') && runtime.includes('syncServerClock(ready.now);') && /startedAt: SERVER_STARTED_AT,\s*\n(\s*\/\/[^\n]*\n)*\s*now: Date\.now\(\),/.test(server));
     t.ok('最下部の進行中の行は、走っているターンの始まりから数える',
-      client.includes('const turnStartHere = () => localTime((state.work.turns ?? []).find(belongsHere)?.startedAt);')
+      workStatus.includes('const turnStartHere = () => localTime((dependencies.state.work.turns ?? []).find(dependencies.belongsHere)?.startedAt);')
       && (liveTurn.match(/if \(!this\.t0\) this\.t0 = turnStart\(\) \?\? Date\.now\(\);/g) ?? []).length === 2);
     t.ok('スレッドの走っている行も呼び出しの始まりから数える', thread.includes('markRunning(card, toolStartedAt(c))'));
   }
@@ -150,4 +145,4 @@ export default async function (t) {
     await server.stop();
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
-}
+});

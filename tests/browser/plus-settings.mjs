@@ -87,6 +87,13 @@ try {
   await openSettings(page);
   const openPlus = async () => { await page.locator('#plusTab').click(); await page.waitForSelector('#plusPanel:not([hidden])'); };
   await openPlus();
+  /** アイコンの列のいちばん下の丸（アカウントの入口）を押して、メニューを開く。メニューは開いたままにする */
+  const openAccountMenu = async () => {
+    await page.locator('#sideAvatar').click();
+    const menu = page.getByRole('menu', { name: 'アカウント' });
+    await menu.waitFor();
+    return { menu, names: await menu.getByRole('menuitem').allTextContents() };
+  };
 
   // 「ログイン」→ 偽のログインのページ（別タブ）→ 戻って中身が出る、までを通す
   async function signIn() {
@@ -111,14 +118,27 @@ try {
 
   // ---- 1. ログインしていない ----
   {
+    await page.waitForSelector('#plusPanel :text("ログインしていません")');
     const tx = await panelText(page);
     ok('未ログイン: 「ログインしていません」と「ログイン」', tx.includes('ログインしていません') && tx.includes('ログイン'), tx);
     await shots(page, 'signed-out');
+    // アカウントの置き場は、設定の「Pleiad Plus」と、列のいちばん下の丸のメニューだけ（別の「アカウント」「プロフィール」は無い）
+    const { names } = await openAccountMenu();
+    ok('未ログイン: 丸は人のアイコンで、メニューは「Pleiad Plus にログイン」と「設定」', names.join('|') === 'Pleiad Plus にログイン|設定'
+      && await page.locator('#sideAvatar .side-av').count() === 0, names.join('|'));
+    await page.keyboard.press('Escape');
+    await page.getByRole('menu').waitFor({ state: 'detached' });
+    const duplicates = await page.locator('#settingsNav button').filter({ hasText: /^(アカウント|プロフィール)$/ }).count()
+      + await page.locator('#sidePlus, .side-foot, .side-me, #localAccountPanel').count();
+    ok('設定にも画面にも、別の「アカウント」「プロフィール」「リストの下の行」は無い', duplicates === 0, `duplicates=${duplicates}`);
+    ok('設定の Pleiad Plus は 1 つだけ', await page.locator('#settingsNav button', { hasText: 'Pleiad Plus' }).count() === 1);
   }
 
   // ---- 2. ログインの途中 ----
   {
-    await page.locator('#plusPanel button:has-text("ログイン")').first().click();
+    // 列の丸のメニューの「Pleiad Plus にログイン」から始める（設定のボタンと同じ動き）
+    await openAccountMenu();
+    await page.getByRole('menuitem', { name: 'Pleiad Plus にログイン' }).click();
     await page.waitForSelector('#plusPanel :text("ブラウザーでログインしています")');
     ok('ログインの途中: 「やめる」が出る', (await panelText(page)).includes('やめる'));
     await shots(page, 'login-waiting');
@@ -132,6 +152,24 @@ try {
   await signInAs({ ...BASE_ACCOUNT, status: 'free', plan: null, limits: null, usage: null, sync: null });
   ok('free: 課金設定が無い場合は「無料」のみ', (await panelText(page)).includes('無料') && !(await panelText(page)).includes('Pleiad Plus にする'));
   await shots(page, 'free');
+  // 丸のメニュー: メール・設定・ログアウト。「設定」は Pleiad Plus のページを開き、「ログアウト」は設定のボタンと同じ
+  {
+    await page.locator('#generalTab').click();
+    await page.waitForURL(/#pleiad\/settings\/general$/);
+    const { menu, names } = await openAccountMenu();
+    ok('ログイン中: 丸は頭文字で、メニューは「設定」と「ログアウト」',
+      names.join('|') === '設定|ログアウト' && (await page.locator('#sideAvatar .side-av').innerText()) === 'U', names.join('|'));
+    ok('ログイン中: メニューの上にメールが出る', (await menu.innerText()).includes('user@example.com'));
+    await menu.getByRole('menuitem', { name: '設定' }).click();
+    await page.waitForURL(/#pleiad\/settings\/plus$/);
+    await page.waitForSelector('#plusPanel:not([hidden])');
+    ok('「設定」で Pleiad Plus のページが開き、メニューは閉じる', await page.getByRole('menu').count() === 0);
+    await openAccountMenu();
+    await page.getByRole('menuitem', { name: 'ログアウト' }).click();
+    await page.waitForSelector('#plusPanel :text("ログインしていません")');
+    ok('メニューの「ログアウト」で、ログインしていない状態に戻る', await page.locator('#sideAvatar .side-av').count() === 0);
+    await signInAs({ ...BASE_ACCOUNT, status: 'free', plan: null, limits: null, usage: null, sync: null });
+  }
 
   // ---- 4. ログアウト → もとに戻る ----
   await signOut();
@@ -142,6 +180,13 @@ try {
   await page.waitForSelector('#plusPanel :text("今月の利用")');
   ok('plus: 今月の利用と Google の入り方', (await panelText(page)).includes('Google でログイン'), await panelText(page));
   await shots(page, 'plus');
+  {
+    // 1 つのページの中の並び: アカウント → 使用状況と請求・組織 → この PC の接続
+    const tops = await page.evaluate(() => ['plusAccount', 'plusEntries', 'plusThisPc'].map(id => document.getElementById(id)?.getBoundingClientRect().top ?? null));
+    const seen = tops.filter(top => top !== null);
+    ok('Pleiad Plus のページは、アカウント → 使用状況と請求・組織 → この PC の順', tops[0] !== null && tops[2] !== null
+      && seen.every((top, index) => index === 0 || top > seen[index - 1]), JSON.stringify(tops));
+  }
 
   // ---- 6. 上限に達した ----
   await signOut();
@@ -255,6 +300,7 @@ try {
       await openSettings(page2);
       const hidden = await page2.evaluate(() => document.getElementById('plusTab').hidden);
       ok('available === false → メニューに Pleiad Plus は出ない', hidden === true, `hidden=${hidden}`);
+      ok('available === false → 列のいちばん下の丸（アカウントの入口）も出ない', await page2.locator('#sideAvatar').count() === 0);
       await ctx2.close();
     } finally {
       await server2.stop().catch(() => {});

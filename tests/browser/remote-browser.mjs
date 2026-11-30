@@ -190,10 +190,18 @@ try {
     await pc.cmd('authLogin', { backend: 'fake' });
     const { sessionId } = await pc.cmd('newSession', { backend: 'fake', cwd: folder });
     const loader = await listen((req, res) => {
-      if (req.url === LOADER_PATH) return send(res, '<!doctype html><p id="status"></p><iframe id="view" style="width:98%;height:90%"></iframe><script type="module" src="/_pleiad-remote/loader.mjs"></script>');
-      if (req.url === '/_pleiad-remote/loader.mjs') return send(res,
-        `import {startHostLoader} from './browser-loader.mjs'; startHostLoader({shellOrigin:${JSON.stringify(shellOrigin)},view:document.querySelector('#view'),status:document.querySelector('#status')});`, 'text/javascript');
-      if (new URL(req.url, 'http://localhost').pathname === '/') return res.writeHead(403).end();
+      const { pathname } = new URL(req.url, 'http://localhost');
+      if (pathname === LOADER_PATH) return send(res, '<!doctype html><p id="status"></p><iframe id="view" style="width:98%;height:90%"></iframe><script type="module" src="/_pleiad-remote/loader.mjs"></script>');
+      if (pathname === '/_pleiad-remote/loader.mjs') return send(res,
+        `import { startHostLoader } from './browser-loader.mjs';
+const entry = new URL('/', location.origin);
+const sessionId = new URLSearchParams(location.search).get('open');
+if (sessionId) entry.searchParams.set('open', sessionId);
+startHostLoader({
+  shellOrigin: ${JSON.stringify(shellOrigin)}, entry,
+  view: document.querySelector('#view'), status: document.querySelector('#status'),
+});`, 'text/javascript');
+      if (pathname === '/') return res.writeHead(403).end();
       return asset(req, res, hostRoot);
     }, 'localhost');
     allHosts.set(hostId, { name, pc, sessionId, delegatedSession, file, hostId, hostKey, hostOrigin: loader.origin,
@@ -535,10 +543,13 @@ try {
       assert.deepEqual(orgWaiting.cards.map(c => c.id), [orgCard.id, secondOrgCard.id]);
       assert.ok(JSON.stringify(orgWaiting).length < 4000, 'waiting snapshot should contain two bounded previews');
       assert.ok(orgWaiting.cards.every(c => c.lazyInput && c.input === undefined));
-      const cardRow = organization.locator(`.row[data-session="${orgSession}"]`);
-      await cardRow.evaluate(row => row.click());
+      // The embedded view opens a conversation through the shell, which owns the session list.
+      await page.evaluate(sessionId => {
+        window.mounts['desk-org'].attachFrame(document.getElementById('desk-org'), sessionId);
+      }, orgSession);
       const approval = organization.locator(`.mw[data-key="perm:${orgCard.id}"] .card > .card:not(.done)`);
       const approve = approval.locator('.card-actions .btn-primary');
+      await approve.waitFor();
       assert.equal(await approve.isEnabled(), true);
       assert.ok(!(await approval.locator('code').textContent()).includes('END-OF-APPROVAL-INPUT'));
       await approval.locator('.approval-input-load').evaluate(button => button.click());

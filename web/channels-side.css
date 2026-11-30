@@ -16,6 +16,15 @@
 @media (hover:hover){.side-face button:not([aria-selected="true"]):hover{background:var(--surface-hover)}}
 .side-face button[aria-selected="true"]{color:var(--ink-strong)}
 .side-face button:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px;z-index:2}
+/* レールのいちばん下のアカウントの丸（web/ui/frame/AccountMenu.tsx）。押すとメニューが開く。大きさ・hover・焦点は上の札と揃える。
+   設定の歯車との間は .side-face の gap（--sp-2）と同じ */
+.side-account{position:relative;display:grid;place-items:center;width:var(--rail-hit);height:var(--rail-hit);
+  flex:none;margin-top:var(--sp-2);padding:0;border:0;border-radius:var(--r-m);background:transparent;color:var(--ink-weak);cursor:pointer}
+@media (hover:hover){.side-account:hover{background:var(--surface-hover)}}
+.side-account[aria-expanded="true"]{background:var(--surface-hover);color:var(--ink-strong)}
+.side-account:focus-visible{outline:2px solid var(--line-blue);outline-offset:1px;z-index:2}
+/* 丸が無いとき（Plus が使えない）は、検索・ルーティンの足元を歯車の 1 つ分だけ上げる */
+.side-rail:not(:has(.side-account)) .rail-tools{bottom:calc(var(--sp-2) + var(--rail-hit) + var(--sp-2))}
 .frame-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .side-face-ico-wrap{position:relative;display:inline-flex;flex:none}
 .side-face-ico-wrap > .unread-mark{position:absolute;width:11px;height:11px;top:-5px;right:-6px}
@@ -47,10 +56,22 @@
 .side-face-ico.play .sf-dot:nth-of-type(3){animation-delay:calc(var(--dur) * .5)}
 @keyframes side-face-blink{0%,100%{transform:scaleY(1)}45%{transform:scaleY(.1)}}
 @keyframes side-face-wave{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
+/* ページの札も同じ文法の 1 回だけの動き（選ばれた瞬間に始まる。チャット・bot と同じ --dur・--ease-out・60ms ずつの遅れ）。
+   紙らしく、折り返しの角がぱたんと畳んで戻り（まばたきと同じ 0.75 --dur）、文字の 2 行が左から書き込まれる。
+   形は web/ui/frame/icons.tsx の PagesRailIcon（穴を mask にした部品） */
+.side-face-ico .sf-flap,.side-face-ico .sf-line{transform-box:fill-box}
+.side-face-ico .sf-flap{transform-origin:center}
+.side-face-ico .sf-line{transform-origin:left center}
+.side-face button[aria-selected="true"] .side-face-pages .sf-flap{animation:side-face-fold calc(var(--dur) * .75) var(--ease-out)}
+.side-face button[aria-selected="true"] .side-face-pages .sf-line{animation:side-face-write var(--dur) var(--ease-out) both;animation-delay:calc(var(--dur) * .25)}
+.side-face button[aria-selected="true"] .side-face-pages .sf-line:nth-of-type(2){animation-delay:calc(var(--dur) * .5)}
+@keyframes side-face-fold{0%,100%{transform:scale(1)}45%{transform:scale(.2)}}
+@keyframes side-face-write{0%{transform:scaleX(.25)}100%{transform:scaleX(1)}}
 
 @media (prefers-reduced-motion:reduce){
   .side-face-plate{transition:none}
   .side-face-ico.play,.side-face-ico.play *{animation:none!important}
+  .side-face button .side-face-pages :is(.sf-flap,.sf-line){animation:none!important}
 }
 /* bot の面の Bots。1 行は 20px の顔・名前・状態。DM と一時チャットの bot スレッドは下に畳む */
 .bot-face-av{width:20px;height:20px;flex:none;display:inline-grid;place-items:center}

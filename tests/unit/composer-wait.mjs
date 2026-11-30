@@ -1,3 +1,4 @@
+import { createChatAttachments } from '../../web/composer/chat-attachments.mjs';
 // 入力欄の待ち（web/composer-wait.mjs、docs/design-system.md「入力欄の待ち」）。
 //   - 書けない待ち（会話を開く・初めて接続するまで）は readonly + aria-busy。disabled にしない。150ms を越えてから見せる
 //   - 読み込みの失敗で欄を書けるように戻し、欄の上に理由と「もう一度読む」。送信は押せない（理由を title に）
@@ -109,24 +110,29 @@ export default function (t) {
 
   // ---------------------------------------------------------------- 配線（client.mjs・index.html・style.css・辞書）
   const client = read('web/client.mjs');
-  const startNew = client.slice(client.indexOf('async function startNew('), client.indexOf('function branchIsFresh('));
+  const writes = read('web/ui/data/conversation-writes.mjs');
+  const settings = read('web/ui/data/session-settings.mjs');
+  const delivery = read('web/composer/chat-delivery.mjs');
+  const startNew = writes.slice(writes.indexOf('async function startNew('), writes.indexOf('function branchIsFresh('));
   t.ok('新しい会話: 作成後に欄を写しで上書きしない（refresh の間に書いた字が消えていた）', !/draftText/.test(startNew) && !/\$\('prompt'\)\.value = draft/.test(startNew));
   t.ok('新しい会話: select は fresh（欄に触らない）で開き、欄の字をこの会話の下書きにする', /select\(result\.sessionId, \{ fresh: true(, after: listing)? \}\)/.test(startNew) && /saveDraft\(\)/.test(startNew) && /dropBlankDraft\(\)/.test(startNew));
-  t.ok('新しい会話: 別の会話から移ったときだけ欄を空にする', /if \(source\) \{\s*draftRevision = randomId\(\);\s*\$\('prompt'\)\.value = ''/.test(startNew));
-  const select = client.slice(client.indexOf('async function select('), client.indexOf('async function paintSession('));
+  t.ok('新しい会話: 別の会話から移ったときだけ欄を空にする', /if \(source\) \{\s*ports\.draftRevision = randomId\(\);\s*\$\('prompt'\)\.value = ''/.test(startNew));
+  const select = writes.slice(writes.indexOf('async function select('), writes.indexOf('async function paintSession('));
   t.ok('会話を開く: アクセスが確定した会話は下書き入力を解く', /if \(editable\) \{\s*\$\("prompt"\)\.disabled = false;\s*if \(composerWait\.mode !== null\) composerWait\.idle\(\)/.test(select) && /composerWait\.busy\('access'\)/.test(select));
-  t.ok('会話を開く: fresh では下書きを読み直さない', /if \(!fresh\) loadDraft\(\)/.test(select));
+  t.ok('会話を開く: fresh では下書きを読み直さない', /if \(!fresh\) ports\.loadDraft\(\)/.test(select));
   t.ok('読み込みの失敗: 欄を戻して「もう一度読む」（composerWait.failed → select retry）', /composerWait\.failed\(\(\) => select\(id, \{ retry: true \}\),/.test(select));
   t.ok('初めての接続まで「接続しています…」', /composerWait\.busy\("connect"\);/.test(client)
     && /reason.*update-restart/.test(client) && /composerWait\.busy\("connect"\);[\s\S]*?connect\(\);/.test(client));
-  t.ok('作成中の送信は入力欄で待たせず、吹き出しを出して作る（composerWait.queue は無い）', !/composerWait\.queue\(/.test(client) && /creatingSession \?\? startNew\(\)/.test(client));
-  t.ok('設定を保存できなかった会話は送らず、理由の一行へフォーカス（composerWait.hold・point）', /composerWait\.hold\(/.test(client) && /if \(composerWait\.held\) \{ composerWait\.point\(\); return; \}/.test(client));
-  const hold = client.slice(client.indexOf('function syncSettingsHold('), client.indexOf('function paintSettingsNotice('));
+  t.ok('作成中の送信は入力欄で待たせず、吹き出しを出して作る（composerWait.queue は無い）', !/composerWait\.queue\(/.test(delivery) && /ports\.creatingSession \?\? ports\.startNew\(\)/.test(delivery));
+  t.ok('設定を保存できなかった会話は送らず、理由の一行へフォーカス（composerWait.hold・point）', /composerWait\.hold\(/.test(settings) && /if \(ports\.composerWait\.held\) \{ ports\.composerWait\.point\(\); return; \}/.test(delivery));
+  const hold = settings.slice(settings.indexOf('function syncSettingsHold('), settings.indexOf('function paintSettingsNotice('));
   t.ok('「再試行」: また失敗したら出し直した一行の先頭のボタンへ、通ったら入力欄へ（押したボタンが消えて body に落ちていた）',
     /const retry = \(\) => \{\s*drop\(\);/.test(hold) && /Promise\.resolve\(work\)\.then\(\(\) => \{ if \(state.current === id && lost\(\)\) \$\("prompt"\)\.focus\(\); \}, \(\) => \{ if \(state.current === id && lost\(\) && !composerWait\.focusAction\(\)\) \$\("prompt"\)\.focus\(\); \}\)/.test(hold)
       && /onClick: retry/.test(hold));
-  const applyCwd = client.slice(client.indexOf('function applyCwd('), client.indexOf('function applyCwd(') + 800);
-  t.ok('applyCwd は保存の結果（reserveSettings の約束）を返す', /return reserveSettings\(\{ cwd: v \}\);/.test(applyCwd));
+  const saved = Promise.resolve();
+  let patch;
+  const attachments = createChatAttachments({ current: 'chat', reserveSettings: value => { patch = value; return saved; } });
+  t.ok('applyCwd は保存の結果（reserveSettings の約束）を返す', attachments.applyCwd('D:/work') === saved && patch?.cwd === 'D:/work');
   const html = read('web/index.html');
   t.ok('index.html に欄の上の一行と欄の中の待機表示', /id="composerNote"[^>]*role="status"/.test(html) && /id="composerBusy"/.test(html) && /id="composerBusyText"/.test(html));
   const css = read('web/style.css');

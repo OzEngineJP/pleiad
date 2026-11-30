@@ -58,12 +58,10 @@ try {
   const openDrawer = (page, id = 'openSidebar') => page.locator(`#${id}`).click();
   const drawer = (page, open) => page.waitForFunction(value =>
     document.documentElement.classList.contains('side-open') === value && document.querySelector('main').inert === value, open);
-  // 起動のときのログインの状態は、画面の入口が frame.plus(status) を呼ぶまで枠へ届かない（⑥ I の配線）。
-  // それまでは Plus の知らせ（ログイン・ログアウト）が来たときだけ届くので、一度出し入れして届ける
+  // 起動のときにログインしていれば、画面の入口（paintSideFoot → frame.plus(status)）が状態を枠へ届けるので、ページの札が出る
   const plusKnown = async page => {
-    if (server.signedIn) await server.signOut();
-    await server.signIn();
-    await page.waitForFunction(() => document.querySelector('#sidePlusName')?.textContent === 'user@example.com');
+    if (!server.signedIn) await server.signIn();
+    await page.locator('#facePages').waitFor({ state: 'attached' });
   };
   const railIconAppearance = tab => tab.locator('.side-face-ico').evaluate(svg => {
     const { fill, stroke } = getComputedStyle(svg.querySelector('.sf-body'));
@@ -82,7 +80,7 @@ try {
     await page.locator('#facePages').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#facePages').count(), 0);
     assert.deepEqual(await page.locator('#sideFace [role=tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.area)),
-      ['chats', 'channels', 'settings', 'account']);
+      ['chats', 'channels', 'settings']);
     const backToChats = () => page.waitForFunction(() => location.hash.startsWith('#pleiad/chats'));
     await page.evaluate(() => { location.hash = '#pleiad/pages'; });
     await backToChats();
@@ -117,8 +115,19 @@ try {
     const chatTab = page.locator('#faceChats');
     const activeChatIcon = await railIconAppearance(chatTab);
     assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0.24s');
-    for (const selector of ['#sideMark', '#closeSidebar', '#notifBell', '#q', '#filterBtn', '#newSession', '#groups', '#settings', '#sideAvatar', '#logFrame', '#composer', '#attach', '#send']) {
+    for (const selector of ['#sideMark', '#closeSidebar', '#notifBell', '#q', '#filterBtn', '#newSession', '#groups', '#settings', '#logFrame', '#composer', '#attach', '#send']) {
       assert.equal(await page.locator(selector).isVisible(), true, selector);
+    }
+    // アイコンの列とリストの間は、承認済みのモックと同じ余白（検索欄は列の右の端から 4px、行は 8px、見出しの字は 12px）。
+    // 実際の幅と余白を測る。以前は 12px・10px で、列との間が空いて見えた
+    {
+      const left = selector => page.locator(selector).first().evaluate(el => el.getBoundingClientRect().left);
+      const railRight = await page.locator('.side-rail').evaluate(el => el.getBoundingClientRect().right);
+      assert.equal(railRight, 52);
+      assert.equal((await left('.qbox')) - railRight, 4, '検索欄');
+      assert.equal((await left('#newSession')) - railRight, 8, '新しいチャット');
+      assert.equal(await page.locator('#groups').evaluate(el => getComputedStyle(el).paddingLeft), '8px');
+      assert.equal(await page.locator('#sidebar header').evaluate(el => getComputedStyle(el).paddingLeft), '12px');
     }
     await page.locator('#notifBell').click();
     await page.locator('#notifPanel').waitFor({ state: 'visible' });
@@ -138,7 +147,7 @@ try {
     await chatTab.hover();
     const hoveredChatIcon = await railIconAppearance(chatTab);
     assert.notEqual(hoveredChatIcon.backgroundColor, idleChatIcon.backgroundColor);
-    for (const selector of ['#facePages', '#settings', '#sideAvatar']) {
+    for (const selector of ['#facePages', '#settings']) {
       const tab = page.locator(selector);
       assert.deepEqual(await railIconAppearance(tab), idleChatIcon, selector);
       await tab.hover();
@@ -152,6 +161,19 @@ try {
     await page.locator('#facePages').click();
     await page.waitForURL(/#pleiad\/pages$/);
     assert.deepEqual(await railIconAppearance(page.locator('#facePages')), activeChatIcon);
+    // ページのアイコンにも、チャット・ボットと同じ長さ・同じ緩急の動きがある（折り目が折れ、線が書き込まれる）
+    const pagesMotion = await page.evaluate(() => {
+      const svg = document.querySelector('#facePages .side-face-ico');
+      return svg.getAnimations({ subtree: true }).map(a => {
+        const { duration, delay } = a.effect.getTiming();
+        return { name: a.animationName, duration, delay, easing: getComputedStyle(a.effect.target).animationTimingFunction };
+      });
+    });
+    const motionDurations = pagesMotion.map(a => a.duration).sort((a, b) => a - b);
+    assert.deepEqual(motionDurations, [180, 240, 240], JSON.stringify(pagesMotion));
+    assert.deepEqual(pagesMotion.map(a => a.delay).sort((a, b) => a - b), [0, 60, 120], JSON.stringify(pagesMotion));
+    assert.ok(pagesMotion.every(a => /^side-face-/.test(a.name)), JSON.stringify(pagesMotion));
+    assert.equal(new Set(pagesMotion.map(a => a.easing)).size, 1, JSON.stringify(pagesMotion));
     assert.equal(await page.locator('#pagesList').isVisible(), true);
     assert.equal(await page.locator('#groups').isVisible(), false);
     await page.goBack();
@@ -172,13 +194,19 @@ try {
     await page.locator('#settings').click();
     await page.locator('#setupPanel').waitFor();
     assert.deepEqual(await railIconAppearance(page.locator('#settings')), activeChatIcon);
+    {
+      // 設定の一覧も、チャットの一覧と同じ余白（検索欄は列から 4px、行は 8px）
+      const railRight = await page.locator('.side-rail').evaluate(el => el.getBoundingClientRect().right);
+      const left = selector => page.locator(selector).first().evaluate(el => el.getBoundingClientRect().left);
+      assert.equal((await left('.settings-search')) - railRight, 4, '設定の検索欄');
+      assert.equal((await left('#settingsNav button:not([hidden])')) - railRight, 8, '設定の行');
+    }
     for (const id of ['general', 'appearance', 'notify', 'setup', 'apiKeys', 'usage', 'delegation', 'memory', 'input', 'autoCompaction', 'browser', 'computer', 'voice', 'remote', 'plus', 'updates']) {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
     assert.equal(await page.locator('#openContext').isVisible(), true);
-    // Pleiad Plus にログインしているので、課金・組織・プロフィールが出る（運営の画面は運営者だけ）
-    assert.deepEqual(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').evaluateAll(tabs => tabs.map(tab => tab.id).sort()),
-      ['billingTab', 'organizationTab', 'profileTab']);
+    // 課金・組織・プロフィールは設定の「Pleiad Plus」の中にあり、設定の一覧には別の行として出ない
+    assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').count(), 0);
     await page.locator('#settingsSearch').fill('外観');
     assert.equal(await page.locator('#setupTab').isVisible(), false);
     assert.equal(await page.locator('#appearanceTab').isVisible(), true);
@@ -190,11 +218,17 @@ try {
     await page.locator('#setupPanel').waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await selected(page), 'pages');
-    await page.locator('#sideAvatar').click();
-    await page.locator('#localAccountPanel').waitFor();
-    assert.equal(await selected(page), 'account');
-    assert.deepEqual(await railIconAppearance(page.locator('#sideAvatar')), activeChatIcon);
-    await page.locator('#backToChat').click();
+    // アカウントの入口は、列のいちばん下（設定の歯車の下）の丸が 1 つだけ。人型のアイコンの画面も、リストの下の行も無い。
+    // 丸を開いたメニューの中身は plus-settings.mjs で確かめる
+    assert.equal(await page.locator('#sideAvatar').count(), 1);
+    assert.equal(await page.locator('#localAccountPanel, #sidePlus, .side-foot, .side-me').count(), 0);
+    assert.equal(await page.locator('#sideFace [data-area=account]').count(), 0);
+    {
+      const gear = await page.locator('#settings').boundingBox();
+      const avatar = await page.locator('#sideAvatar').boundingBox();
+      assert.ok(avatar.y >= gear.y + gear.height, `avatar ${avatar.y} below gear ${gear.y + gear.height}`);
+      assert.equal(Math.round(avatar.x + avatar.width / 2), Math.round(gear.x + gear.width / 2));
+    }
     await page.locator('#faceChats').click();
     assert.equal(await page.locator('#logFrame').evaluate(el => el.inert), false);
     assert.equal(await page.locator('#composer').evaluate(el => el.inert), false);
@@ -228,7 +262,6 @@ try {
     const badge = page.locator('#remoteBadge');
     const remoteButton = page.locator('#remoteRail');
     const panel = page.locator('#remotePop');
-    const account = page.locator('#sideAvatar');
     const settings = page.locator('#settings');
     await badge.click();
     const panelBounds = await panel.boundingBox();
@@ -240,7 +273,6 @@ try {
     const remoteBounds = await remoteButton.boundingBox();
     const settingsBounds = await settings.boundingBox();
     assert.ok(remoteBounds.y + remoteBounds.height <= settingsBounds.y);
-    assert.ok(settingsBounds.y + settingsBounds.height <= (await account.boundingBox()).y);
     await page.keyboard.press('Escape');
     await settings.click();
     const back = page.locator('#backToChat');
@@ -263,6 +295,10 @@ try {
     assert.ok(bounds.width < 360);
     await page.locator('#facePages').click();
     await page.locator('#pagesList').waitFor();
+    // 動きを減らす設定では、ページのアイコンも動かない（チャット・ボットと同じ）
+    assert.equal(await page.evaluate(() => document.querySelector('#facePages .side-face-ico').getAnimations({ subtree: true }).length), 0);
+    // ページの本体（開くボタンを含む見出し）は遅れて読み込まれる。出てから閉じて、戻る先を確かめる
+    await page.locator('#appAreaOpener').waitFor({ state: 'attached' });
     await drawer(page, true);
     await page.keyboard.press('Escape');
     await drawer(page, false);
@@ -291,11 +327,11 @@ try {
   try {
     await offline.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages`);
     await offline.locator('#pagesList').waitFor({ timeout: 8000 });
-    await offline.locator('#sideAvatar').click({ timeout: 8000 });
-    await offline.locator('#localAccountPanel').waitFor({ timeout: 8000 });
+    await offline.locator('#settings').click({ timeout: 8000 });
+    await offline.locator('#settingsNav').waitFor({ timeout: 8000 });
     await offline.goBack();
     await offline.locator('#pagesList').waitFor({ timeout: 8000 });
-    console.log('OK offline: Pages, local account, browser history');
+    console.log('OK offline: Pages, settings, browser history');
   } finally {
     await offline.close();
   }

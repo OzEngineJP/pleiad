@@ -1,0 +1,78 @@
+import { createVoiceDelivery } from '../voice/delivery.mjs';
+import { setupVoice } from '../voice/index.mjs';
+import { el, randomId } from '../dom.mjs';
+import { t } from '../i18n.mjs';
+import { createChatVoiceSender } from '../voice/chat-send.mjs';
+
+export function createChatVoice(ports) {
+  let voiceDelivery, voiceUi, submitVoiceText;
+
+  const voiceWraps = new WeakMap();
+
+  function initVoiceDelivery() {
+    // 会話の本文の面（web/conversation-view.mjs。ADR 0319 段 6-5）。進行中のターン（live-turn.mjs）と履歴の面（history-pane.mjs）の実例、
+    // 履歴を読む間の出来事の取り置き、筋への行の置き方をこの実例が持つ。今の関数名は、この実例への薄い委任として残す。
+    // 部品は state.current などを直に読まない。主の会話の値は下の hooks で渡す。
+    // 声で送った発言の配送の一行（3 つの言い方。web/voice/delivery.mjs）。入力欄から送った発言の言い方は変えない
+    voiceDelivery = createVoiceDelivery({ cancel: (item) => ports.conversationRequests.messageAction(ports.current, item.id, 'cancel') });
+    return { voiceDelivery };
+  }
+
+  function initVoice() {
+    // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
+    voiceUi = setupVoice({ token: ports.token, invoke: ports.conversationSupport.invoke, openSettings: () => ports.settingsConnection.openSettings('voice'), available: () => ports.runtime.voice === true });
+    return { voiceUi };
+  }
+
+  function mountVoice() {
+    voiceUi.mount({
+      id: 'chat',
+      canStart: () => !ports.retiredHere(),
+      header: document.querySelector('body > main > header.top'), headerBefore: ports.$('todoEntry'),
+      composer: ports.chatComposer.voiceSlot(),
+      main: document.querySelector('body > main'), log: ports.$('log'), overlay: ports.$('logFrame'), replyScope: () => ports.$('log'),
+      tail: {
+        // 本物の行と同じ入れ物（.mw > 筋 + .mw-body。wrap・place が作る）に入れて、同じ列・同じ幅の規則で出す。「止める」の行も同じ列へ（一度だけ包む）
+        place: (node) => ports.place(node.classList.contains('mw') ? node : (voiceWraps.get(node) ?? voiceWraps.set(node, ports.wrap(node)).get(node))), rows: ports.thread,
+        isRow: (node) => node.classList.contains('mw') && Boolean(node.querySelector('.m.user')),   // 会話の列の行は .mw の中に .m.user が入る
+        markHost: (row) => row.querySelector('.m.user > .who > span'),
+        createRow: () => { const m = el('div', 'm user'); m.append(ports.whoLine(t('chat.message.you'), new Date().toISOString(), { actions: false })); const body = el('div', 'body'); m.append(body); return { el: ports.wrap(m), body }; },
+      },
+      target: () => ({ kind: 'chat', sessionId: ports.current && ports.current !== ports.freshSessionId ? ports.current : null }),
+      // 送り先は発言を確定した時の会話（target）。新しい会話の欄（sessionId: null）なら、そのとき会話を作る
+      send: (text, target) => submitVoiceText(text, target ? { sessionId: target.sessionId ?? null, fresh: !target.sessionId } : null),
+      sendTo: (target, text) => submitVoiceText(text, { sessionId: target.sessionId ?? null }),
+      follow: () => { const log = ports.$('log'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight; },
+    });
+  }
+
+  function initVoiceSender() {
+    /**
+     * 通話で確定した発言を会話へ送る（web/voice/index.mjs の slot.send）。入力欄を通さず、sendMessage へ直に渡して会話の行に置く
+     * （状態は声の 3 つの言い方。web/voice/chat-send.mjs・delivery.mjs）。入力欄の書きかけには触れない
+     */
+    submitVoiceText = createChatVoiceSender({
+      operations: ports.conversationRequests, randomId, freshId: () => ports.freshSessionId, delivery: voiceDelivery,
+      currentId: () => ports.current,
+      isDeletedBot: id => ports.sessions.find(s => s.id === id)?.deletedBot,
+      ensureSession: async () => {
+        const id = ports.current ?? await (ports.creatingSession ?? ports.startNew());
+        return ports.current === id ? id : null;
+      },
+      settingsSettled: async (id) => { await ports.settingsWrites.get(id)?.catch(() => {}); await ports.modeWrites.get(id); },
+      // その会話を開いて落ち着いているときだけ、入力欄の今の設定（メインの送信と同じ settings）。開き途中・移った後は添えない
+      captureSettings: (id) => {
+        if (ports.current !== id || ports.busy || ports.loadingSession) return undefined;
+        const settings = ports.captureSendSettings();
+        return typeof settings?.worktreePending === 'boolean' ? settings : undefined;
+      },
+      place: (sessionId, messageId, text) => {
+        if (ports.messageRow(messageId)) return;
+        ports.markDelivery(ports.ensureMessageRow(messageId, text, new Date().toISOString()), 'sending');
+        ports.syncOutboxRows(ports.outboxes.get(sessionId) ?? []);
+      },
+    });
+  }
+
+  return { initVoiceDelivery, initVoice, mountVoice, initVoiceSender };
+}

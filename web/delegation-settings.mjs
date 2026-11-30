@@ -68,7 +68,7 @@ const newId = prefix => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
  * @param agents     候補に足せるエージェント（有効なエージェントの id。() -> string[]）
  * @param openConns  エージェント設定のそのエージェントの接続先の一覧を開く（候補の面の「接続先を管理…」。backend -> void）
  */
-export function setupDelegationSettings({ cmd, routingOperations, createCandidateUsage, page, showMenu, labelOf, modelsOf, modelName, openPage = () => {}, openAccount = () => {}, agents = () => [], openConns = null, workingDirectory = () => '' }) {
+export function setupDelegationSettings({ cmd, request = cmd, routingOperations, createCandidateUsage, page, showMenu, labelOf, modelsOf, modelName, openPage = () => {}, openAccount = () => {}, agents = () => [], openConns = null, workingDirectory = () => '' }) {
   const $ = id => document.getElementById(id);
   const root = $('delegationPanel');
   let data = null, committed = null, message = '', registering = false, keyList = null, confirmingReset = false, refreshing = false;
@@ -118,7 +118,7 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
   const routingLevels = createRoutingLevels({ root, advancedBody, getData: () => data, paintAdvanced, save, showMenu,
     labelOf, modelsOf, modelName, agents, openConns, openAccount, ...routingOperations, createCandidateUsage, workingDirectory, announceOrder, needsRepaint: () => advancedDirty, refreshUsage: async () => {
     try {
-      const latest = await cmd('delegationRouting');
+      const latest = await request('delegationRouting');
       if (data) { data.candidates = latest.candidates; data.endpoints = latest.endpoints; data.warnings = latest.warnings; }
     } catch {}
     paintUsage();
@@ -130,7 +130,7 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
     // まだ何も出せていないときの取り直し（初回・失敗のあと）は、場所取りに戻す
     if (!data) { message = ''; paint(); }
     try {
-      const latest = await cmd('delegationRouting', args);
+      const latest = await request('delegationRouting', args);
       if (serial !== refreshSerial) return;
       committed = latest;
       data = { ...latest, settings: pending.reduce((s, patch) => applyPatch(s, patch, latest.defaults), latest.settings) };
@@ -138,7 +138,7 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
       // 分かっている設定は先に出す（キー一覧・候補の名前・使用量の表示は届き次第足す）
       paint();
       // 選べるキー。取れなくても自動選択の設定は見せる（選ぶ欄だけ使えない）
-      keyList = await apiKeyList(cmd).catch(() => null);
+      keyList = await apiKeyList(request).catch(() => null);
     }
     catch (e) { message = t('routing.settings.loadFailed', { error: e.message }); }
     // 候補の名前は語彙から。まだ読んでいないエージェント・アカウントの分を読んでから描く
@@ -162,7 +162,7 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
     while (pending.length) {
       const next = pending[0];
       try {
-        committed = await cmd('setDelegationRouting', { settings: next });
+        committed = await request('setDelegationRouting', { settings: next });
         message = '';
       } catch (e) {
         message = t('routing.settings.saveFailed', { error: e.message });
@@ -268,7 +268,7 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
     // 仮想のキー「Pleiad Plus」（state: off・AGENT_HOST_PLUS=0 なら行ごと出さない。docs/plus.md「画面の行」）
     if (plusRowVisible(info.plus)) {
       const { row } = plusKeyRow({ info: info.plus, checked: info.via === 'plus',
-        onChoose: () => chooseKey('plus'), onLogin: () => cmd('plusLogin').catch(() => {}) });
+        onChoose: () => chooseKey('plus'), onLogin: () => request('plusLogin').catch(() => {}) });
       rows.push(row);
     }
     // OpenRouter（今の登録の道。選ぶと via: 'key'）
@@ -305,7 +305,7 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
     message = '';
     // 登録欄を開いたまま別の行を選んだときも、畳んでから描き直す（登録中は paintKeys が飛ばされて印が動かない）
     registering = false;
-    try { await cmd('setApiKeyUse', { use: JUDGE_USE, id }); await refresh(); }
+    try { await request('setApiKeyUse', { use: JUDGE_USE, id }); await refresh(); }
     catch (e) { message = t('routing.settings.saveFailed', { error: e.message }); paint(); }
     keys.querySelector(`[data-fk="${id === 'plus' ? 'plus' : `sel:${SERVICE}`}"]`)?.focus({ preventScroll: true });
   }
@@ -313,10 +313,10 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
   async function registerKey(value) {
     message = '';
     try {
-      const { id } = await cmd('setApiKey', { provider: SERVICE, label: '', key: value });
-      await cmd('setApiKeyUse', { use: JUDGE_USE, id });
+      const { id } = await request('setApiKey', { provider: SERVICE, label: '', key: value });
+      await request('setApiKeyUse', { use: JUDGE_USE, id });
       registering = false;
-      await cmd('invoke', { op: 'apiKeys.check', args: { id } }).catch(() => null);
+      await request('invoke', { op: 'apiKeys.check', args: { id } }).catch(() => null);
       await refresh();
     } catch (e) { message = t('routing.settings.saveFailed', { error: e.message }); paint(); }
     keys.querySelector(`[data-fk="sel:${SERVICE}"]`)?.focus({ preventScroll: true });
@@ -535,7 +535,7 @@ export function setupDelegationSettings({ cmd, routingOperations, createCandidat
       if (ev?.change !== 'usage' && ev?.change !== 'endpoints') return refresh();
       const serial = ++refreshSerial;
       try {
-        const latest = await cmd('delegationRouting');
+        const latest = await request('delegationRouting');
         if (serial !== refreshSerial || !data) return;
         data.candidates = latest.candidates;
         data.warnings = latest.warnings;

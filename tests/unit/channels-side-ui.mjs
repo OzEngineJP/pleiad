@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { sideChannels, botState, tabDots, channelNameRows, postRows, showDetail, selectedRow } from '../../web/channels/side-model.mjs';
 import { createSideTabs } from '../../web/channels/side-tabs.mjs';
+import { createThreadIndex } from '../../web/channels/thread-index.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 import { parseTerms } from '../../web/session-find.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
@@ -12,7 +13,34 @@ export const title = '脇の Channels: 並べ方・bot の状態・タブの点�
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
-export default function (t) {
+export default async function (t) {
+  const requests = [];
+  const received = [];
+  let ready = 0;
+  const threadIndex = createThreadIndex({
+    loadThreadIndex() {
+      const request = Promise.withResolvers();
+      requests.push(request);
+      return request.promise;
+    },
+    onIndex: index => received.push(index),
+    onReady: () => ready++,
+  });
+  const oldIndex = threadIndex.refresh();
+  const newIndex = threadIndex.refresh();
+  const latest = [{ id: 'latest' }];
+  requests[1].resolve(latest);
+  await newIndex;
+  requests[0].resolve([{ id: 'old' }]);
+  await oldIndex;
+  t.ok('遅れて届いた索引で新しい一覧を巻き戻さない', threadIndex.loaded && received.length === 1 && received[0] === latest && ready === 1);
+  const pendingIndex = threadIndex.refresh();
+  threadIndex.onEvent({ type: 'channelPost' });
+  threadIndex.dispose();
+  requests[2].resolve([]);
+  await pendingIndex;
+  t.ok('索引の解除で取得済みの応答と次の取得を取り消す', received.length === 1 && await threadIndex.refresh() === undefined && requests.length === 3);
+
   // ---- 並べ方
   const channels = [
     { id: 'c_3', kind: 'channel', name: 'mobile-release', archivedAt: 5 },
@@ -77,7 +105,7 @@ export default function (t) {
   t.ok('読むのは channels.list・bots.list・channels.search、作るのは channels.create（invoke だけ。新しい WS コマンドは足さない）',
     ['channels.list', 'bots.list', 'channels.search', 'channels.create'].every((op) => sidebar.includes(`invoke('${op}'`)) && !/host\.cmd\(/.test(sidebar));
   t.ok('受ける出来事', ['channelsChanged', 'channelPost', 'channelRead', 'channelThread', 'botsChanged'].every((e) => sidebar.includes(`'${e}'`)));
-  t.ok('開くのは channels:show（チャンネル・DM・bot を作る画面）', /new CustomEvent\('channels:show'/.test(sidebar) && /kind: 'bot', id: 'new'/.test(sidebar) && /b\.dmChannelId/.test(sidebar));
+  t.ok('チャンネル・DM・bot の作成は Channels の移動口を使う', /host\.navigate\(detail\)/.test(sidebar) && /kind: 'bot', id: 'new'/.test(sidebar) && /b\.dmChannelId/.test(sidebar));
   t.ok('web/client.mjs・core/server.mjs には依存を足していない', !/client\.mjs|server\.mjs/.test(sidebar + read('web/channels/side-model.mjs')));
   const side = read('web/side.mjs');
   t.ok('脇は置き場所の木だけ。待ち専用の区画は作らない', /buildPlaces\(wanted\)/.test(side) && /buildHomeStatuses/.test(side) && !/bot-waits|last\.order/.test(side));

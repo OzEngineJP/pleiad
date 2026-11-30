@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { text } from '../../pages/bridge.mjs';
 import { connectGit } from '../../pages/git-data.mjs';
 import { Button } from '../components/Button';
-import type { gitPanelViews } from '../side-tools/entry';
+import { createGitPanelViews } from '../side-tools/gitPresentation';
+import type { CreateRoot } from '../side-tools/mountContent';
 import type { FinishRead } from './Media';
 
-export function GitPage({ revision, finish, reread, views }: {
-  revision: number; finish: FinishRead; reread: () => void; views: typeof gitPanelViews;
+export type GitPanelViews = ReturnType<typeof createGitPanelViews>;
+
+export function GitPage({ revision, finish, reread, createRoot, views: suppliedViews }: {
+  revision: number; finish: FinishRead; reread: () => void; createRoot: CreateRoot; views?: GitPanelViews;
 }) {
+  const views = useMemo(() => suppliedViews ?? createGitPanelViews(createRoot), [suppliedViews, createRoot]);
   const body = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const branch = useRef<HTMLDivElement>(null);

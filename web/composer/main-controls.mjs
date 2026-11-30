@@ -1,0 +1,338 @@
+import { composerAccount } from '../agent-accounts.mjs';
+import { browserEmbedded } from '../remote/browser-view.mjs';
+import { t } from '../i18n.mjs';
+import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
+import { weekUsage } from '../header-usage.mjs';
+import { modelDisplayName } from '../composer-labels.mjs';
+
+export function createMainControls(ports) {
+  let controls;
+
+  function chooseModel(v) {
+    ports.switched = null;
+    ports.model = v;
+    controls.paint();
+    adoptEfforts().catch(() => {});
+    ports.chooseSettings({ model: v, rememberModel: true });
+    if (retryRow) {
+      const row = retryRow; retryRow = null;
+      ports.resendFrom(row, false);
+    }
+  }
+
+  let retryRow = null;
+
+  /** 応答が止まって切り替え先も無いとき: モデルの選び直しを開き、選んだら同じ発言をそのモデルで送り直す */
+  function retryWithModel() {
+    const rows = ports.thread.querySelectorAll('.m[data-role="user"]:not(.cmd)');
+    retryRow = rows[rows.length - 1] ?? null;
+    controls.panels.model.show();
+  }
+
+  function pendingChoice(session) {
+    const list = session ? ports.turnSettings.operations(session.id) : null;
+    if (!list?.length || list.some((e) => e.patch.cancel)) return null;
+    const view = ports.draftView(list.map((e) => e.patch));
+    const saved = session.nextSettings?.backend ?? session.backend;
+    return view.backend !== undefined && view.backend !== saved ? { ...view, reset: true } : view;
+  }
+
+  function composerSelection() {
+    const session = ports.sessions.find(s => s.id === ports.current);
+    const pending = ports.current ? pendingChoice(session ?? { id: ports.current }) : null;
+    const draft = !session || ports.justCreated() ? ports.draftView(ports.draft.changes, ports.draft.base) : pending;
+    if (pending?.cwd !== undefined) draft.cwd = pending.cwd;
+    const backend = draft?.backend ?? session?.nextSettings?.backend ?? ports.activeBackendId();
+    const account = composerAccount({ backend, session, draft, prefs: ports.prefs, kind: ports.capsOf(backend).accounts });
+    const endpoint = draft?.endpoint ?? (draft?.reset ? '' : ports.endpointOf(session));
+    const model = draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model) ?? '';
+    return { session, draft, backend, account, endpoint, model, hasAccounts: Boolean(ports.capsOf(backend).accounts) };
+  }
+
+  function selectedBackend() { return composerSelection().backend; }
+
+  /**
+   * アカウントの候補。選んでいたものが消えていれば、その旨の行を残す（黙って別のものに見せない）。
+   * 使えるアカウントの行には、その週の使用量を添える（quota はそのエージェントの使用量。web/header-usage.mjs の weekUsage）
+   */
+  function accountOptions(quota) {
+    const { backend, account, model } = composerSelection();
+    return ports.accountOptionsOf(backend, account, quota, model || ports.models['']?.resolvesTo);
+  }
+
+  const connWarnings = { account: "", endpoint: "" };
+
+  let connWarning = "";
+
+  function paintConnWarning(part, text) {
+    connWarnings[part] = text;
+    const next = ports.endpoint ? connWarnings.endpoint : connWarnings.account;
+    if (connWarning && ports.$("settingsError").textContent === connWarning) ports.$("settingsError").textContent = "";
+    connWarning = next;
+    if (next) ports.$("settingsError").textContent = next;
+  }
+
+  /** 入力欄のアカウントの出し分け。登録が無く、選んでもいない会話には、モデルの面にアカウントの節を出さない */
+  async function syncAccount(s, bid, { value = composerSelection().account, visible = true, current = () => true } = {}) {
+    const supported = Boolean(ports.capsOf(bid).accounts);
+    const list = supported && visible && !browserEmbedded ? await ports.loadAccounts(bid) : [];
+    if (!current()) return;
+    ports.accountShown = visible && supported && (list.length > 0 || Boolean(value));
+    const chosen = list.find((a) => a.id === value);
+    const warning = !ports.accountShown || !value ? "" : !chosen ? t("chat.endpoint.deletedWarning")
+      : !chosen.ready ? t("chat.account.noTokenWarning", { name: chosen.name }) : "";
+    ports.account = value;
+    paintConnWarning("account", warning);
+  }
+
+  /** 入力欄の接続先の出し分け。選べないエージェントでは節を出さない。消えた・確認に失敗した接続先は入力欄の上に一文 */
+  async function syncEndpoint(s, bid, { value: selected = ports.endpointOf(s), visible = Boolean(s), current = () => true } = {}) {
+    const supported = Boolean(ports.capsOf(bid).compatEndpoints);
+    const list = supported && !browserEmbedded ? await ports.compatEndpoints.load().catch(() => []) : [];
+    if (!current()) return;
+    const value = supported ? selected : '';
+    ports.endpointShown = visible && supported;
+    const chosen = list.find((e) => e.id === value);
+    const warning = !value ? "" : !chosen ? t("chat.endpoint.deletedWarning")
+      : chosen.limited ? t('chatgpt.limitTurn')
+      : chosen.ready === false ? t("chat.endpoint.failedWarning", { name: chosen.name }) : "";
+    ports.endpoint = value;
+    paintConnWarning("endpoint", warning);
+  }
+
+  /** 入力欄のモデルの面に渡す接続先の値と口（web/composer-controls.mjs の endpointSection / compatModelSection） */
+  function endpointView(bid) {
+    if (!ports.endpointShown) return null;
+    return ports.endpointViewOf(bid, ports.endpoint);
+  }
+
+  function vocabCwd(s, choice = null) {
+    if (s) return choice?.cwd ?? pendingChoice(s)?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? '';
+    return choice?.cwd ?? (ports.draft.cwd || ports.cwd || '');
+  }
+
+  /** いま入力欄で選んでいるものの、エフォートの段の問い合わせ（モデル・作業場所・接続先まで。表示の鍵と取得の鍵は同じ） */
+  function effortSelection() {
+    const s = ports.sessions.find(x => x.id === ports.current);
+    const choice = composerSelection();
+    return { backend: ports.shownBackend ?? ports.activeBackendId(), account: choice.account, endpoint: choice.endpoint, model: ports.model, cwd: vocabCwd(s, choice.draft) };
+  }
+
+  /**
+   * これから選ぶ値（予約の保存はまだ）のエフォートの段を、裏で取っておく。予約が書けたあとの描き直しは、同じ鍵の取得に相乗りする。
+   * 選び直された後の結果は、鍵が違うので使われない
+   */
+  function warmEfforts(next) {
+    ports.effortsLoader.load({ ...effortSelection(), ...next }).catch(() => {});
+  }
+
+  /** いま選んでいるもののエフォートの段を取り、まだ同じ選択なら描く。モデルを選んだ直後から始め、予約の保存を待たない */
+  async function adoptEfforts() {
+    const selection = effortSelection();
+    if (ports.effortsView.fresh(selection)) return true;
+    if (!await ports.effortsView.adopt(selection, effortSelection, ports.noEfforts())) return false;
+    ports.efforts = ports.effortsView.efforts;
+    ports.effortDisabled = Object.keys(ports.efforts).length <= 1;
+    controls.paint();
+    return true;
+  }
+
+  /**
+   * エージェントを選んだ瞬間に、そのエージェントのモデル・エフォートの取得を始める。会話があるときは、選択の予約を書き終えてから
+   * syncTopbar が描き直すので、取得をそれまで待たせない（同じ鍵の取得は相乗りする）。選び直されたら結果は使われない（鍵が違う）
+   */
+  function warmAgentChoices(backend) {
+    const s = ports.sessions.find(x => x.id === ports.current);
+    const { backend: curBackend, endpoint: curEndpoint } = composerSelection();
+    const draft = s ? ports.drafts.get(s.id) : ports.draft;
+    const sameDraft = draft && (!draft.backend || draft.backend === backend);
+    const account = curBackend === backend && curEndpoint ? '' : composerAccount({
+      backend, session: s, draft: sameDraft ? draft : null, prefs: ports.prefs, kind: ports.capsOf(backend).accounts,
+    });
+    const cwd = vocabCwd(s);
+    ports.loadVocab(backend, account, cwd).then(({ models }) => {
+      if (ports.shownBackend !== backend) return;
+      ports.effortsLoader.load({ backend, account, model: defaultModelOf(models), cwd }).catch(() => {});
+    }).catch(() => {});
+  }
+
+  async function syncTopbar({ list = true } = {}) {
+    const s = ports.sessions.find((x) => x.id === ports.current);
+    ports.setRemoteOrigin(s?.delegation?.remote, ports.modes?.[s?.mode]?.label);
+    if (s?.title && s.title !== "(no title)") ports.rememberTitle(s.id, s.title);
+    const id = ports.current;
+    ports.$("cwdChip").classList.toggle("saving", ports.turnSettings.operations(id)
+      .some(item => item.status === 'saving' && Object.hasOwn(item.patch, 'cwd')));
+    // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
+    // 流している途中に来た一覧の読み直しは書く前の予約を持つことがあり、そのまま見せるとチップが一瞬戻る（chooseSettings）
+    const { draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel } = composerSelection();
+    ports.syncResume();
+    ports.paintContextStrip();
+    ports.syncTitleControls(s);
+
+    // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
+    if (id && !s && !ports.listLoaded.sessions) return;
+    const prefs = (ports.prefs.backends ? ports.prefs.backends[bid] : ports.prefs) ?? {};
+    const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? ports.runtime.homeDir ?? ''
+      : ports.draft.cwd || ports.runtime.homeDir || ports.cwd);
+    const workingDirectory = vocabCwd(s, chosen);
+    const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
+      chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
+      s?.effort, s?.nextSettings?.effort, prefs.mode, prefs.model, ports.capsOf(bid).accounts, ports.capsOf(bid).compatEndpoints,
+      ports.switched?.sessionId === id ? ports.switched?.model : null, document.documentElement.lang]);
+    return ports.sessionStore.updateHeader(key, current => paintComposerHeader({
+      s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list,
+    }));
+  }
+
+  async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list }) {
+    if (bid) ports.shownBackend = bid;
+    ports.account = selectedAccount;
+    // 帯の使用量の札は、この会話（予約があれば次のターン）のエージェントとアカウントの枠を出す
+    ports.headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
+
+    ports.cwd = cwd;
+    controls.paint();
+    ports.refreshGit().catch(() => {});
+
+    // 語彙はエージェントごとに違う。切り替えたら取り直す。互いに待たない問い合わせ（語彙・接続先・アカウント）は一緒に出す
+    const wanted = vocabKey({ backend: bid, account: selectedAccount, endpoint: selectedEndpoint, cwd: workingDirectory });
+    const vocabRequest = ports.loadVocab(bid, selectedEndpoint ? '' : selectedAccount, workingDirectory);
+    const endpointRequest = syncEndpoint(s, bid, { value: selectedEndpoint, visible: Boolean(s), current });
+    const accountRequest = syncAccount(s, bid, { value: selectedAccount, visible: true, current });
+    endpointRequest.catch(() => {}); accountRequest.catch(() => {});
+    const { modes, models } = await vocabRequest;
+    if (!current()) return;
+    ports.modes = modes;
+    ports.models = models;
+    if (s) { ports.mode = s.mode ?? "default"; ports.model = selectedModel; }
+    else { const prefs = (ports.prefs.backends ? ports.prefs.backends[bid] : ports.prefs) ?? {}; ports.mode = prefs.mode ?? "default"; ports.model = chosen.model ?? prefs.model ?? ""; }
+    ports.mode = ports.selectedMode(s, bid, modes, chosen);
+    ports.refreshWorktree().catch(() => {});   // 作業場所・モードが決まったら始める（接続先・エフォート・アカウントの取得を待たない）
+    await endpointRequest;
+    if (!current()) return;
+    // 互換の接続先のモデルは接続先の一覧＋自由入力なので、公式の一覧に無くても戻さない
+    if (!ports.endpoint && !(ports.model in models)) ports.model = defaultModelOf(models);
+    // モデルの一覧が揃ったらすぐ描く（エフォートの段を待たない）。エフォートは取れるまで「読み込み中」
+    ports.vocabKey = wanted;
+    controls.paint();
+    const adopted = await adoptEfforts();
+    if (!current()) return;
+    if (adopted) {
+      ports.effort = chosen?.effort ?? (chosen?.reset ? '' : s?.nextSettings?.effort ?? s?.effort) ?? '';
+      controls.paint();
+    }
+    await accountRequest;
+    if (!current()) return;
+    controls.paint();
+    // 確定したモデルで使用量の札をもう一度絞り直す（先の呼び出し時点ではモデルが未確定のことがある）
+    ports.headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (ports.switched?.sessionId === ports.current ? ports.switched.model : '') || ports.model, models: ports.models });
+    ports.paintSettingsNotice();
+    if (list) ports.renderSessions();
+  }
+
+  function mountControls() {
+    controls = ports.chatComposer.useControls({
+      listFolders: ports.sessionStore.listFolders,
+      get: () => {
+        const bid = ports.shownBackend ?? ports.activeBackendId();
+        // 切り替えた直後は、前のエージェントのモデル・エフォートの一覧を出さない（取れたら syncTopbar が鍵を合わせる）
+        const choice = composerSelection();
+        const wanted = vocabKey({ backend: bid, account: choice.account, endpoint: choice.endpoint,
+          cwd: vocabCwd(choice.session, choice.draft) });
+        const modelsReady = vocabReady(ports.vocabKey, wanted), effortsReady = modelsReady && ports.effortsView.ready(effortSelection());
+        return {
+          cwd: ports.cwd, recent: ports.cwdOptions(),
+          backends: ports.backends, backend: bid,
+          // エージェントの行の右端の週の使用量（取れないものは出さない）
+          backendUsage: (id) => weekUsage(ports.usageSource.get(id)?.quota, ""),
+          // 一覧のほかのエージェントがアカウントを登録しているか（登録していれば棒はアカウントの行だけ。今のエージェントは accounts で決まる）
+          backendHasAccounts: (id) => ports.accountList(id).length > 0,
+          // エージェントが 1 つしか無ければ選ぶ口を出さない
+          backendSwitchable: ports.backends.length > 1,
+          agentView: (id) => { const b = ports.backends.find((x) => x.id === id); return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null; },
+          models: modelsReady ? ports.models : {}, modelsPending: !modelsReady, model: ports.model,
+          // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
+          switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,
+          efforts: effortsReady ? ports.efforts : {}, effortsPending: !effortsReady, effort: ports.effort, effortDisabled: !effortsReady || ports.effortDisabled,
+          accounts: ports.accountShown ? accountOptions(ports.usageSource.get(bid)?.quota) : null, account: ports.account,
+          endpoint: endpointView(bid),
+          modes: modelsReady ? ports.modes : {}, modesPending: !modelsReady, mode: ports.mode,
+          // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から。ADR 0362）。エージェントの名前と「使用量」の口だけ
+          destination: {
+            sent: true, backendLabel: ports.labelOf,
+            // エージェントの一覧の下の「使用量」（使用量の画面を開く）
+            openUsage: () => { void ports.settingsConnection.openSettings('usage'); },
+          },
+          git: ports.repository.git,
+          worktree: ports.repository.worktree,
+          worktreePending: Boolean(ports.sessions.find(s => s.id === ports.current)?.worktreePending),
+          // 別の会話が同じリポジトリに書き込み中なら { who }。チップと面に知らせる
+          worktreeBusy: ports.worktreeBusyPlan(),
+          // 書き込み中の確認の状態（'checking' / 'failed' / 'confirmed'）。確認中・失敗を「書き込みなし」の顔で出さない
+          worktreeCheck: ports.worktreeCheckState(),
+        };
+      },
+      on: {
+        cwd: ports.applyCwd,
+        worktreeSplit: () => ports.startWorktree(),
+        worktreeBack: () => ports.backFromWorktree(),
+        backend: (v) => { ports.shownBackend = v; controls.paint(); warmAgentChoices(v); ports.chooseSettings({ backend: v, model: "" }); },
+        model: (v) => chooseModel(v),
+        // 互換の接続先。'' は公式。モデルは接続先の既定（メイン）に戻る（server も同じ）
+        endpoint: (v) => { ports.endpoint = v; ports.model = ""; ports.effort = ""; controls.paint(); ports.chooseSettings({ endpoint: v }); warmEfforts({ endpoint: v, model: "" }); },
+        // Claude のアカウント。'' は CLI のログイン
+        account: (v) => { ports.account = v; controls.paint(); ports.chooseSettings({ account: v }); warmEfforts({ account: v }); },
+        // 接続先の一覧で CLI のログイン・アカウントを選んだ（互換を選んでいれば公式に戻す。1 回の予約で両方を書く。ADR 0359）
+        conn: ({ endpoint = "", account = "" }) => {
+          const moved = endpoint !== (ports.endpoint ?? "");
+          ports.endpoint = endpoint; ports.account = account;
+          if (moved) { ports.model = ""; ports.effort = ""; }
+          controls.paint();
+          ports.chooseSettings(ports.capsOf(ports.shownBackend ?? ports.activeBackendId()).compatEndpoints ? { endpoint, account } : { account });
+          warmEfforts(moved ? { endpoint, account, model: "" } : { account });
+        },
+        effort: (effort) => { ports.effort = effort; controls.paint(); ports.chooseSettings({ effort, rememberEffort: true }); },
+        mode: (v) => {
+          ports.mode = v;
+          controls.paint();
+          // 新しい会話の欄（まだ会話が無い・作っている間）: 覚える印つきで集め、会話ができたらそこへ流す。
+          // 以前はここで setPref を送り、新しい会話に届かないまま既定のモードだけを書き換えていた
+          if (!ports.current) { ports.chooseSettings({ mode: v, rememberMode: true }); return; }
+          if (ports.justCreated()) ports.noteDraftChange({ mode: v, rememberMode: true });
+          const sessionId = ports.current, backend = ports.activeBackendId();
+          const s = ports.sessions.find(s => s.id === sessionId);
+          if (s?.nextSettings?.backend && s.nextSettings.backend !== backend) {
+            ports.reserveSettings({ mode: v, rememberMode: true });
+            return;
+          }
+          // この会話の次の送信と、同じエージェントで作る会話の既定に使う
+          ports.writeMode(sessionId, v).catch(() => {});
+        },
+        // モデルの面を開いた。候補を裏で取り直し、変わっていたら描き直す
+        openModel: () => {
+          const { backend, account, endpoint } = composerSelection();
+          ports.revalidateVocab(backend, endpoint ? '' : account, vocabCwd(ports.sessions.find(x => x.id === ports.current)));
+          ports.usageSource.load(backend).catch(() => {});
+          // エージェントの一覧で、ほかのエージェントの棒を出すかを決めるのに、そのアカウントの登録も要る（取ってあれば何もしない）
+          const registered = () => ports.backends.map((b) => ports.accountList(b.id).length > 0).join();
+          const before = registered();
+          Promise.all(ports.backends.filter((b) => b.id !== backend && ports.capsOf(b.id).accounts).map((b) => ports.loadAccounts(b.id)))
+            .then(() => { if (registered() !== before && controls.panels.model.open) controls.paint(); }).catch(() => {});
+        },
+      },
+    });
+    // カーソル位置の「/」。候補はコンテキスト画面と同じ探索結果から来る（core の slashSkills）。
+    // 送信・下書きの後片付けからも触るので、入力欄と送信の配線より先に用意する
+    const slashSkills = ports.chatComposer.useSlash({
+      cwd: () => ports.cwd.trim() || ports.draft.cwd || "",
+      canCompact: () => ports.canCompactHere(),
+      compactNote: () => t('compaction.agentManaged', { agent: ports.labelOf(selectedBackend()) }),
+      load: ports.conversationRequests.slashSkills,
+      off: () => ports.shellComposer.active || ports.composerEditor.inCode(),
+    });
+    return { controls, slashSkills };
+  }
+
+  return { chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar, mountControls };
+}
