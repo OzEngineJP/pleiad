@@ -13,7 +13,10 @@ export function createSaveOperation(initial, apply) {
     confirmed: initial, version: null, operations: [],
   }));
   let tail = Promise.resolve();
-  const remove = id => store.setState(state => ({ operations: state.operations.filter(item => item.id !== id) }));
+  const remove = id => store.setState(state => {
+    if (!state.operations.some(item => item.id === id)) return state;
+    return { operations: state.operations.filter(item => item.id !== id) };
+  });
 
   /**
    * @param {T} value
