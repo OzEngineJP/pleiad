@@ -13,7 +13,24 @@ export function createSaveOperation(initial, apply) {
     confirmed: initial, version: null, operations: [],
   }));
   let tail = Promise.resolve();
-  const remove = id => store.setState(state => ({ operations: state.operations.filter(item => item.id !== id) }));
+  const remove = id => store.setState(state => {
+    if (!state.operations.some(item => item.id === id)) return state;
+    return { operations: state.operations.filter(item => item.id !== id) };
+  });
+
+  /** @param {string} id @param {P} patch */
+  function begin(id, patch) {
+    if (store.getState().operations.some(item => item.id === id)) throw new Error('Duplicate operation ID');
+    store.setState(state => ({ operations: [...state.operations, { id, patch, status: 'saving' }] }));
+  }
+
+  /** @param {string} id @param {{ commandRejected?: boolean } | null} error */
+  function reject(id, error) {
+    if (error?.commandRejected) remove(id);
+    else store.setState(state => ({
+      operations: state.operations.map(item => item.id === id ? { ...item, status: 'unknown' } : item),
+    }));
+  }
 
   /**
    * @param {T} value
@@ -29,7 +46,7 @@ export function createSaveOperation(initial, apply) {
   }
 
   return {
-    store, confirm,
+    store, confirm, begin, reject,
     value(state = store.getState()) { return state.operations.reduce((value, item) => apply(value, item.patch), state.confirmed); },
     /**
      * Resolve after a targeted read or notification has established the outcome.
@@ -40,23 +57,21 @@ export function createSaveOperation(initial, apply) {
      * @param {string} id
      * @param {P} patch
      * @param {() => Promise<{ value: T, version: number } | void>} write
+     * @param {{ independent?: boolean }} [options]
      */
-    save(id, patch, write) {
-      if (store.getState().operations.some(item => item.id === id)) throw new Error('Duplicate operation ID');
-      store.setState(state => ({ operations: [...state.operations, { id, patch, status: 'saving' }] }));
-      const result = tail.then(async () => {
+    save(id, patch, write, { independent = false } = {}) {
+      begin(id, patch);
+      const run = async () => {
         try {
           const reply = await write();
           if (reply) confirm(reply.value, reply.version, id);
         } catch (error) {
-          if (error?.commandRejected) remove(id);
-          else store.setState(state => ({
-            operations: state.operations.map(item => item.id === id ? { ...item, status: 'unknown' } : item),
-          }));
+          reject(id, error);
           throw error;
         }
-      });
-      tail = result.catch(() => {});
+      };
+      const result = independent ? run() : tail.then(run);
+      if (!independent) tail = result.catch(() => {});
       return result;
     },
   };

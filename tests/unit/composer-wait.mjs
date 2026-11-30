@@ -126,7 +126,7 @@ export default function (t) {
     /const retry = \(\) => \{\s*drop\(\);/.test(hold) && /Promise\.resolve\(work\)\.then\(\(\) => \{ if \(state.current === id && lost\(\)\) \$\("prompt"\)\.focus\(\); \}, \(\) => \{ if \(state.current === id && lost\(\) && !composerWait\.focusAction\(\)\) \$\("prompt"\)\.focus\(\); \}\)/.test(hold)
       && /onClick: retry/.test(hold));
   const applyCwd = client.slice(client.indexOf('function applyCwd('), client.indexOf('function applyCwd(') + 800);
-  t.ok('applyCwd は保存の結果（reserveSettings の約束）を返す', /return write;/.test(applyCwd));
+  t.ok('applyCwd は保存の結果（reserveSettings の約束）を返す', /return reserveSettings\(\{ cwd: v \}\);/.test(applyCwd));
   const html = read('web/index.html');
   t.ok('index.html に欄の上の一行と欄の中の待機表示', /id="composerNote"[^>]*role="status"/.test(html) && /id="composerBusy"/.test(html) && /id="composerBusyText"/.test(html));
   const css = read('web/style.css');

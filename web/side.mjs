@@ -200,7 +200,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const chCollapsed = prefs.chCollapsed;        // 畳んだ置き場所（"bot:<id>" かチャンネルの id）
   const decided = new Set();                    // 人が開閉を決めた家族。決めるまで、今いる会話の器は開いたまま
   const made = new Set();                       // この画面で作った（まだ誰も付いていない）仮の状態
-  let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), pendingNew: null, threads: [] };
+  let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [] };
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
   let directory = { channels: new Map(), bots: new Map(), stateOf: () => 'idle', botMenu: null };   // id → Channel / Bot。bot の今の状態とメニュー
   let face = 'chats';                           // 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs）
@@ -360,13 +360,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** チャットの面の状態ごとのフォルダー（1 段目）。ドラッグは従来と同じ。 */
   function buildHomeStatuses(wanted, homeRows) {
-    const visible = homeRows.filter((s) => s !== last.pendingNew);
-    if (last.pendingNew) {
-      const top = keyed(el('div', 'rows pending-new-top'), 'pending-new', true);
-      top.setAttribute("role", "none");
-      top.append(row(last.pendingNew, 1));
-      wanted.append(top);
-    }
     const groups = groupOrder(homeRows);
     const visibleGroups = filter.status === undefined ? groups : groups.filter((g) => g === filter.status);
 
@@ -374,7 +367,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     // 親が絞り込みで消えている枝は、入れる一番近い祖先に付く。付ける先が無ければ自分が根（= ただの行）
     const byGroup = new Map();
     inFamily.clear();
-    for (const fam of familiesOf(visible, last.sessions)) {
+    for (const fam of familiesOf(homeRows, last.sessions)) {
       const k = statusKey(fam.root);
       if (!byGroup.has(k)) byGroup.set(k, []);
       byGroup.get(k).push(fam);
@@ -882,11 +875,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /**
    * チャットの面の行（状態の見出しを作る行）。会話と一時チャットのスレッドを新しい順。
-   * 作成中の新しい会話は先頭。match は表示の絞り込み（状態の候補 statusChoices は絞り込まずに同じ行を見る）
+   * match は表示の絞り込み（状態の候補 statusChoices は絞り込まずに同じ行を見る）
    */
   function homeRowsOf(match = () => true) {
-    return [...(last.pendingNew ? [last.pendingNew] : []),
-      ...[...last.sessions.filter((s) => !s.bot && match(s)), ...last.threads.filter((s) => isHomeThread(s) && match(s))].sort(newest)];
+    return [...last.sessions.filter((s) => !s.bot && match(s)), ...last.threads.filter((s) => isHomeThread(s) && match(s))].sort(newest);
   }
 
   function buildPlaces(wanted) {
@@ -2033,7 +2025,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         backendLabels: o.backendLabels ?? null,
         pendingRows: o.pendingRows ?? new Map(),
         pendingStatuses: o.pendingStatuses ?? new Map(),
-        pendingNew: o.pendingNew ?? null,
         // bot のスレッドの行（会話に似た形: id "thread:<チャンネル>:<根>"・thread・bot・title・status・lastModified）
         threads: o.threads ?? [],
         threadsPending: o.threadsPending ?? false,

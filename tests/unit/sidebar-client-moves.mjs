@@ -3,7 +3,8 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { createMoveLanes, settleAll } from '../../web/sidebar-moves.mjs';
-import { overlaySessions, revertFailed, currentRows } from '../../web/pending-sidebar.mjs';
+import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
+import { overlaySessions, currentRows } from '../../web/pending-sidebar.mjs';
 
 export const name = 'sidebar-client-moves';
 export const title = '脇の移動の受け口: 削除は移動の保存の後・元に戻すは生きている行だけ・失敗の札は覆われない行を知らせる';
@@ -26,7 +27,7 @@ export default async function (t) {
   const notes = [], undos = [];
   const state = { sessions: [], drafts: new Map() };
   const context = vm.createContext({
-    state, createMoveLanes, settleAll, overlaySessions, revertFailed, currentRows,
+    state, createMoveLanes, settleAll, overlaySessions, currentRows, createSaveOperation,
     t: (key, params) => (params?.reason ? `${key}: ${params.reason}` : key),
     statusWord: (s) => s || 'none', rowLabel: (s) => s.id, refreshVersion: 0,
     renderSessions: () => {}, refresh: async () => {}, refreshVersionBump: () => {},
@@ -35,17 +36,23 @@ export default async function (t) {
     familiesOf: () => [],
     side: { showUndo: (text, fn, opts) => { if (text) undos.push({ text, fn, opts }); } },   // null は札を消す呼び出し
     sideNote: (text) => notes.push(text),
-    cmd: (command, args = {}) => {
+    transport: { request: (command, args) => context.cmd(command, args) },
+    REFRESH_REPLY_TIMEOUT_MS: 1000, requestAnimationFrame: () => 1,
+    cmd: async (command, args = {}) => {
       calls.push(`${command}:${args.sessionId}${args.status !== undefined ? `=${args.status}` : ''}`);
       const hold = holds.get(`${command}:${args.sessionId}`);
-      return hold ? hold.promise : Promise.resolve({});
+      const value = hold ? await hold.promise : {};
+      if (command === 'setStatus' || command === 'setGrouped') {
+        const patch = command === 'setStatus' ? { status: args.status } : { ungrouped: args.ungrouped };
+        state.sessions = overlaySessions(state.sessions, new Map([[args.sessionId, patch]]));
+      }
+      return value;
     },
   });
   vm.runInContext(moveCode + '\n' + deleteCode, context);
   const run = (js) => vm.runInContext(js, context);
   const reset = () => {
     calls.length = 0; notes.length = 0; undos.length = 0; holds.clear();
-    run('moveLanes.confirm(Infinity)');   // 前の場面で保存済みの表示の上書きを、一覧の取り直しが確かめた後の状態にする
     state.sessions = [{ id: 'a', status: '進行中', ungrouped: false }, { id: 'b', status: '進行中', ungrouped: false }];
   };
   const snap = (id, status = '進行中') => ({ sessionId: id, status, ungrouped: false });
@@ -93,7 +100,7 @@ export default async function (t) {
   const first = run("sidebarChange({ rows: [rows2[0]], patches: new Map([['a', { status: 'X' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: 'X' }), retry: () => {}, coalesceKey: '' })");
   holds.set('setStatus:a', fail);
   const second = run("sidebarChange({ rows: [rows2[0]], patches: new Map([['a', { status: 'Y' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: 'Y' }), retry: () => {}, coalesceKey: '' })");
-  fail.reject(new Error('保存できない'));
+  fail.reject(Object.assign(new Error('保存できない'), { commandRejected: true }));
   holds.set('setStatus:a', tail);
   await first;
   t.ok('全対象が後続に覆われる失敗は札にしない', notes.length === 0 && undos.length === 0, JSON.stringify({ notes, undos }));
@@ -109,7 +116,7 @@ export default async function (t) {
     run: () => settleAll(rows3.map(r => cmd('setStatus', { sessionId: r.id, status: 'G' }))), retry: () => {}, coalesceKey: 'g' })`);
   context.onlyA = [state.sessions[0]];
   const follow = run("sidebarChange({ rows: onlyA, patches: new Map([['a', { status: 'H' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: 'H' }), retry: () => {}, coalesceKey: '' })");
-  failBoth.reject(new Error('一部の保存に失敗'));
+  failBoth.reject(Object.assign(new Error('一部の保存に失敗'), { commandRejected: true }));
   holds.set('setStatus:a', holdA);
   await group;
   t.ok('一部の行だけ後続に覆われる失敗は、覆われない行のために知らせる', notes.length === 1 && notes[0].includes('一部の保存に失敗'), JSON.stringify({ notes, undos }));
@@ -122,7 +129,7 @@ export default async function (t) {
   holds.set('setStatus:a', failOnly);
   context.rows4 = [state.sessions[0]];
   const alone = run("sidebarChange({ rows: rows4, patches: new Map([['a', { status: 'X' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: 'X' }), retry: () => {}, coalesceKey: '' })");
-  failOnly.reject(new Error('保存できない'));
+  failOnly.reject(Object.assign(new Error('保存できない'), { commandRejected: true }));
   await alone;
   t.ok('後続が無い失敗は、再試行つきの札で知らせる', undos.length === 1 && undos[0].opts?.retry === true && typeof undos[0].fn === 'function', JSON.stringify(undos.map((u) => u.text)));
   t.ok('失敗した行は戻る', state.sessions[0].status === '進行中', state.sessions[0].status);
@@ -134,7 +141,7 @@ export default async function (t) {
   context.rows5 = state.sessions;
   const ab = run("sidebarChange({ rows: [rows5[0]], patches: new Map([['a', { status: 'B' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: 'B' }), retry: () => {}, coalesceKey: '' })");
   const bc = run("sidebarChange({ rows: [rows5[0]], patches: new Map([['a', { status: 'C' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: 'C' }), success: 'moved', retry: () => {}, coalesceKey: '' })");
-  g1.reject(new Error('保存できない'));
+  g1.reject(Object.assign(new Error('保存できない'), { commandRejected: true }));
   holds.delete('setStatus:a');
   await Promise.all([ab, bc]);
   const undo = undos.at(-1);
@@ -154,7 +161,7 @@ export default async function (t) {
   context.rowsA = [state.sessions[0]];
   holds.delete('setStatus:b');
   const after = run("sidebarChange({ rows: rowsA, patches: new Map([['a', { status: 'C' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: 'C' }), success: 'moved', retry: () => {}, coalesceKey: '' })");
-  gg.reject(new Error('一部だけ保存できた'));
+  gg.reject(Object.assign(new Error('一部だけ保存できた'), { commandRejected: true }));
   holds.delete('setStatus:a');
   await Promise.all([grp, after]);
   t.ok('グループの一部が保存できた後の成功には、戻し先が確かでないので「元に戻す」を出さない', !undos.some((u) => u.text === 'moved'), JSON.stringify(undos.map((u) => u.text)));

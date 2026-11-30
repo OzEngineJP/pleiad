@@ -12,6 +12,7 @@ export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
+export { createConversationWrites } from './data/conversation-writes.mjs';
 
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
   store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,

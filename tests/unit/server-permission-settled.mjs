@@ -90,8 +90,6 @@ export default async function (t) {
   const nav = read('web/thread-nav.mjs');
   t.ok('画面: スクロールの補正は表示の世代（generation）が変わったらやめる', /const gen = generation\(\)/.test(nav) && /if \(generation\(\) !== gen\) \{ run\.abort\(\); return; \}/.test(nav)
     && /generation: \(\) => bg\.view\?\.key \?\? null/.test(client));
-  t.ok('画面: 会話名の保存は会話 ID ごとに送っている最中の値を持ち、同じ会話の同じ値を二重に送らない',
-    /const titleSending = new Map\(\)/.test(client) && /titleSending\.get\(sessionId\) === v\) return/.test(client));
   for (const lng of ['ja', 'en']) {
     const ui = JSON.parse(read(`web/locales/${lng}/ui.json`));
     t.ok(`辞書（${lng}）: 別の場所で処理された`, typeof ui.chat?.approval?.elsewhere === 'string' && ui.chat.approval.elsewhere.length > 0);

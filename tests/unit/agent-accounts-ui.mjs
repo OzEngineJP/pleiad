@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 
 export const name = 'agent-accounts-ui';
 export const title = 'Account UI keeps login attempts, views and cache generations separate across delayed responses';
@@ -235,7 +236,7 @@ export default async function test(t) {
       const sessionStore = createSessionStore({ cmd: effortCmd });
       const sandbox = vm.createContext({ state, composerAccount, sessionStore, browserEmbedded: false, bootHold: null, document: globalThis.document,
         vocabKey, vocabReady, defaultModelOf, effortsLoader, effortsView, noEfforts: () => ({ '': {} }),
-        justCreated: () => false, activeBackendId: () => 'codex',
+        justCreated: () => false, activeBackendId: () => 'codex', turnSettings: createSessionSettings({}),
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),
         $: id => { if (!nodes.has(id)) { const node = new Node('div'); node.id = id; } return $(id); },
         t: tr, setRemoteOrigin() {}, rememberTitle() {}, syncTitleControls() {}, controls: { paint() {} },
@@ -246,7 +247,7 @@ export default async function test(t) {
         loadAccounts: backend => { const response = deferred(); accountReads.push({ backend, ...response }); return response.promise; },
         compatEndpoints: { load: async () => [] }, connWarnings: { account: '', endpoint: '' }, connWarning: '',
       });
-      vm.runInContext(['draftView', 'endpointOf', 'composerSelection', 'paintConnWarning', 'syncEndpoint', 'syncAccount', 'vocabCwd', 'effortSelection', 'adoptEfforts', 'syncTopbar', 'paintComposerHeader'].map(functionSource).join('\n'), sandbox);
+      vm.runInContext(['draftView', 'endpointOf', 'pendingChoice', 'composerSelection', 'paintConnWarning', 'syncEndpoint', 'syncAccount', 'vocabCwd', 'effortSelection', 'adoptEfforts', 'syncTopbar', 'paintComposerHeader'].map(functionSource).join('\n'), sandbox);
       const old = sandbox.syncTopbar(); await tick();
       assert.equal(accountReads.length, 1);
       state.prefs.backends.codex.account = 'default-B';
