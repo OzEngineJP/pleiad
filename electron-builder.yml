@@ -27,6 +27,8 @@ files:
   # pleiad CLI（bin/pleiad.mjs）と起動口（pleiad.cmd・pleiad）。Ply の内蔵 Node で走らせる（ADR 0090）
   - bin/**
   - web/**
+  - "!web/ui/**"
+  - "!web/generated/.vite/**"
   - skills/visualize/**
   - package.json
   - "!node_modules/agent-browser/bin/**"

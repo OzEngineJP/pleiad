@@ -37,10 +37,10 @@ export const LOCALES_DIR = path.join(ROOT, 'web', 'locales');
 
 /* 検査する範囲。拡張子で読み方が決まる */
 const SCAN_DIRS = ['web', 'core', 'desktop', 'bin'];
-const JS_EXT = new Set(['.mjs', '.js', '.cjs']);
+const JS_EXT = new Set(['.mjs', '.js', '.cjs', '.ts', '.tsx']);
 const EXT = new Set([...JS_EXT, '.html', '.css']);
 /* 日本語を数えない場所（理由は冒頭） */
-const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/backends\/fake\.mjs$/, /^web\/locales\//];
+const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/backends\/fake\.mjs$/, /^web\/(generated|locales)\//];
 /* 名前空間を書かないキーの既定 */
 const DEFAULT_NS = [[/^web\/pages\//, 'pages'], [/^web\//, 'ui'], [/^core\//, 'server'], [/^desktop\//, 'desktop'], [/^bin\//, 'agent']];
 

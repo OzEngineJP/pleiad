@@ -2,7 +2,7 @@ import '../tests/lib/test-env.mjs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { startServer, ROOT } from '../tests/lib/server.mjs';
@@ -67,6 +67,9 @@ export async function smoke(root) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [directory = 'dist-desktop'] = process.argv.slice(2);
+  if (directory === '--source') {
+    execFileSync(process.execPath, [path.join(ROOT, 'node_modules/vite/bin/vite.js'), 'build'], { cwd: ROOT, stdio: 'inherit' });
+  }
   const roots = directory === '--source' ? [ROOT] : await packagedRoots(path.resolve(directory));
   for (const root of roots) await smoke(root);
 }
