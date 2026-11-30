@@ -1,3 +1,4 @@
+import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 // 設定 › 委譲「委譲先の自動選択に使うキー」（web/delegation-settings.mjs）:
 // その場の登録欄を開いたまま別の行（Pleiad Plus）を選ぶと、登録欄を畳んで描き直すので印が動く。
@@ -39,7 +40,7 @@ export default async function (t) {
   document.createTextNode = text => { const node = new N('span'); node.textContent = text; return node; };
   N.prototype.focus = function () { if (!this.disabled) document.activeElement = this; };
   try {
-    const ui = setupDelegationSettings({ cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu() {}, labelOf: id => id, logo: () => el('span'),
+    const ui = setupDelegationSettings({ createCandidateUsage, cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu() {}, labelOf: id => id, logo: () => el('span'),
       modelsOf: async () => ({}), modelName: (_b, m) => m });
     await ui.refresh();
     const row = name => root.querySelectorAll('.rm-opt').find(r => r.textContent.includes(name));

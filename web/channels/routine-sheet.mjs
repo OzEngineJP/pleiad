@@ -132,49 +132,31 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const vocab = new Map();                         // backend → modes
 
   // ---- DOM
-  const surface = host.openRoutineDialog(t('channels:routines.title'), () => {
+  const surface = host.openRoutineDialog({
+    title: t('channels:routines.title'), cancel: t('channels:routines.cancel'),
+    save: isNew ? t('channels:routines.create') : t('channels:routines.save'), tryRun: t('channels:routines.try.button'),
+    name: t('channels:routines.name.label'), namePlaceholder: t('channels:routines.name.placeholder'),
+    state: t('channels:routines.state.label'), trigger: t('channels:routines.when.label'),
+    who: t('channels:routines.who.label'), prompt: t('channels:routines.prompt.label'),
+    promptPlaceholder: t('channels:routines.prompt.placeholder'), mode: t('channels:routines.mode.label'),
+    timeout: t('channels:routines.timeout.label'),
+  }, isNew, CLOCK, CLOSE, () => {
     const picker = pops.find(p => p.open);
     if (picker) picker.hide();
     else closeSheet();
   });
-  const dlg = surface.dialog;
-  const form = el('form', 'rs-form');
-  form.noValidate = true;
-  form.method = 'dialog';
-
-  const head = el('h3', 'rs-title');
-  head.id = 'rsTitle';
-  const closeX = el('button', 'btn btn-icon rs-x');
-  closeX.type = 'button';
-  closeX.title = t('channels:routines.cancel');
-  closeX.setAttribute('aria-label', t('channels:routines.cancel'));
-  closeX.append(GLYPH(CLOSE));
-  head.append(GLYPH(CLOCK), t('channels:routines.title'), el('span', 'rs-sp'), closeX);
-
-  const fld = (key, label, ...nodes) => {
-    const f = el('div', 'fld');
-    f.dataset.fld = key;
-    const k = el('span', 'k', label);
-    const v = el('div', 'v');
-    v.append(...nodes);
-    const fe = el('span', 'fe');
-    fe.setAttribute('role', 'alert');
-    fe.hidden = true;
-    v.append(fe);
-    f.append(k, v);
-    return { f, v, fe };
+  const { dialog: dlg, form } = surface;
+  const find = selector => form.querySelector(selector);
+  const fld = (key, ...nodes) => {
+    const f = find(`[data-fld="${key}"]`);
+    const fe = f.querySelector('.fe');
+    fe.before(...nodes);
+    return { f, fe };
   };
 
   // 名前
-  const nameIn = el('input', 'fin');
-  nameIn.id = 'rsName';
-  nameIn.type = 'text';
-  nameIn.maxLength = 80;
-  nameIn.autocomplete = 'off';
-  nameIn.spellcheck = false;
-  nameIn.placeholder = t('channels:routines.name.placeholder');
-  nameIn.setAttribute('aria-label', t('channels:routines.name.label'));
-  const fName = fld('name', t('channels:routines.name.label'), nameIn);
+  const nameIn = find('#rsName');
+  const fName = fld('name');
 
   // 状態（保存済みだけ）と前回
   const stateSeg = el('div', 'seg');
@@ -192,8 +174,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   openChannelBtn.textContent = t('channels:routines.openChannel');
   const stateRow = el('div', 'row2');
   stateRow.append(stateSeg, lastLine, openChannelBtn);
-  const fState = fld('state', t('channels:routines.state.label'), stateRow);
-  fState.f.hidden = isNew;
+  const fState = fld('state', stateRow);
 
   // いつ
   const kindSeg = el('div', 'seg rs-kinds');
@@ -207,7 +188,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     kindSeg.append(b);
   }
   const whenBody = el('div', 'rs-when');
-  const fWhen = fld('trigger', t('channels:routines.when.label'), kindSeg, whenBody);
+  const fWhen = fld('trigger', kindSeg, whenBody);
 
   // 誰が・どこで
   const botChip = chipButton('rsBotChip');
@@ -217,61 +198,33 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   if (t('channels:routines.who.de')) whoRow.append(el('span', 'weak', t('channels:routines.who.de')));   // 言語によっては後ろの語が要らない
   const botNote = el('p', 'nt');
   botNote.hidden = true;
-  const fWho = fld('who', t('channels:routines.who.label'), whoRow, botNote);
+  const fWho = fld('who', whoRow, botNote);
 
   // 何を
-  const promptIn = el('textarea', 'fta');
-  promptIn.id = 'rsPrompt';
-  promptIn.rows = 3;
-  promptIn.maxLength = 6000;
-  promptIn.spellcheck = false;
-  promptIn.placeholder = t('channels:routines.prompt.placeholder');
-  promptIn.setAttribute('aria-label', t('channels:routines.prompt.label'));
-  const fPrompt = fld('prompt', t('channels:routines.prompt.label'), promptIn);
+  const promptIn = find('#rsPrompt');
+  const fPrompt = fld('prompt');
 
   // 承認モード
   const modeChip = chipButton('rsModeChip');
   const modeRow = el('div', 'row2');
   modeRow.append(modeChip.btn);
   const modeNote = el('p', 'nt');
-  const fMode = fld('mode', t('channels:routines.mode.label'), modeRow, modeNote);
+  fld('mode', modeRow, modeNote);
 
   // 承認待ちで
   const timeoutChip = chipButton('rsTimeoutChip');
   const timeoutRow = el('div', 'row2');
   timeoutRow.append(el('span', null, t('channels:routines.timeout.before')), timeoutChip.btn, el('span', null, t('channels:routines.timeout.after')));
-  const fTimeout = fld('timeout', t('channels:routines.timeout.label'), timeoutRow);
+  fld('timeout', timeoutRow);
 
   // 足
-  const err = el('p', 'rs-err');
-  err.setAttribute('role', 'alert');
-  err.hidden = true;
-  const res = el('span', 'res');
-  res.id = 'rsTry';
-  res.setAttribute('role', 'status');
-  const delBtn = el('button', 'btn btn-quiet rs-delete');
-  delBtn.type = 'button';
-  delBtn.id = 'rsDelete';
-  delBtn.hidden = isNew;
-  const tryBtn = el('button', 'btn btn-quiet');
-  tryBtn.type = 'button';
-  tryBtn.id = 'rsTryBtn';
-  tryBtn.textContent = t('channels:routines.try.button');
-  const cancelBtn = el('button', 'btn');
-  cancelBtn.type = 'button';
-  cancelBtn.id = 'rsCancel';
-  cancelBtn.textContent = t('channels:routines.cancel');
-  const saveBtn = el('button', 'btn btn-primary');
-  saveBtn.type = 'submit';
-  saveBtn.id = 'rsSave';
-  saveBtn.textContent = isNew ? t('channels:routines.create') : t('channels:routines.save');
-  const foot = el('div', 'sheet-foot');
-  foot.append(delBtn, res, tryBtn, cancelBtn, saveBtn);
-
-  const body = el('div', 'rs-body');
-  body.append(fName.f, fState.f, fWhen.f, fWho.f, fPrompt.f, fMode.f, fTimeout.f, err);
-  form.append(head, body, foot);
-  surface.formSlot.append(form);
+  const err = find('.rs-err');
+  const closeX = find('.rs-x');
+  const res = find('#rsTry');
+  const delBtn = find('#rsDelete');
+  const tryBtn = find('#rsTryBtn');
+  const cancelBtn = find('#rsCancel');
+  const saveBtn = find('#rsSave');
 
   // ---- 選べる面（入力欄の .cpop と同じ。チップの下に出す）
   const pops = [];

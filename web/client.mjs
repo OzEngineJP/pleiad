@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createBotOnboarding, createChannelComposer, createChannelPosts, createConversationTitleSaves, createMessageOverlays, openRoutineDialog } from './generated/react.mjs';
+import { createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createConversationTitleSaves, createMessageOverlays, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -9052,7 +9052,7 @@ const viewAddress = createViewAddress({ storage: localStorage, history, location
     channelsUi.setTab('chats', { quiet: true });
     await openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null);
   },
-  openChannels: (detail, postId) => detail.id === 'home' ? channelsUi.setTab('chats', { quiet: true }) : channelsUi.show(detail, postId) });
+  openChannels: (detail, postId) => !detail || detail.id === 'home' ? channelsUi.setTab(detail ? 'chats' : 'channels', { quiet: true }) : channelsUi.show(detail, postId) });
 addEventListener('popstate', () => { void viewAddress.restore(); });
 // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
 const voiceUi = setupVoice({ token, invoke: async (op, args = {}) => cmd('invoke', { op, args }), openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
@@ -9060,7 +9060,7 @@ const botEnablement = createBotEnablement((op, args) => transport.request('invok
 const channelActions = createChannelActions((command, args) => slowClient.track(command, args, transport.request(command, args)));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
-  botEnablement, listFolders: sessionStore.listFolders, createBotOnboarding, createChannelComposer, createChannelPosts, openRoutineDialog, initialTab: viewAddress.initialTab,
+  botEnablement, listFolders: sessionStore.listFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createRoutingCandidateUsage, openRoutineDialog, initialTab: viewAddress.initialTab,
   lastBotView: () => viewAddress.lastBot,
   voice: voiceUi,
   ...channelActions,
@@ -11455,7 +11455,7 @@ function onHostMessage(m) {
       // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
       const wanted = mobileNotify.takeOpenRequest();
       const initial = viewAddress.start(wanted);
-      const restore = initial?.sessionId ?? state.current ?? storedSession(localStorage);
+      const restore = viewAddress.initialTab === 'channels' ? null : initial ? initial.sessionId : state.current ?? storedSession(localStorage);
       const restored = restore && restoredSession(restore, state.sessions);
       const notification = openGate.checkpoint();
       async function openWanted() {
@@ -11477,7 +11477,7 @@ function onHostMessage(m) {
       opened?.catch(() => {});
       const bootSelection = state.current;
       const ticket = wanted && channelNoticeAddress(wanted) ? null : openGate.checkpoint();
-      openRecentOnList = !opened && inMobileShell() ? sessions => {
+      openRecentOnList = !opened && !wanted && channelsUi.tab === 'chats' && inMobileShell() ? sessions => {
         if (ticket?.stale() || state.current) return;
         const recent = mostRecentSession(sessions);
         if (recent) {
@@ -11502,7 +11502,7 @@ function onHostMessage(m) {
               else await startNew({ keepDrawer: true });
             }
           }
-        } else if (!ticket?.stale() && !state.current) {
+        } else if (!wanted && channelsUi.tab === 'chats' && !ticket?.stale() && !state.current) {
           const recent = inMobileShell() ? mostRecentSession() : null;
           if (recent) await select(recent.id, { keepDrawer: true });
           else await startNew({ keepDrawer: true });
@@ -12133,7 +12133,7 @@ presenceReporter.start();
 modalPresence.start();
 channelPresence.start();
 // 設定 › 委譲（委譲先の自動選択）。モデルの名前は入力欄と同じ語彙から
-const delegationSettings = setupDelegationSettings({ cmd, routingOperations: channelActions.routing, page: onboarding.page, showMenu, labelOf: routingNames.backend,
+const delegationSettings = setupDelegationSettings({ cmd, routingOperations: channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, page: onboarding.page, showMenu, labelOf: routingNames.backend,
   modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
   modelName: (backend, model, account = '') => routingNames.model(backend, model, account), openPage: name => $(`${name}Tab`)?.click(),
   workingDirectory: () => state.cwd || '',

@@ -1,3 +1,4 @@
+import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 // 画面のアカウントごとのモデル一覧・表示・選択（ADR 0329）:
 //   - web/delegation-settings.mjs: modelsOf(backend, account) と候補追加メニューのアカウント絞り込み
 //   - web/delegation-routing-view.mjs: routingLine / skippedPhrase / routingFailureParts / retryPanel が account を modelName へ渡す
@@ -25,6 +26,20 @@ import { parseCandidate } from '../../core/delegation-routing.mjs';
 
 export const name = 'web-account-models';
 export const title = '画面: 委譲設定・委譲表示・bot ページ・スレッド入力欄のアカウント別モデル一覧';
+
+function createBotIdentity({ name, namePlaceholder, persona: personaLabel, personaPlaceholder, personaTitle }) {
+  const nameIn = el('input', 'bp-name');
+  nameIn.id = 'botName';
+  nameIn.setAttribute('aria-label', name);
+  nameIn.placeholder = namePlaceholder;
+  const persona = el('textarea', 'bp-persona');
+  persona.id = 'botPersona';
+  persona.setAttribute('aria-label', personaLabel);
+  persona.placeholder = personaPlaceholder;
+  const personaBlock = el('div', 'bp-blk');
+  personaBlock.append(el('h4', null, personaTitle), persona);
+  return { nameIn, persona, personaBlock };
+}
 
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -207,7 +222,7 @@ export default async function (t) {
       const root = el('div'), tab = el('button');
       document.getElementById = (id) => ({ delegationPanel: root, delegationTab: tab })[id] ?? null;
 
-      const ui = setupDelegationSettings({
+      const ui = setupDelegationSettings({ createCandidateUsage,
         cmd: async (n) => (n === 'invoke' ? { keys: [] } : state()),
         routingOperations: createChannelActions(async () => ({})).routing,
         page() {},
@@ -317,7 +332,7 @@ export default async function (t) {
           if (op === 'models') return (await pageHost.vocab(args.backend, args.cwd, { account: args.account })).models;
           return {};
         },
-        createBotOnboarding: () => () => {},
+        createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => () => {},
         backends: () => [{ id: 'claude', label: 'Claude', capabilities: { accounts: 'token', compatEndpoints: true } }],
         // 接続先の候補の取得口（web/client.mjs の connChoices と同じ形。入力欄と同じ部品が読む）
         conn: connChoicesFake(),
@@ -392,7 +407,7 @@ export default async function (t) {
         let screen;
         const host2 = {
           ...pageHost,
-          createBotOnboarding: () => props => { screen = props; },
+          createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => props => { screen = props; },
           navigate: detail => { shown.push(detail); page2.show(detail); },
           invoke: async (op, args) => {
             calls.push([op, args]);
@@ -446,7 +461,7 @@ export default async function (t) {
         const cmds = [];
         const backendRows = [{ id: 'claude', label: 'Claude', capabilities: { accounts: 'token', compatEndpoints: true } }];
         const host = {
-          createBotOnboarding: () => () => {},
+          createBotIdentity, createRoutingCandidateUsage: createCandidateUsage, createBotOnboarding: () => () => {},
           state: { backend: 'claude', cwd: '/w', account: '', sessions: [], backends: backendRows },
           backends: () => backendRows,
           backendLabel: (id) => ({ claude: 'Claude' })[id] ?? id,

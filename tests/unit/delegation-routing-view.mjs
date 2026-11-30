@@ -1,3 +1,4 @@
+import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 // 委譲カードの振り分けの理由と設定 › 委譲の組み立て（web/delegation-routing-view.mjs・web/delegation-settings.mjs）。DOM の大半は触らず、文と並びだけ見る
 import assert from 'node:assert/strict';
@@ -207,7 +208,7 @@ async function accountPanel(t) {
       'gemini-3.1-pro-high': { label: 'Gemini 3.1 Pro', family: 'pro', level: 'high', efforts: ['low', 'high'], defaultEffort: 'high' },
     } };
   try {
-    const ui = setupDelegationSettings({ cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu() {}, labelOf: id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id,
+    const ui = setupDelegationSettings({ createCandidateUsage, cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu() {}, labelOf: id => ({ claude: 'Claude', codex: 'Codex' })[id] ?? id,
       modelsOf: async b => models[b] ?? {}, modelName: (b, m) => models[b]?.[m]?.label ?? '', agents: () => Object.keys(models),
       openAccount: (backend, account) => opened.push([backend, account]) });
     await ui.refresh();
@@ -369,7 +370,7 @@ async function effectiveLines(t) {
   const saved = document.getElementById;
   document.getElementById = id => ({ delegationPanel: root, delegationTab: tab })[id] ?? null;
   try {
-    const ui = setupDelegationSettings({ cmd: async name => name === 'invoke' ? { keys: [] } : state(), page() {}, showMenu() {}, labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: () => '' });
+    const ui = setupDelegationSettings({ createCandidateUsage, cmd: async name => name === 'invoke' ? { keys: [] } : state(), page() {}, showMenu() {}, labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: () => '' });
     await ui.refresh();
     const eff = root.querySelector('.rt-eff');
     t.ok('キーが無い・使える候補が無い: スイッチの直下に ⚠ の行が 2 つと直す入口', eff && !eff.hidden && eff.querySelectorAll('p').length === 2
@@ -416,7 +417,7 @@ async function judgePanel(t) {
   document.getElementById = id => ({ delegationPanel: root, delegationTab: tab })[id] ?? null;
   N.prototype.focus = function () { if (!this.disabled) document.activeElement = this; };
   try {
-    const ui = setupDelegationSettings({ cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu: (x, y, items, title) => menus.push({ items, title }), labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: () => '' });
+    const ui = setupDelegationSettings({ createCandidateUsage, cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu: (x, y, items, title) => menus.push({ items, title }), labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: () => '' });
     await ui.refresh();
     const tick = () => new Promise(r => setImmediate(r));
     const pill = () => root.querySelector('.rt-judge-row').querySelector('button');

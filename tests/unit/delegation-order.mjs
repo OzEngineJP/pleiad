@@ -1,3 +1,4 @@
+import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
 import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { setupDelegationSettings } from '../../web/delegation-settings.mjs';
 import { moveItem } from '../../web/reorder.mjs';
@@ -35,7 +36,7 @@ export default async function (t) {
   const handle = candidate => rows().find(row => row.dataset.candidate === candidate).querySelector('.rt-grip');
   const press = (candidate, key) => handle(candidate).onkeydown({ key, preventDefault() {}, stopPropagation() {} });
   try {
-    const ui = setupDelegationSettings({ cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu: (_x, _y, items) => { menu = items; },
+    const ui = setupDelegationSettings({ createCandidateUsage, cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu: (_x, _y, items) => { menu = items; },
       labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: (_b, m) => m });
     await ui.refresh();
     t.ok('取っ手の名前とメニューの意味が読み上げに出る', handle('fake:a').getAttribute('aria-label').includes('a') && handle('fake:a').getAttribute('aria-haspopup') === 'menu');

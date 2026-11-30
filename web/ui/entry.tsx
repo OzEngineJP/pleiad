@@ -7,12 +7,21 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
+import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
+import { createChannelComposer as mountComposer } from './channels/ChannelComposer';
+import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
+import { createBotIdentity as mountIdentity } from './channels/BotIdentity';
+import { openRoutineDialog as mountRoutine } from './channels/RoutineDialog';
+import { createRoutingCandidateUsage as mountUsage } from './channels/RoutingCandidateUsage';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
-export { createChannelPosts } from './channels/ChannelPosts';
-export { createChannelComposer } from './channels/ChannelComposer';
-export { createBotOnboarding } from './channels/BotOnboarding';
-export { openRoutineDialog } from './channels/RoutineDialog';
+export type MountRoot = typeof createRoot;
+export const createChannelPosts = mountPosts.bind(null, createRoot);
+export const createChannelComposer = mountComposer.bind(null, createRoot);
+export const createBotOnboarding = mountOnboarding.bind(null, createRoot);
+export const createBotIdentity = mountIdentity.bind(null, createRoot);
+export const openRoutineDialog = mountRoutine.bind(null, createRoot);
+export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }

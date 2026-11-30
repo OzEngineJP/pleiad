@@ -76,4 +76,9 @@ export default async function (t) {
   routed.note({ kind: 'routine', id: 'r' });
   t.ok('戻る・進むでは投稿を指定せず履歴に書き込まない', entries.length === 1
     && j(calls.at(-1)) === j(['channels', { kind: 'routine', id: 'r' }, null]));
+  t.ok('履歴で開いた対象を Channels に戻るときの候補にする', routed.lastBot?.id === 'r');
+  location.hash = '#pleiad/channels';
+  routed.restore();
+  t.ok('Channels の空の経路も復元する', entries.length === 1
+    && j(calls.at(-1)) === j(['channels', null, null]));
 }

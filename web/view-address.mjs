@@ -86,13 +86,15 @@ export function readAddress(storage) {
  * @param {(detail: object) => any} o.openChannels チャンネルの面で開く（channels:show の detail）
  */
 const FRAME_PREFIX = '#pleiad/';
+const CHANNELS_ROOT = { area: 'channels' };
 
 function addressFromHash(hash) {
   if (!hash.startsWith(FRAME_PREFIX)) return null;
   try {
     const [area, kind, id, threadId, ...extra] = hash.slice(FRAME_PREFIX.length).split('/').map(decodeURIComponent);
-    if (extra.length) return null;
+    if (extra.length || [kind, id, threadId].includes('')) return null;
     if (area === 'chats' && !id && !threadId) return kind ? toAddress({ sessionId: kind }) : { channelId: HOME };
+    if (area === 'channels' && !kind) return CHANNELS_ROOT;
     if (area !== 'channels' || !id) return null;
     if (kind === 'channel') return toAddress({ channelId: id, threadId });
     if (!threadId && (kind === 'bot' || kind === 'routine')) return toAddress({ kind, id });
@@ -101,6 +103,7 @@ function addressFromHash(hash) {
 }
 
 function addressHash(address) {
+  if (address === CHANNELS_ROOT) return FRAME_PREFIX + 'channels';
   const detail = toShowDetail(address);
   const parts = address.sessionId ? ['chats', address.sessionId]
     : !detail || detail.id === HOME ? ['chats']
@@ -143,7 +146,8 @@ export function createViewAddress({ storage, openSession, openChannels, location
       if (!initialPending) return null;
       initialPending = false;
       const detail = toShowDetail(initialAddress);
-      if (!wanted && detail && detail.id !== HOME && initialTab !== 'chats') void this.go(initialAddress);
+      if (!wanted && initialAddress === CHANNELS_ROOT) void openChannels(null, null);
+      else if (!wanted && detail && detail.id !== HOME && initialTab !== 'chats') void this.go(initialAddress);
       return initialAddress;
     },
     /** 行き先へ開く。開けないもの（形がわからない）は何もしない */
@@ -158,6 +162,8 @@ export function createViewAddress({ storage, openSession, openChannels, location
       const address = addressFromHash(location?.hash ?? '');
       if (!address) return undefined;
       current = address;
+      if (isBotView(address)) lastBot = address;
+      if (address === CHANNELS_ROOT) return openChannels(null, null);
       return this.go(address);
     },
     /** 見ている場所が替わった（開いた側が知らせる）。残す */

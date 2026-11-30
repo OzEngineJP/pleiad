@@ -22,9 +22,10 @@ export function createSideTabs({ initialTab, saveSelection = true, onChange = ()
   const dotState = { chats: null, channels: null };
   // 会話の頭・筋・入力欄。Channels を見ている間はキーボードと読み上げを届かせない（設定の画面と同じ手。web/onboarding.mjs）
   const covered = () => [...(document.querySelector('body > main')?.children ?? [])].filter((n) => n.matches('.top, #logFrame, .composer'));
-  let tab = 'chats';
-  try { if (localStorage.getItem(KEY) === 'channels') tab = 'channels'; } catch { /* 覚えていなければ会話の面 */ }
-  if (TABS.includes(initialTab)) tab = initialTab;
+  let tab = TABS.includes(initialTab) ? initialTab : 'chats';
+  if (initialTab === undefined) {
+    try { if (localStorage.getItem(KEY) === 'channels') tab = 'channels'; } catch { /* 覚えていなければ会話の面 */ }
+  }
 
   function paint() {
     const on = tab === 'channels';

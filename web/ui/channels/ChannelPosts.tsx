@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
+import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
 
@@ -38,7 +38,7 @@ function PostBody<P extends Post>({ post, nodes, paint, system }: {
   return <div ref={ref} tabIndex={-1} />;
 }
 
-export function createChannelPosts<P extends Post>(element: HTMLElement,
+export function createChannelPosts<P extends Post>(createRoot: MountRoot, element: HTMLElement,
   paint: (node: HTMLDivElement, post: P) => void, describeSystem?: (post: P) => SystemPost | undefined) {
   const root = createRoot(element);
   const nodes = new Map<string, HTMLDivElement>();

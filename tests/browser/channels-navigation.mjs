@@ -36,8 +36,19 @@ try {
   assert.equal(await result.textContent().then(text => text.includes('Notification target')), true);
   assert.equal(await page.evaluate(() => history.length), before + 1);
   assert.equal(await result.and(page.locator('.flash')).count(), 0);
+  const bot = await invoke('bots.create', { name: 'Navigation Bot', backend: 'fake' });
+  const botHash = '#pleiad/channels/bot/' + encodeURIComponent(bot.id);
+  await page.goto(rig.url + botHash);
+  await page.waitForFunction(name => document.querySelector('#botName')?.value === name, bot.name);
+  await page.locator('#botView .bp-dm').click();
+  const dmHash = '#pleiad/channels/channel/' + encodeURIComponent(bot.dmChannelId);
+  await page.waitForURL(url => url.hash === dmHash);
+  await page.locator('#chFeed').waitFor();
+  await page.goBack();
+  await page.waitForURL(url => url.hash === botHash);
+  await page.locator('#botView').waitFor();
   assert.deepEqual(rig.pageErrors, []);
-  console.log('notification, one history entry, back, forward, reload');
+  console.log('notification, one history entry, back, forward, reload, bot and direct conversation');
 
   for (const name of process.argv.slice(2)) {
     assert.match(name, /^(channels|channels-composer|channels-failed-display|routine-sheet)\.cjs$/);

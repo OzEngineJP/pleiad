@@ -117,14 +117,11 @@ export function createBotPage(host) {
   colorPop.setAttribute('role', 'dialog');
   colorPop.setAttribute('aria-label', t('channels:bot.iconTitle'));
   colorPop.hidden = true;
-  const nameIn = el('input', 'bp-name');
-  nameIn.id = 'botName';
-  nameIn.type = 'text';
-  nameIn.maxLength = 64;
-  nameIn.autocomplete = 'off';
-  nameIn.spellcheck = false;
-  nameIn.setAttribute('aria-label', t('channels:bot.nameLabel'));
-  nameIn.placeholder = t('channels:bot.namePlaceholder');
+  const { nameIn, persona, personaBlock } = host.createBotIdentity({
+    name: t('channels:bot.nameLabel'), namePlaceholder: t('channels:bot.namePlaceholder'),
+    persona: t('channels:bot.persona.label'), personaPlaceholder: t('channels:bot.persona.placeholder'),
+    personaTitle: t('channels:bot.persona.title'),
+  });
   const sub = el('div', 'bp-sub');
   const dmBtn = el('button', 'btn bp-dm');
   const moreBtn = el('button', 'btn btn-icon bp-more');
@@ -168,17 +165,6 @@ export function createBotPage(host) {
   const notice = el('p', 'bp-gone');
   notice.tabIndex = -1;
   notice.hidden = true;
-
-  // 人格
-  const persona = el('textarea', 'bp-persona');
-  persona.id = 'botPersona';
-  persona.rows = 3;
-  persona.maxLength = 6000;
-  persona.spellcheck = false;
-  persona.setAttribute('aria-label', t('channels:bot.persona.label'));
-  persona.placeholder = t('channels:bot.persona.placeholder');
-  const personaBlk = el('div', 'bp-blk');
-  personaBlk.append(el('h4', null, t('channels:bot.persona.title')), persona);
 
   // 動かし方: モデルと承認モードのチップ（入力欄と同じ面）
   const modeName = el('span', 'v');
@@ -302,7 +288,7 @@ export function createBotPage(host) {
   memBlk.append(memHead, memory.el);
 
   const left = el('div', 'bp-col');
-  left.append(personaBlk, runBlk);
+  left.append(personaBlock, runBlk);
   const right = el('div', 'bp-col');
   right.append(foldBlk, memBlk);
   const grid = el('div', 'bp-grid');
@@ -343,7 +329,7 @@ export function createBotPage(host) {
     modelName: (backend, model, account) => S.vocab.get(JSON.stringify([backend, account ?? '', botCwd(vm()), '']))?.models?.[model]?.label,
     agents: () => backends().map(b => b.id).filter(id => id !== 'fake'),
     openAccount: host.openRoutingAccount, openConns: host.openRoutingConnections,
-    ...host.routing, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
+    ...host.routing, createCandidateUsage: host.createRoutingCandidateUsage, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
     refreshUsage: refreshRouting, allowDefault: true, minCandidates: 1,
   });
 
@@ -681,7 +667,7 @@ export function createBotPage(host) {
   // ---------------------------------------------------------------- 作る 3 段（名前 → 色 → 人格。ADR 0362）
   let createBusy = false;
   let createError = '';
-  const onboardingIcon = (color, className, size) => botIcon({ ...S.draft, color }, className, size);
+  const onboardingIcon = (slot, color, className, size) => slot.replaceChildren(botIcon({ ...S.draft, color }, className, size));
   const labels = {
     title: t('channels:side.newBot'), name: t('channels:bot.nameLabel'),
     namePlaceholder: t('channels:bot.namePlaceholder'), color: t('channels:bot.color.title'),
