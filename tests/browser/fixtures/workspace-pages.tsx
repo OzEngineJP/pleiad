@@ -5,6 +5,11 @@ import { createWorkspaceHttpTransport } from '../../../web/ui/data/workspace-htt
 import { createPagesArea, createWorkspaceClient } from '../../../web/ui/workspace-pages';
 import { Icon } from '../../../web/ui/workspace-pages/Icon';
 import '../../../web/tokens.css';
+import '../../../web/style.css';
+import { installMarkdownMermaid } from '../../../web/md-mermaid-browser.mjs';
+import { t } from '../../../web/i18n.mjs';
+
+installMarkdownMermaid(t);
 
 const search = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = search.get('theme') ?? 'light';
@@ -14,7 +19,7 @@ const { List, Body } = createPagesArea({
 });
 
 function Fixture() {
-  const [path, navigate] = useState<string[]>([search.get('page') ?? '']);
+  const [path, navigate] = useState<readonly string[]>([search.get('page') ?? '']);
   const [open, setOpen] = useState(search.has('tree'));
   const props = { path, navigate, active: true, closeList: () => setOpen(false) };
   return <div className="fixture">

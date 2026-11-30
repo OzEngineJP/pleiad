@@ -7,6 +7,9 @@ import { HistoryWait, type Translations } from './history/HistoryWait';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
+import { createWorkspaceHttpTransport } from './data/workspace-http';
+import { createPagesArea, createWorkspaceClient } from './workspace-pages';
+import { DatabaseBlock, DatabasePage, DatabaseLinkPicker } from './workspace-pages/database';
 
 export function mountHistoryWait(element: HTMLElement, store: ReturnType<typeof createUiStore>, translations: Translations) {
   const root = createRoot(element);
@@ -52,4 +55,9 @@ export function registerAppArea(area: FrameArea) {
 export function registerAppSetting(entry: SettingsEntry) {
   if (!entry.id) throw new Error('A settings entry needs an ID');
   return register('settings', entry);
+}
+
+export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
+  const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
+  return registerAppArea(createPagesArea({ client, translate, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
 }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -29,6 +30,9 @@ try {
   fs.mkdirSync(cwd);
   fs.mkdirSync(dataDir);
   fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+  const workspace = openWorkspaceData(dataDir);
+  const documentId = workspace.createPage({ title: 'チーム / 計画' }).id;
+  workspace.close();
   server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
   const ws = await open({ port: server.port, token: server.token });
   await ws.cmd('authLogin', { backend: 'fake' });
@@ -101,17 +105,13 @@ try {
     await page.locator('#facePages[aria-selected=true]').waitFor();
     assert.equal(await selected(page), 'pages');
 
-    await page.evaluate(async () => {
-      const { registerAppArea } = await import('/generated/react.mjs');
-      registerAppArea({ id: 'pages', label: 'ページ', icon: null,
-        List: () => 'ページの試験データ', Body: ({ path }) => path[0] ?? 'ページ一覧' });
-      location.hash = '#pleiad/pages/' + encodeURIComponent('チーム / 計画');
-    });
-    await page.waitForFunction(() => document.getElementById('appAreaBodies').textContent === 'チーム / 計画');
-    assert.equal(await page.locator('#pagesList').textContent(), 'ページの試験データ');
-    assert.match(new URL(page.url()).hash, /%2F/);
+    await page.locator('#pagesList').getByRole('button', { name: 'チーム / 計画', exact: true }).click();
+    await page.waitForFunction(id => location.hash === '#pleiad/pages/' + id, documentId);
+    const pageTitle = page.getByRole('textbox', { name: 'ページの題' });
+    await pageTitle.waitFor();
+    assert.equal(await pageTitle.inputValue(), 'チーム / 計画');
     await page.goBack();
-    await page.waitForFunction(() => document.getElementById('appAreaBodies').textContent === 'ページ一覧');
+    await page.locator('#appAreaBodies').getByRole('button', { name: '新規ページを追加' }).waitFor();
 
     await page.locator('#settings').click();
     await page.locator('#setupPanel').waitFor();

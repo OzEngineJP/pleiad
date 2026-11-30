@@ -2,7 +2,7 @@ import type { WorkspaceTransport } from '../data/workspace-http';
 
 export interface WorkspaceClient {
   request<T = any>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<T>;
-  scope?: { getSnapshot: () => unknown; subscribe: (notify: () => void) => () => void };
+  scope?: { getSnapshot: () => string | number; subscribe: (notify: () => void) => () => void };
 }
 
 const clients = new WeakMap<object, WeakMap<WorkspaceTransport, WorkspaceClient>>();

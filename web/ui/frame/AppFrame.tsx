@@ -207,6 +207,7 @@ export function AppFrame(props: AppFrameProps) {
     navigate: path => onNavigate({ area: route.area, path }),
     closeList: () => { if (narrow) onListChange(false); },
   };
+  const opener = <Opener {...props} id="appAreaOpener" />;
   const pageArea = area && !Object.hasOwn(nativeTabs, area.id);
   const List = area?.List;
   const Body = area?.Body;
@@ -219,9 +220,10 @@ export function AppFrame(props: AppFrameProps) {
       {List ? <List {...section} /> : <p>{empty}</p>}
     </section>, outlets.list)}
     {createPortal(<section id="appAreaView" role="tabpanel" aria-label={label} hidden={!Body && !pageArea}>
-      <div className="settings-top"><Opener {...props} id="appAreaOpener" /><h2>{label}</h2></div>
+      {!area?.providesHeader && <div className="settings-top">{opener}<h2>{label}</h2></div>}
       <div id="appAreaBodies" className="frame-body">
-        {Body ? <Body {...section} /> : pageArea && <p className="ch-empty" id="pagesBody">{empty}</p>}
+        {Body ? <Body {...section} listOpener={area?.providesHeader ? opener : undefined} />
+          : pageArea && <p className="ch-empty" id="pagesBody">{empty}</p>}
       </div>
     </section>, outlets.body)}
     {createPortal(<div className="settings-top">

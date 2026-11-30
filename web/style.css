@@ -467,7 +467,7 @@ body:not(.settings):is(.frame-custom-area,.frame-list-replaced) #appFrameListMou
 body.frame-list-replaced > #sidebar > .groups,body.frame-settings-replaced .frame-existing-settings{display:none}
 .app-area-list{display:flex;flex:1;min-height:0;flex-direction:column}
 .app-area-list > p{margin:8px 12px;color:var(--ink-weak);font-size:var(--fs-s)}
-#appAreaView h2{font-size:var(--fs-ui)}
+#appAreaView>.settings-top h2{font-size:var(--fs-ui)}
 #appAreaBodies{flex:1;min-height:0;overflow:auto}
 .settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:24px 18px 28px;max-width:760px}
 .settings-content h3{margin:20px 0 8px;font-size:var(--fs-l)}
@@ -1026,9 +1026,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 :is(.body,.md-content) hr{border:0;height:1px;background:var(--surface-3);margin:1.4em 0}
 /* 発言の引用は入力欄の引用の行（.md-b[data-q]）と同じ左の縦線: 面は敷かず、2px の --line-strong と弱い字。線は ::before（border-left は one-sided-line）。
    入れ子は 1 段ごとに 16px（字下げ 12px ＋ 4px。tokens.css の --md-quote-*）右へ。段の数に上限は無い。Channels の投稿・スレッドの作業ログも同じ（docs/design-system.md「発言の引用」） */
-:is(.body,.md-content,.post-body,.th-log-text) blockquote{position:relative;margin:0 0 .8em;padding:2px 0 2px var(--md-quote-indent);color:var(--ink-weak)}
-:is(.body,.md-content,.post-body,.th-log-text) blockquote::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:linear-gradient(var(--line-strong),var(--line-strong));pointer-events:none}
-:is(.body,.md-content,.post-body,.th-log-text) blockquote blockquote{margin:.4em 0 .4em var(--md-quote-nest)}
+:is(.body,.md-content,.post-body,.th-log-text,.wp-block) blockquote{position:relative;margin:0 0 .8em;padding:2px 0 2px var(--md-quote-indent);color:var(--ink-weak)}
+:is(.body,.md-content,.post-body,.th-log-text,.wp-block) blockquote::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:2px;background:linear-gradient(var(--line-strong),var(--line-strong));pointer-events:none}
+:is(.body,.md-content,.post-body,.th-log-text,.wp-block) blockquote blockquote{margin:.4em 0 .4em var(--md-quote-nest)}
 /* 引用の中の最初と最後の段の余白を溜めない（入れ子の数だけ下に空いていた） */
 :is(.body,.md-content,.post-body,.th-log-text) blockquote>:first-child{margin-top:0}
 :is(.body,.md-content,.post-body,.th-log-text) blockquote>:last-child{margin-bottom:0}

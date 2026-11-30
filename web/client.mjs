@@ -118,6 +118,7 @@ import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
+import { registerWorkspacePages } from './generated/react.mjs';
 import { setupFrame } from './frame-bridge.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING } from "./branch-view.mjs";
@@ -506,6 +507,7 @@ const transport = createTransport({
 const uiStore = createUiStore();
 const frame = setupFrame(uiStore, { setSidebar, getSettings: () => onboarding, openPlus: () => plusSettings.openMain(),
   getNativeView: () => ({ current: () => viewAddress.current, go: viewAddress.go, setTab: channelsUi.setTab }) });
+registerWorkspacePages(uiStore, t);
 const sessionStore = createSessionStore({ cmd, browserEmbedded, selection: uiStore });
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。

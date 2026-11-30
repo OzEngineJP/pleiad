@@ -32,7 +32,7 @@ const { clearOldBrowserPartition } = require('./browser-partition-cleanup.cjs');
 const { prepareAgentBrowserBin } = require('./agent-browser-bin.cjs');
 const { applyLoginShellEnv } = require('./shell-env.cjs');
 // pleiad://plus/enable|disable リンクの解析（docs/plus.md「入口を出すリンク」。desktop/plus-link.cjs）
-const { plusLinkAction, plusLinkArgv } = require('./plus-link.cjs');
+const { plusLinkAction, plusLinkArgv, isAppReturnLink } = require('./plus-link.cjs');
 // コンピューターの操作（Windows）の Win32 の層: 撮影・入力・アプリの特定（docs/computer-use.md、desktop/computer/service.cjs）
 const { attachComputerService, withPerMonitorDpi } = require('./computer/service.cjs');
 const { loadWin32 } = require('./computer/win32.cjs');
@@ -849,8 +849,11 @@ else {
   // 配布版だけプロトコルを OS に登録する。開発（electron .）は electron.exe を登録してしまい、インストール版の登録を奪うので呼ばない
   if (app.isPackaged) app.setAsDefaultProtocolClient('pleiad');
   app.on('will-quit', () => { closeAgentWindows(); serverSwitch?.cancel(); computerOverlay?.close(); });
-  // macOS の pleiad://… の受け口（Windows・Linux は argv。扱うのは plus/enable|disable だけ。ほかの pleiad://… は無視する）
-  app.on('open-url', (event, url) => { event.preventDefault(); if (handlePlusLink(url)) frontMainWindow(); });
+  // macOS の pleiad://… の受け口（Windows・Linux は argv）。Plus の入口とブラウザーからの復帰を扱う。
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    if (isAppReturnLink(url) || handlePlusLink(url)) frontMainWindow();
+  });
   // 自動起動（--hidden）が、すでに動いている Pleiad に重なっただけなら、窓を前に出さない
   app.on('second-instance', (_event, argv) => { const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (remoteWindows?.handleArgv(argv)) return; if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } });
   app.on('before-quit', event => {

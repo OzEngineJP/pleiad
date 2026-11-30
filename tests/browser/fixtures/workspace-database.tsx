@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DatabaseBlock, DatabasePage, type DatabaseClient } from '../../../web/ui/workspace-pages/database';
 import { createUiStore } from '../../../web/ui/data/ui-store.mjs';
+import '../../../web/style.css';
 
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') || 'light';

@@ -168,13 +168,13 @@ export function ViewOptions({ data, onSave }: { data: ViewData; onSave: (view: V
   </EditorForm>;
 }
 
-export function DatabaseLinkPicker({ client, onSelect }: { client: DatabaseClient; onSelect: (location: Location) => Promise<unknown> }) {
+export function DatabaseLinkPicker({ client, onSelect }: { client: DatabaseClient; onSelect: (location: Location) => void | Promise<unknown> }) {
   const [databaseId, setDatabaseId] = useState('');
   const [viewId, setViewId] = useState('');
   const databases = useDatabaseQuery<DatabaseName[]>(client, 'listDatabases', {});
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', databaseId ? { id: databaseId } : null);
   const selected = definition.data?.views.find(view => view.id === viewId) ?? definition.data?.views[0];
-  return <EditorForm label="ビューをリンク" disabled={!selected} onSave={() => onSelect({ databaseId, viewId: selected?.id })}>
+  return <EditorForm label="ビューをリンク" disabled={!selected} onSave={async () => onSelect({ databaseId, viewId: selected?.id })}>
     <label>データベース<DatabaseSelect autoFocus value={databaseId} onChange={event => {
       setDatabaseId(event.currentTarget.value); setViewId('');
     }}>

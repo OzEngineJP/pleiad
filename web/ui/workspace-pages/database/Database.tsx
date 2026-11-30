@@ -21,7 +21,7 @@ export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase?: (location: Location) => void;
 };
-export type DatabasePageProps = SharedProps & Location & { onBack?: () => void };
+export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode };
 type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' | 'name' }
   | { kind: 'property'; property?: Property }
@@ -57,11 +57,13 @@ export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onO
     block={{ pageId, blockId }} resolved={data} display={display} onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage} />;
 }
 
-export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
-  if (!definition.data) return <LoadState error={definition.error} retry={definition.retry} />;
+  if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}</header>}
+    <LoadState error={definition.error} retry={definition.retry} /></>;
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
-    definition={definition.data} preferred={viewId} display="full" onBack={onBack} renderRowPage={renderRowPage} />;
+    definition={definition.data} preferred={viewId} display="full" onBack={onBack}
+    renderRowPage={renderRowPage} listOpener={listOpener} />;
 }
 
 function NameEditor({ value, label, placeholder, button, onSave }: {
@@ -74,9 +76,10 @@ function NameEditor({ value, label, placeholder, button, onSave }: {
   </EditorForm>;
 }
 
-function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage }: SharedProps & {
+function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener }: SharedProps & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
+  listOpener?: ReactNode;
 }) {
   const [selection, setActive] = useState(preferred);
   const active = selection ?? definition.views[0]?.id;
@@ -234,59 +237,63 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   return <section className="workspace-db" data-display={display} aria-label={name}>
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>
-        <div className="workspace-db-heading">
-          {onBack && <Action icon="back" label="前のページへ戻る" onClick={onBack} />}
-          {!page.data ? <LoadState error={page.error} retry={page.retry} /> :
-            display === 'full' ? <h1>{name}</h1> : <h2>{name}</h2>}
-          {display === 'linked' && <span className="workspace-db-linked">
-            <Icon name="relation" /><span className="workspace-db-visually-hidden">リンクしたビュー</span>
-          </span>}
-          {onOpenDatabase && block && <Action icon="expand" label="全面で開く"
-            className="workspace-db-expand" onClick={() => onOpenDatabase({ databaseId: database.id, viewId: active })} />}
-        </div>
-        <div className="workspace-db-toolbar">
-          <div className="workspace-db-view-tabs" role="tablist" aria-label="ビュー">
-            {database.views.map((item, index) => <Action key={item.id} id={`${id}-tab-${item.id}`} icon={item.kind}
-              label={item.name} role="tab" aria-controls={`${id}-view`} aria-selected={item.id === active}
-              tabIndex={item.id === active ? 0 : -1} ref={node => {
-                if (node) tabRefs.current.set(item.id, node); else tabRefs.current.delete(item.id);
-              }} onClick={() => selectView(item.id)} onKeyDown={event => keyOnTab(event, index)}>{item.name}</Action>)}
+        {display === 'full' && <header className="wp-top">
+          {listOpener}{onBack && <Action icon="back" label="前のページへ戻る" onClick={onBack} />}<strong>{name}</strong>
+        </header>}
+        <div className="workspace-db-content">
+          <div className="workspace-db-heading">
+            {!page.data ? <LoadState error={page.error} retry={page.retry} /> :
+              display === 'full' ? <h1>{name}</h1> : <h2>{name}</h2>}
+            {display === 'linked' && <span className="workspace-db-linked">
+              <Icon name="relation" /><span className="workspace-db-visually-hidden">リンクしたビュー</span>
+            </span>}
+            {onOpenDatabase && block && <Action icon="expand" label="全面で開く"
+              className="workspace-db-expand" onClick={() => onOpenDatabase({ databaseId: database.id, viewId: active })} />}
           </div>
-          <Action icon="plus" label="ビューを追加" aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
-            onClick={launchEditor('newView')} />
-          <div className="workspace-db-tools" role="group" aria-label="ビューの設定">
-            <Action icon="filter" label="絞り込み" disabled={!data} data-active={!!view?.settings.filters.length || undefined}
-              aria-haspopup="dialog" aria-expanded={editor?.kind === 'filters'} onClick={launchEditor('filters')} />
-            <Action icon="sort" label="並べ替え" disabled={!data} data-active={!!view?.settings.sorts.length || undefined}
-              aria-haspopup="dialog" aria-expanded={editor?.kind === 'sorts'} onClick={launchEditor('sorts')} />
-            <Action icon="properties" label="表示プロパティとグループ" disabled={!data}
-              aria-haspopup="dialog" aria-expanded={editor?.kind === 'options'} onClick={launchEditor('options')} />
-            <Action icon="more" label="データベースの操作" aria-haspopup="dialog"
-              aria-expanded={['menu', 'import', 'export', 'name'].includes(editor?.kind ?? '')} onClick={launchEditor('menu')} />
-            <Action ref={toolbarAdd} icon="plus" label="新規" className="workspace-db-primary" disabled={!view}
-              onClick={event => beginRow(event.currentTarget)}>新規</Action>
+          <div className="workspace-db-toolbar">
+            <div className="workspace-db-view-tabs" role="tablist" aria-label="ビュー">
+              {database.views.map((item, index) => <Action key={item.id} id={`${id}-tab-${item.id}`} icon={item.kind}
+                label={item.name} role="tab" aria-controls={`${id}-view`} aria-selected={item.id === active}
+                tabIndex={item.id === active ? 0 : -1} ref={node => {
+                  if (node) tabRefs.current.set(item.id, node); else tabRefs.current.delete(item.id);
+                }} onClick={() => selectView(item.id)} onKeyDown={event => keyOnTab(event, index)}>{item.name}</Action>)}
+            </div>
+            <Action icon="plus" label="ビューを追加" aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
+              onClick={launchEditor('newView')} />
+            <div className="workspace-db-tools" role="group" aria-label="ビューの設定">
+              <Action icon="filter" label="絞り込み" disabled={!data} data-active={!!view?.settings.filters.length || undefined}
+                aria-haspopup="dialog" aria-expanded={editor?.kind === 'filters'} onClick={launchEditor('filters')} />
+              <Action icon="sort" label="並べ替え" disabled={!data} data-active={!!view?.settings.sorts.length || undefined}
+                aria-haspopup="dialog" aria-expanded={editor?.kind === 'sorts'} onClick={launchEditor('sorts')} />
+              <Action icon="properties" label="表示プロパティとグループ" disabled={!data}
+                aria-haspopup="dialog" aria-expanded={editor?.kind === 'options'} onClick={launchEditor('options')} />
+              <Action icon="more" label="データベースの操作" aria-haspopup="dialog"
+                aria-expanded={['menu', 'import', 'export', 'name'].includes(editor?.kind ?? '')} onClick={launchEditor('menu')} />
+              <Action ref={toolbarAdd} icon="plus" label="新規" className="workspace-db-primary" disabled={!view}
+                onClick={event => beginRow(event.currentTarget)}>新規</Action>
+            </div>
           </div>
+          <div role="status" className="workspace-db-visually-hidden">{notice}</div>
+          {failure && <p role="alert">{failure}</p>}
+          {active && <div role="tabpanel" id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
+            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId}
+              openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={beginRow}
+              openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
+              updateRow={async (target, patch) => {
+                setFailure('');
+                try { await updateRow(target, patch); setNotice('行を移動しました。'); }
+                catch (error) { setFailure(errorMessage(error)); throw error; }
+              }}
+              resizeColumn={(propertyId, width) => {
+                setFailure('');
+                void saveView({ ...data.view, settings: { ...data.view.settings,
+                  columnWidths: { ...data.view.settings.columnWidths, [propertyId]: width },
+                } }).catch(error => setFailure(errorMessage(error)));
+              }} />
+              : query.data === null ? <p role="status">このビューを表示できません。</p>
+              : <LoadState error={query.error} retry={query.retry} />}
+          </div>}
         </div>
-        <div role="status" className="workspace-db-visually-hidden">{notice}</div>
-        {failure && <p role="alert">{failure}</p>}
-        {active && <div role="tabpanel" id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
-          {data ? <ViewLayout key={data.view.id} data={data} selected={rowId}
-            openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={beginRow}
-            openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
-            updateRow={async (target, patch) => {
-              setFailure('');
-              try { await updateRow(target, patch); setNotice('行を移動しました。'); }
-              catch (error) { setFailure(errorMessage(error)); throw error; }
-            }}
-            resizeColumn={(propertyId, width) => {
-              setFailure('');
-              void saveView({ ...data.view, settings: { ...data.view.settings,
-                columnWidths: { ...data.view.settings.columnWidths, [propertyId]: width },
-              } }).catch(error => setFailure(errorMessage(error)));
-            }} />
-            : query.data === null ? <p role="status">このビューを表示できません。</p>
-            : <LoadState error={query.error} retry={query.retry} />}
-        </div>}
       </div>
       {rowId && <RowDetail key={rowId} client={client} pageId={rowId} database={database} name={name}
         row={row.data} error={row.error} retry={row.retry} overlay={Boolean(overlay)} mobile={mobile} expanded={expanded}
@@ -321,8 +328,9 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
       }
     }} tabIndex={-1}>
     <header className="workspace-db-detail-bar">
-      <span>{name}</span>
-      <Action icon="close" label="行を閉じる" ref={close} onClick={onClose} />
+      {mobile && <Action icon="back" label="行を閉じる" ref={close} onClick={onClose} />}
+      <span>{mobile && row ? rowTitle(row.title) : name}</span>
+      {!mobile && <Action icon="close" label="行を閉じる" ref={close} onClick={onClose} />}
       {!mobile && <Action icon="expand" label={expanded ? '右側に戻す' : '行を全面で開く'} onClick={onExpand} />}
     </header>
     <div className="workspace-db-detail-content">

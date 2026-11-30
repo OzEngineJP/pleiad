@@ -198,14 +198,17 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     if ((nativeReady || nativeArea(frame().route.area)) && closeSettings()) noteNative(getNativeView().current());
     else paintOutlets();
   }).observe(tablist, { attributes: true, attributeFilter: ['data-on'] });
-  new MutationObserver(() => {
-    for (const button of content.querySelectorAll('#appAreaOpener')) {
+  new MutationObserver(records => {
+    for (const node of records.flatMap(record => Array.from(record.addedNodes))) {
+      if (!(node instanceof Element)) continue;
+      const button = node.matches('#appAreaOpener') ? node : node.querySelector('#appAreaOpener');
+      if (!button) continue;
       if (button.hasAttribute('data-frame-adopted')) continue;
       button.dataset.frameAdopted = '';
       adoptOpenSidebar(button);
       applyDom(button);
     }
-  }).observe(outlets.body, { childList: true });
+  }).observe(outlets.body, { childList: true, subtree: true });
   store.subscribe((next, previous) => {
     if (next.frame.areas !== previous.frame.areas || next.frame.settings !== previous.frame.settings) {
       if (!settingsArea(frame().route.area) && !nativeArea(frame().route.area) && frame().route.area !== 'pages' &&

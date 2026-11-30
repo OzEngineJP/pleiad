@@ -12,7 +12,7 @@ import { EditableText, offsets, restore, type TextField, type Highlight } from '
 import { Attachment, uploadAttachment } from './Attachments';
 import { MarkdownTable } from './MarkdownTable';
 import { Popover } from './Popover';
-import { SharedMarkdown, sharedMermaidAvailable } from './SharedMarkdown';
+import { SharedMarkdown } from './SharedMarkdown';
 
 export type RowPage = (props: { pageId: string }) => ReactNode;
 export type DatabaseTarget = { databaseId: string; viewId?: string };
@@ -23,13 +23,14 @@ export type DatabaseBlockProps = {
 };
 export type DatabasePageProps = {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
+  listOpener?: ReactNode;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
 export type EditorOptions = {
   author?: string; workspaceName?: string; mentionNames?: string[];
   DatabaseBlock?: ComponentType<DatabaseBlockProps>; DatabasePage?: ComponentType<DatabasePageProps>;
   DatabaseLinkPicker?: ComponentType<DatabaseLinkPickerProps>;
-  Markdown?: ComponentType<{ source: string }>;
+  translate?: (key: string) => string;
 };
 
 type Menu = {
@@ -86,9 +87,9 @@ function selectedText(root: HTMLElement): TextSelection | undefined {
   } };
 }
 
-export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, row = false }: {
+export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, row = false }: {
   store: PagesStore; doc: PageDocument; options: EditorOptions; open: (path: string[]) => void;
-  renderRowPage: RowPage; routeBlock?: string; row?: boolean;
+  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode;
 }) {
   const { id } = doc;
   const pages = useStore(store, state => state.pages);
@@ -115,12 +116,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const [target, setTarget] = useState<string>();
   const [source, setSource] = useState('');
   const [diagramEdit, setDiagramEdit] = useState<Record<string, boolean>>({});
-  const [diagramZoom, setDiagramZoom] = useState<{ anchor: HTMLElement; source: string }>();
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const menuId = useId();
   const author = options.author ?? 'あなた';
   const parent = pages.find(page => page.id === doc.parentId);
-  const Markdown = options.Markdown ?? (sharedMermaidAvailable() ? SharedMarkdown : undefined);
 
   useEffect(() => {
     if (!titleFocus || !pageTitle.current) return;
@@ -363,14 +362,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           <div className="wp-code-tools">
             {type === 'codeBlock' ? <Input aria-label="コードの言語" placeholder="言語" value={attrs.language ?? ''}
               onChange={event => attributes({ language: event.target.value }, blockId + ':language')} /> : <small>mermaid</small>}
-            {mermaid && Markdown && <>
+            {mermaid && source && <>
               <Button type="button" onClick={() => setDiagramEdit(previous => ({ ...previous, [blockId]: !previous[blockId] }))}
                 aria-pressed={!!diagramEdit[blockId]}><Icon name="code" />コードを編集</Button>
-              {options.Markdown && <Button type="button" className="wp-icon-button" aria-label="図を拡大"
-                onClick={event => setDiagramZoom({ anchor: event.currentTarget, source: markdown })}><Icon name="expand" /></Button>}
             </>}
           </div>
-          {mermaid && source && Markdown && !diagramEdit[blockId] ? <Markdown source={markdown} /> : <pre><code>{field(mermaid ? 'Mermaid のコードを入力' : 'コードを入力')}</code></pre>}
+          {mermaid && source && !diagramEdit[blockId] ? <SharedMarkdown source={markdown} translate={options.translate} />
+            : <pre><code>{field(mermaid ? 'Mermaid のコードを入力' : 'コードを入力')}</code></pre>}
         </div>;
       }
       case 'horizontalRule': return <hr />;
@@ -431,6 +429,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const LinkPicker = options.DatabaseLinkPicker;
   return <div className="wp-editor">
     {!row && <header className="wp-top">
+      {listOpener}
       <strong>{pageName({ ...doc, title })}</strong>
       <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label="コメント" aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>
@@ -558,11 +557,6 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           onClick={() => linkDatabase({ databaseId: page.id })}><Icon name="table" />{pageName(page)}</Button>)}
         {!pages.some(page => page.kind === 'database') && <p>データベースはありません</p>}
       </>}
-    </Popover>}
-    {diagramZoom && Markdown && <Popover anchor={diagramZoom.anchor} role="dialog" label="Mermaid の図"
-      className="wp-diagram-zoom" close={() => setDiagramZoom(undefined)}>
-      <Button type="button" className="wp-icon-button" aria-label="閉じる" onClick={() => setDiagramZoom(undefined)}><Icon name="close" /></Button>
-      <Markdown source={diagramZoom.source} />
     </Popover>}
   </div>;
 }

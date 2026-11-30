@@ -13,6 +13,20 @@ const icons: Partial<Record<PropertyKind, string>> = {
 };
 export const propertyIcon = (property: Property) => icons[property.kind] ?? property.kind;
 
+const statusLabels = new Map([
+  ['未着手', { icon: '○', state: 'pending' }],
+  ['進行中', { icon: '◐', state: 'active' }],
+  ['完了', { icon: '✓', state: 'done' }],
+]);
+
+export function SelectLabel({ label }: { label: string }) {
+  const status = statusLabels.get(label);
+  return <span className="workspace-db-pill">
+    {status && <span className="workspace-db-status-icon" data-status={status.state} aria-hidden="true">{status.icon}</span>}
+    {label}
+  </span>;
+}
+
 export function CellValue({ property, cell, titles, compact, link = false }: {
   property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean; link?: boolean;
 }) {
@@ -24,7 +38,7 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   if (!text) return <span className="workspace-db-muted"><span aria-hidden="true">—</span>
     <span className="workspace-db-visually-hidden">空欄</span>
   </span>;
-  if (property.kind === 'select') return <span className="workspace-db-pill">{text}</span>;
+  if (property.kind === 'select') return <SelectLabel label={text} />;
   if (property.kind === 'multi_select') return <span className="workspace-db-pills">
     {property.options.filter(option => Array.isArray(value) && value.includes(option.id))
       .map(option => <span key={option.id} className="workspace-db-pill">{option.label}</span>)}
@@ -55,7 +69,7 @@ function ChoiceList({ options, value, multiple, onChange, label }: {
           onChange={event => onChange(multiple
             ? event.currentTarget.checked ? [...value, option.id] : value.filter(id => id !== option.id)
             : [option.id])} />
-        {option.label}
+        {multiple ? option.label : <SelectLabel label={option.label} />}
       </label>)}
       {!visible.length && <span className="workspace-db-muted">候補がありません</span>}
     </div>

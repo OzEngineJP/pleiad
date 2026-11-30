@@ -22,4 +22,8 @@ function plusLinkArgv(argv) {
   return null;
 }
 
-module.exports = { plusLinkAction, plusLinkArgv };
+function isAppReturnLink(raw) {
+  return typeof raw === 'string' && /^pleiad:\/\/app\/?$/i.test(raw.trim());
+}
+
+module.exports = { plusLinkAction, plusLinkArgv, isAppReturnLink };

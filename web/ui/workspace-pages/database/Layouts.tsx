@@ -1,7 +1,7 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { DatabaseButton } from '../../components/WorkspaceDatabaseControls';
 import { Action, Icon } from './controls';
-import { CellValue, propertyIcon } from './Properties';
+import { CellValue, propertyIcon, SelectLabel } from './Properties';
 import {
   clampWidth, columnWidth, dayOf, displayValue, fields, rowTitle, viewGroups,
   type Group, type Property, type RowPatch, type Value, type ViewData, type ViewRow,
@@ -178,7 +178,7 @@ function Board({ data, selected, openRow, createRow, updateRow }: LayoutProps) {
         onDragOver={event => { if (dragging && canMove) { event.preventDefault(); setOver(key); } }}
         onDrop={event => { if (dragging && canMove) { event.preventDefault(); drop(dragging, value); } }}>
         <header className="workspace-db-board-header">
-          <h3><span className="workspace-db-pill">{section.label ?? '行'}</span> <span>{section.rows.length}</span></h3>
+          <h3><SelectLabel label={section.label ?? '行'} /> <span>{section.rows.length}</span></h3>
           <Action icon="plus" label={`${section.label ?? 'ボード'}に行を追加`} onClick={event => createRow(event.currentTarget,
             undefined, canMove ? { [property.id]: value } : undefined)} />
         </header>

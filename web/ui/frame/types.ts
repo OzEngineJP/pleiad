@@ -10,6 +10,7 @@ export interface FrameSectionProps {
   active: boolean;
   navigate: (path: readonly string[]) => void;
   closeList: () => void;
+  listOpener?: ReactNode;
 }
 
 export interface FrameArea {
@@ -18,6 +19,7 @@ export interface FrameArea {
   icon: ReactNode;
   List?: ComponentType<FrameSectionProps>;
   Body?: ComponentType<FrameSectionProps>;
+  providesHeader?: boolean;
 }
 
 export type SettingsGroup = 'profile' | 'account' | 'consumption' | 'organization' | 'connections' | 'application' | 'operator';

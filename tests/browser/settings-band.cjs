@@ -22,6 +22,7 @@ async page => {
   // 以前の版が残した予約を、サーバーから受け取った場合を再現する。
   let clientSocket;
   let savedReservation;
+  const started = new Set();
   await page.routeWebSocket(/\/ws/, socket => {
     const server = socket.connectToServer();
     if (clientSocket) return;
@@ -37,6 +38,9 @@ async page => {
     });
     server.onMessage(raw => {
       const msg = JSON.parse(raw);
+      if (msg.kind === 'event' && msg.event.type === 'activity' && msg.event.state === 'thinking') {
+        started.add(msg.event.sessionId);
+      }
       if (msg.kind === 'response' && lists.delete(msg.id) && savedReservation) {
         const row = (msg.result?.rows ?? msg.result)?.find(s => s.id === savedReservation.sessionId);
         if (row) row.nextSettings = savedReservation.nextSettings;
@@ -53,6 +57,9 @@ async page => {
   await page.waitForFunction(() => document.querySelector('.row.sel .run'));
   const id = await page.locator('.row.sel').getAttribute('data-session');
   check('帯は予約が無ければ出ない', (await band()).hidden);
+  // The row starts spinning during startup. The fake backend can change settings live once it starts thinking.
+  for (let i = 0; !started.has(id) && i < 120; i++) await wait(100);
+  check('fake バックエンドが作業を開始した', started.has(id));
 
   // ---- 作業中に選ぶと帯が出る（今のターンにはまだ効かない）
   await ws('setTurnSettings', { sessionId: id, model: 'fast', effort: 'high' });
