@@ -109,7 +109,7 @@ export default async function (t) {
     inflightNext: new Map(), settledNext: new Map(), refreshVersion: 0,
     settingsWrites: new Map(), modeWrites: new Map(),
     refreshWorktree: async () => {}, activeBackendId: () => 'fake',
-    vocabRequests: { cache: new Map() }, vocabCwd: () => '', vocabCache: () => '',
+    vocabRequests: createSessionStore({ cmd }).vocab, vocabCwd: () => '', vocabCache: () => '["fake","",""]',
     // 選んだ直後に始めるエフォート・モデル一覧の取得（web/composer-vocab.mjs。tests/unit/composer-vocab.mjs が見る）。このテストは設定の流れだけ
     adoptEfforts: async () => true, warmAgentChoices: noop,
     DRAFT_STORE: 'drafts', draftWrites: new Map(), draftKey: () => state.current ?? '',

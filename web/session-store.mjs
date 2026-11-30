@@ -12,11 +12,20 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
     return request('models', modelsRequest({ backend, account, cwd }));
   }, { accept: value => Boolean(Object.keys(value ?? {}).length) });
   const vocab = {
+    peek(key) {
+      const modelRows = models.peek(key);
+      return modelRows && { modes: modes.peek(JSON.parse(key)[0]) ?? {}, models: modelRows };
+    },
+    find(backend, account, exact) {
+      const entries = models.entries().filter(([key]) => JSON.parse(key)[0] === backend);
+      const row = entries.find(([key]) => JSON.parse(key)[1] === account) ?? (exact ? undefined : entries.at(-1));
+      return row ? vocab.peek(row[0]) : null;
+    },
     async get(key, opts) {
       const [backend] = JSON.parse(key);
       const [modeRows, modelRows] = await Promise.all([
         modes.get(backend).catch(() => null),
-        models.get(key, opts).catch(() => null),
+        models.get(key, opts).catch(() => models.peek(key)),
       ]);
       return { modes: modeRows ?? {}, models: modelRows ?? {} };
     },

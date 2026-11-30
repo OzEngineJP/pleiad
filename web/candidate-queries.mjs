@@ -6,11 +6,16 @@ import { QueryClient } from '@tanstack/query-core';
  */
 export function createCandidateQueries(client = new QueryClient()) {
   return (kind, read, { accept = () => true, staleTime = Infinity, gcTime = Infinity } = {}) => ({
+    peek: key => client.getQueryData([kind, key]),
+    entries: () => client.getQueriesData({ queryKey: [kind] }).filter(([, value]) => accept(value)).map(([[, key], value]) => [key, value]),
     async get(key, { refresh = false } = {}) {
       const queryKey = [kind, key];
       const filters = { queryKey, exact: true };
-      if (refresh && client.getQueryState(queryKey)?.fetchStatus !== 'fetching') client.removeQueries(filters);
-      const value = await client.fetchQuery({ queryKey, queryFn: () => read(key), staleTime, gcTime, retry: false });
+      const previous = client.getQueryData(queryKey);
+      const value = await client.fetchQuery({ queryKey, async queryFn() {
+        const result = await read(key);
+        return !accept(result) && previous !== undefined ? previous : result;
+      }, staleTime: refresh ? 0 : staleTime, gcTime, retry: false });
       if (!accept(value) && client.getQueryData(queryKey) === value) client.removeQueries(filters);
       return value;
     },

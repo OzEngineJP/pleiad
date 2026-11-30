@@ -58,7 +58,7 @@ const onBackend = ${onBackend[1]};`;
     state, composerAccount, bootHold: null,
     sessionStore: createSessionStore({ cmd: async () => ({}) }), openRecentOnList: null, document: { documentElement: { lang: 'ja' } },
     $: (id) => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '' }); return elements.get(id); },
-    syncRemoteOriginLine: noop, rememberTitle: noop, syncTitleControls: noop, syncSettingsHold: noop, refreshGit: async () => {}, refreshWorktree: async () => {},
+    setRemoteOrigin: noop, rememberTitle: noop, syncTitleControls: noop, syncSettingsHold: noop, refreshGit: async () => {}, refreshWorktree: async () => {},
     headerUsage: { show: noop }, controls: { paint: () => painted.push({ shown: state.shownBackend, model: state.model }) },
     vocabKey: ({ backend, account, endpoint }) => `${backend}|${account}|${endpoint}`,
     loadVocab: async (bid) => { vocabAsked.push(bid); return { modes: { default: {}, plan: {} }, models: { '': {}, [`${bid}-m`]: {}, opus: {} } }; },

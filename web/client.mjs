@@ -532,7 +532,6 @@ const state = {
   statuses: [],
   backends: [],       // 使えるエージェント [{id,label,capabilities,toolHints}]
   backendId: null,    // 新しいセッションを始めるときに使うエージェント
-  vocab: new Map(),   // backendId -> { modes, models }。語彙はエージェントごとに違う
   modes: {},
   mode: "default",     // 次のターンに使う承認モード
   models: {},
@@ -4016,42 +4015,23 @@ const effortsView = createEffortsView({ loader: effortsLoader });
 const noEfforts = () => ({ '': { label: t('chat.next.useDefault') } });
 const vocabCache = (id, account, cwd) => JSON.stringify([id, account ?? '', cwd ?? '']);
 function cachedVocabFor(backend, account = '', { exact = false } = {}) {
-  if (!backend) return null;
-  const acct = account ?? '';
-  for (const [key, value] of vocabRequests.cache) {
-    const [b, a] = JSON.parse(key);
-    if (b === backend && a === acct) return value;
-  }
-  if (exact) return null;
-  for (const [key, value] of vocabRequests.cache) {
-    if (JSON.parse(key)[0] === backend) return value;
-  }
-  return state.vocab.get(backend) ?? null;
+  return backend ? vocabRequests.find(backend, account ?? '', exact) : null;
 }
 async function loadVocab(id, account = '', cwd = '') {
-  if (!id) return { modes: {}, models: {} };
-  const v = await vocabRequests.get(vocabCache(id, account, cwd)) ?? { modes: {}, models: {} };
-  // 表示だけに使う写し（モードの見出し・モデルの読み方。state.vocab はエージェントごとに最後に読んだ一覧）
-  state.vocab.set(id, v);
-  return v;
-}
-
-async function fetchVocab(id, account = '', cwd = '') {
-  const v = await sessionStore.refreshVocab(id, account, cwd) ?? { modes: {}, models: {} };
-  state.vocab.set(id, v);
-  return v;
+  return id ? vocabRequests.get(vocabCache(id, account, cwd)) : { modes: {}, models: {} };
 }
 
 /**
  * 語彙を裏で取り直す（モデルの面を開いたとき）。codex のモデルは更新や入れ替えで変わる。
- * 届くまでは覚えている一覧を出したまま。空（失敗）なら fetchVocab が覚えている方を残す
+ * 届くまでは取得済みの一覧を出す。空（失敗）なら取得済みの方を残す
  */
 function revalidateVocab(id, account = '', cwd = '') {
   if (!id) return;
   const key = vocabCache(id, account, cwd);
-  const before = vocabRequests.cache.get(key);
-  fetchVocab(id, account, cwd).then((v) => {
-    if (vocabRequests.cache.get(key) !== v || JSON.stringify(before) === JSON.stringify(v)) return;
+  const before = JSON.stringify(vocabRequests.peek(key));
+  sessionStore.refreshVocab(id, account, cwd).then((v) => {
+    const current = JSON.stringify(vocabRequests.peek(key));
+    if (before === current || current !== JSON.stringify(v)) return;
     effortsLoader.invalidate(selection => selection.backend === id);
     sessionStore.invalidateHeader();
     syncTopbar().catch(() => {});
@@ -4061,8 +4041,6 @@ function revalidateVocab(id, account = '', cwd = '') {
 /** ログイン・ログアウトの後。使えるモデルはアカウントで変わるので、そのエージェントの覚えた語彙を捨てて描き直す */
 function forgetVocab(id) {
   sessionStore.invalidateVocab(id);
-  if (id) state.vocab.delete(id);
-  else state.vocab.clear();
   if (!id || id === composerSelection().backend) {
     sessionStore.invalidateHeader();
     syncTopbar().catch(() => {});
@@ -6934,7 +6912,7 @@ function renderBackground({ skipDetailRead = false } = {}) {
   let item = items.find(x => x.key === bg.selected) ?? null;
   // Keep an open command's last output when it leaves the running list.
   if (!item && bg.view?.item.group === 'command' && bg.view.key === bg.selected) item = { ...bg.view.item, live: false };
-  if (bg.view?.key !== item?.key) return openDetail(item);
+  if (!bg.view || bg.view.key !== item?.key) return openDetail(item);
   // 同じ項目。見出し（状態・経過時間）だけ更新し、動いている子は続きを読み直す
   bg.view.item = item;
   paintDetailHead(item);
@@ -11209,7 +11187,7 @@ function captureSendSettings() {
   // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
   if (state.current && !session) return undefined;
   const prefs = (state.prefs.backends ? state.prefs.backends[backend] : state.prefs) ?? {};
-  const vocab = vocabRequests.cache.get(vocabCache(backend, endpoint ? '' : account, vocabCwd(session, draft)));
+  const vocab = vocabRequests.peek(vocabCache(backend, endpoint ? '' : account, vocabCwd(session, draft)));
   const mode = draft?.mode ?? (draft?.reset ? undefined : session?.nextSettings?.mode)
     ?? (session?.backend === backend ? session.mode : prefs.mode);
   return {
@@ -11576,7 +11554,7 @@ const workControls = createWorkControls({
   pending: pendingChoice,
   backends: () => state.backends,
   labelOf,
-  vocab: (backend, account, cwd) => vocabRequests.cache.get(vocabCache(backend, account, cwd)) ?? null,
+  vocab: (backend, account, cwd) => vocabRequests.peek(vocabCache(backend, account, cwd)) ?? null,
   loadVocab,
   efforts: workEfforts,
   reserve: (patch, id) => reserveSettings(patch, id),

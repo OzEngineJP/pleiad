@@ -238,7 +238,7 @@ export default async function test(t) {
         justCreated: () => false, activeBackendId: () => 'codex',
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),
         $: id => { if (!nodes.has(id)) { const node = new Node('div'); node.id = id; } return $(id); },
-        t: tr, syncRemoteOriginLine() {}, rememberTitle() {}, syncTitleControls() {}, controls: { paint() {} },
+        t: tr, setRemoteOrigin() {}, rememberTitle() {}, syncTitleControls() {}, controls: { paint() {} },
         headerUsage: { show: info => headers.push(info) }, refreshGit: async () => {}, refreshWorktree: async () => {},
         paintSettingsNotice() {}, syncResume() {}, paintContextStrip() {}, renderSessions() {}, selectedMode: () => 'default',
         loadVocab: async (backend, account) => { vocabReads.push({ backend, account }); return { modes: { default: {} }, models: { '': {} } }; },
@@ -276,12 +276,21 @@ export default async function test(t) {
       const newer = store.refreshVocab('codex', 'A'); await tick();
       const sameRefresh = store.refreshVocab('codex', 'A'); await tick();
       assert.equal(modelReads.length, 2);
+      assert.deepEqual(store.vocab.peek(key), { modes: { ask: {} }, models: { initial: {} } });
+      assert.deepEqual(store.vocab.find('codex', 'missing', false), store.vocab.peek(key));
+      assert.equal(store.vocab.find('codex', 'missing', true), null);
       modelReads[1].resolve({ latest: {} }); await tick();
       assert.deepEqual(Object.keys((await newer).models), ['latest']);
       assert.deepEqual(Object.keys((await sameRefresh).models), ['latest']);
       store.invalidateVocab('claude');
       assert.deepEqual(Object.keys((await store.vocab.get(key)).models), ['latest']);
       assert.equal(modelReads.length, 2);
+      const empty = store.refreshVocab('codex', 'A'); await tick();
+      modelReads[2].resolve({});
+      assert.deepEqual((await empty).models, { latest: {} });
+      const rejected = store.refreshVocab('codex', 'A'); await tick();
+      modelReads[3].reject(new Error('model list is unavailable'));
+      assert.deepEqual((await rejected).models, { latest: {} });
       assert.ok(modelReads.every(r => r.args.account === 'A'));
       check('model revalidation is scoped to the selected account and joins concurrent model requests');
     }
