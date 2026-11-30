@@ -170,6 +170,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   });
   applyDom(outlets.header);
   applyDom(outlets.settingsHeader);
+  applyDom(outlets.settingsBody);
   const tablist = byId('sideFace');
   const mark = byId('sideMark');
 

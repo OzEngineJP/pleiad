@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { ExistingSettingsPanels } from './ExistingSettingsPanels';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
@@ -224,6 +225,9 @@ export function AppFrame(props: AppFrameProps) {
       <h2>{t('app.settings')}</h2>
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
-    {createPortal(<SettingsPanels {...props} />, outlets.settingsBody)}
+    {createPortal(<>
+      <SettingsPanels {...props} />
+      <ExistingSettingsPanels />
+    </>, outlets.settingsBody)}
   </>;
 }

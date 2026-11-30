@@ -57,3 +57,13 @@ test('organization and billing depend on Plus and billing uses the shared extern
   fireEvent.click(screen.getByRole('link', { name: 'app.frame.openBilling' }));
   expect(props.onExternal).toHaveBeenCalledWith('https://app.pleiad.dev/settings/billing');
 });
+
+test('existing settings keep their controller state when the frame changes', () => {
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['setup'] } });
+  const settings = props.outlets.settingsBody.querySelector('#setupPanel')!;
+  const auth = settings.querySelector('#authSec')!;
+  auth.textContent = 'Connection status from the settings controller';
+  update({ listOpen: false, route: { area: 'settings', path: ['appearance'] } });
+  expect(props.outlets.settingsBody.querySelector('#setupPanel')).toBe(settings);
+  expect(auth.textContent).toBe('Connection status from the settings controller');
+});

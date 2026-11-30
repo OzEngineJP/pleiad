@@ -437,7 +437,7 @@ button.conn-lost:hover{color:var(--ink)}
    歯車を押すと、脇のセッション一覧が設定メニューに、会話が選んだページに入れ替わる。
    列の幅も面もそのままなので、切り替わったことは列の中身だけで分かる。モーダルは重ねない */
 .settings-menu,.settings-view,#appAreaView,#appFrameListMount{display:none}
-#appFrameRailMount,#appFrameHeaderMount,#appFrameSettingsNavMount,#appFrameSettingsHeaderMount,#appFrameSettingsBodyMount{display:contents}
+#appFrameRailMount,#appFrameHeaderMount,#appFrameSettingsNavMount,#appFrameSettingsHeaderMount,#appFrameSettingsBodyMount,.frame-existing-settings{display:contents}
 body:is(.settings,.frame-custom-area) > #sidebar > :is(.search,.fchips,.filter-outside,.res-head,.groups,#newSession,#searchHint,#keyHint){display:none}
 .settings-top{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line-faint)}
 .settings-top h2{font-size:var(--fs-ui);margin:0 auto 0 0}
@@ -464,7 +464,7 @@ body.settings .settings-menu{display:flex;flex-direction:column;gap:12px;flex:1;
 body.settings .settings-view,body.app-area-open:not(.settings) #appAreaView{display:flex;flex-direction:column;
   position:absolute;inset:0;z-index:1;background:var(--surface-paper);border-radius:inherit}
 body:not(.settings):is(.frame-custom-area,.frame-list-replaced) #appFrameListMount{display:flex;flex:1;min-height:0;flex-direction:column}
-body.frame-list-replaced > #sidebar > .groups,body.frame-settings-replaced .settings-content > section{display:none}
+body.frame-list-replaced > #sidebar > .groups,body.frame-settings-replaced .frame-existing-settings{display:none}
 .app-area-list{display:flex;flex:1;min-height:0;flex-direction:column}
 .app-area-list > p{margin:8px 12px;color:var(--ink-weak);font-size:var(--fs-s)}
 #appAreaView h2{font-size:var(--fs-ui)}
