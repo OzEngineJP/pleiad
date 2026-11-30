@@ -274,11 +274,15 @@ async function retryTests(t, s, { id, generation }) {
   const withBase = s.exchange({ id, generation, update: toBase64(snapshotOf(primary)) });
   const scope = { tenantId: 't', workspaceId: uuid(), pageId: id, generation };
   let loseAck = true, grants = 0, nextGeneration = generation;
+  let quotaFull = false;
+  const quota = { kind: 'storage', limit: 1000, used: 999, requested: 12 };
+  const states = [];
   const requests = [];
-  const sync = pageSync({ doc: secondary, scope, transport: {
+  const sync = pageSync({ doc: secondary, scope, onState: status => states.push(status), transport: {
     authorize: async () => { grants++; return { version: 1, scope: { ...scope, generation: nextGeneration }, access: 'edit', ticket: 'short-ticket' }; },
     exchange: async request => {
       requests.push(request);
+      if (quotaFull) throw Object.assign(new Error('Storage quota reached'), { code: 'QUOTA_EXCEEDED', quota });
       const result = s.exchange({ id, generation, update: request.update, vector: request.vector });
       if (requests.length > 1 && loseAck) { loseAck = false; throw new Error('disconnected after save'); }
       return { version: 1, scope, update: result.update, ack: { requestId: request.requestId, durable: true } };
@@ -299,13 +303,37 @@ async function retryTests(t, s, { id, generation }) {
     assert.equal(s.getPage({ id }).blocks[0].content[0].text, 'B-base-A');
     assert.equal(sync.status().dirty, false);
     assert.throws(() => s.exchange({ id, generation: 999 }), code('GENERATION'));
+    t.ok('Yjs の同時編集が合流し、保存応答を失っても同じ差分を再送する', true);
+
+    quotaFull = true;
+    editText(secondary, blockId, { at: 0, insert: 'quota-' });
+    await assert.rejects(sync.sync(), code('QUOTA_EXCEEDED'));
+    const status = { status: 'quota-exceeded', code: 'QUOTA_EXCEEDED', quota, dirty: true };
+    assert.deepEqual(sync.status(), status);
+    assert.deepEqual(states.at(-1), status);
+    assert.equal(sync.close(), false);
+    assert.equal(s.getPage({ id }).blocks[0].content[0].text, 'B-base-A');
+    editText(secondary, blockId, { at: 0, insert: 'keep-' });
+    assert.deepEqual(states.at(-1), status);
+    assert.equal(requests.length, 4);
+    quotaFull = false;
+    await sync.sync({ reconnect: true });
+    assert.equal(requests[3].requestId, requests[4].requestId);
+    assert.equal(requests[3].update, requests[4].update);
+    assert.deepEqual(sync.status(), { status: 'connected', dirty: true });
+    assert.equal(s.getPage({ id }).blocks[0].content[0].text, 'quota-B-base-A');
+    await sync.sync();
+    assert.equal(s.getPage({ id }).blocks[0].content[0].text, 'keep-quota-B-base-A');
+    assert.equal(sync.status().dirty, false);
+    t.ok('Plus の上限超過を表示用に返し、送れなかった差分と後から加えた差分を保持して再送する', true);
+
     nextGeneration++;
     editText(secondary, blockId, { at: 0, insert: 'unsent' });
     await assert.rejects(sync.sync({ reconnect: true }), code('GENERATION'));
-    assert.equal(requests.length, 3);
-    assert.deepEqual(sync.status(), { status: 'blocked', dirty: true });
+    assert.equal(requests.length, 6);
+    assert.deepEqual(sync.status(), { status: 'blocked', code: 'GENERATION', dirty: true });
     assert.equal(sync.close({ discard: true }), true);
-    t.ok('Yjs の同時編集が合流し、保存応答を失っても同じ差分を再送し、世代が変わったら送らない', true);
+    t.ok('世代が変わったら Plus への差分送信を止め、未送信分を保持する', true);
   } finally {
     sync.close({ discard: true });
     primary.destroy();
