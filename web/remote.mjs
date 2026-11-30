@@ -23,6 +23,7 @@ import {
 import { setupRemoteHosts } from './remote-hosts.mjs';
 import { openExternalLink } from './link-open.mjs';
 import { inMobileShell } from './remote-badge.mjs';
+import { createSettingsOperations } from './settings-operations.mjs';
 
 const RELAY_GUIDE_URL = 'https://github.com/OzEngineJP/pleiad/blob/main/relay/README.md';
 
@@ -177,9 +178,17 @@ export const initialRemoteMethod = plusStatus => (plusStatus?.account?.status ==
  * @param page 設定のページを切り替える（onboarding.page）
  * @param open 設定を開く（onboarding.open）。ジャンプリストから ほかの PC へ を開くとき
  */
-export function setupRemote({ cmd, page, open = () => {} }) {
-  const $ = id => document.getElementById(id);
-  const root = $('remotePanel');
+export function setupRemote({ cmd, request = cmd, page, open = () => {} }) {
+  const controls = createRemoteSettings({ request, page, open });
+  controls.attach(document.getElementById('remotePanel'));
+  document.getElementById('remoteTab').onclick = () => { page('remote'); controls.refresh(); };
+  return controls;
+}
+
+/** @param {{ request: ReturnType<typeof import('./transport.mjs').createTransport>['request'], page?: (page: string) => void, open?: (page: string) => void, watchHostOpen?: boolean }} options */
+export function createRemoteSettings({ request, page = () => {}, open = () => {}, watchHostOpen = true }) {
+  const connection = createSettingsOperations(request);
+  let root = null, disposed = false;
   /** 最後に届いた RemoteStatus */
   let status = null;
   let plusStatus = null;
@@ -198,16 +207,16 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   let removingRelay = false;
 
   const pcWorkspaces = setupPcWorkspaces({
-    cmd, onChange: () => paint(),
+    request, onChange: () => paint(),
     account: () => hostScreen && plusStatus?.signedIn ? plusStatus.uid ?? plusStatus.account?.email : null,
   });
-  const hosts = setupRemoteHosts({ onChange: () => paint(), cmd, page, pcWorkspaces });
-  hosts.onOpen?.(() => { tab = 'other'; detailId = ''; open('remote'); hosts.startPolling?.(); refresh(); });
+  const hosts = setupRemoteHosts({ onChange: () => paint(), request, page, pcWorkspaces });
 
   // ---- 描く
   function paint() {
+    if (disposed) return;
     const sig = JSON.stringify([tab, detailId, revokedKey, confirming, busy, message, reviewMode, hostScreen, Boolean(editing), removingRelay, statusSig(), pcWorkspaces.sig(), tab ==='other' ? hosts.sig() : '']);
-    paintInto(root, sig, () => {
+    if (root) paintInto(root, sig, () => {
       if (tab === 'other' && hosts.available) {
         const view = hosts.build();
         return hosts.inDetail ? view : [tabRow(), ...view];
@@ -328,7 +337,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     const toggleMode = plusRemoteToggleMode(plusStatus, status);
     if (toggleMode !== 'hide') {
       const sw = switchButton(t('settings.remote.plus.connect'), () => run(async () => {
-        status = await cmd('setRemoteSettings', { plusConnect: !(status?.plus?.connect === true) });
+        status = await request('setRemoteSettings', { plusConnect: !(status?.plus?.connect === true) });
       }));
       sw.classList.add('rm-gh-switch');
       sw.setAttribute('aria-checked', String(status?.plus?.connect === true));
@@ -340,7 +349,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
 
     const line = plusRemoteLine(plusStatus, status);
     if (line?.kind === 'login') {
-      group.append(listRow({ icon: 'monitor', name: line.text, key: 'plusLogin', onclick: () => cmd('plusLogin').catch(() => {}) }));
+      group.append(listRow({ icon: 'monitor', name: line.text, key: 'plusLogin', onclick: () => request('plusLogin').catch(() => {}) }));
     } else if (line?.kind === 'getPlus') {
       // モバイルの殻では購入画面への誘導を出さない（両 OS。ADR 0263 決定 5）: 「アカウントを管理」はプランと支払いを
       // 含まないページを開く
@@ -367,7 +376,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
       const warn = el('p', 'rm-warn rm-warn-acts', t('settings.remote.plus.paused', { time: fmt.dateTime(paused.until, { hour: 'numeric', minute: '2-digit' }) }));
       warn.dataset.fk = 'plusPaused';
       if (hostScreen && !reviewMode) {
-        const resume = button(t('settings.remote.plus.resume'), () => run(async () => { status = await cmd('remotePlusRequestsResume'); }), 'btn btn-quiet');
+        const resume = button(t('settings.remote.plus.resume'), () => run(async () => { status = await request('remotePlusRequestsResume'); }), 'btn btn-quiet');
         resume.dataset.fk = 'plusResume';
         resume.disabled = busy;
         warn.append(resume);
@@ -408,7 +417,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
       buttons.append(keep, yes);
       ask.append(buttons);
       out.push(ask);
-      queueMicrotask(() => { if (!root.contains(document.activeElement)) keep.focus(); });
+      queueMicrotask(() => { if (root && !root.contains(document.activeElement)) keep.focus(); });
     } else {
       const revokeButton = button(t('settings.remote.detail.revoke'), () => { confirming = true; paint(); }, 'btn btn-quiet');
       revokeButton.dataset.fk = 'revoke';
@@ -431,7 +440,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     ]));
     const acts = el('div', 'rm-acts');
     const hide = button(t('settings.remote.detail.hideRevoked'), () => run(async () => {
-      status = await cmd('remoteRevokedHide', { key: k.key });
+      status = await request('remoteRevokedHide', { key: k.key });
       revokedKey = '';
     }), 'btn btn-quiet');
     hide.dataset.fk = 'hideRevoked';
@@ -448,7 +457,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
    *       offerEnd: null | 'connecting' | 'expired' | 'cancelled', request, ended, doneName }
    */
   let wz = null, tick = null;
-  const wizard = createWizard({ id: 'remoteAddDevice', onCancel: () => cancelWizard(), steps: ['install', 'method', 'connect'] });
+  let wizard = null;
 
   function openWizard() {
     const inputs = relayInputs();
@@ -496,7 +505,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     const cancel = () => { editing = null; message = ''; paint(); };
     const save = () => run(async () => {
       const patch = relayPatch(editing);
-      if (Object.keys(patch).length) status = await cmd('setRemoteSettings', patch);
+      if (Object.keys(patch).length) status = await request('setRemoteSettings', patch);
       editing = null; removingRelay = false;
     });
     for (const i of Object.values(editing)) {
@@ -531,7 +540,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     const keep = button(t('settings.remote.devices.keep'), () => { removingRelay = false; paint(); }, 'btn btn-quiet');
     keep.dataset.fk = 'relayRemoveKeep';
     const yes = button(t('settings.remote.relay.removeConfirmButton'), () => run(async () => {
-      status = await cmd('setRemoteSettings', { relayUrl: '', enrollSecret: '' });
+      status = await request('setRemoteSettings', { relayUrl: '', enrollSecret: '' });
       editing = null; removingRelay = false;
     }), 'btn btn-primary');
     yes.dataset.fk = 'relayRemoveYes';
@@ -539,7 +548,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     const acts = el('div', 'rm-acts');
     acts.append(keep, yes);
     box.append(acts);
-    queueMicrotask(() => { if (!root.contains(document.activeElement)) keep.focus(); });
+    queueMicrotask(() => { if (root && !root.contains(document.activeElement)) keep.focus(); });
     return box;
   }
   /** 画面から消せる中継の設定（環境変数ではなく保存した URL か登録用の秘密）があるか */
@@ -559,7 +568,8 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   const relayReady = () => Boolean((wz.inputs.relayUrl.value.trim() || status?.relayUrl) && (wz.inputs.secret.value.trim() || status?.hasEnrollSecret));
 
   function paintWizard() {
-    if (!wz) { wizard.close(); stopTick(); return; }
+    if (!wz) { wizard?.close(); stopTick(); return; }
+    wizard ??= createWizard({ id: 'remoteAddDevice', onCancel: () => cancelWizard(), steps: ['install', 'method', 'connect'] });
     const connected = status?.enabled === true && status.connection?.state === 'connected';
     if (wz.method === 'own' && wz.step === 2 && connected && !wz.offer && !wz.offerEnd && !wz.request && !wz.ended && !wz.starting && !wz.error && !wz.doneName) startOffer();
     const o = { title: t('settings.remote.addDevice'), step: wz.step, back: () => back() };
@@ -626,13 +636,13 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   }
 
   async function startPlusConnect() {
-    wz.busy = true; wz.error = ''; paintWizard();
+    const wizard = wz;
+    wizard.busy = true; wizard.error = ''; paintWizard();
     try {
-      status = await cmd('setRemoteSettings', { enabled: true, plusConnect: true });
-      if (!wz) return;
-      wz.step = 2;
-    } catch (e) { if (wz) wz.error = e.message; }
-    if (wz) wz.busy = false;
+      status = await request('setRemoteSettings', { enabled: true, plusConnect: true });
+      if (wz === wizard) wizard.step = 2;
+    } catch (e) { if (wz === wizard) wizard.error = e.message; }
+    wizard.busy = false;
     paint();
   }
 
@@ -654,7 +664,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     if (line && line.kind !== 'login' && !STATE_KINDS.has(line.kind)) return [el('p', 'rm-warn', line.text)];
     if (!plusStatus?.signedIn) {
       const acts = el('div', 'rm-acts');
-      acts.append(button(t('settings.remote.plus.loginButton'), () => cmd('plusLogin').catch(() => {}), 'btn btn-primary'));
+      acts.append(button(t('settings.remote.plus.loginButton'), () => request('plusLogin').catch(() => {}), 'btn btn-primary'));
       return [el('p', 'rm-lead', t('settings.remote.plus.signingIn')), acts];
     }
     const who = wz.kind === 'phone' ? 'phone' : 'pc';
@@ -717,7 +727,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     if (!Object.keys(patch).length && !connectionFailed(status)) { wz.step = 2; paintWizard(); return; }
     wz.busy = true; wz.error = ''; paintWizard();
     try {
-      status = await cmd('setRemoteSettings', { ...patch, enabled: true });
+      status = await request('setRemoteSettings', { ...patch, enabled: true });
       if (!wz) return;
       wz.inputs.secret.value = '';
       wz.step = 2;
@@ -729,8 +739,8 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     wz.starting = true;
     const mine = wz;
     try {
-      const r = await cmd('remotePairingStart');
-      if (wz !== mine || wz.step !== 2) { cmd('remotePairingCancel').catch(() => {}); return; }
+      const r = await connection.startPairing();
+      if (wz !== mine || wz.step !== 2) { connection.cancelPairing().catch(() => {}); return; }
       wz.offer = { payload: r.payload, expiresAt: r.expiresAt };
       wz.offerEnd = null;
     } catch (e) { if (wz === mine) wz.error = e.message; }
@@ -738,7 +748,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     paintWizard();
   }
   function cancelOffer() {
-    if (wz?.offer && !wz.offerEnd) cmd('remotePairingCancel').then(s => { status = s; paint(); }).catch(() => {});
+    if (wz?.offer && !wz.offerEnd) connection.cancelPairing().then(s => { status = s; paint(); }).catch(() => {});
     if (wz) { wz.offer = null; wz.offerEnd = null; }
   }
   function back() {
@@ -764,21 +774,21 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     paint();
   }
   async function approve() {
-    const request = wz.request;
+    const pending = wz.request;
     wz.busy = true; paintWizard();
     try {
-      const device = await cmd('remotePairingApprove', { id: request.id });
-      dropRequest(request.id);
+      const device = await connection.answerPairing(pending.id, true);
+      dropRequest(pending.id);
       if (!wz) return;
-      wz.doneName = device?.name || request.name || t('settings.remote.devices.unnamed');
+      wz.doneName = device?.name || pending.name || t('settings.remote.devices.unnamed');
       wz.request = null;
     } catch (e) { if (wz) wz.error = e.message; }
     if (wz) wz.busy = false;
     paint();
   }
-  function deny(request) {
-    dropRequest(request.id);
-    cmd('remotePairingDeny', { id: request.id }).then(s => { if (s) status = s; paint(); }).catch(() => {});
+  function deny(pending) {
+    dropRequest(pending.id);
+    connection.answerPairing(pending.id, false).then(s => { if (s) status = s; paint(); }).catch(() => {});
   }
   function dropRequest(id) {
     if (status?.pairing) status = { ...status, pairing: { ...status.pairing, requests: status.pairing.requests.filter(r => r.id !== id) } };
@@ -846,11 +856,11 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     dialog.showModal();
     deny.focus();   // 既定の居場所は「拒否」（Enter の押し間違いで許可しない）
   }
-  async function decide(request, yes, state) {
+  async function decide(pending, yes, state) {
     for (const b of dialog.querySelectorAll('button')) b.disabled = true;
     try {
-      await cmd(yes ? 'remotePairingApprove' : 'remotePairingDeny', { id: request.id });
-      dropRequest(request.id);
+      await connection.answerPairing(pending.id, yes);
+      dropRequest(pending.id);
       asking = '';
       paint();
     } catch (e) {
@@ -864,23 +874,24 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   async function run(fn) {
     if (busy) return;
     // 操作の間は押したスイッチも disabled になってフォーカスが外れる。終わったら同じものへ戻す（キーボードで続けて操作できるように）
-    const fk = root.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
+    const panel = root;
+    const fk = panel?.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
     busy = true; message = ''; paint();
     try { await fn(); }
     catch (e) { message = e.message; }
     finally {
       busy = false; paint();
-      if (fk && !root.contains(document.activeElement)) root.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
+      if (fk && root === panel && !panel.contains(document.activeElement)) panel.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
     }
   }
   function toggle() {
     const next = !(status?.enabled === true);
     editing = null;
-    return run(async () => { status = await cmd('setRemoteSettings', { enabled: next }); });
+    return run(async () => { status = await request('setRemoteSettings', { enabled: next }); });
   }
   function revoke(device) {
     return run(async () => {
-      status = await cmd('remoteRevoke', { id: device.id });
+      status = await connection.revokeDevice(device.id);
       confirming = false;
       detailId = '';
     });
@@ -889,7 +900,7 @@ export function setupRemote({ cmd, page, open = () => {} }) {
   // ---- サーバーから
   async function refresh() {
     // 開いたときに account も読み直す（30 秒に 1 回まで。中継の 4401 account の止まりは、読めて plus なら解ける）
-    try { [status, plusStatus] = await Promise.all([cmd('remoteStatus'), cmd('plusStatus', { refresh: true })]); }
+    try { [status, plusStatus] = await Promise.all([connection.remoteStatus(), connection.plusStatus(true)]); }
     catch (e) { message = e.message; }
     paint();
   }
@@ -923,9 +934,45 @@ export function setupRemote({ cmd, page, open = () => {} }) {
     }
   }
 
-  $('remoteTab').onclick = () => { page('remote'); refresh(); };
-  paint();
+  function detach() {
+    if (!root) return;
+    root.replaceChildren();
+    delete root.dataset.sig;
+    root = null;
+    editing = null;
+    removingRelay = false;
+    confirming = false;
+    cancelWizard();
+    hosts.detach();
+    wizard?.dialog.remove();
+    wizard = null;
+  }
+  function openOther() {
+    if (disposed) return;
+    tab = 'other'; detailId = '';
+    open('remote');
+    if (root) hosts.startPolling();
+    void refresh();
+  }
+  const stopOpen = watchHostOpen ? hosts.onOpen(openOther) : undefined;
   return {
+    openOther,
+    /** @param {HTMLElement} panel */
+    attach(panel) {
+      detach();
+      if (disposed) return () => {};
+      root = panel;
+      if (tab === 'other') hosts.startPolling();
+      paint();
+      return () => { if (root === panel) detach(); };
+    },
+    dispose() {
+      disposed = true;
+      detach();
+      hosts.dispose();
+      stopOpen?.();
+      dialog.remove();
+    },
     refresh, event, get status() { return status; },
     setReviewMode(on) { reviewMode = on === true; paint(); },
     setHostScreen(on) { hostScreen = on === true; paint(); },

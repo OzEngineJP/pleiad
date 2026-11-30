@@ -7,7 +7,7 @@ import { t } from './i18n.mjs';
 import { loginItemView } from './login-item-view.mjs';
 import { groupHead, switchButton, segment, errorLine, paintInto } from './remote-parts.mjs';
 
-export function setupResidentSettings({ cmd }) {
+export function setupResidentSettings({ cmd, request = cmd }) {
   const root = document.getElementById('residentSettings'), tab = document.getElementById('generalTab');
   /** RemoteStatus.resident と、サインイン時の起動（OS から読み直した状態）・操作中・失敗 */
   let resident = null, login = null, busy = false, message = '';
@@ -55,11 +55,11 @@ export function setupResidentSettings({ cmd }) {
     try { await fn(); } catch (e) { message = e.message; }
     finally { busy = false; paint(); }
   }
-  const set = patch => run(async () => { resident = (await cmd('setRemoteResident', patch))?.resident ?? resident; });
+  const set = patch => run(async () => { resident = (await request('setRemoteResident', patch))?.resident ?? resident; });
   const setLogin = enabled => run(async () => { login = await loginBridge.set(enabled); });
 
   async function refresh() {
-    try { resident = (await cmd('remoteStatus'))?.resident ?? null; } catch { resident = null; }
+    try { resident = (await request('remoteStatus'))?.resident ?? null; } catch { resident = null; }
     if (loginBridge) { try { login = await loginBridge.get(); } catch { login = null; } }
     paint();
   }

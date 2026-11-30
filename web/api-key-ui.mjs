@@ -10,8 +10,8 @@ import { providerName } from './api-keys-model.mjs';
 
 const when = iso => fmt.dateTime(iso, { month: 'numeric', day: 'numeric' });
 
-export async function apiKeyList(cmd) {
-  const list = await cmd('invoke', { op: 'apiKeys.list', args: {} });
+export async function apiKeyList(request) {
+  const list = await request('invoke', { op: 'apiKeys.list', args: {} });
   if (!Array.isArray(list?.keys)) throw new Error('apiKeys.list');
   return list;
 }

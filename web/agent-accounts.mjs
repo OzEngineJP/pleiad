@@ -50,8 +50,8 @@ export function composerAccount({ backend, session = null, draft = null, prefs =
 
 // isDefault(backend, id) / makeDefault(backend, id): 新しい会話の既定（設定のカードの［既定にする］1 つ。web/client.mjs が持つ。ADR 0359）。
 // onAddEnd: 追加の欄を閉じた（フォーカスを一覧の［＋ 接続先を追加］へ戻す）。見出し・説明・［＋ 追加］は持たない（接続先の一覧の面が持つ）
-export function setupAgentAccounts({ cmd, openSettings, requests, labelOf = (id) => id, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
-  const accountCmd = (operation, args) => cmd('invoke', { op: `accounts.${operation}`, args });
+export function setupAgentAccounts({ cmd, request = cmd, openSettings, requests, labelOf = (id) => id, onChange = () => {}, isDefault = () => false, makeDefault = null, onAddEnd = () => {} }) {
+  const accountCmd = (operation, args) => request('invoke', { op: `accounts.${operation}`, args });
   const panel = document.createElement('section');
   // 面の中の要素は面の中で探す。面はカードの枠へ移り、カードの描き直しで文書から外れることがある（そのときも例外で止めない）
   const $ = (id) => panel.querySelector(`#${id}`);

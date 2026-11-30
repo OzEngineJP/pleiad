@@ -8,6 +8,7 @@
 // 面と部品は設定の管理の面（web/manage-panel.css の .mp-*）とスイッチ（.cx-sw）を使う。
 import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
+import { createSettingsOperations } from './settings-operations.mjs';
 
 /** 最後に送った時刻。今日なら時刻、それより前なら日付。無ければ「まだ送っていません」 */
 export function lastSentText(iso, now = Date.now()) {
@@ -46,7 +47,8 @@ function switchButton(label, on, onclick, disabled = false) {
  * @param page    設定のページを切り替える（onboarding.page）
  * @param onPc    この PC の設定が届いたとき（通知の判定が使う）
  */
-export function setupNotifySettings({ cmd, page, onPc = () => {} }) {
+export function setupNotifySettings({ cmd, request = cmd, page, onPc = () => {} }) {
+  const operations = createSettingsOperations(request);
   const $ = id => document.getElementById(id);
   const root = $('notifyPanel');
   let status = null, message = '', busy = false;
@@ -77,7 +79,7 @@ export function setupNotifySettings({ cmd, page, onPc = () => {} }) {
   async function setPc(key, value) {
     if (busy || !status) return;
     busy = true; message = '';
-    try { status = await cmd('setNotifyPc', { [key]: value }); onPc(status.pc); }
+    try { status = await operations.setPcNotifications({ [key]: value }); onPc(status.pc); }
     catch (e) { message = e.message; }
     busy = false;
     paint();
@@ -85,7 +87,7 @@ export function setupNotifySettings({ cmd, page, onPc = () => {} }) {
   async function setDevice(id, muted) {
     if (busy) return;
     busy = true; message = '';
-    try { status = await cmd('setNotifyDevice', { id, muted }); }
+    try { status = await operations.setDeviceNotifications(id, muted); }
     catch (e) { message = e.message; }
     busy = false;
     paint();
@@ -116,7 +118,7 @@ export function setupNotifySettings({ cmd, page, onPc = () => {} }) {
   }
 
   async function refresh() {
-    try { status = await cmd('notifyStatus'); onPc(status.pc); message = ''; }
+    try { status = await operations.notificationStatus(); onPc(status.pc); message = ''; }
     catch (e) { message = e.message; }
     paint();
   }

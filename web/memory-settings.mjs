@@ -6,7 +6,7 @@ import { learnEnabledOf, authOutOf } from './memory-model.mjs';
 
 const POLL_MS = 2000;
 
-export function setupMemorySettings({ cmd, invoke, botEnablement, getPrefs, getAuth, learnBackend, onLogin, openBot, openSource, memoryDirectory }) {
+export function setupMemorySettings({ cmd, request = cmd, invoke, botEnablement, getPrefs, getAuth, learnBackend, onLogin, openBot, openSource, memoryDirectory }) {
   const $ = (id) => document.getElementById(id);
   const autoSw = $('memoryAutoLearn');
   const botSw = $('botEnabled');
@@ -115,7 +115,7 @@ export function setupMemorySettings({ cmd, invoke, botEnablement, getPrefs, getA
   async function flip(key, next) {
     note('');
     try {
-      await cmd('setPref', { key, value: next });
+      await request('setPref', { key, value: next });
       await refresh();
     } catch {
       paintSwitches();

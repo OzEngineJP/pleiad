@@ -1,0 +1,90 @@
+import type { SettingsEntry, Translate } from './types';
+import type { createInputSettings, createNotificationSettings } from '../data/desktop-settings.mjs';
+import type { UsageSettingsOptions } from './settings/UsageSettings';
+import type { BrowserSettingsOptions } from './settings/BrowserSettings';
+import type { PlusSettingsOptions } from './settings/PlusSettings';
+import type { ContextSettingsOptions } from './settings/ContextSettings';
+import type { ApiKeysSettingsOptions } from './settings/ApiKeysSettings';
+import type { RemoteSettingsSource } from './settings/RemoteSettings';
+import type { SetupSettingsOptions } from './settings/SetupSettings';
+
+export interface DesktopSettingsSources {
+  input?: ReturnType<typeof createInputSettings>;
+  notifications?: ReturnType<typeof createNotificationSettings>;
+  usage?: UsageSettingsOptions;
+  browser?: BrowserSettingsOptions;
+  plus?: PlusSettingsOptions;
+  context?: ContextSettingsOptions;
+  apiKeys?: ApiKeysSettingsOptions;
+  remote?: RemoteSettingsSource;
+  setup?: SetupSettingsOptions;
+}
+
+export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Translate): SettingsEntry[] {
+  const entries: SettingsEntry[] = [];
+  const { input, notifications, usage, browser, plus, context, apiKeys, remote, setup } = sources;
+  if (plus) entries.push({
+    id: 'plus', group: 'account', get label() { return t('settings.nav.plus'); },
+    loadBody: async () => {
+      const { PlusSettings } = await import('./settings/PlusSettings');
+      return ({ path, navigate }) => <PlusSettings {...plus} inbox={path[0] === 'inbox'} navigate={navigate} t={t} />;
+    },
+  });
+  if (usage) entries.push({
+    id: 'usage', group: 'consumption', get label() { return t('settings.nav.usage'); },
+    loadBody: async () => {
+      const { UsageSettings } = await import('./settings/UsageSettings');
+      return () => <UsageSettings {...usage} t={t} />;
+    },
+  });
+  if (remote) entries.push({
+    id: 'remote', group: 'connections', get label() { return t('settings.nav.remote'); },
+    loadBody: async () => {
+      const [{ RemoteSettings }] = await Promise.all([import('./settings/RemoteSettings'), remote.prepare()]);
+      return () => <RemoteSettings source={remote} />;
+    },
+  });
+  if (notifications) entries.push({
+    id: 'notify', group: 'application', get label() { return t('settings.nav.notify'); },
+    loadBody: async () => {
+      const { NotificationSettings } = await import('./settings/NotificationSettings');
+      return () => <NotificationSettings source={notifications} t={t} />;
+    },
+  });
+  if (setup) entries.push({
+    id: 'setup', group: 'application', get label() { return t('settings.nav.agents'); },
+    loadBody: async () => {
+      const { SetupSettings } = await import('./settings/SetupSettings');
+      return ({ path }) => <SetupSettings options={setup} agent={path[0]} t={t} />;
+    },
+  });
+  if (apiKeys) entries.push({
+    id: 'apiKeys', group: 'application', get label() { return t('settings.nav.apiKeys'); },
+    loadBody: async () => {
+      const { ApiKeysSettings } = await import('./settings/ApiKeysSettings');
+      return () => <ApiKeysSettings options={apiKeys} t={t} />;
+    },
+  });
+  if (input) entries.push({
+    id: 'input', group: 'application', get label() { return t('settings.nav.input'); },
+    loadBody: async () => {
+      const { InputSettings } = await import('./settings/InputSettings');
+      return () => <InputSettings source={input} t={t} />;
+    },
+  });
+  if (context) entries.push({
+    id: 'context', group: 'application', get label() { return t('settings.nav.context'); },
+    loadBody: async () => {
+      const { ContextSettings } = await import('./settings/ContextSettings');
+      return ({ path }) => <ContextSettings options={context} place={path[0]} t={t} />;
+    },
+  });
+  if (browser) entries.push({
+    id: 'browser', group: 'application', get label() { return t('settings.nav.browser'); },
+    loadBody: async () => {
+      const { BrowserSettings } = await import('./settings/BrowserSettings');
+      return ({ path }) => <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} t={t} />;
+    },
+  });
+  return entries;
+}
