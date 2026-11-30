@@ -12,6 +12,7 @@ export const title = 'React の部品は共通部品と画面のデータ層を�
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const baselinePath = 'tests/fixtures/react-ui-baseline.json';
 const controls = ['button', 'input', 'select', 'textarea', 'dialog'];
+const sharedRoles = ['menu', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'tablist', 'tab', 'tabpanel', 'dialog', 'alertdialog'];
 const transport = /(^|\/)(transport|client|browser-view|browser-wire|bulk-replies)(\.[cm]?[jt]sx?)?(?:[?#].*)?$/;
 const property = node => node?.name ?? node?.value;
 
@@ -43,6 +44,11 @@ const screenRules = {
           },
           JSXAttribute(node) {
             if (property(node.name) === 'dangerouslySetInnerHTML') report(node, 'dangerouslySetInnerHTML');
+            const tag = property(node.parent.name);
+            if (property(node.name) === 'role' && /^[a-z]/.test(tag) &&
+                sharedRoles.includes(node.value?.value) && !context.filename.includes('/ui/components/')) {
+              report(node, node.value.value);
+            }
           },
         };
       },
