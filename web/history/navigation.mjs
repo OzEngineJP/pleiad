@@ -1,8 +1,8 @@
-import { createConversationNav } from '../../conversation-nav-view.mjs';
-import { createConversationRail } from '../../conversation-rail.mjs';
-import { el } from '../../dom.mjs';
-import { createConversationToc } from '../../conversation-toc.mjs';
-import { openTocSheet, createTocRowsPresentation } from '../../generated/react.mjs';
+import { createConversationNav } from '../conversation-nav-view.mjs';
+import { createConversationRail } from '../conversation-rail.mjs';
+import { el } from '../dom.mjs';
+import { createConversationToc } from '../conversation-toc.mjs';
+import { openTocSheet, createTocRowsPresentation } from '../generated/react.mjs';
 
 export function createHistoryNavigation(dependencies) {
   const {

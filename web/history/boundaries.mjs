@@ -1,9 +1,9 @@
-import { el } from '../../dom.mjs';
-import { savedEvent } from '../../saved-text.mjs';
-import { paintHistoryBoundaries } from '../../history-boundaries.mjs';
-import { createClosedQuestions } from '../../history-closed-questions.mjs';
-import { t } from '../../i18n.mjs';
-import { hhmm } from '../../client-format.mjs';
+import { el } from '../dom.mjs';
+import { savedEvent } from '../saved-text.mjs';
+import { paintHistoryBoundaries } from '../history-boundaries.mjs';
+import { createClosedQuestions } from '../history-closed-questions.mjs';
+import { t } from '../i18n.mjs';
+import { hhmm } from '../client-format.mjs';
 
 export function createHistoryBoundaries(dependencies) {
   const {

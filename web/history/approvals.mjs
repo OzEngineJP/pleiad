@@ -1,8 +1,8 @@
-import { createHistoryApprovalCards } from '../../history-approval-cards.mjs';
-import { hhmm } from '../../client-format.mjs';
-import { fetchToolInput } from '../../tool-input-lazy.mjs';
-import { browserEmbedded } from '../../remote/browser-view.mjs';
-import { t } from '../../i18n.mjs';
+import { createHistoryApprovalCards } from '../history-approval-cards.mjs';
+import { hhmm } from '../client-format.mjs';
+import { fetchToolInput } from '../tool-input-lazy.mjs';
+import { browserEmbedded } from '../remote/browser-view.mjs';
+import { t } from '../i18n.mjs';
 
 export function createApprovalPresentation(dependencies) {
   const {

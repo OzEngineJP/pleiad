@@ -1,5 +1,5 @@
-import { html } from '../../client-format.mjs';
-import { t } from '../../i18n.mjs';
+import { html } from '../client-format.mjs';
+import { t } from '../i18n.mjs';
 
 export function createTurnPresentation(dependencies) {
   const {

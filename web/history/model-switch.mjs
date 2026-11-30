@@ -1,6 +1,6 @@
-import { modelSwitchNode } from '../../model-switch.mjs';
-import { modelDisplayName } from '../../composer-labels.mjs';
-import { hhmm } from '../../client-format.mjs';
+import { modelSwitchNode } from '../model-switch.mjs';
+import { modelDisplayName } from '../composer-labels.mjs';
+import { hhmm } from '../client-format.mjs';
 
 export function createModelSwitchPresentation(dependencies) {
   const {

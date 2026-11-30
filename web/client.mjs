@@ -1,17 +1,17 @@
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 // ── 第1組（H）の import ──
 import { createHistoryElements, createMountedApprovals, createHistoryRequests, createHistoryHeader, createMainHistory, createReadonlyHistory } from './conversation-presentation.mjs';
-import { createHistoryBoundaries } from './ui/history/boundaries.mjs';
-import { createHistoryNavigation, createHistoryToc } from './ui/history/navigation.mjs';
+import { createHistoryBoundaries } from './history/boundaries.mjs';
+import { createHistoryNavigation, createHistoryToc } from './history/navigation.mjs';
 import { createHistoryMessageActions } from './message-actions.mjs';
-import { createMessageRows } from './ui/history/message-rows.mjs';
+import { createMessageRows } from './history/message-rows.mjs';
 import { createHistoryEvents, createHistoryLocation } from './conversation-view.mjs';
-import { createModelSwitchPresentation } from './ui/history/model-switch.mjs';
-import { createApprovalPresentation } from './ui/history/approvals.mjs';
-import { createTurnPresentation } from './ui/history/turn.mjs';
-import { createDelegateCards } from './ui/history/delegate-cards.mjs';
-import { createHistoryTitle } from './ui/history/title.mjs';
-import { createHistoryBranches } from './ui/history/branches.mjs';
+import { createModelSwitchPresentation } from './history/model-switch.mjs';
+import { createApprovalPresentation } from './history/approvals.mjs';
+import { createTurnPresentation } from './history/turn.mjs';
+import { createDelegateCards } from './history/delegate-cards.mjs';
+import { createHistoryTitle } from './history/title.mjs';
+import { createHistoryBranches } from './history/branches.mjs';
 import { compactNumber, compactTime, createContextStrip } from './context-strip.mjs';
 import { batchTerminalUpdates } from './terminal.mjs';
 import { createSidebarDrawer } from './sidebar-drawer.mjs';

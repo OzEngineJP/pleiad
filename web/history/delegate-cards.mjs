@@ -1,13 +1,13 @@
-import { isPlyDelegateToolName, delegateTaskId, delegateResult } from '../../delegate-result.mjs';
-import { svgEl, el, icon } from '../../dom.mjs';
-import { t } from '../../i18n.mjs';
-import { fallbackName, isAutoRouting, routingDetail, pinnedDetail, splitCandidate, parseRoutingFailure, kindText, difficultyText, routingFailureView, routingLine, retryOptions, retryCandidates } from '../../delegation-routing-view.mjs';
-import { modelDisplayName } from '../../composer-labels.mjs';
-import { backendLogo } from '../../side.mjs';
-import { showRoutingCandidates, mountRetryEntry, mountRoutingFailure, showRetriedTasks, createTaskChromePresentation, openRoutingRetry } from '../../generated/react.mjs';
-import { plainTextHtml } from '../../render.mjs';
-import { mountFold } from '../../fold.mjs';
-import { branchIcon } from '../../icons.mjs';
+import { isPlyDelegateToolName, delegateTaskId, delegateResult } from '../delegate-result.mjs';
+import { svgEl, el, icon } from '../dom.mjs';
+import { t } from '../i18n.mjs';
+import { fallbackName, isAutoRouting, routingDetail, pinnedDetail, splitCandidate, parseRoutingFailure, kindText, difficultyText, routingFailureView, routingLine, retryOptions, retryCandidates } from '../delegation-routing-view.mjs';
+import { modelDisplayName } from '../composer-labels.mjs';
+import { backendLogo } from '../side.mjs';
+import { showRoutingCandidates, mountRetryEntry, mountRoutingFailure, showRetriedTasks, createTaskChromePresentation, openRoutingRetry } from '../generated/react.mjs';
+import { plainTextHtml } from '../render.mjs';
+import { mountFold } from '../fold.mjs';
+import { branchIcon } from '../icons.mjs';
 
 export function createDelegateCards(dependencies) {
   const {

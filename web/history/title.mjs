@@ -1,6 +1,6 @@
-import { createConversationTitleSaves } from '../../generated/react.mjs';
-import { t } from '../../i18n.mjs';
-import { compactTime } from '../../context-strip.mjs';
+import { createConversationTitleSaves } from '../generated/react.mjs';
+import { t } from '../i18n.mjs';
+import { compactTime } from '../context-strip.mjs';
 
 export function createHistoryTitle(dependencies) {
   const {

@@ -2,7 +2,7 @@
 // （履歴の区切りと userMessage の描画を、最小の DOM で流す）。
 //   - 区切りの後ろに発言を 2 通送っても、区切りは元の位置のまま（以前は 2 通目の直前へ移り、今圧縮したように見えた）
 //   - 放置中の圧縮で区切りが末尾に付いた後に送った発言では、区切りがその発言の前に残る
-import { createHistoryBoundaries } from '../../web/ui/history/boundaries.mjs';
+import { createHistoryBoundaries } from '../../web/history/boundaries.mjs';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { cutFunction, readConversationView } from '../lib/cut-source.mjs';

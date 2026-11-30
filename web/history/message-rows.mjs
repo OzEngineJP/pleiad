@@ -1,17 +1,17 @@
-import { el, chevron } from '../../dom.mjs';
-import { backendLogo } from '../../side.mjs';
-import { modelDisplayName } from '../../composer-labels.mjs';
-import { actionButtons } from '../../message-actions.mjs';
-import { hhmm } from '../../client-format.mjs';
-import { t } from '../../i18n.mjs';
-import { whenText, timeText } from '../../schedule-times.mjs';
-import { paintUserBody, attachmentImageSrc, showAttachmentList, userTools } from '../../user-message.mjs';
-import { copyPathText } from '../../file-actions.mjs';
-import { parseSettingNotices, parseTaskNotice } from '../../task-notice.mjs';
-import { sysFold, teammateNode, shellFailed } from '../../system-messages.mjs';
-import { backgroundTitle } from '../../background-model.mjs';
-import { stillMark } from '../../arc.mjs';
-import { plainTextHtml } from '../../render.mjs';
+import { el, chevron } from '../dom.mjs';
+import { backendLogo } from '../side.mjs';
+import { modelDisplayName } from '../composer-labels.mjs';
+import { actionButtons } from '../message-actions.mjs';
+import { hhmm } from '../client-format.mjs';
+import { t } from '../i18n.mjs';
+import { whenText, timeText } from '../schedule-times.mjs';
+import { paintUserBody, attachmentImageSrc, showAttachmentList, userTools } from '../user-message.mjs';
+import { copyPathText } from '../file-actions.mjs';
+import { parseSettingNotices, parseTaskNotice } from '../task-notice.mjs';
+import { sysFold, teammateNode, shellFailed } from '../system-messages.mjs';
+import { backgroundTitle } from '../background-model.mjs';
+import { stillMark } from '../arc.mjs';
+import { plainTextHtml } from '../render.mjs';
 
 export function createMessageRows(dependencies) {
   const {

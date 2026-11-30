@@ -1,7 +1,7 @@
-import { createBranches, nodeKeys } from '../../branches.mjs';
-import { rightPanelMoving, whileStill } from '../../panel-moving.mjs';
-import { t } from '../../i18n.mjs';
-import { makeBranchRow } from '../../branch-view.mjs';
+import { createBranches, nodeKeys } from '../branches.mjs';
+import { rightPanelMoving, whileStill } from '../panel-moving.mjs';
+import { t } from '../i18n.mjs';
+import { makeBranchRow } from '../branch-view.mjs';
 
 export function createHistoryBranches(dependencies) {
   const {
