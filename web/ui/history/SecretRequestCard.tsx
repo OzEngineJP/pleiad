@@ -50,7 +50,7 @@ export function SecretRequestCard({ request, status, settled, save, cancel }: {
         {settled ? <span className="card-kind">{mark}</span> : <ApprovalHeading mark={mark} />}
         <span className="desc">{settled ? name : request.agent?.label ? t('chat.secretRequest.from', { agent: request.agent.label }) : ''}</span>
         <span className="relay-host">{where}</span>
-        {settled && <span className="res" data-at={settled.at}>{settled.text} · {settled.at}</span>}
+        {settled && <span className="res" data-at={settled.at}>{`${settled.text} · ${settled.at}`}</span>}
       </div>
       {!settled && <>
         <div className="sr-body" onKeyDown={event => {

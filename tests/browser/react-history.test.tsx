@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
 import { CompactionBoundary, CompactionControls, ContextUsage } from '../../web/ui/history/ContextUsage';
@@ -24,6 +26,9 @@ import { chromeWaitView } from '../../web/chrome-wait-card.mjs';
 import { renderAssistantMarkdown, renderPresent, renderToolCall } from '../../web/render.mjs';
 import { attachmentListItem, paintUserBody, userTools } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
+import { keyInput } from '../../web/api-key-ui.mjs';
+import { approvalTarget } from '../../web/approval-summary.mjs';
+import { cutFunction } from '../lib/cut-source.mjs';
 
 vi.mock('../../web/i18n.mjs', async () => {
   const [{ default: i18next }, { default: ui }, { default: tabs }, { default: control }] = await Promise.all([
@@ -38,6 +43,13 @@ vi.mock('../../web/i18n.mjs', async () => {
 });
 
 afterEach(cleanup);
+
+const client = readFileSync('web/client.mjs', 'utf8').replaceAll('\r\n', '\n');
+function oldHistoryRenderer(name: string, dependencies: Record<string, unknown> = {}) {
+  return runInNewContext(`${cutFunction(client, 'markedHead')}\n${cutFunction(client, name)}\n${name}`, {
+    el, t, document, MARK: '\uE000', NL: '\n', placeCard: vi.fn(), registerRelayCard: vi.fn(), ...dependencies,
+  });
+}
 
 test.each([true, false])('terminal matches the old surface (running=%s)', running => {
   const output = { command: 'git status', output: '<output>', running, exitCode: 1, note: 'note' };
@@ -105,12 +117,15 @@ test('attachment list preserves the trigger and supplies the preview with the sa
 
 test('the compaction boundary shows the token change, summary and failure retry', () => {
   const retry = vi.fn();
+  const old = oldHistoryRenderer('compactionBoundary', {
+    compactNumber: (n: number) => `${Math.round(n / 1000)}k`, canCompactHere: () => true, requestCompaction: retry,
+  });
   const entry = { phase: 'complete', trigger: 'manual', beforeTokens: 9500, afterTokens: 2200, summary: '<summary>' } as const;
   const view = render(<CompactionBoundary entry={entry} retry={retry} />);
-  expect(view.container.querySelector('.boundary-tokens')?.textContent).toBe(t('compaction.tokenChange', { before: '10k', after: '2k' }));
-  expect(view.container.querySelector('details .summary-body')?.textContent).toBe(entry.summary);
-  view.rerender(<CompactionBoundary entry={{ phase: 'failed', reason: 'Timed out' }} retry={retry} />);
-  expect(view.container.querySelector('small')?.textContent).toBe('Timed out');
+  expect(view.container.firstChild).toEqual(old(entry));
+  const failed = { phase: 'failed', reason: 'Timed out' } as const;
+  view.rerender(<CompactionBoundary entry={failed} retry={retry} />);
+  expect(view.container.firstChild).toEqual(old(failed));
   fireEvent.click(view.getByRole('button', { name: t('compaction.retry') }));
   expect(retry).toHaveBeenCalledTimes(1);
 });
@@ -146,41 +161,76 @@ test('remote Chrome wait has the old body, disables skip offline and forwards sk
   expect(skip).toHaveBeenCalledTimes(1);
 });
 
-test('approval sends the chosen scope, then shows a keyboard-expandable result', () => {
+test('approval matches the old waiting and settled cards and opens by keyboard', async () => {
   const decide = vi.fn();
   const props = { title: 'Read file', tool: 'Read', input: { path: 'report' }, canAlways: true, decide };
+  const cmd = vi.fn().mockResolvedValue(undefined);
+  const foldSource = cutFunction(client, 'foldSettledCard');
+  const old = oldHistoryRenderer('permissionCard', {
+    activeBackendId: () => 'agent', capsOf: () => ({}), approvalEditor: () => () => ({}),
+    approvalTarget, cmd, hhmm: () => '12:00', activity: { afterPermission: vi.fn() },
+    foldSettledCard: runInNewContext(`let foldSeq = 0;\n${foldSource}\nfoldSettledCard`, { el }), setTimeout, clearTimeout,
+  })({ ...props, id: 'permission', toolName: props.tool }) as HTMLElement;
   const view = render(<PermissionCard {...props} />);
-  expect(view.container.querySelector('code')?.textContent).toBe(JSON.stringify(props.input, null, 2));
+  expect(view.container.firstChild).toEqual(old);
   fireEvent.click(view.getByRole('button', { name: t('chat.approval.always') }));
   expect(decide).toHaveBeenCalledWith({ allow: true, always: true });
-  view.rerender(<PermissionCard {...props} settled="Allowed · 12:00" target="report" />);
-  expect(view.container.querySelector('.res')?.textContent).toBe('Allowed · 12:00');
+  old.querySelector<HTMLButtonElement>('.card-actions button')!.click();
+  await waitFor(() => expect(old.querySelector('.done-body')).not.toBeNull());
+  expect(cmd).toHaveBeenCalledWith('resolvePermission', { id: 'permission', allow: true, always: true });
+  const settled = `${t('chat.approval.allowedAlways')} · 12:00`;
+  view.rerender(<PermissionCard {...props} settled={settled} target="report" />);
+  delete old.querySelector<HTMLElement>('.card')!.dataset.sending;
+  old.querySelector('.done-body')!.id = view.container.querySelector('.done-body')!.id;
+  old.querySelector('.done-toggle')!.setAttribute('aria-controls', old.querySelector('.done-body')!.id);
+  expect(view.container.firstChild).toEqual(old);
   expect(view.container.querySelector('.done-body')?.hasAttribute('hidden')).toBe(true);
   fireEvent.keyDown(view.getByRole('button'), { key: 'Enter' });
   expect(view.container.querySelector('.done-body')?.hasAttribute('hidden')).toBe(false);
 });
 
-test('secret request requires passwords and clears the form after settlement', () => {
+test('secret request matches the old form and clears it after settlement', async () => {
   const save = vi.fn(), cancel = vi.fn();
   const request = { kind: 'login', name: 'Portal', username: 'test', sites: ['example.test'] };
   const view = render(<SecretRequestCard request={request} save={save} cancel={cancel} />);
+  const cmd = vi.fn().mockResolvedValue(undefined);
+  const old = oldHistoryRenderer('secretRequestCard', {
+    keyInput, cmd, setTimeout, clearTimeout, hhmm: () => '12:34',
+    trackSettingCard: (_event: unknown, _row: unknown, _card: unknown, _collapse: unknown, outcomeText: unknown) => outcomeText,
+  })({ secretRequest: { ...request, requestId: 'request' } }) as HTMLElement;
+  const [oldUsername, oldPassword] = old.querySelectorAll<HTMLInputElement>('input');
+  // JSDOM does not reflect the spellcheck property set by the old renderer into an attribute.
+  for (const field of [oldUsername, oldPassword]) field.setAttribute('spellcheck', String(field.spellcheck));
+  oldUsername.defaultValue = oldUsername.value;
+  expect(view.container.firstChild).toEqual(old);
   fireEvent.click(view.getByRole('button', { name: t('chat.secretRequest.save') }));
   expect(save).not.toHaveBeenCalled();
   const password = view.getByLabelText(t('secrets.fields.password'));
   fireEvent.change(password, { target: { value: 'example-password' } });
   fireEvent.keyDown(password, { key: 'Enter' });
   expect(save).toHaveBeenCalledWith({ username: 'test', password: 'example-password' });
+  oldPassword.value = 'example-password';
+  old.querySelector<HTMLButtonElement>('.card-actions .btn-primary')!.click();
+  await waitFor(() => expect(old.classList.contains('done')).toBe(true));
+  expect(cmd).toHaveBeenCalledWith('invoke', { op: 'secrets.answerRequest', args: {
+    requestId: 'request', username: 'test', password: 'example-password',
+  } });
   fireEvent.click(view.getByRole('button', { name: t('chat.secretRequest.cancel') }));
   expect(cancel).toHaveBeenCalledTimes(1);
-  view.rerender(<SecretRequestCard request={request} save={save} cancel={cancel} settled={{ text: 'Saved', at: '12:34' }} />);
-  expect(view.container.querySelector('input')).toBeNull();
+  view.rerender(<SecretRequestCard request={request} save={save} cancel={cancel}
+    settled={{ text: t('chat.secretRequest.saved', { name: request.name }), at: '12:34' }} />);
+  delete old.querySelector<HTMLElement>('.card')!.dataset.sending;
+  expect(view.container.firstChild).toEqual(old);
 });
 
 test('question sends selections and free text without losing multiple choices', () => {
   const answer = vi.fn();
-  const view = render(<QuestionCard answer={answer} questions={[
+  const questions = [
     { question: 'Choose', multiSelect: true, options: [{ label: 'One', value: 'one' }, { label: 'Two', value: 'two' }] },
-  ]} />);
+  ];
+  const old = oldHistoryRenderer('questionCard')({ questions });
+  const view = render(<QuestionCard answer={answer} questions={questions} />);
+  expect(view.container.firstChild).toEqual(old);
   fireEvent.click(view.getByRole('button', { name: 'One' }));
   fireEvent.click(view.getByRole('button', { name: 'Two' }));
   fireEvent.change(view.getByPlaceholderText(t('chat.ask.other')), { target: { value: 'Extra' } });
