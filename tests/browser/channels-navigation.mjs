@@ -14,6 +14,23 @@ try {
   const threadHash = feedHash + '/' + encodeURIComponent(post.id);
   await rig.ctx.addInitScript(() => {
     window.plyRemote = { onOpenSession(callback) { window.openFixtureNotice = callback; } };
+    const send = WebSocket.prototype.send;
+    window.delayBotSettings = () => {
+      const pending = [];
+      WebSocket.prototype.send = function (payload) {
+        const message = typeof payload === 'string' ? JSON.parse(payload) : null;
+        if (message?.args?.op === 'settings.get' && message.args.args?.key === 'botEnabled') {
+          pending.push(() => send.call(this, payload));
+          return;
+        }
+        return send.call(this, payload);
+      };
+      window.pendingBotSettings = () => pending.length;
+      window.releaseBotSettings = () => {
+        WebSocket.prototype.send = send;
+        for (const request of pending) request();
+      };
+    };
   });
   const page = rig.page;
   await page.goto(rig.url + feedHash);
@@ -36,10 +53,40 @@ try {
   assert.equal(await result.textContent().then(text => text.includes('Notification target')), true);
   assert.equal(await page.evaluate(() => history.length), before + 1);
   assert.equal(await result.and(page.locator('.flash')).count(), 0);
+
+  for (let index = 0; index < 50; index++) {
+    await invoke('channels.post', { channelId: channel.id, threadId: post.id, text: `Newer reply ${index + 1}` });
+  }
+  await page.reload();
+  await page.getByText('Newer reply 50', { exact: true }).waitFor();
+  assert.equal(await result.count(), 0);
+  await page.evaluate(id => window.openFixtureNotice(id), `channel:${channel.id}:${post.id}:${reply.id}`);
+  await result.and(page.locator('.flash')).waitFor();
+  assert.equal(await page.evaluate(() => history.length), before + 1);
+
+  await page.locator('#faceChats').click();
+  await page.evaluate(() => window.delayBotSettings());
+  await page.locator('#faceChannels').click();
+  await page.locator('#faceChannels[aria-pressed="true"]').waitFor();
+  await page.waitForFunction(() => window.pendingBotSettings() > 0);
+  await page.locator('#faceChats').click();
+  await page.locator('#faceChats[aria-pressed="true"]').waitFor();
+  await page.evaluate(() => window.releaseBotSettings());
+  console.log('Channels and Chats switch while the bot enablement setting is delayed');
+
   const bot = await invoke('bots.create', { name: 'Navigation Bot', backend: 'fake' });
   const botHash = '#pleiad/channels/bot/' + encodeURIComponent(bot.id);
   await page.goto(rig.url + botHash);
   await page.waitForFunction(name => document.querySelector('#botName')?.value === name, bot.name);
+  const botName = page.locator('#botName');
+  const botPersona = page.locator('#botPersona');
+  await botName.fill('Discarded name');
+  await botName.press('Escape');
+  assert.equal(await botName.inputValue(), bot.name);
+  await botName.fill('Edited Navigation Bot');
+  await botName.press('Enter');
+  await botPersona.fill('Edited bot persona');
+  await botPersona.blur();
   await page.locator('#botView .bp-dm').click();
   const dmHash = '#pleiad/channels/channel/' + encodeURIComponent(bot.dmChannelId);
   await page.waitForURL(url => url.hash === dmHash);
@@ -47,6 +94,8 @@ try {
   await page.goBack();
   await page.waitForURL(url => url.hash === botHash);
   await page.locator('#botView').waitFor();
+  await page.waitForFunction(() => document.querySelector('#botName')?.value === 'Edited Navigation Bot'
+    && document.querySelector('#botPersona')?.value === 'Edited bot persona');
   assert.deepEqual(rig.pageErrors, []);
   console.log('notification, one history entry, back, forward, reload, bot and direct conversation');
 

@@ -117,10 +117,18 @@ export function createBotPage(host) {
   colorPop.setAttribute('role', 'dialog');
   colorPop.setAttribute('aria-label', t('channels:bot.iconTitle'));
   colorPop.hidden = true;
-  const { nameIn, persona, personaBlock } = host.createBotIdentity({
+  const { nameSlot, nameIn, persona, personaBlock } = host.createBotIdentity({
     name: t('channels:bot.nameLabel'), namePlaceholder: t('channels:bot.namePlaceholder'),
     persona: t('channels:bot.persona.label'), personaPlaceholder: t('channels:bot.persona.placeholder'),
     personaTitle: t('channels:bot.persona.title'),
+  }, {
+    commitName: () => void commitName(),
+    restoreName: () => vm()?.name ?? '',
+    resizePersona: () => growPersona(),
+    commitPersona(value) {
+      const cur = vm();
+      if (cur && value !== (cur.persona ?? '')) void update({ persona: value });
+    },
   });
   const sub = el('div', 'bp-sub');
   const dmBtn = el('button', 'btn bp-dm');
@@ -141,12 +149,12 @@ export function createBotPage(host) {
     const top = topEl();
     if (!top) return;
     top.classList.add('bot-top');
-    top.querySelector(':scope > h2')?.after(nameIn);
+    top.querySelector(':scope > h2')?.after(nameSlot);
     top.append(moreBtn);
   };
   const takeFromTop = () => {
     topEl()?.classList.remove('bot-top');
-    nameIn.remove();
+    nameSlot.remove();
     moreBtn.remove();
   };
 
@@ -771,17 +779,6 @@ export function createBotPage(host) {
     await update({ name });
     if (document.activeElement !== nameIn) nameIn.value = S.bot?.name ?? '';
   };
-  nameIn.addEventListener('blur', commitName);
-  nameIn.addEventListener('keydown', (e) => {
-    if (isComposingKey(e)) return;
-    if (e.key === 'Enter') { e.preventDefault(); nameIn.blur(); }
-    if (e.key === 'Escape') { e.preventDefault(); nameIn.value = vm()?.name ?? ''; nameIn.blur(); }
-  });
-  persona.addEventListener('input', growPersona);
-  persona.addEventListener('blur', () => {
-    const cur = vm();
-    if (cur && persona.value !== (cur.persona ?? '')) update({ persona: persona.value });
-  });
   sw.addEventListener('click', () => {
     if (S.draft || !S.bot) return;
     const next = S.bot.sendToOthers === false;

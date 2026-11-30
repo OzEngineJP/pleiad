@@ -172,7 +172,7 @@ export function setupChannels(host) {
         const loading = thread.openThread(view.id, view.threadId);
         document.dispatchEvent(new CustomEvent('channels:openthread', { detail: { channelId: view.id, threadId: view.threadId } }));
         await loading;
-        if (revision === displayRevision && postId) thread.revealPost(postId);
+        if (revision === displayRevision && postId) thread.revealPost(postId, () => revision === displayRevision);
       } else if (postId && feed.isArchivedThread(postId)) {
         await api.show({ ...view, threadId: postId }, postId);
       } else if (postId) {

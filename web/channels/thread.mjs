@@ -58,7 +58,7 @@ export function createThread(host) {
 
   const S = {
     channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
-    nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: false,
+    nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: null,
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
   };
   const toolCache = new Map();  // postId -> { sig, wrap, bundles }（道具の行。同じなら作り直さず、開いた状態を保つ）
@@ -618,7 +618,7 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 読み込み
   function reset() {
-    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: false, pending: [] });
+    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [] });
     toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
     perms.replaceChildren();
     firstPost.show(); replyPosts.show();
@@ -679,9 +679,16 @@ export function createThread(host) {
     }
   }
 
-  async function loadOlder() {
-    if (S.loadingOlder || !S.nextBefore || !S.ready) return;
-    S.loadingOlder = true;
+  function loadOlder() {
+    if (S.loadingOlder) return S.loadingOlder;
+    if (!S.nextBefore || !S.ready) return;
+    const loading = readOlder();
+    S.loadingOlder = loading;
+    void loading.then(() => { if (S.loadingOlder === loading) S.loadingOlder = null; });
+    return loading;
+  }
+
+  async function readOlder() {
     const seq = S.seq;
     try {
       const page = await host.invoke('channels.read', { channelId: S.channelId, threadId: S.threadId, before: S.nextBefore, limit: PAGE });
@@ -699,7 +706,7 @@ export function createThread(host) {
       }
       void paintBranches();
       log.scrollTop = log.scrollHeight - before;
-    } catch { /* 次のスクロールで取り直す */ } finally { S.loadingOlder = false; }
+    } catch { /* 次のスクロールで取り直す */ }
   }
 
   // ---------------------------------------------------------------- 操作
@@ -990,12 +997,20 @@ export function createThread(host) {
     setTimeout(() => node.classList.remove('flash'), 1300);
   }
   /** 通知の一覧（ADR 0149）から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
-  let revealId = null;
-  function flushReveal() {
-    if (!revealId || !S.ready) return;
-    const p = S.index.get(revealId);
-    revealId = null;
-    if (p) goTo(p);
+  let pendingReveal = null;
+  async function flushReveal() {
+    if (!pendingReveal || !S.ready) return;
+    const { id, current } = pendingReveal;
+    const seq = S.seq;
+    pendingReveal = null;
+    while (current() && seq === S.seq && !pendingReveal) {
+      const post = S.index.get(id);
+      if (post) { goTo(post); return; }
+      const before = S.nextBefore;
+      if (!before) return;
+      await loadOlder();
+      if (before === S.nextBefore) return;
+    }
   }
 
   // ---------------------------------------------------------------- 承認のカード
@@ -1153,7 +1168,7 @@ export function createThread(host) {
 
   function open(channelId, threadId) {
     if (!channelId || !threadId) return;
-    revealId = null;
+    pendingReveal = null;
     const same = S.channelId === channelId && S.threadId === threadId;
     S.channelId = channelId;
     S.threadId = threadId;
@@ -1201,7 +1216,7 @@ export function createThread(host) {
         ? { channelId: S.channelId, threadId: S.threadId, shownAt: shownReadPosition(S.posts) } : null;
     },
     openThread: open,
-    revealPost(postId) { revealId = postId; flushReveal(); },
+    revealPost(id, current) { pendingReveal = { id, current }; void flushReveal(); },
     show(view) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }
       if (S.threadId && (view.id !== S.channelId || !view.threadId)) close();
