@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareResults } from '../tests/lib/react-perf-results.mjs';
@@ -65,6 +65,10 @@ function archive(commit) {
   const archive = path.join(scratch, commit + '.tar');
   run('git', ['archive', '--output', archive, commit]);
   run('tar', ['-xf', archive, '-C', directory]);
+  // Use the same browser fixture for every version. Its relative imports
+  // still start the host and load the web assets from each distribution.
+  const fixture = 'tests/lib/child-modal-rig.mjs';
+  copyFileSync(path.join(root, fixture), path.join(directory, fixture));
   if (commit !== initialCommit) {
     run(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), 'build'], { cwd: directory });
   }
