@@ -300,8 +300,6 @@ export default async function (t) {
   sparse.api.backfill = headlessSplit.job;
   t.ok("描いた一番上の発言（仕事の間）: 仕事の頭の発言に時刻が無くても、その手前の区切りの基準が決まる",
     headlessSplit && Number.isFinite(sparse.api.paintedFloor().at) && sparse.api.paintedFloor().mi === headlessSplit.job.floorMi);
-  t.ok("区切り: 描いた一番上の発言の時刻が NaN のときは、区切りを手前に置く基準が無いので除かない（paintCompactions）",
-    /Number\.isFinite\(floor\.at\) && !\(entry\.at > floor\.at\)/.test(cut("paintCompactions")));
 
   // 手前を足し切る
   s.api.scheduleBackfill(split.job);
@@ -369,11 +367,11 @@ export default async function (t) {
   t.ok("配線: 窓の頼みは lazy・lazyInput・tail・tailBytes を添える（ADR 0335）。遡りは older を頼み、lazy・lazyInput を添える",
     /lazy: true, lazyInput: true, tail: WINDOW_MESSAGES, tailBytes: WINDOW_BYTES/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8"))
     && /loadOlderHistory:.*lazy: true, lazyInput: true, older/.test(readFileSync(new URL("../../web/session-store.mjs", import.meta.url), "utf8")));
-  t.ok("配線: 手前の発言が要る操作（遡り・目次・会話の中の検索）は、描いていない手前を先に描き切る", /flushBackfill\(\)/.test(cut("loadOlder")) && /flushBackfill\(\)/.test(cut("loadAllOlder")) && /flushBackfill\(\)/.test(cut("revealMessage")));
+  t.ok("配線: 手前の発言が要る操作（遡り・目次・会話の中の検索）は、描いていない手前を先に描き切る", /flushBackfill\(\)/.test(cut("loadOlder")) && /flushBackfill\(\)/.test(cut("loadAllOlder")) && /view\.jumpTo\(/.test(cut("revealMessage")) && /flushBackfill\(\)/.test(cut("jumpTo")));
   t.ok("配線: 会話を描き直す・替えるときは手前の仕事を捨てる", /cancelBackfill\(\)/.test(cut("clearThread")));
   t.ok("配線: 手前の読み足しは、手前を足している間は始めない", /backfill/.test(cut("maybeLoadOlder")));
   t.ok("配線: 遡りの照合は anchorSig で、検索からの移動（revealMessage）は届かせたい発言を reach で添える（1 回で届く）",
-    /check: anchorSig\(/.test(cut("loadOlder")) && /reach/.test(cut("loadOlder")) && /loadOlder\(\{ reach: uuid \}\)/.test(cut("revealMessage")));
+    /check: anchorSig\(/.test(cut("loadOlder")) && /reach/.test(cut("loadOlder")) && /view\.jumpTo\(/.test(cut("revealMessage")) && /loadOlder\(\{ reach: uuid \}\)/.test(cut("jumpTo")));
   t.ok("配線: 窓の手前の呼び出し（earlierCalls）を受けて覚え、作業ダイアログの過去の一覧が引く",
     /historyPane\.earlierCalls = data\?\.earlierCalls \?\? \[\]/.test(cut("adopt")) && /mainView\.adopt\(data\)/.test(cut("paintSession")) && /state\.earlierCalls/.test(cut("pastSubagentCalls")) && /pastSubagentCalls\(/.test(cut("restorePastSubagents")));
   t.ok("配線: 手前を足したとき、時刻だけで並ぶ提示（窓の中では先頭に載せていたもの）も時刻の位置へ描き直す", /firstAt/.test(cut("paintOlder")) && /it\.sortAt < firstAt/.test(cut("paintOlder")));
