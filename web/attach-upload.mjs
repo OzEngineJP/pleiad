@@ -5,6 +5,7 @@
 // 同時に投げる断片は IN_FLIGHT 本まで（応答が背圧になる）。切れたら、つながり直すのを待って受け取り済みの位置から続ける。
 import { readChunk } from './folder-upload.mjs';
 import { t } from './i18n.mjs';
+import { createAttachmentOperations } from './attachment-operations.mjs';
 
 /** 1 件の添付の上限（core/server.mjs の ATTACH_MAX_BYTES と同じ） */
 export const ATTACH_MAX_BYTES = 100 * 1024 * 1024;
@@ -24,13 +25,13 @@ const RETRIES = 5;
  *   つながっている（切れたのではない失敗）なら error で reject する。無ければすぐ失敗にする
  * @returns {Promise<{ path: string, bytes: number, kind: 'image'|'file' } | null>} やめたら null
  */
-export async function sendAttachment({ cmd, file, sessionId, onProgress = () => {}, cancelled = () => false, online = null }) {
+export async function sendAttachment({ cmd, operations = createAttachmentOperations(cmd), file, sessionId, onProgress = () => {}, cancelled = () => false, online = null }) {
   const size = file.size;
-  const start = await cmd('attachStart', { sessionId, name: file.name ?? 'file', mime: file.type ?? '', size });
+  const start = await operations.startAttachment({ sessionId, name: file.name ?? 'file', mime: file.type ?? '', size });
   const id = start.uploadId;
   const chunk = start.chunkBytes || 512 * 1024;
   let received = start.received ?? 0;
-  const drop = () => cmd('attachCancel', { uploadId: id }).catch(() => {});
+  const drop = () => operations.cancelAttachment(id).catch(() => {});
   onProgress(received, size);
   try {
     for (let attempt = 0; received < size; attempt++) {
@@ -47,7 +48,7 @@ export async function sendAttachment({ cmd, file, sessionId, onProgress = () => 
           try { data = await readChunk(file.slice(off, Math.min(off + chunk, size))); }
           catch { failure = Object.assign(new Error(t('chat.attach.readFailed')), { local: true }); break; }
           try {
-            const r = await cmd('attachChunk', { uploadId: id, offset: off, data });
+            const r = await operations.writeAttachment({ uploadId: id, offset: off, data });
             // 位置は先頭から続いた分だけ進む（抜けがあれば書かずに今の位置が返る。次の周で送り直す）
             if (r.received > received) { received = r.received; onProgress(received, size); }
           } catch (e) { failure = e; }
@@ -58,14 +59,15 @@ export async function sendAttachment({ cmd, file, sessionId, onProgress = () => 
         // 切れた: つながり直すのを待ち、サーバーの位置を聞き直して続ける。待てない・手元で読めないなら失敗
         if (!online || failure.local) throw failure;
         await online(failure);
-        const r = await cmd('attachChunk', { uploadId: id, offset: 0, data: '' });
+        const r = await operations.writeAttachment({ uploadId: id, offset: 0, data: '' });
         received = r.received;
         onProgress(received, size);
       }
       // 進んだ周は数えない（断片の読み出しが前後して抜けができただけ）。進まない周が続いたら諦める
       if (received > before) attempt = -1;
     }
-    return await cmd('attachFinish', { uploadId: id });
+    if (cancelled()) { await drop(); return null; }
+    return await operations.finishAttachment(id);
   } catch (e) {
     await drop();
     throw e;

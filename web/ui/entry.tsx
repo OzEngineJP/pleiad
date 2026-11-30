@@ -27,7 +27,6 @@ import { ConnectionNotice, type ConnectionNoticeProps } from './conversation-sup
 import { WorkDialog, type WorkDialogLabels } from './conversation-support/WorkDialog';
 import { openMountedDialog } from './components/Dialog';
 import { WorkDetailHead, type WorkDetailHeadProps } from './conversation-support/WorkDetailHead';
-import { DelegateOutcome, type DelegateOutcomeProps } from './conversation-support/DelegateOutcome';
 import { WorkCommandDetail } from './conversation-support/WorkCommandDetail';
 import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/UpdateNotices';
 import { mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
@@ -128,14 +127,6 @@ export function createWorkCommandDetailPresentation(host: HTMLElement, terminal:
   const root = createRoot(host);
   return (status: string, location: string) =>
     flushSync(() => root.render(<WorkCommandDetail status={status} location={location} terminal={terminal} />));
-}
-
-export function createDelegateOutcomePresentation(host: HTMLElement) {
-  const root = createRoot(host);
-  return {
-    render: (props: DelegateOutcomeProps) => flushSync(() => root.render(<DelegateOutcome {...props} />)),
-    destroy: () => flushSync(() => root.unmount()),
-  };
 }
 
 export function createNoAgentPresentation(host: HTMLElement, fixed: Pick<NoAgentView, 'renderAgentRows'>) {

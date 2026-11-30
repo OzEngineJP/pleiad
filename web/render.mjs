@@ -11,7 +11,7 @@ import { terminalView, updateTerminal } from "./terminal.mjs";
 import { localTime, toolTimeShort, toolTimeLong, toolDuration } from "./server-clock.mjs";
 import { copyIcon } from './icons.mjs';
 import { isPlyDelegateToolName } from './delegate-result.mjs';
-import { COMPUTER_PREFIX, isComputerTool, computerToolName, computerVerb, computerInfo, reasonShort, reasonLong, shotsOf, shotButton, stopMark, unverifiedText, unverifiedMark, unverifiedOpenLink } from './computer-use.mjs';
+import { COMPUTER_PREFIX, isComputerTool, computerToolName, computerVerb, computerInfo, reasonShort, reasonLong, shotsOf, shotButton, openShotFrom, stopMark, unverifiedText, unverifiedMark, unverifiedOpenLink } from './computer-use.mjs';
 import { resetDateText } from './plus-key-row.mjs';
 import { FILE_KEYS } from './file-keys.mjs';
 import { lineCount, diffLines, changeOf } from './tool-change.mjs';
@@ -79,9 +79,22 @@ function toJson(v) {
 
 /** 等幅の1行。長い中身はこの要素の中だけで横スクロールさせる（body に出さない） */
 function codeSpan(s, cls) {
-  const n = el("code", cls ? `tc-code ${cls}` : "tc-code");
-  n.textContent = String(s ?? "");
-  return n;
+  return { tag: "code", className: cls ? `tc-code ${cls}` : "tc-code", text: String(s ?? "") };
+}
+
+function headingNode({ tag, className, text, attrs }) {
+  const node = el(tag, className, text);
+  for (const [name, value] of Object.entries(attrs ?? {})) {
+    node.setAttribute(name, value);
+    if (name === "title") node.title = value;
+    if (name.startsWith("data-")) node.dataset[name.slice(5).replace(/-([a-z])/g, (_, char) => char.toUpperCase())] = value;
+  }
+  return node;
+}
+
+function toolSlot() {
+  const slot = el("span", "tc-slot");
+  return slot;
 }
 
 /**
@@ -94,30 +107,23 @@ function pathSpan(p, keep = 2) {
   const ref = full && !/[<>"|*?]/.test(full) ? fileReference(full) : null;
   if (!ref) {
     const n = codeSpan(shortPath(full, keep) || t("timeline.tool.noPath"), "tc-main");
-    if (full) n.title = full;
+    if (full) n.attrs = { title: full };
     return n;
   }
-  const a = el("a", "tc-main tc-code file-link tc-file", shortPath(full, keep));
-  // 押すと右パネルが横取りする。href は認証付きの配信の形にしておく（相対パスでもページ相対の URL を作らない）
-  a.setAttribute("href", `/local-file?path=${encodeURIComponent(ref.path)}`);
-  a.dataset.filePath = ref.path;
-  if (ref.line) a.dataset.fileLine = String(ref.line);
-  a.title = full;
-  return a;
+  return { tag: "a", className: "tc-main tc-code file-link tc-file", text: shortPath(full, keep), attrs: {
+    href: `/local-file?path=${encodeURIComponent(ref.path)}`, "data-file-path": ref.path, title: full,
+    ...(ref.line ? { "data-file-line": String(ref.line) } : {}),
+  } };
 }
 
 /** 地の文の主役。等幅にしないもの（説明・クエリ・タイトルなど） */
 function textMain(s, title) {
-  const n = el("span", "tc-main tc-text", String(s ?? ""));
-  if (title) n.title = String(title);
-  return n;
+  return { tag: "span", className: "tc-main tc-text", text: String(s ?? ""), attrs: title ? { title: String(title) } : undefined };
 }
 
 /** 主役に添える補足。長くても1行に収める */
 function noteSpan(s, title) {
-  const n = el("span", "tc-note", String(s ?? ""));
-  if (title) n.title = String(title);
-  return n;
+  return { ...textMain(s, title), className: "tc-note" };
 }
 
 /** 折りたたみのガワ。中身は呼び出し側が入れる */
@@ -315,12 +321,8 @@ function drawWebFetch(card, head, inp) {
     if (raw.trim()) head.append(codeSpan(clip(raw, 160), "tc-main"));
   } else {
     // md-link: 会話の文中の URL と同じく、押すと既定のブラウザーで開く（web/link-open.mjs）
-    const a = el("a", "md-link tc-main tc-link", clip(raw, 160));
-    a.setAttribute("href", u); // 絶対 http(s) かつ safeUrl を通ったものだけ
-    a.setAttribute("target", "_blank");
-    a.setAttribute("rel", "noopener noreferrer nofollow");
-    a.title = raw;
-    head.append(a);
+    head.append({ tag: "a", className: "md-link tc-main tc-link", text: clip(raw, 160),
+      attrs: { href: u, target: "_blank", rel: "noopener noreferrer nofollow", title: raw } });
   }
   if (inp.prompt) head.append(noteSpan(clip(inp.prompt, 80), String(inp.prompt)));
 }
@@ -388,7 +390,7 @@ function drawFork(card, head, inp) {
 /** mcp__<server>__<tool>。サーバ名とツール名を分けて見せる */
 function drawMcp(card, head, inp, name) {
   const parts = String(name).split("__");
-  head.append(el("span", "tc-server", parts[1] ?? ""));
+  head.append({ tag: "span", className: "tc-server", text: parts[1] ?? "" });
   head.append(textMain(parts.slice(2).join("__") || name));
   const s = summarizeInput(inp);
   if (s) head.append(noteSpan(s));
@@ -400,7 +402,7 @@ function drawMcp(card, head, inp, name) {
 function drawComputer(card, head, inp, name) {
   const given = String(inp.title ?? "").trim();
   const main = textMain(given || computerToolName(name));
-  if (!given) main.dataset.untitled = "1";   // 結果が届いたら、橋が補った題（印の行）に替える
+  if (!given) main.attrs = { "data-untitled": "1" };
   head.append(main);
 }
 
@@ -586,6 +588,7 @@ const tabButton = (label, iconKind) => {
 
 /** 「主面 ⇄ 入力」の 2 面の切り替え。タブと面の .on を同じ index で揃える */
 function selectPane(card, which) {
+  if (card.paintToolTabs) { card.toolSelected = which; card.paintToolTabs(which); return; }
   const tabs = card.querySelector(".tc-tabs");
   if (!tabs) return;
   const [bMain, bInput] = tabs.querySelectorAll("button");
@@ -632,17 +635,6 @@ function rawJsonFold(inp) {
   jsonBody.append(inputBody);
   json.append(jsonBody);
   return json;
-}
-
-function fillInputPane(pane, inp, raw) {
-  const box = el("div", "tc-inp");
-  // 委譲は client.mjs が依頼と内訳を描く（キーと値の格子にしない。drawMcp と同じ判断）
-  if (!isDelegateToolName(raw)) {
-    const kv = kvGrid(inp);
-    if (kv) box.append(kv);
-  }
-  box.append(rawJsonFold(inp));
-  pane.append(box);
 }
 
 // ---------------------------------------------------------------- 時刻の詳細
@@ -693,6 +685,7 @@ function updateWhen(card) {
   const start = card.toolStarted, end = card.toolEnded, code = card.toolExitCode;
   let btn = card.querySelector(".tc-time");
   if (!Number.isFinite(start)) {
+    if (card.paintTiming) { card.paintTiming(undefined, []); return; }
     btn?.remove();
     card.classList.remove("show-when");
     card.querySelector(".tc-when-pop")?.replaceChildren();
@@ -707,6 +700,8 @@ function updateWhen(card) {
   }
   const head = card.querySelector(".tc-head");
   if (head) head.title = parts.join(" · ");
+  if (card.paintTiming) card.paintTiming(toolTimeShort(start), parts);
+  else {
   card.querySelector(".tc-when-pop")?.replaceChildren(...parts.map((p) => el("span", null, p)));
   if (!btn) {
     btn = el("button", "tc-time");
@@ -740,6 +735,7 @@ function updateWhen(card) {
   btn.textContent = toolTimeShort(start);
   btn.setAttribute("aria-expanded", String(card.classList.contains("show-when")));
   card.querySelector(".tc-when-pop")?.setAttribute("role", "dialog");
+  }
   // 重ねた矢印（.tc-go）は「値の列」の幅から位置を引く。時刻ボタンが値の列の右に居るので、分だけ --res-w を広げる
   const res = card.querySelector(".tc-res");
   if (res) {
@@ -786,7 +782,7 @@ export function renderToolCall(name, input, opts) {
   details.append(head, body);
   card.append(details);
   // 時刻の詳細のポップオーバー（summary の外・行の面とは別の面。押しても行は開かない）
-  card.append(el("div", "tc-when-pop"));
+  if (!o.projectTool) card.append(el("div", "tc-when-pop"));
 
   // 1 行目は tc-line に積む（失敗の要点・委譲の行き先は、その下の行として head に足す）
   const line = el("span", "tc-line");
@@ -810,8 +806,12 @@ export function renderToolCall(name, input, opts) {
   // i18n-dynamic: activity.tool.
   card.runningVerb = t(`activity.tool.${runKind}`);
   const face = DRAW_FACE.get(draw) ?? { icon: "gear", tab: "output" };
-  line.append(tic(face.icon));
-  line.append(el("span", "tc-label", TOOL_LABEL[raw] ?? (computer ? computerVerb(raw) : raw.startsWith("mcp__") ? "MCP" : clip(raw, 24))));
+  const label = TOOL_LABEL[raw] ?? (computer ? computerVerb(raw) : raw.startsWith("mcp__") ? "MCP" : clip(raw, 24));
+  const heading = [];
+  const headingParts = { append: (...parts) => heading.push(...parts) };
+  if (!o.projectTool) line.append(tic(face.icon), el("span", "tc-label", label));
+  const headSlot = o.projectTool ? toolSlot() : null;
+  if (headSlot) line.append(headSlot);
 
   // 開いた中身: 主面（.tc-pane-main）＋「入力」の面（.tc-pane-input）。1 面だけのツールはタブを出さない。
   // 入力が印（lazyInput）のときは、頭だけの入力で 1 度描き、行が開かれたら全文を取って同じ関数で body を描き直す（下の fillLazy）。
@@ -825,11 +825,22 @@ export function renderToolCall(name, input, opts) {
       o.projectTool.toolInput(pane, input, card.toolRawOutput, isDelegateToolName(raw), Boolean(face.tab), deferred);
     };
     const paneMain = el("div", "tc-pane tc-pane-main on");
-    paneMain.setAttribute("role", "tabpanel");
     if (face.tab) {
       const paneInput = el("div", "tc-pane tc-pane-input");
-      paneInput.setAttribute("role", "tabpanel");
       paneMain.tcInputPane = paneInput;
+      if (o.projectTool) {
+        const slot = el("div");
+        slot.style.display = "contents";
+        body.append(slot);
+        slot.append(paneMain, paneInput);
+        card.paintToolTabs = o.projectTool.toolTabs(slot, {
+          main: paneMain, input: paneInput, label: t(`timeline.tool.tab.${face.tab}`),
+          icon: TIC_PATHS[face.icon], inputIcon: TIC_PATHS.arrow,
+          choose(which) { card.toolPaneChosen = true; selectPane(card, which); },
+        }, deferred);
+      } else {
+      paneMain.setAttribute("role", "tabpanel");
+      paneInput.setAttribute("role", "tabpanel");
       const tabs = el("div", "seg tc-tabs");
       tabs.setAttribute("role", "tablist");
       tabs.setAttribute("aria-label", t("timeline.tool.content"));
@@ -838,11 +849,18 @@ export function renderToolCall(name, input, opts) {
       tabs.append(bMain, bInput);
       wireTabs(tabs, [bMain, bInput], [paneMain, paneInput], () => { card.toolPaneChosen = true; });
       body.append(tabs, paneMain, paneInput);
+      }
       // 「入力」の面: キーと値の格子 ＋ 生の入力 JSON の折りたたみ（コンピューター操作は題を除く）
       const kvInp = draw === drawComputer
         ? Object.fromEntries(Object.entries(dInp).filter(([k]) => k !== "title")) : dInp;
       if (o.projectTool) projectInput(paneInput, kvInp);
-      else fillInputPane(paneInput, kvInp, raw);
+      else {
+        const box = el("div", "tc-inp");
+        const grid = !isDelegateToolName(raw) && kvGrid(kvInp);
+        if (grid) box.append(grid);
+        box.append(rawJsonFold(kvInp));
+        paneInput.append(box);
+      }
     } else {
       body.append(paneMain);
     }
@@ -881,7 +899,20 @@ export function renderToolCall(name, input, opts) {
       } else paneMain.append(termView(card.shellCommand, card.shellPrompt, "", null, true));
     }
   };
-  fillBody(inp, line, o.deferred);
+  fillBody(inp, headingParts, o.deferred);
+  card.toolLabel = label;
+  card.toolSubject = heading.find(part => part.className.split(" ").includes("tc-main"))?.text;
+  if (headSlot) {
+    // Delegation adds provider metadata to the heading before the history batch commits.
+    const paint = o.projectTool.toolHeading(headSlot, o.deferred && !isDelegateToolName(raw));
+    card.updateToolHeading = update => {
+      const parts = update(heading);
+      heading.splice(0, heading.length, ...parts);
+      card.toolSubject = heading.find(part => part.className.split(" ").includes("tc-main"))?.text;
+      paint({ icon: TIC_PATHS[face.icon], label, parts: [...heading] });
+    };
+    card.updateToolHeading(parts => parts);
+  } else line.append(...heading.map(headingNode));
 
   // 入力の大きい中身が印のとき: 行の右端の量（−N +M）はサーバーが全文から数えて印に添えている。閉じた見た目は頭だけの入力で足りる
   const lazy = isLazyInput(o.lazyInput) ? o.lazyInput : null;
@@ -902,9 +933,9 @@ export function renderToolCall(name, input, opts) {
       paintNote?.({ failed: false, retry });
       fetchToolInput(lazy).then((full) => {
         // 描き直す前に、いま開いている面を覚える（取っている間に人が切り替えたかもしれない）
-        const onInput = Boolean(body.querySelector(".tc-pane-input.on"));
+        const onInput = card.toolSelected === "input" || Boolean(body.querySelector(".tc-pane-input.on"));
         body.replaceChildren();
-        fillBody(full, el("span"));
+        fillBody(full, { append() {} });
         if (card.toolPaneChosen) selectPane(card, onInput ? "input" : "main");
         // 結果は描き直した body の外に残っていない（出力・端末面は body の中）。覚えている結果を積み直す
         if (card.toolResult !== undefined) applyToolResult(card, card.toolResult);
@@ -929,7 +960,28 @@ export function renderToolCall(name, input, opts) {
   }
 
   // 右端: 結果（走っている間は弧と経過秒。web/tool-bundle.mjs）。時刻のボタン。開閉の印
-  line.append(el("span", "tc-res", raw === "invoke_subagent" && !o.history ? t("timeline.result.subagentRunning") : ""));
+  const status = el("span", "tc-res");
+  line.append(status);
+  const paintStatus = o.projectTool?.toolStatus(status, o.deferred);
+  if (paintStatus) {
+    card.paintStatus = (props = {}) => {
+      card.toolHasScreenshot = Boolean(props.shot);
+      delete status.dataset.sig;
+      status.classList.toggle("tc-res-err", Boolean(props.error && !props.delegate));
+      status.classList.toggle("tc-res-wait", Boolean(props.waiting));
+      paintStatus(props);
+    };
+  }
+  if (raw === "invoke_subagent" && !o.history) {
+    const text = t("timeline.result.subagentRunning");
+    if (card.paintStatus) card.paintStatus({ text });
+    else status.textContent = text;
+  }
+  if (o.projectTool) {
+    const slot = toolSlot();
+    line.append(slot);
+    card.paintTiming = o.projectTool.toolTiming(slot, o.deferred);
+  }
   updateWhen(card);
   line.append(chevron());
   return card;
@@ -986,7 +1038,7 @@ function fileList(text, project, deferred) {
   }
   for (const l of lines.slice(0, 40)) {
     const li = el("li");
-    li.append(pathSpan(l, 4));
+    li.append(headingNode(pathSpan(l, 4)));
     list.append(li);
   }
   if (lines.length > 40) list.append(el("li", "tc-diff-more", t("timeline.tool.diffMore", { count: lines.length - 40, n: fmtN(lines.length - 40) })));
@@ -999,21 +1051,34 @@ function fileList(text, project, deferred) {
  */
 function decorateComputerRow(node, head, resEl, info, result, deferred) {
   const main = head.querySelector(".tc-main");
-  if (main && info.title && main.dataset.untitled === "1") main.textContent = info.title;
+  if (!node.updateToolHeading && main && info.title && main.dataset.untitled === "1") main.textContent = info.title;
   const bits = [];
   if (info.app) bits.push(info.app);
   // 確認なし・すべて許可のときの、そのアプリのターンで最初の呼び出し（「許可 · 確認なしのため自動」）
   // i18n-dynamic: timeline.computer.grant.
   if (info.grant) bits.push(t(`timeline.computer.grant.${info.grant}`));
-  if (bits.length) {
+  if (node.updateToolHeading) {
+    node.updateToolHeading(parts => {
+      const updated = parts.filter(part => part.attrs?.["data-computer-result"] !== "1").map(part =>
+        part.attrs?.["data-untitled"] === "1" && info.title ? { ...part, text: info.title } : part);
+      if (bits.length) {
+        const text = bits.join(" · ");
+        updated.push({ tag: "span", className: "tc-note", text, attrs: { title: text, "data-computer-result": "1" } });
+      }
+      return updated;
+    });
+  } else if (bits.length) {
     let note = [...head.querySelectorAll(".tc-note")].find((n) => !n.classList.contains("tc-said"));
     if (!note) { note = el("span", "tc-note"); head.querySelector(".tc-line")?.querySelector(".tc-res")?.before(note); }
     note.textContent = bits.join(" · ");
     note.title = bits.join(" · ");
   }
-  if (resEl && info.state !== "stopped") {
-    const title = main?.textContent ?? "";
-    for (const shot of shotsOf(result).slice(0, 1)) resEl.prepend(shotButton(shot, { title, app: info.app ?? "" }));
+  const shot = info.state === "stopped" ? null : shotsOf(result)[0];
+  const preview = shot && { ...shot,
+    title: node.toolSubject ?? head.querySelector(".tc-main")?.textContent ?? "", app: info.app ?? "",
+  };
+  if (preview && !node.paintStatus) {
+    resEl?.prepend(shotButton(shot, preview));
   }
   if (info.actions.length) {
     const actions = info.actions.map(a => {
@@ -1026,7 +1091,7 @@ function decorateComputerRow(node, head, resEl, info, result, deferred) {
       target.style.display = "contents";
       pane.prepend(target);
       node.projectTool.toolResultDetails(target, { actions }, deferred);
-      return;
+      return preview;
     }
     const rows = el("div", "tc-kv tc-batch");
     for (const { label, detail } of actions) {
@@ -1034,6 +1099,7 @@ function decorateComputerRow(node, head, resEl, info, result, deferred) {
     }
     pane.prepend(rows);
   }
+  return preview;
 }
 
 function showToolReason(node, head, reason, deferred) {
@@ -1083,8 +1149,8 @@ export function applyToolResult(node, result, deferred = false) {
   node.classList.remove("tc-error", "tc-done", "tc-running", "tc-waiting", "tc-stopped", "tc-unverified");
   if (node.dataset) node.dataset.stopReason = "";
   const resEl = node.querySelector(".tc-res");
-  if (resEl) { resEl.textContent = ""; resEl.className = "tc-res"; resEl.paint = null; delete resEl.dataset.sig; }
-  if (result == null) return node;
+  if (!node.paintStatus && resEl) { resEl.textContent = ""; resEl.className = "tc-res"; resEl.paint = null; delete resEl.dataset.sig; }
+  if (result == null) { node.paintStatus?.(); return node; }
 
   const head = node.querySelector(".tc-head") ?? node;
   const tool = node.dataset?.tool ?? "";
@@ -1101,29 +1167,31 @@ export function applyToolResult(node, result, deferred = false) {
 
   node.classList.add(isError ? "tc-error" : "tc-done");
   if (computer?.state === "stopped") { node.classList.add("tc-stopped"); node.dataset.stopReason = computer.reason ?? ""; }
+  const status = {};
   if (resEl) {
     if (isError) {
       // 失敗は記号と太字で。色は付けない（差し色は「あなたを待っている」だけ）
       const code = computer ? null : exitCodeOf(body);
-      resEl.className = "tc-res tc-res-err";
-      resEl.textContent = code != null && code !== 0 ? t("timeline.result.failedExit", { code }) : t("timeline.result.failed");
+      status.error = true;
+      status.text = code != null && code !== 0 ? t("timeline.result.failedExit", { code }) : t("timeline.result.failed");
       const why = failureLine(body);
       if (why && !delegate) showToolReason(node, head, { text: why }, deferred);
     } else if (denied) {
-      resEl.textContent = t("chat.approval.denied");
+      status.text = t("chat.approval.denied");
     } else if (tool === "invoke_subagent") {
-      resEl.textContent = t("timeline.result.subagentCompleted");
+      status.text = t("timeline.result.subagentCompleted");
     } else if (computer) {
       // 止めた（Esc・止める・ロック・禁止・拒否）は ✕ にせず、止めた印と短い理由。理由の 1 文は行の下に
       if (computer.state === "stopped") {
-        resEl.replaceChildren(stopMark(), el("span", null, reasonShort(computer.reason)));
+        status.kind = "stopped";
+        status.text = reasonShort(computer.reason);
         const why = reasonLong(computer.reason, computer.app) ?? failureLine(body);
         if (why) showToolReason(node, head, { text: why, stopped: true }, deferred);
-      } else if (computer.state === "waiting") resEl.textContent = t("timeline.computer.waiting");
+      } else if (computer.state === "waiting") status.text = t("timeline.computer.waiting");
       else if (computer.unverified) {
         // wait_until の問いを確かめられなかった（docs/computer-use.md）。弱い印「未確認」と理由の 1 文・設定へのリンク。失敗にも止めたにも数えない
         const why = unverifiedText(computer.unverified, resetDateText(computer.unverified.resetAt));
-        resEl.replaceChildren(unverifiedMark());
+        status.kind = "unverified";
         showToolReason(node, head, { text: why, unverified: true }, deferred);
         node.classList.add("tc-unverified");
       }
@@ -1131,7 +1199,17 @@ export function applyToolResult(node, result, deferred = false) {
     // 成功した行の右端は空のまま。結果の要約（「N 行」「N 件」）は行に出さない——開いた中身が語る（v4）
   }
 
-  if (computer) decorateComputerRow(node, head, resEl, computer, result, deferred);
+  if (!node.paintStatus && resEl) {
+    if (status.error) resEl.classList.add("tc-res-err");
+    if (status.text) resEl.textContent = status.text;
+    if (status.kind === "stopped") resEl.replaceChildren(stopMark(), el("span", null, status.text));
+    if (status.kind === "unverified") resEl.replaceChildren(unverifiedMark());
+  }
+  if (computer) {
+    status.shot = decorateComputerRow(node, head, resEl, computer, result, deferred);
+    status.openShot = openShotFrom;
+  }
+  node.paintStatus?.(status);
 
   // 時刻の詳細: 終わりの時刻（サーバーが結果に付けた at、履歴は正規化の endAt）と終了コードを覚えて書き直す
   node.toolEnded = localTime(result?.at ?? result?.endAt) ?? node.toolEnded;

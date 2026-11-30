@@ -20,6 +20,34 @@ const SAVE_WAIT_MS = 400;
 /** モーダルでは使わない部品（メインでだけ出る）。中断は setStop、帯の文脈は setContext で出し入れする */
 const UNUSED = ['armedChip', 'draftSaved', 'armedNote', 'draftFail', 'connNote', 'workEntry'];
 
+/** Mount the child input with the same draft, receipt and send operations as Chats. */
+export function mountChildComposer(operations, view) {
+  return createWorkComposer({
+    ...view,
+    operations,
+    attachHost: { ...view.attachHost, operations: operations.attachments },
+    adopt: operations.adoptAttachment,
+    drafts: { get: operations.getDraft, set: operations.saveDraft },
+    send: {
+      ...view.send,
+      randomId: operations.randomId,
+      receipts: { get: operations.getReceipt },
+      sending: operations.sending,
+      local: operations.local,
+      settle: operations.settleReceipt,
+    },
+    submitting: operations.submitting,
+    settled: operations.settingsSettled,
+    listFolders: operations.listFolders,
+    outbox: {
+      schedules: operations.getSchedules,
+      cancelSchedule: operations.cancelSchedule,
+      sendScheduledNow: operations.sendScheduledNow,
+    },
+    environment: () => operations.scheduleEnvironment(view.hostZone()),
+  });
+}
+
 /**
  * @param {object} h 呼び出し側（web/client.mjs）が渡す持ち分
  * @param {HTMLElement} h.slot 入力欄を置く場所（#workComposerSlot）
@@ -50,6 +78,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'armedNote', 'draftFail', 'connNote',
  * @param {() => void} h.compactionSettings メニューの［設定］（自動圧縮の設定のページを開く）
  */
 export function createWorkComposer(h) {
+  const operations = h.operations;
   const form = buildComposer(PREFIX);
   form.classList.add('wk-composer');
   form.noValidate = true;
@@ -77,6 +106,7 @@ export function createWorkComposer(h) {
   let childId = null, shownItem = null, saveTimer = null, noteTimer = null;
   const attachedBy = new Map();   // 子 -> 添付の札（子ごと。メインの state.attached とは別）
   const loaded = new Set();       // 下書きを欄に入れ終えた子（読み直しのたびに入れ直さない）
+  let draftAtOpen;
 
   const say = (text, sticky = false) => {
     clearTimeout(noteTimer);
@@ -100,7 +130,11 @@ export function createWorkComposer(h) {
     if (!childId || !loaded.has(childId)) return Promise.resolve();
     return h.drafts.set(childId, snapshot()).catch(() => {});
   }
-  const saveDraftSoon = () => { if (saveTimer === null) saveTimer = setTimeout(() => { saveDraft(); }, SAVE_WAIT_MS); };
+  const saveDraftSoon = () => {
+    if (!childId || !loaded.has(childId)) return;
+    if (operations) operations.editDraft(childId, snapshot());
+    else if (saveTimer === null) saveTimer = setTimeout(() => { saveDraft(); }, SAVE_WAIT_MS);
+  };
 
   const c = createComposer({
     els, prefix: PREFIX, t,
@@ -212,15 +246,14 @@ export function createWorkComposer(h) {
       h.onStripLevel?.();
     }
   }
-  {
-    const watch = new ResizeObserver(() => fitStrip());
-    for (const node of [els.contextStrip, els.contextMeterWrap, els.usageChip, els.contextStripStatus]) watch.observe(node);
-    phone.addEventListener('change', () => { fitStrip(); h.onStripLevel?.(); });
-  }
+  const watch = new ResizeObserver(() => fitStrip());
+  for (const node of [els.contextStrip, els.contextMeterWrap, els.usageChip, els.contextStripStatus]) watch.observe(node);
+  const onPhoneChange = () => { fitStrip(); h.onStripLevel?.(); };
+  phone.addEventListener('change', onPhoneChange);
 
   // 設定のチップ（モデルと effort・作業場所・承認モード）。値は子の行、変えると次のターンから効く（メインと同じ予約）
   c.useControls({
-    cmd: h.cmd,
+    listFolders: h.listFolders,
     get: () => h.controls.get(childId),
     on: Object.fromEntries(Object.keys(h.controls.on).map((name) => [name, (...args) => h.controls.on[name](childId, ...args)])),
   });
@@ -234,7 +267,7 @@ export function createWorkComposer(h) {
     cwd: () => (childId ? h.cwdOf(childId) : ''),
     canCompact: () => false,
     compactNote: () => (childId ? h.compactNote(childId) : ''),
-    load: (cwd) => h.cmd('slashSkills', { cwd: cwd || undefined }),
+    load: operations?.slashSkills ?? (cwd => h.cmd('slashSkills', { cwd: cwd || undefined })),
     off: () => c.editor.inCode(),
   });
 
@@ -244,7 +277,7 @@ export function createWorkComposer(h) {
     button: els.attach, id: 'wkAttachPop', anchor: els.cwdPop,
     sources: () => ({ folder: false }), upload: null,
     pickFiles: () => { if (childId) els.fileIn.click(); },
-    recent: () => [], cmd: h.cmd,
+    recent: () => [], cmd: h.cmd, listFiles: operations?.attachments.listFiles,
     hostName: h.hostName, startDir: () => (childId ? h.cwdOf(childId) : ''),
     attachHost: (files) => { if (childId) att.attachHost(files); },
   });
@@ -261,8 +294,11 @@ export function createWorkComposer(h) {
     queueMicrotask(() => input.focus());
   });
   input.addEventListener('blur', () => { saveDraft(); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraft(); });
-  addEventListener('pagehide', () => { saveDraft(); });
+  const onVisibility = () => { if (document.visibilityState === 'hidden') saveDraft(); };
+  if (!operations) {
+    document.addEventListener('visibilitychange', onVisibility);
+    addEventListener('pagehide', saveDraft);
+  }
 
   // ---- 送信待ち・予定
   const restoreText = (text, attached = []) => {
@@ -287,7 +323,9 @@ export function createWorkComposer(h) {
     now: async (entry) => { await h.outbox.sendScheduledNow(entry.id); },
     cancel: async (entry) => { await h.outbox.cancelSchedule(entry.id); },
     edit: async (entry) => {
+      const id = childId;
       const taken = await h.outbox.cancelSchedule(entry.id);
+      if (childId !== id) return;
       const args = taken?.entry?.args ?? entry.args ?? {};
       restoreText(args.prompt ?? '', (args.attachments ?? []).map((a) => ({ path: a.path, name: a.name, kind: 'file', mime: a.mime ?? '', from: 'host' })));
     },
@@ -305,25 +343,28 @@ export function createWorkComposer(h) {
   /** 吹き出しの［編集］: 送信待ちを取り下げ、本文と添付を入力欄へ戻す（予定の［編集］と同じ形）。item は { id, status, args: { prompt, attachments } } */
   async function editQueued(item) {
     const id = childId;
-    await h.cmd('messageAction', { sessionId: id, messageId: item.id, action: 'cancel' });
+    if (operations) await operations.editQueued(id, item.id);
+    else await h.cmd('messageAction', { sessionId: id, messageId: item.id, action: 'cancel' });
     if (childId !== id) return;
     const list = item.args?.attachments ?? [];
     restoreText(withoutTailMarks(item.args?.prompt ?? '', list, id), list.map((a) => ({ path: a.path, name: a.name, kind: 'file', mime: a.mime ?? '', from: 'host' })));
   }
 
   // ---- 送る
-  const sender = createSender({
+  const sender = (operations?.createSender ?? createSender)({
     ...h.send, t,
     scheduled: () => {},
-    clearSent: (id, text, attachments) => clearSent(id, text, attachments),
+    clearSent,
     beforeSend: () => {}, afterSend: () => {},
     say: (text) => say(text),
   });
   const paths = (list) => JSON.stringify(list.map((a) => a.path).sort());
   /** 送った分の下書きを片付ける。送っている間に書き足していたら、書き足した分は残す（メインの clearSentDraft と同じ） */
-  function clearSent(id, text, attachments) {
+  function clearSent(id, text, attachments, revision) {
     const shown = childId === id;
-    const draft = shown ? { text: input.value, attached: att.items } : h.drafts.get(id);
+    const saved = h.drafts.get(id);
+    if (operations && revision && saved?.revision !== revision) return;
+    const draft = shown ? { text: input.value, attached: att.items } : saved;
     if (draft?.text !== text || paths(draft.attached ?? []) !== paths(attachments)) return;
     if (shown) {
       input.value = ''; att.restore([]); els.slashHint.textContent = ''; c.slash?.close(); c.fit();
@@ -362,21 +403,22 @@ export function createWorkComposer(h) {
     // 設定を決められない子（行がまだ無い）は、これまでどおり保存を待ってから送る
     const captured = at ? null : pending ?? (settings ? sender.capture({ ...input0, sessionId: id, settings }) : null);
     const bubble = Boolean(captured) && h.send.shown(id);
-    if (bubble && !retry) clearSent(id, text, sent);
+    if (bubble && !retry) clearSent(id, text, sent, revision);
     h.submitting.add(id);
     if (captured) { h.send.local.delete(captured.messageId); h.send.sending.add(captured.messageId); }
     sync();
     try {
       if (captured) {
         // 受け取りは同期で置かれる。応答を待たずに、会話の中へ「送信中」の吹き出しを出す
-        const sending = sender.sendCaptured(id, captured, async () => id);
+        const write = () => sender.sendCaptured(id, captured, async () => id);
+        const sending = operations ? operations.send(captured.messageId, captured, write) : write();
         if (bubble) paintOutbox();
         await sending;
-        if (!bubble) clearSent(id, text, sent);
-        h.send.refreshOutbox(id).catch(() => {});
+        if (!bubble && !retry) clearSent(id, text, sent, revision);
+        if (!operations) h.send.refreshOutbox(id).catch(() => {});
       } else {
         // 日時を指定した送信は予定として置く（設定は時刻が来たときの会話の設定。保存が済むのを待ってから置く）
-        await h.settled(id);
+        if (!operations) await h.settled(id);
         await sender.send({ ...input0, sessionId: id });
       }
       if (childId === id) say('');
@@ -442,6 +484,7 @@ export function createWorkComposer(h) {
       say('');
       form.hidden = !id;
       if (!id) { paintOutbox(); return; }
+      draftAtOpen = h.drafts.get(id);
       loadDraftFor(id);
       c.controls?.paint();
       paintOutbox();
@@ -451,6 +494,7 @@ export function createWorkComposer(h) {
     offerDraft(id, draft) {
       if (id !== childId || !draft || input.value.trim() || att.items.length) return;
       const local = h.drafts.get(id);
+      if (operations && local !== draftAtOpen) return;
       if (local?.dirty || (!draft.text && !(draft.attached ?? []).length)) return;
       loadDraftFor(id, draft);
     },
@@ -522,6 +566,21 @@ export function createWorkComposer(h) {
     /** 欄に書きかけがあるか（Esc の動きがメインと同じになるよう、呼び出し側が見る） */
     hasDraft() { return Boolean(childId && (input.value.trim() || att.items.length)); },
     hide() { saveDraft(); attachMenu.reset(); childId = null; shownItem = null; form.hidden = true; },
-    destroy() { c.destroy(); form.remove(); },
+    destroy() {
+      const saved = saveDraft();
+      childId = null;
+      clearTimeout(noteTimer);
+      document.removeEventListener('pointerdown', outsideMeter);
+      document.removeEventListener('focusin', outsideMeter);
+      document.removeEventListener('visibilitychange', onVisibility);
+      removeEventListener('pagehide', saveDraft);
+      phone.removeEventListener('change', onPhoneChange);
+      watch.disconnect();
+      attachMenu.destroy();
+      c.destroy();
+      solo.remove();
+      form.remove();
+      return saved;
+    },
   };
 }

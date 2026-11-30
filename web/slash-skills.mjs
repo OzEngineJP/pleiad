@@ -229,8 +229,10 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", canC
   });
   input.addEventListener("blur", () => { setTimeout(close, 120); });
   // 入力欄が伸びる・キーボードで画面が低くなる・帯が出る、で上に残る高さが変わる
-  globalThis.addEventListener?.("resize", () => { if (isOpen()) fit(); });
-  if (typeof ResizeObserver === "function" && list.parentElement) new ResizeObserver(() => { if (isOpen()) fit(); }).observe(list.parentElement);
+  const onResize = () => { if (isOpen()) fit(); };
+  globalThis.addEventListener?.("resize", onResize);
+  const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(onResize) : null;
+  if (list.parentElement) resize?.observe(list.parentElement);
 
   /** 候補が開いている間のキーを取る。取ったら true（呼び出し側は以降を処理しない） */
   const keydown = (e) => {
@@ -256,5 +258,9 @@ export function setupSlashSkills({ input, list, hint, load, cwd = () => "", canC
     return false;
   };
 
-  return { keydown, close, isOpen };
+  return { keydown, close, isOpen, destroy() {
+    globalThis.removeEventListener?.("resize", onResize);
+    resize?.disconnect();
+    close();
+  } };
 }

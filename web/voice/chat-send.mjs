@@ -5,6 +5,7 @@
 // 受理された発言を会話の中の行に置く（状態は web/voice/delivery.mjs の 3 つの言い方）。呼ぶ側（index.mjs）が直列に呼ぶので、順番は守られる。
 // 送り先は呼ぶ側が発言の確定の時に決めた会話（話していた会話）。キューの順番を待つ間に画面が別の会話へ移っても、その会話へ送る（ADR 0347）。
 import { t } from '../i18n.mjs';
+import { requestConversationMessage } from '../conversation-message-request.mjs';
 
 /**
  * @param {object} o
@@ -19,9 +20,15 @@ import { t } from '../i18n.mjs';
  * @param {ReturnType<import('./delivery.mjs').createVoiceDelivery>} o.delivery
  * @param {(ms: number) => Promise<void>} [o.sleep]
  */
-export function createChatVoiceSender({ state, cmd, randomId, freshId, ensureSession, settingsSettled, captureSettings = () => undefined, place, delivery }) {
+export function createChatVoiceSender({
+  state, cmd, operations, currentId = () => operations?.currentId ?? state?.current,
+  isDeletedBot = id => state?.sessions?.find(s => s.id === id)?.deletedBot,
+  randomId = operations?.randomId, freshId = () => operations?.freshId, ensureSession,
+  settingsSettled = operations?.settingsSettled, captureSettings = () => undefined, place, delivery,
+}) {
+  const accept = operations?.accept ?? (args => requestConversationMessage(cmd, args));
   const writable = (id) => {
-    if (state.sessions?.find(s => s.id === id)?.deletedBot) throw new Error(t('ui:deletedBotReadOnly'));
+    if (isDeletedBot(id)) throw new Error(t('ui:deletedBotReadOnly'));
   };
   const notSent = () => new Error(t('voice.note.notSent'));
 
@@ -31,11 +38,12 @@ export function createChatVoiceSender({ state, cmd, randomId, freshId, ensureSes
    * 省くと、いま開いている会話。送った後、その会話をまだ開いていれば会話の行に置く（移っていれば行・入力欄には触れない）
    */
   return async function send(text, to = null) {
-    to ??= { sessionId: state.current && state.current !== freshId() ? state.current : null, fresh: true };
+    const current = currentId();
+    to ??= { sessionId: current && current !== freshId() ? current : null, fresh: true };
     let sessionId = to.sessionId;
     if (!sessionId) {
       // 新しい会話の欄で話した。まだその欄を開いているときだけ会話を作る（ほかの会話へ移っていたら、そこへは送らない）
-      if (!to.fresh || (state.current && state.current !== freshId())) throw notSent();
+      if (!to.fresh || (current && current !== freshId())) throw notSent();
       sessionId = await ensureSession();
       if (!sessionId) throw notSent();
     }
@@ -48,12 +56,12 @@ export function createChatVoiceSender({ state, cmd, randomId, freshId, ensureSes
       writable(sessionId);
     }
     const messageId = randomId();
-    const shown = state.current === sessionId;
+    const shown = currentId() === sessionId;
     if (shown) delivery.claim(messageId);
     try {
-      await cmd('sendMessage', { sessionId, messageId, prompt: text, ...(settings ? { settings } : {}) });
+      await accept({ sessionId, messageId, prompt: text, ...(settings ? { settings } : {}) }, { allowSavedSettings: true });
     } catch (e) { if (shown) delivery.release(messageId); throw e; }
-    if (shown && state.current === sessionId) place(sessionId, messageId, text);
+    if (shown && currentId() === sessionId) place(sessionId, messageId, text);
     else if (shown) delivery.release(messageId);
     return { sessionId, messageId };
   };

@@ -19,6 +19,7 @@ async function reconcileRows(t) {
   let snapshot = [{ sessionId: 'cli', title: 'original' }, { sessionId: 'other', title: 'other' }];
   let failed = false;
   let compositions = 0;
+  let externalChanges = 0;
   let placeChecks = 0;
   const placeChanges = [];
   const backend = {
@@ -36,7 +37,8 @@ async function reconcileRows(t) {
       compositions++;
       return { id, backend: b.id, title: native?.title ?? meta?.title, place: meta?.cwd };
     },
-    isInternal: meta => Boolean(meta?.hidden), checkPlace: async () => { placeChecks++; return true; }, onExternalChange: () => {},
+    isInternal: meta => Boolean(meta?.hidden), checkPlace: async () => { placeChecks++; return true; },
+    onExternalChange: () => { externalChanges++; },
     onPlaceChange: rows => placeChanges.push(rows),
   });
   await view.initialize({ a: { backend: 'cli', cwd: 'shared' }, b: { backend: 'cli', cwd: 'shared' } }, async () => {});
@@ -72,6 +74,13 @@ async function reconcileRows(t) {
   view.nativeEdit(backend, 'fork', { sessionId: 'fork', title: 'native fork title' });
   await beforeFork;
   t.ok('保存した分岐の題は分岐より前の一覧が届いても残る', view.list().find(row => row.id === 'fork')?.title === 'native fork title');
+
+  snapshot.push({ sessionId: 'fork', title: 'native fork title' });
+  view.saved('saved', { backend: 'cli', title: 'already listed' });
+  const notificationsBefore = externalChanges;
+  snapshot.push({ sessionId: 'saved', title: 'already listed' });
+  await view.reconcile();
+  t.ok('表示済みの保存行がネイティブの最近の一覧に加わっても全件の取り直しを通知しない', externalChanges === notificationsBefore);
 
   view.saved('hidden', { backend: 'cli', cwd: 'new-place', hidden: true });
   view.saved('created', { backend: 'cli', cwd: 'new-place' });

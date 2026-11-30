@@ -38,7 +38,8 @@ for (let i = 0; i < 160; i++) {
   if (i === 155) text += `\n${visualize(i, "new-chart-b")}\n`;
   const toolCalls = i === 0 ? [{ id: "toolu_old_sub", name: "Task", input: { description: "窓の外の調査" }, result: { text: "調べ終わりました", isError: false, truncated: false } }]
     : i === 157 ? [{ id: "toolu_history_lazy", name: "Write", input: { file_path: `${cwd}/large.txt`, content: `${"lazy input ".repeat(8000)}full-input-marker` }, result: { text: "write-completed", isError: false } }]
-    : i === 158 ? [{ id: "toolu_history_terminal", name: "Bash", input: { command: "echo history-terminal" }, result: { text: "history-terminal", isError: false } }]
+    : i === 158 ? [{ id: "toolu_history_terminal", name: "Bash", input: { command: "echo history-terminal" }, at: at(1), endAt: at(2), result: { text: "history-terminal", isError: false } }]
+    : i === 159 ? [{ id: "toolu_history_failed", name: "Bash", input: { command: "exit 7" }, at: at(1), endAt: at(2), result: { text: "Exit code: 7", isError: true } }]
     : undefined;
   messages.push({ role: "assistant", text, uuid: `claude:hw:a${i}`, at: at(1), backend: "claude", toolCalls });
 }

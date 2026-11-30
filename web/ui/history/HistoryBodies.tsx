@@ -12,6 +12,9 @@ import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard
 import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
   ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
+import { HistoryIcon, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
+import { Tabs } from '../components/Tabs';
+import { t } from './history-text';
 
 interface Placement {
   key: number;
@@ -84,6 +87,35 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    toolHeading(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof ToolHeading>) => paint(<ToolHeading {...props} />);
+    },
+    toolTiming(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (time: string | undefined, parts: string[]) => paint(<ToolTiming time={time} parts={parts} />);
+    },
+    toolStatus(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof ToolStatus>) => paint(<ToolStatus {...props} />);
+    },
+    toolTabs(target: HTMLElement, { main, input, label, icon, inputIcon, choose }: {
+      main: HTMLElement; input: HTMLElement; label: string;
+      icon: ComponentProps<typeof HistoryIcon>['paths']; inputIcon: ComponentProps<typeof HistoryIcon>['paths'];
+      choose: (id: 'main' | 'input') => void;
+    }, deferred: boolean) {
+      const paint = bind(target, deferred);
+      const items = [{ id: 'main', label: <><HistoryIcon paths={icon} />{label}</> },
+        { id: 'input', label: <><HistoryIcon paths={inputIcon} />{t('timeline.tool.tab.input')}</> }];
+      return (selected: 'main' | 'input') => paint(<Tabs label={t('timeline.tool.content')} items={items}
+        selected={selected} onSelect={id => choose(id === 'input' ? 'input' : 'main')} className="seg tc-tabs">
+        <div style={{ display: 'contents' }} ref={node => {
+          if (node && main.parentNode !== node) node.append(main, input);
+          main.classList.toggle('on', selected === 'main');
+          input.classList.toggle('on', selected === 'input');
+        }} />
+      </Tabs>);
+    },
     observe(container: HTMLElement) {
       observer.observe(container, { childList: true, subtree: true });
     },
