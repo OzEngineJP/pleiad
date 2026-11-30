@@ -6,6 +6,7 @@ import { requestConversationMessage } from '../../conversation-message-request.m
 import { createConversationSelection, createSessionStore } from '../../session-store.mjs';
 import { createSender } from '../../composer/sender.mjs';
 import { childRoute } from '../../child-route.mjs';
+import { t } from '../../i18n.mjs';
 
 const timeout = { timeoutMs: 15_000 };
 const receiptStorageKey = 'ply-message-receipts';
@@ -46,9 +47,11 @@ export function createConversationWrites(transport, outbox) {
     async accept(message) {
       const { sessionId } = message;
       const before = outbox?.outboxes.get(sessionId);
+      const generation = transport.generation;
       const item = await requestConversationMessage(request, message, timeout);
       // A notification or targeted read may already have supplied a newer list.
-      if (outbox && outbox.outboxes.get(sessionId) === before && !before?.some(message => message.id === item.id)) {
+      if (outbox && generation === transport.generation && outbox.outboxes.get(sessionId) === before &&
+          !before?.some(message => message.id === item.id)) {
         const messages = [...(before ?? []), item];
         outbox.outboxes.set(sessionId, messages);
         outbox.onAccepted(sessionId, messages);
@@ -323,6 +326,9 @@ export function createConversationOperations({
     savePendingDraft: drafts.save,
     flushDraft: drafts.flush,
     async flushBeforeUpdate() {
+      if (creating.size || selection.loadingId) throw new Error(t('app.update.loading'));
+      const blank = drafts.get('');
+      if (!selection.currentId && (blank?.text || blank?.attached?.length)) throw new Error(t('app.update.draftNoSession'));
       await Promise.allSettled(settings.writes.values());
       await drafts.flush();
     },

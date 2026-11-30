@@ -71,6 +71,23 @@ test('a draft edit made before history arrives survives restoration and saves on
   operations.dispose();
 });
 
+test('updating is blocked while opening or before a new draft belongs to a conversation', async () => {
+  const history = deferred();
+  const operations = createConversationOperations({
+    transport: { request: () => history.promise }, randomId: () => 'revision',
+  });
+  const opening = operations.openConversation('a');
+  await assert.rejects(operations.flushBeforeUpdate());
+  history.resolve({ messages: [] });
+  await opening;
+  await operations.closeConversation();
+  await operations.editDraft(null, { text: 'unsaved', attached: [] });
+  await assert.rejects(operations.flushBeforeUpdate());
+  await operations.editDraft(null, { text: '', attached: [] });
+  await operations.flushBeforeUpdate();
+  operations.dispose();
+});
+
 test('send waits for the saved setting of its target and does not block another conversation', async () => {
   const setting = deferred();
   const sent = [];
