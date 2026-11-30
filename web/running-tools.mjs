@@ -2,6 +2,7 @@
 import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { runMark } from "./arc.mjs";
+import { clearToolStatus } from "./tool-bundle.mjs";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const move = (node, mutate, motion = true) => {
@@ -93,14 +94,13 @@ export class RunningTools {
     this.more.hidden = !n;
     this.more.textContent = this.expanded ? t("activity.toolsLess") : t("activity.toolsMore", { count: n });
     this.more.setAttribute("aria-expanded", String(Boolean(this.expanded)));
-    this.status.textContent = [...this.cards].map(card => `${card.querySelector(".tc-label")?.textContent ?? ""} ${card.querySelector(".tc-main")?.textContent ?? ""}`).join("; ");
+    this.status.textContent = [...this.cards].map(card => `${card.toolLabel ?? ""} ${card.toolSubject ?? ""}`).join("; ");
   }
   clear() {
     for (const card of [...this.cards]) {
       this.remove(card);
       card.classList.remove("tc-running");
-      const res = card.querySelector(".tc-res");
-      if (res) { res.paint = null; res.replaceChildren(); }
+      clearToolStatus(card);
       card.toolBundle?.paint();
     }
   }

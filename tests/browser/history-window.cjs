@@ -62,6 +62,28 @@ async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await storedTool.locator('.tc-pane-input .tc-kv .v').filter({ hasText: 'echo history-terminal' }).waitFor({ state: 'attached', timeout: 8000 });
   check((await storedTool.locator('.tc-pane-input .tc-kv .v').allTextContents()).includes('echo history-terminal'),
     'the stored shell tool shows its input fields');
+  await storedTool.locator('.tc-details > summary').click();
+  const toolTabs = storedTool.getByRole('tab');
+  await toolTabs.nth(1).click();
+  check(await toolTabs.nth(1).getAttribute('aria-selected') === 'true' &&
+    await storedTool.locator('.tc-pane-input').isVisible() && !await terminal.isVisible(),
+    'clicking the input tab shows the input and hides the output');
+  await toolTabs.nth(1).press('ArrowLeft');
+  check(await toolTabs.nth(0).getAttribute('aria-selected') === 'true' && await terminal.isVisible(),
+    'arrow keys select the stored terminal output again');
+  await storedTool.locator('.tc-details > summary').click();
+  const failedTool = page.locator('#thread .tc[data-id="toolu_history_failed"]');
+  check((await failedTool.locator('.tc-res-err').textContent()).includes('7'), 'the summary shows the failed exit code');
+  const failedTime = failedTool.locator('.tc-time');
+  await failedTime.click();
+  const timing = page.locator('.tc-when-pop[role="dialog"]');
+  await timing.waitFor({ state: 'visible' });
+  check(await timing.locator('span').count() === 4 && (await timing.textContent()).includes('7') &&
+    !await failedTool.locator('.tc-details').evaluate(details => details.open),
+    'the time button shows start, end, duration and exit code without opening the tool');
+  await page.keyboard.press('Escape');
+  await timing.waitFor({ state: 'detached' });
+  check(await failedTime.getAttribute('aria-expanded') === 'false', 'Escape closes the time popover');
   const lazyTool = page.locator('#thread .tc[data-id="toolu_history_lazy"]');
   check(toolInputs.length === 0, 'the large tool input is not fetched with the history window');
   await lazyTool.locator('.tc-details > summary').click();
