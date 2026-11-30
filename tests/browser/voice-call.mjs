@@ -520,7 +520,8 @@ try {
     await page.locator(CHAT_CALL).click();
     await until(async () => await noteShown(page), 'no key note', 15000);
     await sleep(350);
-    check((await page.locator('#composer .vc-note').innerText()).includes('OpenRouter のキーが要ります') && await page.locator('#composer .vc-note .vc-nb').isVisible() && await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).isVisible(), 'キーなし: 入力欄の下の一行に［設定を開く］と ×');
+    const missingKeyNotice = page.locator('#composer .vc-note');
+    check((await missingKeyNotice.innerText()).includes('OpenRouter のキーが要ります') && await missingKeyNotice.getByRole('button', { name: '設定を開く' }).isVisible() && await missingKeyNotice.getByRole('button', { name: '閉じる' }).isVisible(), 'キーなし: 入力欄の下の一行に［設定を開く］と ×');
     check(await page.locator('#thread .vc-ghost').count() === 0, 'キーなし: 会話には何も足さない');
     await shot(page, 'chat-note-nokey-1280-light');
     await admin.cmd('setVoiceKey', { key: KEY });
@@ -573,13 +574,15 @@ try {
     await page.waitForFunction(() => document.querySelector('.vc-call'));
     await page.locator(CHAT_CALL).click();
     await until(async () => await page.locator('#composer .vc-note.show').count(), 'deny note');
-    check((await page.locator('#composer .vc-note').innerText()).includes('マイクが許可されていません') && await page.locator('#composer .vc-note .vc-nb').isVisible(), '権限なし: 入力欄の下に 1 行「マイクが許可されていません · 設定を開く」');
+    const microphoneNotice = page.locator('#composer .vc-note');
+    const microphoneSettings = microphoneNotice.getByRole('button', { name: '設定を開く' });
+    check((await microphoneNotice.innerText()).includes('マイクが許可されていません') && await microphoneSettings.isVisible(), '権限なし: 入力欄の下に 1 行「マイクが許可されていません · 設定を開く」');
     check(await page.locator('#composer .vc-note').getByRole('button', { name: '閉じる' }).isVisible(), '権限なし: 一行に × （名前は「閉じる」）');
     check((await msOf(page, '#composer')) === 'denied' && await page.locator('#composer .vc-micwrap .vc-mbang').isVisible(), '権限なし: 斜線のマイクに「!」');
     check(!(await page.locator('#composer .vc-spk').isVisible()), '権限なし: スピーカーは出ない');
     check(!(await page.locator(CHAT_CALL).evaluate((n) => n.classList.contains('on'))), '権限なし: 通話は始まらない');
     await shot(page, 'chat-denied-1280-light');
-    await page.locator('#composer .vc-note .vc-nb').click();
+    await microphoneSettings.click();
     await page.locator('#voicePanel').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
     check(await page.locator('#voicePanel').isVisible(), '「設定を開く」で設定 › 通話が開く');
     await page.waitForSelector('#voicePanel .nf-card', { timeout: 8000 }).catch(async (e) => { console.error(await page.locator('#voicePanel').innerHTML()); throw e; });
