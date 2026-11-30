@@ -14,9 +14,9 @@ import { t } from './i18n.mjs';
  * @param band        帯を入れる要素（会話の上）
  * @param openSession (sessionId) => 会話を開く
  */
-export function setupMobileNotify({ host = window, band, openSession }) {
+export function setupMobileNotify({ host = window, band, openSession, managedLifecycle = false }) {
   const api = host.plyRemote?.notify;
-  let pending = false, shown = false;
+  let pending = false, shown = false, disposed = false;
 
   function hide() {
     shown = false;
@@ -45,21 +45,20 @@ export function setupMobileNotify({ host = window, band, openSession }) {
     band.hidden = false;
   }
 
-  if (api) {
-    host.addEventListener?.('plyremote:open', e => {
-      const id = e?.detail?.sessionId;
-      if (typeof id === 'string' && id) void openSession(id);
-    });
+  function opened(e) {
+    const id = e?.detail?.sessionId;
+    if (!disposed && typeof id === 'string' && id) void openSession(id);
   }
+  if (api && !managedLifecycle) host.addEventListener?.('plyremote:open', opened);
 
   return {
     /** 生きている完了（リプレイではない）を見たとき。通知がまだオンでなく、帯を閉じていなければ出す */
     async completed(replay = false) {
-      if (!api || replay || shown || pending) return;
+      if (disposed || !api || replay || shown || pending) return;
       pending = true;
       try {
         const st = await api.state();
-        if (st && st.enabled !== true && st.dismissed !== true) show();
+        if (!disposed && st && st.enabled !== true && st.dismissed !== true) show();
       } catch { /* 殻が答えないなら出さない */ }
       pending = false;
     },
@@ -74,7 +73,8 @@ export function setupMobileNotify({ host = window, band, openSession }) {
         return id;
       } catch { return null; }
     },
-    hide,
+    hide, opened,
+    dispose() { disposed = true; if (!managedLifecycle) host.removeEventListener?.('plyremote:open', opened); hide(); },
     get available() { return Boolean(api); },
   };
 }
