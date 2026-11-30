@@ -17,7 +17,7 @@ export default async function(t) {
   let connected = false;
   const opened = [], focused = [], flashed = [], iframe = [];
   let existing = [];
-  const route = createFilePageRouter({ cmd:async (_name, args) => ({ path:'D:/work/doc.md', kind:'file', cwd:'D:/work' }),
+  const route = createFilePageRouter({ pageOpen:async () => ({ path:'D:/work/doc.md', kind:'file', cwd:'D:/work' }),
     frame:{ open:(...args) => { iframe.push(args); return true; } }, caps:() => ({ pages:8124 }), connected:() => connected,
     openTab:async args => opened.push(args), tabs:() => existing, focusTab:async tab => focused.push(tab.id), flashTab:tab => flashed.push(tab.id) });
   await route({ path:'./doc.md', line:9 }, { sessionId:'s1', at:'now' });
@@ -31,7 +31,7 @@ export default async function(t) {
   t.ok('Chrome の接続によらずページのタブへ。同じ実体のファイルは再利用して強調する', true);
 
   let finishResolve, generation = 0;
-  const delayed = createFilePageRouter({ cmd:() => new Promise(resolve => { finishResolve = resolve; }),
+  const delayed = createFilePageRouter({ pageOpen:() => new Promise(resolve => { finishResolve = resolve; }),
     caps:() => ({ pages:8124 }), frame:{ open:() => { throw Error('stale iframe'); } }, getGeneration:() => generation });
   const pending = delayed({ path:'doc.md' }, { sessionId:'s1' });
   generation++;

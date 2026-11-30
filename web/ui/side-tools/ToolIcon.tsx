@@ -1,4 +1,4 @@
-import { COPY_PATHS, MORE_PATH } from '../../icons.mjs';
+import { COPY_PATHS, GAP_PATH, MORE_PATH } from '../../icons.mjs';
 
 const paths = {
   copy: COPY_PATHS,
@@ -10,7 +10,7 @@ const paths = {
   locate: ['M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3'],
   graphTab: ['M7 7.7v8.6M14.8 12H12a5 5 0 0 1-5-5'],
   worktreeTab: ['M2.5 12H8M19 5.5h-9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9M16.5 3 19.2 5.5 16.5 8M16.5 16l2.7 2.5-2.7 2.5'],
-  gap: ['M5 12h.01M12 12h.01M19 12h.01'],
+  gap: [GAP_PATH],
   archive: ['M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4'],
   undo: ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
   branch: ['M6.75 7.8v8.4M17.25 10.5c0 3.3-2.4 4.35-5.4 4.8-2.85.45-5.1 1.05-5.1 2.1'],

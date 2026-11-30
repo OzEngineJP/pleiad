@@ -17,8 +17,8 @@
    4. 未訳。ja 以外の値に日本語が入っている、または ja と同じ値のまま → 失敗。
       固有名などは tests/i18n-allow.json の sameAsJa に「名前空間:キー」で許す。文字（\p{L}）を含まない値は数えない。
    5. キーの存在と未使用。コード中の静的な t('キー') と data-i18n* 属性のキーが ja にあること。
-      名前空間を書かないキーは置き場で決まる: web/pages/ → pages、web/ → ui、core/ → server、desktop/ → desktop、bin/（CLI）→ agent。
-      Pleiad のページ（web/pages/）は t('pages:…') を包んだ text('…') で引くので、そこでだけ text('…') もキーとして拾う。
+      名前空間を書かないキーは置き場で決まる: web/pages/ と web/ui/read-only-pages/ → pages、ほかの web/ → ui、core/ → server、desktop/ → desktop、bin/（CLI）→ agent。
+      Pleiad の読み取りページは t('pages:…') を包んだ text('…') で引くので、そこでだけ text('…') もキーとして拾う。
       ほかの名前空間は 'agent:キー' のように書く。辞書にあってどこからも使われないキーも失敗。
       組み立てるキーは、同じファイルに `// i18n-dynamic: 接頭辞` の印を書けば、その接頭辞で始まるキーを使用済みとみなす。
    6. 自己診断（--selftest。npm test でも回す）。
@@ -40,9 +40,9 @@ const SCAN_DIRS = ['web', 'core', 'desktop', 'bin'];
 const JS_EXT = new Set(['.mjs', '.js', '.cjs', '.ts', '.tsx']);
 const EXT = new Set([...JS_EXT, '.html', '.css']);
 /* 日本語を数えない場所（理由は冒頭） */
-const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/backends\/fake\.mjs$/, /^web\/(generated|locales)\//];
+const EXCLUDE = [/^web\/emoji\.mjs$/, /^core\/backends\/fake\.mjs$/, /^web\/locales\//];
 /* 名前空間を書かないキーの既定 */
-const DEFAULT_NS = [[/^web\/pages\//, 'pages'], [/^web\//, 'ui'], [/^core\//, 'server'], [/^desktop\//, 'desktop'], [/^bin\//, 'agent']];
+const DEFAULT_NS = [[/^web\/(pages|ui\/read-only-pages)\//, 'pages'], [/^web\//, 'ui'], [/^core\//, 'server'], [/^desktop\//, 'desktop'], [/^bin\//, 'agent']];
 
 export const JP = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 const IGNORE_MARK = /i18n-ignore\b(?:\s*:\s*(.*?))?\s*(?:\*\/|-->)?\s*$/;
@@ -58,7 +58,7 @@ const PLURAL = /_(zero|one|two|few|many|other)$/;
 const REGEX_AFTER = new Set(['(', ',', '=', ':', '[', '!', '&', '|', '?', '{', '}', ';', '+', '-', '*', '%', '<', '>', '~', '^']);
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw', 'case', 'do', 'else', 'yield', 'await']);
 
-export function scanJs(text, lineOffset = 0) {
+export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
   const literals = [], comments = [], calls = [];
   const n = text.length;
   let i = 0, line = 1 + lineOffset;
@@ -108,6 +108,8 @@ export function scanJs(text, lineOffset = 0) {
     const ch = text[i], nx = text[i + 1];
     if (ch === '\n') { line++; i++; continue; }
     if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\f' || ch === '\v' || ch === '\uFEFF') { i++; continue; }
+    // JSX の閉じタグは正規表現の始まりではない。
+    if (jsx && ch === '<' && nx === '/') { push('</'); i += 2; pendingCall = null; continue; }
     // コメント
     if (ch === '/' && nx === '/') {
       const end = text.indexOf('\n', i);
@@ -179,7 +181,7 @@ export function scanJs(text, lineOffset = 0) {
       if (isConsole) consoleDepth++;
       push('(');
       i++;
-      // t('…') と i18n.t('…')。ほかの名前の t は数えない。text('…') は web/pages/ でだけ使う（scanFile で絞る）
+      // t('…') と i18n.t('…')。ほかの名前の t は数えない。text('…') は読み取りページでだけ使う（scanFile で絞る）
       pendingCall = callee === 't' ? { callee: member ? '.t' : 't', first: true } : callee === 'text' && !member ? { callee: 'text', first: true } : null;
       continue;
     }
@@ -280,7 +282,7 @@ export function scanHtml(text) {
 /** name は ROOT からの相対（/ 区切り）。日本語の件数・印の問題・使っているキーを返す */
 export function scanFile(name, text) {
   const ext = path.extname(name);
-  const r = ext === '.html' ? scanHtml(text) : ext === '.css' ? scanCss(text) : scanJs(text);
+  const r = ext === '.html' ? scanHtml(text) : ext === '.css' ? scanCss(text) : scanJs(text, 0, { jsx:ext === '.tsx' });
   const lines = text.split('\n');
   const problems = [];
   // i18n-ignore の印。行 → 理由
@@ -518,6 +520,7 @@ export function lintRepo({ root = ROOT, baselineFile = BASELINE_FILE, allowFile 
   const problems = [], items = [], used = [], dynamic = [];
   const counts = {};
   for (const name of listFiles(root)) {
+    if (name.startsWith('web/generated/')) continue;
     const r = scanFile(name, readFileSync(path.join(root, name), 'utf8'));
     used.push(...r.used); dynamic.push(...r.dynamic);
     problems.push(...r.problems);
@@ -574,9 +577,10 @@ export function selftest(log = console.log) {
       const s = scanFile('core/a.mjs', "t('g');");
       return JSON.stringify(r.used.map((u) => `${u.ns}:${u.key}`)) === JSON.stringify(['ui:a.b', 'server:c', 'ui:d.e']) && s.used[0].ns === 'server';
     }],
-    ['web/pages/ では text() も pages のキーとして拾い、ほかの置き場の text() は拾わない', () => {
+    ['読み取りページの text() を pages のキーとして拾い、ほかの置き場の text() は拾わない', () => {
       const p = scanFile('web/pages/a.mjs', "text('a.b'); t('ui:c'); x.text('no');").used.map((u) => `${u.ns}:${u.key}`).join(',');
-      return p === 'pages:a.b,ui:c' && scanFile('web/a.mjs', "text('a.b');").used.length === 0;
+      const react = scanFile('web/ui/read-only-pages/a.tsx', "<><p>{text('a.b')}</p><p>{text('a.c')}</p></>").used.map((u) => `${u.ns}:${u.key}`).join(',');
+      return p === 'pages:a.b,ui:c' && react === 'pages:a.b,pages:a.c' && scanFile('web/a.mjs', "text('a.b');").used.length === 0;
     }],
     ['基準より増えたら落ち、基準に無いファイルも落ちる', () => {
       const p = checkBaseline({ 'web/a.mjs': 3, 'web/b.mjs': 1 }, { 'web/a.mjs': 2 });

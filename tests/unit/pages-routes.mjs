@@ -4,7 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import { createPagesRoutes } from '../../core/pages-routes.mjs';
+import { startPagesServer } from '../../core/pages-server.mjs';
+import { MAIN_COOKIE, pagesSecret, PAGES_COOKIE } from '../../core/page-auth.mjs';
 import { resolveReference, PreviewError } from '../../core/file-preview.mjs';
 import { createPageWatch } from '../../core/page-watch.mjs';
 import { registry as opsRegistry } from '../../core/ops/index.mjs';
@@ -91,7 +94,111 @@ export async function createFixture() {
   const origin = `http://127.0.0.1:${server.address().port}`;
   const url = (route, params = {}, id = 'alpha') => `${origin}/_pleiad/s/${id}/${route}?${new URLSearchParams(params)}`;
   const close = async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); pageWatch.close(); await fs.rm(scratch, { recursive:true, force:true }); };
-  return { cwd, scratch, dataDir, uploadDir, origin, url, close, calls, issued, watched, vizCalls, env, sessions, pageWatch };
+  return { cwd, scratch, dataDir, uploadDir, origin, url, close, calls, issued, watched, vizCalls, env, sessions, pageWatch, routes };
+}
+
+async function checkPageFrames(t, browser, f) {
+  const token = 'read-only-page-browser-fixture';
+  const listener = await startPagesServer({ token, routes:f.routes });
+  const separate = `http://localhost:${listener.port}`;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  try {
+    const url = `${separate}/_pleiad/s/alpha/file?path=README.md`;
+    assert.equal((await page.request.get(url)).status(), 401);
+    await page.context().addCookies([{ name:MAIN_COOKIE, value:token, url:separate }]);
+    assert.equal((await page.request.get(url)).status(), 401);
+    await page.context().addCookies([{ name:PAGES_COOKIE, value:pagesSecret(token), url:separate, httpOnly:true, sameSite:'Strict' }]);
+    const built = new Set();
+    page.on('response', response => {
+      const resource = new URL(response.url());
+      if (response.ok() && resource.origin === separate && resource.pathname.startsWith('/_pleiad/assets/generated/assets/')) built.add(resource.pathname);
+    });
+    assert.equal((await page.goto(url)).status(), 200);
+    await page.locator('#content[aria-busy="false"] article h1').waitFor();
+    assert([...built].some(path => /-[\w-]+\.mjs$/.test(path)));
+    assert([...built].some(path => /-[\w-]+\.css$/.test(path)));
+    assert.equal(await page.locator('link[href^="/generated/"]').count(), 0);
+    t.ok('ページ専用オリジンは専用 Cookie で認証し、ハッシュ付きのモジュールと CSS を資材の口から取得する', true);
+
+    const preview = f.url('file', { path:'README.md' });
+    const attachment = f.url('attachment', { path:'app.mjs' });
+    await page.route(`${f.origin}/_pleiad/**`, route => route.continue({ headers:{ ...route.request().headers(), 'x-test-via':'main' } }));
+    await page.route(`${f.origin}/fixture-frame`, route => route.fulfill({ contentType:'text/html', body:'<!doctype html><title>Page frame fixture</title>' }));
+    await page.goto(`${f.origin}/fixture-frame`);
+    await page.evaluate(({ preview, attachment }) => {
+      globalThis.pageMessages = [];
+      addEventListener('message', event => globalThis.pageMessages.push({
+        validSource:event.source === document.querySelector('iframe')?.contentWindow,
+        origin:event.origin, data:event.data,
+      }));
+      const frame = document.createElement('iframe');
+      frame.src = preview;
+      document.body.append(frame);
+      globalThis.showAttachment = () => { frame.src = attachment; };
+    }, { preview, attachment });
+    const frame = page.frameLocator('iframe');
+    await frame.locator('article h1').waitFor();
+    const child = page.frames().find(frame => frame.url() === preview);
+    await child.evaluate(() => {
+      const data = { type:'pleiad:page-command', command:{ type:'view', view:'source' } };
+      dispatchEvent(new MessageEvent('message', { data, source:window, origin:location.origin }));
+      dispatchEvent(new MessageEvent('message', { data, source:parent, origin:'https://outside.invalid' }));
+    });
+    assert.equal(await frame.locator('.source-line').count(), 0);
+    await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({
+      type:'pleiad:page-command', command:{ type:'view', view:'source' },
+    }, location.origin));
+    await frame.locator('.source-line').first().waitFor();
+    await page.evaluate(() => document.querySelector('iframe').contentWindow.postMessage({
+      type:'pleiad:page-command', command:{ type:'view', view:'preview' },
+    }, location.origin));
+    t.ok('IFrame は親の出所とウィンドウを確かめてから表示切り替えを受け取る', true);
+    await frame.getByRole('link', { name:'メモ' }).click();
+    await page.waitForFunction(origin => globalThis.pageMessages.some(({ validSource, origin:from, data }) =>
+      validSource && from === origin && data.type === 'pleiad:page-open' && data.sessionId === 'alpha'
+      && new URL(data.url).searchParams.get('path') === 'notes/note.md'), f.origin);
+    await page.evaluate(() => globalThis.showAttachment());
+    await frame.getByRole('button', { name:'この会話で使う' }).click();
+    await page.waitForFunction(origin => globalThis.pageMessages.some(({ validSource, origin:from, data }) =>
+      validSource && from === origin && data.type === 'pleiad:page-request' && data.request.type === 'use-file'
+      && data.request.sessionId === 'alpha' && data.request.path.endsWith('app.mjs')), f.origin);
+    t.ok('同一オリジンの IFrame からファイル相対リンクと入力の操作を対象の会話とともに親へ返す', true);
+
+    await page.evaluate(url => { document.querySelector('iframe').src = url; }, f.url('new'));
+    await frame.getByRole('link', { name:'図' }).click();
+    await page.waitForFunction(origin => globalThis.pageMessages.some(({ validSource, origin:from, data }) =>
+      validSource && from === origin && data.type === 'pleiad:page-request' && data.request.type === 'open-viz'
+      && data.request.sessionId === 'alpha' && data.request.viz.hash === 'a'.repeat(64)
+      && data.request.viz.entry === 'index.html'), f.origin);
+    t.ok('可視化は束の識別子と対象の会話を付けて親へ開くように依頼する', true);
+
+    await page.route('**/api/raw?*', route => route.fulfill({ status:403, body:'' }));
+    await page.evaluate(url => {
+      document.querySelector('iframe').src = url;
+      globalThis.pageMessages.length = 0;
+    }, f.url('file', { path:'app.mjs' }));
+    await frame.locator('#content[aria-busy="false"] [role=alert]').waitFor();
+    await page.waitForFunction(() => globalThis.pageMessages.some(({ validSource, data }) =>
+      validSource && data.type === 'pleiad:page-state' && data.state === 'failed'));
+    t.ok('IFrame の原本の読み取りが失敗するとエラーと失敗の状態が親に届く', true);
+
+    let finishRead;
+    const waiting = new Promise(resolve => { finishRead = resolve; });
+    await page.route('**/api/plugins', async route => {
+      await waiting;
+      await route.fulfill({ json:{ report:{ entries:[] } } });
+    });
+    await page.evaluate(url => { document.querySelector('iframe').src = url; }, f.url('plugins'));
+    try { await frame.locator('#content[aria-busy="true"] .sk-plug').waitFor(); }
+    finally { finishRead(); }
+    await frame.locator('#content[aria-busy="false"] .empty').first().waitFor();
+    assert.equal(await frame.locator('.plugin-row').count(), 0);
+    t.ok('読み取り中の骨組みを表示し、項目がないときは空の状態に切り替わる', true);
+  } finally {
+    await page.context().close();
+    await listener.close();
+  }
 }
 
 export default async function (t) {
@@ -263,6 +370,8 @@ export default async function (t) {
       const result = await fetch(`${f.origin}/_pleiad/assets/${asset}`); assert.equal(result.status, 200);
     }
     const module = await fetch(`${f.origin}/_pleiad/assets/i18n.mjs`);
+    const bootstrap = await fetch(`${f.origin}/_pleiad/assets/pages/app.mjs`);
+    t.ok('ページの入口は既存の Vite エントリーから React をマウントする', (await bootstrap.text()).includes('mountReadOnlyPage'));
     t.ok('共通の i18n は自己 origin のモジュールとして配る', (await module.text()).includes("from '/_pleiad/vendor/i18next.mjs'"));
     for (const suffix of ['%2e%2e%2fcore%2fserver.mjs', 'pages/index.html', 'locales/ja/../../index.html']) {
       const r = await fetch(`${f.origin}/_pleiad/assets/${suffix}`); assert.notEqual(r.status, 200);
@@ -271,5 +380,19 @@ export default async function (t) {
     f.env.lang = 'en'; f.env.theme = 'dark';
     const env = await get('api/env');
     t.ok('言語・テーマをページへ渡す', env.body.lang === 'en' && env.body.theme === 'dark');
+    if (process.env.BROWSER_PAGES_TEST === '1') {
+      f.env.lang = 'ja'; f.env.theme = 'light';
+      const require = createRequire(import.meta.url);
+      const resolvePlaywright = process.env.BROWSER_PAGES_PLAYWRIGHT_PACKAGE ? createRequire(process.env.BROWSER_PAGES_PLAYWRIGHT_PACKAGE) : require;
+      const { chromium } = resolvePlaywright('playwright-core');
+      const browser = await chromium.launch({ executablePath:process.env.BROWSER_PAGES_CHROME });
+      try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(8000);
+        await page.goto(f.origin);
+        for (const result of await require('../browser/pages.cjs')(page)) t.ok(result, true);
+        await checkPageFrames(t, browser, f);
+      } finally { await browser.close(); }
+    }
   } finally { await f.close(); }
 }

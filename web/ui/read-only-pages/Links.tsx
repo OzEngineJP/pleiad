@@ -1,0 +1,45 @@
+import type { ComponentPropsWithoutRef, MouseEvent, ReactNode } from 'react';
+import { Button } from '../components/Button';
+import { Glyph } from '../components/Glyph';
+import { moreIcon } from '../../icons.mjs';
+import { browserIconPath } from '../../tab-strip.mjs';
+import { followPageLink, pageUrl, request, text } from '../../pages/bridge.mjs';
+
+export { Glyph };
+
+export function ShortcutGlyph({ kind, className }: { kind: string; className: string }) {
+  return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={browserIconPath(kind)} />
+  </svg>;
+}
+
+export function PageLink({ href, onClick, ...props }: ComponentPropsWithoutRef<'a'> & { href: string }) {
+  return <a {...props} href={href} onClick={event => {
+    onClick?.(event);
+    followPageLink(event, href);
+  }} onAuxClick={event => followPageLink(event, href)} />;
+}
+
+type MenuTarget = { path?: string; kind?: string; viz?: { hash: string; entry: string; title: string }; missing?: boolean };
+export function MenuRow({ className, target, children }: { className: string; target?: MenuTarget; children: ReactNode }) {
+  function open(event: MouseEvent) {
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.closest('div')!.getBoundingClientRect();
+    request('file-menu', { ...target,
+      x:target.viz ? event.clientX || rect.right - 8 : event.clientX,
+      y:target.viz ? event.clientY || rect.top + rect.height / 2 : event.clientY });
+  }
+  return <div className={className} onContextMenu={target ? open : undefined}>
+    {children}
+    {target && <Button className="more" title={text('fileMenu')} aria-label={text('fileMenu')} onClick={open}>
+      <Glyph markup={moreIcon} />
+    </Button>}
+  </div>;
+}
+
+export function fileHref(path: string, kind?: string) {
+  return pageUrl(kind === 'directory' ? 'dir' : 'file', path);
+}

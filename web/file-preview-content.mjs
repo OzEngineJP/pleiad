@@ -1,4 +1,4 @@
-import { renderMarkdown } from './render.mjs';
+import { renderMarkdown } from './md-render.mjs';
 import { fileReference } from './file-reference.mjs';
 import { t } from './i18n.mjs';
 
@@ -26,9 +26,11 @@ export function parseTable(text, delimiter = ',', maxRows = 501, maxColumns = 10
 
 const dataUrl = file => `data:${file.mime};base64,${file.data}`;
 
-export async function markdownContent(text, loadAsset) {
+/** @param {string} text @param {(path: string) => Promise<{kind: string, size: number, mime: string, data: string}>} loadAsset
+ * @param {NonNullable<Parameters<typeof renderMarkdown>[1]>['fileHref']} [fileHref] */
+export async function markdownContent(text, loadAsset, fileHref) {
   const article = document.createElement('article'); article.className = 'body file-preview-document';
-  article.innerHTML = renderMarkdown(text);
+  article.innerHTML = renderMarkdown(text, { t, fileHref, mermaid: !fileHref });
   const notes = [];
   let count = 0;
   for (const img of article.querySelectorAll('img')) {

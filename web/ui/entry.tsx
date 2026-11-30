@@ -168,6 +168,11 @@ export function mountNotificationInbox(props: NotificationInboxProps) {
   return () => root.unmount();
 }
 
+export async function mountReadOnlyPage(container: HTMLElement) {
+  const { mount } = await import('./read-only-pages/entry');
+  return mount(container, createRoot, gitPanelViews);
+}
+
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
   store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,
   actions: TitleActions & HeaderActions) {

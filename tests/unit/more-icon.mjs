@@ -21,8 +21,8 @@ const vertical = (pts) => pts.length === 3 && pts.every(([x]) => x === pts[0][0]
 function sources(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) { if (e.name !== 'locales' && e.name !== 'vendor') sources(p, out); }
-    else if (/\.(mjs|html)$/.test(e.name)) out.push(p);
+    if (e.isDirectory()) { if (!['generated', 'locales', 'vendor'].includes(e.name)) sources(p, out); }
+    else if (/\.(mjs|html|tsx)$/.test(e.name)) out.push(p);
   }
   return out;
 }
@@ -47,7 +47,7 @@ export default function (t) {
       // 円の属性で横に並べる（<circle cx="5" cy="12"/>…）
       if (/<circle cx="5(\.5)?" cy="12"/.test(line)) bad.push(`${at} 円を横に並べている`);
       // 点の線を横に並べる（M5 12h.01M12 12h.01…）。差分の畳んだ行の印だけは別
-      if (/M5 12h\.01M12 12h\.01/.test(line) && !/export const gapIcon/.test(line)) bad.push(`${at} 点を横に並べている`);
+      if (/M5 12h\.01M12 12h\.01/.test(line) && !(rel === 'web/icons.mjs' && line.startsWith('export const GAP_PATH ='))) bad.push(`${at} 点を横に並べている`);
       // 字の ⋯ をボタンに入れる
       if (/el\([^)]*['"]⋯['"]\)/.test(line)) bad.push(`${at} 字の ⋯ のボタン`);
     });

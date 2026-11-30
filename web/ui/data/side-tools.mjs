@@ -8,8 +8,6 @@ export function createSideToolOperations({ request, deviceOperating }) {
   const files = {
     resolve: call('resolvePath'),
     open: (command, args) => request(command, args),
-    // The existing file page router owns path resolution and tab URLs.
-    pageRequest: (command, args) => request(command, args),
   };
   const browser = {
     openPage: call('pageOpen'),

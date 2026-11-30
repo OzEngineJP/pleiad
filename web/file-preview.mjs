@@ -73,7 +73,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     configureVisualizationTabs(options ? { connected: options.connected, openTab: options.openTab, open:openVisualization,
       osActions, sessionId:element => getContext(element)?.sessionId, onError:failed } : null);
     if (!options) { openPage = null; return; }
-    openPage = createFilePageRouter({ ...options, cmd: fileOperations.pageRequest, resolved: rememberFile,
+    openPage = createFilePageRouter({ ...options, resolved: rememberFile,
       getGeneration:() => sessionGeneration });
   }
   const panel = el('aside', 'file-preview'); panel.id = 'filePreview'; panel.hidden = true;

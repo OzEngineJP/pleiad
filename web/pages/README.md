@@ -5,6 +5,10 @@
 本体とページ専用リスナーは同じ内容を配り、認証・Host の検査と旗の判定は呼び出す側が行う。
 ページ本文にブラウザーの見出しや操作列は含めない。
 
+`app.mjs` は既存の Vite エントリーから `mountReadOnlyPage` を呼ぶ。
+画面は `web/ui/read-only-pages/` にあり、ページの通信は `bridge.mjs` が受け持つ。
+ページの JavaScript と CSS は、ハッシュ付きの Vite 出力を `/_pleiad/assets/generated/` から読む。
+
 ## サーバーから渡す情報
 
 `createPagesRoutes(deps)` は S0 の `ops`、`store`、`fileRoots`、`fileAccessFor`、

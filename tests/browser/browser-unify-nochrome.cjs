@@ -25,7 +25,8 @@
   };
   const preview = setupFilePreview({ createFileTreePresentation, mountPane:mountFilePreviewPane, getContext:() => ({ sessionId:state.sessionId }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
     showMenu:(...args) => menu.open(...args) });
-  preview.configureBrowserUnify({ caps:() => ({ pages:8124 }), connected:() => state.connected, tabs:() => state.tabs,
+  preview.configureBrowserUnify({ pageOpen:args => cmd('pageOpen', args), resolvePath:args => cmd('resolvePath', args),
+    caps:() => ({ pages:8124 }), connected:() => state.connected, tabs:() => state.tabs,
     openTab:args => { state.calls.push(['openTab', args]); if (args.path) state.tabs.push({ id:'tab'+state.tabs.length, local:true, page:{path:args.path} }); },
     focusTab:tab => state.calls.push(['focus', tab]), flashTab:tab => state.calls.push(['flash', tab]) });
   state.preview = preview; state.menu = menu;
