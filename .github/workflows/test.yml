@@ -90,7 +90,8 @@ jobs:
 
   ui:
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
+    runs-on: ubuntu-24.04
     # WSL で機能検査とセットアップは約 4 分以内。共有ランナーでの取得と再試行に余裕を持たせる。
     timeout-minutes: 10
     steps:
@@ -125,7 +126,8 @@ jobs:
 
   ui-perf:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
-    runs-on: ubuntu-latest
+    # Playwright 1.60 の Chromium は Ubuntu 26.04 の ubuntu-latest で準備できないため固定する。
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       actions: read
