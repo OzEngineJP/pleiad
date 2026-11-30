@@ -1,0 +1,19 @@
+.sidebar-frame-list {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.side-window-spacer {
+  flex: none;
+  pointer-events: none;
+}
+
+.sidebar-mark-mount {
+  display: contents;
+}
+
+#groups {
+  overflow-anchor: none;
+}

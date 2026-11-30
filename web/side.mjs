@@ -1,3 +1,4 @@
+import { createSidebarTree, placeSidebarChildren } from "./sidebar-window.mjs";
 import { isComposingKey, shortcutLabel, shortcutAria } from "./keyboard.mjs";
 import { openEmojiPicker, closeEmojiPicker } from "./emoji-picker.mjs";
 // 脇のパネル（セッション一覧）。docs/design-system.md §4.1〜4.3。
@@ -182,10 +183,127 @@ function loadRecentSearches() {
  */
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [] }) {
+                             onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createViewport }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
+  const viewport = createViewport?.(root);
   const prefs = loadPrefs();
+  let frame = null;
+  let wait = null;
+  const openRow = (id, jump) => {
+    if (frame && id != null && !jump && face === 'chats' && !String(id).startsWith('thread:')) {
+      frame.navigate([id]);
+      frame.closeList();
+      return;
+    }
+    if (frame && face === 'channels') {
+      const thread = last.threads.find(row => row.id === id)?.thread;
+      if (thread && !jump) {
+        frame.navigate(['channel', thread.channelId, thread.threadId]);
+        frame.closeList();
+        return;
+      }
+    }
+    const opened = onOpen?.(id, jump);
+    frame?.closeList();
+    return opened;
+  };
+  const openChannel = id => {
+    if (!frame) return onOpenChannel?.(id);
+    frame.navigate(['channel', id]);
+    frame.closeList();
+  };
+  let plan = createSidebarTree();
+  let logicalItems = [];
+  let activeNodes = new Map();
+  let lastSelection = null;
+  const offsets = new Map();
+  const spacer = () => {
+    const node = el("div", "side-window-spacer");
+    node.setAttribute("aria-hidden", "true");
+    return node;
+  };
+  const beforeWindow = spacer(), afterWindow = spacer();
+  const addTo = (parent, ...nodes) => plan.add(parent, ...nodes);
+  const deferred = (key, size, create, item) => plan.leaf(key, size, create, item);
+  const rowPart = (tag, className, ...children) => ({ tag, className, children });
+  const rowMenuPart = (label, open) => ({
+    menu: label,
+    title: t("sidebar.menuKey", { label }),
+    open(button) {
+      const rect = button.getBoundingClientRect();
+      open(rect.left, rect.bottom + 4, button);
+    },
+  });
+  function rowContents(node, parts) {
+    if (viewport) {
+      node.sidebarParts = parts;
+      return;
+    }
+    function makePart(part) {
+      if (typeof part === 'string' || part.nodeType || part.tagName) return part;
+      if (part.menu) {
+        const button = menuButton("row-more", part.menu, () => part.open(button));
+        return button;
+      }
+      const child = el(part.tag, part.className);
+      child.append(...part.children.map(makePart));
+      return child;
+    }
+    node.append(...parts.map(makePart));
+  }
+  const describe = (s, level, size, create) => deferred(`s:${s.id ?? ""}`, size, create, {
+    key: `s:${s.id ?? ""}`, title: titleOf(s), level, selected: s.id === last.currentId, row: true,
+  });
+
+  function paintWindow(items, total) {
+    const focused = document.activeElement;
+    const addId = focused?.id?.startsWith('side-add-') && root.contains(focused) ? focused.id : null;
+    const byParent = new Map([[root, []]]);
+    const nodes = byParent.get(root);
+    const top = items[0]?.start ?? 0;
+    const bottom = Math.max(0, total - (items.at(-1)?.end ?? 0));
+    beforeWindow.style.height = `${Math.max(0, top - 2)}px`;
+    afterWindow.style.height = `${Math.max(0, bottom - 2)}px`;
+    if (top) nodes.push(beforeWindow);
+    nextRows = new Map();
+    activeNodes = new Map();
+    const measured = [];
+    for (const item of items) {
+      const entry = plan.entries[item.index];
+      if (!entry) continue;
+      let parent = root;
+      for (const group of entry.path) {
+        if (!byParent.has(group)) {
+          byParent.get(parent).push(group);
+          byParent.set(group, []);
+        }
+        parent = group;
+      }
+      const node = entry.create();
+      node.dataset.index = String(item.index);
+      byParent.get(parent).push(node);
+      if (node.dataset.key) activeNodes.set(node.dataset.key, node);
+      else for (const child of node.querySelectorAll('[data-key]')) activeNodes.set(child.dataset.key, child);
+      measured.push(node);
+    }
+    if (bottom) nodes.push(afterWindow);
+    for (const [parent, desired] of [...byParent].reverse()) placeSidebarChildren(parent, desired);
+    if (addId && focused !== document.activeElement) $(addId)?.focus({ preventScroll: true });
+    renderedRows = nextRows;
+    if (searchOn) paintOption(false);
+    else paintActive();
+    return measured;
+  }
+
+  function showPlan() {
+    plan.finish();
+    logicalItems = plan.entries.flatMap(entry => entry.items
+      ? entry.items.map(item => ({ index: entry.index, item }))
+      : entry.item ? [entry] : []);
+    if (viewport) viewport.update({ entries: plan.entries, paint: paintWindow, wait });
+    else paintWindow(plan.entries, 0);
+  }
   let dragId = null;                            // つかんでいる行（またはグループの根）の sessionId
   let dragKind = null;                          // "row" = 1 本 / "group" = グループごと
   const inFamily = new Set();                   // いまグループの器の中に描かれている行
@@ -210,61 +328,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let nextRows = new Map();
   let dirty = true;
 
-  // キーを持つ器と行だけを再利用する。見出しは少数なので作り直す。
-  function hydrate(node, old) {
-    for (const child of [...node.children]) {
-      if (child.dataset.sideKeep === '1') {
-        const previous = old.get(child.dataset.sideKey);
-        if (previous) child.replaceWith(previous);
-      } else hydrate(child, old);
-    }
-  }
-
-  function reconcile(parent, wanted, old) {
-    const before = new Map([...parent.children].map((node, index) => [node, index]));
-    const nodes = [];
-    for (const fresh of [...wanted.children]) {
-      const previous = fresh.dataset.sideKey && old.get(fresh.dataset.sideKey);
-      let node = fresh;
-      if (previous && fresh.dataset.sideKeep === '1') node = previous;
-      else if (previous && fresh.dataset.sideContainer === '1') {
-        previous.className = fresh.className;
-        previous.sideFamily = fresh.sideFamily;
-        reconcile(previous, fresh, old);
-        node = previous;
-      } else if (fresh.dataset.sideContainer === '1') hydrate(fresh, old);
-      nodes.push(node);
-    }
-
-    // すでに正しい相対順にある行を残す。先頭へ移った 1 行で後続を全部動かさない。
-    const tails = [], links = [];
-    for (let index = 0; index < nodes.length; index++) {
-      const at = before.get(nodes[index]);
-      if (at == null) continue;
-      let lo = 0, hi = tails.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (before.get(nodes[tails[mid]]) < at) lo = mid + 1;
-        else hi = mid;
-      }
-      links[index] = lo ? tails[lo - 1] : -1;
-      tails[lo] = index;
-    }
-    const stable = new Set();
-    for (let at = tails.at(-1); at != null && at >= 0; at = links[at]) stable.add(at);
-    let anchor = null;
-    for (let index = nodes.length - 1; index >= 0; index--) {
-      const node = nodes[index];
-      if (!stable.has(index) || node.parentNode !== parent) parent.insertBefore(node, anchor);
-      anchor = node;
-    }
-    const keep = new Set(nodes);
-    for (const node of [...parent.children]) if (!keep.has(node)) node.remove();
-  }
-
-  const keyed = (node, key, container = false) => {
+  const keyed = (node, key) => {
     node.dataset.sideKey = key;
-    if (container) node.dataset.sideContainer = '1';
     return node;
   };
 
@@ -316,6 +381,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function sideSkeleton(key) {
     const list = el('div', 'side-skeleton');
     if (key) keyed(list, key);
+    if (viewport) {
+      wait = { target: list, label: t("sidebar.search.searching"), count: key ? 3 : 8 };
+      return list;
+    }
     list.setAttribute('aria-hidden', 'true');
     const widths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
     for (const pair of key ? widths.slice(0, 3) : widths) {
@@ -332,25 +401,20 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let skeletal = false;
   function render() {
     skeletal = false;
-    if (!isVisible()) { dirty = true; return; }
+    if (!(frame ? frame.active : isVisible())) { dirty = true; return; }
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
     syncSearchBar(q);
     if (q) { renderedRows.clear(); dirty = true; return renderResults(q); }
     resetRemote();
-    const wanted = document.createElement('div');
-    nextRows = new Map();
-    buildPlaces(wanted);
-    if (last.threadsPending) wanted.append(sideSkeleton('thread-index-wait'));
-
-    const old = new Map([...root.querySelectorAll('[data-side-key]')].map((n) => [n.dataset.sideKey, n]));
-    // ルーティンとチャンネル名の入力欄は web/channels/sidebar.mjs で描く。開いた入力欄は一覧を描き直しても再利用する。
-    for (const node of channelExtras()) if (node?.dataset.sideKey) old.set(node.dataset.sideKey, node);
-    const focus = document.activeElement;
-    const addId = focus?.id.startsWith('side-add-') && root.contains(focus) ? focus.id : null;
-    reconcile(root, wanted, old);
-    if (addId && !root.contains(focus)) $(addId)?.focus({ preventScroll: true });
-    renderedRows = nextRows;
+    wait = null;
+    plan = createSidebarTree();
+    buildPlaces(plan.tree);
+    if (last.threadsPending) addTo(plan.tree, sideSkeleton('thread-index-wait'));
+    showPlan();
+    const selection = logicalItems.find(entry => entry.item.selected);
+    if (selection && selection.item.key !== lastSelection) reveal(selection);
+    lastSelection = selection?.item.key ?? null;
     dirty = false;
 
     $("filterBtn").classList.toggle("on", filtering());
@@ -364,8 +428,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (last.pendingNew) {
       const top = keyed(el('div', 'rows pending-new-top'), 'pending-new', true);
       top.setAttribute("role", "none");
-      top.append(row(last.pendingNew, 1));
-      wanted.append(top);
+      addTo(top, chatRow(last.pendingNew, 1));
+      addTo(wanted, top);
     }
     const groups = groupOrder(homeRows);
     const visibleGroups = filter.status === undefined ? groups : groups.filter((g) => g === filter.status);
@@ -437,7 +501,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       if (onGroupContext) head.append(menuButton("grp-more", t("session.groupMore", { status: st ?? t("session.status.none") }), (x, y) => onGroupContext(st, x, y)));
       head.oncontextmenu = (e) => { if (!onGroupContext) return; e.preventDefault(); onGroupContext(st, e.clientX, e.clientY); };
       head.setAttribute("aria-label", spoken([...head.children].filter((c) => c.tagName !== "BUTTON")));
-      sec.append(head);
+      addTo(sec, head);
       // 行とグループの見出しを落とせる先。掴んでいる間、上に来た状態の面が一段持ち上がる。
       // 同じ状態へ落とすのは「グループから外すだけ」の意味になる（中の行のときだけ受ける）
       sec.addEventListener("dragover", (e) => {
@@ -473,14 +537,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
       const rowsEl = keyed(el("div", "rows"), `rows:${st ?? ''}`, true);
       rowsEl.setAttribute("role", "group");
-      if (draftHere) rowsEl.append(row({ id: null, title: "", cwd: last.draft.cwd, status: last.draft.status }, 2));
-      // 件数では絞らず、全部を出す（ADR 0260）
-      for (const fam of fams) rowsEl.append(fam.kin.length ? family(fam, 2) : row(fam.root, 2));
-      if (!rows.length && !draftHere) rowsEl.append(el("div", "empty", t("sidebar.empty")));
-      sec.append(rowsEl);
-      wanted.append(sec);
+      if (!isCollapsed && draftHere) addTo(rowsEl, chatRow({ id: null, title: "", cwd: last.draft.cwd, status: last.draft.status }, 2));
+      if (!isCollapsed) for (const fam of fams) addTo(rowsEl, fam.kin.length ? family(fam, 2) : chatRow(fam.root, 2));
+      if (!isCollapsed && !rows.length && !draftHere) addTo(rowsEl, el("div", "empty", t("sidebar.empty")));
+      if (!isCollapsed) addTo(sec, rowsEl);
+      addTo(wanted, sec);
     }
-    if (!wanted.childElementCount) wanted.append(el("div", "empty", filtering() ? t("sidebar.noMatch") : t("sidebar.empty")));
+    if (!plan.hasChildren(wanted)) addTo(wanted, el("div", "empty", filtering() ? t("sidebar.noMatch") : t("sidebar.empty")));
   }
 
   // ---- 置き場所の木 ---------------------------------------------------
@@ -499,16 +562,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
       nextRows.set(key, cached);
-      const keep = keyed(el('span'), key);
-      keep.dataset.sideKeep = '1';
-      return keep;
+      return cached.node;
     }
     const open = s.id != null && s.id === last.currentId;
     const r = keyed(el("div", "row one" + (placement ? " channel-thread-row" : "") + (open ? " sel" : "")), key);
     const menu = (x, y) => onContext?.(s, x, y, placement);
     nextRows.set(key, { signature, node: r });
     treeItem(r, `s:${s.id ?? ""}`, level, {
-      open: () => { if (!open) onOpen?.(s.id); },
+      open: () => { if (!open) openRow(s.id); },
       menu: onContext && s.id != null && menu,
     });
     r.setAttribute("aria-selected", String(open));
@@ -521,20 +582,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (behind || last.runningIds.has(s.id)) glyph.append(behind ? satMark(behind, t("activity.behindCount", { count: behind })) : runMark(t("activity.turnRunning")));
     if (!glyph.childNodes.length && s.stopped && placement) glyph.append(warnMark(interruptLabel(null)));
     if (!glyph.childNodes.length && last.unreadIds.has(s.id)) glyph.append(unreadMark());
-    const title = el("span", "row-t", titleOf(s) || t("session.untitled"));
+    const title = titleOf(s) || t("session.untitled");
+    const text = rowPart("span", "row-t", title);
     const when = el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified));
     if (placement) {
       r.dataset.folderDepth = Number(placement.folderId !== ROOT_FOLDER);
-      r.append(title, glyph, when);
       dragSource(r, placement.channelId, 'thread', s.thread.threadId);
       dropTarget(r, placement.channelId, drag => drag.kind === 'thread', (after) => ({
         action: 'moveThread', folderId: placement.folderId, beforeId: after ? placement.nextId : s.thread.threadId,
       }), { insert: true, self: s.thread.threadId });
-    } else r.append(glyph, title, when);
+    }
+    const parts = placement ? [text, glyph] : [glyph, text];
     if (s.thread && s.bot?.botId && !noBot) {
       const av = botIcon(directory.bots.get(s.bot.botId), 'av xs');
       av.setAttribute("aria-hidden", "true");
-      r.insertBefore(av, when);
+      parts.push(av);
     }
     const status = el("span", "row-status", iconOf(statusKey(s)) ?? "");
     if (!iconOf(statusKey(s))) status.append(icon(FOLDER));
@@ -542,11 +604,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     status.title = statusLabel;
     status.setAttribute("role", "img");
     status.setAttribute("aria-label", statusLabel);
-    if (!placement) r.insertBefore(status, when);
+    if (!placement) parts.push(status);
     else if (statusKey(s) && !glyph.childNodes.length) glyph.append(status);
-    if (onContext) r.append(menuButton("row-more", t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
-    r.setAttribute("aria-label", [titleOf(s) || t("session.untitled"), spoken([...glyph.children].filter(child => child !== status).concat(status, when))].filter(Boolean).join(", "));
-    r.onclick = () => { if (!open) onOpen?.(s.id); };
+    parts.push(when);
+    if (onContext) parts.push(rowMenuPart(t("session.rowMore", { title }), menu));
+    rowContents(r, parts);
+    r.setAttribute("aria-label", [title, spoken([...glyph.children].filter(child => child !== status).concat(status, when))].filter(Boolean).join(", "));
+    r.onclick = event => { if (!event?.target?.closest?.('button') && !open) openRow(s.id); };
     r.oncontextmenu = (e) => { if (!onContext || s.id == null) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     return r;
   }
@@ -754,7 +818,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         const nextId = members[index + 1]?.thread.threadId;
         const afterNextId = members[index + 2]?.thread.threadId;
         const signature = [folderId, folders, previousId, nextId, afterNextId];
-        container.append(oneRow(s, level, { noBot: true, placement: { channelId: key, folderId, folders, previousId, nextId, afterNextId, signature } }));
+        addTo(container, describe(s, level, 30, () => oneRow(s, level, {
+          noBot: true, placement: { channelId: key, folderId, folders, previousId, nextId, afterNextId, signature },
+        })));
       }
     }
 
@@ -768,13 +834,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     glyph.append(el('span', 'chsec-ic', '#'), chevron());
     glyph.onclick = () => toggle(closed);
     const heading = header({ cls: 'chsec-head', id: `c:${key}`, isChannel: true, closed, toggle,
-      open: () => onOpenChannel ? onOpenChannel(key) : toggle(closed),
-      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, onOpenChannel, onNewInChannel }, x, y)),
+      open: () => onOpenChannel ? openChannel(key) : toggle(closed),
+      menu: onThreadFolderMenu && ((x, y) => onThreadFolderMenu({ channel, onOpenChannel: openChannel, onNewInChannel }, x, y)),
       glyph, label: name, members: rows, directUnread: closed ? channel.unread : channel.directUnread });
     dropTarget(heading, key, drag => drag.kind === 'thread', () => ({
       action: 'moveThread', folderId: ROOT_FOLDER, beforeId: groups.get(ROOT_FOLDER)[0]?.thread.threadId,
     }), { insert: 'after' });
-    wrapper.append(heading, panel);
+    addTo(wrapper, heading);
+    if (closed) return wrapper;
     appendThreads(panel, ROOT_FOLDER, level + 1);
 
     for (const [index, folder] of [...folders, { id: ARCHIVE_FOLDER, name: t('channels:side.threadArchive') }].entries()) {
@@ -792,10 +859,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         ? { action: 'moveThread', folderId: folder.id }
         : { action: 'moveFolder', beforeId: after ? folders[index + 1]?.id : folder.id },
       { self: folder.id, insert: drag => drag.kind === 'folder' });
-      appendThreads(group.panel, folder.id, level + 2);
-      group.wrapper.append(head, group.panel);
-      panel.append(group.wrapper);
+      addTo(group.wrapper, head);
+      if (!closed) {
+        appendThreads(group.panel, folder.id, level + 2);
+        if (groups.get(folder.id).length) addTo(group.wrapper, group.panel);
+      }
+      addTo(panel, group.wrapper);
     }
+    if (plan.hasChildren(panel)) addTo(wrapper, panel);
     return wrapper;
   }
 
@@ -829,49 +900,60 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       const status = closed ? mark() : null;
       head.append(sideDisclosure(glyph), name, ...(status ? [status] : []), button);
       head.setAttribute("aria-label", spoken([name, ...(status ? [status] : [])]));
-      sec.append(head);
+      addTo(sec, head);
     }
-    sec.append(children);
-    return { sec, children, setOpen };
+    return { sec, children, setOpen, closed };
   }
 
   /** bot の 1 行。DM のスレッドは元の投稿から開く */
   function botSection(b, rows) {
     const key = `bot:${b.id}`;
+    const selected = face === "channels" && directory.selected?.kind === "bot" && directory.selected.id === b.id;
+    const state = directory.stateOf(b);
+    const attention = threadAttention(rows, directory.channels.get(b.dmChannelId)?.unread);
+    const signature = JSON.stringify([b, selected, state, attention, document.documentElement.lang]);
+    const cached = renderedRows.get(key);
+    if (cached?.signature === signature && cached.node.isConnected) {
+      nextRows.set(key, cached);
+      return cached.node;
+    }
     const sec = keyed(el("section", "grp chsec botsec"), `chsec:${key}`, true);
+    nextRows.set(key, { signature, node: sec });
     sec.setAttribute("role", "none");
-    const go = () => document.dispatchEvent(new CustomEvent("channels:show", { detail: b.dmChannelId ? { kind: "channel", id: b.dmChannelId } : { kind: "bot", id: b.id } }));
+    const go = () => {
+      if (frame) {
+        frame.navigate(b.dmChannelId ? ['channel', b.dmChannelId] : ['bot', b.id]);
+        frame.closeList();
+      } else document.dispatchEvent(new CustomEvent("channels:show", { detail: b.dmChannelId ? { kind: "channel", id: b.dmChannelId } : { kind: "bot", id: b.id } }));
+    };
     const head = el("div", "grp-head chsec-head botsec-head");
-    const sel = face === "channels" && directory.selected?.kind === "bot" && directory.selected.id === b.id;
-    if (sel) { head.classList.add("sel"); head.setAttribute("aria-current", "page"); }
+    if (selected) { head.classList.add("sel"); head.setAttribute("aria-current", "page"); }
     const openMenu = (x, y, options) => directory.botMenu(b, x, y, head, { opener: root, ...options });
     treeItem(head, `b:${b.id}`, 2, { open: go, menu: directory.botMenu && openMenu });
     const av = botIcon(b, "bot-face-av bot-row-icon");
     av.setAttribute("aria-hidden", "true");
-    const label = el("span", "grp-name chsec-name", b.name);
-    head.append(av, label);
-    const state = directory.stateOf(b);
-    const direct = directory.channels.get(b.dmChannelId);
-    const attention = threadAttention(rows, direct?.unread);
+    const label = rowPart("span", "grp-name chsec-name", b.name);
+    const marks = [];
     const waiting = state === "waiting" || attention.waiting;
     const working = state === "working" || attention.running;
     // i18n-dynamic: channels:side.botState.
-    if (waiting) head.append(approvalMark(1));
-    else if (working) head.append(runMark(t("channels:side.botState.working")));
-    else if (attention.children) head.append(satMark(attention.children, t("activity.behindCount", { count: attention.children })));
-    else if (attention.unread) head.append(unreadMark());
-    else if (state === "resting") head.append(el("span", "row-when", t("channels:side.botState.resting")));
-    head.setAttribute("aria-label", spoken([label, ...[...head.children].filter((c) => c.tagName !== "BUTTON" && c !== label && c !== av)]));
-    head.onclick = go;
+    if (waiting) marks.push(approvalMark(1));
+    else if (working) marks.push(runMark(t("channels:side.botState.working")));
+    else if (attention.children) marks.push(satMark(attention.children, t("activity.behindCount", { count: attention.children })));
+    else if (attention.unread) marks.push(unreadMark());
+    else if (state === "resting") marks.push(el("span", "row-when", t("channels:side.botState.resting")));
+    head.setAttribute("aria-label", [b.name, spoken(marks)].filter(Boolean).join(", "));
+    head.onclick = event => { if (!event?.target?.closest?.('button')) go(); };
+    const parts = [av, label, ...marks];
     if (directory.botMenu) {
-      const more = menuButton("row-more", t("session.rowMore", { title: b.name }), (x, y) => {
+      parts.push(rowMenuPart(t("session.rowMore", { title: b.name }), (x, y, more) => {
         more.setAttribute("aria-expanded", "true");
-        openMenu(x, y, { onClose: () => more.setAttribute("aria-expanded", "false") });
-      });
-      more.setAttribute("aria-haspopup", "menu");
-      head.append(more);
+        openMenu(x, y, { opener: more, onClose: () => more.setAttribute("aria-expanded", "false") });
+      }));
       head.oncontextmenu = (e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); };
     }
+    rowContents(head, parts);
+    sec.sidebarContent = head;
     sec.append(head);
     return sec;
   }
@@ -911,19 +993,26 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       addLabel: t("channels:side.newChannel"), add: createChannel, hideHeading: filtered,
       mark: () => threadGroupMark(channels.flatMap(c => byChannel.get(c.id) ?? []), channels.some(c => c.unread > 0)),
     });
-    for (const c of channels) {
+    if (!channelGroup.closed) for (const c of channels) {
       const rows = (byChannel.get(c.id) ?? []).sort((a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0));
       if (filtered && !rows.length) continue;
-      channelGroup.children.append(channelSection(c, rows, filtered ? 1 : 2));
+      addTo(channelGroup.children, channelSection(c, rows, filtered ? 1 : 2));
     }
-    if (!filtered && channelForm) {
+    if (!channelGroup.closed && !filtered && channelForm) {
       putExtra(channelGroup.children, "channels");
-      channelGroup.children.append(sideAddRow("channel", t("channels:side.addChannel"), createChannel));
+      addTo(channelGroup.children, sideAddRow("channel", t("channels:side.addChannel"), createChannel));
     }
-    wanted.append(channelGroup.sec);
+    if (!channelGroup.closed && plan.hasChildren(channelGroup.children)) addTo(channelGroup.sec, channelGroup.children);
+    addTo(wanted, channelGroup.sec);
 
     const bots = [...directory.bots.values()].filter(b => !b.plain);
-    const matches = bots.map(b => [b, last.threads.filter(s => s.thread.channelId === b.dmChannelId)])
+    const allByChannel = new Map();
+    for (const thread of last.threads) {
+      const { channelId } = thread.thread;
+      if (!allByChannel.has(channelId)) allByChannel.set(channelId, []);
+      allByChannel.get(channelId).push(thread);
+    }
+    const matches = bots.map(b => [b, allByChannel.get(b.dmChannelId) ?? []])
       .filter(([, rows]) => !filtered || rows.some(matchesFilter));
     const createBot = (anchor) => onNewBot
       ? onNewBot(anchor)
@@ -940,10 +1029,14 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         return threadGroupMark(rows, matches.some(([b]) => directory.channels.get(b.dmChannelId)?.unread > 0));
       },
     });
-    if (!bots.length) botGroup.children.append(el("div", "empty", t("channels:side.botsEmpty")));
-    for (const [b, rows] of matches) botGroup.children.append(botSection(b, rows));
-    botGroup.children.append(sideAddRow("bot", t("channels:side.addBot"), createBot));
-    wanted.append(botGroup.sec);
+    if (!botGroup.closed) {
+      if (!bots.length) addTo(botGroup.children, el("div", "empty", t("channels:side.botsEmpty")));
+      for (const [b, rows] of matches) addTo(botGroup.children, deferred(`bot:${b.id}`, 32,
+        () => botSection(b, rows), { key: `b:${b.id}`, title: b.name, level: 2, selected: directory.selected?.id === b.id }));
+      addTo(botGroup.children, sideAddRow("bot", t("channels:side.addBot"), createBot));
+      addTo(botGroup.sec, botGroup.children);
+    }
+    addTo(wanted, botGroup.sec);
   }
 
   /** channelExtras の節（data-sec）の置き場の印を足す。描くと元の節がそこへ入る（reconcile）。節が無ければ何も置かない */
@@ -951,9 +1044,17 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const node = channelExtras().find((n) => n?.dataset.sec === sec);
     if (!node) return;
     node.dataset.sideKey ??= `extra:${sec}`;
-    const keep = keyed(el("span"), node.dataset.sideKey);
-    keep.dataset.sideKeep = '1';
-    wanted.append(keep);
+    const entry = deferred(node.dataset.sideKey, Math.max(32, node.offsetHeight || 32), () => node);
+    entry.items = [...node.querySelectorAll('[data-key]')]
+      .filter(child => !child.closest('[hidden]'))
+      .map(child => ({
+        key: child.dataset.key,
+        title: child.getAttribute('aria-label') ?? '',
+        level: Number(child.getAttribute('aria-level')),
+        selected: child.classList.contains('sel'),
+        row: child.classList.contains('row'),
+      }));
+    addTo(wanted, entry);
   }
 
   /** 一覧先頭の新規チャットと Ctrl+Shift+O は絞り込みのエージェント（1 つだけのとき）・状態・作業ディレクトリを引き継ぐ */
@@ -995,20 +1096,24 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   /** 今見えている項目（畳んだ状態の中の行は除く）。上から順 */
-  const treeItems = () => [...root.querySelectorAll("[role=treeitem]")].filter((n) => !n.closest(".grp.collapsed > .rows"));
+  const treeItems = () => logicalItems;
+  function reveal(entry) {
+    if (viewport) viewport.reveal(entry.index);
+    else activeNodes.get(entry.item.key)?.scrollIntoView({ block: "nearest" });
+  }
 
   /** 一覧に入ったときに指す項目。開いている会話の行、見えなければ先頭の行 */
   function entryItem(items = treeItems()) {
-    return items.find((n) => n.classList.contains("sel")) ?? items.find((n) => n.classList.contains("row")) ?? items[0] ?? null;
+    return items.find(entry => entry.item.selected) ?? items.find(entry => entry.item.row) ?? items[0] ?? null;
   }
 
   /** 指している項目に印を付け、aria-activedescendant を向ける。scroll なら見えるところまで送る */
   function paintActive(scroll = false) {
-    const item = activeKey == null ? null : treeItems().find((n) => n.dataset.key === activeKey) ?? null;
+    const item = activeNodes.get(activeKey);
     for (const n of root.querySelectorAll(".is-active")) if (n !== item) n.classList.remove("is-active");
     if (item) { item.classList.add("is-active"); root.setAttribute("aria-activedescendant", item.id); }
     else root.removeAttribute("aria-activedescendant");
-    if (scroll) item?.scrollIntoView({ block: "nearest" });
+    if (scroll) { const entry = treeItems().find(entry => entry.item.key === activeKey); if (entry) reveal(entry); }
     syncKeyboard();
     return item;
   }
@@ -1020,22 +1125,22 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   /** 枝の親は元の会話。元の会話や単独の行の親は状態の見出し。 */
-  function parentItem(n) {
-    if (n.classList.contains("fam-branch")) return n.closest(".fam").querySelector(":scope > .fam-root");
-    return (n.classList.contains("grp-head") ? n.closest(".grp")?.parentElement?.closest(".grp") : n.closest(".grp"))?.querySelector(":scope > .grp-head") ?? null;
-  }
-
   root.setAttribute("role", "tree");
   root.tabIndex = 0;
   root.setAttribute("aria-label", t("sidebar.list"));
   root.addEventListener("focus", () => {
     if (root.matches(":focus-visible")) keyboard = true;
     const items = treeItems();
-    if (!items.some((n) => n.dataset.key === activeKey)) activeKey = entryItem(items)?.dataset.key ?? null;
+    if (!items.some((n) => n.item.key === activeKey)) activeKey = entryItem(items)?.item.key ?? null;
     paintActive(keyboard);
   });
   root.addEventListener("blur", syncKeyboard);
-  root.addEventListener("pointerdown", () => { keyboard = false; syncKeyboard(); });
+  root.addEventListener("pointerdown", () => {
+    keyboard = false;
+    searchKbd = false;
+    syncKeyboard();
+    syncSearchHint();
+  });
   // 押した・右クリックした項目を指す（描き直しても同じ項目を指し続ける）。各項目の処理より先に決める
   const pointAt = (e) => { const n = e.target.closest?.("[role=treeitem]"); if (n && root.contains(n)) { activeKey = n.dataset.key; paintActive(); } };
   root.addEventListener("click", pointAt, true);
@@ -1044,14 +1149,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (e.target !== root || isComposingKey(e)) return;
     const items = treeItems();
     if (!items.length) return;
-    const cur = items.find((n) => n.dataset.key === activeKey) ?? null;
+    const cur = items.find((n) => n.item.key === activeKey) ?? null;
     const at = items.indexOf(cur);
-    const go = (n) => { if (!n) return; activeKey = n.dataset.key; paintActive(true); };
+    const node = activeNodes.get(activeKey);
+    const go = (n) => { if (!n) return; activeKey = n.item.key; paintActive(true); };
     if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
-      if (!cur?.treeMenu) return;
+      if (!node?.treeMenu) return;
       e.preventDefault();
-      const r = cur.getBoundingClientRect();
-      cur.treeMenu(r.left + 24, r.bottom);
+      const r = node.getBoundingClientRect();
+      node.treeMenu(r.left + 24, r.bottom);
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1062,17 +1168,16 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     else if (key === "End") go(items[items.length - 1]);
     else if (key === "ArrowRight") {
       if (!cur) go(entryItem(items));
-      else if (!cur.hasAttribute("aria-expanded")) return;
-      else if (cur.getAttribute("aria-expanded") === "false") cur.treeExpand(true);
-      else go(Number(items[at + 1]?.getAttribute("aria-level")) > Number(cur.getAttribute("aria-level")) ? items[at + 1] : null);
+      else if (!node?.hasAttribute("aria-expanded")) return;
+      else if (node?.getAttribute("aria-expanded") === "false") node.treeExpand(true);
+      else go(items[at + 1]?.item.level > cur.item.level ? items[at + 1] : null);
     } else if (key === "ArrowLeft") {
       if (!cur) return;
-      if (cur.getAttribute("aria-expanded") === "true") cur.treeExpand(false);
-      else if (parentItem(cur)) go(parentItem(cur));
-      else return;
+      if (node?.getAttribute("aria-expanded") === "true") node.treeExpand(false);
+      else go(items.slice(0, at).findLast(entry => entry.item.level < cur.item.level));
     } else if (key === "Enter" || key === " ") {
       if (!cur) return;
-      cur.treeOpen();
+      node?.treeOpen();
     } else if (key.length === 1 && /\S/.test(key)) {
       // 打った文字で始まる次の項目へ。続けて打つと語で絞る
       const now = Date.now();
@@ -1080,7 +1185,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       typedAt = now;
       const from = at + 1;
       const found = [...items.slice(from), ...items.slice(0, from)]
-        .find((n) => (n.querySelector(".row-t, .grp-name")?.textContent ?? "").toLowerCase().startsWith(typed.toLowerCase()));
+        .find((n) => n.item.title.toLowerCase().startsWith(typed.toLowerCase()));
       if (!found) return;
       go(found);
     } else return;
@@ -1198,9 +1303,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       save();
       render();
     };
-    box.append(row(fam.root, level, { disclosure: {
+    addTo(box, describe(fam.root, level, 52, () => row(fam.root, level, { disclosure: {
       open, here, setOpen, list, summary: open ? null : famSummary(branches),
-    } }));
+    } })));
     // 外にある枝をここへ落とすと、このグループに入る（状態も根に揃う）
     box.addEventListener("dragover", (e) => {
       // スレッドの行はグループに入れない（器は会話のまとまりだけ）
@@ -1225,8 +1330,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const kids = keyed(el("div", open ? "fam-rows" : "fam-rows collapsed"), "family-rows:" + id, true);
     kids.id = "fam-" + id;
     kids.setAttribute("role", "group");
-    if (open) for (const branch of branches) kids.append(row(branch, level + 1, { branch: true }));
-    box.append(kids);
+    if (open) {
+      for (const branch of branches) addTo(kids, chatRow(branch, level + 1, { branch: true }));
+      addTo(box, kids);
+    }
     return box;
   }
 
@@ -1234,6 +1341,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
    * 一覧の行。id が null なら、まだ id の無い新しいセッション（印は付かず、掴めない）
    * @param {number} level ツリーの深さ（作成中 1・状態の見出しの下 2・器の中 3）
    */
+  function chatRow(s, level, options) {
+    return describe(s, level, 52, () => row(s, level, options));
+  }
+
   function row(s, level, { disclosure, branch = false } = {}) {
     const key = `session:${level}:${s.id ?? ''}`;
     const signature = JSON.stringify([s, level, branch,
@@ -1244,9 +1355,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
       nextRows.set(key, cached);
-      const keep = keyed(el('span'), key);
-      keep.dataset.sideKeep = '1';
-      return keep;
+      return cached.node;
     }
     const open = s.id === last.currentId;
     const r = keyed(el("div", "row side-chat-row" + (open ? " sel" : "") + (disclosure ? " fam-root" : branch ? " fam-branch" : "")), key);
@@ -1255,7 +1364,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const interactive = s.id != null && pendingRow?.kind !== 'new';
     if (pendingRow) r.classList.add('pending-row', `pending-${pendingRow.kind ?? 'move'}`);
     // 開いている会話は白い面（.sel）と aria-selected・aria-current。指している項目（キーボード）とは別に示す
-    const openConversation = () => { if (!open) onOpen?.(s.id); };
+    const openConversation = () => { if (!open) openRow(s.id); };
     const menu = disclosure && onFamilyContext
       ? (x, y) => onFamilyContext(s, disclosure.list, x, y)
       : onContext && interactive && ((x, y) => onContext(s, x, y));
@@ -1273,14 +1382,13 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (open) r.setAttribute("aria-current", "page");
     r.dataset.session = s.id ?? "";
     if (s.thread) r.dataset.thread = `${s.thread.channelId}:${s.thread.threadId}`;
-    const title = el("div", "row-title");
+    const title = [];
     // fork で生まれた会話の印。グループから外しても状態を変えても消えない（§4.1）
-    if (s.parent?.sessionId && !branch && !disclosure) title.append(forkMark());
-    title.append(el("span", "row-t", titleOf(s)));
+    if (s.parent?.sessionId && !branch && !disclosure) title.push(forkMark());
+    title.push(rowPart("span", "row-t", titleOf(s)));
     // 右クリックと同じメニューを開く「…」。キーボードは一覧の Shift+F10・メニューキーで同じメニュー
-    if (menu) title.append(menuButton("row-more", t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
-    r.append(title);
-    const meta = el("div", "row-meta");
+    if (menu) title.push(rowMenuPart(t("session.rowMore", { title: titleOf(s) || t("session.untitled") }), menu));
+    const meta = [];
     // 走っていれば弧。裏だけを待っていれば衛星（ターンが終わっても裏の作業が残っている会話を含む）
     const behind = last.bgWaiting.get(s.id);
     // 中断した会話は注意の三角（未読は --ink、開いた後は --ink-weak）。次のターンが始まるまで残る。走っていればそちらが先
@@ -1290,46 +1398,46 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const sched = last.schedules.get(s.id);
     const sendAt = !moving && !stopped && !sched?.missed && Number.isFinite(sched?.next) ? sched.next : null;
     const missed = !moving && !stopped && Boolean(sched?.missed);
-    if (moving) meta.append(behind ? satMark(behind, t("activity.behindCount", { count: behind })) : runMark(t("activity.turnRunning")));
-    else if (stopped) meta.append(warnMark(interruptLabel(stopped), { read: !stopped.unread }));
-    else if (missed) meta.append(warnMark(t('schedule.sideMissed')));
-    else if (sendAt) meta.append(scheduleMark(t('schedule.sideSend', { time: timeText(sendAt) })));
-    else if (last.unreadIds.has(s.id)) meta.append(unreadMark());
+    if (moving) meta.push(behind ? satMark(behind, t("activity.behindCount", { count: behind })) : runMark(t("activity.turnRunning")));
+    else if (stopped) meta.push(warnMark(interruptLabel(stopped), { read: !stopped.unread }));
+    else if (missed) meta.push(warnMark(t('schedule.sideMissed')));
+    else if (sendAt) meta.push(scheduleMark(t('schedule.sideSend', { time: timeText(sendAt) })));
+    else if (last.unreadIds.has(s.id)) meta.push(unreadMark());
     // 自分で押した中断でないもの（更新・終了・再起動）は理由の字も出す。読み上げは三角の名前が同じことを言うので読ませない
     if (stopped && !moving && showsReasonInMeta(stopped)) {
       const why = el("span", "row-why", interruptLabel(stopped));
       why.setAttribute("aria-hidden", "true");
-      meta.append(why);
+      meta.push(why);
     }
     if (missed) {
       const why = el('span', 'row-why', t('schedule.sideMissed'));
       why.setAttribute('aria-hidden', 'true');
-      meta.append(why);
+      meta.push(why);
     }
-    if (s.bot) { r.classList.add("botwait"); meta.append(botChannelMark(s)); }
+    if (s.bot) { r.classList.add("botwait"); meta.push(botChannelMark(s)); }
     // 端末の AI から任された会話の出どころ（⇄ 端末の AI。リモートのバッジと同じ差しの青。docs/remote.md §4.5）
-    if (s.delegation?.remote) meta.append(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
-    if (last.waitingIds.has(s.id)) meta.append(el("span", "wait", waitingLabel(s.id)));
-    if (pendingRow?.visible) meta.append(pendingLabel(pendingRow.text, pendingRow.queued));
+    if (s.delegation?.remote) meta.push(el("span", "row-remote", t("session.remoteOrigin.badge", { device: s.delegation.remote.deviceName || "" })));
+    if (last.waitingIds.has(s.id)) meta.push(el("span", "wait", waitingLabel(s.id)));
+    if (pendingRow?.visible) meta.push(pendingLabel(pendingRow.text, pendingRow.queued));
     const when = !pendingRow?.visible && !sendAt && !missed
       ? el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified)) : null;
-    if (when && !disclosure) meta.append(when);
-    if (last.backendLabels && s.backend) meta.append(backendLogo(s.backend, last.backendLabels[s.backend] ?? s.backend));
+    if (when && !disclosure) meta.push(when);
+    if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, last.backendLabels[s.backend] ?? s.backend));
     const cwd = el("span", "row-cwd");
     // worktree の中の会話は、元の場所の名前に枝分かれの印（ADR 0089）
     if (s.worktree) { const mark = el("span", "wt-ic"); mark.innerHTML = branchIcon; mark.setAttribute("aria-hidden", "true"); cwd.append(mark); }
     cwd.append(shortDir(s.worktree?.origin ?? s.cwd));
     if (s.cwd) cwd.title = s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd;
-    meta.append(cwd);
-    if (s.unsent) meta.append(el("span", "row-unsent", s.hasDraft ? t("sidebar.unsentDraft") : t("sidebar.unsent")));
+    meta.push(cwd);
+    if (s.unsent) meta.push(el("span", "row-unsent", s.hasDraft ? t("sidebar.unsentDraft") : t("sidebar.unsent")));
     const summary = disclosure?.summary;
-    if (summary?.childElementCount) meta.append(summary);
-    if (when && disclosure) meta.append(when);
-    r.append(meta);
+    if (summary?.childElementCount) meta.push(summary);
+    if (when && disclosure) meta.push(when);
     r.setAttribute("aria-label", [
       titleOf(s) || t("session.untitled"),
-      spoken([...meta.children].flatMap(node => node === summary ? [...node.children] : [node])),
+      spoken(meta.flatMap(node => node === summary ? [...node.children] : [node])),
     ].filter(Boolean).join(", "));
+    const parts = [rowPart("div", "row-title", ...title), rowPart("div", "row-meta", ...meta)];
     if (disclosure) {
       const toggle = el("button", "fam-toggle");
       const label = disclosure.open ? t("sidebar.family.collapse") : t("sidebar.family.expand");
@@ -1341,10 +1449,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       toggle.setAttribute("aria-controls", "fam-" + s.id);
       toggle.append(chevron());
       toggle.onclick = (e) => { e.stopPropagation(); disclosure.setOpen(!disclosure.open); };
-      r.append(toggle);
+      parts.push(toggle);
     }
+    rowContents(r, parts);
 
-    r.onclick = openConversation;
+    r.onclick = event => { if (!event?.target?.closest?.('button')) openConversation(); };
     r.oncontextmenu = (e) => { if (!menu) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     if (!interactive || (s.bot && !s.thread)) return r;   // bot の会話は状態を持たないので、つかんで状態へ落とせない（スレッドは状態を持つ）
 
@@ -1561,9 +1670,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   function openResult(r) {
     const q = searchBox.value.trim();
     if (q) { recentSearches = pushRecentSearch(recentSearches, q, RECENT_SEARCH_MAX); try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(recentSearches)); } catch { /* 保存できなくても動く */ } }
-    if (r.channelId) { channelsLink?.open(r); return; }
+    if (r.channelId) { channelsLink?.open(r); frame?.closeList(); return; }
     const hit = r.hit?.uuid ? r.hit : null;
-    onOpen?.(r.id, hit ? { uuid: hit.uuid, role: hit.role, query: q, speaker: scope.speaker } : null);
+    openRow(r.id, hit ? { uuid: hit.uuid, role: hit.role, query: q, speaker: scope.speaker } : null);
   }
 
   /** 結果の 1 行。題 + 件数の札、一致した発言の抜粋（2 行まで）、時刻・エージェント・状態・場所（委譲は「委譲 · 親の題」） */
@@ -1659,20 +1768,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     wantRemote(q);
     const { server, total, partial, rows, mixed, sources } = resultRows(q);
     const terms = parseTerms(q);
-    root.replaceChildren();
-    resultNodes = rows.map((r, i) => resultRow(r, i, terms, sources));
-    root.append(...resultNodes);
+    wait = null;
+    plan = createSidebarTree();
+    resultNodes = rows;
+    rows.forEach((r, i) => addTo(plan.tree, deferred(`result:${r.id}`, 64, () => resultRow(r, i, terms, sources))));
     const more = el("div", "empty", server && total > rows.length ? t("sidebar.search.more", { count: total - rows.length }) : "");
     more.setAttribute("role", "none");
-    if (more.textContent) root.append(more);
+    if (more.textContent) addTo(plan.tree, more);
     if (!rows.length && server) {
       const none = el("div", "empty", sources ? t("channels:side.search.none") : t("sidebar.search.none"));
       none.setAttribute("role", "none");
-      root.append(none);
+      addTo(plan.tree, none);
     }
     // 描き直しても、指していた会話を指し続ける
-    optionAt = optionId == null ? -1 : resultNodes.findIndex((n) => n._result.id === optionId);
-    paintOption(false);
+    optionAt = optionId == null ? -1 : resultNodes.findIndex((r) => r.id === optionId);
+    showPlan();
     // 件数・弧（写しを読み込み中）・並び替え
     $("resHead").hidden = false;
     const countText = mixed ? t("channels:side.search.count", { count: total }) : t("sidebar.search.count", { count: total });
@@ -1711,10 +1821,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** ↑↓ で指している結果に印（輪）と aria-activedescendant を付ける */
   function paintOption(scroll = true) {
-    resultNodes.forEach((n, i) => { n.classList.toggle("active", i === optionAt); n.setAttribute("aria-selected", String(i === optionAt)); });
-    const node = resultNodes[optionAt];
-    optionId = node ? node._result.id : null;
-    if (node) { searchBox.setAttribute("aria-activedescendant", node.id); if (scroll) node.scrollIntoView({ block: "nearest" }); }
+    const result = resultNodes[optionAt];
+    const id = `side-opt-${optionAt}`;
+    const node = result && $(id);
+    for (const n of root.querySelectorAll('[role="option"]')) {
+      n.classList.toggle("active", n === node);
+      n.setAttribute("aria-selected", String(n === node));
+    }
+    optionId = result?.id ?? null;
+    if (result && scroll) {
+      if (viewport) viewport.reveal(optionAt);
+      else node?.scrollIntoView({ block: "nearest" });
+    }
+    if (node) searchBox.setAttribute("aria-activedescendant", node.id);
     else if (!$("recentPop").hidden && recentAt >= 0) searchBox.setAttribute("aria-activedescendant", `side-recent-${recentAt}`);
     else searchBox.removeAttribute("aria-activedescendant");
   }
@@ -1775,7 +1894,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   });
   $("qClear").onclick = () => { searchBox.value = ""; optionAt = -1; optionId = null; render(); searchBox.focus(); syncRecent(); };
   $("resSort").onclick = () => { sortMode = sortMode === "recent" ? "relevance" : "recent"; save(); render(); };
-  root.addEventListener("pointerdown", () => { searchKbd = false; syncSearchHint(); });
   searchBox.addEventListener("keydown", (e) => {
     if (isComposingKey(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     const searching = searchBox.value.trim() !== "";
@@ -1809,8 +1927,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     if (e.key === "Enter" && !e.shiftKey) {
       if (recentOpen && recentAt >= 0) { e.preventDefault(); useRecent(recentSearches[recentAt]); return; }
-      const node = searching ? resultNodes[Math.max(0, optionAt)] : null;
-      if (node) { e.preventDefault(); openResult(node._result); }
+      const result = searching ? resultNodes[Math.max(0, optionAt)] : null;
+      if (result) { e.preventDefault(); openResult(result); }
       return;
     }
     if (e.key === "Escape") {
@@ -1822,9 +1940,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   });
 
   function enterTree() {
-    const first = treeItems().find((n) => n.classList.contains("row"));
+    const first = treeItems().find(entry => entry.item.row);
     if (!first) return;
-    activeKey = first.dataset.key;
+    activeKey = first.item.key;
     keyboard = true;
     root.focus();
     paintActive(true);
@@ -1966,7 +2084,19 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     onListContext(e.clientX, e.clientY);
   };
 
-  return {
+  const side = {
+    frameLists: viewport && Object.fromEntries(['chats', 'channels'].map(face => [face, viewport.section(
+      props => {
+        const refresh = !frame || props.active !== frame.active;
+        frame = props;
+        if (refresh && props.active) queueMicrotask(() => {
+          if (frame !== props) return;
+          if (side.face !== face) side.setFace(face);
+          else render();
+        });
+      },
+      () => { frame = null; },
+    )])),
     // 骨組みの間は描き直さない（古い空の一覧で骨組みを消さない）。次の render が置き換える
     redraw() { if (dirty && isVisible() && !skeletal) render(); },
     /**
@@ -1979,20 +2109,22 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       root.dataset.loading = "1";
       root.setAttribute("aria-busy", "true");
       dirty = true;
-      root.replaceChildren(sideSkeleton());
+      plan = createSidebarTree();
+      addTo(plan.tree, sideSkeleton());
+      showPlan();
     },
     /** 検索欄へ移る（Ctrl+Shift+F）。語が入っていれば全選択 */
     focusSearch() { searchBox.focus(); searchBox.select(); },
     /** 指定の項目（data-key）を指して一覧へ入る（閉じたレールの「ルーティン」など）。無ければ先頭の項目。見つかったら true */
     focusKey(key) {
       const items = treeItems();
-      const item = items.find((n) => n.dataset.key === key) ?? entryItem(items);
+      const item = items.find((n) => n.item.key === key) ?? entryItem(items);
       if (!item) return false;
-      activeKey = item.dataset.key;
+      activeKey = item.item.key;
       keyboard = true;
       root.focus();
       paintActive(true);
-      return item.dataset.key === key;
+      return item.item.key === key;
     },
     /** この状態で新しいセッション（見出しのメニューから。見出しの ＋ と同じ） */
     newIn(status) { onNew?.({ status, cwd: filter.dir ?? cwdNow?.() ?? "", backend: filter.backends.length === 1 ? filter.backends[0] : undefined }); },
@@ -2047,7 +2179,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     },
     clearThreadIndexWait() {
       last.threadsPending = false;
-      root.querySelector(':scope > [data-side-key="thread-index-wait"]')?.remove();
+      if (!skeletal) render();
     },
     /** 一覧を描き直したら呼ぶ（Channels のタブの点を数え直す）。外す関数を返す */
     onRender(fn) { rendered.add(fn); return () => rendered.delete(fn); },
@@ -2083,10 +2215,15 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     /** 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs が切り替えのたびに渡す） */
     setFace(next) {
       if (next === face) return;
+      offsets.set(face, { scrollTop: root.scrollTop, activeKey });
       face = next;
       if ($("newSession")) $("newSession").hidden = face === "channels";
+      const saved = offsets.get(face);
+      activeKey = saved?.activeKey ?? null;
+      lastSelection = saved ? last.currentId && `s:${last.currentId}` : null;
       renderedRows.clear();
       render();
+      if (saved) root.scrollTop = saved.scrollTop;
     },
     get face() { return face; },
     /**
@@ -2137,4 +2274,5 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     },
     closePops,
   };
+  return side;
 }

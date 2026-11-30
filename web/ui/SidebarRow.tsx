@@ -1,0 +1,45 @@
+import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Button } from './components/Button';
+
+export type RowPart = HTMLElement | SVGElement | {
+  tag: 'div' | 'span';
+  className: string;
+  children: (RowPart | string)[];
+} | {
+  menu: string;
+  title: string;
+  open: (button: HTMLButtonElement) => void;
+};
+
+function ExistingMark({ node }: { node: HTMLElement | SVGElement }) {
+  const mount = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    mount.current?.append(node);
+    return () => node.remove();
+  }, [node]);
+  return <span className="sidebar-mark-mount" ref={mount} />;
+}
+
+function renderPart(part: RowPart | string, index: number): ReactNode {
+  if (typeof part === 'string') return part;
+  if (part instanceof Element) return <ExistingMark key={index} node={part} />;
+  if ('menu' in part) return <Button key={index} className="btn btn-icon more-btn row-more" tabIndex={-1}
+    title={part.title} aria-label={part.menu} aria-haspopup="menu" draggable={false}
+    onPointerDown={event => event.stopPropagation()}
+    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+    onClick={event => {
+      event.stopPropagation();
+      event.preventDefault();
+      part.open(event.currentTarget);
+    }}>
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
+      {[5, 12, 19].map(y => <circle key={y} cx={12} cy={y} r={1.2} />)}
+    </svg>
+  </Button>;
+  const Tag = part.tag;
+  return <Tag key={index} className={part.className}>{part.children.map(renderPart)}</Tag>;
+}
+
+export const SidebarRow = memo(function SidebarRow({ parts }: { parts: RowPart[] }) {
+  return parts.map(renderPart);
+});

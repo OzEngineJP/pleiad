@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
 import { createSide } from '../../web/side.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER } from '../../web/channels/thread-folders.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
 
@@ -93,6 +94,7 @@ export default async function (t) {
   const dom = installDom();
   try {
     const calls = [];
+    const request = (command, args) => { calls.push(['request', command, args]); return Promise.resolve({}); };
     const side = createSide({
       onOpen: () => {},
       onContext: (s) => calls.push(['context', s.id]),
@@ -301,14 +303,14 @@ export default async function (t) {
       state: { draft: { status: null } },
       side: { keep: (s) => calls.push(['keep', s]) },
       renderSessions: () => calls.push(['renderSessions']),
-      cmd: (command, args) => { calls.push(['cmd', command, args]); return Promise.resolve({}); },
+      channelActions: createChannelActions(request),
       loadThreadIndex: () => calls.push(['loadThreadIndex']),
       sideNote: (text) => calls.push(['note', text]),
       t: (key) => key,
       setStatusOf: (id, status) => calls.push(['setStatusOf', id, status]),
       Promise, setTimeout,
     });
-    vm.runInContext(cut('const threadOfRow =', '\n\nconst side = createSide'), context);
+    vm.runInContext(cut('const threadOfRow =', '\n\nconst sidebarRequest'), context);
     vm.runInContext(cut('function setThreadStatusOf', '\n\nfunction organizeThreads'), context);
     let code = cut('onSetStatus: (id, status)', 'onSetIcon:');
     code = code.slice(code.indexOf(':') + 1).trim().replace(/,\s*$/, '');
@@ -316,7 +318,7 @@ export default async function (t) {
 
     onSetStatus('thread:c1:t1', 'B');
     await new Promise((resolve) => setTimeout(resolve, 0));   // .then(() => loadThreadIndex()) を待つ
-    const invoke = calls.find((c) => c[0] === 'cmd' && c[1] === 'invoke');
+    const invoke = calls.find((c) => c[0] === 'request' && c[1] === 'invoke');
     t.ok('スレッドの行は channels.setThreadStatus へ（会話の setStatus へは行かない）',
       invoke?.[2]?.op === 'channels.setThreadStatus' && invoke?.[2]?.args?.channelId === 'c1' && invoke?.[2]?.args?.threadId === 't1' && invoke?.[2]?.args?.status === 'B'
       && calls.some((c) => c[0] === 'loadThreadIndex') && !calls.some((c) => c[0] === 'setStatusOf'), JSON.stringify(calls));
@@ -324,7 +326,7 @@ export default async function (t) {
     calls.length = 0;
     onSetStatus('s1', 'B');
     t.ok('会話の行は今までどおり setStatusOf へ',
-      calls.some((c) => c[0] === 'setStatusOf' && c[1] === 's1' && c[2] === 'B') && !calls.some((c) => c[0] === 'cmd'), JSON.stringify(calls));
+      calls.some((c) => c[0] === 'setStatusOf' && c[1] === 's1' && c[2] === 'B') && !calls.some((c) => c[0] === 'request'), JSON.stringify(calls));
 
     calls.length = 0;
     onSetStatus(null, 'B');

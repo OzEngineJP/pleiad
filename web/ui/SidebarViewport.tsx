@@ -1,0 +1,104 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { createPortal, flushSync } from 'react-dom';
+import { createRoot } from 'react-dom/client';
+import { DelayedWait } from './components/DelayedWait';
+import { SidebarRow, type RowPart } from './SidebarRow';
+import './sidebar-viewport.css';
+
+type Entry = { key: string; size: number };
+type Row = HTMLElement & { sidebarParts?: RowPart[]; sidebarContent?: HTMLElement & { sidebarParts?: RowPart[] } };
+type Layout = {
+  entries: Entry[];
+  paint: (items: VirtualItem[], total: number) => Row[];
+  wait?: { target: HTMLElement; label: string; count: number };
+};
+
+type FrameSectionProps = {
+  path: readonly string[];
+  active: boolean;
+  navigate: (path: readonly string[]) => void;
+  closeList: () => void;
+};
+
+const skeletonWidths = [[62, 30], [46, 26], [70, 34], [54, 28], [60, 32], [44, 24], [66, 30], [52, 28]];
+
+export function createSidebarViewport(scroll: HTMLElement) {
+  const root = createRoot(document.createDocumentFragment());
+  let update: (layout: Layout) => void;
+  let reveal: (index: number) => void;
+
+  function Viewport() {
+    const [layout, setLayout] = useState<Layout>();
+    const [mountedRows, setMountedRows] = useState<Row[]>([]);
+    const entries = layout?.entries;
+    const virtual = useVirtualizer({
+      count: entries?.length ?? 0,
+      getScrollElement: () => scroll,
+      getItemKey: useCallback((index: number) => entries?.[index].key ?? index, [entries]),
+      estimateSize: useCallback((index: number) => entries?.[index].size ?? 40, [entries]),
+      initialRect: { width: scroll.clientWidth, height: scroll.clientHeight },
+      overscan: 6,
+      gap: 2,
+    });
+    const items = virtual.getVirtualItems();
+    const total = virtual.getTotalSize();
+    useLayoutEffect(() => {
+      update = setLayout;
+      reveal = index => virtual.scrollToIndex(index, { align: 'auto' });
+    }, [virtual]);
+    useLayoutEffect(() => {
+      if (!layout) return;
+      const rows = layout.paint(items, total);
+      setMountedRows(previous => previous.length === rows.length && previous.every((row, index) => row === rows[index])
+        ? previous : rows);
+    }, [items, total, layout]);
+    useLayoutEffect(() => {
+      for (const row of mountedRows) virtual.measureElement(row);
+      virtual.measureElement(null);
+    }, [mountedRows, virtual]);
+    const wait = layout?.wait;
+    return <>
+      {mountedRows.map(row => {
+        const target = row.sidebarContent ?? row;
+        return target.sidebarParts && createPortal(<SidebarRow parts={target.sidebarParts} />, target, target.id);
+      })}
+      {wait && createPortal(<DelayedWait label={wait.label}>
+      {skeletonWidths.slice(0, wait.count).map(([title, meta]) => <div className="side-skel-row" key={title}>
+        <span className="history-line" style={{ width: `${title}%` }} />
+        <span className="history-line" style={{ width: `${meta}%` }} />
+      </div>)}
+      </DelayedWait>, wait.target)}
+    </>;
+  }
+
+  flushSync(() => root.render(<Viewport />));
+  return {
+    update: (layout: Layout) => flushSync(() => update(layout)),
+    reveal: (index: number) => reveal(index),
+    destroy: () => root.unmount(),
+    section(attach: (props: FrameSectionProps) => void, detach: () => void) {
+      let hadFocus = false;
+      return function SidebarList(props: FrameSectionProps) {
+        const host = useRef<HTMLDivElement>(null);
+        useLayoutEffect(() => {
+          const parent = scroll.parentNode;
+          const next = scroll.nextSibling;
+          const offset = scroll.scrollTop;
+          host.current?.append(scroll);
+          scroll.scrollTop = offset;
+          if (hadFocus) scroll.focus({ preventScroll: true });
+          return () => {
+            hadFocus = scroll.contains(document.activeElement);
+            detach();
+            const top = scroll.scrollTop;
+            parent?.insertBefore(scroll, next?.parentNode === parent ? next : null);
+            scroll.scrollTop = top;
+          };
+        }, []);
+        useLayoutEffect(() => { attach(props); });
+        return <div className="sidebar-frame-list" ref={host} />;
+      };
+    },
+  };
+}

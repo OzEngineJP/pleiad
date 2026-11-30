@@ -9,6 +9,10 @@ import { ConversationHeader, type HeaderActions, type HeaderTranslations } from 
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
+export { createSidebarViewport } from './SidebarViewport';
+export { createSidebarMenu } from './SidebarMenu';
+export { createSidebarActions } from './data/sidebar-actions.mjs';
+export { createChannelActions } from './data/channel-actions.mjs';
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
