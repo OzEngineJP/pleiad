@@ -1,3 +1,5 @@
+import { randomId } from '../../dom.mjs';
+import { t as translate } from '../../i18n.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 
 const storageKey = 'agent-host-drafts-v1';
@@ -123,5 +125,118 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
       for (const timer of pending.values()) clearTimeout(timer);
       pending.clear();
     },
+  };
+}
+
+const draftClock = {
+  now: Date.now,
+  setTimeout: (callback, wait) => setTimeout(callback, wait),
+  clearTimeout: timer => clearTimeout(timer),
+};
+
+export function mountMainConversationDrafts(ports) {
+  const {
+    state, conversationRequests, transport, chatEdit,
+    $, chatAttach, editTarget,
+    storage = globalThis.localStorage, clock = draftClock,
+    t = translate,
+  } = ports;
+
+  // ---------------------------------------------------------------- 下書き
+  // 書きかけの文章と添付をセッションごとに持つ。共有にすると A で書いたものが B から送れてしまう。
+
+  const draftKey = () => state.current ?? "";
+  const drafts = createConversationDrafts({
+    request: conversationRequests.saveDraft,
+    storage: {
+      getItem: key => storage.getItem(key),
+      setItem: (key, value) => storage.setItem(key, value),
+    },
+    randomId,
+    generation: () => transport.generation,
+    notConnected: () => t('app.notConnected'),
+    changed(id, status, draft) {
+      if (status === 'saved') {
+        const session = state.sessions.find(session => session.id === id);
+        if (session) session.hasDraft = Boolean(draft.text || draft.attached?.length);
+      }
+      if (state.current === id) setDraftNote(status);
+    },
+  });
+  // 打鍵ごとの保存は間引く（長い下書きを毎打鍵ぶん localStorage とサーバーへ書かない）。静かな間の最初の打鍵はすぐ保存し、
+  // 続く打鍵は DRAFT_THROTTLE_MS ごとに 1 回（最後の打鍵の分は必ず保存する）。会話の切り替え・送信・ページを離れる・欄を離れるときは直ちに保存する
+  const DRAFT_THROTTLE_MS = 400;
+  let draftTimer = null, draftSavedAt = 0;
+  function saveDraftSoon() {
+    ports.draftRevision = randomId();
+    const wait = draftSavedAt + DRAFT_THROTTLE_MS - clock.now();
+    if (wait <= 0) saveDraft().catch(() => {});
+    else if (draftTimer === null) draftTimer = clock.setTimeout(() => saveDraft().catch(() => {}), wait);
+  }
+  /** 間引いて待っている保存があれば、いま保存する */
+  function flushDraft() { if (draftTimer !== null) saveDraft().catch(() => {}); }
+  function saveDraft() {
+    if (draftTimer !== null) clock.clearTimeout(draftTimer);
+    draftTimer = null;
+    draftSavedAt = clock.now();
+    const id = draftKey();
+    if (id && ports.openingDraft?.id === id && (!ports.openingDraft.editable || !ports.openingDraft.transferDraft && ports.openingDraft.revision === ports.draftRevision)) return Promise.resolve();
+    // シェルの形の欄は `!` を頭に戻して残す（復元ではシェルの形に入らない。web/shell-composer.mjs）
+    // text は文中の添付の印（[添付] パス）を含む Markdown（位置が残る）。version: 2 より前の下書きは印が無く、添付は「文末に付く」になる
+    const text = ports.shellComposer.draftText();
+    const old = drafts.get(id);
+    const attached = state.attached.slice();
+    if (old?.revision === ports.draftRevision && (text !== old.text || JSON.stringify(attached) !== JSON.stringify(old.attached))) ports.draftRevision = randomId();
+    const creationRequest = !id ? state.draft.creationRequest ?? old?.creationRequest : null;
+    const value = { text, attached, editing: ports.shellComposer.active ? undefined : ports.composerEditor.snapshotEditing(), version: 2, revision: ports.draftRevision, dirty: true, ...(creationRequest ? { creationRequest } : {}) };
+    // 「編集中」も下書きと一緒に残す（会話を切り替えても、読み込み直しても続く。web/composer/edit-mode.mjs の snapshot）
+    const edit = chatEdit.snapshot();
+    if (edit) value.edit = edit;
+    return persistDraft(id, value);
+  }
+  function persistDraft(id, value) { return drafts.write(id, value); }
+  /**
+   * 新しい会話の欄の下書き（キー ""）を消す。本物の会話が引き取った後に残すと、
+   * 後で current が null に戻ったとき（開いていた会話が消された等）に古い字が欄に戻ってくる
+   */
+  function dropBlankDraft() { drafts.discard(""); }
+  /**
+   * 下書きの保存の状態。state は saving | saved | failed | restored。保存できている間は何も出さず、失敗だけを
+   * 行の空き（「保存できませんでした … · 再試行」）に出す（ADR 0252）。700px 以下は行に出さず、チップの行の上の一行（#draftFail）に出す
+   * （行の隙間では文が途中で切れるため。style.css）
+   */
+  function setDraftNote(st) {
+    const b = $("draftSaved");
+    const failed = st === "failed";
+    b.textContent = failed ? t("chat.draft.saveFailed") : "";
+    b.hidden = !failed;
+    b.dataset.state = st;
+    $("draftFail").hidden = !failed;
+    $("draftFailText").textContent = failed ? t("chat.draft.saveFailedNote") : "";
+  }
+  function loadDraft() {
+    const d = drafts.get(draftKey());
+    chatEdit.reset();
+    ports.shellComposer.reset();
+    // 添付の実体を先に置く（本文の印は、ここにあるものだけが札になる。無い印・古い下書きの添付は「文末に付く」）
+    state.attached = Array.isArray(d?.attached) ? d.attached.slice() : [];
+    chatAttach.dropFailed();
+    ports.composerEditor.restoreDraft(typeof d?.text === "string" ? d.text : "", d?.editing);
+    ports.draftRevision = d?.revision ?? randomId();
+    ports.fitPrompt();
+    ports.renderAttached();
+    // ホストのファイルの面で選んでいたもの・開いていた場所は会話ごと（次は新しい会話の作業ディレクトリから）
+    ports.attachMenu?.reset();
+    setDraftNote("restored");
+    // 編集中だった会話は、元の発言がまだあれば「編集中」に戻す（無ければ脇の書きかけを足して編集をやめる）
+    if (d?.edit && state.current) chatEdit.restore(d.edit, id => { const f = editTarget(id); return f ? { tail: f.tail } : null; });
+  }
+  $("draftSaved").onclick = () => saveDraft().catch(() => {});
+  // 狭い幅の「再試行」。押すと一行は「保存中…」で消えるので、フォーカスは入力欄へ（失敗すれば一行が出直す）
+  $("draftFailRetry").onclick = () => { $("prompt").focus(); saveDraft().catch(() => {}); };
+
+  return {
+    drafts, saveDraftSoon, flushDraft, saveDraft, persistDraft,
+    dropBlankDraft, loadDraft,
   };
 }

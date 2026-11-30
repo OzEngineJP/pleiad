@@ -1,19 +1,23 @@
 import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import fs from "node:fs/promises";
 import vm from "node:vm";
-import { cutFunction, readClientAndLiveTurn, liveTurnStateDecl, bindLiveState, openBridge } from "../lib/cut-source.mjs";
+import { cutFunction, readClientAndLiveTurn, readWeb, liveTurnStateDecl, bindLiveState, openBridge } from "../lib/cut-source.mjs";
 import os from "node:os";
 import path from "node:path";
 import { createLoadTiming } from '../../core/load-timing.mjs';
 import { liveSnapshot } from '../../core/live-snapshot.mjs';
-import { createSessionLoads } from "../../web/session-stream.mjs";
+import { createMainSessionRouting, createSessionLoads } from "../../web/session-stream.mjs";
+import { createClientSessionList } from "../../web/session-list-sync.mjs";
+import { createMainConversationSelection } from '../../web/ui/data/conversation-writes.mjs';
 import { createSessionStore } from "../../web/session-store.mjs";
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
 import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
-import { createCompletionNotifications } from '../../web/notifications.mjs';
+import { createCompletionNotifications, createNotificationEvents } from '../../web/notifications.mjs';
+import { createHistoryEvents } from '../../web/conversation-view.mjs';
+import { createTurnPresentation } from '../../web/history/turn.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
 import { serveFrom, serveHistory, syncRequest, joinReply, retainPlan, WINDOW_MESSAGES, WINDOW_BYTES } from '../../web/history-sync.mjs';
 import { startServer, ROOT } from "../lib/server.mjs";
@@ -24,7 +28,18 @@ export const title = "途中で開いたセッションを履歴と受信イベ�
 
 export default async function (t) {
   const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
-  const functions = ["onEvent", "paintWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "canEditDraft", "beginHistoryWait", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
+  // 切り出す関数が動いて見つからなくなったとき、空のまま通さずに落とす
+  const cut = (from, name) => {
+    const code = cutFunction(from, name, { withAsync: true });
+    if (!code) throw new Error(`切り出す関数 ${name} が見つからない`);
+    return code;
+  };
+  // 承認カードを描く paintWaitingCards は web/history/approvals.mjs の createApprovalPresentation の中（dependencies 越しに画面の部品を読む）。
+  // ターンの終わりの仕事（turnFailedRow ほか）は web/history/turn.mjs の createTurnPresentation の本物を使う
+  const functions = [
+    ...["onEvent", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread"].map(name => cut(source, name)),
+    cut(readWeb('history/approvals.mjs'), 'paintWaitingCards'),
+  ].join("\n");
   const noop = () => {};
   const notices = [];
   const completionNotifications = createCompletionNotifications({ host: { plyDesktop: { notifyCompletion: notice => notices.push(notice) } }, openSession: noop });
@@ -56,11 +71,13 @@ export default async function (t) {
     // 子の会話のモーダルの読み直し（web/detail-follow.mjs の出来事の口）。このテストの対象外
     followDetail: noop,
     // bot・Channels・ルーティンの画面（web/channels/）。onEvent の先頭で出来事を渡す。このテストの対象外
-    channelsUi: { onEvent: () => false },
+    sessionSidebar: { onChannelEvent: () => false }, channelsUi: { tab: 'chats', onEvent: noop },
     // 見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     viewAddress: { note: noop },
     // 脇のスレッドの行の読み直し（channels.threads）。このテストの対象外
     threadIndex: { onEvent: noop }, noteNativeAddress: noop, watchTaskRoot: noop,
+    // 委譲の設定の知らせ（web/task-cards.mjs）・子の会話の読み直し（web/work-detail.mjs）・送った発言の受け取りの片付け。このテストの対象外
+    cards: { receiveTaskSettings: () => false }, detail: { receiveChildContext: noop }, settleReceipt: noop,
     displayed: { clearShown: id => shownUpTo.delete(id), acknowledge: noop, onEvent: () => false },
     panels: { refreshContext: noop, isContextOpen: () => false, isGitOpen: () => false, gitChanged: noop },
     paintContextStrip: noop, paintCompactions: noop,
@@ -134,6 +151,26 @@ export default async function (t) {
   context.loadBranches = (id) => context.branches.load(id);   // client.mjs の const loadBranches（窓の先頭を添えて系譜を読む）
   bindLiveState(state, context);
   vm.runInContext(`${liveTurnStateDecl()}\n${functions}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
+  context.mainView = vm.runInContext('mainView', context);
+  context.mainView.syncSavedHistory = () => { syncs++; return { kind: 'unchanged' }; };
+  context.sessionRouting = createMainSessionRouting(context);
+  context.clientSessionList = createClientSessionList(context);
+  context.notificationEvents = createNotificationEvents({
+    state, completionNotifications, mobile: () => context.mobileNotify,
+  });
+  Object.assign(context, createMainConversationSelection(context), context.sessionRouting);
+  // onEvent が出来事ごとに呼ぶ履歴の受け口は本物（web/conversation-view.mjs の createHistoryEvents）。本文を描く出来事は mainView.apply へ届く
+  Object.assign(context, createHistoryEvents({
+    state, paintContextStrip: noop, settleSettingCards: noop, sessionStore: { invalidateLineage: noop, invalidateLineageHistory: noop },
+    onComputerState: noop, acceptCompaction: noop, acceptRebuild: noop, closedQuestions: context.closedQuestions,
+    trackSwitch: noop, mainView: context.mainView, onChatGptError: noop,
+  }));
+  context.dependencies = context;   // paintWaitingCards が dependencies.bg などで読む画面の部品は、この vm の同名の値
+  Object.assign(context, createTurnPresentation({
+    authFailureRow: noop, connectorsFailure: noop, isRunningHere: context.isRunningHere, mainView: context.mainView, nav: context.nav,
+    refreshAuth: async () => {}, state, syncRunState: noop, sys: context.sys,
+    get toc() { return context.toc; }, get resumeSettled() { return context.resumeSettled; },
+  }));
   const event = (text, streamSeq) => ({ type: "text.delta", sessionId: "target", text, streamSeq });
   const deliver = ev => { context.event = ev; vm.runInContext("onEvent(event)", context); };
   const waiting = (revision, cards, hostInstance = 'host') => {

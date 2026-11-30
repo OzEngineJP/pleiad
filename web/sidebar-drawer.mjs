@@ -1,3 +1,5 @@
+import { paintOpenSidebars } from './open-sidebar-mark.mjs';
+import { t } from './i18n.mjs';
 import { drawerBlockingOverlay, setupDrawerSwipe } from './drawer-swipe.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { motionDuration } from './branch-view.mjs';
@@ -194,5 +196,36 @@ export function createSidebarDrawer({
         for (const node of document.body.children) if (node.matches('main, .file-preview, .host-bar')) node.inert = false;
       }
     },
+  };
+}
+
+export function initializeSidebarButtons() {
+  paintOpenSidebars({}, t);
+  // 開閉の状態（aria-expanded）も始めから全部の ≡ に持たせる（引き出しは閉じて始まる。以後は setDrawer が写す）
+  setOpenSidebarsExpanded(document.documentElement.classList.contains("side-open"));
+}
+
+export function mountClientSidebarDrawer(ports) {
+  const {
+    side, frame, workSide, syncStripVisible,
+  } = ports;
+
+  // ---------------------------------------------------------------- 脇の開閉
+  // 端末ごとの好みなのでブラウザ側に覚える。最初の描画での反映は index.html の先頭の script が済ませている。
+  // 設定を開くと脇は設定メニューに変わる。狭い画面では本文のボタンから設定メニューを開く。
+
+  const sidebarDrawer = createSidebarDrawer({
+    side, frame, t, getPlusStatus: () => ports.plusSettings.status,
+    openPlusSettings: () => ports.settingsConnection.openSettings('plus'),
+    openRoutines: () => ports.channelsUi.openRoutines?.(),
+    toggleWorkList: () => workSide.set(!workSide.folded()),
+    syncStripVisible, paintMoreEntry: ports.paintMoreEntry,
+    onLayout: () => { ports.filePreview.layout(); ports.relayoutBranches(); },
+  });
+  const { setDrawer, settleDrawer, drawerOpen, setSidebar, paintSideFoot, openPlusPage, syncAuthDot, narrowView } = sidebarDrawer;
+
+  return {
+    sidebarDrawer, setDrawer, settleDrawer, drawerOpen, setSidebar,
+    paintSideFoot, openPlusPage, syncAuthDot, narrowView,
   };
 }

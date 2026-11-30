@@ -10,9 +10,13 @@ const browserModules = new Set([
   'chrome-control.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
   'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
   'user-message.mjs', 'visualize-frame.mjs',
+  // Plus ホストの通信。ワーカー（new Worker）と実行時の URL（/shell/host-cache.mjs）を持つので束ねず、
+  // 普通のホストが配る web/ のファイルをそのまま読む（client.mjs が読むものと同じ実体）。
+  'plus-host-transport.mjs',
 ]);
 const hostEntries = {
   react: 'web/ui/entry.tsx',
+  'client-conversation': 'web/ui/data/client-conversation.mjs',
   store: 'web/ui/data/ui-store.mjs',
   query: 'web/ui/data/query-engine.mjs',
 };

@@ -121,3 +121,84 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
   }
   return { open, dispose() { disposed = true; active = null; } };
 }
+
+export function createClientCompletionNotifications(ports) {
+  // この PC の通知（設定 › 通知 › この PC）。切った種類と、いま見ている会話は出さない（ADR 0086）
+  // スマホのアプリの殻が背面に回っている間は、画面が可視でも見ていない（殻が plyremote:stop / plyremote:start を投げる）
+  const watchingNow = () => !ports.shellStopped && document.visibilityState === 'visible';
+  const openNotificationTarget = (target, options) => ports.notificationNavigation.open(target, options);
+  const completionNotifications = createCompletionNotifications({ openSession: openNotificationTarget, openSettings: ports.openNotificationSettings,
+    // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話。ADR 0315・0318）
+    settings: () => ports.notifyPc, isViewing: id => watchingNow() && (ports.state.current === id || ports.modalWatchId() === id
+      || channelNoticeId(ports.channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
+
+  return {
+    watchingNow, openNotificationTarget, completionNotifications,
+  };
+}
+
+export function createNotificationEvents(ports) {
+  const { completionNotifications, inbox, mobile, settings } = ports;
+  const sessionFor = event => ports.state.sessions.find(session => session.id === event.sessionId);
+  return {
+    inboxChanged(event) {
+      if (event.type !== 'notificationsChanged') return false;
+      inbox().onEvent(event);
+      return true;
+    },
+    completion(event, replay) {
+      if (event.type === 'notifyStatus') return true;
+      if (event.type !== 'completionReady') return false;
+      completionNotifications.completed(event, sessionFor(event), replay);
+      // 隠れた bot の作業は、スマホの通知案内を出すための完了として数えない。
+      if (event.outcome !== 'error' && !event.bot) void mobile().completed(replay);
+      return true;
+    },
+    permission(event, replay) {
+      if (event.type !== 'permission') return false;
+      completionNotifications.waiting(event, sessionFor(event), replay);
+      return true;
+    },
+    reconnected() {
+      settings().refresh();
+      inbox().reconnected();
+    },
+  };
+}
+
+export function mountNotificationNavigation(ports) {
+  const {
+    openConversation, nativeNavigation, narrowView, setDrawer, $,
+  } = ports;
+
+  /**
+   * 通知の一覧の行を押した（web/notification-inbox.mjs）。行き先は見ている場所のアドレス（web/view-address.mjs）の go が開く:
+   * 会話なら Chats の会話（発言 uuid があればその発言へ送って輪を付ける）、チャンネルなら channels:show（スレッド・投稿まで。着いた投稿は
+   * web/channels/thread.mjs・feed.mjs が輪を付ける）
+   */
+  const notificationNavigation = createNotificationNavigation({
+    openSession: (id, options) => openConversation(id, options),
+    openSessionMessage: target => nativeNavigation.open(target),
+    openChannel: target => nativeNavigation.open(target),
+    closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
+    openSettings: openNotificationSettings,
+  });
+  function openNotificationSettings(page, pane) {
+    // 同期で届いた変更（ADR 0250）は 設定 › Pleiad Plus の「届いた変更」、鍵を待つ PC（同期の鍵の承認）は Plus の面を開く
+    if (page === 'plus') {
+      if ($('onboardingDialog').open) $('onboardingDialog').close();
+      void ports.settingsConnection.openSettings('plus', pane === 'inbox' ? ['inbox'] : []);
+      return;
+    }
+    // 端末の承認待ち（ADR 0248）は 設定 › リモート
+    ports.onboarding.open(page);
+  }
+  // 会話の行の「設定 › コンピューターの操作 を開く」（web/computer-use.mjs）
+  document.addEventListener('ply-open-settings', e => {
+    if (e.detail?.page) ports.onboarding.open(e.detail.page);
+  });
+
+  return {
+    notificationNavigation, openNotificationSettings,
+  };
+}

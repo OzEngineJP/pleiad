@@ -1,3 +1,4 @@
+import { t } from './i18n.mjs';
 import { branchLabel } from './git-view.mjs';
 import { resolvedModel, modelRowIds } from './composer-labels.mjs';
 import { compatModelText } from './compat-models.mjs';
@@ -208,5 +209,43 @@ export function createSidebarMenus({
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
     },
+  };
+}
+
+export function createRowConnectionMenu(ports) {
+  const {
+    capsOf, loadAccounts, compatEndpoints, endpointOf, defaultEndpointLabel,
+    endpointLabel, accountLabel, sidebarActions, sideNote,
+  } = ports;
+
+  /**
+   * 右クリックメニューの「接続先（次のターン）」（入力欄と同じ並び: CLI のログイン → アカウント → 互換。ADR 0359）。
+   * 選べる先が CLI のログインだけで、それを選んでいれば出さない
+   */
+  async function rowConnItems(s) {
+    const bid = s.nextSettings?.backend ?? s.backend;
+    const caps = capsOf(bid);
+    if (!caps.accounts && !caps.compatEndpoints) return [];
+    const [list, eps] = await Promise.all([caps.accounts ? loadAccounts(bid) : [],
+      caps.compatEndpoints ? compatEndpoints.load().then((all) => all.filter((e) => e.agent === bid)).catch(() => []) : []]);
+    const account = caps.accounts ? s.nextSettings?.account ?? s.claudeAccount ?? "" : "";
+    const endpoint = caps.compatEndpoints ? endpointOf(s) : "";
+    if (!list.length && !eps.length && !account && !endpoint) return [];
+    const official = caps.compatEndpoints ? { endpoint: "" } : {};
+    const choices = [
+      { key: "account:", label: defaultEndpointLabel(bid), note: "", patch: { ...official, account: "" } },
+      ...list.map((a) => ({ key: `account:${a.id}`, label: a.name, note: a.ready ? "" : t("conn.subSignedOut"), patch: { ...official, account: a.id } })),
+      ...eps.map((e) => ({ key: `endpoint:${e.id}`, label: e.name, note: e.ready === false ? t("chat.endpoint.failedNote") : "", patch: { endpoint: e.id } })),
+    ];
+    const sel = endpoint ? `endpoint:${endpoint}` : `account:${account}`;
+    return [{ label: t("session.menu.endpoint"), hint: endpoint ? endpointLabel(endpoint) : accountLabel(account, bid), sub: () => choices.map((c) => ({
+      label: c.label, hint: c.note, checked: c.key === sel,
+      onClick: () => sidebarActions.setTurnSettings(s.id, c.patch)
+        .then(ports.refresh).catch((e) => sideNote(t("session.menu.endpointFailed", { error: e.message }))),
+    })) }];
+  }
+
+  return {
+    rowConnItems,
   };
 }

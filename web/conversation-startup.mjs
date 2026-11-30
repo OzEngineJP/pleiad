@@ -1,3 +1,4 @@
+import { remoteInfo } from './remote-badge.mjs';
 import { childRoute, restoredSession } from './child-route.mjs';
 import { channelNoticeAddress } from './view-address.mjs';
 
@@ -65,4 +66,32 @@ export function restoreConversationAtStartup({
     }
     startFrame({ nativeAlreadyRestored: true });
   });
+}
+
+export function createConversationBootTitle(ports) {
+  const {
+    initialNativeRoute, initialNativeAddress,
+  } = ports;
+
+  // 前に開いていた会話の題を覚えておき、殻（スマホのアプリ）では接続を待つ間も、その題と骨組みを出す（「新しいセッション」を見せない）。
+  const BOOT_TITLE_KEY = "agent-host-current-title";
+  /** モバイル版の殻の中か（デスクトップ版のリモートの窓も plyRemote を持つので、殻の印まで見る） */
+  const inMobileShell = () => remoteInfo(window.plyRemote)?.shell === "mobile";
+  function rememberTitle(id, title) {
+    const value = JSON.stringify({ id, title });
+    if (value === ports.rememberedTitle) return;
+    ports.rememberedTitle = value;
+    try { localStorage.setItem(BOOT_TITLE_KEY, value); } catch {}
+  }
+  function readBootTitle() {
+    try {
+      const saved = initialNativeRoute?.area === 'chats' ? initialNativeAddress?.sessionId : null;
+      const rec = JSON.parse(localStorage.getItem(BOOT_TITLE_KEY) ?? "null");
+      return saved && rec?.id === saved && typeof rec.title === "string" && rec.title ? { id: saved, title: rec.title } : null;
+    } catch { return null; }
+  }
+
+  return {
+    inMobileShell, rememberTitle, readBootTitle,
+  };
 }

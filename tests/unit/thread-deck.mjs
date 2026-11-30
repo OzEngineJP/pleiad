@@ -73,8 +73,9 @@ export default function (t) {
   const index = read('web/channels/index.mjs');
   t.ok('部品の一覧にスレッドが、流れの後ろに入っている（流れの板を窓へ移すため）', /createFeed\(host\)[\s\S]*createThread\(host\)/.test(index) && index.includes("from './thread.mjs'"));
   const client = read('web/client.mjs');
+  const workSide = read('web/work-side.mjs');   // backgroundItems・openWork（作業の一覧の脇。web/client.mjs から移った）
   // ブラウザーの入口は host を通さず、ply-browser-toggle の出来事で右パネルを開く（web/channels/thread-head.mjs）
-  t.ok('client.mjs の host は、質問のカードの口を渡し、内蔵ブラウザーの口は無い', !/browser: browserPanel/.test(client) && /ev\.kind === 'question' \? questionCard\(ev, into\)/.test(client));
+  t.ok('Channels の公開口は質問のカードを渡し、内蔵ブラウザーの口は無い', !/browser: browserPanel/.test(index) && /ev\.kind === 'question' \? questionCard\(ev, into\)/.test(index));
   const thread = read('web/channels/thread.mjs');
   t.ok('承認のカードは host.permissionCard を通す（Chats と同じ部品。決着は resolvePermission）', thread.includes('host.permissionCard(ev, perms)') && !thread.includes("'resolvePermission'"));
   t.ok('止めるは channels.stopThread・返信は channels.post の threadId・読み込みは channels.read の threadId', thread.includes("'channels.stopThread'") && /channels\.post', \{ channelId, threadId, text/.test(thread)
@@ -83,11 +84,11 @@ export default function (t) {
   t.ok('動きは transform（deck.mjs）。CSS は 200ms の値だけを持ち、動きを減らす設定では 0', /--dur-deck:200ms/.test(css) && /prefers-reduced-motion:reduce\)\{\.deck\{--dur-deck:0ms\}/.test(css));
 
   // ---- サブエージェント（bot が委譲した子）: Chats の部品を使い回す（ADR 0139。確かめは tests/browser/thread-subagents.cjs）
-  t.ok('client.mjs の host が、委譲の子の口（見る会話・項目・開く・カードの仕上げ・描き直し）を渡す', /background: \{[\s\S]*watch:[\s\S]*items:[\s\S]*subscribe:[\s\S]*open:[\s\S]*link:[\s\S]*mount:[\s\S]*paint:/.test(client));
+  t.ok('Channels の公開口が委譲の子の口（見る会話・項目・開く・カードの仕上げ・描き直し）を渡す', /background: \{[\s\S]*watch:[\s\S]*items:[\s\S]*subscribe:[\s\S]*open:[\s\S]*link:[\s\S]*mount:[\s\S]*paint:/.test(index));
   t.ok('スレッドの入口は Chats の入力欄の上と同じチップ（createBackgroundChip）で、押すと一覧を開く。子がいなければ出さない', thread.includes("from '../background-chip.mjs'")
     && thread.includes('createBackgroundChip(subsButton)') && thread.includes('host.background?.open(scope)') && /subsWrap\.hidden = !items\.length/.test(thread));
   t.ok('作業ログの委譲カードは、Chats の委譲カードと同じ仕上げ（link）を通す', thread.includes('link: (card, c) => host.background?.link(card, c.input, c.result')
     && /if \(isBoundary\(card\.dataset\.tool\)\) \{[^}]*if \(delegateData \|\| !link\)[^}]*else link\(card, c\)/.test(read('web/channels/thread-tools.mjs')));
-  t.ok('Chats の一覧・カードは、範囲（scope）を渡したときだけスレッドの分を引く（既定は今開いている会話）', /function backgroundItems\(scope = null\)/.test(client) && /function openWork\(key, scope = null\)/.test(client)
-    && !/scope\.openSession/.test(client));   // 子を「会話として開く」口は無い（ADR 0318）
+  t.ok('Chats の一覧・カードは、範囲（scope）を渡したときだけスレッドの分を引く（既定は今開いている会話）', /function backgroundItems\(scope = null\)/.test(workSide) && /function openWork\(key, scope = null\)/.test(workSide)
+    && !/scope\.openSession/.test(client + workSide));   // 子を「会話として開く」口は無い（ADR 0318）
 }

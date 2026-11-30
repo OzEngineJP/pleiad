@@ -131,6 +131,32 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
   };
 }
 
+export function createClientNativeRoutes(ports) {
+  const { frame, state } = ports;
+  const explicitFrameRoute = readFrameRoute(location.hash);
+  const initialNativeRoute = explicitFrameRoute ?? (location.hash ? null : readLegacyFrameRoute(localStorage));
+  const initialNativeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
+
+  function noteNativeAddress(view) {
+    ports.nativeAddress = toAddress(view);
+    const channel = toShowDetail(ports.nativeAddress);
+    if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
+    frame.noteNative(ports.nativeAddress);
+  }
+  const nativeNavigation = createNativeNavigation({
+    navigate: frame.navigate,
+    setTab: (tab, options) => ports.channelsUi.setTab(tab, options),
+    openSession: async ({ sessionId, uuid }) => {
+      await ports.openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null);
+      return state.current ? { sessionId: state.current } : false;
+    },
+    openChannels: (detail, postId) => ports.channelsUi.show(detail, postId),
+    onDisplayed: noteNativeAddress,
+  });
+
+  return { initialNativeRoute, initialNativeAddress, noteNativeAddress, nativeNavigation };
+}
+
 const FRAME_PREFIX = '#pleiad/';
 const CHANNELS_ROOT = { area: 'channels' };
 

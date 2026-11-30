@@ -2,12 +2,10 @@
 // 再現（temporary/investigations/send-status-flash）と同じ順: 止まっている間は帯が無い → 予約を消す知らせ
 // → 取り直し（refresh）が戻る前に「走っている」が帯を描く。Node に DOM は無いので、hidden の代入が
 // attributeFilter: ['hidden'] の MutationObserver へ届く要素で、帯が見えたかを記録する。
-// 帯を描く関数と nextSettings の case は web/client.mjs から切り出してそのまま走らせる。
-import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
-import { nextSettingsFields } from '../../web/ui/data/session-settings.mjs';
-import { createSessionListSync } from '../../web/session-list-sync.mjs';
+import { mountMainSessionSettings } from '../../web/ui/data/session-settings.mjs';
+import { createClientSessionList, createSessionListSync } from '../../web/session-list-sync.mjs';
 import { cutFunction, readWeb } from '../lib/cut-source.mjs';
 
 export const name = 'send-status-flash';
@@ -53,13 +51,9 @@ const row = (id, extra = {}) => ({
 });
 
 export default async function (t) {
-  const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   const code = `
 ${cutFunction(readWeb('task-cards.mjs'), 'belongsHere')}
 ${cutFunction(readWeb('interrupt.mjs'), 'isRunningHere')}
-${cutFunction(source, 'paintSettingsNotice')}
-${cutFunction(source, 'applySessionListDelta')}
-${cutFunction(source, 'receiveNextSettings')}
 `;
   const seen = [];
   const syncs = [];
@@ -73,6 +67,7 @@ ${cutFunction(source, 'receiveNextSettings')}
     ['nextSettings', notice],
     ['nextSettingsBehind', behind],
     ['nextSettingsText', text],
+    ['nextHandoff', new N('div')],
     ['cancelSettings', cancel],
     ['applySettings', apply],
   ]);
@@ -84,11 +79,10 @@ ${cutFunction(source, 'receiveNextSettings')}
     current: 's1', sessions: [], runningIds: new Set(), submitting: false, work: { turns: [] },
     models: {}, modes: {},
   };
-  const sessionListSync = createSessionListSync();
   const context = vm.createContext({
     // belongsHere（task-cards.mjs）と isRunningHere（interrupt.mjs）は factory の中で dependencies.state を読む
     dependencies: { state },
-    state, seen, syncs, nextSettingsFields, sessionList: sessionListSync, sessionListSync, scheduleSessionPaint: () => {},
+    state, seen, syncs, list: createSessionListSync(), scheduleSessionPaint: () => {},
     $: (id) => nodes.get(id),
     t: (key) => key,
     el: (tag, cls, value) => {
@@ -114,6 +108,7 @@ ${cutFunction(source, 'receiveNextSettings')}
     paintWorktreeLines: () => {},
   });
   vm.runInContext(code, context);
+  Object.assign(context, createClientSessionList(context), mountMainSessionSettings(context));
   const run = (script) => vm.runInContext(script, context);
 
   function begin(session, { running = false, phase = null } = {}) {
@@ -152,7 +147,7 @@ ${cutFunction(source, 'receiveNextSettings')}
 
   // ---------------------------------------------------------------- チップ変更の取り直しが、送信より前に始まって後から届く
   begin(row('s1'));
-  const snapshot = context.sessionList.beginSnapshot();
+  const snapshot = context.list.beginSnapshot();
   run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null, applied: true })');
   state.sessions = snapshot.finish([row('s1')]);
   const stale = state.sessions[0];
@@ -170,13 +165,13 @@ ${cutFunction(source, 'receiveNextSettings')}
     claudeAccount: 'acc-2', compatEndpoint: 'ep-2', nextSettings: null,
   });
   state.sessions = [fresh];
-  state.sessions = context.sessionList.beginSnapshot().finish([fresh]);
+  state.sessions = context.list.beginSnapshot().finish([fresh]);
   t.ok('その後に始まった取り直しは、サーバーの一覧を正本にして控えを捨てる',
     state.sessions[0] === fresh && fresh.nextSettings == null && fresh.model === 'new-model');
 
   // ---------------------------------------------------------------- 取り消しは、消した予約を会話の値へ写さない
   begin(row('s1'));
-  const cancelledSnapshot = context.sessionList.beginSnapshot();
+  const cancelledSnapshot = context.list.beginSnapshot();
   run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null })');
   state.sessions = cancelledSnapshot.finish([row('s1')]);
   const cancelled = state.sessions[0];
@@ -194,7 +189,7 @@ ${cutFunction(source, 'receiveNextSettings')}
   // そのあと書く前に始まった読み直しが Sonnet の予約のまま届いても、チップと行のモデルを Sonnet にしない。
   const sonnet = { backend: 'claude', model: 'sonnet' };
   begin(row('s1', { model: 'opus', nextSettings: null }));
-  const overlapping = [context.sessionList.beginSnapshot(), context.sessionList.beginSnapshot()];
+  const overlapping = [context.list.beginSnapshot(), context.list.beginSnapshot()];
   run(`receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: ${JSON.stringify(sonnet)} })`);
   run('receiveNextSettings({ type: "nextSettings", sessionId: "s1", nextSettings: null })');
   const rereads = overlapping.map(snapshot => snapshot.finish([row('s1', { model: 'opus', nextSettings: sonnet })])[0]);
