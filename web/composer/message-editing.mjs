@@ -56,7 +56,7 @@ export function createMessageEditing(ports) {
         } }),
       report: reportAiContent,
     };
-    const items = plan.map(p => (p.sep ? { sep: true } : { label: p.label, disabled: busy && ['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key] }));
+    const items = plan.map(p => (p.sep ? { sep: true } : { label: p.label, icon: p.icon, disabled: busy &&['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key] }));
     // ホバーが無い端末は、時刻を出す手段が押すことしか無いので、メニューの先頭に置く
     const when = m.querySelector(':scope > .who .when')?.textContent ?? '';
     const title = hoverless() && when

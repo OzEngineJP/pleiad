@@ -5,7 +5,7 @@ import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { openExternalLink } from './link-open.mjs';
-import { closeIcon } from './icons.mjs';
+import { closeIcon, copyIcon, jumpIcon, forkIcon, editIcon, resendIcon, fileIcon, reportIcon } from './icons.mjs';
 import { attachmentMessageIndex } from './timeline.mjs';
 
 export const COPIED_MS = 1200;
@@ -102,18 +102,19 @@ export async function copyToClipboard(text, button = null) {
  * kind: 'user' 自分の発言 / 'ai' エージェントの返答 / 'cmd' スラッシュコマンド・! の行
  * part: 続きの発言（見出しの行の無い、同じ返答の後ろの部分）を右クリックしたとき。分岐の文言が「この発言から分岐」になる
  * touch: 時刻の行を先頭に置く（ホバーが無く、時刻を出す手段が押すことしか無いので）
- * @returns {{ key: string, label: string, sep?: boolean }[]}
+ * icon は項目の左の絵（<svg> の字。メニューが描く）。メニューに出す側は項目へ icon を写す
+ * @returns {{ key: string, label: string, icon?: string, sep?: boolean }[]}
  */
 export function messageMenuPlan({ kind = 'user', part = false, canFork = true, shell = false, source = false, editable = true } = {}) {
-  const items = [{ key: 'copy', label: kind === 'ai' ? t('chat.message.copyReply') : t('chat.message.copy') }];
-  if (shell) items.push({ key: 'toComposer', label: t('chat.system.copyToComposer') });
-  if (canFork) items.push({ key: 'fork', label: part ? t('chat.message.forkPart') : t('chat.message.fork') });
+  const items = [{ key: 'copy', label: kind === 'ai' ? t('chat.message.copyReply') : t('chat.message.copy'), icon: copyIcon }];
+  if (shell) items.push({ key: 'toComposer', label: t('chat.system.copyToComposer'), icon: jumpIcon });
+  if (canFork) items.push({ key: 'fork', label: part ? t('chat.message.forkPart') : t('chat.message.fork'), icon: forkIcon });
   if (kind === 'user') {
     // 編集・再送信は、保存済み（uuid が分かっている）の発言だけ
-    if (editable) items.push({ key: 'sep', sep: true }, { key: 'edit', label: t('chat.message.editResend') }, { key: 'resend', label: t('chat.message.resend') });
-    if (source) items.push(...(editable ? [] : [{ key: 'sep', sep: true }]), { key: 'source', label: t('chat.message.showSource') });
+    if (editable) items.push({ key: 'sep', sep: true }, { key: 'edit', label: t('chat.message.editResend'), icon: editIcon }, { key: 'resend', label: t('chat.message.resend'), icon: resendIcon });
+    if (source) items.push(...(editable ? [] : [{ key: 'sep', sep: true }]), { key: 'source', label: t('chat.message.showSource'), icon: fileIcon });
   }
-  if (kind === 'ai') items.push({ key: 'sep', sep: true }, { key: 'report', label: t('chat.message.reportAi') });
+  if (kind === 'ai') items.push({ key: 'sep', sep: true }, { key: 'report', label: t('chat.message.reportAi'), icon: reportIcon });
   return items;
 }
 

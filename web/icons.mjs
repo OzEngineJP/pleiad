@@ -45,3 +45,14 @@ export const lockIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><
 export const undoIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>';
 // 会話に保存した版（その時点の写し）: 時計
 export const historyIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>';
+
+// 発言のメニューの項目の絵。メニュー（web/ui/components/Menu.tsx）は <path> だけを描くので、円も弧の path で書く。
+// 返信・リアクションは投稿の道具（web/channels/post.mjs・reactions.mjs）と同じ形を共有する
+export const REPLY_PATH = 'M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z';
+export const REACT_PATHS = ['M3.5 13a7.5 7.5 0 1 0 15 0 7.5 7.5 0 1 0-15 0z', 'M8 15c1.6 1.7 4.4 1.7 6 0M8.6 11h.01M13.4 11h.01', 'M19.5 2.5v4M17.5 4.5h4'];
+export const replyIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${REPLY_PATH}"/></svg>`;
+export const reactIcon = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${REACT_PATHS.map(d => `<path d="${d}"/>`).join('')}</svg>`;
+export const forkIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0zM4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0zM16 9a2 2 0 1 0 4 0 2 2 0 1 0-4 0z"/><path d="M6 7v10M18 11c0 4-6 3-12 6"/></svg>';
+export const editIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>';
+export const resendIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg>';
+export const reportIcon = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>';

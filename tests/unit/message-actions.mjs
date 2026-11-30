@@ -3,6 +3,7 @@ import { messageMenuPlan, setupMessageMenu, COPIED_MS, aiReportUrl, CHILD_MENU }
 import { frameSize, pendingImageHtml, SLOW_MS } from "../../web/attachment-frame.mjs";
 import { revealFold } from "../../web/fold.mjs";
 import { postMenu } from "../../web/channels/post-menu.mjs";
+import { copyIcon, replyIcon, reactIcon, REPLY_PATH, REACT_PATHS } from "../../web/icons.mjs";
 
 export const name = "message-actions";
 export const title = "発言のメニュー: 並び・右クリックの譲り方・キーボード / 畳みを開く / 送った直後の画像の枠";
@@ -55,6 +56,21 @@ export default async function (t) {
   t.ok("Channels の bot 投稿にも報告を出し、人やシステムの投稿には出さない", menu('bot').some(item => item.label === '不適切な AI の内容を報告')
     && !menu('human').some(item => item.label === '不適切な AI の内容を報告')
     && !menu('system').some(item => item.label === '不適切な AI の内容を報告'));
+  // 右クリックのメニューの項目は、左の絵を持つ（絵だけ欠けると、文字の左が空いたまま出る）
+  const rows = (items) => items.filter(item => !item.sep);
+  const drawn = (items) => rows(items).every(item => typeof item.icon === 'string' && item.icon.startsWith('<svg') && !/<(circle|rect|line|polyline)/.test(item.icon));
+  const everyPlan = [{ kind: 'user', source: true }, { kind: 'ai' }, { kind: 'cmd', shell: true }];
+  t.ok("発言のメニューの並びの全項目に絵がある", everyPlan.every(args => messageMenuPlan(args).filter(p => !p.sep).every(p => typeof p.icon === 'string' && p.icon.includes('<path'))));
+  const withActions = (kind) => postMenu({ post: { author: { kind }, text: 'private content' }, t: (key) => key, name: 'me', time: '', react: () => {},
+    reply: () => {}, source: () => {}, fork: () => {}, edit: () => {}, resend: () => {} }).items;
+  t.ok("Channels の投稿のメニュー（返信・コピー・分岐・編集・再送信・原文・報告・リアクション）の全行に絵がある（Menu が描ける path だけ）",
+    ['human', 'bot'].every(kind => rows(withActions(kind)).length >= 4 && drawn(withActions(kind))));
+  t.ok("返信・リアクションの絵は投稿の道具と同じ形", (() => {
+    const items = rows(withActions('human'));
+    return items[0].icon === replyIcon && items.at(-1).icon === reactIcon && items[0].icon.includes(REPLY_PATH)
+      && REACT_PATHS.every(d => items.at(-1).icon.includes(d));
+  })());
+  t.ok("コピーの絵は共通のコピーの絵", messageMenuPlan({ kind: 'user' })[0].icon === copyIcon);
   t.ok("コピーの印は 1.2 秒", COPIED_MS === 1200);
 
   // ---- 右クリック・キーボード

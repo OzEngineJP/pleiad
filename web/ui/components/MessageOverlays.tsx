@@ -30,7 +30,7 @@ export function createMenuPresentation(createSurfaceRoot: () => SurfaceRoot,
       active = { root, opener, onClose: opts.onClose };
       const paint = (next: MenuItem[], heading: MenuTitle | undefined) => flushSync(() => root.render(<Menu
         label={target?.getAttribute('aria-label') ?? undefined} anchor={{ x, y, alignRight: opts.alignRight }}
-        items={next} title={heading} opener={opener} container={container} onClose={close} labels={labels} />));
+        items={next} title={heading} opener={opts.opener} container={container} onClose={close} labels={labels} />));
       paint(items, title);
       return (next: MenuItem[], heading = title) => {
         if (active?.root === root && !document.activeElement?.matches('.pop.menu :is(input, textarea, [contenteditable])')) paint(next, heading);

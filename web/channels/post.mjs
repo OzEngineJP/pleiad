@@ -12,6 +12,7 @@ import { renderReactions, addButton } from './reactions.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
+import { REPLY_PATH } from '../icons.mjs';
 
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
@@ -96,7 +97,7 @@ export function wireAttachmentZoom(log, host) {
 
 const replyIcon = () => {
   const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: 'M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z' }));
+  svg.append(svgEl('path', { d: REPLY_PATH }));
   return svg;
 };
 const moreIcon = () => {
