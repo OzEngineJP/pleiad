@@ -60,7 +60,7 @@ const histories = {
 
 /** 家族の写しから、画面が読む結果を全部取り出す（札の抜粋・分岐点・境） */
 async function observe(cmd, currentId, window = null) {
-  const b = createBranches({ cmd, titleOf: (id) => lineage.sessions.find((s) => s.id === id)?.title });
+  const b = createBranches({ request: cmd, titleOf: (id) => lineage.sessions.find((s) => s.id === id)?.title });
   const current = window ? window.messages : histories[currentId];
   await b.load(currentId, current, window ? { base: window.base } : {});
   const out = { rows: {}, junctions: {}, boundaries: {}, distinguish: {} };
@@ -147,14 +147,14 @@ export default async function (t) {
   // 窓の外にある分岐点は、概要の指紋と窓の全文の本文で照合して出る
   const noAt = { ...lineage, sessions: lineage.sessions.map((s) => s.id === "C" ? { ...s, parent: { sessionId: "P", atMessage: null } } : s) };
   for (const mode of ["old", "new"]) {
-    const b = createBranches({ cmd: serverCmd(noAt, histories, { mode }) });
+    const b = createBranches({ request: serverCmd(noAt, histories, { mode }) });
     await b.load("C", full.slice(4), { base: 4 });
     t.ok(`atMessage が無くても、窓の外の分岐点が接頭辞（概要の指紋）から決まる（${mode}）`, b.family.rows.get("C").k === 3 && b.junctions("C").get(3)?.[0]?.id === "P", String(b.family.rows.get("C").k));
   }
 
   // ---- 送信後の差し替え（update）は、手前の概要を残して窓だけ全文に替える
   {
-    const b = createBranches({ cmd: serverCmd(lineage, histories, { mode: "new" }) });
+    const b = createBranches({ request: serverCmd(lineage, histories, { mode: "new" }) });
     await b.load("C", full.slice(4), { base: 4 });
     const grown = [...full.slice(4), msg("user", "さらに足した発言", "c6")];
     b.update("C", grown, { base: 4 });
