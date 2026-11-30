@@ -9061,7 +9061,7 @@ const channelActions = createChannelActions((command, args) => slowClient.track(
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
   botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: viewAddress.initialTab,
-  lastBotView: () => viewAddress.lastBot,
+  lastBotView: () => viewAddress.lastBot, navigate: (address) => viewAddress.go(address),
   voice: voiceUi,
   ...channelActions,
   onOpenView: () => { if (narrowView.matches) setDrawer(false); },

@@ -47,8 +47,7 @@ export function setupChannels(host) {
   const noteOuter = host.noteView;
   host.noteView = (view) => { lastView = view; noteOuter?.(view); };
   // スレッドを開く口。投稿の要約の行・「スレッドで返信」が呼ぶ（部品の openThread(channelId, threadId)。W3 が受ける。受ける部品が無ければ何も起きない）
-  host.openThread ??= (channelId, threadId, opts) => api.show({ kind: 'channel', id: channelId, threadId }, opts?.postId);
-  host.navigate = (view) => api.show(view, view?.postId);
+  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId });
 
   // ---- 部品の一覧。1 行 = 1 パッケージ。足すのは自分の行だけ（行の間を空けてあるのは、並列の変更が競合しないため）
 
@@ -204,7 +203,7 @@ export function setupChannels(host) {
     },
     tabs,
   };
-  // どこからでも開ける入口（脇の行・通知・テスト）: document へ new CustomEvent('channels:show', { detail: { kind: 'channel', id } })
+  // 既存の一覧も、本文の操作と同じアドレスの入口へ渡す。
   document.addEventListener('channels:show', (e) => host.navigate(e.detail));
   return api;
 }
