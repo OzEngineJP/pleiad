@@ -3,14 +3,16 @@
 // PLUS_EXTERNAL_CAPTURE のファイルに記録する（OS のブラウザーは開かない）。
 // 実行: node tests/browser/plus-settings.mjs   （PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
 import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const SHOTS = process.env.PLUS_SHOTS || '';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 

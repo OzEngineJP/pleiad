@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const output = process.env.WORKSPACE_DB_SHOTS;
 const mockups = process.env.WORKSPACE_DB_MOCKS;
 const first = 'ヘルプの更新';

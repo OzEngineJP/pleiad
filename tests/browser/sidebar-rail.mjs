@@ -2,13 +2,15 @@
 // PLY_FRAME_SHOTS にディレクトリを指定すると、比較用の画像も保存する。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-app-frame-'));
 let server, browser;
 
@@ -115,7 +117,7 @@ try {
     await page.locator('#facePages[aria-selected=true]').waitFor();
     assert.equal(await selected(page), 'pages');
 
-    await page.locator('#pagesList').getByRole('button', { name: 'チーム / 計画', exact: true }).click();
+    await page.locator('#pagesList').getByRole('treeitem', { name: 'チーム / 計画', exact: true }).click();
     await page.waitForFunction(id => location.hash === '#pleiad/pages/' + id, documentId);
     const pageTitle = page.getByRole('textbox', { name: 'ページの題' });
     await pageTitle.waitFor();
