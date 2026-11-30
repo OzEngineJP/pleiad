@@ -8,7 +8,7 @@ module.exports = async function({browser,check,screenshots}) {
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/tree.css"><link rel="stylesheet" href="/web/pages/pages.css">
 <style>body{margin:0;display:flex;height:100vh;background:var(--surface-paper);color:var(--ink);font:14px system-ui}#conversation{flex:1;padding:32px}#filePreview{width:820px;display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}.file-preview-head,.file-preview-toolbar,.file-preview-resize,.file-preview-foot{display:none!important}.file-preview-body-layout,.file-preview-content{display:flex;flex:1;min-height:0;min-width:0}.file-preview-content[hidden],#filePreview[hidden],.file-preview-tree-pane[hidden]{display:none!important}.cp-screen{position:relative;overflow:hidden}.cp-screen>img,.cp-ghost,.cp-veil,.cp-empty,.cp-lag,.cp-stale,.cp-profile-slot,.cp-crop{display:none!important}.i{width:18px;height:18px}#menu{position:fixed;z-index:99;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;padding:10px;background:none;border:0;color:inherit}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#filePreview{width:100%}}</style>
 <nav id="sidebar"></nav><main id="conversation"><h2>ファイルを確認</h2><p>計画と資料を開いています。</p><div id="composer"></div></main><div id="menu" hidden></div>
-<script type="module">import { createBrowserTabPresentation, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountGitDiffContent } from '/web/generated/react.mjs';
+<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountGitDiffContent } from '/web/generated/react.mjs';
 window.mountGitDiffContent = mountGitDiffContent;
 
 import {createBrowserUnify} from '/web/browser-unify.mjs';
@@ -17,11 +17,12 @@ import {setupChromePanel} from '/web/chrome-panel.mjs';
 import {pageOpenFixture} from '/tests/lib/page-open.mjs';
 window.appState={current:'one',cwd:'D:/work'};window.sent=[]; window.errors=[]; window.current='one'; let panelOpen=false;
 const cmd=async(command,args)=>{sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
-window.preview=setupFilePreview({getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
+window.preview=setupFilePreview({createFileTreePresentation,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
 window.cp=setupChromePanel({mountSurface: mountChromeSurface, operations: createSideToolOperations({ request: cmd }).browser,preview,session:()=>current});
-window.ui=createBrowserUnify({createBrowserTabPresentation, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: pageOpenFixture(location.origin.replace('127.0.0.1','localhost')) },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
+window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: pageOpenFixture(location.origin.replace('127.0.0.1','localhost')) },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
 showMenu(x,y,items){const m=document.querySelector('#menu');m.hidden=false;m.style.left=Math.min(x,innerWidth-180)+'px';m.style.top=y+'px';m.replaceChildren(...items.filter(i=>!i.sep).map(i=>{const b=document.createElement('button');b.textContent=i.label;b.disabled=!!i.disabled;b.onclick=()=>{m.hidden=true;i.onClick?.()};return b}))}});
 ui.capsChanged({browserUnify:{pages:Number(location.port)}});
+localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({open:true,width:208}));
 window.openFile=path=>ui.openTab({sessionId:'one',kind:'file',path});
 await openFile('D:/work/docs/plan.md'); window.ready=true;
 </script>`;
@@ -47,7 +48,7 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     res.setHeader('Content-Type',p.endsWith('.css')?'text/css':p.endsWith('.json')?'application/json':'text/javascript');res.end(await fs.readFile(file));
   }catch(e){res.writeHead(500);res.end(e.message)}});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const page=await browser.newPage({viewport:{width:1280,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const shot=async name=>{if(screenshots){await fs.mkdir(screenshots,{recursive:true});await page.screenshot({path:path.join(screenshots,`${name}.png`),animations:'allow'})}};
   try{
     await page.goto(`http://localhost:${server.address().port}/fixture`);

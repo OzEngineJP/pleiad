@@ -163,9 +163,10 @@ async page => {
   // Unified components are mounted independently of the legacy panel assembly.
   const unified = await page.evaluate(async () => {
     const { createControlBadge } = await import('/chrome-control.mjs');
+    const { mountBrowserControlBadge } = await import('/generated/react.mjs');
     const mount = document.createElement('div'); document.body.append(mount);
     const calls = [], values = [];
-    const badge = createControlBadge({ mount, onResume: () => calls.push('resume') });
+    const badge = createControlBadge({ mount, mountContent: mountBrowserControlBadge, onResume: () => calls.push('resume') });
     values.push(badge.element.hidden === true);
     badge.update({ visible: true });
     const btn = badge.element.querySelector('.b2-action');

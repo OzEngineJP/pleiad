@@ -7,9 +7,41 @@ import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
 import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
+import { BrowserControlBadge } from '../../web/ui/side-tools/BrowserControlBadge';
+import { createFileTreePresentation } from '../../web/ui/entry';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(cleanup);
+
+test('a file tree menu click does not activate the native tree row', () => {
+  const row = document.createElement('div');
+  const onMenu = vi.fn();
+  const onSelect = vi.fn();
+  row.onclick = onSelect;
+  const present = createFileTreePresentation();
+  present([{ row, key: '/a.txt', props: { name: 'a.txt', directory: false, menuLabel: 'File actions', browser: true, onMenu } }]);
+  fireEvent.click(row.querySelector('button')!);
+  expect(onMenu).toHaveBeenCalledWith(0, 0);
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(row.querySelector('.nm')!);
+  expect(onSelect).toHaveBeenCalledOnce();
+  present([]);
+});
+
+test('keeps the browser control button while switching between takeover and return', () => {
+  const onPress = vi.fn();
+  const props = { ai: true, label: 'AI is operating Chrome', action: 'Take over', busy: true, nudged: true, runPath: 'M 7 2', onPress };
+  const view = render(<BrowserControlBadge {...props} />);
+  const button = screen.getByRole('button', { name: 'Take over' });
+  fireEvent.click(button);
+  expect(onPress).not.toHaveBeenCalled();
+  expect(button.classList.contains('nudge')).toBe(true);
+  view.rerender(<BrowserControlBadge {...props} ai={false} action="Return to AI" busy={false} nudged={false} />);
+  expect(screen.getByRole('button', { name: 'Return to AI' })).toBe(button);
+  expect(button.classList.contains('nudge')).toBe(false);
+  fireEvent.click(button);
+  expect(onPress).toHaveBeenCalledOnce();
+});
 
 test('opens directory entries through the caller and keeps a source line selected', () => {
   const onOpen = vi.fn();

@@ -7,7 +7,7 @@
 // 状態は core/chrome/control.mjs の 4 つ（running・idle・stopped・paused）。色は既存のトークンだけ。動きは --dur・--ease-out（動きを減らす設定では入れ替えだけ）。
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { runMark } from './arc.mjs';
+import { ARC_PATH } from './arc.mjs';
 
 /** Called only by the unified browser; legacy control remains unchanged. */
 export function ensureBrowserControlStyles() {
@@ -54,35 +54,48 @@ export function ensureBrowserControlStyles() {
  * 構成は「II か AI の印・文・押し広げ（.b2-grow）・ボタン」。PC は右寄せの小さな札、スマホはアドレスバーのすぐ下の 1 行（承認済み 2026-11-08・2026-11-12）。
  * role=status で、形が替わるたびに読み上げる。nudge() は見るだけの映像に触れたときに [引き継ぐ] を短く強調する（動きを減らす設定では輪郭だけ）。
  */
-export function createControlBadge({ mount, onResume = () => {}, onTakeOver = () => {} } = {}) {
+export function createControlBadge({ mount, mountContent, onResume = () => {}, onTakeOver = () => {} }) {
   ensureBrowserControlStyles();
-  const element = el('div', 'b2-control'), pause = el('span', 'b2-pause'), run = runMark(), label = el('span', ''), grow = el('span', 'b2-grow');
-  pause.setAttribute('aria-hidden', 'true'); run.setAttribute('aria-hidden', 'true');
+  const element = el('div', 'b2-control');
   element.setAttribute('role', 'status');
-  const button = el('button', 'b2-action'); button.type = 'button'; element.hidden = true;
-  let mode = null, nudgeTimer = 0;
-  const press = fn => async () => { button.disabled = true; try { await fn(); } finally { button.disabled = false; } };
-  button.onclick = () => (mode === 'ai' ? press(onTakeOver) : press(onResume))();
-  function paint(next, name) {
-    if (next === mode && label.dataset.name === (name ?? '')) return;
-    mode = next; label.dataset.name = name ?? '';
-    element.dataset.mode = mode;
-    if (mode === 'ai') { label.textContent = t('browser.entryState.working', { name: name || t('browser.agentFallback') }); button.textContent = t('control:takeOver'); button.classList.add('primary'); }
-    else { label.textContent = t('control:humanOperating'); button.textContent = t('tabs:display.resume'); button.classList.remove('primary'); }
-    button.classList.remove('nudge');
+  element.hidden = true;
+  element.dataset.mode = 'human';
+  let ai = false, name = '', busy = false, nudged = false, nudgeTimer = 0, destroyed = false;
+  async function onPress() {
+    if (busy) return;
+    busy = true;
+    paint();
+    try { await (ai ? onTakeOver() : onResume()); }
+    finally { busy = false; if (!destroyed) paint(); }
   }
-  element.append(pause, run, label, grow, button); mount?.append(element);
-  paint('human');
+  const props = () => ({ ai, busy, nudged, onPress, runPath: ARC_PATH,
+    label: ai ? t('browser.entryState.working', { name: name || t('browser.agentFallback') }) : t('control:humanOperating'),
+    action: ai ? t('control:takeOver') : t('tabs:display.resume'),
+  });
+  const content = mountContent(element, props());
+  const paint = () => content.update(props());
+  mount?.append(element);
   return {
-    element, button,
-    update({ visible = false, mode: next = 'human', name = '' } = {}) { paint(next === 'ai' ? 'ai' : 'human', name); element.hidden = !visible; },
+    element,
+    update({ visible = false, mode = 'human', name: nextName = '' } = {}) {
+      element.hidden = !visible;
+      const nextAi = mode === 'ai';
+      if (nextAi === ai && nextName === name) return;
+      ai = nextAi;
+      name = nextName;
+      element.dataset.mode = ai ? 'ai' : 'human';
+      clearTimeout(nudgeTimer);
+      nudged = false;
+      paint();
+    },
     /** 見るだけの映像に触れた。[引き継ぐ] を短く強調する（続けて触れても 0.9 秒の間は重ねない） */
     nudge() {
-      if (mode !== 'ai' || element.hidden || button.classList.contains('nudge')) return;
-      button.classList.add('nudge');
-      clearTimeout(nudgeTimer); nudgeTimer = setTimeout(() => button.classList.remove('nudge'), 900);
+      if (!ai || element.hidden || nudged) return;
+      nudged = true;
+      paint();
+      nudgeTimer = setTimeout(() => { nudged = false; paint(); }, 900);
     },
-    destroy() { clearTimeout(nudgeTimer); element.remove(); },
+    destroy() { destroyed = true; clearTimeout(nudgeTimer); content.dispose(); element.remove(); },
   };
 }
 

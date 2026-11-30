@@ -1,5 +1,5 @@
 import { createTree } from './tree.mjs';
-import { browserButton, browserIcon } from './tab-strip.mjs';
+import { browserButton } from './tab-strip.mjs';
 import { t } from './i18n.mjs';
 import { locateIcon, collapseAllIcon } from './icons.mjs';
 import { createSpring } from './motion.mjs';
@@ -9,7 +9,7 @@ import { createSpring } from './motion.mjs';
  * 読めなかったら欄の中に「読み込めませんでした」と「再試行」を出す（短い知らせは出さない）。同じパスは描き直しのたびに読み直さず、
  * パス・会話が替わったときと「再試行」を押したときだけ読み直す（docs/design-system.md「ファイルのツリーと更新」）
  */
-export function createBrowserTree({ host, open, menu }) {
+export function createBrowserTree({ host, open, menu, createFileTreePresentation }) {
   const root = document.createElement('aside'); root.className = 'bu-explorer'; root.id = 'browser-explorer'; root.hidden = true;
   const head = document.createElement('div'); head.className = 'bu-explorer-head';
   const title = document.createElement('span');
@@ -58,13 +58,14 @@ export function createBrowserTree({ host, open, menu }) {
     if (narrow) toggle(false);
   };
   const context = (item, x, y) => menu(item, x, y);
+  const renderTreeRows = createFileTreePresentation();
   const tree = createTree(list, {
     onActivate:activate, onContext:context,
-    render(item, row) {
-      row.append(browserIcon(item.kind === 'directory' ? 'dir' : 'file'));
-      const name = document.createElement('span'); name.className = 'nm'; name.textContent = item.name; row.append(name);
-      const more = browserButton('more', t('tabs:address.more'), event => { event.stopPropagation(); const r = more.getBoundingClientRect(); context(item, r.left, r.bottom); });
-      more.classList.add('bu-tree-more'); more.tabIndex = -1; row.append(more);
+    renderRows(rows) {
+      renderTreeRows(Array.from(rows).filter(([item]) => !item.action).map(([item, row]) => ({
+        row, key:item.id, props:{ name:item.name, directory:item.kind === 'directory', browser:true,
+          menuLabel:t('tabs:address.more'), onMenu:(x, y) => context(item, x, y) },
+      })));
     },
     onLoad:async item => { const result = await read(item.id, true); return { ...result, children:nodes(result.children) }; },
     onMore:async item => { const result = await read(item.id, true, item.next); const known = new Set(item.children.map(child => child.id)); return { ...result, children:[...item.children, ...nodes(result.children).filter(child => !known.has(child.id))] }; },

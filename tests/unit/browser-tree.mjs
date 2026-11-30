@@ -4,6 +4,7 @@
 //   - パス・会話が替わったら読み直す。前のパスの遅れて届いた失敗は、今のパスの表示を替えない
 import { createBrowserTree } from '../../web/browser-tree.mjs';
 import { N } from '../lib/dom-stub.mjs';
+import { createFileTreePresentation } from '../lib/browser-tab-fixture.mjs';
 import { t as tr } from '../../web/i18n.mjs';
 
 export const name = 'browser-tree';
@@ -26,7 +27,7 @@ function rig({ open = true } = {}) {
   };
   if (open) globalThis.localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({ open:true, width:208 }));
   const host = new N('div'); host.clientWidth = 900;
-  const explorer = createBrowserTree({ host, open() {}, menu() {}, notify:text => notices.push(text) });
+  const explorer = createBrowserTree({ host, createFileTreePresentation, open() {}, menu() {}, notify:text => notices.push(text) });
   const root = explorer.root;
   return {
     explorer, root, calls, notices,

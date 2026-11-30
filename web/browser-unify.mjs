@@ -661,9 +661,9 @@ export function createBrowserUnify(deps = {}) {
   function paintLocal() {
     const tab = current(), sessionId = session();
     if (!enabled) return;
-    if (!explorer && chrome()?.workspace) explorer = createBrowserTree({ host:chrome().workspace,
+    if (!explorer && chrome()?.workspace) explorer = createBrowserTree({ host:chrome().workspace, createFileTreePresentation:deps.createFileTreePresentation,
       open:(path, fresh) => navigate(fresh ? 'new' : 'navigate', { input:path }).catch(failed),
-      menu:(item, x, y) => { const target = { page:{ path:item.id, kind:item.kind === 'directory' ? 'dir' : 'file' } };
+      menu:(item, x, y) => { const target = { sessionId:session(), page:{ path:item.id, kind:item.kind === 'directory' ? 'dir' : 'file' } };
         showMenu(x, y, [{ label:t('tabs:tree.new'), onClick:() => navigate('new', { input:item.id }).catch(failed) }, ...tabMenu(target)]); } });
     explorer?.show(tab, sessionId);
     // 映像の中のファイル・フォルダーのページは、映像の中のバーが受け持つ（HTML は中にバーを出せないので、ここに出す。P10）
@@ -978,7 +978,8 @@ export function createBrowserUnify(deps = {}) {
       if (!enabled) {
         enabled = true; const style = document.createElement('style'); style.dataset.browserUnify = ''; style.textContent = css; document.head.append(style); document.body.classList.add('browser-unify');
         // 札は止める・任せるだけ（映像に触れるだけでは引き継がない。ADR 0296）
-        badge = createControlBadge({ onResume:() => operations.resume({ sessionId:session() }).catch(failed), onTakeOver:takeOver });
+        badge = createControlBadge({ mountContent:deps.mountBrowserControlBadge,
+          onResume:() => operations.resume({ sessionId:session() }).catch(failed), onTakeOver:takeOver });
         // AI のタブの映像は引き継ぐまで見るだけ。触れたら [引き継ぐ] を強調する（ADR 0321）
         chrome()?.useInput?.({ phone:() => phoneQuery.matches, showMenu, viewOnly:() => control().viewOnly, onBlocked:() => badge?.nudge(), onRefused:tabId => refusedViewOnly(tabId ?? undefined) });
         chrome()?.onOpenChange(attach);

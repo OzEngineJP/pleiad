@@ -1,4 +1,5 @@
 import { N } from '../lib/dom-stub.mjs';
+import { mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 import { createChromeControlView, createChromeControlStore, createTabHolderStore, createControlBadge, durationText, renderChromeHandoverLine, renderChromeClosedLine, setChromeHandoverAgentName, CONTROL_STATES } from '../../web/chrome-control.mjs';
 import { renderPresent } from '../../web/render.mjs';
 import * as history from '../../core/history.mjs';
@@ -26,7 +27,7 @@ export default async function (t) {
     globalThis.document = doc; globalThis.window = win;
     N.prototype.focus = function () { doc.activeElement = this; };
     try {
-      const badge = createControlBadge({ mount: new N('div') }), field = new N('textarea');
+      const badge = createControlBadge({ mountContent:mountBrowserControlBadge, mount: new N('div') }), field = new N('textarea');
       badge.update({ agentUsed: true, name: 'Claude' }); field.focus();
       for (const fn of win.on?.resize ?? []) fn({ type: 'resize' });
       t.ok('窓の大きさが変わっても札に焦点を移さない', doc.activeElement === field);

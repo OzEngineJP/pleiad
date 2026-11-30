@@ -57,7 +57,7 @@ export function fileActionErrorMessage(error) {
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify。ADR 0294）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, osActions = () => false }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, createFileTreePresentation, osActions = () => false }) {
   let unified = null, openPage = null;
   let sessionGeneration = 0;
   const resolvedFiles = new Map();
@@ -132,23 +132,15 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   // Keep page browsing contexts connected when another panel is displayed.
   const browserContent = el('div', 'file-preview-content file-preview-browser-content'); browserContent.hidden = true;
   bodyLayout.append(treePane, content, browserContent);
+  const renderTreeRows = createFileTreePresentation();
   const tree = createTree(treeRoot, {
     nodes: [],
-    render(node, row) {
-      const ic = el('span', 'ic');
-      ic.innerHTML = node.kind === 'directory' ? folderIcon : fileIcon;
-      const nm = el('span', 'nm', node.name);
-      // 名前は省略せず横にスクロールする（scrollX）。どこの行かは title の作業ディレクトリからのパスでも分かる
-      // （分からなければツリーの根から。外ならフルパス）
-      row.title = relativeTo(node.id, file?.cwd) ?? relativeTo(node.id, file?.tree?.[0]?.id) ?? node.id;
-      // ⋯ は触れた・選んだ行に出る。フォーカスはツリー 1 つのまま（tabindex -1）。支援技術には出さない
-      // （行の名前に混ざる）。キーボードは Shift+F10・ContextMenu キーで同じメニュー
-      const dots = el('button', 'btn btn-icon tree-more'); dots.type = 'button'; dots.tabIndex = -1;
-      setIcon(dots, moreIcon, t('files.actionsFor', { name: node.name })); dots.setAttribute('aria-hidden', 'true');
-      dots.onclick = e => { e.stopPropagation(); const r = dots.getBoundingClientRect(); treeMenu(node, r.left, r.bottom + 4); };
-      dots.ondblclick = e => e.stopPropagation();
-      row.append(ic, nm);
-      row.append(dots);
+    renderRows(rows) {
+      renderTreeRows(Array.from(rows).filter(([node]) => !node.action).map(([node, row]) => {
+        row.title = relativeTo(node.id, file?.cwd) ?? relativeTo(node.id, file?.tree?.[0]?.id) ?? node.id;
+        return { row, key:node.id, props:{ name:node.name, directory:node.kind === 'directory',
+          menuLabel:t('files.actionsFor', { name:node.name }), onMenu:(x, y) => treeMenu(node, x, y) } };
+      }));
     },
     onSelect(node) {
       activate({ path: node.id });

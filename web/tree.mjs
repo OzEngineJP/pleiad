@@ -40,7 +40,8 @@ function chevron() {
  * ツリーを 1 つ作る。
  * @param {HTMLElement} root 置き場所。role と tabindex はここで付ける
  * @param {{nodes?:Array, open?:string[], empty?:string,
- *          render?:(node:any, row:HTMLElement)=>void, onSelect?:(node:any)=>void, onOpen?:(node:any, open:boolean)=>void,
+ *          render?:(node:any, row:HTMLElement)=>void, renderRows?:(rows:Map<any, HTMLElement>)=>void,
+ *          onSelect?:(node:any)=>void, onOpen?:(node:any, open:boolean)=>void,
  *          onContext?:(node:any, x:number, y:number, row:HTMLElement)=>void,
  *          onLoad?:(node:any)=>Promise<any>, onMore?:(node:any)=>Promise<any>,
  *          loading?:string, failed?:string, moreLabel?:(node:any)=>string, scrollX?:boolean}} opts
@@ -49,7 +50,7 @@ function chevron() {
  *   scrollX は名前を省略せず横にスクロールする使い手（呼び出し側の CSS で行を伸ばす）。選んだ・送った行の名前が見える
  *   よう横位置も合わせ（scrollLeftFor）、すべて畳むと左端へ戻す。無ければ横には触らない
  */
-export function createTree(root, { nodes = [], open = [], empty = t("common.noMatch"), render, onSelect, onActivate, onOpen, onContext,
+export function createTree(root, { nodes = [], open = [], empty = t("common.noMatch"), render, renderRows, onSelect, onActivate, onOpen, onContext,
   onLoad, onMore, loading = t("pending.loading"), failed = "", moreLabel = (n) => String(n.more), scrollX = false } = {}) {
   const prefix = `tree${++seq}`;
   const opened = new Set(open);                       // 開いている節の id。呼び出し側が state() で持ち出せる。setNodes でも消さない
@@ -142,7 +143,7 @@ export function createTree(root, { nodes = [], open = [], empty = t("common.noMa
       if (!branch(n)) chev.classList.add("none");   // 葉でも場所は空けて字下げを揃える
       chev.onclick = (e) => { e.stopPropagation(); toggle(n); };
       row.append(chev);
-      if (render) render(n, row); else row.append(el("span", "nm", n.name));
+      if (render) render(n, row); else if (!renderRows) row.append(el("span", "nm", n.name));
       row.onclick = event => { select(n); if (onActivate) { if (branch(n)) toggle(n); else onActivate(n, event); } };
       row.onauxclick = event => { if (onActivate && event.button === 1 && !branch(n)) { event.preventDefault(); select(n); onActivate(n, event); } };                   // 単押しは選択だけ。開閉は chevron かダブルクリック
       row.ondblclick = () => { if (!onActivate) toggle(n); };
@@ -197,6 +198,7 @@ export function createTree(root, { nodes = [], open = [], empty = t("common.noMa
     rows.clear();
     counter = 0;
     root.replaceChildren(build(list, 1));
+    renderRows?.(rows);
     if (filter && !rows.size) root.append(el("div", "tree-empty", empty));
     root.setAttribute("aria-activedescendant", rows.get(selected)?.id ?? "");
   }

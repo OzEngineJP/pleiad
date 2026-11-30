@@ -19,6 +19,8 @@ import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows'
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
 import { ContextChanges, type ContextChangesProps } from './side-tools/ContextChanges';
 import { BrowserTab, type BrowserTabProps } from './side-tools/BrowserTab';
+import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools/BrowserControlBadge';
+import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createSideToolOperations } from './data/side-tools.mjs';
@@ -86,6 +88,9 @@ export const mountDownloadRows = (container: HTMLElement, props: DownloadRowsPro
 export const mountBrowserOverview = (container: HTMLElement, props: BrowserOverviewProps) =>
   mountContent(container, BrowserOverview, props, true);
 
+export const mountBrowserControlBadge = (container: HTMLElement, props: BrowserControlBadgeProps) =>
+  mountContent(container, BrowserControlBadge, props, true);
+
 export const mountContextChanges = (container: HTMLElement, props: ContextChangesProps) =>
   mountContent(container, ContextChanges, props);
 
@@ -98,6 +103,15 @@ export function createBrowserTabPresentation() {
       flushSync(() => view.render(entries.map(({ el, props, key }) => createPortal(<BrowserTab {...props} />, el, key))));
     },
     dispose() { root?.unmount(); root = undefined; },
+  };
+}
+
+export function createFileTreePresentation() {
+  let root: ReturnType<typeof createRoot> | undefined;
+  return (rows: { row: HTMLElement; props: FileTreeRowProps; key: string }[]) => {
+    if (!root && rows.length === 0) return;
+    const view = root ??= createRoot(document.createDocumentFragment());
+    flushSync(() => view.render(rows.map(({ row, props, key }) => createPortal(<FileTreeRow {...props} />, row, key))));
   };
 }
 

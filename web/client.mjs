@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createBrowserTabPresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountContextChanges, mountDownloadRows } from './generated/react.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextChanges, mountDownloadRows } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -8863,7 +8863,7 @@ const tabHolderStore = createTabHolderStore();
 const deviceOperating = new Set();
 const sideTools = createSideToolOperations({ request: (command, args, options) =>
   slowClient.track(command, args ?? {}, transport.request(command, args, options)), deviceOperating });
-const loadBrowserUnify = () => (browserUnifyLoad ??= import("./browser-unify.mjs").then((m) => (browserUnifyUi = m.createBrowserUnify({ operations: sideTools.browser, createBrowserTabPresentation, mountBrowserOverview, mountDownloadRows, state, chrome:() => chromePanel, showMenu, notify, preview:filePreview,
+const loadBrowserUnify = () => (browserUnifyLoad ??= import("./browser-unify.mjs").then((m) => (browserUnifyUi = m.createBrowserUnify({ operations: sideTools.browser, createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, state, chrome:() => chromePanel, showMenu, notify, preview:filePreview,
   controlStore:chromeControlStore, holderStore:tabHolderStore, agentName:id => chromeAgentName(id), onPageRequest:handlePageRequest,
   // 上の列: 窓の表・窓のある子の一覧・依頼待ち・この端末が端末で操作しているか（inapp-browser.md「見るウィンドウを選ぶ」）
   windows:chromeWindows, conversations:() => chromeWindowRows, waiting:handoffWaiting, deviceOperating:id => deviceOperating.has(id),
@@ -8881,7 +8881,7 @@ const filePreview = setupFilePreview({
   onMotion: (p, phase, px) => browserEntry?.motion?.(p, phase, px),
   // ファイルの操作メニューは会話一覧と同じ 1 つを使う。OS の操作はサーバーが「この PC の画面」と答えたときだけ
   showMenu: (x, y, items, title) => showMenu(x, y, items, title),
-  fileOperations: sideTools.files,
+  fileOperations: sideTools.files, createFileTreePresentation,
   osActions: () => state.osActions === true,
   // 作業のダイアログの中（子の会話・その右の欄）で押したら、いま選んでいる子の入力欄へ。そのほかはメインの入力欄へ
   useFile: (file, element) => {
