@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test as nodeTest } from 'node:test';
+import { JSDOM } from 'jsdom';
 import { createConversationOperations } from '../../web/ui/data/conversation-writes.mjs';
+import { mountChildComposer } from '../../web/composer/work-composer.mjs';
+import { rememberComposerTemplate } from '../../web/composer/composer.mjs';
 import { createChatVoiceSender } from '../../web/voice/chat-send.mjs';
 
 export const name = 'conversation-operations';
@@ -20,6 +24,66 @@ function deferred() {
   const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
   return { promise, resolve, reject };
 }
+
+test('a mounted child uses the shared operations for drafts and sends and releases its input', async () => {
+  const html = await readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
+  const { window } = new JSDOM(html);
+  const globals = {
+    window, document: window.document, Event: window.Event, HTMLElement: window.HTMLElement,
+    getComputedStyle: window.getComputedStyle.bind(window), innerHeight: 800, CSS: { escape: id => id },
+    getSelection: window.getSelection.bind(window),
+    addEventListener: window.addEventListener.bind(window), removeEventListener: window.removeEventListener.bind(window),
+    Node: window.Node, NodeFilter: window.NodeFilter, MutationObserver: window.MutationObserver, CustomEvent: window.CustomEvent,
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    ResizeObserver: class { observe() {} disconnect() {} },
+  };
+  const previous = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  const requests = [];
+  const sent = deferred();
+  let revision = 0;
+  const operations = createConversationOperations({
+    transport: { async request(name, args) {
+      requests.push([name, args]);
+      if (name === 'sendMessage') { sent.resolve(); return { id: args.messageId }; }
+      return {};
+    } },
+    randomId: () => String(++revision),
+  });
+  let child;
+  try {
+    rememberComposerTemplate(document.getElementById('composer'));
+    const slot = document.body.appendChild(document.createElement('main'));
+    child = mountChildComposer(operations, {
+      slot, send: { shown: () => false, paintRow() {} }, mountContextMeterMenu: () => () => {},
+      controls: { on: {}, get: () => ({ modes: {}, models: {}, cwd: '' }) }, cwdOf: () => '',
+      agentLang: () => 'ja', sendOptions: () => ({}), captureSettings: () => ({ mode: 'plan' }),
+      format: { attachedKey: path => path },
+    });
+    await operations.saveDraft('main', { text: 'main draft' });
+    child.show({ source: 'task', childId: 'a' });
+    child.insert({ text: 'child draft' });
+    child.show({ source: 'task', childId: 'b' });
+    assert.equal(child.els.prompt.value, '');
+    child.show({ source: 'task', childId: 'a' });
+    assert.equal(child.els.prompt.value, 'child draft');
+    child.els.send.click();
+    await Promise.race([sent.promise, operations.settingsSettled('a').then(() => new Promise(resolve => setImmediate(resolve)))]);
+    assert.deepEqual(requests.filter(([name]) => name === 'sendMessage').map(([, args]) => [args.sessionId, args.prompt]), [['a', 'child draft']]);
+    assert.equal(operations.getDraft('main').text, 'main draft');
+    await child.destroy();
+    child = null;
+    assert.equal(slot.childElementCount, 0);
+  } finally {
+    await child?.destroy();
+    operations.dispose();
+    window.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+  }
+});
 
 test('a delayed open and its buffered events cannot update a newer conversation', async () => {
   const waiting = deferred();
