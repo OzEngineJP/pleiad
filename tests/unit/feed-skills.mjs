@@ -3,6 +3,7 @@
 // core の slashSkills・本物のモードの表は呼ばない（host は偽物）。
 import { skillBots, skillPlan, parsePlan, mergeSkills, scanSkills, createFeedSkills } from '../../web/channels/feed-skills.mjs';
 import { createWorkPlaces } from '../../web/channels/work-places.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 
 export const name = 'feed-skills';
 export const title = '流れの入力欄の / 候補: 宛先の bot（@ か呼べるメンバー）・動く場所ごとの取得と名前でのまとめ・見出しと顔・印の安定';
@@ -26,7 +27,7 @@ function fakeHost({ failFor = [], modes = MODES } = {}) {
   return {
     calls,
     state: { homeDir: '/home/me' },
-    cmd: async (op, args) => {
+    ...createChannelActions(async (op, args) => {
       calls.push([op, args]);
       if (op === 'modes') return modes;
       if (op === 'slashSkills') {
@@ -34,7 +35,7 @@ function fakeHost({ failFor = [], modes = MODES } = {}) {
         return BY_CWD[args.cwd] ?? [];
       }
       return null;
-    },
+    }),
   };
 }
 
@@ -144,11 +145,10 @@ export default async function (t) {
     return {
       ...base,
       peak: () => peak,
-      cmd: async (op, args) => {
-        if (op !== 'slashSkills') return base.cmd(op, args);
+      loadSkills: async cwd => {
         if (running) throw Object.assign(new Error('スキャン中です'), { code: 'SCAN_BUSY' });
         running++; peak = Math.max(peak, running);
-        try { await new Promise((resolve) => setTimeout(resolve, 5)); return await base.cmd(op, args); } finally { running--; }
+        try { await new Promise((resolve) => setTimeout(resolve, 5)); return await base.loadSkills(cwd); } finally { running--; }
       },
     };
   };
@@ -159,19 +159,19 @@ export default async function (t) {
     && lockedGot.find((s) => s.name === 'review').botIds.length === 2, `${locked.peak()} ${lockedGot.map((s) => s.name)}`);
 
   let busy = 2;
-  const busyHost = { cmd: async () => { if (busy-- > 0) throw Object.assign(new Error('スキャン中です'), { code: 'SCAN_BUSY' }); return [{ name: 'a' }]; } };
+  const busyHost = { loadSkills: async () => { if (busy-- > 0) throw Object.assign(new Error('スキャン中です'), { code: 'SCAN_BUSY' }); return [{ name: 'a' }]; } };
   t.ok('SCAN_BUSY は待って引き直す', (await scanSkills(busyHost, '/x', { waitMs: 1 })).length === 1 && busy === -1);
   let always = 0;
-  const alwaysBusy = { cmd: async () => { always++; throw Object.assign(new Error('スキャン中です'), { code: 'SCAN_BUSY' }); } };
+  const alwaysBusy = { loadSkills: async () => { always++; throw Object.assign(new Error('スキャン中です'), { code: 'SCAN_BUSY' }); } };
   let busyErr = null;
   try { await scanSkills(alwaysBusy, '/x', { retries: 3, waitMs: 1 }); } catch (e) { busyErr = e; }
   t.ok('SCAN_BUSY が続けば回数で諦める（最初の 1 回 + 引き直し 3 回）', busyErr?.code === 'SCAN_BUSY' && always === 4, String(always));
   let other = 0;
-  const broken = { cmd: async () => { other++; throw new Error('取れない'); } };
+  const broken = { loadSkills: async () => { other++; throw new Error('取れない'); } };
   let otherErr = null;
   try { await scanSkills(broken, '/x', { waitMs: 1 }); } catch (e) { otherErr = e; }
   t.ok('SCAN_BUSY 以外の失敗は引き直さない', otherErr?.message === '取れない' && other === 1);
-  t.ok('場所が空なら cwd を渡さない・配列でない返事は空', await (async () => { let seen; const h = { cmd: async (_op, a) => { seen = a; return null; } }; const r = await scanSkills(h, ''); return r.length === 0 && !('cwd' in seen && seen.cwd !== undefined); })());
+  t.ok('場所が空なら cwd を渡さない・配列でない返事は空', await (async () => { let seen; const actions = createChannelActions(async (_op, args) => { seen = args; return null; }); const r = await scanSkills(actions, ''); return r.length === 0 && seen.cwd === undefined; })());
 
   // --- 場所の判定が取れた後の取り直し ---
   const late = fakeHost();

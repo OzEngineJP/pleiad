@@ -73,7 +73,7 @@ export default async function (t) {
   t.ok(`core の pickCwd と web の workPlace は ${same} 通りすべて同じ作業場所（違い ${diff.length} 件）`, diff.length === 0 && same > 100);
 
   // --- 設定の「各 bot の動く場所」の行（web/channels/work-places.mjs） ---
-  const host = { state: { homeDir: HOME }, cmd: async (op, { backend }) => (op === 'modes' ? modes[backend] : null) };
+  const host = { state: { homeDir: HOME }, loadModes: async backend => modes[backend] };
   const places = createWorkPlaces({ host });
   const guarded = { id: 'g', name: 'Guarded', backend: 'claude', mode: Object.keys(modes.claude).find((id) => !unrestrictedEntry(modes.claude[id])), folders: [{ path: '/work/a', access: 'rw' }] };
   const open = { id: 'o', name: 'Open', backend: 'claude', mode: Object.keys(modes.claude).find((id) => unrestrictedEntry(modes.claude[id])), folders: [{ path: '/work/a', access: 'rw' }] };
