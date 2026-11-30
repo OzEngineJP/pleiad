@@ -80,7 +80,8 @@ writeSpeechWav(wav);
 // 3 つの発言（間が 2.6 秒ずつ空いて、まとめ待ちの 1.2 秒を越える。1 つずつ別の通になる）。作業中に重なる送信の確認用
 const wavThree = path.join(scratch, 'speech-three.wav');
 const threeUtterances = [[180, QUESTION], [260, 'それと lint も'], [340, 'ブランチは main から切って']];
-writeSpeechWav(wavThree, threeUtterances.map(([frequency], index) => [0.3 + index * 4, 1.7 + index * 4, frequency]), 20);
+// 録音の開始直後に Chromium が音声処理を用意する時間を空ける。
+writeSpeechWav(wavThree, threeUtterances.map(([frequency], index) => [1.6 + index * 4, 3 + index * 4, frequency]), 20);
 // 2 つの発話（間が 5.3 秒空く）。失敗の知らせの確認用: 1 つ目が失敗 → 2 つ目を話し始めると行が畳まれる
 const wavFar = path.join(scratch, 'speech-far.wav');
 writeSpeechWav(wavFar, [[0.3, 1.7], [7.0, 8.4]], 24);
@@ -113,7 +114,7 @@ const launch = (file) => chromium.launch({
   args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${file}%noloop`, '--autoplay-policy=no-user-gesture-required'],
 });
 const browser = await launch(wav);
-let browserThree = null, browserFar = null;
+let scenarioBrowser = null, browserFar = null;
 
 /** 足された語の溶け込み（180ms）が終わってから撮る */
 const settled = (page) => page.waitForFunction(() => [...document.querySelectorAll('.vc-words .lw')].every((w) => w.getAnimations().length === 0), null, { timeout: 3000 }).catch(() => {});
@@ -294,14 +295,14 @@ try {
   // ===== 作業中に 3 回話す（間は 2.6 秒）: 差し込み待ち → AI に渡しました / 送信待ち ＋ 取り消す =====
   identifyBursts = true;
   for (const scenario of ['steer', 'queued']) {
-    browserThree = await launch(wavThree);
+    scenarioBrowser = await launch(wavThree);
     // 2 回目・3 回目は作業中に届く。steer: 途中送信を受ける台本（bg）→ 差し込み待ち（1.5 秒）→ 渡しました。queued: 受けない台本（長いツール）→ 送信待ち
     fs.writeFileSync(replyFile, JSON.stringify(scenario === 'steer'
       ? { when: QUESTION, script: 'bg 1 16' }
       : { when: QUESTION, steps: [{ tool: 'Grep', input: { pattern: 'x' }, result: 'x', ms: 14000 }, { text: '調べ終わりました。' }] }));
     // 効果音: steer の場面はオフ（鳴らない）、queued の場面は「すべて」（待ちの音が鳴る）
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { sounds: scenario === 'queued' ? 'all' : 'off' } } });
-    const { page, context } = await newPage(scenario === 'steer' ? { on: browserThree, width: 360, height: 760, scheme: 'dark', beeps: true } : { on: browserThree, beeps: true });
+    const { page, context } = await newPage(scenario === 'steer' ? { on: scenarioBrowser, width: 360, height: 760, scheme: 'dark', beeps: true } : { on: scenarioBrowser, beeps: true });
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
     await page.locator(CHAT_CALL).click();
@@ -339,8 +340,8 @@ try {
       check(true, '作業が終わると、送信待ちだった 1 通が自動で送られ「AI に渡しました」になる');
     }
     await context.close();
-    await browserThree.close();
-    browserThree = null;
+    await scenarioBrowser.close();
+    scenarioBrowser = null;
   }
   await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { sounds: 'off' } } });
   identifyBursts = false;
@@ -352,7 +353,9 @@ try {
     fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ tool: 'Grep', input: { pattern: 'secret-pattern-xyz' }, result: 'x', ms: 16000 }, { text: '調べ終わりました。' }] }));
     resetTranscript();
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ackPhrase: true, narration: true } } });
-    const { page, context } = await newPage();
+    // 前の場面で使った Chromium の録音を再利用せず、先頭から話す。
+    scenarioBrowser = await launch(wav);
+    const { page, context } = await newPage({ on: scenarioBrowser });
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
     await page.locator(CHAT_CALL).click();
@@ -373,6 +376,8 @@ try {
     check(!said.some((s) => /secret-pattern-xyz|Grep/.test(s)), 'ツールの引数・名前は読み上げの文に出ない', said);
     check(said.filter((s) => ACK_TEXTS.includes(s)).length === 1 && said.filter((s) => s === '調べています').length === 1, '一言は 1 回、実況は無音の間隔（12 秒）のあいだに 1 回だけ', said);
     await context.close();
+    await scenarioBrowser.close();
+    scenarioBrowser = null;
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ackPhrase: false, narration: false } } });
     fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
     await sleep(500);
@@ -610,6 +615,7 @@ try {
   {
     await sleep(1500);   // 前の場面の聞き取りの返事が出尽くしてから、この場面の字を並べる
     resetTranscript();
+    await admin.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } }));
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
     const root = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: '@Owl echo:了解です' } });
@@ -710,7 +716,7 @@ try {
   process.exitCode = 1;
 } finally {
   await browser.close().catch(() => {});
-  await browserThree?.close().catch(() => {});
+  await scenarioBrowser?.close().catch(() => {});
   await browserFar?.close().catch(() => {});
   admin.close();
   await server.stop();
