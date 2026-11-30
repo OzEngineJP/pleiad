@@ -1,5 +1,8 @@
 // 会話の一覧を差分で受けて組み立てる（core/session-list-delta.mjs の受け手。ADR 0179）。DOM を触らない。
 // 受けた行は手元の写し（base）に持ち、画面には行ごとの浅い写しを渡す（画面は行を直に書き換える。sidebarChange）。
+
+export const REFRESH_REPLY_TIMEOUT_MS = 60_000;
+
 function applyPatch(rows, { rows: changes = [], removed = [], existingOnly = false, insertOnly = false }) {
   const byId = new Map(changes.map(row => [row.id, row]));
   const deleted = new Set(removed);
@@ -20,6 +23,113 @@ function applyPatch(rows, { rows: changes = [], removed = [], existingOnly = fal
     changed = true;
   }
   return changed ? next : rows;
+}
+
+/** Synchronize the positional list and deliver independent snapshots to their owners. */
+export function createSessionListRefresh({
+  actions, publishRows, publishStatuses, publishPrefs, publishBackends, publishRunning,
+  hasBackends, beforeSnapshot = () => undefined, timeoutMs = REFRESH_REPLY_TIMEOUT_MS,
+}) {
+  const list = createSessionListSync();
+  const wait = { timeoutMs };
+  let active = null;
+  let queued = null;
+  let scheduled = null;
+  let generation = 0;
+  let disposed = false;
+  let onNextList = null;
+
+  async function listSessions(current) {
+    const ask = async () => {
+      const reply = await actions.listSessions(list.args(), wait);
+      return current() ? list.apply(reply) : [];
+    };
+    try { return await ask(); }
+    catch (error) {
+      if (!error.listSync || !current()) throw error;
+      return ask();
+    }
+  }
+
+  function startRefresh() {
+    const version = ++generation;
+    const current = () => !disposed && generation === version;
+    const snapshot = list.beginSnapshot();
+    const context = beforeSnapshot();
+    const deliver = async (read, fallback, publish) => {
+      const value = await read(wait).catch(() => fallback);
+      if (current()) await publish(value, current);
+    };
+    const rows = listSessions(current).then(result => {
+      if (!current()) return;
+      const sessions = snapshot.finish(result);
+      publishRows(sessions, context);
+      const open = onNextList;
+      onNextList = null;
+      open?.(sessions);
+    }).finally(snapshot.cancel);
+
+    const listed = rows.catch(() => {}).finally(() => {
+      if (active === run) active = null;
+    });
+    const auxiliary = [
+      deliver(actions.listStatuses, [], publishStatuses),
+      deliver(actions.loadPrefs, {}, publishPrefs),
+      hasBackends() ? null : deliver(actions.listBackends, [], publishBackends),
+      deliver(actions.loadRunning, null, async value => {
+        await listed;
+        if (current() && value) publishRunning(value);
+      }),
+    ];
+    const run = Object.assign(Promise.all([listed, rows, ...auxiliary]).then(() => {}), { listed });
+    active = run;
+    return run;
+  }
+
+  function refresh({ sharePending = false, listedOnly = false } = {}) {
+    if (disposed) return Promise.resolve();
+    let run = active;
+    if (queued && !sharePending) run = queued;
+    else if (!run) run = startRefresh();
+    else if (!sharePending) {
+      const next = run.listed.then(() => {
+        queued = null;
+        return disposed ? null : active ?? startRefresh();
+      });
+      run = queued = Object.assign(next.then(pass => pass), {
+        listed: next.then(pass => pass?.listed).catch(() => {}),
+      });
+    }
+    if (!listedOnly) return run;
+    run.catch(() => {});
+    return run.listed;
+  }
+
+  return {
+    refresh,
+    patch: list.patch,
+    onNextList(fn) { onNextList = fn; },
+    scheduleRefresh() {
+      if (disposed) return Promise.resolve();
+      if (scheduled) return scheduled.promise;
+      const { promise, resolve, reject } = Promise.withResolvers();
+      const timer = setTimeout(() => {
+        scheduled = null;
+        refresh().then(resolve, reject);
+      }, 400);
+      scheduled = { timer, promise, resolve };
+      return scheduled.promise;
+    },
+    dispose() {
+      disposed = true;
+      onNextList = null;
+      if (scheduled) {
+        clearTimeout(scheduled.timer);
+        scheduled.resolve();
+        scheduled = null;
+      }
+    },
+  };
 }
 
 export function createSessionListSync() {

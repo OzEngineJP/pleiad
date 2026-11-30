@@ -1,5 +1,12 @@
 export function createSidebarActions(request) {
   return {
+    listSessions: (args, wait) => request('listSessions', args, { ...wait, bulk: true }),
+    listStatuses: wait => request('listStatuses', {}, wait),
+    loadPrefs: wait => request('prefs', {}, wait),
+    listBackends: wait => request('backends', {}, wait),
+    loadRunning: wait => request('running', {}, wait),
+    setStatus: args => request('setStatus', args),
+    setGrouped: args => request('setGrouped', args),
     search: args => request('invoke', { op: 'sessions.search', args }),
     setIcon: (status, icon) => request('setStatusIcon', { status, icon }),
     deleteSession: (sessionId, command) => request(command, { sessionId }),
