@@ -69,6 +69,6 @@ export default function (t) {
     && /text, \.\.\.\(attachments\?\.length \? \{ attachments \} : \{\}\)/.test(thread) && !/attach(Start|Chunk|Finish)/.test(feed + thread));
   t.ok('書きかけは持ち主（チャンネル・スレッド）ごと。開くと切り替わり、閉じると残して空に戻す', /setDraftKey\(feedDraftKey\(view\.id\)\)/.test(feed) && /setDraftKey\(threadDraftKey\(channelId, threadId\)\)/.test(thread) && /composer\.setDraftKey\(null\)/.test(thread));
   t.ok('流れもスレッドも、板にファイルを落とせる（落とした先がその入力欄）', /composer\.bindDropZone\(root\)/.test(feed) && /composer\.bindDropZone\(root\)/.test(thread));
-  t.ok('client.mjs: host に whenOnline・openImage を渡す。Chats の受け口は Channels の画面に落としたファイルを取らない', /whenOnline,/.test(client) && /openImage: \(src, caption, path, origin\) => openLightbox/.test(client) && /closest\?\.\("#channelsView"\)/.test(client));
+  t.ok('Channels と添付の配線: host に whenOnline・openImage を渡す。Chats の受け口は Channels の画面に落としたファイルを取らない', /whenOnline,/.test(client) && /openImage: \(src, caption, path, origin\) => openLightbox/.test(client) && /closest\?\.\("#channelsView"\)/.test(read('web/composer/chat-attachments.mjs')));
   t.ok('置き場の分け先はチャンネル（uploads/<チャンネルの id>/）。会話の id は使わない', /const bucketOf = \(u\) => \(bucket \? u\.bucket : u\.owner\)/.test(att) && /sessionId: bucketOf\(u\)/.test(att) && /bucket: \(\) => S\.id/.test(feed) && /bucket: \(\) => S\.channelId/.test(thread));
 }

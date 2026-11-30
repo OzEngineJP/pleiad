@@ -54,7 +54,8 @@ async page => {
   await later.click({ timeout: 6000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && document.getElementById('channelsView'));
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
-  const show = (id, threadId) => page.evaluate(([i, t]) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: i, ...(t ? { threadId: t } : {}) } })), [id, threadId]);
+  const route = (id, threadId) => '#pleiad/channels/channel/' + [id, threadId].filter(Boolean).map(encodeURIComponent).join('/');
+  const show = (id, threadId) => page.evaluate(hash => { location.hash = hash; }, route(id, threadId));
   const makeImage = (name, color) => page.evaluate(async ([n, c]) => {
     const cv = document.createElement('canvas'); cv.width = 160; cv.height = 100;
     const g = cv.getContext('2d'); g.fillStyle = c; g.fillRect(0, 0, 160, 100); g.fillStyle = '#fff'; g.font = '20px sans-serif'; g.fillText(n, 10, 55);
@@ -66,10 +67,11 @@ async page => {
     await page.evaluate((s) => document.querySelector(s).dispatchEvent(new ClipboardEvent('paste', { clipboardData: window.__dt, bubbles: true, cancelable: true })), sel);
   };
 
+  await rpc('settings.set', { key: 'botEnabled', value: true });
   const suffix = String(Date.now()).slice(-5);
   const ch = await rpc('channels.create', { name: 'attach' + suffix, purpose: '添付の確認' });
   const ch2 = await rpc('channels.create', { name: 'other' + suffix });
-  await show(ch.id);
+  await page.goto(URL + route(ch.id));
   await page.locator('#chFeed').waitFor();
   await page.waitForFunction(() => !document.querySelector('#chFeed .ch-loading'));
   const input = page.locator('#chFeedComposerInput');
@@ -146,7 +148,7 @@ async page => {
   check((await page.evaluate(() => document.getElementById('chFeedComposerInput').value)).includes('下書きのテキスト') && await page.locator('#chFeedComposer .md-b.md-att img').count() === 1, 'the draft survives a reload');
 
   // ---- スレッドの入力欄も同じ
-  await page.evaluate(([c, t]) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: c, threadId: t } })), [ch.id, first.id]);
+  await show(ch.id, first.id);
   await page.locator('#thPrompt').waitFor();
   await page.waitForFunction(() => document.querySelector('#chThread .th-log .post'));
   await page.locator('#thPrompt').click();

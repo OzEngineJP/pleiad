@@ -1,0 +1,298 @@
+import { fixable, paintSendFailure } from '../send-fail.mjs';
+import { el, randomId } from '../dom.mjs';
+import { t, lang as uiLang } from '../i18n.mjs';
+import { createSender } from './sender.mjs';
+import { attachmentLine } from '../timeline.mjs';
+
+export function createChatDelivery(ports) {
+  let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
+
+  const sendFailures = new Set();
+
+  function paintFixableFailure(status, item) {
+    const sid = ports.current;
+    const bid = item.args?.backend ?? ports.sessions.find((s) => s.id === sid)?.backend ?? ports.backendId;
+    const b = ports.backends.find((x) => x.id === bid);
+    if (!b || window.plyRemote) return false;
+    if (!fixable(ports.usableNow().levels.get(b.id))) return false;
+    const entry = { status, bid: b.id };
+    const act = (action) => ports.conversationRequests.messageAction(sid, item.id, action).catch((e) => ports.composerError(e.message));
+    entry.paint = () => {
+      const level = ports.usableNow().levels.get(entry.bid);
+      paintSendFailure(status, { agent: ports.rowAgent(b), st: ports.auth.get(b.id), kit: ports.agentRows, level, on: { resend: () => act('retry'), cancel: () => act('cancel') } });
+    };
+    entry.paint();
+    status.classList.add('outbox-fix');
+    sendFailures.add(entry);
+    return true;
+  }
+
+  function repaintSendFailures() {
+    for (const e of [...sendFailures]) { if (!e.status.isConnected) sendFailures.delete(e); else e.paint(); }
+  }
+
+  // 送れなかった時点で画面の状態が古く「使える」のままだったとき: 状態を読み直して、原因が分かれば行に出す（発言ごとに 1 回）
+  const failureChecked = new Set();
+
+  function recheckFailure(status, item) {
+    if (failureChecked.has(item.id)) return;
+    failureChecked.add(item.id);
+    ports.refreshAuth().then(() => { if (status.isConnected && status.classList.contains('outbox-status-failed')) paintFixableFailure(status, item); }).catch(() => {});
+  }
+
+  function markFailedMessage(row, item) {
+    const status = row.querySelector('.outbox-status');
+    // コネクターで止まった発言（ADR 0340 段 3）。描いた行は送信待ちの読み直しのたびに描き直さない（ログインを待っている間の姿を保つ）
+    if (item.connectorsError) {
+      if (status.dataset.connectors === item.id && status.isConnected) return;
+      ports.mainView.clearDeliveryTimer(row);
+      delete row.dataset.deliveryPending;
+      delete row.dataset.deliverySending;
+      status.classList.remove('outbox-status-mark');
+      status.classList.add('outbox-status-failed');
+      status.dataset.connectors = item.id;
+      ports.connectorsFailure(status, { sessionId: ports.current, messageId: item.id, ce: item.connectorsError, layout: 'outbox' });
+      return;
+    }
+    if (status.dataset.connectors) { delete status.dataset.connectors; status.classList.remove('outbox-fix', 'conn-fail'); }
+    ports.mainView.clearDeliveryTimer(row);
+    delete row.dataset.deliveryPending;
+    delete row.dataset.deliverySending;
+    status.classList.remove('outbox-status-mark');
+    status.classList.add('outbox-status-failed');
+    const reason = item.error ? ` · ${item.error}` : '';
+    status.replaceChildren(el('b', null, t('chat.delivery.failed')), document.createTextNode(reason));
+    if (paintFixableFailure(status, item)) return;
+    recheckFailure(status, item);
+    for (const [action, label] of [['retry', t('outbox.retry')], ['cancel', t('outbox.cancel')]]) {
+      const button = el('button', 'btn', label);
+      button.type = 'button';
+      button.onclick = async () => {
+        button.disabled = true;
+        try { await ports.conversationRequests.messageAction(ports.current, item.id, action); }
+        catch (e) { status.childNodes[1].textContent = ` · ${e.message}`; }
+        finally { button.disabled = false; }
+      };
+      status.append(button);
+    }
+  }
+
+  function hasFailedOutbox() {
+    return (outboxes.get(ports.current) ?? []).some(m => m.status === 'failed');
+  }
+
+  function syncOutboxRows(messages) { ports.mainView.syncOutboxRows(messages); }
+
+  function receiveOutbox(ev) {
+    delivery.receiveOutbox(ev.sessionId, ev.messages);
+    if (ports.current === ev.sessionId) ports.noAgent?.sync();
+    if (ports.workComposer?.childId === ev.sessionId) ports.workComposer.paintOutbox();
+  }
+
+  function clearSentDraft(id, text, attachments, revision) {
+    const key = id ?? '';   // 新しい会話の欄（id が null）の下書きのキーは ''
+    const draft = ports.current === id ? { text: ports.$('prompt').value, attached: ports.attached } : ports.drafts.get(key);
+    if (revision !== undefined) {
+      if (ports.current === id) {
+        if (ports.draftRevision !== revision) return;
+        const saved = ports.drafts.get(key);
+        if (saved && (saved.text !== draft.text || JSON.stringify(saved.attached) !== JSON.stringify(draft.attached))) return;
+      } else if (draft?.revision !== revision) return;
+    } else {
+      const paths = (list) => JSON.stringify(list.map(a => a.path).sort());
+      if (draft?.text !== text || paths(draft.attached ?? []) !== paths(attachments)) return;
+    }
+    const cleared = randomId();
+    const sent = ports.noteSent(id, draft?.text ?? text);
+    if (ports.current === id) {
+      ports.$('prompt').value = ''; ports.attached = []; ports.renderAttached(); ports.$('slashHint').textContent = ''; ports.slashSkills.close(); ports.fitPrompt();
+      ports.draftRevision = cleared;
+      ports.chatRecall.sent(sent);
+    }
+    ports.dropSuggestion(id);
+    ports.persistDraft(key, { text: '', attached: [], revision: cleared, dirty: true }).catch(() => {});
+  }
+
+  function acceptChatMessage(request) {
+    return conversationWrites.accept(request);
+  }
+
+  async function acceptMainMessage(request) {
+    // メインの履歴を読み直している間も、子の入力欄は子の表示状態に従う。
+    if (request.sessionId === ports.freshSessionId) await ports.creatingSession;
+    if (request.sessionId === ports.loadingSession) throw new Error(t('chat.composer.historyNotLoaded'));
+    return acceptChatMessage(request);
+  }
+
+  function captureSendSettings() {
+    const { session, draft, backend, account, endpoint } = ports.composerSelection();
+    // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
+    if (ports.current && !session) return undefined;
+    const prefs = (ports.prefs.backends ? ports.prefs.backends[backend] : ports.prefs) ?? {};
+    const vocab = ports.peekVocab(backend, endpoint ? '' : account, ports.vocabCwd(session, draft));
+    const mode = draft?.mode ?? (draft?.reset ? undefined : session?.nextSettings?.mode)
+      ?? (session?.backend === backend ? session.mode : prefs.mode);
+    return {
+      backend,
+      account: account ?? '',
+      endpoint: endpoint ?? '',
+      cwd: (draft?.cwd ?? session?.nextSettings?.cwd ?? session?.cwd ?? ports.cwd).trim(),
+      model: draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model ?? (session ? '' : ports.model ?? prefs.model ?? '')),
+      effort: draft?.effort ?? (draft?.reset ? '' : session?.nextSettings?.effort ?? session?.effort ?? (session ? '' : ports.effort ?? prefs.effort ?? '')),
+      mode: mode ?? (vocab ? ports.selectedMode(session, backend, vocab.modes, draft) : ''),
+      worktreePending: session ? Boolean(session.worktreePending) : null,
+    };
+  }
+
+  /**
+   * 入力欄から送る。押した瞬間に入力欄を空にし、会話の中に吹き出し（下に「送信中」）を出す。渡れば行になり、
+   * 応答が無い・送れなかったときは、同じ吹き出しの下に［再送する］［取り消す］が残る（retry: 吹き出しの［再送する］）
+   */
+  async function submit({ at = ports.schedules.armed(ports.current), retry = false } = {}) {
+    if (!retry) {
+      if (ports.chatEdit.active) return ports.chatEdit.send();
+      if (ports.shellComposer.active) return ports.runShellFromComposer();
+      if (ports.shellComposer.blocked) return ports.shellComposer.flash();
+      if (ports.composerWait.held) { ports.composerWait.point(); return; }
+      const upBlock = ports.uploadBlockReason();
+      if (upBlock) { ports.notify(upBlock); ports.flashAttachEntry(); return; }
+    }
+    const target = ports.current;
+    if (ports.submittingMessages.has(target) || ports.busy ||
+        (ports.loadingSession && ports.loadingSession !== ports.freshSessionId) || (!retry && (ports.composerWait.blocksSend() || ports.retiredHere()))) return;
+    const key = receipts.has(target ?? '') || receipts.get('')?.sessionId !== target ? target ?? '' : '';
+    const pending = receipts.get(key);
+    if (target && receipts.get('')?.sessionId === target && ports.submittingMessages.has(null)) return;
+    const text = retry ? '' : ports.$('prompt').value;
+    const ordered = retry ? [] : ports.orderedAttachments();
+    if (!pending && !text.trim() && !ordered.length) return;
+    if (retry && !pending) return;
+    if (!retry) ports.saveDraft().catch(() => {});
+    // 送りかけの発言（応答が無かった・送れなかった）が残っている間は、次の発言を送らない。その吹き出しの［再送する］か［取り消す］で片付ける
+    if (!retry && pending) {
+      if (text.trim() || ordered.length) { ports.paintOutbox(); ports.notify(t('chat.send.unknownPrevious')); }
+      return;
+    }
+    ports.completionNotifications.requestPermission();
+    ports.slashSkills.close();
+    const revision = ports.draftRevision;
+    const settings = pending ? pending.settings : captureSendSettings();
+    const input = pending ? null : { text, ordered, at, agentLang: ports.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
+      inDoc: ports.composerEditor.attachmentKeys(), attachedKey: ports.attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
+    const compact = !pending && text.trim() === '/compact' && !ordered.length;
+    if (compact && !ports.canCompactHere()) {
+      ports.sys(t('compaction.agentManaged', { agent: ports.labelOf(ports.selectedBackend()) }));
+      return;
+    }
+    const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
+    if (captured && !pending && !target && ports.draft.creationRequest) captured.creationRequest = ports.draft.creationRequest;
+    if (captured && !pending && ordered.length) ports.provisionalByMessage.set(captured.messageId, ordered.map(ports.provisionalPresent));
+    // 押した瞬間に入力欄を空にする。送れなかった発言は入力欄へ戻さず、会話の中の吹き出しに残る（［再送する］は同じ発言を送り直す）
+    if (captured && !retry) clearSentDraft(target, undefined, [], revision);
+    const acceptStart = performance.now();
+    let sessionId = target;
+    const resolveSession = async () => {
+      let id;
+      if (pending?.creationRequest && !ports.creatingSession) {
+        const result = await conversationWrites.create(pending.creationRequest);
+        id = result.sessionId;
+        if (result.session && ports.applySessionListDelta({ rows: [result.session], insertOnly: true })) ports.renderSessions();
+        const blank = ports.drafts.get('');
+        if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
+          const { creationRequest: _, ...value } = blank;
+          if (value.text || value.attached?.length) ports.persistDraft(id, value).catch(() => {});
+          ports.dropBlankDraft();
+        }
+      } else {
+        id = await (ports.creatingSession ?? ports.startNew());
+      }
+      if (captured?.settings?.worktreePending === null) {
+        // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
+        const row = ports.sessions.find(s => s.id === id);
+        captured.settings.worktreePending = Boolean(row?.worktreePending && row.cwd === captured.settings.cwd);
+      }
+      waitInfo.newSessionMs = Math.round(performance.now() - acceptStart);
+      // 会話を作ると画面が開き直る（吹き出しが消える）。受け取りが会話の id を持った後に、吹き出しを置き直す
+      setTimeout(ports.paintOutbox, 0);
+      return id;
+    };
+    const waitInfo = { phase: 'send', hasNewSession: !target, hadWorktree: Boolean(settings?.worktreePending) };
+    ports.submittingMessages.add(target);
+    if (captured) unsentLocal.delete(captured.messageId);
+    ports.syncRunState();
+    let outcome = 'error';
+    try {
+      if (captured) {
+        // 受け取りは同期で置かれる。応答を待たずに、会話の中へ「送信中」の吹き出しを出す
+        const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession));
+        ports.paintOutbox();
+        const receipt = await sending;
+        sessionId = receipt.sessionId;
+        // 新しい会話の最初の発言も、↑ の並びと入力欄の呼び出しに足す（会話があるときは押した瞬間に足した）
+        if (!target && !retry && text.trim()) {
+          const sent = ports.noteSent(sessionId, text);
+          if (ports.current === sessionId) ports.chatRecall.sent(sent);
+        }
+      } else {
+        sessionId ??= await resolveSession();
+        if (!sessionId) return;
+        if (compact) {
+          await ports.historyActions.compact(sessionId);
+          clearSentDraft(sessionId, text, [], revision);
+        } else {
+          await chatSender.send({ ...input, sessionId });
+        }
+      }
+      if (ports.current === sessionId) ports.$('settingsError').textContent = '';
+      outcome = 'sent';
+    } catch (e) {
+      const here = ports.current === target || sessionId && ports.current === sessionId;
+      if (captured) {
+        // 受け取りが残っているなら、吹き出しの下に出す（応答が無かった・線が切れた = 結果不明、それ以外 = 送れなかった）。
+        // 受け取りがもう無いのは、サーバーの送信待ちが引き取った（応答だけ失われた）とき。以後の姿はサーバーが決める
+        if ([...receipts.values()].some((r) => r.messageId === captured.messageId)) {
+          unsentLocal.set(captured.messageId, { kind: e.noReply || e.disconnected ? 'unknown' : 'failed', error: e.message });
+          if (!here) ports.notify(`${t('chat.delivery.failed')} · ${e.message}`);
+        }
+      } else {
+        const message = at ? t('schedule.scheduleFailed', { error: e.message }) : t('chat.send.failed', { error: e.message });
+        if (here) ports.$('settingsError').textContent = message;
+        else ports.notify(message);
+      }
+    } finally {
+      waitInfo.sendMs = Math.round(performance.now() - acceptStart) - (waitInfo.newSessionMs ?? 0);
+      ports.slowClient.recordSubmitWait({ sessionId: sessionId ?? undefined, ms: performance.now() - acceptStart, outcome, wait: waitInfo });
+      ports.submittingMessages.delete(target);
+      ports.paintOutbox();
+      ports.syncRunState();
+    }
+  }
+
+  function initDelivery() {
+    delivery = ports.createConversationDelivery({
+      storage: ports.readStorage, commands: ports.conversationRequests, generation: () => ports.transport.generation,
+      settleSend: id => conversationWrites.settleSend(id),
+      changed(id, messages) {
+        if (ports.current === id) syncOutboxRows(messages);
+        if (ports.modalChild?.id === id) ports.modalChild.view.syncOutboxRows(messages);
+      },
+    });
+    ({ outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt,
+      getReceipt: receiptFor, sending: sendingIds, local: unsentLocal } = delivery);
+    conversationWrites = ports.createConversationWrites(ports.transport, { outboxes,
+      onAccepted: (id, messages) => { if (ports.current === id) syncOutboxRows(messages); } });
+    return { outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites };
+  }
+
+  function initSender() {
+    // 子の会話のモーダルの入力欄も同じ配送の核を使う。
+    chatSender = createSender({
+      t, accept: acceptMainMessage, limitOp: ports.limitOp, randomId, receipts, saveReceipts,
+      scheduled: (sessionId) => { ports.schedules.disarm(sessionId); ports.paintArmed(); },
+      clearSent: clearSentDraft,
+      say: (text) => { ports.$('settingsError').textContent = text; },
+    });
+  }
+
+  return { repaintSendFailures, markFailedMessage, hasFailedOutbox, syncOutboxRows, receiveOutbox, acceptChatMessage, captureSendSettings, submit, initDelivery, initSender };
+}

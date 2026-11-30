@@ -108,13 +108,16 @@ export default async function (t) {
 
   // ---- 画面の配線
   const client = read('web/client.mjs');
-  t.ok('画面は promptSuggestion を会話ごとに覚え、開いている会話なら出す', client.includes("ev.type === 'promptSuggestion'") && client.includes('suggestions.set(ev.sessionId, ev.text)'));
+  const composer = read('web/composer/main-composer.mjs');
+  const delivery = read('web/composer/chat-delivery.mjs');
+  const shell = read('web/composer/chat-shell.mjs');
+  t.ok('画面は promptSuggestion を会話ごとに覚え、開いている会話なら出す', client.includes("ev.type === 'promptSuggestion'") && composer.includes('suggestions.set(ev.sessionId, ev.text)'));
   t.ok('送ったら候補を捨て、↑ の並びは読み直さず送った文を足す（読み直しは送信の準備と取り合う）',
-    /const sent = noteSent\(id, draft\?\.text \?\? text\);\s*if \(state\.current === id\) \{[^}]*chatRecall\.sent\(sent\);\s*\}\s*dropSuggestion\(id\);/.test(client)
-    && client.includes('chatRecall.sent(noteSent(sessionId, command, true));') && (client.match(/chatRecall\.reset\(\)/g) ?? []).length === 1);
-  t.ok('候補の Tab と ↑ の呼び出しは、`!`・「/」の候補の後にキーを取る', client.includes('(e) => slashSkills.keydown(e), (e) => chatSuggestion.keydown(e), (e) => chatRecall.keydown(e)'));
-  t.ok('Esc で消した候補は、会話ごとの候補からも捨てる（次の返答まで出さない）', client.includes('dismiss: () => suggestions.delete(state.current)'));
-  t.ok('タッチの履歴のボタンは、候補のボタンが出ている間は譲り、候補の出し入れのたびに決め直す', client.includes('covered: () => chatSuggestion.visible') && client.includes('painted: () => chatRecall.refresh()'));
+    /const sent = ports\.noteSent\(id, draft\?\.text \?\? text\);\s*if \(ports\.current === id\) \{[^}]*chatRecall\.sent\(sent\);\s*\}\s*ports\.dropSuggestion\(id\);/.test(delivery)
+    && shell.includes('chatRecall.sent(ports.noteSent(sessionId, command, true));') && (client.match(/chatRecall\.reset\(\)/g) ?? []).length === 1);
+  t.ok('候補の Tab と ↑ の呼び出しは、`!`・「/」の候補の後にキーを取る', composer.includes('(e) => ports.slashSkills.keydown(e), (e) => chatSuggestion.keydown(e), (e) => chatRecall.keydown(e)'));
+  t.ok('Esc で消した候補は、会話ごとの候補からも捨てる（次の返答まで出さない）', composer.includes('dismiss: () => suggestions.delete(ports.current)'));
+  t.ok('タッチの履歴のボタンは、候補のボタンが出ている間は譲り、候補の出し入れのたびに決め直す', composer.includes('covered: () => chatSuggestion.visible') && composer.includes('painted: () => chatRecall.refresh()'));
   const select = client.slice(client.indexOf('async function select('), client.indexOf('const openFromSearch'));
   t.ok('会話を替える前に、呼び出し中なら下書きへ戻してから保存する',
     /chatRecall\.release\(\);[\s\S]*?if \(!fresh\) saveDraft\(\)[\s\S]*?state\.current = id;/.test(select));

@@ -84,8 +84,9 @@ ${cutFunction(source, 'receiveNextSettings')}
     current: 's1', sessions: [], runningIds: new Set(), submitting: false, work: { turns: [] },
     models: {}, modes: {},
   };
+  const sessionListSync = createSessionListSync();
   const context = vm.createContext({
-    state, seen, syncs, nextSettingsFields, sessionList: createSessionListSync(), scheduleSessionPaint: () => {},
+    state, seen, syncs, nextSettingsFields, sessionList: sessionListSync, sessionListSync, scheduleSessionPaint: () => {},
     $: (id) => nodes.get(id),
     t: (key) => key,
     el: (tag, cls, value) => {

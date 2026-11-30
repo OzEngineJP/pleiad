@@ -422,8 +422,8 @@ export default async function (t) {
 
   // ---- 差し込み口は 1 か所ずつ（入力欄・頭を作り直す別の作業が付け替えやすい）
   {
-    const client = read('web/client.mjs'), thread = read('web/channels/thread.mjs'), index = read('web/voice/index.mjs');
-    t.ok('配線: Chats の差し込み口は client.mjs の voiceUi.mount 1 か所', (client.match(/voiceUi\.mount\(/g) ?? []).length === 1 && /id: 'chat'/.test(client));
+    const client = read('web/client.mjs'), voice = read('web/composer/chat-voice.mjs'), thread = read('web/channels/thread.mjs'), index = read('web/voice/index.mjs');
+    t.ok('配線: Chats の差し込み口は chat-voice.mjs の voiceUi.mount 1 か所', (voice.match(/voiceUi\.mount\(/g) ?? []).length === 1 && /id: 'chat'/.test(voice));
     t.ok('配線: スレッドの差し込み口は thread.mjs の host.voice?.mount 1 か所', (thread.match(/host\.voice\?\.mount\(/g) ?? []).length === 1 && /id: 'thread'/.test(thread));
     t.ok('配線: 入力欄（ch-composer.mjs）と見出し（thread-head.mjs）は通話を知らない。差し込む側（thread.mjs）が外から DOM を足す', !/voice/i.test(read('web/channels/ch-composer.mjs')) && !/voice/i.test(read('web/channels/thread-head.mjs')));
     const contract = ['id', 'header', 'headerBefore', 'composer', 'main', 'log', 'overlay', 'replyScope', 'tail', 'target', 'send', 'follow'];
