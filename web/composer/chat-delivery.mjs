@@ -113,10 +113,15 @@ export function createChatDelivery(ports) {
     ports.persistDraft(key, { text: '', attached: [], revision: cleared, dirty: true }).catch(() => {});
   }
 
-  async function acceptChatMessage(request) {
+  function acceptChatMessage(request) {
+    return conversationWrites.accept(request);
+  }
+
+  async function acceptMainMessage(request) {
+    // メインの履歴を読み直している間も、子の入力欄は子の表示状態に従う。
     if (request.sessionId === ports.freshSessionId) await ports.creatingSession;
     if (request.sessionId === ports.loadingSession) throw new Error(t('chat.composer.historyNotLoaded'));
-    await conversationWrites.accept(request);
+    return acceptChatMessage(request);
   }
 
   function captureSendSettings() {
@@ -282,7 +287,7 @@ export function createChatDelivery(ports) {
   function initSender() {
     // 子の会話のモーダルの入力欄も同じ配送の核を使う。
     chatSender = createSender({
-      t, accept: acceptChatMessage, limitOp: ports.limitOp, randomId, receipts, saveReceipts,
+      t, accept: acceptMainMessage, limitOp: ports.limitOp, randomId, receipts, saveReceipts,
       scheduled: (sessionId) => { ports.schedules.disarm(sessionId); ports.paintArmed(); },
       clearSent: clearSentDraft,
       say: (text) => { ports.$('settingsError').textContent = text; },
