@@ -477,6 +477,9 @@ function structureOf(src) {
  */
 export function renderAssistantMarkdown(src, savedReferences) { return renderMarkdown(withoutVisualizeReferences(src, savedReferences)); }
 
+/** Mount output from this module until the shared React Markdown surface is available. */
+export function mountRenderedMarkdown(node, html) { node.innerHTML = html; }
+
 export function renderMarkdown(src) {
   const st = structureOf(src);
   return st ? st.root.children.map(topHtml).join("") : "";
@@ -508,7 +511,7 @@ const HEIGHTS = [["small", 240], ["medium", 440], ["large", 760]];
 const kindLabel = (kind) => (kind === "html" ? "HTML" : t(`timeline.present.kind.${kind}`));
 
 /** モデル生成 HTML に CSP を差し込む。head があればその直後、無ければ先頭に置く */
-function withCsp(html) {
+export function withCsp(html) {
   const meta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">`;
   const s = String(html ?? "");
   if (/<head[^>]*>/i.test(s)) return s.replace(/<head[^>]*>/i, (m) => m + meta);

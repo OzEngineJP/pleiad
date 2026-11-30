@@ -21,18 +21,26 @@ const OPEN = '\u0001', CLOSE = '\u0002';
 const mark = (text, logo = '') => `${OPEN}${logo}\u0003${text}${CLOSE}`;
 
 /** 印つきの文を、値（太字・エージェントはロゴつき）と地の文の要素に分ける */
-function richNodes(text) {
+export function settingsTraceParts(change) {
   const out = [];
-  for (const part of text.split(new RegExp(`(${OPEN}[^${CLOSE}]*${CLOSE})`))) {
+  for (const part of traceTemplate(change).split(new RegExp(`(${OPEN}[^${CLOSE}]*${CLOSE})`))) {
     if (!part) continue;
-    if (!part.startsWith(OPEN)) { out.push(document.createTextNode(part)); continue; }
+    if (!part.startsWith(OPEN)) { out.push(part); continue; }
     const [logo, value] = part.slice(1, -1).split('\u0003');
+    out.push({ logo, value });
+  }
+  return out;
+}
+
+function richNodes(change) {
+  return settingsTraceParts(change).map(part => {
+    if (typeof part === 'string') return document.createTextNode(part);
+    const { logo, value } = part;
     const b = el('b', 'st-v');
     if (logo && labels.logo) b.append(labels.logo(logo));
     b.append(document.createTextNode(value));
-    out.push(b);
-  }
-  return out;
+    return b;
+  });
 }
 
 /** 行の文（印つき）。エージェントの切り替えがあればそれだけを言う（モデル・承認モードは切り替え先の設定になる。開いた中身の「変わる」） */
@@ -63,7 +71,7 @@ export function renderSettingsChangeLine(ev) {
   const change = ev?.settingsChange ?? {};
   const agent = (change.changes ?? []).find((c) => c?.field === 'backend');
   const text = el('span', 'st-line-t');
-  text.append(...richNodes(traceTemplate(change)));
+  text.append(...richNodes(change));
   const time = el('span', 'st-line-time', toolTimeShort(localTime(ev?.at)));
   if (!agent) {
     const row = el('div', 'st-line');
@@ -75,13 +83,17 @@ export function renderSettingsChangeLine(ev) {
   const summary = el('summary', 'st-line-sum');
   const chev = el('span', 'st-line-chev'); chev.setAttribute('aria-hidden', 'true'); chev.append(chevron());
   summary.append(chev, text, time);
-  const from = valueText('backend', agent.from), to = valueText('backend', agent.to);
   const list = el('dl', 'st-line-dl');
-  for (const [k, v] of [
+  for (const [k, v] of settingsTraceHandoff(agent)) list.append(el('dt', '', k), el('dd', '', v));
+  box.append(summary, list);
+  return box;
+}
+
+export function settingsTraceHandoff(agent) {
+  const from = valueText('backend', agent.from), to = valueText('backend', agent.to);
+  return /** @type {[string, string][]} */ ([
     [t('chat.next.handoff.keep'), t('chat.next.handoff.keepValue')],
     [t('chat.next.handoff.drop'), t('chat.next.handoff.dropValue', { from, to })],
     [t('chat.next.handoff.change'), t('chat.next.handoff.changeValue', { to })],
-  ]) list.append(el('dt', '', k), el('dd', '', v));
-  box.append(summary, list);
-  return box;
+  ]);
 }
