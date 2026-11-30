@@ -10,7 +10,15 @@ type Labels = {
   prompt: string; promptPlaceholder: string; mode: string; timeout: string;
 };
 
-export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: boolean, clockPath: string, closePath: string, onClose: () => void) {
+type Actions = {
+  dismiss: () => void;
+  cancel: () => void;
+  save: () => void;
+  tryRun: () => void;
+  remove: () => void;
+};
+
+export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: boolean, clockPath: string, closePath: string, actions: Actions) {
   const root = createRoot(document.createDocumentFragment());
   let form: HTMLFormElement | null = null;
   const fields = [
@@ -25,12 +33,13 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
     ['timeout', labels.timeout],
   ] as const;
   flushSync(() => root.render(
-    <Dialog label={labels.title} className="routine-sheet" dismissOutside={false} onClose={onClose}>
-      <form className="rs-form" noValidate method="dialog" ref={node => { form = node; }}>
+    <Dialog label={labels.title} className="routine-sheet" dismissOutside={false} onClose={actions.dismiss}>
+      <form className="rs-form" noValidate method="dialog" ref={node => { form = node; }}
+        onSubmit={event => { event.preventDefault(); actions.save(); }}>
         <h3 id="rsTitle" className="rs-title">
           <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={clockPath} /></svg>
           {labels.title}<span className="rs-sp" />
-          <Button className="btn btn-icon rs-x" title={labels.cancel} aria-label={labels.cancel}>
+          <Button className="btn btn-icon rs-x" title={labels.cancel} aria-label={labels.cancel} onClick={actions.cancel}>
             <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={closePath} /></svg>
           </Button>
         </h3>
@@ -44,10 +53,10 @@ export function openRoutineDialog(createRoot: MountRoot, labels: Labels, isNew: 
           <p className="rs-err" role="alert" hidden />
         </div>
         <div className="sheet-foot">
-          <Button className="btn btn-quiet rs-delete" id="rsDelete" hidden={isNew} />
+          <Button className="btn btn-quiet rs-delete" id="rsDelete" hidden={isNew} onClick={actions.remove} />
           <span className="res" id="rsTry" role="status" />
-          <Button className="btn btn-quiet" id="rsTryBtn">{labels.tryRun}</Button>
-          <Button className="btn" id="rsCancel">{labels.cancel}</Button>
+          <Button className="btn btn-quiet" id="rsTryBtn" onClick={actions.tryRun}>{labels.tryRun}</Button>
+          <Button className="btn" id="rsCancel" onClick={actions.cancel}>{labels.cancel}</Button>
           <Button className="btn btn-primary" type="submit" id="rsSave">{labels.save}</Button>
         </div>
       </form>

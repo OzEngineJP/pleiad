@@ -3,7 +3,7 @@
 // 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・［試しに動かす］［取り消す］［作る］。
 // 操作はすべて routines.* を host.invoke で呼ぶ（新しい WS コマンドは足さない）。一覧は routine-store.mjs。出来事 routinesChanged で脇・見出し・bot のページが更新される。
 //
-// 開く入口: document の channels:routine（detail: { routineId } で編集 / { channelId?, botId? } で新規）。入口の部品は routine-entry.mjs。
+// 開く入口は host.openRoutine。detail: { routineId } で編集 / { channelId?, botId? } で新規。
 // 部品の口（web/channels/index.mjs）: onEvent(ev)・show(view)。show は bot のページの畳んだ行の置き場（#botRoutinesSlot）へ「ルーティン」の行を差し込む。
 //
 // ［試しに動かす］は保存してある内容で走る（routines.run { dryRun: true } は routineId を取る）。新しい下書きは、一時停止のまま作ってから走らせ、
@@ -31,7 +31,7 @@ const GLYPH = (d) => glyph(d);
 const message = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : String(e));
 const DELETE_CONFIRM_MS = 4000;
 
-export function createRoutineSheet(host, { onClose, onOpen }) {
+export function createRoutineSheet(host, { onClose }) {
   const store = getRoutineStore(host);
   let sheet = null;          // 開いているシート { onEvent(ev), focus() }
   let opening = 0;
@@ -67,21 +67,19 @@ export function createRoutineSheet(host, { onClose, onOpen }) {
     sheet = null;
     previous?.close();
   }
-  document.addEventListener('channels:routine', (e) => {
-    if (e.detail?.routineId) onOpen(e.detail.routineId);
-    else void open(e.detail ?? {});
-  });
-
   // ---- bot のページに畳んだ行「ルーティン」を差し込む（bot-page.mjs が畳んだ行の並びの 2 番目に用意した置き場 #botRoutinesSlot）
   const block = botBlock(host);
   let channelsById = new Map();
+  let blockRevision = 0;
   async function mountBlock(botId) {
+    const revision = ++blockRevision;
     const slot = document.getElementById('botRoutinesSlot');
     if (!slot) return;
     if (block.el.parentNode !== slot) slot.append(block.el);
     block.setBot(botId === 'new' ? null : botId, channelsById);
     try {
       const r = await host.invoke('channels.list', {});
+      if (revision !== blockRevision) return;
       channelsById = new Map((r?.channels ?? []).map((c) => [c.id, c]));
       block.setBot(botId === 'new' ? null : botId, channelsById);
     } catch { /* 名前の字が出ないだけ */ }
@@ -94,7 +92,7 @@ export function createRoutineSheet(host, { onClose, onOpen }) {
     },
     show(view) {
       if (view?.kind === 'bot' && view.id) mountBlock(view.id);
-      else block.setBot(null);
+      else { blockRevision++; block.setBot(null); }
     },
     open,
     dismiss,
@@ -140,10 +138,13 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     who: t('channels:routines.who.label'), prompt: t('channels:routines.prompt.label'),
     promptPlaceholder: t('channels:routines.prompt.placeholder'), mode: t('channels:routines.mode.label'),
     timeout: t('channels:routines.timeout.label'),
-  }, isNew, CLOCK, CLOSE, () => {
-    const picker = pops.find(p => p.open);
-    if (picker) picker.hide();
-    else closeSheet();
+  }, isNew, CLOCK, CLOSE, {
+    dismiss() {
+      const picker = pops.find(p => p.open);
+      if (picker) picker.hide();
+      else closeSheet();
+    },
+    cancel: closeSheet, save, tryRun, remove,
   });
   const { dialog: dlg, form } = surface;
   const find = selector => form.querySelector(selector);
@@ -219,11 +220,9 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
 
   // 足
   const err = find('.rs-err');
-  const closeX = find('.rs-x');
   const res = find('#rsTry');
   const delBtn = find('#rsDelete');
   const tryBtn = find('#rsTryBtn');
-  const cancelBtn = find('#rsCancel');
   const saveBtn = find('#rsSave');
 
   // ---- 選べる面（入力欄の .cpop と同じ。チップの下に出す）
@@ -725,11 +724,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   dlg.addEventListener('click', (e) => { if (e.target === dlg && !dirty() && !tried) closeSheet(); });
 
   // ---- 入力
-  closeX.onclick = closeSheet;
-  cancelBtn.onclick = closeSheet;
-  form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
-  tryBtn.onclick = tryRun;
-  delBtn.onclick = remove;
   onBtn.onclick = () => setPaused(false);
   offBtn.onclick = () => setPaused(true);
   openChannelBtn.onclick = () => {

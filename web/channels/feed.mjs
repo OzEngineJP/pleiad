@@ -88,7 +88,7 @@ export function createFeed(host) {
   usageStrip.append(usageChip);
   composer.el.querySelector('.ch-box').before(usageStrip);
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => { usageStrip.hidden = usageChip.hidden; } });
-  root.append(log, jump, composer.el);
+  root.append(log, jump, composer.container);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   body.append(root);

@@ -39,8 +39,13 @@ const SAVE_WAIT_MS = 400;
  *   setDraftKey(key: string|null): void, saveDraft(): void, bindDropZone(zone: HTMLElement): void }}
  */
 export function createChComposer({ id, host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, skills = null, backendLabel, wakePreview, onSend, idPrefix = id, nextActionScope, botOf }) {
-  const surface = host.createChannelComposer(id, Boolean(skills), t);
-  const { form, list, skillList, box, input, note, send, wakeCard, wakeText, wakeCancel, wakeButton } = surface;
+  const surface = host.createChannelComposer(id, Boolean(skills), t, {
+    submit, fit, cancelWake: () => dismissWake(),
+    confirmWake: () => {
+      if (pendingWake && !busy() && !disabled) void sendBody(pendingWake.body, pendingWake.botIds);
+    },
+  });
+  const { form, list, skillList, box, input, note, send, wakeCard, wakeText, wakeButton } = surface;
 
   let disabled = false, noteTimer = null, draftKey = null, saveTimer = null, pendingWake = null;
   let nextActions;
@@ -50,7 +55,6 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
   const failures = new Map();
   const busy = () => sending.has(draftKey ?? '');
   const dismissWake = () => { pendingWake = null; wakeCard.hidden = true; };
-  wakeCancel.onclick = dismissWake;
 
   const say = (text, sticky = false) => {
     clearTimeout(noteTimer);
@@ -105,7 +109,6 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
   }
   addEventListener('resize', fit);
   const onHidden = () => { if (document.visibilityState === 'hidden') saveDraft(); };
-  form.addEventListener('focusin', fit);
 
   function paintHint() {
     nextActions?.refresh();
@@ -183,9 +186,6 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
     }
     await sendBody(body);
   }
-  wakeButton.onclick = () => { if (pendingWake && !busy() && !disabled) sendBody(pendingWake.body, pendingWake.botIds); };
-
-  form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
   input.addEventListener('keydown', (e) => {
     if (isComposingKey(e)) return;
     if (mention.keydown(e)) return;
@@ -198,12 +198,6 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
   input.addEventListener('blur', saveDraft);
   document.addEventListener('visibilitychange', onHidden);
   addEventListener('pagehide', saveDraft);
-  // 箱のどこを押しても字の欄へ（Chats の入力欄と同じ）
-  box.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, .md-b, [contenteditable]')) return;
-    e.preventDefault();
-    input.focus();
-  });
 
   if (nextActionScope) nextActions = createNextActions({
     host, input, box, scope: nextActionScope, botOf,
@@ -212,6 +206,7 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
 
   return {
     el: form,
+    container: surface.container,
     nextActions,
     input,
     editor,

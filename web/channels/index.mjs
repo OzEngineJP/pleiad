@@ -67,12 +67,15 @@ export function setupChannels(host) {
   // W4 bot のページ（show({ kind: 'bot', id })。id が 'new' なら作る画面）
   parts.push(createBotPage(host));
 
-  // W5 ルーティンの編集（P2。document の channels:routine で開く。bot のページに畳んだ行「ルーティン」を足す）
+  // ルーティンの編集。旧一覧が送るイベントもこの入口につなぐ。
   let beforeRoutine = null;
   const routines = createRoutineSheet(host, {
-    onOpen: id => api.show({ kind: 'routine', id }),
     onClose: () => beforeRoutine ? api.show(beforeRoutine) : sidebar.openDefault(),
   });
+  host.openRoutine = (detail) => detail?.routineId
+    ? api.show({ kind: 'routine', id: detail.routineId })
+    : routines.open(detail);
+  document.addEventListener('channels:routine', event => host.openRoutine(event.detail));
   parts.push(routines);
 
   const each = (name, ...args) => { for (const part of parts) part[name]?.(...args); };

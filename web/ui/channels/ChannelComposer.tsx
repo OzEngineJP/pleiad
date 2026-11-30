@@ -2,24 +2,37 @@ import type { MountRoot } from '../entry';
 import { flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 
-export function createChannelComposer(createRoot: MountRoot, id: string, skills: boolean, t: (key: string, args?: Record<string, string>) => string) {
-  const container = document.createDocumentFragment();
+type ComposerActions = {
+  submit: () => void;
+  fit: () => void;
+  cancelWake: () => void;
+  confirmWake: () => void;
+};
+
+export function createChannelComposer(createRoot: MountRoot, id: string, skills: boolean, t: (key: string, args?: Record<string, string>) => string, actions: ComposerActions) {
+  const container = document.createElement('div');
+  container.style.display = 'contents';
   const root = createRoot(container);
   const sendLabel = t('channels:feed.composer.send');
   let form!: HTMLFormElement;
   const elements: Partial<Record<'hint' | 'list' | 'skillList' | 'box' | 'input' | 'note' | 'send' | 'wakeCard' | 'wakeText' | 'wakeCancel' | 'wakeButton', HTMLElement>> = {};
   const capture = (key: keyof typeof elements) => (node: HTMLElement | null) => { if (node) elements[key] = node; };
   flushSync(() => root.render(
-    <form id={id} className="ch-composer" noValidate ref={node => { if (node) form = node; }}>
+    <form id={id} className="ch-composer" noValidate ref={node => { if (node) form = node; }}
+      onFocus={actions.fit} onSubmit={event => { event.preventDefault(); actions.submit(); }}>
       <div className="ch-hint" ref={capture('hint')} hidden />
       <div className="ch-wake-confirm card" ref={capture('wakeCard')} hidden role="group" aria-label={t('channels:feed.wakeConfirm.label')}>
         <span className="ch-wake-count" ref={capture('wakeText')} />
-        <Button className="btn" ref={capture('wakeCancel')}>{t('channels:feed.wakeConfirm.cancel')}</Button>
-        <Button className="btn btn-primary" ref={capture('wakeButton')}>{t('channels:feed.wakeConfirm.wake')}</Button>
+        <Button className="btn" onClick={actions.cancelWake}>{t('channels:feed.wakeConfirm.cancel')}</Button>
+        <Button className="btn btn-primary" ref={capture('wakeButton')} onClick={actions.confirmWake}>{t('channels:feed.wakeConfirm.wake')}</Button>
       </div>
       <ul id={id + 'Mentions'} ref={capture('list')} className="mention-list" role="listbox" aria-label={t('channels:feed.mention.label')} hidden />
       {skills && <ul id={id + 'Skills'} ref={capture('skillList')} className="clist ch-skill-list" role="listbox" aria-label={t('chat.composer.skills')} hidden />}
-      <div className="ch-box" ref={capture('box')}>
+      <div className="ch-box" ref={capture('box')} onPointerDown={event => {
+        if (!(event.target instanceof Element) || event.target.closest('button, .md-b, [contenteditable]')) return;
+        event.preventDefault();
+        elements.input?.focus();
+      }}>
         <div id={id + 'Input'} ref={capture('input')} className="ch-input" aria-label={t('channels:feed.composer.label')}
           aria-autocomplete="list" aria-haspopup="listbox" aria-controls={id + 'Mentions' + (skills ? ' ' + id + 'Skills' : '')} />
         <div className="ch-row">
@@ -35,7 +48,7 @@ export function createChannelComposer(createRoot: MountRoot, id: string, skills:
   const hints = createRoot(hint);
   let hintName = '';
   return {
-    form, ...elements,
+    container, form, ...elements,
     showHint(name: string, call: () => void) {
       if (name === hintName) return;
       hintName = name;
@@ -45,6 +58,6 @@ export function createChannelComposer(createRoot: MountRoot, id: string, skills:
       </>));
       hint.hidden = !name;
     },
-    destroy() { hints.unmount(); container.append(form); root.unmount(); },
+    destroy() { hints.unmount(); root.unmount(); container.remove(); },
   };
 }
