@@ -58,12 +58,13 @@ export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attr
     </td></tr>;
   }
 
-  return <div className="cell-plates wp-markdown-table">
+  // 行の間の「＋」の行が tbody の子に混ざるので、縞は :nth-child ではなく印（data-stripe）で付ける
+  return <div className="table-wrap wp-markdown-table">
     <table aria-label={t('workspacePages.editor.markdownTable')}>
       <thead><tr>{table.header.map((text, column) => <th key={column} scope="col" data-align={align[column]}>{cell(column, text)}</th>)}</tr></thead>
       <tbody>
         {table.rows.map((row, index) => <Fragment key={index}>{gap(index)}
-          <tr>{row.map((text, column) => <td key={column} data-align={align[column]}>{cell(column, text, index)}</td>)}</tr>
+          <tr data-stripe={index % 2 === 1 || undefined}>{row.map((text, column) => <td key={column} data-align={align[column]}>{cell(column, text, index)}</td>)}</tr>
         </Fragment>)}
         {gap(table.rows.length)}
       </tbody>

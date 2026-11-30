@@ -64,7 +64,7 @@ try {
   await page.keyboard.press('Escape');
   await zoom.waitFor({ state: 'detached' });
   assert(await chat.locator('.md-mermaid-expand').evaluate(button => button === document.activeElement));
-  const renderedBlocks = body => [...body.querySelectorAll(':scope > :is(h2, ul, blockquote, .table-wrap)')]
+  const renderedBlocks = body => [...body.querySelectorAll(':scope > :is(h2, ul, blockquote, .table-wrap[role="region"])')]
     .map(block => block.outerHTML);
   const chatBlocks = await chat.evaluate(renderedBlocks);
 
@@ -122,7 +122,7 @@ try {
       readingPage.append(body);
     }
     const dataTable = document.createElement('div');
-    dataTable.className = 'cell-plates';
+    dataTable.className = 'table-wrap';
     dataTable.id = 'data-table';
     dataTable.innerHTML = '<table><thead><tr><th>Header</th></tr></thead><tbody><tr><td>One</td></tr><tr><td>Two</td></tr></tbody></table>';
     readingPage.append(dataTable);
@@ -166,15 +166,17 @@ try {
   const styles = await page.evaluate(() => {
     const read = root => {
       const table = root.querySelector('table');
-      const backgrounds = [...table.querySelectorAll('th, td')].map(cell => getComputedStyle(cell).backgroundColor);
+      const rows = [...table.querySelectorAll('tbody tr')];
+      const background = element => getComputedStyle(element).backgroundColor;
       return {
         collapse: getComputedStyle(table).borderCollapse,
-        spacing: getComputedStyle(table).borderSpacing,
-        radius: getComputedStyle(table.querySelector('td')).borderRadius,
-        header: backgrounds[0], first: backgrounds.at(-1), second: backgrounds.at(-2),
+        radius: getComputedStyle(root).borderRadius,
+        plate: background(root), header: background(table.querySelector('th')),
+        first: background(rows[0].cells[0]), second: background(rows[1].cells[0]),
+        padding: getComputedStyle(rows[0].cells[0]).padding,
       };
     };
-    const markdown = document.querySelector('#extras .cell-plates');
+    const markdown = document.querySelector('#extras .table-wrap');
     const hasOverflow = markdown.scrollWidth > markdown.clientWidth;
     markdown.scrollLeft = 60;
     return {
@@ -184,10 +186,15 @@ try {
     };
   });
   assert.deepEqual(styles.markdown, styles.database);
-  assert.equal(styles.markdown.collapse, 'separate');
+  // 元の md の表: 面の上に罫線なしで並べ、見出しだけ濃い面、本文は 1 行おきに縞
+  assert.equal(styles.markdown.collapse, 'collapse');
   assert.notEqual(styles.markdown.radius, '0px');
+  assert.equal(styles.markdown.padding, '7px 14px');
   assert.notEqual(styles.markdown.header, styles.markdown.first);
-  assert.equal(styles.markdown.first, styles.markdown.second);
+  // 奇数行のセルは透明で、後ろの面（plate）がそのまま見える。偶数行だけ別の面
+  assert.equal(styles.markdown.first, 'rgba(0, 0, 0, 0)');
+  assert.notEqual(styles.markdown.plate, 'rgba(0, 0, 0, 0)');
+  assert.notEqual(styles.markdown.second, styles.markdown.plate);
   assert(styles.hasOverflow && styles.moved && styles.fits);
   assert.equal(assets.filter(p => p.endsWith('/mermaid-12.4.0.min.js')).length, 1);
   console.log('PASS: chat, page, table, lazy Mermaid, light/dark, source, zoom, fallback and sandbox');

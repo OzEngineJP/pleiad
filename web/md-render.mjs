@@ -405,7 +405,7 @@ function tableHtml(node, options) {
     const r = cells(row.text);
     return `<tr>${head.map((_, n) => `<td${at(n)}>${inline(r[n] ?? "", options)}</td>`).join("")}</tr>`;
   }).join("");
-  return `<div class="table-wrap cell-plates" tabindex="0" role="region" aria-label="${esc(t("timeline.md.table"))}"><table><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></div>`;
+  return `<div class="table-wrap" tabindex="0" role="region" aria-label="${esc(t("timeline.md.table"))}"><table><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></div>`;
 }
 
 /** リスト。番号は最初の番号から（start）、2 桁以上の番号は記号の幅（--mk）を足す。記号はクラス（md-structure.mjs の listClass） */
