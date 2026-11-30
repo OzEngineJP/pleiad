@@ -3,14 +3,13 @@
 // 本物のサーバー（fake バックエンド・一時のデータ置き場・空いている別ポート）だけと話す。実データ・7477 には触れない。
 // ブラウザーは playwright-core の headless shell（会話の共有の窓は使わない。CDP の計測を使うため）。
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { startServer, ROOT } from './server.mjs';
 import { open } from './ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -23,13 +22,6 @@ export async function waitUntil(fn, label, ms = 30_000, step = 100) {
     await sleep(step);
   }
   throw new Error(`timeout: ${label}${last instanceof Error ? ` (${last.message.slice(0, 120)})` : ''}`);
-}
-
-function browserPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const version = fs.readdirSync(base).filter((n) => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))[0];
-  return path.join(base, version, 'chrome-headless-shell-win64/chrome-headless-shell.exe');
 }
 
 // ---------------------------------------------------------------- 台本（fake の steps:@file）
@@ -71,7 +63,7 @@ export function writeScript(dir, name, script) {
  * サーバー・WebSocket・ブラウザーを立てる。close() で全部片づける（自分で起こしたものだけ）。
  * @param {{tag?:string, env?:object, viewport?:{width:number,height:number}, throttle?:number, mobile?:boolean}} o
  */
-export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280, height: 800 }, throttle = 1, gates = false, executablePath = browserPath() } = {}) {
+export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280, height: 800 }, throttle = 1, gates = false, executablePath = process.env.PW_CHROMIUM } = {}) {
   fs.mkdirSync(path.join(ROOT, 'temporary'), { recursive: true });
   const base = fs.mkdtempSync(path.join(ROOT, 'temporary', `${tag}-`));
   const work = path.join(base, 'work');

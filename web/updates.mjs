@@ -158,7 +158,7 @@ export function setupUpdates({ page, open, lock, presentNotices }) {
   }
   (async () => {
     try {
-      const response = await fetch('./release-info.json');
+      const response = await fetch(new URL('./release-info.json', import.meta.url));
       if (!response.ok) throw new Error(t('updates.notesFailed'));
       info = await response.json();
     } catch (e) { failure = e.message; }

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
-import { createRequire } from 'node:module';
 import fs from 'node:fs/promises';
-import os from 'node:os';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -11,22 +10,12 @@ import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || (process.platform === 'win32'
-  ? 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core' : 'playwright-core'));
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const output = process.env.WORKSPACE_DB_SHOTS;
 const mockups = process.env.WORKSPACE_DB_MOCKS;
 const first = 'ヘルプの更新';
 const second = 'オンボーディング改善';
 const third = '公開チェック';
-
-async function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  if (process.platform !== 'win32') return undefined;
-  const directory = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const newest = (await fs.readdir(directory)).filter(name => name.startsWith('chromium_headless_shell-'))
-    .sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))[0];
-  return path.join(directory, newest, 'chrome-headless-shell-win64/chrome-headless-shell.exe');
-}
 
 function seed(dir) {
   const store = openWorkspaceData(dir);
@@ -132,7 +121,7 @@ try {
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
   });
   await server.listen();
-  browser = await chromium.launch({ executablePath: await chromiumPath(), downloadsPath: path.join(dir, 'downloads') });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM, downloadsPath: path.join(dir, 'downloads') });
   if (output) await fs.mkdir(output, { recursive: true });
   const base = 'http://127.0.0.1:' + server.httpServer.address().port + '/tests/browser/fixtures/workspace-database.html?';
   const url = (theme, linked = false) => base + new URLSearchParams({ ids: JSON.stringify(fixture), theme, linked: String(linked) });

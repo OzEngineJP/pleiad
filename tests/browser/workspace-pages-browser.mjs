@@ -1,8 +1,9 @@
-// Run through the worktree test lock. PAGES_APPROVED_SHOTS optionally adds comparison images.
+// PAGES_SHOTS enables screenshots. PAGES_APPROVED_SHOTS optionally adds comparison images.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { chromium } from 'playwright-core';
@@ -10,9 +11,10 @@ import { createServer } from 'vite';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
-const output = path.resolve('temporary/plus-ux/impl/e1-pages-shots');
-mkdirSync(output, { recursive: true });
-const dataDir = mkdtempSync(path.join(output, 'test-data-'));
+const output = process.env.PAGES_SHOTS;
+const approvedDir = process.env.PAGES_APPROVED_SHOTS;
+if (output) mkdirSync(output, { recursive: true });
+const dataDir = mkdtempSync(path.join(os.tmpdir(), 'ply-workspace-pages-'));
 const text = (value, type = 'paragraph', attrs = {}) => ({
   type, attrs: { blockId: randomUUID(), ...attrs }, content: value ? [{ type: 'text', text: value }] : [],
 });
@@ -195,8 +197,8 @@ async function runBrowser(url, blockId) {
 }
 
 async function capture(page, name, width, height) {
+  if (!output) return;
   const current = await page.screenshot({ path: path.join(output, name) });
-  const approvedDir = process.env.PAGES_APPROVED_SHOTS;
   if (approvedDir) {
     const approved = readFileSync(path.join(approvedDir, name));
     const comparison = await browser.newPage({ viewport: { width: width * 2, height } });

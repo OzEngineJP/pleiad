@@ -76,6 +76,8 @@ dependencies {
     implementation project(':capacitor-android')
     // Pleiad: the remote protocol (Kotlin, pure JVM) and the host WebView's injection APIs
     implementation project(':remote-core')
+    implementation 'com.revenuecat.purchases:purchases:9.14.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     implementation "androidx.activity:activity:$androidxActivityVersion"
     // Pleiad Plus: the sign-in page opens in a Custom Tab (docs/plus.md "Android")

@@ -1,10 +1,12 @@
 import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
-import { lazy, Suspense, useReducer, useEffect } from 'react';
+import { lazy, Suspense, useReducer, useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
+import { t } from '../i18n.mjs';
+import { Button } from './components/Button';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
@@ -411,4 +413,27 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
       <Body {...props} />
     </Suspense>,
   });
+}
+
+export function registerPlusBrowserSettings(open: (section: 'organization' | 'billing') => Promise<unknown>) {
+  const remove = (['organization', 'billing'] as const).map(section =>
+    registerAppSetting({
+      id: section,
+      group: section === 'organization' ? 'organization' : 'consumption',
+      get label() { return section === 'organization' ? t('app.frame.organization') : t('app.frame.consumption'); },
+      requiresPlus: true,
+      Body() {
+        const [pending, setPending] = useState(false);
+        const [failed, setFailed] = useState(false);
+        return <>
+          <Button disabled={pending} onClick={() => {
+            setPending(true);
+            setFailed(false);
+            void open(section).catch(() => { setFailed(true); setPending(false); });
+          }}>{section === 'organization' ? t('app.frame.openOrganization') : t('app.frame.openBilling')}</Button>
+          {failed && <p role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
+        </>;
+      },
+    }));
+  return () => remove.forEach(unregister => unregister());
 }

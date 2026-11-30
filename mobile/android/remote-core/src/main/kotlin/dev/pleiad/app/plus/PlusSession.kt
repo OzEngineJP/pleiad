@@ -46,7 +46,8 @@ data class SessionRecord(
     }
 }
 
-data class PlusAccount(val email: String, val provider: String?, val status: String?, val devicesPerHost: Int?) {
+data class PlusAccount(val email: String, val provider: String?, val status: String?, val devicesPerHost: Int?,
+    val billing: JSONObject? = null, val plan: JSONObject? = null, val limits: JSONObject? = null) {
     companion object {
         fun fromJson(o: JSONObject): PlusAccount {
             val limits = o.optJSONObject("limits")
@@ -55,6 +56,7 @@ data class PlusAccount(val email: String, val provider: String?, val status: Str
                 o.optString("provider").ifEmpty { null },
                 o.optString("status").ifEmpty { null },
                 limits?.let { if (it.has("devicesPerHost")) it.optInt("devicesPerHost") else null },
+                o.optJSONObject("billing"), o.optJSONObject("plan"), limits,
             )
         }
     }
@@ -73,6 +75,16 @@ data class TokenBundle(
 
 /** An HTTP error from the api (or the token refresh endpoint); `error.message`/`error.code` from the body when present. */
 class PlusApiError(val status: Int, val code: String, val detail: String = "") : Exception("http $status $code")
+
+enum class PlusStorePending {
+    UNCHANGED, REPORTED, CLEARED;
+
+    fun payload(): JSONObject = when (this) {
+        UNCHANGED -> JSONObject()
+        REPORTED -> JSONObject().put("storePending", JSONObject().put("source", "android"))
+        CLEARED -> JSONObject().put("storePending", JSONObject.NULL)
+    }
+}
 
 object PlusApi {
     // The admission mark (docs/plus.md "Tickets"): every request to the Plus api says this client takes tickets.
@@ -305,11 +317,13 @@ class PlusSession(
         var t = idToken(refreshUrl) ?: run { account = null; return }
         try {
             account = PlusApi.fetchAccount(client, apiBase, t, clientTag)
+            error = null
         } catch (e: PlusApiError) {
             if (e.status == 401) {
                 t = idToken(refreshUrl, force = true) ?: run { signOut(); return }
                 try {
                     account = PlusApi.fetchAccount(client, apiBase, t, clientTag)
+                    error = null
                     return
                 } catch (e2: PlusApiError) {
                     if (e2.status == 401) { signOut(); return }

@@ -55,6 +55,7 @@ export function parseAuthConfig(body) {
       apiKey: typeof body.token?.apiKey === 'string' ? body.token.apiKey : '',
     },
     urls: Object.fromEntries(['login', 'account', 'profile', 'relay', 'refresh'].map(k => [k, typeof urls[k] === 'string' ? urls[k] : null])),
+    ...(body.billing?.web || body.billing?.plan ? { billing: { web: body.billing.web ?? null, plan: body.billing.plan ?? null } } : {}),
     minClient: body.minClient && typeof body.minClient === 'object' ? { ...body.minClient } : {},
     // 受け入れの版（docs/plus.md「券」。1 = ID トークンの道も通る、2 = 券だけ）。欄が無ければ null（受け入れの v2 を知らない前の版の api）
     admission: body.admission === 1 || body.admission === 2 ? body.admission : null,

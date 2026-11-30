@@ -76,10 +76,18 @@
     <div id="acctAvatar" class="acct big"></div>
     <div id="acctEmail" class="sheetMail"></div>
     <div id="acctProvider" class="weak" hidden></div>
+    <button id="acctPlus" class="btn fill" type="button" hidden>Pleiad Plus</button>
     <button id="acctManage" class="btn" type="button" data-t="plus.manage"></button>
     <button id="acctLogout" class="btn" type="button"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg><span data-t="plus.logout"></span></button>
   </div>
 </div>
+
+<main id="plusPlan" class="shell" hidden>
+  <header class="top"><button id="plusPlanBack" class="ib" type="button" data-t-label="common.back"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><b>Pleiad Plus</b></header>
+  <section id="plusPlanCard" class="card"></section>
+  <p id="plusLimitsLabel" class="lbl" data-t="billing.limits" hidden></p>
+  <dl id="plusLimits" class="plan-details limits" hidden></dl>
+</main>
 
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="i18n.js"></script>

@@ -2,25 +2,15 @@
 // PLY_FRAME_SHOTS にディレクトリを指定すると、比較用の画像も保存する。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
-
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  if (process.platform !== 'win32') return undefined;
-  const base = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData/Local'), 'ms-playwright');
-  const dirs = fs.readdirSync(base).filter(name => name.startsWith('chromium_headless_shell-'));
-  dirs.sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
-
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-app-frame-'));
 let server, browser;
 
@@ -39,7 +29,7 @@ try {
   await ws.cmd('completeSetup', { backend: 'fake', cwd });
   await ws.runTurn({ backend: 'fake', cwd, prompt: 'echo:今週のプロジェクト計画を整理する' });
   ws.close();
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
   async function withPage(width, { desktop = false, remote = false, ...options }, fn) {
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, locale: 'ja-JP', ...options });
@@ -127,7 +117,7 @@ try {
     await page.locator('#facePages[aria-selected=true]').waitFor();
     assert.equal(await selected(page), 'pages');
 
-    await page.locator('#pagesList').getByRole('button', { name: 'チーム / 計画', exact: true }).click();
+    await page.locator('#pagesList').getByRole('treeitem', { name: 'チーム / 計画', exact: true }).click();
     await page.waitForFunction(id => location.hash === '#pleiad/pages/' + id, documentId);
     const pageTitle = page.getByRole('textbox', { name: 'ページの題' });
     await pageTitle.waitFor();

@@ -8,10 +8,7 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-const version = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))[0];
-const executablePath = process.env.PW_CHROMIUM || path.join(base, version, 'chrome-headless-shell-win64/chrome-headless-shell.exe');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-drawer-swipe-'));
 let server, browser, ws;
 const results = [];
@@ -22,7 +19,7 @@ try {
   await ws.cmd('authLogin', { backend: 'fake' });
   await ws.cmd('completeSetup', { backend: 'fake', cwd: scratch });
   await ws.runTurn({ backend: 'fake', cwd: scratch, prompt: 'echo:スワイプを確認する本文です。' });
-  browser = await chromium.launch({ executablePath });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const ctx = await browser.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true, locale: 'ja-JP' });
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message));
