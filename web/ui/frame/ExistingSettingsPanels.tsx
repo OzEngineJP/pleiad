@@ -3,7 +3,10 @@ import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 
 // The existing settings controllers update these stable panels and fill their contents.
-export const ExistingSettingsPanels = memo(function ExistingSettingsPanels() {
+export const ExistingSettingsPanels = memo(function ExistingSettingsPanels({ input = true, notifications = true }: {
+  input?: boolean;
+  notifications?: boolean;
+}) {
   return <div className="frame-existing-settings">
     <section id="usagePanel" data-i18n-aria-label="settings.nav.usage" hidden>
       <div className="usage-screen-head">
@@ -85,7 +88,7 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels() {
       <p className="locale-now" id="localeNow" role="status" aria-live="polite"></p>
     </section>
     {/* 入力（↑ の呼び出し・次のメッセージの候補）。中身は web/input-settings.mjs が作る */}
-    <section id="inputPanel" data-i18n-aria-label="settings.nav.input" hidden></section>
+    {input && <section id="inputPanel" data-i18n-aria-label="settings.nav.input" hidden></section>}
     <section id="contextPanel" data-i18n-aria-label="settings.nav.context" hidden>
       {/* 外の AI の MCP に pleiad mcp を登録する設定のコピー。ホストの画面だけ（app.cliSetup が通ったら出す。web/cli-setup.mjs、ADR 0090）。
            web/context.mjs が中を作り直すとき、外の MCP のカードの次へ移す */}
@@ -132,7 +135,7 @@ export const ExistingSettingsPanels = memo(function ExistingSettingsPanels() {
     {/* 中身は web/computer-settings.mjs が作る */}
     <section id="computerPanel" data-i18n-aria-label="settings.nav.computer" hidden></section>
     {/* 中身は web/notify-settings.mjs が作る */}
-    <section id="notifyPanel" data-i18n-aria-label="settings.nav.notify" hidden></section>
+    {notifications && <section id="notifyPanel" data-i18n-aria-label="settings.nav.notify" hidden></section>}
     {/* 通話モード（web/voice/settings.mjs）。OpenRouter のキー・モデルと声・費用の安全弁 */}
     <section id="voicePanel" data-i18n-aria-label="settings.nav.voice" hidden></section>
     {/* 中身は web/remote.mjs が作る */}

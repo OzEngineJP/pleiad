@@ -23,12 +23,15 @@ export interface FrameArea {
 }
 
 export type SettingsGroup = 'profile' | 'account' | 'consumption' | 'organization' | 'connections' | 'application' | 'operator';
+export type Translate = (key: string, values?: Record<string, string>) => string;
 
 export interface SettingsEntry {
   id: string;
   label: string;
   group: SettingsGroup;
   Body?: ComponentType<FrameSectionProps>;
+  loadBody?: () => Promise<ComponentType<FrameSectionProps>>;
+  visible?: boolean;
   requiresPlus?: boolean;
 }
 
