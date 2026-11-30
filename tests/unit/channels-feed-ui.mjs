@@ -5,13 +5,32 @@ import { mentionToken, filterCandidates } from '../../web/channels/mention-compl
 import { pillsOf, withReaction, isMine } from '../../web/channels/reactions.mjs';
 import { whenText, dayText, unrepresentedActivity } from '../../web/channels/post.mjs';
 import { findMentionBlocks } from '../../web/channels/mention-blocks.mjs';
+import { findPostByPaging } from '../../web/channels/post-navigation.mjs';
 
 export const name = 'channels-feed-ui';
 export const title = 'チャンネルの流れ: @ の補完の判定・候補の絞り込み・リアクションの札・時刻の文言・スレッドを開く口の配線';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
-export default function (t) {
+export default async function (t) {
+  const target = { id: 'older-post' };
+  let cursor = 'first-page';
+  let next = null;
+  let current = true;
+  const options = {
+    current: () => current,
+    find: () => next,
+    cursor: () => cursor,
+    async loadOlder() { next = target; cursor = null; },
+  };
+  t.ok('通知の投稿が最初のページに無ければ、前のページから探す', await findPostByPaging(options) === target);
+  next = null;
+  cursor = 'first-page';
+  t.ok('読み込み失敗で同じページを繰り返さない', await findPostByPaging({ ...options, loadOlder() {} }) === null);
+  t.ok('別の画面に移ったら読み込みが完了しても発言へ移らない', await findPostByPaging({
+    ...options, async loadOlder() { next = target; cursor = null; current = false; },
+  }) === null);
+
   // ---- @ のトークン（slash-skills の「/」と同じ判定）
   const tok = (s, caret = s.length) => mentionToken(s, caret);
   t.ok('行頭・空白の後の @ から打った名前を取る', tok('@Ow')?.query === 'Ow' && tok('お願い @Ow')?.query === 'Ow' && tok('a @')?.query === '');
@@ -61,7 +80,7 @@ export default function (t) {
   // ---- 配線（文字列で）
   const index = read('web/channels/index.mjs');
   t.ok('部品の一覧に流れが入っている', /const feed = createFeed\(host\);\s+parts\.push\(feed\)/.test(index) && /from '\.\/feed\.mjs'/.test(index));
-  t.ok('スレッドを開く口（host.openThread）を足し、部品の openThread へ配る', /host\.openThread \?\?=/.test(index) && /each\('openThread'/.test(index));
+  t.ok('スレッドを開く口は本文を読み込んでからスレッドを開く', /host\.openThread \?\?=/.test(index) && /await Promise\.all\(pending\);[\s\S]+thread\.openThread\(view\.id, view\.threadId\)/.test(index));
   t.ok('どこからでも開ける入口（channels:show）がある', /addEventListener\('channels:show'/.test(index));
   const feed = read('web/channels/feed.mjs');
   t.ok('書き込みは channels.* の操作（invoke）だけ。新しい WS コマンドは足さない',

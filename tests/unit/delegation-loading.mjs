@@ -1,3 +1,5 @@
+import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 // 設定 › 委譲: まだ一度も読めていない間は「オフ」に見せず、場所取りと読み上げ（aria-busy・「読み込んでいます」）。
 // 読めた後の取り直しは前の値を出したまま待ち、初回の失敗は「再試行」を出す（docs/design-system.md の読み込み）
 import { setupDelegationSettings } from '../../web/delegation-settings.mjs';
@@ -24,7 +26,7 @@ export default async function (t) {
   const retry = () => root.querySelector('.rt-load-retry');
   const flush = () => new Promise(resolve => setImmediate(resolve));
   try {
-    const ui = setupDelegationSettings({ cmd, page() {}, showMenu() {}, labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: (_b, m) => m });
+    const ui = setupDelegationSettings({ createCandidateUsage, cmd, routingOperations: createChannelActions(cmd).routing, page() {}, showMenu() {}, labelOf: id => id, logo: () => el('span'), modelsOf: async () => ({}), modelName: (_b, m) => m });
     t.ok('初期描画は場所取り（まだ一度も読めていない）',
       root.getAttribute('aria-busy') === 'true' && skel() && skel().hidden === false && skel().getAttribute('aria-label') === '読み込んでいます');
     t.ok('偽の OFF のスイッチは出さない（読めるまで仮の値を出さない）', sw().hidden === true && !sw().hasAttribute('aria-checked'));

@@ -11,7 +11,6 @@ import { placeAttachments, attachmentHtml, paintUserBody, userTools, attachmentI
 import { renderReactions, addButton } from './reactions.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
-export { highlightMentions } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 
 export function paintChecklist(body, working) {
@@ -312,7 +311,7 @@ export function renderSummary(post, ctx) {
 }
 
 /**
- * 投稿の中身を（再）描画する。root は renderPost が作った .post
+ * React が用意した行に投稿の中身を（再）描画する。
  * @param {HTMLElement} root
  * @param {object} post Post
  * @param {object} ctx { bots, summaryOf, threadOf, sessionTitle, host, actions: { react, openThread, menu, quick } }
@@ -421,10 +420,4 @@ export function fillPost(root, post, ctx) {
     root.append(tools);
   }
   return root;
-}
-
-export function renderPost(post, ctx) {
-  const root = el('div', 'post');
-  root.tabIndex = -1;
-  return fillPost(root, post, ctx);
 }

@@ -25,7 +25,7 @@ import { backendLogo } from '../side.mjs';
 import { panel, renderMode, folderBrowser, isDanger, resolvedModel, connShown } from '../composer-controls.mjs';
 import { compatModelLabel } from '../compat-models.mjs';
 import { createMemoryList } from './memory-list.mjs';
-import { botIcon, BOT_COLOR_COUNT } from './bot-icon.mjs';
+import { botIcon } from './bot-icon.mjs';
 import { foldRow } from './fold-row.mjs';
 import * as M from './bot-model.mjs';
 
@@ -33,11 +33,9 @@ import * as M from './bot-model.mjs';
 const SHIELD = ['M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z'];
 const WARN = ['M12 3.5l9.5 16.5h-19z', 'M12 10v4.5M12 17.2v.3'];
 const CARET = ['M7 10l5 5 5-5'];
-const FOLDER = ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'];
 const FOLDER_ADD = ['M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M12 11v5M9.5 13.5h5'];
 const LOCK = ['M7 11V8a5 5 0 0 1 10 0v3', 'M6 11h12v9H6z'];
 const REPLY = ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 6 6v3'];
-const CLOSE = ['M6 6l12 12M18 6L6 18'];
 const PENCIL = ['m15 4 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z'];
 
 function glyph(paths, cls = 'i') {
@@ -51,24 +49,6 @@ const show = (node, on) => { node.hidden = !on; };
 // 8 色の名前（作る順: 青 → 橙 → 緑 → 桃 → 紫 → 黄 → 青緑 → 赤。ADR 0362）
 // i18n-dynamic: channels:bot.color.
 const COLOR_NAMES = ['blue', 'orange', 'green', 'pink', 'purple', 'yellow', 'teal', 'red'].map((k) => `channels:bot.color.${k}`);
-/** 8 色の見本（作る 3 段の 2 段目と、bot のページの顔の面で同じもの）。押した色を onPick に渡す */
-function swatches(current, onPick) {
-  const box = el('div', 'bp-swatches');
-  box.setAttribute('role', 'group');
-  box.setAttribute('aria-label', t('channels:bot.color.title'));
-  for (let c = 1; c <= BOT_COLOR_COUNT; c++) {
-    const b = el('button', 'bp-swatch');
-    b.type = 'button';
-    b.dataset.color = String(c);
-    b.title = t(COLOR_NAMES[c - 1]);
-    b.setAttribute('aria-label', b.title);
-    b.setAttribute('aria-pressed', String(c === current));
-    b.append(botIcon({ color: c }, 'bp-swatch-face', 32));
-    b.onclick = () => onPick(c);
-    box.append(b);
-  }
-  return box;
-}
 
 export function createBotPage(host) {
   const body = document.getElementById('channelsBody');
@@ -93,7 +73,7 @@ export function createBotPage(host) {
   // bot の名前の欄、右に ⋮ を置く（docs/design-system.md「メインの頭」。承認済み（2026-11-26））。h2 は読み上げにだけ残す。
   // 流れの部品が show/hide で見出しを替える順（流れ → 自分）の後に付け外しする。頭は流れの有無で置き場所が動くので、その都度引く
   const topEl = () => document.getElementById('channelsPageTitle')?.closest('.top') ?? null;
-  const navigate = (detail) => document.dispatchEvent(new CustomEvent('channels:show', { detail }));
+  const navigate = host.navigate;
   const vm = () => S.bot;
   const unlimited = () => M.foldersUnlimited(S.v?.modes?.[vm()?.mode]);
 
@@ -111,20 +91,19 @@ export function createBotPage(host) {
   badge.setAttribute('aria-hidden', 'true');
   badge.append(glyph(PENCIL));
   av.append(avatar, badge);
-  // 顔を押すと 8 色の面（題「アイコン」。選ぶとすぐ bots.update の color）
-  const colorPop = el('div', 'pop cpop bp-color-pop');
-  colorPop.id = 'botColorPop';
-  colorPop.setAttribute('role', 'dialog');
-  colorPop.setAttribute('aria-label', t('channels:bot.iconTitle'));
-  colorPop.hidden = true;
-  const nameIn = el('input', 'bp-name');
-  nameIn.id = 'botName';
-  nameIn.type = 'text';
-  nameIn.maxLength = 64;
-  nameIn.autocomplete = 'off';
-  nameIn.spellcheck = false;
-  nameIn.setAttribute('aria-label', t('channels:bot.nameLabel'));
-  nameIn.placeholder = t('channels:bot.namePlaceholder');
+  const { nameSlot, nameIn, persona, personaBlock } = host.createBotIdentity({
+    name: t('channels:bot.nameLabel'), namePlaceholder: t('channels:bot.namePlaceholder'),
+    persona: t('channels:bot.persona.label'), personaPlaceholder: t('channels:bot.persona.placeholder'),
+    personaTitle: t('channels:bot.persona.title'),
+  }, {
+    commitName: () => void commitName(),
+    restoreName: () => vm()?.name ?? '',
+    resizePersona: () => growPersona(),
+    commitPersona(value) {
+      const cur = vm();
+      if (cur && value !== (cur.persona ?? '')) void update({ persona: value });
+    },
+  });
   const sub = el('div', 'bp-sub');
   const dmBtn = el('button', 'btn bp-dm');
   const moreBtn = el('button', 'btn btn-icon bp-more');
@@ -144,27 +123,19 @@ export function createBotPage(host) {
     const top = topEl();
     if (!top) return;
     top.classList.add('bot-top');
-    top.querySelector(':scope > h2')?.after(nameIn);
+    top.querySelector(':scope > h2')?.after(nameSlot);
     top.append(moreBtn);
   };
   const takeFromTop = () => {
     topEl()?.classList.remove('bot-top');
-    nameIn.remove();
+    nameSlot.remove();
     moreBtn.remove();
   };
 
   // 作る 3 段（名前 → 色 → 人格）。右の面の中ほどに置く。段は点で示す（ADR 0362）
-  const obFace = el('div', 'bp-ob-face');
-  const obDots = el('div', 'bp-ob-dots');
-  obDots.setAttribute('aria-hidden', 'true');
-  obDots.append(el('i'), el('i'), el('i'));
-  const obStep = el('div', 'bp-ob-step');
-  const obErr = el('p', 'bp-err');
-  obErr.setAttribute('role', 'alert');
-  obErr.hidden = true;
   const ob = el('div', 'bp-ob');
   ob.hidden = true;
-  ob.append(obFace, el('h3', 'bp-ob-t', t('channels:side.newBot')), obDots, obStep, obErr);
+  const { render: renderOnboarding, showColors } = host.createBotOnboarding(ob);
 
   const err = el('p', 'bp-err');
   err.setAttribute('role', 'alert');
@@ -176,17 +147,6 @@ export function createBotPage(host) {
   const notice = el('p', 'bp-gone');
   notice.tabIndex = -1;
   notice.hidden = true;
-
-  // 人格
-  const persona = el('textarea', 'bp-persona');
-  persona.id = 'botPersona';
-  persona.rows = 3;
-  persona.maxLength = 6000;
-  persona.spellcheck = false;
-  persona.setAttribute('aria-label', t('channels:bot.persona.label'));
-  persona.placeholder = t('channels:bot.persona.placeholder');
-  const personaBlk = el('div', 'bp-blk');
-  personaBlk.append(el('h4', null, t('channels:bot.persona.title')), persona);
 
   // 動かし方: モデルと承認モードのチップ（入力欄と同じ面）
   const modeName = el('span', 'v');
@@ -212,15 +172,11 @@ export function createBotPage(host) {
   // フォルダー
   const folderTitle = el('h4', 'bp-h-folders', t('channels:bot.folders.title'));
   const folderBox = el('div', 'bp-folders');
+  const { render: renderFolders, showPicker: showFolderPicker } = host.createBotFolders(folderBox);
   const addBtn = el('button', 'btn bp-addfolder');
   addBtn.type = 'button';
   addBtn.id = 'botAddFolder';
   addBtn.append(glyph(FOLDER_ADD), t('channels:bot.folders.add'));
-  const addPop = el('div', 'pop cpop');
-  addPop.id = 'botFolderPop';
-  addPop.setAttribute('role', 'dialog');
-  addPop.setAttribute('aria-label', t('channels:bot.folders.add'));
-  addPop.hidden = true;
   const folderNote = el('p', 'bp-locknote bp-folder-note');
   folderNote.hidden = true;
 
@@ -310,12 +266,12 @@ export function createBotPage(host) {
   memBlk.append(memHead, memory.el);
 
   const left = el('div', 'bp-col');
-  left.append(personaBlk, runBlk);
+  left.append(personaBlock, runBlk);
   const right = el('div', 'bp-col');
   right.append(foldBlk, memBlk);
   const grid = el('div', 'bp-grid');
   grid.append(left, right);
-  root.append(head, ob, err, connWarn, notice, grid, modePop, addPop, colorPop);
+  root.append(head, ob, err, connWarn, notice, grid, modePop);
   body.append(root);
 
   // ---------------------------------------------------------------- 浮く面（入力欄と同じ。チップは画面の途中にあるので、広い方（なるべく下）に置き直す）
@@ -336,11 +292,37 @@ export function createBotPage(host) {
     return p;
   };
   const modePanel = place(panel(modeChip, modePop, { width: 360, align: 'right', render: paintModePop }));
-  const addPanel = place(panel(addBtn, addPop, { width: 360, render: renderAddPop, when: () => !unlimited(), onHide: () => { addPop.replaceChildren(); } }));
-  const colorPanel = place(panel(av, colorPop, { width: 212, initialFocus: '[aria-pressed="true"]', render: () => {
-    colorPop.replaceChildren(el('h4', 'bp-color-t', t('channels:bot.iconTitle')), swatches(S.bot?.color, (c) => { colorPanel.hide(); if (c !== S.bot?.color) update({ color: c }); }));
-  } }));
-  const closePanels = () => { modePanel.hide(false); addPanel.hide(false); colorPanel.hide(false); };
+  addBtn.setAttribute('aria-haspopup', 'dialog');
+  addBtn.setAttribute('aria-expanded', 'false');
+  const closeFolderPicker = () => {
+    if (addBtn.getAttribute('aria-expanded') !== 'true') return;
+    addBtn.setAttribute('aria-expanded', 'false');
+    showFolderPicker(null);
+  };
+  const closeColors = () => {
+    if (av.getAttribute('aria-expanded') !== 'true') return;
+    av.setAttribute('aria-expanded', 'false');
+    showColors(null);
+  };
+  const closePanels = () => { modePanel.hide(false); closeFolderPicker(); closeColors(); };
+  av.setAttribute('aria-expanded', 'false');
+  const toggleColors = () => {
+    if (!S.bot) return;
+    if (av.getAttribute('aria-expanded') === 'true') { closeColors(); return; }
+    closePanels();
+    av.setAttribute('aria-expanded', 'true');
+    showColors({ current: S.bot.color, opener: av, close: closeColors,
+      title: t('channels:bot.iconTitle'), colors: COLOR_NAMES.map(key => t(key)),
+      icon: (slot, color, className, size) => slot.replaceChildren(botIcon({ color }, className, size)),
+      pick(color) { closeColors(); if (color !== S.bot?.color) void update({ color }); },
+    });
+  };
+  av.onclick = toggleColors;
+  av.onkeydown = event => {
+    if (isComposingKey(event) || !['ArrowDown', 'ArrowUp'].includes(event.key) || av.getAttribute('aria-expanded') === 'true') return;
+    event.preventDefault();
+    toggleColors();
+  };
 
   let routingData = null;
   let routingSerial = 0;
@@ -351,7 +333,7 @@ export function createBotPage(host) {
     modelName: (backend, model, account) => S.vocab.get(JSON.stringify([backend, account ?? '', botCwd(vm()), '']))?.models?.[model]?.label,
     agents: () => backends().map(b => b.id).filter(id => id !== 'fake'),
     openAccount: host.openRoutingAccount, openConns: host.openRoutingConnections,
-    cmd: host.cmd, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
+    ...host.routing, createCandidateUsage: host.createRoutingCandidateUsage, workingDirectory: () => botCwd(vm()), announceOrder: msg => { routingStatus.textContent = msg; },
     refreshUsage: refreshRouting, allowDefault: true, minCandidates: 1,
   });
 
@@ -410,14 +392,14 @@ export function createBotPage(host) {
     let v = S.vocab.get(key);
     if (!v) {
       const [modes, models] = await Promise.all([
-        host.cmd('modes', { backend }).catch(() => ({})),
-        endpoint ? {} : host.cmd('models', { backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => ({})),
+        host.loadModes(backend).catch(() => ({})),
+        endpoint ? {} : host.loadModels({ backend, ...(acct ? { account: acct } : {}), ...(cwd ? { cwd } : {}) }).catch(() => ({})),
       ]);
       v = { modes: modes ?? {}, models: models ?? {}, efforts: new Map() };
       if (Object.keys(v.modes).length && (endpoint || Object.keys(v.models).length)) S.vocab.set(key, v);
     }
     if (!v.efforts.has(model)) {
-      const efforts = await host.cmd('efforts', { backend, model, cwd: cwd || undefined, ...(endpoint ? { endpoint } : acct ? { account: acct } : {}) }).catch(() => ({ '': { label: t('chat.next.useDefault') } }));
+      const efforts = await host.routing.loadEfforts({ backend, model, cwd: cwd || undefined, ...(endpoint ? { endpoint } : acct ? { account: acct } : {}) }).catch(() => ({ '': { label: t('chat.next.useDefault') } }));
       v.efforts.set(model, efforts ?? {});
     }
     return { modes: v.modes, models: v.models, efforts: v.efforts.get(model) };
@@ -556,48 +538,29 @@ export function createBotPage(host) {
     if (modePanel.open) { modePanel.render(); modePanel.place(); }
   }
 
-  function folderRow(f, disabled) {
-    const row = el('div', 'bp-fold');
-    row.dataset.path = f.path;
-    const p = el('span', 'p', f.path);
-    p.title = f.path;
-    const acc = el('button', 'bp-fold-acc', f.access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro'));
-    acc.type = 'button';
-    acc.title = t('channels:bot.folders.toggle');
-    acc.setAttribute('aria-label', t('channels:bot.folders.toggleAria', { path: f.path, access: acc.textContent }));
-    acc.disabled = disabled;
-    acc.onclick = () => update({ folders: M.toggleAccess(S.bot.folders, f.path) });
-    const rm = el('button', 'bp-fold-rm');
-    rm.type = 'button';
-    rm.append(glyph(CLOSE));
-    rm.title = t('channels:bot.folders.remove');
-    rm.setAttribute('aria-label', t('channels:bot.folders.removeAria', { path: f.path }));
-    rm.disabled = disabled;
-    rm.onclick = () => update({ folders: M.removeFolder(S.bot.folders, f.path) });
-    row.append(glyph(FOLDER), p, acc, rm);
-    return row;
-  }
-
   function paintFolders() {
     const cur = vm();
     if (!cur) return;
     const lim = unlimited();
-    const rows = (cur.folders ?? []).map((f) => folderRow(f, lim));
+    renderFolders({
+      folders: (cur.folders ?? []).map(({ path, access }) => {
+        const accessLabel = access === 'rw' ? t('channels:bot.folders.rw') : t('channels:bot.folders.ro');
+        return { path, accessLabel, toggleLabel: t('channels:bot.folders.toggleAria', { path, access: accessLabel }),
+          removeLabel: t('channels:bot.folders.removeAria', { path }) };
+      }),
+      unlimited: lim,
+      allLabel: t('channels:bot.folders.all'), emptyLabel: t('channels:bot.folders.none'),
+      toggleTitle: t('channels:bot.folders.toggle'), removeTitle: t('channels:bot.folders.remove'),
+      toggle: (path) => update({ folders: M.toggleAccess(S.bot.folders, path) }),
+      remove: (path) => update({ folders: M.removeFolder(S.bot.folders, path) }),
+    });
     folderBox.classList.toggle('all', lim);
     if (lim) {
-      const all = el('div', 'bp-fold allf');
-      all.append(glyph(FOLDER), el('span', 'p all-name', t('channels:bot.folders.all')));
-      const off = el('div', 'folders-off');
-      off.setAttribute('aria-disabled', 'true');
-      off.append(...rows);
-      folderBox.replaceChildren(all, ...(rows.length ? [off] : []));
       folderNote.textContent = t('channels:bot.folders.unlimited', { mode: S.v?.modes?.[cur.mode]?.label ?? cur.mode });
-    } else {
-      folderBox.replaceChildren(...(rows.length ? rows : [el('p', 'bp-empty', t('channels:bot.folders.none'))]));
     }
     show(folderNote, lim);
     addBtn.disabled = lim;
-    if (lim) addPanel.hide(false);
+    if (lim) closeFolderPicker();
   }
 
   function paintSend() {
@@ -688,80 +651,32 @@ export function createBotPage(host) {
 
   // ---------------------------------------------------------------- 作る 3 段（名前 → 色 → 人格。ADR 0362）
   let createBusy = false;
-  const obButton = (label, primary, onClick) => {
-    const b = el('button', primary ? 'btn btn-primary' : 'btn', label);
-    b.type = 'button';
-    b.onclick = onClick;
-    return b;
+  let createError = '';
+  const onboardingIcon = (slot, color, className, size) => slot.replaceChildren(botIcon({ ...S.draft, color }, className, size));
+  const labels = {
+    title: t('channels:side.newBot'), name: t('channels:bot.nameLabel'),
+    namePlaceholder: t('channels:bot.namePlaceholder'), color: t('channels:bot.color.title'),
+    colors: COLOR_NAMES.map(key => t(key)), persona: t('channels:bot.persona.label'),
+    personaPlaceholder: t('channels:bot.persona.placeholder'), back: t('channels:bot.onboard.back'),
+    next: t('channels:bot.onboard.next'), create: t('channels:bot.createButton'),
   };
-  /** 段を描き直す。段が変わったら（focus = true）その段の入力へカーソルを置く */
   function paintOb(focus = false) {
-    const d = S.draft;
-    if (!d) return;
-    obFace.replaceChildren(botIcon(d, 'bp-ob-av', 32));
-    obDots.querySelectorAll('i').forEach((dot, i) => dot.classList.toggle('on', i === d.step - 1));
-    const actions = el('div', 'bp-ob-actions');
-    let first = null;
-    if (d.step === 1) {
-      const input = el('input', 'bp-ob-in');
-      input.id = 'botObName';
-      input.type = 'text';
-      input.maxLength = 64;
-      input.autocomplete = 'off';
-      input.spellcheck = false;
-      input.placeholder = t('channels:bot.namePlaceholder');
-      input.value = d.name;
-      const next = obButton(t('channels:bot.onboard.next'), true, () => go(2));
-      next.disabled = !d.name.trim();
-      input.addEventListener('input', () => { d.name = input.value; next.disabled = !d.name.trim(); });
-      input.addEventListener('keydown', (e) => {
-        if (isComposingKey(e) || e.key !== 'Enter') return;
-        e.preventDefault();
-        if (d.name.trim()) go(2);
-      });
-      const label = el('label', 'bp-ob-l', t('channels:bot.nameLabel'));
-      label.htmlFor = input.id;
-      actions.append(next);
-      obStep.replaceChildren(label, input, actions);
-      first = input;
-    } else if (d.step === 2) {
-      const pick = swatches(d.color, (c) => { d.color = c; paintOb(); obStep.querySelector(`[data-color="${c}"]`)?.focus(); });
-      actions.append(obButton(t('channels:bot.onboard.back'), false, () => go(1)), obButton(t('channels:bot.onboard.next'), true, () => go(3)));
-      obStep.replaceChildren(el('span', 'bp-ob-l', t('channels:bot.color.title')), pick, actions);
-      first = pick.querySelector('[aria-pressed="true"]');
-    } else {
-      const area = el('textarea', 'bp-ob-in bp-ob-persona');
-      area.id = 'botObPersona';
-      area.rows = 4;
-      area.maxLength = 6000;
-      area.spellcheck = false;
-      area.placeholder = t('channels:bot.persona.placeholder');
-      area.value = d.persona;
-      area.addEventListener('input', () => { d.persona = area.value; });
-      const label = el('label', 'bp-ob-l', t('channels:bot.persona.label'));
-      label.htmlFor = area.id;
-      const make = obButton(t('channels:bot.createButton'), true, create);
-      make.classList.add('bp-create');
-      make.disabled = createBusy;
-      actions.append(obButton(t('channels:bot.onboard.back'), false, () => go(2)), make);
-      obStep.replaceChildren(label, area, actions);
-      first = area;
-    }
-    if (focus) first?.focus();
+    if (!S.draft) return;
+    renderOnboarding({ draft: S.draft, focus, busy: createBusy, error: createError, labels,
+      icon: onboardingIcon, go, create, pick: color => { S.draft.color = color; paintOb(); } });
   }
   function go(step) {
-    if (!S.draft || createBusy) return;
+    if (!S.draft || createBusy || step > 1 && !S.draft.name.trim()) return;
     S.draft.step = step;
-    obErr.hidden = true;
+    createError = '';
     paintOb(true);
   }
-
   async function create() {
     const d = S.draft;
     if (!d || createBusy) return;
     const name = d.name.trim();
     if (!name) { go(1); return; }
-    obErr.hidden = true;
+    createError = '';
     createBusy = true;
     paintOb();
     try {
@@ -771,9 +686,9 @@ export function createBotPage(host) {
       const bot = await host.invoke('bots.create', { name, color: d.color, ...(backend ? { backend } : {}), ...(d.persona.trim() ? { persona: d.persona } : {}) });
       S.bots.set(bot.id, bot);
       // 作った後は話しかける場面（DM）を開く。入力欄へのカーソルは DM の流れが開くときに置く（feed.mjs の show）。DM がまだ無ければ bot のページ
-      navigate(bot.dmChannelId ? { kind: 'channel', id: bot.dmChannelId } : { kind: 'bot', id: bot.id });
+      if (S.draft === d) navigate(bot.dmChannelId ? { kind: 'channel', id: bot.dmChannelId } : { kind: 'bot', id: bot.id });
     } catch (e) {
-      if (S.draft === d) { obErr.textContent = t('channels:bot.createFailed', { error: message(e) }); obErr.hidden = false; }
+      if (S.draft === d) { createError = t('channels:bot.createFailed', { error: message(e) }); }
     } finally {
       createBusy = false;
       if (S.draft === d) paintOb();
@@ -786,47 +701,38 @@ export function createBotPage(host) {
   }
 
   // ---------------------------------------------------------------- フォルダーを足す
-  async function addPath(path) {
-    await update({ folders: M.addFolder(S.bot.folders ?? [], path) });
-  }
-  function renderAddPop() {
-    const input = el('input', 'cpath');
-    input.placeholder = t('channels:bot.folders.placeholder');
-    input.setAttribute('aria-label', t('channels:bot.folders.inputLabel'));
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    const wrap = el('div', 'cpath-wrap');
-    wrap.append(input);
-    const msg = el('p', 'cerr');
-    msg.setAttribute('role', 'alert');
-    const box = el('div', 'cbrowse');
-    box.hidden = true;
-    const done = async (path) => { addPanel.hide(); await addPath(path); };
-    const check = async (value) => {
-      const v = value.trim();
-      if (!v) return;
-      msg.textContent = '';
-      try { const r = await host.listFolders(v); await done(r.path || v); }
-      catch (e) { msg.textContent = e.code === 'ENOENT' ? t('composer.cwd.notFound') : message(e); input.setAttribute('aria-invalid', 'true'); }
-    };
-    input.addEventListener('keydown', (e) => { if (isComposingKey(e) || e.key !== 'Enter') return; e.preventDefault(); check(input.value); });
-    input.addEventListener('input', () => { input.removeAttribute('aria-invalid'); msg.textContent = ''; });
-    const browse = folderBrowser({ listFolders: host.listFolders, box, err: msg, onChoose: (p) => done(p), closed: () => addPop.hidden });
-    const pick = el('button', 'caction');
-    pick.type = 'button';
-    pick.append(glyph(FOLDER_ADD), el('span', null, t('composer.cwd.choose')));
-    pick.onclick = async () => {
-      msg.textContent = '';
-      if (window.plyDesktop?.chooseFolder) {
-        const picked = await window.plyDesktop.chooseFolder().catch(() => null);
-        const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
-        if (chosen) await done(chosen);
-        return;
-      }
-      browse('');
-    };
-    addPop.replaceChildren(wrap, pick, box, msg);
-  }
+  addBtn.onclick = () => {
+    if (!S.bot || unlimited()) return;
+    if (addBtn.getAttribute('aria-expanded') === 'true') { closeFolderPicker(); return; }
+    closePanels();
+    addBtn.setAttribute('aria-expanded', 'true');
+    const botId = S.id;
+    const chooseFolder = window.plyDesktop?.chooseFolder ? async () => {
+      const folder = await window.plyDesktop.chooseFolder().catch(() => null);
+      return typeof folder === 'string' ? folder : folder?.path ?? folder?.[0] ?? null;
+    } : undefined;
+    showFolderPicker({
+      opener: addBtn, close: closeFolderPicker, chooseFolder,
+      labels: {
+        title: t('channels:bot.folders.add'), placeholder: t('channels:bot.folders.placeholder'),
+        path: t('channels:bot.folders.inputLabel'), choose: t('composer.cwd.choose'),
+      },
+      pick(path) {
+        if (S.id === botId && S.bot && !unlimited()) void update({ folders: M.addFolder(S.bot.folders ?? [], path) });
+      },
+      async check(path) {
+        try {
+          const result = await host.listFolders(path);
+          return result.path || path;
+        } catch (error) {
+          throw Error(error.code === 'ENOENT' ? t('composer.cwd.notFound') : message(error));
+        }
+      },
+      browse: (box, err, onChoose) => folderBrowser({
+        listFolders: host.listFolders, box, err, onChoose, closed: () => addBtn.getAttribute('aria-expanded') !== 'true',
+      }),
+    });
+  };
 
   // ---------------------------------------------------------------- 入力
   function paintAvatar() {
@@ -841,17 +747,6 @@ export function createBotPage(host) {
     await update({ name });
     if (document.activeElement !== nameIn) nameIn.value = S.bot?.name ?? '';
   };
-  nameIn.addEventListener('blur', commitName);
-  nameIn.addEventListener('keydown', (e) => {
-    if (isComposingKey(e)) return;
-    if (e.key === 'Enter') { e.preventDefault(); nameIn.blur(); }
-    if (e.key === 'Escape') { e.preventDefault(); nameIn.value = vm()?.name ?? ''; nameIn.blur(); }
-  });
-  persona.addEventListener('input', growPersona);
-  persona.addEventListener('blur', () => {
-    const cur = vm();
-    if (cur && persona.value !== (cur.persona ?? '')) update({ persona: persona.value });
-  });
   sw.addEventListener('click', () => {
     if (S.draft || !S.bot) return;
     const next = S.bot.sendToOthers === false;
@@ -895,6 +790,7 @@ export function createBotPage(host) {
     if (id === 'new') {
       // 色は作った順に回すので、先に今の bot を読む（core の bots.create の nextColor と同じ選び方）
       S.bot = null;
+      createError = '';
       S.draft = M.newDraft([...S.bots.values()]);
       paintAll();
       paintOb(true);

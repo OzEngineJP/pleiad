@@ -9,7 +9,7 @@ import { el } from '../dom.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
 import { savedEvent } from '../saved-text.mjs';
-import { renderPost, fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
+import { fillPost, authorInfo, wireAttachmentZoom, whenText, vanishedTurnPost, paintActivity } from './post.mjs';
 import { withReaction } from './reactions.mjs';
 import { createThreadComposer } from './thread-composer.mjs';
 import { shownBot } from './plain-bot.mjs';
@@ -34,6 +34,7 @@ import { createToolSource, turnWindows, logInWindow, signatureOf, toolNodes } fr
 import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
+import { findPostByPaging, flashPost } from './post-navigation.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -58,13 +59,13 @@ export function createThread(host) {
 
   const S = {
     channelId: null, threadId: null, channel: null, posts: [], index: new Map(), thread: null, bots: new Map(),
-    nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: false,
+    nextBefore: null, ready: false, seq: 0, queue: [], loadingOlder: null,
     pending: [],   // bot へ届く前のあなたの投稿（channels.pending。送信待ちの行）
   };
   const toolCache = new Map();  // postId -> { sig, wrap, bundles }（道具の行。同じなら作り直さず、開いた状態を保つ）
   const cards = new Map();      // 承認の id -> .mw
   let windows = new Map();
-  const tools = createToolSource({ cmd: (command, args) => host.cmd(command, args) });
+  const tools = createToolSource({ loadToolSession: host.loadToolSession });
   const places = createWorkPlaces({ host });   // bot が実際に動く場所（会話がまだ無いときの返信先の作業場所。core の pickCwd と同じ判定）
 
   // ---------------------------------------------------------------- DOM
@@ -113,14 +114,15 @@ export function createThread(host) {
     compact: (sessionId) => host.invoke('sessions.compact', { sessionId }),
   });
   // 目次のボタンは会話の目次（web/conversation-toc.mjs）が自分で受ける
-  const head = createThreadHead({ host, onClose: () => close(), onBack: () => close(), onToc: () => {},
+  const closeThread = () => host.navigate({ kind: 'channel', id: S.channelId });
+  const head = createThreadHead({ host, onClose: closeThread, onBack: closeThread, onToc: () => {},
     // 題を変える（根の投稿は変えない。空にすると根の投稿の最初の行に戻る）
     onRename: (title) => host.invoke('channels.setThreadTitle', { channelId: S.channelId, threadId: S.threadId, title }).catch((err) => composer.say(t('channels:thread.renameFailed', { error: err?.message ?? String(err) }), true)),
     // ✦ 題の候補: このスレッドで最後に動いた bot の会話から（Chats の suggestTitle と同じ。bot の会話がまだ無ければ出さない）
     suggestTitle: async () => {
       const sessionId = activeSession();
       if (!sessionId) { composer.say(t('channels:thread.titleNoSession')); return null; }
-      try { return (await host.cmd('suggestTitle', { sessionId }))?.title ?? null; }
+      try { return (await host.suggestTitle(sessionId))?.title ?? null; }
       catch (err) { composer.say(t('session.titleSuggestFailed', { error: err?.message ?? String(err) }), true); return null; }
     } });
   const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip } = composer.work;
@@ -183,7 +185,8 @@ export function createThread(host) {
   createConversationRail({ frame, log, thread: log, nav, narrow });
   narrow.addEventListener('change', () => paintPlaceholder());
   const toc = createConversationToc({
-    thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton, openSheet: host.openTocSheet,
+    thread: log, log, nav, preview: host.filePreview, narrow, button: head.tocButton,
+    openSheet: host.openTocSheet, createRows: host.createTocRowsPresentation,
     // 項目: あなたの投稿 = 発言、bot・AI の投稿 = 返答、投稿の中のツールのカード = ツール
     entriesOf: ({ turns, kinds, turnInfo }) => {
       const turnOf = new Map(turns.map((x, i) => [x.row, i]));
@@ -284,8 +287,8 @@ export function createThread(host) {
     const seq = ++watchSeq;
     watched = want;
     streams.clear();
-    if (!want) { host.cmd('watchSession', { slot: 'thread', sessionId: '' }).catch(() => {}); return; }
-    host.cmd('watchSession', { slot: 'thread', channelId: S.channelId, threadId: S.threadId })
+    if (!want) { host.watchSession({ sessionId: '' }).catch(() => {}); return; }
+    host.watchSession({ channelId: S.channelId, threadId: S.threadId })
       .then((got) => { if (seq === watchSeq && watched === want) streams.snapshot(got?.threadStream); })
       .catch(() => { /* 流れが無くても、投稿は保存のたびに更新される */ });
   }
@@ -495,15 +498,6 @@ export function createThread(host) {
   }
 
   // ---------------------------------------------------------------- 投稿 1 件
-  const sysNode = (p) => {
-    const n = el('div', 'th-sys');
-    n.dataset.postId = p.id;
-    // 止めた知らせ（state: stopped）は「■ 中断しました · 17:34」。そのほかの Pleiad の知らせは「– 本文」
-    if (p.state === 'stopped') n.append(el('span', 'th-sys-sq'), el('span', null, p.text ?? ''), el('span', 'th-sys-when', `· ${whenText(p.at)}`));
-    else n.append(el('span', 'th-sys-mark', '–'), el('span', null, p.text ?? ''));
-    return n;
-  };
-
   /**
    * ターンの投稿の作業ログ（ADR 0117）: 返事の下に畳んで残す、独り言・終わりの報告の文と道具の行。会話の履歴から（まだ読んでいなければ無し）。
    * 開いている・閉じているは、作り直しても同じ要素を使って保つ
@@ -577,23 +571,24 @@ export function createThread(host) {
     }
   }
 
-  const postEls = new Map();
-  function nodeFor(p) {
-    if (p.author?.kind === 'system') return sysNode(p);
-    const node = renderPost(p, ctx);
+  const describeSystem = (p) => p.author?.kind === 'system'
+    ? { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined } : undefined;
+  const paintPost = (node, p) => {
+    const flashing = node.classList.contains('flash');
+    fillPost(node, p, ctx);
     decorate(node, p);
-    return node;
-  }
+    if (flashing) node.classList.add('flash');
+  };
+  const firstPost = host.createChannelPosts(rootSlot, paintPost, describeSystem);
+  const replyPosts = host.createChannelPosts(replies, paintPost, describeSystem);
+  const postElement = (id) => firstPost.nodes.get(id) ?? replyPosts.nodes.get(id);
   function repaint(id) {
     const p = S.index.get(id);
-    const old = postEls.get(id);
+    const old = postElement(id);
     if (!p || !old) return;
-    if (p.author?.kind === 'system') { const n = sysNode(p); old.replaceWith(n); postEls.set(id, n); return; }
+    if (p.author?.kind === 'system') { paintAll(); return; }
     // 通知の一覧・目次から着いた直後の強調（flash）は、bot の返事の更新で描き直されても消さない（クラスが書き換わっても同じ動きが続く）
-    const flashing = old.classList.contains('flash');
-    fillPost(old, p, ctx);
-    decorate(old, p);
-    if (flashing) old.classList.add('flash');
+    paintPost(old, p);
     paintDelegates();
   }
   const repaintTurns = (sessionId) => { for (const p of S.posts) if (p.turn && (!sessionId || p.turn.sessionId === sessionId)) repaint(p.id); };
@@ -606,12 +601,9 @@ export function createThread(host) {
   }
 
   function paintAll() {
-    postEls.clear();
     const [first, ...rest] = S.posts;
-    const rootNode = first ? nodeFor(first) : null;
-    if (first) postEls.set(first.id, rootNode);
-    rootSlot.replaceChildren(...(rootNode ? [rootNode] : []));
-    replies.replaceChildren(...rest.map((p) => { const n = nodeFor(p); postEls.set(p.id, n); return n; }));
+    firstPost.show({ posts: first ? [first] : [] });
+    replyPosts.show({ posts: rest });
     older.hidden = !S.nextBefore;
     paintRdiv();
     paintDelegates();
@@ -620,20 +612,20 @@ export function createThread(host) {
   function addPost(p) {
     S.posts.push(p);
     S.index.set(p.id, p);
-    const node = nodeFor(p);
-    node.classList?.add('enter');
-    postEls.set(p.id, node);
-    replies.append(node);
+    replyPosts.show({ posts: S.posts.slice(1) });
+    postElement(p.id)?.classList.add('enter');
     paintRdiv();
     paintDelegates();
   }
 
   // ---------------------------------------------------------------- 読み込み
   function reset() {
-    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: false, pending: [] });
-    postEls.clear(); toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
+    Object.assign(S, { channel: null, posts: [], index: new Map(), thread: null, nextBefore: null, ready: false, queue: [], loadingOlder: null, pending: [] });
+    toolCache.clear(); cards.clear(); tools.forget(); streams.forget();
     perms.replaceChildren();
-    rootSlot.replaceChildren(); replies.replaceChildren(); activity.replaceChildren(); rdiv.textContent = '';
+    firstPost.show(); replyPosts.show();
+    for (const row of replies.querySelectorAll('.th-branch')) row.remove();
+    activity.replaceChildren(); rdiv.textContent = '';
     stopBusy = false; composer.setStop();
     nav.reset(); toc.reset();
     todo?.load(null);
@@ -648,7 +640,7 @@ export function createThread(host) {
     const { channelId, threadId } = S;
     S.ready = false;
     S.queue = [];
-    rootSlot.replaceChildren(el('p', 'ch-loading', t('channels:thread.loading')));
+    firstPost.show({ loading: t('channels:thread.loading') });
     try {
       const [page, channel] = await Promise.all([
         host.invoke('channels.read', { channelId, threadId, limit: PAGE }),
@@ -684,18 +676,21 @@ export function createThread(host) {
       paintBranches();
     } catch (err) {
       if (seq !== S.seq) return;
-      const box = el('div', 'ch-failed');
-      const retry = el('button', 'btn', t('channels:feed.retry'));
-      retry.type = 'button';
-      retry.onclick = () => load();
-      box.append(el('p', null, t('channels:thread.loadFailed', { error: err?.message ?? String(err) })), retry);
-      rootSlot.replaceChildren(box);
+      firstPost.show({ error: { message: t('channels:thread.loadFailed', { error: err?.message ?? String(err) }),
+        retryLabel: t('channels:feed.retry'), retry: load } });
     }
   }
 
-  async function loadOlder() {
-    if (S.loadingOlder || !S.nextBefore || !S.ready) return;
-    S.loadingOlder = true;
+  function loadOlder() {
+    if (S.loadingOlder) return S.loadingOlder;
+    if (!S.nextBefore || !S.ready) return;
+    const loading = readOlder();
+    S.loadingOlder = loading;
+    void loading.then(() => { if (S.loadingOlder === loading) S.loadingOlder = null; });
+    return loading;
+  }
+
+  async function readOlder() {
     const seq = S.seq;
     try {
       const page = await host.invoke('channels.read', { channelId: S.channelId, threadId: S.threadId, before: S.nextBefore, limit: PAGE });
@@ -707,8 +702,13 @@ export function createThread(host) {
       S.nextBefore = page.nextBefore ?? null;
       windows = turnWindows(S.posts);
       paintAll();
+      for (const post of S.posts) {
+        const node = postElement(post.id);
+        if (node && post.author?.kind !== 'system') paintPost(node, post);
+      }
+      void paintBranches();
       log.scrollTop = log.scrollHeight - before;
-    } catch { /* 次のスクロールで取り直す */ } finally { S.loadingOlder = false; }
+    } catch { /* 次のスクロールで取り直す */ }
   }
 
   // ---------------------------------------------------------------- 操作
@@ -777,7 +777,7 @@ export function createThread(host) {
     } catch (err) { composer.say(t('channels:thread.sourceFailed', { error: err?.message ?? String(err) }), true); }
   }
   function openMenu(p, x, y, anchor, alignRight = false) {
-    const node = postEls.get(p.id);
+    const node = postElement(p.id);
     const more = node?.querySelector('.post-tool.more') ?? null;
     // 原文は、このスレッド（DM）で bot が受けた人の投稿だけ
     const received = p.author?.kind === 'human' && (S.channel?.kind === 'dm' || Object.keys(S.thread?.sessions ?? {}).length > 0);
@@ -796,7 +796,10 @@ export function createThread(host) {
     });
     more?.setAttribute('aria-expanded', 'true');
     node?.classList.add('menu-open');
-    host.showMenu(x, y, items, title, { alignRight, onClose: () => { more?.setAttribute('aria-expanded', 'false'); node?.classList.remove('menu-open'); } });
+    host.showChannelMenu({ x, y, alignRight }, items, title, more ?? anchor, () => {
+      more?.setAttribute('aria-expanded', 'false');
+      node?.classList.remove('menu-open');
+    });
   }
   // ---------------------------------------------------------------- 送り直し（ADR 0157 の 4.5、ADR 0178。Chats と同じ「編集中」の入力欄。web/composer/edit-mode.mjs）
   const resendId = () => `rs-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -808,14 +811,14 @@ export function createThread(host) {
     const running = liveBots().length > 0;
     // bot のターン（作業）が後ろにあれば、ファイルの変更は戻らないことを帯の 2 行目に書く（中身までは見ない）
     const tail = { saved: after.length, users: after.filter((x) => x.author?.kind === 'human').length, files: after.some((x) => x.turn), running, forkOnly: false, any: after.length > 0 || running };
-    return { time: postEls.get(id)?.querySelector('.post-when')?.textContent ?? '', tail };
+    return { time: postElement(id)?.querySelector('.post-when')?.textContent ?? '', tail };
   }
   /** 元の返信に「編集中」の札を付け、消える範囲の投稿を薄くする */
   function resendDecorate(id, on, tail) {
     for (const n of log.querySelectorAll('.post.doomed')) n.classList.remove('doomed');
     for (const n of log.querySelectorAll('.editing-tag')) n.remove();
     for (const n of log.querySelectorAll('.post.edit-src')) n.classList.remove('edit-src');
-    const node = postEls.get(id);
+    const node = postElement(id);
     if (!on || !node) return;
     node.classList.add('edit-src');
     const tag = el('span', 'editing-tag');
@@ -823,16 +826,10 @@ export function createThread(host) {
     node.querySelector('.post-head .post-name')?.after(tag);
     if (!tail?.any) return;
     const idx = S.posts.findIndex((x) => x.id === id);
-    for (const x of S.posts.slice(idx + 1)) postEls.get(x.id)?.classList.add('doomed');
+    for (const x of S.posts.slice(idx + 1)) postElement(x.id)?.classList.add('doomed');
   }
   function resendLocate(id) {
-    const node = postEls.get(id);
-    if (!node) return;
-    node.scrollIntoView?.({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    node.classList.remove('flash');
-    void node.offsetWidth;
-    node.classList.add('flash');
-    setTimeout(() => node.classList.remove('flash'), 1300);
+    flashPost(postElement(id));
   }
   /** 編集して再送信（edit）・再送信。後ろに消えるもの（投稿・作業中の返事）があれば入力欄の上の帯に出す。押した時点では何も消さない */
   function beginResend(p, edit) {
@@ -868,7 +865,7 @@ export function createThread(host) {
       await host.invoke('channels.post', { channelId: made.channelId, threadId: made.threadId, text: body.text, clientId: resendId(), ...(body.attachments.length ? { attachments: body.attachments } : {}) });
       composer.edit.end({ restore: true });
       composer.saveDraft();
-      document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: made.channelId, threadId: made.threadId } }));
+      host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
       return true;
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); return false; }
   }
@@ -909,13 +906,10 @@ export function createThread(host) {
 
   /** 取り下げた投稿（送り直し）を、列から消す */
   function withdrawPost(id) {
-    const node = postEls.get(id);
-    node?.remove();
-    postEls.delete(id);
     const i = S.posts.findIndex((p) => p.id === id);
     if (i >= 0) S.posts.splice(i, 1);
     S.index.delete(id);
-    paintRdiv();
+    paintAll();
     afterPosts();
   }
 
@@ -924,7 +918,7 @@ export function createThread(host) {
     if (threadReadOnly()) return;
     try {
       const made = await host.invoke('channels.branchThread', { channelId: S.channelId, threadId: S.threadId, atPostId: p.id });
-      document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: made.channelId, threadId: made.threadId } }));
+      host.navigate({ kind: 'channel', id: made.channelId, threadId: made.threadId });
     } catch (err) { composer.say(t('channels:thread.branch.failed', { error: err?.message ?? String(err) }), true); }
   }
   /**
@@ -966,9 +960,9 @@ export function createThread(host) {
       rootSlot.before(line);
     }
     for (const { anchor, entries } of rows) {
-      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (id) => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: S.channelId, threadId: id } })));
+      const row = makeBranchRow(`b:${anchor.id}`, entries, S.threadId, (threadId) => host.navigate({ kind: 'channel', id: S.channelId, threadId }));
       row.classList.add('th-branch');
-      const node = postEls.get(anchor.id);
+      const node = postElement(anchor.id);
       if (!node) continue;
       node.after(row);
       row.layout();
@@ -990,21 +984,18 @@ export function createThread(host) {
 
   /** 目次・通知の一覧から: 投稿へ送って、一瞬（1.2 秒）だけ強調する。動きを減らす設定では滑らせず、明滅もしない（CSS の .flash） */
   function goTo(p) {
-    const node = postEls.get(p.id);
-    if (!node) return;
-    node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    node.classList.remove('flash');
-    void node.offsetWidth;
-    node.classList.add('flash');
-    setTimeout(() => node.classList.remove('flash'), 1300);
+    flashPost(postElement(p.id));
   }
   /** 通知の一覧（ADR 0149）から開いたとき、着いたら送って輪を付ける投稿。読み込みが済んでから flushReveal が使う */
-  let revealId = null;
-  function flushReveal() {
-    if (!revealId || !S.ready) return;
-    const p = S.index.get(revealId);
-    revealId = null;
-    if (p) goTo(p);
+  let pendingReveal = null;
+  async function flushReveal() {
+    if (!pendingReveal || !S.ready) return;
+    const { id, current } = pendingReveal;
+    const seq = S.seq;
+    pendingReveal = null;
+    const here = () => current() && seq === S.seq && !pendingReveal;
+    const post = await findPostByPaging({ current: here, find: () => S.index.get(id), cursor: () => S.nextBefore, loadOlder });
+    if (post && here()) goTo(post);
   }
 
   // ---------------------------------------------------------------- 承認のカード
@@ -1131,7 +1122,7 @@ export function createThread(host) {
       if (ev.removed) S.bots.delete(ev.removed);
       if (ev.bot) S.bots.set(ev.bot.id, shownBot(ev.bot, t));
       if (!S.threadId || !S.ready) return;
-      for (const id of postEls.keys()) repaint(id);
+      for (const p of S.posts) repaint(p.id);
       paintStop();
       paintPlaceholder();
       composer.refresh();
@@ -1160,9 +1151,9 @@ export function createThread(host) {
   const feedLog = feedRoot.querySelector('.ch-log');
   if (feedLog) new MutationObserver(() => { if (S.threadId) markSelected(); }).observe(feedLog, { childList: true });
 
-  function open(channelId, threadId, { postId = null } = {}) {
+  function open(channelId, threadId) {
     if (!channelId || !threadId) return;
-    revealId = postId;
+    pendingReveal = null;
     const same = S.channelId === channelId && S.threadId === threadId;
     S.channelId = channelId;
     S.threadId = threadId;
@@ -1182,12 +1173,11 @@ export function createThread(host) {
     toc.close();
     head.setTitle({ channel: document.getElementById('channelsPageTitle')?.title ?? '', title: '' });
     markSelected();
-    load();
+    return load();
   }
 
   function close() {
     if (!S.threadId) return;
-    host.noteView?.({ kind: 'channel', id: S.channelId });
     composer.setDraftKey(null);   // 書きかけは持ち主の下書きへ残して、入力欄を空に戻す
     toc.close();
     todo?.load(null);
@@ -1211,9 +1201,10 @@ export function createThread(host) {
         ? { channelId: S.channelId, threadId: S.threadId, shownAt: shownReadPosition(S.posts) } : null;
     },
     openThread: open,
+    revealPost(id, current) { pendingReveal = { id, current }; void flushReveal(); },
     show(view) {
       if (view?.kind !== 'channel') { if (S.threadId) close(); return; }
-      if (S.channelId && view.id !== S.channelId && S.threadId) close();
+      if (S.threadId && (view.id !== S.channelId || !view.threadId)) close();
       S.channelId = view.id;
       void composer.nextActions.load();
     },

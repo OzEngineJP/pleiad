@@ -31,10 +31,11 @@ const newId = prefix => `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
 
 
 export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced, save, showMenu, labelOf, modelsOf, modelName,
-  agents = () => [], openConns = null, openAccount = () => {}, cmd, announceOrder = () => {}, refreshUsage = async () => {},
+  agents = () => [], openConns = null, openAccount = () => {}, recheckEndpoint: checkEndpoint, loadEfforts, createCandidateUsage, announceOrder = () => {}, refreshUsage = async () => {},
   workingDirectory = () => '', allowDefault = false, minCandidates = 0, needsRepaint = () => false }) {
   const ui = { selLv: null, renLv: false, delLv: null, delTo: null };
   let levelMenu = null, activePicker = null, rechecking = '', orderFocus = '';
+  const usageByRow = new Map();
   const kinds = () => getData()?.settings.kinds ?? [];
   const names = { backend: id => labelOf(id), model: (backend, model, account = '') => model ? modelName(backend, model, account) || model : t('chat.next.useDefault') };
 
@@ -151,29 +152,26 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     return { st, lines: [{ text: (st?.modelNotListed ? '⚠ ' : '') + sub.join(join), strong: Boolean(st?.modelNotListed), relogin }] };
   }
   const usageLines = (candidate, lines) => lines.map(line => {
-    const small = el('small', line.strong ? 'rt-strong' : null, line.text);
+    const view = { text: line.text, strong: line.strong };
     if (line.relogin) {
       const { backend } = splitCandidate(candidate);
-      const go = button(t('routing.settings.relogin'), () => openAccount(backend, line.relogin), 'btn link rt-relogin');
-      go.setAttribute('aria-label', t('routing.settings.reloginLabel', { account: accountText(backend, line.relogin) }));
-      small.append(t('routing.line.join'), go);
+      view.login = { label: t('routing.settings.relogin'), run: () => openAccount(backend, line.relogin),
+        accessibleName: t('routing.settings.reloginLabel', { account: accountText(backend, line.relogin) }) };
     }
     if (line.recheck) {
       const name = endpointInfo(line.recheck)?.name ?? line.recheck;
-      const go = button(rechecking === line.recheck ? t('compat.checking') : t('routing.settings.recheck'), () => recheckEndpoint(line.recheck, name), 'btn link rt-relogin rt-recheck');
-      // 確かめている間も押したリンクにフォーカスを残す（disabled にするとフォーカスが外れる）
-      if (rechecking === line.recheck) go.setAttribute('aria-disabled', 'true');
-      go.setAttribute('aria-label', t('routing.settings.recheckLabel', { name }));
-      small.append(t('routing.line.join'), go);
+      view.check = { label: rechecking === line.recheck ? t('compat.checking') : t('routing.settings.recheck'),
+        checking: rechecking === line.recheck, run: () => recheckEndpoint(line.recheck, name),
+        accessibleName: t('routing.settings.recheckLabel', { name }) };
     }
-    return small;
+    return view;
   });
   /** 確認に失敗した接続先を確かめ直す（エージェント設定の接続先の［接続を確認］と同じ操作）。結果は読み上げ、状態は届く通知で描き直す */
   async function recheckEndpoint(id, name) {
     if (rechecking) return;
     rechecking = id; paintUsage();
     try {
-      const r = await cmd('compatEndpointRecheck', { id });
+      const r = await checkEndpoint(id);
       announceOrder(r?.ok ? t('compat.list.recheckOk', { name }) : t('compat.list.recheckFailed', { name, error: r?.error ?? '' }));
     } catch (e) { announceOrder(e.message); }
     rechecking = '';
@@ -181,17 +179,16 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     paintUsage();
   }
   function paintUsage() {
-    for (const row of advancedBody.querySelectorAll('.rt-cand-row')) {
+    for (const [row, usage] of usageByRow) {
       const { st, lines } = candidateUsage(row.dataset.candidate);
       row.classList.toggle('off', Boolean(st && !st.usable));
-      const info = row.querySelector('.rt-cand-info');
-      if (!info) continue;
       // 押せる「ログインし直す」にフォーカスがあれば、描き直しても同じ候補の同じ部品へ戻す
-      const had = info.contains(document.activeElement) && document.activeElement.matches('.rt-relogin');
-      for (const small of info.querySelectorAll('small')) small.remove();
-      info.append(...usageLines(row.dataset.candidate, lines));
+      const had = usage.slot.contains(document.activeElement) && document.activeElement.matches('.rt-relogin');
+      usage.paint(usageLines(row.dataset.candidate, lines), t('routing.line.join'));
       // 確かめ直して使えるようになり「確認し直す」が消えたら、フォーカスは候補のチップへ
-      if (had) (info.querySelector('.rt-relogin') ?? row.querySelector('.rt-picker-chip'))?.focus({ preventScroll: true });
+      if (had && !usage.slot.contains(document.activeElement)) {
+        (usage.slot.querySelector('.rt-relogin') ?? row.querySelector('.rt-picker-chip'))?.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -250,7 +247,11 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       const info = el('div', 'rt-cand-info');
       const title = el('div', 'rt-cand-name');
       title.append(el('span', 'rt-n', `${j + 1}.`), candidatePicker(lv, candidate, j));
-      info.append(title, ...usageLines(candidate, candidateUsage(candidate).lines));
+      const slot = el('div', 'rt-cand-usage');
+      const usage = createCandidateUsage(slot);
+      usage.paint(usageLines(candidate, candidateUsage(candidate).lines), t('routing.line.join'));
+      usageByRow.set(row, { slot, ...usage });
+      info.append(title, slot);
       const actions = el('div', 'rt-cand-actions');
       const remove = button('', () => saveNested('tiers', { ...getData().settings.tiers, [lv]: list.filter(c => c !== candidate) }), 'btn btn-icon rt-move');
       remove.setAttribute('aria-label', t('routing.settings.candidateRemove', { name }));
@@ -529,7 +530,7 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
       const fixed = known?.fixed ?? null;
       // 互換の接続先の段は接続先が決める（efforts に endpoint を渡す）
       const options = fixed ? null
-        : await cmd('efforts', endpoint ? { backend, model, endpoint, cwd: workingDirectory() || undefined }
+        : await loadEfforts(endpoint ? { backend, model, endpoint, cwd: workingDirectory() || undefined }
           : { backend, model, account: account ?? '', cwd: workingDirectory() || undefined }).catch(() => null);
       if (serial !== request || duplicate(id)) return;
       effortPending = false;
@@ -664,6 +665,11 @@ export function createRoutingLevels({ root, advancedBody, getData, paintAdvanced
     const focused = orderFocus || (advancedBody.contains(document.activeElement) ? document.activeElement.dataset?.fk ?? '' : '');
     orderFocus = '';
     if (activePicker && !out.some(node => node.contains(activePicker.chip))) activePicker.panel.hide(false);
+    for (const [row, usage] of usageByRow) {
+      if (out.some(node => node.contains(row))) continue;
+      usage.unmount();
+      usageByRow.delete(row);
+    }
     advancedBody.replaceChildren(...out);
     activePicker?.update();
     if (focused) [...advancedBody.querySelectorAll('button')].find(b => b.dataset?.fk === focused)?.focus({ preventScroll: true });

@@ -1,3 +1,5 @@
+import { createCandidateUsage } from '../lib/routing-candidate-usage-stub.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 // 設定 › 委譲の思考の強さ（web/delegation-effort.mjs・web/effort-select.mjs・web/delegation-settings.mjs）と、委譲カードの内訳の一言（effortLine）。
 // 決め方は core の decideEffort と同じ答えになること（画面が見せる強さ = 子が走る強さ）。DOM は最小のスタブ（開く・選ぶ・保存の送信まで）
 import assert from 'node:assert/strict';
@@ -116,7 +118,7 @@ export default async function (t) {
   N.prototype.focus = function () { if (!this.disabled) document.activeElement = this; };
   const restoreGeometry = stubPickerGeometry();
   try {
-    const ui = setupDelegationSettings({ cmd, page() {}, workingDirectory: () => 'D:\\workspace',
+    const ui = setupDelegationSettings({ createCandidateUsage, cmd, routingOperations: createChannelActions(cmd).routing, page() {}, workingDirectory: () => 'D:\\workspace',
       showMenu: (_x, _y, items) => {   // 見出しの pill のメニューを root の中へ出す身代わり（context-menu は使わない）
         const pop = el('div', 'pop');
         for (const it of items) { const b = el('button', 'li'); b.append(el('span', 'lbl', it.label)); b.onclick = () => { pop.remove(); it.onClick?.(); }; pop.append(b); }

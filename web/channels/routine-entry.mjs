@@ -1,6 +1,5 @@
 // ルーティンの入口の部品: 見出しの［ルーティン n］・bot のページの畳んだ行「ルーティン」・時刻と状態の言い回し。
-// シートそのものは routine-sheet.mjs（document の channels:routine で開く）。一覧は routine-store.mjs。
-// 入口はどれもこのファイルの openRoutine を呼ぶだけで、シートの有無は知らない（シートが無ければ何も起きない）。
+// シートは routine-sheet.mjs、一覧のデータは routine-store.mjs。
 import { el, svgEl } from '../dom.mjs';
 import { t, fmt } from '../i18n.mjs';
 import { getRoutineStore } from './routine-store.mjs';
@@ -16,7 +15,7 @@ export const glyph = (d, cls = 'i') => {
   return svg;
 };
 
-/** シートを開く。detail: { routineId } で編集、{ channelId?, botId? } で新規 */
+/** 旧一覧からシートを開く。detail: { routineId } で編集、{ channelId?, botId? } で新規 */
 export const openRoutine = (detail = {}) => document.dispatchEvent(new CustomEvent('channels:routine', { detail }));
 
 /** 次に動く時刻の言い回し: 今日 23:00 / 明日 9:00 / 10/6（月）9:00 */
@@ -61,12 +60,12 @@ export function headingButton(host, channel) {
   paint();
   b.onclick = (e) => {
     const mine = store.forChannel(channel.id);
-    if (!mine.length || !host.showMenu) { openRoutine({ ...(mine.length === 1 ? { routineId: mine[0].id } : { channelId: channel.id }) }); return; }
+    if (!mine.length) { host.openRoutine({ channelId: channel.id }); return; }
     const r = b.getBoundingClientRect();
-    host.showMenu(Math.round(r.left), Math.round(r.bottom + 4), [
-      ...mine.map((x) => ({ label: `${x.name}${x.paused ? ` · ${t('channels:routines.paused')}` : ''}`, onClick: () => openRoutine({ routineId: x.id }) })),
-      { label: t('channels:routines.new'), onClick: () => openRoutine({ channelId: channel.id }) },
-    ], t('channels:routines.headingMenu', { name: channel.name }));
+    host.showChannelMenu({ x: Math.round(r.left), y: Math.round(r.bottom + 4) }, [
+      ...mine.map((x) => ({ label: `${x.name}${x.paused ? ` · ${t('channels:routines.paused')}` : ''}`, onClick: () => host.openRoutine({ routineId: x.id }) })),
+      { label: t('channels:routines.new'), onClick: () => host.openRoutine({ channelId: channel.id }) },
+    ], t('channels:routines.headingMenu', { name: channel.name }), b);
     e.stopPropagation();
   };
   return b;
@@ -102,13 +101,13 @@ export function botBlock(host) {
       row.append(el('span', 'bp-rt-name', r.name), el('span', 'bp-rt-meta', meta));
       if (lastFailed(r)) row.append(el('span', 'bp-rt-fail', stateText('failed')));
       if (when) row.append(el('span', 'bp-rt-when', when));
-      row.onclick = () => openRoutine({ routineId: r.id });
+      row.onclick = () => host.openRoutine({ routineId: r.id });
       return row;
     });
     list.replaceChildren(...rows);
   };
   store.subscribe(() => { if (root.isConnected) paint(); });
-  add.onclick = () => openRoutine({ botId });
+  add.onclick = () => host.openRoutine({ botId });
   return {
     el: root,
     /** bot が替わった（null なら畳む）。channels は id → Channel（名前の字に使う） */

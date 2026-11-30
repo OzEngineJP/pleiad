@@ -83,7 +83,7 @@ import { setupSlashSkills } from "./slash-skills.mjs";
 import { createMarkdownEditor } from "./md-editor.mjs";
 import { attachedImageSrc } from "./composer/attachments.mjs";
 import { createComposer, composerEls, rememberComposerTemplate } from "./composer/composer.mjs";
-import { channelNoticeAddress, channelNoticeId, createViewAddress, readAddress, toShowDetail } from "./view-address.mjs";
+import { channelNoticeAddress, channelNoticeId, createViewAddress } from "./view-address.mjs";
 import { childRoute, restoredSession, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
 import { approvalTarget } from "./approval-summary.mjs";
@@ -117,6 +117,7 @@ import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, gitPanelViews, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountContextPlace, mountDownloadRows, mountFilePreviewPane } from './generated/react.mjs';
+import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore } from './generated/store.mjs';
@@ -5792,13 +5793,13 @@ function threadCwd(s) {
 
 /** スレッドの状態を変える（脇の行のメニュー。会話と同じ状態のグループ） */
 function setThreadStatusOf({ channelId, threadId }, status) {
-  return cmd('invoke', { op: 'channels.setThreadStatus', args: { channelId, threadId, status } })
+  return channelActions.setThreadStatus({ channelId, threadId }, status)
     .then(() => loadThreadIndex())
     .catch((e) => sideNote(t('session.statusFailed', { error: e.message })));
 }
 
 function organizeThreads(args) {
-  return cmd('invoke', { op: 'channels.organizeThreads', args })
+  return channelActions.organizeThreads(args)
     .catch(e => sideNote(t('channels:side.organizeFailed', { error: e.message })));
 }
 
@@ -8659,7 +8660,6 @@ function initSidebar() {
     if (!narrowView.matches || !drawerOpen()) return;
     if (e.target.closest(".row, #settings, #authNeed")) setDrawer(false);
   });
-  document.addEventListener("channels:show", () => { if (narrowView.matches) setDrawer(false); });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !drawerOpen() || e.defaultPrevented || isComposingKey(e)) return;
     if (drawerBlockingOverlay(document)) return;
@@ -9006,27 +9006,25 @@ const workMore = $('workMore');
   watch.observe($('workBody'), { attributes: true, attributeFilter: ['data-session-id', 'data-pane-kind'] });
   watch.observe($('workDialog'), { attributes: true, attributeFilter: ['open'] });
 }
-// いま見ている場所のアドレス（web/view-address.mjs）。通知の一覧・検索・脇の行・スレッドの開閉はここを通り、見ている場所を 1 つで残す。
-// 前の回に見ていた場所は、会話を開く（select が残す）前に読んでおく（起動時に Channels の面の位置を戻す）
-const savedView = readAddress(localStorage);
-let viewRestored = false;
-const viewAddress = createViewAddress({ storage: localStorage,
+const viewAddress = createViewAddress({ storage: localStorage, history, location,
   openSession: async ({ sessionId, uuid }) => {
-    channelsUi.setTab('chats');
+    channelsUi.setTab('chats', { quiet: true });
     await openFromSearch(sessionId, uuid ? { uuid, role: 'assistant', query: '', speaker: 'assistant' } : null);
   },
-  openChannels: (detail) => document.dispatchEvent(new CustomEvent('channels:show', { detail })) });
+  openChannels: (detail, postId) => !detail || detail.id === 'home' ? channelsUi.setTab(detail ? 'chats' : 'channels', { quiet: true }) : channelsUi.show(detail, postId) });
+addEventListener('popstate', () => { void viewAddress.restore(); });
 // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
 const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
+const channelActions = createChannelActions((command, args) => slowClient.track(command, args, transport.request(command, args)));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelsUi = setupChannels({
-  openTocSheet,
-  botEnablement, listFolders: sessionStore.listFolders,
-  lastBotView: () => viewAddress.lastBot,
+  openTocSheet, createTocRowsPresentation,
+  botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: viewAddress.initialTab,
+  lastBotView: () => viewAddress.lastBot, navigate: (address) => viewAddress.go(address),
   voice: voiceUi,
-  cmd: (command, args) => cmd(command, args),
-  invoke: async (op, args = {}) => cmd('invoke', { op, args }),
+  ...channelActions,
+  onOpenView: () => { if (narrowView.matches) setDrawer(false); },
   state, filePreview, side, t,
   whenOnline,              // 切れている間、つながり直すのを待つ（入力欄の添付の断片の送り手。web/attach-upload.mjs）
   openImage: (src, caption, path, origin) => openLightbox(src, caption, path, origin),   // 添付の画像を大きく見る（会話と同じライトボックス）
@@ -9054,18 +9052,13 @@ const channelsUi = setupChannels({
   openUsage: () => { onboarding.open('usage'); $('usageTab').click(); },
   // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
   openMemory: () => openMemorySettings(),
-  // 送信の日時の面の一言（窓を閉じても動き続けるか・ホストの時刻帯）。会話の入力欄と同じ材料
-  scheduleEnvironment: async () => {
-    const status = await cmd('remoteStatus').catch(() => null);
-    const resident = status?.resident;
-    return { persistent: !resident?.available || Boolean(status?.enabled && resident.keepRunning), hostZone: state.hostTimeZone };
-  },
+  scheduleEnvironment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
   // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
   conn: connChoices,
   openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
     : capsOf(backend).accounts ? agentAccounts.open(backend, { focus: account }) : null,
   openRoutingConnections: (backend) => openAgentConns(backend),
-  noteChats: () => { if (state.current) viewAddress.note({ sessionId: state.current }); queueMicrotask(() => channelPresence.report()); renderSessions(); },
+  noteChats: () => { viewAddress.note(state.current ? { sessionId: state.current } : { channelId: 'home' }); queueMicrotask(() => channelPresence.report()); renderSessions(); },
   // 委譲の子の様子（スレッドの入口・作業ログの委譲カード）。Chats と同じ部品を使う（docs/design-system.md「バックグラウンド」「委譲カード」）
   background: {
     watch: (ids) => watchSessions(ids),
@@ -9091,6 +9084,7 @@ const channelsUi = setupChannels({
   // スレッドの `!` の行（宛先の bot の会話のシェル）。Chats の行と同じ部品で、出力・終わりは onShellEvent が描き直す
   shellRow: (m) => commandMsg(m),
   showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
+  showChannelMenu,
   renderAssistantMarkdown, renderPresent,
 });
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
@@ -9334,6 +9328,10 @@ const contextMenu = createMenuPresentation({ loading: t('pending.loading'), inpu
 const messageOverlays = createMessageOverlays();
 const closeMenu = contextMenu.close;
 function showMenu(x, y, items, title, opts) { side.closePops(); return contextMenu.open(x, y, items, title, opts); }
+
+function showChannelMenu({ x, y, alignRight }, items, title, opener, onClose) {
+  return showMenu(x, y, items, title, { alignRight, opener, onClose });
+}
 
 /** クリップボードへ写し、結果を脇の帯に出す（脇の行のメニューの操作）。done / failed は出す文 */
 const copy = (text, done, failed) => {
@@ -10143,7 +10141,7 @@ function selectedMode(s, bid, modes, chosen = null) {
   return mode in modes ? mode : "default" in modes ? "default" : Object.keys(modes)[0] ?? "";
 }
 // 前に開いていた会話の題を覚えておき、殻（スマホのアプリ）では接続を待つ間も、その題と骨組みを出す（「新しいセッション」を見せない）。
-// 会話が読めるまでの間だけ持つ（paintSession・startNew で外す）。覚えは会話ごとの題で、localStorage の現在の会話と同じ生き方
+// 会話が読めるまでの間だけ持つ（paintSession・startNew で外す）。復元する会話に対応する題だけを出す。
 const BOOT_TITLE_KEY = "agent-host-current-title";
 /** モバイル版の殻の中か（デスクトップ版のリモートの窓も plyRemote を持つので、殻の印まで見る） */
 const inMobileShell = () => remoteInfo(window.plyRemote)?.shell === "mobile";
@@ -10156,7 +10154,7 @@ function rememberTitle(id, title) {
 }
 function readBootTitle() {
   try {
-    const saved = localStorage.getItem("agent-host-current");
+    const saved = viewAddress.initialTab === 'chats' ? viewAddress.initialAddress?.sessionId : null;
     const rec = JSON.parse(localStorage.getItem(BOOT_TITLE_KEY) ?? "null");
     return saved && rec?.id === saved && typeof rec.title === "string" && rec.title ? { id: saved, title: rec.title } : null;
   } catch { return null; }
@@ -10502,7 +10500,6 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
     state.rebuilds = []; state.rebuildPhase = null; state.closedQuestions = [];
     paintContextStrip();
-    try { localStorage.setItem("agent-host-current", id); } catch {}
     if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
     state.loadingSession = id;
     syncWorkEntry();
@@ -10755,7 +10752,6 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
   paintOutbox();
   refreshOutbox(id).catch(() => {});
-  try { localStorage.setItem("agent-host-current", id); } catch {}
   if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
   state.awaitingSession = false;
   state.submitting = false;
@@ -11415,10 +11411,9 @@ function onHostMessage(m) {
       if (bg.view?.liveChild) { if (modalChild && modalChild.owner === bg.view) openLiveChild(bg.view); }   // 見張りを先に張り直し、窓を読み直す（取り置いた出来事の流し直しまで）
       else bg.view?.follow?.poke({ urgent: true });
       // 復元先が決まっていれば、履歴の監視と読み込みを一覧から独立して始める。
-      let saved;
-      try { saved = localStorage.getItem("agent-host-current"); } catch {}
       const wanted = mobileNotify.takeOpenRequest();
-      const restore = state.current ?? saved;
+      const initial = viewAddress.start(wanted);
+      const restore = viewAddress.initialTab === 'channels' ? null : initial ? initial.sessionId : state.current;
       const restored = restore && restoredSession(restore, state.sessions);
       const notification = openGate.checkpoint();
       async function openWanted() {
@@ -11440,7 +11435,7 @@ function onHostMessage(m) {
       opened?.catch(() => {});
       const bootSelection = state.current;
       const ticket = wanted && channelNoticeAddress(wanted) ? null : openGate.checkpoint();
-      openRecentOnList = !opened && inMobileShell() ? sessions => {
+      openRecentOnList = !opened && !wanted && channelsUi.tab === 'chats' && inMobileShell() ? sessions => {
         if (ticket?.stale() || state.current) return;
         const recent = mostRecentSession(sessions);
         if (recent) {
@@ -11465,15 +11460,11 @@ function onHostMessage(m) {
               else await startNew({ keepDrawer: true });
             }
           }
-        } else if (!ticket?.stale() && !state.current) {
+        } else if (!wanted && channelsUi.tab === 'chats' && !ticket?.stale() && !state.current) {
           const recent = inMobileShell() ? mostRecentSession() : null;
           if (recent) await select(recent.id, { keepDrawer: true });
           else await startNew({ keepDrawer: true });
         }
-        // Channels の面を見ていたなら、その場所（チャンネル・スレッド・bot のページ）へ戻す（初めの 1 回だけ）
-        const where = toShowDetail(savedView);
-        if (!viewRestored && where && channelsUi.tab === 'channels') viewAddress.go(savedView);
-        viewRestored = true;
       }).catch(e => {
         // 最初の接続の待ち（「接続しています…」）を残さない。開けなかった会話の待ちは select が解く
         if (composerWait.mode === "connect") composerWait.idle();
@@ -11980,12 +11971,11 @@ memorySettings = setupMemorySettings({
   getAuth: (id) => state.auth.get(id),
   setAuth: (id, st) => { if (id) { state.auth.set(id, st); renderAuth(); } },
   // 設定を閉じて、その bot のページへ（記憶の欄がそこにある）
-  openBot: (id) => { onboarding.close(); document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id, memory: true } })); },
+  openBot: (id) => { onboarding.close(); channelsUi.show({ kind: 'bot', id, memory: true }); },
   memoryDirectory: () => ({ sessions: state.sessions }),
   openSource: (target) => {
     onboarding.close();
-    if (target.sessionId) viewAddress.go(target);
-    else document.dispatchEvent(new CustomEvent('channels:show', { detail: { ...target, kind: 'channel', id: target.channelId } }));
+    viewAddress.go(target);
   },
   // 記憶の整理に使うエージェント（memoryLearnBackend は心拍と共用。core の learn.mjs と同じ解決順: 空なら会話の既定、それも無ければ先頭。
   // 明示の id が残って消えた（stale）ときは core もそこで失敗するので、別のエージェントの認証を当てない = null）
@@ -12084,7 +12074,7 @@ window.plyRemote?.onOpenSession?.(id => { if (id) openNotificationTarget(id); })
 const presenceReporter = createPresenceReporter({ send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt),
   current: () => state.current, visible: watchingNow, shown: id => shownUpTo.get(id) ?? null });
 const channelPresence = createPresenceReporter({
-  send: (visible, sessionId, shownAt) => cmd('presence', { slot: 'channel', visible, sessionId, shownAt }),
+  send: channelActions.reportPresence,
   current: () => channelNoticeId(channelsUi.completionScope() ?? undefined), visible: watchingNow,
   shown: () => channelsUi.completionScope()?.shownAt ?? null,
 });
@@ -12100,7 +12090,7 @@ presenceReporter.start();
 modalPresence.start();
 channelPresence.start();
 // 設定 › 委譲（委譲先の自動選択）。モデルの名前は入力欄と同じ語彙から
-const delegationSettings = setupDelegationSettings({ cmd, page: onboarding.page, showMenu, labelOf: routingNames.backend,
+const delegationSettings = setupDelegationSettings({ cmd, routingOperations: channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, page: onboarding.page, showMenu, labelOf: routingNames.backend,
   modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
   modelName: (backend, model, account = '') => routingNames.model(backend, model, account), openPage: name => $(`${name}Tab`)?.click(),
   workingDirectory: () => state.cwd || '',

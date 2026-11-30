@@ -1,6 +1,6 @@
 // いま見ている場所のアドレス（会話・チャンネル・スレッド・投稿・bot のページ・ルーティン）を 1 つの形にまとめる。
 // 開く口（通知の一覧・脇の検索・脇の行・スレッドの開閉）はここの go() を通し、見ている場所は note() で控えて
-// 再読み込みでも戻れるように localStorage へ 1 つで残す（会話は今までどおり agent-host-current にも残る）。
+// 再読み込みでも戻れるように URL へ残す。前の版で localStorage に保存した場所は起動時の候補にする。
 // アドレス: { channelId: 'home' | チャンネルの id, sessionId?, uuid?, threadId?, postId?, botId?, routineId? }
 //   会話（一時チャットのスレッド）は channelId 'home' と sessionId。発言へ送るなら uuid。
 //   スレッドは channelId と threadId。投稿へ送るなら postId。bot のページは botId、ルーティンは routineId。
@@ -79,43 +79,99 @@ export function readAddress(storage) {
   } catch { return null; }
 }
 
-/**
- * @param {object} o
- * @param {Storage} o.storage
- * @param {(a: { sessionId: string, uuid?: string }) => any} o.openSession 会話を開く（uuid があればその発言へ送る）
- * @param {(detail: object) => any} o.openChannels チャンネルの面で開く（channels:show の detail）
- */
-export function createViewAddress({ storage, openSession, openChannels }) {
+const FRAME_PREFIX = '#pleiad/';
+const CHANNELS_ROOT = { area: 'channels' };
+
+/** 共通画面枠から渡される、復号済みの Channels の経路。 */
+export function channelAddressForPath([kind, id, threadId, ...extra]) {
+  if (extra.length || [kind, id, threadId].includes('')) return null;
+  if (!kind) return CHANNELS_ROOT;
+  if (!id) return null;
+  if (kind === 'channel') return toAddress({ channelId: id, threadId });
+  if (!threadId && (kind === 'bot' || kind === 'routine')) return toAddress({ kind, id });
+  return null;
+}
+
+function addressFromHash(hash) {
+  if (!hash.startsWith(FRAME_PREFIX)) return null;
+  try {
+    const [area, ...path] = hash.slice(FRAME_PREFIX.length).split('/').map(decodeURIComponent);
+    if (area === 'channels') return channelAddressForPath(path);
+    if (area === 'chats' && path.length === 0) return { channelId: HOME };
+    if (area === 'chats' && path.length === 1) return toAddress({ sessionId: path[0] });
+  } catch { /* Invalid percent encoding. */ }
+  return null;
+}
+
+function addressHash(address) {
+  if (address === CHANNELS_ROOT) return FRAME_PREFIX + 'channels';
+  const detail = toShowDetail(address);
+  const parts = address.sessionId ? ['chats', address.sessionId]
+    : !detail || detail.id === HOME ? ['chats']
+      : ['channels', detail.kind, detail.id, ...(detail.threadId ? [detail.threadId] : [])];
+  return FRAME_PREFIX + parts.map(encodeURIComponent).join('/');
+}
+
+export function createViewAddress({ storage, openSession, openChannels, location, history }) {
   let current = null;
+  let initialPending = true;
+  const route = addressFromHash(location.hash);
+  const savedAddress = readAddress(storage);
+  const hasFrameUrl = location.hash.startsWith(FRAME_PREFIX);
+  const initialAddress = route ?? (hasFrameUrl ? null : savedAddress);
+  let initialTab = 'chats';
+  if (route) initialTab = addressHash(route).startsWith(FRAME_PREFIX + 'chats') ? 'chats' : 'channels';
+  else if (!hasFrameUrl) {
+    try { if (storage.getItem('agent-host-side-tab') === 'channels') initialTab = 'channels'; }
+    catch { /* 開いていた面を確認できなければチャットから始める。 */ }
+  }
   const isBotView = (a) => Boolean(a?.botId && a.botId !== 'new' || a?.routineId || a?.channelId && a.channelId !== HOME);
-  let lastBot = readAddress(storage);
+  let lastBot = savedAddress;
   if (!isBotView(lastBot)) lastBot = null;
   try {
     const saved = toAddress(JSON.parse(storage.getItem(BOT_VIEW_KEY) ?? 'null'));
     if (isBotView(saved)) lastBot = saved;
   } catch { /* 保存先を読めなくても開ける */ }
-  const save = () => { try { storage.setItem(VIEW_KEY, JSON.stringify(storedAddress(current))); } catch { /* 覚えられなくても開ける */ } };
   return {
+    initialAddress,
+    initialTab,
     get current() { return current; },
     get lastBot() { return toShowDetail(lastBot); },
+    start(wanted) {
+      if (!initialPending) return null;
+      initialPending = false;
+      const detail = toShowDetail(initialAddress);
+      if (!wanted && (initialAddress === CHANNELS_ROOT || detail && detail.id !== HOME && initialTab !== 'chats')) void this.go(initialAddress);
+      return initialAddress;
+    },
     /** 行き先へ開く。開けないもの（形がわからない）は何もしない */
     go(input) {
+      if (input === CHANNELS_ROOT) return openChannels(null, null);
       const a = toAddress(input);
       if (!a) return undefined;
       if (isSession(a)) return openSession(a);
-      const detail = toShowDetail(a);
-      return detail ? openChannels(detail) : undefined;
+      const detail = toShowDetail(storedAddress(a));
+      return detail ? openChannels(detail, a.postId ?? null) : undefined;
+    },
+    restore() {
+      const address = addressFromHash(location.hash);
+      if (!address) return undefined;
+      current = address;
+      if (isBotView(address)) lastBot = address;
+      return this.go(address);
     },
     /** 見ている場所が替わった（開いた側が知らせる）。残す */
     note(input) {
       const a = toAddress(input);
       if (!a || sameAddress(a, current)) return;
       current = storedAddress(a);
-      save();
-      if (isBotView(current) && !sameAddress(lastBot, current)) {
-        lastBot = current;
-        try { storage.setItem(BOT_VIEW_KEY, JSON.stringify(lastBot)); } catch { /* 覚えられなくても開ける */ }
+      const hash = addressHash(current);
+      const previous = addressFromHash(location.hash);
+      if (hash !== location.hash) {
+        if (previous) history.pushState(history.state, '', hash);
+        else if (!location.hash.startsWith(FRAME_PREFIX)) history.replaceState(history.state, '', hash);
       }
+      if (isBotView(current)) lastBot = current;
     },
   };
 }

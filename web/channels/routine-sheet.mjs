@@ -3,7 +3,7 @@
 // 誰が（bot）・どこで（チャンネル）・何を（指示）・承認モード（入力欄と同じ選択）・承認待ちの期限・［試しに動かす］［取り消す］［作る］。
 // 操作はすべて routines.* を host.invoke で呼ぶ（新しい WS コマンドは足さない）。一覧は routine-store.mjs。出来事 routinesChanged で脇・見出し・bot のページが更新される。
 //
-// 開く入口: document の channels:routine（detail: { routineId } で編集 / { channelId?, botId? } で新規）。入口の部品は routine-entry.mjs。
+// 開く入口は host.openRoutine。detail: { routineId } で編集 / { channelId?, botId? } で新規。
 // 部品の口（web/channels/index.mjs）: onEvent(ev)・show(view)。show は bot のページの畳んだ行の置き場（#botRoutinesSlot）へ「ルーティン」の行を差し込む。
 //
 // ［試しに動かす］は保存してある内容で走る（routines.run { dryRun: true } は routineId を取る）。新しい下書きは、一時停止のまま作ってから走らせ、
@@ -11,7 +11,6 @@
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { remoteInfo } from '../remote-badge.mjs';
-import { isComposingKey } from '../keyboard.mjs';
 import { runMark } from '../arc.mjs';
 import { backendLogo } from '../side.mjs';
 import { panel, renderMode, isDanger } from '../composer-controls.mjs';
@@ -31,42 +30,55 @@ const GLYPH = (d) => glyph(d);
 const message = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : String(e));
 const DELETE_CONFIRM_MS = 4000;
 
-export function createRoutineSheet(host) {
+export function createRoutineSheet(host, { onClose }) {
   const store = getRoutineStore(host);
   let sheet = null;          // 開いているシート { onEvent(ev), focus() }
-  let opening = false;
+  let opening = 0;
+  let routineId = null;
 
   async function open(detail = {}) {
     // 閉じた直後（close の出来事が届く前）に次の入口が来ても、閉じたシートは「開いている」と見なさない
-    if (sheet?.isOpen()) { sheet.focus(); return; }
-    if (opening) return;
-    opening = true;
-    try {
-      const read = (op, args) => host.invoke(op, args).catch(() => null);
-      const [bl, cl, fresh] = await Promise.all([
-        read('bots.list', {}), read('channels.list', {}),
-        detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
-      ]);
-      const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
-      if (detail.routineId && !routine) return;   // 消えている
-      const made = buildSheet({ host, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => { if (sheet === made) sheet = null; } });
-      sheet = made;
-    } finally {
-      opening = false;
-    }
+    const targetId = detail.routineId ?? null;
+    if (sheet?.isOpen() && routineId === targetId) { sheet.focus(); return; }
+    const ticket = ++opening;
+    const oldSheet = sheet;
+    sheet = null;
+    oldSheet?.close();
+    const read = (op, args) => host.invoke(op, args).catch(() => null);
+    const [bl, cl, fresh] = await Promise.all([
+      read('bots.list', {}), read('channels.list', {}),
+      detail.routineId ? read('routines.get', { routineId: detail.routineId }) : null,
+    ]);
+    if (ticket !== opening) return;
+    const routine = detail.routineId ? (fresh?.id ? fresh : store.get(detail.routineId)) : null;
+    if (detail.routineId && !routine) return;   // 消えている
+    const made = buildSheet({ host, store, routine, bots: (bl?.bots ?? []).filter((b) => !b.plain), channels: cl?.channels ?? [], channelId: detail.channelId, botId: detail.botId, done: () => {
+      if (sheet !== made) return;
+      sheet = null;
+      if (targetId) onClose();
+    } });
+    sheet = made;
+    routineId = targetId;
   }
-  document.addEventListener('channels:routine', (e) => open(e.detail ?? {}));
-
+  function dismiss() {
+    opening++;
+    const previous = sheet;
+    sheet = null;
+    previous?.close();
+  }
   // ---- bot のページに畳んだ行「ルーティン」を差し込む（bot-page.mjs が畳んだ行の並びの 2 番目に用意した置き場 #botRoutinesSlot）
   const block = botBlock(host);
   let channelsById = new Map();
+  let blockRevision = 0;
   async function mountBlock(botId) {
+    const revision = ++blockRevision;
     const slot = document.getElementById('botRoutinesSlot');
     if (!slot) return;
     if (block.el.parentNode !== slot) slot.append(block.el);
     block.setBot(botId === 'new' ? null : botId, channelsById);
     try {
       const r = await host.invoke('channels.list', {});
+      if (revision !== blockRevision) return;
       channelsById = new Map((r?.channels ?? []).map((c) => [c.id, c]));
       block.setBot(botId === 'new' ? null : botId, channelsById);
     } catch { /* 名前の字が出ないだけ */ }
@@ -79,9 +91,11 @@ export function createRoutineSheet(host) {
     },
     show(view) {
       if (view?.kind === 'bot' && view.id) mountBlock(view.id);
-      else block.setBot(null);
+      else { blockRevision++; block.setBot(null); }
     },
-    hide() { block.setBot(null); },
+    open,
+    dismiss,
+    hide() { block.setBot(null); dismiss(); },
   };
 }
 
@@ -115,46 +129,35 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const vocab = new Map();                         // backend → modes
 
   // ---- DOM
-  const dlg = el('dialog', 'routine-sheet');
-  dlg.id = 'routineSheet';
-  dlg.setAttribute('aria-labelledby', 'rsTitle');
-  const form = el('form', 'rs-form');
-  form.noValidate = true;
-  form.method = 'dialog';
-
-  const head = el('h3', 'rs-title');
-  head.id = 'rsTitle';
-  const closeX = el('button', 'btn btn-icon rs-x');
-  closeX.type = 'button';
-  closeX.title = t('channels:routines.cancel');
-  closeX.setAttribute('aria-label', t('channels:routines.cancel'));
-  closeX.append(GLYPH(CLOSE));
-  head.append(GLYPH(CLOCK), t('channels:routines.title'), el('span', 'rs-sp'), closeX);
-
-  const fld = (key, label, ...nodes) => {
-    const f = el('div', 'fld');
-    f.dataset.fld = key;
-    const k = el('span', 'k', label);
-    const v = el('div', 'v');
-    v.append(...nodes);
-    const fe = el('span', 'fe');
-    fe.setAttribute('role', 'alert');
-    fe.hidden = true;
-    v.append(fe);
-    f.append(k, v);
-    return { f, v, fe };
+  const surface = host.openRoutineDialog({
+    title: t('channels:routines.title'), cancel: t('channels:routines.cancel'),
+    save: isNew ? t('channels:routines.create') : t('channels:routines.save'), tryRun: t('channels:routines.try.button'),
+    name: t('channels:routines.name.label'), namePlaceholder: t('channels:routines.name.placeholder'),
+    state: t('channels:routines.state.label'), trigger: t('channels:routines.when.label'),
+    who: t('channels:routines.who.label'), prompt: t('channels:routines.prompt.label'),
+    promptPlaceholder: t('channels:routines.prompt.placeholder'), mode: t('channels:routines.mode.label'),
+    timeout: t('channels:routines.timeout.label'),
+  }, isNew, CLOCK, CLOSE, {
+    dismiss() {
+      if (modePanel.open) modePanel.hide();
+      else closeSheet();
+    },
+    cancel: closeSheet, save, tryRun, remove,
+    editName() { fName.fe.hidden = true; },
+    editPrompt() { fPrompt.fe.hidden = true; },
+  });
+  const { dialog: dlg, form } = surface;
+  const find = selector => form.querySelector(selector);
+  const fld = (key, ...nodes) => {
+    const f = find(`[data-fld="${key}"]`);
+    const fe = f.querySelector('.fe');
+    fe.before(...nodes);
+    return { f, fe };
   };
 
   // 名前
-  const nameIn = el('input', 'fin');
-  nameIn.id = 'rsName';
-  nameIn.type = 'text';
-  nameIn.maxLength = 80;
-  nameIn.autocomplete = 'off';
-  nameIn.spellcheck = false;
-  nameIn.placeholder = t('channels:routines.name.placeholder');
-  nameIn.setAttribute('aria-label', t('channels:routines.name.label'));
-  const fName = fld('name', t('channels:routines.name.label'), nameIn);
+  const nameIn = find('#rsName');
+  const fName = fld('name');
 
   // 状態（保存済みだけ）と前回
   const stateSeg = el('div', 'seg');
@@ -172,8 +175,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   openChannelBtn.textContent = t('channels:routines.openChannel');
   const stateRow = el('div', 'row2');
   stateRow.append(stateSeg, lastLine, openChannelBtn);
-  const fState = fld('state', t('channels:routines.state.label'), stateRow);
-  fState.f.hidden = isNew;
+  const fState = fld('state', stateRow);
 
   // いつ
   const kindSeg = el('div', 'seg rs-kinds');
@@ -187,7 +189,7 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     kindSeg.append(b);
   }
   const whenBody = el('div', 'rs-when');
-  const fWhen = fld('trigger', t('channels:routines.when.label'), kindSeg, whenBody);
+  const fWhen = fld('trigger', kindSeg, whenBody);
 
   // 誰が・どこで
   const botChip = chipButton('rsBotChip');
@@ -197,65 +199,33 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   if (t('channels:routines.who.de')) whoRow.append(el('span', 'weak', t('channels:routines.who.de')));   // 言語によっては後ろの語が要らない
   const botNote = el('p', 'nt');
   botNote.hidden = true;
-  const fWho = fld('who', t('channels:routines.who.label'), whoRow, botNote);
+  const fWho = fld('who', whoRow, botNote);
 
   // 何を
-  const promptIn = el('textarea', 'fta');
-  promptIn.id = 'rsPrompt';
-  promptIn.rows = 3;
-  promptIn.maxLength = 6000;
-  promptIn.spellcheck = false;
-  promptIn.placeholder = t('channels:routines.prompt.placeholder');
-  promptIn.setAttribute('aria-label', t('channels:routines.prompt.label'));
-  const fPrompt = fld('prompt', t('channels:routines.prompt.label'), promptIn);
+  const promptIn = find('#rsPrompt');
+  const fPrompt = fld('prompt');
 
   // 承認モード
   const modeChip = chipButton('rsModeChip');
   const modeRow = el('div', 'row2');
   modeRow.append(modeChip.btn);
   const modeNote = el('p', 'nt');
-  const fMode = fld('mode', t('channels:routines.mode.label'), modeRow, modeNote);
+  fld('mode', modeRow, modeNote);
 
   // 承認待ちで
   const timeoutChip = chipButton('rsTimeoutChip');
   const timeoutRow = el('div', 'row2');
   timeoutRow.append(el('span', null, t('channels:routines.timeout.before')), timeoutChip.btn, el('span', null, t('channels:routines.timeout.after')));
-  const fTimeout = fld('timeout', t('channels:routines.timeout.label'), timeoutRow);
+  fld('timeout', timeoutRow);
 
   // 足
-  const err = el('p', 'rs-err');
-  err.setAttribute('role', 'alert');
-  err.hidden = true;
-  const res = el('span', 'res');
-  res.id = 'rsTry';
-  res.setAttribute('role', 'status');
-  const delBtn = el('button', 'btn btn-quiet rs-delete');
-  delBtn.type = 'button';
-  delBtn.id = 'rsDelete';
-  delBtn.hidden = isNew;
-  const tryBtn = el('button', 'btn btn-quiet');
-  tryBtn.type = 'button';
-  tryBtn.id = 'rsTryBtn';
-  tryBtn.textContent = t('channels:routines.try.button');
-  const cancelBtn = el('button', 'btn');
-  cancelBtn.type = 'button';
-  cancelBtn.id = 'rsCancel';
-  cancelBtn.textContent = t('channels:routines.cancel');
-  const saveBtn = el('button', 'btn btn-primary');
-  saveBtn.type = 'submit';
-  saveBtn.id = 'rsSave';
-  saveBtn.textContent = isNew ? t('channels:routines.create') : t('channels:routines.save');
-  const foot = el('div', 'sheet-foot');
-  foot.append(delBtn, res, tryBtn, cancelBtn, saveBtn);
-
-  const body = el('div', 'rs-body');
-  body.append(fName.f, fState.f, fWhen.f, fWho.f, fPrompt.f, fMode.f, fTimeout.f, err);
-  form.append(head, body, foot);
-  dlg.append(form);
-  document.body.append(dlg);
+  const err = find('.rs-err');
+  const res = find('#rsTry');
+  const delBtn = find('#rsDelete');
+  const tryBtn = find('#rsTryBtn');
+  const saveBtn = find('#rsSave');
 
   // ---- 選べる面（入力欄の .cpop と同じ。チップの下に出す）
-  const pops = [];
   const placed = (p) => {
     const base = p.place.bind(p);
     p.place = () => {
@@ -270,34 +240,46 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
         p.pop.style.maxHeight = `${Math.max(160, Math.round(below))}px`;
       } else p.pop.style.top = 'auto';
     };
-    pops.push(p);
     return p;
   };
-  const whenPops = [];   // 「いつ」の欄の面。種類を替えるたびに作り直すので、前のを片付ける
-  const resetWhenPops = () => {
-    for (const p of whenPops.splice(0)) { p.hide(false); p.pop.remove(); pops.splice(pops.indexOf(p), 1); }
+  let choiceOpener = null;
+  let triggerChoice = null;
+  const closeChoices = () => {
+    if (!choiceOpener) return;
+    choiceOpener.setAttribute('aria-expanded', 'false');
+    choiceOpener = null;
+    surface.choose(null);
+    if (triggerChoice) {
+      triggerChoice = null;
+      paintTrigger();
+    }
   };
-  /** チップ + 面。items() は { key, main, sub?, on, pick } の配列 */
-  const chooser = (chip, { title, width = 300, align = 'left', items, when, bucket }) => {
-    const pop = el('div', 'pop cpop');
-    pop.setAttribute('role', 'dialog');
-    pop.setAttribute('aria-label', title);
-    pop.hidden = true;
-    dlg.append(pop);
+  const openChoices = (opener, { title, width, items }) => {
+    modePanel.hide(false);
+    choiceOpener = opener;
+    choiceOpener.setAttribute('aria-expanded', 'true');
+    surface.choose({ title, width, opener, onClose: closeChoices,
+      items: items.map(({ avatar, ...item }) => ({ ...item,
+        paintAvatar: avatar ? slot => slot.replaceChildren(botIcon(avatar, 'av xs')) : undefined,
+      })),
+    });
+  };
+  const chooser = (chip, { title, width = 300, items, when }) => {
     chip.btn.dataset.title = title;
     chip.btn.setAttribute('aria-label', `${title}: ${chip.label.textContent}`);
-    const p = placed(panel(chip.btn, pop, {
-      width, align, when,
-      render: () => {
-        const box = el('div', 'clistbox');
-        box.setAttribute('role', 'listbox');
-        box.setAttribute('aria-label', title);
-        box.append(...items().map((o) => optionRow(o, () => { p.hide(); o.pick(); })));
-        pop.replaceChildren(el('div', 'chead', title), box);
-      },
-    }));
-    bucket?.push(p);
-    return p;
+    chip.btn.setAttribute('aria-haspopup', 'listbox');
+    chip.btn.setAttribute('aria-expanded', 'false');
+    const open = () => {
+      if (when && !when()) return;
+      closeChoices();
+      openChoices(chip.btn, { title, width, items: items() });
+    };
+    chip.btn.onclick = () => choiceOpener === chip.btn ? closeChoices() : open();
+    chip.btn.onkeydown = (event) => {
+      if (choiceOpener || !['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      open();
+    };
   };
 
   // ---- 値の描画
@@ -356,183 +338,93 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const syncKinds = () => { for (const b of kindSeg.querySelectorAll('button')) { const on = b.dataset.when === D.trigger.kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
 
   // ---- いつ（種類ごとの欄）
-  const timeInput = (value, label, onInput) => {
-    const i = el('input', 'fin rs-time');
-    i.type = 'time';
-    i.value = M.isHHMM(value) ? value : '';
-    i.setAttribute('aria-label', label);
-    i.addEventListener('input', () => onInput(i.value));
-    return i;
-  };
-  const row2 = (...nodes) => { const r = el('div', 'row2'); r.append(...nodes); return r; };
-  let nextNote = null;
-  function paintNext() {
-    if (!nextNote) return;
-    const tr = D.trigger;
-    let text = '';
+  function nextText(tr) {
     if (tr.kind === 'cron') {
-      const d = M.describeCron(tr.expr);
-      const nx = M.nextRun(tr);
-      if (!M.parseCron(tr.expr)) text = t('channels:routines.cron.hint');
-      else text = [d ? cronText(d) : '', nx ? t('channels:routines.next', { when: whenText(nx) }) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
-    } else if (tr.kind === 'daily' || tr.kind === 'weekly') {
-      const nx = M.nextRun(tr);
-      text = nx ? t('channels:routines.next', { when: whenText(nx) }) : '';
-    } else if (tr.kind === 'interval') {
-      text = t('channels:routines.interval.hint');
-    } else if (tr.kind === 'event') {
-      text = t(`channels:routines.event.hint.${tr.on}`);   // i18n-dynamic: channels:routines.event.hint.
+      if (!M.parseCron(tr.expr)) return t('channels:routines.cron.hint');
+      const described = M.describeCron(tr.expr);
+      const next = M.nextRun(tr);
+      return [described ? cronText(described) : '', next ? t('channels:routines.next', { when: whenText(next) }) : t('channels:routines.nextNone')].filter(Boolean).join(' · ');
     }
-    nextNote.textContent = text;
+    if (tr.kind === 'daily' || tr.kind === 'weekly') {
+      const next = M.nextRun(tr);
+      return next ? t('channels:routines.next', { when: whenText(next) }) : '';
+    }
+    if (tr.kind === 'interval') return t('channels:routines.interval.hint');
+    if (tr.kind === 'event') return t(`channels:routines.event.hint.${tr.on}`);   // i18n-dynamic: channels:routines.event.hint.
+    return '';
   }
   const cronText = (d) => (d.kind === 'daily' ? t('channels:routines.cron.daily', { time: M.timeText(d.at) })
     : d.kind === 'weekdays' ? t('channels:routines.cron.weekdays', { time: M.timeText(d.at) })
       : t('channels:routines.cron.weekly', { days: M.daysText(d.days, t), time: M.timeText(d.at) }));
 
-  function paintWhen() {
-    resetWhenPops();
-    syncKinds();
+  function updateTrigger(fields) {
+    Object.assign(D.trigger, fields);
+    paintTrigger();
+  }
+
+  function paintTrigger() {
+    const savedHook = current?.trigger?.kind === 'webhook' ? current.trigger.hookId : null;
+    surface.paintTrigger(whenBody, {
+      trigger: D.trigger, next: nextText(D.trigger), selected: triggerChoice,
+      t, update: updateTrigger, choose: chooseTrigger,
+      webhook: savedHook ? {
+        url: remoteInfo(window.plyRemote) ? null : `${location.origin}/hooks/${encodeURIComponent(savedHook)}`,
+        rotate: rotateWebhookSecret, reportError: error => showFail(message(error)),
+      } : null,
+    });
+  }
+
+  function chooseTrigger(key, opener) {
+    const wasOpen = choiceOpener === opener;
+    closeChoices();
+    if (!opener || wasOpen) return;
     const tr = D.trigger;
-    nextNote = el('span', 'nt rs-next');
-    nextNote.id = 'rsNext';
-    const nodes = [];
-    if (tr.kind === 'daily') {
-      const at = timeInput(tr.at, t('channels:routines.time'), (v) => { D.trigger.at = v; paintNext(); });
-      at.id = 'rsAt';
-      const chip = chipButton('rsWeekdays');
-      const set = (only) => { D.trigger.weekdaysOnly = only; labelOf(chip, document.createTextNode(t(only ? 'channels:routines.daily.weekdays' : 'channels:routines.daily.everyday'))); paintNext(); };
-      labelOf(chip, document.createTextNode(t(tr.weekdaysOnly ? 'channels:routines.daily.weekdays' : 'channels:routines.daily.everyday')));
-      chooser(chip, { title: t('channels:routines.daily.label'), width: 220, bucket: whenPops, items: () => [
-        { key: 'every', main: t('channels:routines.daily.everyday'), on: !D.trigger.weekdaysOnly, pick: () => set(false) },
-        { key: 'weekdays', main: t('channels:routines.daily.weekdays'), on: D.trigger.weekdaysOnly, pick: () => set(true) },
-      ] });
-      nodes.push(row2(at, chip.btn));
-    } else if (tr.kind === 'weekly') {
-      const days = el('div', 'dayp');
-      days.setAttribute('role', 'group');
-      days.setAttribute('aria-label', t('channels:routines.weekly.label'));
-      for (const d of M.WEEK_ORDER) {
-        const b = el('button', null, t(`channels:routines.day.${d}`));   // i18n-dynamic: channels:routines.day.
-        b.type = 'button';
-        b.dataset.day = String(d);
-        const on = tr.days?.includes(d);
-        b.classList.toggle('on', Boolean(on));
-        b.setAttribute('aria-pressed', String(Boolean(on)));
-        b.addEventListener('click', () => {
-          const set = new Set(D.trigger.days ?? []);
-          if (set.has(d)) set.delete(d); else set.add(d);
-          D.trigger.days = [...set];
-          b.classList.toggle('on', set.has(d));
-          b.setAttribute('aria-pressed', String(set.has(d)));
-          paintNext();
-        });
-        days.append(b);
-      }
-      const at = timeInput(tr.at, t('channels:routines.time'), (v) => { D.trigger.at = v; paintNext(); });
-      at.id = 'rsAt';
-      nodes.push(days, row2(at));
-    } else if (tr.kind === 'interval') {
-      const every = chipButton('rsEvery');
-      const paintEvery = () => labelOf(every, document.createTextNode(t('channels:routines.text.interval', { every: M.minutesText(D.trigger.minutes, t) })));
-      paintEvery();
-      chooser(every, { title: t('channels:routines.interval.label'), width: 220, bucket: whenPops, items: () => {
-        const list = M.INTERVAL_MINUTES.includes(D.trigger.minutes) ? M.INTERVAL_MINUTES : [...M.INTERVAL_MINUTES, D.trigger.minutes].filter((x) => x >= 1).sort((a, b) => a - b);
-        return list.map((m) => ({ key: `min:${m}`, main: t('channels:routines.text.interval', { every: M.minutesText(m, t) }), on: m === D.trigger.minutes, pick: () => { D.trigger.minutes = m; paintEvery(); } }));
-      } });
-      const win = chipButton('rsWindow');
-      const winBox = el('span', 'rs-win');
-      const paintWin = () => {
-        const w = D.trigger.window;
-        labelOf(win, document.createTextNode(w ? t('channels:routines.interval.window') : t('channels:routines.interval.allDay')));
-        winBox.replaceChildren();
-        if (w) {
-          const from = timeInput(w.from, t('channels:routines.interval.from'), (v) => { D.trigger.window.from = v; });
-          const to = timeInput(w.to, t('channels:routines.interval.to'), (v) => { D.trigger.window.to = v; });
-          from.id = 'rsFrom';
-          to.id = 'rsTo';
-          winBox.append(from, el('span', 'weak', '–'), to);
-        }
-      };
-      paintWin();
-      chooser(win, { title: t('channels:routines.interval.windowLabel'), width: 220, bucket: whenPops, items: () => [
-        { key: 'allday', main: t('channels:routines.interval.allDay'), on: !D.trigger.window, pick: () => { delete D.trigger.window; paintWin(); } },
-        { key: 'window', main: t('channels:routines.interval.window'), on: Boolean(D.trigger.window), pick: () => { D.trigger.window ??= { from: '09:00', to: '19:00' }; paintWin(); } },
-      ] });
-      nodes.push(row2(every.btn, el('span', 'weak', t('channels:routines.interval.during')), win.btn, winBox));
-    } else if (tr.kind === 'cron') {
-      const expr = el('input', 'fin mono');
-      expr.id = 'rsCron';
-      expr.type = 'text';
-      expr.value = tr.expr ?? '';
-      expr.spellcheck = false;
-      expr.autocomplete = 'off';
-      expr.style.width = '11em';
-      expr.setAttribute('aria-label', t('channels:routines.cron.label'));
-      expr.addEventListener('input', () => { D.trigger.expr = expr.value; paintNext(); });
-      nodes.push(row2(expr, nextNote));
-    } else if (tr.kind === 'event') {
-      const seg = el('div', 'seg');
-      seg.setAttribute('role', 'group');
-      seg.setAttribute('aria-label', t('channels:routines.event.label'));
-      for (const on of M.EVENT_ONS) {
-        const b = el('button', null, t(`channels:routines.event.${on}`));   // i18n-dynamic: channels:routines.event.
-        b.type = 'button';
-        b.dataset.on = on;
-        const sel = tr.on === on;
-        b.classList.toggle('on', sel);
-        b.setAttribute('aria-pressed', String(sel));
-        b.addEventListener('click', () => {
-          D.trigger.on = on;
-          for (const x of seg.querySelectorAll('button')) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); }
-          paintNext();
-        });
-        seg.append(b);
-      }
-      const n = tr.scope?.sessionIds?.length;
-      nodes.push(row2(seg), row2(el('span', 'weak', t('channels:routines.event.scope')), el('span', 'rs-scope', n ? t('channels:routines.event.scopeSome', { count: n }) : t('channels:routines.event.scopeAll'))));
+    let title, items;
+    if (key === 'weekdays') {
+      title = t('channels:routines.daily.label');
+      items = [
+        { key: 'every', main: t('channels:routines.daily.everyday'), on: !tr.weekdaysOnly, pick: () => updateTrigger({ weekdaysOnly: false }) },
+        { key: 'weekdays', main: t('channels:routines.daily.weekdays'), on: tr.weekdaysOnly, pick: () => updateTrigger({ weekdaysOnly: true }) },
+      ];
+    } else if (key === 'every') {
+      title = t('channels:routines.interval.label');
+      const list = M.INTERVAL_MINUTES.includes(tr.minutes) ? M.INTERVAL_MINUTES
+        : [...M.INTERVAL_MINUTES, tr.minutes].filter(value => value >= 1).sort((a, b) => a - b);
+      items = list.map(minutes => ({
+        key: `min:${minutes}`, main: t('channels:routines.text.interval', { every: M.minutesText(minutes, t) }),
+        on: minutes === tr.minutes, pick: () => updateTrigger({ minutes }),
+      }));
+    } else {
+      title = t('channels:routines.interval.windowLabel');
+      items = [
+        { key: 'allday', main: t('channels:routines.interval.allDay'), on: !tr.window, pick: () => {
+          delete D.trigger.window;
+          paintTrigger();
+        } },
+        { key: 'window', main: t('channels:routines.interval.window'), on: Boolean(tr.window),
+          pick: () => updateTrigger({ window: tr.window ?? { from: '09:00', to: '19:00' } }) },
+      ];
     }
-    if (tr.kind === 'webhook') {
-      const savedHook = current?.trigger?.kind === 'webhook' ? current.trigger.hookId : null;
-      if (savedHook) {
-        const url = el('input', 'fin mono');
-        url.id = 'rsWebhookUrl'; url.readOnly = true;
-        url.value = `${location.origin}/hooks/${encodeURIComponent(savedHook)}`;
-        url.setAttribute('aria-label', t('channels:routines.webhook.url'));
-        url.style.cssText = 'flex:1;min-width:0';
-        const copy = el('button', 'btn', t('channels:routines.webhook.copyUrl'));
-        copy.type = 'button';
-        copy.onclick = () => navigator.clipboard.writeText(url.value).then(() => { copy.textContent = t('channels:routines.webhook.copied'); }, (e) => showFail(message(e)));
-        if (remoteInfo(window.plyRemote)) nodes.push(el('span', 'nt', t('channels:routines.webhook.hostOnly')));
-        else nodes.push(row2(url, copy));
-        const rotate = el('button', 'btn', t('channels:routines.webhook.rotate'));
-        rotate.id = 'rsRotateSecret'; rotate.type = 'button';
-        const value = el('input', 'fin mono');
-        value.id = 'rsWebhookSecret'; value.readOnly = true; value.hidden = true;
-        value.style.cssText = 'width:100%;min-width:0';
-        value.setAttribute('aria-label', t('channels:routines.webhook.secret'));
-        const once = el('span', 'nt', t('channels:routines.webhook.once')); once.hidden = true;
-        const copySecret = el('button', 'btn', t('channels:routines.webhook.copySecret'));
-        copySecret.type = 'button'; copySecret.hidden = true;
-        copySecret.onclick = () => navigator.clipboard.writeText(value.value).then(() => { copySecret.textContent = t('channels:routines.webhook.copied'); }, (e) => showFail(message(e)));
-        rotate.onclick = async () => {
-          if (busy) return;
-          setBusy(true); rotate.disabled = true; value.value = ''; value.hidden = copySecret.hidden = once.hidden = true;
-          try {
-            const r = await host.invoke('routines.rotateSecret', { routineId: D.id });
-            if (closed || !value.isConnected) return;
-            value.value = r.secret; value.hidden = copySecret.hidden = once.hidden = false;
-            copySecret.textContent = t('channels:routines.webhook.copySecret');
-            value.focus(); value.select();
-          } catch (e) { showFail(message(e)); }
-          finally { setBusy(false); rotate.disabled = false; }
-        };
-        nodes.push(row2(el('span', 'weak', t('channels:routines.webhook.secret')), rotate), el('span', 'nt', t('channels:routines.webhook.invalidates')), value, row2(copySecret), once);
-      } else nodes.push(el('span', 'nt', t('channels:routines.webhook.saveFirst')));
-      nodes.push(el('span', 'nt', t('channels:routines.webhook.tunnel')));
+    triggerChoice = key;
+    paintTrigger();
+    openChoices(opener, { title, width: 220, items });
+  }
+
+  function paintWhen() {
+    closeChoices();
+    syncKinds();
+    paintTrigger();
+  }
+
+  async function rotateWebhookSecret() {
+    if (busy) return null;
+    setBusy(true);
+    try {
+      const result = await host.invoke('routines.rotateSecret', { routineId: D.id });
+      return closed ? null : result.secret;
+    } finally {
+      setBusy(false);
     }
-    if (tr.kind !== 'cron') nodes.push(nextNote);
-    whenBody.replaceChildren(...nodes);
-    paintNext();
   }
 
   // ---- 選べる面の定義
@@ -554,12 +446,12 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     const list = M.TIMEOUT_MINUTES.includes(D.approvalTimeoutMin) ? M.TIMEOUT_MINUTES : [...M.TIMEOUT_MINUTES, D.approvalTimeoutMin].sort((a, b) => a - b);
     return list.map((m) => ({ key: `timeout:${m}`, main: M.minutesText(m, t), on: m === D.approvalTimeoutMin, pick: () => { D.approvalTimeoutMin = m; paintTimeout(); } }));
   } });
-  const closePops = () => { for (const p of pops) p.hide(false); modePanel.hide(false); };
+  const closePops = () => { closeChoices(); modePanel.hide(false); };
 
   // ---- bot を替えたとき: 語彙（承認モード）を読み、モードを整える
   async function ensureVocab(backend) {
     if (!backend || vocab.has(backend)) return;
-    const modes = await host.cmd('modes', { backend }).catch(() => null);
+    const modes = await host.loadModes(backend).catch(() => null);
     if (modes && Object.keys(modes).length) vocab.set(backend, modes);
   }
   async function setBot(id) {
@@ -732,7 +624,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
 
   // ---- 閉じる（試しのために作った下書きは、確定しなければ消す）
   let closed = false;
-  const closeSheet = () => { if (dlg.open) dlg.close(); };
   /** 試すために作った下書きを、確定しないまま閉じたら消す */
   function dropTemp() {
     if (!tempCreated || finalized || !D.id) return;
@@ -741,30 +632,24 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     host.invoke('routines.delete', { routineId: id }).then(() => store.drop(id)).catch(() => {});
   }
   // Esc・［取り消す］・× のどれで閉じても通る後始末
-  dlg.addEventListener('close', () => {
+  function closeSheet() {
+    if (closed) return;
     closed = true;
     closePops();
     clearTimeout(deleteArmed);
     dropTemp();
-    dlg.remove();
-    done();
-    returnTo?.focus?.({ preventScroll: true });
-  });
-  const returnTo = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    surface.close();
+    queueMicrotask(done);
+  }
   // 背後の押下: 打った内容があれば閉じない（誤って押して失わないように）
   dlg.addEventListener('click', (e) => { if (e.target === dlg && !dirty() && !tried) closeSheet(); });
 
   // ---- 入力
-  closeX.onclick = closeSheet;
-  cancelBtn.onclick = closeSheet;
-  form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
-  tryBtn.onclick = tryRun;
-  delBtn.onclick = remove;
   onBtn.onclick = () => setPaused(false);
   offBtn.onclick = () => setPaused(true);
   openChannelBtn.onclick = () => {
     closeSheet();
-    document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'channel', id: D.channelId } }));
+    host.navigate({ kind: 'channel', id: D.channelId });
   };
   kindSeg.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-when]');
@@ -773,10 +658,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     fWhen.fe.hidden = true;
     paintWhen();
   });
-  nameIn.addEventListener('keydown', (e) => { if (isComposingKey(e) && e.key === 'Enter') e.preventDefault(); });
-  nameIn.addEventListener('input', () => { fName.fe.hidden = true; });
-  promptIn.addEventListener('input', () => { fPrompt.fe.hidden = true; });
-  promptIn.addEventListener('keydown', (e) => { if (!isComposingKey(e) && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
 
   // ---- 初期表示
   nameIn.value = D.name;
@@ -800,11 +681,11 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     paintMode();
   })();
   paintMode();
-  dlg.showModal();
   (isNew ? nameIn : promptIn).focus();
 
   return {
     isOpen: () => dlg.open,
+    close: closeSheet,
     focus() { (dlg.querySelector('input,textarea') ?? dlg).focus(); },
     onEvent(ev) {
       if (ev?.type !== 'routinesChanged' || !D.id) return;
@@ -828,23 +709,4 @@ function chipButton(id) {
   caret.classList.add('caret');
   btn.append(lead, label, caret);
   return { btn, label, lead };
-}
-
-/** 一覧の行（入力欄の面の行と同じ形: ✓・名前・補足） */
-function optionRow({ key, main, avatar, sub, on, pick }, onPick) {
-  const b = el('button', 'copt');
-  b.type = 'button';
-  b.dataset.key = key;
-  b.setAttribute('role', 'option');
-  b.setAttribute('aria-selected', String(Boolean(on)));
-  b.append(el('span', 'tick', on ? '✓' : ''));
-  const mid = el('span', 'cbody');
-  const title = el('span', avatar ? 'main hasb' : 'main');
-  if (avatar) title.append(botIcon(avatar, 'av xs'), el('span', 'txt', main));
-  else title.textContent = main;
-  mid.append(title);
-  if (sub) mid.append(el('span', 'sub', sub));
-  b.append(mid);
-  b.onclick = onPick;
-  return b;
 }

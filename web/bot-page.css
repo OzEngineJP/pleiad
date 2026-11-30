@@ -213,3 +213,4 @@ textarea.bp-ob-in{height:96px;padding:9px 12px;resize:none;line-height:1.55}
 .bp-frow-body{padding:2px 4px 10px;min-width:0}
 .bp-frow[open]>.bp-frow-body{animation:bp-frow-in var(--dur) var(--ease-out)}
 @keyframes bp-frow-in{from{opacity:0;transform:translateY(-4px)}}
+@media (max-width:700px){.channels-view .top.bot-top .bp-name{padding-left:6px;padding-right:6px}}

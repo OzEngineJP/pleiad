@@ -6,6 +6,7 @@
 .routine-sheet{position:fixed;inset:0;margin:auto;width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:0;border:0;border-radius:var(--r-l);
   background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow);overflow:visible}
 .routine-sheet[open]{display:flex;flex-direction:column}
+.routine-sheet > .shared-dialog-content{display:flex;flex:1;min-height:0;flex-direction:column;overflow:visible}
 .routine-sheet::backdrop{background:var(--surface-veil)}
 .rs-form{display:flex;flex-direction:column;min-height:0;flex:1;max-height:calc(100dvh - 48px);padding:16px 18px 14px}
 .rs-title{margin:0 0 6px;font-size:var(--fs-l);display:flex;align-items:center;gap:8px;flex:none}

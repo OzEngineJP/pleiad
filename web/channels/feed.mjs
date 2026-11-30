@@ -13,7 +13,7 @@ import { moreIcon } from '../icons.mjs';
 import { TODO_ICON } from '../session-todo.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { t } from '../i18n.mjs';
-import { fillPost, renderPost, dayText, authorInfo, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
+import { fillPost, dayText, authorInfo, wireAttachmentZoom, vanishedTurnPost, paintActivity } from './post.mjs';
 import { retrySource, retryFailed } from './retry.mjs';
 import { withReaction } from './reactions.mjs';
 import { createChComposer } from './ch-composer.mjs';
@@ -25,6 +25,7 @@ import { headingButton } from './routine-entry.mjs';
 import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
+import { findPostByPaging, flashPost } from './post-navigation.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -38,7 +39,7 @@ export function createFeed(host) {
 
   const S = {
     id: null, channel: null, posts: [], index: new Map(), summaries: {}, threads: {}, nextBefore: null,
-    bots: new Map(), loadingOlder: false, seq: 0, readSent: 0, ready: false,
+    bots: new Map(), loadingOlder: null, seq: 0, readSent: 0, ready: false,
     queue: [],   // 読み込んでいる間に届いた出来事。読み終えてから順に当てる（読んだ写しが古くても取りこぼさない）
   };
   const titleI18n = title.getAttribute('data-i18n');
@@ -88,24 +89,20 @@ export function createFeed(host) {
   usageStrip.append(usageChip);
   composer.el.querySelector('.ch-box').before(usageStrip);
   const usage = host.composerUsage?.({ chip: usageChip, column: root, onVisibility: () => { usageStrip.hidden = usageChip.hidden; } });
-  root.append(log, jump, composer.el);
+  root.append(log, jump, composer.container);
   composer.bindDropZone(root);
   wireAttachmentZoom(log, host);
   body.append(root);
   const emptyNote = body.querySelector(':scope > .ch-empty');
 
-  const postEls = new Map();
+  const posts = host.createChannelPosts(log, (node, post) => fillPost(node, post, ctx));
+  const postEls = posts.nodes;
   const activity = el('div');
+  const mountActivity = (node) => { if (activity.parentNode !== node) node.append(activity); };
   const archiveOf = (channel) => (channel?.kind === 'channel' ? channel.threadFolders?.groups?.archive ?? [] : []);
   let archiveRevision = 0;
   let archivePostChanges = null;
-  const paintDmActivity = () => {
-    if (S.channel?.kind === 'dm') {
-      const running = paintActivity(activity, S.threads.null, S.posts, ctx);
-      log.append(activity);
-      if (running) log.querySelector('.ch-empty-feed')?.remove();
-    }
-  };
+  const dmActivity = () => S.channel?.kind === 'dm' && paintActivity(activity, S.threads.null, S.posts, ctx);
   const narrow = () => window.matchMedia?.('(max-width: 700px)').matches;
 
   // ---------------------------------------------------------------- 発言者・bot
@@ -218,7 +215,7 @@ export function createFeed(host) {
       nm.type = 'button';
       nm.title = t('channels:side.openBot');
       nm.append(botIcon(dmBot, 'ch-hash'), document.createTextNode(ch.name));
-      nm.onclick = () => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id: dmBot.id } }));
+      nm.onclick = () => host.navigate({ kind: 'bot', id: dmBot.id });
       title.replaceChildren(nm);
       title.removeAttribute('title');
     } else {
@@ -259,30 +256,13 @@ export function createFeed(host) {
   const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_BOTTOM;
   const toBottom = () => { log.scrollTop = log.scrollHeight; jump.hidden = true; };
 
-  const dayEl = (at) => {
-    const d = el('div', 'ch-day');
-    d.append(el('span', null, dayText(at)));
-    d.dataset.day = new Date(at).toDateString();
-    return d;
-  };
-
-  function paintAll(reuse = false) {
-    const previous = reuse ? new Map(postEls) : new Map();
-    postEls.clear();
-    const nodes = [];
-    if (S.nextBefore) nodes.push(el('div', 'ch-older', t('channels:feed.older')));
-    let day = null;
-    for (const p of S.posts) {
-      const key = new Date(p.at).toDateString();
-      if (key !== day) { nodes.push(dayEl(p.at)); day = key; }
-      const node = previous.get(p.id) ?? renderPost(p, ctx);
-      postEls.set(p.id, node);
-      nodes.push(node);
-    }
-    if (!S.posts.length) nodes.push(el('p', 'ch-empty-feed', S.channel?.kind === 'dm'
-      ? t('channels:feed.emptyDm', { name: S.channel.name }) : t('channels:feed.emptyChannel')));
-    log.replaceChildren(...nodes);
-    paintDmActivity();
+  function paintAll() {
+    const running = dmActivity();
+    const empty = !S.posts.length && !running && (S.channel?.kind === 'dm'
+      ? t('channels:feed.emptyDm', { name: S.channel.name }) : t('channels:feed.emptyChannel'));
+    posts.show({ posts: S.posts, dayLabel: dayText, empty,
+      older: S.nextBefore ? t('channels:feed.older') : undefined,
+      activity: S.channel?.kind === 'dm' ? mountActivity : undefined });
   }
 
   function repaint(id) {
@@ -295,13 +275,8 @@ export function createFeed(host) {
   function addPost(p) {
     S.posts.push(p);
     S.index.set(p.id, p);
-    log.querySelector('.ch-empty-feed')?.remove();
-    const lastDay = [...log.querySelectorAll('.ch-day')].at(-1)?.dataset.day;
-    if (lastDay !== new Date(p.at).toDateString()) log.append(dayEl(p.at));
-    const node = renderPost(p, ctx);
-    node.classList.add('enter');
-    postEls.set(p.id, node);
-    log.append(node);
+    paintAll();
+    postEls.get(p.id)?.classList.add('enter');
     syncRetry();
   }
   /** ［やり直す］は最後の投稿のときだけ。後ろに投稿が増えたら外す */
@@ -322,10 +297,10 @@ export function createFeed(host) {
     const seq = ++S.seq;
     archiveRevision += 1;
     archivePostChanges = null;
-    S.loadingOlder = false;
+    S.loadingOlder = null;
     S.ready = false;
     S.queue = [];
-    log.replaceChildren(el('p', 'ch-loading', t('channels:feed.loading')));
+    posts.show({ loading: t('channels:feed.loading') });
     try {
       const [channel] = await Promise.all([host.invoke('channels.get', { channelId: id }), loadBots()]);
       if (seq !== S.seq) return;
@@ -347,18 +322,21 @@ export function createFeed(host) {
       markRead();
     } catch (err) {
       if (seq !== S.seq) return;
-      const box = el('div', 'ch-failed');
-      const retry = el('button', 'btn', t('channels:feed.retry'));
-      retry.type = 'button';
-      retry.onclick = () => load(id);
-      box.append(el('p', null, t('channels:feed.loadFailed', { error: err?.message ?? String(err) })), retry);
-      log.replaceChildren(box);
+      posts.show({ error: { message: t('channels:feed.loadFailed', { error: err?.message ?? String(err) }),
+        retryLabel: t('channels:feed.retry'), retry: () => load(id) } });
     }
   }
 
-  async function loadOlder() {
-    if (S.loadingOlder || archivePostChanges || !S.nextBefore || !S.ready) return;
-    S.loadingOlder = true;
+  function loadOlder() {
+    if (S.loadingOlder) return S.loadingOlder;
+    if (archivePostChanges || !S.nextBefore || !S.ready) return;
+    const loading = readOlder();
+    S.loadingOlder = loading;
+    void loading.then(() => { if (S.loadingOlder === loading) S.loadingOlder = null; });
+    return loading;
+  }
+
+  async function readOlder() {
     const seq = S.seq;
     const revision = archiveRevision;
     try {
@@ -373,8 +351,9 @@ export function createFeed(host) {
       S.nextBefore = page.nextBefore ?? null;
       S.feedThrough = S.nextBefore;
       paintAll();
+      repaintAll();
       log.scrollTop = log.scrollHeight - before;
-    } catch { /* 次のスクロールで取り直す */ } finally { if (seq === S.seq) S.loadingOlder = false; }
+    } catch { /* 次のスクロールで取り直す */ }
   }
 
   // ---------------------------------------------------------------- 既読
@@ -455,7 +434,7 @@ export function createFeed(host) {
         openEmojiPicker({ anchor: at, title: t('channels:feed.reactPicker'), onPick: (emoji) => react(p, emoji, true, (p.reactions?.[emoji] ?? []).some((a) => a.kind === 'human')) });
       },
     });
-    host.showMenu(x, y, items, title, { alignRight });
+    host.showChannelMenu({ x, y, alignRight }, items, title, node?.querySelector('.post-tool.more') ?? anchor);
   }
 
   // 右クリック・長押し（web/long-press.mjs が contextmenu を起こす）・Shift+F10・メニューキーで同じメニュー（Chats の発言と同じ口）
@@ -490,10 +469,9 @@ export function createFeed(host) {
   function dropPost(id) {
     const cur = S.index.get(id);
     if (!cur) return;
-    postEls.get(id)?.remove();
-    postEls.delete(id);
     S.posts.splice(S.posts.indexOf(cur), 1);
     S.index.delete(id);
+    paintAll();
     syncRetry();
   }
 
@@ -558,7 +536,7 @@ export function createFeed(host) {
       S.posts = [...posts.map((p) => S.index.get(p.id) ?? p), ...concurrent];
       S.index = new Map(S.posts.map((p) => [p.id, p]));
       S.nextBefore = page.nextBefore ?? null;
-      paintAll(true);
+      paintAll();
       if (stick) toBottom();
       else if (anchor && postEls.has(anchor.id)) log.scrollTop += postEls.get(anchor.id).getBoundingClientRect().top - before.get(anchor.id);
       else log.scrollTop = scrollTop;
@@ -596,7 +574,8 @@ export function createFeed(host) {
       if (!isHere(ev.channelId)) return;
       if (!S.ready) { S.queue.push(ev); return; }
       onPost(ev);
-      paintDmActivity();
+      if (S.posts.length) dmActivity();
+      else paintAll();
     },
     channelReaction: (ev) => {
       if (!isHere(ev.channelId)) return;
@@ -610,8 +589,8 @@ export function createFeed(host) {
       S.threads[ev.threadId] = ev.thread;
       if (ev.threadId == null) {
         const stick = nearBottom();
-        paintDmActivity();
-        if (!S.posts.length && !activity.childElementCount) paintAll();
+        if (S.posts.length) dmActivity();
+        else paintAll();
         if (stick) toBottom();
       }
       repaint(ev.threadId);
@@ -633,17 +612,16 @@ export function createFeed(host) {
   };
 
   /** 流れの投稿へ送って、一瞬（1.2 秒）だけ強調する（通知の一覧から。動きを減らす設定では滑らせず、明滅もしない） */
-  function revealPost(postId) {
-    const node = postEls.get(postId);
-    if (!node) return;
-    node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    node.classList.remove('flash');
-    void node.offsetWidth;
-    node.classList.add('flash');
-    setTimeout(() => node.classList.remove('flash'), 1300);
+  async function revealPost(postId, current) {
+    const seq = S.seq;
+    const here = () => current() && seq === S.seq && S.ready;
+    const node = await findPostByPaging({ current: here, find: () => postEls.get(postId), cursor: () => S.nextBefore, loadOlder });
+    if (node && here()) flashPost(node);
   }
 
   return {
+    revealPost,
+    isArchivedThread: (id) => archiveOf(S.channel).includes(id),
     foregroundChanged() { if (active()) markRead(); },
     completionScope() {
       return S.ready && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;
@@ -659,12 +637,8 @@ export function createFeed(host) {
       if (!same) { S.channel = null; S.posts = []; S.index = new Map(); S.threads = {}; S.summaries = {}; S.readSent = 0; paintHead(); }
       else paintHead();   // 別の面（bot のページなど）へ移ると hide() が見出しを戻すので、同じチャンネルへ戻ったときも描き直す
       const done = same ? Promise.resolve().then(() => { toBottom(); markRead(); void composer.nextActions.load(); }) : load(view.id);
-      done.then(() => {
-        if (S.id !== view.id) return;
-        if (view.threadId) host.openThread?.(view.id, view.threadId, { postId: view.postId });
-        else if (archiveOf(S.channel).includes(view.postId)) host.openThread?.(view.id, view.postId, { postId: view.postId });
-        else if (view.postId) revealPost(view.postId);   // スレッドを開かない（流れの投稿）。通知の一覧の飛び先
-        composer.focus();
+      return done.then(() => {
+        if (S.id === view.id && !root.hidden && !view.threadId) composer.focus();
       });
     },
     hide() {

@@ -6,6 +6,13 @@ import { HistoryWait, type Translations } from './history/HistoryWait';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
+import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
+import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
+import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
+import { createBotIdentity as mountIdentity } from './channels/BotIdentity';
+import { createBotFolders as mountFolders } from './channels/BotFolders';
+import { openRoutineDialog as mountRoutine } from './channels/RoutineDialog';
+import { createRoutingCandidateUsage as mountUsage } from './channels/RoutingCandidateUsage';
 import { createMessageOverlays as configureMessageOverlays, createMenuPresentation as configureMenuPresentation } from './components/MessageOverlays';
 import type { MenuLabels } from './components/Menu';
 import { NotificationInbox, type NotificationInboxProps } from './conversation-support/NotificationInbox';
@@ -150,9 +157,20 @@ export function openChangeLog(props: Omit<ChangeLogProps, 'onClose'>) {
   }} />));
 }
 
+export { createChannelActions } from './data/channel-actions.mjs';
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createNotificationInbox } from './data/notification-inbox.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';
+
+export type MountRoot = typeof createRoot;
+export const createChannelPosts = mountPosts.bind(null, createRoot);
+export const createChannelComposer = mountComposer.bind(null, createRoot);
+export const createComposerNotices = mountComposerNotices.bind(null, createRoot);
+export const createBotOnboarding = mountOnboarding.bind(null, createRoot);
+export const createBotIdentity = mountIdentity.bind(null, createRoot);
+export const createBotFolders = mountFolders.bind(null, createRoot);
+export const openRoutineDialog = mountRoutine.bind(null, createRoot);
+export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }

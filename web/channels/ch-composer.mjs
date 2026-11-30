@@ -7,7 +7,6 @@
 import { createMarkdownEditor } from '../md-editor.mjs';
 import { isComposingKey } from '../keyboard.mjs';
 import { promptMaxHeight } from '../composer-layout.mjs';
-import { el, svgEl } from '../dom.mjs';
 import { t } from '../i18n.mjs';
 import { setupMentionComplete } from './mention-complete.mjs';
 import { setupMentionBlocks } from './mention-blocks.mjs';
@@ -15,12 +14,6 @@ import { setupSlashSkills } from '../slash-skills.mjs';
 import { createChAttachments } from './ch-attachments.mjs';
 import { DRAFT_STORE, parseDrafts, serializeDrafts } from './ch-attach-model.mjs';
 import { createNextActions } from './next-actions.mjs';
-
-const sendIcon = () => {
-  const svg = svgEl('svg', { class: 'i', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: 'M21 3L10 14M21 3l-7 18-4-7-7-4z' }));
-  return svg;
-};
 
 // ---- 書きかけ（端末の localStorage。入力欄どうしで共有する 1 つの入れ物。スレッドの入力欄 thread-composer.mjs も同じものを使う）
 let drafts = null;
@@ -46,47 +39,13 @@ const SAVE_WAIT_MS = 400;
  *   setDraftKey(key: string|null): void, saveDraft(): void, bindDropZone(zone: HTMLElement): void }}
  */
 export function createChComposer({ id, host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, skills = null, backendLabel, wakePreview, onSend, idPrefix = id, nextActionScope, botOf }) {
-  const form = el('form', 'ch-composer');
-  form.id = id;
-  form.noValidate = true;
-  const hint = el('div', 'ch-hint');
-  hint.hidden = true;
-  const wakeCard = el('div', 'ch-wake-confirm card');
-  wakeCard.hidden = true;
-  wakeCard.setAttribute('role', 'group');
-  wakeCard.setAttribute('aria-label', t('channels:feed.wakeConfirm.label'));
-  const wakeText = el('span', 'ch-wake-count');
-  const wakeCancel = el('button', 'btn', t('channels:feed.wakeConfirm.cancel'));
-  wakeCancel.type = 'button';
-  const wakeButton = el('button', 'btn btn-primary', t('channels:feed.wakeConfirm.wake'));
-  wakeButton.type = 'button';
-  wakeCard.append(wakeText, wakeCancel, wakeButton);
-  const list = el('ul', 'mention-list');
-  list.id = `${id}Mentions`;
-  list.setAttribute('role', 'listbox');
-  list.setAttribute('aria-label', t('channels:feed.mention.label'));
-  list.hidden = true;
-  // 「/」の候補の一覧（行の形・中身は Chats・スレッドと同じ web/slash-skills.mjs。置く場所は @ の候補と同じ、欄のすぐ上）
-  const skillList = el('ul', 'clist ch-skill-list');
-  skillList.id = `${id}Skills`;
-  skillList.setAttribute('role', 'listbox');
-  skillList.setAttribute('aria-label', t('chat.composer.skills'));
-  skillList.hidden = true;
-  const box = el('div', 'ch-box');
-  const input = el('div', 'ch-input');
-  input.id = `${id}Input`;
-  input.setAttribute('aria-label', t('channels:feed.composer.label'));
-  input.setAttribute('aria-autocomplete', 'list');
-  input.setAttribute('aria-haspopup', 'listbox');
-  input.setAttribute('aria-controls', skills ? `${list.id} ${skillList.id}` : list.id);
-  const row = el('div', 'ch-row');
-  const note = el('span', 'ch-note');
-  note.setAttribute('role', 'status');
-  const send = el('button', 'btn btn-primary ch-send');
-  send.type = 'submit';
-  send.title = t('channels:feed.composer.send');
-  send.setAttribute('aria-label', t('channels:feed.composer.send'));
-  send.append(sendIcon());
+  const surface = host.createChannelComposer(id, Boolean(skills), t, {
+    submit, fit, cancelWake: () => dismissWake(),
+    confirmWake: () => {
+      if (pendingWake && !busy() && !disabled) void sendBody(pendingWake.body, pendingWake.botIds);
+    },
+  });
+  const { form, list, skillList, box, input, note, send, wakeCard, wakeText, wakeButton } = surface;
 
   let disabled = false, noteTimer = null, draftKey = null, saveTimer = null, pendingWake = null;
   let nextActions;
@@ -96,7 +55,6 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
   const failures = new Map();
   const busy = () => sending.has(draftKey ?? '');
   const dismissWake = () => { pendingWake = null; wakeCard.hidden = true; };
-  wakeCancel.onclick = dismissWake;
 
   const say = (text, sticky = false) => {
     clearTimeout(noteTimer);
@@ -125,9 +83,8 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
     host, bucket, owner: () => draftKey ?? '', accepts: () => !disabled, say, adopt,
     onChange: () => { dismissWake(); saveDraft(); paintHint(); },
   });
-  row.append(attach.button, note, send);
-  box.append(input, row);
-  form.append(hint, wakeCard, list, ...(skills ? [skillList] : []), box, attach.fileInput);
+  note.before(attach.button);
+  form.append(attach.fileInput);
 
   const editor = createMarkdownEditor(input, { resolve: () => null, ...attach.editorOptions });
   attach.bind(editor, input);
@@ -152,24 +109,16 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
   }
   addEventListener('resize', fit);
   const onHidden = () => { if (document.visibilityState === 'hidden') saveDraft(); };
-  form.addEventListener('focusin', fit);
 
   function paintHint() {
     nextActions?.refresh();
     const text = input.value.trim();
     const bot = text && !disabled ? suggest() : null;
-    if (!bot || /@/.test(text)) { hint.hidden = true; return; }
-    hint.replaceChildren(el('span', null, t('channels:feed.hint.nobody')));
-    const b = el('button', null, t('channels:feed.hint.call', { name: bot.name }));
-    b.type = 'button';
-    b.onmousedown = (e) => e.preventDefault();
-    b.onclick = () => {
+    surface.showHint(bot && !/@/.test(text) ? bot.name : '', () => {
       input.setRangeText(`@${bot.name} `, 0, 0, 'end');
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.focus();
-    };
-    hint.append(b);
-    hint.hidden = false;
+    });
   }
 
   // 送った版（押した時の字と添付）。応答が届いたとき、片付けてよいのはこの版のままの下書きだけ
@@ -237,9 +186,6 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
     }
     await sendBody(body);
   }
-  wakeButton.onclick = () => { if (pendingWake && !busy() && !disabled) sendBody(pendingWake.body, pendingWake.botIds); };
-
-  form.addEventListener('submit', (e) => { e.preventDefault(); submit(); });
   input.addEventListener('keydown', (e) => {
     if (isComposingKey(e)) return;
     if (mention.keydown(e)) return;
@@ -252,12 +198,6 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
   input.addEventListener('blur', saveDraft);
   document.addEventListener('visibilitychange', onHidden);
   addEventListener('pagehide', saveDraft);
-  // 箱のどこを押しても字の欄へ（Chats の入力欄と同じ）
-  box.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, .md-b, [contenteditable]')) return;
-    e.preventDefault();
-    input.focus();
-  });
 
   if (nextActionScope) nextActions = createNextActions({
     host, input, box, scope: nextActionScope, botOf,
@@ -266,6 +206,7 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
 
   return {
     el: form,
+    container: surface.container,
     nextActions,
     input,
     editor,
@@ -318,6 +259,7 @@ export function createChComposer({ id, host, bucket = () => null, candidates, bl
       document.removeEventListener('visibilitychange', onHidden);
       removeEventListener('pagehide', saveDraft);
       editor.destroy?.();
+      surface.destroy();
     },
   };
 }

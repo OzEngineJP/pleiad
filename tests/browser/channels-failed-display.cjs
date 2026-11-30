@@ -2,10 +2,11 @@
 // Start an isolated fake server on port 7433 with AGENT_HOST_TOKEN=channels-test.
 async page => {
   await page.goto('http://127.0.0.1:7433/?token=channels-test');
-  await page.getByRole('button', { name: 'あとで', exact: true }).click().catch(() => {});
-  await page.getByRole('radio', { name: 'チャンネル' }).click();
+  await page.getByRole('button', { name: 'あとで', exact: true }).click({ timeout: 3000 }).catch(() => {});
+  await page.locator('#faceChannels').click();
   const shown = await page.evaluate(async () => {
-    const { renderPost } = await import('/channels/post.mjs');
+    const { fillPost } = await import('/channels/post.mjs');
+    const { createChannelPosts } = await import('/generated/react.mjs');
     const host = { state: { backends: [] }, renderAssistantMarkdown: (text) => `<p>${text}</p>` };
     const ctx = { host, bots: new Map([['b_owl', { name: 'Owl', icon: '🦉' }]]),
       actions: { react() {}, quick() {}, openThread() {}, menu() {} } };
@@ -15,11 +16,14 @@ async page => {
     const retried = [];
     const retryCtx = { ...ctx, actions: { ...ctx.actions, canRetry: (p) => p.id === 'p_failure', retry: async (p) => { retried.push(p.id); } } };
     const fixture = document.createElement('div');
-    fixture.append(renderPost({ ...base, id: 'p_with_body', text: '途中の返事です', failedWithBody: true }, ctx),
-      renderPost({ ...base, id: 'p_without_body', text: '失敗しました: エラー' }, ctx),
-      renderPost({ ...base, id: 'p_failure', text: '失敗しました: エラー', failure: 'Claude Code が終了しました（終了コード 1）' }, retryCtx),
-      renderPost({ ...base, id: 'p_failure_old', text: '失敗しました: エラー', failure: 'Claude Code が終了しました（終了コード 1）' }, retryCtx));
     document.body.append(fixture);
+    const rows = createChannelPosts(fixture, (node, post) => fillPost(node, post, retryCtx));
+    rows.show({ posts: [
+      { ...base, id: 'p_with_body', text: '途中の返事です', failedWithBody: true },
+      { ...base, id: 'p_without_body', text: '失敗しました: エラー' },
+      { ...base, id: 'p_failure', text: '失敗しました: エラー', failure: 'Claude Code が終了しました（終了コード 1）' },
+      { ...base, id: 'p_failure_old', text: '失敗しました: エラー', failure: 'Claude Code が終了しました（終了コード 1）' },
+    ] });
     const result = [...fixture.querySelectorAll('.post')].map((post) => {
       const status = post.querySelector('.post-state');
       const retry = post.querySelector('.post-retry');
@@ -29,6 +33,7 @@ async page => {
     });
     fixture.querySelector('[data-post-id="p_failure"] .post-retry')?.click();
     result.push({ retried: [...retried] });
+    rows.show();
     fixture.remove();
     return result;
   });

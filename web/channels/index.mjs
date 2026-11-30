@@ -5,8 +5,7 @@
 //   setupChannels(host) → { onEvent(ev, replay), show(view), hide(), sideTabChanged(tab), contextForPanel(anchor), tab, setTab(tab), tabs }
 //
 //   host（client.mjs が渡す道具の束）:
-//     cmd(command, args)            … WS のコマンド
-//     invoke(op, args)              … 操作の一覧（cmd('invoke', { op, args }) の短縮。失敗は throw）
+//     invoke(op, args)              … 操作の一覧（失敗は throw）
 //     state                         … client の state（読むだけ。current・sessions・runningIds・waitingIds など）
 //     filePreview                   … web/file-preview.mjs の返り。open(ref, element)・openPanel・close・panelOpen
 //     permissionCard(ev, into)      … 承認のカードを入れ物へ描く（client.mjs の permissionCard。質問は質問のカード。決着は resolvePermission と同じ）
@@ -48,11 +47,7 @@ export function setupChannels(host) {
   const noteOuter = host.noteView;
   host.noteView = (view) => { lastView = view; noteOuter?.(view); };
   // スレッドを開く口。投稿の要約の行・「スレッドで返信」が呼ぶ（部品の openThread(channelId, threadId)。W3 が受ける。受ける部品が無ければ何も起きない）
-  host.openThread ??= (channelId, threadId, opts) => {
-    each('openThread', channelId, threadId, opts);
-    host.noteView({ kind: 'channel', id: channelId, threadId });
-    document.dispatchEvent(new CustomEvent('channels:openthread', { detail: { channelId, threadId } }));   // 部品を持たない画面・テストが聞ける
-  };
+  host.openThread ??= (channelId, threadId, { postId } = {}) => host.navigate({ channelId, threadId, postId });
 
   // ---- 部品の一覧。1 行 = 1 パッケージ。足すのは自分の行だけ（行の間を空けてあるのは、並列の変更が競合しないため）
 
@@ -71,8 +66,16 @@ export function setupChannels(host) {
   // W4 bot のページ（show({ kind: 'bot', id })。id が 'new' なら作る画面）
   parts.push(createBotPage(host));
 
-  // W5 ルーティンの編集（P2。document の channels:routine で開く。bot のページに畳んだ行「ルーティン」を足す）
-  parts.push(createRoutineSheet(host));
+  // ルーティンの編集。旧一覧が送るイベントもこの入口につなぐ。
+  let beforeRoutine = null;
+  const routines = createRoutineSheet(host, {
+    onClose: () => beforeRoutine ? host.noteView(beforeRoutine) : sidebar.openDefault(),
+  });
+  host.openRoutine = (detail) => detail?.routineId
+    ? api.show({ kind: 'routine', id: detail.routineId })
+    : routines.open(detail);
+  document.addEventListener('channels:routine', event => host.openRoutine(event.detail));
+  parts.push(routines);
 
   const each = (name, ...args) => { for (const part of parts) part[name]?.(...args); };
   // 面を切り替えたら、メインはその面で最後に開いたものへ戻る（ADR 0362）。bot の面で何も開いていなければ最初の bot の DM か初めての bot の段
@@ -81,6 +84,8 @@ export function setupChannels(host) {
   const list = document.getElementById('groups');
   let access;
   let requestedView;
+  let displayRevision = 0;
+  let quietTabChange = false;
   function hold(on) {
     body.inert = on;
     if (list) list.inert = on;
@@ -100,29 +105,31 @@ export function setupChannels(host) {
       let view = requestedView;
       if (!view && answer === 'enabled') {
         const remembered = host.lastBotView?.() ?? lastView;
-        if (await sidebar.validView(remembered)) view = remembered;
+        if (await sidebar.validView(remembered)) view = { target: remembered };
         if (!current()) return;
         view = requestedView ?? view;
         if (!view) lastView = null;
       }
       requestedView = null;
       hold(false);
-      if (view) api.show(view);
+      if (view) api.show(view.target, view.postId);
       else if (lastView) host.noteView(lastView);
       else await sidebar.openDefault({ refresh: answer === 'enabled', current });
     } catch {
       // Keep bot actions unavailable until a later selection can read the setting.
     } finally { attempt.checking = false; }
   }
-  const tabs = createSideTabs({ onSelect: (tab, button) => {
+  const tabs = createSideTabs({ initialTab: host.initialTab, onSelect: (tab, button) => {
     if (tab === 'channels') void checkAccess(button);
   }, onChange: (tab) => {
     each('sideTabChanged', tab);
     if (tab === 'chats') {
+      displayRevision++;
+      routines.dismiss();
       access = null;
       requestedView = null;
       hold(false);
-      host.noteChats?.();
+      if (!quietTabChange) host.noteChats?.();
     } else if (!host.botEnablement && !showing) {
       if (lastView) host.noteView(lastView);
       else sidebar.openDefault();
@@ -139,11 +146,40 @@ export function setupChannels(host) {
       each('onEvent', ev, replay);
       return CHANNEL_EVENTS.has(ev?.type);
     },
-    show(view) {
+    async show(target, postId = null) {
+      const { postId: ignored, ...view } = target ?? {};
       // 一時チャットの流れは無い（ADR 0362）。前の回のアドレス・古いリンクの 'home' はチャットの面へ
       if (view?.kind === 'channel' && view.id === 'home' && !view.threadId) { tabs.set('chats'); return; }
-      if (access && body.inert) { requestedView = view; return; }
-      showing = true; try { tabs.set('channels'); } finally { showing = false; } each('show', view); host.noteView(view?.threadId ? view : { kind: view?.kind, id: view?.id }); },
+      if (!view.id) return;
+      if (access && body.inert) { requestedView = { target: view, postId }; return; }
+      host.onOpenView?.();
+      const revision = ++displayRevision;
+      showing = true;
+      try { tabs.set('channels'); } finally { showing = false; }
+      if (view.kind === 'routine') {
+        if (lastView?.kind !== 'routine') beforeRoutine = lastView;
+        host.noteView(view);
+        await routines.open({ routineId: view.id });
+        return;
+      }
+      routines.dismiss();
+      const pending = parts.map(part => part.show?.(view));
+      if (!postId || view.threadId) host.noteView(view);
+      await Promise.all(pending);
+      const current = () => revision === displayRevision;
+      if (!current()) return;
+      if (view.threadId) {
+        const loading = thread.openThread(view.id, view.threadId);
+        document.dispatchEvent(new CustomEvent('channels:openthread', { detail: { channelId: view.id, threadId: view.threadId } }));
+        await loading;
+        if (current() && postId) thread.revealPost(postId, current);
+      } else if (postId && feed.isArchivedThread(postId)) {
+        await api.show({ ...view, threadId: postId }, postId);
+      } else if (postId) {
+        host.noteView(view);
+        await feed.revealPost(postId, current);
+      }
+    },
     hide() { each('hide'); tabs.set('chats'); },
     sideTabChanged(tab) { each('sideTabChanged', tab); },
     /** 接続先の登録が変わった（アカウント・互換の接続先。web/client.mjs が一覧を取り直せる状態にしてから呼ぶ。bot のページの行。web/channels/bot-page.mjs） */
@@ -161,10 +197,13 @@ export function setupChannels(host) {
       return { sessionId: null, at: undefined };
     },
     get tab() { return tabs.tab; },
-    setTab: (tab) => tabs.set(tab),
+    setTab(tab, { quiet = false } = {}) {
+      quietTabChange = quiet;
+      try { tabs.set(tab); } finally { quietTabChange = false; }
+    },
     tabs,
   };
-  // どこからでも開ける入口（脇の行・通知・テスト）: document へ new CustomEvent('channels:show', { detail: { kind: 'channel', id } })
-  document.addEventListener('channels:show', (e) => api.show(e.detail));
+  // 既存の一覧も、本文の操作と同じアドレスの入口へ渡す。
+  document.addEventListener('channels:show', (e) => host.navigate(e.detail));
   return api;
 }

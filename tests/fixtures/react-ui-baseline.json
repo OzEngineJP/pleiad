@@ -1,5 +1,5 @@
 {
-  "clientLines": 12139,
+  "clientLines": 12131,
   "counts": {
     "legacy-command web/agent-accounts.mjs invoke": 1,
     "legacy-command web/api-key-ui.mjs invoke": 1,
@@ -25,7 +25,6 @@
     "legacy-command web/browser-settings.mjs chromeStatus": 1,
     "legacy-command web/browser-settings.mjs invoke": 1,
     "legacy-command web/browser-settings.mjs setPref": 1,
-    "legacy-command web/channels/thread-tools.mjs loadSession": 1,
     "legacy-command web/chrome-wait-card.mjs resolvePermission": 1,
     "legacy-command web/claude-accounts.mjs claudeAccounts": 1,
     "legacy-command web/claude-accounts.mjs claudeLoginCancel": 2,
@@ -34,7 +33,7 @@
     "legacy-command web/claude-accounts.mjs deleteClaudeAccount": 1,
     "legacy-command web/claude-accounts.mjs saveClaudeAccount": 1,
     "legacy-command web/cli-setup.mjs invoke": 1,
-    "legacy-command web/client.mjs <dynamic>": 13,
+    "legacy-command web/client.mjs <dynamic>": 12,
     "legacy-command web/client.mjs abort": 1,
     "legacy-command web/client.mjs applyTurnSettingsNow": 1,
     "legacy-command web/client.mjs authCancel": 2,
@@ -51,7 +50,7 @@
     "legacy-command web/client.mjs computerStop": 1,
     "legacy-command web/client.mjs createStatus": 1,
     "legacy-command web/client.mjs hostCapabilities": 1,
-    "legacy-command web/client.mjs invoke": 6,
+    "legacy-command web/client.mjs invoke": 3,
     "legacy-command web/client.mjs lineage": 1,
     "legacy-command web/client.mjs listMessages": 1,
     "legacy-command web/client.mjs listSessions": 1,
@@ -61,8 +60,7 @@
     "legacy-command web/client.mjs newSession": 3,
     "legacy-command web/client.mjs pageEnv": 1,
     "legacy-command web/client.mjs prefs": 1,
-    "legacy-command web/client.mjs presence": 1,
-    "legacy-command web/client.mjs remoteStatus": 3,
+    "legacy-command web/client.mjs remoteStatus": 2,
     "legacy-command web/client.mjs renameStatus": 1,
     "legacy-command web/client.mjs resolvePermission": 6,
     "legacy-command web/client.mjs runShell": 1,
@@ -161,8 +159,6 @@
     "legacy-command web/remote.mjs setRemoteSettings": 6,
     "legacy-command web/resident-settings.mjs remoteStatus": 1,
     "legacy-command web/resident-settings.mjs setRemoteResident": 1,
-    "legacy-command web/routing-levels.mjs compatEndpointRecheck": 1,
-    "legacy-command web/routing-levels.mjs efforts": 1,
     "legacy-command web/usage.mjs invoke": 1,
     "legacy-command web/usage.mjs providerUsage": 1,
     "legacy-command web/voice/chat-send.mjs sendMessage": 1,
@@ -171,6 +167,6 @@
     "legacy-command web/voice/settings.mjs setApiKey": 1,
     "legacy-command web/voice/settings.mjs setApiKeyUse": 2
   },
-  "callSites": 284,
-  "callFiles": 36
+  "callSites": 272,
+  "callFiles": 33
 }
