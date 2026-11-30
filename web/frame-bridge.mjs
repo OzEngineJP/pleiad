@@ -200,7 +200,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   }).observe(tablist, { attributes: true, attributeFilter: ['data-on'] });
   new MutationObserver(() => {
     for (const button of content.querySelectorAll('#appAreaOpener')) {
-      if (button.dataset.frameAdopted) continue;
+      if (button.hasAttribute('data-frame-adopted')) continue;
       button.dataset.frameAdopted = '';
       adoptOpenSidebar(button);
       applyDom(button);
