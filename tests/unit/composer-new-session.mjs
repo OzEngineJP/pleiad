@@ -20,11 +20,13 @@ import { createSender } from '../../web/composer/sender.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
+import { createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
-const FUNCTIONS = ['startNew', 'select', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
+const FUNCTIONS = ['startNew', 'applySessionListDelta', 'select', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
   'syncRunState', 'syncStopAndResume', 'captureSendSettings', 'submit', 'clearSentDraft', 'uploadsHere', 'adoptUploads', 'uploadBlockReason', 'attachFiles', 'adoptAttachment', 'saveDraftSoon', 'flushDraft',
   'reserveSettings', 'writeMode', 'settleNext', 'applyCwd', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree', 'chooseModel'];
 
@@ -58,7 +60,8 @@ export default async function (t) {
     if (command === 'saveDraft' && holdSave) return new Promise(holdSave);
     if (command === 'saveDraft' && failSave) return Promise.reject(new Error(failSave));
     if (command === 'sendMessage' && holdSend) return new Promise(res => { const fn = holdSend; holdSend = null; fn(res); });
-    if (command === 'newSession' || command === 'loadSession') return new Promise((res, rej) => waiting.push({ command, args, res, rej }));
+    if (command === 'newSession' || command === 'loadSession' || command === 'watchSession') return new Promise((res, rej) => waiting.push({ command, args, res, rej }));
+    if (command === 'sendMessage') return Promise.resolve({ id: args.messageId, args, at: new Date().toISOString(), status: 'queued' });
     if (command === 'setTurnSettings' && args.cwd) return Promise.resolve({ cwd: args.cwd });
     return Promise.resolve(command === 'listMessages' ? [] : {});
   };
@@ -75,8 +78,7 @@ export default async function (t) {
     else w.res(value);
     for (let k = 0; k < 5; k++) await new Promise(setImmediate);
   };
-  let releaseRefresh = null;
-  const refresh = () => new Promise(r => { releaseRefresh = r; });
+  const refresh = () => { throw new Error('creation requested a list refresh'); };
 
   const uploading = [];
   const state = { current: 'old', busy: false, loadingSession: null, drafts: new Map(), attached: [], sessions: [], messages: [], presents: [],
@@ -95,6 +97,7 @@ export default async function (t) {
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
     state, $, cmd, refresh, performance, uiStore: createUiStore(), historyWaitId: 0, historyWaitRoot: Promise.resolve(), openingDraft: null,
+    sessionListSync: createSessionListSync(),
     draftRevision: 'initial', provisionalByMessage: new Map(), provisionalPresent: item => item,
     composerSelection: () => {
       const session = state.sessions.find(s => s.id === state.current);
@@ -103,7 +106,7 @@ export default async function (t) {
     taskChromeRows: new Map(), chromeWindowRows: [], sessionContext: { isOpen: () => false }, rightPane: { isOpen: () => false },
     browserEmbedded: false, repaintTasks: noop,
     cancelBackfill: noop, maybeLoadOlder: noop, hideOlder: noop, splitFirstPaint: () => null, paintedFloor: () => 0, requestAnimationFrame: noop, loadBranches: (id) => context.branches.load(id), retainThread: noop, holdReading: noop, t: (k, params) => params?.error ? `${k}: ${params.error}` : k, html: { t: k => k }, sys: noop, escText: x => x, NL: '\n',
-    creatingSession: null, pendingNewSession: null, freshSessionId: null, draftTimer: null, draftSavedAt: 0, DRAFT_THROTTLE_MS: 400, settingsFailures: new Map(), syncSettingsHold: noop,
+    creatingSession: null, freshSessionId: null, draftTimer: null, draftSavedAt: 0, DRAFT_THROTTLE_MS: 400, settingsFailures: new Map(), syncSettingsHold: noop,
     cwdSaving: 0,
     // 予約を書いている間の選択と、書けた予約の控え（reserveSettings が出し入れする。tests/unit/composer-pending-choice.mjs が見る）
     inflightNext: new Map(), settledNext: new Map(), refreshVersion: 0,
@@ -121,7 +124,7 @@ export default async function (t) {
     activity: { show: noop, hide: noop }, sessionLoads: createSessionLoads(), openGate: createOpenGate(),
     batchToolMeasurements: fn => fn(), batchTerminalUpdates: fn => fn(), batchToolUpdates: fn => fn(),
     runningTools: { batch: fn => fn() }, flushStream: noop,
-    branchSnapshots: () => [], paintOutbox: () => { repaints++; }, refreshOutbox: async () => [], branches: { load: async () => {}, reset: noop, has: () => false, nameOf: () => '' }, scrollToEnd: noop, atBottom: () => false,
+    branchSnapshots: () => [], paintOutbox: () => { repaints++; }, refreshOutbox: async sessionId => { calls.push({ command: 'listMessages', args: { sessionId } }); return []; }, branches: { load: async () => {}, reset: noop, has: () => false, nameOf: () => '' }, scrollToEnd: noop, atBottom: () => false,
     log: { scrollTop: 0, scrollHeight: 0, clientHeight: 0 }, thread: { children: [], querySelectorAll: () => [], classList: { toggle: noop } },
     setUuid: noop, closeTurnEl: noop, paintHistory: () => [], syncOutboxRows: noop, outboxes: new Map(), onEvent: noop, paintPendingPerms: noop, paintComputerWait: noop,
     acknowledgeDisplayed: noop, placeJunctions: () => [], refreshContextInfo: async () => null,
@@ -159,9 +162,10 @@ export default async function (t) {
     onboarding: { gated: () => false },
     usableNow: () => ({ levels: new Map(), usable: [{}], count0: false }),
   });
+  context.conversationWrites = createConversationWrites({ request: (...args) => context.cmd(...args) });
   vm.runInContext(`${code}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
   // submit が引く配送の核（web/client.mjs の chatSender。submit だけ切り出して流すので、同じ作りのものをここで作る）
-  context.chatSender = createSender({ t: (k) => context.t(k), cmd: (command, args) => context.cmd(command, args), limitOp: (op, args) => context.limitOp(op, args), randomId: () => context.randomId(),
+  context.chatSender = createSender({ t: (k) => context.t(k), accept: context.conversationWrites.accept, limitOp: (op, args) => context.limitOp(op, args), randomId: () => context.randomId(),
     receipts: context.receipts, saveReceipts: () => context.saveReceipts(), refreshOutbox: (id) => context.refreshOutbox(id),
     scheduled: (id) => { context.armedSends.delete(id); context.paintArmed(); }, clearSent: (id, text, atts, revision) => context.clearSentDraft(id, text, atts, revision),
     beforeSend: () => {}, afterSend: (id, request, full) => { if (context.state.current === id && !context.messageRow(request.messageId)) context.markDelivery(context.ensureMessageRow(request.messageId, full, new Date().toISOString()), 'sending'); },
@@ -206,14 +210,13 @@ export default async function (t) {
   t.ok('作り始めても欄は書ける（無効にも readonly にもしない）', !prompt.disabled && !prompt.readOnly && !$('cbox').hasAttribute('aria-busy'));
   type('あ');
   await reply('newSession', { sessionId: 'new' });
-  t.ok('一覧を読み直している（newSession の応答の後）', typeof releaseRefresh === 'function');
+  t.ok('一覧取得なしで作成応答の行を開く', state.current === 'new' && state.sessions.some(row => row.id === 'new'));
   const typedInRefresh = type('い');
-  t.ok('一覧を読み直している間も書ける', typedInRefresh && prompt.value === 'あい');
-  releaseRefresh(); releaseRefresh = null;
+  t.ok('監視の登録を待つ間も書ける', typedInRefresh && prompt.value === 'あい');
   for (let k = 0; k < 5; k++) await new Promise(setImmediate);
-  t.ok('空の履歴を読んでいる間も書ける（select の fresh）', type('う') && !prompt.readOnly && !prompt.disabled && state.current === 'new');
+  t.ok('監視の登録を待つ間も入力欄を保つ', type('う') && !prompt.readOnly && !prompt.disabled && state.current === 'new');
   t.ok('作ったばかりの会話は送信を押せる（予約になる）', $('send').disabled === false);
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await making;
   t.ok('作り終えても欄の字はそのまま（写しで上書きしない）', prompt.value === 'あいう', prompt.value);
   const saved = calls.filter(c => c.command === 'saveDraft' && c.args.sessionId === 'new').at(-1);
@@ -230,15 +233,30 @@ export default async function (t) {
   flushTimers();
   t.ok('入力欄の上に「送信中」も、送信ボタンの弧も出さない（待たせる表示は吹き出しだけ）', !$('composerNote').shown && !$('send').querySelector('.run') && !$('send').classList.contains('wait'));
   await reply('newSession', { sessionId: 'new2' });
-  t.ok('新規会話は一覧・履歴の応答前に送信できる', calls.some(c => c.command === 'sendMessage' && c.args.sessionId === 'new2')
-    && waiting.some(c => c.command === 'loadSession') && typeof releaseRefresh === 'function');
-  releaseRefresh(); releaseRefresh = null;
-  await reply('loadSession', { messages: [], presents: [] });
+  await reply('watchSession', { empty: true });
   await making2; await sending;
+  t.ok('作成から送信の受付まで一覧・履歴・送信待ちを読み直さない',
+    !calls.some(c => ['listSessions', 'loadSession', 'listMessages'].includes(c.command)));
   const sent = calls.filter(c => c.command === 'sendMessage');
   t.ok('できしだい、作った会話へ送る', sent.length === 1 && sent[0].args.sessionId === 'new2' && sent[0].args.prompt === '送る字', JSON.stringify(sent.map(s => s.args)));
   t.ok('送った後は欄が空で書ける・受け取りも片付く', prompt.value === '' && !prompt.readOnly && !$('composerNote').shown && !$('send').classList.contains('wait')
     && context.receipts.size === 0 && context.sendingIds.size === 0);
+
+  const peerDraft = { text: '別端末から先に届いた下書き', attached: [], revision: 'peer' };
+  const openingPeerDraft = run('startNew()');
+  await reply('newSession', { sessionId: 'peer-draft' });
+  await reply('watchSession', { empty: false });
+  t.ok('先に別端末の書き込みがあれば、履歴が届くまで送信を保留する', $('send').disabled);
+  await reply('loadSession', { messages: [], presents: [], draft: peerDraft });
+  await openingPeerDraft;
+  t.ok('未入力なら別端末の下書きを表示する', prompt.value === peerDraft.text);
+  const openingWhileTyping = run('startNew()');
+  await reply('newSession', { sessionId: 'peer-local-edit' });
+  await reply('watchSession', { empty: false });
+  t.ok('別端末の書き込みを読み込む間も入力できる', type('この端末の入力'));
+  await reply('loadSession', { messages: [], presents: [], draft: peerDraft });
+  await openingWhileTyping;
+  t.ok('読み込み中に入力した字は別端末の下書きで上書きされない', prompt.value === 'この端末の入力');
 
   // ---------------------------------------------------------------- 別の会話を開く・読み込みの失敗
   state.sessions.push({ id: 'existing', backend: 'fake' });
@@ -273,13 +291,12 @@ export default async function (t) {
   const attaching = context.attachFiles([{ name: 'a.png', size: 10, type: 'image/png' }]);
   t.ok('作っている間に始めた添付は、この欄の送信中として数える', context.uploadsHere().length === 1 && inserted === 1);
   await reply('newSession', { sessionId: 'up1' });
-  releaseRefresh(); releaseRefresh = null;
   for (let k = 0; k < 5; k++) await new Promise(setImmediate);
   const upload = [...context.uploads.values()][0];
   t.ok('会話ができたら持ち主がその会話になり、送っている途中の判定が途切れない', state.current === 'up1' && upload.owner === 'up1' && context.uploadsHere().length === 1 && Boolean(context.uploadBlockReason()));
   run('syncRunState()');
   t.ok('会話ができた後も送信ボタンは押せない', $('send').disabled === true);
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await makingUp;
   const beforeUp = calls.filter(c => c.command === 'sendMessage').length;
   prompt.value = '添付を待つ字';
@@ -385,9 +402,7 @@ export default async function (t) {
   await reply('newSession', { sessionId: 'cwd1' });
   const turnSettings1 = calls.filter(c => c.command === 'setTurnSettings' && c.args.sessionId === 'cwd1');
   t.ok('できた会話に setTurnSettings で作業場所を反映する', turnSettings1.length === 1 && turnSettings1[0].args.cwd === 'D:/project-a');
-  releaseRefresh(); releaseRefresh = null;
-  state.sessions.push({ id: 'cwd1', cwd: 'C:/home', nextSettings: { cwd: 'D:/project-a' } });
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await makingCwd1;
   prompt.value = 'hello cwd';
   await run('submit()');
@@ -405,9 +420,7 @@ export default async function (t) {
   await reply('newSession', { sessionId: 'cwd2' });
   const turnSettings2 = calls.filter(c => c.command === 'setTurnSettings' && c.args.sessionId === 'cwd2');
   t.ok('送信予約があっても setTurnSettings で作業場所を反映する', turnSettings2.length === 1 && turnSettings2[0].args.cwd === 'D:/project-b');
-  releaseRefresh(); releaseRefresh = null;
-  state.sessions.push({ id: 'cwd2', cwd: 'C:/home', nextSettings: { cwd: 'D:/project-b' } });
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await makingCwd2; await sendingCwd2;
   const sentCwd2 = calls.filter(c => c.command === 'sendMessage' && c.args.sessionId === 'cwd2');
   t.ok('予約された送信も選んだ場所で走る', sentCwd2.length === 1 && sentCwd2[0].args.settings.cwd === 'D:/project-b' && sentCwd2[0].args.prompt === 'queued with cwd');
@@ -422,7 +435,6 @@ export default async function (t) {
   await reply('newSession', { sessionId: 'cwd3' });
   const turnSettings3 = calls.filter(c => c.command === 'setTurnSettings' && c.args.sessionId === 'cwd3');
   t.ok('作成中に別の会話へ移っても、できた会話に作業場所を反映する', turnSettings3.length === 1 && turnSettings3[0].args.cwd === 'D:/project-c');
-  releaseRefresh(); releaseRefresh = null;
   await makingCwd3;
 
   // 4. 反映に失敗したときは、送信を止める
@@ -440,9 +452,7 @@ export default async function (t) {
   prompt.value = 'doomed send';
   const sendingCwdFail = run('submit()');
   await reply('newSession', { sessionId: 'cwd-fail' });
-  releaseRefresh(); releaseRefresh = null;
-  state.sessions.push({ id: 'cwd-fail', cwd: 'C:/home' });
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await makingCwdFail; await sendingCwdFail;
   t.ok('反映に失敗したら settingsFailure が記録される', context.settingsFailures.has('cwd-fail'));
   const sentFail = calls.filter(c => c.command === 'sendMessage' && c.args.sessionId === 'cwd-fail');
@@ -467,23 +477,22 @@ export default async function (t) {
   };
   let n = 0;
   for (const [item, spec] of Object.entries(ITEMS)) {
-    for (const when of ['before', 'refresh', 'load']) {
+    for (const when of ['before', 'watch', 'opened']) {
       const id = `s${++n}`;
       state.cwd = 'C:/home'; state.attached = []; prompt.value = '';
       const before = calls.length;
       const making = run('startNew()');
       if (when === 'before') spec.apply();
       await reply('newSession', { sessionId: id });
-      if (when === 'refresh') spec.apply();
+      if (when === 'watch') spec.apply();
       state.sessions.push({ id, cwd: 'C:/home', nextSettings: null });
-      releaseRefresh(); releaseRefresh = null;
       await settle();
-      if (when === 'load') spec.apply();
-      await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+      await reply('watchSession', { empty: true });
       await making;
+      if (when === 'opened') spec.apply();
       await settle();
       const mine = calls.slice(before);
-      const label = `${item}・${{ before: 'newSession の応答前', refresh: '応答後の一覧の読み直し中', load: '履歴の読み込み中' }[when]}`;
+      const label = `${item}・${{ before: 'newSession の応答前', watch: '監視を登録中', opened: '会話を開いた後' }[when]}`;
       // 作った会話は応答のすぐ後に開く（state.current になる）ので、承認モードのチップは応答後なら setMode を送る
       if (item === 'mode' && when !== 'before') {
         t.ok(`${label}に変えたら、開いた会話の承認モードを変える`, mine.some(c => c.command === 'setTurnSettings' && c.args.sessionId === id && c.args.mode === 'auto'), JSON.stringify(mine.map(c => c.command)));
@@ -506,9 +515,8 @@ export default async function (t) {
     on.model('fast');   // 作っている間に選んだ（できた会話へ流し、終わりにチップを描き直す分岐に入る）
     await reply('newSession', { sessionId: id });
     state.sessions.push({ id, cwd: 'C:/home', nextSettings: null });
-    releaseRefresh(); releaseRefresh = null;
     await settle();
-    await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+    await reply('watchSession', { empty: true });
     const outcome = await Promise.race([making.then(() => 'done'), new Promise((resolve) => setTimeout(() => resolve('waiting'), 300))]);
     t.ok('チップの描き直しが返らなくても、新しい会話の作成は終わる', outcome === 'done' && state.current === id, outcome);
     context.syncTopbar = realTopbar;
@@ -545,9 +553,7 @@ export default async function (t) {
   const carryArgs = calls.filter(c => c.command === 'newSession').at(-1).args;
   t.ok('新規の欄で選んだエージェント・モデル・承認モードを newSession に載せる', carryArgs.backend === 'codex' && carryArgs.model === 'gpt' && carryArgs.mode === 'auto' && carryArgs.sourceSessionId === null, JSON.stringify(carryArgs));
   t.ok('できた会話へも覚える印つきで流す', turnSettingsOf('carry').some(a => a.rememberMode === true && a.mode === 'auto') && turnSettingsOf('carry').some(a => a.rememberModel === true && a.model === 'gpt'));
-  state.sessions.push({ id: 'carry', cwd: 'C:/home' });
-  releaseRefresh(); releaseRefresh = null;
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await carry;
 
   // 作成に失敗したら、やり直しは作っている間に選んだ設定・作業場所を引き継ぐ
@@ -567,9 +573,7 @@ export default async function (t) {
   const retryArgs = calls.filter(c => c.command === 'newSession').at(-1).args;
   t.ok('作成の応答を受け取れなかったら同じ要求をやり直す', JSON.stringify(retryArgs) === JSON.stringify(originalRequest));
   await reply('newSession', { sessionId: 'retried' });
-  state.sessions.push({ id: 'retried', cwd: 'D:/retry-dir' });
-  releaseRefresh(); releaseRefresh = null;
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await retrying;
   t.ok('作り直した会話へあとから選んだ作業場所とモデルを反映する', turnSettingsOf('retried').some(p => p.cwd === 'D:/retry-dir') && turnSettingsOf('retried').some(p => p.model === 'fast'));
   context.side.showUndo = noop;
@@ -584,8 +588,7 @@ export default async function (t) {
   await settle();
   Object.assign(state.sessions.find(s => s.id === 'staged'), { nextSettings: null });   // 書く前の写しの行
   run('settleNext(refreshVersion)');
-  releaseRefresh(); releaseRefresh = null;
-  await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
+  await reply('watchSession', { empty: true });
   await staging;
   t.ok('書く前の写しの行が載っても、予約の結果で合わせる', state.sessions.find(s => s.id === 'staged').nextSettings?.model === 'fast', JSON.stringify(state.sessions.find(s => s.id === 'staged')));
   context.cmd = cmdBefore;
@@ -594,7 +597,6 @@ export default async function (t) {
     const selection = run(`select(${JSON.stringify(id)})`);
     const cached = state.drafts.get(id);
     await reply('loadSession', cached ? { messages: [], draft: { ...cached } } : { messages: [] });
-    if (releaseRefresh) releaseRefresh();
     await selection;
     await settle();
   };
@@ -621,14 +623,15 @@ export default async function (t) {
   prompt.value = 'B の下書き';
   await switchTo(a.id);
   flushTimers();
-  t.ok('A に戻ると、受付待ちの間は送信を押せず、欄の上の一行は出ない（吹き出しは会話の中）', $('send').disabled && !$('composerNote').shown && context.sendingIds.size === 1);
+  t.ok('A に戻ると、受付待ちの間は送信を押せず、欄の上の一行は出ない（吹き出しは会話の中）', $('send').disabled && !$('composerNote').shown && context.conversationWrites.isSending(sends().at(-1).args.messageId));
   prompt.value = '書き直し中';
   run('saveDraftSoon()');
   prompt.value = 'A の本文';
   run('saveDraftSoon()');
   await switchTo(b.id);
   finishSettings();
-  finishSend({ state: 'queued' });
+  const accepted = sends().at(-1).args;
+  finishSend({ id: accepted.messageId, args: accepted, at: new Date().toISOString(), status: 'queued' });
   await sendingA;
   await settle();
   t.ok('B を表示したまま A に一度だけ送信し、同じ本文を書き直した下書きと B の下書き・設定を保つ',

@@ -4,6 +4,8 @@ export function createSessionListSync() {
   let since = null;
   let base = new Map();
   let order = [];
+  let generation = 0;
+  const additions = new Map();
   const view = () => order.map((id) => {
     const row = base.get(id);
     if (!row) throw new Error(`session list: missing row ${id}`);
@@ -11,6 +13,23 @@ export function createSessionListSync() {
   });
   const reset = () => { since = null; base = new Map(); order = []; };
   return {
+    checkpoint: () => generation,
+    // The creation path supplies complete rows. Existing IDs may have been updated since creation.
+    patch({ rows }, visibleRows) {
+      const inserted = rows.filter(row => !visibleRows.some(visible => visible.id === row.id));
+      for (const row of inserted) additions.set(row.id, { row, generation: ++generation });
+      return inserted.length ? [...visibleRows, ...inserted] : visibleRows;
+    },
+    includeCreated(rows, checkpoint) {
+      if (!additions.size) return rows;
+      const ids = new Set(rows.map(row => row.id));
+      const inserted = [];
+      for (const [id, addition] of additions) {
+        if (ids.has(id) || addition.generation <= checkpoint) additions.delete(id);
+        else inserted.push(addition.row);
+      }
+      return inserted.length ? [...rows, ...inserted] : rows;
+    },
     /** listSessions に添える引数 */
     args: () => (since ? { delta: true, since } : { delta: true }),
     /** 返事を手元の写しに当てて、画面に渡す行の並びを返す。組み立てられなければ写しを捨てて投げる（次は全部を頼む） */

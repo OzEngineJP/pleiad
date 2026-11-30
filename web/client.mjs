@@ -165,6 +165,7 @@ import { watchModalTitleBar } from './modal-title-bar.mjs';
 import { createSessionListSync } from './session-list-sync.mjs';
 import { whileStill, rightPanelMoving } from './panel-moving.mjs';
 import { createSender } from './composer/sender.mjs';
+import { createConversationWrites } from './ui/data/conversation-writes.mjs';
 import { createWorkComposer } from './composer/work-composer.mjs';
 import { createWorkControls } from './composer/work-controls.mjs';
 import { fetchToolInput } from './tool-input-lazy.mjs';
@@ -203,6 +204,7 @@ const unsentLocal = new Map();
 const sendingIds = new Set();   // 応答を待っている最中の送信の messageId
 function settleReceipt(messageId) {
   if (!messageId) return;
+  conversationWrites.settleSend(messageId);
   unsentLocal.delete(messageId);
   for (const [key, receipt] of receipts) {
     if (receipt.messageId !== messageId) continue;
@@ -228,7 +230,7 @@ function receiptFor(id) {
 function paintReceiptRow(view, id, retry) {
   const receipt = receiptFor(id);
   if (!receipt || (view === mainView && state.loadingSession && state.loadingSession !== freshSessionId)) return;
-  const sending = sendingIds.has(receipt.messageId);
+  const sending = conversationWrites.isSending(receipt.messageId) || sendingIds.has(receipt.messageId);
   let row = view.messageRow(receipt.messageId);
   // サーバーの送信待ちに載った・もう会話の行になって渡った（送信中の印も、送れなかった印も付いていない）: 役目を終えた
   if ((outboxes.get(id) ?? []).some(m => m.id === receipt.messageId)
@@ -511,6 +513,7 @@ const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = 
 }, { save: commitTitle, suggest: suggestTitle, more: openMainConversationMenu,
   todo: () => sessionTodo.toggle(), toc: anchor => toc.toggle(anchor), browser: anchor => browserEntry.toggle(anchor) });
 const sessionStore = createSessionStore({ cmd, browserEmbedded });
+const conversationWrites = createConversationWrites(transport);
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
   // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
@@ -3683,6 +3686,10 @@ function onEvent(ev, replay = false) {
       trackSwitch(ev);
       return mainView.apply(ev, replay);
     case "sessionsChanged":
+      if (ev.session?.id === ev.sessionId && ev.sessionId) {
+        if (applySessionListDelta({ rows: [ev.session] }) && !(creatingSession && ev.requestId && ev.requestId === state.draft.creationRequest?.requestId)) renderSessions();
+        return;
+      }
       if (ev.deleted === state.current) {
         // 開いていた会話が消えた（未送信の削除・sessions.delete。ADR 0147）。前の会話の文脈のメーター・圧縮の予約も持ち越さない
         state.current = null; clearThread(); loadDraft();
@@ -5697,7 +5704,7 @@ const side = createSide({
     const thread = threadOfRow(id);
     if (thread) return viewAddress.go(thread);
     channelsUi.setTab('chats');
-    return id == null || id === pendingNewSession?.id ? startNew(state.draft) : openFromSearch(id, jump);
+    return id == null ? startNew(state.draft) : openFromSearch(id, jump);
   },
   onOpenChannel: (channelId) => viewAddress.go({ channelId }),
   onNewBot: async (anchor) => {
@@ -5869,7 +5876,7 @@ function renderSessions() {
   // 脇で選ばれて見える行: Channels の面ではそのスレッド、会話の面では開いている会話
   const where = (() => { try { return viewAddress.current; } catch { return null; } })();   // 起動の途中（アドレスを作る前）は無い
   const currentId = surface() === 'channels' ? (where?.threadId ? `thread:${where.channelId}:${where.threadId}` : null)
-    : pendingNewSession && !state.current ? pendingNewSession.id : state.current;
+    : state.current;
   // 脇が見えていない間の印（web/open-sidebar-mark.mjs）。今の会話は数えない。閉じたレールの P の印にも同じ印を付ける
   lastAttention = attentionCounts(listed, { currentId: state.current, waitingIds: state.waitingIds, unreadIds,
     busyIds: new Set([...state.runningIds, ...state.bgWaiting.keys()]) });
@@ -5893,7 +5900,6 @@ function renderSessions() {
     backendLabels: backendLabels(),
     pendingRows,
     pendingStatuses,
-    pendingNew: pendingNewSession,
     schedules: sideSchedules(),
   });
   syncResumeStrip();
@@ -6128,8 +6134,7 @@ document.addEventListener("visibilitychange", () => {
 
 /** 新しいセッション。絞り込みの条件（一意に定まるもの）を引き継ぐ */
 let creatingSession = null;
-let pendingNewSession = null;
-async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false } = {}) {
+async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false, retryRequest } = {}) {
   if (state.busy || creatingSession) return creatingSession;
   if (!keepDrawer) setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
   bootHold = null; uiStore.setState({ historyWait: null });
@@ -6149,15 +6154,13 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
   const base = sourceRow && requestedCwd === (sourceRow.nextSettings?.cwd ?? sourceRow.cwd) && (!backend || backend === shownBackend)
     ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
     : null;
-  pendingNewSession = { id: `pending-${randomId()}`, title: t('pending.newSession'), status: status ?? '', cwd: requestedCwd,
-    backend: backend ?? chosen.backend ?? state.backendId, lastModified: new Date().toISOString(), unsent: true };
   state.current = null;
   // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
   const previousRequest = !source ? state.drafts.get('')?.creationRequest : null;
-  const creationRequest = previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
+  const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
     backend: backend ?? chosen.backend, cwd: requestedCwd, status,
     ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
-  const draft = { status, cwd: pendingNewSession.cwd, changes: [...carried], base, created: null, creationRequest };
+  const draft = { status, cwd: requestedCwd, changes: [...carried], base, created: null, creationRequest };
   state.draft = draft;
   const firstSend = !source && receipts.get('');
   if (firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
@@ -6181,33 +6184,25 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
   saveDraft().catch(() => {});
   clearThread();
   syncTopbar();
-  pendingRows.set(pendingNewSession.id, { kind: 'new', text: t('pending.creating'), visible: false });
-  renderSessions();
   settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
   $('prompt').focus();
-  const cancel = pendingAfterDelay(pendingRows.get(pendingNewSession.id));
   creatingSession = (async () => {
     try {
-      const result = await cmd('newSession', creationRequest, { timeoutMs: 15_000 });
-      pendingRows.delete(pendingNewSession.id);
-      pendingNewSession = null;
+      const result = await conversationWrites.create(creationRequest);
       side.keep(status);
-
-      // 新規作成の応答にある会話をすぐ開く。一覧・空の履歴の読み直しは送信と並行して進める。
-      if (result.session && !state.sessions.some(s => s.id === result.sessionId)) state.sessions.push(result.session);
+      if (result.session) applySessionListDelta({ rows: [result.session] });
       draft.created = draft.sessionId = result.sessionId;
       sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
-      const listing = refresh({ listedOnly: true }).catch(() => {});
+      let opening;
       if (state.current === null && state.draft === draft) {
         // 開き直しと違い、欄に触らない（無効にしない・下書きを読み直さない）。写しも取らない:
         // 作っている間に書いた字は、終わった時点で欄にあるものがそのまま、この会話の下書きになる
         if (result.session) state.mode = result.session.mode;
-        const opening = select(result.sessionId, { fresh: true });
-        if (state.current === result.sessionId) {
-          if ($('prompt').value || state.attached.length) saveDraft().catch(() => {});
-          dropBlankDraft();
-        }
-        opening.catch(() => {});
+        const transferDraft = Boolean($('prompt').value || state.attached.length);
+        opening = select(result.sessionId, { fresh: true }).then(() => {
+          if (transferDraft && state.current === result.sessionId) saveDraft().catch(() => {});
+        }).catch(() => {});
+        if (state.current === result.sessionId) dropBlankDraft();
       } else if (state.drafts.get("")) {
         // 作っている間に別の会話へ移った。新しい会話の欄に書いてあった分（"" の下書き）は、この会話の下書きへ移す
         const blank = state.drafts.get("");
@@ -6216,24 +6211,22 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
         dropBlankDraft();
       }
       adoptUploads(result.sessionId);   // 作っている間に始めた添付（会話を開けなかった・別の会話へ移った場合も、できた会話のもの）
-      listing.then(async () => {
-        await settingsWrites.get(result.sessionId)?.catch(() => {});
-        // 一覧と予約が揃ったら、表示も会話に保存した値を使う。
+      renderSessions();
+      Promise.resolve(settingsWrites.get(result.sessionId)).catch(() => {}).then(() => {
         const touched = draft.changes.length > 0 || draft.cwd !== requestedCwd;
         if (state.draft === draft) { draft.changes = []; draft.base = null; draft.created = null; }
         if (touched && state.current === result.sessionId) syncTopbar().catch(() => {});
       }).catch(() => {});
+      await opening;
       return result.sessionId;
     } catch (e) {
-      if (pendingNewSession) pendingRows.delete(pendingNewSession.id);
-      pendingNewSession = null;
       renderSessions();
       // 理由を案内の窓か空の会話の一覧が見せているときだけ、失敗の札を出さない（0 件でも、一覧が出ない場面 = 「たぶん」だけ・会話が開いている・リモートでは、札が唯一の知らせ）
       if (noAgent?.visible() || onboarding.gated()) return null;
       // やり直しは、失敗の後に欄で選び直した作業場所・設定も引き継ぐ
-      side.showUndo(t('pending.failed', { reason: e.message }), () => startNew({ status, cwd: draft.cwd || cwd, backend, changes: draft.changes }), { retry: true });
+      side.showUndo(t('pending.failed', { reason: e.message }), () => startNew({ status, cwd: draft.cwd || cwd, backend, changes: draft.changes, retryRequest: creationRequest }), { retry: true });
     }
-    finally { cancel(); creatingSession = null; }
+    finally { creatingSession = null; }
   })();
   return creatingSession;
 }
@@ -8757,7 +8750,7 @@ function saveDraft() {
   draftTimer = null;
   draftSavedAt = Date.now();
   const id = draftKey();
-  if (id && openingDraft?.id === id && (!openingDraft.editable || openingDraft.revision === draftRevision)) return Promise.resolve();
+  if (id && openingDraft?.id === id && (!openingDraft.editable || !openingDraft.transferDraft && openingDraft.revision === draftRevision)) return Promise.resolve();
   // シェルの形の欄は `!` を頭に戻して残す（復元ではシェルの形に入らない。web/shell-composer.mjs）
   // text は文中の添付の印（[添付] パス）を含む Markdown（位置が残る）。version: 2 より前の下書きは印が無く、添付は「文末に付く」になる
   const text = shellComposer.draftText();
@@ -10338,6 +10331,12 @@ let refreshVersion = 0;
 let openRecentOnList = null;
 // 一覧は前に受けた写しからの差分で受ける（web/session-list-sync.mjs。ADR 0179）
 const sessionListSync = createSessionListSync();
+function applySessionListDelta(delta) {
+  const next = sessionListSync.patch(delta, state.sessions);
+  if (next === state.sessions) return false;
+  state.sessions = next;
+  return true;
+}
 async function listSessions(wait) {
   const ask = () => cmd("listSessions", sessionListSync.args(), { ...wait, bulk: true }).then((r) => sessionListSync.apply(r));
   // 差分を組み立てられなければ（写しが崩れた）、全部を頼み直す
@@ -10348,6 +10347,7 @@ async function listSessions(wait) {
 const REFRESH_REPLY_TIMEOUT_MS = 60_000;
 async function runRefresh(listed) {
   const version = ++refreshVersion;
+  const checkpoint = sessionListSync.checkpoint();
   const titleSnapshot = titleSaves.beforeSnapshot();
   const wait = { timeoutMs: REFRESH_REPLY_TIMEOUT_MS };
   // 互いに待たない問い合わせ（エージェントの一覧・走っている作業）も最初に一緒に出す。順に待つと中継を通るスマホでは往復の数だけ遅くなる
@@ -10369,10 +10369,7 @@ async function runRefresh(listed) {
   moveLanes.confirm(version);
   serverMoveFields.clear();
   for (const s of sessions) serverMoveFields.set(s.id, { status: s.status ?? '', ungrouped: Boolean(s.ungrouped) });
-  // 作成前に取り始めた一覧が届いても、新しい会話の応答で得た行を保つ。
-  const createdId = state.draft.created;
-  const created = createdId && state.sessions.find(s => s.id === createdId);
-  state.sessions = applyPendingPatches(created && !sessions.some(s => s.id === createdId) ? [...sessions, created] : sessions);
+  state.sessions = applyPendingPatches(sessionListSync.includeCreated(sessions, checkpoint));
   renameHandoffCards();
   settleNext(version);
   readCompletions.fromSessions(sessions);
@@ -10556,7 +10553,9 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     const row = state.sessions.find(session => session.id === id);
     const editable = fresh || Boolean(row && !row.retired && !row.deletedBot && !connStatus.blocksSend());
     const localDraft = state.drafts.get(id);
-    if (!fresh) openingDraft = { id, editable, revision: draftRevision, localDraft, dirty: editedBeforeRetry || localDraft?.dirty };
+    const transferDraft = fresh && Boolean($('prompt').value || state.attached.length);
+    openingDraft = { id, editable, revision: draftRevision, localDraft, transferDraft,
+      dirty: editedBeforeRetry || localDraft?.dirty || transferDraft };
     if (editable) {
       $("prompt").disabled = false;
       if (composerWait.mode !== null) composerWait.idle();
@@ -10731,10 +10730,15 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   const wait = keepUpTo === undefined && !quiet && !fresh
     ? { id: ++historyWaitId, sessionId: id, startedAt: previousWait?.sessionId === null ? previousWait.startedAt : performance.now() } : null;
   const clearWait = () => { if (uiStore.getState().historyWait === wait) uiStore.setState({ historyWait: null }); };
-  let data;
+  let data, empty = false;
   try {
     // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
-    const history = loadHistory({ sessionId: id, live: true, watch: true },
+    if (fresh) {
+      empty = (await conversationWrites.watchEmpty(id)).empty === true;
+      if (state.current !== id || state.displayLoad !== load) return;
+      if (!empty && freshSessionId === id) { freshSessionId = null; syncRunState(); }
+    }
+    const history = empty ? { messages: [], presents: [], streamCursor: 0 } : loadHistory({ sessionId: id, live: true, watch: true },
         quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
         { window: true, bulk: true, current: () => state.displayLoad === load });
     beginHistoryWait(wait);
@@ -10761,7 +10765,7 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
       : null;
     // Restoration now yields; the loading skeleton must never replace a partial replay.
     clearWait();
-    await paintSession(id, data, { keepUpTo, load, quiet, fresh, plan, draftAtOpen });
+    await paintSession(id, data, { keepUpTo, load, quiet, fresh, empty, plan, draftAtOpen });
   } catch (e) {
     // 描く途中（枝の読み込みなど）で落ちても、欄を待ちのまま残さない
     if (state.current === id && state.loadingSession === id && keepUpTo === undefined && !quiet) {
@@ -10777,7 +10781,7 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
  * 続きだけ描く。タイトル・一覧の選択・入力欄もここで一緒に切り替わる（= 描画の最終コマと同じタイミング）。
  * transition は選択前のノード座標。本文の高さを畳まず、ノードを横移動する。
  */
-async function paintSession(id, data, { keepUpTo, transition, load, quiet = false, fresh = false, plan = null, draftAtOpen = null } = {}) {
+async function paintSession(id, data, { keepUpTo, transition, load, quiet = false, fresh = false, empty = false, plan = null, draftAtOpen = null } = {}) {
   mainView.prepare({ keepUpTo, plan });
   filePreview.sessionChanged(id);
   const snapshots = branchSnapshots();
@@ -10787,7 +10791,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   bootHold = null;
   if (state.contextInfoId !== id) { state.contextInfo = null; state.contextInfoId = null; }   // 前の会話の記録を持ち越さない
   paintOutbox();
-  refreshOutbox(id).catch(() => {});
+  if (!empty) refreshOutbox(id).catch(() => {});
   try { localStorage.setItem("agent-host-current", id); } catch {}
   if (channelsUi.tab !== 'channels') viewAddress.note({ sessionId: id });
   state.awaitingSession = false;
@@ -10820,7 +10824,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   const res = await mainView.paint(data, {
     id, load, keepUpTo, transition, quiet, plan,
     beforeFirstPaint: () => {
-      if (quiet || fresh || draftAtOpen && (openingDraft !== draftAtOpen || draftRevision !== draftAtOpen.revision)) return;
+      if (quiet || empty || fresh && draftAtOpen?.dirty || draftAtOpen && (openingDraft !== draftAtOpen || draftRevision !== draftAtOpen.revision)) return;
       const local = state.drafts.get(id);
       if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
         const draft = data?.draft ?? { text: "", attached: [] };
@@ -11166,19 +11170,17 @@ const submitVoiceText = createChatVoiceSender({
 
 // メインの入力欄の配送（web/composer/sender.mjs。子の会話のモーダルの入力欄も同じ核を使う）
 const chatSender = createSender({
-  t, cmd: (command, args, options) => cmd(command, args, options), limitOp, randomId, receipts, saveReceipts, refreshOutbox,
+  t, accept: async request => {
+    const before = outboxes.get(request.sessionId);
+    const accepted = await conversationWrites.accept(request);
+    if (outboxes.get(request.sessionId) === before && !before?.some(item => item.id === accepted.id)) {
+      const messages = [...(before ?? []), accepted];
+      outboxes.set(request.sessionId, messages);
+      if (state.current === request.sessionId) syncOutboxRows(messages);
+    }
+  }, limitOp, randomId, receipts, saveReceipts,
   scheduled: (sessionId) => { armedSends.delete(sessionId); paintArmed(); },
   clearSent: clearSentDraft,
-  // 吹き出しは、受理の応答が先でも userMessage が先でも、この仮の添付で描く
-  beforeSend: (sessionId, request, full, ordered) => {
-    if (ordered.length && !messageRow(request.messageId)) provisionalByMessage.set(request.messageId, ordered.map(provisionalPresent));
-  },
-  afterSend: (sessionId, request, full) => {
-    if (state.current === sessionId && !messageRow(request.messageId)) {
-      markDelivery(ensureMessageRow(request.messageId, full, new Date().toISOString()), 'sending');
-      syncOutboxRows(outboxes.get(sessionId) ?? []);
-    }
-  },
   say: (text) => { $('settingsError').textContent = text; },
 });
 
@@ -11252,16 +11254,15 @@ async function submit({ at = armedSends.get(state.current), retry = false } = {}
   const resolveSession = async () => {
     let id;
     if (pending?.creationRequest && !creatingSession) {
-      const result = await cmd('newSession', pending.creationRequest, { timeoutMs: 15_000 });
+      const result = await conversationWrites.create(pending.creationRequest);
       id = result.sessionId;
-      if (result.session && !state.sessions.some(s => s.id === id)) state.sessions.push(result.session);
+      if (result.session && applySessionListDelta({ rows: [result.session] })) renderSessions();
       const blank = state.drafts.get('');
       if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
         const { creationRequest: _, ...value } = blank;
         if (value.text || value.attached?.length) persistDraft(id, value).catch(() => {});
         dropBlankDraft();
       }
-      refresh({ listedOnly: true }).catch(() => {});
     } else {
       id = await (creatingSession ?? startNew());
     }
@@ -11277,13 +11278,13 @@ async function submit({ at = armedSends.get(state.current), retry = false } = {}
   };
   const waitInfo = { phase: 'send', hasNewSession: !target, hadWorktree: Boolean(settings?.worktreePending) };
   submittingMessages.add(target);
-  if (captured) { unsentLocal.delete(captured.messageId); sendingIds.add(captured.messageId); }
+  if (captured) unsentLocal.delete(captured.messageId);
   syncRunState();
   let outcome = 'error';
   try {
     if (captured) {
       // 受け取りは同期で置かれる。応答を待たずに、会話の中へ「送信中」の吹き出しを出す
-      const sending = chatSender.sendCaptured(key, captured, resolveSession);
+      const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession));
       paintOutbox();
       const receipt = await sending;
       sessionId = receipt.sessionId;
@@ -11292,7 +11293,6 @@ async function submit({ at = armedSends.get(state.current), retry = false } = {}
         const sent = noteSent(sessionId, text);
         if (state.current === sessionId) chatRecall.sent(sent);
       }
-      refreshOutbox(sessionId).catch(() => {});
     } else {
       sessionId ??= await resolveSession();
       if (!sessionId) return;
@@ -11323,7 +11323,6 @@ async function submit({ at = armedSends.get(state.current), retry = false } = {}
     waitInfo.sendMs = Math.round(performance.now() - acceptStart) - (waitInfo.newSessionMs ?? 0);
     slowClient.recordSubmitWait({ sessionId: sessionId ?? undefined, ms: performance.now() - acceptStart, outcome, wait: waitInfo });
     submittingMessages.delete(target);
-    if (captured) sendingIds.delete(captured.messageId);
     paintOutbox();
     syncRunState();
   }

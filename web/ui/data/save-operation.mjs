@@ -40,11 +40,12 @@ export function createSaveOperation(initial, apply) {
      * @param {string} id
      * @param {P} patch
      * @param {() => Promise<{ value: T, version: number } | void>} write
+     * @param {{ independent?: boolean }} [options]
      */
-    save(id, patch, write) {
+    save(id, patch, write, { independent = false } = {}) {
       if (store.getState().operations.some(item => item.id === id)) throw new Error('Duplicate operation ID');
       store.setState(state => ({ operations: [...state.operations, { id, patch, status: 'saving' }] }));
-      const result = tail.then(async () => {
+      const run = async () => {
         try {
           const reply = await write();
           if (reply) confirm(reply.value, reply.version, id);
@@ -55,8 +56,9 @@ export function createSaveOperation(initial, apply) {
           }));
           throw error;
         }
-      });
-      tail = result.catch(() => {});
+      };
+      const result = independent ? run() : tail.then(run);
+      if (!independent) tail = result.catch(() => {});
       return result;
     },
   };

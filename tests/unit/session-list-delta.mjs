@@ -78,6 +78,14 @@ export default async function (t) {
   view[0].title = 'changed';   // 画面は行を直に書き換える（sidebarChange）
   t.ok('画面が行を書き換えても手元の写しは変わらない', shared.apply({ seq: 'y.3', full: false, rows: [], removed: [] })[0].title === 'a');
 
+  const pendingList = shared.checkpoint();
+  const created = { id: 'created', title: '' };
+  const createdRows = shared.patch({ rows: [created] }, view);
+  t.ok('新規作成より前に出した一覧要求が後から返っても、新しい行を保つ', shared.includeCreated(view, pendingList)[1] === created);
+  t.ok('作成通知と応答が同じ行を渡しても重複しない', shared.patch({ rows: [created] }, createdRows) === createdRows);
+  const confirmedRows = [view[0], { ...created, title: 'confirmed' }];
+  t.ok('後で取り直した一覧に確定した行があれば、その行だけを使う', shared.includeCreated(confirmedRows, shared.checkpoint()) === confirmedRows);
+
   // ---- WS の外の置き場
   let clock = 1000;
   const bulk = createBulkReplies({ minBytes: 1000, ttlMs: 5000, maxBytes: 10_000, now: () => clock });
