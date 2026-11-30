@@ -54,7 +54,8 @@ async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const terminal = page.locator('#thread .tc-term').filter({ hasText: 'echo history-terminal' });
   check((await terminal.textContent()).endsWith('\nhistory-terminal') && await terminal.locator('.tc-term-cursor').count() === 0,
     'the stored shell tool shows its command and finished output');
-  const storedTool = page.locator('#thread .tc').filter({ has: terminal });
+  const storedTool = page.locator('#thread .tc').filter({ has: page.locator('.tc-term').filter({ hasText: 'echo history-terminal' }) });
+  await storedTool.locator('.tc-pane-input .tc-kv .v').filter({ hasText: 'echo history-terminal' }).waitFor({ state: 'attached', timeout: 8000 });
   check((await storedTool.locator('.tc-pane-input .tc-kv .v').allTextContents()).includes('echo history-terminal'),
     'the stored shell tool shows its input fields');
 

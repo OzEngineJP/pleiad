@@ -1,13 +1,17 @@
 import { createPortal, flushSync } from 'react-dom';
 import type { ComponentProps, ReactNode } from 'react';
 import { AttachmentListControl, MarkdownBody, UserMessageBody } from './MessageBody';
-import { CommandContents, ShellSkipAction, TerminalContents } from './TerminalOutput';
-import { CompactionBoundaryContents } from './ContextUsage';
+import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
+import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents } from './AuthFailure';
 import { SecretRequestContents } from './SecretRequestCard';
-import { ChromeActivityContents, type TimelineEventData } from './TimelineEvent';
+import { TimelineEvent, type TimelineEventData } from './TimelineEvent';
 import { QuestionCardContents } from './QuestionCard';
-import { ToolInputPairs, toolInputEntries } from './ToolLog';
+import { ActionApprovalContents, ComputerApprovalBody, HostApprovalNotice, InlinePermissionContents, PermissionCardContents, SettingApprovalBody } from './PermissionCard';
+import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard';
+import { ToolCode, ToolInputDetails, ToolInputPairs, ToolLoadNote, ToolResultContents, ToolResultFiles, ToolResultImage,
+  toolInputEntries } from './ToolLog';
+import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 
 interface Placement {
   key: number;
@@ -23,7 +27,7 @@ interface HistoryRoot {
 
 // History is already painted in chunks. Commit the bodies in each chunk
 // together before scroll restoration, and keep retained rows mounted.
-export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot) {
+export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot, workDialog?: HTMLElement) {
   const batches = new Map<HistoryRoot, Placement[]>();
   const users = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
@@ -49,10 +53,23 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       flushSync(() => render(root, placements));
     };
   }
+  function bind(target: HTMLElement, deferred: boolean) {
+    if (!deferred) return projector(target);
+    const placement: Placement = { target, key: key++, content: null };
+    pending.push(placement);
+    let batch: HistoryRoot | undefined;
+    placement.afterCommit = root => { batch = root; };
+    return (content: ReactNode) => {
+      placement.content = content;
+      if (!batch) return;
+      const placements = batches.get(batch);
+      if (placements?.includes(placement)) flushSync(() => render(batch!, placements));
+    };
+  }
   const observer = new MutationObserver(records => {
     if (!records.some(record => record.removedNodes.length)) return;
     for (const [root, placements] of batches) {
-      const kept = placements.filter(({ target }) => thread.contains(target));
+      const kept = placements.filter(({ target }) => target.isConnected);
       if (kept.length === placements.length) continue;
       if (kept.length) {
         batches.set(root, kept);
@@ -64,6 +81,7 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     }
   });
   observer.observe(thread, { childList: true, subtree: true });
+  if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
     assistant(target: HTMLElement, text: string, references: ComponentProps<typeof MarkdownBody>['references']) {
@@ -85,24 +103,59 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       else mount([placement]);
       return true;
     },
-    chromeActivity(event: TimelineEventData, deferred: boolean) {
-      if (event.kind !== 'chromeHandover' && event.kind !== 'chromeProfile' && event.kind !== 'chromeDownload') return null;
-      const target = document.createElement('div');
-      target.className = 'cc-line';
-      const placement = { target, key: key++, content: <ChromeActivityContents event={event} /> };
+    timeline(event: TimelineEventData, deferred: boolean, options: Omit<ComponentProps<typeof TimelineEvent>, 'event' | 'logo'> & {
+      makeLogo?: (id: string) => HTMLElement;
+    } = {}) {
+      const { makeLogo, ...props } = options;
+      const changeAgent = event.kind === 'settingsChange' && event.settingsChange?.changes?.some(change => change?.field === 'backend');
+      const target = document.createElement(changeAgent ? 'details' : 'div');
+      target.hidden = event.kind === 'git';
+      target.className = event.kind === 'worktree' ? 'wt-line'
+        : event.kind === 'settingsChange' ? (changeAgent ? 'st-line st-line-more' : 'st-line')
+          : event.kind === 'chromeClosed' ? 'cc-closed' : event.kind === 'git' ? '' : 'cc-line';
+      const logo = makeLogo ? (id: string) => <span style={{ display: 'contents' }} ref={node => {
+        if (node && !node.firstChild) node.append(makeLogo(id));
+      }} /> : undefined;
+      const content = (mode = props.worktreeMode) => <TimelineEvent {...props} event={event} contentsOnly worktreeMode={mode} logo={logo} />;
+      const placement: Placement = { target, key: key++, content: event.kind === 'git' ? null : content() };
+      if (event.kind === 'worktree' && event.worktree) {
+        const row = Object.assign(target, {
+          worktreeNote: event.worktree,
+          projectWorktree(mode: ComponentProps<typeof TimelineEvent>['worktreeMode']) {
+            placement.content = content(mode);
+            if (root) {
+              const placements = batches.get(root);
+              if (placements?.includes(placement)) flushSync(() => render(root!, placements));
+            }
+          },
+        });
+        let root: HistoryRoot | undefined;
+        row.dataset.worktreeId = event.worktree.id ?? '';
+        row.dataset.mode = props.worktreeMode ?? 'here';
+        placement.afterCommit = mounted => { root = mounted; };
+      }
       if (deferred) pending.push(placement);
       else mount([placement]);
       return target;
     },
-    command(target: HTMLElement, props: ComponentProps<typeof CommandContents>, deferred: boolean) {
-      const placement = { target, key: key++, content: <CommandContents {...props} /> };
-      if (deferred) pending.push(placement);
-      else mount([placement]);
+    command(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof CommandContents>) => paint(<CommandContents {...props} />);
     },
-    shellSkip(target: HTMLElement, props: ComponentProps<typeof ShellSkipAction>, deferred: boolean) {
-      const placement = { target, key: key++, content: <ShellSkipAction {...props} /> };
+    present(event: PresentEvent, deferred: boolean) {
+      const target = document.createElement('figure');
+      const kind = presentKind(event);
+      const visualize = kind === 'visualization' && !event.truncated && !event.error;
+      target.className = [`present present-${kind}`, visualize && 'visualize-seamless',
+        visualize && event.mode === 'wide' && 'visualize-wide'].filter(Boolean).join(' ');
+      const placement = { target, key: key++, content: <PresentContents event={event} card={target} /> };
       if (deferred) pending.push(placement);
       else mount([placement]);
+      return target;
+    },
+    shellHeading(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof ShellHeading>) => paint(<ShellHeading {...props} />);
     },
     terminal(target: HTMLElement, deferred: boolean) {
       let paint = deferred ? null : projector(target);
@@ -138,8 +191,40 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       else mount([placement]);
       return target;
     },
+    toolCode(target: HTMLElement, input: unknown, deferred: boolean) {
+      const placement = { target, key: key++, content: <ToolCode text={JSON.stringify(input ?? {}, null, 2)} language="json" /> };
+      if (deferred) pending.push(placement);
+      else mount([placement]);
+    },
+    toolResult(target: HTMLElement, text: string, partial: boolean, deferred: boolean) {
+      const placement = { target, key: key++, content: <ToolResultContents text={text} partial={partial} /> };
+      if (deferred) pending.push(placement);
+      else mount([placement]);
+    },
+    toolDetails(target: HTMLElement, detail: ComponentProps<typeof ToolInputDetails>['detail'], deferred: boolean) {
+      const placement = { target, key: key++, content: <ToolInputDetails detail={detail} /> };
+      if (deferred) pending.push(placement);
+      else mount([placement]);
+    },
+    toolLoad(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof ToolLoadNote>) => paint(<ToolLoadNote {...props} />);
+    },
+    toolFiles(target: HTMLElement, files: ComponentProps<typeof ToolResultFiles>['files'], deferred: boolean) {
+      const placement = { target, key: key++, content: <ToolResultFiles files={files} /> };
+      if (deferred) pending.push(placement);
+      else mount([placement]);
+    },
+    toolImage(target: HTMLElement, props: ComponentProps<typeof ToolResultImage>, deferred: boolean) {
+      const placement = { target, key: key++, content: <ToolResultImage {...props} /> };
+      if (deferred) pending.push(placement);
+      else mount([placement]);
+    },
     compaction(target: HTMLElement, props: ComponentProps<typeof CompactionBoundaryContents>) {
       mount([{ key: key++, target, content: <CompactionBoundaryContents {...props} /> }]);
+    },
+    rebuild(target: HTMLElement, props: ComponentProps<typeof RebuildBoundaryContents>) {
+      mount([{ key: key++, target, content: <RebuildBoundaryContents {...props} /> }]);
     },
     auth(target: HTMLElement) {
       const paint = projector(target);
@@ -149,9 +234,39 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       const paint = projector(target);
       return (props: ComponentProps<typeof SecretRequestContents>) => paint(<SecretRequestContents {...props} />);
     },
-    closedQuestion(target: HTMLElement) {
+    question(target: HTMLElement) {
       const paint = projector(target);
       return (props: ComponentProps<typeof QuestionCardContents>) => paint(<QuestionCardContents {...props} />);
+    },
+    permission(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof PermissionCardContents>) => paint(<PermissionCardContents {...props} />);
+    },
+    inlinePermission(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof InlinePermissionContents>) => paint(<InlinePermissionContents {...props} />);
+    },
+    hostApproval(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof HostApprovalNotice>) => paint(<HostApprovalNotice {...props} />);
+    },
+    actionApproval(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: Omit<ComponentProps<typeof ActionApprovalContents>, 'body'> & {
+        computer?: ComponentProps<typeof ComputerApprovalBody>; setting?: ComponentProps<typeof SettingApprovalBody>;
+      }) => {
+        const { computer, setting, ...view } = props;
+        paint(<ActionApprovalContents {...view} body={computer ? <ComputerApprovalBody {...computer} />
+          : setting && <SettingApprovalBody {...setting} />} />);
+      };
+    },
+    browserHandoff(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof BrowserHandoffContents>) => paint(<BrowserHandoffContents {...props} />);
+    },
+    chromeWait(target: HTMLElement) {
+      const paint = projector(target);
+      return (props: ComponentProps<typeof ChromeWaitContents>) => paint(<ChromeWaitContents {...props} />);
     },
     project(target: HTMLElement, content: ReactNode) { mount([{ key: key++, target, content }]); },
     commit() {

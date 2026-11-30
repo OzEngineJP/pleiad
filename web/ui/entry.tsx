@@ -7,7 +7,7 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
-import { CompactionControls, ContextStripMeter } from './history/ContextUsage';
+import { CompactionControls, ContextMeterMenu, ContextStripMeter } from './history/ContextUsage';
 import type { ComponentProps } from 'react';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
@@ -15,6 +15,7 @@ export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
 export { createConversationWrites } from './data/conversation-writes.mjs';
+export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountCompactionControls(target: HTMLElement) {
   const root = createRoot(target);
@@ -31,6 +32,11 @@ export function mountContextStripMeter(target: HTMLElement) {
   return (props: ComponentProps<typeof ContextStripMeter>) => flushSync(() => root.render(<ContextStripMeter {...props} />));
 }
 
+export function mountContextMeterMenu(target: HTMLElement) {
+  const root = createRoot(target);
+  return (props: ComponentProps<typeof ContextMeterMenu>) => flushSync(() => root.render(<ContextMeterMenu {...props} />));
+}
+
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
   store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,
   actions: TitleActions & HeaderActions) {
@@ -43,8 +49,8 @@ export function mountConversation(title: HTMLElement, wait: HTMLElement, header:
   return () => root.unmount();
 }
 
-export function createThreadPresentation(thread: HTMLElement) {
-  const bodies = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+export function createThreadPresentation(thread: HTMLElement, workDialog?: HTMLElement) {
+  const bodies = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()), workDialog);
   return {
     ...bodies,
     tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,

@@ -22,7 +22,7 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createMessageOverlays, mountCompactionControls, mountContextStripMeter } from './generated/react.mjs';
+import { createMessageOverlays, createSideToolOperations, mountCompactionControls, mountContextMeterMenu, mountContextStripMeter } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -89,8 +89,8 @@ import { channelNoticeAddress, channelNoticeId, createViewAddress, readAddress, 
 import { childRoute, restoredSession, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
 import { approvalTarget } from "./approval-summary.mjs";
-import { approvalApps, approvalBody, approvalHeading, approvalSaid, lockWaitBox, relayLabel } from "./computer-use.mjs";
-import { approvalChange, changeBody, changeHeading, changeWord } from "./setting-change.mjs";
+import { approvalApps, approvalHeading, approvalSaid, lockWaitBox, relayLabel } from "./computer-use.mjs";
+import { approvalChange, changeHeading, changeWord, settingApprovalPresentation } from "./setting-change.mjs";
 import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, groupByOwner, visibleRows } from './background-model.mjs';
 import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale, hostRowRunning, HOST_ROW_STALE_MS } from './host-view.mjs';
 import { createCardRoll } from './card-roll.mjs';
@@ -124,12 +124,12 @@ import { startConversationPresentation } from './conversation-presentation.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
-import { browserHandoffView, settledLine as handoffSettledLine, handoffMark } from "./browser-handoff-card.mjs";
-import { chromeWaitView, chromeSettledLine } from "./chrome-wait-card.mjs";
+import { settledLine as handoffSettledLine } from "./browser-handoff-card.mjs";
+import { chromeSettledLine } from "./chrome-wait-card.mjs";
 import { t, fmt, lang as uiLang, applyDom, languageName, rememberLang } from "./i18n.mjs";
 import { savedEvent, savedTitle } from "./saved-text.mjs";
 import { buildItems, attachmentMessageIndex, attachmentLine, ATTACHMENT_LINE, normalizeAttachmentPath } from "./timeline.mjs";
-import { commandParts, sysFold, teammateNode, shellFailed, elapsedText as shellElapsed } from "./system-messages.mjs";
+import { sysFold, teammateNode, shellFailed } from "./system-messages.mjs";
 import { parseTaskNotice, parseSettingNotices } from "./task-notice.mjs";
 import { createShellComposer } from "./shell-composer.mjs";
 import { createReadCompletions } from "./unread.mjs";
@@ -159,8 +159,8 @@ import { createThreadNav } from './thread-nav.mjs';
 import { setupGitPanel } from './git-panel.mjs';
 import { branchLabel } from './git-view.mjs';
 import { busyPlan, paintWorktreeLine, setWorktreeLineMode, askText, shortPath } from './worktree-ui.mjs';
-import { chromeControlStore, createChromeControlView, createTabHolderStore, setChromeHandoverAgentName, setChromeClosedSession } from './chrome-control.mjs';
-import { setSettingsTraceLabels } from './settings-trace.mjs';
+import { chromeControlStore, createChromeControlView, createTabHolderStore, closedChromeShot, setChromeHandoverAgentName, setChromeClosedSession } from './chrome-control.mjs';
+import { setSettingsTraceLabels, settingsTraceParts, settingsTraceHandoff } from './settings-trace.mjs';
 import { branchIcon, closeIcon } from './icons.mjs';
 import { watchModalTitleBar } from './modal-title-bar.mjs';
 import { createSessionListSync } from './session-list-sync.mjs';
@@ -508,10 +508,12 @@ const transport = createTransport({
 });
 const uiStore = createUiStore();
 const historyActions = createHistoryActions(requestHost);
-const handoffActions = createHistoryActions((...args) =>
-  waitingReady ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected'))));
+const requestHandoff = (...args) =>
+  waitingReady ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected')));
+const handoffActions = createHistoryActions(requestHandoff);
+const historyBrowser = createSideToolOperations({ request: requestHandoff }).browser;
 const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = startConversationPresentation(uiStore, {
-  thread, title: $('conversationTitle'), wait: $('historyWait'),
+  thread, title: $('conversationTitle'), wait: $('historyWait'), workDialog: $('workDialog'),
   header: document.querySelector('body > main > header.top'), subtitle: $('titleSub'),
 }, { save: commitTitle, suggest: suggestTitle, more: openMainConversationMenu,
   todo: () => sessionTodo.toggle(), toc: anchor => toc.toggle(anchor), browser: anchor => browserEntry.toggle(anchor) });
@@ -629,6 +631,7 @@ const mainView = createConversationView({
     stripActions: (node) => stripActions(node),
     userMsg: (text, opts) => userMsg(text, opts),
     historyBodies,
+    present: historyPresent,
     noteEndpointFailure: (card, result, sessionId) => noteEndpointFailure(card, result, sessionId),
     linkDelegateCard: (card, input, result, ctx) => linkDelegateCard(card, input, result, ctx),
     activeBackendId: () => activeBackendId(),
@@ -755,7 +758,7 @@ function paintContextStrip(fit = true) {
   paintContextStripNow();
   if (fit) fitContextStrip();
 }
-let paintContextMeter;
+let paintContextMeter, paintContextMenu;
 function paintContextStripNow() {
   document.dispatchEvent(new Event('ply-context-usage'));
   const usage = state.contextWindow;
@@ -789,7 +792,10 @@ function paintContextStripNow() {
     paintContextMeter ??= mountContextStripMeter(meter);
     paintContextMeter({ amounts, narrow, scheduled, time });
     meter.setAttribute('aria-label', spoken.join(t('compaction.spokenJoin')));
-    paintMeterMenu(narrow, amounts, time, scheduled);
+    paintContextMenu ??= mountContextMeterMenu($('contextMeterPop'));
+    paintContextMenu({ narrow, amounts, time, scheduled,
+      disabled: !canCompactHere() || state.compactionPhase?.phase === 'start',
+      compact: requestCompaction, cancel: cancelScheduledCompaction, settings: openAutoCompactionSettings });
   }
   // 状態の文（role=status は文だけ。ボタンの名前を状態として読ませない）
   for (const node of [...status.children]) if (node !== text) node.remove();
@@ -817,26 +823,6 @@ function paintContextStripNow() {
   syncStripVisible();
 }
 function cancelScheduledCompaction() { closeMeterPop(); historyActions.cancelCompaction(state.current).catch(showCompactionError); }
-/** メーターのメニューの頭（狭い画面だけ）: 数値と予約、予約のキャンセル。開いている間に描き直しても、中身が同じなら触らない */
-function paintMeterMenu(narrow, amounts, time, scheduled) {
-  const pop = $('contextMeterPop');
-  let head = pop.querySelector(':scope > .head');
-  let cancel = pop.querySelector(':scope > .meter-cancel');
-  if (!narrow) { head?.remove(); cancel?.remove(); return; }
-  const headText = [amounts ? t('compaction.menuTokens', amounts) : '', scheduled ? t('compaction.scheduled', { time }) : ''].filter(Boolean).join(' · ');
-  if (!head) { head = el('div', 'head wrap'); head.setAttribute('role', 'presentation'); pop.prepend(head); }
-  if (head.textContent !== headText) head.textContent = headText;
-  head.hidden = !headText;
-  const label = scheduled ? t('compaction.cancelAt', { time }) : '';
-  if (scheduled) {
-    if (!cancel) {
-      cancel = el('button', 'li meter-cancel'); cancel.type = 'button'; cancel.setAttribute('role', 'menuitem');
-      cancel.onclick = cancelScheduledCompaction;
-      head.after(cancel);
-    }
-    if (cancel.textContent !== label) cancel.textContent = label;
-  } else cancel?.remove();
-}
 stripNarrow.addEventListener('change', () => { paintContextStrip(); paintMoreEntry(); });
 function showCompactionError(error) { state.compactionPhase = { phase: 'failed', reason: String(error?.message ?? error) }; paintContextStrip(); }
 async function showRowCompactionError(session, error, setting = false) {
@@ -869,42 +855,7 @@ function compactionBoundary(entry, open) {
  */
 function rebuildBoundary(entry) {
   const m = el('div', 'm compaction-boundary rebuild-boundary');
-  const line = el('div', 'boundary-line');
-  // i18n-dynamic: contextRebuild.
-  line.append(el('strong', null, t(entry.phase === 'failed' ? 'contextRebuild.failed' : entry.kind === 'recover' ? 'contextRebuild.recovered' : 'contextRebuild.done')));
-  if (entry.phase === 'complete') {
-    if (Number.isFinite(entry.beforeTokens) && Number.isFinite(entry.afterTokens))
-      line.append(el('span', 'boundary-tokens', t('compaction.tokenChange', { before: compactNumber(entry.beforeTokens), after: compactNumber(entry.afterTokens) })));
-    else if (Number.isFinite(entry.afterTokens))
-      line.append(el('span', 'boundary-tokens', t('contextRebuild.tokens', { tokens: compactNumber(entry.afterTokens) })));
-  }
-  m.append(line);
-  if (entry.phase === 'failed') {
-    if (entry.reason) m.append(el('small', null, entry.reason));
-    return m;
-  }
-  const stats = entry.stats ?? {};
-  const details = el('details');
-  const rows = el('dl', 'boundary-rows');
-  const row = (label, value) => { if (value === null || value === undefined || value === 0) return; rows.append(el('dt', null, label), el('dd', null, value)); };
-  const list = (items, count) => { const head = (items ?? []).join(t('contextRebuild.itemJoin')); return count > (items?.length ?? 0) ? `${head}${t('contextRebuild.more', { count: count - items.length })}` : head; };
-  row(t('contextRebuild.rows.users'), stats.users);
-  row(t('contextRebuild.rows.files'), stats.fileCount ? `${stats.fileCount} · ${list(stats.files, stats.fileCount)}` : 0);
-  row(t('contextRebuild.rows.commands'), stats.commandCount ? `${stats.commandCount} · ${list(stats.commands, stats.commandCount)}` : 0);
-  row(t('contextRebuild.rows.urls'), stats.urls);
-  row(t('contextRebuild.rows.reports'), stats.reports);
-  row(t('contextRebuild.rows.presents'), stats.presents);
-  row(t('contextRebuild.rows.turns'), stats.turns);
-  // 内訳も全文も無い区切り（記録の写しを渡さなかった）は 1 行だけ
-  if (!rows.childElementCount && !entry.ref) return m;
-  details.append(el('summary', null, t('contextRebuild.show')), rows);
-  if (entry.ref) {
-    const open = el('button', 'rebuild-open', t('contextRebuild.openFull'));
-    open.type = 'button';
-    open.onclick = () => filePreview.open({ path: entry.ref, line: null }, open);
-    details.append(open);
-  }
-  m.append(details);
+  historyBodies.rebuild(m, { entry, open: anchor => filePreview.open({ path: entry.ref, line: null }, anchor) });
   return m;
 }
 /** 画面に描く提示。本文が印のままの提示（ADR 0182）には、本文を取る URL が使う会話の id を足す */
@@ -1015,7 +966,7 @@ function closedQuestionCard(item) {
   const questions = item.questions;
   if (!Array.isArray(questions) || !questions.length) return null;
   const m = el('div', 'm card closed-question');
-  const project = historyBodies.closedQuestion(m);
+  const project = historyBodies.question(m);
   const closed = [closedQuestionReason(item.reason), hhmm(Number(item.at))].filter(Boolean).join(' · ');
   let settled;
   let result;
@@ -1252,21 +1203,6 @@ function tHtml(key, params = {}, bold = []) {
 }
 /** sys(html.t('キー', 差し込み, 太字にする差し込み))。.t の形にしておくと tests/lint-i18n.mjs がキーを拾う */
 const html = { t: tHtml };
-
-/** markedHead() に渡す訳文の差し込み。{{mark}} の位置を示す */
-const MARK = "\u{E000}";
-/**
- * 見出しの一語だけを差し色にする（承認・質問のカード。docs/design-system.md の差し色）。
- * text は t(キー, { mark: MARK }) の結果。{{mark}} の位置に差し色の語 mark を置き、前後の文は差し色にしない
- */
-function markedHead(text, mark) {
-  const [before = "", after = ""] = text.split(MARK);
-  return [
-    ...(before ? [el("span", "card-kind-rest", before)] : []),
-    el("span", "card-kind", mark),
-    ...(after ? [el("span", "card-kind-rest", after)] : []),
-  ];
-}
 
 function spine() {
   const svg = svgEl("svg", { class: "spine", "aria-hidden": "true" });
@@ -1851,32 +1787,32 @@ function commandMsg(m, presentation = null) {
   node.dataset.role = 'user';
   if (m.at) node.dataset.at = m.at;
   const who = whoLine(t('chat.message.you'), m.at);
+  const deferred = presentation === 'history';
+  const heading = m.kind === 'shell' ? historyBodies.shellHeading(who.firstChild, deferred) : null;
+  const paint = historyBodies.command(node, deferred);
   // 入力欄の `!`（ADR 0054）: 渡す前は「次の発言で {agent} に渡す」、渡した後は「{agent} に渡した」。
   // ホストで走らせる会話は、渡す前なら行ごとに「渡さない」を選べる。渡さなかった行は「{agent} に渡していない」で残る（ADR 0055）
   const agent = labelOf(m.backend ?? activeBackendId()) || t('browser.agentFallback');
-  if (m.kind === 'shell') {
-    const label = retiredHere() && m.pending ? t('ui:deletedBotReadOnly') : m.kept ? t('chat.shell.kept', { agent }) : m.pending ? (m.skip ? t('chat.shell.skipped', { agent }) : t('chat.shell.pending', { agent })) : t('chat.system.handedTo', { agent });
-    who.firstChild.append(' · ', el('span', 'handed', label));
-    if (!retiredHere() && m.pending && m.runId && capsOf(m.backend ?? activeBackendId()).shell === 'host') {
-      if (presentation) historyBodies.shellSkip(who.firstChild, { skipped: m.skip, change: skip => changeShellSkip(m, skip) }, presentation === 'history');
-      else who.firstChild.append(shellSkipButton(m));
-    }
-  }
   // 操作は ⋯ のメニュー（コピー・`!` は「入力欄に写す」・ここから分岐）。走らせ直した行の内容は、その時点の行から読む
   node.commandText = () => (m.runId ? shellRows.get(m.runId)?.m : null)?.command ?? m.command ?? '';
   node.shellCommand = () => { const x = (m.runId ? shellRows.get(m.runId)?.m : null) ?? m; return !retiredHere() && x.kind === 'shell' && x.command && !x.running ? x.command : null; };
   const stop = m.runId ? () => historyActions.stopShell(m.runId).catch(() => {}) : undefined;
   node.append(who);
-  if (presentation) historyBodies.command(node, { message: m, stop }, presentation === 'history');
-  else {
-    const parts = commandParts(m, { onStop: stop });
-    if (shellFailed(m)) { const box = el('div', 'cmd-box'); box.append(...parts); node.append(box); }
-    else node.append(...parts);
-  }
+  const update = () => {
+    if (heading) {
+      const readOnly = retiredHere();
+      const label = readOnly && m.pending ? t('ui:deletedBotReadOnly') : m.kept ? t('chat.shell.kept', { agent }) : m.pending ? (m.skip ? t('chat.shell.skipped', { agent }) : t('chat.shell.pending', { agent })) : t('chat.system.handedTo', { agent });
+      const skip = !readOnly && m.pending && m.runId && capsOf(m.backend ?? activeBackendId()).shell === 'host'
+        ? { skipped: Boolean(m.skip), change: value => changeShellSkip(m, value) } : undefined;
+      heading({ label, skip });
+    }
+    node.classList.toggle('failed', shellFailed(m));
+    paint({ message: { ...m }, stop });
+  };
+  update();
   if (m.runId) {
     node.dataset.runId = m.runId;
-    shellRows.set(m.runId, { m, node, presentation });
-    if (m.running && !presentation) syncShellTicker();
+    shellRows.set(m.runId, { m, node, update });
   }
   wireActions(node);
   if (m.uuid) node.dataset.uuid = m.uuid;
@@ -1897,72 +1833,31 @@ function copyShellToComposer(command) {
 
 // ---------------------------------------------------------------- 入力欄の `!`（シェルの行。ADR 0054）
 // 走らせた行は会話にすぐ積み、出力を流しながら出す。行は runId で引く（履歴の行も commandMsg が登録する）
-const shellRows = new Map();   // runId -> { m, node }
+const shellRows = new Map();   // runId -> { m, node, update }
 const shellPaints = new Map(); // runId -> requestAnimationFrame の番号（出力が速いときは 1 フレームにまとめて描き直す）
-let shellTicker = null;
-
-/** 見出しの横の「渡さない」／「渡す」（ADR 0055）。全部の接続へ流れる shell.skip で描き直す */
-function shellSkipButton(m) {
-  const b = el('button', 'who-act', m.skip ? t('chat.shell.unskip') : t('chat.shell.skip'));
-  b.type = 'button';
-  b.onclick = async () => {
-    b.disabled = true;
-    await changeShellSkip(m, !m.skip);
-    b.disabled = false;
-  };
-  return b;
-}
 
 async function changeShellSkip(m, skip) {
   if (retiredHere()) return;
   const sessionId = state.current;
   try {
     const result = await historyActions.skipShell(sessionId, m.runId, skip);
-    if (sessionId === state.current) { m.skip = result.skip; repaintShellRow(m.runId); }
+    if (sessionId === state.current) { m.skip = result.skip; updateShellRow(m.runId); }
     $('settingsError').textContent = '';
   } catch (error) {
     $('settingsError').textContent = t('chat.shell.skipFailed', { error: error.message });
   }
 }
 
-/** 走っている行の経過を 1 秒ごとに書き換える。走っている行が無くなったら止める */
-function syncShellTicker() {
-  const running = () => [...shellRows.values()].filter(e => !e.presentation && e.m.running && e.node.isConnected);
-  if (shellTicker || !running().length) return;
-  shellTicker = setInterval(() => {
-    const live = running();
-    if (!live.length) { clearInterval(shellTicker); shellTicker = null; return; }
-    for (const { m, node } of live) {
-      const span = node.querySelector('.cmd-res.running .elapsed');
-      if (span) span.textContent = t("chat.shell.running", { elapsed: shellElapsed(Date.now() - Date.parse(m.at ?? 0)) });
-    }
-  }, 1000);
-}
-
-/** 行を描き直す。開閉と、出力の末尾に付いていたかは引き継ぐ */
-function repaintShellRow(runId) {
+function updateShellRow(runId) {
   const entry = shellRows.get(runId);
   if (!entry?.node.isConnected) return;
-  const open = {}, stuck = {};
-  for (const d of entry.node.querySelectorAll('details[data-stream]')) {
-    open[d.dataset.stream] = d.open;
-    const pre = d.querySelector('pre');
-    stuck[d.dataset.stream] = !pre || pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
-  }
-  entry.m.openStreams = open;
   const stick = atBottom();
-  const old = entry.node;
-  const fresh = commandMsg(entry.m, entry.presentation ? 'live' : null);
-  old.replaceWith(fresh);
-  for (const d of fresh.querySelectorAll('details[data-stream]')) {
-    const pre = d.querySelector('pre');
-    if (pre && stuck[d.dataset.stream] !== false) pre.scrollTop = pre.scrollHeight;
-  }
+  entry.update();
   if (stick) log.scrollTop = log.scrollHeight;
 }
 function scheduleShellRow(runId) {
   if (shellPaints.has(runId)) return;
-  shellPaints.set(runId, requestAnimationFrame(() => { shellPaints.delete(runId); repaintShellRow(runId); }));
+  shellPaints.set(runId, requestAnimationFrame(() => { shellPaints.delete(runId); updateShellRow(runId); }));
 }
 
 /** shell.* の出来事（core/shell-runs.mjs）。開いている会話の分だけ描く */
@@ -1979,18 +1874,18 @@ function onShellEvent(ev) {
   if (ev.type === 'shell.handed') {
     for (const runId of ev.runIds ?? []) {
       const entry = shellRows.get(runId);
-      if (entry) { entry.m.pending = false; repaintShellRow(runId); }
+      if (entry) { entry.m.pending = false; updateShellRow(runId); }
     }
     // 渡さなかった行（ADR 0055）
     for (const runId of ev.keptIds ?? []) {
       const entry = shellRows.get(runId);
-      if (entry) { Object.assign(entry.m, { pending: false, skip: false, kept: true }); repaintShellRow(runId); }
+      if (entry) { Object.assign(entry.m, { pending: false, skip: false, kept: true }); updateShellRow(runId); }
     }
     return;
   }
   if (ev.type === 'shell.skip') {
     const entry = shellRows.get(ev.runId);
-    if (entry && entry.m.pending) { entry.m.skip = Boolean(ev.skip); repaintShellRow(ev.runId); }
+    if (entry && entry.m.pending) { entry.m.skip = Boolean(ev.skip); updateShellRow(ev.runId); }
     return;
   }
   const entry = shellRows.get(ev.runId);
@@ -2005,7 +1900,7 @@ function onShellEvent(ev) {
       error: ev.error ?? null, ...(ev.timeoutMs ? { timeoutMs: ev.timeoutMs } : {}), ...(typeof ev.stdout === 'string' ? { stdout: ev.stdout } : {}) });
     cancelAnimationFrame(shellPaints.get(ev.runId));
     shellPaints.delete(ev.runId);
-    repaintShellRow(ev.runId);
+    updateShellRow(ev.runId);
   }
 }
 
@@ -2234,130 +2129,88 @@ function computerApprovalRow(ev) {
  * 「常に許可」（文字だけ）・「拒否」（薄い面）・「この会話で許可」（塗り）。置き場はツールの承認と同じ（塊の最新の行の場所 / 単独のカード）
  */
 function computerApproval(ev, approval, row) {
-  const canAlways = ev.canAlways !== false;
-  const scoped = (scope) => ({ allow: true, always: scope === "always", scope });
-  const verb = (scope) => (scope === null ? t("chat.approval.deny") : scope === "always" ? t("chat.approval.always") : t("chat.computerApproval.allowSession"));
-  const mk = () => {
-    const always = el("button", "btn", t("chat.approval.always"));
-    const deny = el("button", "btn btn-quiet", t("chat.approval.deny"));
-    const session = el("button", "btn btn-primary", t("chat.computerApproval.allowSession"));
-    for (const b of [always, deny, session]) b.type = "button";
-    return { always, deny, session, all: [always, deny, session] };
+  const heading = approvalHeading(approval);
+  const m = el('div', row ? 'tc-appr' : 'm card');
+  const project = historyBodies.actionApproval(m);
+  const details = row?.querySelector('.tc-details');
+  const line = row?.querySelector('.tc-line');
+  const host = row?.closest('.in') ?? row;
+  const computer = { approval, heading, extra: relayLabel(ev.title) };
+  const allowLabel = t('chat.computerApproval.allowSession');
+  const alwaysLabel = ev.canAlways === false ? undefined : t('chat.approval.always');
+  let status, offline, settled;
+  const paint = () => project({ computer, heading, allowLabel, alwaysLabel, status, offline, settled,
+    inlineId: row ? ev.id : undefined, decide: settle,
+    openDetail: ev.remote && !detailCardMode ? () => openWork(`t:${ev.remote.taskId}`) : undefined });
+  const collapse = (text, at) => {
+    m.classList.add('done');
+    m.closest('.mw')?.classList.add('done');
+    settled = { text, at };
+    paint();
   };
-  const b = mk();
-  const res = el("span", "res");
-  const send = async (scope, { buttons, onSending, onFailed }) => {
-    onSending();
-    res.className = "res";
-    res.removeAttribute("role");
-    res.replaceChildren(el("span", null, t("chat.approval.sending", { action: verb(scope) })));
-    const arc = setTimeout(() => res.prepend(runMark()), 150);
-    try {
-      await historyActions.decide(ev.id, scope === null ? { allow: false } : scoped(scope));
-    } catch (err) {
-      clearTimeout(arc);
-      onFailed();
-      if (alreadyResolved(err, ev.id)) { foldElsewhere(ev.id); return false; }
-      for (const x of buttons) x.disabled = false;
-      res.className = "res fail";
-      res.setAttribute("role", "alert");
-      res.replaceChildren(`✕ ${t("chat.approval.sendFailedInline", { action: verb(scope), error: err.message })}`);
-      return false;
+  async function settle(choice) {
+    if (status?.sending) return;
+    const ok = choice !== 'deny';
+    const scope = choice === 'always' ? 'always' : 'session';
+    const action = ok ? (choice === 'always' ? alwaysLabel : allowLabel) : t('chat.approval.deny');
+    status = { sending: t('chat.approval.sending', { action }), startedAt: Date.now() };
+    if (row) {
+      m.classList.add('sending');
+      if (!ok) row.dataset.denied = '1';
     }
-    clearTimeout(arc);
-    return true;
-  };
-
-  if (row) {
-    const details = row.querySelector(".tc-details");
-    const line = row.querySelector(".tc-line");
-    const host = row.closest(".in") ?? row;
-    const box = el("div", "tc-appr");
-    box.setAttribute("role", "group");
-    box.dataset.permId = ev.id;
-    box.setAttribute("aria-label", `${t("chat.approval.headingMark")}: ${approvalHeading(approval)}`);
-    box.append(el("div", "h", t("chat.approval.headingMark")), approvalBody(approval, relayLabel(ev.title)));
-    const acts = el("div", "acts");
-    acts.append(res, ...(canAlways ? [b.always] : []), b.deny, b.session);
-    box.append(acts);
-    const settle = async (scope) => {
-      if (box.dataset.sending) return;
-      const ok = scope !== null;
-      const ran = await send(scope, {
-        buttons: b.all,
-        onSending: () => {
-          box.dataset.sending = "1";
-          box.classList.add("sending");
-          // 拒否の印は送る前に付ける（確認より先に結果が届いても、失敗と数えない）。送れなかったら外す
-          if (!ok) row.dataset.denied = "1";
-          for (const x of b.all) x.disabled = true;
-        },
-        onFailed: () => { delete box.dataset.sending; box.classList.remove("sending"); if (!ok) delete row.dataset.denied; },
-      });
-      if (!ran) return;
-      // カードを行に戻す。補足は「この会話で許可した」「常に許可した」、拒否は右端に弱い字で「拒否した」
+    paint();
+    try {
+      await historyActions.decide(ev.id, ok ? { allow: true, always: scope === 'always', scope } : { allow: false });
+    } catch (error) {
+      if (row) {
+        m.classList.remove('sending');
+        if (!ok) delete row.dataset.denied;
+      }
+      if (alreadyResolved(error, ev.id)) { status = undefined; foldElsewhere(ev.id); return; }
+      status = { error: `✕ ${t('chat.approval.sendFailedInline', { action, error: error.message })}` };
+      if (m.isConnected) paint();
+      return;
+    }
+    if (!m.isConnected || settled) return;
+    if (row) {
       swapHeight(host, () => {
-        box.remove();
-        if (details) details.hidden = false;
-        row.classList.remove("tc-waiting");
-        if (ok) {
-          const said = el("span", "tc-note tc-said", approvalSaid(scope, true, approval));
-          line.querySelector(".tc-res")?.before(said);
-        }
-        if (details) fadeIn(details);
-        const finished = row.classList.contains("tc-done") || row.classList.contains("tc-error");
-        if (ok) { if (!finished) markRunning(row); }
-        else if (!finished) line.querySelector(".tc-res").textContent = t("chat.approval.denied");
+        m.remove();
+        if (details) { details.hidden = false; fadeIn(details); }
+        row.classList.remove('tc-waiting');
+        const result = line.querySelector('.tc-res');
+        if (ok) result?.before(el('span', 'tc-note tc-said', approvalSaid(scope, true, approval)));
+        const finished = row.classList.contains('tc-done') || row.classList.contains('tc-error');
+        if (!finished && ok) markRunning(row);
+        else if (!finished && result) result.textContent = t('chat.approval.denied');
       });
       bundleOf(row)?.paint();
       activity.afterPermission(undefined, { suspend: ok });
-    };
-    b.session.onclick = () => settle("session");
-    b.always.onclick = () => settle("always");
-    b.deny.onclick = () => settle(null);
-    markWaiting(row);
-    swapHeight(host, () => { if (details) details.hidden = true; row.append(box); });
-    fadeIn(box);
-    bundleOf(row)?.reveal(row);
-    openCards.add(ev.id, { el: box, sending: () => Boolean(box.dataset.sending), fold: () => foldApprovalRow(ev.id, { box, row, details, host }) });
-    return box;
+    } else {
+      collapse(approvalSaid(scope, ok, approval), hhmm(new Date()));
+      activity.afterPermission(ok ? t('activity.runningTool', { tool: 'ply_computer' }) : t('activity.continuing'));
+    }
   }
-
-  // 単独のカード（塊の外。委譲の子から中継された承認・開き直した会話）
-  const m = el("div", "m card");
-  const card = el("div", "card");
-  m.append(card);
-  const head = el("div", "card-head");
-  head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), t("chat.approval.headingMark")));
-  const body = approvalBody(approval, relayLabel(ev.title));
-  const actions = el("div", "card-actions cu-actions");
-  actions.append(res, ...(canAlways ? [b.always] : []), b.deny, b.session);
-  card.append(head, body, actions);
-  const settle = async (scope) => {
-    if (card.dataset.sending) return;
-    const ok = scope !== null;
-    const ran = await send(scope, {
-      buttons: b.all,
-      onSending: () => { card.dataset.sending = "1"; for (const x of b.all) x.disabled = true; },
-      onFailed: () => { delete card.dataset.sending; },
+  if (row) {
+    m.setAttribute('role', 'group');
+    m.dataset.permId = ev.id;
+    m.setAttribute('aria-label', `${t('chat.approval.headingMark')}: ${heading}`);
+    markWaiting(row);
+    swapHeight(host, () => { if (details) details.hidden = true; row.append(m); paint(); });
+    fadeIn(m);
+    bundleOf(row)?.reveal(row);
+    openCards.add(ev.id, { el: m, sending: () => Boolean(status?.sending),
+      fold: () => foldApprovalRow(ev.id, { box: m, row, details, host }) });
+  } else {
+    placeCard(m, ev, null);
+    paint();
+    registerRelayCard(ev, { m, isDone: () => Boolean(settled), isSending: () => Boolean(status?.sending),
+      drawFold: text => collapse(text), setOnline: online => {
+        if (settled || status?.sending) return;
+        offline = online ? undefined : t('chat.approval.relay.offline', { host: ev.remote.hostName });
+        paint();
+      },
     });
-    if (!ran) return;
-    if (card.classList.contains("done")) return;   // 答えを待つ間に、よそで片付いて畳まれていた
-    m.classList.add("done");
-    m.closest(".mw")?.classList.add("done");
-    card.classList.add("done");
-    for (const rest of head.querySelectorAll(".card-kind-rest")) rest.remove();
-    head.querySelector(".card-kind").textContent = t("chat.approval.done");
-    head.append(el("span", "desc", approvalHeading(approval)), el("span", "res", `${approvalSaid(scope, ok, approval)} · ${hhmm(new Date())}`));
-    body.remove();
-    actions.remove();
-    activity.afterPermission(ok ? t("activity.runningTool", { tool: "ply_computer" }) : t("activity.continuing"));
-  };
-  b.session.onclick = () => settle("session");
-  b.always.onclick = () => settle("always");
-  b.deny.onclick = () => settle(null);
-  placeCard(m, ev, null);
-  registerRelayCard(ev, { m, card, head, code: null, actions, res, buttons: b.all, removeOnFold: [body], desc: approvalHeading(approval) });
+  }
   return m;
 }
 
@@ -2407,64 +2260,39 @@ function trackSettingCard(ev, m, sending, collapse, outcomeText) {
  * （失敗したら押す前の形に戻って押し直せる）。別の端末での回答・取り下げは待ち一覧への反映で畳む。
  */
 function settingChangeApproval(ev, change) {
-  const res = el("span", "res");
-  const deny = el("button", "btn btn-quiet", t("chat.approval.deny"));
-  const allow = el("button", "btn btn-primary", changeWord(change, "allow"));
-  for (const b of [deny, allow]) b.type = "button";
-  const buttons = [deny, allow];
-  const verb = (ok) => (ok ? changeWord(change, "allow") : t("chat.approval.deny"));
-  const m = el("div", "m card");
-  const card = el("div", "card");
-  m.append(card);
-  const head = el("div", "card-head");
-  head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), t("chat.approval.headingMark")));
-  const body = changeBody(change, relayLabel(ev.title));
-  const actions = el("div", "card-actions cu-actions");
-  actions.append(res, deny, allow);
-  card.append(head, body, actions);
-  let said = null;
-  // 1 行に畳む。畳んだ後に届いた決着は、右端の言葉だけ合わせる
+  const m = el('div', 'm card');
+  const project = historyBodies.actionApproval(m);
+  const heading = changeHeading(change);
+  const setting = { setting: settingApprovalPresentation(change), heading, extra: relayLabel(ev.title) };
+  const allowLabel = changeWord(change, 'allow');
+  let status, settled;
+  const paint = () => project({ heading, setting, allowLabel, status, settled, decide: settle });
   const collapse = (text) => {
-    if (said) { said.textContent = `${text} · ${said.dataset.at}`; return; }
-    m.classList.add("done");
-    m.closest(".mw")?.classList.add("done");
-    card.classList.add("done");
-    for (const rest of head.querySelectorAll(".card-kind-rest")) rest.remove();
-    head.querySelector(".card-kind").textContent = t("chat.approval.done");
-    said = el("span", "res", "");
-    said.dataset.at = hhmm(new Date());
-    said.textContent = `${text} · ${said.dataset.at}`;
-    head.append(el("span", "desc", changeHeading(change)), said);
-    body.remove();
-    actions.remove();
+    m.classList.add('done');
+    m.closest('.mw')?.classList.add('done');
+    settled = { text, at: settled?.at ?? hhmm(new Date()) };
+    paint();
   };
-  const settle = async (ok) => {
-    if (card.dataset.sending) return;
-    card.dataset.sending = "1";
-    for (const b of buttons) b.disabled = true;
-    res.className = "res";
-    res.removeAttribute("role");
-    res.replaceChildren(el("span", null, t("chat.approval.sending", { action: verb(ok) })));
-    const arc = setTimeout(() => res.prepend(runMark()), 150);
+  async function settle(choice) {
+    if (status?.sending) return;
+    const ok = choice === 'allow';
+    const action = ok ? allowLabel : t('chat.approval.deny');
+    status = { sending: t('chat.approval.sending', { action }), startedAt: Date.now() };
+    paint();
     try {
       await historyActions.decide(ev.id, { receipt: change.receipt, allow: ok });
-    } catch (err) {
-      clearTimeout(arc);
-      delete card.dataset.sending;
-      if (alreadyResolved(err, ev.id)) return collapse(resultText());
-      for (const b of buttons) b.disabled = false;
-      res.className = "res fail";
-      res.setAttribute("role", "alert");
-      res.replaceChildren(`✕ ${t("chat.approval.sendFailedInline", { action: verb(ok), error: err.message })}`);
+    } catch (error) {
+      if (!m.isConnected) return;
+      if (alreadyResolved(error, ev.id)) return collapse(resultText());
+      status = { error: `✕ ${t('chat.approval.sendFailedInline', { action, error: error.message })}` };
+      paint();
       return;
     }
-    clearTimeout(arc);
-    collapse(resultText(ok ? "allowed" : "denied"));
-  };
-  allow.onclick = () => settle(true);
-  deny.onclick = () => settle(false);
+    if (m.isConnected) collapse(resultText(ok ? 'allowed' : 'denied'));
+  }
   placeCard(m, ev, null);
-  const resultText = trackSettingCard(ev, m, () => Boolean(card.dataset.sending), collapse, outcome => settingOutcomeText(change, outcome));
+  paint();
+  const resultText = trackSettingCard(ev, m, () => Boolean(status?.sending), collapse, outcome => settingOutcomeText(change, outcome));
   return m;
 }
 
@@ -2530,205 +2358,68 @@ function shownQuestionAnswer(q, raw) {
 }
 
 function questionCard(ev, into = null) {
-  const qs = Array.isArray(ev.questions) ? ev.questions : [];
-  if (!qs.length) return null;
+  const questions = Array.isArray(ev.questions) ? ev.questions : [];
+  if (!questions.length) return null;
 
   const m = el("div", "m card");
-  const card = el("div", "card");
-  m.append(card);
-  const head = el("div", "card-head");
-  head.append(...markedHead(t("chat.ask.heading", { mark: MARK }), t("chat.ask.headingMark")));
-  head.append(el("span", "desc", ev.title ?? ""));
-  // ホストの子の質問の中継（端末の会話のカード。⇄ ホスト名。オフラインの間は答えを止める）
-  if (ev.remote) head.append(el("span", "relay-host", t("chat.approval.relay.host", { host: ev.remote.hostName })));
-  card.append(head);
+  const project = historyBodies.question(m);
+  const openDetail = ev.remote && !detailCardMode ? () => openWork(`t:${ev.remote.taskId}`) : undefined;
+  let status;
+  let settled;
+  let settledInHeading = false;
+  let online = ev.remote?.online !== false;
+  const draw = () => project({
+    questions, title: ev.title, host: ev.remote?.hostName, status, settled, settledInHeading,
+    offline: online ? undefined : t("chat.approval.relay.offline", { host: ev.remote.hostName }),
+    openDetail, answer: settle,
+  });
 
-  // question文字列をキーに答えを集める（SDK の answers がその形）
-  // 選択肢は value を返す（無ければ label。ラベルにカンマが入ると区切りが壊れるので、value があるものは value で）
-  const picked = new Map();   // question -> Set<選択肢の value（無ければ label）>
-  const notes = new Map();    // question -> 自由記述
-
-  for (const q of qs) {
-    const box = el("div", "q");
-    box.append(el("div", "q-text", q.question ?? ""));
-    const multi = Boolean(q.multiSelect);
-    box.append(el("div", "q-note", `${q.header ? q.header + " · " : ""}${multi ? t("chat.ask.pickMany") : t("chat.ask.pickOne")}`));
-
-    const opts = el("div", "opts");
-    for (const o of q.options ?? []) {
-      const key = String(o.value ?? o.label ?? "");
-      const b = el("button", "opt");
-      b.type = "button";
-      b.dataset.v = key;
-      b.append(el("span", "opt-label", o.label ?? ""));
-      if (o.description) b.append(el("span", "opt-desc", o.description));
-      b.onclick = () => {
-        const set = picked.get(q.question) ?? new Set();
-        if (multi) { set.has(key) ? set.delete(key) : set.add(key); }
-        else { set.clear(); set.add(key); }
-        picked.set(q.question, set);
-        for (const other of opts.querySelectorAll(".opt")) {
-          other.classList.toggle("on", set.has(other.dataset.v));
-        }
-        sync();
-      };
-      opts.append(b);
-
-      // 選択肢に preview があれば畳んで見せる（コード片やモックが入る）
-      if (o.preview) {
-        const d = document.createElement("details");
-        d.className = "opt-preview";
-        const sm = document.createElement("summary");
-        sm.textContent = t("chat.ask.preview", { label: o.label });
-        const pre = el("pre");
-        pre.append(el("code", null, o.preview));
-        d.append(sm, pre);
-        opts.append(d);
-      }
-    }
-    box.append(opts);
-
-    // 「その他」は選択肢に含めない決まりなので、こちらで用意する。
-    // custom: false の選択肢フォームは自由入力を受け付けない（送っても拒否される）ので、入れ口を出さない
-    if (!(q.custom === false && (q.options ?? []).length)) {
-      const other = document.createElement("input");
-      other.className = "other";
-      other.placeholder = t("chat.ask.other");
-      other.oninput = () => { notes.set(q.question, other.value.trim()); sync(); };
-      box.append(other);
-    }
-    card.append(box);
+  function finish(line, inHeading = false) {
+    settled = line;
+    settledInHeading = inHeading;
+    status = undefined;
+    m.classList.add("done");
+    m.closest(".mw")?.classList.add("done");
+    draw();
   }
 
-  const actions = el("div", "card-actions");
-  const skip = el("button", "btn", t("chat.ask.skip"));
-  skip.type = "button";
-  const send = el("button", "btn btn-primary", t("chat.ask.answer"));
-  send.type = "button";
-  send.disabled = true;
-  actions.append(skip, send);
-  card.append(actions);
-
-  function answersNow() {
-    const out = {};
-    for (const q of qs) {
-      const set = picked.get(q.question);
-      const free = notes.get(q.question);
-      // 複数選択は配列のまま（選択肢の value にカンマが入りうる。単一は従来どおり文字列で）
-      const parts = [...(set ?? [])];
-      if (free) parts.push(free);
-      if (parts.length) out[q.question] = q.multiSelect ? parts : parts.join(", ");
-    }
-    return out;
-  }
-
-  function sync() {
-    // 全部の質問に答えが付いたら送れるようにする
-    send.disabled = Object.keys(answersNow()).length < qs.length;
-  }
-
-  // 承認カードと同じく、サーバーが受け取るまで「◯◯を送っています…」、受け取ってから決着。失敗したら戻して理由をカードの中に
-  const res = el("span", "res");
-  actions.prepend(res);
   async function settle(answers) {
-    if (card.dataset.sending) return;
-    card.dataset.sending = "1";
-    const inputs = [...card.querySelectorAll("button, input")];
-    const was = inputs.map((b) => b.disabled);
-    for (const b of inputs) b.disabled = true;
-    res.className = "res";
-    res.removeAttribute("role");
-    res.replaceChildren(el("span", null, t("chat.ask.sending")));
-    const arc = setTimeout(() => res.prepend(runMark()), 150);
+    if (!online || status?.sending || settled !== undefined) return;
+    status = { sending: t("chat.ask.sending"), startedAt: Date.now() };
+    draw();
     try {
       await historyActions.answer(ev.id, answers);
     } catch (e) {
-      clearTimeout(arc);
-      delete card.dataset.sending;
+      if (settled !== undefined) return;
+      status = undefined;
       if (alreadyResolved(e, ev.id)) return foldElsewhere(ev.id);
-      inputs.forEach((b, i) => { b.disabled = was[i]; });
-      res.className = "res fail";
-      res.setAttribute("role", "alert");
-      res.replaceChildren(`✕ ${t("chat.ask.sendFailedInline", { error: e.message })}`);
+      status = { error: `✕ ${t("chat.ask.sendFailedInline", { error: e.message })}` };
+      draw();
       return;
     }
-    clearTimeout(arc);
-    if (card.classList.contains("done")) return;   // 中継のカードは、決着の便りが先に届いて畳まれていることがある
-    m.classList.add("done");
-    m.closest(".mw")?.classList.add("done");
-    card.classList.add("done");
-    for (const rest of head.querySelectorAll(".card-kind-rest")) rest.remove();
-    head.querySelector(".card-kind").textContent = t("chat.ask.done");
-    const summary = answers
-      ? qs.map((q) => `${q.header || q.question}: ${shownQuestionAnswer(q, answers[q.question])}`).join(" / ")
-      : t("chat.ask.skipped");
-    actions.replaceChildren(el("span", "res", summary));
+    if (settled !== undefined || !m.isConnected) return;
+    finish(answers
+      ? questions.map(q => `${q.header || q.question}: ${shownQuestionAnswer(q, answers[q.question])}`).join(" / ")
+      : t("chat.ask.skipped"));
     activity.afterPermission();
   }
 
-  send.onclick = () => settle(answersNow());
-  skip.onclick = () => settle(null);
+  draw();
   placeCard(m, ev, into);
-  registerRelayCard(ev, { m, card, head, code: null, actions, res, question: true,
-    get buttons() { return [...card.querySelectorAll("button, input")]; } });
+  registerRelayCard(ev, {
+    m, question: true,
+    isSending: () => Boolean(status?.sending),
+    isDone: () => settled !== undefined,
+    setOnline(value) { online = value; if (settled === undefined) draw(); },
+    drawFold: line => finish(line, true),
+  });
   return m;
 }
+
 
 // ---------------------------------------------------------------- 承認カード
 // モーダルは使わない。ブラウザのダイアログは以降のイベントを止めるうえ、
 // 会話の流れから目を離させる（＝離れさせない、という価値命題に反する）。
-
-let foldSeq = 0;
-/**
- * 決着した承認カードの見出しを押せる一行にし、入力（code）を中に畳む。ツール名の後ろに対象の要約（等幅の弱い字、全体は title）。
- * ▸ はツールの行の折りたたみと同じ。Enter・Space でも開閉する。開いている間は 55% に沈めない（style.css）
- */
-function foldSettledCard(card, head, code, target) {
-  code.querySelector('.approval-input-load')?.remove();
-  const caret = el("span", "caret", "▸");
-  caret.setAttribute("aria-hidden", "true");
-  head.prepend(caret);
-  if (target) {
-    const sum = el("span", "sum", target);
-    sum.title = target;
-    (head.querySelector(".tool") ?? head.querySelector(".card-kind")).after(sum);
-  }
-  const body = el("div", "done-body");
-  body.id = `permDone${++foldSeq}`;
-  body.hidden = true;
-  body.append(code);
-  card.append(body);
-  head.classList.add("done-toggle");
-  head.setAttribute("role", "button");
-  head.tabIndex = 0;
-  head.setAttribute("aria-expanded", "false");
-  head.setAttribute("aria-controls", body.id);
-  const toggle = () => {
-    const open = head.getAttribute("aria-expanded") !== "true";
-    head.setAttribute("aria-expanded", String(open));
-    body.hidden = !open;
-    card.classList.toggle("open", open);
-  };
-  head.onclick = toggle;
-  head.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } };
-}
-
-function approvalEditor(ev, container) {
-  const original = ev.editableField ? ev.input?.[ev.editableField] : null;
-  if (typeof original !== 'string' || original.length > 1_000_000) return () => ({});
-  const details = el('details');
-  const label = t('chat.approval.editInput');
-  const textarea = el('textarea', 'code');
-  textarea.dataset.approvalInput = '';
-  textarea.value = original;
-  textarea.setAttribute('aria-label', label);
-  textarea.rows = 5;
-  textarea.style.width = '100%';
-  details.append(el('summary', null, label), textarea);
-  container.append(details);
-  const displayed = textarea.value;
-  return () => textarea.value === displayed ? {} : { editedInput: textarea.value };
-}
 
 /**
  * ツールの承認を、走っているまとまりの最新の行の場所に出す（許可・拒否をその場で押せる）。決着したらカードが縮んで普通の行に戻り、
@@ -2741,54 +2432,44 @@ function rowApprovalCard(ev, row, { activity: act = activity } = {}) {   // act:
   const box = el("div", "tc-appr");
   box.setAttribute("role", "group");
   box.dataset.permId = ev.id;
-  const ln = el("div", "ln");
-  for (const n of line.querySelectorAll(".tc-label, .tc-server, .tc-main, .tc-note")) ln.append(n.cloneNode(true));
+  const parts = Array.from(line.querySelectorAll(".tc-label, .tc-server, .tc-main, .tc-note"),
+    node => ({ className: node.className, text: node.textContent, title: node.title || undefined }));
   // 書き込みは行数を補足に（行の右端の結果は、書き終えてから出る）
   const change = row.toolChange;
-  if (change && !change.del && change.add && !ln.querySelector(".tc-note")) ln.append(el("span", "tc-note", t("timeline.result.lines", { count: change.add, n: change.add })));
-  box.append(el("div", "h", t("chat.approval.headingMark")), ln);
+  if (change && !change.del && change.add && !parts.some(part => part.className === 'tc-note'))
+    parts.push({ className: 'tc-note', text: t("timeline.result.lines", { count: change.add, n: change.add }) });
   box.setAttribute("aria-label", `${t("chat.approval.headingMark")}: ${line.querySelector(".tc-label")?.textContent ?? ""} ${line.querySelector(".tc-main")?.textContent ?? ""}`.trim());
 
   const canAlways = ev.canAlways && capsOf(activeBackendId()).alwaysAllow !== false;
-  const acts = el("div", "acts");
-  const res = el("span", "res");
-  const always = el("button", "btn", t("chat.approval.always"));
-  const deny = el("button", "btn btn-quiet", t("chat.approval.deny"));
-  const allow = el("button", "btn btn-primary", t("chat.approval.allow"));
-  for (const b of [always, deny, allow]) b.type = "button";
-  acts.append(res, ...(canAlways ? [always] : []), deny, allow);
-  const editApproval = approvalEditor(ev, box);
-  box.append(acts);
-  const buttons = [always, deny, allow];
+  const original = ev.editableField ? ev.input?.[ev.editableField] : null;
+  const editableText = typeof original === 'string' && original.length <= 1_000_000 ? original.replace(/\r\n?/g, '\n') : undefined;
+  const project = historyBodies.inlinePermission(box);
+  let status;
+  const paint = () => project({ parts, editableText, canAlways, status, decide: settle });
   const verb = (ok, forever) => (ok ? (forever ? t("chat.approval.always") : t("chat.approval.allow")) : t("chat.approval.deny"));
 
-  const settle = async (ok, forever = false) => {
+  const settle = async ({ allow: ok, always: forever, editedInput }) => {
     if (box.dataset.sending) return;
     box.dataset.sending = "1";
     box.classList.add("sending");
     // 拒否の印は送る前に付ける（確認より先に結果が届いても、失敗と数えない）。送れなかったら外す
     const change = row.toolChange;
     if (!ok) { row.dataset.denied = "1"; row.toolChange = null; }
-    for (const b of buttons) b.disabled = true;
-    res.className = "res";
-    res.removeAttribute("role");
-    res.replaceChildren(el("span", null, t("chat.approval.sending", { action: verb(ok, forever) })));
-    const arc = setTimeout(() => res.prepend(runMark()), 150);
+    status = { sending: t("chat.approval.sending", { action: verb(ok, forever) }), startedAt: Date.now() };
+    paint();
     try {
-      await historyActions.decide(ev.id, { allow: ok, always: forever, ...(ok ? editApproval() : {}) });
+      await historyActions.decide(ev.id, { allow: ok, always: forever, editedInput });
     } catch (e) {
-      clearTimeout(arc);
+      if (!box.isConnected) return;
       delete box.dataset.sending;
       box.classList.remove("sending");
       if (!ok) { delete row.dataset.denied; row.toolChange = change; }
       if (alreadyResolved(e, ev.id)) return foldElsewhere(ev.id);
-      for (const b of buttons) b.disabled = false;
-      res.className = "res fail";
-      res.setAttribute("role", "alert");
-      res.replaceChildren(`✕ ${t("chat.approval.sendFailedInline", { action: verb(ok, forever), error: e.message })}`);
+      status = { error: `✕ ${t("chat.approval.sendFailedInline", { action: verb(ok, forever), error: e.message })}` };
+      paint();
       return;
     }
-    clearTimeout(arc);
+    if (!box.isConnected) return;
     // カードを行に戻す。補足は「許可した」「常に許可した」、拒否は右端に弱い字で「拒否した」（失敗ではない。変更にも数えない）
     swapHeight(host, () => {
       box.remove();
@@ -2806,12 +2487,8 @@ function rowApprovalCard(ev, row, { activity: act = activity } = {}) {   // act:
     bundleOf(row)?.paint();
     act.afterPermission(undefined, { suspend: ok });
   };
-  allow.onclick = () => settle(true);
-  deny.onclick = () => settle(false);
-  always.onclick = () => settle(true, true);
-
   markWaiting(row);
-  swapHeight(host, () => { details.hidden = true; row.append(box); });
+  swapHeight(host, () => { details.hidden = true; row.append(box); paint(); });
   fadeIn(box);
   bundleOf(row)?.reveal(row);
   // よそで片付いた。行へ戻すだけ（どう答えたかは分からない。結果はツールの流れで届く）
@@ -2844,28 +2521,61 @@ function browserHandoffCard(ev, into = null) {
   const m = el("div", "m card");
   const card = el("div", "card");
   m.append(card);
-  const head = el("div", "card-head");
-  // 接続の案内は承認（承認を待っている）、人への依頼は Chrome の操作待ち
-  head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), handoffMark(t, ev.browserHandoff)));
-  const actions = el("div", "card-actions");
-  // リモートの端末では「この端末で操作する」（右の欄の Chrome の映像で操作する）を足す。人が操作している間の「画面を開く」は右の欄にその会話の映像を開く
-  const operateHere = window.plyRemote ? async (target) => (await chromePanel?.measure(null, { target })) ?? null : null;
-  const openScreen = (target) => chromePanel?.openAiTab(target);
-  const view = browserHandoffView(ev, { el, t, operations: handoffActions, operateHere, openScreen, spinner: runMark, agentName: chromeAgentName, onChange: (buttons, res) => actions.replaceChildren(res, ...buttons) });
-  const desc = el("span", "desc", view.summary());
-  head.append(desc);
-  card.append(head, view.body, actions);
+  const project = historyBodies.browserHandoff(card);
+  let handoff = ev.browserHandoff, settled, busy = false, copied = false, copyTimer, status;
+  const target = () => handoff.targetSessionId ?? ev.targetSessionId ?? ev.sessionId;
+  const paint = () => project({ handoff, settled, busy, copied, status, remote: Boolean(window.plyRemote),
+    canOpenScreen: true, agent: handoff.agent || chromeAgentName(target()), choose, copy });
+  async function choose(action) {
+    if (busy || settled) return;
+    const id = target();
+    if (action === 'openScreen') { chromePanel?.openAiTab(id); return; }
+    busy = true;
+    status = undefined;
+    paint();
+    try {
+      switch (action) {
+        case 'decline': await handoffActions.decide(ev.id, { allow: false }); break;
+        case 'resume': await historyBrowser.resume({ sessionId: id }); break;
+        case 'takeOver': await historyBrowser.takeOver({ sessionId: id }); break;
+        case 'operateHere': {
+          const viewport = await chromePanel?.measure(null, { target: id });
+          if (!viewport) throw new Error(t('chat.browserHandoff.noWindow'));
+          await historyBrowser.takeOver({ ...viewport, sessionId: id, by: 'device' });
+          break;
+        }
+        case 'enable': await handoffActions.enableChrome(); break;
+        case 'consent': await handoffActions.consentChrome(); break;
+        case 'connect': await handoffActions.connectChrome(); break;
+        case 'raiseDialog': await handoffActions.raiseChromeDialog(); break;
+      }
+    } catch (error) {
+      if (error?.code !== 'ALREADY_RESOLVED') status = { error: `✕ ${t('chat.browserHandoff.failed', { error: error?.message ?? String(error) })}` };
+    } finally {
+      busy = false;
+      if (m.isConnected && !settled) paint();
+    }
+  }
+  async function copy(address) {
+    try {
+      await navigator.clipboard.writeText(address);
+      copied = true;
+      clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => { copied = false; if (m.isConnected && !settled) paint(); }, 2000);
+    } catch { status = { error: t('settings.browser.agentBrowser.setup.copyFailed') }; }
+    if (m.isConnected && !settled) paint();
+  }
   placeCard(m, ev, into);
-  // 名前が後から分かる（エージェントの一覧・会話の一覧が届く）と、見出しと本文の名前を引き直す
-  const rename = () => {
-    if (!desc.isConnected || card.classList.contains("done")) return false;   // 畳んだ・外れたカードは描き直さない（ボタンを戻さない）
-    view.refresh();
-    desc.textContent = view.summary();
+  paint();
+  handoffCards.add(() => {
+    if (!m.isConnected || settled) return false;
+    if (!busy) paint();
     return true;
-  };
-  handoffCards.add(rename);
-  registerRelayCard(ev, { m, card, head, code: null, actions, res: view.res, buttons: [], removeOnFold: [view.body],
-    settled: (settledEv) => handoffSettledLine(t, settledEv), onUpdate: (patch) => { view.update(patch.browserHandoff); rename(); } });
+  });
+  registerRelayCard(ev, { m, card, isDone: () => Boolean(settled), isSending: () => busy,
+    settled: settledEv => handoffSettledLine(t, settledEv), setOnline: () => {},
+    drawFold: line => { settled = line; clearTimeout(copyTimer); card.classList.add('done'); paint(); },
+    onUpdate: patch => { handoff = { ...handoff, ...patch.browserHandoff }; if (!busy && !settled) paint(); } });
   return m;
 }
 
@@ -2879,26 +2589,37 @@ function chromeWaitCard(ev, into = null) {
   const card = el("div", "card cw-card");
   card.setAttribute("role", "group");
   m.append(card);
-  const head = el("div", "card-head");
-  head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), t("chat.browserHandoff.headingMark")));
-  head.append(el("span", "desc", ev.title ?? ""), el("span", "relay-host", t("chat.approval.relay.host", { host: ev.remote.hostName })));
   card.setAttribute("aria-label", `${t("chat.browserHandoff.headingMark")} ${ev.title ?? ""}`.trim());
-  const view = chromeWaitView(ev, { el, t, operations: historyActions, spinner: runMark, foldElsewhere });
-  const actions = el("div", "card-actions");
-  actions.append(view.res, view.skip);
-  card.append(head, view.body, actions);
+  const project = historyBodies.chromeWait(card);
+  let wait = ev.chromeWait, online = ev.remote.online !== false, status, settled, busy = false, ownSettlement = false;
   placeCard(m, ev, into);
   const host = ev.remote.hostName;
-  registerRelayCard(ev, { m, card, head, code: null, actions, res: view.res, buttons: [], removeOnFold: [view.body],
-    doneKind: t("chat.browserHandoff.headingMark"),
-    doneLine: ({ by, allow }) => chromeSettledLine(t, { by, allow, reason: ev.chromeWait?.reason, host }),
-    setOnline: (online) => { if (card.classList.contains("done")) return; card.classList.toggle("relay-offline", !online); view.setOnline(online); },
-    onUpdate: (patch) => view.update(patch.chromeWait),
-    onSettle: () => view.settle() });
-  // 「詳細を見る」は registerRelayCard が足す。足の並びは 待った時間 / 詳細を見る / Chrome を使わずに続けてもらう
-  actions.prepend(view.res);
-  // 待った時間の字を今に合わせる。カードが外れたら止める
-  const timer = setInterval(() => { if (!m.isConnected || card.classList.contains("done")) clearInterval(timer); else view.tick(); }, 30_000);
+  const detail = !detailCardMode ? () => openWork(`t:${ev.remote.taskId}`) : undefined;
+  const paint = () => project({ wait, host, online, title: ev.title, now: Date.now(), status,
+    busy, settled, ownSettlement, openDetail: detail, skip });
+  async function skip() {
+    if (busy || settled || !online) return;
+    busy = true;
+    status = { sending: t('chat.chromeWait.skipSending'), startedAt: Date.now() };
+    paint();
+    try {
+      await historyActions.decide(ev.id, { allow: false });
+      status = undefined;
+    } catch (error) {
+      if (error?.code === 'ALREADY_RESOLVED') foldElsewhere(ev.id);
+      else status = { error: `✕ ${t('chat.chromeWait.skipFailed', { error: error?.message ?? String(error) })}` };
+    } finally {
+      busy = false;
+      if (m.isConnected && !settled) paint();
+    }
+  }
+  const timer = setInterval(() => { if (!m.isConnected || settled) clearInterval(timer); else paint(); }, 30_000);
+  registerRelayCard(ev, { m, card, isDone: () => Boolean(settled), isSending: () => busy,
+    doneLine: ({ by, allow }) => chromeSettledLine(t, { by, allow, reason: wait.reason, host }),
+    drawFold: (line, own) => { settled = line; ownSettlement = own; clearInterval(timer); card.classList.add('done'); paint(); },
+    setOnline: flag => { online = flag; if (!settled) { card.classList.toggle('relay-offline', !online); paint(); } },
+    onUpdate: patch => { wait = { ...wait, ...patch.chromeWait }; if (!settled) paint(); } });
+  paint();
   return m;
 }
 
@@ -2907,129 +2628,101 @@ function permissionCard(ev, into = null) {
   if (ev.chromeWait && ev.remote) return chromeWaitCard(ev, into);
   if (into?.matches?.(".tc")) return rowApprovalCard(ev, into);
   const m = el("div", "m card");
-  const card = el("div", "card");
-  m.append(card);
-  const head = el("div", "card-head");
-  head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), t("chat.approval.headingMark")));
-  if (ev.browserSite) card.classList.add('browser-site-approval');
-  if (!ev.browserSite) head.append(el("span", "tool", ev.toolName ?? ""));
-  head.append(el("span", "desc", ev.title ?? ""));
-  // ホストの子の承認の中継（端末の会話のカード。見出しに ⇄ ホスト名）。ホストの側の子のカードには、依頼元でも答えられる 1 行
-  if (ev.remote) head.append(el("span", "relay-host", t("chat.approval.relay.host", { host: ev.remote.hostName })));
-  card.append(head);
-  if (ev.remoteOrigin) card.append(el("p", "relay-note", t("chat.approval.relay.hostCanAnswer", { device: ev.remoteOrigin.deviceName })));
-
-  let input = ev.input;
-  const preview = ev.inputPreview ?? JSON.stringify(input ?? {}, null, 2);
-  const short = preview.length > 1200 ? preview.slice(0, 1200) + NL + "…" : preview;
-  const code = el("div", "code-block");
-  const pre = el("pre");
-  pre.append(el("code", null, short));
-  code.append(pre);
-  if (!ev.browserSite) card.append(code);
-
-  // Browser grants are owned by Pleiad, independent of backend tool permissions.
+  const project = historyBodies.permission(m);
   const canAlways = ev.canAlways && (ev.browserSite || capsOf(activeBackendId()).alwaysAllow !== false);
-  const actions = el("div", "card-actions");
-  actions.append(el("span", "res", ev.browserSite ? '' : t("chat.approval.blocking")));
-  const always = el("button", "btn", ev.browserSite ? t('settings.browser.confirm.alwaysSite') : t("chat.approval.always"));
-  always.type = "button";
-  const deny = el("button", "btn btn-quiet", ev.browserSite ? t('settings.browser.confirm.deny') : t("chat.approval.deny"));
-  deny.type = "button";
-  const allow = el("button", "btn btn-primary", ev.browserSite ? t('settings.browser.confirm.once') : t("chat.approval.allow"));
-  allow.type = "button";
-  if (ev.browserSite) { actions.append(allow); if (canAlways) actions.append(always); actions.append(deny); }
-  else { if (canAlways) actions.append(always); actions.append(deny, allow); }
-  let editApproval = approvalEditor(ev, card);
-  if (ev.lazyInput && !ev.browserSite) {
-    const load = el("button", "btn btn-quiet approval-input-load", t("dialog.work.showFull"));
-    load.type = "button";
-    load.onclick = async () => {
-      load.disabled = true;
-      load.textContent = t("timeline.tool.inputLoading");
-      try {
-        const full = await fetchToolInput({ ...ev.lazyInput, id: ev.id, sessionId: ev.sessionId, waiting: true });
-        if (!load.isConnected || !state.waitingCards.has(ev.id)) return;
-        input = full;
-        pre.firstChild.textContent = JSON.stringify(full, null, 2);
-        load.remove();
-        editApproval = approvalEditor({ ...ev, input: full }, card);
-        card.append(actions);
-      } catch {
-        load.disabled = false;
-        load.textContent = `${t("timeline.tool.inputFailed")} · ${t("timeline.tool.inputRetry")}`;
-      }
-    };
-    code.append(load);
-  }
-  card.append(actions);
+  const openDetail = ev.remote && !detailCardMode ? () => openWork(`t:${ev.remote.taskId}`) : undefined;
+  let online = ev.remote?.online !== false;
+  let input = ev.input;
+  let inputLoaded = false;
+  let inputLoading = false;
+  let inputFailed = false;
+  let status;
+  let settled;
 
-  // 押したらサーバーが受け取るまで「◯◯を送っています…」（ボタンは止め、カードは待っている形のまま）。
-  // 受け取ってから決着の一行に畳む。失敗したら押す前の形に戻し、左端の一行を理由に替えて押し直せるようにする
-  // （docs/design-system.md §4.5。自動で送り直さない。承認は判断なので、つながった後に利用者がもう一度押す）
-  const res = actions.querySelector(".res");
-  const buttons = [always, deny, allow];
-  const verb = (ok, forever) => (ok ? (forever ? t("chat.approval.always") : t("chat.approval.allow")) : t("chat.approval.deny"));
-  const settle = async (ok, forever = false) => {
-    if (card.dataset.sending) return;
-    card.dataset.sending = "1";
-    for (const b of buttons) b.disabled = true;
-    res.className = "res";
-    res.replaceChildren(el("span", null, t("chat.approval.sending", { action: verb(ok, forever) })));
-    const arc = setTimeout(() => res.prepend(runMark()), 150);
+  function draw() {
+    const original = ev.editableField ? input?.[ev.editableField] : undefined;
+    project({
+      title: ev.title, tool: ev.toolName, input, inputPreview: ev.inputPreview, browserSite: ev.browserSite,
+      canAlways, host: ev.remote?.hostName, device: ev.remoteOrigin?.deviceName, status, settled, openDetail,
+      offline: online ? undefined : t("chat.approval.relay.offline", { host: ev.remote.hostName }),
+      target: settled === undefined ? undefined : approvalTarget(input),
+      editableText: typeof original === 'string' && original.length <= 1_000_000 ? original : undefined,
+      inputLoaded, inputLoading, inputFailed, loadInput: ev.lazyInput && !ev.browserSite ? loadInput : undefined,
+      decide,
+    });
+  }
+
+  async function loadInput() {
+    if (inputLoading || inputLoaded || settled !== undefined) return;
+    inputLoading = true;
+    inputFailed = false;
+    draw();
     try {
-      // 拒否の理由はエージェントに返る。画面の言語ではなく会話の言語で返すよう、文ではなく印を送る（サーバーが会話の言語で訳す）
-      await historyActions.decide(ev.id, { allow: ok, always: forever, ...(ok ? editApproval() : {}) });
-    } catch (e) {
-      clearTimeout(arc);
-      delete card.dataset.sending;
-      // 先によそで片付いていた。失敗ではないので、押す前の形には戻さず畳む
-      if (alreadyResolved(e, ev.id)) return foldElsewhere(ev.id);
-      for (const b of buttons) b.disabled = false;
-      res.className = "res fail";
-      res.setAttribute("role", "alert");
-      res.replaceChildren(`✕ ${t("chat.approval.sendFailedInline", { action: verb(ok, forever), error: e.message })}`);
-      return;
+      const full = await fetchToolInput({ ...ev.lazyInput, id: ev.id, sessionId: ev.sessionId, waiting: true });
+      if (settled !== undefined || !m.isConnected || !state.waitingCards.has(ev.id)) return;
+      input = full;
+      inputLoaded = true;
+    } catch {
+      inputFailed = true;
+    } finally {
+      inputLoading = false;
+      if (settled === undefined && m.isConnected) draw();
     }
-    clearTimeout(arc);
-    // 待ち一覧の更新が回答の応答より先に届き、カードが畳まれていることがある。
-    if (card.classList.contains("done")) return;
+  }
+
+  function finish(line) {
+    status = undefined;
+    settled = line;
     m.classList.add("done");
     m.closest(".mw")?.classList.add("done");
-    card.classList.add("done");
-    for (const rest of head.querySelectorAll(".card-kind-rest")) rest.remove();
-    head.querySelector(".card-kind").textContent = t("chat.approval.done");
-    head.append(el("span", "res", `${ok ? (forever ? t("chat.approval.allowedAlways") : t("chat.approval.allowed")) : t("chat.approval.denied")} · ${hhmm(new Date())}`));
-    actions.remove();
-    // 決着後は一行に畳み、押せば承認したときの入力をその場で開ける（何を許可・拒否したかを後からたどれる）
-    if (!ev.browserSite) foldSettledCard(card, head, code, approvalTarget(input));
-    activity.afterPermission(ok ? t("activity.runningTool", { tool: ev.toolName }) : t("activity.continuing"));
-  };
-  allow.onclick = () => settle(true);
-  deny.onclick = () => settle(false);
-  always.onclick = () => settle(true, true);
+    draw();
+  }
+
+  async function decide(choice) {
+    if (!online || status?.sending || settled !== undefined) return;
+    const { allow, always } = choice;
+    const action = allow ? (always ? t("chat.approval.always") : t("chat.approval.allow")) : t("chat.approval.deny");
+    status = { sending: t("chat.approval.sending", { action }), startedAt: Date.now() };
+    draw();
+    try {
+      await historyActions.decide(ev.id, choice);
+    } catch (e) {
+      if (settled !== undefined || !m.isConnected) return;
+      status = undefined;
+      if (alreadyResolved(e, ev.id)) return foldElsewhere(ev.id);
+      status = { error: `✕ ${t("chat.approval.sendFailedInline", { action, error: e.message })}` };
+      draw();
+      return;
+    }
+    if (settled !== undefined || !m.isConnected) return;
+    const result = allow ? (always ? t("chat.approval.allowedAlways") : t("chat.approval.allowed")) : t("chat.approval.denied");
+    finish(`${result} · ${hhmm(new Date())}`);
+    activity.afterPermission(allow ? t("activity.runningTool", { tool: ev.toolName }) : t("activity.continuing"));
+  }
+
+  draw();
   placeCard(m, ev, into);
-  registerRelayCard(ev, { m, card, head, code, actions, res, buttons });
+  registerRelayCard(ev, {
+    m, isSending: () => Boolean(status?.sending), isDone: () => settled !== undefined,
+    setOnline(value) { online = value; if (settled === undefined) draw(); },
+    drawFold: finish,
+  });
   return m;
 }
 
 /** ホストの画面でしか答えられない承認の知らせ（答えるボタンは無い。「詳細を見る」は作業の窓のそのタスクの詳細を開く） */
 function hostOnlyCard(ev, into = null) {
   const m = el("div", "m card");
-  const card = el("div", "card");
-  m.append(card);
-  const head = el("div", "card-head");
-  head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), t("chat.approval.headingMark")));
-  head.append(el("span", "desc", ev.title ?? ""), el("span", "relay-host", t("chat.approval.relay.host", { host: ev.remote.hostName })));
-  // 「ホストで開く」は作業の窓の詳細の頭にあり、デスクトップ版の手元の窓にしか無い。ほかの端末では入口を書かない
-  const viaDesktop = window.plyDesktop?.openRemoteSession && !window.plyRemote;
-  card.append(head, el("p", "relay-note strong", viaDesktop ? t("chat.approval.relay.hostOnlyDesktop") : t("chat.approval.relay.hostOnly")));
-  const actions = el("div", "card-actions");
-  const res = el("span", "res");
-  actions.append(res);
-  card.append(actions);
+  const project = historyBodies.hostApproval(m);
+  const props = { title: ev.title ?? "", host: ev.remote.hostName, desktop: Boolean(window.plyDesktop?.openRemoteSession && !window.plyRemote),
+    openDetail: detailCardMode ? undefined : () => openWork(`t:${ev.remote.taskId}`) };
   placeCard(m, ev, into);
-  registerRelayCard(ev, { m, card, head, code: null, actions, res, buttons: [], hostOnly: true });
+  project(props);
+  let settled = false;
+  registerRelayCard(ev, { m, isDone: () => settled, drawFold: line => {
+    settled = true;
+    project({ ...props, settled: line });
+  } });
   return m;
 }
 
@@ -3118,34 +2811,16 @@ function applyWaitingCards(ev) {
 }
 
 function registerRelayCard(ev, parts) {
-  // removeOnFold・desc は、見出しの要約と本文が code の外にあるカード（コンピューターの操作の承認）が、畳むときに本文を外して要約を見出しへ移すため
-  const { m, card, head, code, actions, res, buttons, question = false, hostOnly = false, removeOnFold = [], desc = "", settled = null, doneKind = "", doneLine = null } = parts;
-  const blocking = ev.remote ? null : t("chat.approval.blocking");
-  if (ev.remote && !detailCardMode) {
-    // 詳細を見る（作業の窓のそのタスクの詳細。経過・同じカードで答えられる。どの端末の画面でも開ける）。詳細の中のカードには出さない
-    const view = el("button", "btn btn-quiet", t("chat.approval.relay.viewDetail"));
-    view.type = "button";
-    view.onclick = () => openWork(`t:${ev.remote.taskId}`);
-    actions.prepend(view);
-  }
-  const setOnline = parts.setOnline ?? ((online) => {
-    if (hostOnly || card.classList.contains("done") || card.dataset.sending) return;
-    for (const b of buttons) b.disabled = !online;
-    card.classList.toggle("relay-offline", !online);
-    res.className = online ? "res" : "res strong";
-    res.replaceChildren(online ? (blocking ?? "") : t("chat.approval.relay.offline", { host: ev.remote.hostName }));
-    if (!online) res.setAttribute("role", "status"); else res.removeAttribute("role");
-  });
+  const { m, question = false, settled, doneLine, setOnline, drawFold, isDone, isSending, onUpdate } = parts;
   const fold = ({ by, allow, peer, settled: settledEv }) => {
     const threadCard = m.closest('.th-perms .mw');
     if (threadCard) { threadCard.remove(); return; }
     // 誰がどこで答えたか分からない決着（つなぎ直しで消えた・タスクが止まった）は、カードごと下げる
     if (!by) { (m.closest('.mw') ?? m).remove(); activity.afterPermission(); return; }
-    if (card.classList.contains("done")) return;
+    if (isDone()) return;
     const what = question ? t("chat.approval.relay.answered") : allow ? t("chat.approval.allowed") : t("chat.approval.denied");
     // Chrome の操作待ちの中継は、ホストでつながった・断った・子が待つのをやめた、をカード自身の字で 1 行にする（◇ とその 1 行だけ）
     const own = doneLine && by !== "elsewhere" && by !== "handoff" ? doneLine({ by, allow, peer }) : null;
-    parts.onSettle?.();
     // この端末（の別の窓）で答えた決着は、ふつうの承認と同じ「許可した · 時刻」。ホストで先に答えられたら「ホスト名で…」、ホストの子のカードは「端末名で…」。
     // 別の場所（別の窓・子の会話の側・ターンの終わりや中断）で片付いたものは、どう答えたかを問わず「別の場所で処理されました · 時刻」
     const line = by === "handoff" && settled ? `${settled(settledEv)} · ${hhmm(new Date())}` : by === "elsewhere" ? `${t("chat.approval.elsewhere")} · ${hhmm(new Date())}`
@@ -3153,25 +2828,12 @@ function registerRelayCard(ev, parts) {
       : t("chat.approval.relay.answeredByDevice", { device: peer || ev.remoteOrigin?.deviceName || "", what, time: hhmm(new Date()) });
     m.classList.add("done");
     m.closest(".mw")?.classList.add("done");
-    card.classList.add("done");
-    for (const rest of head.querySelectorAll(".card-kind-rest")) rest.remove();
-    head.querySelector(".card-kind").textContent = own ? `${own} · ${hhmm(new Date())}` : question ? t("chat.ask.done") : doneKind || t("chat.approval.done");
-    if (own) {
-      head.querySelector(".desc")?.remove();
-      head.querySelector(".relay-host")?.remove();
-    } else {
-      if (desc) head.append(el("span", "desc", desc));
-      head.append(el("span", "res", line));
-    }
-    card.querySelector(".relay-note")?.remove();
-    for (const n of removeOnFold) n.remove();
-    actions.remove();
-    if (code && !ev.browserSite) foldSettledCard(card, head, code, approvalTarget(ev.input));
+    drawFold(own ? `${own} · ${hhmm(new Date())}` : line, Boolean(own));
     activity.afterPermission();
   };
   // 同じ承認のカードが依頼元の会話と詳細の両方に出ることがある。先に答えた方で決まり、残りは同じ決着で畳む（名簿は id ごとの集合）
-  openCards.add(ev.id, { el: m, sending: () => Boolean(card.dataset.sending), setOnline, fold, update: (patch) => parts.onUpdate?.(patch) });
-  if (ev.remote && ev.remote.online === false) setOnline(false);
+  openCards.add(ev.id, { el: m, sending: isSending ?? (() => false), setOnline, fold, update: onUpdate });
+  if (ev.remote?.online === false) setOnline?.(false);
 }
 
 /**
@@ -7470,6 +7132,8 @@ function createModalChildView(item, th) {
   view = createConversationView({
     sessionId: childId, role: 'child', log: $('workBody'), thread: th, frame: $('workBodyFrame'),
     hooks: {
+      historyBodies,
+      present: historyPresent,
       isRunning: () => view.childState.live,
       stopping: () => state.stopping.has(childId),
       behind: () => null,
@@ -7677,6 +7341,36 @@ async function taskThread(item) {
  * 発言者の語だけ「依頼」「追加の指示」にする。まだ子に渡っていない追加の指示は、差し込み待ち（sending）ならメインパネルの作業中の送信と同じ状態の行、
  * 待機（queued。途中送信できない子）なら末尾に時計の印、届かず終わったもの（dropped）は弱い字（ADR 0067。docs/design-system.md「バックグラウンド」）
  */
+function historyPresent(event, deferred, sessionId) {
+  switch (event?.kind) {
+    case 'git':
+    case 'chromeHandover':
+    case 'chromeProfile':
+    case 'chromeDownload':
+      return historyBodies.timeline(event, deferred);
+    case 'chromeClosed':
+      return historyBodies.timeline(event, deferred, {
+        agent: labelOf(state.sessions.find(s => s.id === sessionId)?.backend ?? activeBackendId()),
+        screenshotUrl: closedChromeShot(event.path, sessionId),
+      });
+    case 'settingsChange': {
+      const change = event.settingsChange ?? {};
+      const agent = change.changes?.find(item => item?.field === 'backend');
+      return historyBodies.timeline(event, deferred, {
+        makeLogo: id => backendLogo(id, ''),
+        presentation: { parts: settingsTraceParts(change), handoff: agent ? settingsTraceHandoff(agent) : undefined },
+      });
+    }
+    case 'worktree':
+      return historyBodies.timeline(event, deferred, {
+        worktreeMode: event.worktree ? worktreeLineMode(event.worktree) : 'here',
+        changeWorktree: (action, note) => action === 'back' ? backFromWorktree(note.origin) : startWorktree(),
+      });
+    default:
+      return historyBodies.present(event ?? {}, deferred);
+  }
+}
+
 function readonlyThread(messages, { presents = [], backend, prompt = null, live = false, item, instructions = [], sessionId = null, hostOffline = null, omitted = null, base = 0 } = {}) {
   // 指示の行はツール呼び出しのまとまりを作る前に差し込む（まとまりの途中の受付位置にも置けるように）
   messages = mergeToolTurns(injectTaskInstructions(instructions, messages));
@@ -7743,7 +7437,7 @@ function readonlyThread(messages, { presents = [], backend, prompt = null, live 
     // worktree の印の行は、押して開く先（今の会話の右パネル）が読んでいる子の会話ではないので、読むだけの筋には出さない
     // （古い保存分の kind: 'git' は buildItems が既に省く。ADR 0354）
     if (it.kind === 'present' && (it.p.kind === 'git' || it.p.kind === 'worktree')) continue;
-    if (it.kind === 'present') { last = put(renderPresent(savedEvent(it.p)), `p:${it.pi}`); continue; }
+    if (it.kind === 'present') { last = put(historyPresent(savedEvent(it.p), true, sessionId), `p:${it.pi}`); continue; }
     if (it.m?.role === 'instruction') {
       last = pendingNode(it.m.instruction);
       th.append(last);
@@ -7769,6 +7463,7 @@ function readonlyThread(messages, { presents = [], backend, prompt = null, live 
     act.prepend(tip);
   }
   if (th.childElementCount === 1) th.append(el('div', 'work-head', t('dialog.work.noMessages')));
+  historyBodies.commit();
   return th;
 }
 
@@ -11494,6 +11189,7 @@ const workControls = createWorkControls({
 });
 workComposer = createWorkComposer({
   slot: $('workComposerSlot'),
+  mountContextMeterMenu,
   cmd: (command, args) => cmd(command, args),
   drafts: { get: (id) => state.drafts.get(id), set: persistDraft },
   attachHost: { cmd: (command, args) => cmd(command, args), whenOnline: (err) => whenOnline(err), openImage: (src, name, path) => openLightbox(src, name, path),
@@ -11704,13 +11400,11 @@ function openAutoCompactionSettings() { closeMeterPop(); onboarding.open('autoCo
 $('contextMeter').onclick = () => {
   const pop = $('contextMeterPop');
   if (!pop.hidden) return closeMeterPop(true);
+  paintContextStripNow();
   pop.hidden = false;
   $('contextMeter').setAttribute('aria-expanded', 'true');
-  $('meterCompact').disabled = !canCompactHere() || state.compactionPhase?.phase === 'start';
   pop.querySelector('button:not(:disabled)')?.focus();
 };
-$('meterCompact').onclick = requestCompaction;
-$('meterSettings').onclick = openAutoCompactionSettings;
 dismissPopup({ isOpen: () => !$('contextMeterPop').hidden, surfaces: () => [$('contextMeterPop')],
   opener: () => $('contextMeter'), close: () => closeMeterPop(true) });
 document.addEventListener('keydown', event => {

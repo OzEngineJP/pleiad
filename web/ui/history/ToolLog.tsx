@@ -1,5 +1,5 @@
 import { useCallback, type ReactNode } from 'react';
-import { codeBlock, mountRenderedMarkdown } from '../../render.mjs';
+import { codeBlock, mountRenderedMarkdown, whereHtml } from '../../render.mjs';
 import { Tabs } from '../components/Tabs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
@@ -40,18 +40,90 @@ export function ToolDiff({ before, after }: { before: string; after: string }) {
   return <div className="tc-diff">{side(del, 'tc-del', '−')}{side(add, 'tc-add', '+')}</div>;
 }
 
-export function ToolInputJson({ input, result }: { input: unknown; result?: ReactNode }) {
-  const html = codeBlock(JSON.stringify(input ?? {}, null, 2), 'json');
+export function ToolCode({ text, language = '', className }: { text: string; language?: string; className?: string }) {
+  const html = codeBlock(text, language);
   const mount = useCallback((node: HTMLDivElement | null) => {
     if (node) mountRenderedMarkdown(node, html);
   }, [html]);
+  return <div className={className} ref={mount} />;
+}
+
+export function ToolInputJson({ input, result }: { input: unknown; result?: ReactNode }) {
   return <details className="tc-fold tc-json">
     <summary>{t('timeline.tool.rawJson')}</summary>
     <div className="tc-json-body">
       <div className="tc-section-label">{t('timeline.tool.input')}</div>
-      <div className="tc-input" ref={mount} />{result}
+      <ToolCode className="tc-input" text={JSON.stringify(input ?? {}, null, 2)} language="json" />{result}
     </div>
   </details>;
+}
+
+export function ToolResultContents({ text, partial }: { text: string; partial: boolean }) {
+  return <><div className="tc-section-label">{t(partial ? 'timeline.result.outputPartial' : 'timeline.result.output')}</div>
+    <ToolCode className="tc-output" text={text || t('timeline.result.empty')} /></>;
+}
+
+export function ToolLoadNote({ failed, retry }: { failed: boolean; retry: () => void }) {
+  return failed ? <><span>{t('timeline.tool.inputFailed')}</span>
+    <Button className="btn btn-quiet" onClick={retry}>{t('timeline.tool.inputRetry')}</Button></>
+    : t('timeline.tool.inputLoading');
+}
+
+export type ToolInputDetail =
+  | { kind: 'diff'; changes: [string, string][]; folded?: boolean }
+  | { kind: 'prompt'; text: string }
+  | { kind: 'command'; text: string; lines: number }
+  | { kind: 'todos'; items: { status?: string; content?: string }[] };
+
+export function ToolInputDetails({ detail }: { detail: ToolInputDetail }) {
+  switch (detail.kind) {
+    case 'diff':
+      return detail.changes.map(([before, after], index) => {
+        const content = <ToolDiff key={index} before={before} after={after} />;
+        if (!detail.folded) return content;
+        const { del, add } = diffLines(before, after);
+        return <details key={index} className="tc-fold"><summary>{index + 1}. {t('timeline.tool.diff', {
+          del: fmt.number(del.length), add: fmt.number(add.length),
+        })}</summary><div className="tc-fold-body">{content}</div></details>;
+      });
+    case 'prompt':
+      return <details className="tc-fold"><summary>{t('timeline.tool.prompt')}</summary>
+        <ToolCode className="tc-fold-body" language="md" text={clip(detail.text, 8000)} />
+      </details>;
+    case 'command':
+      return <div className="tc-sec">
+        <div className="tc-section-label">{t('timeline.tool.fullCommand', { count: detail.lines, n: fmt.number(detail.lines) })}</div>
+        <ToolCode className="tc-sec-body" language="bash" text={clip(detail.text, 8000)} />
+      </div>;
+    case 'todos': {
+      const marks = new Map([['completed', '✓'], ['in_progress', '▸'], ['pending', '・']]);
+      return <details className="tc-fold"><summary>{t('timeline.tool.todoItems', { n: fmt.number(detail.items.length) })}</summary>
+        <div className="tc-fold-body"><div className="tc-todo">{detail.items.slice(0, 50).map((item, index) => {
+          const status = item?.status ?? '';
+          return <div key={index} className={`tc-todo-item tc-todo-${marks.has(status) ? status : 'other'}`}>
+            <span className="tc-todo-mark">{marks.get(status) ?? '・'}</span><span>{String(item?.content ?? '')}</span>
+          </div>;
+        })}</div></div>
+      </details>;
+    }
+  }
+}
+
+export function ToolResultFiles({ files }: { files: { full: string; short: string; path?: string; line?: number }[] }) {
+  const more = files.length - 40;
+  return <>
+    {files.slice(0, 40).map((file, index) => <li key={index}>{file.path
+      ? <a className="tc-main tc-code file-link tc-file" href={`/local-file?path=${encodeURIComponent(file.path)}`}
+        data-file-path={file.path} data-file-line={file.line || undefined} title={file.full}>{file.short}</a>
+      : <code className="tc-code tc-main" title={file.full}>{file.short || t('timeline.tool.noPath')}</code>}</li>)}
+    {more > 0 && <li className="tc-diff-more">{t('timeline.tool.diffMore', { count: more, n: fmt.number(more) })}</li>}
+  </>;
+}
+
+export function ToolResultImage({ src, caption, path }: { src: string; caption?: string; path?: string }) {
+  const html = path ? whereHtml(path) : '';
+  return <><img src={src} alt={caption || t('timeline.result.generatedImage')} loading="lazy" data-file-path={path} />
+    {path && <div ref={node => { if (node) mountRenderedMarkdown(node, html); }} />}</>;
 }
 
 export function ToolLog({ id, tool, compact, computer, open, toggle, headline, summary, output, input,

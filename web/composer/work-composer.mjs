@@ -128,6 +128,15 @@ export function createWorkComposer(h) {
 
   // ---- 入力欄の上の帯: 文脈のメーター（メインと同じメニュー）・圧縮の状態・使用量のチップ
   let contextParts = null;   // { nodes, label, canCompact, compacting, why, text, actions }
+  const paintMeter = h.mountContextMeterMenu(els.contextMeterPop);
+  const syncMeter = () => {
+    const disabled = !contextParts?.canCompact || Boolean(contextParts?.compacting);
+    paintMeter({
+      prefix: PREFIX, disabled, reason: disabled ? contextParts?.why : undefined,
+      compact: () => { closeMeter(); if (childId) h.compact(childId); },
+      settings: () => { closeMeter(); h.compactionSettings(); },
+    });
+  };
   const closeMeter = (focus = false) => {
     els.contextMeterPop.hidden = true;
     els.contextMeter.setAttribute('aria-expanded', 'false');
@@ -137,13 +146,9 @@ export function createWorkComposer(h) {
     if (!els.contextMeterPop.hidden) return closeMeter(true);
     els.contextMeterPop.hidden = false;
     els.contextMeter.setAttribute('aria-expanded', 'true');
-    const cannot = !contextParts?.canCompact || contextParts.compacting;
-    els.meterCompact.disabled = cannot;
-    els.meterCompact.title = cannot && contextParts?.why ? contextParts.why : '';
+    syncMeter();
     els.contextMeterPop.querySelector('button:not(:disabled)')?.focus();
   };
-  els.meterCompact.onclick = () => { closeMeter(); if (childId) h.compact(childId); };
-  els.meterSettings.onclick = () => { closeMeter(); h.compactionSettings(); };
   const outsideMeter = (e) => { if (!els.contextMeterPop.hidden && !e.target.closest?.('.context-meter-wrap')) closeMeter(); };
   document.addEventListener('pointerdown', outsideMeter);
   document.addEventListener('focusin', outsideMeter);
@@ -165,6 +170,7 @@ export function createWorkComposer(h) {
     if (meter) {
       els.contextMeter.replaceChildren(...parts.nodes);
       els.contextMeter.setAttribute('aria-label', parts.label);
+      if (!els.contextMeterPop.hidden) syncMeter();
     } else closeMeter();
     for (const node of [...els.contextStripStatus.children]) if (node !== els.contextStripText) node.remove();
     els.contextStrip.dataset.phase = parts?.phase ?? '';

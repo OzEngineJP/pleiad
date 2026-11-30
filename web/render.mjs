@@ -445,7 +445,7 @@ function drawShell(card, head, inp, name) {
   if (inp.description) notes.push(String(inp.description));
   if (notes.length) head.append(noteSpan(notes.join(" · ")));
 
-  if (folded) (card.tcInputPane ?? card).append(section(t("timeline.tool.fullCommand", { count: lineCount(cmd), n: fmtN(lineCount(cmd)) }), codeBlock(clip(cmd, 8000), "bash")));
+  if (folded && card) (card.tcInputPane ?? card).append(section(t("timeline.tool.fullCommand", { count: lineCount(cmd), n: fmtN(lineCount(cmd)) }), codeBlock(clip(cmd, 8000), "bash")));
 }
 
 function drawRead(card, head, inp) {
@@ -463,7 +463,7 @@ function drawRead(card, head, inp) {
 function drawWrite(card, head, inp) {
   head.append(pathSpan(inp.file_path));
   const body = String(inp.content ?? inp.CodeContent ?? "");
-  if (body) card.append(diffBox("", body).box);
+  if (body && card) card.append(diffBox("", body).box);
 }
 
 function drawEdit(card, head, inp) {
@@ -473,13 +473,14 @@ function drawEdit(card, head, inp) {
   const a = String(inp.old_string ?? inp.TargetContent ?? "");
   const b = String(inp.new_string ?? inp.ReplacementContent ?? "");
   if (inp.replace_all) head.append(noteSpan(t("timeline.tool.replaceAll")));
-  if (a || b) card.append(diffBox(a, b).box);
+  if (card && (a || b)) card.append(diffBox(a, b).box);
 }
 
 function drawMultiEdit(card, head, inp) {
   head.append(pathSpan(inp.file_path));
   const edits = Array.isArray(inp.edits) ? inp.edits : [];
   head.append(noteSpan(t("timeline.tool.edits", { count: edits.length, n: fmtN(edits.length) })));
+  if (!card) return;
   for (const [i, e] of edits.filter(e => e?.old_string || e?.new_string).slice(0, 10).entries()) {
     const d = diffFold(e?.old_string, e?.new_string);
     d.firstChild.textContent = `${i + 1}. ${d.firstChild.textContent}`;
@@ -517,7 +518,7 @@ function drawTask(card, head, inp) {
     if (inp[k]) bits.push(String(inp[k]));
   }
   if (bits.length) head.append(noteSpan(bits.join(" · ")));
-  if (inp.prompt) (card.tcInputPane ?? card).append(foldCode(t("timeline.tool.prompt"), String(inp.prompt), "md"));
+  if (inp.prompt && card) (card.tcInputPane ?? card).append(foldCode(t("timeline.tool.prompt"), String(inp.prompt), "md"));
 }
 
 function drawWebFetch(card, head, inp) {
@@ -556,7 +557,7 @@ function drawTodo(card, head, inp) {
   head.append(textMain(cur ? String(cur.activeForm || cur.content || "") : t("timeline.tool.todoCount", { count: todos.length, n: fmtN(todos.length) })));
   head.append(noteSpan(t("timeline.tool.todoDone", { done: fmtN(done), total: fmtN(todos.length) })));
 
-  if (!todos.length) return;
+  if (!todos.length || !card) return;
   const d = fold(t("timeline.tool.todoItems", { n: fmtN(todos.length) }));
   const list = el("div", "tc-todo");
   for (const t of todos.slice(0, 50)) {
@@ -643,6 +644,32 @@ const TOOL_LABEL = {
 function drawFillSecret(card, head, inp) {
   head.append(textMain(inp.field === "username" ? t("timeline.tool.fillSecret.username") : t("timeline.tool.fillSecret.password")));
   if (inp.selector) head.append(noteSpan(clip(String(inp.selector), 40), String(inp.selector)));
+}
+
+function toolInputDetail(draw, input) {
+  if (draw === drawShell) {
+    const text = String(input.command ?? "");
+    const lines = lineCount(text);
+    return text.includes("\n") || text.length > 160 ? { kind: "command", text, lines } : null;
+  }
+  if (draw === drawWrite) {
+    const content = String(input.content ?? input.CodeContent ?? "");
+    return content ? { kind: "diff", changes: [["", content]] } : null;
+  }
+  if (draw === drawEdit) {
+    const before = String(input.old_string ?? input.TargetContent ?? "");
+    const after = String(input.new_string ?? input.ReplacementContent ?? "");
+    return before || after ? { kind: "diff", changes: [[before, after]] } : null;
+  }
+  if (draw === drawMultiEdit) {
+    const changes = (Array.isArray(input.edits) ? input.edits : [])
+      .filter(edit => edit?.old_string || edit?.new_string).slice(0, 10)
+      .map(edit => [edit.old_string, edit.new_string]);
+    return changes.length ? { kind: "diff", changes, folded: true } : null;
+  }
+  if (draw === drawTask && input.prompt) return { kind: "prompt", text: String(input.prompt) };
+  if (draw === drawTodo && Array.isArray(input.todos) && input.todos.length) return { kind: "todos", items: input.todos };
+  return null;
 }
 
 const TOOL_DRAW = {
@@ -806,26 +833,27 @@ const wireTabs = (tabs, buttons, panes, onPick) => {
 };
 
 /** 「入力」タブの中身: キーと値の格子 ＋ 生の入力 JSON の折りたたみ（結果の生テキスト/JSON もこの中に追記する） */
-function rawJsonFold(inp) {
+function rawJsonFold(inp, projectCode, deferred) {
   const json = el("details", "tc-fold tc-json");
   json.append(el("summary", null, t("timeline.tool.rawJson")));
   const jsonBody = el("div", "tc-json-body");
   jsonBody.append(el("div", "tc-section-label", t("timeline.tool.input")));
   const inputBody = el("div", "tc-input");
-  inputBody.innerHTML = codeBlock(JSON.stringify(inp, null, 2), "json");
+  if (projectCode) projectCode(inputBody, inp, deferred);
+  else inputBody.innerHTML = codeBlock(JSON.stringify(inp, null, 2), "json");
   jsonBody.append(inputBody);
   json.append(jsonBody);
   return json;
 }
 
-function fillInputPane(pane, inp, raw, projectInput, deferred) {
+function fillInputPane(pane, inp, raw, { projectInput, projectCode }, deferred) {
   const box = el("div", "tc-inp");
   // 委譲は client.mjs が依頼と内訳を描く（キーと値の格子にしない。drawMcp と同じ判断）
   if (!isDelegateToolName(raw)) {
     const kv = projectInput ? projectInput(inp, deferred) : kvGrid(inp);
     if (kv) box.append(kv);
   }
-  box.append(rawJsonFold(inp));
+  box.append(rawJsonFold(inp, projectCode, deferred));
   pane.append(box);
 }
 
@@ -952,6 +980,7 @@ export function renderToolCall(name, input, opts) {
   const o = opts ?? {};
 
   const card = el("div", "tc");
+  card.projectTool = o.projectTool;
   card.dataset.tool = raw; // dataset は属性値。中身は解釈されない
   if (o.id != null) card.dataset.id = String(o.id);
   if (o.compact) card.classList.add("tc-compact");
@@ -1018,27 +1047,38 @@ export function renderToolCall(name, input, opts) {
       // 「入力」の面: キーと値の格子 ＋ 生の入力 JSON の折りたたみ（コンピューター操作は題を除く）
       const kvInp = draw === drawComputer
         ? Object.fromEntries(Object.entries(dInp).filter(([k]) => k !== "title")) : dInp;
-      fillInputPane(paneInput, kvInp, raw, o.projectInput, deferred);
+      fillInputPane(paneInput, kvInp, raw, { projectInput: o.projectTool?.toolInput, projectCode: o.projectTool?.toolCode }, deferred);
     } else {
       body.append(paneMain);
     }
 
-    draw(paneMain, target, dInp, raw);
+    const detail = o.projectTool && toolInputDetail(draw, dInp);
+    if (o.projectTool) {
+      draw(null, target, dInp, raw);
+      if (detail) {
+        const holder = el("div");
+        holder.style.display = "contents";
+        const pane = detail.kind === "prompt" || detail.kind === "command" ? paneMain.tcInputPane ?? paneMain : paneMain;
+        pane.append(holder);
+        o.projectTool.toolDetails(holder, detail, deferred);
+      }
+    } else draw(paneMain, target, dInp, raw);
     // 1 面だけのツール（TODO）はタブを出さず、描いた中身の後ろに生の JSON の小さな折りたたみを残す
-    if (!face.tab) paneMain.append(rawJsonFold(dInp));
+    if (!face.tab) paneMain.append(rawJsonFold(dInp, o.projectTool?.toolCode, deferred));
     // 主面が空なら「入力」を既定にする（差分・一覧が主面に入ったツールは主タブが既定）
-    card.toolHasInputContent = Boolean(paneMain.querySelector(".tc-diff, .tc-todo, .tc-batch"));
+    card.toolHasInputContent = o.projectTool ? detail?.kind === "diff" || detail?.kind === "todos"
+      : Boolean(paneMain.querySelector(".tc-diff, .tc-todo, .tc-batch"));
     selectPane(card, card.toolHasInputContent ? "main" : "input");
 
     card.toolChange = toolChange(raw, dInp);
     if (draw === drawShell) {
       card.shellCommand = String(dInp.command ?? "");
       card.shellPrompt = raw === "PowerShell" ? "PS> " : "$ ";
-      if (o.projectTerminal) {
+      if (o.projectTool) {
         const terminal = terminalView();
         terminal.classList.add("tc-res-view");
         paneMain.append(terminal);
-        card.paintTerminal = o.projectTerminal(terminal, deferred);
+        card.paintTerminal = o.projectTool.terminal(terminal, deferred);
         card.paintTerminal({ command: card.shellCommand, prompt: card.shellPrompt, running: true });
       } else paneMain.append(termView(card.shellCommand, card.shellPrompt, "", null, true));
     }
@@ -1056,9 +1096,12 @@ export function renderToolCall(name, input, opts) {
       state = "loading";
       body.querySelector(":scope > .tc-lazy-note")?.remove();   // 前に失敗した印が残っていれば外す
       card.classList.add("tc-lazy-loading");
-      const note = el("div", "tc-lazy-note", t("timeline.tool.inputLoading"));
+      const note = el("div", "tc-lazy-note", o.projectTool ? null : t("timeline.tool.inputLoading"));
       note.setAttribute("role", "status");
       body.prepend(note);
+      const paintNote = o.projectTool?.toolLoad(note);
+      const retry = () => { note.remove(); fillLazy(); };
+      paintNote?.({ failed: false, retry });
       fetchToolInput(lazy).then((full) => {
         // 描き直す前に、いま開いている面を覚える（取っている間に人が切り替えたかもしれない）
         const onInput = Boolean(body.querySelector(".tc-pane-input.on"));
@@ -1073,11 +1116,14 @@ export function renderToolCall(name, input, opts) {
       }).catch(() => {
         state = "idle";
         card.classList.remove("tc-lazy-loading");
-        const retry = el("button", "btn btn-quiet", t("timeline.tool.inputRetry"));
-        retry.type = "button";
-        retry.onclick = (e) => { e.preventDefault(); e.stopPropagation(); note.remove(); fillLazy(); };
-        note.replaceChildren(el("span", null, t("timeline.tool.inputFailed")), retry);
         note.setAttribute("role", "alert");
+        if (paintNote) paintNote({ failed: true, retry });
+        else {
+          const button = el("button", "btn btn-quiet", t("timeline.tool.inputRetry"));
+          button.type = "button";
+          button.onclick = retry;
+          note.replaceChildren(el("span", null, t("timeline.tool.inputFailed")), button);
+        }
       });
     };
     details.addEventListener("toggle", () => { if (details.open) fillLazy(); });
@@ -1129,10 +1175,17 @@ function termView(command, prompt, body, exitCode, running = false) {
 }
 
 /** 検索・探すの結果: 全部がファイルのパスなら、ファイルリンクの一覧。そうでなければ null */
-function fileList(text) {
+function fileList(text, project, deferred) {
   const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !/^(Found \d+|No (matches|files) found|\(?[Tt]runcated)/.test(l));
   if (!lines.length || lines.some((l) => !looksLikePath(l))) return null;
   const list = el("ul", "tc-res-view tc-files");
+  if (project) {
+    project(list, lines.map(full => {
+      const ref = !/[<>"|*?]/.test(full) ? fileReference(full) : null;
+      return { full, short: shortPath(full, 4), path: ref?.path, line: ref?.line };
+    }), deferred);
+    return list;
+  }
   for (const l of lines.slice(0, 40)) {
     const li = el("li");
     li.append(pathSpan(l, 4));
@@ -1181,7 +1234,7 @@ function decorateComputerRow(node, head, resEl, info, result) {
  * @param {{text?:string, isError?:boolean, truncated?:boolean}|string|null} result
  * @returns {HTMLElement} node
  */
-export function applyToolResult(node, result) {
+export function applyToolResult(node, result, deferred = false) {
   if (!node || typeof node.querySelector !== "function") return node;
 
   // 入力の全文を取り直して開いた中身を描き直すとき（renderToolCall の fillLazy）に、積み直せるよう結果を覚える
@@ -1271,14 +1324,17 @@ export function applyToolResult(node, result) {
     ? paintToolTerminal(node, terminal, { command: node.shellCommand, prompt: node.shellPrompt, output: clip(body, 20000), exitCode })
     : termView(node.shellCommand, node.shellPrompt, body, exitCode))
     : !body.trim() ? null
-    : (draw === drawGlob || draw === drawGrep) ? fileList(body) : null;
+    : (draw === drawGlob || draw === drawGrep) ? fileList(body, node.projectTool?.toolFiles, deferred) : null;
   if (view && mainPane && view.parentNode !== mainPane) mainPane.append(view);
 
   const output = el("div", "tc-out");
-  output.append(el("div", "tc-section-label", (cut ? t("timeline.result.outputPartial") : t("timeline.result.output"))));
-  const code = el("div", "tc-output");
-  code.innerHTML = codeBlock(body || t("timeline.result.empty"), "");
-  output.append(code);
+  if (node.projectTool) node.projectTool.toolResult(output, body, cut, deferred);
+  else {
+    output.append(el("div", "tc-section-label", cut ? t("timeline.result.outputPartial") : t("timeline.result.output")));
+    const code = el("div", "tc-output");
+    code.innerHTML = codeBlock(body || t("timeline.result.empty"), "");
+    output.append(code);
+  }
   // 処理済みの見せ方があるツール（端末面・ファイル一覧）と ply_delegate（内訳の描きは client.mjs）は、
   // 生の出力を「入力」の面の折りたたみの奥へ。それ以外は主タブの面にそのまま（読む = 内容、委譲 = 結果のレポート）
   const raw = node.querySelector(".tc-json-body");
@@ -1295,13 +1351,18 @@ export function applyToolResult(node, result) {
     const src = presentImg(img.url ?? img.dataUri ?? "");
     if (!src) continue;
     const preview = el("div", "tc-preview");
+    const file = img.path ? fileReference(String(img.path)) : src.startsWith("/local-file?") ? fileReference(src) : null;
+    if (node.projectTool) {
+      node.append(preview);
+      node.projectTool.toolImage(preview, { src, caption: img.caption, path: file?.path }, deferred);
+      continue;
+    }
     const picture = document.createElement("img");
     picture.setAttribute("src", src);
     picture.setAttribute("alt", img.caption || t("timeline.result.generatedImage"));
     picture.setAttribute("loading", "lazy");
     preview.append(picture);
     // 保存先が分かる画像（Codex の savedPath、/local-file の URL）はパスを持たせ、所在の一行を添える
-    const file = img.path ? fileReference(String(img.path)) : src.startsWith("/local-file?") ? fileReference(src) : null;
     if (file) {
       picture.dataset.filePath = file.path;
       const where = el("div");

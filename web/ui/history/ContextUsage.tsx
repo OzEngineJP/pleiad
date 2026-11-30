@@ -1,4 +1,5 @@
 import { contextMetrics } from '../../conversation-usage.mjs';
+import { Fragment, type MouseEvent } from 'react';
 import { fmt } from '../../i18n.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
@@ -66,6 +67,22 @@ export function ContextStripMeter({ amounts, narrow, scheduled, time }: {
   </>;
 }
 
+export function ContextMeterMenu({ amounts, narrow, scheduled, time, disabled, compact, settings, cancel, prefix, reason }: {
+  amounts?: { rate: number; used: string; window: string } | null;
+  narrow?: boolean; scheduled?: boolean; time?: string; disabled: boolean; prefix?: string; reason?: string;
+  compact: () => void; settings: () => void; cancel?: () => void;
+}) {
+  const heading = [amounts && t('compaction.menuTokens', amounts), scheduled && t('compaction.scheduled', { time })]
+    .filter(Boolean).join(' · ');
+  return <>
+    {narrow && <div className="head wrap" role="presentation" hidden={!heading}>{heading}</div>}
+    {narrow && scheduled && <Button className="li meter-cancel" role="menuitem" onClick={cancel}>
+      {t('compaction.cancelAt', { time })}</Button>}
+    <Button className="li" role="menuitem" id={prefix ? prefix + 'MeterCompact' : 'meterCompact'} disabled={disabled} title={reason} onClick={compact}>{t('compaction.compactNow')}</Button>
+    <Button className="li" role="menuitem" id={prefix ? prefix + 'MeterSettings' : 'meterSettings'} onClick={settings}>{t('compaction.settings')}</Button>
+  </>;
+}
+
 export function CompactionBoundary(props: Parameters<typeof CompactionBoundaryContents>[0]) {
   return <div className="m compaction-boundary"><CompactionBoundaryContents {...props} /></div>;
 }
@@ -88,6 +105,54 @@ export function CompactionBoundaryContents({ entry, retry, open }: {
     {failed && entry.reason && <small>{entry.reason}</small>}
     {!failed && entry.summary && <details open={open}><summary>{t('compaction.showSummary')}</summary>
       <div className="summary-body">{entry.summary}</div>
+    </details>}
+  </>;
+}
+
+interface RebuildEntry {
+  phase?: string;
+  kind?: string;
+  beforeTokens?: number;
+  afterTokens?: number;
+  reason?: string;
+  ref?: string;
+  stats?: {
+    users?: number; files?: string[]; fileCount?: number; commands?: string[]; commandCount?: number;
+    urls?: number; reports?: number; presents?: number; turns?: number;
+  };
+}
+
+export function RebuildBoundaryContents({ entry, open }: { entry: RebuildEntry; open: (anchor: HTMLButtonElement) => void }) {
+  const failed = entry.phase === 'failed';
+  const tokens = (value: number) => `${Math.round(value / 1000)}k`;
+  const after = entry.phase === 'complete' && Number.isFinite(entry.afterTokens) ? tokens(entry.afterTokens!) : null;
+  const before = Number.isFinite(entry.beforeTokens) ? tokens(entry.beforeTokens!) : null;
+  const stats = entry.stats ?? {};
+  const list = (items: string[] = [], count?: number) => count
+    ? `${count} · ${items.join(t('contextRebuild.itemJoin'))}${count > items.length ? t('contextRebuild.more', { count: count - items.length }) : ''}`
+    : '';
+  const rows = [
+    [t('contextRebuild.rows.users'), stats.users],
+    [t('contextRebuild.rows.files'), list(stats.files, stats.fileCount)],
+    [t('contextRebuild.rows.commands'), list(stats.commands, stats.commandCount)],
+    [t('contextRebuild.rows.urls'), stats.urls],
+    [t('contextRebuild.rows.reports'), stats.reports],
+    [t('contextRebuild.rows.presents'), stats.presents],
+    [t('contextRebuild.rows.turns'), stats.turns],
+  ] as const;
+  const visible = rows.filter(([, value]) => Boolean(value));
+  return <>
+    <div className="boundary-line">
+      <strong>{failed ? t('contextRebuild.failed') : entry.kind === 'recover' ? t('contextRebuild.recovered') : t('contextRebuild.done')}</strong>
+      {after && <span className="boundary-tokens">{before ? t('compaction.tokenChange', { before, after })
+        : t('contextRebuild.tokens', { tokens: after })}</span>}
+    </div>
+    {failed ? entry.reason && <small>{entry.reason}</small> : (visible.length > 0 || entry.ref) && <details>
+      <summary>{t('contextRebuild.show')}</summary>
+      <dl className="boundary-rows">{visible.map(([label, value]) =>
+        <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>
+      {entry.ref && <Button className="rebuild-open" onClick={(event: MouseEvent<HTMLButtonElement>) => open(event.currentTarget)}>
+        {t('contextRebuild.openFull')}</Button>}
     </details>}
   </>;
 }

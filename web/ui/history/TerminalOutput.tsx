@@ -56,15 +56,23 @@ interface CommandMessage extends TerminalProps {
 
 type Stream = 'stdout' | 'stderr';
 type StreamToggle = (stream: Stream, open: boolean) => void;
+type StreamPositions = Partial<Record<Stream, number | null>>;
 
-function CommandFold({ label, first, output, stream, open, toggle }: {
-  label: string; first?: string; output: string; stream?: Stream; open?: boolean; toggle?: StreamToggle;
+function CommandFold({ label, first, output, stream, open, toggle, positions }: {
+  label: string; first?: string; output: string; stream?: Stream; open?: boolean; toggle?: StreamToggle; positions?: StreamPositions;
 }) {
+  const box = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    const pre = box.current;
+    if (pre && stream && positions && open) pre.scrollTop = positions[stream] ?? pre.scrollHeight;
+  }, [open, output, positions, stream]);
   return <details className="tc-fold cmd-fold" data-stream={stream} open={open} onToggle={event => {
     if (stream && event.currentTarget.open !== open) toggle?.(stream, event.currentTarget.open);
   }}>
     <summary><span>{label}</span>{first !== undefined && <span className="first">{first}</span>}</summary>
-    <div className="tc-fold-body"><pre className={stream ? 'cmd-out wide' : 'cmd-out'}>{output}</pre></div>
+    <div className="tc-fold-body"><pre ref={box} className={stream ? 'cmd-out wide' : 'cmd-out'} onScroll={({ currentTarget: pre }) => {
+      if (stream && positions && open) positions[stream] = pre.scrollTop + pre.clientHeight < pre.scrollHeight - 4 ? pre.scrollTop : null;
+    }}>{output}</pre></div>
   </details>;
 }
 
@@ -79,8 +87,8 @@ function resultText(message: CommandMessage) {
   return tail[0];
 }
 
-export function CommandOutput({ message, stop, now = Date.now(), toggleStream }: {
-  message: CommandMessage; stop?: () => void; now?: number; toggleStream?: StreamToggle;
+export function CommandOutput({ message, stop, now = Date.now(), toggleStream, positions }: {
+  message: CommandMessage; stop?: () => void; now?: number; toggleStream?: StreamToggle; positions?: StreamPositions;
 }) {
   const { command, running, stdout, stderr } = message;
   const shell = message.kind === 'shell';
@@ -99,9 +107,9 @@ export function CommandOutput({ message, stop, now = Date.now(), toggleStream }:
     </div>
     {!shell && message.output && <CommandFold label={t('chat.system.output')} output={message.output} />}
     {shell && stdout && <CommandFold label={t('chat.system.outputLines', { count: stdout.replace(/\n$/, '').split('\n').length })}
-      output={stdout} stream="stdout" open={open('stdout')} toggle={toggleStream} />}
+      output={stdout} stream="stdout" open={open('stdout')} toggle={toggleStream} positions={positions} />}
     {shell && stderr && <CommandFold label={t('chat.system.errorOutput') + ' · '}
-      first={stderr.split('\n').find(line => line.trim())?.trim() ?? ''} output={stderr} stream="stderr" open={open('stderr')} toggle={toggleStream} />}
+      first={stderr.split('\n').find(line => line.trim())?.trim() ?? ''} output={stderr} stream="stderr" open={open('stderr')} toggle={toggleStream} positions={positions} />}
     {shell && message.truncated && <div className="cmd-note">{t('chat.shell.truncated')}</div>}
     {shell && message.error && <div className="cmd-note strong">{t('chat.shell.runFailed', { error: message.error })}</div>}
   </>;
@@ -124,13 +132,23 @@ export function ShellSkipAction({ skipped, change }: { skipped: boolean; change:
 
 export function CommandContents({ message, stop }: { message: CommandMessage; stop?: () => void }) {
   const [now, setNow] = useState(Date.now);
+  const [openStreams, setOpenStreams] = useState(() => ({
+    stdout: Boolean(message.live) && (message.openStreams?.stdout ?? true),
+    stderr: Boolean(message.live) && (message.openStreams?.stderr ?? true),
+  }));
+  const positions = useRef<StreamPositions>({});
   useEffect(() => {
     if (!message.running) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [message.running]);
-  const output = <CommandOutput message={message} stop={stop} now={now} />;
+  const output = <CommandOutput message={{ ...message, live: true, openStreams }} stop={stop} now={now}
+    positions={positions.current} toggleStream={(stream, open) => setOpenStreams(current => ({ ...current, [stream]: open }))} />;
   return shellFailed(message) ? <div className="cmd-box">{output}</div> : output;
+}
+
+export function ShellHeading({ label, skip }: { label: string; skip?: { skipped: boolean; change: (skip: boolean) => Promise<void> } }) {
+  return <>{' · '}<span className="handed">{label}</span>{skip && <ShellSkipAction {...skip} />}</>;
 }
 
 export function CommandHistoryRow({ message, heading, stop, now, toggleStream }: {

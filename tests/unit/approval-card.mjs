@@ -26,15 +26,17 @@ export default function (t) {
   t.ok('配列の command（Codex）は空白でつなぐ', approvalTarget({ command: ['git', 'status'] }) === 'git status');
 
   const client = read('web/client.mjs');
-  const perm = client.slice(client.indexOf('function permissionCard('), client.indexOf('function renderPermission('));
-  const sendAt = perm.indexOf('await cmd("resolvePermission"');
-  t.ok('承認: サーバーの受け取りを待ってから決着の形にする', sendAt > 0 && perm.indexOf('card.classList.add("done")') > sendAt);
+  const perm = cutFunction(client, 'permissionCard');
+  const sendAt = perm.indexOf('await historyActions.decide');
+  t.ok('承認: サーバーの受け取りを待ってから決着の形にする', sendAt > 0 && perm.indexOf('finish(`${result}', sendAt) > sendAt);
   t.ok('承認: 送っている間は「◯◯を送っています…」、失敗はカードの中に理由（システム行に出さない）',
     /chat\.approval\.sending/.test(perm) && /chat\.approval\.sendFailedInline/.test(perm) && !/sys\(/.test(perm));
-  t.ok('承認: 決着後は入力を畳んで一行から開ける（code を消さない）', /foldSettledCard\(card, head, code, approvalTarget\(ev\.input\)\)/.test(perm) && !/code\.remove\(\)/.test(perm));
-  const ask = client.slice(client.indexOf('function questionCard('), client.indexOf('function foldSettledCard('));
-  t.ok('質問: 同じく受け取りを待ち、失敗はカードの中に', ask.indexOf('await cmd("resolvePermission"') > 0
-    && ask.indexOf('card.classList.add("done")') > ask.indexOf('await cmd("resolvePermission"') && /chat\.ask\.sendFailedInline/.test(ask) && !/sys\(/.test(ask));
+  t.ok('承認: 決着後は入力を畳んで一行から開ける（code を消さない）', perm.includes('approvalTarget(input)')
+    && read('web/ui/history/PermissionCard.tsx').includes('hidden={!expanded}>{code}'));
+  const ask = cutFunction(client, 'questionCard');
+  const answerAt = ask.indexOf('await historyActions.answer');
+  t.ok('質問: 同じく受け取りを待ち、失敗はカードの中に', answerAt > 0
+    && ask.indexOf('finish(answers', answerAt) > answerAt && /chat\.ask\.sendFailedInline/.test(ask) && !/sys\(/.test(ask));
 
   const openCards = createCardRoll();
   let removed = false;

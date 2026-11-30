@@ -2,8 +2,8 @@ import { createThreadPresentation, mountConversation } from './generated/react.m
 import { t, onLanguageChange } from './i18n.mjs';
 
 /** @param {ReturnType<typeof import('./ui/data/ui-store.mjs').createUiStore>} store */
-export function startConversationPresentation(store, { thread, title, wait, header, subtitle }, actions) {
-  const presentation = createThreadPresentation(thread);
+export function startConversationPresentation(store, { thread, title, wait, header, subtitle, workDialog }, actions) {
+  const presentation = createThreadPresentation(thread, workDialog);
   const unmount = mountConversation(title, wait, header, subtitle, store, {
     subscribe: onLanguageChange,
     historyLoading: () => t('pending.historyLoading'),

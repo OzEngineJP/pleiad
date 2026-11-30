@@ -104,7 +104,9 @@ export function isolatedVisualizationUrl(bundle, { embed = 'panel', theme = '', 
 // fill: the frame gets its height from the container (the preview panel), so the
 // iframe's own height report is ignored instead of clamping it to 900px.
 // bundle: 記録の行の束（core/viz-bundle.mjs）。隔離の origin があれば、束を URL で読ませる（相対パスの画像・fetch・WASM が効く）
-export function visualizationFrame(content, title, { fill = false, conversation = false, bundle = null } = {}) {
+/** @param {{fill?: boolean, conversation?: boolean, bundle?: {hash?: string, entry?: string} | null}} options */
+export function visualizationFrame(content, title, options = {}) {
+  const { fill = false, conversation = false, bundle = null } = options;
   if (browserEmbedded) {
     const note = document.createElement('p');
     note.textContent = unavailablePreview();

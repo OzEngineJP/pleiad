@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { chromeWaitView, chromeSettledLine, waitedMinutes, waitState } from '../../web/chrome-wait-card.mjs';
+import { chromeSettledLine, waitedMinutes, waitState } from '../../web/chrome-wait-card.mjs';
+import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 
 export const name = 'chrome-wait-card';
 export const title = 'ホストの Chrome の操作待ちのカード（端末の依頼元）: 1 行目で「どの PC の Chrome で何をするか」を言い、状態で中身を替え、「許可」は出さず「Chrome を使わずに続けてもらう」だけを置く';

@@ -17,6 +17,7 @@ type Answers = Record<string, string | string[]>;
 type QuestionCardProps = {
   questions: Question[]; title?: string; host?: string; closed?: string; settled?: string; status?: CardStatus; disabled?: boolean;
   answer: (answers: Answers | null) => void; askAgain?: () => void; result?: string;
+  offline?: string; settledInHeading?: boolean; openDetail?: () => void;
 };
 
 export function QuestionCard(props: QuestionCardProps) {
@@ -25,7 +26,8 @@ export function QuestionCard(props: QuestionCardProps) {
   </div>;
 }
 
-export function QuestionCardContents({ questions, title = '', host, closed, settled, status, disabled, answer, askAgain, result }: QuestionCardProps) {
+export function QuestionCardContents({ questions, title = '', host, closed, settled, status, disabled, answer, askAgain, result,
+  offline, settledInHeading, openDetail }: QuestionCardProps) {
   const [picked, setPicked] = useState<Record<number, string[]>>({});
   const [notes, setNotes] = useState<Record<number, string>>({});
   if (!questions.length) return null;
@@ -34,15 +36,16 @@ export function QuestionCardContents({ questions, title = '', host, closed, sett
     return parts.length ? [[q.question, q.multiSelect ? parts : parts.join(', ')] as const] : [];
   });
   const answers = Object.fromEntries(entries);
-  const locked = disabled || Boolean(status?.sending) || settled !== undefined;
+  const locked = disabled || Boolean(offline) || Boolean(status?.sending) || settled !== undefined;
   const done = settled !== undefined;
-  return <div className={done ? 'card done' : 'card'}>
+  return <div className={done ? 'card done' : offline ? 'card relay-offline' : 'card'} data-sending={status?.sending ? '1' : undefined}>
       <div className="card-head">
         {done && closed === undefined ? <span className="card-kind">{t('chat.ask.done')}</span>
           : <MarkedHeading mark={closed !== undefined ? t('chat.closedQuestion.headingMark') : t('chat.ask.headingMark')}
             text={mark => closed !== undefined ? t('chat.closedQuestion.heading', { mark }) : t('chat.ask.heading', { mark })} />}
         <span className="desc">{closed ?? title}</span>
         {host !== undefined && <span className="relay-host">{t('chat.approval.relay.host', { host })}</span>}
+        {done && settledInHeading && <span className="res">{settled}</span>}
       </div>
       {questions.map((q, index) => <div key={index} className="q">
         <div className="q-text">{q.question}</div>
@@ -65,8 +68,10 @@ export function QuestionCardContents({ questions, title = '', host, closed, sett
         {!(q.custom === false && q.options?.length) && <Input className="other" disabled={locked} placeholder={t('chat.ask.other')}
           onChange={event => { const text = event.currentTarget.value.trim(); setNotes(old => ({ ...old, [index]: text })); }} />}
       </div>)}
-      <div className="card-actions">
-        {(!done || settled) && <CardResult status={done ? undefined : status}>{settled ?? result}</CardResult>}
+      {!(done && settledInHeading) && <div className="card-actions">
+        {!done && openDetail && <Button className="btn btn-quiet" disabled={locked} onClick={openDetail}>{t('chat.approval.relay.viewDetail')}</Button>}
+        {offline && !done ? <span className="res strong" role="status">{offline}</span>
+          : (!done || settled) && <CardResult status={done ? undefined : status}>{settled ?? result}</CardResult>}
         {!done && <>
           <Button className="btn" disabled={locked} onClick={() => closed !== undefined ? askAgain?.() : answer(null)}>
             {closed !== undefined ? t('chat.closedQuestion.askAgain') : t('chat.ask.skip')}
@@ -75,6 +80,6 @@ export function QuestionCardContents({ questions, title = '', host, closed, sett
             {closed !== undefined ? t('chat.closedQuestion.send') : t('chat.ask.answer')}
           </Button>
         </>}
-      </div>
+      </div>}
   </div>;
 }

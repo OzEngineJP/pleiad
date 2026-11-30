@@ -11,7 +11,7 @@ import { createChromeControl } from '../../core/chrome/control.mjs';
 import { createChromeHandoffs } from '../../core/chrome/handoff.mjs';
 import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { fakeChromeOs } from '../lib/fake-chrome-os.mjs';
-import { browserHandoffView } from '../../web/browser-handoff-card.mjs';
+import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 import { paintTaskChrome } from '../../web/task-chrome.mjs';
 
 export const name = 'chrome-delegation';
