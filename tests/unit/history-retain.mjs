@@ -145,6 +145,7 @@ export default async function (t) {
           mountBody(body);
         });
       },
+      chromeActivity() { return undefined; },
       commit() { for (const mount of pendingBodies.splice(0)) mount(); },
     };
     const context = vm.createContext({

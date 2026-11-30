@@ -320,7 +320,6 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 .rows{display:flex;flex-direction:column;gap:2px;padding-left:16px}
 .row{border-radius:var(--r-m);padding:7px 10px;cursor:pointer;min-width:0;transition:background-color var(--dur-fast) var(--ease-out)}
 /* 画面の外の行はレイアウトと描画を省く。設定から戻る・脇を開くたびに数百行を組み直していた。高さは一度描いた値を覚える */
-#groups .row{content-visibility:auto;contain-intrinsic-size:auto 52px}
 .row:hover{background:var(--surface-hover)}
 .row.sel{background:var(--surface-paper);cursor:default}   /* 選ばれているものは白へ持ち上がる */
 /* 掴んでいる行。影で持ち上げる（浮いているものにだけ影） */
@@ -342,7 +341,6 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 .res-sort{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);font-size:var(--fs-xs);cursor:pointer}
 .res-sort:hover{background:var(--surface-hover);color:var(--ink)}
 .res-sort svg.i{width:13px;height:13px}
-#groups .row.res{contain-intrinsic-size:auto 76px}
 .row.res.active{outline:2px solid var(--line-blue);outline-offset:-1px}
 .row.res .row-t{flex:1}
 /* 一致した発言の数の札（会話の中の検索の件数の札と同じ語彙） */

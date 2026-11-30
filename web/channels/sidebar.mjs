@@ -88,6 +88,7 @@ export function createSidebar(host, getTabs) {
     S.routinesOpen = open;
     try { localStorage.setItem(ROUTINES_OPEN_KEY, open ? '1' : '0'); } catch { /* 覚えられなくても開閉はする */ }
     paintRoutines();
+    side?.refreshChannelExtras();
   }
 
   // 検索欄は両方を探す
@@ -130,8 +131,8 @@ export function createSidebar(host, getTabs) {
 
   function paint() {
     paintCreate();
-    paintBots();
     paintRoutines();
+    paintBots();
     paintDots();
   }
 
@@ -142,7 +143,7 @@ export function createSidebar(host, getTabs) {
   }
 
   function botMenu(b, x, y, opener, options) {
-    host.showMenu?.(x, y, [
+    (host.showSidebarMenu ?? host.showMenu)?.(x, y, [
       ...(b.dmChannelId ? [{ label: t('channels:side.openDm'), onClick: () => navigate({ kind: 'channel', id: b.dmChannelId }) }] : []),
       { label: t('channels:side.openBot'), onClick: () => navigate({ kind: 'bot', id: b.id }) },
       ...(!b.plain ? [{ sep: true }, { label: t('channels:botDelete.menu'), danger: true, onClick: () => host.deleteBot(b, opener) }] : []),
@@ -214,7 +215,10 @@ export function createSidebar(host, getTabs) {
         onClick: () => host.invoke(r.paused ? 'routines.resume' : 'routines.pause', { routineId: r.id }).then((res) => routineStore.put({ ...r, ...res })).catch(() => {}) },
     ], r.name);
   }
-  routineStore.subscribe(() => paintRoutines());
+  routineStore.subscribe(() => {
+    paintRoutines();
+    side?.refreshChannelExtras();
+  });
 
   // ---------------------------------------------------------------- チャンネルを作る（＋ → その場の名前の欄）
   let createOpener;

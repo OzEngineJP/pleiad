@@ -5,13 +5,34 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
-import { createSide } from '../../web/side.mjs';
+import { createSide as createSidebar } from '../../web/side.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER } from '../../web/channels/thread-folders.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
-import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
+
+function createSide(options) {
+  function partNode(part) {
+    if (typeof part === 'string' || part instanceof N) return part;
+    const node = new N(part.tag ?? 'button');
+    node.className = part.className ?? 'row-more';
+    if (part.menu) node.onclick = () => part.open(node);
+    else node.append(...part.children.map(partNode));
+    return node;
+  }
+  return createSidebar({ mountRecentSearch: () => () => null, ...options, createViewport: () => ({
+    update: ({ entries, paint }) => {
+      for (const row of paint(entries, 0)) {
+        const host = row.sidebarContent ?? row;
+        if (host.sidebarParts) host.replaceChildren(...host.sidebarParts.map(partNode));
+      }
+    },
+    reveal: () => {},
+    section: () => null,
+  }) });
+}
 
 // createSide が触る要素の id（web/index.html の脇）。無いと getElementById が null を返して落ちるので全部置く
 const IDS = ['groups', 'q', 'fchips', 'filterBtn', 'filterOutside', 'keyHint', 'clearFilterOutside', 'newSession',
@@ -298,21 +319,19 @@ export default async function (t) {
     const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
     const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
     const calls = [];
+    const request = (command, args) => { calls.push(['request', command, args]); return Promise.resolve({}); };
     const context = vm.createContext({
       state: { draft: { status: null } },
       side: { keep: (s) => calls.push(['keep', s]) },
       renderSessions: () => calls.push(['renderSessions']),
-      channelActions: createChannelActions((command, args) => {
-        calls.push(['cmd', command, args]);
-        return Promise.resolve({});
-      }),
+      channelActions: createChannelActions(request),
       loadThreadIndex: () => calls.push(['loadThreadIndex']),
       sideNote: (text) => calls.push(['note', text]),
       t: (key) => key,
       setStatusOf: (id, status) => calls.push(['setStatusOf', id, status]),
       Promise, setTimeout,
     });
-    vm.runInContext(cut('const threadOfRow =', '\n\nconst side = createSide'), context);
+    vm.runInContext(cut('const threadOfRow =', '\n\nconst sidebarRequest'), context);
     vm.runInContext(cut('function setThreadStatusOf', '\n\nfunction organizeThreads'), context);
     let code = cut('onSetStatus: (id, status)', 'onSetIcon:');
     code = code.slice(code.indexOf(':') + 1).trim().replace(/,\s*$/, '');
@@ -320,7 +339,7 @@ export default async function (t) {
 
     onSetStatus('thread:c1:t1', 'B');
     await new Promise((resolve) => setTimeout(resolve, 0));   // .then(() => loadThreadIndex()) を待つ
-    const invoke = calls.find((c) => c[0] === 'cmd' && c[1] === 'invoke');
+    const invoke = calls.find((c) => c[0] === 'request' && c[1] === 'invoke');
     t.ok('スレッドの行は channels.setThreadStatus へ（会話の setStatus へは行かない）',
       invoke?.[2]?.op === 'channels.setThreadStatus' && invoke?.[2]?.args?.channelId === 'c1' && invoke?.[2]?.args?.threadId === 't1' && invoke?.[2]?.args?.status === 'B'
       && calls.some((c) => c[0] === 'loadThreadIndex') && !calls.some((c) => c[0] === 'setStatusOf'), JSON.stringify(calls));
@@ -328,7 +347,7 @@ export default async function (t) {
     calls.length = 0;
     onSetStatus('s1', 'B');
     t.ok('会話の行は今までどおり setStatusOf へ',
-      calls.some((c) => c[0] === 'setStatusOf' && c[1] === 's1' && c[2] === 'B') && !calls.some((c) => c[0] === 'cmd'), JSON.stringify(calls));
+      calls.some((c) => c[0] === 'setStatusOf' && c[1] === 's1' && c[2] === 'B') && !calls.some((c) => c[0] === 'request'), JSON.stringify(calls));
 
     calls.length = 0;
     onSetStatus(null, 'B');
@@ -384,7 +403,7 @@ export default async function (t) {
     const context = vm.createContext({
       side: { statusChoices: () => ['A', '残した器'] },
       ARCHIVE_FOLDER, ROOT_FOLDER, organizeThreads: move => moves.push(move),
-      showMenu: (x, y, items) => shown.push(items),
+      showSidebarMenu: (x, y, items) => shown.push(items),
       viewAddress: { go: () => {} }, threadCwd: () => null, copy: () => {}, setThreadStatusOf: () => {},
       t: (key) => key,
     });

@@ -1,0 +1,20 @@
+import { t } from './i18n.mjs';
+
+export function threadFolderItems({ channel, folder, index, onOpenChannel, onNewInChannel }, organizeThreads) {
+  const channelId = channel.id;
+  const folders = channel.threadFolders?.folders ?? [];
+  const move = (beforeId) => organizeThreads({ channelId, action: 'moveFolder', folderId: folder.id, beforeId });
+  return folder ? [
+    { label: t('channels:side.renameFolder'), sub: () => [
+      { input: { value: folder.name, placeholder: t('channels:side.folderName'), onCommit: name => organizeThreads({ channelId, action: 'renameFolder', folderId: folder.id, name }) } },
+    ] },
+    ...(index > 0 ? [{ label: t('channels:side.moveUp'), onClick: () => move(folders[index - 1].id) }] : []),
+    ...(index < folders.length - 1 ? [{ label: t('channels:side.moveDown'), onClick: () => move(folders[index + 2]?.id) }] : []),
+  ] : [
+    { label: t('channels:side.openFeed'), onClick: () => onOpenChannel?.(channelId) },
+    { label: t('channels:side.newInChannel', { name: channel.name }), onClick: () => onNewInChannel?.(channelId) },
+    { label: t('channels:side.createFolder'), sub: () => [
+      { input: { placeholder: t('channels:side.folderName'), onCommit: name => organizeThreads({ channelId, action: 'createFolder', name }) } },
+    ] },
+  ];
+}

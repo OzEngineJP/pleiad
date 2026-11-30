@@ -38,8 +38,14 @@ function Logo({ className, node }: { className: string; node: Node }) {
 function SearchResults({ store }: { store: Store }) {
   const { rows, footer } = useStore(store, state => state.sidebarSearch);
   return <>
-    {rows.map(({ key, session, channel, post, selected, label, heading, excerpt, meta, open, context }, index) =>
-      <div key={key} id={`side-opt-${index}`} className={`row res${channel ? ' ch-res' : ''}${selected ? ' sel' : ''}`}
+    {rows.map((row, index) => <SearchResultRow key={row.key} row={row} index={index} />)}
+    {footer && <div className="empty" role="none">{footer}</div>}
+  </>;
+}
+
+function SearchResultRow({ row, index }: { row: Result; index: number }) {
+  const { session, channel, post, selected, label, heading, excerpt, meta, open, context } = row;
+  return <div id={`side-opt-${index}`} className={`row res${channel ? ' ch-res' : ''}${selected ? ' sel' : ''}`}
         data-session={session} data-channel={channel} data-post={post} role="option" aria-selected="false" aria-label={label}
         onClick={open} onContextMenu={context && (event => { event.preventDefault(); context(event.clientX, event.clientY); })}>
         {heading && <div className="row-title">
@@ -55,9 +61,12 @@ function SearchResults({ store }: { store: Store }) {
         <div className="row-meta">{meta.map(({ className, title, text, logo }, index) => logo
           ? <Logo key={index} className={className} node={logo} />
           : <span key={index} className={className} title={title}>{text}</span>)}</div>
-      </div>)}
-    {footer && <div className="empty" role="none">{footer}</div>}
-  </>;
+      </div>;
+}
+
+export function SidebarSearchResult({ store, index }: { store: Store; index: number }) {
+  const row = useStore(store, state => state.sidebarSearch.rows[index]);
+  return row ? <SearchResultRow row={row} index={index} /> : null;
 }
 
 export function createSearchResultsPresentation(root: SurfaceRoot, store: Store, resultNodes: () => HTMLElement[]) {

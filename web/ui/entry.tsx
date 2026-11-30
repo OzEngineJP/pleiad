@@ -29,7 +29,6 @@ import { DelegateOutcome, type DelegateOutcomeProps } from './conversation-suppo
 import { WorkCommandDetail } from './conversation-support/WorkCommandDetail';
 import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/UpdateNotices';
 import { mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
-import { createSearchResultsPresentation as presentSearchResults } from './conversation-support/SearchResults';
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
 import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
 import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
@@ -58,15 +57,12 @@ import { ContextPlace, type ContextPlaceProps } from './side-tools/ContextPlace'
 import { BrowserTab, type BrowserTabProps } from './side-tools/BrowserTab';
 import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools/BrowserControlBadge';
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
+import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 
 export { createSideToolOperations } from './data/side-tools.mjs';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
-}
-
-export function createSearchResultsPresentation(host: HTMLElement, store: ReturnType<typeof createUiStore>) {
-  return presentSearchResults(createRoot(host), store, () => [...host.querySelectorAll<HTMLElement>('.res')]);
 }
 
 export function mountTodoRow(host: HTMLElement, labels: Parameters<typeof presentTodoRow>[1]) {
@@ -171,6 +167,9 @@ export const createBotIdentity = mountIdentity.bind(null, createRoot);
 export const createBotFolders = mountFolders.bind(null, createRoot);
 export const openRoutineDialog = mountRoutine.bind(null, createRoot);
 export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
+export { createSidebarActions } from './data/sidebar-actions.mjs';
+export const createSidebarViewport = (scroll: HTMLElement, store: ReturnType<typeof createUiStore>) =>
+  configureSidebarViewport(createRoot(document.createDocumentFragment()), scroll, store);
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
