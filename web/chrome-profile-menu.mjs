@@ -1,11 +1,11 @@
-// プロフィールを選ぶメニューの中身（docs/inapp-browser.md「プロフィール」）。どこからでも呼べる部品で、web/context-menu.mjs の項目の形を返す。
+// プロフィールを選ぶメニューの中身（docs/inapp-browser.md「プロフィール」）。どこからでも呼べる部品で、web/ui/components/Menu.tsx の項目の形を返す。
 // Chrome タブの道具の列への差し込みは呼び出し側が受け持つ。エージェントが切り替えた会話の行（renderChromeProfileLine）もここ
 import { el } from './dom.mjs';
 import { t as translate } from './i18n.mjs';
 import { parseProfileKey, profileKey, noteOf, browserLabel, profileLabel } from './chrome-profile-model.mjs';
 
 /**
- * プロフィールを選ぶメニューの中身（web/context-menu.mjs の項目: label・note・radio・checked・disabled・head・sep・onClick）。
+ * プロフィールを選ぶメニューの中身（web/ui/components/Menu.tsx の項目: label・note・radio・checked・disabled・head・sep・onClick）。
  * ブラウザーが 2 つ以上あればブラウザーごとに見出しを付け、メモは項目の下の弱い字（note）に出す。
  * @param {object} o
  * @param {{ browser: string, dir: string, name: string }[]} o.profiles  ops の browser.listProfiles の profiles

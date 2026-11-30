@@ -99,7 +99,6 @@
         <button type="button" class="btn btn-icon" id="filterBtn" data-i18n-title="app.filterTitle" data-i18n-aria-label="app.filterTitle"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/></svg></button>
       </div>
       <div class="pop" id="filterPop" hidden></div>
-      <div class="pop recent" id="recentPop" role="listbox" data-i18n-aria-label="sidebar.search.recent" hidden></div>
     </div>
     <!-- Bots の帯（web/channels/sidebar.mjs）。名前付きのアイコンを横に並べ、木をスクロールしても隠れない。入りきらない分は「+N」のメニュー -->
     <!-- 絞り込みの札（docs/design-system.md「脇」） -->
@@ -143,26 +142,16 @@
       <button type="button" id="updatesTab" aria-controls="updatesPanel" data-i18n="settings.nav.about"></button>
     </nav>
     <div class="pop" id="iconPop" hidden></div>
-    <div class="update-notice" id="updateNotice" hidden><span id="updateNoticeText"></span><button type="button" class="btn" id="viewUpdateNotes" data-i18n="app.update.viewNotes"></button><button type="button" class="btn" id="dismissUpdateNotice" data-i18n="app.update.dismiss"></button></div>
-    <div class="update-notice" id="updatePrompt" hidden>
-      <span id="updatePromptText" role="status" aria-live="polite"></span>
-      <progress id="updatePromptProgress" max="100" hidden data-i18n-aria-label="app.update.progress"></progress>
-      <button type="button" class="btn" id="viewAvailableUpdate" data-i18n="app.update.view"></button>
-      <button type="button" class="btn" id="deferUpdate" data-i18n="app.update.later"></button>
-    </div>
+    <div id="updateNoticesHost" class="support-host"></div>
     <!-- 更新で中断した会話が残っている間の一行（docs/design-system.md「中断と再開」）。× は閉じたときの最大の中断時刻を覚える -->
-    <div class="side-undo resume-strip" id="resumeStrip" role="status" hidden>
-      <span class="side-undo-text" id="resumeStripText"></span>
-      <button type="button" class="btn" id="resumeAll" data-i18n="interrupt.resumeAll"></button>
-      <button type="button" class="btn btn-icon side-undo-close" id="closeResumeStrip" data-i18n-title="interrupt.stripClose" data-i18n-aria-label="interrupt.stripClose"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </div>
+    <div id="resumeStripHost" class="support-host"></div>
     <!-- 一覧にキーボードのフォーカスがある間だけ出る操作キーの一行（web/side.mjs）。読み上げには役割と aria-keyshortcuts で伝える -->
     <div class="key-hint" id="searchHint" hidden aria-hidden="true"><span><kbd>↑↓</kbd><span data-i18n="sidebar.search.keyHint.move"></span></span><span><kbd>Enter</kbd><span data-i18n="sidebar.search.keyHint.open"></span></span><span><kbd>Esc</kbd><span data-i18n="sidebar.search.keyHint.clear"></span></span></div>
     <div class="key-hint" id="keyHint" hidden aria-hidden="true"><span><kbd>↑↓</kbd><span data-i18n="sidebar.keyHint.move"></span></span><span><kbd>Enter</kbd><span data-i18n="sidebar.keyHint.open"></span></span><span><kbd>Shift+F10</kbd><span data-i18n="sidebar.keyHint.menu"></span></span><span><kbd>Ctrl+B</kbd><span data-i18n="sidebar.keyHint.sidebar"></span></span></div>
     <!-- 直前の操作を取り消す一行（グループの出入り・状態の移動）。操作したときだけ出る -->
     <div class="side-undo" id="sideUndo" role="status" hidden></div>
     <!-- 接続が切れた一行・トークンが古い案内の短い文（web/connection-status.mjs）。読み上げは #connLive だけ -->
-    <div class="conn-lost" id="connLost" hidden></div>
+    <div id="connLostHost" class="support-host"></div>
     <!-- ログインが要るエージェントがあるときだけ。押すと設定メニューが開く -->
     <button type="button" class="conn-lost" id="authNeed" hidden></button>
     <!-- 脇の下端に固定の一行（docs/design-system.md「脇の下端」）。左は Pleiad Plus の丸と名、右端は設定。
@@ -174,9 +163,6 @@
   </aside>
   <!-- 狭い画面（700px 以下）で脇を引き出しにしている間だけ、会話の上に敷く幕。押すと閉じる（client.mjs の「脇の開閉」） -->
   <div class="side-veil" id="sideVeil" aria-hidden="true"></div>
-  <!-- 通知の一覧の面（web/notification-inbox.mjs）。広い幅は脇の頭の下に浮くポップ、700px 以下は下からのシート（後ろに幕） -->
-  <div class="nveil" id="notifVeil" aria-hidden="true" hidden></div>
-  <div class="npop" id="notifPanel" hidden></div>
 
   <dialog class="onboarding-dialog" id="onboardingDialog" aria-labelledby="onboardingTitle">
     <!-- 閉じる口は無い（使えるエージェントが 1 つ要る。docs/desktop-onboarding.md「使えるエージェントが無いとき」）。右上の歯車だけが設定へ出る -->
@@ -252,7 +238,7 @@
       <!-- 欄の上の一行（web/composer-wait.mjs）: 作成中の送信の予約「会話ができしだい送ります · 取り消す」、読み込みの失敗「… · もう一度読む」、設定を保存できなかった「… · 再試行 · 選び直す · 取り消す」 -->
       <div class="composer-note" id="composerNote" role="status" hidden></div>
       <!-- 接続の一行（脇が見えていないときだけ）と、トークンが古いときの案内（脇の幅によらず）。web/connection-status.mjs -->
-      <div class="conn-note" id="connNote" hidden></div>
+      <div id="connNoteHost" class="support-host"></div>
       <!-- 入力の箱（docs/design-system.md「入力欄と上端」）。1 つの角丸の面に
            字の欄（1 行から伸びる）→ チップと送信の行 を入れる。デスクトップもスマホも同じ。
            添付は字の欄の中の、置いた位置にある札だけで見せる（取り消し・外す・再試行も札の上。ADR 0252） -->
@@ -460,35 +446,7 @@
 
   <!-- バックグラウンド（サブエージェント・委譲したタスク・裏のコマンド）。左に一覧、右に詳細（docs/design-system.md「バックグラウンド」）。
        承認ではないので dialog でよい。詳細の中身（#workBody）は会話と同じ部品で描く -->
-  <dialog id="workDialog" aria-labelledby="workTitle">
-    <!-- 一覧の開け閉め。メインの脇と同じ部品（.side-pm＝畳んだ列の左上の開くボタン、#closeSidebar と同じ形の閉じるボタン）。
-         承認待ちの子がいる間は開くボタンに ◆（web/open-sidebar-mark.mjs）。docs/design-system.md「バックグラウンド」 -->
-    <button type="button" class="side-pm work-open" id="workOpenList" data-shortcut="B" data-i18n-title="dialog.work.openListTitle" aria-controls="workList" aria-keyshortcuts="Control+B"><svg class="i pm-op" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg></button>
-    <button type="button" class="btn btn-icon side-toggle work-close-list" id="workCloseList" data-shortcut="B" data-i18n-title="dialog.work.closeListTitle" data-i18n-aria-label="dialog.work.closeList" aria-controls="workList" aria-keyshortcuts="Control+B"><svg class="i ic-side" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg></button>
-    <header>
-      <strong id="workTitle" data-i18n="dialog.work.title"></strong>
-      <span class="work-count" id="workCount"></span>
-      <button type="button" class="btn btn-icon" data-close data-i18n-aria-label="dialog.close" data-i18n-title="dialog.closeWithEscape"></button>
-    </header>
-    <!-- 会話の見出し（#workHead）の右に並べる、主の頭の行と同じボタン。見出しは描き直すので、ここを置き場にして都度つけ直す（web/client.mjs paintDetailHead）。
-         会話内を検索（#tocEntry）・パネルを開く（#browserEntry）・「…」（#sessionMore）と同じ部品・同じ並び。見る先は選んでいる子の会話 -->
-    <div hidden id="workEntries">
-      <button type="button" class="btn btn-icon" id="workTocEntry" hidden aria-controls="filePreview" aria-expanded="false" aria-keyshortcuts="Control+F" data-shortcut="F" data-i18n-title="nav.toc.entry" data-i18n-aria-label="nav.toc.entry"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></svg></button>
-      <button type="button" class="btn btn-icon" id="workBrowserEntry" hidden aria-controls="filePreview" aria-expanded="false"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4ZM3 9.5h18M10.5 4v5.5"/></svg></button>
-      <button type="button" class="btn btn-icon more-btn" id="workMore" hidden aria-haspopup="menu" data-i18n-title="session.more" data-i18n-aria-label="session.more"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" stroke-width="2.6"/></svg></button>
-    </div>
-    <div class="work-split" id="workSplit">
-      <div class="work-side" id="workSide">
-        <nav class="work-list" id="workList" data-i18n-aria-label="dialog.work.listLabel"></nav>
-      </div>
-      <section class="work-detail">
-        <div class="work-dh" id="workHead"></div>
-        <div class="work-body-frame" id="workBodyFrame"><div id="workBody"></div></div>
-        <!-- 子の会話の入力欄（web/composer/work-composer.mjs。メインの入力欄と同じ部品）。#workBody の外に置くので、会話の読み直しで消えない -->
-        <div class="work-composer-slot" id="workComposerSlot"></div>
-      </section>
-    </div>
-  </dialog>
+  <dialog id="workDialog" aria-labelledby="workTitle"></dialog>
 
   <dialog id="botEnableDialog" class="bot-enable-dialog" aria-labelledby="botEnableTitle">
     <h2 id="botEnableTitle" data-i18n="settings.memory.enableTitle"></h2>
@@ -500,7 +458,7 @@
   </dialog>
 
   <!-- 接続の状態の読み上げ（画面の外。切れた・戻った・案内・確かめた結果を 1 回ずつ）。web/connection-status.mjs -->
-  <div class="visually-hidden" id="connLive" role="status"></div>
+  <div id="connLiveHost" class="support-host"></div>
 
   <script type="module" src="/client.mjs"></script>
 </body>

@@ -3,8 +3,7 @@
 (async () => {
   const check = (value, message) => { if (!value) throw Error(message); };
   const { setupFilePreview } = await import('/file-preview.mjs');
-  const { createFileTreePresentation, createSideToolOperations, mountFilePreviewPane } = await import('/generated/react.mjs');
-  const { createContextMenu } = await import('/context-menu.mjs');
+  const { createFileTreePresentation, createMenuPresentation, createSideToolOperations, mountFilePreviewPane } = await import('/generated/react.mjs');
   const { renderPresent, renderMarkdown, renderToolCall } = await import('/render.mjs');
   const { userBodyHtml } = await import('/user-message.mjs');
   const { configureIsolatedOrigin } = await import('/visualize-frame.mjs');
@@ -18,7 +17,7 @@
   log.insertAdjacentHTML('beforeend', userBodyHtml('[添付] D:/work/report.html', [{ kind:'file', path:'D:/work/report.html', caption:'report.html' }]).html);
   log.append(renderToolCall('Read', { file_path:'D:/work/docs/file-preview.md' }));
   const state = window.__b3 = { host:true, connected:false, calls:[], tabs:[], sessionId:'b3' };
-  const menu = createContextMenu();
+  const menu = createMenuPresentation();
   const cmd = async (name, args) => {
     state.calls.push([name, args]);
     if (state.pendingResolve) await new Promise(resolve => { state.finishResolve = resolve; });

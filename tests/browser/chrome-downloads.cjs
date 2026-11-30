@@ -18,14 +18,14 @@ module.exports = async function chromeDownloads({ browser, check, screenshots })
 import { createBrowserUnify } from '/web/browser-unify.mjs';
 import { createTabHolderStore } from '/web/chrome-control.mjs';
 import { createWindowTable } from '/web/chrome-panel.mjs';
-import { createContextMenu } from '/web/context-menu.mjs';
+import { createMenuPresentation } from '/web/generated/react.mjs';
 import { renderPresent } from '/web/render.mjs';
 window.sent=[]; window.notices=[]; window.opened=[]; window.menus=[];
 window.holderStore=createTabHolderStore();
 window.rows=[{sessionId:'one',targetId:'web',windowId:1,title:'Reports',url:'https://example.com/reports'}];
 window.chromeFixture={sessionId:'one',tabId:'web',opened:false,isOpen(){return this.opened},open(el,opts={}){this.opened=true;if(opts.target)this.sessionId=opts.target},async pinTab(){},cancelTabPin(){},get screencastState(){return null},get hold(){return null},workspaceEl:null,get workspace(){return this.workspaceEl},mountBrowserChrome(root){let p=document.querySelector('#buPanel');if(!p){p=document.createElement('div');p.id='buPanel';p.className='cp bu-panel';const s=document.createElement('div');s.className='cp-screen';p.append(root,s);document.querySelector('#panel').prepend(p);this.workspaceEl=p}else if(root.parentElement!==p)p.prepend(root)},onOpenChange(){},onTargetChange(){},onTabChange(){},close(){this.opened=false}};
 window.st={current:'one',cwd:'D:/work'};
-const contextMenu=createContextMenu();
+const contextMenu=createMenuPresentation();
 window.cancelReply={stopped:true};
 window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, state:window.st,chrome:()=>chromeFixture,controlStore:{get:()=>({state:'idle',by:null})},holderStore,osActions:()=>false,notify:text=>notices.push(text),
   windows:createWindowTable(),conversations:()=>[],waiting:()=>false,deviceOperating:()=>false,agentName:()=>'Claude',

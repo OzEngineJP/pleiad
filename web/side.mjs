@@ -182,7 +182,7 @@ function loadRecentSearches() {
  */
 export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, onGroupContext, onFamilyContext,
                              onSetGrouped, onJoinGroup, onMoveGroup, onListContext, onSettings, onSearch, cwdNow, visible: isVisible = () => true,
-                             onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [] }) {
+                             onOpenChannel, onNewInChannel, onNewBot, onOrganizeThreads, onThreadFolderMenu, channelExtras = () => [], createSearchResults, mountRecentSearch }) {
   const $ = (id) => document.getElementById(id);
   const root = $("groups");
   const prefs = loadPrefs();
@@ -1546,18 +1546,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   /** 一致の範囲に下線と太字（会話の中の検索と同じ印） */
-  function fillMarked(node, text, ranges) {
-    let at = 0;
-    for (const [a, b] of ranges ?? []) {
-      if (a < at || b > text.length) continue;
-      if (a > at) node.append(text.slice(at, a));
-      node.append(el("mark", "searchhit", text.slice(a, b)));
-      at = b;
-    }
-    if (at < text.length) node.append(text.slice(at));
-    return node;
-  }
-
   function openResult(r) {
     const q = searchBox.value.trim();
     if (q) { recentSearches = pushRecentSearch(recentSearches, q, RECENT_SEARCH_MAX); try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(recentSearches)); } catch { /* 保存できなくても動く */ } }
@@ -1566,110 +1554,51 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     onOpen?.(r.id, hit ? { uuid: hit.uuid, role: hit.role, query: q, speaker: scope.speaker } : null);
   }
 
-  /** 結果の 1 行。題 + 件数の札、一致した発言の抜粋（2 行まで）、時刻・エージェント・状態・場所（委譲は「委譲 · 親の題」） */
-  function resultRow(r, index, terms, sources) {
-    if (r.channelId) return channelResultRow(r, index, terms);
-    const open = r.id === last.currentId;
-    const row = el("div", "row res" + (open ? " sel" : ""));
-    row.id = `side-opt-${index}`;
-    row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", "false");
-    row.dataset.session = r.id ?? "";
-    const head = el("div", "row-title");
-    head.append(fillMarked(el("span", "row-t"), r.title, findRanges(r.title, terms)));
-    if (r.count > 0) {
-      const badge = el("span", "hitc", String(r.count));
-      badge.title = t("sidebar.search.hits", { count: r.count });
-      head.append(badge);
+  function resultView(r, index, terms, sources) {
+    const key = `${r.id}:${index}`;
+    const matched = (text) => ({ text, ranges: findRanges(text, terms) });
+    const when = r.lastModified ? relTime(r.lastModified) : '';
+    const meta = [];
+    if (r.channelId) {
+      const place = r.dmThread ? r.channelName : r.postId ? `#${r.channelName}` : t("channels:side.sections.channels");
+      meta.push({ className: "row-src", text: place });
+      if (when) meta.push({ className: "row-when", text: when });
+      const title = r.postId ? `${r.who ? `${r.who}: ` : ""}${r.snippet}` : r.dmThread ? r.title : `#${r.title}`;
+      return { key, channel: r.channelId, post: r.postId, meta, open: () => openResult(r),
+        heading: r.postId ? undefined : { ...matched(r.title), hash: !r.dmThread },
+        excerpt: r.postId ? { ...matched(r.snippet), who: r.who } : undefined,
+        label: [title, r.dmThread ? r.channelName : `#${r.channelName}`, when].filter(Boolean).join(", ") };
     }
-    row.append(head);
-    let spokenHit = "";
-    if (r.hit) {
-      // i18n-dynamic: sidebar.search.who.
-      const who = t(`sidebar.search.who.${r.hit.role}`);
-      // 誰の発言か + 抜粋を 1 つの流れにして 2 行で切る（-webkit-box の直下に並べると、誰の発言かが 1 行を取る）。
-      // 抜粋は一致の手前 16 字から始まるので、一致が 16 字目より後ろなら前が切れている（先頭に … を付ける）
-      const snip = el("div", "snip" + (r.hit.role === "tool" ? " tool" : ""));
-      const flow = el("span", "snip-flow");
-      flow.append(el("span", "snip-who", who));
-      if ((r.hit.ranges?.[0]?.[0] ?? 0) >= 16) flow.append("…");
-      fillMarked(flow, r.hit.excerpt, r.hit.ranges);
-      snip.append(flow);
-      row.append(snip);
-      spokenHit = t("sidebar.search.rowWho", { who, text: r.hit.excerpt });
-    }
-    const meta = el("div", "row-meta");
-    // チャンネルも探しているときは出どころを添える（「Chats」か「#チャンネル」）
-    if (sources) meta.append(el("span", "row-src", t("channels:side.home")));
-    meta.append(el("span", "row-when", relTime(r.lastModified)));
-    if (last.backendLabels && r.backend) meta.append(backendLogo(r.backend, last.backendLabels[r.backend] ?? r.backend));
-    if (r.status) meta.append(el("span", "row-st", r.status));
-    if (r.parent) meta.append(el("span", "row-from", r.parent.title ? t("sidebar.search.delegated", { parent: r.parent.title }) : t("sidebar.search.delegatedNoParent")));
-    else {
-      const place = el("span", "row-cwd", shortDir(r.session?.worktree?.origin ?? r.cwd));
-      if (r.cwd) place.title = r.cwd;
-      meta.append(place);
-    }
-    row.append(meta);
-    row.setAttribute("aria-label", [r.title || t("session.untitled"), spokenHit, r.count > 0 ? t("sidebar.search.rowHits", { count: r.count }) : "", relTime(r.lastModified)].filter(Boolean).join(", "));
-    row.onclick = () => openResult(r);
-    if (onContext && r.session) row.oncontextmenu = (e) => { e.preventDefault(); onContext(r.session, e.clientX, e.clientY); };
-    row._result = r;
-    return row;
+    if (sources) meta.push({ className: "row-src", text: t("channels:side.home") });
+    meta.push({ className: "row-when", text: when });
+    if (last.backendLabels && r.backend) meta.push({ className: "row-be-slot", text: "", logo: backendLogo(r.backend, last.backendLabels[r.backend] ?? r.backend) });
+    if (r.status) meta.push({ className: "row-st", text: r.status });
+    if (r.parent) meta.push({ className: "row-from", text: r.parent.title ? t("sidebar.search.delegated", { parent: r.parent.title }) : t("sidebar.search.delegatedNoParent") });
+    else meta.push({ className: "row-cwd", text: shortDir(r.session?.worktree?.origin ?? r.cwd), title: r.cwd || undefined });
+    // i18n-dynamic: sidebar.search.who.
+    const who = r.hit ? t(`sidebar.search.who.${r.hit.role}`) : "";
+    const spoken = r.hit ? t("sidebar.search.rowWho", { who, text: r.hit.excerpt }) : "";
+    return { key, session: r.id ?? "", selected: r.id === last.currentId, meta, open: () => openResult(r),
+      heading: { ...matched(r.title), count: r.count, countLabel: r.count > 0 ? t("sidebar.search.hits", { count: r.count }) : undefined },
+      excerpt: r.hit ? { text: r.hit.excerpt, ranges: r.hit.ranges, who, tool: r.hit.role === "tool", cropped: (r.hit.ranges?.[0]?.[0] ?? 0) >= 16 } : undefined,
+      label: [r.title || t("session.untitled"), spoken, r.count > 0 ? t("sidebar.search.rowHits", { count: r.count }) : "", when].filter(Boolean).join(", "),
+      context: onContext && r.session ? (x, y) => onContext(r.session, x, y) : undefined };
   }
 
-  /**
-   * チャンネルの当たりの 1 行。名前の一致は「# 名前」、投稿は抜粋（誰の発言か + 本文の 2 行まで）。
-   * 出どころは「#チャンネル」。押すとそのチャンネル（投稿がスレッドの中ならそのスレッド）を開く
-   */
-  function channelResultRow(r, index, terms) {
-    const row = el("div", "row res ch-res");
-    row.id = `side-opt-${index}`;
-    row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", "false");
-    row.dataset.channel = r.channelId;
-    if (r.postId) row.dataset.post = r.postId;
-    if (!r.postId) {
-      const head = el("div", "row-title");
-      if (!r.dmThread) head.append(el("span", "hash", "#"));
-      head.append(fillMarked(el("span", "row-t", ""), r.title, findRanges(r.title, terms)));
-      row.append(head);
-    } else {
-      const snip = el("div", "snip");
-      const flow = el("span", "snip-flow");
-      if (r.who) flow.append(el("span", "snip-who", r.who));
-      fillMarked(flow, r.snippet, findRanges(r.snippet, terms));
-      snip.append(flow);
-      row.append(snip);
-    }
-    const meta = el("div", "row-meta");
-    // 出どころ。投稿は「#チャンネル」、名前の一致はチャンネルそのものなので種類（「チャンネル」）
-    meta.append(el("span", "row-src", r.dmThread ? r.channelName : r.postId ? `#${r.channelName}` : t("channels:side.sections.channels")));
-    if (r.lastModified) meta.append(el("span", "row-when", relTime(r.lastModified)));
-    row.append(meta);
-    row.setAttribute("aria-label", [r.postId ? `${r.who ? `${r.who}: ` : ""}${r.snippet}` : r.dmThread ? r.title : `#${r.title}`, r.dmThread ? r.channelName : `#${r.channelName}`,
-      r.lastModified ? relTime(r.lastModified) : ""].filter(Boolean).join(", "));
-    row.onclick = () => openResult(r);
-    row._result = r;
-    return row;
-  }
-
+  let searchPresentation = null;
   function renderResults(q) {
     if (!searchOn) { searchOn = true; paintMode(true); }
     wantRemote(q);
     const { server, total, partial, rows, mixed, sources } = resultRows(q);
     const terms = parseTerms(q);
-    root.replaceChildren();
-    resultNodes = rows.map((r, i) => resultRow(r, i, terms, sources));
-    root.append(...resultNodes);
-    const more = el("div", "empty", server && total > rows.length ? t("sidebar.search.more", { count: total - rows.length }) : "");
-    more.setAttribute("role", "none");
-    if (more.textContent) root.append(more);
-    if (!rows.length && server) {
-      const none = el("div", "empty", sources ? t("channels:side.search.none") : t("sidebar.search.none"));
-      none.setAttribute("role", "none");
-      root.append(none);
+    if (!searchPresentation) {
+      root.replaceChildren();
+      searchPresentation = createSearchResults(root);
     }
+    const footer = server && total > rows.length ? t("sidebar.search.more", { count: total - rows.length })
+      : server && !rows.length ? (sources ? t("channels:side.search.none") : t("sidebar.search.none")) : "";
+    resultNodes = searchPresentation.draw(rows.map((r, i) => resultView(r, i, terms, sources)), footer);
+    resultNodes.forEach((node, index) => { node._result = rows[index]; });
     // 描き直しても、指していた会話を指し続ける
     optionAt = optionId == null ? -1 : resultNodes.findIndex((n) => n._result.id === optionId);
     paintOption(false);
@@ -1692,6 +1621,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
 
   /** 一覧の入れ物を、結果（listbox・平ら）といつもの木（tree）で切り替える */
   function paintMode(on) {
+    if (!on) { searchPresentation?.clear(); searchPresentation = null; }
     // Channels のタブを見ていても、語がある間は結果の一覧（この #groups）を出す（web/channels-side.css）
     document.documentElement.classList.toggle("side-searching", on);
     root.setAttribute("role", on ? "listbox" : "tree");
@@ -1706,7 +1636,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** 検索欄まわり（消すボタン・展開の状態）を語に合わせる */
   function syncSearchBar(q) {
     $("qClear").hidden = !searchBox.value;
-    searchBox.setAttribute("aria-expanded", String(Boolean(q) || !$("recentPop").hidden));
+    searchBox.setAttribute("aria-expanded", String(Boolean(q) || recentOpen));
   }
 
   /** ↑↓ で指している結果に印（輪）と aria-activedescendant を付ける */
@@ -1715,36 +1645,32 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const node = resultNodes[optionAt];
     optionId = node ? node._result.id : null;
     if (node) { searchBox.setAttribute("aria-activedescendant", node.id); if (scroll) node.scrollIntoView({ block: "nearest" }); }
-    else if (!$("recentPop").hidden && recentAt >= 0) searchBox.setAttribute("aria-activedescendant", `side-recent-${recentAt}`);
+    else if (recentOpen && recentAt >= 0) searchBox.setAttribute("aria-activedescendant", `side-recent-${recentAt}`);
     else searchBox.removeAttribute("aria-activedescendant");
   }
 
   /** 検索欄に入っていて ↑↓ を使った間だけ、脇の下に操作キーの一行 */
   function syncSearchHint() {
-    $("searchHint").hidden = !(searchKbd && document.activeElement === searchBox && (searchOn || !$("recentPop").hidden));
+    $("searchHint").hidden = !(searchKbd && document.activeElement === searchBox && (searchOn || recentOpen));
   }
 
   // 最近の検索。空の検索欄に入ったときだけ候補に出す（design-system §2.4「入力する所は選択肢も出す」）
+  let recentOpen = false;
+  const showRecent = mountRecentSearch(searchBox);
+  function closeRecent() {
+    if (!recentOpen) return;
+    recentOpen = false;
+    recentAt = -1;
+    showRecent();
+    syncSearchBar(searchBox.value.trim());
+    paintOption(false);
+    syncSearchHint();
+  }
   function syncRecent() {
-    const pop = $("recentPop");
     const show = document.activeElement === searchBox && !searchBox.value && recentSearches.length > 0 && $("filterPop").hidden;
-    pop.hidden = !show;
-    if (!show) recentAt = -1;
-    else {
-      pop.replaceChildren(el("div", "head", t("sidebar.search.recent")));
-      recentSearches.forEach((word, i) => {
-        const b = el("button", "li" + (i === recentAt ? " kb" : ""));
-        b.type = "button";
-        b.id = `side-recent-${i}`;
-        b.tabIndex = -1;
-        b.setAttribute("role", "option");
-        b.setAttribute("aria-selected", String(i === recentAt));
-        b.append(icon("M12 7.5V12l3 2M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0"), el("span", "lbl", word));
-        // 押すと検索欄にその語が入る（検索欄の focus を外さないよう mousedown で受ける）
-        b.onmousedown = (e) => { e.preventDefault(); useRecent(word); };
-        pop.append(b);
-      });
-    }
+    if (!show) { closeRecent(); return; }
+    recentOpen = true;
+    showRecent({ words: recentSearches, active: recentAt, label: t("sidebar.search.recent"), select: useRecent, close: closeRecent });
     syncSearchBar(searchBox.value.trim());
     paintOption(false);
     syncSearchHint();
@@ -1758,14 +1684,11 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   }
 
   searchBox.addEventListener("focus", syncRecent);
-  searchBox.addEventListener("blur", () => setTimeout(() => {
-    if (document.activeElement === searchBox) return;
-    $("recentPop").hidden = true;
-    recentAt = -1;
+  searchBox.addEventListener("blur", () => {
     searchKbd = false;
-    syncSearchBar(searchBox.value.trim());
     syncSearchHint();
-  }, 150));
+    queueMicrotask(() => { if (document.activeElement !== searchBox) closeRecent(); });
+  });
   searchBox.addEventListener("input", () => {
     optionAt = -1;
     optionId = null;
@@ -1779,7 +1702,6 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   searchBox.addEventListener("keydown", (e) => {
     if (isComposingKey(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     const searching = searchBox.value.trim() !== "";
-    const recentOpen = !$("recentPop").hidden;
     if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.shiftKey) {
       const down = e.key === "ArrowDown";
       if (searching && resultNodes.length) {
@@ -1793,8 +1715,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         searchKbd = true;
         if (down && recentAt === recentSearches.length - 1) {
           // 最近の検索の末尾から先は、いつもの一覧（木）へ
-          $("recentPop").hidden = true;
-          recentAt = -1;
+          closeRecent();
           enterTree();
           return;
         }
@@ -1816,7 +1737,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     if (e.key === "Escape") {
       // 語があれば消していつもの一覧へ戻る（会話の中の検索・narrow の引き出しの Esc には伝えない）
       if (searchBox.value) { e.preventDefault(); searchBox.value = ""; optionAt = -1; optionId = null; render(); syncRecent(); }
-      else if (recentOpen) { e.preventDefault(); $("recentPop").hidden = true; recentAt = -1; syncSearchBar(""); syncSearchHint(); }
+      else if (recentOpen) { e.preventDefault(); closeRecent(); }
       else searchBox.blur();
     }
   });
@@ -1879,7 +1800,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const counts = new Map();
     for (const s of [...last.sessions.filter((s) => !s.bot), ...last.threads]) { const k = statusKey(s); counts.set(k, (counts.get(k) ?? 0) + 1); }
     const pick = (f) => { f(); save(); render(); p.hidden = true; };
-    $("recentPop").hidden = true;
+    closeRecent();
     const paint = () => {
       const needle = q.value.trim().toLowerCase();
       const hit = (s) => !needle || s.toLowerCase().includes(needle);
@@ -1976,6 +1897,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     skeleton() {
       if (skeletal) return;
       skeletal = true;
+      searchPresentation?.clear();
+      searchPresentation = null;
       root.dataset.loading = "1";
       root.setAttribute("aria-busy", "true");
       dirty = true;

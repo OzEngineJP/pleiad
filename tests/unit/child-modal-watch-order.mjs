@@ -21,7 +21,7 @@ export default async function (t) {
   // ---- 画面の側の並び
   const task = fnSource('async function taskThread(');
   const watchAt = task.indexOf('syncModalWatch()');
-  const loadAt = task.indexOf("cmd('loadSession'");
+  const loadAt = task.indexOf('conversationSupport.childTimeline(');
   const paneAt = task.indexOf("dataset.paneKind = 'task'");
   t.ok('taskThread: 見張り（syncModalWatch）を loadSession より前に呼ぶ', watchAt > 0 && loadAt > 0 && watchAt < loadAt, `watch=${watchAt} load=${loadAt}`);
   t.ok('taskThread: 見張りの元の印（paneKind）は見張りより前に置く（modalWatchId が読む）', paneAt > 0 && paneAt < watchAt, `pane=${paneAt} watch=${watchAt}`);
@@ -61,10 +61,13 @@ export default async function (t) {
     // 主の見張りだけを宣言した接続（モーダルを開く前の画面）
     await watcher.cmd('loadSession', { sessionId: parent, watch: true });
     const before = watcher.mark();
-    await sleep(1_200);
-    const childOf = (client, from) => client.since(from).filter(e => e.sessionId === childId && Number.isInteger(e.streamSeq));
+    const isChildEvent = (event) => event.sessionId === childId && Number.isInteger(event.streamSeq);
+    const refBefore = ref.mark();
+    await ref.waitFor(isChildEvent, { from: refBefore, ms: 15_000 });
+    await watcher.cmd('agentTasks');
+    const childOf = (client, from) => client.since(from).filter(isChildEvent);
     t.ok('modal の口を立てる前は、子の出来事を受け取らない（基準の接続には届いている）',
-      childOf(watcher, before).length === 0 && childOf(ref, 0).length > 0, `watcher=${childOf(watcher, before).length} ref=${childOf(ref, 0).length}`);
+      childOf(watcher, before).length === 0, `watcher=${childOf(watcher, before).length} ref=${childOf(ref, refBefore).length}`);
 
     // 画面と同じ順: 見張り → 読み込みを待たずに続けて送る
     const from = watcher.mark();

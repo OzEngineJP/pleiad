@@ -6,12 +6,12 @@ export const name = 'modal-title-bar';
 export const title = 'タイトルバーに幕の色を合成する';
 
 export default function(t) {
-  const html = readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
-  const client = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-  const header = html.match(/<dialog id="workDialog"[^>]*>[\s\S]*?<header>[\s\S]*?<\/header>/)?.[0];
+  const view = readFileSync(new URL('../../web/ui/conversation-support/WorkDialog.tsx', import.meta.url), 'utf8');
+
+  const header = view.match(/<header>[\s\S]*?<\/header>/)?.[0];
   t.ok('委譲のヘッダーは共通の閉じるアイコンを使い、SVG 内のクリックも拾う',
-    /<button [^>]*class="btn btn-icon"[^>]*data-close[^>]*data-i18n-aria-label="dialog.close"[^>]*data-i18n-title="dialog.closeWithEscape"/.test(header ?? '') &&
-    client.includes(".innerHTML = closeIcon") && client.includes("e.target.closest('button[data-close]')"));
+    /<Button [^>]*className="btn btn-icon"[^>]*data-close[^>]*data-i18n-aria-label="dialog.close"[^>]*data-i18n-title="dialog.closeWithEscape"/.test(header ?? '') &&
+    (header ?? '').includes('onClick={close}') && (header ?? '').includes('M6 6l12 12M18 6L6 18'));
   const light = [21, 22, 28, .32];
   const dark = [0, 0, 0, .55];
   t.ok('ライトの幕を背景と記号へ同じ割合で合成する',

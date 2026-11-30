@@ -1,22 +1,29 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { Button } from './Button';
 
 type Props = {
   label: string;
-  items: readonly { id: string; label: ReactNode; disabled?: boolean }[];
+  items: readonly { id: string; label: ReactNode; disabled?: boolean; title?: string; accessory?: ReactNode }[];
   selected: string;
   onSelect: (id: string) => void;
   className?: string;
   tabClassName?: string;
-  children: ReactNode;
+  panelId?: string;
+  pinned?: { rowClassName: string; stripClassName: string };
+  onRemove?: (id: string) => void;
+  activeTabRef?: (node: HTMLButtonElement | null) => void;
+  stripRef?: Ref<HTMLDivElement>;
+  children?: ReactNode;
 };
 
-export function Tabs({ label, items, selected, onSelect, className, tabClassName, children }: Props) {
+export function Tabs({ label, items, selected, onSelect, className, tabClassName, panelId, pinned, onRemove, activeTabRef, stripRef, children }: Props) {
   const prefix = useId();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const active = items.find(item => item.id === selected && !item.disabled) ?? items.find(item => !item.disabled);
-  const tabId = (id: string) => `${prefix}-tab-${id}`;
+  const tabId = (id: string) => `${panelId ?? prefix}-tab-${id}`;
   function move(event: KeyboardEvent<HTMLButtonElement>, id: string) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Delete' && onRemove) { event.preventDefault(); onRemove(id); return; }
     const enabled = items.filter(item => !item.disabled);
     const last = enabled.length - 1;
     const index = enabled.findIndex(item => item.id === id);
@@ -25,19 +32,28 @@ export function Tabs({ label, items, selected, onSelect, className, tabClassName
       Home: 0, End: last,
     };
     const next = enabled[positions[event.key]];
-    if (!next || event.nativeEvent.isComposing) return;
+    if (!next) return;
     event.preventDefault();
     onSelect(next.id);
     buttons.current.get(next.id)?.focus();
   }
+  const tabs = items.map(item => {
+    const button = <Button key={item.id} id={tabId(item.id)} role="tab" className={tabClassName}
+      title={item.title} data-tab-key={item.id}
+      ref={node => {
+        if (node) buttons.current.set(item.id, node); else buttons.current.delete(item.id);
+        if (item === active) activeTabRef?.(node);
+      }}
+      aria-selected={item === active} aria-controls={panelId ?? `${prefix}-panel`} tabIndex={item === active ? 0 : -1}
+      disabled={item.disabled} onKeyDown={event => move(event, item.id)}
+      onClick={() => onSelect(item.id)}>{item.label}</Button>;
+    return pinned ? <div key={item.id} role="presentation" className={pinned.rowClassName} data-selected={item === active}>
+      {button}{item.accessory}</div> : button;
+  });
   return <>
     <div role="tablist" aria-label={label} className={`shared-tablist ${className ?? ''}`}>
-      {items.map(item => <Button key={item.id} id={tabId(item.id)} role="tab" className={tabClassName}
-        ref={node => { if (node) buttons.current.set(item.id, node); else buttons.current.delete(item.id); }}
-        aria-selected={item === active} aria-controls={`${prefix}-panel`} tabIndex={item === active ? 0 : -1}
-        disabled={item.disabled} onKeyDown={event => move(event, item.id)}
-        onClick={() => onSelect(item.id)}>{item.label}</Button>)}
+      {pinned ? <>{tabs[0]}<div role="presentation" className={pinned.stripClassName} ref={stripRef}>{tabs.slice(1)}</div></> : tabs}
     </div>
-    <div id={`${prefix}-panel`} role="tabpanel" aria-labelledby={active && tabId(active.id)} tabIndex={0}>{children}</div>
+    {!panelId && <div id={`${prefix}-panel`} role="tabpanel" aria-labelledby={active && tabId(active.id)} tabIndex={0}>{children}</div>}
   </>;
 }

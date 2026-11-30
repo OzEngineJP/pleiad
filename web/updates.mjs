@@ -8,7 +8,7 @@ const PHASES = ['idle', 'checking', 'current', 'available', 'downloading', 'down
  * 設定 › バージョンと更新の表示と操作（docs/design-system.md「アプリの更新」）。更新中の作業はサーバーの保持役が保つ。
  * 上の枠は版・状態の 1 行・主ボタン 1 つ。再起動の確認は同じ場所で文とボタンを入れ替える。
  */
-export function setupUpdates({ page, open, lock }) {
+export function setupUpdates({ page, open, lock, presentNotices }) {
   const $ = id => document.getElementById(id), bridge = window.plyDesktop;
   let info, state, busy = false, installing = false, confirming = false, switchesLocked = false, shownNotice = null, failure = '';
   const deferred = new Set();
@@ -64,10 +64,6 @@ export function setupUpdates({ page, open, lock }) {
     bar.classList.toggle('ind', applying || progress === null);
     if (downloading && !applying && progress !== null) { bar.setAttribute('aria-valuenow', String(progress)); bar.querySelector('i').style.width = `${progress}%`; }
     else { bar.removeAttribute('aria-valuenow'); bar.querySelector('i').style.width = ''; }
-    $('updatePromptProgress').hidden = !progressing;
-    $('updatePromptProgress').setAttribute('aria-label', stage);
-    if (downloading && !applying && progress !== null) $('updatePromptProgress').value = progress;
-    else $('updatePromptProgress').removeAttribute('value');
 
     // 更新の設定（スイッチ）。確認中・ダウンロード中・適用中（作業中）の間だけ変えられない。ダウンロード済みの待機中は
     // 変えられる。disabled にするとキーボードの居場所が押したスイッチから外れるので、aria-disabled で見せ、押しは toggle の入口で無視する
@@ -100,18 +96,18 @@ export function setupUpdates({ page, open, lock }) {
     let alreadyShown = false;
     try { alreadyShown = sessionStorage.getItem('ply-update-notice') === state.version; } catch {}
     const show = state.notice && (shownNotice === state.version || !alreadyShown);
-    $('updateNotice').hidden = !show;
     if (show) { shownNotice = state.version; try { sessionStorage.setItem('ply-update-notice', state.version); } catch {} }
-    $('updateNoticeText').textContent = t('updates.updated', { version: state.version });
     const key = `${state.target}:${state.phase}`;
     let postponed = deferred.has(key);
     try { postponed ||= sessionStorage.getItem(`ply-update-deferred:${key}`) === 'yes'; } catch {}
     const ready = state.phase === 'downloaded';
-    $('updatePrompt').hidden = pageOpen() || !state.enabled || !state.target || (!progressing && (postponed || (!ready && !(state.phase === 'available' && !state.autoDownload))));
-    $('updatePromptText').textContent = progressing ? `Pleiad ${state.target} · ${stage}`
+    const visible = !pageOpen() && state.enabled && !!state.target && (progressing || (!postponed && (ready || (state.phase === 'available' && !state.autoDownload))));
+    const text = progressing ? `Pleiad ${state.target} · ${stage}`
       : ready ? t('updates.promptReady', { target: state.target }) : t('updates.promptAvailable', { target: state.target });
-    $('viewAvailableUpdate').hidden = applying;
-    $('deferUpdate').hidden = progressing;
+    presentNotices({ notice: { visible: !!show, text: t('updates.updated', { version: state.version }),
+      notesLabel: t('app.update.viewNotes'), dismissLabel: t('app.update.dismiss') },
+    prompt: { visible, text, stage: progressing ? stage : t('app.update.progress'), progress: downloading && !applying ? progress : null, progressing, applying,
+      viewLabel: t('app.update.view'), laterLabel: t('app.update.later') }, onNotes, onDismiss: () => action('dismiss'), onView, onLater });
   }
 
   async function action(name, value) {
@@ -131,12 +127,12 @@ export function setupUpdates({ page, open, lock }) {
   $('installUpdate').onclick = () => { confirming = true; paint(state); $('confirmInstallUpdate').focus(); };
   $('confirmInstallUpdate').onclick = () => action('install');
   $('cancelInstallUpdate').onclick = () => { confirming = false; paint(state); $('installUpdate').focus(); };
-  $('viewAvailableUpdate').onclick = () => { $('onboardingDialog').close(); open('updates'); };
-  $('deferUpdate').onclick = () => {
+  function onView() { $('onboardingDialog').close(); open('updates'); }
+  function onLater() {
     const key = `${state.target}:${state.phase}`; deferred.add(key);
     try { sessionStorage.setItem(`ply-update-deferred:${key}`, 'yes'); } catch {}
     paint(state); $('settings').focus();
-  };
+  }
   const toggle = key => {
     if (switchesLocked) return;
     const next = { channel: state.channel === 'beta' ? 'beta' : 'stable', autoDownload: state.autoDownload === true, autoCheck: state.autoCheck !== false };
@@ -146,13 +142,12 @@ export function setupUpdates({ page, open, lock }) {
   $('updateBeta').onclick = () => toggle('channel');
   $('updateAutomatic').onclick = () => toggle('autoDownload');
   $('updateCheckAutomatic').onclick = () => toggle('autoCheck');
-  $('dismissUpdateNotice').onclick = () => action('dismiss');
   // 「変更内容を見る」: 今回の更新の見出しまで滑らせる（開くだけだと、長い一覧の先頭の枠しか見えない）
-  $('viewUpdateNotes').onclick = () => {
-    $('onboardingDialog').close(); open('updates');
+  function onNotes() {
+    onView();
     if (!notes.scrollToUpdate()) $('releaseHistory').scrollIntoView?.();
     action('dismiss');
-  };
+  }
   bridge?.onUpdate?.(paint);
   // ページを開いている間は脇の知らせを伏せる。開け閉め（hidden・body.settings）を見て描き直す
   if (typeof MutationObserver === 'function') {

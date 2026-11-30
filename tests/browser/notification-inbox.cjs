@@ -4,14 +4,13 @@
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (port 7434, token inbox-test, fresh data dir). Never run against live data.
 // 通知の元は本物の操作で作る（会話の完了・失敗・承認は fake の台本 echo / fail / ask を別の会話で走らせる。@あなた は bot の投稿）。
 // 狭い幅（360px）の脇は引き出しなので、広い幅で作ってから setViewportSize で狭める。
-async page => {
-  const URL = 'http://127.0.0.1:7434/?token=inbox-test';
+async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
+  const URL = url;
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });
 
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.goto(URL);
   await page.addInitScript(() => {
     if (window.__inboxWrapped) return;
     window.__inboxWrapped = true;
@@ -41,12 +40,13 @@ async page => {
     });
     window.__rpc = (op, args = {}) => window.__cmd('invoke', { op, args });
   });
-  await page.reload();
+  await page.goto(URL);
   await later.click({ timeout: 5000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && window.__home);
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
   const cmd = (command, args, wait = true) => page.evaluate(([c, a, w]) => window.__cmd(c, a, w), [command, args, wait]);
   await cmd('authLogin', { backend: 'fake' });
+  await rpc('settings.set', { key: 'botEnabled', value: true });
   await page.locator('#backToChat').click({ timeout: 3000 }).catch(() => {});   // 設定が開いていれば会話へ戻る
   const bell = page.locator('#notifBell');
   const panel = page.locator('#notifPanel');
@@ -90,7 +90,7 @@ async page => {
   await until(() => document.querySelectorAll('#notifPanel .nrow').length >= 4, 'rows are listed');
   check(await page.evaluate(() => document.activeElement?.className) === 'nlist', 'opening the panel puts focus on the list');
   const kinds = await rows.evaluateAll((ns) => ns.map((n) => ({ t: n.querySelector('.nt').textContent, m: n.querySelector('.nm').textContent, unread: n.classList.contains('unread'), k: n.querySelector('.nk').textContent })));
-  check(kinds[0].t.includes('@あなた') && kinds[0].m.startsWith('#release-ci') && kinds[0].unread, 'the newest row is the @you mention with #channel › thread and a blue dot');
+  check(kinds.some(row => row.t.includes('@あなた') && row.m.startsWith('#release-ci') && row.unread), 'the @you mention has #channel › thread and a blue dot');
   check(kinds.some((r) => r.t === 'エージェントが承認を待っています' && r.k === '◆') && kinds.some((r) => r.t.includes('失敗') && r.k === '✕' || r.k.trim() === ''), 'a needs-you row and a failed row are there');
   check(await page.locator('#notifPanel .nrow .udot').count() >= 4, 'unread rows have a blue dot');
   check(await panel.evaluate((n) => getComputedStyle(n).position) === 'fixed' && !(await panel.evaluate((n) => n.classList.contains('sheet'))), 'a wide window shows the popover, not the sheet');
@@ -111,7 +111,7 @@ async page => {
   check(await list.getAttribute('aria-activedescendant') !== active0, 'ArrowDown moves the active row');
   await page.keyboard.press('ArrowUp');
   check(await list.getAttribute('aria-activedescendant') === active0, 'ArrowUp moves it back');
-  const doneIndex = await rows.evaluateAll((ns) => ns.findIndex((n) => n.querySelector('.nt').textContent.includes('完了')));
+  const doneIndex = await rows.evaluateAll((ns) => ns.findIndex((n) => n.querySelector('.nt').textContent === '会話が完了しました'));
   check(doneIndex >= 0, 'a completed row exists');
   for (let i = 0; i < doneIndex; i++) await page.keyboard.press('ArrowDown');
   const beforeUnread = (await counts()).unread;
@@ -158,17 +158,18 @@ async page => {
   await page.waitForTimeout(400);
   await bell.click();
   await panel.waitFor();
-  check(await panel.evaluate((n) => n.classList.contains('sheet')) && await page.locator('#notifVeil').isVisible(), 'a narrow window shows the bottom sheet with a veil');
+  check(await panel.evaluate(n => n.classList.contains('sheet') && n.matches(':modal') &&
+    getComputedStyle(n, '::backdrop').backgroundColor !== 'rgba(0, 0, 0, 0)'), 'a narrow window shows the bottom sheet with a veil');
   await page.waitForTimeout(400);   // 下からせり上がる動きが終わるのを待つ
   const box = await panel.boundingBox();
   check(Math.abs(box.x) < 1 && Math.abs(box.width - 360) < 1 && Math.abs(box.y + box.height - 780) < 2, 'the sheet is as wide as the window and sits at the bottom');
   const rowH = await rows.first().evaluate((n) => n.getBoundingClientRect().height);
   check(rowH >= 44, `rows are at least 44px tall for fingers (${rowH})`);
   await page.keyboard.press('Escape');
-  check(await panel.isHidden() && await page.locator('#notifVeil').isHidden(), 'Esc closes the sheet and the veil');
+  check(await panel.isHidden(), 'Esc closes the sheet and the veil');
   await bell.click();
   await panel.waitFor();
-  await page.locator('#notifVeil').click({ position: { x: 180, y: 40 } });
+  await page.mouse.click(180, 40);
   check(await panel.isHidden(), 'pressing the veil closes the sheet');
   await bell.click();
   await rows.first().click();

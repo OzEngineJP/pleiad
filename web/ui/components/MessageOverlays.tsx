@@ -3,33 +3,45 @@ import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
-import { Menu, type MenuItem } from './Menu';
-import type { OverlayAnchor } from './Popover';
+import { Menu, type MenuItem, type MenuLabels, type MenuTitle } from './Menu';
+import type { OverlayOpener } from './useOverlay';
 
-type SurfaceRoot = { render: (children: ReactNode) => void; unmount: () => void };
+export type SurfaceRoot = { render: (children: ReactNode) => void; unmount: () => void };
 
-export function createMessageOverlays(createSurfaceRoot: () => SurfaceRoot) {
-  let menuRoot: SurfaceRoot | undefined;
-  let afterMenu: (() => void) | undefined;
-  let sourceRoot: SurfaceRoot | undefined;
-  function closeMenu() {
-    menuRoot?.unmount();
-    menuRoot = undefined;
-    afterMenu?.();
-    afterMenu = undefined;
+export function createMenuPresentation(createSurfaceRoot: () => SurfaceRoot,
+  findDialog: () => HTMLElement | undefined = () => undefined, labels?: MenuLabels) {
+  let active: { root: SurfaceRoot; opener: OverlayOpener; onClose?: () => void } | undefined;
+  function close() {
+    const current = active;
+    active = undefined;
+    current?.root.unmount();
+    current?.onClose?.();
   }
   return {
-    closeMenu,
-    menu(anchor: OverlayAnchor, items: MenuItem[], title: string | undefined,
-      opener: HTMLElement | null, onClose: () => void) {
-      closeMenu();
-      afterMenu = onClose;
-      menuRoot = createSurfaceRoot();
-      const root = menuRoot;
-      flushSync(() => root.render(<Menu label={opener?.getAttribute('aria-label') ?? undefined}
-        anchor={anchor} items={items} title={title} opener={opener} container={opener?.closest('dialog[open]')}
-        onClose={closeMenu} />));
+    close,
+    isOpenFor: (target: HTMLElement) => active?.opener === target,
+    open(x: number, y: number, items: MenuItem[], title?: MenuTitle,
+      opts: { opener?: OverlayOpener; alignRight?: boolean; onClose?: () => void } = {}) {
+      close();
+      const opener = opts.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      const target = typeof opener === 'function' ? opener() : opener;
+      const container = target?.closest<HTMLElement>('dialog[open]') ?? findDialog();
+      const root = createSurfaceRoot();
+      active = { root, opener, onClose: opts.onClose };
+      const paint = (next: MenuItem[], heading: MenuTitle | undefined) => flushSync(() => root.render(<Menu
+        label={target?.getAttribute('aria-label') ?? undefined} anchor={{ x, y, alignRight: opts.alignRight }}
+        items={next} title={heading} opener={opener} container={container} onClose={close} labels={labels} />));
+      paint(items, title);
+      return (next: MenuItem[], heading = title) => {
+        if (active?.root === root && !document.activeElement?.matches('.pop.menu :is(input, textarea, [contenteditable])')) paint(next, heading);
+      };
     },
+  };
+}
+
+export function createMessageOverlays(createSurfaceRoot: () => SurfaceRoot) {
+  let sourceRoot: SurfaceRoot | undefined;
+  return {
     source(props: Omit<SourceProps, 'onClose'>) {
       sourceRoot?.unmount();
       const root = createSurfaceRoot();

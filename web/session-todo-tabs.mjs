@@ -30,16 +30,11 @@ function button(className, content, fn) {
 const boardInfo = board => [board.workspaceName, board.viewName].filter(Boolean).join(' · ');
 let nextPanel = 0;
 
-export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, login }) {
+export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, login, mountTabs }) {
   const panelId = `todo-tab-panel-${++nextPanel}`;
   const bar = el('div', 'td-tabs');
-  const rail = el('div', 'td-tabrail');
-  rail.setAttribute('role', 'tablist');
-  rail.setAttribute('aria-label', label('lists'));
-  const pinned = el('div', 'td-tab');
-  const strip = el('div', 'td-tabstrip');
-  strip.setAttribute('role', 'presentation');
-  rail.append(pinned, strip);
+  const rail = el('div', 'td-tabrail-host');
+  rail.style.display = 'contents';
   const panel = el('div', 'td-tab-panel');
   panel.id = panelId;
   panel.setAttribute('role', 'tabpanel');
@@ -82,58 +77,18 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     return node;
   };
 
+  const drawTabRail = mountTabs(rail, panel, label('lists'),
+    id => { const ref = tabs().find(tab => tab.key === id); if (ref) activate(ref, { focus: true }); },
+    id => { const ref = tabRefs.find(tab => tab.key === id); if (ref) remove(ref); });
   function drawTabs() {
-    const { tabKey, tabClose } = document.activeElement?.dataset ?? {};
-    const scrollable = [];
-    tabs().forEach((ref, index) => {
-      const selected = active.key === ref.key;
-      const row = ref === conversation ? pinned : el('div', 'td-tab');
-      row.setAttribute('role', 'presentation');
-      row.dataset.selected = String(selected);
-      const tabName = nameOf(ref);
-      const tab = button('td-tab-label', tabName, () => activate(ref, { focus: true }));
-      tab.id = `${panelId}-tab-${index}`;
-      const info = titles.get(ref.key);
-      tab.title = info ? [info.title, boardInfo(info)].filter(Boolean).join(' · ') : tabName;
-      tab.dataset.tabKey = ref.key;
-      tab.setAttribute('role', 'tab');
-      tab.setAttribute('aria-selected', String(selected));
-      tab.setAttribute('aria-controls', panelId);
-      tab.tabIndex = selected ? 0 : -1;
-      row.replaceChildren(tab);
-      if (ref !== conversation) {
-        const close = button('td-tab-close', '×', () => remove(ref));
-        close.title = t('todoTabs.closeNamed', { name: tabName });
-        close.setAttribute('aria-label', close.title);
-        close.tabIndex = selected ? 0 : -1;
-        close.dataset.tabClose = ref.key;
-        row.append(close);
-        scrollable.push(row);
-      }
-    });
-    strip.replaceChildren(...scrollable);
+    drawTabRail(tabs().map(ref => {
+      const name = nameOf(ref), info = titles.get(ref.key);
+      return { id: ref.key, label: name, title: info ? [info.title, boardInfo(info)].filter(Boolean).join(' · ') : name,
+        closeLabel: ref === conversation ? undefined : t('todoTabs.closeNamed', { name }) };
+    }), active.key, requestFocus);
     all.hidden = tabRefs.length === 0;
-    panel.setAttribute('aria-labelledby', activeButton().id);
-    const previousClose = tabClose && rail.querySelector(`[data-tab-close="${CSS.escape(tabClose)}"]`);
-    if (requestFocus || tabKey || tabClose) (requestFocus ? activeButton() : previousClose || activeButton()).focus({ preventScroll: true });
     requestFocus = false;
-    const selected = activeButton().parentElement;
-    if (selected === pinned) return;
-    const bounds = strip.getBoundingClientRect();
-    const tabBounds = selected.getBoundingClientRect();
-    if (tabBounds.left < bounds.left) strip.scrollLeft -= Math.ceil(bounds.left - tabBounds.left);
-    else if (tabBounds.right > bounds.right) strip.scrollLeft += Math.ceil(tabBounds.right - bounds.right);
   }
-  rail.onkeydown = event => {
-    const current = tabs().findIndex(ref => ref.key === event.target.dataset.tabKey);
-    if (current < 0) return;
-    const count = tabRefs.length + 1;
-    const steps = { ArrowLeft: (current + count - 1) % count, ArrowRight: (current + 1) % count, Home: 0, End: count - 1 };
-    if (event.key === 'Delete' && current > 0) { event.preventDefault(); remove(tabs()[current]); }
-    if (!Object.hasOwn(steps, event.key)) return;
-    event.preventDefault();
-    activate(tabs()[steps[event.key]], { focus: true });
-  };
 
   function persistTabs() {
     if (!sessionId) return;

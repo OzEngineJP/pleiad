@@ -91,21 +91,22 @@ export default function (t) {
   // ---- 配線
   const client = read('web/client.mjs'), side = read('web/side.mjs'), updates = read('web/updates.mjs');
   const html = read('web/index.html'), css = read('web/style.css');
+  const support = read('web/ui/data/conversation-support.mjs'), strip = read('web/ui/conversation-support/ResumeStrip.tsx');
   t.ok('再開は WS resume。更新はデスクトップが要求する共通処理で下書きを保存する',
-    client.includes("cmd('resume', { sessionId })") && updates.includes("bridge.update(name, value)") &&
+    client.includes('conversationSupport.resume(sessionId)') && support.includes("request('resume', { sessionId })") && updates.includes("bridge.update(name, value)") &&
     client.includes('onUpdateDrafts?.(') && client.includes('await flushUpdateDrafts()'));
   t.ok('turnEnd の interrupted を会話に写し、ターンが始まれば消す', client.includes("s.interrupted = ev.interrupted ?? null") && /running\.has\(s\.id\)\) \{ s\.interrupted = null/.test(client));
   t.ok('ライブの中断も保存された中断と同じ一行で描く（二重に出さない）', read('web/conversation-view.mjs').includes('paintInterruptLine({ at: ev.at ?? Date.now(),') && !client.includes('chat.sys.aborted'));
   t.ok('脇の行・畳んだ見出し・器の要約に三角', (side.match(/warnMark\(/g) ?? []).length >= 2 && side.includes('stoppedIn(rows)') && side.includes('stoppedIn(list)'));
-  t.ok('index.html: 中断の隣に再開、欄の下の一行、脇の下の一行。切り替え確認の一覧はない',
-    ['id="resume"', 'id="resumeNote"', 'id="resumeStrip"'].every(x => html.includes(x)) && !html.includes('updateWork'));
+  t.ok('中断の隣に再開、欄の下の一行、脇の下に React の再開表示。切り替え確認の一覧はない',
+    ['id="resume"', 'id="resumeNote"', 'id="resumeStripHost"'].every(x => html.includes(x)) && strip.includes('id="resumeStrip"') && !html.includes('updateWork'));
   t.ok('style.css: 三角は --ink、既読は --ink-weak（差し色は使わない）', /\.warn-mark\{[^}]*color:var\(--ink\)/.test(css) && /\.warn-mark\.read\{color:var\(--ink-weak\)\}/.test(css) && !/\.warn-mark[^{]*\{[^}]*--ink-mark/.test(css));
   t.ok('旧サーバーの通常停止には 30 秒の上限がある', read('desktop/switch.cjs').includes('STOP_TIMEOUT_MS = 30_000'));
   // 再開の後、中断の印はターンの開始（applyRunning・turnEnd）まで下ろさない。ボタンは送っている間押せない
   const resumeFn = client.slice(client.indexOf('async function resumeSession('), client.indexOf("$('resume').onclick"));
   t.ok('再開で中断の印を先に下ろさない', resumeFn.length > 0 && !resumeFn.includes('interrupted = null') && resumeFn.includes('resuming.set(sessionId'));
   t.ok('ターンの開始・終わりで再開の受け付けを解く', /for \(const id of running\) if \(resumeSettled\(id\)\)/.test(client) && client.includes('resumeSettled(ev.sessionId)'));
-  const resumeAll = client.slice(client.indexOf("$('resumeAll').onclick"), client.indexOf("$('closeResumeStrip').onclick"));
+  const resumeAll = client.slice(client.indexOf('async function resumeAll('), client.indexOf('function dismissResumeStrip('));
   t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない', resumeAll.includes('if (session?.deletedBot || !isInterrupted(session) || resuming.has(id)) continue;') && resumeAll.includes("e.code !== 'NOT_INTERRUPTED'"));
   t.ok('更新の後の一行は、サーバーの起動時刻より前の中断だけ・更新を進めている間は出さない',
     client.includes('startedAt: state.serverStartedAt ?? 0') && client.includes('updatesUi?.applying') && client.includes('state.serverStartedAt = Number.isFinite(m.startedAt)'));

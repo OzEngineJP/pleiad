@@ -1,0 +1,33 @@
+import { flushSync } from 'react-dom';
+import { Button } from '../components/Button';
+import type { SurfaceRoot } from '../components/MessageOverlays';
+
+type Labels = { human: string; child: string; more: string };
+
+export function mountTodoRow(root: SurfaceRoot, labels: Labels) {
+  flushSync(() => root.render(<>
+    <span className="td-grip" aria-hidden="true"><svg viewBox="0 0 12 16" aria-hidden="true">
+      {[3.5, 8, 12.5].map(y => <g key={y}><circle cx="4" cy={y} r="1.1" /><circle cx="8" cy={y} r="1.1" /></g>)}
+    </svg></span>
+    <Button className="td-mark" role="checkbox" />
+    <div className="td-content">
+      <span className="td-text" />
+      <div className="td-meta">
+        <span className="td-owner" /><span className="td-human">{labels.human}</span>
+        <Button className="td-child">{labels.child}</Button><span className="td-task-issue" />
+      </div>
+    </div>
+    <span className="td-foot" hidden>
+      <span className="td-by" role="img" hidden><span className="td-logo" /><span /></span>
+      <Button className="td-badge" hidden aria-haspopup="dialog" aria-expanded={false}>
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>
+        <span />
+      </Button>
+    </span>
+    <Button className="td-more" aria-label={labels.more} aria-haspopup="menu" aria-expanded={false}>
+      <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" strokeWidth="2.6" /></svg>
+    </Button>
+    <span className="td-port" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5" /></svg></span>
+  </>));
+  return () => root.unmount();
+}

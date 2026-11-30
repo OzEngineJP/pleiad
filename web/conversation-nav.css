@@ -140,10 +140,10 @@
 mark.searchhit.active{text-decoration-color:var(--ink-strong);text-decoration-thickness:3px}
 
 /* ---- 狭い画面のシート。下から 86%。背景は幕で沈め、操作を受けない（main を inert にする） ---- */
-.toc-sheet-wrap{position:fixed;inset:0;z-index:40}
-.toc-veil{position:absolute;inset:0;background:var(--surface-veil)}
-.toc-sheet{position:absolute;left:0;right:0;bottom:0;height:86%;display:flex;flex-direction:column;padding:8px 16px calc(12px + env(safe-area-inset-bottom,0px));
-  background:var(--surface-0);color:var(--ink);border-radius:var(--r-l) var(--r-l) 0 0;box-shadow:0 8px 28px var(--shadow);animation:nav-sheet var(--dur) var(--ease-out)}
+.toc-sheet-dialog.shared-dialog{position:fixed;inset:auto 0 0;width:100%;max-width:none;height:86dvh;margin:0;padding:0;border:0;border-radius:var(--r-l) var(--r-l) 0 0;background:var(--surface-0);color:var(--ink)}
+.toc-sheet-dialog::backdrop{background:var(--surface-veil)}
+.toc-sheet-dialog > .shared-dialog-content{height:100%}
+.toc-sheet{height:100%;display:flex;flex-direction:column;padding:8px 16px calc(12px + env(safe-area-inset-bottom,0px))}
 .toc-grip{align-self:center;width:36px;height:4px;margin:0 0 6px;background:var(--surface-3);border-radius:var(--r-pill)}
 .toc-sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
 .toc-sheet-close{width:44px;height:44px;padding:0;display:grid;place-items:center;border-radius:var(--r-pill);background:transparent;color:var(--ink-weak);cursor:pointer}

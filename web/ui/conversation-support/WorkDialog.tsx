@@ -1,0 +1,45 @@
+import { Button } from '../components/Button';
+
+function SideIcon({ className }: { className: string }) {
+  return <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="4" /><path d="M9.5 4v16" />
+  </svg>;
+}
+
+export type WorkDialogLabels = { openListTitle: string; closeListTitle: string; closeList: string; list: string };
+
+export function WorkDialog({ close, labels }: { close: () => void; labels: WorkDialogLabels }) {
+  return <>
+    <Button className="side-pm work-open" id="workOpenList" data-shortcut="B" title={labels.openListTitle}
+      aria-controls="workList" aria-keyshortcuts="Control+B"><SideIcon className="pm-op" /></Button>
+    <Button className="btn btn-icon side-toggle work-close-list" id="workCloseList" data-shortcut="B" title={labels.closeListTitle}
+      aria-label={labels.closeList} aria-controls="workList" aria-keyshortcuts="Control+B"><SideIcon className="ic-side" /></Button>
+    <header>
+      <strong id="workTitle" data-i18n="dialog.work.title" />
+      <span className="work-count" id="workCount" />
+      <Button className="btn btn-icon" data-close="" data-i18n-aria-label="dialog.close" data-i18n-title="dialog.closeWithEscape" onClick={close}>
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </Button>
+    </header>
+    <div hidden id="workEntries">
+      <Button className="btn btn-icon" id="workTocEntry" hidden aria-controls="filePreview" aria-expanded={false} aria-keyshortcuts="Control+F"
+        data-shortcut="F" data-i18n-title="nav.toc.entry" data-i18n-aria-label="nav.toc.entry">
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.3-4.3" /></svg>
+      </Button>
+      <Button className="btn btn-icon" id="workBrowserEntry" hidden aria-controls="filePreview" aria-expanded={false}>
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4ZM3 9.5h18M10.5 4v5.5" /></svg>
+      </Button>
+      <Button className="btn btn-icon more-btn" id="workMore" hidden aria-haspopup="menu" data-i18n-title="session.more" data-i18n-aria-label="session.more">
+        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" strokeWidth="2.6" /></svg>
+      </Button>
+    </div>
+    <div className="work-split" id="workSplit">
+      <div className="work-side" id="workSide"><nav className="work-list" id="workList" aria-label={labels.list} /></div>
+      <section className="work-detail">
+        <div className="work-dh" id="workHead" />
+        <div className="work-body-frame" id="workBodyFrame"><div id="workBody" /></div>
+        <div className="work-composer-slot" id="workComposerSlot" />
+      </section>
+    </div>
+  </>;
+}

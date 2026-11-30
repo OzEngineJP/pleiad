@@ -1,14 +1,11 @@
-import { paintTaskChrome, closeRiskOf, confirmCloseWindow } from '../../web/task-chrome.mjs';
+import { closeRiskOf, confirmCloseWindow } from '../../web/task-chrome.mjs';
 import { delegatedChromeWindows } from '../../core/chrome/delegation.mjs';
 
 export const name = 'chrome-close-confirm';
-export const title = 'Chrome の窓を閉じる前の確かめ: 引き継ぎ中・依頼待ちだけ確かめ、閉じている間は押せない（カードの ×）';
+export const title = 'Chrome の窓を閉じる前の確かめ: 引き継ぎ中・依頼待ちだけ確かめる';
 
-const words = { 'pending.cancel': 'やめる', 'taskChrome.confirmClose': 'ウィンドウを閉じる', 'taskChrome.confirmHuman': '引き継ぎ中です', 'taskChrome.confirmWaiting': '待っています',
-  'taskChrome.view': '見る', 'taskChrome.close': '閉じる', 'taskChrome.running': '作業中', 'taskChrome.paused': '引き継ぎ中' };
+const words = { 'pending.cancel': 'やめる', 'taskChrome.confirmClose': 'ウィンドウを閉じる', 'taskChrome.confirmHuman': '引き継ぎ中です', 'taskChrome.confirmWaiting': '待っています' };
 const tr = key => words[key] ?? key;
-const el = (tag, cls = null, value = '') => ({ tag, className: cls, textContent: value, children: [], disabled: false,
-  append(...children) { this.children.push(...children); }, replaceChildren(...children) { this.children = children; }, setAttribute() {}, removeAttribute() {} });
 
 export default async function (t) {
   t.ok('引き継ぎ中は human、依頼待ちは waiting、それ以外は確かめない',
@@ -31,19 +28,6 @@ export default async function (t) {
     t.ok('「窓を閉じる」で初めて閉じる', ran === 2);
     confirmCloseWindow({ risk: 'waiting', run: () => { ran++; }, showMenu, anchor, t: tr });
     t.ok('依頼待ちの窓は、依頼待ちの文で確かめる', menus[1].title.text === '待っています' && ran === 2);
-  }
-
-  {
-    const card = { chromeLine: null, querySelector(selector) { return selector === ':scope > .tc-task-chrome' ? this.chromeLine : selector === ':scope > .tc-details' ? { after: line => { this.chromeLine = line; } } : null; } };
-    const calls = [];
-    const row = { sessionId: 'a', taskId: 'ta', windows: 1, state: 'running' };
-    paintTaskChrome(card, row, { el, open: () => {}, close: (r, anchor) => calls.push([r.sessionId, anchor]), busy: id => id === 'a', t: tr });
-    const dismiss = card.chromeLine.children.at(-1);
-    t.ok('閉じている最中の窓の × は押せない', dismiss.disabled === true);
-    paintTaskChrome(card, row, { el, open: () => {}, close: (r, anchor) => calls.push([r.sessionId, anchor]), busy: () => false, t: tr });
-    const again = card.chromeLine.children.at(-1);
-    again.onclick();
-    t.ok('閉じていなければ押せ、確かめの足場になる ×（anchor）を渡す', again.disabled === false && calls.length === 1 && calls[0][0] === 'a' && calls[0][1] === again);
   }
 
   {

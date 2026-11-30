@@ -15,8 +15,7 @@ export default async function (t) {
   const nodes = {};
   const make = (id, tag = 'div') => (nodes[id] = new N(tag));
   for (const id of ['updatesPanel', 'releaseHistory', 'appVersion', 'updateStatus', 'updateLastChecked', 'updateHint', 'updatePreferences', 'checkUpdate', 'downloadUpdate', 'installUpdate', 'updateConfirm',
-    'confirmInstallUpdate', 'cancelInstallUpdate', 'settings', 'updateNotice', 'updateNoticeText', 'updatePrompt', 'updatePromptText', 'viewAvailableUpdate', 'deferUpdate', 'onboardingDialog',
-    'dismissUpdateNotice', 'viewUpdateNotes', 'updatesTab', 'updatePromptProgress']) make(id);
+    'confirmInstallUpdate', 'cancelInstallUpdate', 'settings', 'onboardingDialog', 'updatesTab']) make(id);
   make('updateStatusRow', 'p'); make('updateProgress').append(new N('i'));
   for (const id of SWITCHES) { make(id, 'button'); const row = new N('div'); row.append(nodes[id]); }
   nodes.updatesPanel.hidden = true;
@@ -32,7 +31,8 @@ export default async function (t) {
   } };
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ version: '1.0.0', releases: [] }) });
   try {
-    setupUpdates({ page() {}, open() {}, lock() {}, flush: async () => {} });
+    let notices;
+    setupUpdates({ page() {}, open() {}, lock() {}, presentNotices: view => { notices = view; } });
     for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
     t.ok('The first status is painted', nodes.appVersion.textContent === 'Pleiad 1.0.0' && calls[0]?.[0] === 'status');
 
@@ -53,6 +53,9 @@ export default async function (t) {
     // ダウンロード済みの待機中は 3 スイッチとも操作でき、クリックで preferences を送る
     const dlState = { ...base, phase: 'downloaded', target: '1.1.0' };
     push(dlState);
+    t.ok('Downloaded: the conversation shows the ready prompt and can defer it', notices.prompt.visible && !notices.prompt.progressing);
+    notices.onLater();
+    t.ok('The defer action hides the ready prompt', !notices.prompt.visible);
     const beforeDl = calls.length;
     t.ok('Downloaded: all switches are enabled and rows are not dimmed', SWITCHES.every(id => nodes[id].getAttribute('aria-disabled') === 'false' && !nodes[id].disabled && !nodes[id].parent.classList.contains('off')));
     next = { ...dlState, autoDownload: true };
@@ -100,6 +103,7 @@ export default async function (t) {
     const progress = { ...base, phase: 'downloading', target: '1.1.0', progress: 40 };
     delete progress.releases;
     push(progress);
+    t.ok('Downloading: the conversation shows the progress and the settings entry', notices.prompt.visible && notices.prompt.progressing && notices.prompt.progress === 40 && !notices.prompt.applying);
     t.ok('A progress notification without the list keeps the previous list', found(nodes.releaseHistory, '.rn-gh').length >= 1 && found(nodes.releaseHistory, '.rn-title').some(n => n.textContent === '新しい版'));
     push({ ...base, phase: 'current', releases: [] });
     t.ok('An explicit empty list drops it', found(nodes.releaseHistory, '.rn-title').every(n => n.textContent !== '新しい版'));

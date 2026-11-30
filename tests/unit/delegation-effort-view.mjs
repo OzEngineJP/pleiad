@@ -70,11 +70,14 @@ export default async function (t) {
     && effortLine({ ...routing, effortSource: 'parent', target: { ...routing.target, effort: 'low' } }) === 'low · 依頼元が変更');
   t.ok('合わせたときはその旨を添える（high がこのモデルに無いので medium に合わせた）', effortLine({ ...routing, effortAsked: 'high' }) === 'medium · レベル 3 の既定 · high がこのモデルに無いので medium に合わせた');
   t.ok('振り分けが強さを決める前の記録は、強さが分かればその値だけ、無ければ何も出さない', effortLine({ target: { effort: 'high' } }) === 'high' && effortLine({ target: { backend: 'claude', model: 'opus' } }) === '' && effortLine(null) === '');
-  const detail = routingDetail(routing, {});
+  let displayedCandidates;
+  const showCandidates = (_host, rows) => { displayedCandidates = rows; };
+  const detail = routingDetail(routing, { showCandidates });
   const facts = detail.querySelectorAll('dt').map(x => x.textContent);
-  t.ok('内訳の格子に「思考の強さ」、使った候補の行の右に同じ強さ', facts.includes('思考の強さ') && detail.textContent.includes('medium · レベル 3 の既定') && detail.textContent.includes('medium · 使った'));
-  t.ok('強さの記録が無い古いタスクの内訳には出さない', !routingDetail({ ...routing, effortSource: undefined, target: { ...routing.target, effort: undefined } }, {}).querySelectorAll('dt').map(x => x.textContent).includes('思考の強さ')
-    && routingDetail({ ...routing, effortSource: undefined, target: { ...routing.target, effort: undefined } }, {}).textContent.includes('使った'));
+  t.ok('内訳の格子と React に渡す候補の両方に思考の強さを出す', facts.includes('思考の強さ') && detail.textContent.includes('medium · レベル 3 の既定') && displayedCandidates[0].state === 'medium · 使った');
+  const oldDetail = routingDetail({ ...routing, effortSource: undefined, target: { ...routing.target, effort: undefined } }, { showCandidates });
+  t.ok('強さの記録が無い古いタスクの内訳には出さない', !oldDetail.querySelectorAll('dt').map(x => x.textContent).includes('思考の強さ')
+    && displayedCandidates[0].state === '使った');
   const manual = pinnedDetail({ mode: 'manual', kind: 'implement', target: { backend: 'claude', model: 'sonnet', effort: 'medium' }, effortSource: 'tier', effortTier: 't3' }, {});
   t.ok('人が選び直した・固定の内訳にも強さを出す', manual.textContent.includes('medium · レベル 3 の既定')
     && pinnedDetail({ mode: 'pinned', kind: 'implement', target: { backend: 'claude', model: 'opus', effort: 'low' } }, {}).textContent.includes('low'));

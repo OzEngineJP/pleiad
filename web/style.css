@@ -291,7 +291,7 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 .qclear:hover{background:var(--surface-hover);color:var(--ink)}
 .qclear svg.i{width:12px;height:12px}
 /* 最近の検索（空の検索欄に入ったときの候補。5 件） */
-#recentPop{top:40px;left:12px;right:12px}
+#recentPop.shared-popover{right:auto;width:min(280px,calc(100vw - 16px))}
 #recentPop .li svg.i{width:13px;height:13px;flex:none;color:var(--ink-weak)}
 #recentPop .li::before{display:none}
 #recentPop .li.kb{background:var(--surface-hover)}
@@ -2060,9 +2060,11 @@ main.dropping #log{background:var(--surface-1)}
 .rt-retried-row{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
 .rt-retried-label,.rt-retried-state{font-size:var(--fs-xs);color:var(--ink-weak)}
 .rt-retried-row .btn{font-size:var(--fs-xs);padding:0 8px;color:var(--ink-blue)}
-.rt-actions{display:flex;justify-content:flex-end;margin-top:8px}
+.rt-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;margin-top:8px}
 .rt-actions .btn{color:var(--ink-blue);font-size:var(--fs-s)}
+.rt-actions .rt-retry-fail{flex:0 0 100%}
 .rt-retry{margin-top:8px;padding:12px 14px;background:var(--surface-1);border-radius:var(--r-m)}
+.rt-retry.shared-popover{margin-top:0;width:min(380px,calc(100vw - 16px))}
 .rt-retry-title{font-weight:600;margin-bottom:6px}
 .rt-retry-list{display:flex;flex-direction:column;gap:2px}
 .rt-option{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border-radius:var(--r-s);cursor:pointer;min-width:0}

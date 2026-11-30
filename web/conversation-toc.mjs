@@ -7,12 +7,10 @@
 // 印（<mark>）は、一致のある発言のうち画面の近くに来たものと、いま指している一致の発言にだけ付ける（大きな会話で全部に付けない）。
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { closeIcon } from './icons.mjs';
-import { dismissPopup } from './dismiss-popup.mjs';
 import { turnKinds } from './conversation-rail.mjs';
 import { bundleOf } from './tool-bundle.mjs';
 import { revealFold } from './fold.mjs';
-import { SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, toolTarget, appendPieces, badge } from './conversation-nav.mjs';
+import { SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, toolTarget, badge } from './conversation-nav.mjs';
 
 const KEY = 'conversation-toc';
 /** 右パネルの幅（px）。モックの 340px */
@@ -42,22 +40,18 @@ const collapse = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
 const usable = (node) => !node.parentElement?.closest('button,summary,.code-copy');
 
 /**
- * @param {{ thread:HTMLElement|(() => HTMLElement|null), log:HTMLElement, nav:object, preview:object, narrow:MediaQueryList, button?:HTMLElement, entriesOf?:Function, host?:HTMLElement, inertNodes?:() => (HTMLElement|null)[], keyScope?:EventTarget }} o
+ * @param {{ thread:HTMLElement|(() => HTMLElement|null), log:HTMLElement, nav:object, preview:object, narrow:MediaQueryList, button?:HTMLElement, entriesOf?:Function, openSheet:Function }} o
  *   preview は web/file-preview.mjs の返り値（openPanel・close・panelOpen）。button は見出しの目次のボタン（Chats の会話は #tocEntry、チャンネルのスレッドは .th-toc）
  *   entriesOf は項目の作り方（既定は Chats の会話の筋）。チャンネルのスレッドは投稿の列から作る（web/channels/thread.mjs）:
  *   ({ turns, kinds, turnInfo }) → { kind: 'user'|'answer'|'tool', turn, row, el, bodies?, at, pending? }[]（bodies は探す対象の要素）
  *
- *   面ごとの部品（既定は本体の画面。作業のダイアログ #workDialog は自分の面を渡す。showModal の面は最前面で、body の下に出したものは隠れる）:
- *   thread は要素か、いまの要素を返す関数（作業のダイアログは更新のたびに筋を作り直すので関数）。
- *   host はシートを付ける先、inertNodes はシートが開いている間に操作を止める面、keyScope はシートの Esc・Tab を受ける先
+ *   openSheet は狭幅の共通ダイアログを開き、閉じる関数を返す。
  */
-export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, host = null, inertNodes = null, keyScope = null, presentEntry = null }) {
+export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, openSheet, presentEntry = null, createRows = null }) {
   const threadOf = typeof threadSource === 'function' ? threadSource : () => threadSource;
-  const sheetHost = () => host ?? document.body;
-  const surfaces = () => (inertNodes ? inertNodes() : [document.querySelector('body > main'), document.getElementById('sidebar')]);
   // ---- 状態（会話を開いている間は保つ。会話を替えたら reset）
   let query = '', scope = 'user', newestFirst = false, hitIndex = -1, total = 0;
-  let entries = [], entriesDirty = true, opened = false, sheet = null, inerted = [], opener = null, typing = 0, active = -1;
+  let entries = [], entriesDirty = true, opened = false, sheet = null, typing = 0, active = -1;
   /** 脇の検索から語を引き継いだ（carry）。パネルを開いていなくても、本文の一致に印を付けておく。開く・語を替える・会話を替えると終わる */
   let carried = false;
   /** @type {Map<number, HTMLButtonElement>} 発言（ターン）→ 目次の行 */
@@ -116,6 +110,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   const scopeRow = el('div', 'toc-scope-row');
   scopeRow.append(seg, sortButton);
   const list = el('div', 'toc-list');
+  const paintRows = createRows?.(list);
   const searchbox = el('div', 'toc-searchbox');
   searchbox.append(combo);
   root.append(searchbox, scopeRow, list);
@@ -294,52 +289,67 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
 
   // ---- 一覧
   function rowExcerpt(entry) {
-    const body = el('span', 'toc-excerpt');
+    const parts = [];
     const searching = Boolean(query);
     if (entry.kind === 'tool') {
       const label = entry.el.querySelector('.tc-label')?.textContent ?? '';
-      body.append(el('span', 'toc-verb', label), ' ');
+      parts.push({ className: 'toc-verb', text: label }, ' ');
       if (searching) {
         const line = [...entry.el.querySelectorAll('.tc-output')].flatMap((x) => x.textContent.split(/\r?\n/)).find((l) => matchRanges(l, query).length);
-        appendWindow(body, line ?? '', 8);
-      } else body.append(toolTarget(entry.el.querySelector('.tc-input')?.textContent ?? '') || collapse(entry.el.querySelector('.tc-head')?.textContent).replace(label, '').trim());
-      return body;
+        parts.push(...windowParts(line ?? '', 8));
+      } else parts.push(toolTarget(entry.el.querySelector('.tc-input')?.textContent ?? '') || collapse(entry.el.querySelector('.tc-head')?.textContent).replace(label, '').trim());
+      return parts;
     }
-    if (entry.pending) body.append(el('span', 'toc-pending', '◆'), ' ');
-    if (searching) { appendWindow(body, entryText(entry), entry.kind === 'user' ? 14 : 8); return body; }
-    if (entry.kind === 'user') appendPieces(body, nav.turnInfo(entry.turnObj).pieces);
-    else body.append(entryText(entry).slice(0, 200));
-    return body;
+    if (entry.pending) parts.push({ className: 'toc-pending', text: '◆' }, ' ');
+    if (searching) parts.push(...windowParts(entryText(entry), entry.kind === 'user' ? 14 : 8));
+    else if (entry.kind === 'user') nav.turnInfo(entry.turnObj).pieces.forEach(({ token, text }, index) => {
+      if (index) parts.push(' ');
+      if (token) parts.push({ className: 'nav-token', text: token });
+      if (text) parts.push(token ? ` ${text}` : text);
+    });
+    else parts.push(entryText(entry).slice(0, 200));
+    return parts;
   }
-  function appendWindow(body, text, before) {
+  function windowParts(text, before) {
     const w = excerptAround(text, query, { before });
-    if (!w) { body.append(collapse(text).slice(0, 140)); return; }
-    body.append(`${w.cut ? '…' : ''}${w.head}`, el('b', 'searchhit', w.hit), w.tail);
+    if (!w) return [collapse(text).slice(0, 140)];
+    return [`${w.cut ? '…' : ''}${w.head}`, { className: 'searchhit', text: w.hit }, w.tail];
   }
   /** 行の title（全文）。発言は抜粋の規則で畳んだ全文、返答は先頭 600 字、ツールは行の文字 */
   function fullLabel(entry, excerpt) {
     if (entry.kind === 'user') return nav.turnInfo(entry.turnObj).plain;
-    return entry.kind === 'answer' ? entryText(entry).slice(0, 600) : collapse(excerpt.textContent);
+    return entry.kind === 'answer' ? entryText(entry).slice(0, 600) : collapse(excerpt.map(part => typeof part === 'string' ? part : part.text).join(''));
   }
 
   function paintList() {
-    const rows = listRows(entries, { scope, searching: Boolean(query), newestFirst });
-    const frag = document.createDocumentFragment();
-    turnRows = new Map();
-    for (const entry of rows) {
-      const b = el('button', `toc-row k-${entry.kind}`);
-      b.type = 'button';
-      b.dataset.id = String(entry.id);
-      const excerpt = rowExcerpt(entry);
-      b.append(excerpt, el('small', null, entry.at));
-      b.title = fullLabel(entry, excerpt);
-      if (entry.kind === 'user') { b.dataset.turn = String(entry.turn); turnRows.set(entry.turn, b); }
-      frag.append(b);
-    }
-    if (!rows.length) frag.append(el('p', 'toc-empty', query ? t('nav.toc.noMatch') : t('nav.toc.noItems')));
-    list.replaceChildren(frag);
+    const rows = listRows(entries, { scope, searching: Boolean(query), newestFirst }).map(entry => {
+      const pieces = rowExcerpt(entry);
+      return { id: entry.id, kind: entry.kind, turn: entry.turn, at: entry.at, pieces, title: fullLabel(entry, pieces) };
+    });
+    const empty = query ? t('nav.toc.noMatch') : t('nav.toc.noItems');
+    turnRows.get(active)?.removeAttribute('aria-current');
+    if (paintRows) paintRows(rows, empty);
+    else paintLegacyRows(rows, empty);
+    turnRows = new Map([...list.querySelectorAll('.toc-row[data-turn]')].map(row => [Number(row.dataset.turn), row]));
     active = -1;
     paintCurrent();
+  }
+
+  function paintLegacyRows(rows, empty) {
+    const frag = document.createDocumentFragment();
+    for (const row of rows) {
+      const b = el('button', `toc-row k-${row.kind}`);
+      b.type = 'button';
+      b.dataset.id = String(row.id);
+      const excerpt = el('span', 'toc-excerpt');
+      excerpt.append(...row.pieces.map(part => typeof part === 'string' ? part : el(part.className === 'searchhit' ? 'b' : 'span', part.className, part.text)));
+      b.append(excerpt, el('small', null, row.at));
+      b.title = row.title;
+      if (row.kind === 'user') b.dataset.turn = String(row.turn);
+      frag.append(b);
+    }
+    if (!rows.length) frag.append(el('p', 'toc-empty', empty));
+    list.replaceChildren(frag);
   }
   function paintCurrent() {
     const current = nav.currentIndex();
@@ -363,22 +373,31 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     search({ select: false });
   }
   function open(source) {
-    opener = source ?? (narrow.matches || !button ? document.activeElement : button);
+    const opener = source ?? (narrow.matches || !button ? document.activeElement : button);
     if (opened) { input.focus(); input.select(); return; }
     opened = true;
     if (presentEntry) presentEntry({ expanded: true });
     else button?.setAttribute('aria-expanded', 'true');
-    if (narrow.matches) openSheet(); else {
+    if (narrow.matches) sheet = openSheet(root, input, opener, t('nav.toc.title'), t('nav.toc.close'), close); else {
       preview.openPanel({ key: KEY, title: t('nav.toc.title'), body: root, label: t('nav.toc.title'), element: button, width: PANEL_WIDTH, onClose: cleanup });
     }
     fill();
     // 窓の手前を読んでいない会話は、開いたあとで手前を全部読む（行が増えれば下の MutationObserver が一覧を取り直す）
     onOpen?.();
-    requestAnimationFrame(() => { input.focus({ preventScroll: true }); input.select(); });
+    requestAnimationFrame(() => {
+      if (!opened) return;
+      input.focus({ preventScroll: true });
+      input.select();
+    });
   }
   function close() {
     if (!opened) return;
-    if (sheet) closeSheet(); else if (preview.panelOpen(KEY)) preview.close();
+    if (sheet) {
+      const dispose = sheet;
+      sheet = null;
+      cleanup();
+      dispose();
+    } else if (preview.panelOpen(KEY)) preview.close();
     else cleanup();
   }
   /** パネル・シートが閉じた後（どちらの経路でも）。印を外し、状態（検索語・対象・並び順）は残す */
@@ -392,49 +411,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   }
   const isOpen = () => opened;
 
-  // ---- 下からのシート（狭い画面）
-  function openSheet() {
-    sheet = el('div', 'toc-sheet-wrap');
-    const veil = el('div', 'toc-veil');
-    const box = el('section', 'toc-sheet');
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
-    box.setAttribute('aria-label', t('nav.toc.title'));
-    const head = el('div', 'toc-sheet-head');
-    head.append(el('b', null, t('nav.toc.title')));
-    const closeButton = el('button', 'toc-sheet-close');
-    closeButton.type = 'button';
-    closeButton.title = t('nav.toc.close');
-    closeButton.setAttribute('aria-label', t('nav.toc.close'));
-    closeButton.innerHTML = closeIcon;
-    closeButton.onclick = close;
-    head.append(closeButton);
-    box.append(el('div', 'toc-grip'), head, root);
-    sheet.append(veil, box);
-    sheetHost().append(sheet);
-    inerted = surfaces().filter(Boolean);
-    for (const node of inerted) node.inert = true;
-  }
-  function closeSheet() {
-    for (const node of inerted) node.inert = false;
-    inerted = [];
-    sheet.remove();
-    sheet = null;
-    cleanup();
-    if (opener?.isConnected) opener.focus({ preventScroll: true });
-  }
   narrow.addEventListener('change', () => { if (opened) close(); });
-  dismissPopup({ doc: keyScope ?? document, isOpen: () => !!sheet,
-    surfaces: () => [sheet?.querySelector('.toc-sheet')], opener: () => opener, close });
-  (keyScope ?? document).addEventListener('keydown', (event) => {
-    if (!sheet || event.isComposing) return;
-    if (event.key === 'Tab') {
-      const items = [...sheet.querySelectorAll('button:not(:disabled),input')].filter((n) => n.getClientRects().length && n.tabIndex >= 0);
-      const first = items[0], last = items.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    }
-  });
 
   // ---- 操作
   input.addEventListener('input', () => {
@@ -526,7 +503,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     open, close, isOpen,
     toggle(source) { if (opened) close(); else open(source); },
     /** Ctrl+F: 開いていなければ開き、開いていれば検索欄へ（全選択） */
-    focusSearch() { if (opened) { input.focus(); input.select(); } else open(button); },
+    focusSearch() { if (opened) { input.focus(); input.select(); } else open(); },
     /** ターンの終わりなど、内容が変わった。開いていれば取り直す */
     refresh() { entriesDirty = true; if (opened) search({ select: false }); },
     /**

@@ -13,7 +13,7 @@ export function statusParts({ href }) {
   return [t('browser.openExternal'), href.replace(/^https?:\/\//i, '')];
 }
 
-/** 右クリックのメニューの項目（web/context-menu.mjs の形）。act は { openExternal, copy } */
+/** 右クリックのメニューの項目（web/ui/components/Menu.tsx の形）。act は { openExternal, copy } */
 export function linkMenuItems({ act }) {
   return [{ label: t('browser.openExternal'), onClick: act.openExternal }, { sep: true }, { label: t('timeline.link.copy'), onClick: act.copy }];
 }
@@ -85,7 +85,7 @@ export function setupLinkMenu({ showMenu, doc = document, statusLine = desktopHo
   doc.addEventListener('contextmenu', e => {
     if (e.defaultPrevented) return;
     const link = appLinkOf(e.target);
-    // 作業のダイアログの中は本体と同じメニュー（メニューは最前面のダイアログの中に出る。web/context-menu.mjs）。
+    // 作業のダイアログの中は本体と同じメニュー（メニューは最前面のダイアログの中に出る。web/ui/components/Menu.tsx）。
     // ほかのダイアログは、メニューが下に隠れるので標準のままにする
     if (!link || (link.closest('dialog[open]') && !link.closest('#workDialog'))) return;
     const href = link.href;
