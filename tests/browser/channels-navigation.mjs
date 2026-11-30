@@ -119,6 +119,9 @@ async function checkNavigation(rig) {
   await avatar.and(page.locator(':focus')).waitFor();
   await page.locator('#botAddFolder').click();
   const folderInput = page.locator('#botFolderPop .cpath');
+  await folderInput.fill(fileURLToPath(new URL('../../web/absent-stage5-browser-fixture/', import.meta.url)));
+  await folderInput.press('Enter');
+  await folderInput.and(page.locator('[aria-invalid="true"]')).waitFor();
   await folderInput.fill(fileURLToPath(new URL('../../web/', import.meta.url)));
   await folderInput.press('Enter');
   const folderAccess = page.locator('#botView .bp-fold-acc');

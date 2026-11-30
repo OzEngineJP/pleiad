@@ -1,6 +1,10 @@
+import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { MountRoot } from '../entry';
 import { Button } from '../components/Button';
+import { Input } from '../components/Input';
+import { Popover } from '../components/Popover';
+import { isComposingKey } from '../../keyboard.mjs';
 
 const folderPath = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z';
 const closePath = 'M6 6l12 12M18 6L6 18';
@@ -39,7 +43,82 @@ function BotFolders({ folders, unlimited, allLabel, emptyLabel, toggleTitle, rem
   return rows.length > 0 ? rows : <p className="bp-empty">{emptyLabel}</p>;
 }
 
+type PickerProps = {
+  opener: HTMLButtonElement;
+  labels: { title: string; placeholder: string; path: string; choose: string };
+  close: () => void;
+  pick: (path: string) => void;
+  check: (path: string) => Promise<string>;
+  chooseFolder?: () => Promise<string | null>;
+  browse: (box: HTMLElement, error: HTMLElement, done: (path: string) => void) => (path: string) => void;
+};
+
+function FolderPicker({ opener, labels, close, pick, check, chooseFolder, browse }: PickerProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const browseError = useRef<HTMLParagraphElement>(null);
+  const browseFolders = useRef<ReturnType<PickerProps['browse']>>(null);
+  const checkRevision = useRef(0);
+  const [error, setError] = useState('');
+  const bounds = opener.getBoundingClientRect();
+
+  function done(path: string) {
+    if (!input.current) return;
+    close();
+    pick(path);
+  }
+  function clearErrors() {
+    checkRevision.current++;
+    setError('');
+    if (browseError.current) browseError.current.textContent = '';
+  }
+  async function confirm(value: string) {
+    const path = value.trim();
+    if (!path) return;
+    clearErrors();
+    const revision = checkRevision.current;
+    try {
+      const selected = await check(path);
+      if (revision === checkRevision.current) done(selected);
+    } catch (failure) {
+      if (input.current && revision === checkRevision.current) setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+  async function openBrowser() {
+    clearErrors();
+    if (chooseFolder) {
+      const path = await chooseFolder();
+      if (path) done(path);
+      return;
+    }
+    browseFolders.current ??= browse(box.current!, browseError.current!, done);
+    browseFolders.current('');
+  }
+  return <Popover label={labels.title} className="pop cpop" opener={opener} initialFocus={input}
+    anchor={{ x: bounds.left, y: bounds.bottom + 6 }} onClose={close}>
+    <div id="botFolderPop" style={{ width: 'min(344px, calc(100vw - 32px))' }}>
+      <div className="cpath-wrap">
+        <Input className="cpath" ref={input} placeholder={labels.placeholder} aria-label={labels.path}
+          autoComplete="off" spellCheck={false} aria-invalid={error ? true : undefined} onInput={clearErrors}
+          onKeyDown={event => {
+            if (isComposingKey(event.nativeEvent) || event.key !== 'Enter') return;
+            event.preventDefault();
+            void confirm(event.currentTarget.value);
+          }} />
+      </div>
+      <Button className="caction" onClick={openBrowser}><Icon path={folderPath} /><span>{labels.choose}</span></Button>
+      <div className="cbrowse" ref={box} hidden />
+      <p className="cerr" role="alert" ref={browseError} />
+      {error && <p className="cerr" role="alert">{error}</p>}
+    </div>
+  </Popover>;
+}
+
 export function createBotFolders(createRoot: MountRoot, target: HTMLElement) {
   const root = createRoot(target);
-  return (props: Props) => flushSync(() => root.render(<BotFolders {...props} />));
+  const picker = createRoot(document.createDocumentFragment());
+  return {
+    render: (props: Props) => flushSync(() => root.render(<BotFolders {...props} />)),
+    showPicker: (props: PickerProps | null) => flushSync(() => picker.render(props && <FolderPicker {...props} />)),
+  };
 }

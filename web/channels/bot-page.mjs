@@ -172,16 +172,11 @@ export function createBotPage(host) {
   // フォルダー
   const folderTitle = el('h4', 'bp-h-folders', t('channels:bot.folders.title'));
   const folderBox = el('div', 'bp-folders');
-  const renderFolders = host.createBotFolders(folderBox);
+  const { render: renderFolders, showPicker: showFolderPicker } = host.createBotFolders(folderBox);
   const addBtn = el('button', 'btn bp-addfolder');
   addBtn.type = 'button';
   addBtn.id = 'botAddFolder';
   addBtn.append(glyph(FOLDER_ADD), t('channels:bot.folders.add'));
-  const addPop = el('div', 'pop cpop');
-  addPop.id = 'botFolderPop';
-  addPop.setAttribute('role', 'dialog');
-  addPop.setAttribute('aria-label', t('channels:bot.folders.add'));
-  addPop.hidden = true;
   const folderNote = el('p', 'bp-locknote bp-folder-note');
   folderNote.hidden = true;
 
@@ -276,7 +271,7 @@ export function createBotPage(host) {
   right.append(foldBlk, memBlk);
   const grid = el('div', 'bp-grid');
   grid.append(left, right);
-  root.append(head, ob, err, connWarn, notice, grid, modePop, addPop);
+  root.append(head, ob, err, connWarn, notice, grid, modePop);
   body.append(root);
 
   // ---------------------------------------------------------------- 浮く面（入力欄と同じ。チップは画面の途中にあるので、広い方（なるべく下）に置き直す）
@@ -297,13 +292,19 @@ export function createBotPage(host) {
     return p;
   };
   const modePanel = place(panel(modeChip, modePop, { width: 360, align: 'right', render: paintModePop }));
-  const addPanel = place(panel(addBtn, addPop, { width: 360, render: renderAddPop, when: () => !unlimited(), onHide: () => { addPop.replaceChildren(); } }));
+  addBtn.setAttribute('aria-haspopup', 'dialog');
+  addBtn.setAttribute('aria-expanded', 'false');
+  const closeFolderPicker = () => {
+    if (addBtn.getAttribute('aria-expanded') !== 'true') return;
+    addBtn.setAttribute('aria-expanded', 'false');
+    showFolderPicker(null);
+  };
   const closeColors = () => {
     if (av.getAttribute('aria-expanded') !== 'true') return;
     av.setAttribute('aria-expanded', 'false');
     showColors(null);
   };
-  const closePanels = () => { modePanel.hide(false); addPanel.hide(false); closeColors(); };
+  const closePanels = () => { modePanel.hide(false); closeFolderPicker(); closeColors(); };
   av.setAttribute('aria-expanded', 'false');
   const toggleColors = () => {
     if (!S.bot) return;
@@ -559,7 +560,7 @@ export function createBotPage(host) {
     }
     show(folderNote, lim);
     addBtn.disabled = lim;
-    if (lim) addPanel.hide(false);
+    if (lim) closeFolderPicker();
   }
 
   function paintSend() {
@@ -700,47 +701,38 @@ export function createBotPage(host) {
   }
 
   // ---------------------------------------------------------------- フォルダーを足す
-  async function addPath(path) {
-    await update({ folders: M.addFolder(S.bot.folders ?? [], path) });
-  }
-  function renderAddPop() {
-    const input = el('input', 'cpath');
-    input.placeholder = t('channels:bot.folders.placeholder');
-    input.setAttribute('aria-label', t('channels:bot.folders.inputLabel'));
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    const wrap = el('div', 'cpath-wrap');
-    wrap.append(input);
-    const msg = el('p', 'cerr');
-    msg.setAttribute('role', 'alert');
-    const box = el('div', 'cbrowse');
-    box.hidden = true;
-    const done = async (path) => { addPanel.hide(); await addPath(path); };
-    const check = async (value) => {
-      const v = value.trim();
-      if (!v) return;
-      msg.textContent = '';
-      try { const r = await host.listFolders(v); await done(r.path || v); }
-      catch (e) { msg.textContent = e.code === 'ENOENT' ? t('composer.cwd.notFound') : message(e); input.setAttribute('aria-invalid', 'true'); }
-    };
-    input.addEventListener('keydown', (e) => { if (isComposingKey(e) || e.key !== 'Enter') return; e.preventDefault(); check(input.value); });
-    input.addEventListener('input', () => { input.removeAttribute('aria-invalid'); msg.textContent = ''; });
-    const browse = folderBrowser({ listFolders: host.listFolders, box, err: msg, onChoose: (p) => done(p), closed: () => addPop.hidden });
-    const pick = el('button', 'caction');
-    pick.type = 'button';
-    pick.append(glyph(FOLDER_ADD), el('span', null, t('composer.cwd.choose')));
-    pick.onclick = async () => {
-      msg.textContent = '';
-      if (window.plyDesktop?.chooseFolder) {
-        const picked = await window.plyDesktop.chooseFolder().catch(() => null);
-        const chosen = typeof picked === 'string' ? picked : picked?.path ?? picked?.[0];
-        if (chosen) await done(chosen);
-        return;
-      }
-      browse('');
-    };
-    addPop.replaceChildren(wrap, pick, box, msg);
-  }
+  addBtn.onclick = () => {
+    if (!S.bot || unlimited()) return;
+    if (addBtn.getAttribute('aria-expanded') === 'true') { closeFolderPicker(); return; }
+    closePanels();
+    addBtn.setAttribute('aria-expanded', 'true');
+    const botId = S.id;
+    const chooseFolder = window.plyDesktop?.chooseFolder ? async () => {
+      const folder = await window.plyDesktop.chooseFolder().catch(() => null);
+      return typeof folder === 'string' ? folder : folder?.path ?? folder?.[0] ?? null;
+    } : undefined;
+    showFolderPicker({
+      opener: addBtn, close: closeFolderPicker, chooseFolder,
+      labels: {
+        title: t('channels:bot.folders.add'), placeholder: t('channels:bot.folders.placeholder'),
+        path: t('channels:bot.folders.inputLabel'), choose: t('composer.cwd.choose'),
+      },
+      pick(path) {
+        if (S.id === botId && S.bot && !unlimited()) void update({ folders: M.addFolder(S.bot.folders ?? [], path) });
+      },
+      async check(path) {
+        try {
+          const result = await host.listFolders(path);
+          return result.path || path;
+        } catch (error) {
+          throw Error(error.code === 'ENOENT' ? t('composer.cwd.notFound') : message(error));
+        }
+      },
+      browse: (box, err, onChoose) => folderBrowser({
+        listFolders: host.listFolders, box, err, onChoose, closed: () => addBtn.getAttribute('aria-expanded') !== 'true',
+      }),
+    });
+  };
 
   // ---------------------------------------------------------------- 入力
   function paintAvatar() {
