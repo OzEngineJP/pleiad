@@ -49,4 +49,11 @@ export default function (t) {
   const shifted = group('baseline', [120, 110], [120, 110]);
   const biased = compareResults(reference, [], shifted, shifted);
   t.ok('全ブロックに共通する差を揺れ幅に含めない', biased.failures.length === 2);
+
+  const sparse = group('baseline', [], []);
+  sparse[0].raw[0] = sample(Array(7).fill(100));
+  const nearLimit = group('baseline', [], []);
+  nearLimit[0].raw[0] = sample(Array(8).fill(100));
+  const boundary = compareResults(sparse, [], nearLimit, nearLimit);
+  t.ok('平均件数が揺れ幅を含めた上限と等しければ通る', boundary.failures.length === 0);
 }
