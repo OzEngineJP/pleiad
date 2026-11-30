@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { composerAccount } from '../../web/agent-accounts.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
 import { createConversationTitleSaves } from '../../web/ui/data/conversation-title.mjs';
 
@@ -57,6 +58,7 @@ const onBackend = ${onBackend[1]};`;
   const elements = new Map();
   const context = vm.createContext({
     state, composerAccount, bootHold: null,
+    sessionListSync: createSessionListSync(),
     titleSaves: createConversationTitleSaves({ changed: noop, write: async () => { throw new Error('unexpected title write'); } }),
     sessionStore: createSessionStore({ cmd: async () => ({}) }), openRecentOnList: null, document: { documentElement: { lang: 'ja' } },
     $: (id) => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '' }); return elements.get(id); },
