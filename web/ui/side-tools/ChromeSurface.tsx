@@ -25,7 +25,7 @@ export function ChromeSurface({ translate: t, onOperate, localPage, noWindow, en
       <div className="cp-skeleton" hidden={!loading} aria-hidden="true"><span className="history-line" /></div>
       <div className="cp-veil" hidden={!suspended}>
         <div className="cp-veil-box">
-          <span className="cp-veil-text">{t(canOperateHere ? 'browser.chromeWindow.operatingOnPc' : 'browser.chromeWindow.suspended')}</span>
+          <span className="cp-veil-text">{canOperateHere ? t('browser.chromeWindow.operatingOnPc') : t('browser.chromeWindow.suspended')}</span>
           <Button className="btn btn-primary cp-veil-here" hidden={!canOperateHere} onClick={event => {
             const button = event.currentTarget;
             if (button.disabled) return;

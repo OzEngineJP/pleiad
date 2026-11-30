@@ -7,6 +7,7 @@ import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
 import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { GitChangeBox } from '../../web/ui/side-tools/GitChangeBox';
 import { GitCommitGraph } from '../../web/ui/side-tools/GitCommitGraph';
+import { GitBranch, GitTabs } from '../../web/ui/side-tools/GitPanelHeader';
 import { layoutGraph, WT_KEY } from '../../web/git-graph.mjs';
 import { refModel } from '../../web/git-panel.mjs';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
@@ -70,6 +71,23 @@ test('Git commit graph draws the working tree and displays ref names as text', (
   expect(container.querySelector('.wt .e')?.getAttribute('stroke-dasharray')).toBe('3 3');
   expect(screen.getByRole('button', { name: 'One change' }).getAttribute('aria-expanded')).toBe('true');
   expect(container.querySelector('#ins-1')?.hasAttribute('inert')).toBe(true);
+});
+
+test('Git panel tabs preserve their button and focus as change counts arrive', () => {
+  const hostile = '"><img src=x>';
+  const { container, rerender } = render(<GitBranch label={hostile} git linked="Worktree"
+    counts={[{ text: '↑2', title: hostile }]} />);
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('.bn span')?.textContent).toBe(hostile);
+  expect(container.querySelector('.meta [title]')?.getAttribute('title')).toBe(hostile);
+  const tabs = [{ id: 'changes' as const, label: 'Graph', name: 'Graph' },
+    { id: 'worktrees' as const, label: 'Worktree', name: 'Worktree' }];
+  rerender(<GitTabs selected="changes" tabs={tabs} />);
+  const graph = screen.getByRole('tab', { name: 'Graph' });
+  graph.focus();
+  rerender(<GitTabs selected="changes" tabs={[{ ...tabs[0], name: 'Graph, 2 changes' }, tabs[1]]} />);
+  expect(screen.getByRole('tab', { name: 'Graph, 2 changes' })).toBe(graph);
+  expect(document.activeElement).toBe(graph);
 });
 
 test('the context budget measures the user instructions and the details show the Pleiad portion', () => {

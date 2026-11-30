@@ -4,10 +4,8 @@
 // git worktree を並べ、Pleiad の worktree の操作は行を開いた中に置く。「この会話の間」の範囲は ADR 0354 でやめた。
 // 読むだけ（ステージ・コミット・ブランチの切り替えは作らない）。取るのは開いたとき・再読み込み・ターンの終わり・コミットを選んだときだけ。
 // 右パネルの枠は web/file-preview.mjs の openPanel（頭の再読み込み・広げる・閉じる、道具の列にタブ）。ここは中身だけを作る。
-// 文字列に埋めるモデル・利用者由来の値は esc を通す。
 import { t, fmt } from './i18n.mjs';
-import { branchIcon } from './icons.mjs';
-import { refreshIcon, graphTabIcon, worktreeTabIcon } from './git-icons.mjs';
+import { refreshIcon } from './git-icons.mjs';
 import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
 import { createPrsRow } from './git-prs.mjs';
@@ -17,12 +15,10 @@ const KEY = 'git';
 const WIDE_PX = 740;      // 左右の差分を選べる幅
 const HISTORY_PAGE = 50;
 
-export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-/** 数（サーバーから来た値でも HTML に入れる前に数にする） */
+/** サーバーの返す件数を数値として扱う。 */
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-/** 状態の文字は M / A / D / U / R だけ（class と HTML に入れるので、それ以外は M にする） */
+/** 表示する変更状態は M / A / D / U / R。 */
 const stateOfFile = (v) => (typeof v === 'string' && v.length === 1 && 'MADUR'.includes(v) ? v : 'M');
-const frag = (html) => { const tpl = document.createElement('template'); tpl.innerHTML = html.trim(); return tpl.content.firstElementChild; };
 const splitPath = (p) => { const i = p.lastIndexOf('/'); return i < 0 ? ['', p] : [p.slice(0, i), p.slice(i + 1)]; };
 const FT = { js: 'JS', mjs: 'JS', cjs: 'JS', ts: 'TS', md: 'M↓', css: '#', json: '{}', html: '<>' };
 const ftOf = (p) => { const ext = p.split('.').pop(); return Object.hasOwn(FT, ext) ? FT[ext] : '··'; };
@@ -84,7 +80,11 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   reloadBtn.type = 'button'; reloadBtn.className = 'btn btn-icon'; reloadBtn.innerHTML = refreshIcon;
   reloadBtn.onclick = () => load({ force: true });
   root.setAttribute('role', 'tabpanel');
-  const tabs = frag(`<div class="gp-tabs" role="tablist" aria-label="${esc(t('git.tabs'))}"></div>`);
+  const title = document.createElement('div'); title.className = 'gp-br';
+  const tabs = document.createElement('div'); tabs.className = 'gp-tabs';
+  tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', t('git.tabs'));
+  const toast = document.createElement('div'); toast.className = 'gp-toast on'; toast.setAttribute('role', 'status');
+  let branchView, tabView, headerEntry;
   tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-t]'); if (b) selectTab(b.dataset.t); });
   tabs.addEventListener('keydown', (e) => {
     const keys = ['changes', 'worktrees'];
@@ -98,11 +98,11 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   new ResizeObserver(() => { const w = root.clientWidth >= WIDE_PX; if (w !== wide) { wide = w; if (st.diff) paint(); } }).observe(root);
 
   function selectTab(tab, focus = false) {
-    if (st.tab === tab && !st.diff) { if (focus) tabs.querySelector(`[data-t="${tab}"]`).focus(); return; }
+    if (st.tab === tab && !st.diff) { if (focus) tabs.querySelector(`[data-t="${tab}"]`)?.focus(); return; }
     st.diff = null; st.tab = tab;
     if (tab === 'worktrees' && (!st.wt || st.wt.partial)) loadWorktrees();
     paint();
-    if (focus) tabs.querySelector(`[data-t="${tab}"]`).focus();
+    if (focus) tabs.querySelector(`[data-t="${tab}"]`)?.focus();
   }
 
   // ---------------------------------------------------------------- 今の範囲の一覧（モデル）
@@ -132,28 +132,40 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   const countOf = () => { if (!st.base || st.failed) return null; const m = listModel(); return m.loading || m.failed ? null : m.total.files; };
 
   // ---------------------------------------------------------------- 頭・タブ
+  function branchProps() {
+    const g = st.base?.git, counts = [];
+    if (g?.branch && g.upstream) {
+      if (g.ahead > 0) counts.push({ text: `↑${g.ahead}`, title: t('git.aheadTitle', { upstream: g.upstream, count: g.ahead }) });
+      if (g.behind > 0) counts.push({ text: `↓${g.behind}`, title: t('git.behindTitle', { upstream: g.upstream, count: g.behind }) });
+    } else if (g?.branch && g.head) counts.push({ text: t('git.unpushed') });
+    return { label: g ? branchLabel(g) : t('git.panel'), git: Boolean(g), linked: g?.linked ? t('git.worktree') : null, counts };
+  }
+
+  function tabsProps() {
+    const item = (id, label, count) => ({ id, label, name: count == null ? label : t('git.tabLabel', { label, count }) });
+    return { selected: st.tab, tabs: [
+      item('changes', t('git.tabChanges'), countOf()),
+      item('worktrees', t('git.tabWorktrees'), st.wt?.total),
+    ] };
+  }
+
+  function drawHeader() {
+    if (branchView) { branchView.update(branchProps()); tabView.update(tabsProps()); return; }
+    headerEntry ??= import('./generated/react.mjs').then(({ mountGitBranch, mountGitTabs }) => {
+      branchView = mountGitBranch(title, branchProps());
+      tabView = mountGitTabs(tabs, tabsProps());
+      if (isOpen()) paintHead();
+    }).catch(error => { headerEntry = null; console.warn('Git header', error); });
+  }
+
   function paintHead() {
-    const g = st.base?.git;
-    const title = frag('<div class="gp-br"></div>');
-    if (g) {
-      const meta = [];
-      if (g.branch && g.upstream) { if (g.ahead > 0) meta.push(`<span title="${esc(t('git.aheadTitle', { upstream: g.upstream, count: g.ahead }))}">↑${g.ahead}</span>`); if (g.behind > 0) meta.push(`<span title="${esc(t('git.behindTitle', { upstream: g.upstream, count: g.behind }))}">↓${g.behind}</span>`); }
-      else if (g.branch && g.head) meta.push(`<span>${esc(t('git.unpushed'))}</span>`);
-      title.innerHTML = `<span class="bn">${branchIcon}<span>${esc(branchLabel(g))}</span></span>${g.linked ? `<span class="git-tag">${esc(t('git.worktree'))}</span>` : ''}${meta.length ? `<span class="meta">${meta.join('<span aria-hidden="true">·</span>')}</span>` : ''}`;
-    } else title.textContent = t('git.panel');
-    preview.updatePanel(KEY, { title, subtitle: g?.root ?? '', at: st.at });
+    preview.updatePanel(KEY, { title: branchView ? title : branchProps().label, subtitle: st.base?.git?.root ?? '', at: st.at });
     const when = st.at ? t('git.reloadAt', { time: fmt.time(st.at) }) : t('git.reload');
     reloadBtn.title = when; reloadBtn.setAttribute('aria-label', t('git.reload'));
   }
 
   function paintTabs() {
-    const n = countOf();
-    const wtN = st.wt?.total ?? null;
-    // 件数は画面に出さず、読み上げとツールチップの名前に持つ（「Worktree、30 件」）
-    tabs.innerHTML = [['changes', t('git.tabChanges'), graphTabIcon, n], ['worktrees', t('git.tabWorktrees'), worktreeTabIcon, wtN]].map(([k, label, icon, count]) => {
-      const name = count != null ? t('git.tabLabel', { label, count }) : label;
-      return `<button class="gp-tab" role="tab" type="button" id="gp-tab-${k}" aria-controls="gp-panel" data-t="${k}" aria-label="${esc(name)}" title="${esc(name)}" aria-selected="${st.tab === k}" tabindex="${st.tab === k ? 0 : -1}">${icon}<span class="tl">${esc(label)}</span></button>`;
-    }).join('');
+    drawHeader();
     root.id = 'gp-panel'; root.setAttribute('aria-labelledby', `gp-tab-${st.tab}`);
     tabs.hidden = Boolean(st.diff) && matchMedia('(max-width:760px)').matches;
   }
@@ -242,7 +254,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
       short: c.short, parents: c.parents.map(parent => parent.slice(0, 7)).join(' '), here, jumpHash: here && !foreign() ? c.hash : undefined,
     } : undefined;
     const message = m.loading ? t('git.loading') : m.failed ? t('git.failedChanges') : m.groups.every(group => !group.files.length)
-      ? t(key === WT_KEY ? 'git.emptyUncommitted' : 'git.emptyCommit') : '';
+      ? (key === WT_KEY ? t('git.emptyUncommitted') : t('git.emptyCommit')) : '';
     return { items, commit, message, tree, totals: m.loading ? undefined : m.total, translate: t };
   }
 
@@ -571,15 +583,15 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     root.replaceChildren(view);
     if (graphContent) applySelection();
     refillBox();
-    if (st.note) root.append(frag(`<div class="gp-toast on" role="status">${esc(st.note)}</div>`));
+    if (st.note) root.append(toast);
     if (keepScroll && scrollEl) scrollEl.scrollTop = top;
     for (const f of root.querySelectorAll('.fold.shut')) f.inert = true;
   }
   function setNote(text) {
     st.note = text; clearTimeout(noteTimer);
-    const toast = root.querySelector('.gp-toast');
-    if (toast) toast.textContent = text; else if (text) root.append(frag(`<div class="gp-toast on" role="status">${esc(text)}</div>`));
-    noteTimer = setTimeout(() => { st.note = ''; root.querySelector('.gp-toast')?.remove(); }, 1800);
+    toast.textContent = text;
+    if (text && !root.contains(toast)) root.append(toast);
+    noteTimer = setTimeout(() => { st.note = ''; toast.remove(); }, 1800);
   }
 
   // ---------------------------------------------------------------- 段ごとの描き足し

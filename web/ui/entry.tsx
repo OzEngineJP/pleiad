@@ -15,6 +15,7 @@ import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
 import { GitCommitGraph, type GitCommitGraphProps } from './side-tools/GitCommitGraph';
 import { GitChangeBox, type GitChangeBoxProps } from './side-tools/GitChangeBox';
+import { GitBranch, GitTabs, type GitBranchProps, type GitTabsProps } from './side-tools/GitPanelHeader';
 import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightbox';
 import { WorktreeList, type WorktreeListProps } from './side-tools/WorktreeList';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
@@ -86,6 +87,10 @@ export const mountGitCommitGraph = (container: HTMLElement, props: GitCommitGrap
   mountContent(container, GitCommitGraph, props, true);
 export const mountGitChangeBox = (container: HTMLElement, props: GitChangeBoxProps) =>
   mountContent(container, GitChangeBox, props, true);
+export const mountGitBranch = (container: HTMLElement, props: GitBranchProps) =>
+  mountContent(container, GitBranch, props, true);
+export const mountGitTabs = (container: HTMLElement, props: GitTabsProps) =>
+  mountContent(container, GitTabs, props, true);
 
 export const mountWorktreeList = (container: HTMLElement, props: WorktreeListProps) =>
   mountContent(container, WorktreeList, props);

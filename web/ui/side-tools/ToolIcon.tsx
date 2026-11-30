@@ -8,6 +8,8 @@ const paths = {
   expand: ['M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7'],
   collapseAll: ['M7 4l5 5 5-5M7 20l5-5 5 5'],
   locate: ['M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3'],
+  graphTab: ['M7 7.7v8.6M14.8 12H12a5 5 0 0 1-5-5'],
+  worktreeTab: ['M2.5 12H8M19 5.5h-9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9M16.5 3 19.2 5.5 16.5 8M16.5 16l2.7 2.5-2.7 2.5'],
   gap: ['M5 12h.01M12 12h.01M19 12h.01'],
   archive: ['M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4'],
   undo: ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
@@ -28,6 +30,7 @@ export function ToolIcon({ name }: { name: keyof typeof paths }) {
     {name === 'branch' && <><circle cx="6.75" cy="5.4" r="2.4" /><circle cx="6.75" cy="18.6" r="2.4" /><circle cx="17.25" cy="8.1" r="2.4" /></>}
     {name === 'tag' && <circle cx="8" cy="8" r="1.4" />}
     {name === 'locate' && <><circle cx="12" cy="12" r="6.5" /><circle cx="12" cy="12" r="1.6" /></>}
+    {name === 'graphTab' && <><circle cx="7" cy="5.5" r="2.2" /><circle cx="7" cy="18.5" r="2.2" /><circle cx="17" cy="12" r="2.2" /></>}
     {name === 'list' && [6.5, 12, 17.5].map(y => <circle key={y} cx="4.8" cy={y} r=".9" />)}
     {paths[name].map(path => <path key={path} d={path} strokeWidth={name === 'gap' || name === 'more' ? 2.6 : undefined} />)}
   </svg>;

@@ -25,6 +25,7 @@ export function GitDiffView({ file, index, total, currentChange, narrow, wide, o
   const [changeCount, setChangeCount] = useState(0);
   const t = diff.translate ?? untranslated;
   const side = diff.mode === 'side';
+  const useDiff = t('git.useDiff');
   const icon = (action: keyof typeof paths, label: string, title = label, disabled = false) => <Button
     className="btn btn-icon sm" data-da={action} aria-label={label} title={title} aria-disabled={disabled || undefined}
     aria-pressed={action === 'wrap' ? diff.wrap : undefined} onClick={() => { if (!disabled) onAction(action); }}>
@@ -37,7 +38,7 @@ export function GitDiffView({ file, index, total, currentChange, narrow, wide, o
         <span className="nm">{file.name}</span><span className="dir">{file.directory}</span>
         <span className="cn">{file.added !== 0 && <span className="a">+{file.added}</span>}
           {file.added !== 0 && file.removed !== 0 && ' '}{file.removed !== 0 && <span className="d">−{file.removed}</span>}</span>
-        <span className={`st ${file.state}`} title={file.stateTitle}>{file.state}</span>{icon('use', t('git.useDiff'))}
+        <span className={`st ${file.state}`} title={file.stateTitle}>{file.state}</span>{icon('use', useDiff)}
       </div>
       <div className="dvt" role="toolbar" aria-label={t('git.diffTools')}>
         <span className="grp2">

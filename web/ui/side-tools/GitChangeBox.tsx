@@ -38,6 +38,7 @@ function ChangeItems({ items, translate }: { items: GitChangeItem[]; translate: 
 
 export function GitChangeBox({ items, totals, commit, message, tree, translate: t }: GitChangeBoxProps) {
   const viewLabel = tree ? t('git.listView') : t('git.treeView');
+  const parentLabel = t('git.parent'), parents = commit?.parents || t('git.noParent');
   return <>
     <div className="cl-h">
       <div className="cl-tt">{totals && <><b>{t('git.files', { count: totals.files })}</b>
@@ -47,7 +48,7 @@ export function GitChangeBox({ items, totals, commit, message, tree, translate: 
       <Button className="btn btn-quiet" data-cuse=""><ToolIcon name="chat" />{t('git.use')}</Button>
     </div>
     {commit && <div className="cl-meta"><span>{commit.author} · <time dateTime={commit.date} title={commit.fullDate}>{commit.relative}</time>
-      {' · '}<code>{commit.short}</code>{' · '}{t('git.parent')} <code>{commit.parents || t('git.noParent')}</code>
+      {' · '}<code>{commit.short}</code>{' · '}{parentLabel} <code>{parents}</code>
       {commit.here && <> · {t('git.madeHere')}</>}</span>
       {commit.jumpHash && <Button className="btn btn-quiet" data-jump={commit.jumpHash}><ToolIcon name="jump" />{t('git.jump')}</Button>}
     </div>}

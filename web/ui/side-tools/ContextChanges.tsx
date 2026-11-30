@@ -35,13 +35,14 @@ function FileDifference({ file, translate: t }: { file: ContextFile; translate: 
 }
 
 export function ContextChanges({ count, descriptions, difference, expanded, busy, loading, running, translate: t, onToggle, onRefresh }: ContextChangesProps) {
+  const reloadLabel = loading ? t('pending.reloading') : t('sessionContext.changed.continue');
   return <div className="scx-notice" role="status">
     <p><span className="cx-strong">{t('sessionContext.changed.title', { count })}</span>
       {descriptions.map((text, index) => <Fragment key={index}><br /><span className="cx-sub">{text}</span></Fragment>)}
     </p>
     <div className="acts">
       <Button className="btn btn-primary" disabled={busy || running} title={running ? t('sessionContext.changed.afterReply') : undefined} onClick={onRefresh}>
-        {loading ? <><span className="run" aria-hidden="true"><RunArc /></span>{t('pending.reloading')}</> : t('sessionContext.changed.continue')}
+        {loading && <span className="run" aria-hidden="true"><RunArc /></span>}{reloadLabel}
       </Button>
       <Button className="btn" aria-expanded={expanded} onClick={onToggle}>{expanded ? t('sessionContext.changed.hideDiff') : t('sessionContext.changed.showDiff')}</Button>
     </div>

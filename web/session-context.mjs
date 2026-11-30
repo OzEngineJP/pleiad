@@ -342,7 +342,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       known: Boolean(found), count: findingCount(found), more: (found?.more?.duplicates ?? 0) + (found?.more?.missing ?? 0), status,
       duplicates: (found?.duplicates ?? []).map(item => item.sides.map(side => ({ ...where(side), segments: side.segments }))),
       missing: (found?.missing ?? []).map(item => ({ ...where(item), target: item.target,
-        hint: t(item.from === 'folder' ? 'sessionContext.findings.missingFolder' : 'sessionContext.findings.missingRepo') })),
+        hint: item.from === 'folder' ? t('sessionContext.findings.missingFolder') : t('sessionContext.findings.missingRepo') })),
       expanded: issuesOpen, onExpand: open => { issuesOpen = open; },
       onOpen: (path, line, element) => preview.open({ path, line }, element),
     };

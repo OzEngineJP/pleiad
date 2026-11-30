@@ -1,6 +1,6 @@
 // git パネルの HTML とファイル行のデータ: 悪意のある名前（パス・ブランチ・題・作者）で
 // 属性や要素を差し込めないこと、行の識別子（data-key）にパスを入れないこと。
-import { esc, fileRowModel, refModel } from '../../web/git-panel.mjs';
+import { fileRowModel, refModel } from '../../web/git-panel.mjs';
 import { diffHTML } from '../../web/git-diff.mjs';
 
 export const name = 'git-panel-html';
@@ -28,7 +28,6 @@ function safe(html) {
 }
 
 export default async function (t) {
-  t.ok('esc: 5 つの記号を置き換える', esc('<>&"\'') === '&lt;&gt;&amp;&quot;&#39;');
   for (const evil of EVIL) {
     for (const kind of ['head', 'branch', 'tag', 'remote']) {
       const ref = refModel({ kind, name: evil, pleiad: true });

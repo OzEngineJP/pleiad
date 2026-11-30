@@ -23,6 +23,7 @@ export function ContextAmount({ amount, estimated, unknown, status, findings, re
   const segment = [['user', user], ['dir', dir], ['ply', ply]] as const;
   const about = (value: number) => t('sessionContext.amount.about', { n: n(value) });
   const estimatedNote = t('sessionContext.amount.estimatedNote');
+  const pending = t('sessionContext.amount.plyPending');
   const legend = (side: string, label: string, value: string) => <><span className={`sw sw-${side}`} aria-hidden="true" />
     <span className="n">{label}</span><span className="v">{value}</span></>;
   return <>
@@ -52,7 +53,7 @@ export function ContextAmount({ amount, estimated, unknown, status, findings, re
           {parts.map(part => <li key={part.id}><span>{t(`sessionContext.amount.part.${part.id}`)}</span><span>{about(part.tokens)}</span></li>)}
           <li className="cx-sub">{t('sessionContext.amount.plyNote')}</li>
         </ul>
-      </details> : <span className="scx-li">{legend('ply', t('sessionContext.amount.ply'), t('sessionContext.amount.plyPending'))}</span>}</li>
+      </details> : <span className="scx-li">{legend('ply', t('sessionContext.amount.ply'), pending)}</span>}</li>
     </ul>
     {ratio > 0 && <p className="scx-over"><span className="g" aria-hidden="true">▲</span>
       <span>{t('sessionContext.amount.over', { ratio: n(ratio, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
