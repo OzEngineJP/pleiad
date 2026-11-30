@@ -7,6 +7,7 @@
 //   - 作っている間に選んだ設定（作業場所・モデル・effort・承認モード・エージェント）は、できた会話の setTurnSettings に載る。
 //     承認モードでグローバルの既定は変えない。
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
+import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { N } from '../lib/dom-stub.mjs';
@@ -23,7 +24,7 @@ import { createSessionSettings, nextSettingsFields } from '../../web/ui/data/ses
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createSideToolOperations, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
-import { createConversationRequests, createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
+import { createConversationRequests, createConversationSchedules, createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
@@ -106,6 +107,7 @@ export default async function (t) {
     },
   });
   const context = vm.createContext({
+    closedQuestions: createClosedQuestions({}),
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
@@ -175,7 +177,8 @@ export default async function (t) {
     // 中断と再開（web/interrupt.mjs・client.mjs の syncResume / paintInterruptLine）。ここでは中断していない会話だけ
     syncResume: noop, syncWorkResume: noop, syncWorkStop: noop, paintInterruptLine: noop, isInterrupted: () => false, interruptReadPoint: () => 0, resumeSettled: () => false,
     // 送信予定（日時を指定した送信。web/client.mjs の submit が引く）。このテストは日時を指定しない
-    armedSends: new Map(), scheduleAttempt: null, limitOp: async () => ({}), paintArmed: noop,
+    schedules: createConversationSchedules({ invoke: async () => [], generation: () => 1 }),
+    scheduleAttempt: null, limitOp: async () => ({}), paintArmed: noop,
     // 使えるエージェントが無いときの案内（web/no-agent.mjs）。このテストは使える状態だけ
     noAgent: { blocks: () => false, sync: noop, visible: () => false },
     onboarding: { gated: () => false },
@@ -186,7 +189,7 @@ export default async function (t) {
   // submit が引く配送の核（web/client.mjs の chatSender。submit だけ切り出して流すので、同じ作りのものをここで作る）
   context.chatSender = createSender({ t: (k) => context.t(k), accept: request => context.acceptChatMessage(request), limitOp: (op, args) => context.limitOp(op, args), randomId: () => context.randomId(),
     receipts: context.receipts, saveReceipts: () => context.saveReceipts(), refreshOutbox: (id) => context.refreshOutbox(id),
-    scheduled: (id) => { context.armedSends.delete(id); context.paintArmed(); }, clearSent: (id, text, atts, revision) => context.clearSentDraft(id, text, atts, revision),
+    scheduled: (id) => { context.schedules.disarm(id); context.paintArmed(); }, clearSent: (id, text, atts, revision) => context.clearSentDraft(id, text, atts, revision),
     beforeSend: () => {}, afterSend: (id, request, full) => { if (context.state.current === id && !context.messageRow(request.messageId)) context.markDelivery(context.ensureMessageRow(request.messageId, full, new Date().toISOString()), 'sending'); },
     say: (text) => { context.$('settingsError').textContent = text; } });
   context.composerWait = createComposerWait({ box: $('cbox'), prompt: $('prompt'), send: $('send'), note: $('composerNote'),

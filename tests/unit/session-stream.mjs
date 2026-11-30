@@ -1,3 +1,4 @@
+import { createClosedQuestions } from '../../web/history-closed-questions.mjs';
 import fs from "node:fs/promises";
 import vm from "node:vm";
 import { cutFunction, readClientAndLiveTurn, liveTurnStateDecl, bindLiveState, openBridge } from "../lib/cut-source.mjs";
@@ -10,6 +11,7 @@ import { createSessionStore } from "../../web/session-store.mjs";
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createHistoryApprovals } from '../../web/history-approvals.mjs';
+import { createHistoryApprovalCards } from '../../web/history-approval-cards.mjs';
 import { createCompletionNotifications } from '../../web/notifications.mjs';
 import { mergeCompactionHistory, attachCompactSummaries } from '../../core/compaction-history.mjs';
 import { serveFrom, serveHistory, syncRequest, joinReply, retainPlan, WINDOW_MESSAGES, WINDOW_BYTES } from '../../web/history-sync.mjs';
@@ -21,7 +23,7 @@ export const title = "途中で開いたセッションを履歴と受信イベ�
 
 export default async function (t) {
   const source = readClientAndLiveTurn();   // appendText 〜 resetLiveTurn は web/live-turn.mjs（ADR 0319 段 6-3）
-  const functions = ["onEvent", "applyWaitingCards", "paintWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "canEditDraft", "beginHistoryWait", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
+  const functions = ["onEvent", "paintWaitingCards", "turnFailedRow", "onStopping", "onTurnOk", "onReplyArrived", "onTurnSettled", "isMine", "appendText", "flushStream", "cancelStream", "endStream", "openTurnEl", "closeTurnEl", "resetLiveTurn", "clearThread", "paintSession", "select", "canEditDraft", "beginHistoryWait", "loadAndPaint"].map(name => cutFunction(source, name, { withAsync: true })).join("\n");
   const noop = () => {};
   const notices = [];
   const completionNotifications = createCompletionNotifications({ host: { plyDesktop: { notifyCompletion: notice => notices.push(notice) } }, openSession: noop });
@@ -33,6 +35,7 @@ export default async function (t) {
   let failHistory = null;
   const loads = createSessionLoads();
   const context = vm.createContext({
+    closedQuestions: createClosedQuestions({}),
     // 本文の描き直しは 1 コマに 1 回（client.mjs の flushStream）。このテストは本文の raw だけを見る
     runningTools: { batch: fn => fn() },
     modalChild: null, routeModalChild: () => false,   // モーダルの子の実例は開いていない（onEvent の振り分けが読む）
@@ -72,9 +75,8 @@ export default async function (t) {
     state, sessionLoads: loads, outboxes: new Map(), paintOutbox: noop, syncOutboxRows: noop, refreshOutbox: async () => [],
     displayedCompletions: new Map(), document: { visibilityState: "visible" },
     renderPermission: ev => renderedPermissions.push(ev),
-    browserEntry: null, browserSettings: { chromeRepaint: noop },
-    waitingTrace: false, traceWaiting: noop,
-    settingCardsOpen: new Map(), bg: { view: null },
+    browserEntry: null, browserSettings: { receiveWaiting: noop },
+    pruneSettingCards: noop, bg: { view: null },
     syncWaitingStatus: () => false, syncStopAndResume: noop, controls: { fit: noop }, paintDelegateCards: noop,
     paintPendingPerms: id => { for (const ev of state.waitingCards.values()) if (ev.sessionId === id) context.renderPermission(ev); }, paintComputerWait: noop,
     // 描き終えた履歴の時点（閲覧状況の報告に載せ、通知の一覧の既読に使う。ADR 0347 第 3 段）
@@ -126,6 +128,7 @@ export default async function (t) {
   });
   approvals.connect('host');
   context.openCards = approvals.open;
+  context.applyWaitingCards = createHistoryApprovalCards({ approvals }).applyWaitingCards;
   context.loadHistory = createSessionStore({ cmd: context.cmd }).loadHistory;
   context.loadBranches = (id) => context.branches.load(id);   // client.mjs の const loadBranches（窓の先頭を添えて系譜を読む）
   bindLiveState(state, context);
