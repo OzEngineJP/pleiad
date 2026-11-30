@@ -2,6 +2,7 @@ import { commandResponse, eventFrame } from '../../core/protocol.mjs';
 import { createTransport } from '../../web/transport.mjs';
 import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
 import { createConversationTitleSaves } from '../../web/ui/data/conversation-title.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 
 export const name = 'react-stage1-sync';
 export const title = '画面の通信世代と保存中の差分';
@@ -105,4 +106,17 @@ export default async function (t) {
   await nextTitle;
   titles.receiveSnapshot([{ id: 'id', title: 'third' }], delayedSnapshot);
   t.ok('後続の保存に成功したら古い不明の差分を外し、古い一覧で上書きしない', value().title === 'next' && value().titleStatus === null);
+
+  const list = createSessionListSync();
+  const original = [{ id: 'one', status: 'old', cwd: '/old' }, { id: 'two', status: 'same' }];
+  const shown = list.apply({ full: true, seq: 'host.1', rows: original });
+  const snapshot = list.beginSnapshot();
+  const changed = list.patch({ rows: [{ id: 'one', status: 'first' }] }, shown);
+  list.patch({ rows: [{ id: 'one', status: 'other device' }, { id: 'new', status: 'fresh' }] }, changed);
+  const delayed = list.apply({ full: false, base: 'host.1', seq: 'host.2', rows: [{ ...original[0], cwd: '/new' }] });
+  const merged = snapshot.finish(delayed);
+  t.ok('変更行だけの参照を変える', changed[1] === shown[1]);
+  t.ok('遅れた一覧へ受信順の差分を重ね、一覧由来の別項目を保つ',
+    merged[0].status === 'other device' && merged[0].cwd === '/new' && merged.at(-1).id === 'new');
+  t.ok('通知でホストの一覧版を進めない', list.args().since === 'host.2');
 }

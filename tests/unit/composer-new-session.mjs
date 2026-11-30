@@ -19,6 +19,8 @@ import { createComposerAttachments } from '../../web/composer/attachments.mjs';
 import { createSender } from '../../web/composer/sender.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
+import { createSessionSettings, nextSettingsFields } from '../../web/ui/data/session-settings.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 
 export const name = 'composer-new-session';
@@ -26,7 +28,7 @@ export const title = '新しい会話を作っている間に書いた字が消�
 
 const FUNCTIONS = ['startNew', 'select', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
   'syncRunState', 'syncStopAndResume', 'captureSendSettings', 'submit', 'clearSentDraft', 'uploadsHere', 'adoptUploads', 'uploadBlockReason', 'attachFiles', 'adoptAttachment', 'saveDraftSoon', 'flushDraft',
-  'reserveSettings', 'writeMode', 'settleNext', 'applyCwd', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree', 'chooseModel'];
+  'reserveSettings', 'writeMode', 'applySessionListDelta', 'receiveNextSettings', 'applyCwd', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree', 'chooseModel'];
 
 export default async function (t) {
   const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
@@ -90,6 +92,17 @@ export default async function (t) {
     ...overrides,
   });
   // client.mjs の saveDraft・loadDraft・submit などをここで走らせる。そこから新しいモジュールの定数を引いたら、身代わりを足す
+  const sessionListSync = createSessionListSync();
+  const turnSettings = createSessionSettings({
+    generation: () => 1,
+    changed: noop,
+    request: async args => {
+      const nextSettings = await context.cmd('setTurnSettings', args);
+      const event = { sessionId: args.sessionId, nextSettings, ...(args.worktreePending === false ? { worktreePending: false } : {}) };
+      run('receiveNextSettings(' + JSON.stringify(event) + ')');
+      return nextSettings;
+    },
+  });
   const context = vm.createContext({
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
@@ -103,11 +116,9 @@ export default async function (t) {
     taskChromeRows: new Map(), chromeWindowRows: [], sessionContext: { isOpen: () => false }, rightPane: { isOpen: () => false },
     browserEmbedded: false, repaintTasks: noop,
     cancelBackfill: noop, maybeLoadOlder: noop, hideOlder: noop, splitFirstPaint: () => null, paintedFloor: () => 0, requestAnimationFrame: noop, loadBranches: (id) => context.branches.load(id), retainThread: noop, holdReading: noop, t: (k, params) => params?.error ? `${k}: ${params.error}` : k, html: { t: k => k }, sys: noop, escText: x => x, NL: '\n',
-    creatingSession: null, pendingNewSession: null, freshSessionId: null, draftTimer: null, draftSavedAt: 0, DRAFT_THROTTLE_MS: 400, settingsFailures: new Map(), syncSettingsHold: noop,
-    cwdSaving: 0,
-    // 予約を書いている間の選択と、書けた予約の控え（reserveSettings が出し入れする。tests/unit/composer-pending-choice.mjs が見る）
-    inflightNext: new Map(), settledNext: new Map(), refreshVersion: 0,
-    settingsWrites: new Map(), modeWrites: new Map(),
+    creatingSession: null, pendingNewSession: null, freshSessionId: null, draftTimer: null, draftSavedAt: 0, DRAFT_THROTTLE_MS: 400, settingsFailures: turnSettings.failures, syncSettingsHold: noop,
+    turnSettings, sessionListSync, nextSettingsFields, scheduleSessionPaint: noop, paintWorktreeLines: noop, shellComposer: { sync: noop },
+    settingsWrites: turnSettings.writes, modeWrites: new Map(),
     refreshWorktree: async () => {}, activeBackendId: () => 'fake',
     vocabRequests: createSessionStore({ cmd }).vocab, vocabCwd: () => '', vocabCache: () => '["fake","",""]',
     // 選んだ直後に始めるエフォート・モデル一覧の取得（web/composer-vocab.mjs。tests/unit/composer-vocab.mjs が見る）。このテストは設定の流れだけ
@@ -578,12 +589,12 @@ export default async function (t) {
   const cmdBefore = context.cmd;
   context.cmd = (command, args = {}) => command === 'setTurnSettings' ? Promise.resolve({ model: args.model ?? '', effort: '', ...(args.model ? { rememberedModel: true } : {}) }) : cmdBefore(command, args);
   state.cwd = 'C:/home'; state.current = 'retried';
+  const snapshot = sessionListSync.beginSnapshot();
   const staging = run('startNew()');
   await reply('newSession', { sessionId: 'staged' });
   run("chooseSettings({ model: 'fast', rememberModel: true })");
   await settle();
-  Object.assign(state.sessions.find(s => s.id === 'staged'), { nextSettings: null });   // 書く前の写しの行
-  run('settleNext(refreshVersion)');
+  state.sessions = snapshot.finish(state.sessions.map(row => row.id === 'staged' ? { ...row, nextSettings: null } : row));
   releaseRefresh(); releaseRefresh = null;
   await reply('loadSession', { messages: [], presents: [], draft: { text: '', attached: [] } });
   await staging;
@@ -660,7 +671,7 @@ export default async function (t) {
   finishWorktree({ cwd: 'C:/home.pleiad/one' });
   await split;
   t.ok('手動で作った worktree は要求した会話だけに反映する',
-    a.nextSettings?.cwd === 'C:/home.pleiad/one' && !a.worktreePending && !b.nextSettings, JSON.stringify({ a, b, current: state.current, cwd: state.cwd }));
+    state.sessions.find(row => row.id === a.id).nextSettings?.cwd === 'C:/home.pleiad/one' && !state.sessions.find(row => row.id === a.id).worktreePending && !b.nextSettings, JSON.stringify({ a, b, current: state.current, cwd: state.cwd }));
   context.cmd = cmdBefore;
 
   // 予定の 1 行と × の役割。既存の wt-compact の部品を使う。
