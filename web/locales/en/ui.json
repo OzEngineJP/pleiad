@@ -5530,7 +5530,6 @@
     "database": {
       "actions": "Database actions",
       "name": "Database name",
-      "newRow": "New row",
       "loading": "Loading database",
       "title": "Database",
       "rowName": "Row name",

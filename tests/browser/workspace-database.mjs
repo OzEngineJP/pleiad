@@ -223,14 +223,33 @@ try {
   await button(panel, '適用').click();
   await panel.waitFor({ state: 'detached' });
   const insert = button(page, second + 'の前に行を挿入');
+  // 挿入のボタンはホバーするまで pointer-events: none。直前のマウス位置に頼らず、行の境目へマウスを置いて出す
+  const seam = await page.locator('tr.workspace-db-insert', { has: insert }).boundingBox();
+  await page.mouse.move(seam.x + seam.width / 2, seam.y + seam.height / 2);
   await insert.hover();
   assert.equal(await insert.evaluate(element => getComputedStyle(element).opacity), '1');
   await insert.click();
-  panel = dialog(page, '新規行');
-  await panel.getByLabel('行の名前').fill('途中の案件');
-  await button(panel, '追加').click();
+  // 行の追加は名前を聞かない。空の行をすぐ作り、題名のセルにカーソルを置く。
+  assert.equal(await page.getByRole('dialog', { name: '新規行', exact: true }).count(), 0);
+  let title = page.getByRole('textbox', { name: '行の名前', exact: true });
+  await title.waitFor();
+  assert.equal(await focus(title), true);
+  assert.equal(await title.inputValue(), '');
+  assert.equal(await title.getAttribute('placeholder'), '無題');
+  assert.deepEqual(await tableTitles(page), originalOrder);
+  await title.fill('途中の案件');
+  await title.press('Enter');
   await row(page, '途中の案件').waitFor();
+  assert.equal(await focus(button(page, '新規')), true);
   assert.deepEqual(await tableTitles(page), originalOrder.flatMap(name => name === second ? ['途中の案件', name] : [name]));
+  // 何も書かずに Escape で抜けても、空の行は「無題」として残る。末尾にも同じ流れで足せる。
+  await button(page, '新規行を末尾に追加').click();
+  title = page.getByRole('textbox', { name: '行の名前', exact: true });
+  await title.waitFor();
+  await title.press('Escape');
+  await row(page, '無題').waitFor();
+  assert.equal(await title.count(), 0);
+  assert.deepEqual((await tableTitles(page)).at(-1), '無題');
   const width = button(page, '案件名の列幅 192 ピクセル');
   await width.press('ArrowRight');
   await button(page, '案件名の列幅 202 ピクセル').waitFor();

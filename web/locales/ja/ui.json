@@ -5411,7 +5411,6 @@
     "database": {
       "actions": "データベースの操作",
       "name": "データベース名",
-      "newRow": "新規行",
       "loading": "データベースを読み込み中",
       "title": "データベース",
       "rowName": "行の名前",

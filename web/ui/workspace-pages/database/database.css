@@ -162,6 +162,9 @@
   text-align: start;
 }
 .workspace-db .workspace-db-row-link { font-weight: 600; }
+/* 追加した行の題名を、その場で書く入力（名前を先に聞くダイアログは出さない）。見た目は行のリンクと同じ寸法 */
+.workspace-db .workspace-db-title-input { font-weight: 600; background: var(--surface-paper); }
+.workspace-db .workspace-db-title-input::placeholder { color: var(--ink-weak); font-weight: 400; }
 .workspace-db .workspace-db-cell[data-number] { justify-content: end; font-variant-numeric: tabular-nums; }
 .workspace-db :is(.workspace-db-row-link, .workspace-db-cell) > span {
   min-inline-size: 0;
