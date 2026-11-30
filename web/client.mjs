@@ -5710,7 +5710,7 @@ const surface = () => { try { return channelsUi.tab; } catch { return 'chats'; }
 const threadOfRow = (id) => { const m = /^thread:([^:]+):(.+)$/.exec(String(id ?? '')); return m ? { channelId: m[1], threadId: m[2] } : null; };
 
 const side = createSide({
-  createSearchResults: createSearchResultsPresentation,
+  createSearchResults: host => createSearchResultsPresentation(host, uiStore),
   onOpen: (id, jump) => {
     const thread = threadOfRow(id);
     if (thread) return viewAddress.go(thread);
@@ -11614,6 +11614,7 @@ const toc = createConversationToc({ thread, log, nav, preview: filePreview, narr
 // 成果物はファイルのリンクと同じ開き方（ファイル・フォルダーは Pleiad のページ、URL は既定のブラウザー）。右クリックはファイルのメニュー
 const sessionTodo = createSessionTodo({
   mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu,
+  items: { get: () => uiStore.getState().todoItems, set: todoItems => uiStore.setState({ todoItems }) },
   host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: $('todoEntry'), narrow: navNarrow,
   moreButton: $('sessionMore'), invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
   presentEntry: patch => updateHeaderEntry('todo', patch),

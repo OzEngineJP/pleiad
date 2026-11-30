@@ -137,7 +137,11 @@ export function createSessionTodo(o) {
   root.dataset.mode = 'view';
 
   /* ---- 状態 ---- */
-  const S = { session: null, rev: -1, items: [], hasDependencies: false, autoFlow: false, view: 'auto', expand: false, L: null, loading: 0 };
+  let localItems = [];
+  const S = { session: null, rev: -1, hasDependencies: false, autoFlow: false, view: 'auto', expand: false, L: null, loading: 0,
+    get items() { return o.items ? o.items.get() : localItems; },
+    set items(next) { if (o.items) o.items.set(next); else localItems = next; },
+  };
   let conversationId = null, conversationRev = -1, conversationStats = { done: 0, n: 0 }, boardActive = false;
   const listScope = key => key?.startsWith('list:');
   const nativeCall = (verb, key, args = {}) => listScope(key)

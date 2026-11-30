@@ -31,8 +31,8 @@ export function mountVoiceControls(...args: Parameters<typeof presentVoiceContro
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
 }
 
-export function createSearchResultsPresentation(host: HTMLElement) {
-  return presentSearchResults(createRoot(host), () => [...host.querySelectorAll<HTMLElement>('.res')]);
+export function createSearchResultsPresentation(host: HTMLElement, store: ReturnType<typeof createUiStore>) {
+  return presentSearchResults(createRoot(host), store, () => [...host.querySelectorAll<HTMLElement>('.res')]);
 }
 
 export function mountTodoRow(host: HTMLElement, labels: Parameters<typeof presentTodoRow>[1]) {

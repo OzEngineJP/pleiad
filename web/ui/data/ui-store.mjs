@@ -5,10 +5,11 @@ import { createStore } from 'zustand/vanilla';
 /** @typedef {{ hidden: boolean, label: string, title: string, expanded: boolean, count: number, mark: string, shortcut: string }} BrowserEntry */
 /** @typedef {{ hidden: boolean, expanded: boolean, label: string, unread: boolean }} TodoEntry */
 /** @typedef {{ visible: boolean, text: string, failed: boolean, canResume: boolean, busy: boolean }} ResumeStrip */
+/** @typedef {{ sidebarSearch: import('../conversation-support/SearchResults').SearchResultsView, todoItems: ReturnType<ReturnType<typeof import('../../../core/todos.mjs').createTodos>['list']>['items'] }} ConversationSupport */
 /** @typedef {{ current: string | null, loadingSession: string | null, historyWait: HistoryWait | null, header: ConversationHeader, origin: string, more: { hidden: boolean, changed: boolean }, toc: { hidden: boolean, expanded: boolean }, todo: TodoEntry, browser: BrowserEntry, forkPending: number | null, notificationInbox: import('./notification-inbox.mjs').InboxState, resumeStrip: ResumeStrip, connectionNotice: import('../conversation-support/ConnectionNotice').ConnectionView, connectionAnnouncement: string }} ConversationUI */
 
 export function createUiStore() {
-  return createStore(/** @returns {ConversationUI} */ () => ({
+  return createStore(/** @returns {ConversationUI & ConversationSupport} */ () => ({
     current: null,
     loadingSession: null,
     historyWait: null,
@@ -22,6 +23,8 @@ export function createUiStore() {
     more: { hidden: true, changed: false },
     toc: { hidden: true, expanded: false },
     todo: { hidden: true, expanded: false, label: '', unread: false },
+    todoItems: [],
+    sidebarSearch: { rows: [], footer: '' },
     browser: { hidden: true, label: '', title: '', expanded: false, count: 0, mark: '', shortcut: '' },
   }));
 }
