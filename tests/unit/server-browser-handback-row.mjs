@@ -15,6 +15,7 @@ import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
+import { createBrowserTabPresentation } from '../lib/browser-tab-fixture.mjs';
 import { createChromeControlStore } from '../../web/chrome-control.mjs';
 
 export const name = 'server-browser-handback-row';
@@ -126,7 +127,7 @@ export default async function (t) {
           mountBrowserChrome(root) { this.mounted = root; },
           onOpenChange() {}, onTargetChange() {}, onTabChange() {} };
         const commands = [];
-        ui = createBrowserUnify({ state: { current: id, cwd: dataDir }, chrome: () => fixture,
+        ui = createBrowserUnify({ createBrowserTabPresentation, state: { current: id, cwd: dataDir }, chrome: () => fixture,
           controlStore, notify: () => {}, showMenu: () => {},
           operations: createSideToolOperations({ request: (name, args) => { commands.push([name, args]); return c.cmd(name, args); } }).browser });
         ui.capsChanged({ browserUnify: true });

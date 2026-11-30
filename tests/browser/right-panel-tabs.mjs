@@ -236,11 +236,12 @@ export default async function rightPanelTabs({ browser, check }) {
     // ---- 片付け: 動いている途中で destroy しても、ばねが残らず、閉じて縮んでいるタブも消える ----
     const torn = await page.evaluate(async () => {
       const { createTabStrip } = await import('/tab-strip.mjs');
+      const { createBrowserTabPresentation } = await import('/generated/react.mjs');
       const { motionClock } = await import('/motion.mjs');
       const frame = () => new Promise(r => requestAnimationFrame(() => r()));
       const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:0;top:0;width:300px;display:flex;background:#fff';
       document.body.append(host);
-      const strip = createTabStrip({});
+      const strip = createTabStrip({ presentation: createBrowserTabPresentation() });
       host.append(...strip.items); strip.relayout();
       const tab = id => ({ sessionId: 'x', targetId: id, windowId: 1, title: 'tab ' + id, url: 'about:blank' });
       strip.update(['a', 'b', 'c', 'd', 'e', 'f'].map(tab), 'a'); await frame(); await frame();

@@ -1,5 +1,4 @@
 import { t } from './i18n.mjs';
-import { runMark } from './arc.mjs';
 import { createSpring, reducedMotion } from './motion.mjs';
 
 import { browserIconPaths as paths, tabFavicon } from './browser-icon-paths.mjs';
@@ -54,8 +53,8 @@ let listSeq = 0;
  * 開く・閉じる・幅の変化は web/motion.mjs の smooth のばね、一覧（∨）だけ snappy。update は差分で描く:
  * 消えたタブは縮んで消え、1 枚だけ増えたタブは 0 から伸びる。全部入れ替わったとき（会話の切り替え）は動かさずに描き直す
  */
-export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = () => {}, onMenu = () => {}, onPanelClose = null, shortcut = null,
-  label = tab => tab.title || tab.page?.path || tab.url || t('tabs:strip.new') } = {}) {
+export function createTabStrip({ presentation, onPick = () => {}, onClose = () => {}, onNew = () => {}, onMenu = () => {}, onPanelClose = null, shortcut = null,
+  label = tab => tab.title || tab.page?.path || tab.url || t('tabs:strip.new') }) {
   const root = document.createElement('div'); root.className = 'bu-tabs'; root.setAttribute('role', 'tablist'); root.setAttribute('aria-label', t('tabs:strip.label'));
   const add = browserButton('plus', t('tabs:strip.new'), () => onNew()); add.classList.add('bu-new');
   const gap = document.createElement('span'); gap.className = 'bu-tabrow-gap'; gap.setAttribute('aria-hidden', 'true');
@@ -68,8 +67,9 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
   panelClose.hidden = !onPanelClose;
 
   let tabs = [], selected = null;
-  const items = new Map();   // targetId → 生きているタブ（{ id, el, pick, close, tab, sig, spring, mode, nat, w0, onGrown }）
+  const items = new Map();   // targetId → 生きているタブ
   const ghosts = new Set();  // 閉じて縮んでいるタブ
+  let nextKey = 0, changed = false, destroyed = false;
   let closing = false, closeRect = null, touchTimer = 0, follow = false, pointerType = 'mouse';
   let spacer = null, spacerTarget = 0, listState = null;
   const spacerSpring = createSpring(0, { onUpdate: w => { if (spacer) spacer.style.width = `${Math.max(0, w)}px`; } });
@@ -207,7 +207,11 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     spacerTarget += w; spacerSpring.to(spacerTarget);
   }
   function dropSpacer() { spacerSpring.stop(); spacer?.remove(); spacer = null; spacerTarget = 0; }
-  function dropGhosts() { for (const entry of ghosts) { entry.spring?.stop(); entry.el.remove(); } ghosts.clear(); }
+  function dropGhosts() {
+    if (ghosts.size) changed = true;
+    for (const entry of ghosts) { entry.spring?.stop(); entry.el.remove(); }
+    ghosts.clear();
+  }
 
   function ghostify(entry) {
     const w = nowWidth(entry), overflowing = root.scrollWidth > root.clientWidth + 1;
@@ -215,48 +219,45 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     entry.mode = 'ghost'; entry.w0 = w || 1; entry.onGrown = null; ghosts.add(entry);
     springOf(entry, w);
     if (closing && overflowing) growSpacer(w);
-    entry.spring.to(0, { onEnd: () => { ghosts.delete(entry); entry.el.remove(); } });
+    entry.spring.to(0, { onEnd: () => {
+      ghosts.delete(entry); entry.el.remove(); changed = true;
+      queueMicrotask(renderEntries);
+    } });
   }
 
   // ---- 1 枚のタブ ----
   function makeEntry(id) {
     const el = document.createElement('div'); el.className = 'bu-tab'; el.dataset.target = id; el.setAttribute('role', 'presentation');
-    const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'bu-tab-pick'; pick.setAttribute('role', 'tab');
-    const close = document.createElement('button'); close.type = 'button'; close.className = 'bu-tab-close';
-    close.append(browserIcon('close', 1.9));
-    const entry = { id, el, pick, close, tab: null, sig: null, spring: null, mode: null, nat: 0, w0: 0, onGrown: null };
+    const entry = { id, el, key: ++nextKey, pick: null, tab: null, sig: null, props: null, spring: null, mode: null, nat: 0, w0: 0, onGrown: null };
     el.oncontextmenu = event => onMenu(entry.tab, event);
-    pick.onclick = () => onPick(entry.tab);
-    pick.onkeydown = event => onPickKey(entry, event);
-    close.addEventListener('pointerdown', event => { pointerType = event.pointerType || 'mouse'; });
-    // ポインターで閉じたら、残りのタブの幅をその場で止める（✕ が指の下に来続ける）。キーボードでは止めない
-    close.onclick = event => { if (event?.detail > 0) enterClosing(pointerType); onClose(entry.tab); };
-    el.append(pick, close);
+    entry.actions = {
+      pickRef: node => { entry.pick = node; },
+      onPick: () => onPick(entry.tab),
+      onKey: event => onPickKey(entry, event),
+      onPointerDown: event => { pointerType = event.pointerType || 'mouse'; },
+      // ポインターで閉じたときだけ、残りのタブの幅をその場で止める
+      onClose: event => { if (event?.detail > 0) enterClosing(pointerType); onClose(entry.tab); },
+    };
     return entry;
   }
   function paintEntry(entry, tab, index) {
     entry.tab = tab;
     const name = label(tab), running = Boolean(tab.agent && tab.agentRunning);
-    const sig = [name, tab.page?.kind ?? '', tab.favicon ?? '', tab.loading === true, running, tab.agentName ?? ''].join('\u0000');
-    if (sig !== entry.sig) {
-      entry.sig = sig;
-      const { pick, close } = entry;
-      pick.title = name;
-      const title = document.createElement('span'); title.className = 'bu-tab-title'; title.textContent = name;
-      // エージェントの印（inapp-browser.md。操作中だけ弧。最後に操作した idle の点は出さない）
-      if (running) {
-        const mark = document.createElement('span'); mark.className = 'bu-agent'; mark.setAttribute('aria-hidden', 'true'); mark.append(runMark());
-        pick.setAttribute('aria-label', `${name}, ${t('browser.chromeWindow.chipAgentRunning', { name: tab.agentName || t('browser.agentFallback') })}`);
-        pick.replaceChildren(stripIcon(tab), mark, title);
-      } else { pick.removeAttribute('aria-label'); pick.replaceChildren(stripIcon(tab), title); }
-      const closeName = t('tabs:strip.close', { title: name });
-      close.title = closeName; close.setAttribute('aria-label', closeName);
-    }
     const on = entry.id === selected;
     entry.el.classList.toggle('on', on);
-    entry.pick.setAttribute('aria-selected', String(on));
     // 今のタブの題と ✕ だけが Tab の順に入る（ほかのタブへは矢印で移る。docs/design-system.md「PC のタブとアドレスバー」）
-    entry.pick.tabIndex = entry.close.tabIndex = on || (selected == null && index === 0) ? 0 : -1;
+    const tabIndex = on || (selected == null && index === 0) ? 0 : -1;
+    const closeName = t('tabs:strip.close', { title: name });
+    const runningLabel = running ? `${name}, ${t('browser.chromeWindow.chipAgentRunning', { name: tab.agentName || t('browser.agentFallback') })}` : null;
+    const sig = [name, tab.page?.kind ?? '', tab.favicon ?? '', tab.loading === true, closeName, runningLabel, on, tabIndex].join('\u0000');
+    if (sig === entry.sig) return;
+    entry.sig = sig; changed = true;
+    entry.props = { tab, name, closeName, runningLabel, selected: on, tabIndex, ...entry.actions };
+  }
+  function renderEntries() {
+    if (!changed || destroyed) return;
+    changed = false;
+    presentation.render([...items.values(), ...ghosts]);
   }
 
   function onPickKey(entry, event) {
@@ -299,7 +300,7 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     const before = selected;
     for (const id of prevIds) {
       if (nextSet.has(id)) continue;
-      const entry = items.get(id); items.delete(id);
+      const entry = items.get(id); items.delete(id); changed = true;
       if (animate) ghostify(entry); else { entry.spring?.stop(); entry.el.remove(); }
     }
     if (!animate) { dropGhosts(); dropSpacer(); resetClosing(); scrollSpring.stop(); follow = false; }
@@ -321,6 +322,7 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
       paintEntry(entry, tab, index);
       prev = entry;
     });
+    renderEntries();
     if (grow) {
       const entry = items.get(grow);
       scrollSpring.stop(); follow = true;
@@ -458,6 +460,7 @@ export function createTabStrip({ onPick = () => {}, onClose = () => {}, onNew = 
     focusCurrent: () => { const id = selected ?? (tabs[0] ? String(tabs[0].targetId) : null); if (id) focusPick(id); return Boolean(id && pickOf(id)); },
     closeList: () => closeList(false),
     destroy() {
+      destroyed = true; presentation.dispose();
       observer?.disconnect(); closeList(false); docOff('keydown', onDocumentKey); resetClosing();
       scrollSpring.stop(); dropSpacer(); dropGhosts();
       for (const entry of items.values()) { entry.spring?.stop(); entry.onGrown = null; }

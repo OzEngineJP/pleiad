@@ -504,7 +504,7 @@ export function createBrowserUnify(deps = {}) {
   }
   const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
   // タブの列の右端の ✖ はパネルを閉じる（開いている間は頭のアイコンを隠し、ここへ受け渡す。docs/design-system.md「会話の頭の行のアイコン」）
-  const strip = createTabStrip({ label:tabLabel, onPick:pick, onClose:tab => navigate('close', { targetId:tab.targetId }).catch(failed), onNew:() => navigate('new').catch(failed),
+  const strip = createTabStrip({ presentation:deps.createBrowserTabPresentation(), label:tabLabel, onPick:pick, onClose:tab => navigate('close', { targetId:tab.targetId }).catch(failed), onNew:() => navigate('new').catch(failed),
     onPanelClose:() => { chrome()?.close(); deps.focusEntry?.(); }, shortcut:{ label:browserShortcutLabel(mac), aria:mac ? 'Meta+Shift+B' : 'Control+Shift+B' },
     // タブの右クリック: 今のタブの操作、その下に再読み込み・タブを閉じる（モック v6 の「タブを右クリック」。題は付けない）
     onMenu(tab, event) {

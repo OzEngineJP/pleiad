@@ -16,6 +16,7 @@ import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurfa
 import { DownloadRows, type DownloadRowsProps } from './side-tools/DownloadRows';
 import { BrowserOverview, type BrowserOverviewProps } from './side-tools/BrowserOverview';
 import { ContextChanges, type ContextChangesProps } from './side-tools/ContextChanges';
+import { BrowserTab, type BrowserTabProps } from './side-tools/BrowserTab';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createSideToolOperations } from './data/side-tools.mjs';
@@ -79,6 +80,18 @@ export const mountBrowserOverview = (container: HTMLElement, props: BrowserOverv
 
 export const mountContextChanges = (container: HTMLElement, props: ContextChangesProps) =>
   mountContent(container, ContextChanges, props);
+
+export function createBrowserTabPresentation() {
+  let root: ReturnType<typeof createRoot> | undefined;
+  return {
+    render(entries: { el: HTMLElement; props: BrowserTabProps; key: number }[]) {
+      if (!root && entries.length === 0) return;
+      const view = root ??= createRoot(document.createDocumentFragment());
+      flushSync(() => view.render(entries.map(({ el, props, key }) => createPortal(<BrowserTab {...props} />, el, key))));
+    },
+    dispose() { root?.unmount(); root = undefined; },
+  };
+}
 
 export function createImageLightbox() {
   let root: ReturnType<typeof createRoot> | undefined;
