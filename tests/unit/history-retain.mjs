@@ -118,10 +118,12 @@ export default async function (t) {
   const el = (tag, cls, text) => { const n = new Node(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   // 履歴の 1 行。本物の historyRow（web/client.mjs）は発言 1 件から行を作る。ここでは中身が決まる作りものにして、行の並びと続きの見出しだけを見る
   // 人の発言には、結び付いた添付（presents）を本文の位置に取り込み、AI の発言はツールをまとまり（.bundle）にして持つ（main の historyRow と同じ形）
-  const historyRow = (m, { cont, presents = [] }) => {
+  const historyRow = (m, { cont, presents = [] }, historyBodies) => {
     const node = el("div", `m ${m.role === "user" ? "user" : "ai"}${cont ? " cont" : ""}`);
     node.dataset.role = m.role;
-    node.append(el("div", "body", `${m.uuid}|${m.text}|${JSON.stringify(m.toolCalls?.[0]?.result ?? null)}`));
+    historyBodies.body(node, m.text, m.role === "user", body => {
+      body.textContent = `${m.uuid}|${m.text}|${JSON.stringify(m.toolCalls?.[0]?.result ?? null)}`;
+    });
     if (m.toolCalls?.length) { const bundle = el("div", "bundle"); bundle.bundle = { of: m.uuid }; node.append(bundle); }
     if (m.role === "user" && presents.length) node.append(el("div", "attached", presents.map(p => p.path).join(",")));
     return { node, role: m.role };
@@ -132,8 +134,22 @@ export default async function (t) {
     const state = { messages: [], presents: [], base: 0, presentBase: 0, busy: true };
     let cancelled = 0, hidden = 0;
     const activity = { el: null, hide: () => { hidden++; activity.el?.closest?.(".mw")?.remove(); activity.el = null; } };
+    // 本文の描画は HistoryBodies と同じく、行ごとの予約を塊の末尾で反映する。
+    const pendingBodies = [];
+    const historyBodies = {
+      body(target, raw, user, mountBody) {
+        pendingBodies.push(() => {
+          const body = el("div", user ? "body md-user" : "body");
+          body.dataset.raw = raw;
+          target.append(body);
+          mountBody(body);
+        });
+      },
+      commit() { for (const mount of pendingBodies.splice(0)) mount(); },
+    };
     const context = vm.createContext({
-      thread, state, activity, el, buildItems, child: null, inlineAttachments, showsAsCard, historyRow, log: { scrollTop: 0 }, atBottom: () => false, relayoutBranches() {}, paintDelegateStates() {},
+      thread, state, activity, el, buildItems, child: null, inlineAttachments, showsAsCard, historyBodies,
+      historyRow: (message, options) => historyRow(message, options, historyBodies), log: { scrollTop: 0 }, atBottom: () => false, relayoutBranches() {}, paintDelegateStates() {},
       renderPresent: p => el("div", "m card", `提示 ${p.id ?? p.path}`), savedEvent: p => p,
       cancelStream: () => { cancelled++; }, replaying: false, liveTurn: { activity },
       // createHistoryPane が主の会話から受ける値（hooks）
