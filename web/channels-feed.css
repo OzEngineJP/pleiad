@@ -59,7 +59,7 @@
 .post-body{overflow-wrap:anywhere;line-height:1.6;font-size:var(--fs)}
 .post-body > :first-child{margin-top:0}
 .post-body > :last-child{margin-bottom:0}
-.post-body .mention{color:var(--ink-blue);font-weight:600}
+:is(.post-body,.md-content) .mention{color:var(--ink-blue);font-weight:600}
 .post-deleted{color:var(--ink-weak);font-style:italic}
 .post.deleted .post-av{opacity:.5}
 /* bot のターンの投稿・ルーティンの実行の根の状態（回る弧・◆・✕）。緑の ✓ で成功と見せない */
@@ -219,10 +219,10 @@ body.channels #cbox .recall-open{display:none}
 .mention-list .hint{margin-left:auto;padding-left:12px;color:var(--ink-weak);font-size:var(--fs-xs)}
 /* ---- 宛先の塊（ADR 0362）。入力欄では .mb（mention-blocks.mjs。末尾の × で塊ごと外す）、送った投稿では .mt（post.mjs）。
    bot の色（--c）の淡い面に、顔＋名前。文書は `@名前` のままなので、`@` は見えない字で残す（コピーすると `@名前`） */
-.md-b .mb,.post-body .mention.mt{--bot-color:var(--bc1);display:inline-flex;align-items:center;gap:4px;height:22px;border-radius:6px;vertical-align:top;white-space:nowrap;font-weight:600;font-size:13px;color:var(--ink-strong);
+.md-b .mb,:is(.post-body,.md-content) .mention.mt{--bot-color:var(--bc1);display:inline-flex;align-items:center;gap:4px;height:22px;border-radius:6px;vertical-align:top;white-space:nowrap;font-weight:600;font-size:13px;color:var(--ink-strong);
   background:color-mix(in srgb,var(--bot-color) 16%,transparent)}
 .md-b .mb{padding:0 2px 0 4px;margin:0 1px;user-select:all;cursor:default}
-.post-body .mention.mt{padding:0 6px 0 4px;margin-right:2px}
+:is(.post-body,.md-content) .mention.mt{padding:0 6px 0 4px;margin-right:2px}
 .mb-at,.mt-at{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .mb .mx{width:16px;height:16px;padding:0;margin-left:1px;border:0;border-radius:4px;background:transparent;display:grid;place-items:center;color:var(--ink-weak);cursor:pointer}
 .mb .mx:hover{background:color-mix(in srgb,var(--bot-color) 26%,transparent);color:var(--ink-strong)}
