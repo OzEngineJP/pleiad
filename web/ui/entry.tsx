@@ -7,6 +7,8 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 
+export { createConversationTitleSaves } from './data/conversation-title.mjs';
+
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
   store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,
   actions: TitleActions & HeaderActions) {

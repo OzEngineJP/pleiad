@@ -1,7 +1,7 @@
-import { createThreadPresentation, mountConversation } from '../../generated/react.mjs';
-import { t, onLanguageChange } from '../../i18n.mjs';
+import { createThreadPresentation, mountConversation } from './generated/react.mjs';
+import { t, onLanguageChange } from './i18n.mjs';
 
-/** @param {ReturnType<typeof import('./ui-store.mjs').createUiStore>} store */
+/** @param {ReturnType<typeof import('./ui/data/ui-store.mjs').createUiStore>} store */
 export function startConversationPresentation(store, { thread, title, wait, header, subtitle }, actions) {
   const presentation = createThreadPresentation(thread);
   const unmount = mountConversation(title, wait, header, subtitle, store, {
