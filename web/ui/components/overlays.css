@@ -21,3 +21,9 @@
   display: flex;
   flex-wrap: wrap;
 }
+.shared-menu-decoration {
+  display: contents;
+}
+.support-host {
+  display: contents;
+}

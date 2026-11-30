@@ -5,9 +5,9 @@ export type OverlayOpener = HTMLElement | null | (() => HTMLElement | null);
 export const OverlayContainer = createContext<HTMLElement | null>(null);
 
 export function useOverlay(ref: RefObject<HTMLElement | null>, onClose: () => void,
-  opener?: OverlayOpener, initialFocus?: RefObject<HTMLElement | null>, dismissOutside = true) {
-  const latest = useRef({ onClose, opener, initialFocus, dismissOutside });
-  useLayoutEffect(() => { latest.current = { onClose, opener, initialFocus, dismissOutside }; });
+  opener?: OverlayOpener, initialFocus?: RefObject<HTMLElement | null>, dismissOutside = true, focusOnOpen = true) {
+  const latest = useRef({ onClose, opener, initialFocus, dismissOutside, focusOnOpen });
+  useLayoutEffect(() => { latest.current = { onClose, opener, initialFocus, dismissOutside, focusOnOpen }; });
   useLayoutEffect(() => {
     const surface = ref.current!;
     const doc = surface.ownerDocument;
@@ -22,10 +22,13 @@ export function useOverlay(ref: RefObject<HTMLElement | null>, onClose: () => vo
       opener: restore, close: () => latest.current.onClose(),
       outside: () => latest.current.dismissOutside,
     });
-    (latest.current.initialFocus?.current ?? surface).focus({ preventScroll: true });
+    if (latest.current.focusOnOpen) (latest.current.initialFocus?.current ?? surface).focus({ preventScroll: true });
+    const returnFocus = () => {
+      if (latest.current.focusOnOpen || surface.contains(doc.activeElement)) restore()?.focus({ preventScroll: true });
+    };
     return () => {
       dispose();
-      restore()?.focus({ preventScroll: true });
+      returnFocus();
     };
   }, [ref]);
 }
