@@ -27,7 +27,6 @@
     "legacy-command web/client.mjs chatGptConnection": 1,
     "legacy-command web/client.mjs claudeSdkInstall": 1,
     "legacy-command web/client.mjs compatEndpointDefault": 1,
-    "legacy-command web/client.mjs hostCapabilities": 1,
     "legacy-command web/client.mjs invoke": 1,
     "legacy-command web/client.mjs setAutoCompaction": 1,
     "legacy-command web/client.mjs setPref": 3,
@@ -110,6 +109,6 @@
     "legacy-command web/voice/settings.mjs setApiKey": 1,
     "legacy-command web/voice/settings.mjs setApiKeyUse": 2
   },
-  "callSites": 162,
+  "callSites": 161,
   "callFiles": 24
 }

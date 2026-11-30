@@ -507,7 +507,6 @@ const completionNotifications = createCompletionNotifications({ openSession: ope
   // 子の会話は、モーダルで開いている間も「見ている」（ホストへ伝える在席の 2 つ目の置き場 modalPresence と同じ会話。ADR 0315・0318）
   settings: () => notifyPc, isViewing: id => watchingNow() && (state.current === id || modalWatchId() === id
     || channelNoticeId(channelsUi.completionScope() ?? undefined) === id), isFocused: () => watchingNow() && document.hasFocus() });
-
 const approvals = createHistoryApprovals({
   canPrune: () => !sessionLoads.isPending(state.displayLoad),
   onChange: paintWaitingCards,
