@@ -33,8 +33,10 @@ interface HistoryRoot {
 // together before scroll restoration, and keep retained rows mounted.
 export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot, workDialog?: HTMLElement) {
   const batches = new Map<HistoryRoot, Placement[]>();
+  const attached = new WeakMap<HTMLElement, HistoryRoot>();
   const users = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
+  let liveTool: Placement[] | undefined;
   let key = 0;
   let active = true;
   const render = (root: HistoryRoot, placements: Placement[]) => root.render(
@@ -44,6 +46,7 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     if (!active) return;
     const root = makeRoot();
     batches.set(root, placements);
+    for (const { target } of placements) attached.set(target, root);
     flushSync(() => render(root, placements));
     for (const placement of placements) {
       placement.afterCommit?.(root);
@@ -58,13 +61,15 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       const mounted = root ??= makeRoot();
       const placements = [{ key: id, target, content }];
       batches.set(mounted, placements);
+      attached.set(target, mounted);
       flushSync(() => render(mounted, placements));
     };
   }
   function bind(target: HTMLElement, deferred: boolean) {
-    if (!deferred) return projector(target);
+    const queue = deferred ? pending : liveTool;
+    if (!queue) return projector(target);
     const placement: Placement = { target, key: key++, content: null };
-    pending.push(placement);
+    queue.push(placement);
     let batch: HistoryRoot | undefined;
     placement.afterCommit = root => { batch = root; };
     return (content: ReactNode) => {
@@ -75,10 +80,24 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     };
   }
   const observer = new MutationObserver(records => {
-    if (!records.some(record => record.removedNodes.length)) return;
-    for (const [root, placements] of batches) {
+    const affected = new Set<HistoryRoot>();
+    for (const record of records) {
+      for (const removed of record.removedNodes) {
+        if (!(removed instanceof HTMLElement) || removed.isConnected) continue;
+        for (const target of [removed, ...removed.querySelectorAll<HTMLElement>('*')]) {
+          const root = attached.get(target);
+          if (root) affected.add(root);
+        }
+      }
+    }
+    for (const root of affected) {
+      const placements = batches.get(root);
+      if (!placements) continue;
       const kept = placements.filter(({ target }) => target.isConnected);
       if (kept.length === placements.length) continue;
+      for (const { target } of placements) {
+        if (!target.isConnected && attached.get(target) === root) attached.delete(target);
+      }
       if (kept.length) {
         batches.set(root, kept);
         render(root, kept);
@@ -93,6 +112,16 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
 
   return {
     isActive: () => active,
+    mountTool<T>(draw: () => T) {
+      const previous = liveTool;
+      const placements: Placement[] = [];
+      liveTool = placements;
+      try { return draw(); }
+      finally {
+        liveTool = previous;
+        if (placements.length) mount(placements);
+      }
+    },
     toolElapsed(target: HTMLElement) {
       const paint = projector(target);
       return (since: number | null, format: (ms: number) => string) =>
@@ -214,10 +243,11 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       return (props: ComponentProps<typeof ShellHeading>) => paint(<ShellHeading {...props} />);
     },
     terminal(target: HTMLElement, deferred: boolean) {
-      let paint = deferred ? null : projector(target);
+      const queue = deferred ? pending : liveTool;
+      let paint = queue ? null : projector(target);
       const placement: Placement = { target, key: key++, content: null };
-      if (deferred) {
-        pending.push(placement);
+      if (queue) {
+        queue.push(placement);
         placement.afterCommit = root => {
           target.scrollTop = target.scrollHeight;
           paint = content => {

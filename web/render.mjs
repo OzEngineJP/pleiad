@@ -528,6 +528,11 @@ function updateWhen(card) {
  * @returns {HTMLElement}
  */
 export function renderToolCall(name, input, opts) {
+  const draw = () => buildToolCall(name, input, opts);
+  return opts.deferred ? draw() : opts.projectTool.mountTool(draw);
+}
+
+function buildToolCall(name, input, opts) {
   const raw = String(name ?? "");
   const inp = input && typeof input === "object" && !Array.isArray(input) ? input : {};
   const o = opts;
