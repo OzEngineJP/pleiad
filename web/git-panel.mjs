@@ -16,7 +16,6 @@ import { layoutGraph, rangeNodes, rowSvg, lanesBelow, WT_KEY } from './git-graph
 const KEY = 'git';
 const WIDE_PX = 740;      // 左右の差分を選べる幅
 const HISTORY_PAGE = 50;
-const WT_SKELETON_ROWS = 3;   // 作業場所の件数が分かる前に出す骨組みの行数
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** 数（サーバーから来た値でも HTML に入れる前に数にする） */
@@ -49,16 +48,22 @@ export function refHTML(r) {
 }
 
 /** ファイルの行。key は DOM の data-key に入る行の識別子（パスを入れない。呼び出し側が添字などで作る） */
-export function fileRowHTML(f, key, lv, showDir) {
-  const [dir, nm] = splitPath(String(f.path));
+function fileRowModel(f, key) {
+  const [dir, name] = splitPath(String(f.path));
   const state = stateOfFile(f.state);
-  const label = `${f.path} ${stateName(state)} ${num(f.add) ? `+${num(f.add)}` : ''} ${num(f.del) ? `−${num(f.del)}` : ''}`;
+  const stateTitle = stateName(state), add = num(f.add), del = num(f.del);
+  return { key, state, stateTitle, type:ftOf(String(f.path)), name, directory:f.orig ? `${f.orig} → ${dir}` : dir,
+    label:`${f.path} ${stateTitle} ${add ? `+${add}` : ''} ${del ? `−${del}` : ''}`, added:f.binary ? 0 : add, removed:f.binary ? 0 : del };
+}
+
+export function fileRowHTML(f, key, lv, showDir) {
+  const { state, stateTitle, label, type, name, directory } = fileRowModel(f, key);
   return `<div class="fr${state === 'D' ? ' del' : ''}" role="treeitem" aria-level="${num(lv) + 1}" tabindex="-1" style="--lv:${num(lv)}" data-key="${esc(key)}" aria-label="${esc(label)}">
-      <span class="ft" aria-hidden="true">${esc(ftOf(String(f.path)))}</span><span class="nm">${esc(nm)}</span>${showDir ? `<span class="dir">${esc(f.orig ? `${f.orig} → ${dir}` : dir)}</span>` : '<span class="sp"></span>'}
+      <span class="ft" aria-hidden="true">${esc(type)}</span><span class="nm">${esc(name)}</span>${showDir ? `<span class="dir">${esc(directory)}</span>` : '<span class="sp"></span>'}
       <span class="cn">${countsHTML(f)}</span>
       <span class="acts"><button class="btn btn-icon sm" type="button" tabindex="-1" data-act="diff" aria-label="${esc(t('git.openDiff'))}" title="${esc(t('git.openDiff'))}">${diffIcon}</button><button class="btn btn-icon sm" type="button" tabindex="-1" data-act="use" aria-label="${esc(t('git.use'))}" title="${esc(t('git.use'))}">${chatIcon}</button></span>
       <button class="btn btn-icon sm more" type="button" tabindex="-1" data-act="more" aria-label="${esc(t('git.more'))}" aria-expanded="false">${moreIcon}</button>
-      <span class="st ${state}" title="${esc(stateName(state))}" aria-hidden="true">${state}</span></div>`;
+      <span class="st ${state}" title="${esc(stateTitle)}" aria-hidden="true">${state}</span></div>`;
 }
 
 export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
@@ -73,7 +78,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     changed: () => { if (st.tab === 'worktrees') refreshWorktreeActions(); },
   });
   const fresh = (key) => ({ key, tab: 'changes', sel: { k: 'uncommitted' }, open: null, auto: false, touched: false, shut: new Set(), base: null, changes: {}, commitData: {}, hist: null, histLoading: false,
-    wt: null, wtFull: false, wtOpen: new Set(), wtDetail: new Map(), diff: null, loading: false, failed: false, at: null, note: '' });
+    wt: null, wtFull: false, wtOpen: new Set(), wtDetail: new Map(), wtDetailsLoading: new Set(), diff: null, loading: false, failed: false, at: null, note: '' });
   let st = fresh(null);
   let opener = null, ticket = 0, noteTimer = 0, target = null, wide = false;
   const sid = () => target ?? session().id;
@@ -201,9 +206,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const rows = HIST_SK_WIDTHS.map((w, i) => `<div class="cg-row sk" aria-hidden="true"><svg class="g" viewBox="0 0 44 30" aria-hidden="true"><path class="e l0" d="M10 ${i === 0 ? '15' : '0'}V30"/><circle class="n l0" cx="10" cy="15" r="4.3"/></svg><span class="cg-t">${skLine(w)}</span><span class="cg-tm">${skLine('34px')}</span><span></span></div>`).join('');
     return `<div class="hist-sk">${rows}</div>`;
   }
-  const WT_SK_WIDTHS = ['46%', '38%', '52%'];
   /** 作業場所の一覧が届くまでの行（件数が分かる前は WT_SKELETON_ROWS 行） */
-  const wtSkeletonHTML = (i) => `<div class="wrow sk" aria-hidden="true">${branchIcon}<span style="min-width:0;display:block"><span class="b">${skLine(WT_SK_WIDTHS[i % WT_SK_WIDTHS.length])}</span><span class="p">${skLine('62%')}</span><span class="m">${skLine('52%')}</span></span><span class="tm"></span></div>`;
 
   function graphHTML() {
     const filling = st.histLoading && !st.hist;
@@ -341,53 +344,45 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   const fileOf = (row) => boxList[boxKeys[row.dataset.key]];
 
   // ---------------------------------------------------------------- 作業場所タブ
-  const worktreeActions = new Map();
+  let worktreeList;
   function refreshWorktreeActions() {
-    for (const [row, mounted] of worktreeActions) mounted.update({ model: leftovers.actions(row), translate: t });
-  }
-  function mountActions(parent, row) {
-    const container = document.createElement('div');
-    parent.append(container);
-    void import('./generated/react.mjs').then(({ mountWorktreeActions }) => {
-      if (!container.isConnected || !isOpen()) return;
-      worktreeActions.set(row, mountWorktreeActions(container, { model: leftovers.actions(row), translate: t }));
-    });
+    worktreeList?.update(worktreeProps());
   }
   const badge = (w) => (w.kind === 'here' ? ['here', t('git.wtHere')] : w.kind === 'left' ? ['wait', t('git.wtUnmerged')] : w.kind === 'busy' ? ['', t('git.wtBusy')] : w.kind === 'plain' ? ['', t('git.wtPlain')] : ['', '']);
-  function wtDetailHTML(w) {
-    const d = st.wtDetail.get(w.path);
-    let h = '';
-    if (!w.exists) h += `<div class="git-empty">${esc(t('git.wtMissing'))}</div>`;
-    else if (!d) h += `<div class="git-empty">${esc(t('git.loading'))}</div>`;
-    else if (d.failed) h += `<div class="git-empty">${esc(t('git.failedChanges'))}</div>`;
-    else {
-      // 行の識別子は作業場所の添字・c / u・ファイルの添字だけ（パスを DOM の属性に入れない）
-      const wi = st.wt.rows.indexOf(w);
-      const group = (title, files, kind) => (files.length ? `<div class="gh">${esc(title)} ${files.length}</div><div class="tree" role="tree" aria-label="${esc(title)}">${files.map((f, i) => fileRowHTML(f, `w${wi}:${kind}:${i}`, 0, true)).join('')}</div>` : '');
-      h += group(t('git.committed'), d.committed.files, 'c') + group(t('git.uncommitted'), d.uncommitted.files, 'u');
-      if (!d.committed.files.length && !d.uncommitted.files.length) h += `<div class="gh plain">${esc(t('git.wtNone'))}</div>`;
-    }
-    if (w.kind === 'busy') h += `<div class="safe">${esc(w.who ? t('git.wtBusyBy', { who: w.who }) : t('git.wtBusyAnon'))}</div>`;
-    else if (w.kind === 'plain') h += `<div class="safe">${esc(t('git.wtReadOnly'))}</div>`;
-    return h;
-  }
-  function renderWorktrees() {
-    if (!st.wt && st.wtFailed) return frag(`<div class="gp-view"><div class="git-empty">${esc(t('git.failed'))}</div></div>`);
-    if (!st.wt) return frag(`<div class="gp-view wtv" aria-busy="true">${Array.from({ length: WT_SKELETON_ROWS }, (_, i) => wtSkeletonHTML(i)).join('')}</div>`);
-    const partial = st.wt.partial === true;   // 一覧だけ届いている間は、状態の所を骨組みにする
-    const base = st.wt.base?.branch ?? 'main';
-    const view = frag('<div class="gp-view wtv"></div>');
-    st.wt.rows.forEach((w, i) => {
+  function worktreeProps() {
+    const base = st.wt?.base?.branch ?? 'main';
+    const rows = st.wt?.rows.map((w, i) => {
       const open = st.wtOpen.has(w.path);
       const [cls, label] = badge(w);
-      const tail = w.path.split('/').slice(-2).join('/');
-      const meta = !w.exists ? t('git.wtMissing') : [w.main ? null : (w.ahead ? t('git.wtAhead', { base, count: w.ahead }) : t('git.wtSame', { base })), w.dirty ? t('git.wtDirty', { count: w.dirty }) : (w.main ? null : t('git.wtNoChange'))].filter(Boolean).join(' · ');
-      const row = frag(`<div><button type="button" class="wrow" aria-expanded="${open}" data-wi="${i}">${branchIcon}<span style="min-width:0"><span class="b"><code>${esc(w.branch ?? (w.detached ? `HEAD ${w.head}` : ''))}</code>${label ? `<span class="wbadge ${cls}">${esc(label)}</span>` : ''}</span><span class="p" title="${esc(w.path)}">…/${esc(tail)}</span>${partial ? `<span class="m ph" aria-hidden="true">${skLine('52%')}</span>` : `<span class="m">${esc(meta)}</span>`}</span><span class="tm">${w.at ? esc(fmt.relative(w.at)) : ''}<span class="chev">${chevRightIcon}</span></span></button><div class="fold${open ? '' : ' shut'}"><div><div class="wdet" data-wd="${i}">${open ? wtDetailHTML(w) : ''}</div></div></div></div>`);
-      view.append(row);
-      if (open && w.kind === 'left' && w.leftover) mountActions(row.querySelector('.wdet'), w.leftover);
+      const summary = !w.exists ? t('git.wtMissing') : [w.main ? null : (w.ahead ? t('git.wtAhead', { base, count: w.ahead }) : t('git.wtSame', { base })), w.dirty ? t('git.wtDirty', { count: w.dirty }) : (w.main ? null : t('git.wtNoChange'))].filter(Boolean).join(' · ');
+      const row = { path:w.path, branch:w.branch ?? (w.detached ? `HEAD ${w.head}` : ''), open, summary, badge:label, badgeClass:cls,
+        shortPath:w.path.split('/').slice(-2).join('/'), date:w.at ? fmt.relative(w.at) : '' };
+      if (!open) return row;
+      const detail = st.wtDetail.get(w.path);
+      const note = !w.exists ? t('git.wtMissing') : !detail ? t('git.loading') : detail.failed ? t('git.failedChanges') : '';
+      const group = (title, files, kind) => ({ title, files:files.map((file, index) => fileRowModel(file, `w${i}:${kind}:${index}`)) });
+      const hasChanges = w.exists && detail && !detail.failed;
+      const groups = hasChanges ? [group(t('git.committed'), detail.committed.files, 'c'),
+        group(t('git.uncommitted'), detail.uncommitted.files, 'u')].filter(g => g.files.length > 0) : [];
+      const restriction = w.kind === 'busy' ? (w.who ? t('git.wtBusyBy', { who:w.who }) : t('git.wtBusyAnon')) : w.kind === 'plain' ? t('git.wtReadOnly') : '';
+      return { ...row, note, groups, clean:Boolean(hasChanges && !groups.length), restriction,
+        actions:w.kind === 'left' && w.leftover ? leftovers.actions(w.leftover) : undefined };
     });
-    queueMicrotask(() => { for (const f of view.querySelectorAll('.fold.shut')) f.inert = true; });
+    return { rows, failed:Boolean(!rows && st.wtFailed), partial:st.wt?.partial === true, onToggle:toggleWorktree, translate:t };
+  }
+  function renderWorktrees() {
+    const view = document.createElement('div'); view.className = 'gp-view wtv';
+    if (!st.wt && !st.wtFailed) view.setAttribute('aria-busy', 'true');
+    void import('./generated/react.mjs').then(({ mountWorktreeList }) => {
+      if (view.isConnected && isOpen()) worktreeList = mountWorktreeList(view, worktreeProps());
+    });
     return view;
+  }
+  function toggleWorktree(path) {
+    if (st.wtOpen.delete(path)) { refreshWorktreeActions(); return; }
+    st.wtOpen.add(path); refreshWorktreeActions();
+    const row = st.wt.rows.find(w => w.path === path);
+    if (row?.exists && !st.wtDetail.has(path)) loadWtDetail(row);
   }
 
   // ---------------------------------------------------------------- 差分
@@ -494,12 +489,6 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     if (e.target.closest('[data-cuse]')) { if (st.open) useSel(selOfBox(st.open)); return; }
     const jumpBtn = e.target.closest('[data-jump]');
     if (jumpBtn) { const ev = eventOf(jumpBtn.dataset.jump); if (!ev || !jump(ev)) setNote(t('git.jumpFailed')); return; }
-    const wrow = e.target.closest('.wrow');
-    if (wrow) {
-      const w = st.wt.rows[Number(wrow.dataset.wi)];
-      if (st.wtOpen.has(w.path)) st.wtOpen.delete(w.path); else { st.wtOpen.add(w.path); if (!st.wtDetail.has(w.path)) loadWtDetail(w); }
-      paint({ keepScroll: true }); return;
-    }
     // ファイルの行・群・フォルダー
     const r = e.target.closest('.grp, .fr');
     if (!r) return;
@@ -569,8 +558,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   let diffContent;
   function disposeContent() {
     diffContent?.dispose(); diffContent = null;
-    for (const mounted of worktreeActions.values()) mounted.dispose();
-    worktreeActions.clear();
+    worktreeList?.dispose(); worktreeList = null;
   }
   function paint({ keepScroll = false } = {}) {
     if (!isOpen()) return;
@@ -623,9 +611,9 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
 
   // ---------------------------------------------------------------- 取得
   async function loadCommit(hash) {
-    const id = sid(); let res = null;
+    const id = sid(), cur = st; let res = null;
     try { res = await ask('gitCommit', { sessionId: id, hash }); } catch { /* */ }
-    if (sid() !== id) return;
+    if (st !== cur || sid() !== id) return;
     st.commitData[hash] = res?.commit ?? { failed: true, commit: { hash, short: hash.slice(0, 7), subject: '', author: '', at: 0, parents: [] }, files: [], total: { files: 0, add: 0, del: 0 } };
     if (st.open === hash) refillBox();
   }
@@ -676,11 +664,14 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     if (st.tab === 'worktrees' && !st.diff) paint({ keepScroll: true }); else paintTabs();
   }
   async function loadWtDetail(w) {
-    const id = sid(); let res = null;
+    const id = sid(), cur = st; let res = null;
+    if (cur.wtDetailsLoading.has(w.path)) return;
+    cur.wtDetailsLoading.add(w.path);
     try { res = await ask('gitWorktree', { sessionId: id, worktree: w.path }); } catch { /* */ }
-    if (sid() !== id) return;
+    finally { cur.wtDetailsLoading.delete(w.path); }
+    if (st !== cur || sid() !== id) return;
     st.wtDetail.set(w.path, res?.worktree ?? { failed: true, committed: { files: [] }, uncommitted: { files: [] }, head: null, base: null });
-    paint({ keepScroll: true });
+    refreshWorktreeActions();
   }
 
   /**

@@ -6,6 +6,7 @@ import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
 import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
+import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(cleanup);
@@ -78,6 +79,25 @@ test('the Git toolbar keeps navigation and fixed wrapping consistent with the ac
   view.rerender(<GitDiffView {...props} mode="inline" />);
   fireEvent.click(screen.getByRole('button', { name: 'git.wrap' }));
   expect(onAction).toHaveBeenLastCalledWith('wrap');
+});
+
+test('the worktree list preserves its row while a keep operation reports success or failure', () => {
+  const onToggle = vi.fn();
+  const keep = vi.fn(async () => {});
+  const props = { failed: false, partial: false, onToggle, translate: (key: string) => key };
+  const row = { path: '/work/repo/task', shortPath: 'repo/task', branch: 'task', badge: '', badgeClass: '', summary: '', date: '', open: false };
+  const view = render(<WorktreeList {...props} rows={[row]} />);
+  const button = screen.getByRole('button', { name: /task/ });
+  fireEvent.click(button);
+  expect(onToggle).toHaveBeenCalledWith(row.path);
+  view.rerender(<WorktreeList {...props} rows={[{ ...row, open: true, actions: { kind: 'ready', message: '', busy: false, keep } }]} />);
+  fireEvent.click(screen.getByRole('button', { name: 'worktree.left.keep' }));
+  expect(keep).toHaveBeenCalledOnce();
+  view.rerender(<WorktreeList {...props} rows={[{ ...row, open: true, actions: { kind: 'ready', message: 'Keep rejected', busy: false, keep } }]} />);
+  expect(screen.getByRole('alert').textContent).toBe('Keep rejected');
+  view.rerender(<WorktreeList {...props} rows={[{ ...row, open: true, actions: { kind: 'kept', message: 'Kept', busy: false } }]} />);
+  expect(screen.getByRole('status').textContent).toBe('Kept');
+  expect(screen.getByRole('button', { name: /task/ })).toBe(button);
 });
 
 test('the enlarged image exposes the existing file actions', async () => {
