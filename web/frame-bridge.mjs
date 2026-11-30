@@ -7,7 +7,7 @@ import { shortcutLabel } from './keyboard.mjs';
 import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
-import { accountSettings, frameSettings, plusSettings, settingsPages } from './frame-settings.mjs';
+import { accountSettings, frameSettings, plusSettings, plusSettingVisible, settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
 const settingsArea = area => area === 'settings' || area === 'account';
@@ -15,7 +15,7 @@ const nativeArea = area => area === 'chats' || area === 'channels';
 const emptyRoute = area => ({ area, path: [] });
 const addressForTab = id => byId(id === 'chats' ? 'faceChats' : 'faceChannels');
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, loadPlusNavigation }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
@@ -40,11 +40,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const nativeRoutes = { chats: selectedNative, channels: emptyRoute('channels') };
   let routeRevision = 0;
   let counts = {};
+  let plusAccount = null;
+  let pendingPlusNavigation = null;
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
-    if (plusSettings.has(id)) return frame().plus.connected && (id !== 'operator' || frame().plus.operator);
+    if (plusSettings.has(id)) return plusSettingVisible(id, frame().plus, entry);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
     if (entry?.loadBody) return entry.visible !== false && (id !== 'plus' || frame().plus.available);
     return row ? !byId(row[1]).hidden : Boolean(entry);
@@ -109,6 +111,17 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   const ownsSettingBody = id => frame().settings.some(entry => entry.id === id && entry.loadBody);
+
+  function syncPlus(plus) {
+    const before = frame().plus;
+    if (plus.available === before.available && plus.connected === before.connected && plus.email === before.email &&
+        plus.operator === before.operator && plus.settings === before.settings) return;
+    update({ plus });
+    const route = frame().route;
+    if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
+      showSettings({ area: 'account', path: ['local-account'] });
+    }
+  }
 
   function showSettings(route) {
     const settings = getSettings();
@@ -279,10 +292,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   return {
     settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
-    async openPlusBrowserSettings(section) {
+    async openPlusBrowserSettings(section, kind) {
       const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
       const url = await plusSettingsDestination(plusBrowser, section, {
-        origin: location.origin, pageId, viewId,
+        origin: location.origin, pageId, viewId, kind,
         theme: root.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       });
       location.assign(url);
@@ -300,17 +313,23 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       }
     },
     attention(next) { counts = next; },
-    plus(status) {
+    plus(status, settings) {
       const available = Boolean(status && status.available !== false);
       const connected = available && Boolean(status.signedIn);
       const email = connected ? status.account?.email ?? status.email ?? '' : '';
       const operator = connected && (status.account?.operator === true || status.operator === true);
-      const before = frame().plus;
-      if (available === before.available && connected === before.connected && email === before.email && operator === before.operator) return;
-      update({ plus: { available, connected, email, operator } });
-      const route = frame().route;
-      if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
-        showSettings({ area: 'account', path: ['local-account'] });
+      const account = connected ? status.uid ?? email : null;
+      if (account !== plusAccount) pendingPlusNavigation = null;
+      settings ??= account !== null && account === plusAccount ? frame().plus.settings : undefined;
+      plusAccount = account;
+      syncPlus({ available, connected, email, operator, settings });
+      if (connected && loadPlusNavigation && !settings && !pendingPlusNavigation) {
+        const pending = pendingPlusNavigation = loadPlusNavigation();
+        void pending.then(settings => {
+          if (pendingPlusNavigation === pending) syncPlus({ ...frame().plus, settings });
+        }).catch(() => {}).finally(() => {
+          if (pendingPlusNavigation === pending) pendingPlusNavigation = null;
+        });
       }
     },
     startLocal() {

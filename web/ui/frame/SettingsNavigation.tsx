@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { SearchIcon, SettingsIcon } from './icons';
-import { accountSettings, plusSettings, settingsGroups, settingsPages } from '../../frame-settings.mjs';
+import { accountSettings, plusSettings, plusSettingVisible, settingsGroups, settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameState, Translate } from './types';
 
 interface Props extends Pick<FrameState, 'route' | 'settings' | 'plus'> {
@@ -19,12 +19,12 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
         aria-label={t('app.frame.searchSettings')} placeholder={t('app.frame.searchSettings')} />
     </label>
     {settingsGroups.map(([group, heading, rows]) => <section className="settings-group" key={group}>
-      <h3>{t(heading)}</h3>
+      <h3>{group === 'organization' && plus.settings?.organizationName || t(heading)}</h3>
       {rows.map(([id, button, panel, key]) => {
         const extension = settings.find(entry => entry.id === id);
         const label = extension?.label ?? t(key);
         const hostControlled = ['general', 'browser', 'plus'].includes(id);
-        const plusHidden = plusSettings.has(id) && (!plus.connected || (id === 'operator' && !plus.operator));
+        const plusHidden = plusSettings.has(id) && !plusSettingVisible(id, plus, extension);
         return <Button key={id} id={button} aria-controls={panel}
           aria-pressed={route.path[0] === id && ['settings', 'account'].includes(route.area)}
           hidden={plusHidden || (id === 'plus' && extension?.loadBody && !plus.available) || (extension?.requiresPlus && !plus.connected)

@@ -80,7 +80,7 @@ export const COMMANDS = new Set([
   // Pleiad Plus（core/plus/。docs/plus.md）。状態は plusStatus イベントで全接続へ。トークンは返さない
   'plusStatus',           // { refresh? } -> PlusStatus（{ available, state, needsUpdate, signedIn, login, account, email, reachable, error, urls, host, checkedAt }）。操作 plus.status と同じ
   'plusBillingRefresh',   // { reconcile } -> PlusStatus。購入確認またはブラウザーからの復帰。
-  'plusSettingsLink',     // { section, theme } -> { url }。組織と請求をデスクトップの設定から開く。
+  'plusSettingsLink',     // { section, kind, theme } -> { url }、または section: 'navigation' で設定一覧の表示情報を取得。
   'plusLogin',            // {} -> { started: true }。外のブラウザーでログインを始める。人だけ
   'plusLoginCancel',      // {} -> PlusStatus。進行中のログインをやめる。人だけ
   'plusLogout',           // {} -> PlusStatus。人だけ

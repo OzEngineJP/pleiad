@@ -8,6 +8,7 @@ import { createBrowserSettings } from '../../web/ui/data/browser-settings.mjs';
 import { createPlusSettings } from '../../web/plus-settings-source.mjs';
 import { createUsageSource } from '../../web/usage-source.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
+import { settingsPages } from '../../web/frame-settings.mjs';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -221,13 +222,59 @@ test('the registered list and body share the route and the list can close the na
 test('organization and billing depend on Plus and billing uses the shared external link handler', () => {
   const { props, update } = renderFrame({ route: { area: 'account', path: ['billing'] } });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  expect(within(menu).queryByRole('button', { name: 'app.frame.billing' })).toBeNull();
+  expect(within(menu).queryByRole('button', { name: 'app.frame.consumption' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'app.frame.organization' })).toBeNull();
   update({ plus: { available: true, connected: true, email: 'test@example.invalid', operator: false } });
   expect(within(menu).getByRole('button', { name: 'app.frame.organization' })).toBeDefined();
   expect(within(menu).queryByRole('button', { name: 'app.frame.operator' })).toBeNull();
   fireEvent.click(screen.getByRole('link', { name: 'app.frame.openBilling' }));
   expect(props.onExternal).toHaveBeenCalledWith('https://app.pleiad.dev/settings/billing');
+});
+
+test('settings keep their destinations and separate personal billing from organization billing', () => {
+  const settings = [
+    { id: 'general', label: 'General', group: 'application' },
+    { id: 'browser', label: 'Browser', group: 'application' },
+    { id: 'plus', label: 'Plus', group: 'application' },
+    { id: 'organization-billing', label: 'app.frame.consumption', group: 'organization' },
+    { id: 'integrations', label: 'app.frame.connections', group: 'organization' },
+  ] as const;
+  const plus = { available: true, connected: true, email: 'test@example.invalid', operator: true,
+    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true } };
+  const route = { area: 'settings', path: ['setup'] };
+  const { props, update } = renderFrame({ route, settings, plus });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  const headings = within(menu).getAllByRole('heading');
+  expect(headings.map(heading => heading.textContent)).toEqual([
+    'app.frame.profile', 'app.frame.account', 'Production team', 'app.frame.application', 'app.frame.management',
+  ]);
+  const groups = headings.map(heading => within(heading.parentElement!));
+  const [, account, organization, app, operator] = groups;
+  const personalBilling = account.getByRole('button', { name: 'app.frame.consumption' });
+  const organizationBilling = organization.getByRole('button', { name: 'app.frame.consumption' });
+  expect(account.getAllByRole('button').map(button => button.id)).toEqual(['local-accountTab', 'billingTab']);
+  expect(organization.getAllByRole('button').map(button => button.id)).toEqual([
+    'organizationTab', 'organization-billingTab', 'integrationsTab',
+  ]);
+  fireEvent.click(personalBilling);
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'account', path: ['billing'] });
+  fireEvent.click(organizationBilling);
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'account', path: ['organization-billing'] });
+  fireEvent.click(organization.getByRole('button', { name: 'app.frame.connections' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'account', path: ['integrations'] });
+  expect(operator.getByRole('button', { name: 'app.frame.operator' })).toBeDefined();
+  expect(app.getByRole('button', { name: 'settings.nav.usage' })).toBeDefined();
+  expect(app.getByRole('button', { name: 'settings.nav.remote' })).toBeDefined();
+  const agents = app.getByRole('button', { name: 'settings.nav.agents', pressed: true });
+  expect(agents.querySelector('svg')?.getAttribute('class')).toBe('i');
+  expect(agents.querySelector('svg [fill]')).toBeNull();
+  expect(within(menu).getAllByRole('button').map(button => button.id)).toEqual(settingsPages.map(([, button]) => button));
+
+  update({ route, settings: settings.slice(0, 3), plus: { ...plus, settings: {
+    organizationName: '', personalBilling: true, organizationBilling: false,
+  } } });
+  expect(within(menu).getAllByRole('button', { name: 'app.frame.consumption' })).toHaveLength(1);
+  expect(within(menu).queryByRole('button', { name: 'app.frame.connections' })).toBeNull();
 });
 
 test('the current settings body survives frame updates and unmounts when leaving the page', async () => {

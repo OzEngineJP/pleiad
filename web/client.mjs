@@ -117,6 +117,7 @@ import { createAutoCompactionSettings, createBrowserSettings, createDelegationPa
   createInputSettings, createMemoryPageOperations, createNotificationSettings, createSettingsConnection, createUpdateSettings,
   registerDesktopSettings, registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
 import { createFrameTheme, setupFrame } from './frame-bridge.mjs';
+import { plusSettingsNavigation } from './plus-settings-destination.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
@@ -490,15 +491,16 @@ const uiStore = createUiStore();
 const plusStartup = document.querySelector('meta[name="pleiad-plus-startup"]');
 const plusBrowser = plusStartup ? createPlusBrowserTransport(plusStartup.content, location) : null;
 const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding,
-  plusBrowser, getNativeNavigation: () => nativeNavigation });
+  plusBrowser, getNativeNavigation: () => nativeNavigation,
+  loadPlusNavigation: desktopHost() ? () => requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
 registerWorkspacePages(uiStore, t, plusBrowser ? async () => {
   const { createPlusWorkspaceReader } = await import('./generated/workspace.mjs');
   return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(plusBrowser) });
 } : undefined);
 const unregisterPlusBrowserSettings = plusBrowser ? registerPlusBrowserSettings(frame.openPlusBrowserSettings)
-  : desktopHost() ? registerPlusBrowserSettings(async section => {
+  : desktopHost() ? registerPlusBrowserSettings(async (section, kind) => {
     const theme = document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    const { url } = await requestHost('plusSettingsLink', { section, theme });
+    const { url } = await requestHost('plusSettingsLink', { section, kind, theme });
     if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
   }) : null;
 mountConnectionNotice({ store: uiStore, noteHost: $('connNoteHost'), sideHost: $('connLostHost'), liveHost: $('connLiveHost'),
@@ -9007,8 +9009,10 @@ if (bootHold) {
 side.skeleton();
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
 if (plusBrowser) {
-  void plusBrowser.loadSession().then(({ account }) => {
-    frame.plus({ signedIn: true, account: { email: account.email, operator: Boolean(account.billingAdminUrl) } });
+  void plusBrowser.loadSession().then(session => {
+    const { account } = session;
+    frame.plus({ signedIn: true, account: { email: account.email, operator: Boolean(account.billingAdminUrl) } },
+      plusSettingsNavigation(session));
   }).catch(console.error).finally(() => frame.start());
 } else {
   transport.subscribe(onHostMessage);

@@ -134,7 +134,7 @@ import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createPlusConfig } from './plus/config.mjs';
 import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusSession } from './plus/session.mjs';
-import { plusSettingsLink } from './plus/settings-link.mjs';
+import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
@@ -12077,6 +12077,7 @@ wss.on("connection", (ws, req) => {
         case 'plusBillingRefresh':
           return reply(true, await plusSession.billingRefresh({ reconcile: msg.args?.reconcile === true }));
         case 'plusSettingsLink':
+          if (msg.args?.section === 'navigation') return reply(true, await plusSettingsNavigation(plusSession.client));
           return reply(true, { url: await plusSettingsLink(plusSession.client, msg.args) });
         case 'plusLogin':
           return reply(true, await plusSession.login());
