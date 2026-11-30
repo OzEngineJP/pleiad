@@ -109,5 +109,6 @@ export default async function (t_) {
   // 枠の配線: 決着したら本文を外して ◇ の 1 行だけに縮む（本文が残ると、つながった後も古い案内が読める）
   const client = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
   const card = client.slice(client.indexOf('function chromeWaitCard('), client.indexOf('function permissionCard('));
-  t_.ok('決着で本文（view.body）を外す', /registerRelayCard\(ev, \{[^}]*removeOnFold: \[view\.body\]/.test(card));
+  t_.ok('決着した内容を Chrome の操作待ちの部品に渡す', /project\(\{[\s\S]*?busy, settled, ownSettlement/.test(card)
+    && /drawFold: \(line, own\) => \{ settled = line; ownSettlement = own;[^}]*paint\(\)/.test(card));
 }

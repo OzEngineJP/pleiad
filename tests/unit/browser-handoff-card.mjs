@@ -139,5 +139,6 @@ ${cutFunction(clientSrc, 'chromeAgentName')}`, sandbox);
   const late = asked(real, null, { targetSessionId: 'listed' });
   t_.ok('子が一覧に載れば、見出しがその子のエージェントになる', late.summary() === 'Codex からの依頼 · ログイン', late.summary());
   // 引き直しの結線: エージェントの一覧と会話の一覧が届いた所で、カードの名前を引き直す
-  t_.ok('エージェントの一覧・会話の一覧が届いた所でカードの名前を引き直す', (clientSrc.match(/renameHandoffCards\(\);/g) ?? []).length >= 2 && /view\.refresh\(\);\s*desc\.textContent = view\.summary\(\)/.test(clientSrc));
+  t_.ok('エージェントの一覧・会話の一覧が届いた所で表示を更新する', (clientSrc.match(/renameHandoffCards\(\);/g) ?? []).length >= 2 && /agent: handoff\.agent \|\| chromeAgentName\(target\(\)\)/.test(clientSrc)
+    && /handoffCards\.add\(\(\) => \{[\s\S]*?if \(!busy\) paint\(\)/.test(clientSrc));
 }

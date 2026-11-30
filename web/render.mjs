@@ -1277,7 +1277,10 @@ export function applyToolResult(node, result, deferred = false) {
   node.restoreToolRow?.();
   if (node.querySelector(".tc-details")?.open) node.toolPaneChosen = true;
   // 呼び直されても二重に付かないよう、前回の結果を落としてから積む
-  for (const old of [...node.querySelectorAll(".tc-out, .tc-preview, .tc-res-view, .tc-result-reason, .tc-computer-result, .tc-batch, .tc-errline")]) {
+  const previousResult = new Set(node.querySelectorAll(".tc-out, .tc-preview, .tc-res-view, .tc-result-reason, .tc-computer-result, .tc-batch, .tc-errline"));
+  // The raw output may already be filled while its input tab is still waiting for the history batch to commit.
+  for (const old of node.toolRawOutput?.querySelectorAll(".tc-out") ?? []) previousResult.add(old);
+  for (const old of previousResult) {
     if (old.parentElement?.classList.contains("tc-result-reason") || old.parentElement?.classList.contains("tc-computer-result")) continue;
     if (!old.classList.contains("tc-term")) old.remove();
   }

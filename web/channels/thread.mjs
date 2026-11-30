@@ -527,6 +527,7 @@ export function createThread(host) {
         }
         const backend = S.bots.get(p.turn?.botId)?.backend ?? null;
         const built = toolNodes(item.calls, { running: running && item === lastCalls,
+          projectTool: host.projectTool,
           subagentTools: host.state?.backends?.find((b) => b.id === backend)?.subagentTools,
           link: (card, c) => host.background?.link(card, c.input, c.result, { scope, sessionId: w.sessionId, backend }) });
         const group = el('div', 'th-tools');
@@ -559,7 +560,7 @@ export function createThread(host) {
     if (p.presents?.length) {
       const box = el('div', 'post-presents');
       for (const ev of p.presents) {
-        try { box.append(host.renderPresent(savedEvent(ev))); } catch { /* 描けない提示は飛ばす */ }
+        try { box.append(host.renderPresent(savedEvent(ev), p.turn?.sessionId)); } catch { /* 描けない提示は飛ばす */ }
       }
       if (box.childElementCount) { bodyEl.after(box); below = box; }
     }

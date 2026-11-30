@@ -84,6 +84,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    observe(container: HTMLElement) {
+      observer.observe(container, { childList: true, subtree: true });
+    },
     assistant(target: HTMLElement, text: string, references: ComponentProps<typeof MarkdownBody>['references']) {
       pending.push({ target, key: key++, content: <MarkdownBody text={text} references={references} raw /> });
     },

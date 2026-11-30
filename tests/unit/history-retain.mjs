@@ -151,7 +151,7 @@ export default async function (t) {
     const context = vm.createContext({
       thread, state, activity, el, buildItems, child: null, inlineAttachments, showsAsCard, historyBodies,
       historyRow: (message, options) => historyRow(message, options, historyBodies), log: { scrollTop: 0 }, atBottom: () => false, relayoutBranches() {}, paintDelegateStates() {},
-      renderPresent: p => el("div", "m card", `提示 ${p.id ?? p.path}`), savedEvent: p => p,
+      present: p => el("div", "m card", `提示 ${p.id ?? p.path}`), savedEvent: p => p,
       cancelStream: () => { cancelled++; }, replaying: false, liveTurn: { activity },
       // createHistoryPane が主の会話から受ける値（hooks）
       currentSession: () => state.current, isBusy: () => state.busy, isLoadingSession: () => state.loadingSession, toolCardMap: () => state.toolCards,

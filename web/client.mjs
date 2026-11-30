@@ -64,7 +64,7 @@ import { connCard, connConfirm } from './conn-card.mjs';
 // host の UI。core とは WebSocket + protocolVersion で話す。
 // 人間の操作と AI のツールは、経路が違っても同じ store・同じイベントを通る（設計メモ 2.2）。
 // 見た目の規則は docs/design-system.md。
-import { batchToolMeasurements, renderAssistantMarkdown, renderMarkdown, renderPresent, applyToolHints, applySubagentTools, plainTextHtml } from "./render.mjs";
+import { batchToolMeasurements, renderAssistantMarkdown, renderMarkdown, applyToolHints, applySubagentTools, plainTextHtml } from "./render.mjs";
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
 import { createConversationView } from "./conversation-view.mjs";
 import { batchToolUpdates, bundleOf, clock, fadeIn, markRunning, markWaiting, swapHeight } from "./tool-bundle.mjs";
@@ -8541,6 +8541,7 @@ const viewAddress = createViewAddress({ storage: localStorage, location, onChang
 const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
+historyBodies.observe($('channelsView'));
 const channelsUi = setupChannels({
   openTocSheet, createTocRowsPresentation,
   botEnablement, listFolders: sessionStore.listFolders, createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog, initialTab: viewAddress.initialTab,
@@ -8609,7 +8610,7 @@ const channelsUi = setupChannels({
   showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
   showChannelMenu,
   showSidebarMenu: (x, y, items, title, opts) => showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
-  renderAssistantMarkdown, renderPresent,
+  renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId), projectTool: historyBodies,
 });
 // 通知ボタンと通知の一覧（承認済み 2026-10-06。web/notification-inbox.mjs）。件数は notificationsChanged、一覧は notifications.list
 const notificationInbox = createNotificationInbox({ store: uiStore,
