@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
 import { FilePreviewPane } from '../../web/ui/side-tools/FilePreviewPane';
@@ -18,11 +19,90 @@ import { ChromeSurface } from '../../web/ui/side-tools/ChromeSurface';
 import { ContextAmount } from '../../web/ui/side-tools/ContextAmount';
 import { ContextPlace } from '../../web/ui/side-tools/ContextPlace';
 import { instructionAmount } from '../../web/instruction-amount.mjs';
-import { createFileTreePresentation } from '../../web/ui/entry';
+import { createFileTreePresentation } from '../../web/ui/side-tools/filePresentation';
+import { mountConversationSideTools } from '../../web/ui/side-tools/panel.mjs';
+import { createPageRequestHandler, createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 afterEach(cleanup);
+
+test('a late page reply cannot write to another conversation', async () => {
+  let current = 'first';
+  let resolveFile!: (file: { path: string }) => void;
+  const request = vi.fn((command: string) => command === 'resolvePath'
+    ? new Promise(resolve => { resolveFile = resolve; })
+    : Promise.resolve({ cwd: 'next' }));
+  const operations = createSideToolOperations({ request });
+  const useFile = vi.fn(), useText = vi.fn(), restore = vi.fn();
+  const handle = createPageRequestHandler({
+    operations, currentSession: () => current, knownSession: id => id === 'first',
+    useFile, useText, fileMenu: vi.fn(), openVisualization: vi.fn(), jump: vi.fn(),
+    worktrees: { ...operations.worktrees, restore },
+  });
+  const pending = handle({ type: 'use-file', path: 'note.md' }, { sessionId: 'first' });
+  current = 'second';
+  resolveFile({ path: '/work/note.md' });
+  await expect(pending).resolves.toBe(false);
+  await expect(handle({ type: 'use-text', text: 'text' }, { sessionId: 'first' })).resolves.toBe(false);
+  expect(useFile).not.toHaveBeenCalled();
+  expect(useText).not.toHaveBeenCalled();
+  await handle({ type: 'worktree', action: 'restore', row: { id: 'worktree' }, ref: 'main' }, { sessionId: 'first' });
+  expect(restore).toHaveBeenCalledWith({ id: 'worktree' }, 'main', 'first');
+  await expect(operations.worktrees.split({ sessionId: 'first', cwd: '/work' })).resolves.toEqual({ cwd: 'next' });
+  expect(request).toHaveBeenLastCalledWith('worktreeSplit', { sessionId: 'first', cwd: '/work' });
+});
+
+test('the shared panel targets the selected child and releases its mount', async () => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  const main = document.createElement('main');
+  const sidebar = document.createElement('aside');
+  sidebar.id = 'sidebar';
+  const opener = document.createElement('button');
+  const slot = document.createElement('div');
+  dialog.append(opener, slot);
+  document.body.append(main, sidebar, dialog);
+  const request = vi.fn(async () => ({}));
+  const useText = vi.fn();
+  const noop = () => {};
+  let panel!: ReturnType<typeof mountConversationSideTools>;
+  try {
+    act(() => {
+      panel = mountConversationSideTools({
+        createRoot, request, currentSession: () => 'main', workingDirectory: () => '/work',
+        getContext: element => ({ sessionId: element === opener ? 'child' : 'main' }),
+        knownSession: () => true, useFile: vi.fn(), useText, jump: vi.fn(),
+        showMenu: noop, notify: noop, getCapabilities: () => null, onLayout: noop,
+        onMotion: noop, osActions: () => false, canUse: () => true, worktrees: {},
+        browserOptions: { chrome: {}, unify: {} }, gitOptions: {},
+      });
+    });
+    const disposeChild = panel.mountChild({ sessionId: 'child', dialog, slot, opener });
+    panel.onEvent({ type: 'tab:info', sessionId: 'child', reset: true, tabs: [{ targetId: 'new-tab' }] });
+    expect(panel.tabsOf('child')).toEqual([{ targetId: 'new-tab' }]);
+    expect(request).not.toHaveBeenCalled();
+    await panel.handlePageRequest({ type: 'use-text', text: 'child text' }, { sessionId: 'child' });
+    await panel.handlePageRequest({ type: 'use-text', text: 'foreign text' }, { sessionId: 'main' });
+    expect(useText.mock.calls).toEqual([['child text', 'child']]);
+    expect(document.querySelectorAll('#filePreview')).toHaveLength(1);
+    await panel.openFile({ path: '/work/note.md' }, opener);
+    expect(slot.querySelector('#filePreview')).not.toBeNull();
+    act(() => disposeChild());
+    expect(slot.querySelector('#filePreview')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    await expect(panel.handlePageRequest({ type: 'use-text', text: 'closed' }, { sessionId: 'child' })).resolves.toBe(false);
+  } finally {
+    act(() => panel?.dispose());
+    dialog.remove();
+    main.remove();
+    sidebar.remove();
+    vi.unstubAllGlobals();
+  }
+  expect(document.querySelector('#filePreview')).toBeNull();
+  expect(panel.handlePageRequest({ type: 'use-text', text: 'disposed' }, { sessionId: 'main' })).toBe(false);
+});
 
 test('shared side panel actions still work when the panel changes mode', () => {
   const close = vi.fn(), reload = vi.fn(), view = vi.fn();
@@ -144,7 +224,7 @@ test('a file tree menu click does not activate the native tree row', () => {
   const onMenu = vi.fn();
   const onSelect = vi.fn();
   row.onclick = onSelect;
-  const present = createFileTreePresentation();
+  const present = createFileTreePresentation(createRoot);
   present([{ row, key: '/a.txt', props: { name: 'a.txt', directory: false, menuLabel: 'File actions', browser: true, onMenu } }]);
   fireEvent.click(row.querySelector('button')!);
   expect(onMenu).toHaveBeenCalledWith(0, 0);

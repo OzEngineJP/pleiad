@@ -10,6 +10,7 @@ import { createSpring } from './motion.mjs';
  * パス・会話が替わったときと「再試行」を押したときだけ読み直す（docs/design-system.md「ファイルのツリーと更新」）
  */
 export function createBrowserTree({ host, open, menu, createFileTreePresentation }) {
+  const lifetime = new AbortController();
   const root = document.createElement('aside'); root.className = 'bu-explorer'; root.id = 'browser-explorer'; root.hidden = true;
   const head = document.createElement('div'); head.className = 'bu-explorer-head';
   const title = document.createElement('span');
@@ -49,7 +50,7 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
     children:item.children ? nodes(item.children) : undefined }));
   async function read(file, more = false, offset) {
     const q = new URLSearchParams({ sessionId, path:file, ...(more ? { list:'1' } : {}), ...(offset ? { offset } : {}) });
-    const response = await fetch(`/file-preview?${q}`, { credentials:'same-origin' });
+    const response = await fetch(`/file-preview?${q}`, { credentials:'same-origin', signal:lifetime.signal });
     if (!response.ok) throw new Error(t('filePreview.treeLoadFailed'));
     return response.json();
   }
@@ -94,7 +95,7 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
   resize.onpointermove = event => { if (resize.hasPointerCapture(event.pointerId)) width(event.clientX - host.getBoundingClientRect().left); };
   resize.onpointerup = event => { if (resize.hasPointerCapture(event.pointerId)) resize.releasePointerCapture(event.pointerId); };
   root.addEventListener('keydown', event => { if (event.key === 'Escape' && narrow) { event.preventDefault(); event.stopPropagation(); toggle(false); host.querySelector('.bu-tree')?.focus(); } });
-  host.addEventListener('pointerdown', event => { if (narrow && overlay && !root.contains(event.target) && !event.target.closest('.bu-tree')) { overlay = false; layout(true); } });
+  host.addEventListener('pointerdown', event => { if (narrow && overlay && !root.contains(event.target) && !event.target.closest('.bu-tree')) { overlay = false; layout(true); } }, { signal:lifetime.signal });
   // 大きさの変化ではその場で置く（ResizeObserver の記録を animate に渡さない）
   const layoutWatch = new ResizeObserver(() => layout()); layoutWatch.observe(host);
   const chromeRow = host.querySelector('.bu-chrome'); if (chromeRow) layoutWatch.observe(chromeRow);
@@ -132,5 +133,16 @@ export function createBrowserTree({ host, open, menu, createFileTreePresentation
     if (!path || loaded === path) return;
     await load();
   }
-  return { root, show, toggle, dismiss() { if (narrow && overlay) toggle(false); }, get narrow() { return narrow; } };
+  return {
+    root, show, toggle, dismiss() { if (narrow && overlay) toggle(false); }, get narrow() { return narrow; },
+    dispose() {
+      generation++;
+      lifetime.abort();
+      layoutWatch.disconnect();
+      reveal.stop();
+      renderTreeRows([]);
+      host.style.removeProperty('--bu-tree-width');
+      root.remove();
+    },
+  };
 }

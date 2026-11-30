@@ -7,7 +7,15 @@ const blocked = new Set();
 const listeners = new Set();
 export const blockedPreviewOrigins = () => [...blocked];
 export function onBlockedPreviewOrigins(listener) { listeners.add(listener); return () => listeners.delete(listener); }
-export function configurePreviewConfirmation(options) { getPrefs = options.getPrefs; openSettings = options.openSettings; }
+export function configurePreviewConfirmation(options) {
+  const previous = { getPrefs, openSettings };
+  getPrefs = options.getPrefs;
+  openSettings = options.openSettings;
+  return () => {
+    if (getPrefs !== options.getPrefs || openSettings !== options.openSettings) return;
+    ({ getPrefs, openSettings } = previous);
+  };
+}
 export const openPreviewSettings = () => openSettings();
 export const currentPreviewPolicy = () => previewPolicy(getPrefs());
 

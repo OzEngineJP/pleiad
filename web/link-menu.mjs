@@ -23,6 +23,8 @@ export const menuTitle = href => (href.length > 44 ? `…${href.slice(-43)}` : h
 
 /** 配線する。showMenu は web/client.mjs の右クリックメニュー。statusLine は左下の一行を出すか（既定はデスクトップ版のホストの画面） */
 export function setupLinkMenu({ showMenu, doc = document, statusLine = desktopHost }) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   let hovered = null;
   // 一行を出す面は 2 つ: 会話の列（本体。会話の左下、入力欄の上）と、作業のダイアログの子の会話（本文の枠の左下）。
   // ダイアログは最前面に出て本体の左下が隠れるので、面ごとに一行を持つ
@@ -66,15 +68,15 @@ export function setupLinkMenu({ showMenu, doc = document, statusLine = desktopHo
     if (e.pointerType === 'touch') return;
     const link = appLinkOf(e.target);
     if (link) enter(link);
-  });
+  }, { signal });
   doc.addEventListener('pointerout', e => {
     const link = appLinkOf(e.target);
     if (link && !link.contains(e.relatedTarget)) leave(link);
-  });
-  doc.addEventListener('focusin', e => { const link = appLinkOf(e.target); if (link && e.target.matches?.(':focus-visible')) enter(link); });
-  doc.addEventListener('focusout', e => { const link = appLinkOf(e.target); if (link) leave(link); });
-  doc.addEventListener('click', hide, true);
-  doc.addEventListener('scroll', () => { if (hovered) hide(); }, true);
+  }, { signal });
+  doc.addEventListener('focusin', e => { const link = appLinkOf(e.target); if (link && e.target.matches?.(':focus-visible')) enter(link); }, { signal });
+  doc.addEventListener('focusout', e => { const link = appLinkOf(e.target); if (link) leave(link); }, { signal });
+  doc.addEventListener('click', hide, { capture: true, signal });
+  doc.addEventListener('scroll', () => { if (hovered) hide(); }, { capture: true, signal });
 
   /** マウスなら押した位置、キーボード（ContextMenu キー・Shift+F10）なら要素の左下 */
   function pointAt(e, link) {
@@ -97,5 +99,10 @@ export function setupLinkMenu({ showMenu, doc = document, statusLine = desktopHo
     hide();
     const at = pointAt(e, link);
     showMenu(at.x, at.y, items, menuTitle(href));
-  });
+  }, { signal });
+  return () => {
+    lifetime.abort();
+    for (const box of surfaces.values()) box.remove();
+    surfaces.clear();
+  };
 }

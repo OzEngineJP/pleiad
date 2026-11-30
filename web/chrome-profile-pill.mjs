@@ -208,6 +208,7 @@ export function setupChromeProfilePill({
   }
 
   return {
+    dispose() { loadSeq++; button.remove(); },
     refresh(opts) { return load(opts); },
     updateProfile(profile) {
       if (profile && typeof profile === 'object') {

@@ -5,6 +5,7 @@
 // 読むだけ（ステージ・コミット・ブランチの切り替えは作らない）。取るのは開いたとき・再読み込み・ターンの終わり・コミットを選んだときだけ。
 // 右パネルの枠は web/file-preview.mjs の openPanel（頭の再読み込み・広げる・閉じる、道具の列にタブ）。ここは中身だけを作る。
 import { t, fmt } from './i18n.mjs';
+import { bindGitPanelShortcut } from './file-preview.mjs';
 import { refreshIcon } from './git-icons.mjs';
 import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
@@ -784,13 +785,7 @@ export function setupGitPanel({ read, cmd: readPage, presentation, preview, sess
   }, { capture: true, signal });
 
   // Ctrl+Shift+G（macOS は ⌘⇧G）で開閉。IME の変換中・ダイアログ・設定の画面では奪わない
-  document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.isComposing || !e.shiftKey || e.altKey || e.code !== 'KeyG') return;
-    if (!(/Mac/.test(navigator.platform) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
-    if (document.body.classList.contains('settings') || document.querySelector('dialog[open]') || !canOpen()) return;
-    e.preventDefault();
-    toggle(null);
-  }, { signal });
+  if (!presentation?.shortcutOwnedByCaller) bindGitPanelShortcut(() => toggle(null), canOpen, signal);
 
   signal?.addEventListener('abort', () => {
     ticket++;
