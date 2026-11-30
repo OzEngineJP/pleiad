@@ -192,7 +192,7 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
   $('setupTab').onclick = () => page();
   $('generalTab').onclick = () => page('general');
   $('appearanceTab').onclick = () => page('appearance');
-  $('inputTab').onclick = () => page('input');
+  if (!ownsSettingBody('input')) $('inputTab').onclick = () => page('input');
   $('autoCompactionTab').onclick = () => page('autoCompaction');
   $('memoryTab').onclick = () => page('memory');
   $('browserTab').onclick = () => page('browser');
