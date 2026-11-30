@@ -50,6 +50,7 @@ async function measure(name, commit, distribution = root) {
       env: {
         ...process.env, PLEIAD_PERF_ROOT: distribution, PLEIAD_PERF_COMMIT: commit,
         PLEIAD_PERF_ITERATIONS: iterationsPerBlock,
+        PLEIAD_PERF_STAGE3_CONFIRMATIONS: distribution === root ? process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS : '',
       },
     });
   } finally {

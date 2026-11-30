@@ -5180,6 +5180,7 @@ const opsSessions = {
 
 /** 新しい会話を作る（sessions.new。WS の newSession の中身）。まだ送っていない（unsent）下書きの会話ができる */
 const sessionCreations = new Map();
+const measureSessionCreation = process.env.AGENT_HOST_BACKENDS === 'fake' && process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS === '1';
 async function createSession(args, workspaceId = null) {
   if (!args?.requestId) return initializeSession(args, undefined, workspaceId);
   const { requestId, ...input } = args;
@@ -5196,6 +5197,7 @@ async function createSession(args, workspaceId = null) {
 }
 
 async function initializeSession(args, creation, workspaceId) {
+  const timing = measureSessionCreation && creation ? [performance.now()] : null;
   assertBackendAllowed(args?.backend);
   const existing = creation && await conversationForCreation(creation.requestId);
   if (existing) {
@@ -5225,11 +5227,13 @@ async function initializeSession(args, creation, workspaceId) {
   const draft = args?.draft;
   if (draft !== undefined && (typeof draft !== "string" || draft.length > 2_000_000)) throw new Error(t('session.draftTooLarge'));
   const now = Date.now();
+  timing?.push(performance.now());
   // 既定のタイトルは保存しない（空）。画面が今の言語で既定名を出す（web/style.css の .row-t:empty など）。過去の記録には「新しいセッション」が残っている
   const info = { title: "", cwd, tag: status, createdAt: now, lastModified: now };
   const sessionId = existing?.id ?? await createConversation(backend, {
     ...info, ...(workspaceId === null ? {} : { workspaceId }), ...(creation ? { creation } : {}),
   });
+  timing?.push(performance.now());
   try {
     await store.setMeta(sessionId, { backend: backend.id, ...info, status, unsent: true });
     // 互換の接続先（決定 2・3）: 同じエージェントの引き継ぎなら元の会話の接続先（予約中ならそれ）を継ぐ。
@@ -5277,12 +5281,20 @@ async function initializeSession(args, creation, workspaceId) {
     const selectedSettings = Object.fromEntries(['backend', 'model', 'effort', 'mode', 'endpoint', 'account'].filter(k => args?.[k] !== undefined).map(k => [k, true]));
     if (Object.keys(selectedSettings).length) await store.setSessionData(sessionId, 'selectedSettings', selectedSettings);
     if (draft) await store.setSessionData(sessionId, "draft", { text: draft, attached: [] }, { durable: true });
+    timing?.push(performance.now());
     await chromeProfiles?.startNew(sessionId);
+    timing?.push(performance.now());
     if (args?.taskLink) await store.setSessionData(sessionId, 'taskLink', args.taskLink, { durable: true });
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
   } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
   const session = sessionView.get(sessionId) ?? withWorktree(sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId }));
   emitGlobal({ type: "sessionsChanged", sessionId, session, requestId: creation?.requestId });
+  if (timing) {
+    timing.push(performance.now());
+    const phases = ['resolveInputs', 'createRecord', 'saveSettings', 'chooseChromeProfile', 'finalizeAndBroadcast'];
+    console.log('[perf-session-creation]', JSON.stringify(Object.fromEntries(phases.map((name, index) =>
+      [name, timing[index + 1] - timing[index]]))));
+  }
   return { sessionId };
 }
 

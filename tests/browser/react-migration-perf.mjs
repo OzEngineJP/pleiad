@@ -23,16 +23,23 @@ const listSize = 6933;
 const historyDelay = 200;
 const output = path.resolve(process.argv[2] ?? 'temporary/react-perf/run.json');
 const trace = process.env.PLEIAD_PERF_TRACE === '1';
+const stage3Confirmations = process.env.PLEIAD_PERF_STAGE3_CONFIRMATIONS === '1';
 const raw = [];
+const confirmations = [];
 let initialPaths = [];
 let sizes;
 if (trace) await mkdir(path.dirname(output), { recursive: true });
 const rig = await startRig({
   tag: 'react-perf', viewport, executablePath: process.env.PW_CHROMIUM ?? null,
-  env: { AGENT_HOST_LOCALE: 'en' },
+  env: {
+    AGENT_HOST_LOCALE: 'en',
+    PLEIAD_PERF_STAGE3_CONFIRMATIONS: stage3Confirmations ? '1' : '',
+  },
 });
 
 try {
+  const folder = path.join(rig.work, 'alternate-folder');
+  if (stage3Confirmations) await mkdir(folder);
   await rig.client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
   const ordinary = await makeRoot(rig, 'echo:ordinary fixture');
   const large = await makeRoot(rig, 'echo:large fixture');
@@ -73,7 +80,9 @@ try {
         socket.onMessage(raw => {
           const message = JSON.parse(raw);
           if (countWrites && message.kind === 'command') operationRequests.push(message.command);
-          if (['listSessions', 'loadSession', 'setStatus', 'newSession', 'sendMessage'].includes(message.command) || (recordTrace && message.kind === 'command')) {
+          if (['listSessions', 'loadSession', 'setStatus', 'newSession', 'sendMessage'].includes(message.command)
+              || (stage3Confirmations && message.command === 'setTurnSettings' && message.args?.cwd === folder)
+              || (recordTrace && message.kind === 'command')) {
             requests.set(message.id, { ...message, started: performance.now() });
             traceWire('sent', message.command === 'invoke' ? message.args.op : message.command, message.id);
           }
@@ -86,7 +95,8 @@ try {
           requests.delete(response.id);
           traceWire('received', request.command === 'invoke' ? request.args.op : request.command, response.id);
           if (request.command === 'setStatus') lastStatus = response;
-          if (request.command === 'newSession' || request.command === 'sendMessage') {
+          if (request.command === 'newSession' || request.command === 'sendMessage'
+              || (request.command === 'setTurnSettings' && request.args?.cwd === folder)) {
             writes.set(request.command, { response, ms: performance.now() - request.started });
           }
           if (request.command === 'loadSession') {
@@ -218,16 +228,25 @@ try {
       await page.getByText('Change status', { exact: true }).click();
       const statusInput = page.getByPlaceholder('New status', { exact: true });
       await statusInput.fill(status);
+      const statusRow = `[data-side-key="group:${status}"] .row[data-session="${ordinary}"]`;
       await statusInput.evaluate((node, selector) => {
         node.addEventListener('keydown', () => window.perfWatch('changeStatus', { first: { selector } }), { capture: true, once: true });
-      }, `[data-side-key="group:${status}"] .row[data-session="${ordinary}"]`);
+      }, statusRow);
+      const statusStart = performance.now();
       await statusInput.press('Enter');
-      await collect('changeStatus');
+      async function statusConfirmed() {
+        if (!stage3Confirmations) return;
+        await expectStatus();
+        await page.locator(statusRow).and(page.locator('.row:not(.pending-row)')).waitFor();
+        return performance.now() - statusStart;
+      }
+      const [, statusMs] = await Promise.all([collect('changeStatus'), statusConfirmed()]);
       await expectStatus();
       await settle('#groups', '#thread');
       writes.clear();
       countWrites = true;
       const create = page.locator('#newSession');
+      const creationLog = stage3Confirmations ? rig.server.mark() : null;
       await create.evaluate(node => {
         window.perfWatch('createSession', { first: { selector: '#prompt:focus', editable: true, empty: true } });
         node.click();
@@ -251,6 +270,21 @@ try {
       if (iteration >= 0) Object.assign(raw.at(-1), {
         hostRoundTrip: accepted.ms, requests: operationRequests.splice(0),
       });
+      if (stage3Confirmations) {
+        const phaseLog = await rig.server.waitLine(/^\[perf-session-creation\] /, { from: creationLog, ms: 2000 });
+        const creationPhases = JSON.parse(phaseLog.line.slice('[perf-session-creation] '.length));
+        await page.locator('#cwdChip').click();
+        const folderInput = page.locator('#cwdPop .cpath');
+        await folderInput.fill(folder);
+        const folderStart = performance.now();
+        await folderInput.press('Enter');
+        const folderWrite = await expectWrite('setTurnSettings');
+        await page.locator('#cwdChip:not(.saving) .v', { hasText: path.basename(folder) }).waitFor();
+        if (iteration >= 0) confirmations.push({
+          statusMs, folderMs: performance.now() - folderStart, folderRoundTrip: folderWrite.ms,
+          creationRoundTrip: created.ms, creationPhases,
+        });
+      }
       assert.deepEqual(errors, []);
       if (saveTrace) {
         const origin = await page.evaluate(() => performance.timeOrigin);
@@ -312,6 +346,7 @@ try {
       fixture: execFileSync('git', ['hash-object', fixturePath], { cwd: root, encoding: 'utf8' }).trim(),
       node: process.version, platform: process.platform, chromium,
       viewport, iterations, listSize, historyDelay, sizes, raw, summary,
+      ...(stage3Confirmations && { confirmations }),
     }, null, 2));
     console.log(JSON.stringify(summary, null, 2));
   }
