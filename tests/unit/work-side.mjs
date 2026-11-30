@@ -154,13 +154,13 @@ export default async function(t) {
 
   // ---- 文言と配線（HTML・訳・CSS・Ctrl+B）
   {
-    const html = await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
+    const dialog = await fs.readFile(new URL('../../web/ui/conversation-support/WorkDialog.tsx', import.meta.url), 'utf8');
     const client = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
     const css = await fs.readFile(new URL('../../web/style.css', import.meta.url), 'utf8');
-    const openTag = /<button[^>]*id="workOpenList"[^>]*>/.exec(html)?.[0] ?? '';
-    const closeTag = /<button[^>]*id="workCloseList"[^>]*>/.exec(html)?.[0] ?? '';
-    t.ok('開くボタンは .side-pm（メインと同じ部品）で、名前は件数・印と一緒に書くので data-i18n-aria-label を置かない', /class="side-pm /.test(openTag) && !/data-i18n-aria-label/.test(openTag) && /data-shortcut="B"/.test(openTag));
-    t.ok('閉じるボタンは #closeSidebar と同じ btn btn-icon side-toggle で、Ctrl+B の印', /class="btn btn-icon side-toggle /.test(closeTag) && /data-shortcut="B"/.test(closeTag));
+    const openTag = /<Button[^>]*id="workOpenList"[^>]*>/.exec(dialog)?.[0] ?? '';
+    const closeTag = /<Button[^>]*id="workCloseList"[^>]*>/.exec(dialog)?.[0] ?? '';
+    t.ok('開くボタンは .side-pm（メインと同じ部品）で、名前は件数・印と一緒に書く', /className="side-pm /.test(openTag) && !/aria-label/.test(openTag) && /data-shortcut="B"/.test(openTag));
+    t.ok('閉じるボタンは #closeSidebar と同じ btn btn-icon side-toggle で、Ctrl+B の印', /className="btn btn-icon side-toggle /.test(closeTag) && /data-shortcut="B"/.test(closeTag));
     for (const lang of ['ja', 'en']) {
       const ui = JSON.parse(await fs.readFile(new URL(`../../web/locales/${lang}/ui.json`, import.meta.url), 'utf8'));
       const w = ui.dialog.work;

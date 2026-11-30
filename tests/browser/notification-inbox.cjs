@@ -11,7 +11,6 @@ async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
   const later = page.getByRole('button', { name: 'あとで', exact: true });
 
   await page.setViewportSize({ width: 1280, height: 820 });
-  await page.goto(URL);
   await page.addInitScript(() => {
     if (window.__inboxWrapped) return;
     window.__inboxWrapped = true;
@@ -41,7 +40,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
     });
     window.__rpc = (op, args = {}) => window.__cmd('invoke', { op, args });
   });
-  await page.reload();
+  await page.goto(URL);
   await later.click({ timeout: 5000 }).catch(() => {});
   await page.waitForFunction(() => window.__sockets?.at(-1)?.readyState === 1 && window.__home);
   const rpc = (op, args) => page.evaluate(([o, a]) => window.__rpc(o, a), [op, args]);
