@@ -1,7 +1,7 @@
 import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
-import { useReducer, useEffect } from 'react';
+import { lazy, Suspense, useReducer, useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
@@ -62,9 +62,7 @@ import { createSidebarViewport as configureSidebarViewport } from './SidebarView
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
-import { createWorkspaceHttpTransport } from './data/workspace-http';
-import { createPagesArea, createWorkspaceClient } from './workspace-pages';
-import { DatabaseBlock, DatabasePage, DatabaseLinkPicker } from './workspace-pages/database';
+import { SolidRailIcon } from './frame/icons';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -391,6 +389,26 @@ export function registerAppSetting(entry: SettingsEntry) {
 }
 
 export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
-  const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
-  return registerAppArea(createPagesArea({ client, translate, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
+  const loadArea = () => Promise.all([
+    import('./workspace-pages'),
+    import('./workspace-pages/database'),
+    import('./data/workspace-http'),
+  ]).then(([pages, database, http]) => {
+    const client = pages.createWorkspaceClient(store, http.createWorkspaceHttpTransport());
+    return pages.createPagesArea({ client, translate, ...database });
+  });
+  let area: ReturnType<typeof loadArea> | undefined;
+  const load = () => area ??= loadArea();
+  const List = lazy(() => load().then(area => ({ default: area.List })));
+  const Body = lazy(() => load().then(area => ({ default: area.Body })));
+  return registerAppArea({
+    id: 'pages',
+    get label() { return translate('app.frame.pages'); },
+    icon: <SolidRailIcon name="pages" />,
+    providesHeader: true,
+    List: props => <Suspense><List {...props} /></Suspense>,
+    Body: props => <Suspense fallback={<div role="status">{translate('workspacePages.pages.loading')}</div>}>
+      <Body {...props} />
+    </Suspense>,
+  });
 }
