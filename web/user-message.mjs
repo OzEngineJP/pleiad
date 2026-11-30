@@ -151,6 +151,8 @@ export function userBodyHtml(text, presents = [], { markdown = true } = {}) {
 /** 吹き出し（.body）に自分の発言を描く。原文は dataset.raw に持つ（履歴との突き合わせ・添付の突き合わせが読む） */
 export function paintUserBody(body, text, presents = [], { markdown = true } = {}) {
   const r = userBodyHtml(text, presents, { markdown });
+  body.classList.remove('fold', 'expanded', 'fold-fit');
+  delete body.fold;
   mountUserBody(body, r);
   body.dataset.raw = String(text ?? '');
   body.classList.toggle('md-user', markdown);
@@ -159,8 +161,6 @@ export function paintUserBody(body, text, presents = [], { markdown = true } = {
 
 /** @param {HTMLElement} body @param {{html: string, folded: boolean}} content */
 export function mountUserBody(body, { html, folded }) {
-  body.classList.remove('fold', 'expanded', 'fold-fit');
-  delete body.fold;
   body.innerHTML = html;
   if (folded) mountFold(body, body.querySelector(':scope > .fold-rest'));
   hydrateFrames(body);

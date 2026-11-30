@@ -1,6 +1,6 @@
 import { useCallback, type ReactNode } from 'react';
 import { mountRenderedMarkdown, renderAssistantMarkdown, renderMarkdown } from '../../render.mjs';
-import { attachmentListItem, mountUserBody, userBodyHtml } from '../../user-message.mjs';
+import { attachmentListItem, paintUserBody } from '../../user-message.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
 
@@ -17,14 +17,13 @@ export function MarkdownBody({ text, references, className = 'body', raw }: {
   return <div className={className} data-raw={raw ? text : undefined} ref={mount} />;
 }
 
-export function UserMessageBody({ text, attachments = [], markdown = true }: {
+export function UserMessageBody({ text, attachments, markdown = true }: {
   text: string; attachments?: Attachment[]; markdown?: boolean;
 }) {
-  const { html, folded } = userBodyHtml(text, attachments, { markdown });
   const mount = useCallback((node: HTMLDivElement | null) => {
-    if (node) mountUserBody(node, { html, folded });
-  }, [html, folded]);
-  return <div className={markdown ? 'body md-user' : 'body'} data-raw={text} ref={mount} />;
+    if (node) paintUserBody(node, text, attachments, { markdown });
+  }, [text, attachments, markdown]);
+  return <div className="body" ref={mount} />;
 }
 
 export function AttachmentListButton({ attachments, openList }: {
