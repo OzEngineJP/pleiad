@@ -2,6 +2,7 @@ import {
   useLayoutEffect, useRef, type ComponentPropsWithRef, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { t } from '../../i18n.mjs';
 
 export function DatabaseButton({ type = 'button', ...props }: ComponentPropsWithRef<'button'>) {
   return <button type={type} {...props} />;
@@ -79,7 +80,7 @@ export function DatabasePopover({ anchor, label, modal = false, onClose, childre
 
   return createPortal(modal ? <dialog className="workspace-db workspace-db-popover workspace-db-modal" aria-label={label}
     ref={dialog} onCancel={event => { event.preventDefault(); onClose(true); }}>
-    <header><h2>{label}</h2><DatabaseButton aria-label={`${label}を閉じる`} onClick={() => onClose(true)}>×</DatabaseButton></header>
+    <header><h2>{label}</h2><DatabaseButton aria-label={t('workspacePages.actions.closeNamed', { name: label })} onClick={() => onClose(true)}>×</DatabaseButton></header>
     {children}
   </dialog> : <div className="workspace-db workspace-db-popover" role="dialog"
     aria-label={label} tabIndex={-1} ref={panel}>{children}</div>, document.body);

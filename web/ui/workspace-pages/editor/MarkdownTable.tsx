@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { Button, Input } from '../../components/Controls';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../Icon';
@@ -25,7 +26,7 @@ export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attr
   }
 
   function cell(column: number, value: string, row?: number) {
-    const label = row === undefined ? `列 ${column + 1} の見出し` : `${row + 1} 行 ${column + 1} 列`;
+    const label = row === undefined ? t('workspacePages.editor.columnHeading', { column: column + 1 }) : t('workspacePages.editor.tableCell', { row: row + 1, column: column + 1 });
     return <Input aria-label={label} value={value} ref={input => {
       const key = `${row}-${column}`;
       if (input) rowRefs.current.set(key, input); else rowRefs.current.delete(key);
@@ -52,13 +53,13 @@ export function MarkdownTable({ attrs, write }: { attrs: NonNullable<Block['attr
 
   function gap(at: number) {
     return <tr className="wp-table-gap"><td colSpan={Math.max(1, header.length)}>
-      <Button type="button" aria-label={at === table.rows.length ? '表の末尾に行を追加' : `表の ${at + 1} 行目の前に行を挿入`}
+      <Button type="button" aria-label={at === table.rows.length ? t('workspacePages.editor.addTableRow') : t('workspacePages.editor.insertTableRow', { row: at + 1 })}
         className="wp-insert" onClick={() => add(at)}><Icon name="plus" /></Button>
     </td></tr>;
   }
 
   return <div className="cell-plates wp-markdown-table">
-    <table aria-label="Markdown の表">
+    <table aria-label={t('workspacePages.editor.markdownTable')}>
       <thead><tr>{table.header.map((text, column) => <th key={column} scope="col" data-align={align[column]}>{cell(column, text)}</th>)}</tr></thead>
       <tbody>
         {table.rows.map((row, index) => <Fragment key={index}>{gap(index)}

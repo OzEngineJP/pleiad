@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { Button, Input } from '../../components/Controls';
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from '../Icon';
@@ -5,25 +6,25 @@ import { paragraph, type Block } from '../model';
 import { Popover } from './Popover';
 
 const choices = [
-  ['paragraph', 'テキスト', 'text', '基本', '文章を書く', 'text'],
-  ['heading', '見出し', 'heading', '基本', '節の題を付ける', 'h1 h2 h3 heading'],
-  ['childPage', '子ページ', 'page', '基本', 'このページの下にページを作る', 'page'],
-  ['blockquote', '引用', 'quote', '基本', '引用した文章を示す', 'quote'],
-  ['horizontalRule', '区切り線', 'rule', '基本', '文章を横線で区切る', 'divider rule'],
-  ['bulletList', '箇条書き', 'list', 'リスト', '項目を箇条書きにする', 'bullet'],
-  ['orderedList', '番号付きリスト', 'list', 'リスト', '番号を付けて順番に並べる', 'numbered list'],
-  ['checklistItem', 'チェックリスト', 'check', 'リスト', '完了した項目に印を付ける', 'todo check'],
-  ['image', '画像', 'upload', 'メディア', '端末の画像を貼る', 'image'],
-  ['file', 'ファイル', 'upload', 'メディア', '端末のファイルを添付する', 'file'],
-  ['codeBlock', 'コード', 'code', 'メディア', 'コードを表示する', 'code'],
-  ['mermaid', 'Mermaid の図', 'code', 'メディア', 'コードから図を描く', 'mermaid diagram'],
-  ['markdownTable', 'Markdown の表', 'table', '表とデータベース', 'セルに文字を書く', 'markdown table'],
-  ['databaseView', 'データベース', 'table', '表とデータベース', 'データをまとめて別の形式で表示する', 'db table'],
-  ['linked', 'リンクしたビュー', 'link', '表とデータベース', '別の場所にあるデータを表示する', 'db view'],
+  ['paragraph', t('workspacePages.properties.text'), 'text', t('workspacePages.editor.basic'), t('workspacePages.editor.textHint'), 'text'],
+  ['heading', t('workspacePages.editor.heading'), 'heading', t('workspacePages.editor.basic'), t('workspacePages.editor.headingHint'), 'h1 h2 h3 heading'],
+  ['childPage', t('workspacePages.editor.childPage'), 'page', t('workspacePages.editor.basic'), t('workspacePages.editor.childPageHint'), 'page'],
+  ['blockquote', t('workspacePages.editor.quote'), 'quote', t('workspacePages.editor.basic'), t('workspacePages.editor.quoteHint'), 'quote'],
+  ['horizontalRule', t('workspacePages.editor.divider'), 'rule', t('workspacePages.editor.basic'), t('workspacePages.editor.dividerHint'), 'divider rule'],
+  ['bulletList', t('workspacePages.editor.bulletList'), 'list', t('workspacePages.views.list'), t('workspacePages.editor.bulletListHint'), 'bullet'],
+  ['orderedList', t('workspacePages.editor.numberedList'), 'list', t('workspacePages.views.list'), t('workspacePages.editor.numberedListHint'), 'numbered list'],
+  ['checklistItem', t('workspacePages.editor.checklist'), 'check', t('workspacePages.views.list'), t('workspacePages.editor.checklistHint'), 'todo check'],
+  ['image', t('workspacePages.editor.image'), 'upload', t('workspacePages.editor.media'), t('workspacePages.editor.imageHint'), 'image'],
+  ['file', t('workspacePages.editor.file'), 'upload', t('workspacePages.editor.media'), t('workspacePages.editor.fileHint'), 'file'],
+  ['codeBlock', t('workspacePages.editor.code'), 'code', t('workspacePages.editor.media'), t('workspacePages.editor.codeHint'), 'code'],
+  ['mermaid', t('workspacePages.editor.mermaid'), 'code', t('workspacePages.editor.media'), t('workspacePages.editor.mermaidHint'), 'mermaid diagram'],
+  ['markdownTable', t('workspacePages.editor.markdownTable'), 'table', t('workspacePages.editor.tablesAndDatabases'), t('workspacePages.editor.markdownTableHint'), 'markdown table'],
+  ['databaseView', t('workspacePages.database.title'), 'table', t('workspacePages.editor.tablesAndDatabases'), t('workspacePages.editor.databaseHint'), 'db table'],
+  ['linked', t('workspacePages.views.linked'), 'link', t('workspacePages.editor.tablesAndDatabases'), t('workspacePages.editor.linkedDatabaseHint'), 'db view'],
 ] as const;
 export type BlockChoice = typeof choices[number][0];
 
-export const blockLabel = (type: string) => choices.find(item => item[0] === type)?.[1] ?? 'テキスト';
+export const blockLabel = (type: string) => choices.find(item => item[0] === type)?.[1] ?? t('workspacePages.properties.text');
 export function makeBlock(type: BlockChoice): Block {
   switch (type) {
     case 'heading': return { type, attrs: { level: 2 }, content: [] };
@@ -31,7 +32,7 @@ export function makeBlock(type: BlockChoice): Block {
     case 'orderedList': return { type, content: [{ type: 'listItem', content: [paragraph()] }] };
     case 'blockquote': return { type, content: [paragraph()] };
     case 'checklistItem': return { type, attrs: { checked: false }, content: [] };
-    case 'markdownTable': return { type, attrs: { header: ['項目', '内容'], rows: [['', '']], align: [null, null] } };
+    case 'markdownTable': return { type, attrs: { header: [t('workspacePages.editor.item'), t('workspacePages.editor.content')], rows: [['', '']], align: [null, null] } };
     default: return { type, content: [] };
   }
 }
@@ -44,13 +45,13 @@ export function BlockMenu({ anchor, query, choose, close, mentionNames, mention,
   const term = (manual ? manualQuery : query).toLocaleLowerCase();
   const items = mentionNames
     ? mentionNames.filter(name => name.toLocaleLowerCase().includes(term))
-      .map(name => ({ label: name, icon: 'text' as const, group: 'メンション', description: '', run: () => mention(name) }))
+      .map(name => ({ label: name, icon: 'text' as const, group: t('workspacePages.editor.mention'), description: '', run: () => mention(name) }))
     : choices.filter(choice => choice.some(value => value.toLocaleLowerCase().includes(term)))
       .map(([key, label, icon, group, description]) => ({ label, icon, group, description, run: () => choose(key) }));
   const [index, setIndex] = useState(0);
   const options = useRef<(HTMLButtonElement | null)[]>([]);
   const selected = Math.min(index, Math.max(0, items.length - 1));
-  const title = mentionNames ? 'メンション' : 'ブロックを追加';
+  const title = mentionNames ? t('workspacePages.editor.mention') : t('workspacePages.editor.addBlock');
   const titleId = useId();
 
   function keys(event: globalThis.KeyboardEvent | KeyboardEvent) {
@@ -67,7 +68,7 @@ export function BlockMenu({ anchor, query, choose, close, mentionNames, mention,
   }
 
   return <Popover anchor={anchor} label={title} className="wp-block-menu" close={close} above>
-    {manual && <Input autoFocus type="search" className="wp-menu-search" aria-label="ブロックを検索" placeholder="ブロックを検索"
+    {manual && <Input autoFocus type="search" className="wp-menu-search" aria-label={t('workspacePages.editor.searchBlocks')} placeholder={t('workspacePages.editor.searchBlocks')}
       role="combobox" aria-expanded aria-controls={id} aria-activedescendant={items.length ? `${id}-${selected}` : undefined}
       value={manualQuery} onChange={event => { setIndex(0); setManualQuery(event.target.value); }} onKeyDown={keys} />}
     {!manual && <KeyboardOptions handle={keys} activeId={items.length ? `${id}-${selected}` : undefined} />}
@@ -80,7 +81,7 @@ export function BlockMenu({ anchor, query, choose, close, mentionNames, mention,
           <Icon name={item.icon} /><span>{item.label}{item.description && <small>{item.description}</small>}</span>
         </Button>
       </div>)}
-      {!items.length && <p role="status">一致する候補がありません</p>}
+      {!items.length && <p role="status">{t('workspacePages.editor.noMatches')}</p>}
     </div>
   </Popover>;
 }

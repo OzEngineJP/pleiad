@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { Button, Input } from '../../components/Controls';
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
@@ -144,43 +145,45 @@ export function PageTree({ store, path, open }: {
             setDrop(undefined);
           }}>
           {children.length ? <Button type="button" className="wp-tree-toggle" aria-expanded={isOpen(page.id)}
-            aria-label={`${label}の子ページを${isOpen(page.id) ? '閉じる' : '開く'}`}
+            aria-label={isOpen(page.id)
+              ? t('workspacePages.pages.collapseChildren', { page: label })
+              : t('workspacePages.pages.expandChildren', { page: label })}
             onClick={() => reveal(page.id, !isOpen(page.id))}>
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          <Button type="button" className="wp-tree-add" aria-label={`${label}に子ページを追加`} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>
+          <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>
         </div>
         {children.length > 0 && isOpen(page.id) && <ul role="group">{renderNodes(page.id, depth + 1)}</ul>}
       </li>;
     });
   }
 
-  return <section className="wp-list" aria-label="ページの一覧">
-    <h2>ページ</h2>
-    <label className="wp-search"><Icon name="search" /><Input type="search" placeholder="ページを検索" aria-label="ページを検索"
+  return <section className="wp-list" aria-label={t('workspacePages.pages.list')}>
+    <h2>{t('workspacePages.pages.title')}</h2>
+    <label className="wp-search"><Icon name="search" /><Input type="search" placeholder={t('workspacePages.pages.search')} aria-label={t('workspacePages.pages.search')}
       value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
     <div className="wp-new-row">
-      <Button type="button" onClick={() => add(null)}><Icon name="plus" />新規ページを追加</Button>
-      <Button ref={newPageButton} type="button" className="wp-icon-button" aria-label="追加の種類を選ぶ"
+      <Button type="button" onClick={() => add(null)}><Icon name="plus" />{t('workspacePages.pages.create')}</Button>
+      <Button ref={newPageButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.pages.chooseNewType')}
         aria-expanded={createMenu} onClick={() => setCreateMenu(!createMenu)}><Icon name="down" /></Button>
       {createMenu && <div className="wp-floating wp-new-menu" onKeyDown={event => {
         if (event.key === 'Escape') { setCreateMenu(false); newPageButton.current?.focus(); }
       }}>
-        <Button autoFocus type="button" onClick={() => add(null, true)}><Icon name="table" />新規データベースを追加</Button>
+        <Button autoFocus type="button" onClick={() => add(null, true)}><Icon name="table" />{t('workspacePages.database.create')}</Button>
       </div>}
     </div>
-    {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry('tree')}>再試行</Button></p>}
+    {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry('tree')}>{t('workspacePages.actions.retry')}</Button></p>}
     {query.trim() ? <div className="wp-search-results" aria-live="polite">
-      {searchError ? <p>検索できませんでした</p> : results === null ? <p>検索中…</p> : results.length ? results.map((result, index) =>
+      {searchError ? <p>{t('workspacePages.pages.searchFailed')}</p> : results === null ? <p>{t('workspacePages.actions.searching')}</p> : results.length ? results.map((result, index) =>
         <Button type="button" key={`${result.pageId}-${result.blockId}-${index}`}
           onClick={() => open(result.blockId ? [result.pageId, result.blockId] : [result.pageId])}>
           <Icon name="page" /><span>{pageName({ title: result.title, kind: 'page' })}
             {result.source !== 'title' && <small>{result.text}</small>}</span>
-        </Button>) : <p>一致するページがありません</p>}
+        </Button>) : <p>{t('workspacePages.pages.noMatches')}</p>}
     </div> : <>
-      <h3>ワークスペース</h3>
-      <ul role="tree" aria-label="ワークスペースのページ" aria-busy={!ready}>{renderNodes(null)}</ul>
+      <h3>{t('workspacePages.pages.workspace')}</h3>
+      <ul role="tree" aria-label={t('workspacePages.pages.workspacePages')} aria-busy={!ready}>{renderNodes(null)}</ul>
     </>}
   </section>;
 }

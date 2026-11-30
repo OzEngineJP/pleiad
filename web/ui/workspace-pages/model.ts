@@ -1,3 +1,4 @@
+import { t } from '../../i18n.mjs';
 export type Page = {
   id: string; parentId: string | null; position: number; title: string;
   kind: 'page' | 'database' | 'row'; inline: boolean;
@@ -36,7 +37,7 @@ export type Edit =
   | (Segment & { type: 'format'; at: number; length: number; mark: string; attrs: Record<string, string> | null });
 
 export const pageName = (page: Pick<Page, 'kind' | 'title'>) =>
-  page.title.trim() || (page.kind === 'database' ? '新規データベース' : '新規ページ');
+  page.title.trim() || (page.kind === 'database' ? t('workspacePages.database.newDatabase') : t('workspacePages.pages.newPage'));
 export const newId = () => crypto.randomUUID();
 export const paragraph = (text = ''): Block => ({
   type: 'paragraph', content: text ? [{ type: 'text', text }] : [],

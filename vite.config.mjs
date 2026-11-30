@@ -22,6 +22,13 @@ export default defineConfig(({ mode }) => {
     {
       name: 'pleiad-web-entries',
       apply: 'build',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        // The page and the legacy client share the same initialized language and dictionaries.
+        if (importer && id.startsWith('.') && path.resolve(path.dirname(importer), id) === path.join(source, 'i18n.mjs')) {
+          return { id: '/i18n.mjs', external: 'absolute' };
+        }
+      },
       async buildStart() {
         if (distribution === source) return;
         for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {

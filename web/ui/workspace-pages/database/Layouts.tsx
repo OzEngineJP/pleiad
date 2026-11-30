@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { DatabaseButton } from '../../components/WorkspaceDatabaseControls';
 import { Action, Icon } from './controls';
@@ -35,7 +36,7 @@ function sections(data: ViewData): { label?: string; group?: Group; rows: ViewRo
   if (!property) return [{ rows: data.rows }];
   const rows = new Map(data.rows.map(row => [row.id, row]));
   return viewGroups(data, property).map(group => ({
-    label: displayValue(property, group.value, data.relatedTitles) || '未設定', group,
+    label: displayValue(property, group.value, data.relatedTitles) || t('workspacePages.properties.unset'), group,
     rows: group.rowIds.flatMap(id => rows.get(id) ?? []),
   }));
 }
@@ -44,7 +45,7 @@ function RowLink({ row, open, selected, children, draggable, onDragStart, onDrag
   row: ViewRow; open: RowAction; selected?: string; children?: ReactNode;
   draggable?: boolean; onDragStart?: React.DragEventHandler<HTMLButtonElement>; onDragEnd?: () => void;
 }) {
-  return <DatabaseButton className="workspace-db-row-link" aria-label={`${rowTitle(row.title)}を開く`}
+  return <DatabaseButton className="workspace-db-row-link" aria-label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })}
     aria-current={selected === row.id ? 'true' : undefined} onClick={event => open(row, event)}
     draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <Icon name="file" /><span>{rowTitle(row.title)}</span>{children}
@@ -55,7 +56,7 @@ function WidthHandle({ property, width, onPreview, onSave }: {
   property: Property; width: number; onPreview: (width?: number) => void; onSave: (width: number) => void;
 }) {
   const drag = useRef<{ x: number; width: number }>(null);
-  return <DatabaseButton className="workspace-db-resize" aria-label={`${property.name}の列幅 ${width} ピクセル`}
+  return <DatabaseButton className="workspace-db-resize" aria-label={t('workspacePages.properties.columnWidthValue', { property: property.name, width })}
     onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
@@ -84,7 +85,7 @@ function Table({ data, selected, openRow, openCell, openProperty, createRow, res
   const count = properties.length + (hasTitle ? 1 : 2);
   const [preview, setPreview] = useState<{ id: string; width: number }>();
   const insert = !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
-  return <div className="cell-plates workspace-db-scroll" role="region" aria-label="表を横にスクロール" tabIndex={0}>
+  return <div className="cell-plates workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}>
     <table className="workspace-db-table" aria-label={data.view.name}>
       <colgroup>
         {!hasTitle && <col style={{ width: 48 }} />}
@@ -94,17 +95,17 @@ function Table({ data, selected, openRow, openCell, openProperty, createRow, res
         <col style={{ width: 'var(--hit)' }} />
       </colgroup>
       <thead><tr>
-        {!hasTitle && <th scope="col"><span className="workspace-db-sr">ページ</span></th>}
+        {!hasTitle && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.pages.title')}</span></th>}
         {properties.map(property => {
           const width = columnWidth(property.id, data.view);
           return <th key={property.id} scope="col" style={{ width: preview?.id === property.id ? preview.width : width }}>
-            <Action icon={propertyIcon(property)} label={`${property.name}のプロパティを編集`} className="workspace-db-column"
+            <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
               onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>
             <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
               onSave={value => resizeColumn(property.id, value)} />
           </th>;
         })}
-        <th scope="col" className="workspace-db-add-column"><Action icon="plus" label="プロパティを追加"
+        <th scope="col" className="workspace-db-add-column"><Action icon="plus" label={t('workspacePages.properties.add')}
           onClick={event => openProperty(undefined, event.currentTarget)} /></th>
       </tr></thead>
       {sections(data).map(section => <tbody key={JSON.stringify(section.group?.value ?? null)}>
@@ -113,8 +114,8 @@ function Table({ data, selected, openRow, openCell, openProperty, createRow, res
           properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles}
           openRow={openRow} openCell={openCell} createRow={createRow} />)}
       </tbody>)}
-      <tfoot><tr><td colSpan={count}><Action icon="plus" label="新規行を末尾に追加"
-        onClick={event => createRow(event.currentTarget)}>新規ページ</Action></td></tr></tfoot>
+      <tfoot><tr><td colSpan={count}><Action icon="plus" label={t('workspacePages.database.appendRow')}
+        onClick={event => createRow(event.currentTarget)}>{t('workspacePages.pages.newPage')}</Action></td></tr></tfoot>
     </table>
   </div>;
 }
@@ -125,15 +126,15 @@ function TableRow({ row, count, insert, properties, hasTitle, selected, titles, 
 } & Pick<LayoutProps, 'openRow' | 'openCell' | 'createRow'>) {
   return <>
     {insert && <tr className="workspace-db-insert"><td colSpan={count}>
-      <Action icon="plus" label={`${rowTitle(row.title)}の前に行を挿入`} onClick={event => createRow(event.currentTarget, row.id)} />
+      <Action icon="plus" label={t('workspacePages.database.insertBefore', { row: rowTitle(row.title) })} onClick={event => createRow(event.currentTarget, row.id)} />
     </td></tr>}
     <tr className="workspace-db-table-row" data-selected={selected === row.id || undefined}>
-      {!hasTitle && <td><Action icon="file" label={`${rowTitle(row.title)}を開く`} onClick={event => openRow(row, event)} /></td>}
+      {!hasTitle && <td><Action icon="file" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => <td key={property.id}>
         {property.id === 'title' ? <RowLink row={row} open={openRow} selected={selected} /> :
           <DatabaseButton className="workspace-db-cell" data-number={typeof row.values[property.id]?.value === 'number' || undefined}
             aria-label={`${rowTitle(row.title)}、${property.name}、${row.values[property.id]?.error
-            ? 'エラー' : displayValue(property, row.values[property.id]?.value ?? null, titles) || '空欄'}`}
+            ? t('workspacePages.actions.error') : displayValue(property, row.values[property.id]?.value ?? null, titles) || t('workspacePages.properties.empty')}`}
             onClick={event => openCell(row, property, event.currentTarget)}>
             <CellValue property={property} cell={row.values[property.id]} titles={titles} compact />
           </DatabaseButton>}
@@ -169,17 +170,17 @@ function Board({ data, selected, openRow, createRow, updateRow }: LayoutProps) {
     void updateRow(row, { cells: { [property.id]: value },
       ...(before && !data.view.settings.sorts.length ? { beforeRowId: before.id } : {}) }).catch(() => {});
   }
-  return <div className="workspace-db-scroll workspace-db-board" role="region" aria-label="ボードを横にスクロール" tabIndex={0}>
+  return <div className="workspace-db-scroll workspace-db-board" role="region" aria-label={t('workspacePages.database.scrollBoard')} tabIndex={0}>
     {groups.map(section => {
       const value = section.group?.value ?? null;
       const key = JSON.stringify(value);
-      return <section key={key} aria-label={section.label ?? '行'} className="workspace-db-board-group"
+      return <section key={key} aria-label={section.label ?? t('workspacePages.database.row')} className="workspace-db-board-group"
         data-drop={over === key || undefined}
         onDragOver={event => { if (dragging && canMove) { event.preventDefault(); setOver(key); } }}
         onDrop={event => { if (dragging && canMove) { event.preventDefault(); drop(dragging, value); } }}>
         <header className="workspace-db-board-header">
-          <h3><SelectLabel label={section.label ?? '行'} /> <span>{section.rows.length}</span></h3>
-          <Action icon="plus" label={`${section.label ?? 'ボード'}に行を追加`} onClick={event => createRow(event.currentTarget,
+          <h3><SelectLabel label={section.label ?? t('workspacePages.database.row')} /> <span>{section.rows.length}</span></h3>
+          <Action icon="plus" label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })} onClick={event => createRow(event.currentTarget,
             undefined, canMove ? { [property.id]: value } : undefined)} />
         </header>
         {section.rows.map(row => <div key={row.id} className="workspace-db-card"
@@ -193,16 +194,16 @@ function Board({ data, selected, openRow, createRow, updateRow }: LayoutProps) {
             onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setDragging(row); }}
             onDragEnd={() => { setDragging(undefined); setOver(undefined); }} />
           <Summary row={row} data={data} skip={property?.id} />
-          {canMove && <Action icon="forward" label={`${rowTitle(row.title)}を別のグループへ移動`}
+          {canMove && <Action icon="forward" label={t('workspacePages.database.moveRowToGroup', { row: rowTitle(row.title) })}
             aria-expanded={moving === row.id} onClick={() => setMoving(moving === row.id ? undefined : row.id)} />}
           {moving === row.id && <div className="workspace-db-board-destinations">
             {groups.filter(item => item.group?.value !== value).map(item => (
               <DatabaseButton key={JSON.stringify(item.group?.value)} onClick={() => drop(row, item.group?.value ?? null)}>
-                {item.label}へ移動
+                {t('workspacePages.database.moveToGroup', { group: item.label })}
               </DatabaseButton>
             ))}
-            {value !== null && !hasUnassignedGroup && <DatabaseButton onClick={() => drop(row, null)}>未設定へ移動</DatabaseButton>}
-            <DatabaseButton onClick={() => setMoving(undefined)}>取り消し</DatabaseButton>
+            {value !== null && !hasUnassignedGroup && <DatabaseButton onClick={() => drop(row, null)}>{t('workspacePages.database.moveToUnset')}</DatabaseButton>}
+            <DatabaseButton onClick={() => setMoving(undefined)}>{t('workspacePages.actions.cancel')}</DatabaseButton>
           </div>}
         </div>)}
       </section>;
@@ -218,7 +219,7 @@ function List({ data, selected, openRow, createRow }: LayoutProps) {
         <RowLink row={row} open={openRow} selected={selected} /><Summary row={row} data={data} />
       </li>)}</ul>
     </section>)}
-    <Action icon="plus" label="新規行を末尾に追加" onClick={event => createRow(event.currentTarget)}>新規ページ</Action>
+    <Action icon="plus" label={t('workspacePages.database.appendRow')} onClick={event => createRow(event.currentTarget)}>{t('workspacePages.pages.newPage')}</Action>
   </div>;
 }
 
@@ -231,8 +232,8 @@ function Calendar({ data, selected, openRow }: LayoutProps) {
       }
       return <section key={JSON.stringify(section.group?.value ?? null)}>
         {section.label && <h3>{section.label}</h3>}
-        <ul aria-label="日付別の行">{entries.map(({ row, day }) => <li key={row.id}>
-          {day ? <time dateTime={day} title={day} aria-label={day}>{day.slice(5).replace('-', '/')}</time> : <span>日付なし</span>}
+        <ul aria-label={t('workspacePages.database.rowsByDate')}>{entries.map(({ row, day }) => <li key={row.id}>
+          {day ? <time dateTime={day} title={day} aria-label={day}>{day.slice(5).replace('-', '/')}</time> : <span>{t('workspacePages.database.noDate')}</span>}
           <RowLink row={row} open={openRow} selected={selected} />
           <Summary row={row} data={data} skip={data.view.settings.propertyId} />
         </li>)}</ul>

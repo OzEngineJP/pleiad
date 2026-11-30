@@ -114,7 +114,8 @@ export default function (t) {
   t.ok('新しい会話: select は fresh（欄に触らない）で開き、欄の字をこの会話の下書きにする', /select\(result\.sessionId, \{ fresh: true(, after: listing)? \}\)/.test(startNew) && /saveDraft\(\)/.test(startNew) && /dropBlankDraft\(\)/.test(startNew));
   t.ok('新しい会話: 別の会話から移ったときだけ欄を空にする', /if \(source\) \{\s*draftRevision = randomId\(\);\s*\$\('prompt'\)\.value = ''/.test(startNew));
   const select = client.slice(client.indexOf('async function select('), client.indexOf('async function paintSession('));
-  t.ok('会話を開く: アクセスが確定した会話は下書き入力を解く', /if \(editable\) [^\n]*composerWait\.idle\(\)/.test(select) && /composerWait\.busy\('access'\)/.test(select));
+  t.ok('会話を開く: アクセスが確定した会話は下書き入力を解く',
+    /if \(editable\) \{[^}]*\$\("prompt"\)\.disabled = false;[^}]*composerWait\.idle\(\)[^}]*\} else composerWait\.busy\('access'\)/.test(select));
   t.ok('会話を開く: fresh では下書きを読み直さない', /if \(!fresh\) loadDraft\(\)/.test(select));
   t.ok('読み込みの失敗: 欄を戻して「もう一度読む」（composerWait.failed → select retry）', /composerWait\.failed\(\(\) => select\(id, \{ retry: true \}\),/.test(select));
   t.ok('初めての接続まで「接続しています…」', /composerWait\.busy\("connect"\);/.test(client)

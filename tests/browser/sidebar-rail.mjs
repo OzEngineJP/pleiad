@@ -41,12 +41,13 @@ try {
   ws.close();
   browser = await chromium.launch({ executablePath: chromiumPath() });
 
-  async function withPage(width, { desktop = false, ...options }, fn) {
+  async function withPage(width, { desktop = false, remote = false, ...options }, fn) {
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, locale: 'ja-JP', ...options });
     const page = await context.newPage();
-    if (desktop) await page.addInitScript(() => {
-      window.plyDesktop = { platform: 'win32', setTitleBar: colors => { window.titleBarColors = colors; } };
-    });
+    if (desktop) await page.addInitScript(({ platform, remote }) => {
+      window.plyDesktop = { platform, setTitleBar: colors => { window.titleBarColors = colors; } };
+      if (remote) window.plyRemote = { hostId: 'test-host', shell: 'desktop', status: () => ({ state: 'connected' }) };
+    }, { platform: desktop === true ? 'win32' : desktop, remote });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -161,6 +162,35 @@ try {
     await page.locator('#setupPanel').waitFor();
     assert.equal((await page.locator('body > main').boundingBox()).y, main.y);
     console.log('OK 1280 desktop shell: title row, renderer layout, settings');
+  });
+
+  await withPage(1280, { desktop: 'darwin', remote: true }, async page => {
+    await page.locator('html.desktop.mac.remote').waitFor();
+    const badge = page.locator('#remoteBadge');
+    const remoteButton = page.locator('#remoteRail');
+    const panel = page.locator('#remotePop');
+    const account = page.locator('#sideAvatar');
+    const settings = page.locator('#settings');
+    await badge.click();
+    const panelBounds = await panel.boundingBox();
+    assert.ok(panelBounds.y + panelBounds.height <= (await badge.boundingBox()).y);
+    await page.keyboard.press('Escape');
+    await page.locator('#closeSidebar').click();
+    await remoteButton.click();
+    assert.equal(await panel.isVisible(), true);
+    const remoteBounds = await remoteButton.boundingBox();
+    const settingsBounds = await settings.boundingBox();
+    assert.ok(remoteBounds.y + remoteBounds.height <= settingsBounds.y);
+    assert.ok(settingsBounds.y + settingsBounds.height <= (await account.boundingBox()).y);
+    await page.keyboard.press('Escape');
+    await settings.click();
+    const back = page.locator('#backToChat');
+    const titlebar = await page.locator('.titlebar').boundingBox();
+    assert.ok((await back.boundingBox()).y >= titlebar.y + titlebar.height);
+    assert.ok((await page.locator('#settingsSearch').boundingBox()).y >= titlebar.y + titlebar.height);
+    await back.click();
+    await page.waitForURL(/#pleiad\/chats/);
+    console.log('OK 1280 macOS renderer: remote badge, collapsed rail, settings below the title bar, return to chat');
   });
 
   await withPage(360, { hasTouch: true, isMobile: true, reducedMotion: 'reduce' }, async page => {

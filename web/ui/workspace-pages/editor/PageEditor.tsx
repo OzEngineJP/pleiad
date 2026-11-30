@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { Button, Input } from '../../components/Controls';
 import { Fragment, useEffect, useId, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
@@ -39,7 +40,7 @@ type Menu = {
 };
 type TextSelection = { anchor: DOMRect; quote: string; range: Selection; parts: (TextField & { from: number; to: number })[] };
 const noComments: Comment[] = [];
-const quotaLabels: Record<string, string> = { storage: '保存容量', pages: 'ページ数', 'database-rows': '行数', 'file-size': 'ファイルサイズ' };
+const quotaLabels: Record<string, string> = { storage: t('workspacePages.editor.storage'), pages: t('workspacePages.editor.pageCount'), 'database-rows': t('workspacePages.editor.rowCount'), 'file-size': t('workspacePages.editor.fileSize') };
 
 function fieldFor(node: Node): TextField | undefined {
   const parent = node instanceof HTMLElement ? node : node.parentElement;
@@ -118,7 +119,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const [diagramEdit, setDiagramEdit] = useState<Record<string, boolean>>({});
   const [sendingAttachment, setSendingAttachment] = useState(false);
   const menuId = useId();
-  const author = options.author ?? 'あなた';
+  const author = options.author ?? t('workspacePages.editor.you');
   const parent = pages.find(page => page.id === doc.parentId);
 
   useEffect(() => {
@@ -282,7 +283,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }
     void store.client.request<{ views: { id: string }[] }>('getDatabase', { id: databaseId }).then(database => {
       if (database.views[0]) linkDatabase({ databaseId, viewId: database.views[0].id });
-    }).catch(() => store.setState(state => ({ errors: { ...state.errors, [id]: 'データベースを開けませんでした' } })));
+    }).catch(() => store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.databaseOpenFailed') } })));
   }
 
   function format(mark: string) {
@@ -334,10 +335,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       void store.edit(id, () => [{ type: 'attributes', blockId, attributes: patch }], key);
     };
     switch (type) {
-      case 'paragraph': return <p>{field('テキストを入力')}</p>;
+      case 'paragraph': return <p>{field(t('workspacePages.editor.enterText'))}</p>;
       case 'heading': {
         const Heading = (`h${attrs.level ?? 2}`) as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
-        return <Heading>{field('見出し')}</Heading>;
+        return <Heading>{field(t('workspacePages.editor.heading'))}</Heading>;
       }
       case 'bulletList': return <ul>{children()}</ul>;
       case 'orderedList': return <ol start={attrs.start}>{children()}</ol>;
@@ -348,8 +349,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {(block.content ?? []).slice(1).map((item, index) => <Fragment key={index}>{renderBlock(item, blockId, [...path, index + 1], cursor)}</Fragment>)}</details>;
       case 'pageCallout': return <div className="wp-callout">{children()}</div>;
       case 'checklistItem': return <div className="wp-check">
-        <Input type="checkbox" aria-label="完了" checked={!!attrs.checked} onChange={event => attributes({ checked: event.target.checked })} />
-        {field('項目を入力')}
+        <Input type="checkbox" aria-label={t('workspacePages.properties.done')} checked={!!attrs.checked} onChange={event => attributes({ checked: event.target.checked })} />
+        {field(t('workspacePages.editor.enterItem'))}
       </div>;
       case 'codeBlock':
       case 'mermaid': {
@@ -360,15 +361,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         const markdown = fence + 'mermaid\n' + source + '\n' + fence;
         return <div className="wp-code" data-diagram={mermaid || undefined}>
           <div className="wp-code-tools">
-            {type === 'codeBlock' ? <Input aria-label="コードの言語" placeholder="言語" value={attrs.language ?? ''}
+            {type === 'codeBlock' ? <Input aria-label={t('workspacePages.editor.codeLanguage')} placeholder={t('workspacePages.editor.language')} value={attrs.language ?? ''}
               onChange={event => attributes({ language: event.target.value }, blockId + ':language')} /> : <small>mermaid</small>}
             {mermaid && source && <>
               <Button type="button" onClick={() => setDiagramEdit(previous => ({ ...previous, [blockId]: !previous[blockId] }))}
-                aria-pressed={!!diagramEdit[blockId]}><Icon name="code" />コードを編集</Button>
+                aria-pressed={!!diagramEdit[blockId]}><Icon name="code" />{t('workspacePages.editor.editCode')}</Button>
             </>}
           </div>
           {mermaid && source && !diagramEdit[blockId] ? <SharedMarkdown source={markdown} translate={options.translate} />
-            : <pre><code>{field(mermaid ? 'Mermaid のコードを入力' : 'コードを入力')}</code></pre>}
+            : <pre><code>{field(mermaid ? t('workspacePages.editor.enterMermaid') : t('workspacePages.editor.enterCode'))}</code></pre>}
         </div>;
       }
       case 'horizontalRule': return <hr />;
@@ -379,7 +380,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         const child = pages.find(page => page.id === attrs.pageId);
         return <Button type="button" className="wp-page-link" disabled={!attrs.pageId}
           onClick={() => attrs.pageId && open([attrs.pageId])}>
-          <Icon name="page" />{child ? pageName(child) : '子ページ'}<Icon name="right" />
+          <Icon name="page" />{child ? pageName(child) : t('workspacePages.editor.childPage')}<Icon name="right" />
         </Button>;
       }
       case 'databaseView': {
@@ -391,7 +392,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             renderRowPage={renderRowPage} />
           : <Button type="button" className="wp-page-link" disabled={!attrs.databaseId}
             onClick={() => attrs.databaseId && open(attrs.viewId ? [attrs.databaseId, attrs.viewId] : [attrs.databaseId])}>
-            <Icon name="table" />{database ? pageName(database) : 'データベース'}<Icon name="right" />
+            <Icon name="table" />{database ? pageName(database) : t('workspacePages.database.title')}<Icon name="right" />
           </Button>;
       }
       default: return children();
@@ -418,28 +419,28 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           return [{ type: 'move', blockId, at: index < 0 ? siblings.length : index }];
         });
       }}>
-      <Button type="button" className="wp-insert" aria-label={before ? 'ここにブロックを挿入' : '末尾にブロックを挿入'}
+      <Button type="button" className="wp-insert" aria-label={before ? t('workspacePages.editor.insertBlockHere') : t('workspacePages.editor.appendBlock')}
         onClick={event => openMenu(event.currentTarget, before)}><Icon name="plus" /></Button>
     </div>;
   }
 
   const quota = sync?.quota && quotaLabels[sync.quota.kind];
-  const status = sync?.status === 'quota-exceeded' ? (quota ? quota + 'の上限を超えました' : '上限を超えました')
-    : pending || sync?.dirty ? '送信待ち' : '保存済み';
+  const status = sync?.status === 'quota-exceeded' ? (quota ? t('workspacePages.editor.namedQuotaExceeded', { quota }) : t('workspacePages.editor.quotaExceeded'))
+    : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
   return <div className="wp-editor">
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName({ ...doc, title })}</strong>
-      <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label="コメント" aria-expanded={panel}
+      <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>
     </header>}
     <div className="wp-scroll">
       <article className="wp-document">
         {!row && <>
           {parent ? <Button type="button" className="wp-page-link" onClick={() => open([parent.id])}><Icon name="back" />{pageName(parent)}</Button>
-            : <p className="wp-kicker">{options.workspaceName ?? 'ワークスペース'}</p>}
-          <h1><Input ref={pageTitle} aria-label={doc.kind === 'database' ? 'データベース名' : 'ページの題'}
+            : <p className="wp-kicker">{options.workspaceName ?? t('workspacePages.pages.workspace')}</p>}
+          <h1><Input ref={pageTitle} aria-label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
             placeholder={pageName({ ...doc, title: '' })} value={title} autoComplete="off"
             onChange={event => { void store.rename(id, event.target.value); }}
             onBlur={() => { if (doc.kind === 'database' && titleFocus) store.setState({ focusTitle: undefined }); }}
@@ -456,8 +457,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
             <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span></div>
         </>}
-        {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry(id)}>再試行</Button></p>}
-        <div ref={editor} className="wp-blocks" aria-label="ページの本文">
+        {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button></p>}
+        <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')}>
           {doc.blocks.map(block => {
             const blockId = block.attrs?.blockId;
             if (!blockId) return null;
@@ -465,7 +466,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             return <Fragment key={blockId}>{insertGap(blockId)}
               <div ref={node => { if (node) blockNodes.current.set(blockId, node); else blockNodes.current.delete(blockId); }}
                 className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}>
-                <Button type="button" className="wp-block-handle" aria-label={blockLabel(block.type) + 'の操作'} draggable
+                <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
                   onDragStart={event => {
                     drag.current = blockId;
                     setSource(blockId);
@@ -480,7 +481,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
                     moveBlock(blockId, event.key === 'ArrowUp' ? -1 : 1);
                   }}><Icon name="grip" /></Button>
                 {renderBlock(block, blockId, [], { leaf: 0, focused: false })}
-                {threads.length > 0 && <Button type="button" className="wp-comment-marker" aria-label={`コメント ${threads.length} 件`}
+                {threads.length > 0 && <Button type="button" className="wp-comment-marker" aria-label={t('workspacePages.comments.count', { commentCount: threads.length })}
                   onClick={event => {
                     if (threads.length === 1) openThread(threads[0].id, event.currentTarget);
                     else showPanel(true);
@@ -489,7 +490,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             </Fragment>;
           })}
           {insertGap()}
-          <Button type="button" className="wp-icon-button wp-end-add" aria-label="ブロックを追加"
+          <Button type="button" className="wp-icon-button wp-end-add" aria-label={t('workspacePages.editor.addBlock')}
             onClick={event => openMenu(event.currentTarget)}><Icon name="plus" /></Button>
         </div>
         <Input hidden ref={upload} type="file" onChange={event => {
@@ -502,27 +503,30 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           void uploadAttachment(store.client, id, file, attachmentId).then(() => {
             addBlock({ type: place.choice, attrs: { attachmentId, name: file.name, alt: file.name } }, place.before, place.replace);
           }).catch(() => {
-            store.setState(state => ({ errors: { ...state.errors, [id]: 'ファイルを保存できませんでした' } }));
+            store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.fileSaveFailed') } }));
           }).finally(() => setSendingAttachment(false));
         }} />
-        {sendingAttachment && <p role="status">ファイルを保存中…</p>}
+        {sendingAttachment && <p role="status">{t('workspacePages.editor.savingFile')}</p>}
       </article>
     </div>
-    {panel && <CommentsPanel comments={comments} close={() => { showPanel(false); commentsButton.current?.focus(); }}
+    {panel && <CommentsPanel comments={comments} close={() => {
+      showPanel(false);
+      requestAnimationFrame(() => commentsButton.current?.focus({ preventScroll: true }));
+    }}
       open={openThread} add={anchor => setComment({ anchor })} />}
     {menu && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
       anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu}
       manual={!menu.field} mention={mention} mentionNames={menu.trigger === '@' ? options.mentionNames : undefined} />}
-    {selected && !menu && !comment && <Popover anchor={selected.anchor} role="toolbar" label="書式" above
+    {selected && !menu && !comment && <Popover anchor={selected.anchor} role="toolbar" label={t('workspacePages.editor.formatting')} above
       className="wp-format" close={() => setSelected(undefined)}>
-      <Button type="button" aria-label="太字" onPointerDown={event => event.preventDefault()} onClick={() => format('bold')}><strong>B</strong></Button>
-      <Button type="button" aria-label="斜体" onPointerDown={event => event.preventDefault()} onClick={() => format('italic')}><em>I</em></Button>
-      <Button type="button" aria-label="下線" onPointerDown={event => event.preventDefault()} onClick={() => format('underline')}><u>U</u></Button>
-      <Button type="button" aria-label="インラインコード" onPointerDown={event => event.preventDefault()} onClick={() => format('code')}><Icon name="code" /></Button>
+      <Button type="button" aria-label={t('workspacePages.editor.bold')} onPointerDown={event => event.preventDefault()} onClick={() => format('bold')}><strong>B</strong></Button>
+      <Button type="button" aria-label={t('workspacePages.editor.italic')} onPointerDown={event => event.preventDefault()} onClick={() => format('italic')}><em>I</em></Button>
+      <Button type="button" aria-label={t('workspacePages.editor.underline')} onPointerDown={event => event.preventDefault()} onClick={() => format('underline')}><u>U</u></Button>
+      <Button type="button" aria-label={t('workspacePages.editor.inlineCode')} onPointerDown={event => event.preventDefault()} onClick={() => format('code')}><Icon name="code" /></Button>
       <Button type="button" onPointerDown={event => event.preventDefault()} onClick={() => {
         setComment(selected);
         setSelected(undefined);
-      }}><Icon name="comment" />コメント</Button>
+      }}><Icon name="comment" />{t('workspacePages.comments.title')}</Button>
     </Popover>}
     {comment && <CommentPopover target={comment} comments={comments} close={() => {
       if (comment.anchor instanceof HTMLElement) comment.anchor.focus({ preventScroll: true });
@@ -534,28 +538,28 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         setComment(current => current === comment ? { ...current, threadId: postedId, anchor } : current);
       });
     }} resolve={(threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />}
-    {operations && <Popover anchor={operations.anchor} role="dialog" label="ブロックの操作" className="wp-actions"
+    {operations && <Popover anchor={operations.anchor} role="dialog" label={t('workspacePages.editor.blockActions')} className="wp-actions"
       close={() => { operations.anchor.focus(); setOperations(undefined); }}>
-      <Button type="button" autoFocus onClick={() => { setComment({ anchor: operations.anchor, blockId: operations.blockId }); setOperations(undefined); }}>コメントを追加</Button>
-      <Button type="button" onClick={() => moveBlock(operations.blockId, -1)}>上へ移動</Button>
-      <Button type="button" onClick={() => moveBlock(operations.blockId, 1)}>下へ移動</Button>
+      <Button type="button" autoFocus onClick={() => { setComment({ anchor: operations.anchor, blockId: operations.blockId }); setOperations(undefined); }}>{t('workspacePages.comments.add')}</Button>
+      <Button type="button" onClick={() => moveBlock(operations.blockId, -1)}>{t('workspacePages.editor.moveUp')}</Button>
+      <Button type="button" onClick={() => moveBlock(operations.blockId, 1)}>{t('workspacePages.editor.moveDown')}</Button>
       <Button type="button" onClick={() => {
         void store.edit(id, current => [{ type: 'duplicate', blockId: operations.blockId,
           at: current.blocks.findIndex(block => block.attrs?.blockId === operations.blockId) + 1 }]);
         setOperations(undefined);
-      }}>複製</Button>
+      }}>{t('workspacePages.actions.duplicate')}</Button>
       <Button type="button" onClick={() => {
         void store.edit(id, current => current.blocks.some(block => block.attrs?.blockId === operations.blockId)
           ? [{ type: 'delete', blockId: operations.blockId }] : []);
         setOperations(undefined);
-      }}>削除</Button>
+      }}>{t('workspacePages.actions.delete')}</Button>
     </Popover>}
-    {links && <Popover anchor={links.anchor} role="dialog" label="リンクするデータベース" className="wp-actions"
+    {links && <Popover anchor={links.anchor} role="dialog" label={t('workspacePages.editor.linkDatabase')} className="wp-actions"
       close={() => setLinks(undefined)}>
       {LinkPicker ? <LinkPicker client={store.client} onSelect={linkDatabase} /> : <>
         {pages.filter(page => page.kind === 'database').map(page => <Button type="button" key={page.id}
           onClick={() => linkDatabase({ databaseId: page.id })}><Icon name="table" />{pageName(page)}</Button>)}
-        {!pages.some(page => page.kind === 'database') && <p>データベースはありません</p>}
+        {!pages.some(page => page.kind === 'database') && <p>{t('workspacePages.editor.noDatabases')}</p>}
       </>}
     </Popover>}
   </div>;

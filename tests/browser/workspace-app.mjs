@@ -17,7 +17,7 @@ const dataDir = path.join(work, 'data');
 const cwd = path.join(work, 'work');
 await fs.mkdir(dataDir);
 await fs.mkdir(cwd);
-await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
+await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
 
 const text = (value, type = 'paragraph', attrs = {}) => ({
   type, attrs: { blockId: id(), ...attrs }, content: value ? [{ type: 'text', text: value }] : [],
@@ -111,7 +111,7 @@ async function comparison(context, preview, page, name, viewport, theme) {
 let server, browser;
 try {
   const fixture = seed();
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
   const client = await open(server);
   let bot;
   try {
@@ -171,10 +171,21 @@ try {
       await shot('editor', 'editor-markdown');
       await diagram.scrollIntoViewIfNeeded();
       await shot('editor-diagram');
-      await page.locator('.wp-top').getByRole('button', { name: 'コメント', exact: true }).click();
+      const commentsButton = page.locator('.wp-top').getByRole('button', { name: 'コメント', exact: true });
+      await commentsButton.click();
       await page.getByText('公開日の表記を案内ページと揃えました。').first().waitFor();
+      const commentsPanel = page.getByRole('complementary', { name: 'すべてのコメント' });
+      const panelBounds = await commentsPanel.boundingBox();
+      if (width === 360) {
+        assert.deepEqual(panelBounds, await page.locator('.wp-editor').boundingBox());
+        assert.equal(await commentsButton.isVisible(), false);
+      } else {
+        assert.equal(panelBounds.width, 320);
+        assert.equal(await commentsButton.isVisible(), true);
+      }
       await shot('editor-comments');
       await page.getByRole('button', { name: 'コメントを閉じる' }).click();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'コメント');
       const gap = page.locator('.wp-block-gap').nth(1);
       await gap.hover();
       await gap.locator('button').click();
@@ -250,6 +261,18 @@ try {
       console.log('OK workspace frame, editor, shared Markdown, database views, row, settings', width, theme);
     } finally { await context.close(); }
   }
+
+  const preferences = await open({ port: server.port, token: server.token });
+  try { await preferences.cmd('setPref', { key: 'locale', value: 'en' }); }
+  finally { preferences.close(); }
+  const english = await browser.newPage({ locale: 'en-US' });
+  try {
+    await english.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages/${fixture.doc}`);
+    await english.locator('html[lang=en]').waitFor({ state: 'attached' });
+    await english.getByRole('textbox', { name: 'Page title', exact: true }).waitFor();
+    await english.getByRole('button', { name: 'Open ヘルプの更新', exact: true }).waitFor();
+    console.log('OK English uses the shared dictionaries for page and database controls');
+  } finally { await english.close(); }
 } catch (error) {
   throw new Error(server ? String(error.stack ?? error).replaceAll(server.token, '[test token]') : String(error));
 } finally {

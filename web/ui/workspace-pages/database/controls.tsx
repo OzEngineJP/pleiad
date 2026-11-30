@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { DatabaseButton } from '../../components/WorkspaceDatabaseControls';
 import { MORE_PATH } from '../../../icons.mjs';
@@ -47,7 +48,7 @@ export function Action({ icon, label, children, className = '', ...props }: Comp
   </DatabaseButton>;
 }
 
-export function EditorForm({ children, onSave, onBack, label = '適用', disabled = false }: {
+export function EditorForm({ children, onSave, onBack, label = t('workspacePages.actions.apply'), disabled = false }: {
   children: ReactNode;
   onSave: () => Promise<unknown>;
   onBack?: () => void;
@@ -74,9 +75,9 @@ export function EditorForm({ children, onSave, onBack, label = '適用', disable
       {children}
       {error && <p role="alert">{error}</p>}
       <div className="workspace-db-form-actions" data-confirm={!!onBack || undefined}>
-        {onBack && <DatabaseButton onClick={onBack}>戻る</DatabaseButton>}
+        {onBack && <DatabaseButton onClick={onBack}>{t('workspacePages.actions.back')}</DatabaseButton>}
         <DatabaseButton className="workspace-db-primary" type="submit" disabled={disabled || working}>
-          {working ? '処理中…' : label}
+          {working ? t('workspacePages.actions.processing') : label}
         </DatabaseButton>
       </div>
     </fieldset>

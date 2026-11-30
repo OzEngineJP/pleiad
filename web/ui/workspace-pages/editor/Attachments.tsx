@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { useEffect, useState } from 'react';
 import { Icon } from '../Icon';
 import { safeMediaUrl, type Block } from '../model';
@@ -28,9 +29,9 @@ export function Attachment({ image, attrs, client }: { image: boolean; attrs: Bl
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
   }, [client, id, image]);
   const url = id && attachment?.id === id ? attachment.url : safeMediaUrl(attrs?.url);
-  if (!url) return <p role="status">{id && attachment?.id !== id ? '添付を読み込み中…' : '添付を読み込めませんでした'}</p>;
+  if (!url) return <p role="status">{id && attachment?.id !== id ? t('workspacePages.editor.loadingAttachment') : t('workspacePages.editor.attachmentLoadFailed')}</p>;
   if (image) return <img className="wp-image" src={url} alt={attrs?.alt ?? attrs?.name ?? ''} />;
   return <a href={url} className="wp-page-link" download={attrs?.name ?? ''} target="_blank" rel="noreferrer">
-    <Icon name="upload" />{attrs?.name || 'ファイルを開く'}
+    <Icon name="upload" />{attrs?.name || t('workspacePages.editor.openFile')}
   </a>;
 }

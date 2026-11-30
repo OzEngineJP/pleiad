@@ -186,6 +186,8 @@
   .wp-block-gap{height:var(--sp-3)}
   .wp-comment-marker{inset-inline-start:100%;padding-inline:0}
   .wp-format{font-size:var(--fs-ui);gap:0}
+  .wp-comments-panel{inset:0;width:100%;background:var(--surface-paper)}
+  .wp-editor:has(>.wp-comments-panel)>:is(.wp-top,.wp-scroll){visibility:hidden}
 }
 @media (prefers-reduced-motion:reduce){
   .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-glyph,.wp-block-handle,.wp-insert{transition:none}

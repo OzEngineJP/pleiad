@@ -1,9 +1,10 @@
-export const viewNames = { table: '表', board: 'ボード', list: 'リスト', calendar: 'カレンダー' } as const;
+import { t } from '../../../i18n.mjs';
+export const viewNames = { table: t('workspacePages.views.table'), board: t('workspacePages.views.board'), list: t('workspacePages.views.list'), calendar: t('workspacePages.views.calendar') } as const;
 export type ViewKind = keyof typeof viewNames;
 export const propertyNames = {
-  text: 'テキスト', number: '数値', select: '選択', multi_select: '複数選択', date: '日付',
-  person: '担当者', boolean: 'チェック', url: 'URL', relation: '関係', rollup: '集計',
-  formula: '数式', created_time: '作成日時', updated_time: '更新日時',
+  text: t('workspacePages.properties.text'), number: t('workspacePages.properties.number'), select: t('workspacePages.properties.select'), multi_select: t('workspacePages.properties.multiSelect'), date: t('workspacePages.properties.date'),
+  person: t('workspacePages.properties.person'), boolean: t('workspacePages.properties.checkbox'), url: 'URL', relation: t('workspacePages.properties.relation'), rollup: t('workspacePages.properties.rollup'),
+  formula: t('workspacePages.properties.formula'), created_time: t('workspacePages.properties.createdTime'), updated_time: t('workspacePages.properties.updatedTime'),
 } as const;
 export type PropertyKind = keyof typeof propertyNames;
 export type Option = { id: string; label: string };
@@ -23,13 +24,13 @@ export type Property = { id: string; name: string } & (
   | { kind: 'rollup'; relationId: string; operation: RollupOperation; propertyId?: string }
   | { kind: 'formula'; formula: Formula; resultType?: string }
 );
-export const titleProperty: Property = { id: 'title', name: '名前', kind: 'text' };
+export const titleProperty: Property = { id: 'title', name: t('workspacePages.properties.nameField'), kind: 'text' };
 export const rollupNames: Record<RollupOperation, string> = {
-  count: '件数', sum: '合計', average: '平均', min: '最小', max: '最大',
+  count: t('workspacePages.properties.count'), sum: t('workspacePages.properties.sum'), average: t('workspacePages.properties.average'), min: t('workspacePages.properties.min'), max: t('workspacePages.properties.max'),
 };
 export const filterNames = {
-  eq: '等しい', ne: '等しくない', contains: '含む', lt: 'より小さい', lte: '以下',
-  gt: 'より大きい', gte: '以上', empty: '空欄', not_empty: '空欄でない',
+  eq: t('workspacePages.properties.eq'), ne: t('workspacePages.properties.ne'), contains: t('workspacePages.properties.contains'), lt: t('workspacePages.properties.lt'), lte: t('workspacePages.properties.lte'),
+  gt: t('workspacePages.properties.gt'), gte: t('workspacePages.properties.gte'), empty: t('workspacePages.properties.empty'), not_empty: t('workspacePages.properties.notEmpty'),
 } as const;
 export type FilterOperator = keyof typeof filterNames;
 export type Filter = { propertyId: string; op: FilterOperator; value?: Value };
@@ -65,8 +66,8 @@ export type BlockLocation = { pageId: string; blockId: string };
 export type Page = DatabaseName & { parentId: string | null; revision: number; kind: string; blocks: PageBlock[] };
 type PageBlock = { type: string; text?: string; attrs: Record<string, unknown>; content: PageBlock[] };
 
-export const untitled = '無題';
-export const databaseTitle = (name: string) => name.trim() || '無題のデータベース';
+export const untitled = t('workspacePages.actions.untitled');
+export const databaseTitle = (name: string) => name.trim() || t('workspacePages.database.untitled');
 export const rowTitle = (name: string) => name.trim() || untitled;
 export const fields = (database: Database, view?: View) => [
   view?.settings.titleName ? { ...titleProperty, name: view.settings.titleName } : titleProperty,
@@ -129,7 +130,7 @@ export function displayValue(property: Property, value: Value, titles: Record<st
   if (property.kind === 'relation') return (Array.isArray(value) ? value : []).flatMap(id =>
     Object.hasOwn(titles, id) ? [rowTitle(titles[id])] : []).join('、');
   if (typeof value === 'number') return numberFormat.format(value);
-  if (typeof value === 'boolean') return value ? 'はい' : 'いいえ';
+  if (typeof value === 'boolean') return value ? t('workspacePages.actions.yes') : t('workspacePages.actions.no');
   if (Array.isArray(value)) return value.join('、');
   if (typeof value !== 'object') return value;
   if ('date' in value) return compact ? value.date.slice(5).replace('-', '/') : value.date;
@@ -149,10 +150,10 @@ export function viewGroups(data: ViewData, property?: Property): Group[] {
 
 export function errorMessage(error: unknown) {
   if (error instanceof Error && 'code' in error) {
-    if (error.code === 'CONFLICT') return '別の変更が保存されました。最新の内容を確認してやり直してください。';
+    if (error.code === 'CONFLICT') return t('workspacePages.database.conflict');
     if (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN' || error.code === 'UNAUTHORIZED') {
-      return 'データベースを表示する権限がないか、既に削除されています。';
+      return t('workspacePages.database.unavailable');
     }
   }
-  return error instanceof Error ? error.message : '処理に失敗しました。';
+  return error instanceof Error ? error.message : t('workspacePages.actions.failed');
 }

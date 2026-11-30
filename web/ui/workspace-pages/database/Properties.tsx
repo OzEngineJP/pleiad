@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { useId, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
 import { Action, EditorForm, Icon } from './controls';
@@ -14,9 +15,9 @@ const icons: Partial<Record<PropertyKind, string>> = {
 export const propertyIcon = (property: Property) => icons[property.kind] ?? property.kind;
 
 const statusLabels = new Map([
-  ['未着手', { icon: '○', state: 'pending' }],
-  ['進行中', { icon: '◐', state: 'active' }],
-  ['完了', { icon: '✓', state: 'done' }],
+  [t('workspacePages.properties.notStarted'), { icon: '○', state: 'pending' }],
+  [t('workspacePages.properties.inProgress'), { icon: '◐', state: 'active' }],
+  [t('workspacePages.properties.done'), { icon: '✓', state: 'done' }],
 ]);
 
 export function SelectLabel({ label }: { label: string }) {
@@ -31,12 +32,12 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean; link?: boolean;
 }) {
   if (cell?.error) return <span className="workspace-db-error" title={cell.error.message}>
-    {property.kind === 'formula' ? '数式エラー' : '集計エラー'}<span className="workspace-db-visually-hidden"> {cell.error.message}</span>
+    {property.kind === 'formula' ? t('workspacePages.properties.formulaError') : t('workspacePages.properties.rollupError')}<span className="workspace-db-visually-hidden"> {cell.error.message}</span>
   </span>;
   const value = cell?.value ?? null;
   const text = displayValue(property, value, titles, compact);
   if (!text) return <span className="workspace-db-muted"><span aria-hidden="true">—</span>
-    <span className="workspace-db-visually-hidden">空欄</span>
+    <span className="workspace-db-visually-hidden">{t('workspacePages.properties.empty')}</span>
   </span>;
   if (property.kind === 'select') return <SelectLabel label={text} />;
   if (property.kind === 'multi_select') return <span className="workspace-db-pills">
@@ -60,10 +61,10 @@ function ChoiceList({ options, value, multiple, onChange, label }: {
   const [search, setSearch] = useState('');
   const visible = options.filter(option => option.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   return <div className="workspace-db-choice-list">
-    {options.length > 6 && <DatabaseInput type="search" aria-label={`${label}を検索`} value={search}
-      onChange={event => setSearch(event.currentTarget.value)} placeholder="検索" />}
+    {options.length > 6 && <DatabaseInput type="search" aria-label={t('workspacePages.properties.searchNamed', { name: label })} value={search}
+      onChange={event => setSearch(event.currentTarget.value)} placeholder={t('workspacePages.actions.search')} />}
     <div className="workspace-db-options" role="group" aria-label={label}>
-      {!multiple && <label><DatabaseInput type="radio" name={group} checked={!value.length} onChange={() => onChange([])} />未選択</label>}
+      {!multiple && <label><DatabaseInput type="radio" name={group} checked={!value.length} onChange={() => onChange([])} />{t('workspacePages.properties.noSelection')}</label>}
       {visible.map(option => <label key={option.id} title={option.label}>
         <DatabaseInput type={multiple ? 'checkbox' : 'radio'} name={group} checked={value.includes(option.id)}
           onChange={event => onChange(multiple
@@ -71,7 +72,7 @@ function ChoiceList({ options, value, multiple, onChange, label }: {
             : [option.id])} />
         {multiple ? option.label : <SelectLabel label={option.label} />}
       </label>)}
-      {!visible.length && <span className="workspace-db-muted">候補がありません</span>}
+      {!visible.length && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
     </div>
   </div>;
 }
@@ -83,23 +84,23 @@ function DateInput({ value, onChange, autoFocus }: { value: DateValue | null; on
   const date = value && 'date' in value ? value.date : '';
   return <>
     {withTime ? <>
-      <label>日時（ISO 8601）
+      <label>{t('workspacePages.properties.isoDateTime')}
         <DatabaseInput autoFocus={autoFocus} required placeholder="2026-12-02T09:00:00+09:00" value={instant}
           onChange={event => onChange({ instant: event.currentTarget.value, timeZone: zone })} />
       </label>
-      <label>タイムゾーン
+      <label>{t('workspacePages.properties.timeZone')}
         <DatabaseInput required placeholder="Asia/Tokyo" value={zone} onChange={event => {
           setZone(event.currentTarget.value);
           onChange({ instant, timeZone: event.currentTarget.value });
         }} />
       </label>
-    </> : <label>日付<DatabaseInput type="date" autoFocus={autoFocus} value={date}
+    </> : <label>{t('workspacePages.properties.date')}<DatabaseInput type="date" autoFocus={autoFocus} value={date}
       onChange={event => onChange(event.currentTarget.value ? { date: event.currentTarget.value } : null)} /></label>}
     <label className="workspace-db-check"><DatabaseInput type="checkbox" checked={withTime} onChange={event => {
       setWithTime(event.currentTarget.checked);
       const day = date || instant.slice(0, 10);
       onChange(day ? event.currentTarget.checked ? { instant: day + 'T00:00:00Z', timeZone: zone } : { date: day } : null);
-    }} />時刻を含める</label>
+    }} />{t('workspacePages.properties.includeTime')}</label>
   </>;
 }
 
@@ -109,9 +110,9 @@ function RelationInput({ client, property, value, onChange, single }: {
 }) {
   const { data, error, retry } = useDatabaseQuery<Page[]>(client, 'listPages',
     property.unavailable ? null : { parentId: property.databaseId, showInternal: true });
-  if (property.unavailable) return <p className="workspace-db-muted">関係先を表示できません</p>;
-  if (error) return <><p role="alert">{errorMessage(error)}</p><DatabaseButton onClick={retry}>再読み込み</DatabaseButton></>;
-  if (!data) return <p role="status">関係先を読み込み中…</p>;
+  if (property.unavailable) return <p className="workspace-db-muted">{t('workspacePages.properties.relationUnavailable')}</p>;
+  if (error) return <><p role="alert">{errorMessage(error)}</p><DatabaseButton onClick={retry}>{t('workspacePages.actions.reload')}</DatabaseButton></>;
+  if (!data) return <p role="status">{t('workspacePages.properties.relationLoading')}</p>;
   const options = data.filter(page => page.kind === 'row').map(page => ({ id: page.id, label: rowTitle(page.title) }));
   return <ChoiceList label={property.name} options={options} value={Array.isArray(value) ? value : value ? [String(value)] : []}
     multiple={!single && property.multiple} onChange={values => onChange(single ? values[0] ?? null : values)} />;
@@ -128,14 +129,14 @@ export function ValueInput({ client, property, value, onChange, contains = false
   if (property.kind === 'select' || property.kind === 'multi_select') {
     return <DatabaseSelect aria-label={property.name} autoFocus={autoFocus} value={typeof value === 'string' ? value : ''}
       onChange={event => onChange(event.currentTarget.value || null)}>
-      <option value="">未選択</option>
+      <option value="">{t('workspacePages.properties.noSelection')}</option>
       {property.options.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
     </DatabaseSelect>;
   }
   if (type === 'boolean') return <DatabaseSelect aria-label={property.name} autoFocus={autoFocus}
     value={value === null ? '' : String(value)} onChange={event => onChange(
       event.currentTarget.value === '' ? null : event.currentTarget.value === 'true')}>
-    <option value="">空欄</option><option value="true">はい</option><option value="false">いいえ</option>
+    <option value="">{t('workspacePages.properties.empty')}</option><option value="true">{t('workspacePages.actions.yes')}</option><option value="false">{t('workspacePages.actions.no')}</option>
   </DatabaseSelect>;
   if (type === 'date') return <DateInput value={value && typeof value === 'object' && !Array.isArray(value) ? value : null}
     onChange={onChange} autoFocus={autoFocus} />;
@@ -156,15 +157,15 @@ function SelectOptions({ options, setOptions }: { options: Option[]; setOptions:
     setLabel('');
   };
   return <>
-    {options.map((option, index) => <label key={option.id}>選択肢 {index + 1}
+    {options.map((option, index) => <label key={option.id}>{t('workspacePages.properties.options')} {index + 1}
       <DatabaseInput required value={option.label} onChange={event => setOptions(options.map(item =>
         item.id === option.id ? { ...item, label: event.currentTarget.value } : item))} />
     </label>)}
     <div className="workspace-db-inline">
-      <DatabaseInput aria-label="新しい選択肢" placeholder="選択肢を追加" value={label}
+      <DatabaseInput aria-label={t('workspacePages.properties.newOption')} placeholder={t('workspacePages.properties.addOption')} value={label}
         onChange={event => setLabel(event.currentTarget.value)}
         onKeyDown={event => { if (event.key === 'Enter' && label.trim()) { event.preventDefault(); add(); } }} />
-      <Action icon="plus" label="選択肢を追加" disabled={!label.trim()} onClick={add} />
+      <Action icon="plus" label={t('workspacePages.properties.addOption')} disabled={!label.trim()} onClick={add} />
     </div>
   </>;
 }
@@ -192,7 +193,7 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   const databases = useDatabaseQuery<DatabaseName[]>(client, 'listDatabases', kind === 'relation' ? {} : null);
   const numeric = targetDB.data?.properties.filter(item => valueType(item) === 'number') ?? [];
 
-  return <EditorForm label={property ? '保存' : '追加'} onSave={async () => {
+  return <EditorForm label={property ? t('workspacePages.actions.save') : t('workspacePages.actions.add')} onSave={async () => {
     const base = { id, name: name.trim() };
     if (kind === 'select' || kind === 'multi_select') return onSave({ ...base, kind, options }, size);
     if (kind === 'relation') return onSave({ ...base, kind, databaseId: target, multiple,
@@ -205,46 +206,46 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
     }
     return onSave({ ...base, kind }, size);
   }}>
-    <label>プロパティ名<DatabaseInput required autoFocus value={name} onChange={event => setName(event.currentTarget.value)} /></label>
-    {width !== undefined && <label>列幅（ピクセル）<DatabaseInput required type="number" min={48} max={1200}
+    <label>{t('workspacePages.properties.name')}<DatabaseInput required autoFocus value={name} onChange={event => setName(event.currentTarget.value)} /></label>
+    {width !== undefined && <label>{t('workspacePages.properties.columnWidth')}<DatabaseInput required type="number" min={48} max={1200}
       value={size ?? ''} onChange={event => setSize(event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} /></label>}
-    {!property && <label>種類<DatabaseSelect value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
+    {!property && <label>{t('workspacePages.properties.type')}<DatabaseSelect value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
       {Object.entries(propertyNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </DatabaseSelect></label>}
     {(kind === 'select' || kind === 'multi_select') && <SelectOptions options={options} setOptions={setOptions} />}
     {kind === 'relation' && <>
-      <label>関係先<DatabaseSelect required value={target} onChange={event => setTarget(event.currentTarget.value)}>
-        <option value="">データベースを選択</option>
-        {target && !databases.data?.some(item => item.id === target) && <option value={target}>現在の関係先</option>}
+      <label>{t('workspacePages.properties.relationTarget')}<DatabaseSelect required value={target} onChange={event => setTarget(event.currentTarget.value)}>
+        <option value="">{t('workspacePages.database.choose')}</option>
+        {target && !databases.data?.some(item => item.id === target) && <option value={target}>{t('workspacePages.properties.currentRelationTarget')}</option>}
         {databases.data?.map(item => <option key={item.id} value={item.id}>{databaseTitle(item.title)}</option>)}
       </DatabaseSelect></label>
       {databases.error != null && <p role="alert">{errorMessage(databases.error)}</p>}
       <label className="workspace-db-check"><DatabaseInput type="checkbox" checked={multiple}
-        onChange={event => setMultiple(event.currentTarget.checked)} />複数の行を選択</label>
+        onChange={event => setMultiple(event.currentTarget.checked)} />{t('workspacePages.properties.multiRow')}</label>
     </>}
     {kind === 'rollup' && <>
-      <label>関係プロパティ<DatabaseSelect required value={relationId} onChange={event => {
+      <label>{t('workspacePages.properties.relationField')}<DatabaseSelect required value={relationId} onChange={event => {
         setRelationId(event.currentTarget.value); setTargetProperty('');
       }}>
-        <option value="">関係を選択</option>
+        <option value="">{t('workspacePages.properties.chooseRelation')}</option>
         {relations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </DatabaseSelect></label>
-      <label>計算方法<DatabaseSelect value={operation} onChange={event => setOperation(event.currentTarget.value as RollupOperation)}>
+      <label>{t('workspacePages.properties.operation')}<DatabaseSelect value={operation} onChange={event => setOperation(event.currentTarget.value as RollupOperation)}>
         {Object.entries(rollupNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </DatabaseSelect></label>
-      {operation !== 'count' && <label>集計するプロパティ<DatabaseSelect required value={targetProperty}
+      {operation !== 'count' && <label>{t('workspacePages.properties.rollupField')}<DatabaseSelect required value={targetProperty}
         onChange={event => setTargetProperty(event.currentTarget.value)}>
-        <option value="">数値プロパティを選択</option>
-        {targetProperty && !numeric.some(item => item.id === targetProperty) && <option value={targetProperty}>現在のプロパティ</option>}
+        <option value="">{t('workspacePages.properties.chooseNumeric')}</option>
+        {targetProperty && !numeric.some(item => item.id === targetProperty) && <option value={targetProperty}>{t('workspacePages.properties.currentField')}</option>}
         {numeric.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </DatabaseSelect></label>}
       {targetDB.error != null && <p role="alert">{errorMessage(targetDB.error)}</p>}
     </>}
-    {kind === 'formula' && <label>数式<DatabaseTextarea required rows={3} value={source}
-      placeholder={'prop("金額") * 1.1'} onChange={event => setSource(event.currentTarget.value)} /></label>}
-    {onMove && <div className="workspace-db-inline" aria-label="列の位置">
+    {kind === 'formula' && <label>{t('workspacePages.properties.formula')}<DatabaseTextarea required rows={3} value={source}
+      placeholder={t('workspacePages.properties.formulaExample')} onChange={event => setSource(event.currentTarget.value)} /></label>}
+    {onMove && <div className="workspace-db-inline" aria-label={t('workspacePages.properties.columnPosition')}>
       {([-1, 1] as const).map(direction => <Action key={direction} icon={direction < 0 ? 'back' : 'forward'}
-        label={direction < 0 ? '列を左へ' : '列を右へ'} onClick={() => {
+        label={direction < 0 ? t('workspacePages.properties.moveLeft') : t('workspacePages.properties.moveRight')} onClick={() => {
           setMoveError(''); void onMove(direction).catch(error => setMoveError(errorMessage(error)));
         }} />)}
       {moveError && <span role="alert">{moveError}</span>}
@@ -264,7 +265,7 @@ export function CellEditor({ client, property, cell, titles, onSave }: {
     </> : <EditorForm onSave={() => onSave(value)}>
       <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus />
       {property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value) &&
-        <a href={value} target="_blank" rel="noreferrer">URL を開く</a>}
+        <a href={value} target="_blank" rel="noreferrer">{t('workspacePages.actions.openUrl')}</a>}
     </EditorForm>}
   </>;
 }

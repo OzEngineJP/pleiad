@@ -1,3 +1,4 @@
+import { t } from '../../i18n.mjs';
 import { createWorkspaceUiStore } from '../data/ui-store.mjs';
 import type { WorkspaceClient } from './workspace-client';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
@@ -53,7 +54,7 @@ export function createPagesStore(client: WorkspaceClient) {
         set({ pages: [...pages, ...[...creating.values()].map(item => item.page).filter(page => !loaded.has(page.id))],
           treeReady: true, treeError: undefined });
       } catch {
-        set({ treeReady: true, treeError: 'ページの一覧を読み込めませんでした' });
+        set({ treeReady: true, treeError: t('workspacePages.pages.listLoadFailed') });
       }
     });
   }
@@ -80,12 +81,12 @@ export function createPagesStore(client: WorkspaceClient) {
 
   function errorFor(error: unknown) {
     const code = (error as { code?: string })?.code;
-    if (code === 'CONFLICT') return 'ほかの変更と重なりました。読み込み直してから再試行してください';
-    if (code === 'QUOTA_EXCEEDED' || code === 'CAPACITY') return '上限を超えました。変更は送信待ちです';
+    if (code === 'CONFLICT') return t('workspacePages.pages.conflict');
+    if (code === 'QUOTA_EXCEEDED' || code === 'CAPACITY') return t('workspacePages.pages.quotaExceeded');
     if (['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'GENERATION', 'SCOPE'].includes(code ?? '')) {
-      return 'このページを開けません。アクセス権限を確認してください';
+      return t('workspacePages.pages.unavailable');
     }
-    return '変更を保存できませんでした';
+    return t('workspacePages.pages.saveFailed');
   }
 
   function clearError(id: string) {
@@ -238,7 +239,7 @@ export function createPagesStore(client: WorkspaceClient) {
         const page = database
           ? (await client.request<{ page: Page }>('createDatabase', {
             ...input, inline, blockAt: position, blockId: placeId,
-            views: [{ id: placeId, name: 'テーブル', kind: 'table' }],
+            views: [{ id: placeId, name: t('workspacePages.views.defaultTable'), kind: 'table' }],
           })).page
           : await client.request<Page>('createPage', input);
         receivePage(page);

@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import {
   useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
 } from 'react';
@@ -29,9 +30,9 @@ type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newRow'; beforeRowId?: string; cells?: Record<string, Value> }
 );
 const editorNames = {
-  newView: 'ビューを追加', filters: '絞り込み', sorts: '並べ替え', options: '表示プロパティとグループ',
-  menu: 'データベースの操作', import: '取り込み', export: '書き出し', name: 'データベース名',
-  property: 'プロパティの設定', cell: 'セルの内容', newRow: '新規行',
+  newView: t('workspacePages.views.add'), filters: t('workspacePages.views.filter'), sorts: t('workspacePages.views.sort'), options: t('workspacePages.views.visibility'),
+  menu: t('workspacePages.database.actions'), import: t('workspacePages.transfer.importTitle'), export: t('workspacePages.transfer.exportTitle'), name: t('workspacePages.database.name'),
+  property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'), newRow: t('workspacePages.database.newRow'),
 };
 const mobileQuery = '(max-width: 700px)';
 function subscribeMobile(listener: () => void) {
@@ -42,14 +43,14 @@ function subscribeMobile(listener: () => void) {
 const mobileSnapshot = () => matchMedia(mobileQuery).matches;
 
 function LoadState({ error, retry }: { error: unknown; retry: () => void }) {
-  return error == null ? <DelayedWait label="データベースを読み込み中">読み込み中…</DelayedWait> :
+  return error == null ? <DelayedWait label={t('workspacePages.database.loading')}>{t('workspacePages.actions.loading')}</DelayedWait> :
     <div className="workspace-db-state"><p role="alert">{errorMessage(error)}</p>
-      <DatabaseButton onClick={retry}>再読み込み</DatabaseButton></div>;
+      <DatabaseButton onClick={retry}>{t('workspacePages.actions.reload')}</DatabaseButton></div>;
 }
 
 export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onOpenDatabase, renderRowPage }: DatabaseBlockProps) {
   const resolved = useDatabaseQuery<ViewData | null>(client, 'resolveView', { pageId, blockId });
-  if (resolved.data === null) return <p className="workspace-db-muted" role="status">リンク先のビューを表示できません。</p>;
+  if (resolved.data === null) return <p className="workspace-db-muted" role="status">{t('workspacePages.views.linkUnavailable')}</p>;
   if (!resolved.data) return <LoadState error={resolved.error} retry={resolved.retry} />;
   const data = resolved.data;
   return <DatabaseSurface key={JSON.stringify([pageId, blockId, data.database.id, data.view.id])}
@@ -101,7 +102,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   const data = canReuse ? resolved : query.data;
   const database = data?.database ?? definition;
   const view = data?.view ?? database.views.find(item => item.id === active);
-  const name = page.data ? databaseTitle(page.data.title) : 'データベース';
+  const name = page.data ? databaseTitle(page.data.title) : t('workspacePages.database.title');
   const overlay = rowId && (mobile || expanded);
 
   function closeEditor(restoreFocus = true) {
@@ -186,14 +187,14 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       selectView(next.id);
       open.anchor.focus({ preventScroll: true });
     }} />;
-    if (open.kind === 'newRow') return <NameEditor value="" label="行の名前" placeholder="無題" button="追加" onSave={async title => {
+    if (open.kind === 'newRow') return <NameEditor value="" label={t('workspacePages.database.rowName')} placeholder={t('workspacePages.actions.untitled')} button={t('workspacePages.actions.add')} onSave={async title => {
       const result = await writeDatabase<ViewRow>(client, 'createRow', { databaseId: database.id, title,
         beforeRowId: open.beforeRowId, cells: open.cells }, { idempotent: true });
-      setNotice('行を追加しました。');
+      setNotice(t('workspacePages.database.rowAdded'));
       closeEditor();
       if (!open.beforeRowId) openRow(result.id, open.anchor);
     }} />;
-    if (open.kind === 'name' && page.data) return <NameEditor value={page.data.title} label="データベース名" button="保存" onSave={async title => {
+    if (open.kind === 'name' && page.data) return <NameEditor value={page.data.title} label={t('workspacePages.database.name')} button={t('workspacePages.actions.save')} onSave={async title => {
       await writeDatabase(client, 'updatePage', { id: page.data?.id, title, ifRevision: page.data?.revision });
       closeEditor();
     }} />;
@@ -208,18 +209,18 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
         }} />;
     }
     if (open.kind === 'menu') return <div className="workspace-db-menu">
-      {block && onOpenDatabase && <Action icon="expand" label="データベースを全面で開く" onClick={() => {
+      {block && onOpenDatabase && <Action icon="expand" label={t('workspacePages.database.openFull')} onClick={() => {
         closeEditor(false); onOpenDatabase({ databaseId: database.id, viewId: active });
-      }}>全面で開く</Action>}
-      {page.data && <Action icon="text" label="データベース名を変更" onClick={() => setEditor({ kind: 'name', anchor: open.anchor })}>
-        名前を変更
+      }}>{t('workspacePages.actions.openFull')}</Action>}
+      {page.data && <Action icon="text" label={t('workspacePages.database.rename')} onClick={() => setEditor({ kind: 'name', anchor: open.anchor })}>
+        {t('workspacePages.actions.rename')}
       </Action>}
-      <Action icon="plus" label="プロパティを追加" onClick={() => setEditor({ kind: 'property', anchor: open.anchor })}>
-        プロパティを追加
+      <Action icon="plus" label={t('workspacePages.properties.add')} onClick={() => setEditor({ kind: 'property', anchor: open.anchor })}>
+        {t('workspacePages.properties.add')}
       </Action>
       {data && <>
-        <Action icon="upload" label="取り込み" onClick={() => setEditor({ kind: 'import', anchor: open.anchor })}>取り込み</Action>
-        <Action icon="download" label="書き出し" onClick={() => setEditor({ kind: 'export', anchor: open.anchor })}>書き出し</Action>
+        <Action icon="upload" label={t('workspacePages.transfer.importTitle')} onClick={() => setEditor({ kind: 'import', anchor: open.anchor })}>{t('workspacePages.transfer.importTitle')}</Action>
+        <Action icon="download" label={t('workspacePages.transfer.exportTitle')} onClick={() => setEditor({ kind: 'export', anchor: open.anchor })}>{t('workspacePages.transfer.exportTitle')}</Action>
       </>}
     </div>;
     if (!data) return null;
@@ -236,7 +237,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
 
   return <section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
-      {listOpener}{onBack && <Action icon="back" label="前のページへ戻る" onClick={onBack} />}<strong>{name}</strong>
+      {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{name}</strong>
     </header>}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>
@@ -245,32 +246,32 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
             {!page.data ? <LoadState error={page.error} retry={page.retry} /> :
               display === 'full' ? <h1>{name}</h1> : <h2>{name}</h2>}
             {display === 'linked' && <span className="workspace-db-linked">
-              <Icon name="relation" /><span className="workspace-db-visually-hidden">リンクしたビュー</span>
+              <Icon name="relation" /><span className="workspace-db-visually-hidden">{t('workspacePages.views.linked')}</span>
             </span>}
-            {onOpenDatabase && block && <Action icon="expand" label="全面で開く"
+            {onOpenDatabase && block && <Action icon="expand" label={t('workspacePages.actions.openFull')}
               className="workspace-db-expand" onClick={() => onOpenDatabase({ databaseId: database.id, viewId: active })} />}
           </div>
           <div className="workspace-db-toolbar">
-            <div className="workspace-db-view-tabs" role="tablist" aria-label="ビュー">
+            <div className="workspace-db-view-tabs" role="tablist" aria-label={t('workspacePages.views.title')}>
               {database.views.map((item, index) => <Action key={item.id} id={`${id}-tab-${item.id}`} icon={item.kind}
                 label={item.name} role="tab" aria-controls={`${id}-view`} aria-selected={item.id === active}
                 tabIndex={item.id === active ? 0 : -1} ref={node => {
                   if (node) tabRefs.current.set(item.id, node); else tabRefs.current.delete(item.id);
                 }} onClick={() => selectView(item.id)} onKeyDown={event => keyOnTab(event, index)}>{item.name}</Action>)}
             </div>
-            <Action icon="plus" label="ビューを追加" aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
+            <Action icon="plus" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
               onClick={launchEditor('newView')} />
-            <div className="workspace-db-tools" role="group" aria-label="ビューの設定">
-              <Action icon="filter" label="絞り込み" disabled={!data} data-active={!!view?.settings.filters.length || undefined}
+            <div className="workspace-db-tools" role="group" aria-label={t('workspacePages.views.settings')}>
+              <Action icon="filter" label={t('workspacePages.views.filter')} disabled={!data} data-active={!!view?.settings.filters.length || undefined}
                 aria-haspopup="dialog" aria-expanded={editor?.kind === 'filters'} onClick={launchEditor('filters')} />
-              <Action icon="sort" label="並べ替え" disabled={!data} data-active={!!view?.settings.sorts.length || undefined}
+              <Action icon="sort" label={t('workspacePages.views.sort')} disabled={!data} data-active={!!view?.settings.sorts.length || undefined}
                 aria-haspopup="dialog" aria-expanded={editor?.kind === 'sorts'} onClick={launchEditor('sorts')} />
-              <Action icon="properties" label="表示プロパティとグループ" disabled={!data}
+              <Action icon="properties" label={t('workspacePages.views.visibility')} disabled={!data}
                 aria-haspopup="dialog" aria-expanded={editor?.kind === 'options'} onClick={launchEditor('options')} />
-              <Action icon="more" label="データベースの操作" aria-haspopup="dialog"
+              <Action icon="more" label={t('workspacePages.database.actions')} aria-haspopup="dialog"
                 aria-expanded={['menu', 'import', 'export', 'name'].includes(editor?.kind ?? '')} onClick={launchEditor('menu')} />
-              <Action ref={toolbarAdd} icon="plus" label="新規" className="workspace-db-primary" disabled={!view}
-                onClick={event => beginRow(event.currentTarget)}>新規</Action>
+              <Action ref={toolbarAdd} icon="plus" label={t('workspacePages.actions.new')} className="workspace-db-primary" disabled={!view}
+                onClick={event => beginRow(event.currentTarget)}>{t('workspacePages.actions.new')}</Action>
             </div>
           </div>
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
@@ -281,7 +282,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
               openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
               updateRow={async (target, patch) => {
                 setFailure('');
-                try { await updateRow(target, patch); setNotice('行を移動しました。'); }
+                try { await updateRow(target, patch); setNotice(t('workspacePages.database.rowMoved')); }
                 catch (error) { setFailure(errorMessage(error)); throw error; }
               }}
               resizeColumn={(propertyId, width) => {
@@ -290,7 +291,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
                   columnWidths: { ...data.view.settings.columnWidths, [propertyId]: width },
                 } }).catch(error => setFailure(errorMessage(error)));
               }} />
-              : query.data === null ? <p role="status">このビューを表示できません。</p>
+              : query.data === null ? <p role="status">{t('workspacePages.views.unavailable')}</p>
               : <LoadState error={query.error} retry={query.retry} />}
           </div>}
         </div>
@@ -328,21 +329,21 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
       }
     }} tabIndex={-1}>
     <header className="workspace-db-detail-bar">
-      {mobile && <Action icon="back" label="行を閉じる" ref={close} onClick={onClose} />}
+      {mobile && <Action icon="back" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
       <span>{mobile && row ? rowTitle(row.title) : name}</span>
-      {!mobile && <Action icon="close" label="行を閉じる" ref={close} onClick={onClose} />}
-      {!mobile && <Action icon="expand" label={expanded ? '右側に戻す' : '行を全面で開く'} onClick={onExpand} />}
+      {!mobile && <Action icon="close" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
+      {!mobile && <Action icon="expand" label={expanded ? t('workspacePages.database.moveRowToSide') : t('workspacePages.database.openRowFull')} onClick={onExpand} />}
     </header>
     <div className="workspace-db-detail-content">
-      <h2 id={titleId}>{row ? rowTitle(row.title) : '行の詳細'}</h2>
+      <h2 id={titleId}>{row ? rowTitle(row.title) : t('workspacePages.database.rowDetails')}</h2>
       {row ? <>
-        {editing ? <NameEditor value={row.title} label="行の名前" button="保存" onSave={async title => {
+        {editing ? <NameEditor value={row.title} label={t('workspacePages.database.rowName')} button={t('workspacePages.actions.save')} onSave={async title => {
           await updateTitle(row, title); setEditing(false); close.current?.focus({ preventScroll: true });
-        }} /> : <Action icon="text" label="行の名前を編集" onClick={() => setEditing(true)} />}
+        }} /> : <Action icon="text" label={t('workspacePages.database.editRowName')} onClick={() => setEditing(true)} />}
         {database.properties.length > 0 && <dl className="workspace-db-detail-fields">
           {database.properties.map(property => <div key={property.id}>
             <dt><Icon name={propertyIcon(property)} />{property.name}</dt>
-            <dd><DatabaseButton className="workspace-db-cell" aria-label={`${property.name}を開く`}
+            <dd><DatabaseButton className="workspace-db-cell" aria-label={t('workspacePages.actions.openNamed', { name: property.name })}
               onClick={event => onCell(row, property, event.currentTarget)}>
               <CellValue property={property} cell={row.values[property.id]} titles={row.relatedTitles} />
             </DatabaseButton></dd>

@@ -1,3 +1,4 @@
+import { t } from '../../i18n.mjs';
 import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button } from '../components/Controls';
@@ -31,8 +32,8 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
     return options.subscribeSync?.(id, state => store.setSyncState(id, state));
   }, [active, id, options, store]);
   if (!doc) return <>{listOpener && <header className="wp-top">{listOpener}</header>}{error
-    ? <div className="wp-empty" role="alert">{error} <Button type="button" onClick={() => store.retry(id)}>再試行</Button></div>
-    : <div className="wp-empty" role="status">ページを読み込み中…</div>}</>;
+    ? <div className="wp-empty" role="alert">{error} <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button></div>
+    : <div className="wp-empty" role="status">{t('workspacePages.pages.loading')}</div>}</>;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
     return <Database client={store.client} databaseId={id} viewId={routeBlock}
@@ -76,16 +77,16 @@ export function createPagesArea(options: PagesAreaOptions): {
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} row />;
     if (id) return <Document key={version + ':' + id} id={id} store={store} options={options}
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener} />;
-    return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? 'ページ'}</strong></header>}
+    return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <div className="wp-empty">
         <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
-          <Icon name="plus" />新規ページを追加
+          <Icon name="plus" />{t('workspacePages.pages.create')}
         </Button>
       </div></>;
   }
   return {
     id: 'pages',
-    get label() { return options.translate?.('app.frame.pages') ?? 'ページ'; },
+    get label() { return options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title'); },
     icon: <Icon name="page" />, List, Body, providesHeader: true,
   };
 }

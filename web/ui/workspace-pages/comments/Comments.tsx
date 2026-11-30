@@ -1,3 +1,4 @@
+import { t } from '../../../i18n.mjs';
 import { Button, TextArea } from '../../components/Controls';
 import { useState, type FormEvent } from 'react';
 import { Icon } from '../Icon';
@@ -16,7 +17,7 @@ export function CommentPopover({ target, comments, close, post, resolve }: {
   const [sending, setSending] = useState(false);
   const thread = comments.find(comment => comment.id === target.threadId);
   const messages = thread ? [thread, ...comments.filter(comment => comment.threadId === thread.id)] : [];
-  const title = thread ? 'コメントのスレッド' : 'コメントを追加';
+  const title = thread ? t('workspacePages.comments.thread') : t('workspacePages.comments.add');
   function send(event?: FormEvent) {
     event?.preventDefault();
     if (!body.trim() || sending) return;
@@ -28,22 +29,22 @@ export function CommentPopover({ target, comments, close, post, resolve }: {
     });
   }
   return <Popover anchor={target.anchor} role="dialog" label={title} className="wp-comment-pop" close={close}>
-    <div className="wp-pop-heading"><strong>{thread ? 'コメント' : title}</strong>
-      <Button type="button" className="wp-icon-button" aria-label="閉じる" onClick={close}><Icon name="close" /></Button>
+    <div className="wp-pop-heading"><strong>{thread ? t('workspacePages.comments.title') : title}</strong>
+      <Button type="button" className="wp-icon-button" aria-label={t('workspacePages.actions.close')} onClick={close}><Icon name="close" /></Button>
     </div>
     {target.quote && <blockquote>{target.quote}</blockquote>}
     {messages.map(message => <div className="wp-comment-message" key={message.id}>
       <strong>{message.author}</strong><p>{message.body}</p>
     </div>)}
-    {thread?.resolvedAt ? <Button autoFocus type="button" onClick={() => resolve(thread.id, false)}>再開</Button> :
+    {thread?.resolvedAt ? <Button autoFocus type="button" onClick={() => resolve(thread.id, false)}>{t('workspacePages.comments.reopen')}</Button> :
       <form onSubmit={send}>
-        <TextArea autoFocus spellCheck={false} rows={2} aria-label={thread ? '返信' : 'コメント'}
-          placeholder={thread ? '返信を書く' : 'コメントを書く'} value={body} onChange={event => setBody(event.target.value)}
+        <TextArea autoFocus spellCheck={false} rows={2} aria-label={thread ? t('workspacePages.comments.reply') : t('workspacePages.comments.title')}
+          placeholder={thread ? t('workspacePages.comments.writeReply') : t('workspacePages.comments.writeComment')} value={body} onChange={event => setBody(event.target.value)}
           onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') send(event); }} />
         <div className="wp-comment-actions">
-          {thread && <Button type="button" onClick={() => resolve(thread.id, true)}>解決</Button>}
+          {thread && <Button type="button" onClick={() => resolve(thread.id, true)}>{t('workspacePages.comments.resolve')}</Button>}
           <Button type="submit" className="wp-primary" disabled={sending || !body.trim()}>
-            <Icon name="send" />{sending ? '送信待ち' : thread ? '返信' : '投稿'}
+            <Icon name="send" />{sending ? t('workspacePages.actions.pending') : thread ? t('workspacePages.comments.reply') : t('workspacePages.comments.post')}
           </Button>
         </div>
       </form>}
@@ -54,17 +55,17 @@ export function CommentsPanel({ comments, close, open, add }: {
   comments: Comment[]; close: () => void; open: (id: string, anchor: HTMLElement) => void; add: (anchor: HTMLElement) => void;
 }) {
   const threads = comments.filter(comment => !comment.threadId);
-  return <aside aria-label="すべてのコメント" className="wp-comments-panel">
-    <div className="wp-pop-heading"><strong>コメント</strong>
-      <Button autoFocus type="button" className="wp-icon-button" aria-label="コメントを閉じる" onClick={close}><Icon name="close" /></Button>
+  return <aside aria-label={t('workspacePages.comments.all')} className="wp-comments-panel">
+    <div className="wp-pop-heading"><strong>{t('workspacePages.comments.title')}</strong>
+      <Button autoFocus type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.close')} onClick={close}><Icon name="close" /></Button>
     </div>
     <div className="wp-thread-list">
       {threads.length ? threads.map(thread => <Button type="button" key={thread.id}
         onClick={event => open(thread.id, event.currentTarget)}>
-        <Icon name="comment" /><span><strong>{thread.author}{thread.resolvedAt && ' · 解決済み'}</strong>
+        <Icon name="comment" /><span><strong>{thread.author}{thread.resolvedAt && t('workspacePages.comments.resolvedSuffix')}</strong>
           <small>{thread.body}</small></span>
-      </Button>) : <p>コメントはありません</p>}
-      <Button type="button" onClick={event => add(event.currentTarget)}><Icon name="plus" />ページにコメント</Button>
+      </Button>) : <p>{t('workspacePages.comments.empty')}</p>}
+      <Button type="button" onClick={event => add(event.currentTarget)}><Icon name="plus" />{t('workspacePages.comments.addToPage')}</Button>
     </div>
   </aside>;
 }
