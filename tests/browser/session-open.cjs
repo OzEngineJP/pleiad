@@ -180,7 +180,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await ready('Other conversation message');
   await page.locator(`.branch-tip[data-session="${forkedId}"][aria-pressed="true"]:not(:disabled)`).waitFor();
   await page.locator('#prompt').fill('Input works while lineage is held');
-  check(await page.locator('#prompt').inputValue() === 'Input works while lineage is held', 'the new branch is editable before lineage returns');
+  check(await page.locator('#prompt').textContent() === 'Input works while lineage is held', 'the new branch is editable before lineage returns');
   release('lineage');
   const parentTip = page.locator(`.branch-tip[data-session="${other}"][aria-pressed="false"]`).first();
   await parentTip.click();
