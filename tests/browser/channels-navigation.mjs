@@ -92,6 +92,14 @@ async function checkNavigation(rig) {
   const dmHash = '#pleiad/channels/channel/' + encodeURIComponent(bot.dmChannelId);
   await page.waitForURL(url => url.hash === dmHash);
   await page.locator('#chFeed').waitFor();
+  await invoke('channels.post', { channelId: bot.dmChannelId, text: 'fail' });
+  const retry = page.locator('#chFeed .post-retry');
+  await retry.waitFor();
+  await retry.click();
+  const failedPosts = page.locator('#chFeed .post-state.failed');
+  await failedPosts.nth(1).waitFor();
+  const readback = await invoke('channels.read', { channelId: bot.dmChannelId });
+  assert.equal(readback.posts.filter(post => post.author.kind === 'human' && post.text === 'fail').length, 2);
   await page.goBack();
   await page.waitForURL(url => url.hash === botHash);
   await page.locator('#botView').waitFor();
@@ -133,7 +141,7 @@ async function checkNavigation(rig) {
   await page.waitForFunction(name => document.querySelector('#rsName')?.value === name, routine.name);
   assert.equal(await page.evaluate(() => history.length), routineHistory);
   assert.deepEqual(rig.pageErrors, []);
-  console.log('notification, one history entry, back, forward, reload, bot editing, direct conversation and routine');
+  console.log('notification, one history entry, back, forward, reload, bot editing, direct conversation, retry and routine');
 }
 
 const rig = await startRig({ tag: 'channels-navigation' });
