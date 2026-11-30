@@ -600,6 +600,7 @@ export default async function (t) {
       };
       const context = vm.createContext({
         systemHistoryNode: () => undefined,
+        historyBodies: null,
         aiMsg: () => ({ querySelector: () => whoSpan, append() {} }),
         modelDisplayName,
         backendVocab: (backend, account) => { asked.push([backend, account]); return vocabs[account] ?? null; },

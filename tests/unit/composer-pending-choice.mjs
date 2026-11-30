@@ -59,7 +59,7 @@ const onBackend = ${onBackend[1]};`;
   };
   const elements = new Map();
   const context = vm.createContext({
-    state, composerAccount, bootHold: null, openingDraft: null,
+    state, composerAccount, createSessionSettings, createSessionListSync, nextSettingsFields, bootHold: null, openingDraft: null,
     titleSaves: createConversationTitleSaves({ changed: noop, write: async () => { throw new Error('unexpected title write'); } }),
     sessionStore: createSessionStore({ cmd: async () => ({}) }), openRecentOnList: null, document: { documentElement: { lang: 'ja' } },
     $: (id) => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '', classList: { toggle: noop } }); return elements.get(id); },

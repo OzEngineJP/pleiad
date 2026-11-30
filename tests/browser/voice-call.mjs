@@ -88,9 +88,9 @@ const replyFile = path.join(scratch, 'reply.json');
 fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
 
 // 聞き取り: 1 つ目の片・2 つ目の片（前の片と重なる）・全体。少し遅らせて、実際の往復のように。場面ごとに、返す字を順に並べる（足りなくなったら最後の字）
-const script = ['署名の鍵はどこで', 'どこで更新する', QUESTION];
-const sttTexts = [...script];
+const sttTexts = ['署名の鍵はどこで', QUESTION];
 let sttLast = QUESTION;
+const resetTranscript = () => { sttTexts.length = 0; sttLast = QUESTION; };
 let identifyBursts = false;
 let ttsStatus = 200;   // 読み上げの失敗の場面だけ 500 にする
 const api = await startFakeOpenRouter({
@@ -275,7 +275,7 @@ try {
 
   // ===== まとめ待ちを［取り消す］: 送らず、吹き出しも消える =====
   {
-    sttTexts.push(...script);
+    resetTranscript();
     const { page, context } = await newPage();
     await page.evaluate(() => document.getElementById('newSession').click());   // 新しい会話（前の場面の発言が履歴に出ているため）
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
@@ -350,7 +350,7 @@ try {
   {
     const ttsFrom = api.records.tts.length;
     fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ tool: 'Grep', input: { pattern: 'secret-pattern-xyz' }, result: 'x', ms: 16000 }, { text: '調べ終わりました。' }] }));
-    sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+    resetTranscript();
     await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ackPhrase: true, narration: true } } });
     const { page, context } = await newPage();
     await page.evaluate(() => document.getElementById('newSession').click());
@@ -381,7 +381,7 @@ try {
   // ===== 通話を終えたとき、まとめ待ちに残っていた言葉（ADR 0158）=====
   {
     // [切る] で終える: その会話へ送られ、声の行（配送の一行）に出る
-    sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+    resetTranscript();
     const { page, context } = await newPage();
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
@@ -401,7 +401,7 @@ try {
   }
   {
     // 会話を移って終える: 話していた会話へ送る（移った先の会話には出ない）
-    sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+    resetTranscript();
     const { page, context } = await newPage();
     await page.evaluate(() => document.getElementById('newSession').click());
     await page.waitForFunction(() => document.querySelectorAll('#thread .m.user').length === 0);
@@ -425,7 +425,7 @@ try {
   }
   // 以降の場面は最初の台本に戻す
   fs.writeFileSync(replyFile, JSON.stringify({ when: QUESTION, steps: [{ text: REPLY }] }));
-  sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+  resetTranscript();
 
   // ===== 失敗の知らせ（承認済み 2026-10-07。docs/design-system.md「通話モード」）=====
   browserFar = await launch(wavFar);
@@ -447,7 +447,7 @@ try {
     check((await page.locator('#thread .m.user:not(.vc-ghost .m)').evaluateAll((ns) => ns.filter((n) => !n.closest('.vc-ghost')).length)) === 0, '聞き取れなかった: 送られた発言の行は 1 つも無い');
     await shot(page, 'chat-listen-fail-1280-light');
     // 次の発話は聞き取れる（1 つの発話なので、どの問い合わせにも全文を返す）
-    sttTexts.length = 0; sttLast = QUESTION;
+    resetTranscript();
     await until(async () => (await page.locator('#thread .vc-live .lw').count()) > 0, 'bubble after fail', 30000);
     await until(async () => (await page.locator('#thread .vc-ghost').count()) === 0, 'ghost folded', 5000);
     check(true, '次に話し始めたら、行は畳まれて声の吹き出しに替わる');
@@ -497,7 +497,7 @@ try {
   }
   {
     // 読み上げられなかった: 返事の下の一行（入力欄の下ではない）。通話を終えたら消える
-    sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+    resetTranscript();
     ttsStatus = 500;
     const { page, context } = await newPage();
     await page.locator(CHAT_CALL).click();
@@ -538,7 +538,7 @@ try {
   }
   {
     // 終わった理由（つながりの切れ）: 通話を終えたあとも残り、別の会話へ移ると消える
-    sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+    resetTranscript();
     const { page, context } = await newPage();
     await page.addInitScript(() => { const W = window.WebSocket; window.__ws = []; window.WebSocket = function (...a) { const w = new W(...a); window.__ws.push(w); return w; }; window.WebSocket.prototype = W.prototype; Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); });
     await page.reload();
@@ -559,7 +559,7 @@ try {
     await sleep(400);
   }
   await browserFar.close().catch(() => {});
-  sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+  resetTranscript();
 
   // ===== 権限なし =====
   {
@@ -606,7 +606,7 @@ try {
   // ===== チャンネルのスレッド =====
   {
     await sleep(1500);   // 前の場面の聞き取りの返事が出尽くしてから、この場面の字を並べる
-    sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+    resetTranscript();
     const owl = (await admin.cmd('invoke', { op: 'bots.create', args: { name: 'Owl', icon: '🦉', backend: 'fake', persona: '調べ物が得意' } }));
     const ch = await admin.cmd('invoke', { op: 'channels.create', args: { name: 'release-ci', purpose: 'リリースの CI を見張る', members: [owl.id] } });
     const root = await admin.cmd('invoke', { op: 'channels.post', args: { channelId: ch.id, text: '@Owl echo:了解です' } });
@@ -652,7 +652,7 @@ try {
     await shot(page, 'thread-listen-fail-1280-dark');
     await call.click();
     await until(async () => (await page.locator('#chThread .vc-ghost').count()) === 0, 'thread ghost gone', 3000);
-    sttTexts.length = 0; sttTexts.push(...script); sttLast = QUESTION;
+    resetTranscript();
     await context.close();
   }
 
