@@ -250,7 +250,7 @@ function inline(src, depth = 0, noLink = false, fileHref = undefined) {
     } else if (g.label !== undefined) {
       out.push(link(g.img === "!", g.label, g.angleHref ?? g.href, g.title, depth, noLink, fileHref));
     } else if (g.auto !== undefined) {
-      out.push(link(false, g.auto, g.auto, undefined, depth, noLink));
+      out.push(link(false, g.auto, g.auto, undefined, depth, noLink, fileHref));
     } else if (g.url !== undefined) {
       // 地の文の URL。範囲は ASCII の字まで（web/url-detect.mjs）。末尾の句読点は外して、続きから読み直す
       const u = noLink ? null : bareUrl(g.url);
@@ -360,7 +360,8 @@ function link(isImg, label, href, title, depth, noLink = false, fileHref = undef
   if (u === null) return `<span class="md-link-blocked" title="${esc(t("timeline.link.blocked"))}">${inner}</span>`;
   const file = fileReference(raw);
   if (file && fileHref) return fileAnchor(file, inner, "", fileHref, tt);
-  if (file) return `<a class="md-link file-link" href="${esc(u)}" data-file-path="${esc(file.path)}"${file.line ? ` data-file-line="${file.line}"` : ''}${tt}>${inner}</a>`;  return `<a class="md-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"${tt}>${inner}</a>`;
+  if (file) return `<a class="md-link file-link" href="${esc(u)}" data-file-path="${esc(file.path)}"${file.line ? ` data-file-line="${file.line}"` : ''}${tt}>${inner}</a>`;
+  return `<a class="md-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer nofollow"${tt}>${inner}</a>`;
 }
 
 // -------------------------------------------------------------------- ブロック

@@ -419,7 +419,7 @@ export function setupGitPanel({ cmd, preview, session, jump, use, onState = () =
     if (presentation) {
       const target = view.querySelector('[data-diff-content]');
       presentation.diff(target, {
-        diff:data, failed:d.failed.has(d.index), mode, wrap, note, open:d.open, formatDiff:diffHTML,
+        diff:data, failed:d.failed.has(d.index), mode, wrap, note, open:d.open,
         onExpand(gap) { d.open.add(gap); paint({ keepScroll:true }); },
         onChanges(total) {
           d.nChanges = total;

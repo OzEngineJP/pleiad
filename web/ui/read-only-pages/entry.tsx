@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RootFactory } from '../side-tools/entry';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../../i18n.mjs';
 import { initializeEnv, page, query, reportPageState, text } from '../../pages/bridge.mjs';
 import { installPageDownloads } from '../../pages/media.mjs';
@@ -19,6 +18,7 @@ const watchesChanges = filePage || page === 'new' || page === 'git';
 const activity = ['pointerdown', 'keydown', 'scroll', 'input', 'selectstart', 'copy'];
 type Read = { revision: number; state: 'ready' | 'failed'; error?: unknown };
 type FileRead = { value: PageFile; revision: number };
+type RootFactory = (container: HTMLElement) => { render(element: ReactNode): void; unmount(): void };
 
 function FileSnapshot({ file, hidden, languageRevision, source, finish }: {
   file: FileRead; hidden: boolean; languageRevision: number; source: boolean; finish: (file: FileRead, error?: unknown) => void;
