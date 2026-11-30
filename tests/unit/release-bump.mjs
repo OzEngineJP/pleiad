@@ -26,9 +26,9 @@ export default async function (t) {
   {
     const a = parseArgs(['v0.12.0-beta.10', '--notes', 'n.json', '--trailer', 'A: 1', '--trailer', 'B: 2', '--push', '--offline', '--skip-checks', '--subject', 'S']);
     t.ok('引数: 版（先頭の v は外す）・--notes・--trailer（何回でも）・--push・--offline・--skip-checks・--subject', a.version === '0.12.0-beta.10' && a.notes === 'n.json' && a.trailers.join() === 'A: 1,B: 2' && a.push && a.offline && a.skipChecks && a.subject === 'S');
-    const p = parseArgs(['1.0.0']);
-    t.ok('既定は push しない・dry-run でない', p.version === '1.0.0' && !p.push && !p.dryRun && !p.offline && !p.skipChecks);
-    const bad = [[[], '版が無い'], [['abc'], '版の形'], [['1.0'], '版の形'], [['1.0.0-rc.1'], 'beta 以外'], [['1.0.0', '1.0.1'], '版が 2 つ'], [['1.0.0', '--wat'], '知らないオプション'], [['1.0.0', '--notes'], '値が無い'], [['1.0.0', '--notes', '--push'], '値が無い（次が別のオプション）'], [['1.0.0', '--push', '--dry-run'], '同時に使えない']];
+    const p = parseArgs(['1.0.0-beta.1']);
+    t.ok('既定は push しない・dry-run でない', p.version === '1.0.0-beta.1' && !p.stable && !p.push && !p.dryRun && !p.offline && !p.skipChecks);
+    const bad = [[[], '版が無い'], [['abc'], '版の形'], [['1.0'], '版の形'], [['1.0.0-rc.1'], 'beta 以外'], [['1.0.0', '1.0.1'], '版が 2 つ'], [['1.0.0', '--wat'], '知らないオプション'], [['1.0.0', '--notes'], '値が無い'], [['1.0.0', '--notes', '--push'], '値が無い（次が別のオプション）'], [['1.0.0-beta.1', '--push', '--dry-run'], '同時に使えない']];
     for (const [argv, why] of bad) t.ok(`不正な引数は UsageError: ${argv.join(' ')}（${why}）`, throws(() => parseArgs(argv)) instanceof UsageError);
   }
 
@@ -108,7 +108,7 @@ export default async function (t) {
       check('作業ツリーが clean でない', bump(['0.1.0-beta.3', '--offline', '--dry-run']), 'clean でない');
       git(work, 'checkout', '--', 'other.txt');
       check('版が今までの最新と同じか古い', bump(['0.1.0-beta.2', '--offline', '--dry-run']), '新しくない');
-      check('最新より古い版（0.0.9）', bump(['0.0.9', '--offline', '--dry-run']), '新しくない');
+      check('最新より古い版（0.0.9）', bump(['0.0.9', '--stable', '--offline', '--dry-run']), '新しくない');
       git(work, 'tag', 'v0.1.0-beta.3');
       check('タグがローカルにもう有る', bump(['0.1.0-beta.3', '--offline', '--dry-run']), 'ローカルにもう有る');
       git(work, 'tag', '-d', 'v0.1.0-beta.3');
@@ -130,6 +130,20 @@ export default async function (t) {
       t.ok('（準備）origin のタグを消せた', tagsGone.code === 0, tagsGone.out);
       git(work, 'pull', '-q', '--ff-only', 'origin', 'main');
       sh('git', ['tag', '-d', 'v0.1.0-beta.3'], work);   // pull が、消す前に origin にあったタグを取ってくることがある
+    }
+
+    // 正式版を明示する引数は、版や原稿を書き換える前に検査する。
+    {
+      const head = git(work, 'rev-parse', 'HEAD');
+      for (const [args, message] of [
+        [['0.2.0'], '指示が無ければ先行版 0.2.0-beta.1 で出す。正式版にするなら --stable を付ける'],
+        [['0.2.0-beta.1', '--stable'], '先行版には --stable を付けない'],
+      ]) {
+        const rejected = bump(args);
+        t.ok(`引数: ${args.join(' ')} は案内を出して何も書かずに止まる`,
+          rejected.code === 2 && rejected.out.includes(message) && untouched()
+          && git(work, 'rev-parse', 'HEAD') === head && !git(work, 'tag', '--list', 'v0.2.0*'), rejected.out);
+      }
     }
 
     // dry-run は何も書かない
@@ -171,6 +185,17 @@ export default async function (t) {
       fs.writeFileSync(path.join(work, 'releases', '0.1.0-beta.5.json'), notes('0.1.0-beta.5', { title: '0.1.0-beta.4 の見出し', sections: [{ title: '変わったこと', items: ['0.1.0-beta.4 で変わったこと'] }] }));
       const r = bump(['0.1.0-beta.5', '--skip-checks', '--offline']);
       t.ok('前の版と同じ原稿は検査で落ち、版と生成物を元に戻す（commit もタグも作らない。手で書いた原稿は残す）', r.code === 1 && r.out.includes('元に戻した') && git(work, 'rev-parse', 'HEAD') === headBefore && sh('git', ['rev-parse', '-q', '--verify', 'refs/tags/v0.1.0-beta.5'], work).code !== 0 && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG('0.1.0-beta.4') && untouched(['?? releases/0.1.0-beta.5.json']), `${r.code} ${r.out}`);
+      fs.rmSync(path.join(work, 'releases', '0.1.0-beta.5.json'));
+    }
+
+    // 人が正式版を明示すれば、同じ番号の先行版タグが無くても版上げできる。
+    {
+      const version = '0.2.0';
+      fs.writeFileSync(path.join(work, 'releases', `${version}.json`), notes(version));
+      const r = bump([version, '--stable', '--offline', '--skip-checks']);
+      t.ok('--stable 付きの正式版は版を更新し、正式版のタグを作る',
+        r.code === 0 && untouched() && fs.readFileSync(path.join(work, 'package.json'), 'utf8') === PKG(version)
+        && git(work, 'rev-parse', 'refs/tags/v0.2.0^{commit}') === git(work, 'rev-parse', 'HEAD'), r.out);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
