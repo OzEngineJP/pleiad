@@ -5,6 +5,9 @@ import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
 import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
 import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { GitChangeBox } from '../../web/ui/side-tools/GitChangeBox';
+import { GitCommitGraph } from '../../web/ui/side-tools/GitCommitGraph';
+import { layoutGraph, WT_KEY } from '../../web/git-graph.mjs';
+import { refModel } from '../../web/git-panel.mjs';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
 import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
@@ -29,6 +32,20 @@ test('Git change rows keep paths and commit metadata as text and preserve the ro
   expect(row.textContent).toContain(text);
   expect(row.getAttribute('aria-level')).toBe('2');
   expect(row.getAttribute('data-key')).toBe('group:0');
+});
+
+test('Git commit graph draws the working tree and displays ref names as text', () => {
+  const hostile = '\"><img src=x>';
+  const layout = layoutGraph([{ hash: 'head', parents: [] }], { withWorktree: true, headHash: 'head' });
+  const { container } = render(<GitCommitGraph layout={layout} opened={WT_KEY} clean={false} failed={false} loading={false} loadMore={null}
+    rows={[{ key: WT_KEY, subject: 'Working tree', label: 'One change', count: 1 },
+      { key: 'head', subject: hostile, label: hostile, head: true, refs: [refModel({ kind: 'head', name: hostile })] }]}
+    translate={key => key} />);
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('.headc .rn')?.textContent).toBe(hostile);
+  expect(container.querySelector('.wt .e')?.getAttribute('stroke-dasharray')).toBe('3 3');
+  expect(screen.getByRole('button', { name: 'One change' }).getAttribute('aria-expanded')).toBe('true');
+  expect(container.querySelector('#ins-1')?.hasAttribute('inert')).toBe(true);
 });
 
 test('the context budget measures the user instructions and the details show the Pleiad portion', () => {

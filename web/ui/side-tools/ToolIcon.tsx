@@ -9,6 +9,8 @@ const paths = {
   archive: ['M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4'],
   undo: ['M9 14L4 9l5-5', 'M4 9h10a6 6 0 0 1 0 12h-3'],
   branch: ['M6.75 7.8v8.4M17.25 10.5c0 3.3-2.4 4.35-5.4 4.8-2.85.45-5.1 1.05-5.1 2.1'],
+  tag: ['M3.5 11.6V4.5a1 1 0 0 1 1-1h7.1l9 9-8.1 8.1z'],
+  cloud: ['M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 9.6 4.5 4.5 0 0 0 7 18.5z'],
   chevron: ['M9 5l7 7-7 7'],
   diff: ['M8 4v7M4.5 7.5h7M12.5 18h7', 'M19 5 5 19'],
   chat: ['M4.5 5.5h15v10.5H10l-5.5 4z', 'M12 8.2v5M9.5 10.7h5'],
@@ -21,6 +23,7 @@ const paths = {
 export function ToolIcon({ name }: { name: keyof typeof paths }) {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
     {name === 'branch' && <><circle cx="6.75" cy="5.4" r="2.4" /><circle cx="6.75" cy="18.6" r="2.4" /><circle cx="17.25" cy="8.1" r="2.4" /></>}
+    {name === 'tag' && <circle cx="8" cy="8" r="1.4" />}
     {name === 'list' && [6.5, 12, 17.5].map(y => <circle key={y} cx="4.8" cy={y} r=".9" />)}
     {paths[name].map(path => <path key={path} d={path} strokeWidth={name === 'gap' || name === 'more' ? 2.6 : undefined} />)}
   </svg>;

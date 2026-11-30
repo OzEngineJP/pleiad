@@ -1,6 +1,6 @@
 // git パネルの HTML とファイル行のデータ: 悪意のある名前（パス・ブランチ・題・作者）で
 // 属性や要素を差し込めないこと、行の識別子（data-key）にパスを入れないこと。
-import { esc, fileRowModel, refHTML } from '../../web/git-panel.mjs';
+import { esc, fileRowModel, refModel } from '../../web/git-panel.mjs';
 import { diffHTML } from '../../web/git-diff.mjs';
 
 export const name = 'git-panel-html';
@@ -30,7 +30,10 @@ function safe(html) {
 export default async function (t) {
   t.ok('esc: 5 つの記号を置き換える', esc('<>&"\'') === '&lt;&gt;&amp;&quot;&#39;');
   for (const evil of EVIL) {
-    for (const kind of ['head', 'branch', 'tag', 'remote']) t.ok(`ref の札（${kind}）: ${JSON.stringify(evil).slice(0, 24)}…`, safe(refHTML({ kind, name: evil, pleiad: true })));
+    for (const kind of ['head', 'branch', 'tag', 'remote']) {
+      const ref = refModel({ kind, name: evil, pleiad: true });
+      t.ok(`ref の札（${kind}）: ${JSON.stringify(evil).slice(0, 24)}…`, ref.name === evil && ref.title.includes(evil) && ['branch', 'tag', 'cloud'].includes(ref.icon));
+    }
     const diff = diffHTML({ hunks: [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, section: evil, lines: [{ t: '-', s: evil }, { t: '+', s: `x${evil}` }] }], after: [evil, 'b', 'c', 'd', 'e', 'f', 'g'] }, { mode: 'inline' });
     t.ok(`差分: ${JSON.stringify(evil).slice(0, 24)}…`, safe(diff.html), diff.html.slice(0, 300));
     const side = diffHTML({ hunks: [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, lines: [{ t: '-', s: evil }, { t: '+', s: evil }] }] }, { mode: 'side' });
@@ -39,5 +42,6 @@ export default async function (t) {
   // 識別子にパスを入れない・状態と数は決まった形にそろえる
   const row = fileRowModel({ path: 'p"q', state: '"><x', add: '<b>', del: NaN }, 'w3:u:2');
   t.ok('行の識別子はパスを含めない・状態は M にそろう・数は 0', row.key === 'w3:u:2' && row.state === 'M' && row.added === 0 && row.removed === 0, row);
-  t.ok('ref の札: 名前は rn で包まれ、title に種類と名前', refHTML({ kind: 'tag', name: 'v1' }).includes('<span class="rn">v1</span>') && refHTML({ kind: 'tag', name: 'v1' }).includes('title="'));
+  const tag = refModel({ kind: 'tag', name: 'v1' });
+  t.ok('ref の札: 名前と、種類を含むツールチップを渡す', tag.name === 'v1' && tag.title.endsWith(': v1'));
 }

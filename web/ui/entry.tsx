@@ -12,6 +12,7 @@ import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
 import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
+import { GitCommitGraph, type GitCommitGraphProps } from './side-tools/GitCommitGraph';
 import { GitChangeBox, type GitChangeBoxProps } from './side-tools/GitChangeBox';
 import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightbox';
 import { WorktreeList, type WorktreeListProps } from './side-tools/WorktreeList';
@@ -75,6 +76,8 @@ export const mountGitDiffContent = (container: HTMLElement, props: Parameters<ty
 
 export const mountGitDiffView = (container: HTMLElement, props: GitDiffViewProps) =>
   mountContent(container, GitDiffView, props, true);
+export const mountGitCommitGraph = (container: HTMLElement, props: GitCommitGraphProps) =>
+  mountContent(container, GitCommitGraph, props, true);
 export const mountGitChangeBox = (container: HTMLElement, props: GitChangeBoxProps) =>
   mountContent(container, GitChangeBox, props, true);
 

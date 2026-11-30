@@ -6,12 +6,12 @@
 // 右パネルの枠は web/file-preview.mjs の openPanel（頭の再読み込み・広げる・閉じる、道具の列にタブ）。ここは中身だけを作る。
 // 文字列に埋めるモデル・利用者由来の値は esc を通す。
 import { t, fmt } from './i18n.mjs';
-import { branchIcon, chevRightIcon } from './icons.mjs';
-import { refreshIcon, tagIcon, cloudIcon, graphTabIcon, worktreeTabIcon } from './git-icons.mjs';
+import { branchIcon } from './icons.mjs';
+import { refreshIcon, graphTabIcon, worktreeTabIcon } from './git-icons.mjs';
 import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
 import { createPrsRow } from './git-prs.mjs';
-import { layoutGraph, rangeNodes, rowSvg, lanesBelow, WT_KEY } from './git-graph.mjs';
+import { layoutGraph, rangeNodes, WT_KEY } from './git-graph.mjs';
 
 const KEY = 'git';
 const WIDE_PX = 740;      // 左右の差分を選べる幅
@@ -36,13 +36,14 @@ const savePrefs = () => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(p
 // i18n-dynamic: git.state
 const stateName = (s) => t(`git.state${s}`);
 
-/** ref の札（ブランチ・タグ・リモート）。名前は span で包み、狭いと名前だけが省略される */
-export function refHTML(r) {
-  const name = (icon, label, title) => `<span class="ref${r.kind === 'head' ? ' head' : ''}" title="${esc(title)}">${icon}<span class="rn">${esc(label)}</span></span>`;
-  if (r.kind === 'head') return name(branchIcon, r.name ?? 'HEAD', `${t('git.refHead')}: ${r.name ?? 'HEAD'}`);
-  if (r.kind === 'tag') return name(tagIcon, r.name, `${t('git.refTag')}: ${r.name}`);
-  if (r.kind === 'remote') return name(cloudIcon, r.name, `${t('git.refRemote')}: ${r.name}`);
-  return name(branchIcon, r.name, r.pleiad ? `${t('git.refWorktree')}: ${r.name}` : r.name);
+/** ref の札（ブランチ・タグ・リモート）に表示する値 */
+export function refModel(r) {
+  /** @param {'branch'|'tag'|'cloud'} icon */
+  const name = (icon, label, title) => ({ head: r.kind === 'head', name: label, title, icon });
+  if (r.kind === 'head') return name('branch', r.name ?? 'HEAD', `${t('git.refHead')}: ${r.name ?? 'HEAD'}`);
+  if (r.kind === 'tag') return name('tag', r.name, `${t('git.refTag')}: ${r.name}`);
+  if (r.kind === 'remote') return name('cloud', r.name, `${t('git.refRemote')}: ${r.name}`);
+  return name('branch', r.name, r.pleiad ? `${t('git.refWorktree')}: ${r.name}` : r.name);
 }
 
 /** ファイルの行。key は DOM の data-key に入る行の識別子（パスを入れない。呼び出し側が添字などで作る） */
@@ -123,7 +124,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const data = st.commitData[sel.hash];
     if (!data) return { title: sel.hash.slice(0, 7), groups: [], total: { files: 0, add: 0, del: 0 }, loading: true };
     const c = data.commit;
-    return { title: `<code>${esc(c.short)}</code> ${esc(c.subject)}`, html: true, commit: c, failed: data.failed === true, groups: [{ id: `c${c.short}`, title: null, files: tag(data.files, { commit: c.hash }) }], total: data.total };
+    return { commit: c, failed: data.failed === true, groups: [{ id: `c${c.short}`, title: null, files: tag(data.files, { commit: c.hash }) }], total: data.total };
   }
   const listModel = () => modelFor(st.sel);
 
@@ -167,42 +168,26 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     layout = layoutGraph(commits, { withWorktree: dirty, headHash: st.hist?.head ?? null });
   }
 
-  /** 行のすぐ下に開く箱。縦の線を左に引き継ぎ、中身は開いている間だけ作る（閉じると .fold.shut で畳む） */
-  function boxShell(r, key, name) {
-    const lines = lanesBelow(layout, r).map((l) => `<line class="e${l.lane === 0 ? ' l0' : ''}" data-e="${l.edge}" x1="${l.x}" x2="${l.x}" y1="0" y2="100%"${l.dash ? ' stroke-dasharray="3 3"' : ''}/>`).join('');
-    return `<div class="fold${st.open === key ? '' : ' shut'}" id="ins-${r}" role="group" aria-label="${esc(t('git.boxLabel', { name }))}"><div><div class="ins"><div class="ins-l" aria-hidden="true"><svg class="g">${lines}</svg></div><div class="ins-b"></div></div></div></div>`;
-  }
-  const chevHTML = `<span class="chev">${chevRightIcon}</span>`;
-
-  function rowHTML(r) {
-    const row = layout.rows[r];
-    if (row.wt) {
-      const n = st.changes.uncommitted?.total?.files ?? 0;
-      const label = t('git.wtRowLabel', { count: n });
-      return `<button type="button" class="cg-row wt" data-r="${r}" data-k="${WT_KEY}" aria-expanded="${st.open === WT_KEY}" aria-controls="ins-${r}" aria-label="${esc(label)}">${rowSvg(layout, r)}<span class="cg-t"><span class="subj">${esc(t('git.wtRow'))}</span><span class="cnt">${n}</span></span><span class="cg-tm"></span>${chevHTML}</button>${boxShell(r, WT_KEY, t('git.wtRow'))}`;
-    }
-    const c = commits[r - (layout.rows[0].wt ? 1 : 0)];
-    const tip = `${c.short} · ${c.author} · ${new Date(c.at).toLocaleString()}`;
-    return `<button type="button" class="cg-row${row.head ? ' headc' : ''}" data-r="${r}" data-k="${esc(c.hash)}" aria-expanded="${st.open === c.hash}" aria-controls="ins-${r}" title="${esc(tip)}" aria-label="${esc(`${c.subject} · ${c.refs.map((x) => x.name).filter(Boolean).join(' ')} · ${fmt.relative(c.at)} · ${c.short}`)}">${rowSvg(layout, r)}<span class="cg-t">${c.refs.map(refHTML).join('')}<span class="subj">${esc(c.subject)}</span></span><span class="cg-tm">${esc(fmt.relative(c.at))}</span>${chevHTML}</button>${boxShell(r, c.hash, c.subject)}`;
-  }
-
-  // ---------------------------------------------------------------- 読み込み中の骨組み（既存の .history-line。履歴・作業場所・範囲の一覧は、頭と変更の一覧より後に届く）
-  const skLine = (w, h) => `<span class="history-line" style="width:${w}${h ? `;height:${h}` : ''}"></span>`;
-  const HIST_SK_WIDTHS = ['58%', '44%', '62%', '38%', '52%', '46%'];
-  /** 履歴が届くまでの行（グラフの行と同じ高さ・同じ線。押せない） */
-  function histSkeletonHTML() {
-    const rows = HIST_SK_WIDTHS.map((w, i) => `<div class="cg-row sk" aria-hidden="true"><svg class="g" viewBox="0 0 44 30" aria-hidden="true"><path class="e l0" d="M10 ${i === 0 ? '15' : '0'}V30"/><circle class="n l0" cx="10" cy="15" r="4.3"/></svg><span class="cg-t">${skLine(w)}</span><span class="cg-tm">${skLine('34px')}</span><span></span></div>`).join('');
-    return `<div class="hist-sk">${rows}</div>`;
-  }
-  /** 作業場所の一覧が届くまでの行（件数が分かる前は WT_SKELETON_ROWS 行） */
-
-  function graphHTML() {
-    const filling = st.histLoading && !st.hist;
-    let h = `<div class="cg" role="list" aria-label="${esc(t('git.graph'))}"${filling ? ' aria-busy="true"' : ''}>`;
-    for (let r = 0; r < layout.rows.length; r++) h += `<div role="listitem">${rowHTML(r)}</div>`;
-    if (st.hist?.next != null) h += `<div class="cg-more-row"><button class="btn btn-quiet" type="button" data-more>${esc(t('git.loadMore', { count: HISTORY_PAGE }))}</button></div>`;
-    if (filling) h += histSkeletonHTML();
-    return `${h}</div>`;
+  function graphProps() {
+    const waiting = st.loading && !st.base;
+    const failed = !waiting && (st.failed || !st.base);
+    if (waiting || failed) return { layout: null, rows: [], failed, loading: waiting, translate: t };
+    buildLayout();
+    const offset = layout.rows[0]?.wt ? 1 : 0;
+    const rows = layout.rows.map((row, index) => {
+      if (row.wt) {
+        const count = st.changes.uncommitted?.total?.files ?? 0;
+        return { key: WT_KEY, subject: t('git.wtRow'), count, label: t('git.wtRowLabel', { count }) };
+      }
+      const c = commits[index - offset];
+      const when = fmt.relative(c.at);
+      return { key: c.hash, head: row.head, subject: c.subject, when, refs: c.refs.map(refModel),
+        title: `${c.short} · ${c.author} · ${new Date(c.at).toLocaleString()}`,
+        label: `${c.subject} · ${c.refs.map(ref => ref.name).filter(Boolean).join(' ')} · ${when} · ${c.short}` };
+    });
+    const clean = st.changes.uncommitted && !st.changes.uncommitted.failed && !offset;
+    return { layout, rows, opened: st.open, clean, failed, loading: st.histLoading && !st.hist,
+      loadMore: st.hist?.next != null ? t('git.loadMore', { count: HISTORY_PAGE }) : null, translate: t };
   }
 
 
@@ -270,15 +255,19 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   function disposeChangeBoxes() {
     for (const node of changeBoxes.keys()) disposeChangeBox(node);
   }
-  /** コミットしていない変更が無いときの 1 行（「未コミットの変更」の行が出る場所の代わり） */
-  const cleanHTML = () => (st.changes.uncommitted && !st.changes.uncommitted.failed && !layout.rows[0]?.wt ? `<div class="git-empty" data-clean>${esc(t('git.emptyUncommitted'))}</div>` : '');
-
+  let mountGraph, graphContent, graphEntry;
   function renderChanges() {
-    if (st.loading && !st.base) return frag(`<div class="gp-view cgv" aria-busy="true"><div class="cg" role="list" aria-label="${esc(t('git.graph'))}" aria-busy="true">${histSkeletonHTML()}</div></div>`);
-    if (st.failed || !st.base) return frag(`<div class="gp-view"><div class="git-empty">${esc(t('git.failed'))}</div></div>`);
-    buildLayout();
-    const view = frag(`<div class="gp-view cgv">${cleanHTML()}${graphHTML()}</div>`);
-    queueMicrotask(() => applySelection());
+    const view = document.createElement('div');
+    const props = graphProps();
+    view.className = props.failed ? 'gp-view' : 'gp-view cgv';
+    if (!st.base && props.loading) view.setAttribute('aria-busy', 'true');
+    if (mountGraph) graphContent = mountGraph(view, props);
+    else if (!graphEntry) {
+      graphEntry = import('./generated/react.mjs').then(module => {
+        mountGraph = module.mountGitCommitGraph;
+        if (st.tab === 'changes' && !st.diff) paint({ keepScroll: true });
+      });
+    }
     return view;
   }
 
@@ -568,6 +557,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   let diffContent;
   function disposeContent() {
     disposeChangeBoxes();
+    graphContent?.dispose(); graphContent = null;
     diffContent?.dispose(); diffContent = null;
     worktreeList?.dispose(); worktreeList = null;
   }
@@ -579,6 +569,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const view = st.diff ? renderDiff() : st.tab === 'worktrees' ? renderWorktrees() : renderChanges();
     if (!reduced() && !keepScroll) view.classList.add('enter');
     root.replaceChildren(view);
+    if (graphContent) applySelection();
     refillBox();
     if (st.note) root.append(frag(`<div class="gp-toast on" role="status">${esc(st.note)}</div>`));
     if (keepScroll && scrollEl) scrollEl.scrollTop = top;
@@ -612,10 +603,10 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const scrollEl = root.parentElement, top = scrollEl?.scrollTop ?? 0;
     const had = new Set([...cg.querySelectorAll('.cg-row:not(.sk)')].map((x) => x.dataset.k));
     const active = document.activeElement?.closest?.('.cg-row')?.dataset.k;
-    buildLayout();
-    const next = frag(graphHTML());
     disposeChangeBoxes();
-    cg.replaceWith(next);
+    graphContent?.dispose(); graphContent = null;
+    const next = renderChanges();
+    root.querySelector('.gp-view')?.replaceWith(next);
     refillBox();
     for (const row of next.querySelectorAll('.cg-row')) if (!had.has(row.dataset.k)) appear(row.parentElement);
     applySelection();
