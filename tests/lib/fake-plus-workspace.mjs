@@ -40,6 +40,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
     dataDir, tenantId, workspaceId,
     operations: [],      // 中継からの /v1/workspace-data/<op> と page-sync の呼び出し
     failNext: null,      // { status, body, headers } を入れると、次の呼び出し 1 回がその誤りになる
+    failOn: null,        // { operation, status, body } を入れると、その操作の次の 1 回だけがその誤りになる（ほかの操作は通る）
     stage: 'write',      // 'read' なら書く呼び出しは FORBIDDEN
     honorIds,            // false なら、画面が決めた id を使わない古い Plus を真似る
   };
@@ -48,7 +49,22 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
   const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
   const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
   const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
-    'updateRow', 'addComment', 'resolveComment']);
+    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView']);
+  // Plus の定義の操作は、1 回ごとに ifRevision（今の revision と同じ整数）を要る。違えば 409
+  const atRevision = (store, body) => {
+    const current = store.getDatabase({ id: body.databaseId });
+    if (!Number.isSafeInteger(body.ifRevision) || current.revision !== body.ifRevision) throw new WorkspaceError('CONFLICT', 'database_revision');
+    return current;
+  };
+  const choices = labels => labels.map(label => ({ id: crypto.randomUUID(), label }));
+  const creatable = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
+  // 本物の Plus は、選択肢 1 つごとに revision を 1 進める（行ごとの引き金）。足す・変えるの後に、選択肢の数だけ余分に進める
+  const bump = (store, id, times) => {
+    for (let count = 0; count < times; count += 1) {
+      const next = store.getDatabase({ id });
+      store.saveDatabase({ id, properties: next.properties, views: next.views, ifRevision: next.revision });
+    }
+  };
 
   const operations = {
     listPages: store => store.listPages({ all: true, showInternal: true }).map(meta),
@@ -77,6 +93,37 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       return { id: row.id, version: row.version };
     },
     getRow: (store, body) => store.getRow({ id: body.id }),
+    addProperty: (store, body) => {
+      const current = atRevision(store, body);
+      if (!creatable.includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
+      const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
+      if (!['select', 'multi_select'].includes(body.kind) && body.options?.length) throw new WorkspaceError('INVALID', 'options');
+      const property = { id: crypto.randomUUID(), name: body.name, kind: body.kind, ...(options.length || body.kind.endsWith('select') ? { options } : {}) };
+      store.saveDatabase({ id: body.databaseId, properties: [...current.properties, property], views: current.views, ifRevision: current.revision });
+      bump(store, body.databaseId, options.length);
+      return { id: property.id, name: property.name, kind: property.kind, options };
+    },
+    changeProperty: (store, body) => {
+      const current = atRevision(store, body);
+      const old = current.properties.find(property => property.id === body.propertyId);
+      if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
+      if (old.kind === body.kind || !creatable.includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
+      const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
+      const next = { id: old.id, name: old.name, kind: body.kind, ...(body.kind.endsWith('select') ? { options } : {}) };
+      store.saveDatabase({ id: body.databaseId, properties: current.properties.map(property => property.id === old.id ? next : property),
+        views: current.views, ifRevision: current.revision });
+      bump(store, body.databaseId, options.length);
+      return { id: next.id, name: next.name, kind: next.kind, options };
+    },
+    saveView: (store, body) => {
+      const current = atRevision(store, body);
+      const id = body.viewId ?? crypto.randomUUID();
+      if (body.viewId && !current.views.some(view => view.id === body.viewId)) throw new WorkspaceError('NOT_FOUND', 'view');
+      const view = { id, name: body.name, kind: body.kind, settings: body.settings };
+      store.saveDatabase({ id: body.databaseId, properties: current.properties,
+        views: body.viewId ? current.views.map(old => old.id === id ? view : old) : [...current.views, view], ifRevision: current.revision });
+      return { id, name: view.name, kind: view.kind, settings: body.settings };
+    },
     updateRow: (store, body) => {
       const row = store.updateRow({ id: body.id, title: body.title, cells: body.cells, ifVersion: body.ifVersion, requestId: body.requestId,
         ...(body.beforeId === undefined ? {} : { beforeRowId: body.beforeId }) });
@@ -95,10 +142,16 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
     getAttachment: (store, body) => { const { bytes, ...attachment } = store.getAttachment({ id: body.id }); return { ...attachment, content: bytes }; },
   };
 
-  async function handle(req, res, run) {
+  async function handle(req, res, run, operation) {
     const text = await readBody(req);
     const body = text ? JSON.parse(text) : {};
     if (!bearer(req)) return reject(res, 401, 'FORBIDDEN');
+    if (state.failOn && state.failOn.operation === operation) {
+      const { status, body: failure } = state.failOn;
+      state.failOn = null;
+      state.operations.push({ operation, body, authorization: req.headers.authorization, failed: true });
+      return send(res, status, failure);
+    }
     if (state.failNext) {
       const { status, body: failure, headers } = state.failNext;
       state.failNext = null;
@@ -128,7 +181,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       if (writes.has(operation) && state.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
       return operations[operation](store, body);
-    });
+    }, operation);
   });
   plus.route('POST', new RegExp('^/v1/workspace-page-sync/(authorize|exchange)$'), async (req, res, url) => {
     const operation = 'sync.' + url.pathname.split('/').at(-1);
@@ -140,7 +193,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       if (operation === 'sync.authorize') return { version: 1, scope, access: state.stage === 'write' ? 'edit' : 'read', ticket: 'fake-ticket' };
       const result = store.exchange({ id: scope.pageId, generation: scope.generation, vector: body.vector, update: body.update });
       return { version: 1, scope, ack: { requestId: body.requestId, durable: true }, update: result.update };
-    });
+    }, operation);
   });
 
   return { state, open, withStore, close() { fs.rmSync(dataDir, { recursive: true, force: true }); } };

@@ -498,6 +498,9 @@ async function httpTests(t, dir) {
     assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.equal((await res.json()).title, 'HTTP');
     t.ok('ホストへの入口は同じオリジンの認証 Cookie と JSON を確認し、公開した操作だけを通す', true);
+    const capabilities = await post('capabilities', { cookie: 'test=yes' });
+    t.ok('ローカルのストアの capabilities は空（画面の入口を絞る印は無い = 全部出す）',
+      capabilities.status === 200 && JSON.stringify(await capabilities.json()) === '{}');
   } finally {
     server.close();
     await once(server, 'close');

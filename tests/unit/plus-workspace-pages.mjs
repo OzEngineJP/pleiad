@@ -142,6 +142,125 @@ export default async function (t) {
       sent('updateRow').some(item => item.body.id === row.id && item.body.beforeId === second.id)
       && positionOf(row.id) < positionOf(second.id));
 
+    // データベースの定義の保存: 画面は定義まるごとを送る。中継は今の定義との差を、Plus の addProperty / changeProperty / saveView に分ける
+    const definitionOf = () => fake.withStore(store => store.getDatabase({ id: databaseId }));
+    const definitionWrites = ['addProperty', 'changeProperty', 'saveView'];
+    const writesSince = start => fake.state.operations.slice(start).filter(item => definitionWrites.includes(item.operation));
+    const marker = () => fake.state.operations.length;
+    const first = await ok('getDatabase', { id: databaseId });
+    const textId = randomUUID(), statusId = randomUUID(), boardId = randomUUID();
+    const labels = ['未着手', '完了'];
+    const mark = marker();
+    const saved = await ok('saveDatabase', { id: databaseId, ifRevision: first.revision,
+      properties: [...first.properties, { id: textId, name: '担当', kind: 'text' },
+        { id: statusId, name: '状態', kind: 'select', options: labels.map(label => ({ id: randomUUID(), label })) }],
+      views: [...first.views, { id: boardId, name: 'ボード', kind: 'board',
+        settings: { filters: [], sorts: [{ propertyId: textId, direction: 'asc' }], propertyId: statusId, columns: [textId, statusId] } }] });
+    const afterAdd = definitionOf();
+    const addedText = afterAdd.properties.find(property => property.name === '担当');
+    const addedStatus = afterAdd.properties.find(property => property.name === '状態');
+    const addedBoard = afterAdd.views.find(view => view.name === 'ボード');
+    t.ok('列と新しいビューの保存は、Plus の addProperty・saveView の順の個別の操作になる',
+      writesSince(mark).map(item => item.operation).join() === 'addProperty,addProperty,saveView');
+    t.ok('新しい列・ビューの id は Plus が決め、画面の id との対応 ids で返る',
+      saved.ids[textId] === addedText.id && saved.ids[statusId] === addedStatus.id && saved.ids[boardId] === addedBoard.id
+      && addedText.id !== textId && addedStatus.options.map(option => option.label).join() === labels.join());
+    t.ok('ビューの設定の列の id（並び・表示する列・ボードの列）は、Plus が付けた id に直して送る',
+      addedBoard.settings.propertyId === addedStatus.id && addedBoard.settings.sorts[0].propertyId === addedText.id
+      && addedBoard.settings.columns.join() === [addedText.id, addedStatus.id].join());
+    const [addText, addStatus, saveBoard] = writesSince(mark);
+    t.ok('操作ごとに ifRevision は、前の操作のあとに読み直した revision（選択肢の数だけ余分に進む）',
+      addText.body.ifRevision === first.revision && addStatus.body.ifRevision === first.revision + 1
+      && saveBoard.body.ifRevision === first.revision + 1 + 1 + labels.length && saved.revision === saveBoard.body.ifRevision + 1
+      && addStatus.body.options.join() === labels.join() && saveBoard.body.viewId === undefined);
+
+    const current = await ok('getDatabase', { id: databaseId });
+    const quiet = marker();
+    const unchanged = await ok('saveDatabase', { id: databaseId, ifRevision: current.revision, properties: current.properties, views: current.views });
+    t.ok('差が無い保存は Plus へ何も書かない（読み直した定義と ids = {} を返す）',
+      !writesSince(quiet).length && unchanged.revision === current.revision && !Object.keys(unchanged.ids).length);
+    const oldRevision = await call('saveDatabase', { id: databaseId, ifRevision: current.revision - 1,
+      properties: [...current.properties, { id: randomUUID(), name: '古い', kind: 'text' }], views: current.views });
+    t.ok('古い版（ifRevision が今の revision と違う）は 409 CONFLICT で、何も書かない',
+      oldRevision.status === 409 && oldRevision.body.code === 'CONFLICT' && !writesSince(quiet).length);
+
+    const renameMark = marker();
+    const renamed2 = await ok('saveDatabase', { id: databaseId, ifRevision: current.revision, properties: current.properties,
+      views: current.views.map(view => view.id === addedBoard.id ? { ...view, name: 'ボード2' } : view) });
+    const [renameView] = writesSince(renameMark);
+    t.ok('今あるビューの変更は、viewId つきの saveView 1 回だけ（ほかのビュー・列には触れない）',
+      writesSince(renameMark).length === 1 && renameView.operation === 'saveView' && renameView.body.viewId === addedBoard.id
+      && renameView.body.name === 'ボード2' && renamed2.ids[addedBoard.id] === addedBoard.id
+      && definitionOf().views.find(view => view.id === addedBoard.id).name === 'ボード2');
+    const kindMark = marker();
+    const live = await ok('getDatabase', { id: databaseId });
+    await ok('saveDatabase', { id: databaseId, ifRevision: live.revision, views: live.views,
+      properties: live.properties.map(property => property.id === addedText.id ? { ...property, kind: 'number' } : property) });
+    t.ok('列の種類の変更は changeProperty（中継は持つ。画面の入口は今のところ出さない）',
+      writesSince(kindMark).length === 1 && writesSince(kindMark)[0].operation === 'changeProperty'
+      && writesSince(kindMark)[0].body.propertyId === addedText.id && definitionOf().properties.find(property => property.id === addedText.id).kind === 'number');
+
+    // Plus が持たない変更は、書く前に 501 UNSUPPORTED で断る（半分だけ保存された状態を残さない）
+    const now = await ok('getDatabase', { id: databaseId });
+    const refusal = async (label, patch) => {
+      const start = marker();
+      const result = await call('saveDatabase', { id: databaseId, ifRevision: now.revision, ...patch });
+      t.ok('Plus が持たない変更は何も書かずに 501 UNSUPPORTED: ' + label,
+        result.status === 501 && result.body.code === 'UNSUPPORTED' && !writesSince(start).length);
+    };
+    await refusal('列の削除', { properties: now.properties.slice(0, -1), views: now.views });
+    await refusal('列の名前', { properties: now.properties.map((property, index) => index ? property : { ...property, name: '改名' }), views: now.views });
+    await refusal('選択肢の編集', { views: now.views, properties: now.properties.map(property => property.kind === 'select'
+      ? { ...property, options: [...property.options, { id: randomUUID(), label: '追加' }] } : property) });
+    await refusal('列の並べ替え', { properties: [...now.properties].reverse(), views: now.views });
+    await refusal('ビューの削除', { properties: now.properties, views: now.views.slice(0, -1) });
+    await refusal('ビューの並べ替え', { properties: now.properties, views: [...now.views].reverse() });
+    await refusal('列の幅', { properties: now.properties, views: now.views.map((view, index) => index ? view
+      : { ...view, settings: { ...view.settings, columnWidths: { [now.properties[0].id]: 200 } } }) });
+    await refusal('グループ分け', { properties: now.properties, views: now.views.map((view, index) => index ? view
+      : { ...view, settings: { ...view.settings, groupBy: now.properties[0].id } }) });
+    await refusal('先頭列の名前', { properties: now.properties, views: now.views.map((view, index) => index ? view
+      : { ...view, settings: { ...view.settings, titleName: '題' } }) });
+    await refusal('Plus が足せない種類の列（person）', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '人', kind: 'person' }] });
+    const bad = async (label, patch) => {
+      const start = marker();
+      const result = await call('saveDatabase', { id: databaseId, ifRevision: now.revision, ...patch });
+      t.ok('不正な定義は何も書かずに 400 INVALID: ' + label, result.status === 400 && result.body.code === 'INVALID' && !writesSince(start).length);
+    };
+    await bad('名前の無い列', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '  ', kind: 'text' }] });
+    await bad('同じ選択肢の名前', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '重複', kind: 'select',
+      options: [{ id: randomUUID(), label: 'あ' }, { id: randomUUID(), label: 'あ' }] }] });
+    await bad('無い列を指す絞り込み', { properties: now.properties, views: now.views.map((view, index) => index ? view
+      : { ...view, settings: { ...view.settings, filters: [{ propertyId: randomUUID(), op: 'empty' }] } }) });
+
+    // 途中で止まった: すでに保存した分は残り、残りは保存されない。画面は 409 の知らせで読み直す
+    const extraId = randomUUID(), laterView = randomUUID();
+    const partMark = marker();
+    fake.state.failOn = { operation: 'saveView', status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
+    const partial = await call('saveDatabase', { id: databaseId, ifRevision: now.revision, views: [...now.views,
+      { id: laterView, name: '一覧', kind: 'list', settings: { filters: [], sorts: [] } }],
+      properties: [...now.properties, { id: extraId, name: '補足', kind: 'text' }] });
+    t.ok('途中で Plus が失敗すると 409 CONFLICT（保存済みの分は残り、画面は読み直す）。ビューは保存されない',
+      partial.status === 409 && partial.body.code === 'CONFLICT' && writesSince(partMark).map(item => item.operation).join() === 'addProperty,saveView'
+      && definitionOf().properties.some(property => property.name === '補足') && !definitionOf().views.some(view => view.name === '一覧'));
+    const noneMark = marker();
+    fake.state.failOn = { operation: 'addProperty', status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
+    const latest = await ok('getDatabase', { id: databaseId });
+    const nothing = await call('saveDatabase', { id: databaseId, ifRevision: latest.revision, views: latest.views,
+      properties: [...latest.properties, { id: randomUUID(), name: '失敗', kind: 'text' }] });
+    t.ok('1 つも保存できなかった失敗は、そのままの誤り（503 UNAVAILABLE）を返す',
+      nothing.status === 503 && nothing.body.code === 'UNAVAILABLE' && !definitionOf().properties.some(property => property.name === '失敗')
+      && writesSince(noneMark).length === 1);
+    fake.state.stage = 'read';
+    const readOnly = await call('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision,
+      properties: [...definitionOf().properties, { id: randomUUID(), name: '読むだけ', kind: 'text' }], views: definitionOf().views });
+    fake.state.stage = 'write';
+    t.ok('書けない状態の Plus への定義の保存は 403 FORBIDDEN', readOnly.status === 403 && readOnly.body.code === 'FORBIDDEN');
+    const capabilities = await ok('capabilities', {});
+    t.ok('capabilities は、この版の Plus のページで出す入口の印を返す（列の種類・列の編集・幅・グループ分け・「含む」）',
+      capabilities.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false
+      && capabilities.columnWidths === false && capabilities.groupBy === false && capabilities.filterContains.join() === 'text,multi_select');
+
     // 誤り: 上限・読み取り専用・つながらない・ログアウト・まだ無い機能
     fake.state.failNext = { status: 413, body: { version: 1, code: 'QUOTA_EXCEEDED', quota: { kind: 'pages', limit: 50, used: 50, requested: 1 } } };
     const quota = await call('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' });
@@ -154,7 +273,7 @@ export default async function (t) {
     fake.state.failNext = { status: 503, body: { error: { code: 'unavailable', message: 'later' } }, headers: { 'retry-after': '5' } };
     const unavailable = await call('listPages', {});
     t.ok('Plus が一時的に使えないときは 503 UNAVAILABLE', unavailable.status === 503 && unavailable.body.code === 'UNAVAILABLE');
-    const unsupported = await call('saveDatabase', { id: databaseId, properties: [], views: [], ifRevision: 1 });
+    const unsupported = await call('exportWorkspace', {});
     t.ok('中継がまだ持たない操作は 501 UNSUPPORTED', unsupported.status === 501 && unsupported.body.code === 'UNSUPPORTED');
 
     // 古い Plus（画面の id を使わない）: 作ったものを片付けて、使えないと返す

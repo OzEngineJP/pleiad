@@ -11,6 +11,7 @@ import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
+import { creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
   ['GENERATION', 409], ['SCOPE', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
@@ -54,6 +55,25 @@ function derivedRequestId(requestId, label) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 const unsupported = operation => () => { throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet'); };
+const fail = (code, message) => { throw new WorkspaceRelayError(code, message); };
+
+/**
+ * 画面が「この版の Plus のページでは、この入口を出さない」を決める印（POST /workspace-data/capabilities の答え）。
+ * 画面が知らない（古い画面・ローカルのストア）ときは印が無い = 全部出す。中継が持たない操作の入口を出さないための表で、
+ * 読み取り専用（readOnly）の見分けとは別。
+ * - propertyKinds: 列を足すときに選べる種類
+ * - propertyEdit: 今ある列の名前・選択肢・並び・幅の編集（Plus に列の改名・選択肢の編集の操作が無い）
+ * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
+ * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
+ * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
+ */
+export const pagesCapabilities = Object.freeze({
+  propertyKinds: [...creatableKinds],
+  propertyEdit: false,
+  columnWidths: false,
+  groupBy: false,
+  filterContains: ['text', 'multi_select'],
+});
 
 /**
  * @param {object} o
@@ -218,19 +238,63 @@ export function createPlusWorkspacePages({ session }) {
     return send('addComment', input);
   }
 
+  // 定義の保存。画面は定義まるごとを送るので、今の定義との差を Plus の個別の操作に分けて順に出す。
+  // 順は 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）。
+  // Plus の操作は 1 回ごとに ifRevision を要り、1 回ごとに revision が進むので、毎回読み直して次へ渡す。
+  // Plus が決める新しい列・ビューの id は、画面の id との対応 ids にして返す（画面が開き直すのに使う）。
+  async function saveDatabase({ id, properties, views, ifRevision }) {
+    requireValue(typeof id === 'string' && id && Array.isArray(properties) && Array.isArray(views)
+      && Number.isSafeInteger(ifRevision) && ifRevision >= 1, 'Invalid database definition');
+    const current = await send('getDatabase', { id });
+    if (current.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Database definition changed');
+    const plan = planDefinition(current, { properties, views }, fail);
+    if (!plan.adds.length && !plan.kinds.length && !plan.views.length) return { ...current, ids: {} };
+    const ids = {};
+    let revision = ifRevision;
+    let latest = current;
+    let applied = 0;
+    const write = async (operation, body) => {
+      const result = await send(operation, { ...body, databaseId: id, ifRevision: revision });
+      applied += 1;
+      latest = await send('getDatabase', { id });
+      revision = latest.revision;
+      return result;
+    };
+    try {
+      for (const add of plan.adds) {
+        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }) });
+        ids[add.id] = created.id;
+      }
+      for (const change of plan.kinds) {
+        await write('changeProperty', { propertyId: change.id, kind: change.kind, ...(change.labels.length && { options: change.labels }) });
+      }
+      for (const view of plan.views) {
+        const saved = await write('saveView', { ...(view.id && { viewId: view.id }), name: view.name, kind: view.kind,
+          settings: settingsWithIds(view.settings, ids) });
+        ids[view.screenId] = saved.id;
+      }
+      return { ...latest, ids };
+    } catch (error) {
+      if (!applied) throw error;
+      // 1 つ以上は保存済み。残りは保存されていない。画面は読み直して今の定義を見せる（「別の変更が保存されました」）
+      throw new WorkspaceRelayError('CONFLICT', 'Database definition partly saved');
+    }
+  }
+
   const operations = {
+    capabilities: () => pagesCapabilities,
     // 読む（ブラウザー版と同じ読み手）
     listPages: input => read('listPages', input), getPage: input => read('getPage', input), listComments: input => read('listComments', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
     getDatabase: input => read('getDatabase', input), getView: input => read('getView', input),
     resolveView: input => read('resolveView', input), getRow: input => read('getRow', input),
     // 書く
-    createPage, updatePage, editBlocks, createDatabase, createRow, updateRow, addComment,
+    createPage, updatePage, editBlocks, createDatabase, saveDatabase, createRow, updateRow, addComment,
     deletePage: ({ id, ifRevision }) => send('deletePage', { id, ifRevision }),
     restorePage: ({ deletionId }) => send('restorePage', { deletionId }),
     resolveComment: input => send('resolveComment', input),
   };
-  for (const name of ['exchange', 'saveDatabase', 'parseFormula', 'listDatabases', 'backlinks', 'addAttachment',
+  for (const name of ['exchange', 'parseFormula', 'listDatabases', 'backlinks', 'addAttachment',
     'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'importCsv', 'exportCsv']) {
     operations[name] = unsupported(name);
   }
