@@ -72,20 +72,49 @@ export default async function (t) {
   nodes = render({ ...BASE, signedIn: true, account: { ...ACCOUNT, status: 'disabled' } });
   t.ok('disabled: アカウントの行と「使えなくなっています」、ボタンはログアウトだけ', text(nodes).includes('user@example.com') && text(nodes).includes('このアカウントは使えなくなっています') && buttonTexts(nodes).join() === 'ログアウト');
 
-  // free: 「無料」と「Pleiad Plus にする」（urls.account + /plus）、「アカウントを管理」（urls.account）
-  nodes = render({ ...BASE, signedIn: true, account: { ...ACCOUNT, status: 'free', plan: null, limits: null, usage: null } });
-  t.ok('free: プラン「無料」、3 つのボタン', text(nodes).includes('無料') && buttonTexts(nodes).join('・') === 'Pleiad Plus にする・アカウントを管理・ログアウト', buttonTexts(nodes).join('・'));
+  const billingConfig = {
+    web: { plansUrl: 'https://account.example.com/billing/plans', manageUrl: 'https://account.example.com/billing/manage' },
+    plan: { price: { currency: 'JPY', amount: 980, interval: 'month', taxIncluded: true } },
+  };
+  const free = { ...BASE, uid: 'u1', signedIn: true, billingConfig,
+    account: { ...ACCOUNT, status: 'free', plan: null, limits: null, usage: null,
+      billing: { state: 'none', canPurchase: { web: true } } } };
+  nodes = render(free);
+  t.ok('未契約の状態・価格・申し込みを表示', text(nodes).includes('未契約') && text(nodes).includes('980') && !!byFk(nodes, 'getPlus'));
   byFk(nodes, 'getPlus').onclick();
-  t.ok('「Pleiad Plus にする」は urls.account + /plus を開く', opened.at(-1) === 'https://account.example.com/plus');
+  t.ok('申し込みはアカウントサイトに利用者と表示言語を渡す',
+    opened.at(-1) === 'https://account.example.com/billing/plans?for=u1&lang=ja');
   byFk(nodes, 'manage').onclick();
-  t.ok('「アカウントを管理」は urls.account を開く', opened.at(-1) === 'https://account.example.com');
+  t.ok('アカウント管理を開く', opened.at(-1) === 'https://account.example.com');
+  t.ok('課金設定がない場合、申し込みを表示しない', !byFk(render({ ...free, billingConfig: null }), 'getPlus'));
+  t.ok('異なるオリジンの申し込みを表示しない', !byFk(render({ ...free, billingConfig: {
+    ...billingConfig, web: { plansUrl: 'https://untrusted.example/billing/plans' },
+  } }), 'getPlus'));
+  nodes = render({ ...free, account: { ...free.account, billing: { state: 'pending', canPurchase: { web: false } } } });
+  t.ok('確認中は申し込みの代わりに状態を確認できる', !byFk(nodes, 'getPlus') && !!byFk(nodes, 'billingRefresh'));
+  nodes = render({ ...free, account: { ...ACCOUNT, plan: { id: 'internal' }, billing: {
+    state: 'invited', contracts: [{ source: 'web', state: 'active' }],
+  } } });
+  t.ok('招待に購入とプラン管理を表示しない', text(nodes).includes('Pleiad Plus（招待）') &&
+    !byFk(nodes, 'getPlus') && !buttonTexts(nodes).includes('プラン管理'));
 
-  // urls.account がパスを持つとき（本番は <オリジン>/account）: /account/plus ではなくオリジンの /plus を開く
-  nodes = render({ ...BASE, signedIn: true, account: { ...ACCOUNT, status: 'free', plan: null, limits: null, usage: null }, urls: { account: 'https://account.example.com/account', profile: null } });
-  byFk(nodes, 'getPlus').onclick();
-  t.ok('urls.account がパスを持つとき「Pleiad Plus にする」はオリジンの /plus を開く', opened.at(-1) === 'https://account.example.com/plus', opened.at(-1));
-  byFk(nodes, 'manage').onclick();
-  t.ok('urls.account がパスを持つとき「アカウントを管理」は urls.account そのものを開く', opened.at(-1) === 'https://account.example.com/account', opened.at(-1));
+  const contracts = [
+    { state: 'canceling', source: 'web', endsAt: '2026-12-27T15:00:00Z',
+      manage: { kind: 'stripe_portal', url: billingConfig.web.manageUrl } },
+    { state: 'past_due', source: 'android', graceEndsAt: '2026-12-29T14:59:00Z',
+      manage: { kind: 'google_play', url: 'https://play.google.com/store/account/subscriptions?package=dev.example&sku=fake' } },
+  ];
+  const paid = { ...free, account: { ...ACCOUNT, billing: { ...contracts[0], contracts } } };
+  nodes = render(paid);
+  t.ok('複数の契約は購入元と日付を日本時間で表示',
+    ['Web（Stripe）', 'Google Play', '2026年12月28日', '2026年12月29日 23:59'].every(value => text(nodes).includes(value)));
+  byFk(nodes, 'billingManage:web')?.onclick();
+  t.ok('Web の契約管理は許可したアカウントサイトを開く', opened.at(-1) === billingConfig.web.manageUrl);
+  byFk(nodes, 'billingManage:android')?.onclick();
+  t.ok('Google Play の支払い失敗は問い合わせを保って購読管理を開く', opened.at(-1) === contracts[1].manage.url);
+  const badContract = { ...contracts[1], manage: { ...contracts[1].manage, url: 'https://play.google.com/unrelated' } };
+  t.ok('ストアの管理先は購読管理のパスだけを開く',
+    !byFk(render({ ...paid, account: { ...paid.account, billing: { ...badContract, contracts: [badContract] } } }), 'billingManage:android'));
 
   // plus: プラン名・今月の利用・同期の置き場・ログアウト
   nodes = render({ ...BASE, signedIn: true, account: ACCOUNT });

@@ -10,7 +10,8 @@
 import { el } from './dom.mjs';
 import { t, lang } from './i18n.mjs';
 import { button, rmIcon, keyValues, errorLine, waitLine, paintInto } from './remote-parts.mjs';
-import { openExternalLink } from './link-open.mjs';
+import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from './plus-billing.mjs';
+import { desktopHost, openExternalLink } from './link-open.mjs';
 import { inMobileShell } from './remote-badge.mjs';
 import { renderSync, syncCodeText, pcPlatform } from './plus-sync.mjs';
 import { renderInbox } from './plus-inbox.mjs';
@@ -46,6 +47,7 @@ function accountRow(account) {
  */
 export function planValue(s, { retrying = false, onRetry = () => {} } = {}) {
   const account = s?.account ?? null;
+  if (account?.billing?.state === 'invited' || account?.plan?.id === 'internal') return billingText('invitedPlan');
   if (account?.status === 'plus') return account.plan?.name || 'Pleiad Plus';
   if (account?.status === 'free') return t('settings.plus.free');
   if (account?.status) return account.plan?.name || '';
@@ -59,9 +61,6 @@ export function planValue(s, { retrying = false, onRetry = () => {} } = {}) {
   return loadingMark();
 }
 
-// urls.account はパスを持ちうる（本番は <オリジン>/account）。/plus はパスの下ではなくオリジンの直下
-const plusUrl = account => new URL('/plus', account).href;
-
 /**
  * 状態から DOM を作る純粋な関数（tests/unit/plus-settings.mjs が tests/lib/dom-stub.mjs で動かす）。
  * @param status  plusStatus の形（docs/plus.md「状態と知らせ」）
@@ -74,7 +73,7 @@ const plusUrl = account => new URL('/plus', account).href;
  * @param reregister  利用者が外した PC を登録し直す（plus.hostReregister 操作）
  */
 export function renderPlus(status, { send = () => {}, openExternal = () => {}, askRebind = () => {}, cancelRebind = () => {}, confirming = false, syncView = {},
-  retrying = false, onRetry = () => {}, reregister = () => {} } = {}) {
+  retrying = false, onRetry = () => {}, reregister = () => {}, openBilling = openExternal, onBillingRefresh = () => {} } = {}) {
   const s = status ?? {};
   const account = s.account ?? null;
   const out = [];
@@ -125,14 +124,42 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
   // account を読めるまでは、ログインのときに覚えたメールだけで行を出す
   if (account) out.push(accountRow(account));
   else if (s.email) out.push(accountRow({ email: s.email }));
+  const billing = account?.billing ?? (account?.plan?.id === 'internal' ? { state: 'invited' } : null);
+  const contracts = billingContracts(billing);
+  const planRows = [[t('settings.plus.plan'), planValue(s, { retrying, onRetry })]];
+  if (!inMobileShell() && billing) {
+    planRows.push(...contractRows(billing));
+    if (billing.state === 'none') planRows.push(...offerRows(s.billingConfig?.plan));
+  }
+  if (account?.status !== 'disabled' || billing) out.push(keyValues(planRows));
+  if (!inMobileShell()) {
+    for (const contract of contracts.length > 1 ? contracts : []) out.push(keyValues(contractRows(contract)));
+    if (billing?.state === 'pending') out.push(el('p', 'rm-weak', billingText('confirmHint')));
+  }
+  const billingActions = acts => {
+    if (inMobileShell()) return;
+    const plans = plansLink(s);
+    if (plans) acts.append(actButton(t('settings.plus.getPlus'), () => openBilling(plans), 'btn btn-primary', { external: true, fk: 'getPlus' }));
+    if (billing?.state === 'pending') acts.append(actButton(billingText('confirm'), onBillingRefresh, 'btn btn-quiet', { fk: 'billingRefresh' }));
+    for (const contract of contracts) {
+      const url = managementLink(s, contract);
+      if (!url) continue;
+      const paymentFailed = contract.state === 'past_due';
+      const label = paymentFailed
+        ? billingText(contract.source === 'web' ? 'paymentWeb' : 'paymentStore', { store: billingText(contract.source) })
+        : billingText(contracts.length > 1 && contract.source !== 'web' ? 'manageStore' : 'manage', { store: billingText(contract.source) });
+      acts.append(actButton(label, () => openBilling(url), paymentFailed ? 'btn btn-primary' : 'btn btn-quiet',
+        { external: true, fk: `billingManage:${contract.source}` }));
+    }
+  };
   if (account?.status === 'disabled') {
     out.push(el('p', 'rm-warn', t('settings.plus.disabled')));
     const acts = el('div', 'rm-acts');
+    billingActions(acts);
     acts.append(actButton(t('settings.plus.signOut'), () => send('plusLogout'), 'btn', { fk: 'logout' }));
     out.push(acts);
     return out;
   }
-  out.push(keyValues([[t('settings.plus.plan'), planValue(s, { retrying, onRetry })]]));
 
   if (account?.status === 'plus' && account?.usage && account?.limits) {
     const num = new Intl.NumberFormat(lang);
@@ -185,9 +212,7 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
   }
 
   const acts = el('div', 'rm-acts');
-  // モバイルの殻では購入画面への誘導を出さない（両 OS。ADR 0263 決定 5）。「アカウントを管理」はプランと支払いを
-  // 含まないプロフィールのページを開く
-  if (account?.status === 'free' && s.urls?.account && !inMobileShell()) acts.append(actButton(t('settings.plus.getPlus'), () => openExternal(plusUrl(s.urls.account)), 'btn btn-primary', { external: true, fk: 'getPlus' }));
+  billingActions(acts);
   const manageUrl = inMobileShell() ? s.urls?.profile : s.urls?.account;
   if (manageUrl) acts.append(actButton(t('settings.plus.manage'), () => openExternal(manageUrl), 'btn btn-quiet', { external: true, fk: 'manage' }));
   acts.append(actButton(t('settings.plus.signOut'), () => send('plusLogout'), 'btn', { fk: 'logout' }));
@@ -373,7 +398,7 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
     }
     const sig = JSON.stringify([status, confirming, busy, message, autoNotice, syncStatus, syncConfirming, syncBusy, syncMessage, retrying, recoveryNote]);
     paintInto(root, sig, () => {
-      const nodes = renderPlus(status, { send, openExternal: openExternalLink, askRebind, cancelRebind, confirming, syncView: syncView(), retrying, onRetry: retryPlan, reregister: hostReregister });
+      const nodes = renderPlus(status, { send, openExternal: openExternalLink, askRebind, cancelRebind, confirming, syncView: syncView(), retrying, onRetry: retryPlan, reregister: hostReregister, openBilling, onBillingRefresh: () => billingRefresh(true) });
       if (autoNotice) nodes.unshift(autoNoticeRow());
       if (message) nodes.push(errorLine(message));
       return nodes;
@@ -579,6 +604,23 @@ export function setupPlusSettings({ cmd, page, getPrefs = () => ({}) }) {
       queueMicrotask(() => { if (!root.contains(document.activeElement)) root.querySelector('[data-fk="planRetry"]')?.focus(); });
     }
   }
+
+  let billingBrowserOpen = false;
+  function openBilling(url) { billingBrowserOpen = openExternalLink(url) && desktopHost(); }
+
+  async function billingRefresh(reconcile) {
+    if (busy) return;
+    busy = true;
+    message = '';
+    try { status = await cmd('plusBillingRefresh', { reconcile }); }
+    catch { message = billingText('failed'); }
+    finally { busy = false; paint(); }
+  }
+  globalThis.window?.addEventListener?.('focus', () => {
+    if (!billingBrowserOpen || busy) return;
+    billingBrowserOpen = false;
+    void billingRefresh(false);
+  });
 
   async function refresh() {
     try { status = await cmd('plusStatus', { refresh: true }); }
