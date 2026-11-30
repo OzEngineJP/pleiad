@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const args = process.argv.slice(2);
 const flag = name => args.includes(name);
@@ -27,7 +28,8 @@ if (out === src || out.startsWith(src + path.sep) || src.startsWith(out + path.s
 if (fs.existsSync(out) && fs.readdirSync(out).length) throw new Error(`destination is not empty: ${out}`);
 fs.mkdirSync(out, { recursive: true });
 
-const SKIP_DIRS = new Set(['remote']);
+const WORKSPACE_ATTACHMENTS = 'workspace-attachments';
+const SKIP_DIRS = new Set(['remote', WORKSPACE_ATTACHMENTS]);
 // 秘密の値の置き場は、名前に secret を含むものを階層を問わずすべて写さない（大小を区別しない。ファイルもフォルダーも）。
 // 以前は `*-secrets.json` の形だけを除いていて、秘密情報と変数の値（secret-values.json。ADR 0217）がその形に当たらず写っていた。
 // 名前を 1 つずつ挙げるやり方は、次に足される秘密の置き場（名前の形が違うもの・書きかけの .tmp）を黙って写す。広く除けば、
@@ -72,10 +74,26 @@ if (fs.existsSync(dbFile)) {
   try {
     reader.exec(`VACUUM INTO '${path.join(out, 'pleiad.db').replaceAll("'", "''")}'`);
   } finally { reader.close(); }
-  if (!flag('--keep-tasks')) {
-    const copy = new sqlite.DatabaseSync(path.join(out, 'pleiad.db'));
-    try { copy.exec('DELETE FROM agent_tasks'); } finally { copy.close(); }
-  }
+  const copy = new sqlite.DatabaseSync(path.join(out, 'pleiad.db'));
+  try {
+    if (!flag('--keep-tasks')) copy.exec('DELETE FROM agent_tasks');
+    if (copy.prepare("SELECT 1 FROM sqlite_master WHERE name = 'workspace_attachments'").get()) {
+      // Files are immutable and installed before their manifest is committed.
+      for (const { digest, size } of copy.prepare('SELECT DISTINCT digest, size FROM workspace_attachments').iterate()) {
+        if (!/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid workspace attachment digest');
+        const name = path.join(src, WORKSPACE_ATTACHMENTS, digest);
+        if (!fs.lstatSync(name).isFile()) throw new Error('Invalid workspace attachment file');
+        const content = fs.readFileSync(name);
+        if (content.length !== size || createHash('sha256').update(content).digest('hex') !== digest) {
+          throw new Error('Damaged workspace attachment');
+        }
+        const dir = path.join(out, WORKSPACE_ATTACHMENTS);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, digest), content);
+        files++; bytes += size;
+      }
+    }
+  } finally { copy.close(); }
   bytes += fs.statSync(path.join(out, 'pleiad.db')).size; files++;
 }
 console.log(JSON.stringify({ source: src, destination: out, files, bytes, keepTasks: flag('--keep-tasks'), light: flag('--light') }));

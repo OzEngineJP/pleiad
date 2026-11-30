@@ -8,6 +8,7 @@
 // 失敗したら作りかけの DB と写しを消し、元の JSON にも data-schema.json にも触れずに投げる（起動が止まる）。
 // 全部同期で動く。起動の途中の 1 回きりで、その間に別の書き込みは無い。
 import fs from 'node:fs';
+import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -262,6 +263,28 @@ export function migrateSchema3To4(dir, { now = new Date(), afterTodosCreate } = 
       if (!names.has('todos') || !names.has('todo_scopes')) throw new Error('todos tables are missing after create');
     });
     writeSchemaFile(dir, 4);
+    return { backup, counts: {} };
+  } finally { db.close(); }
+}
+
+/** 形式 4 → 5。ページとデータベースの表を足す前に、形式 4 の控えを作る。 */
+export function migrateSchema4To5(dir, { now = new Date(), afterWorkspaceCreate } = {}) {
+  assertNotGuarded(dir, 'migrate workspace pages in');
+  const reason = checkDb(dbPath(dir));
+  if (reason) throw new Error(`pleiad.db: ${reason}`);
+  let backup = path.join(dir, `backup-schema4-${stamp(now)}`);
+  for (let n = 2; exists(backup); n++) backup = path.join(dir, `backup-schema4-${stamp(now)}-${n}`);
+  fs.mkdirSync(backup, { recursive: true });
+  const db = new (loadSqlite().DatabaseSync)(dbPath(dir));
+  try {
+    db.prepare('VACUUM INTO ?').run(dbPath(backup));
+    fs.copyFileSync(path.join(dir, 'data-schema.json'), path.join(backup, 'data-schema.json'));
+    transaction(db, () => {
+      db.exec(WORKSPACE_SCHEMA);
+      afterWorkspaceCreate?.(db);
+      checkWorkspaceSchema(db);
+    });
+    writeSchemaFile(dir, 5);
     return { backup, counts: {} };
   } finally { db.close(); }
 }
