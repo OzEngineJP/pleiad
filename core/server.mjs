@@ -3365,6 +3365,7 @@ const sessionView = createSessionList({
   isInternal: isInternalConversationMeta,
   checkPlace: isExistingDirectory,
   onExternalChange: () => emitGlobal({ type: 'sessionsChanged', sessionId: null }),
+  onPlaceChange: (places) => emitGlobal({ type: 'sessionsChanged', sessionId: null, places }),
 });
 
 const LIST_FIELDS = new Set([
@@ -5280,7 +5281,7 @@ async function initializeSession(args, creation, workspaceId) {
     if (args?.taskLink) await store.setSessionData(sessionId, 'taskLink', args.taskLink, { durable: true });
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
   } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
-  const session = sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId });
+  const session = sessionView.get(sessionId) ?? withWorktree(sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId }));
   emitGlobal({ type: "sessionsChanged", sessionId, session, requestId: creation?.requestId });
   return { sessionId };
 }
@@ -12565,8 +12566,8 @@ wss.on("connection", (ws, req) => {
           if (!browserScope) browserUnifyWs.snapshot(ws, sessionId);
           if (checkEmpty === true && sessionId) {
             const meta = await store.get(sessionId);
-            return reply(true, { empty: meta.unsent === true && !meta.outbox?.length && !sessionBusy(sessionId)
-              && !meta.draft?.text && !meta.draft?.attached?.length });
+            const empty = meta.unsent === true && !meta.outbox?.length && !sessionBusy(sessionId);
+            return reply(true, empty && meta.draft ? { empty, draft: meta.draft } : { empty });
           }
           return reply(true, "ok");
         }
@@ -12715,7 +12716,9 @@ wss.on("connection", (ws, req) => {
               if (includeSession !== true) return result;
               const meta = await store.get(result.sessionId);
               const backend = getBackend(meta.backend);
-              return backend ? { ...result, session: sessionRow(backend, null, { ...meta, id: result.sessionId }) } : result;
+              if (!backend) return result;
+              const session = sessionView.get(result.sessionId) ?? withWorktree(sessionRow(backend, null, { ...meta, id: result.sessionId }));
+              return { ...result, session };
             },
           });
         }

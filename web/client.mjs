@@ -3642,6 +3642,11 @@ function onEvent(ev, replay = false) {
     if (ev.sessionId === workComposer?.childId) syncWorkContext();
   }
   if (ev.type === 'title') titleSaves.receive(ev.sessionId, ev.title);
+  if (ev.type === 'sessionsChanged' && ev.sessionId && ev.session?.id === ev.sessionId) {
+    const creatingHere = creatingSession && ev.requestId && ev.requestId === state.draft.creationRequest?.requestId;
+    if (applySessionListDelta({ rows: [ev.session], insertOnly: true }) && !creatingHere) renderSessions();
+    return;
+  }
   if (!isMine(ev)) {
     // 一覧に効くものだけは取り込む（画面には出さない）。セッションに紐づかないもの（statusIcon 等）はここへ来ない
     if (["status", "group", "title", "fork", "mode", "model", "cwd", "backend", "nextSettings"].includes(ev.type)) {
@@ -3686,8 +3691,8 @@ function onEvent(ev, replay = false) {
       trackSwitch(ev);
       return mainView.apply(ev, replay);
     case "sessionsChanged":
-      if (ev.session?.id === ev.sessionId && ev.sessionId) {
-        if (applySessionListDelta({ rows: [ev.session], insertOnly: true }) && !(creatingSession && ev.requestId && ev.requestId === state.draft.creationRequest?.requestId)) renderSessions();
+      if (ev.places) {
+        if (applySessionListDelta({ rows: ev.places, existingOnly: true })) renderSessions();
         return;
       }
       if (ev.deleted === state.current) {
@@ -10685,15 +10690,17 @@ async function loadAndPaint(id, { keepUpTo, quiet, fresh }) {
   const wait = keepUpTo === undefined && !quiet && !fresh
     ? { id: ++historyWaitId, sessionId: id, startedAt: previousWait?.sessionId === null ? previousWait.startedAt : performance.now() } : null;
   const clearWait = () => { if (uiStore.getState().historyWait === wait) uiStore.setState({ historyWait: null }); };
-  let data, empty = false;
+  let data, empty = false, draft;
   try {
     // 初回の React の読み込みより先に履歴を要求する。静かな読み直しでは今の履歴の続きだけを頼む。
     if (fresh) {
-      empty = (await conversationWrites.watchEmpty(id)).empty === true;
+      const watched = await conversationWrites.watchEmpty(id);
+      empty = watched.empty === true;
+      draft = watched.draft;
       if (state.current !== id || state.displayLoad !== load) return;
       if (!empty && freshSessionId === id) { freshSessionId = null; syncRunState(); }
     }
-    const history = empty ? { messages: [], presents: [], streamCursor: 0 } : loadHistory({ sessionId: id, live: true, watch: true },
+    const history = empty ? { messages: [], presents: [], streamCursor: 0, draft } : loadHistory({ sessionId: id, live: true, watch: true },
         quiet && state.messages.length ? { messages: state.messages, presents: state.presents, base: state.base, presentBase: state.presentBase } : null,
         { window: true, bulk: true, current: () => state.displayLoad === load });
     beginHistoryWait(wait);
@@ -10779,7 +10786,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   const res = await mainView.paint(data, {
     id, load, keepUpTo, transition, quiet, plan,
     beforeFirstPaint: () => {
-      if (quiet || empty || fresh && draftAtOpen?.dirty || draftAtOpen && (openingDraft !== draftAtOpen || draftRevision !== draftAtOpen.revision)) return;
+      if (quiet || empty && !data?.draft || fresh && draftAtOpen?.dirty || draftAtOpen && (openingDraft !== draftAtOpen || draftRevision !== draftAtOpen.revision)) return;
       const local = state.drafts.get(id);
       if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
         const draft = data?.draft ?? { text: "", attached: [] };

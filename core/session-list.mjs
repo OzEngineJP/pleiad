@@ -7,7 +7,7 @@ const compare = (a, b) => (b.lastModified ?? 0) - (a.lastModified ?? 0) || a.tie
 
 // Rebuildable view of the two saved conversation sources. An entry is replaced, never
 // mutated after publication, so the WebSocket can reuse its presentation and fingerprint.
-export function createSessionList({ backends, backendOf, compose, isInternal, checkPlace, onExternalChange }) {
+export function createSessionList({ backends, backendOf, compose, isInternal, checkPlace, onExternalChange, onPlaceChange }) {
   const side = new Map();
   const managed = new Map();
   const owners = new Map();
@@ -33,11 +33,13 @@ export function createSessionList({ backends, backendOf, compose, isInternal, ch
     group.pending = Promise.resolve().then(() => checkPlace(place)).then(exists => {
       if (places.get(place) !== group || exists === group.exists) return;
       group.exists = exists;
+      const changes = [];
       for (const id of group.ids) {
         const entry = entries.get(id);
         entry.row = exists ? entry.composed : { ...entry.composed, place: null };
+        if (announce && !entry.hidden) changes.push({ id, place: entry.row.place });
       }
-      if (announce) onExternalChange();
+      if (changes.length) onPlaceChange(changes);
     }).finally(() => { group.pending = null; });
     return group.pending;
   }

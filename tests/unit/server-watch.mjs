@@ -40,7 +40,7 @@ export default async function (t) {
     t.ok("開いている会話の流れは届く", deltas(phone, from, x) > 0, String(deltas(phone, from, x)));
 
     // ---- watchSession で開き直すと、届く会話が替わる ----
-    await phone.cmd("watchSession", { sessionId: y });
+    t.ok("従来の watchSession は ok を返す", await phone.cmd("watchSession", { sessionId: y }) === "ok");
     from = phone.mark();
     await runner.cmd("runTurn", { ...turn, prompt: "echo:移った先の返答", sessionId: y });
     await runner.cmd("runTurn", { ...turn, prompt: "echo:移る前の会話の返答", sessionId: x }).catch(() => {});
@@ -48,6 +48,9 @@ export default async function (t) {
     await sleep(50);
     t.ok("watchSession の後は移った先の流れが届く", deltas(phone, from, y) > 0, String(deltas(phone, from, y)));
     t.ok("移る前の会話の流れは届かない", deltas(phone, from, x) === 0, String(deltas(phone, from, x)));
+
+    const existing = await phone.cmd("watchSession", { sessionId: y, checkEmpty: true });
+    t.ok("発言がある会話では履歴を読む必要がある", existing.empty === false);
 
     // ---- main の窓口だけを宣言した接続（modal を開いていない）でも、流れ以外の出来事は、宣言していない接続と同じだけ届く ----
     // （スレッドの帯の「コンテキスト N%」・Channels の投稿・一覧の状態・通知は、開いていない会話の分も要る。ADR 0315 は絞りを広げるだけで、狭めない）

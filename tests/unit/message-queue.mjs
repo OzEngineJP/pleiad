@@ -79,8 +79,9 @@ export default async function(t) {
       t.ok('従来の監視開始の応答は ok', await c.cmd('watchSession', { sessionId }) === 'ok');
       t.ok('作成直後は空の履歴を読まずに監視を始められる', (await c.cmd('watchSession', { sessionId, checkEmpty: true })).empty === true);
       await peer.cmd('saveDraft', { sessionId, text: '別端末の下書き', revision: 'other-device' });
-      t.ok('別端末が先に保存した下書きは空と判定しない', (await c.cmd('watchSession', { sessionId, checkEmpty: true })).empty === false
-        && (await c.cmd('loadSession', { sessionId })).draft.text === '別端末の下書き');
+      const watched = await c.cmd('watchSession', { sessionId, checkEmpty: true });
+      t.ok('別端末が先に保存した下書きを受け取り、発言がまだ無いことが分かる', watched.empty === true
+        && watched.draft.text === '別端末の下書き' && watched.draft.revision === 'other-device');
       const send = { sessionId, messageId: crypto.randomUUID(), prompt: 'echo:stage 3b' };
       const beforeSend = peer.mark();
       await c.cmd('sendMessage', send);

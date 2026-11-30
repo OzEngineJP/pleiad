@@ -1,11 +1,11 @@
 // 新しい会話を作っている間の入力欄（web/client.mjs の startNew・select・submit を、最小の DOM と偽の cmd で流す）。
-//   - 作っている間（newSession の応答待ち・一覧の読み直し・空の履歴の読み込み）に書いた字が、最後まで欄に残り、
-//     作った会話の下書きとして保存される。欄は無効にも readonly にもならない（以前は一覧の読み直しの間に書いた字が消えた）
+//   - 作成の応答と空の履歴かどうかの確認を待つ間に書いた字が、最後まで欄に残り、作った会話の下書きとして保存される。
+//     欄は無効にも readonly にもならない。
 //   - "" の下書き（作っている間の仮置き）は、作った会話が引き取ったら消える
 //   - 作っている間の送信は、押した瞬間に欄が空になり（入力欄の上に「送信中」は出さない）、できしだい作った会話へ送る。送った発言は会話の吹き出しが持つ
 //   - 閲覧可能な会話を開く間と失敗後も下書きを保存できる。「もう一度読む」で前の下書きに戻らない
-//   - 作っている間に選んだ設定（作業場所・モデル・effort・承認モード・エージェント）は、変えた時点（newSession の応答前・応答後の一覧の読み直し中・
-//     履歴の読み込み中）によらず、できた会話の setTurnSettings に載る。承認モードは setPref でグローバルの既定を書き換えない
+//   - 作っている間に選んだ設定（作業場所・モデル・effort・承認モード・エージェント）は、できた会話の setTurnSettings に載る。
+//     承認モードでグローバルの既定は変えない。
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
@@ -252,13 +252,13 @@ export default async function (t) {
     && context.receipts.size === 0 && context.sendingIds.size === 0);
 
   const peerDraft = { text: '別端末から先に届いた下書き', attached: [], revision: 'peer' };
+  calls.length = 0;
   const openingPeerDraft = run('startNew()');
   await reply('newSession', { sessionId: 'peer-draft' });
-  await reply('watchSession', { empty: false });
-  t.ok('先に別端末の書き込みがあれば、履歴が届くまで送信を保留する', $('send').disabled);
-  await reply('loadSession', { messages: [], presents: [], draft: peerDraft });
+  await reply('watchSession', { empty: true, draft: peerDraft });
   await openingPeerDraft;
-  t.ok('未入力なら別端末の下書きを表示する', prompt.value === peerDraft.text);
+  t.ok('未入力なら別端末の下書きを表示し、空の履歴と送信待ちは取り直さない', prompt.value === peerDraft.text
+    && !calls.some(c => ['loadSession', 'listMessages'].includes(c.command)));
   const openingWhileTyping = run('startNew()');
   await reply('newSession', { sessionId: 'peer-local-edit' });
   await reply('watchSession', { empty: false });
@@ -273,7 +273,7 @@ export default async function (t) {
   const firstSendWhileChecking = run('submit()');
   const firstSends = () => calls.filter(c => c.command === 'sendMessage' && c.args.sessionId === 'check-first-send');
   await reply('watchSession', { empty: false });
-  t.ok('正式な会話 ID が届いても、別端末の書き込みの確認中は受付要求を出さない', firstSends().length === 0);
+  t.ok('正式な会話 ID が届いても、別端末の書き込みの確認中は受付要求を出さない', $('send').disabled && firstSends().length === 0);
   await reply('loadSession', { messages: [], presents: [], draft: peerDraft });
   await checkingFirstSend; await firstSendWhileChecking;
   t.ok('読み込み後に押したときの本文を一度だけ送る', firstSends().length === 1 && firstSends()[0].args.prompt === '履歴を確認してから送信');
