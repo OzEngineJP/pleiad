@@ -138,7 +138,9 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
   await mkdir(folder);
   const host = await startServer({ dataDir: path.join(fixture, 'data'),
     entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: pcPlus.url, PLUS_EXTERNAL_CAPTURE: capture,
+    // The PC language decides the screen language (the entry reloads when the PC reports a language other than
+    // the one it rendered). The page below pins 'en' on every load, so pin the PC to 'en' too instead of the OS locale.
+    env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'en', AGENT_HOST_PLUS_API: pcPlus.url, PLUS_EXTERNAL_CAPTURE: capture,
       PLEIAD_REMOTE_BROWSER_ORIGIN: app },
   });
   stops.push(() => host.stop());
@@ -224,11 +226,13 @@ test('a Plus fixed release exchanges chat commands with a real OSS PC', {
     await page.locator('#faceChats').click();
     assert.equal(new URL(page.url()).pathname, '/');
     await page.locator(`#groups [data-session="${sessionId}"]`).click();
-    await page.locator('#thread').getByText(prompt, { exact: true }).waitFor();
+    // The fake backend echoes every prompt as the assistant reply, so each text appears twice in the thread.
+    // Pin the user's own message so the locator stays unambiguous (strict mode).
+    await page.locator('#thread .m.user').getByText(prompt, { exact: true }).waitFor();
     const reply = 'Message sent through the integrated chat composer';
     await page.locator('#prompt').fill(reply);
     await page.locator('#send').click();
-    await page.locator('#thread').getByText(reply, { exact: true }).waitFor();
+    await page.locator('#thread .m.user').getByText(reply, { exact: true }).waitFor();
     await until(async () => JSON.stringify(await pc.cmd('loadSession', { sessionId })).includes(reply), 'composer message saved on PC');
     assert.equal(new URL(page.url()).pathname, '/');
     assert.deepEqual(errors, []);

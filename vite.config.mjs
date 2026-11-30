@@ -49,6 +49,15 @@ export default defineConfig(({ mode }) => {
         const url = JSON.stringify(asset + '?no-inline');
         return code.replaceAll(mark, `href={new URL(${url}, import.meta.url).href + '#mark'}`);
       },
+      renderChunk(code, chunk) {
+        // 下の output.paths は assets/ の中の chunk（generated/assets/*.mjs）を前提に ../../ と書く。
+        // generated/ の直下に出す入口（store.mjs）は 1 つ浅いので ../ にする。../../ のままだと、
+        // /_app/releases/<id>/ の下で配る Plus の画面では release の外（/_app/releases/i18n.mjs）を読んで 404 になる
+        // （ふつうのホストは URL が根で止まるので、気づかずに動く）
+        if (chunk.fileName.includes('/')) return null;
+        const shared = [...browserModules].map(file => file.replace(/\./g, '\\.')).join('|');
+        return { code: code.replace(new RegExp(`(["'])\\.\\./\\.\\./(${shared})\\1`, 'g'), '$1../$2$1'), map: null };
+      },
       async buildStart() {
         if (distribution === source) return;
         for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {

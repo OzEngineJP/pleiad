@@ -64,7 +64,8 @@ import { mountConversationPresence } from './presence.mjs';
 import { createSessionAccess, createSessionStore } from './session-store.mjs';
 import { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites, createRoot } from './generated/react.mjs';
 import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
-import { createHostStartupOperations, createPlusBrowserTransport, createClientTransport, createWorkspaceDataTransport } from './transport.mjs';
+import { createHostStartupOperations, createClientTransport, createWorkspaceDataTransport } from './transport.mjs';
+import { createPlusHostLink } from './plus-host-link.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore, createSaveOperation } from './generated/store.mjs';
 import { mountHistoryView } from './conversation-presentation.mjs';
@@ -95,8 +96,10 @@ import { bindAuthenticationSettingsButton, createClientSettings, createComposerU
 import { createWorkComposer } from './composer/work-composer.mjs';
 import { createWorkControls } from './composer/work-controls.mjs';
 let workComposer = null;   // 子の会話のモーダルの入力欄（web/composer/work-composer.mjs。下の操作の節で作る）
-const { transport, requestHost, slowClient, readyDiagnostics } = createClientTransport({
-  message: key => t(`app.${key}`),
+// protocolVersion は必ず gate する。Plus のブラウザーの接続（plusHost）も同じ値で確かめる
+const PROTOCOL = 4;
+const { transport, requestHost, slowClient, readyDiagnostics, plusBrowser, plusHost } = createClientTransport({
+  message: key => t(`app.${key}`), protocolVersion: PROTOCOL,
   canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
@@ -160,7 +163,7 @@ const composerPorts = {
   get createConversationWrites() { return createConversationWrites; },
   get creatingSession() { return creatingSession; },
   get cwdOptions() { return cwdOptions; },
-  get draftRevision() { return draftRevision; },
+  get draftRevision() { return draftRevision; }, set draftRevision(value) { draftRevision = value; },
   get draftView() { return draftView; },
   get drafts() { return drafts; },
   get dropBlankDraft() { return dropBlankDraft; },
@@ -503,7 +506,6 @@ const connStatus = createClientConnectionStatus({ token, remote: window.plyRemot
 // 作ったばかりで、いま select している会話の id。開き直しと違い入力欄が正本（saveDraft・送信の予約・送信ボタンが見る）
 let freshSessionId = null;
 
-const PROTOCOL = 4;
 // この画面を配ったサーバーの版（サーバーが index.html に埋める。web/interrupt.mjs の versionReload）
 const SERVED_BUILD = document.querySelector('meta[name="pleiad-build"]')?.content ?? "";
 let notifyPc = { done: true, reply: true, failed: true };
@@ -528,10 +530,8 @@ const settingsOperations = createSettingsOperations(requestHost);
 const hostStartup = createHostStartupOperations({ request: requestHost, transport });
 const conversationSupport = createConversationSupportOperations(requestHost);
 const uiStore = createUiStore();
-const plusStartup = document.querySelector('meta[name="pleiad-plus-startup"]');
-const plusBrowser = plusStartup ? createPlusBrowserTransport(plusStartup.content, location) : null;
 const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding,
-  plusBrowser, getNativeNavigation: () => nativeNavigation,
+  plusBrowser, enterHost: () => connect(), getNativeNavigation: () => nativeNavigation,
   loadPlusNavigation: desktopHost() ? () => requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
 registerWorkspacePages(uiStore, t, plusBrowser ? async () => {
   const { createPlusWorkspaceReader } = await import('./generated/workspace.mjs');
@@ -1443,7 +1443,7 @@ const { modalRightPane } = conversationPanels.bindBrowserEntries();
 let nativeAddress = null;
 let lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
 const { initialNativeRoute, initialNativeAddress, noteNativeAddress, nativeNavigation } = createClientNativeRoutes({
-  frame, state,
+  frame, state, plusBrowser,
   get nativeAddress() { return nativeAddress; }, set nativeAddress(value) { nativeAddress = value; }, get lastChannelAddress() { return lastChannelAddress; }, set lastChannelAddress(value) { lastChannelAddress = value; },
   get channelsUi() { return channelsUi; }, get openFromSearch() { return openFromSearch; },
 });
@@ -1484,6 +1484,8 @@ addEventListener('pagehide', event => {
   hostTree.dispose();
   notificationNavigation.dispose();
   unregisterPlusBrowserSettings?.();
+  unsubscribeHost();
+  plusLink?.dispose();
 });
 
 // ---------------------------------------------------------------- 添付
@@ -1615,7 +1617,14 @@ chatDelivery.initSender();
 
 // ---------------------------------------------------------------- 接続
 
+// Plus のブラウザーは、ホストへの接続を plusHost が張る（web/plus-host-link.mjs）。ここで張るのはデスクトップ・リモートの WebSocket
+const plusLink = plusHost ? createPlusHostLink({ plusHost, connStatus,
+  offline() { approvals.disconnect(); thread.classList.add("activity-offline"); frame.start({ nativeAlreadyRestored: true }); },
+  online() { thread.classList.remove("activity-offline"); },
+  versionMismatch: status => sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
+
 function connect() {
+  if (plusLink) return plusLink.enter();
   transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`), {
     open() { thread.classList.remove("activity-offline"); connStatus.opened(); },
     close() { approvals.disconnect(); thread.classList.add("activity-offline"); connStatus.closed(); },
@@ -1633,7 +1642,7 @@ function onHostMessage(m) {
         return transport.close();
       }
       // 画面を配ったのと違う版のサーバーにつながった（無停止の更新の切り替え）。下書きを保存して 1 回だけ読み直す
-      if (reloadForVersion(SERVED_BUILD, m, saveDraft)) return;
+      if (!plusBrowser && reloadForVersion(SERVED_BUILD, m, saveDraft)) return;
       if (approvals.host !== m.hostInstance) {
         clearSettingCards();
         bg.view?.detailCards?.clear();
@@ -1692,6 +1701,8 @@ function onHostMessage(m) {
 
     if (m.kind === "error") sys(`error: ${escText(m.error)}`);
 }
+
+const unsubscribeHost = transport.subscribe(onHostMessage);
 
 // ---------------------------------------------------------------- 操作
 
@@ -1792,12 +1803,13 @@ if (bootHold) {
 side.skeleton();
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
 if (plusBrowser) {
+  // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
+  const nativeStart = initialNativeRoute?.area === 'chats' || initialNativeRoute?.area === 'channels';
   void plusBrowser.loadSession().then(session => {
     const { account } = session;
     frame.plus({ signedIn: true, account: { email: account.email, operator: Boolean(account.billingAdminUrl) } },
       plusSettingsNavigation(session));
-  }).catch(console.error).finally(() => frame.start());
+  }).catch(console.error).finally(() => (nativeStart ? connect() : frame.start()));
 } else {
-  transport.subscribe(onHostMessage);
   connect();
 }

@@ -134,7 +134,8 @@ export function createNativeNavigation({ navigate, setTab, openSession, openChan
 export function createClientNativeRoutes(ports) {
   const { frame, state } = ports;
   const explicitFrameRoute = readFrameRoute(location.hash);
-  const initialNativeRoute = explicitFrameRoute ?? (location.hash ? null : readLegacyFrameRoute(localStorage));
+  // Plus のブラウザーは、URL に会話・Channels の指定が無いなら Pages から始める（前に開いていた会話は、この端末の記憶なので開かない）
+  const initialNativeRoute = explicitFrameRoute ?? (location.hash || ports.plusBrowser ? null : readLegacyFrameRoute(localStorage));
   const initialNativeAddress = initialNativeRoute && nativeViewForRoute(initialNativeRoute);
 
   function noteNativeAddress(view) {
