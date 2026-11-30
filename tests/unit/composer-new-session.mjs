@@ -24,6 +24,7 @@ import { createSessionSettings, nextSettingsFields } from '../../web/ui/data/ses
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createSideToolOperations, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
+import { createConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 import { createConversationRequests, createConversationSchedules, createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
 
 export const name = 'composer-new-session';
@@ -87,6 +88,13 @@ export default async function (t) {
   const state = { current: 'old', busy: false, loadingSession: null, drafts: new Map(), attached: [], sessions: [], messages: [], presents: [],
     waitingCards: new Map(), cwd: '', homeDir: 'C:/home', backendId: 'fake', prefs: {}, draft: {}, mode: 'default', runningIds: new Set(), stopping: new Set(), worktree: {} };
   const storage = new Map();
+  const drafts = createConversationDrafts({
+    storage: { setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key) ?? null },
+    request: input => context.conversationRequests.saveDraft(input),
+    randomId: () => context.randomId(),
+    generation: () => 0,
+    changed: () => {},
+  });
   let restoredDraft = null;
   const editor = (overrides = {}) => ({
     attachmentKeys: () => new Set(), hasAttachment: () => false,
@@ -136,7 +144,7 @@ export default async function (t) {
     vocabRequests: createSessionStore({ cmd }).vocab, vocabCwd: () => '', vocabCache: () => '["fake","",""]',
     // 選んだ直後に始めるエフォート・モデル一覧の取得（web/composer-vocab.mjs。tests/unit/composer-vocab.mjs が見る）。このテストは設定の流れだけ
     adoptEfforts: async () => true, warmAgentChoices: noop,
-    DRAFT_STORE: 'drafts', draftWrites: new Map(), draftKey: () => state.current ?? '',
+    drafts, draftKey: () => state.current ?? '',
     localStorage: { setItem: (k, v) => storage.set(k, v), getItem: k => storage.get(k) ?? null },
     setDrawer: noop, settleDrawer: noop, takeBootPrefetch: () => null, bootHold: null, randomId: () => Math.random().toString(36).slice(2), renderAttached: noop, fitPrompt: noop, clearThread: noop, prepareHistoryHeights: noop, syncTopbar: async () => {},
     restoreSwitched: noop, retryRow: null, resendFrom: noop, syncWorkEntry: noop, refreshGit: async () => {}, restorePastSubagents: noop, loadTaskCards: async () => {}, paintContextStrip: noop, paintCompactions: noop,
@@ -224,11 +232,11 @@ export default async function (t) {
   prompt.value = ''; restoredDraft = null;
   run('loadDraft()');
   t.ok('下書き復元は編集APIへ境界情報を渡し2行を保つ', prompt.value === priorText && restoreEditing(prompt.value, restoredDraft.editing).length === 2);
-  state.drafts.set('', { text: '古い仮置き', attached: [] });
+  drafts.replace('', { text: '古い仮置き', attached: [] });
   const making = run('startNew()');
   t.ok('別の会話から移ったら欄を空にする', prompt.value === '');
-  const parked = state.drafts.get('old');
-  t.ok('新規開始時も前の会話の本文と編集境界を退避する', parked?.text === priorText && JSON.stringify(parked.editing) === JSON.stringify(priorEditing) && JSON.parse(storage.get('drafts')).some(([id, d]) => id === 'old' && d.editing?.rows.length === 2));
+  const parked = drafts.get('old');
+  t.ok('新規開始時も前の会話の本文と編集境界を退避する', parked?.text === priorText && JSON.stringify(parked.editing) === JSON.stringify(priorEditing) && JSON.parse(storage.get('agent-host-drafts-v1')).some(([id, d]) => id === 'old' && d.editing?.rows.length === 2));
   t.ok('作り始めても欄は書ける（無効にも readonly にもしない）', !prompt.disabled && !prompt.readOnly && !$('cbox').hasAttribute('aria-busy'));
   type('あ');
   await reply('newSession', { sessionId: 'new' });
@@ -243,7 +251,7 @@ export default async function (t) {
   t.ok('作り終えても欄の字はそのまま（写しで上書きしない）', prompt.value === 'あいう', prompt.value);
   const saved = calls.filter(c => c.command === 'saveDraft' && c.args.sessionId === 'new').at(-1);
   t.ok('欄の字が作った会話の下書きとして保存される', saved?.args.text === 'あいう', JSON.stringify(saved?.args));
-  t.ok('"" の仮置きは消える（後で current が null に戻っても古い字が出ない）', !state.drafts.has('') && !JSON.parse(storage.get('drafts') ?? '[]').some(([k]) => k === ''));
+  t.ok('"" の仮置きは消える（後で current が null に戻っても古い字が出ない）', !drafts.get('') && !JSON.parse(storage.get('agent-host-drafts-v1') ?? '[]').some(([k]) => k === ''));
 
   // ---------------------------------------------------------------- 作っている間の送信
   prompt.value = '';
@@ -293,7 +301,7 @@ export default async function (t) {
 
   // ---------------------------------------------------------------- 別の会話を開く・読み込みの失敗
   state.sessions.push({ id: 'existing', backend: 'fake' });
-  state.drafts.set('existing', { text: '既存の下書き', attached: [] });
+  drafts.replace('existing', { text: '既存の下書き', attached: [] });
   const opening = run("select('existing')");
   t.ok('別の会話を開く間は、選択した会話の下書きが書ける', !prompt.readOnly && !prompt.disabled && !$('cbox').hasAttribute('aria-busy'));
   t.ok('開いている間は打鍵を受け付け、送信は押せない', type('x') && $('send').disabled === true);
@@ -417,7 +425,7 @@ export default async function (t) {
   await run('saveDraft()');
   const draft = calls.filter(c => c.command === 'saveDraft').at(-1).args;
   t.ok('下書きは印を含む本文・添付の実体・version: 2 を保存する', draft.text === `x\n[添付] ${A}\ny` && draft.attached.length === 1 && draft.version === 2, JSON.stringify(draft));
-  state.drafts.set('existing', { text: '古い下書き', attached: [{ path: B, name: 'b.md', kind: 'file' }] });
+  drafts.replace('existing', { text: '古い下書き', attached: [{ path: B, name: 'b.md', kind: 'file' }] });
   run('loadDraft()');
   t.ok('古い下書き（本文に印が無い）は本文と添付の実体をそのまま読む（位置は推測しない）', prompt.value === '古い下書き' && state.attached.length === 1 && state.attached[0].path === B);
 
@@ -628,7 +636,7 @@ export default async function (t) {
 
   const switchTo = async (id) => {
     const selection = run(`select(${JSON.stringify(id)})`);
-    const cached = state.drafts.get(id);
+    const cached = drafts.get(id);
     await reply('loadSession', cached ? { messages: [], draft: { ...cached } } : { messages: [] });
     await selection;
     await settle();
@@ -669,7 +677,7 @@ export default async function (t) {
   await settle();
   t.ok('B を表示したまま A に一度だけ送信し、同じ本文を書き直した下書きと B の下書き・設定を保つ',
     sends().length === count + 1 && state.current === b.id && prompt.value === 'B の下書き'
-    && b.model === 'other' && state.drafts.get(a.id)?.text === 'A の本文');
+    && b.model === 'other' && drafts.get(a.id)?.text === 'A の本文');
   t.ok('受付の時間を記録する', slowWaits.some(w => w.sessionId === a.id && w.outcome === 'sent' && typeof w.wait.sendMs === 'number'));
 
   const starting = run('startNew()');

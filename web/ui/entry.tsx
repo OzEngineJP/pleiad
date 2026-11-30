@@ -154,6 +154,7 @@ export function openChangeLog(props: Omit<ChangeLogProps, 'onClose'>) {
 }
 
 export { createChannelActions } from './data/channel-actions.mjs';
+export { createConversationDrafts } from './data/conversation-drafts.mjs';
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export { createNotificationInbox } from './data/notification-inbox.mjs';
 export { createConversationSupportOperations } from './data/conversation-support.mjs';

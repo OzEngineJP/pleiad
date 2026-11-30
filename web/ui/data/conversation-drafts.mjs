@@ -24,7 +24,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     pending.delete(id);
     const value = drafts.get(id);
     const previous = writes.get(id);
-    if (previous && previous.value === value) return previous.promise;
+    if (previous && (!value || previous.value === value)) return previous.promise;
     if (!value?.dirty) return Promise.resolve();
     store();
     lastSaved.set(id, Date.now());
@@ -75,11 +75,32 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     return Promise.resolve();
   }
 
+  function replace(id, value) {
+    drafts.set(id, value);
+  }
+
+  function discard(id) {
+    clearTimeout(pending.get(id));
+    pending.delete(id);
+    lastSaved.delete(id);
+    if (drafts.delete(id)) store();
+  }
+
   return {
     get: id => drafts.get(id ?? ''),
     edit,
+    replace,
+    discard,
+    write(id, value) {
+      replace(id, value);
+      return save(id);
+    },
     save,
-    flush: () => Promise.all([...drafts.keys()].map(save)),
+    flush() {
+      const sessions = new Set([...drafts.keys(), ...writes.keys()]);
+      sessions.delete('');
+      return Promise.all([...sessions].map(save));
+    },
     restore(id, draft, atOpen) {
       const local = drafts.get(id);
       if (local?.dirty || local !== atOpen) return false;
@@ -94,8 +115,7 @@ export function createConversationDrafts({ request, storage, randomId, changed, 
     transfer(id, blank) {
       const current = drafts.get('');
       if (!blank || current !== blank) return;
-      drafts.delete('');
-      store();
+      discard('');
       const { creationRequest, ...value } = blank;
       if (value.text || value.attached?.length || value.editing || value.edit) return edit(id, value, { debounce: false });
     },

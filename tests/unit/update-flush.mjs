@@ -2,9 +2,10 @@
 //   - 前に失敗した設定・モードの保存（拒否のまま残った約束）があっても、更新の保存は止まらない:
 //     失敗の知らせは入力欄の上や会話に出て送信を止める役目。ここで止めると「再起動して更新」がその理由で進まなかった（0.42.5-beta.7 で修正）
 //   - 走っている設定・モードの保存は終わるまで待つ
-//   - 下書きの保存（saveDraft・persistDraft・draftWrites）が失敗したときは、書きかけを失うおそれがあるので更新を止める
+//   - 下書きの保存が失敗したときは、書きかけを失うおそれがあるので更新を止める
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import { createConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
 
 export const name = 'update-flush';
 export const title = '更新の前の保存: 前に失敗した設定・モードの保存で止まらない・走っている保存は待つ・下書きの失敗は止める';
@@ -26,13 +27,21 @@ export default async function (t) {
 
   const els = new Map();
   const $ = (id) => { if (!els.has(id)) els.set(id, { value: '', textContent: '' }); return els.get(id); };
-  const state = { current: 's1', loadingSession: null, drafts: new Map(), attached: [] };
-  const draftsSaved = [];   // persistDraft が返した保存の約束（手で終わらせる）
+  const state = { current: 's1', loadingSession: null, attached: [] };
+  const draftsSaved = [];
+  const drafts = createConversationDrafts({
+    generation: () => 0,
+    changed: () => {},
+    request: ({ sessionId, ...value }) => {
+      const g = gate();
+      draftsSaved.push({ id: sessionId, value, ...g });
+      return g.promise;
+    },
+  });
   const context = vm.createContext({
     state, $, t: (k) => k, creatingSession: null,
     saveDraft: () => Promise.resolve(),
-    settingsWrites: new Map(), modeWrites: new Map(), draftWrites: new Map(),
-    persistDraft: (id, value) => { const g = gate(); draftsSaved.push({ id, value, ...g }); return g.promise; },
+    settingsWrites: new Map(), modeWrites: new Map(), drafts,
   });
   vm.runInContext(code, context);
   const flush = () => vm.runInContext('flushUpdateDrafts()', context);
@@ -66,9 +75,9 @@ export default async function (t) {
   t.ok('両方が終われば進む', done);
 
   // ---- 汚れた下書きは保存し直し、失敗は止める（書きかけを失うおそれ）
-  state.drafts.set('d1', { text: 'かきかけ', attached: [], dirty: true });
-  state.drafts.set('d2', { text: '保存済み', attached: [], dirty: false });
-  state.drafts.set('', { text: '仮置き', dirty: true });   // 会話の無い下書きは保存しない
+  drafts.replace('d1', { text: 'かきかけ', attached: [], dirty: true });
+  drafts.replace('d2', { text: '保存済み', attached: [], dirty: false });
+  drafts.replace('', { text: '仮置き', dirty: true });   // 会話の無い下書きは保存しない
   const failingDraft = flush();
   await settle();
   t.ok('会話の汚れた下書きだけを保存し直す', draftsSaved.length === 1 && draftsSaved[0].id === 'd1', JSON.stringify(draftsSaved.map(d => d.id)));
@@ -79,9 +88,13 @@ export default async function (t) {
   await settle();
   draftsSaved[0].resolve({});
   t.ok('下書きが保存できれば進む', (await throws(savingDraft)) === null);
-  state.drafts.clear(); draftsSaved.length = 0;
+  draftsSaved.length = 0;
 
-  // ---- 前に失敗した下書きの保存（draftWrites に残った拒否）も止める
-  context.draftWrites.set('d2', rejected('disk'));
-  t.ok('前の下書き保存の失敗が残っていても更新を止める', (await throws(flush())) === 'disk');
+  // ---- 先に始まった下書き保存は、書き直さずに結果を待つ
+  const running = throws(drafts.write('d2', { text: '編集中', revision: 'revised', dirty: true }));
+  const update = throws(flush());
+  await settle();
+  t.ok('走っている下書きの保存を重複させない', draftsSaved.length === 1);
+  draftsSaved[0].reject(new Error('disk'));
+  t.ok('走っている下書きの保存の失敗でも更新を止める', (await update) === 'disk' && (await running) === 'disk');
 }

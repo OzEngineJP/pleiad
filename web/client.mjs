@@ -105,7 +105,7 @@ import { createChatVoiceSender } from "./voice/chat-send.mjs";
 
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createConversationRequests, createConversationSchedules, createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
+import { createConversationDrafts, createConversationRequests, createConversationSchedules, createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
 import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
 import { createHostStartupOperations, createPlusBrowserTransport, createTransport, createWorkspaceDataTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
@@ -549,7 +549,6 @@ const state = {
   prefs: {},           // 新しいセッションを始めるときの既定
   awaitingSession: false,  // 新規セッションの id 待ち（自分が送った直後だけ真）
   attached: [],        // 次の送信で渡す添付（{name, path, kind}）
-  drafts: sessionStore.drafts,
   askedFor: new Set(), // 一覧に無いセッションのために取り直した記録（取り直しの繰り返しを防ぐ）
   work: { count: 0, turns: [], subagents: [], background: [] },
   runningIds: new Set(),   // いま走っているセッション（サーバの running が正）
@@ -3890,7 +3889,7 @@ async function adoptEfforts() {
 function warmAgentChoices(backend) {
   const s = state.sessions.find(x => x.id === state.current);
   const { backend: curBackend, endpoint: curEndpoint } = composerSelection();
-  const draft = s ? state.drafts.get(s.id) : state.draft;
+  const draft = s ? drafts.get(s.id) : state.draft;
   const sameDraft = draft && (!draft.backend || draft.backend === backend);
   const account = curBackend === backend && curEndpoint ? '' : composerAccount({
     backend, session: s, draft: sameDraft ? draft : null, prefs: state.prefs, kind: capsOf(backend).accounts,
@@ -4297,7 +4296,7 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
   state.current = null;
   watchTaskRoot(null);
   // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
-  const previousRequest = !source ? state.drafts.get('')?.creationRequest : null;
+  const previousRequest = !source ? drafts.get('')?.creationRequest : null;
   const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
     backend: backend ?? chosen.backend, cwd: requestedCwd, status,
     ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
@@ -4344,9 +4343,9 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
           if (transferDraft && state.current === result.sessionId) saveDraft().catch(() => {});
         }).catch(() => {});
         if (state.current === result.sessionId) dropBlankDraft();
-      } else if (state.drafts.get("")) {
+      } else if (drafts.get("")) {
         // 作っている間に別の会話へ移った。新しい会話の欄に書いてあった分（"" の下書き）は、この会話の下書きへ移す
-        const blank = state.drafts.get("");
+        const blank = drafts.get("");
         const { creationRequest: _, ...value } = blank;
         if (value.text || value.attached?.length) persistDraft(result.sessionId, { ...value, dirty: true }).catch(() => {});
         dropBlankDraft();
@@ -6498,9 +6497,23 @@ const phoneEntryView = matchMedia("(max-width:600px)");
 const draftKey = () => state.current ?? "";
 let draftRevision = randomId();
 let openingDraft = null;
-const DRAFT_STORE = "agent-host-drafts-v1";
-try { state.drafts = new Map(JSON.parse(localStorage.getItem(DRAFT_STORE) ?? "[]")); } catch { /* server copy remains available */ }
-const draftWrites = new Map();
+const drafts = createConversationDrafts({
+  request: conversationRequests.saveDraft,
+  storage: {
+    getItem: key => localStorage.getItem(key),
+    setItem: (key, value) => localStorage.setItem(key, value),
+  },
+  randomId,
+  generation: () => transport.generation,
+  notConnected: () => t('app.notConnected'),
+  changed(id, status, draft) {
+    if (status === 'saved') {
+      const session = state.sessions.find(session => session.id === id);
+      if (session) session.hasDraft = Boolean(draft.text || draft.attached?.length);
+    }
+    if (state.current === id) setDraftNote(status);
+  },
+});
 // 打鍵ごとの保存は間引く（長い下書きを毎打鍵ぶん localStorage とサーバーへ書かない）。静かな間の最初の打鍵はすぐ保存し、
 // 続く打鍵は DRAFT_THROTTLE_MS ごとに 1 回（最後の打鍵の分は必ず保存する）。会話の切り替え・送信・ページを離れる・欄を離れるときは直ちに保存する
 const DRAFT_THROTTLE_MS = 400;
@@ -6522,7 +6535,7 @@ function saveDraft() {
   // シェルの形の欄は `!` を頭に戻して残す（復元ではシェルの形に入らない。web/shell-composer.mjs）
   // text は文中の添付の印（[添付] パス）を含む Markdown（位置が残る）。version: 2 より前の下書きは印が無く、添付は「文末に付く」になる
   const text = shellComposer.draftText();
-  const old = state.drafts.get(id);
+  const old = drafts.get(id);
   const attached = state.attached.slice();
   if (old?.revision === draftRevision && (text !== old.text || JSON.stringify(attached) !== JSON.stringify(old.attached))) draftRevision = randomId();
   const creationRequest = !id ? state.draft.creationRequest ?? old?.creationRequest : null;
@@ -6532,34 +6545,12 @@ function saveDraft() {
   if (edit) value.edit = edit;
   return persistDraft(id, value);
 }
-function persistDraft(id, value) {
-  state.drafts.set(id, value);
-  try { localStorage.setItem(DRAFT_STORE, JSON.stringify([...state.drafts])); } catch { /* report server result below */ }
-  if (!id) return Promise.resolve();
-  if (state.current === id) setDraftNote("saving");
-  const work = (draftWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(() => conversationRequests.saveDraft({ sessionId: id, ...value }));
-  draftWrites.set(id, work);
-  work.then(() => {
-    if (state.drafts.get(id) === value) {
-      value.dirty = false;
-      try { localStorage.setItem(DRAFT_STORE, JSON.stringify([...state.drafts])); } catch {}
-    }
-    const s = state.sessions.find(s => s.id === id);
-    if (s) s.hasDraft = Boolean(value.text || value.attached.length);
-    if (state.current === id && draftWrites.get(id) === work) setDraftNote("saved");
-  }, () => {
-    if (state.current === id) setDraftNote("failed");
-  });
-  return work;
-}
+function persistDraft(id, value) { return drafts.write(id, value); }
 /**
  * 新しい会話の欄の下書き（キー ""）を消す。本物の会話が引き取った後に残すと、
  * 後で current が null に戻ったとき（開いていた会話が消された等）に古い字が欄に戻ってくる
  */
-function dropBlankDraft() {
-  if (!state.drafts.delete("")) return;
-  try { localStorage.setItem(DRAFT_STORE, JSON.stringify([...state.drafts])); } catch {}
-}
+function dropBlankDraft() { drafts.discard(""); }
 /**
  * 下書きの保存の状態。state は saving | saved | failed | restored。保存できている間は何も出さず、失敗だけを
  * 行の空き（「保存できませんでした … · 再試行」）に出す（ADR 0252）。700px 以下は行に出さず、チップの行の上の一行（#draftFail）に出す
@@ -6575,7 +6566,7 @@ function setDraftNote(st) {
   $("draftFailText").textContent = failed ? t("chat.draft.saveFailedNote") : "";
 }
 function loadDraft() {
-  const d = state.drafts.get(draftKey());
+  const d = drafts.get(draftKey());
   chatEdit.reset();
   shellComposer.reset();
   // 添付の実体を先に置く（本文の印は、ここにあるものだけが札になる。無い印・古い下書きの添付は「文末に付く」）
@@ -6979,7 +6970,7 @@ function flashAttachEntry() {
  */
 async function adoptAttachment(owner, item) {
   const key = owner ?? "";
-  const draft = state.drafts.get(key) ?? { text: "", attached: [] };
+  const draft = drafts.get(key) ?? { text: "", attached: [] };
   await persistDraft(key, { ...draft, attached: [...(draft.attached ?? []), item], version: 2, dirty: true });
 }
 
@@ -7122,10 +7113,7 @@ const sidebarWrites = createSidebarWrites({
   actions: sidebarActions, createSaveOperation, sessions: () => state.sessions, statuses: () => state.statuses,
   patch: applySessionListDelta, publishStatuses: statuses => { state.statuses = statuses; },
   refresh: () => refresh(), paint: renderSessions, showUndo: (...args) => side.showUndo(...args), notice: sideNote, t,
-  clearDraft(id) {
-    state.drafts.delete(id);
-    try { localStorage.setItem(DRAFT_STORE, JSON.stringify([...state.drafts])); } catch {}
-  },
+  clearDraft: drafts.discard,
   async animateDelete(id) {
     const row = document.querySelector(`[data-session="${CSS.escape(id)}"]`);
     if (!row) return;
@@ -7724,7 +7712,7 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     if (!fresh) loadDraft();
     const row = state.sessions.find(session => session.id === id);
     const editable = fresh || canEditDraft(row);
-    const localDraft = state.drafts.get(id);
+    const localDraft = drafts.get(id);
     const transferDraft = fresh && Boolean($('prompt').value || state.attached.length);
     openingDraft = { id, editable, restoreAccess, revision: draftRevision, localDraft, transferDraft,
       dirty: editedBeforeRetry || localDraft?.dirty || transferDraft };
@@ -7996,11 +7984,11 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
     id, load, keepUpTo, transition, quiet, plan,
     beforeFirstPaint: () => {
       if (quiet || empty && !data?.draft || fresh && draftAtOpen?.dirty || draftAtOpen && (openingDraft !== draftAtOpen || draftRevision !== draftAtOpen.revision)) return;
-      const local = state.drafts.get(id);
+      const local = drafts.get(id);
       if (!local?.dirty && (!draftAtOpen || !draftAtOpen.dirty && local === draftAtOpen.localDraft)) {
         const draft = data?.draft ?? { text: "", attached: [] };
         const attached = (draft.attached ?? []).map(a => ({ ...a, dataUri: local?.attached?.find(old => old.path === a.path)?.dataUri }));
-        state.drafts.set(id, { ...draft, attached });
+        drafts.replace(id, { ...draft, attached });
       }
       loadDraft();
       if (draftAtOpen) draftAtOpen.revision = draftRevision;
@@ -8261,11 +8249,11 @@ function syncRunState() {
 
 function clearSentDraft(id, text, attachments, revision) {
   const key = id ?? '';   // 新しい会話の欄（id が null）の下書きのキーは ''
-  const draft = state.current === id ? { text: $('prompt').value, attached: state.attached } : state.drafts.get(key);
+  const draft = state.current === id ? { text: $('prompt').value, attached: state.attached } : drafts.get(key);
   if (revision !== undefined) {
     if (state.current === id) {
       if (draftRevision !== revision) return;
-      const saved = state.drafts.get(key);
+      const saved = drafts.get(key);
       if (saved && (saved.text !== draft.text || JSON.stringify(saved.attached) !== JSON.stringify(draft.attached))) return;
     } else if (draft?.revision !== revision) return;
   } else {
@@ -8392,7 +8380,7 @@ async function submit({ at = schedules.armed(state.current), retry = false } = {
       const result = await conversationWrites.create(pending.creationRequest);
       id = result.sessionId;
       if (result.session && applySessionListDelta({ rows: [result.session], insertOnly: true })) renderSessions();
-      const blank = state.drafts.get('');
+      const blank = drafts.get('');
       if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
         const { creationRequest: _, ...value } = blank;
         if (value.text || value.attached?.length) persistDraft(id, value).catch(() => {});
@@ -8649,7 +8637,7 @@ workComposer = createWorkComposer({
   mountContextMeterMenu,
   slashSkills: conversationRequests.slashSkills,
   editQueued: (id, messageId) => conversationRequests.messageAction(id, messageId, 'cancel'),
-  drafts: { get: (id) => state.drafts.get(id), set: persistDraft },
+  drafts: { get: (id) => drafts.get(id), set: persistDraft },
   attachHost: { operations: conversationRequests.attachments, whenOnline: (err) => whenOnline(err), openImage: (src, name, path) => openLightbox(src, name, path),
     filePreview: { open: (...a) => filePreview.open(...a) } },
   adopt: (owner, item) => adoptAttachment(owner, item),
@@ -8985,11 +8973,12 @@ async function flushUpdateDrafts() {
   await saveDraft();
   // 設定・モードの保存は、走っている分が終わるのを待つだけにする。失敗した書き込みは次に書けるまで拒否のまま残るが、
   // 失敗の知らせは入力欄の上や会話に出ていて選び直しでしか解けない。ここで止めると「再起動して更新」がその理由で進まなくなる。
-  // 下書きの保存（saveDraft・persistDraft・draftWrites）は、失敗すると書きかけを失うおそれがあるので、失敗したら更新を止める
-  await Promise.all([...Array.from(settingsWrites.values(), write => write.catch(() => {})),
+  // 下書きの保存に失敗したら、書きかけを失うおそれがあるので更新を止める
+  await Promise.all([
+    ...Array.from(settingsWrites.values(), write => write.catch(() => {})),
     ...Array.from(modeWrites.values(), write => write.catch(() => {})),
-    ...[...state.drafts].filter(([id, draft]) => id && draft.dirty).map(([id, draft]) => persistDraft(id, draft))]);
-  await Promise.all([...draftWrites.values()]);
+    drafts.flush(),
+  ]);
 }
 // 設定画面・会話・コマンドラインからの操作を同じ保存処理に通す。
 // 保存した後に入力される下書きも失わないよう、停止または取り消しまで入力を止める。
