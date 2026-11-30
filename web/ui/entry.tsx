@@ -24,6 +24,7 @@ import { UpdateNotices, type UpdateNoticesProps } from './conversation-support/U
 import { mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
 import { createSearchResultsPresentation as presentSearchResults } from './conversation-support/SearchResults';
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
+import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
 import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
@@ -36,6 +37,10 @@ export function createSearchResultsPresentation(host: HTMLElement) {
 
 export function mountTodoRow(host: HTMLElement, labels: Parameters<typeof presentTodoRow>[1]) {
   return presentTodoRow(createRoot(host), labels);
+}
+
+export function mountTodoControls(host: HTMLElement, hosts: Parameters<typeof presentTodoControls>[1], t: Parameters<typeof presentTodoControls>[2]) {
+  presentTodoControls(createRoot(host), hosts, t);
 }
 
 export function createTodoMenu(host: HTMLElement, onClose: () => void) {

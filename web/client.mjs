@@ -21,7 +21,7 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
+import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoControls, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -9073,7 +9073,7 @@ const channelsUi = setupChannels({
   // ToDo（スレッド・DM の頭。web/channels/thread.mjs・feed.mjs）: Chats の会話と同じ部品を、頭・面・入口だけ替えて作る。道具は後から読む（この下の定義より先に呼ばれるので、関数で包む）
   todo: (o) => {
     const inst = createSessionTodo({
-      mountRow: mountTodoRow, createMenu: createTodoMenu,
+      mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu,
       ...o,
       invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
       openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null)),
@@ -11613,7 +11613,7 @@ const toc = createConversationToc({ thread, log, nav, preview: filePreview, narr
 // 会話の ToDo（承認済み 2026-11-19。web/session-todo.mjs。ADR 0342）。PC は頭の ToDo の入口、700px 以下は ⋮ のメニューの先頭から開く。
 // 成果物はファイルのリンクと同じ開き方（ファイル・フォルダーは Pleiad のページ、URL は既定のブラウザー）。右クリックはファイルのメニュー
 const sessionTodo = createSessionTodo({
-  mountRow: mountTodoRow, createMenu: createTodoMenu,
+  mountControls: mountTodoControls, mountRow: mountTodoRow, createMenu: createTodoMenu,
   host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: $('todoEntry'), narrow: navNarrow,
   moreButton: $('sessionMore'), invoke: conversationSupport.invoke, login: conversationSupport.plusLogin, notify, labelOf, logo: (backend) => backendLogo(backend, ''),
   presentEntry: patch => updateHeaderEntry('todo', patch),

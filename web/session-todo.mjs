@@ -42,7 +42,6 @@ const lerp = (a, b, p) => a + (b - a) * p;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /* ---- 印（静的な SVG の文字列だけを innerHTML で入れる） ---- */
-const PENCIL = '<svg class="i" viewBox="0 0 16 16" style="stroke-width:1.1" aria-hidden="true"><path d="M10.5 2.8l2.7 2.7L5.5 13.2l-3.4.7.7-3.4z"/></svg>';
 export const TODO_ICON = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7l2.2 2.2L9.5 5M13 7.5h7.5M3.5 16.5l2.2 2.2 3.8-4.2M13 17h7.5"/></svg>';
 function markSvg(kind) {
   if (kind === 'done') return '<svg viewBox="0 0 16 16" aria-hidden="true"><path class="ck-path" pathLength="1" d="M3.2 8.6l3.1 3.1 6.5-7.2"/></svg>';
@@ -93,51 +92,37 @@ export function createSessionTodo(o) {
 
   const grab = el('div', 'sheet-grab');
   const head = el('div', 'td-head');
-  const ttl = el('div', 'td-ttl');
-  const countEl = el('span', 'td-count');
-  ttl.append(el('b', null, t('todo.title')), countEl);
-  const seg = el('span', 'seg td-seg');
-  seg.setAttribute('role', 'group');
-  seg.setAttribute('aria-label', t('todo.view.label'));
-  seg.hidden = true;
-  for (const v of ['flow', 'list']) { const b = el('button', null, t(`todo.view.${v}`)); b.type = 'button'; b.dataset.v = v; seg.append(b); }
-  const editBtn = el('button', 'td-edit');
-  editBtn.type = 'button';
-  const editIc = el('span', 'ic'); editIc.innerHTML = PENCIL;
-  const editLb = el('span', 'lb'); const editLt = el('span', null, t('todo.editEnd')); editLb.append(editLt);
-  editBtn.append(editIc, editLb);
-  const maxBtn = el('button', 'td-hbtn td-max'); maxBtn.type = 'button';
-  const closeBtn = el('button', 'td-hbtn td-close', '×'); closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', t('todo.close')); closeBtn.title = t('todo.close');
-  head.append(ttl, el('span', 'sp'), seg, editBtn, maxBtn, closeBtn);
-
   const stage = el('div', 'td-stage');
   const body = el('div', 'td-body');
   const emptyEl = el('div', 'td-empty');
-  const emptyAdd = el('button', null, t('todo.add')); emptyAdd.type = 'button';
-  emptyEl.append(el('div', null, t('todo.empty')), emptyAdd);
   const canvas = el('div', 'td-canvas');
   canvas.setAttribute('role', 'list');
   const svg = svgEl('svg', { class: 'td-edges', 'aria-hidden': 'true' });
   canvas.append(svg);
   body.append(emptyEl, canvas);
-  const foldBtn = el('button', 'td-fold', t('todo.fold')); foldBtn.type = 'button'; foldBtn.hidden = true;
   // フローの下端の帯: 拡大縮小と位置の手がかりを、中身の上に重ねず不透明な帯に入れる（モックの重なりを直した形）
   const bar = el('div', 'td-bar');
   const mapEl = el('div', 'td-map'); mapEl.setAttribute('aria-hidden', 'true');
   const zoom = el('div', 'td-zoom'); zoom.setAttribute('role', 'group'); zoom.setAttribute('aria-label', t('todo.zoom.label'));
-  const zOut = el('button', 'z-out', '−'); zOut.type = 'button'; zOut.setAttribute('aria-label', t('todo.zoom.out')); zOut.title = t('todo.zoom.outTitle');
-  const zIn = el('button', 'z-in', '＋'); zIn.type = 'button'; zIn.setAttribute('aria-label', t('todo.zoom.in')); zIn.title = t('todo.zoom.inTitle');
-  const zFit = el('button', 'z-fit', t('todo.zoom.fit')); zFit.type = 'button'; zFit.title = t('todo.zoom.fitTitle');
-  zoom.append(zOut, zIn, zFit);
   bar.append(mapEl, zoom);
-  stage.append(body, foldBtn, bar);
+  stage.append(body);
   const addWrap = el('div', 'td-addwrap');
-  const addClip = el('div', 'td-addclip'); addClip.inert = true;
-  const addForm = el('form', 'td-add');
-  const addInput = el('input', 'field');
-  addInput.type = 'text'; addInput.placeholder = t('todo.add'); addInput.setAttribute('aria-label', t('todo.add')); addInput.autocomplete = 'off';
-  addForm.append(addInput); addClip.append(addForm); addWrap.append(addClip);
+  o.mountControls(head, { empty: emptyEl, zoom, add: addWrap, fold: stage }, t);
+  const countEl = head.querySelector('.td-count');
+  const seg = head.querySelector('.td-seg');
+  const editBtn = head.querySelector('.td-edit');
+  const editLt = editBtn.querySelector('.lb > span');
+  const maxBtn = head.querySelector('.td-max');
+  const closeBtn = head.querySelector('.td-close');
+  const emptyAdd = emptyEl.querySelector('button');
+  const foldBtn = stage.querySelector('.td-fold');
+  const zOut = zoom.querySelector('.z-out');
+  const zIn = zoom.querySelector('.z-in');
+  const zFit = zoom.querySelector('.z-fit');
+  const addClip = addWrap.querySelector('.td-addclip');
+  const addForm = addWrap.querySelector('.td-add');
+  const addInput = addForm.querySelector('input');
+  stage.append(bar);
   const nativeStatus = el('p', 'td-tab-state td-native-status');
   nativeStatus.setAttribute('role', 'status');
   nativeStatus.hidden = true;
@@ -715,7 +700,6 @@ export function createSessionTodo(o) {
     refresh(anim);
     if (v && focusAdd) addInput.focus({ preventScroll: true });
   }
-  editBtn.setAttribute('aria-label', t('todo.edit')); editBtn.title = t('todo.edit'); editBtn.setAttribute('aria-pressed', 'false');
   editBtn.onclick = () => setEdit(!edit);
   emptyAdd.onclick = () => setEdit(true, true);
   function startRename(it) {
