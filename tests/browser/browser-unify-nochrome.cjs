@@ -1,10 +1,11 @@
 // Use an isolated document on the worktree server's origin to load the real modules.
 async page => {
   const fixture = new URL('/__browser-unify-nochrome', page.url()).href;
+  const importMap = await page.locator('script[type="importmap"]').evaluate(node => node.outerHTML);
   const errors = [];
   const onError = error => errors.push(error.message);
   const serve = route => route.fulfill({ contentType: 'text/html', body:
-    '<!doctype html><meta charset="utf-8"><aside id="sidebar"></aside><main><div id="log"></div></main>' });
+    `<!doctype html><meta charset="utf-8">${importMap}<aside id="sidebar"></aside><main><div id="log"></div></main>` });
   page.on('pageerror', onError);
   await page.route(fixture, serve);
   try {

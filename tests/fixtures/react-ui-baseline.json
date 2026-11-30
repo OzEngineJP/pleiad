@@ -1,5 +1,5 @@
 {
-  "clientLines": 10507,
+  "clientLines": 10506,
   "counts": {
     "legacy-command web/agent-accounts.mjs invoke": 1,
     "legacy-command web/api-key-ui.mjs invoke": 1,
