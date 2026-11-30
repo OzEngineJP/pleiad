@@ -21,7 +21,7 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoControls, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
+import { createDelegateOutcomePresentation, createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSearchResultsPresentation, createTaskChromePresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, createWorkCommandDetailPresentation, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountNotificationInbox, mountResumeStrip, mountTodoControls, mountTodoRow, mountWorkDialog, openChangeLog } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -93,7 +93,7 @@ import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativ
 import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale, hostRowRunning, HOST_ROW_STALE_MS } from './host-view.mjs';
 import { createCardRoll } from './card-roll.mjs';
 import { mergeTasks, tasksToFetch, staleTasks, treeSessions } from './task-cards.mjs';
-import { paintTaskChrome, closeRiskOf, confirmCloseWindow } from './task-chrome.mjs';
+import { closeRiskOf, confirmCloseWindow } from './task-chrome.mjs';
 import { createBackgroundChip } from './background-chip.mjs';
 import { overlaySessions, revertFailed, currentRows } from './pending-sidebar.mjs';
 import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
@@ -8269,13 +8269,32 @@ function tickDelegateElapsed() {
 }
 
 const delegateOutcomes = new WeakMap();
+const taskChromePresentations = new WeakMap();
+function paintTaskChrome(card, row) {
+  let view = taskChromePresentations.get(card);
+  if (!row?.windows) {
+    if (view) { view.destroy(); view.host.remove(); taskChromePresentations.delete(card); }
+    return;
+  }
+  if (!view) {
+    const details = card.querySelector(':scope > .tc-details');
+    if (!details) return;
+    const host = el('div', 'tc-task-chrome');
+    details.after(host);
+    view = { host, ...createTaskChromePresentation(host) };
+    taskChromePresentations.set(card, view);
+  }
+  const busy = closingChildWindows.has(row.sessionId);
+  if (view.row === row && view.busy === busy) return;
+  Object.assign(view, { row, busy });
+  view.draw({ row, open: openChildChromeWindow, close: closeChildChromeWindow, busy, t });
+}
 function paintDelegateStates(root = thread, scope = null) {
   const cards = [...root.querySelectorAll('.tc[data-tool]')].filter(c => c.querySelector(':scope > .tc-go'));
   if (!cards.length) return;
   const items = backgroundItems(scope).filter(i => i.group === 'agent');
   for (const card of cards) {
-    if (card.dataset.taskId) paintTaskChrome(card, taskChromeRows.get(card.dataset.taskId), { el, open: openChildChromeWindow,
-      close: closeChildChromeWindow, busy: id => closingChildWindows.has(id), t });
+    if (card.dataset.taskId) paintTaskChrome(card, taskChromeRows.get(card.dataset.taskId));
     const res = card.querySelector('.tc-res');
     if (!res || card.classList.contains('tc-error')) continue;
     const item = card.dataset.taskId ? items.find(i => i.taskId === card.dataset.taskId) : items.find(i => i.origin && i.origin === card.dataset.id);

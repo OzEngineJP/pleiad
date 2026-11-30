@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
 import { createSearchResultsPresentation } from '../../web/ui/conversation-support/SearchResults';
 import { mountTodoControls } from '../../web/ui/conversation-support/TodoControls';
+import { TaskChrome } from '../../web/ui/conversation-support/TaskChrome';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 
 test('search results update through the shared store and call the current history target', () => {
@@ -40,4 +41,24 @@ test('the ToDo controls preserve the edit form and flow controls in their origin
   expect(fold.querySelector('button')?.hidden).toBe(true);
   expect(empty.querySelector('button')?.textContent).toBe('todo.add');
   act(() => root.unmount());
+});
+
+test('a delegated browser window targets the child and keeps its close button disabled while busy', () => {
+  const open = vi.fn();
+  const close = vi.fn();
+  const row = { sessionId: 'child', windows: 1, profileName: '仕事', state: 'running' };
+  const props = { open, close, t: (key: string) => key };
+  const view = render(<TaskChrome row={row} busy {...props} />);
+  const lookup = () => view.getByRole('button', { name: 'taskChrome.close' });
+  fireEvent.click(lookup());
+  expect(close).not.toHaveBeenCalled();
+  const changed = { ...row, profileName: '個人', state: 'paused' };
+  view.rerender(<TaskChrome row={changed} busy={false} {...props} />);
+  view.getByText('個人');
+  view.getByText('taskChrome.paused');
+  fireEvent.click(view.getByRole('button', { name: 'taskChrome.view' }));
+  fireEvent.click(lookup());
+  expect(open).toHaveBeenCalledWith('child');
+  expect(close).toHaveBeenCalledWith(changed, lookup());
+  view.unmount();
 });

@@ -26,6 +26,7 @@ import { createSearchResultsPresentation as presentSearchResults } from './conve
 import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
 import { mountTodoControls as presentTodoControls } from './conversation-support/TodoControls';
 import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
+import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChrome';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -76,6 +77,11 @@ export function mountResumeStrip(host: HTMLElement, props: ResumeStripProps) {
 export function createWorkListPresentation(host: HTMLElement) {
   const root = createRoot(host);
   return (props: WorkListProps) => flushSync(() => root.render(<WorkList {...props} />));
+}
+
+export function createTaskChromePresentation(host: HTMLElement) {
+  const root = createRoot(host);
+  return { draw: (props: TaskChromeProps) => flushSync(() => root.render(<TaskChrome {...props} />)), destroy: () => root.unmount() };
 }
 
 export function createWorkDetailHeadPresentation(host: HTMLElement) {
