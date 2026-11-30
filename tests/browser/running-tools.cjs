@@ -49,6 +49,7 @@ async page => {
     send({ type: 'tool.result', id: 'tail-single', text: 'passed' });
     await wait(300);
     checks.returnedSameRow = q('[data-id="tail-single"]') === single && !single.closest('.activity') && !single.classList.contains('tc-running');
+    checks.resultClearsElapsed = !single.querySelector('.tc-res .run, .tc-elapsed') && single.querySelector('.tc-term').textContent.includes('passed');
     checks.detailsAndFocus = details.open && document.activeElement === single.querySelector('summary') && single.checkVisibility();
     checks.originalTime = single.toolStarted === start && single.querySelector('.tc-time')?.checkVisibility();
     for (let i = 0; i < 5; i++) send({ type: 'tool.start', id: `tail-many-${i}`, name: i % 2 ? 'Read' : 'Bash', input: i % 2 ? { file_path: `file-${i}.mjs` } : { command: `task-${i}` } });
