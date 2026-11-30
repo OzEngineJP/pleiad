@@ -10,14 +10,17 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const initial = '6a840fad1';
 const blocksPerVersion = 6;
 const iterationsPerBlock = process.env.PLEIAD_PERF_ITERATIONS ?? '10';
-const [reference = initial, directory = 'temporary/react-perf/comparison'] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const sameVersion = args.includes('--same-version');
+const [reference = initial, directory = 'temporary/react-perf/comparison'] = args.filter(arg => arg !== '--same-version');
 const output = path.resolve(root, directory);
 mkdirSync(output, { recursive: true });
 const scratch = mkdtempSync(path.join(output, 'distribution-'));
 const resolveCommit = ref => execFileSync('git', ['rev-parse', '--verify', `${ref}^{commit}`], { cwd: root, encoding: 'utf8' }).trim();
 const initialCommit = resolveCommit(initial);
 const referenceCommit = resolveCommit(reference);
-const candidateCommit = resolveCommit('HEAD');
+const candidateCommit = sameVersion ? initialCommit : resolveCommit('HEAD');
+assert(!sameVersion || referenceCommit === initialCommit, '--same-version requires the initial baseline');
 const load = [];
 const monitor = monitorPerfLoad(entry => {
   load.push(entry);
@@ -63,19 +66,25 @@ function archive(commit) {
 await monitor.before('prepare');
 const baseline = archive(initialCommit);
 const previous = referenceCommit === initialCommit ? baseline : archive(referenceCommit);
-run(process.execPath, ['node_modules/vite/bin/vite.js', 'build']);
+if (!sameVersion) run(process.execPath, ['node_modules/vite/bin/vite.js', 'build']);
 await monitor.after('prepare');
 
 const baselines = [];
+const calibration = [];
 const references = [];
 const candidates = [];
 for (let block = 1; block <= blocksPerVersion; block++) {
-  baselines.push(await measure(`baseline-${block}`, baseline.commit, baseline.directory));
+  const baselineRun = async () => baselines.push(await measure(`baseline-${block}`, baseline.commit, baseline.directory));
+  const calibrationRun = async () => calibration.push(await measure(`calibration-${block}`, baseline.commit, baseline.directory));
+  if (block % 2) await baselineRun();
+  else await calibrationRun();
   if (previous !== baseline) references.push(await measure(`previous-${block}`, previous.commit, previous.directory));
-  candidates.push(await measure(`candidate-${block}`, candidateCommit));
+  if (!sameVersion) candidates.push(await measure(`candidate-${block}`, candidateCommit));
+  if (block % 2) await calibrationRun();
+  else await baselineRun();
 }
 
-const result = compareResults(baselines, references, candidates);
+const result = compareResults(baselines, references, sameVersion ? calibration : candidates, calibration);
 writeFileSync(path.join(output, 'comparison.json'), JSON.stringify(result, null, 2));
 console.log(JSON.stringify({ summary: result.summary, failures: result.failures }, null, 2));
 if (result.failures.length) process.exitCode = 1;
