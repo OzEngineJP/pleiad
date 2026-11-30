@@ -28,7 +28,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   const frame = () => store.getState().frame;
   const update = changes => store.setState(({ frame }) => ({ frame: { ...frame, ...changes } }));
   const listOpen = () => root.classList.contains(narrow.matches ? 'side-open' : 'side-closed') === narrow.matches;
-  let lastTab = 'chats', started = false, restoring = false, changing = false;
+  let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false;
   let selectedNative = emptyRoute(lastTab), settingsParent = selectedNative;
   let counts = {};
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
@@ -148,13 +148,21 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   function noteNative(address) {
     const tab = nativeTab();
     selectedNative = routeForNativeView(address, tab);
-    if (!restoring && !body.classList.contains('settings')) commit(selectedNative);
+    if (!restoring && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {
+      commit(selectedNative, { replace: !nativeReady });
+    }
   }
 
   update({ narrow: narrow.matches, listOpen: listOpen() });
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, legacyNativeTabs: true, onListChange: setSidebar,
-    onNavigate(route) { void apply(route).catch(console.error); },
+    onNavigate(route) {
+      if (!started) {
+        started = true;
+        if (!location.hash) record(frame().route, true);
+      }
+      void apply(route).catch(console.error);
+    },
     onExternal(url) {
       if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
       else location.assign(url);
@@ -186,7 +194,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   new MutationObserver(() => {
     if (lastTab === nativeTab()) { paintOutlets(); return; }
     lastTab = nativeTab();
-    if (closeSettings()) noteNative(getNativeView().current());
+    if ((nativeReady || nativeArea(frame().route.area)) && closeSettings()) noteNative(getNativeView().current());
+    else paintOutlets();
   }).observe(tablist, { attributes: true, attributeFilter: ['data-on'] });
   new MutationObserver(() => {
     for (const button of content.querySelectorAll('#appAreaOpener')) {
@@ -235,7 +244,17 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
         showSettings({ area: 'account', path: ['local-account'] });
       }
     },
+    startLocal() {
+      if (!initial || nativeArea(initial.area)) return;
+      if (settingsArea(initial.area)) {
+        const id = initial.path[0] ?? (initial.area === 'account' ? 'local-account' : 'setup');
+        if (!visibleSettings(id)) return;
+      } else if (initial.area !== 'pages' && !frame().areas.some(area => area.id === initial.area)) return;
+      started = true;
+      void restore(initial).catch(console.error);
+    },
     start() {
+      nativeReady = true;
       if (started) return;
       started = true;
       if (initial) void restore(initial).catch(console.error);

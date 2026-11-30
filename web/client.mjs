@@ -12178,6 +12178,7 @@ clearThread();
 initTheme();
 initLocale();
 initSidebar();
+frame.startLocal();
 $("prompt").placeholder = promptPlaceholder();
 // タッチの長押しで右クリックのメニュー（iOS は contextmenu を出さない）
 setupLongPress();
