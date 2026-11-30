@@ -4,7 +4,7 @@ import { configureIsolatedOrigin } from '../../visualize-frame.mjs';
 import { chromeControlStore as controlStore, createTabHolderStore } from '../../chrome-control.mjs';
 import { setupLinkMenu } from '../../link-menu.mjs';
 import { configurePreviewConfirmation } from '../../preview-confirm.mjs';
-import { createWindowTable } from '../data/browser-windows.mjs';
+import { createWindowTable } from '../../browser-windows.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
 import { createFilePreviewPane, createFileTreePresentation } from './filePresentation';
 

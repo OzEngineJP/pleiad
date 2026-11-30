@@ -15,7 +15,7 @@ import { notify } from './file-actions.mjs';
 import { createFrameSink, createScreencastInput } from './screencast-frame.mjs';
 import { containRect, pageMetadata } from './page-coords.mjs';
 import { browserIcon } from './tab-strip.mjs';
-import { createWindowTable } from './ui/data/browser-windows.mjs';
+import { createWindowTable } from './browser-windows.mjs';
 
 /** 右の欄の ⋮ の行のアイコン（web/browser-unify.mjs のメニューと同じ線の絵） */
 const menuIcon = kind => { const svg = browserIcon(kind); svg.classList.add('i'); return svg; };
