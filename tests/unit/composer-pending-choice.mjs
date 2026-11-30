@@ -10,6 +10,7 @@ import { composerAccount } from '../../web/agent-accounts.mjs';
 import { createSessionSettings, nextSettingsFields } from '../../web/ui/data/session-settings.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
+import { createConversationTitleSaves } from '../../web/ui/data/conversation-title.mjs';
 
 export const name = 'composer-pending-choice';
 export const title = '設定を書いている間の選択: エージェントを選んだ直後の取り直しで前のエージェントへ戻らない・書けた後の古い写しは載せ直す・失敗は保存できた値へ戻る';
@@ -76,7 +77,7 @@ const onBackend = ${onBackend[1]};`;
       return g.promise;
     },
     listSessions: () => { const g = gate(); listings.push(g); return g.promise; },
-    moveLanes: { unknownIds: () => new Set(), reconcile: noop, entries: new Map() }, titleSaves: { beforeSnapshot: noop, receiveSnapshot: noop },
+    moveLanes: { unknownIds: () => new Set(), reconcile: noop, entries: new Map() },
     shellComposer: { sync: noop }, paintWorktreeLines: noop, scheduleSessionPaint: noop, applyPendingPatches: (rows) => rows, readCompletions: { fromSessions: noop },
     applyPendingStatuses: (rows) => rows, paintAutoCompactionSettings: noop, browserSettings: { paint: noop }, computerSettings: { paint: noop },
     refreshPreviewConfirmation: noop, filePreview: { prefsChanged: noop }, loadBackends: async () => {}, applyRunning: noop, listLoaded: { sessions: true, threads: true },

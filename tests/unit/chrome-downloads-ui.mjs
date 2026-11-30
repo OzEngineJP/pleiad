@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { TAB_EVENTS } from '../../core/chrome/relay.mjs';
 import { createDownloadStore, downloadProgress, downloadSubText, renderChromeDownloadLine } from '../../web/chrome-downloads.mjs';
-import { renderPresent } from '../../web/render.mjs';
+import { renderPresent } from '../lib/legacy-history-present.mjs';
 
 export const name = 'chrome-downloads-ui';
 export const title = 'Chrome のウィンドウのダウンロードの画面: 会話ごとの一覧と未確認の印・進み具合・行の字・会話の 1 行（本物のブラウザーではボタン・一覧・止める・スマホの入口）';

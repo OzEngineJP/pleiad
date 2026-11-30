@@ -13,13 +13,13 @@ module.exports = async function chromeDownloads({ browser, check, screenshots })
 <style>body{display:flex;min-height:100vh;margin:0;background:var(--surface-0)}#conversation{flex:1;min-width:0;padding:36px;font-size:14px}#panel{position:relative;width:560px;flex:none;min-width:0;background:var(--surface-paper);height:100vh;display:flex;flex-direction:column;overflow:hidden}.cp-screen{flex:1;min-height:0;background:var(--surface-1)}.i{width:18px;height:18px}@media(max-width:600px){#conversation{display:none}#panel{width:100%}}</style>
 <section id="conversation"><p>レポートを落としてください。</p><div id="log"></div><button type="button" id="outside">外</button></section>
 <aside id="panel"></aside>
-<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountDownloadRows } from '/web/generated/react.mjs';
-
+<script type="module">
+import { createBrowserTabPresentation, createFileTreePresentation, createMenuPresentation, createSideToolOperations, createThreadPresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows } from '/web/generated/react.mjs';
 import { createBrowserUnify } from '/web/browser-unify.mjs';
 import { createTabHolderStore } from '/web/chrome-control.mjs';
 import { createWindowTable } from '/web/chrome-panel.mjs';
-import { createMenuPresentation } from '/web/generated/react.mjs';
-import { renderPresent } from '/web/render.mjs';
+const historyLog = document.querySelector('#log');
+const history = createThreadPresentation(historyLog);
 window.sent=[]; window.notices=[]; window.opened=[]; window.menus=[];
 window.holderStore=createTabHolderStore();
 window.rows=[{sessionId:'one',targetId:'web',windowId:1,title:'Reports',url:'https://example.com/reports'}];
@@ -35,7 +35,7 @@ window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresen
   showMenu:(x,y,items,title,opts)=>contextMenu.open(x,y,items,title,opts)});
 window.resetRows=()=>ui.onEvent({type:'tab:info',sessionId:'one',reset:true,tabs:rows});resetRows();
 window.downloads=list=>ui.onEvent({type:'tab:downloads',sessionId:'one',downloads:list});
-window.line=download=>{const row=renderPresent({type:'present',kind:'chromeDownload',by:'ai',chromeDownload:download});document.querySelector('#log').append(row);return row};
+window.line=download=>{const row=history.timeline({type:'present',kind:'chromeDownload',by:'ai',chromeDownload:download}, false);historyLog.append(row);return row};
 ui.capsChanged({browserUnify:true});
 window.ready=true;
 </script></html>`;
@@ -46,7 +46,7 @@ window.ready=true;
       let file;
       if (pathname === '/vendor/i18next.mjs') file = path.join(repo, 'node_modules/i18next/dist/esm/i18next.js');
       else {
-        file = path.resolve(repo, '.' + pathname);
+        file = path.resolve(repo, 'web', '.' + pathname.replace(/^\/web(?=\/)/, ''));
         if (!file.startsWith(path.join(repo, 'web') + path.sep)) { res.writeHead(404); res.end(); return; }
       }
       res.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : 'text/javascript');

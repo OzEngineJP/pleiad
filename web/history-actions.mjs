@@ -25,7 +25,5 @@ export function createHistoryActions(request) {
     consentChrome: () => request('chromeConsent'),
     connectChrome: () => request('chromeConnect'),
     raiseChromeDialog: () => request('chromeRaiseDialog'),
-    resumeChrome: sessionId => request('chromeResume', { sessionId }),
-    takeOverChrome: (sessionId, viewport) => request('chromeTakeOver', viewport ? { ...viewport, sessionId, by: 'device' } : { sessionId }),
   };
 }

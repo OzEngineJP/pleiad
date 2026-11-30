@@ -22,7 +22,7 @@ import { createSessionLoads } from "./session-stream.mjs";
 import { createLiveTurn, ACTIVITY_LABEL } from "./live-turn.mjs";
 import { createHistoryPane } from "./history-pane.mjs";
 import { t } from "./i18n.mjs";
-import { renderPresent, renderToolCall, applyToolResult } from "./render.mjs";
+import { renderToolCall, applyToolResult } from "./render.mjs";
 import { bundleOf, markRunning } from "./tool-bundle.mjs";
 import { toolStartedAt } from "./server-clock.mjs";
 import { isComputerTool } from "./computer-use.mjs";
@@ -242,6 +242,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     stripActions: hooks.stripActions,
     userMsg: hooks.userMsg,
     historyBodies: hooks.historyBodies,
+    present: hooks.present,
     aiMsg: hooks.aiMsg,
     thinkFromText: (text) => liveTurn.thinkFromText(text),
     noteEndpointFailure: hooks.noteEndpointFailure,
@@ -737,7 +738,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
             relayoutBranches();
             return owner.closest('.mw');
           }
-          const wrapper = append(hooks.present?.(ev, false, here()) ?? renderPresent(ev), `live:${++seq}`);
+          const wrapper = append(hooks.present(ev, false, here()), `live:${++seq}`);
           wrapper.dataset.humanAttachment = "true";
           if (index >= 0) {
             let anchor = rows[index].closest('.mw');
@@ -748,7 +749,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
           return wrapper;
         }
         closeTurnEl();
-        return append(hooks.present?.(ev, false, here()) ?? renderPresent(ev), `live:${++seq}`);
+        return append(hooks.present(ev, false, here()), `live:${++seq}`);
       }
 
       case "turnEnd":

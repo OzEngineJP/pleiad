@@ -23,7 +23,8 @@ import { t } from '../../web/ui/history/history-text';
 import { paintAuthFailure } from '../../web/auth-expired.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
-import { renderAssistantMarkdown, renderPresent, renderToolCall } from '../../web/render.mjs';
+import { renderAssistantMarkdown, renderToolCall } from '../../web/render.mjs';
+import { renderPresent } from '../lib/legacy-history-present.mjs';
 import { attachmentListItem, paintUserBody, userTools } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
 import { cutFunction } from '../lib/cut-source.mjs';
@@ -363,7 +364,6 @@ test('history actions keep the existing transport payloads and request options',
   await actions.saveSecret('secret', { name: 'Example', password: 'sample' });
   await actions.stopComputer('session');
   await actions.skipShell('session', 'run', false);
-  await actions.takeOverChrome('session', { width: 400, height: 700 });
   await actions.cancelLogin('codex');
   expect(request.mock.calls).toEqual([
     ['resolvePermission', { id: 'approval', allow: true, always: true, editedInput: { path: 'new' }, scope: 'workspace' }],
@@ -371,7 +371,6 @@ test('history actions keep the existing transport payloads and request options',
     ['invoke', { op: 'secrets.answerRequest', args: { requestId: 'secret', name: 'Example', password: 'sample' } }],
     ['computerStop', { sessionId: 'session' }],
     ['skipShell', { sessionId: 'session', runId: 'run', skip: false }],
-    ['chromeTakeOver', { sessionId: 'session', width: 400, height: 700, by: 'device' }],
     ['authCancel', { backend: 'codex' }],
   ]);
 });

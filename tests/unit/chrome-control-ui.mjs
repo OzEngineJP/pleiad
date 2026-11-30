@@ -1,7 +1,7 @@
 import { N } from '../lib/dom-stub.mjs';
 import { mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 import { createChromeControlView, createChromeControlStore, createTabHolderStore, createControlBadge, durationText, renderChromeHandoverLine, renderChromeClosedLine, setChromeHandoverAgentName, CONTROL_STATES } from '../../web/chrome-control.mjs';
-import { renderPresent } from '../../web/render.mjs';
+import { renderPresent } from '../lib/legacy-history-present.mjs';
 import * as history from '../../core/history.mjs';
 
 export const name = 'chrome-control-ui';

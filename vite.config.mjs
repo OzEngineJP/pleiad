@@ -8,7 +8,8 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
 const browserModules = new Set([
   'chrome-control.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
-  'server-clock.mjs', 'system-messages.mjs', 'user-message.mjs',
+  'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
+  'user-message.mjs', 'visualize-frame.mjs',
 ]);
 const entries = {
   react: 'web/ui/entry.tsx',

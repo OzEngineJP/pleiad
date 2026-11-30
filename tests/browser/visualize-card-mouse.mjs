@@ -42,21 +42,21 @@ try {
   });
   isolated = await startIsolatedServer({ routes });
 
-  // 会話の列に見立てた親のページ（127.0.0.1）。実物の renderPresent・style.css・橋を使う
+  // 会話の列に見立てた親のページ（127.0.0.1）。React の提示カード・style.css・橋を使う
   const fixture = `<!doctype html><html lang="ja"><meta charset="utf-8">
 <script type="importmap">{"imports":{"i18next":"/node_modules/i18next.js"}}</script>
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/style.css">
 <style>body{margin:0;background:var(--surface-paper)}main{margin:0}#thread{--col:760px;--gut:72px;width:760px;margin:0 auto}#thread .mw .mw-body{position:relative;padding:0 40px 80px}</style>
 <main><div id="thread"><div class="mw"><div class="mw-gutter"></div><div class="mw-body" id="body"></div></div></div></main>
 <script type="module">
-import { renderPresent } from '/web/render.mjs';
-import { configureIsolatedOrigin, configureVisualizationTabs } from '/web/visualize-frame.mjs';
+import { createThreadPresentation } from '/web/generated/react.mjs';
+import { configureIsolatedOrigin, configureVisualizationTabs } from '/visualize-frame.mjs';
 window.opened = [];
 configureIsolatedOrigin({ port: ${isolated.port} });
 configureVisualizationTabs({ sessionId: () => 'one', connected: () => true, openTab: args => window.opened.push(args) });
 window.locationReports = [];
 addEventListener('message', event => { if (event.data?.type === 'ply-preview-location') window.locationReports.push(event.data); });
-const card = renderPresent({ kind:'visualization', caption:'chart', content:'<p>chart</p>', bundle:${JSON.stringify({ hash: bundle.hash, entry: 'chart.html' })}, path:${JSON.stringify(entry)} });
+const card = createThreadPresentation(document.querySelector('#thread')).present({ kind:'visualization', caption:'chart', content:'<p>chart</p>', bundle:${JSON.stringify({ hash: bundle.hash, entry: 'chart.html' })}, path:${JSON.stringify(entry)} }, false);
 document.querySelector('#body').append(card);
 window.card = card;
 window.ready = true;
@@ -66,7 +66,7 @@ window.ready = true;
       const p = new URL(req.url, 'http://x').pathname;
       if (p === '/fixture') { res.setHeader('content-type', 'text/html; charset=utf-8'); return res.end(fixture); }
       const file = p === '/node_modules/i18next.js' ? path.join(repo, 'node_modules/i18next/dist/esm/i18next.js')
-        : path.join(repo, decodeURIComponent(p));
+        : path.join(repo, 'web', decodeURIComponent(p.replace(/^\/web(?=\/)/, '')));
       if (!file.startsWith(repo + path.sep)) { res.writeHead(404); return res.end(); }
       res.setHeader('content-type', p.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
       res.end(await fs.readFile(file));
@@ -81,8 +81,10 @@ window.ready = true;
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto(`http://127.0.0.1:${mainPort}/fixture`);
-  await page.waitForFunction(() => window.ready, null, { timeout: 15000 });
-  const frame = page.locator('.visualize-seamless iframe.visualize-frame');
+  await page.waitForFunction(() => window.ready, null, { timeout: 15000 }).catch(error => {
+    throw errors.length ? new AggregateError([error, ...errors], errors.join('\n')) : error;
+  });
+  const frame = page.locator('.visualize-seamless iframe.visualize-frame[src]');
   await frame.waitFor();
   ok('カードの iframe は隔離の origin（cross-origin）', (await frame.getAttribute('src')).includes(`:${isolated.port}/viz/${bundle.hash}/`));
   await page.frameLocator('.visualize-seamless iframe.visualize-frame').locator('h1').waitFor();

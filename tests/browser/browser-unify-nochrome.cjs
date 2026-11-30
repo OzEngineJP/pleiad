@@ -3,8 +3,8 @@
 (async () => {
   const check = (value, message) => { if (!value) throw Error(message); };
   const { setupFilePreview } = await import('/file-preview.mjs');
-  const { createFileTreePresentation, createMenuPresentation, createSideToolOperations, mountFilePreviewPane } = await import('/generated/react.mjs');
-  const { renderPresent, renderMarkdown, renderToolCall } = await import('/render.mjs');
+  const { createFileTreePresentation, createMenuPresentation, createSideToolOperations, createThreadPresentation, mountFilePreviewPane } = await import('/generated/react.mjs');
+  const { renderMarkdown, renderToolCall } = await import('/render.mjs');
   const { userBodyHtml } = await import('/user-message.mjs');
   const { configureIsolatedOrigin } = await import('/visualize-frame.mjs');
   // 会話のリンクの click を受ける口。画面では client.mjs が（link-menu.mjs を通して）読み込む
@@ -50,7 +50,7 @@
   check(state.calls.some(([name]) => name === 'focus') && state.calls.some(([name]) => name === 'flash'), 'existing tab focused and flashed');
   configureIsolatedOrigin({ port:8125 });
   const bundle = { hash:'a'.repeat(64), entry:'index.html', htmlOnly:true, reason:'legacy' };
-  const card = renderPresent({ kind:'visualization', caption:'グラフ', content:'<p>グラフ</p>', bundle, path:'D:/work/chart.html' }); log.append(card);
+  const card = createThreadPresentation(log).present({ kind:'visualization', caption:'グラフ', content:'<p>グラフ</p>', bundle, path:'D:/work/chart.html' }, false); log.append(card);
   card.querySelector('.visualize-widen').click(); await tick();
   check(card.classList.contains('visualize-widened'), 'widen expands in conversation');
   card.querySelector('.visualize-widen').click(); await tick();
