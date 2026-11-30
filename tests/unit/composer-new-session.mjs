@@ -3,7 +3,7 @@
 //     作った会話の下書きとして保存される。欄は無効にも readonly にもならない（以前は一覧の読み直しの間に書いた字が消えた）
 //   - "" の下書き（作っている間の仮置き）は、作った会話が引き取ったら消える
 //   - 作っている間の送信は、押した瞬間に欄が空になり（入力欄の上に「送信中」は出さない）、できしだい作った会話へ送る。送った発言は会話の吹き出しが持つ
-//   - 別の会話を開く間は readonly + aria-busy。読み込みに失敗したら欄を書けるように戻し、「もう一度読む」で読み直す
+//   - 閲覧可能な会話を開く間と失敗後も下書きを保存できる。「もう一度読む」で前の下書きに戻らない
 //   - 作っている間に選んだ設定（作業場所・モデル・effort・承認モード・エージェント）は、変えた時点（newSession の応答前・応答後の一覧の読み直し中・
 //     履歴の読み込み中）によらず、できた会話の setTurnSettings に載る。承認モードは setPref でグローバルの既定を書き換えない
 // 見た目（150ms 後の弧・待機文言）は tests/unit/composer-wait.mjs、送った発言の吹き出しは tests/unit/send-display.mjs、ブラウザーでは tests/browser/composer-loading.cjs。
@@ -19,11 +19,12 @@ import { createComposerAttachments } from '../../web/composer/attachments.mjs';
 import { createSender } from '../../web/composer/sender.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
+import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
-const FUNCTIONS = ['startNew', 'select', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
+const FUNCTIONS = ['startNew', 'select', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
   'syncRunState', 'syncStopAndResume', 'captureSendSettings', 'submit', 'clearSentDraft', 'uploadsHere', 'adoptUploads', 'uploadBlockReason', 'attachFiles', 'adoptAttachment', 'saveDraftSoon', 'flushDraft',
   'reserveSettings', 'writeMode', 'settleNext', 'applyCwd', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree', 'chooseModel'];
 
@@ -93,7 +94,8 @@ export default async function (t) {
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
-    state, $, cmd, refresh, performance, draftRevision: 'initial', provisionalByMessage: new Map(), provisionalPresent: item => item,
+    state, $, cmd, refresh, performance, uiStore: createUiStore(), historyWaitId: 0, historyWaitMounted: true, openingDraft: null,
+    draftRevision: 'initial', provisionalByMessage: new Map(), provisionalPresent: item => item,
     composerSelection: () => {
       const session = state.sessions.find(s => s.id === state.current);
       return { session, draft: state.current ? session?.nextSettings : context.draftView(state.draft.changes ?? []), backend: 'fake' };
@@ -112,7 +114,7 @@ export default async function (t) {
     adoptEfforts: async () => true, warmAgentChoices: noop,
     DRAFT_STORE: 'drafts', draftWrites: new Map(), draftKey: () => state.current ?? '',
     localStorage: { setItem: (k, v) => storage.set(k, v), getItem: k => storage.get(k) ?? null },
-    setDrawer: noop, settleDrawer: noop, takeBootPrefetch: () => null, bootSkeleton: false, paintHistorySkeleton: noop, bootHold: null, randomId: () => Math.random().toString(36).slice(2), renderAttached: noop, fitPrompt: noop, clearThread: noop, prepareHistoryHeights: noop, syncTopbar: async () => {},
+    setDrawer: noop, settleDrawer: noop, takeBootPrefetch: () => null, bootHold: null, randomId: () => Math.random().toString(36).slice(2), renderAttached: noop, fitPrompt: noop, clearThread: noop, prepareHistoryHeights: noop, syncTopbar: async () => {},
     restoreSwitched: noop, retryRow: null, resendFrom: noop, syncWorkEntry: noop, refreshGit: async () => {}, restorePastSubagents: noop, loadTaskCards: async () => {}, paintContextStrip: noop, paintCompactions: noop,
     pendingRows: new Map(), renderSessions: noop, pendingAfterDelay: () => noop, side: { keep: noop, showUndo: noop },
     filePreview: { sessionChanged: noop }, setTimeout: () => 1, clearTimeout: noop, el: () => new N('div'), append: noop,
@@ -179,7 +181,12 @@ export default async function (t) {
   const run = (js) => vm.runInContext(js, context);
   const prompt = $('prompt');
   // 打鍵: 欄が受け付けるときだけ字が増える（readonly・disabled なら捨てられる）。input で下書きを保存する（client.mjs と同じ）
-  const type = (text) => { if (prompt.readOnly || prompt.disabled) return false; prompt.value += text; run('saveDraft()'); return true; };
+  const type = (text) => {
+    if (prompt.readOnly || prompt.disabled) return false;
+    prompt.value += text;
+    run('draftRevision = randomId(); saveDraft()');
+    return true;
+  };
 
   // ---------------------------------------------------------------- 作っている間に書いた字
   const exited = backspaceAtStart({ blocks: markdownToDoc('> 引用\n> 本文'), sel: caret(1, 0) });
@@ -234,21 +241,22 @@ export default async function (t) {
     && context.receipts.size === 0 && context.sendingIds.size === 0);
 
   // ---------------------------------------------------------------- 別の会話を開く・読み込みの失敗
+  state.sessions.push({ id: 'existing', backend: 'fake' });
   state.drafts.set('existing', { text: '既存の下書き', attached: [] });
   const opening = run("select('existing')");
-  t.ok('別の会話を開く間は readonly + aria-busy（disabled にしない）', prompt.readOnly && !prompt.disabled && $('cbox').getAttribute('aria-busy') === 'true');
-  t.ok('開いている間は打鍵を受け付けず、送信も押せない', !type('x') && $('send').disabled === true);
+  t.ok('別の会話を開く間は、選択した会話の下書きが書ける', !prompt.readOnly && !prompt.disabled && !$('cbox').hasAttribute('aria-busy'));
+  t.ok('開いている間は打鍵を受け付け、送信は押せない', type('x') && $('send').disabled === true);
   await reply('loadSession', 'forced failure', true);
   await opening;
   t.ok('読み込みに失敗したら欄を書けるように戻す（以前は無効のまま）', !prompt.readOnly && !prompt.disabled && !$('cbox').hasAttribute('aria-busy'));
   t.ok('失敗したら欄の上に「もう一度読む」、送信は押せず理由を title に', !$('composerNote').hidden && $('composerNote').querySelector('button')?.textContent === 'chat.composer.historyRetry'
     && $('send').disabled === true && $('send').getAttribute('title') === 'chat.composer.historyNotLoaded');
-  t.ok('失敗の後に書いた字は残る', type('!') && prompt.value === '既存の下書き!');
+  t.ok('失敗の前後に書いた字は残る', type('!') && prompt.value === '既存の下書きx!');
   $('composerNote').querySelector('button').onclick();
-  t.ok('「もう一度読む」で読み直す（書けない待ちに戻る）', prompt.readOnly && calls.filter(c => c.command === 'loadSession' && c.args.sessionId === 'existing').length === 2);
+  t.ok('「もう一度読む」で、欄を書けるまま読み直す', !prompt.readOnly && calls.filter(c => c.command === 'loadSession' && c.args.sessionId === 'existing').length === 2);
   await reply('loadSession', { messages: [], presents: [], draft: { text: '既存の下書き', attached: [] } });
   for (let k = 0; k < 5; k++) await new Promise(setImmediate);
-  t.ok('読めたら書けて送れる。失敗の前に書いた字は残る', !prompt.readOnly && $('send').disabled === false && $('composerNote').hidden && prompt.value === '既存の下書き!', prompt.value);
+  t.ok('読めたら書けて送れる。失敗の前後に書いた字は残る', !prompt.readOnly && $('send').disabled === false && $('composerNote').hidden && prompt.value === '既存の下書きx!', prompt.value);
 
   // ---------------------------------------------------------------- 新しい会話を作っている間に始めた添付（会話ができても消えず、送信を止め、できた会話の本文の位置に入る）
   const resolved = [], pendingTouched = [], notices = [];

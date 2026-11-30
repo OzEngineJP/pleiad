@@ -8,22 +8,29 @@
     "node": ">=22.16.0"
   },
   "scripts": {
+    "prestart": "npm run build:web",
     "start": "node core/server.mjs",
     "postinstall": "node scripts/node-pty-mode.cjs",
     "test": "node tests/run.mjs",
+    "build:web": "vite build",
+    "watch:web": "vite build --watch --mode watch",
+    "dev:web": "node scripts/dev-web.mjs",
+    "test:web": "tsc --noEmit -p tsconfig.web.json && vitest run tests/browser/react-wait.test.tsx tests/browser/react-frame.test.tsx && node tests/run.mjs react-ui-lint react-stage1-sync",
+    "compare:web": "node scripts/compare-react-perf.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "test:delivery": "node tests/delivery-cli.mjs",
     "lint:i18n": "node tests/lint-i18n.mjs",
     "test:safe-storage": "electron tests/desktop/safe-storage-smoke.cjs",
+    "predesktop": "npm run build:web",
     "desktop": "electron .",
     "desktop:pack": "electron-builder --dir",
     "desktop:dist": "electron-builder",
     "desktop:store": "electron-builder --config electron-builder.store.cjs --win --publish never",
     "release:prepare": "node scripts/release-info.mjs",
     "release:bump": "node scripts/release-bump.mjs",
-    "predesktop:dist": "npm run release:prepare",
-    "predesktop:pack": "npm run release:prepare",
-    "predesktop:store": "npm run release:prepare"
+    "predesktop:dist": "npm run release:prepare && npm run build:web",
+    "predesktop:pack": "npm run release:prepare && npm run build:web",
+    "predesktop:store": "npm run release:prepare && npm run build:web"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -41,8 +48,24 @@
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.288",
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/react": "16.3.2",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@typescript-eslint/parser": "8.57.0",
+    "@vitejs/plugin-react": "4.7.0",
     "electron": "^44.9.3",
-    "electron-builder": "^26.15.3"
+    "electron-builder": "^26.15.3",
+    "eslint": "9.39.4",
+    "eslint-plugin-react": "7.37.5",
+    "jsdom": "26.1.0",
+    "playwright-core": "1.60.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "typescript": "5.9.3",
+    "vite": "6.4.1",
+    "vitest": "3.2.6",
+    "zustand": "5.0.8"
   },
   "bin": {
     "pleiad": "bin/pleiad.mjs"

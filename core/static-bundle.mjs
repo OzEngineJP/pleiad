@@ -32,12 +32,12 @@ async function walk(root, rel = '') {
  *   extra: () => [{ path, file, type }]（web/ の外から配るもの）
  *   transform: (urlPath, body) => body（index.html の pleiad-build の置き換え）
  */
-export function createStaticBundle({ webDir, mime, extra = () => [], transform = (_p, b) => b }) {
+export function createStaticBundle({ webDir, mime, include = () => true, extra = () => [], transform = (_p, b) => b }) {
   let cached = null;      // { sig, key, body, gzipped: Promise<Buffer> | null }
   let building = null;
 
   async function sources() {
-    const rels = (await walk(webDir)).filter(r => mime[path.extname(r)] && !r.startsWith('vendor/mermaid/')).sort();
+    const rels = (await walk(webDir)).filter(r => mime[path.extname(r)] && include(r) && !r.startsWith('vendor/mermaid/')).sort();
     const list = rels.map(r => ({ path: `/${r}`, file: path.join(webDir, ...r.split('/')), type: mime[path.extname(r)] }));
     for (const x of extra()) if (!list.some(l => l.path === x.path)) list.push(x);
     const stats = await Promise.all(list.map(l => fs.stat(l.file)));
@@ -48,7 +48,7 @@ export function createStaticBundle({ webDir, mime, extra = () => [], transform =
   async function build() {
     const { list, sig } = await sources();
     if (cached?.sig === sig) return cached;
-    const files = await Promise.all(list.map(async l => ({ path: l.path, type: l.type, body: transform(l.path, await fs.readFile(l.file)) })));
+    const files = await Promise.all(list.map(async l => ({ path: l.path, type: l.type, body: await transform(l.path, await fs.readFile(l.file)) })));
     const { key, body } = encodeBundle(files);
     if (body.length > BUNDLE_MAX_BYTES) throw new Error('static bundle too large');
     cached = { sig, key, body, gzipped: null };

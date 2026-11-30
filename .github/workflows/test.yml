@@ -64,6 +64,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      - run: npm run build:web
       # 本物の Electron を起こす検査は Windows の 1 本目の shard だけで回す（npm test の suite は Electron の実体を使わない）
       - name: Prepare verified Electron
         if: matrix.os == 'windows-latest' && matrix.shard == 1
@@ -88,6 +89,34 @@ jobs:
           path: temporary/test-timings.json
           if-no-files-found: warn
           retention-days: 30
+
+  ui:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: npm run test:web
+        env:
+          PLEIAD_TEST_UI_LINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - run: npm run build:web
+      - run: node tests/browser/react-stage1-drafts.mjs
+      - run: node tests/browser/sidebar-rail.mjs
+      - run: npm run compare:web
+      - name: Upload UI measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: react-ui-measurements
+          path: temporary/react-perf/comparison/*.json
 
   # 外部 MCP の秘密の暗号化を、本物の Electron の safeStorage で確かめる（tests/desktop/safe-storage-smoke.cjs）。
   # main ↔ utilityProcess の橋渡し（desktop/secret-bridge.cjs）を通して暗号化・復号が往復するか、
@@ -147,11 +176,11 @@ jobs:
   # shard の数や matrix を変えても ci-gate は直さなくてよい。`needs` が全部 success のときだけ走るので、落ちた・飛ばされた shard があればこのジョブは走らない。
   # needs の一覧は、push で回るほかのジョブ全部と一致させる（tests/unit/release-ci-gate.mjs が突き合わせる）
   test-summary:
-    needs: [test, safe-storage]
+    needs: [test, safe-storage, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo "test と safe-storage の全部のジョブが通った"
+      - run: echo "test、safe-storage、ui の全部のジョブが通った"
 
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:

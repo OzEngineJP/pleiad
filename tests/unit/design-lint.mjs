@@ -24,7 +24,7 @@ function sourceFiles(dir, matches, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (!e.name.startsWith(".") && !["locales", "vendor", "node_modules"].includes(e.name)) sourceFiles(p, matches, out);
+      if (!e.name.startsWith(".") && !["locales", "vendor", "node_modules", "generated"].includes(e.name)) sourceFiles(p, matches, out);
     } else if (matches(p)) out.push(p);
   }
   return out;
@@ -39,7 +39,8 @@ export default function (t) {
   t.ok("検査対象のファイルが全部ある", missing.length === 0, missing.map((f) => path.relative(ROOT, f)).join(", "));
   if (missing.length) return;
 
-  const V = lint(readFiles([...FILES, ...sourceFiles(WEB(""), (p) => p.endsWith(".mjs"))]), { strict: true });
+  const V = lint(readFiles([...FILES, ...sourceFiles(WEB(""), p => /\.(mjs|ts|tsx)$/.test(p)),
+    ...sourceFiles(WEB("ui"), p => p.endsWith('.css'))]), { strict: true });
   const byRule = {};
   for (const v of V) byRule[v.rule] = (byRule[v.rule] ?? 0) + 1;
   for (const v of V.slice(0, 30)) t.note(`${path.relative(ROOT, v.file)}:${v.line}  [${v.rule}]  ${v.message}`);

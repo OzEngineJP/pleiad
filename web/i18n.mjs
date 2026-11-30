@@ -31,6 +31,12 @@ export const KEY_LABELS = { sendKeys: shortcutLabel('Enter'), scheduleKeys: shor
 
 /** 今の画面の言語。<html lang> が正（インライン script が写しから入れる）。無ければ日本語 */
 export let lang = pickLang(globalThis.document?.documentElement?.lang) ?? 'ja';
+const languageListeners = new Set();
+
+export function onLanguageChange(listener) {
+  languageListeners.add(listener);
+  return () => languageListeners.delete(listener);
+}
 
 const i18n = i18next.createInstance();
 const loaded = new Set();
@@ -71,9 +77,14 @@ await i18n.init({
 await Promise.all([ensure(lang), ensure(FALLBACK)]);
 if (!isNode && globalThis.document?.documentElement) document.documentElement.lang = lang;
 
-/** 訳文。キーは意味のキー（例 'settings.appearance.language.title'）。ui 以外は 'server:…' のように名前空間を付ける */
+/**
+ * 訳文。キーは意味のキー（例 'settings.appearance.language.title'）。ui 以外は 'server:…' のように名前空間を付ける。
+ * @param {string} key
+ * @param {Record<string, unknown>} [options]
+ * @returns {string}
+ */
 export function t(key, options) {
-  return i18n.t(key, { lng: lang, ...options });
+  return /** @type {string} */ (i18n.t(key, { lng: lang, ...options }));
 }
 
 /** 今の言語の ui の辞書にそのキーの訳文があるか（英語へ落とさずに確かめる。組み立てるキーで、無ければ別の言葉にするとき） */
@@ -88,8 +99,10 @@ export function has(key) {
 export async function setLanguage(lng) {
   const next = pickLang(lng) ?? FALLBACK;
   await ensure(next);
+  const changed = lang !== next;
   lang = next;
   cache.clear();
+  if (changed) for (const listener of languageListeners) listener();
   return lang;
 }
 

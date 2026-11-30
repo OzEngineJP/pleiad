@@ -1,6 +1,15 @@
 # 審査用のホスト（ADR 0172、docs/play-store/review-host.md）。
 # 審査モード（AGENT_HOST_REVIEW=1）の Pleiad を、fake のバックエンドだけで、画面なしで動かす。
 # ビルドの文脈はリポジトリの根（`docker build -f deploy/review-host/Dockerfile .`）。
+FROM node:22.16.0-alpine AS web-build
+
+WORKDIR /app
+
+COPY package.json package-lock.json vite.config.mjs ./
+RUN npm ci --ignore-scripts
+COPY web ./web
+RUN PLEIAD_WEB_OUTPUT=/app/dist npm run build:web
+
 FROM node:22-alpine
 
 WORKDIR /app
@@ -11,7 +20,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --omit=optional --ignore-scripts && npm cache clean --force
 
 COPY core ./core
-COPY web ./web
+COPY --from=web-build /app/dist ./web
 COPY assets ./assets
 COPY skills ./skills
 COPY deploy/review-host/entrypoint.sh /usr/local/bin/review-host-entrypoint

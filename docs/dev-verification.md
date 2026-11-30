@@ -4,6 +4,20 @@
 
 ## テスト
 
+### 本体の画面
+
+Node.js 22.16.0 で `npm ci` を実行する。ソース版を確認するには `npm run build:web` で画面を生成する。Electron の配布物を作るコマンドは版情報を準備してから画面を生成する。ソース版の起動確認は `node scripts/release-ui-smoke.mjs --source` で画面を生成してから行う。
+
+開発中は作業中の worktree で `npm run watch:web` を実行し、初回の生成が完了したら別のシェルで `npm run dev:web` を実行する。生成先は `temporary/react-web/web`。表示されたローカル URL を開き、変更後はページを再読み込みする。試験用エージェントと一時データを使うホストが空きポートで立ち上がる。
+
+画面の型、部品のタイマー、書き方、通信と保存の試験は `npm run test:web` で実行する。履歴を止めて下書きを調べる試験は、画面の生成と固定 Chromium の導入後に `node tests/browser/react-stage1-drafts.mjs` を実行する。固定 Chromium は `node node_modules/playwright-core/cli.js install --only-shell chromium` で導入する。Linux の CI では `--with-deps` を加える。
+
+操作の前後比較は `npm run compare:web` で実行する。基準版と現在の版を交互に 6 回ずつ起動し、各回のウォームアップ後に 10 試行を同じ Chromium で測る。短い間隔で版を交互にすると、その時間帯の負荷が一方の版に偏りにくい。各版の 60 試行から中央値、95 パーセンタイル、最大と停止件数を集計する。基準版は前半・後半の 30 試行ずつでも集計し、揺れ幅を求める。後の段で直前の通過版を指定するには `npm run compare:web -- <通過コミット>` を使う。6,933 件の一覧、履歴の種類、200 ms の応答遅延、画面サイズと実行環境、各回の記録と集計は `temporary/react-perf/comparison/*.json` に残る。
+
+各回の前後に CPU 使用率とテスト・ビルド・ヘッドレス Chromium のプロセスを `machine-load.json` に記録する。先に動いている試験がある場合は最大 30 分待ち、続いている場合はその負荷も記録して計測する。原因調査では `PLEIAD_PERF_TRACE=1` と `PLEIAD_PERF_ITERATIONS` を指定して `node tests/browser/react-migration-perf.mjs <出力先.json>` を実行すると、Chromium のトレースとホスト通信の時刻を別ファイルに保存する。
+
+起動の最初の一覧表示はそのまま測り、その後にできる最初の会話が選ばれて一覧と本文が落ち着いてから、通常履歴を開く。各履歴の本文が見えた後、行の追加と高さの確定が落ち着いてから次の操作へ進む。表示までの時間と、その操作中に重なった長い主スレッド処理を集計する。
+
 ### ツールの表示
 
 実データと分離した fake サーバーの認証済み画面で、`tests/browser/tools-display.cjs` の関数を呼ぶ。実寸のタブ・端末・スクロールを確認し、委譲の変更欄は制御した git 応答でも確認する。PowerShell からは次の形で実行する。

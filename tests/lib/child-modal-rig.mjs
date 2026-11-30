@@ -26,9 +26,10 @@ export async function waitUntil(fn, label, ms = 30_000, step = 100) {
 }
 
 function browserPath() {
+  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
   const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
   const version = fs.readdirSync(base).filter((n) => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]))[0];
-  return process.env.PW_CHROMIUM || path.join(base, version, 'chrome-headless-shell-win64/chrome-headless-shell.exe');
+  return path.join(base, version, 'chrome-headless-shell-win64/chrome-headless-shell.exe');
 }
 
 // ---------------------------------------------------------------- 台本（fake の steps:@file）
@@ -70,7 +71,7 @@ export function writeScript(dir, name, script) {
  * サーバー・WebSocket・ブラウザーを立てる。close() で全部片づける（自分で起こしたものだけ）。
  * @param {{tag?:string, env?:object, viewport?:{width:number,height:number}, throttle?:number, mobile?:boolean}} o
  */
-export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280, height: 800 }, throttle = 1, gates = false } = {}) {
+export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280, height: 800 }, throttle = 1, gates = false, executablePath = browserPath() } = {}) {
   fs.mkdirSync(path.join(ROOT, 'temporary'), { recursive: true });
   const base = fs.mkdtempSync(path.join(ROOT, 'temporary', `${tag}-`));
   const work = path.join(base, 'work');
@@ -89,7 +90,7 @@ export async function startRig({ tag = 'rig', env = {}, viewport = { width: 1280
     rig.client = await open({ ...rig.server });
     await rig.client.cmd('authLogin', { backend: 'fake' });
     await rig.client.cmd('completeSetup', { backend: 'fake' });
-    rig.browser = await chromium.launch({ executablePath: browserPath() });
+    rig.browser = await chromium.launch({ executablePath: executablePath ?? undefined });
     rig.ctx = await rig.browser.newContext({ viewport, locale: 'ja-JP' });
     rig.page = await rig.ctx.newPage();
     rig.page.on('pageerror', (e) => rig.pageErrors.push(e.message));

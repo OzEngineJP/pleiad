@@ -1,0 +1,42 @@
+import type { ComponentType, ReactNode } from 'react';
+
+export interface AppRoute {
+  area: string;
+  path: readonly string[];
+}
+
+export interface FrameSectionProps {
+  path: readonly string[];
+  active: boolean;
+  navigate: (path: readonly string[]) => void;
+  closeList: () => void;
+  listOpener?: ReactNode;
+}
+
+export interface FrameArea {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  List?: ComponentType<FrameSectionProps>;
+  Body?: ComponentType<FrameSectionProps>;
+  providesHeader?: boolean;
+}
+
+export type SettingsGroup = 'profile' | 'account' | 'consumption' | 'organization' | 'connections' | 'application' | 'operator';
+
+export interface SettingsEntry {
+  id: string;
+  label: string;
+  group: SettingsGroup;
+  Body?: ComponentType<FrameSectionProps>;
+  requiresPlus?: boolean;
+}
+
+export interface FrameState {
+  route: AppRoute;
+  areas: readonly FrameArea[];
+  settings: readonly SettingsEntry[];
+  plus: { available: boolean; connected: boolean; email: string; operator: boolean };
+  listOpen: boolean;
+  narrow: boolean;
+}

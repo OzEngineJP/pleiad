@@ -217,58 +217,37 @@ html[data-remote-embedded] body>main{grid-column:1}
 .slash-hint:empty{padding:0;min-height:0}
 
 /* ==================== 脇のパネル（セッション一覧、web/side.mjs） ==================== */
-#sidebar{display:flex;flex-direction:column;min-height:0;min-width:0;width:var(--side-w);position:relative;--p-top:9px;--rail-top:49px}
-/* 脇の左上の P の印の位置（--p-top）と、閉じたレールの上端（--rail-top）。デスクトップ版は帯の中、
-   macOS は信号（x 16–52・y 14–26）の下の検索の行の左（信号と重ならない） */
-:root.desktop > body > #sidebar{--p-top:4px;--rail-top:48px}
-:root.desktop.mac > body > #sidebar{--p-top:44px;--rail-top:84px}
-/* 控えめなグリッド。脇と、デスクトップ版で脇から続く窓の上端の帯にだけ。どちらも窓の左上が原点なので点が揃う */
+#sidebar{display:flex;flex-direction:column;min-height:0;min-width:0;width:var(--side-w);position:relative;
+  padding-inline-start:var(--rail-w)}
+/* 脇とデスクトップのタイトルバーは共通の面を使う */
 #sidebar,.titlebar{background:var(--surface-0);background-image:radial-gradient(var(--line-faint) 1px,transparent 1.2px);background-size:24px 24px}
 #sidebar header{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:10px 8px 4px;position:relative}
-/* P の印は開いても閉じても左上の同じ位置（--p-top）。開いている間は名札の絵（role=img）で、pointer-events を切ってあるので
-   下の見出しや窓の帯へそのまま届く。閉じている間（下の「脇の開閉」）は「サイドバーを開く」ボタンに替わり、
-   載せる・焦点・押すと開くの印（pm-op）になる。文字のロゴはどこにも出さない */
-.side-pm{position:absolute;left:10px;top:var(--p-top);z-index:2;width:32px;height:32px;padding:0;border:0;border-radius:var(--r-m);
-  background:transparent;display:grid;place-items:center;color:var(--ink);cursor:default;pointer-events:none;
-  transition:background-color var(--dur-fast) var(--ease-out)}
-.side-pm .pm-mk{width:24px;height:24px;display:block}
-.side-pm .pm-op{display:none;width:18px;height:18px}
-/* 閉じるボタンの印: 広い画面は脇の印（ic-side）、700px 以下の引き出しは右上の ✕（ic-x） */
+#sideAreaTitle{min-width:0;margin:0 auto 0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:var(--fs-ui);font-weight:600;color:var(--ink-strong)}
 #closeSidebar .ic-x{display:none}
-/* 閉じている間だけ脇の位置に残る細いレール。上に検索・ルーティン、下（Plus の丸の上）に設定。
-   脇が visibility で隠れていても子の visible を上書きして見えるようにする（下の「脇の開閉」） */
-.side-rail{position:absolute;left:0;top:0;bottom:0;z-index:1;width:var(--rail-w);display:none;flex-direction:column;align-items:center;gap:8px;
-  padding:var(--rail-top) 0 48px;
-  background:var(--surface-0);background-image:radial-gradient(var(--line-faint) 1px,transparent 1.2px);background-size:24px 24px;
-  opacity:0;visibility:hidden;
-  transition:opacity var(--dur-fast) linear, visibility 0s linear var(--dur-fast)}
-.side-rail .btn-icon{width:36px;height:36px}
-.side-rail .side-rail-gear{margin-top:auto}
-/* Pleiad Plus の丸は開いても閉じても左下の同じ位置。開いている間は #sidePlus の左の絵（pointer-events は切ってある）、
-   閉じている間は押せるボタン */
-.side-avb{position:absolute;left:8px;bottom:8px;z-index:2;width:36px;height:36px;padding:0;border:0;border-radius:50%;
-  background:transparent;display:none;place-items:center;color:var(--ink);cursor:default;pointer-events:none;
-  transition:background-color var(--dur-fast) var(--ease-out),bottom var(--dur-fast) var(--ease-out)}
-/* 頭文字・人の形の丸（#sideAvatar と #sidePlus の中。設定 › Pleiad Plus の .rm-av と同じ形） */
+.side-rail{--rail-hit:max(36px,var(--hit));position:absolute;inset:0 auto 0 0;z-index:1;width:var(--rail-w);display:flex;flex-direction:column;align-items:center;
+  background:inherit;padding:var(--sp-2) 0}
+.side-pm{position:relative;width:max(36px,var(--hit));height:max(36px,var(--hit));flex:none;display:grid;place-items:center;padding:0;border:0;
+  border-radius:var(--r-m);background:transparent;color:var(--ink-weak);cursor:pointer}
+.side-pm .pm-mk{width:24px;height:24px}
+.side-pm .pm-op{display:none;width:18px;height:18px}
+.side-pm:is(:hover,:focus-visible){background:var(--surface-hover)}
+.side-pm:is(:hover,:focus-visible) .pm-mk{display:none}
+.side-pm:is(:hover,:focus-visible) .pm-op{display:block}
+.rail-tools{display:none;position:absolute;inset-inline:0;bottom:calc(var(--sp-2) + 2 * (var(--rail-hit) + var(--sp-2)));
+  flex-direction:column;align-items:center;gap:4px}
+.rail-tools .btn-icon{width:36px;height:36px}
 .side-av{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;
   background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-strong);font-weight:600;font-size:var(--fs-s);overflow:hidden}
 .side-av svg.i{width:16px;height:16px}
-/* 脇の下端に固定の一行。左は Pleiad Plus の丸と名、右端は設定。状況の一行（ログインが要る・接続が切れたなど）はこの上に出る */
-.side-foot{flex:none;display:flex;align-items:center;gap:6px;height:52px;padding:0 10px 0 8px}
-.side-me{flex:1;min-width:0;height:36px;border:0;background:transparent;font-size:var(--fs-s);color:var(--ink);cursor:pointer;
-  border-radius:var(--r-pill);padding:0 10px 0 44px;text-align:left;overflow:hidden;
+.side-foot{flex:none;display:flex;align-items:center;height:52px;padding:0 8px}
+.side-me{flex:1;min-width:0;height:36px;display:flex;align-items:center;gap:8px;border:0;background:transparent;
+  font-size:var(--fs-s);color:var(--ink);cursor:pointer;border-radius:var(--r-pill);padding:0 8px;text-align:left;
   transition:background-color var(--dur-fast) var(--ease-out)}
-.side-me:hover{background:var(--surface-2)}
+.side-me:hover{background:var(--surface-hover)}
 .side-me-nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.side-me .side-av{display:none}   /* 広い画面は、同じ位置に重なって出る #sideAvatar の丸を使う */
-/* 設定を開いている間、下端の設定は押された状態（メニューの選択中と同じ出し方） */
-body.settings #sidebar .side-foot #settings{background:var(--surface-paper);color:var(--ink-blue)}
-/* ログインが要る間、設定（下端とレールの両方）に付ける印（#authNeed の行と同じ知らせ） */
-#settings,#railSettings{position:relative}
 .auth-dot{position:absolute;top:1px;right:1px;width:8px;height:8px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:0 0 0 2px var(--surface-0)}
-/* Pleiad Plus を使えないとき（status.available === false）は、左（丸と名・閉じたレールの丸）を出さず設定だけ */
-#sidebar.plus-off .side-me{visibility:hidden}
-#sidebar.plus-off .side-avb{display:none}
+#sidebar.plus-off .side-foot{display:none}
 .search{display:flex;align-items:center;gap:4px;padding:4px 12px 6px;position:relative}
 /* 検索欄。消すボタンは欄の中の右端（語があるときだけ）。焦点の輪は欄全体に付く */
 .qbox{flex:1;min-width:0;display:flex;align-items:center;background:var(--surface-paper);border-radius:var(--r-pill)}
@@ -457,61 +436,55 @@ button.conn-lost:hover{color:var(--ink)}
 /* ==================== 設定の画面（web/onboarding.mjs） ====================
    歯車を押すと、脇のセッション一覧が設定メニューに、会話が選んだページに入れ替わる。
    列の幅も面もそのままなので、切り替わったことは列の中身だけで分かる。モーダルは重ねない */
-.settings-menu,.settings-view,.back-chat{display:none}
-body.settings > #sidebar > :is(.side-face,.side-face-row,.search,.fchips,.filter-outside,.res-head,.groups,#authNeed,#newSession),
-body.settings #notifBell,body.settings #closeSidebar{display:none}
-/* 会話は場所も描いた状態も残したまま、設定のページで覆う（下の .settings-view）。display:none にすると筋のスクロール位置と
-   入力欄の高さが失われる。visibility:hidden で伏せると、開閉のたびに会話の全要素のスタイルを計算し直して止まっていた。
-   キーボードと読み上げは inert で届かなくする（web/onboarding.mjs） */
-/* ロゴの位置（P の印の右）。文字だけのボタン */
-body.settings .back-chat{display:inline-flex;align-items:center;gap:4px;margin-right:auto;flex:none;
-  padding:4px 10px 4px 6px;font-size:var(--fs-s);color:var(--ink-weak);background:transparent;border-radius:var(--r-pill);cursor:pointer}
-@media (min-width:701px){body.settings .back-chat{margin-left:34px}}   /* 左上の P の印の右に並べる */
+.settings-menu,.settings-view,#appAreaView,#appFrameListMount{display:none}
+#appFrameRailMount,#appFrameHeaderMount,#appFrameSettingsNavMount,#appFrameSettingsHeaderMount,#appFrameSettingsBodyMount,.frame-existing-settings{display:contents}
+body:is(.settings,.frame-custom-area) > #sidebar > :is(.search,.fchips,.filter-outside,.res-head,.groups,#newSession,#searchHint,#keyHint){display:none}
+.settings-top{display:flex;align-items:center;gap:8px;padding:8px 16px}
+.settings-top h2{font-size:var(--fs-ui);margin:0 auto 0 0}
+.back-chat{display:inline-flex;align-items:center;gap:4px;flex:none;padding:6px 8px;color:var(--ink-weak);
+  background:transparent;border-radius:var(--r-m);cursor:pointer}
 .back-chat:hover{background:var(--surface-hover);color:var(--ink)}
 .back-chat svg{width:14px;height:14px}
-/* メニュー。見出しと行の高さ・字下げはグループとセッションに合わせる */
-body.settings .settings-menu{display:flex;flex-direction:column;gap:2px;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 10px 16px}
-.settings-menu h2{display:flex;align-items:center;min-height:28px;margin:0;padding:2px 4px 6px 2px;font-size:var(--fs-s);font-weight:600}
-.settings-menu button{margin-left:16px;padding:7px 10px;text-align:left;border-radius:var(--r-m);background:transparent;color:var(--ink);
-  font-size:var(--fs-s);line-height:1.4;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
+body.settings .settings-menu{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow-y:auto;
+  overscroll-behavior:contain;padding:4px 10px 16px}
+.settings-search{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-3);
+  border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak)}
+.settings-search input{width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);font:inherit}
+.settings-search:focus-within{outline:1px solid var(--line-blue)}
+.settings-group{display:flex;flex-direction:column;gap:2px}
+.settings-group:not(:has(button:not([hidden],.setting-mismatch))),.settings-menu .setting-mismatch{display:none}
+.settings-group h3{margin:0;padding:4px 8px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-weak)}
+.settings-menu button{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2);min-height:max(32px,var(--hit));text-align:left;
+  border-radius:var(--r-m);background:transparent;color:var(--ink);font-size:var(--fs-target);line-height:1.4;
+  cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
+.settings-menu button :is(.i,.side-face-ico){flex:none;width:16px;height:16px}
+.settings-menu button .side-face-ico{fill:currentColor}
 .settings-menu button:hover{background:var(--surface-hover)}
-.settings-menu [aria-pressed=true]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}   /* 選ばれたページは白へ持ち上がる */
-/* ページ。伏せた会話の上に重ねる。ページ名は脇のメニューの選択中のボタンが持つので、本文の上に見出しは置かない */
-body.settings .settings-view{display:flex;flex-direction:column;position:absolute;inset:0;z-index:1;background:var(--surface-paper);border-radius:inherit}
-.settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:24px 18px 28px;max-width:760px}   /* 本文の幅は会話の返答と同じ */
+.settings-menu [aria-pressed=true]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
+body.settings .settings-view,body.app-area-open:not(.settings) #appAreaView{display:flex;flex-direction:column;
+  position:absolute;inset:0;z-index:1;background:var(--surface-paper);border-radius:inherit}
+body:not(.settings):is(.frame-custom-area,.frame-list-replaced) #appFrameListMount{display:flex;flex:1;min-height:0;flex-direction:column}
+body.frame-list-replaced > #sidebar > .groups,body.frame-settings-replaced .frame-existing-settings{display:none}
+.app-area-list{display:flex;flex:1;min-height:0;flex-direction:column}
+.app-area-list > p{margin:8px 12px;color:var(--ink-weak);font-size:var(--fs-s)}
+#appAreaView>.settings-top h2{font-size:var(--fs-ui)}
+#appAreaBodies{flex:1;min-height:0;overflow:auto}
+.settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:24px 18px 28px;max-width:760px}
 .settings-content h3{margin:20px 0 8px;font-size:var(--fs-l)}
 .settings-content p{line-height:1.8}
 /* 外観 › 言語の「今は 日本語 で表示しています」。選択肢の下に補足として小さく */
 .settings-content .locale-now{margin:6px 0 0;color:var(--ink-weak);font-size:var(--fs-s)}
 
-/* ==================== 脇の開閉（web/client.mjs の「脇の開閉」） ====================
-   閉じると列の幅が 52px のレール（--rail-w）になり、会話が脇の上へ滑ってくる。脇は幅を保ったまま下に残り、
-   visibility で触れず・読み上げず・Tab も止まらなくなる。P の印・レール・Plus の丸だけは子の visible の上書きで残る。
-   設定の間はメニューが脇にあるので必ず開く */
-:root.side-closed body:not(.settings){--side-col:var(--rail-w)}
-:root.side-closed body:not(.settings) > #sidebar{visibility:hidden}
-/* 脇の中身は --dur-fast（120ms）で消え、レールは --dur（240ms）の紙の滑りの後半に入れ替わる */
-body.side-moving > #sidebar > :not(.side-pm):not(.side-rail):not(.side-avb){transition:opacity var(--dur-fast) linear}
-:root.side-closed body:not(.settings) > #sidebar > :not(.side-pm):not(.side-rail):not(.side-avb){opacity:0}
-/* 開くボタンは 700px 以下の引き出しだけ（広い画面の開閉は P の印 #sideMark が持つ） */
-#openSidebar{display:none}
-/* ≡ は面ごとに 1 つ（会話の #openSidebar・Channels の #chOpenSidebar・スレッドの .th-side）。印・aria-expanded・位置は .side-opener で共通 */
+/* 一覧を畳むとアイコンの列が残る。列の中身の幅は開閉の途中も一定 */
+#openSidebar,#settingsOpener,#appAreaOpener{display:none}
 .side-opener{position:relative}
 @media (min-width:701px){
-  /* 脇が隠れても P の印・レール・Plus の丸は残す（visibility は子が visible を上書きできる） */
-  :root.side-closed body:not(.settings) > #sidebar > :is(.side-pm,.side-rail,.side-avb){visibility:visible}
-  .side-rail{display:flex}
-  .side-avb{display:grid}
-  :root.side-closed body:not(.settings) > #sidebar > .side-rail{opacity:1;
-    transition:opacity var(--dur-fast) linear var(--dur-fast), visibility 0s}
-  /* 閉じている間、P の印は「サイドバーを開く」のボタン。載せる・焦点・押すと開くの印に替わる（動いている途中は替えない）。
-     Plus の丸は設定 › Pleiad Plus を開く */
-  :root.side-closed body:not(.settings) > #sidebar > .side-pm{pointer-events:auto;cursor:pointer}
-  :root.side-closed body:not(.settings) > #sidebar > .side-avb{pointer-events:auto;cursor:pointer}
-  :root.side-closed body:not(.settings,.side-moving) > #sidebar > .side-pm:is(:hover,:focus-visible,:active){background:var(--surface-2)}
-  :root.side-closed body:not(.settings,.side-moving) > #sidebar > .side-pm:is(:hover,:focus-visible,:active) .pm-mk{display:none}
-  :root.side-closed body:not(.settings,.side-moving) > #sidebar > .side-pm:is(:hover,:focus-visible,:active) .pm-op{display:block}
-  :root.side-closed body:not(.settings,.side-moving) > #sidebar > .side-avb:hover{background:var(--surface-2)}
+  :root.side-closed body{--side-col:var(--rail-w)}
+  :root.side-closed body > #sidebar{visibility:hidden}
+  :root.side-closed body > #sidebar .side-rail{visibility:visible}
+  :root.side-closed .rail-tools{display:flex}
+  :root.side-closed body > #sidebar > :not(#appFrameRailMount){opacity:0}
+  body.side-moving > #sidebar > :not(#appFrameRailMount){transition:opacity var(--dur-fast) linear}
 }
 /* 脇が見えていない間の印（web/open-sidebar-mark.mjs）。未確認は一覧と同じ青い丸（地との間に紙の色の 2px の切り欠き）、
    承認待ちは ◆（差し色。2 件以上なら数）。件数はボタンの名前に入れ、印は読み上げない。
@@ -557,17 +530,13 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 }
 :root.desktop #sidebar header{height:var(--bar-h);padding:0 8px 0 12px;-webkit-app-region:drag}
 /* 帯の中・帯に掛かる押せるものは no-drag にしないと押せない（P の印・レール・Plus の丸・見出しのボタン） */
-:root.desktop #sidebar :is(header button,.side-pm,.side-avb,.side-rail button){-webkit-app-region:no-drag}
+:root.desktop #sidebar :is(header button,.side-pm,.side-rail button){-webkit-app-region:no-drag}
 /* 閉じたレールの押せるボタンの合間は、帯と同じく掴んで窓を動かせるようにする */
 :root.desktop #sidebar .side-rail{-webkit-app-region:drag}
 :root.desktop #sidebar .side-rail button{-webkit-app-region:no-drag}
-/* macOS は信号の下（検索の行の左）に P の印が来るので、検索の行の左を P の分だけ開ける */
-:root.mac #sidebar > .search{padding-left:50px}
-/* 設定の間は検索の行が無いので、その行（P の印の右。左端は他の OS と同じ 46px）に「会話に戻る」を置き、メニューを P の分だけ下げる。
-   見出しの行に残すと信号に重なる。700px 以下は脇が帯の下に来て P の印も出さないので、どちらも要らない */
 @media (min-width:701px){
-  :root.mac body.settings .back-chat{position:absolute;left:46px;top:var(--p-top);height:32px;margin:0}
-  :root.mac body.settings > #sidebar > .settings-menu{padding-top:36px}
+  :root.desktop.mac #sidebar .side-rail{padding-top:var(--bar-h)}
+  :root.desktop.mac #sidebar header{padding-inline-start:35px}
 }
 /* 重ねたダイアログは帯の下の範囲で中央に置く。帯に掛かると右上の閉じるボタンが窓のボタンの下に潜って押せない */
 :root.desktop dialog:modal{top:var(--bar-h)}
@@ -595,16 +564,7 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 :root.remote:not(.remote-mobile) #sidebar > .remote-badge::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;
   background:linear-gradient(var(--line-faint),var(--line-faint));pointer-events:none}
 :root.remote:not(.remote-mobile) #sidebar > .remote-badge .host{flex:1}
-/* 畳んだレールの ⇄ は設定の上（左下の Pleiad Plus の丸は動かさない）。tabIndex は paintSideChrome が揃える */
 .side-rail .remote-rail{color:var(--ink-blue)}
-:root.remote:not(.remote-mobile) .side-rail > .remote-rail{margin-top:auto}
-:root.remote:not(.remote-mobile) .side-rail:has(> .remote-rail) > .side-rail-gear{margin-top:0}
-/* 脇が開いている間、左下の Plus の丸は印の行（高さ 32px）の分だけ上げて .side-me の左に載せる（2026-11-09 のずれ直し。
-   畳んだレールでは今までどおり最下部。丸の移りは .side-avb の bottom の遷移（--dur-fast）でなめらかに） */
-@media (min-width:701px){
-  :root.remote:not(.remote-mobile) #sidebar > .side-avb{bottom:40px}
-  :root.remote.side-closed body:not(.settings) > #sidebar > .side-avb{bottom:8px}
-}
 /* 面は脇の下端の行の上に開く */
 :root.remote .remote-pop:not([hidden]){display:block;position:fixed;left:12px;bottom:44px;z-index:60;
   width:min(300px,calc(100vw - 24px));padding:12px 14px;font-size:var(--fs-s)}
@@ -684,14 +644,11 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
   animation:title-think 1.6s var(--ease-organic) infinite}
 @keyframes title-think{from{background-position:100% 0}to{background-position:0 0}}
 @media (prefers-reduced-motion:reduce){.title-field.generating::after{animation:none}}
-.history-skeleton{width:min(100%,680px);padding:10px 14px;margin-bottom:18px}
 /* 上へ戻って前の発言を読むときの先頭の表示（ADR 0182）。筋の右、発言の列に揃える */
 .older-load{padding:8px 0 4px var(--gut,72px);min-height:8px}
 .older-note{margin:10px 0 8px;text-align:center;color:var(--ink-weak);font-size:var(--fs-s)}
 .older-retry{display:block;margin:0 auto 10px;min-height:36px;padding:6px 16px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--ink);font-size:var(--fs-s)}
-.history-lines{display:flex;flex-direction:column;gap:10px}
 .history-line{display:block;height:11px;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think 1.6s var(--ease-organic) infinite}
-.history-skeleton:first-of-type .history-line:last-child{height:42px;border-radius:var(--r-m)}
 @media (prefers-reduced-motion:reduce){.history-line{animation:none}}
 /* 脇の一覧がまだ揃っていない間の骨組み（web/side.mjs の skeleton）。行の高さに合わせた細い帯 2 本を並べる */
 .side-skeleton{display:flex;flex-direction:column;gap:18px;padding:14px 14px 0 30px}
@@ -1069,9 +1026,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 :is(.body,.md-content) hr{border:0;height:1px;background:var(--surface-3);margin:1.4em 0}
 /* 発言の引用は入力欄の引用の行（.md-b[data-q]）と同じ左の縦線: 面は敷かず、2px の --line-strong と弱い字。線は ::before（border-left は one-sided-line）。
    入れ子は 1 段ごとに 16px（字下げ 12px ＋ 4px。tokens.css の --md-quote-*）右へ。段の数に上限は無い。Channels の投稿・スレッドの作業ログも同じ（docs/design-system.md「発言の引用」） */
-:is(.body,.md-content,.post-body,.th-log-text) blockquote{position:relative;margin:0 0 .8em;padding:2px 0 2px var(--md-quote-indent);color:var(--ink-weak)}
-:is(.body,.md-content,.post-body,.th-log-text) blockquote::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:linear-gradient(var(--line-strong),var(--line-strong));pointer-events:none}
-:is(.body,.md-content,.post-body,.th-log-text) blockquote blockquote{margin:.4em 0 .4em var(--md-quote-nest)}
+:is(.body,.md-content,.post-body,.th-log-text,.wp-block) blockquote{position:relative;margin:0 0 .8em;padding:2px 0 2px var(--md-quote-indent);color:var(--ink-weak)}
+:is(.body,.md-content,.post-body,.th-log-text,.wp-block) blockquote::before{content:"";position:absolute;inset-inline-start:0;top:0;bottom:0;width:2px;background:linear-gradient(var(--line-strong),var(--line-strong));pointer-events:none}
+:is(.body,.md-content,.post-body,.th-log-text,.wp-block) blockquote blockquote{margin:.4em 0 .4em var(--md-quote-nest)}
 /* 引用の中の最初と最後の段の余白を溜めない（入れ子の数だけ下に空いていた） */
 :is(.body,.md-content,.post-body,.th-log-text) blockquote>:first-child{margin-top:0}
 :is(.body,.md-content,.post-body,.th-log-text) blockquote>:last-child{margin-bottom:0}
@@ -2183,7 +2140,7 @@ main.dropping #log{background:var(--surface-1)}
 .next-settings,.settings-error{overflow-wrap:anywhere}
 @media (max-width:700px){
   /* 脇は会話の上に重ねる引き出し（下の「狭い画面・タッチ」）。幅は画面の 86% まで */
-  body{--side-w:min(86vw,320px)}
+  body{--side-w:min(344px,calc(100vw - 16px))}
   main > .top:has(:is(#agentTasksEntry,#backgroundEntry):not([hidden])){flex-wrap:wrap}
   main > .top:has(:is(#agentTasksEntry,#backgroundEntry):not([hidden])) .title-field{flex-basis:calc(100% - 40px)}
   .composer,#composer{--cpad-l:4px;--cpad-r:4px}
@@ -2202,21 +2159,7 @@ main.dropping #log{background:var(--surface-1)}
   .row-meta > span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row-cwd{text-align:left}
 }
-/* 狭い幅（700px 以下。会話の脇が引き出しになる幅と同じ）の設定: 左のメニューを上に畳む。1 段目に「会話に戻る」、2 段目にページの札を折り返して並べ、
-   ページは下の紙いっぱいに使う（左に残すと本文が 200px ほどになり窮屈）。紙の上の角は脇の面に接するので丸める */
 @media (max-width:700px){
-  body.settings{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);background:var(--surface-0)}
-  body.settings > #sidebar{grid-area:1/1/2/2;width:auto;padding-bottom:8px}
-  body.settings > main{grid-area:2/1/3/2;border-radius:var(--r-l) var(--r-l) 0 0;overflow:hidden}
-  body.settings #sidebar header{padding:8px 10px 2px}
-  body.settings .settings-menu{flex:none;flex-direction:row;flex-wrap:wrap;gap:4px;overflow:visible;padding:2px 10px 0}
-  body.settings .settings-menu h2{display:none}
-  body.settings .settings-menu button{margin-left:0;padding:5px 12px;border-radius:var(--r-pill);white-space:nowrap}
-  body.settings > #sidebar > .update-notice{display:none}
-  :root.desktop body.settings{grid-template-rows:var(--bar-h) auto minmax(0,1fr)}
-  :root.desktop body.settings > #sidebar{grid-area:2/1/3/2}
-  :root.desktop body.settings > main{grid-area:3/1/4/2}
-  :root.desktop body.settings #sidebar header{height:auto;-webkit-app-region:no-drag}
   /* エージェントのカードは操作を名前行の下へ回し、ロゴの分だけ下げる */
   .agent-card{padding:11px 12px}
   .agent-card .ar2{grid-template-columns:18px minmax(0,1fr)}
@@ -2372,30 +2315,29 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 /* ---- 狭い画面（700px 以下）: 脇を引き出しに ---- */
 @media (max-width:700px){
   /* 会話は列 2 に固定し、列 1（脇）は幅 0。脇は列から外して左から重ねる */
-  body:not(.settings){--side-col:0px}
-  body:not(.settings) > main{grid-column:2}
-  body:not(.settings) > #sidebar{position:fixed;left:0;top:var(--top-inset);bottom:0;z-index:41;visibility:hidden;transform:translateX(-102%);
-    padding-left:env(safe-area-inset-left,0px);padding-bottom:env(safe-area-inset-bottom,0px);border-radius:0 var(--r-l) var(--r-l) 0;
+  body{--side-col:0px}
+  body > main{grid-column:2}
+  body > #sidebar{position:fixed;left:0;top:var(--top-inset);bottom:0;z-index:41;visibility:hidden;transform:translateX(-102%);
+    padding-left:calc(var(--rail-w) + env(safe-area-inset-left,0px));padding-bottom:env(safe-area-inset-bottom,0px);border-radius:0 var(--r-l) var(--r-l) 0;
     transition:transform var(--dur) var(--ease-out),visibility var(--dur)}
-  :root.side-open body:not(.settings) > #sidebar{visibility:visible;transform:none;box-shadow:0 8px 28px var(--shadow)}
+  :root.side-open body > #sidebar{visibility:visible;transform:none;box-shadow:0 8px 28px var(--shadow)}
   /* 開くときは visibility を遷移させず、すぐ見える状態にする（開いた瞬間に閉じるボタンへフォーカスを置けるように。client.mjs の setDrawer）。
      閉じるときは上の規則のまま、滑り終わってから隠れる */
-  :root.side-open body:not(.settings) > #sidebar{transition:transform var(--dur) var(--ease-out),visibility 0s}
-  body:not(.settings) > .side-veil{display:block;position:fixed;inset:var(--top-inset) 0 0 0;z-index:40;background:var(--surface-veil);opacity:0;pointer-events:none;
+  :root.side-open body > #sidebar{transition:transform var(--dur) var(--ease-out),visibility 0s}
+  body > .side-veil{display:block;position:fixed;inset:var(--top-inset) 0 0 0;z-index:40;background:var(--surface-veil);opacity:0;pointer-events:none;
     transition:opacity var(--dur) var(--ease-out)}
-  :root.side-open body:not(.settings) > .side-veil{opacity:1;pointer-events:auto}
+  :root.side-open body > .side-veil{opacity:1;pointer-events:auto}
   /* 指への追従中だけ遷移を外す（ADR 0262）。確定後は通常の --dur / --ease-out に戻す。 */
-  :root.side-dragging body:not(.settings) > #sidebar{visibility:visible;transition:none}
-  :root.side-dragging body:not(.settings) > .side-veil{transition:none;pointer-events:auto}
+  :root.side-dragging body > #sidebar{visibility:visible;transition:none}
+  :root.side-dragging body > .side-veil{transition:none;pointer-events:auto}
   /* 引き出しの見出し: 左は P の印（.side-pm の重ね置き）、右端は通知と ✕（どちらも 44px、✕ は引き出しの右端から 8px。hover の丸が端に触れない） */
   #sidebar header{padding:9px 8px 4px}
   #sidebar header .btn-icon{width:44px;height:44px;min-width:44px;min-height:44px}
   #closeSidebar .ic-side{display:none}
   #closeSidebar .ic-x{display:block}
-  /* 設定の帯では「← 会話に戻る」が左端に来るので P の印は出さない（広い画面は出したまま） */
-  body.settings #sidebar > .side-pm{display:none}
   /* 開くボタンは常に（広い画面の「閉じている間だけ」ではない）。44px の丸を画面の左端から 8px 離す（hover の丸が端に触れない。引き出しの ✕ と同じ） */
-  #openSidebar{display:inline-flex}
+  #openSidebar,#settingsOpener,#appAreaOpener{display:inline-flex}
+  .settings-top{padding:4px 8px}
   .side-opener{margin-left:4px}
   /* 引き出しの下端のアカウントと設定の一行（60px）。丸は 30px で名の左に入れる（重ね置きの #sideAvatar は出さない） */
   .side-foot{height:60px;padding:0 4px 0 6px}
@@ -2416,7 +2358,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   .egrid{grid-template-columns:repeat(auto-fill,30px);justify-content:space-between}
   .clist{max-width:calc(100vw - 24px)}
 }
-@media (prefers-reduced-motion:reduce){body > #sidebar,.side-veil,.side-rail,.side-pm,.side-avb,#sidebar > *{transition:none}}
+@media (prefers-reduced-motion:reduce){body > #sidebar,.side-veil,.side-rail,.side-pm,#sidebar > *{transition:none}}
 /* ---- 入力欄の行: スマホの幅（480px 以下）は ▾ を 3 つとも省き、中断は四角のアイコンだけ。400px 未満はチップの余白も詰める ---- */
 @media (max-width:480px){
   .composer{--cpad-b:max(8px,env(safe-area-inset-bottom,0px))}
