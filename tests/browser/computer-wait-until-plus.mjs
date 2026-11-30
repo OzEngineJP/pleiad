@@ -145,9 +145,11 @@ try {
   await page.addStyleTag({ content: '#onboardingDialog{display:none !important}' });
   await page.evaluate(async () => {
     const { renderToolCall, applyToolResult } = await import('/render.mjs');
+    const { createThreadPresentation } = await import('/generated/react.mjs');
+    const projectTool = createThreadPresentation(document.body);
     const thread = document.getElementById('thread');
     const mk = (wait, title) => {
-      const card = renderToolCall('mcp__ply_computer__wait_until', { title, until: 'Is it done?' }, { id: 'w' + Math.random() });
+      const card = renderToolCall('mcp__ply_computer__wait_until', { title, until: 'Is it done?' }, { id: 'w' + Math.random(), projectTool });
       applyToolResult(card, { text: '待ちました', isError: false, computer: { tool: 'wait_until', state: 'ok', title, wait } });
       thread.append(card);
     };

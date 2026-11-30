@@ -15,7 +15,8 @@
   const log = document.querySelector('#log');
   log.innerHTML = renderMarkdown('[ファイル](D:/work/docs/file-preview.md) · [Web](https://example.test/)');
   log.insertAdjacentHTML('beforeend', userBodyHtml('[添付] D:/work/report.html', [{ kind:'file', path:'D:/work/report.html', caption:'report.html' }]).html);
-  log.append(renderToolCall('Read', { file_path:'D:/work/docs/file-preview.md' }));
+  const projectTool = createThreadPresentation(log);
+  log.append(renderToolCall('Read', { file_path:'D:/work/docs/file-preview.md' }, { projectTool }));
   const state = window.__b3 = { host:true, connected:false, calls:[], tabs:[], sessionId:'b3' };
   const menu = createMenuPresentation();
   const cmd = async (name, args) => {
@@ -50,15 +51,15 @@
   check(state.calls.some(([name]) => name === 'focus') && state.calls.some(([name]) => name === 'flash'), 'existing tab focused and flashed');
   configureIsolatedOrigin({ port:8125 });
   const bundle = { hash:'a'.repeat(64), entry:'index.html', htmlOnly:true, reason:'legacy' };
-  const card = createThreadPresentation(log).present({ kind:'visualization', caption:'グラフ', content:'<p>グラフ</p>', bundle, path:'D:/work/chart.html' }, false); log.append(card);
+  const card = projectTool.present({ kind:'visualization', caption:'グラフ', content:'<p>グラフ</p>', bundle, path:'D:/work/chart.html' }, false); log.append(card);
   card.querySelector('.visualize-widen').click(); await tick();
   check(card.classList.contains('visualize-widened'), 'widen expands in conversation');
   card.querySelector('.visualize-widen').click(); await tick();
   check(!card.classList.contains('visualize-widened'), 'widen restores the width');
   card.querySelector('.visualize-open').click(); await tick();
   const openViz = state.calls.filter(([name]) => name === 'openTab').at(-1)?.[1];
-  check(openViz?.kind === 'viz' && openViz.vizHash === bundle.hash && openViz.entry === 'index.html'
-    && openViz.title === 'グラフ' && openViz.path === 'D:/work/chart.html', 'open sends bundle, entry, title and source path to a page tab');
+  check(openViz?.kind === 'file' && openViz.viz?.hash === bundle.hash && openViz.viz.entry === 'index.html'
+    && openViz.viz.title === 'グラフ' && openViz.path === 'D:/work/chart.html', 'open sends bundle, entry, title and source path to a page tab');
   check(card.textContent.includes('関連ファイル'), 'HTML-only bundle notice');
   check(!card.querySelector('.visualize-open-browser'), 'one expand action on unified card');
   state.connected = false;

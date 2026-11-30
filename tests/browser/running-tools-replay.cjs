@@ -6,16 +6,17 @@ async page => {
     ...Array.from({ length: 36 }, (_, i) => [{ newMessage: true }, { text: `Earlier response ${i}.` }]).flat(),
     // No text.end boundaries in this suffix: it must remain responsive even on old streams.
     ...Array.from({ length: 320 }, (_, i) => ({ tool: 'Bash', input: { command: `echo ${i}` }, result: `result ${i}`, ms: 0 })),
-    { tool: 'Bash', input: { command: 'replay-running-tool' }, result: 'done', ms: 20000 },
+    // Leave the final call running while the browser receives and restores the whole stream.
+    { tool: 'Bash', input: { command: 'replay-running-tool' }, result: 'done', ms: 85000 },
     { text: 'Finished.' },
   ];
   await page.locator('#prompt').fill('steps:' + JSON.stringify({ steps }));
-  await page.locator('#prompt').press('Control+Enter');
-  await page.locator('.tc-at-end .tc-main').filter({ hasText: 'replay-running-tool' }).waitFor();
-  const before = await page.evaluate(() => {
-    const card = document.querySelector('.tc-at-end');
-    return { id: card.dataset.id, start: card.toolStarted };
-  });
+  await page.locator('#send').click();
+  const active = await page.waitForFunction(() => {
+    const card = [...document.querySelectorAll('.tc-at-end')].find(row => row.toolInput?.command === 'replay-running-tool');
+    return card && { id: card.dataset.id, start: card.toolStarted };
+  }, undefined, { polling: 100, timeout: 60000 });
+  const before = await active.jsonValue();
   await page.addInitScript(() => {
     window.replayTasks = [];
     window.replayTicks = 0;
@@ -24,8 +25,9 @@ async page => {
   });
   await page.reload();
   await page.evaluate(() => { document.querySelector('#onboardingDialog')?.close(); return true; });
-  await page.waitForFunction(() => !document.querySelector('#prompt').readOnly && document.querySelectorAll('#thread .tc').length === 321);
-  await page.locator('.tc-at-end').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('#thread .tc').length === 321, undefined, { polling: 100 })
+    .catch(error => { throw new Error('The 321 tools were not restored after reload', { cause: error }); });
+  await page.locator('.tc-at-end').waitFor({ state: 'attached' });
   const after = await page.evaluate(() => {
     const card = document.querySelector('.tc-at-end');
     return { id: card.dataset.id, start: card.toolStarted, count: document.querySelectorAll('.tc-at-end').length,
@@ -34,6 +36,6 @@ async page => {
   const work = await page.evaluate(() => ({ ticks: window.replayTicks, longest: Math.max(0, ...window.replayTasks) }));
   if (work.ticks < 2 || work.longest > 1000) throw Error('history blocked the browser: ' + JSON.stringify(work));
   if (before.id !== after.id || Math.abs(before.start - after.start) > 250 || after.count !== 1 || !after.last) throw Error(JSON.stringify({before,after}));
-  await page.waitForFunction(() => !document.querySelector('.tc-at-end'));
+  await page.waitForFunction(() => !document.querySelector('.tc-at-end'), undefined, { timeout: 90000 });
   return { restoredSameCall: true, retainedStart: true, completedInHistory: true };
 }

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { createRoot } from 'react-dom/client';
+import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
 import { CompactionBoundary, CompactionControls, ContextUsage } from '../../web/ui/history/ContextUsage';
 import { AttachmentListButton, MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
@@ -10,11 +10,13 @@ import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailu
 import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
 import { PermissionCard } from '../../web/ui/history/PermissionCard';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
-import { SecretRequestCard, SecretRequestContents } from '../../web/ui/history/SecretRequestCard';
+import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
 import { TimelineRow } from '../../web/ui/history/TimelineRow';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
-import { ToolInput, ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
+import { ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
 import { createHistoryActions } from '../../web/history-actions.mjs';
+import { createHistoryApprovals, mountSecretRequest } from '../../web/history-approvals.mjs';
+import { toolNodes } from '../../web/channels/thread-tools.mjs';
 import { terminalView, updateTerminal } from '../../web/terminal.mjs';
 import { commandParts } from '../../web/system-messages.mjs';
 import { renderContextUsage } from '../../web/conversation-usage.mjs';
@@ -23,11 +25,10 @@ import { t } from '../../web/ui/history/history-text';
 import { paintAuthFailure } from '../../web/auth-expired.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
-import { renderAssistantMarkdown, renderToolCall } from '../../web/render.mjs';
+import { applyToolResult, renderAssistantMarkdown, renderToolCall } from '../../web/render.mjs';
 import { renderPresent } from '../lib/legacy-history-present.mjs';
 import { attachmentListItem, paintUserBody, userTools } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
-import { cutFunction } from '../lib/cut-source.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
@@ -44,13 +45,6 @@ vi.mock('../../web/i18n.mjs', async () => {
 });
 
 afterEach(cleanup);
-
-const client = readFileSync('web/client.mjs', 'utf8').replaceAll('\r\n', '\n');
-function oldHistoryRenderer(name: string, dependencies: Record<string, unknown> = {}) {
-  return runInNewContext(`${cutFunction(client, 'markedHead')}\n${cutFunction(client, name)}\n${name}`, {
-    el, t, document, MARK: '\uE000', NL: '\n', placeCard: vi.fn(), registerRelayCard: vi.fn(), ...dependencies,
-  });
-}
 
 test.each([true, false])('terminal matches the old surface (running=%s)', running => {
   const output = { command: 'git status', output: '<output>', running, exitCode: 1, note: 'note' };
@@ -218,12 +212,12 @@ test('the live secret request sends once and settles through the conversation ac
   const request = { requestId: 'request', kind: 'login', name: 'Portal', username: 'test', sites: ['example.test'] };
   const cmd = vi.fn().mockResolvedValue(undefined);
   const view = render(null);
-  const row = oldHistoryRenderer('secretRequestCard', {
-    historyActions: createHistoryActions(cmd), performance, hhmm: () => '12:34',
-    historyBodies: { secretRequest: () => (props: Parameters<typeof SecretRequestContents>[0]) => view.rerender(<SecretRequestContents {...props} />) },
-    placeCard: (element: HTMLElement) => document.body.append(element),
-    trackSettingCard: (_event: unknown, _row: unknown, _sending: unknown, _collapse: unknown, outcomeText: unknown) => outcomeText,
-  })({ secretRequest: request }) as HTMLElement;
+  const presentation = createHistoryBodies(view.container, () => createRoot(document.createElement('div')));
+  const row = mountSecretRequest({ secretRequest: request }, {
+    actions: createHistoryActions(cmd), formatTime: () => '12:34', project: presentation.secretRequest,
+    place: (element: HTMLElement) => view.container.append(element),
+    track: (_event: unknown, _row: unknown, _sending: unknown, _collapse: unknown, outcomeText: unknown) => outcomeText,
+  });
   try {
     fireEvent.change(view.getByLabelText(t('secrets.fields.password')), { target: { value: 'example-password' } });
     fireEvent.click(view.getByRole('button', { name: t('chat.secretRequest.save') }));
@@ -233,7 +227,56 @@ test('the live secret request sends once and settles through the conversation ac
     } });
     expect(view.container.querySelector('input')).toBeNull();
   } finally {
+    presentation.dispose();
     row.remove();
+  }
+});
+
+test('waiting approvals apply once per host revision and settle all copies except a submitting card', () => {
+  const change = vi.fn();
+  const approvals = createHistoryApprovals({ onChange: change, canPrune: () => false });
+  approvals.connect('host');
+  const card = { id: 'permission', sessionId: 'child' };
+  const snapshot = { type: 'waitingCards', hostInstance: 'host', revision: 1, cards: [card] };
+  expect(approvals.apply(snapshot)).toBe(true);
+  expect(approvals.forSession('parent')).toEqual([]);
+  expect(approvals.forSession('child')).toEqual([card]);
+  const fold = vi.fn(), pendingFold = vi.fn();
+  approvals.open.add(card.id, { el: document.createElement('div'), sending: () => false, fold });
+  approvals.open.add(card.id, { el: document.createElement('div'), sending: () => true, fold: pendingFold });
+  approvals.disconnect();
+  expect(approvals.ready).toBe(false);
+  expect(approvals.apply(snapshot)).toBe(false);
+  expect(approvals.ready).toBe(true);
+  expect(change).toHaveBeenCalledTimes(1);
+  expect(approvals.apply({ ...snapshot, revision: 2, cards: [], resolutions: [{ id: card.id, by: 'host', allow: true }] })).toBe(true);
+  expect(fold).toHaveBeenCalledExactlyOnceWith({ by: 'host', allow: true, peer: undefined });
+  expect(pendingFold).not.toHaveBeenCalled();
+  expect(approvals.apply(snapshot)).toBe(false);
+  approvals.dispose();
+  expect(pendingFold).toHaveBeenCalledExactlyOnceWith({ by: null });
+});
+
+test('main, child and Channels tool projections have separate lifetimes even with the same call ID', () => {
+  const view = render(<><section /><section /><section /></>);
+  const surfaces = [...view.container.querySelectorAll('section')];
+  const projections = surfaces.map(surface =>
+    createHistoryBodies(surface, () => createRoot(document.createElement('div'))));
+  try {
+    const call = { id: 'same', name: 'Bash', input: { command: 'echo original' } };
+    const main = renderToolCall(call.name, call.input, { id: call.id, projectTool: projections[0] });
+    const child = renderToolCall(call.name, call.input, { id: call.id, projectTool: projections[1] });
+    const { nodes: [channel] } = toolNodes([{ ...call, result: { text: 'channel result' } }], { projectTool: projections[2] });
+    surfaces[0].append(main);
+    surfaces[1].append(child);
+    surfaces[2].append(channel);
+    applyToolResult(main, { text: 'main result' });
+    projections[1].dispose();
+    expect(child.querySelector('.tc-label')).toBeNull();
+    expect(main.textContent).toContain('main result');
+    expect(channel.textContent).toContain('channel result');
+  } finally {
+    for (const projection of projections) projection.dispose();
   }
 });
 
@@ -316,11 +359,32 @@ test('tool log selects the input tab with the keyboard and shows the raw request
   expect(requestInput).toHaveBeenCalledTimes(1);
 });
 
-test('tool input uses the same fields and raw JSON as the existing tool log', () => {
+test('tool rows retain input controls and keyboard focus when a result arrives', () => {
   const input = { file_path: 'D:/docs/note.txt', offset: 0, extra: { enabled: true }, omitted: null };
-  const old = renderToolCall('Read', input, { open: true });
-  const view = render(<ToolInput input={input} />);
-  expect(view.container.firstChild).toEqual(old.querySelector('.tc-inp'));
+  const thread = document.createElement('main');
+  document.body.append(thread);
+  const projectTool = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+  try {
+    const row = renderToolCall('Read', input, { open: true, projectTool, deferred: true });
+    thread.append(row);
+    projectTool.commit();
+    const main = row.querySelector<HTMLButtonElement>('[role="tab"][data-tab-key="main"]')!;
+    const selected = row.querySelector<HTMLButtonElement>('[role="tab"][data-tab-key="input"]')!;
+    expect(row.querySelector('.tc-kv')?.textContent).toContain('offset0');
+    const raw = row.querySelector<HTMLDetailsElement>('.tc-json')!;
+    raw.open = true;
+    main.focus();
+    fireEvent.keyDown(main, { key: 'ArrowRight' });
+    applyToolResult(row, { text: 'file contents' });
+    expect(document.activeElement).toBe(selected);
+    expect(selected.getAttribute('aria-selected')).toBe('true');
+    expect(row.querySelector('.tc-json')).toBe(raw);
+    expect(raw.open).toBe(true);
+    expect(row.querySelector('.tc-pane-main')?.textContent).toContain('file contents');
+  } finally {
+    projectTool.dispose();
+    thread.remove();
+  }
 });
 
 test.each<TimelineEventData>([

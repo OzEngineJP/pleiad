@@ -335,7 +335,7 @@ export function createLiveTurn(hooks) {
     const turn = ensureTurnEl();
     if (bundle && bundle.el.parentNode === turn && bundle.kind === kind) return bundle;
     closeBundle();
-    bundle = new Bundle({ live: true, kind, since, ...(kind === "computer" ? { onStop: stopComputer } : {}) });
+    bundle = new Bundle({ live: true, kind, since, projectTool: hooks.projectTool, ...(kind === "computer" ? { onStop: stopComputer } : {}) });
     turn.append(bundle.el);
     return bundle;
   }

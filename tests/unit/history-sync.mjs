@@ -2,10 +2,8 @@
 //   - 差分でつないだ結果は、全量と同じ。合わない・古い相手・壊れた頼みは全量に戻る
 //   - 画面の syncHistory（ターンの終わり）と静かな読み直しが、持っている履歴の続きだけを頼む
 // サーバーを起動して量を測る確認は tests/unit/server-history-diff.mjs
-import fs from "node:fs/promises";
-import vm from "node:vm";
 import { createSessionStore } from "../../web/session-store.mjs";
-import { syncRequest, serveFrom, joinReply, messageSig, presentSig, TAIL, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
+import { readHistoryUpdate, syncRequest, serveFrom, joinReply, messageSig, presentSig, TAIL, WINDOW_MESSAGES, WINDOW_BYTES } from "../../web/history-sync.mjs";
 
 export const name = "history-sync";
 export const title = "loadSession の差分: 合うときだけ続きを返し、つないだ結果は全量と同じ。合わなければ全量";
@@ -95,55 +93,34 @@ export default async function (t) {
     && joinReply(prev, { ...answer, presentTotal: 0 }, request) === false
     && joinReply({ messages: prev.messages.slice(0, 100), presents: prev.presents }, answer, request) === false);
 
-  // ---------------------------------------------------------------- 画面の頼み方（loadHistory・syncHistory）
-  const source = (await fs.readFile(new URL("../../web/client.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
-  const cut = name => {
-    let start = source.indexOf(`function ${name}(`);
-    if (start < 0) throw new Error(`client.mjs に ${name} が無い`);
-    if (source.slice(start - 6, start) === "async ") start -= 6;
-    return source.slice(start, source.indexOf("\n}", start) + 2);
-  };
-  const noop = () => {};
-  /** 画面の身代わり。cmd はサーバー（serveFrom）で応え、届いた引数と応答の大きさを残す */
-  const screen = ({ remote = server, serve = serveFrom } = {}) => {
+  // Use the history operation with the same data layer as the conversation.
+  async function screen({ serve = serveFrom, update = () => {} } = {}) {
     const calls = [];
-    let reloaded = 0;
-    const state = { current: "s", busy: false, base: 0, presentBase: 0, messages: clone(server.messages.slice(0, 1990)), presents: clone(server.presents.slice(0, 19)) };
-    const thread = { querySelectorAll: () => [] };
-    const context = vm.createContext({
-      state, thread, syncRequest, joinReply, WINDOW_MESSAGES, WINDOW_BYTES, select: async () => { reloaded++; }, restorePastSubagents: noop, setUuid: noop, placeJunctions: noop,
-      branches: { update: noop, has: () => true, load: async () => {} }, pendingHistorySync: false, pendingBranchReload: false,
-      cmd: async (command, args) => {
-        calls.push({ command, args });
-        return serve(clone(remote), args);
-      },
-    });
-    context.loadHistory = createSessionStore({ cmd: context.cmd }).loadHistory;
-    vm.runInContext(`${cut("syncHistory")}\nthis.syncHistory = syncHistory;`, context);
-    return { state, calls, context, reloaded: () => reloaded };
-  };
+    const previous = { base: 0, presentBase: 0, messages: clone(server.messages.slice(0, 1990)), presents: clone(server.presents.slice(0, 19)) };
+    update(previous);
+    const { loadHistory } = createSessionStore({ cmd: async (command, args) => {
+      calls.push({ command, args });
+      return serve(clone(server), args);
+    } });
+    const reply = await readHistoryUpdate(loadHistory, 's', previous);
+    return { ...reply, calls };
+  }
+  let s = await screen();
+  t.ok("差分の要求は続きの位置と署名、窓の大きさを送る",
+    s.calls.length === 1 && s.calls[0].args.lazy === true && s.calls[0].args.tail === WINDOW_MESSAGES
+    && s.calls[0].args.from === 1988 && s.calls[0].args.presentFrom === 19
+    && typeof s.calls[0].args.check === "number" && typeof s.calls[0].args.presentCheck === "number");
+  t.ok("差分でつないだ結果は、全量と同じ（発言・提示）", s.kind === 'saved'
+    && same(s.data.messages, server.messages) && same(s.data.presents, server.presents));
 
-  let s = screen();
-  await s.context.syncHistory();
-  t.ok("syncHistory は持っている履歴の続きだけを頼む（from・check・presentFrom・presentCheck）。長い会話の窓の頼み（lazy・tail）も添える",
-    s.calls.length === 1 && s.calls[0].args.lazy === true && s.calls[0].args.tail === WINDOW_MESSAGES && s.calls[0].args.from === 1988 && s.calls[0].args.presentFrom === 19 && typeof s.calls[0].args.check === "number" && typeof s.calls[0].args.presentCheck === "number");
-  t.ok("差分でつないだ結果は、全量と同じ（発言・提示）", same(s.state.messages, server.messages) && same(s.state.presents, server.presents));
-
-  s = screen({ serve: (body) => body });   // 古いサーバー: 頼みを知らず、いつも全量
-  await s.context.syncHistory();
-  t.ok("古いサーバーの全量も、そのまま履歴になる", same(s.state.messages, server.messages) && same(s.state.presents, server.presents) && s.calls.length === 1);
-
-  s = screen({ serve: (body, args) => { const r = serveFrom(body, args); return "from" in r ? { ...r, total: r.total + 5 } : r; } });   // 食い違う差分
-  await s.context.syncHistory();
-  t.ok("差分の件数が食い違うときは、全量を取り直す（2 回目は頼みなし）",
-    s.calls.length === 2 && !("from" in s.calls[1].args) && same(s.state.messages, server.messages));
-
-  s = screen();
-  s.state.messages[300] = { ...s.state.messages[300], text: "手元だけ違う" };
-  await s.context.syncHistory();
-  t.ok("手元の先頭がサーバーと違えば、サーバーは全量を返し、画面は全量に置き換える", same(s.state.messages, server.messages));
-
-  // 静かな読み直しの経路も同じ関数を通る（loadAndPaint は quiet のときだけ prev を渡す。tests/unit/session-stream.mjs が全量の経路を見ている）
-  t.ok("loadAndPaint は静かな読み直しのときだけ、持っている履歴を渡して頼む",
-    /loadHistory\(\{ sessionId: id, live: true, watch: true \},\s+quiet && state\.messages\.length .*? : null,\s+\{ window: true, bulk: true/.test(source));
+  s = await screen({ serve: body => body });
+  t.ok("古いサーバーの全量も履歴になる", s.kind === 'saved' && same(s.data.messages, server.messages)
+    && same(s.data.presents, server.presents) && s.calls.length === 1);
+  s = await screen({ serve: (body, args) => { const r = serveFrom(body, args); return "from" in r ? { ...r, total: r.total + 5 } : r; } });
+  t.ok("差分の件数が食い違うときは、全量を取り直す",
+    s.calls.length === 2 && !("from" in s.calls[1].args) && same(s.data?.messages, server.messages));
+  s = await screen({ update: previous => { previous.messages[300].text = "手元だけ違う"; } });
+  t.ok("手元の先頭がサーバーと違えば全量に置き換える", same(s.data?.messages, server.messages));
+  s = await screen({ update: previous => { previous.messages[300].live = true; } });
+  t.ok("進行中の仮の発言を含む窓は読み直す", s.kind === 'reload' && s.calls.length === 0);
 }
