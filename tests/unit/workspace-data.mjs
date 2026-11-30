@@ -366,6 +366,14 @@ export default async function (t) {
       + ' DROP TABLE workspace_rows; DROP TABLE workspace_databases; DROP TABLE workspace_comments; DROP TABLE workspace_pages;');
     db.close();
     fs.writeFileSync(path.join(legacyDir, 'data-schema.json'), '{"schema":4}');
+    assert.throws(() => ensureDataSchemaSync(legacyDir, {
+      afterWorkspaceCreate: () => { throw new Error('workspace migration interrupted'); },
+    }), /workspace migration interrupted/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(legacyDir, 'data-schema.json'))).schema, 4);
+    const interrupted = openRaw(dbPath(legacyDir), { readOnly: true });
+    try { assert.equal(interrupted.prepare("SELECT name FROM sqlite_master WHERE name = 'workspace_pages'").get(), undefined); }
+    finally { interrupted.close(); }
+    t.ok('ページの表を作る途中で失敗した場合は、元の形式とデータベースを保つ', true);
     const migration = ensureDataSchemaSync(legacyDir);
     assert.equal(JSON.parse(fs.readFileSync(path.join(migration.backup, 'data-schema.json'))).schema, 4);
     assert.equal(JSON.parse(fs.readFileSync(path.join(legacyDir, 'data-schema.json'))).schema, DATA_SCHEMA);
