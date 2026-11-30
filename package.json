@@ -2,7 +2,7 @@
   "name": "agent-host",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.44.2-beta.31",
+  "version": "0.44.2",
   "type": "module",
   "engines": {
     "node": ">=22.16.0"
@@ -44,6 +44,7 @@
     "smol-toml": "1.9.1",
     "ws": "^8.21.3",
     "yaml": "2.9.1",
+    "yjs": "13.6.33",
     "zod": "^4.4.3"
   },
   "devDependencies": {

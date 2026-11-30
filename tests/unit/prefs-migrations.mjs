@@ -8,7 +8,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { removeDevinCandidatesOnce, DEVIN_ACP_CANDIDATES } from '../../core/prefs-migrations.mjs';
-import { DATA_SCHEMA } from '../../core/data-schema.mjs';
 import { ROOT } from '../lib/server.mjs';
 
 export const name = 'prefs-migrations';
@@ -59,8 +58,12 @@ const out = {};
 // 1 回目: 外れる・印が立つ・ほかは残る。メモリの設定（getPrefs）もファイルと同じ
 const original = { locale: 'ja', delegationRouting: routing, backends: { devin: { model: 'swe-1-6' } } };
 const dir = await place(original);
+const schemaFile = path.join(dir, 'data-schema.json');
+const schemaMarker = '{"schema":1}\\n';
+await fs.writeFile(schemaFile, schemaMarker);
 const first = await boot(dir);
 out.first = { result: first.result, error: first.error, file: await parsed(dir), memory: await first.store.getPrefs(), files: await fs.readdir(dir) };
+out.schemaUnchanged = await fs.readFile(schemaFile, 'utf8').catch(() => null) === schemaMarker;
 
 // 利用者が新しい一覧から選び直した Devin の候補は、次の起動で消さない
 const chosen = await parsed(dir);
@@ -114,8 +117,6 @@ console.log(JSON.stringify(out));
 `;
 
 export default async function (t) {
-  t.ok('データの形式番号は 4 のまま（設定だけの移行で版を上げない）', DATA_SCHEMA === 4, String(DATA_SCHEMA));
-
   // ---- 移行そのもの（純粋）
   const original = { locale: 'ja', delegationRouting: routing(), backends: { devin: { model: 'swe-1-6' } } };
   const snapshot = JSON.parse(JSON.stringify(original));
@@ -144,11 +145,12 @@ export default async function (t) {
     }, (err, out, errOut) => err ? rej(new Error(`${err.message}\n${errOut}`)) : res(out)));
     const r = JSON.parse(stdout.trim().split(/\r?\n/).pop());
 
+    t.ok('設定の移行を行ってもデータの形式番号は元のまま', r.schemaUnchanged === true);
     t.ok('1 回目の起動: prefs.json から Devin の候補だけが外れ、印が立ち、ほかの設定は残る（写しの置き場は作らない）',
       !r.first.error && r.first.result?.count === 3 && sameJson(r.first.file.delegationRouting.tiers, WITHOUT_DEVIN.tiers)
         && sameJson(r.first.file.delegationRouting.efforts, WITHOUT_DEVIN.efforts) && sameJson(r.first.file.migrations, [DEVIN_ACP_CANDIDATES])
         && r.first.file.locale === 'ja' && r.first.file.backends.devin.model === 'swe-1-6'
-        && r.first.files.length === 1 && r.first.files[0] === 'prefs.json', JSON.stringify(r.first));
+        && sameJson(r.first.files.sort(), ['data-schema.json', 'prefs.json']), JSON.stringify(r.first));
     t.ok('起動のあとの store の設定（getPrefs）は、書いたファイルと同じ', sameJson(r.first.memory, r.first.file), JSON.stringify(r.first.memory));
     t.ok('2 回目の起動は何もしない（選び直した Devin の候補が残る・ファイルは 1 バイトも変わらない）',
       !r.second.error && r.second.result === null && r.second.same === true, JSON.stringify(r.second));

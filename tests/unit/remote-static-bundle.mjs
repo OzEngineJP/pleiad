@@ -210,6 +210,11 @@ export default async function (t) {
       t.ok('束に無いもの・クエリの付いたもの（/file-preview など）はホストへ流す',
         seen.slice(1).map(s => s.path).join(',') === '/client.mjs?v=2,/file-preview?path=x,/not-in-bundle.mjs'
         && withQuery.status === 200 && preview.status !== 200 && missing.status === 404, JSON.stringify(seen));
+      const mermaidPath = '/vendor/mermaid/mermaid-12.4.0.min.js';
+      const mermaid = await request(proxy.port, mermaidPath, { headers: { cookie } });
+      t.ok('Mermaid は初回の束に含めず、図が必要なときだけ端末からホストに要求できる',
+        !hostBundle.files.has(mermaidPath) && seen.at(-1)?.path === mermaidPath && mermaid.status === 200
+        && mermaid.body.equals(await fs.readFile(path.join(ROOT, 'web', mermaidPath.slice(1)))));
 
       const reload = await request(proxy.port, `/?token=${proxy.token}`, { headers: { accept: 'text/html' } });
       const last = seen.at(-1);
