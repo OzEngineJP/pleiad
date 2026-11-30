@@ -914,6 +914,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     for (const cache of [nativeCache, findingsCache]) for (const part of cache.values()) if (!part.pending) part.stale = true;
     preview.openPanel({ key: KEY, title, subtitle: data.report ? subtitle(data) : '', body: render(), label: title, element: chip,
       onClose: () => { disposeChanges(); disposeAmount(); disposePlace(); chip?.setAttribute('aria-expanded', 'false'); } });
+    if (!data.report && !data.pending && !data.error) refreshInfo(true);
   }
   /** 記録が変わったとき（ターンの開始・読み込み直し・外す）。開いていれば描き直す */
   function refresh() {

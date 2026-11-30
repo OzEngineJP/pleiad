@@ -337,8 +337,11 @@ try {
     check(await claudeCell.getAttribute('aria-label') === T('hooks.matrix.runAria', { agent: 'Claude', name: 'echo hook-ok' })
       && await claudeCell.getAttribute('aria-pressed') === 'true',
       'マスの読み上げ名は「{エージェント} で {名前} を実行する」で、Claude はオン', await claudeCell.getAttribute('aria-label'));
-    check(await rowOf(page, regKey).locator('button.cx-ag').count() === 0 && await rowOf(page, regKey).locator('.cx-ag.none[aria-hidden="true"]').count() === 6,
-      '行がオフ（どのエージェントでも実行しない）の登録は、押せるマスを隠す（指示・Skills と同じ）');
+    const registeredRow = rowOf(page, regKey);
+    const buttons = await registeredRow.locator('button.cx-ag').count();
+    const emptyCells = await registeredRow.locator('.cx-ag.none[aria-hidden="true"]').count();
+    check(buttons === 0 && emptyCells === first.agents.length,
+      '行がオフ（どのエージェントでも実行しない）の登録は、押せるマスを隠す（指示・Skills と同じ）', { buttons, emptyCells, agents: first.agents });
 
     // 鍵: Devin のマスと行のスイッチ
     const devinCell = cellOf(page, nativeKey, 'devin');
