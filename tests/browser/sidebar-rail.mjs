@@ -60,6 +60,8 @@ try {
   const drawer = (page, open) => page.waitForFunction(value =>
     document.documentElement.classList.contains('side-open') === value && document.querySelector('main').inert === value, open);
 
+  if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
+
   await withPage(1280, {}, async page => {
     assert.equal(await page.getByRole('tablist', { name: '画面の切り替え' }).count(), 1);
     assert.equal(await selected(page), 'chats');
@@ -175,8 +177,21 @@ try {
     console.log('OK 360: drawer, focus, background, escape, settings, reduced motion');
   });
 
-  const output = process.env.PLY_FRAME_SHOTS;
-  if (output) {
+  const offline = await browser.newPage({ viewport: { width: 1280, height: 800 }, locale: 'ja-JP' });
+  await offline.routeWebSocket('**/ws**', () => {});
+  try {
+    await offline.goto(`http://127.0.0.1:${server.port}/?token=${server.token}#pleiad/pages`);
+    await offline.locator('#pagesList').waitFor({ timeout: 8000 });
+    await offline.locator('#sideAvatar').click({ timeout: 8000 });
+    await offline.locator('#localAccountPanel').waitFor({ timeout: 8000 });
+    await offline.goBack();
+    await offline.locator('#pagesList').waitFor({ timeout: 8000 });
+    console.log('OK offline: Pages, local account, browser history');
+  } finally {
+    await offline.close();
+  }
+
+  async function captureComparisons(output) {
     fs.mkdirSync(output, { recursive: true });
     const shot = (page, name) => page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
     for (const theme of ['light', 'dark']) {
@@ -185,6 +200,8 @@ try {
           if (width === 360) {
             await openDrawer(page);
             await drawer(page, true);
+            await page.locator('#facePages').click();
+            await page.locator('#pagesList').waitFor();
           }
           await shot(page, `frame-${width}-${theme}`);
           await page.locator('#settings').click();
