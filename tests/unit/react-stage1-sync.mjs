@@ -71,7 +71,7 @@ export default async function (t) {
   const responses = [];
   const titles = createConversationTitleSaves({
     changed() {},
-    write: () => new Promise((resolve, reject) => responses.push({ resolve, reject })),
+    write: (id, title, reason) => new Promise((resolve, reject) => responses.push({ id, title, reason, resolve, reject })),
   });
   const change = name => titles.save('id', name, 'original', 'manual').catch(error => error);
   const value = () => titles.view('id', 'original');
@@ -105,4 +105,15 @@ export default async function (t) {
   await nextTitle;
   titles.receiveSnapshot([{ id: 'id', title: 'third' }], delayedSnapshot);
   t.ok('後続の保存に成功したら古い不明の差分を外し、古い一覧で上書きしない', value().title === 'next' && value().titleStatus === null);
+
+  const pendingTitle = change('same title');
+  const duplicateTitle = change('same title');
+  const otherTitle = titles.save('other-id', 'same title', 'original', 'manual');
+  await Promise.resolve();
+  const sentIds = new Set(responses.map(({ id }) => id));
+  t.ok('保存中に同じ会話の同じタイトルを押しても、会話ごとに一度だけ送信する',
+    responses.length === 2 && sentIds.has('id') && sentIds.has('other-id') &&
+    responses.every(({ title, reason }) => title === 'same title' && reason === 'manual'));
+  for (const response of responses) response.resolve(response.title);
+  await Promise.all([pendingTitle, duplicateTitle, otherTitle]);
 }
