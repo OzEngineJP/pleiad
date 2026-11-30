@@ -9,6 +9,9 @@ import type { RemoteSettingsSource } from './settings/RemoteSettings';
 import type { SetupSettingsOptions } from './settings/SetupSettings';
 import type { createDeviceSettings } from '../data/device-settings.mjs';
 import type { createUpdateSettings } from '../data/update-settings.mjs';
+import type { createAutoCompactionSettings } from '../data/auto-compaction-settings.mjs';
+import type { MemorySettingsSource } from './settings/MemorySettings';
+import type { DelegationSettingsSource } from './settings/DelegationSettings';
 
 export interface DesktopSettingsSources {
   input?: ReturnType<typeof createInputSettings>;
@@ -22,6 +25,9 @@ export interface DesktopSettingsSources {
   setup?: SetupSettingsOptions;
   device?: ReturnType<typeof createDeviceSettings>;
   updates?: ReturnType<typeof createUpdateSettings>;
+  memory?: MemorySettingsSource;
+  autoCompaction?: ReturnType<typeof createAutoCompactionSettings>;
+  delegation?: DelegationSettingsSource;
 }
 
 export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Translate): SettingsEntry[] {
@@ -124,5 +130,35 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
       return () => <UpdateSettings source={updates} t={t} />;
     },
   });
+  if (sources.memory) {
+    const source = sources.memory;
+    entries.push({
+      id: 'memory', group: 'application', get label() { return t('settings.nav.memory'); },
+      loadBody: async () => {
+        const { MemorySettings } = await import('./settings/MemorySettings');
+        return () => <MemorySettings source={source} t={t} />;
+      },
+    });
+  }
+  if (sources.autoCompaction) {
+    const source = sources.autoCompaction;
+    entries.push({
+      id: 'autoCompaction', group: 'application', get label() { return t('settings.nav.autoCompaction'); },
+      loadBody: async () => {
+        const { AutoCompactionSettings } = await import('./settings/AutoCompactionSettings');
+        return () => <AutoCompactionSettings source={source} t={t} />;
+      },
+    });
+  }
+  if (sources.delegation) {
+    const source = sources.delegation;
+    entries.push({
+      id: 'delegation', group: 'application', get label() { return t('settings.nav.delegation'); },
+      loadBody: async () => {
+        const { DelegationSettings } = await import('./settings/DelegationSettings');
+        return () => <DelegationSettings source={source} t={t} />;
+      },
+    });
+  }
   return entries;
 }
