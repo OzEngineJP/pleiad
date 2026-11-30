@@ -1,10 +1,10 @@
 import { Button } from '../components/Button';
 import { Fragment } from 'react';
 import { ToolIcon } from './ToolIcon';
+import { GitFileRow, type GitFile } from './GitFileRow';
 import { WorktreeActions, type WorktreeActionsProps } from './WorktreeActions';
 import type { SideToolsTranslation } from './translations';
 
-type FileRow = { key: string; label: string; type: string; name: string; directory: string; state: string; stateTitle: string; added: number; removed: number };
 type WorktreeRow = {
   path: string;
   shortPath: string;
@@ -17,7 +17,7 @@ type WorktreeRow = {
   note?: string;
   clean?: boolean;
   restriction?: string;
-  groups?: { title: string; files: FileRow[] }[];
+  groups?: { title: string; files: GitFile[] }[];
   actions?: WorktreeActionsProps['model'];
 };
 
@@ -56,19 +56,9 @@ export function WorktreeList({ rows, failed, partial, onToggle, translate: t }: 
         {row.note && <div className="git-empty">{row.note}</div>}
         {row.groups?.map(group => <Fragment key={group.title}>
           <div className="gh">{group.title} {group.files.length}</div>
-          <div className="tree" role="tree" aria-label={group.title}>{group.files.map(file => <div key={file.key}
-            className={`fr${file.state === 'D' ? ' del' : ''}`} role="treeitem" aria-level={1} tabIndex={-1}
-            data-key={file.key} aria-label={file.label}>
-            <span className="ft" aria-hidden="true">{file.type}</span><span className="nm">{file.name}</span><span className="dir">{file.directory}</span>
-            <span className="cn">{file.added !== 0 && <span className="a">+{file.added}</span>}
-              {file.added !== 0 && file.removed !== 0 && ' '}{file.removed !== 0 && <span className="d">−{file.removed}</span>}</span>
-            <span className="acts">
-              <Button className="btn btn-icon sm" tabIndex={-1} data-act="diff" aria-label={t('git.openDiff')} title={t('git.openDiff')}><ToolIcon name="diff" /></Button>
-              <Button className="btn btn-icon sm" tabIndex={-1} data-act="use" aria-label={t('git.use')} title={t('git.use')}><ToolIcon name="chat" /></Button>
-            </span>
-            <Button className="btn btn-icon sm more" tabIndex={-1} data-act="more" aria-label={t('git.more')} aria-expanded={false}><ToolIcon name="more" /></Button>
-            <span className={`st ${file.state}`} title={file.stateTitle} aria-hidden="true">{file.state}</span>
-          </div>)}</div>
+          <div className="tree" role="tree" aria-label={group.title}>
+            {group.files.map(file => <GitFileRow key={file.key} file={file} translate={t} />)}
+          </div>
         </Fragment>)}
         {row.clean && <div className="gh plain">{t('git.wtNone')}</div>}
         {row.restriction && <div className="safe">{row.restriction}</div>}

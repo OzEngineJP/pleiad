@@ -4,6 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
 import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
 import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
+import { GitChangeBox } from '../../web/ui/side-tools/GitChangeBox';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
 import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
 import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
@@ -14,6 +15,20 @@ import { createFileTreePresentation } from '../../web/ui/entry';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(cleanup);
+
+test('Git change rows keep paths and commit metadata as text and preserve the row key', () => {
+  const text = '"><img src=x>.js';
+  const { container } = render(<GitChangeBox tree message="" translate={key => key}
+    commit={{ author: text, date: '2026-11-30', fullDate: '2026-11-30', relative: 'today', short: 'abcd', parents: '', here: false }}
+    items={[{ kind: 'folder', id: 'a', label: 'src', level: 0, open: true, children: [
+      { kind: 'file', level: 1, showDirectory: false, file: { name: text, label: text, key: 'group:0', type: 'JS', directory: 'src', state: 'M', stateTitle: 'modified', added: 1, removed: 0 } },
+    ] }]} />);
+  expect(container.querySelector('img')).toBeNull();
+  const row = screen.getByRole('treeitem', { name: text });
+  expect(row.textContent).toContain(text);
+  expect(row.getAttribute('aria-level')).toBe('2');
+  expect(row.getAttribute('data-key')).toBe('group:0');
+});
 
 test('the context budget measures the user instructions and the details show the Pleiad portion', () => {
   const parts = [{ id: 'browser', tokens: 1000 }];

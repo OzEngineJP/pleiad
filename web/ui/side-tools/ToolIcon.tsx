@@ -12,12 +12,16 @@ const paths = {
   chevron: ['M9 5l7 7-7 7'],
   diff: ['M8 4v7M4.5 7.5h7M12.5 18h7', 'M19 5 5 19'],
   chat: ['M4.5 5.5h15v10.5H10l-5.5 4z', 'M12 8.2v5M9.5 10.7h5'],
+  jump: ['M18.75 5.25v6a3 3 0 0 1-3 3H5.25M9.75 9l-4.5 5.25 4.5 5.25'],
+  list: ['M9 6.5h11M9 12h11M9 17.5h11'],
+  tree: ['M4 5h7M7 5v13.5h4M7 12h4', 'M14 12h6M14 18.5h6M14 5h6'],
   more: [MORE_PATH],
 };
 
 export function ToolIcon({ name }: { name: keyof typeof paths }) {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true">
     {name === 'branch' && <><circle cx="6.75" cy="5.4" r="2.4" /><circle cx="6.75" cy="18.6" r="2.4" /><circle cx="17.25" cy="8.1" r="2.4" /></>}
+    {name === 'list' && [6.5, 12, 17.5].map(y => <circle key={y} cx="4.8" cy={y} r=".9" />)}
     {paths[name].map(path => <path key={path} d={path} strokeWidth={name === 'gap' || name === 'more' ? 2.6 : undefined} />)}
   </svg>;
 }

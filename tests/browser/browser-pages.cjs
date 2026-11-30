@@ -8,17 +8,33 @@ module.exports = async function({browser,check,screenshots}) {
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/tree.css"><link rel="stylesheet" href="/web/pages/pages.css">
 <style>body{margin:0;display:flex;height:100vh;background:var(--surface-paper);color:var(--ink);font:14px system-ui}#conversation{flex:1;padding:32px}#filePreview{width:820px;display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}.file-preview-head,.file-preview-toolbar,.file-preview-resize,.file-preview-foot{display:none!important}.file-preview-body-layout,.file-preview-content{display:flex;flex:1;min-height:0;min-width:0}.file-preview-content[hidden],#filePreview[hidden],.file-preview-tree-pane[hidden]{display:none!important}.cp-screen{position:relative;overflow:hidden}.cp-screen>img,.cp-ghost,.cp-veil,.cp-empty,.cp-lag,.cp-stale,.cp-profile-slot,.cp-crop{display:none!important}.i{width:18px;height:18px}#menu{position:fixed;z-index:99;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;padding:10px;background:none;border:0;color:inherit}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#filePreview{width:100%}}</style>
 <nav id="sidebar"></nav><main id="conversation"><h2>ファイルを確認</h2><p>計画と資料を開いています。</p><div id="composer"></div></main><div id="menu" hidden></div>
-<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountGitDiffContent } from '/web/generated/react.mjs';
-window.mountGitDiffContent = mountGitDiffContent;
+<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows } from '/web/generated/react.mjs';
 
 import {createBrowserUnify} from '/web/browser-unify.mjs';
 import {setupFilePreview} from '/web/file-preview.mjs';
 import {setupChromePanel} from '/web/chrome-panel.mjs';
+import {setupGitPanel} from '/web/git-panel.mjs';
 import {pageOpenFixture} from '/tests/lib/page-open.mjs';
 window.appState={current:'one',cwd:'D:/work'};window.sent=[]; window.errors=[]; window.current='one'; let panelOpen=false;
 const cmd=async(command,args)=>{sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
 window.preview=setupFilePreview({createFileTreePresentation,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
 window.cp=setupChromePanel({mountSurface: mountChromeSurface, operations: createSideToolOperations({ request: cmd }).browser,preview,session:()=>current});
+window.gitPanel=setupGitPanel({preview,session:()=>({id:current}),jump:()=>false,use(){},worktrees:{},
+  async read(command,args) {
+    sent.push({command,args});
+    if(command==='gitPanel')return {git:{root:'D:/work',branch:'main'},changes:{files:[{path:'src/item.txt',state:'M',add:1,del:1}],total:{files:1,add:1,del:1}},timeline:[]};
+    if(command==='gitHistory')return {history:{commits:[],head:null}};
+    if(command==='gitWorktrees')return {worktrees:{rows:[],total:0}};
+    if(command==='gitDiff') {
+      const result = {diff:{after:['keep','new'],hunks:[{oldStart:2,newStart:2,oldCount:1,newCount:1,lines:[{t:'-',s:'old'},{t:'+',s:'new'}]}]}};
+      if (sent.filter(event => event.command === 'gitDiff').length === 1) return new Promise(resolve => {
+        window.finishOldDiff = () => resolve({diff:{...result.diff, after:['stale','old']}});
+      });
+      return result;
+    }
+    return {};
+  }
+});
 window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: pageOpenFixture(location.origin.replace('127.0.0.1','localhost')) },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
 showMenu(x,y,items){const m=document.querySelector('#menu');m.hidden=false;m.style.left=Math.min(x,innerWidth-180)+'px';m.style.top=y+'px';m.replaceChildren(...items.filter(i=>!i.sep).map(i=>{const b=document.createElement('button');b.textContent=i.label;b.disabled=!!i.disabled;b.onclick=()=>{m.hidden=true;i.onClick?.()};return b}))}});
 ui.capsChanged({browserUnify:{pages:Number(location.port)}});
@@ -160,17 +176,17 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     await viz.waitFor();
     check('the visualization reuses the isolated page frame with its bundle hash',
       (await viz.getAttribute('src')).includes('hash='+hash));
+    await page.evaluate(() => gitPanel.open(null, { sessionId:'two' }));
+    await page.locator('.gp .ins-b .fr').filter({ hasText:'item.txt' }).click();
+    await page.waitForFunction(() => typeof window.finishOldDiff === 'function');
+    await page.evaluate(() => gitPanel.reload());
+    await page.locator('.gp .dgap').click();
+    check('the React Git diff reveals hidden context', (await page.locator('.gp .dgap-lines').innerText()).includes('keep'));
+    await page.evaluate(async () => { finishOldDiff(); await new Promise(requestAnimationFrame); });
+    check('a delayed diff cannot replace the refreshed result', (await page.locator('.gp .dgap-lines').innerText()).includes('keep'));
+    check('the child conversation owns the Git diff request', await page.evaluate(() =>
+      sent.some(x => x.command === 'gitDiff' && x.args.sessionId === 'two' && x.args.path === 'src/item.txt')));
     await page.evaluate(() => {
-      const wrap = document.createElement('div'); wrap.id = 'side-tools-diff-test';
-      Object.assign(wrap.style, { position:'fixed', top:'0', left:'0', zIndex:'100' }); document.body.append(wrap);
-      window.mountGitDiffContent(wrap, { diff: { after:['keep', 'new'], hunks:[{
-        oldStart:2, newStart:2, oldCount:1, newCount:1, lines:[{ t:'-', s:'old' }, { t:'+', s:'new' }],
-      }] } });
-    });
-    await page.locator('#side-tools-diff-test .dgap').click();
-    check('the React Git diff reveals hidden context', await page.locator('#side-tools-diff-test .dgap-lines').innerText().then(text => text.includes('keep')));
-    await page.evaluate(() => {
-      document.querySelector('#side-tools-diff-test').remove();
       cp.close(); preview.open({ path:'D:/work/raw.txt', line:2 }, document.querySelector('#conversation'));
     });
     await page.locator('.file-preview-line.on').waitFor();

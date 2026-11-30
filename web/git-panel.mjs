@@ -6,8 +6,8 @@
 // 右パネルの枠は web/file-preview.mjs の openPanel（頭の再読み込み・広げる・閉じる、道具の列にタブ）。ここは中身だけを作る。
 // 文字列に埋めるモデル・利用者由来の値は esc を通す。
 import { t, fmt } from './i18n.mjs';
-import { branchIcon, jumpIcon, chevRightIcon, folderIcon, moreIcon, archiveIcon } from './icons.mjs';
-import { refreshIcon, chatIcon, listIcon, treeIcon, tagIcon, cloudIcon, diffIcon, graphTabIcon, worktreeTabIcon } from './git-icons.mjs';
+import { branchIcon, chevRightIcon } from './icons.mjs';
+import { refreshIcon, tagIcon, cloudIcon, graphTabIcon, worktreeTabIcon } from './git-icons.mjs';
 import { branchLabel, changeText, filesText } from './git-view.mjs';
 import { createLeftovers } from './worktree-ui.mjs';
 import { createPrsRow } from './git-prs.mjs';
@@ -33,8 +33,6 @@ const PREFS_KEY = 'ply.git.view';
 const prefs = (() => { try { return { view: 'list', mode: 'inline', wrap: false, wrapNarrow: true, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') }; } catch { return { view: 'list', mode: 'inline', wrap: false, wrapNarrow: true }; } })();
 const savePrefs = () => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* 覚えられなくても動く */ } };
 
-/** ファイルの行の「+a −d」 */
-const countsHTML = (f) => (f.binary ? '' : `${num(f.add) ? `<span class="a">+${num(f.add)}</span>` : ''}${num(f.add) && num(f.del) ? ' ' : ''}${num(f.del) ? `<span class="d">−${num(f.del)}</span>` : ''}`);
 // i18n-dynamic: git.state
 const stateName = (s) => t(`git.state${s}`);
 
@@ -48,22 +46,12 @@ export function refHTML(r) {
 }
 
 /** ファイルの行。key は DOM の data-key に入る行の識別子（パスを入れない。呼び出し側が添字などで作る） */
-function fileRowModel(f, key) {
+export function fileRowModel(f, key) {
   const [dir, name] = splitPath(String(f.path));
   const state = stateOfFile(f.state);
   const stateTitle = stateName(state), add = num(f.add), del = num(f.del);
   return { key, state, stateTitle, type:ftOf(String(f.path)), name, directory:f.orig ? `${f.orig} → ${dir}` : dir,
     label:`${f.path} ${stateTitle} ${add ? `+${add}` : ''} ${del ? `−${del}` : ''}`, added:f.binary ? 0 : add, removed:f.binary ? 0 : del };
-}
-
-export function fileRowHTML(f, key, lv, showDir) {
-  const { state, stateTitle, label, type, name, directory } = fileRowModel(f, key);
-  return `<div class="fr${state === 'D' ? ' del' : ''}" role="treeitem" aria-level="${num(lv) + 1}" tabindex="-1" style="--lv:${num(lv)}" data-key="${esc(key)}" aria-label="${esc(label)}">
-      <span class="ft" aria-hidden="true">${esc(type)}</span><span class="nm">${esc(name)}</span>${showDir ? `<span class="dir">${esc(directory)}</span>` : '<span class="sp"></span>'}
-      <span class="cn">${countsHTML(f)}</span>
-      <span class="acts"><button class="btn btn-icon sm" type="button" tabindex="-1" data-act="diff" aria-label="${esc(t('git.openDiff'))}" title="${esc(t('git.openDiff'))}">${diffIcon}</button><button class="btn btn-icon sm" type="button" tabindex="-1" data-act="use" aria-label="${esc(t('git.use'))}" title="${esc(t('git.use'))}">${chatIcon}</button></span>
-      <button class="btn btn-icon sm more" type="button" tabindex="-1" data-act="more" aria-label="${esc(t('git.more'))}" aria-expanded="false">${moreIcon}</button>
-      <span class="st ${state}" title="${esc(stateTitle)}" aria-hidden="true">${state}</span></div>`;
 }
 
 export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use, onState = () => {}, worktrees, canOpen = () => true }) {
@@ -182,7 +170,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   /** 行のすぐ下に開く箱。縦の線を左に引き継ぎ、中身は開いている間だけ作る（閉じると .fold.shut で畳む） */
   function boxShell(r, key, name) {
     const lines = lanesBelow(layout, r).map((l) => `<line class="e${l.lane === 0 ? ' l0' : ''}" data-e="${l.edge}" x1="${l.x}" x2="${l.x}" y1="0" y2="100%"${l.dash ? ' stroke-dasharray="3 3"' : ''}/>`).join('');
-    return `<div class="fold${st.open === key ? '' : ' shut'}" id="ins-${r}" role="group" aria-label="${esc(t('git.boxLabel', { name }))}"><div><div class="ins"><div class="ins-l" aria-hidden="true"><svg class="g">${lines}</svg></div><div class="ins-b">${st.open === key ? boxInner(key) : ''}</div></div></div></div>`;
+    return `<div class="fold${st.open === key ? '' : ' shut'}" id="ins-${r}" role="group" aria-label="${esc(t('git.boxLabel', { name }))}"><div><div class="ins"><div class="ins-l" aria-hidden="true"><svg class="g">${lines}</svg></div><div class="ins-b"></div></div></div></div>`;
   }
   const chevHTML = `<span class="chev">${chevRightIcon}</span>`;
 
@@ -218,61 +206,70 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   }
 
 
-  /** ツリー（フォルダーで束ねる。子が 1 つのフォルダーは「src/utils」に詰める） */
-  function treeHTML(files, prefix, keyOf) {
-    const rootNode = { dirs: new Map(), files: [] };   // フォルダー名は constructor・__proto__ でもよいので Map
-    files.forEach((f, idx) => { const parts = f.path.split('/'); let node = rootNode; for (const d of parts.slice(0, -1)) { let child = node.dirs.get(d); if (!child) node.dirs.set(d, child = { dirs: new Map(), files: [] }); node = child; } node.files.push({ f, idx }); });
-    let html = '';
-    const walk = (node, lv, base) => {
-      for (const [name, sub] of [...node.dirs.entries()].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))) {
-        let label = name, n = sub, p = `${base}${name}/`;
-        while (n.dirs.size === 1 && !n.files.length) { const [k, v] = [...n.dirs.entries()][0]; label += `/${k}`; n = v; p += `${k}/`; }
-        const id = `${prefix}:${p}`; const open = !st.shut.has(id);
-        html += `<div class="fr folder" role="treeitem" aria-level="${lv + 1}" aria-expanded="${open}" tabindex="-1" style="--lv:${lv}" data-fold="${esc(id)}"><span class="chev">${chevRightIcon}</span><span class="fd">${folderIcon}</span><span class="nm">${esc(label)}</span><span class="sp"></span></div><div class="fold${open ? '' : ' shut'}" role="group"><div>`;
-        walk(n, lv + 1, p); html += '</div></div>';
+  /** フォルダー名は constructor・__proto__ でもよいので Map に置く。 */
+  function treeItems(files, prefix, keyOf) {
+    const rootNode = { dirs: new Map(), files: [] };
+    files.forEach((file, index) => {
+      let node = rootNode;
+      for (const name of file.path.split('/').slice(0, -1)) {
+        let child = node.dirs.get(name);
+        if (!child) node.dirs.set(name, child = { dirs: new Map(), files: [] });
+        node = child;
       }
-      for (const { f, idx } of node.files) html += fileRowHTML(f, keyOf(idx), lv, false);
-    };
-    walk(rootNode, 0, '');
-    return html;
+      node.files.push({ file, index });
+    });
+    function walk(node, level, base) {
+      const folders = [...node.dirs.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      const items = folders.map(([name, sub]) => {
+        let label = name, child = sub, path = base + name + '/';
+        while (child.dirs.size === 1 && !child.files.length) {
+          const [next, descendant] = [...child.dirs.entries()][0];
+          label += '/' + next; path += next + '/'; child = descendant;
+        }
+        const id = prefix + ':' + path;
+        return { kind: 'folder', id, label, level, open: !st.shut.has(id), children: walk(child, level + 1, path) };
+      });
+      const rows = node.files.map(({ file, index }) => ({ kind: 'file', file: fileRowModel(file, keyOf(index)), level, showDirectory: false }));
+      return [...items, ...rows];
+    }
+    return walk(rootNode, 0, '');
   }
 
-  let boxList = [];      // 開いている箱のファイル（差分の前後のファイル）
-  let boxKeys = {};      // data-key → 差分の並びの添字
-  /** ファイルの群・行の HTML。scope は箱ごとに行の鍵・畳みの識別子がぶつからないための頭。list / keys に開き順の並びを足す */
-  function filesHTML(m, scope, list, keys) {
-    return m.groups.map((g) => {
-      const gid = `${scope}${g.id}`;
-      g.files.forEach((f, idx) => { keys[`${gid}:${idx}`] = list.length; list.push(f); });
-      const keyOf = (idx) => `${gid}:${idx}`;
-      const inner = prefs.view === 'tree' ? treeHTML(g.files, gid, keyOf) : g.files.map((f, idx) => fileRowHTML(f, keyOf(idx), 0, true)).join('');
-      if (!g.title) return inner;
-      const open = !st.shut.has(gid);
-      return `<div class="grp" role="treeitem" aria-level="1" aria-expanded="${open}" tabindex="-1" data-fold="${esc(gid)}"><span class="chev">${chevRightIcon}</span>${esc(g.title)}<span class="n">${g.files.length}</span></div><div class="fold${open ? '' : ' shut'}" role="group"><div>${inner}</div></div>`;
-    }).join('');
-  }
-  const countsText = (total) => `${total.add ? `<span class="a">+${total.add}</span>` : ''}${total.add && total.del ? ' ' : ''}${total.del ? `<span class="d">−${total.del}</span>` : ''}`;
-  function messageOf(m, empty) {
-    return m.loading ? `<div class="git-empty">${esc(t('git.loading'))}</div>` : m.failed ? `<div class="git-empty">${esc(t('git.failedChanges'))}</div>`
-      : m.groups.every((g) => !g.files.length) ? `<div class="git-empty">${esc(empty)}</div>` : '';
-  }
+  let boxList = [];
+  let boxKeys = {};
   const selOfBox = (key) => (key === WT_KEY ? { k: 'uncommitted' } : { k: 'commit', hash: key });
-  /** 開いた箱の中身: 件数・ツリー/リストの切り替え・「会話で使う」→ 作者・日時・親 → ファイルの一覧 */
-  function boxInner(key) {
+
+  function boxProps(key) {
     const m = modelFor(selOfBox(key));
     boxList = []; boxKeys = {};
-    const meta = m.commit && !m.loading ? (() => {
-      const c = m.commit; const mine = mineHash(c.hash);
-      return `<div class="cl-meta"><span>${esc(c.author)} · <time datetime="${esc(new Date(c.at).toISOString())}" title="${esc(new Date(c.at).toLocaleString())}">${esc(fmt.relative(c.at))}</time> · <code>${esc(c.short)}</code> · ${esc(t('git.parent'))} <code>${esc(c.parents.map((p) => p.slice(0, 7)).join(' ') || t('git.noParent'))}</code>${mine ? ` · ${esc(t('git.madeHere'))}` : ''}</span>${mine && !foreign() ? `<button class="btn btn-quiet" type="button" data-jump="${esc(c.hash)}">${jumpIcon}${esc(t('git.jump'))}</button>` : ''}</div>`;
-    })() : '';
-    const body = messageOf(m, key === WT_KEY ? t('git.emptyUncommitted') : t('git.emptyCommit'));
-    const files = filesHTML(m, 'b:', boxList, boxKeys);
-    const head = m.loading ? '' : `<b>${esc(t('git.files', { count: m.total.files }))}</b>${m.total.add || m.total.del ? `<span class="cn">${countsText(m.total)}</span>` : ''}`;
-    const viewLabel = prefs.view === 'tree' ? t('git.listView') : t('git.treeView');
-    return `<div class="cl-h"><div class="cl-tt">${head}</div><button class="btn btn-icon sm" type="button" data-v aria-pressed="${prefs.view === 'tree'}" aria-label="${esc(viewLabel)}" title="${esc(viewLabel)}">${prefs.view === 'tree' ? listIcon : treeIcon}</button><button class="btn btn-quiet" type="button" data-cuse>${chatIcon}${esc(t('git.use'))}</button></div>${meta}${body}
-      <div class="tree" role="tree" aria-label="${esc(t('git.changedFiles'))}">${files}</div>`;
+    const tree = prefs.view === 'tree';
+    const items = m.groups.flatMap(group => {
+      const id = 'b:' + group.id;
+      const keyOf = index => id + ':' + index;
+      group.files.forEach((file, index) => { boxKeys[keyOf(index)] = boxList.length; boxList.push(file); });
+      const children = tree ? treeItems(group.files, id, keyOf)
+        : group.files.map((file, index) => ({ kind: 'file', file: fileRowModel(file, keyOf(index)), level: 0, showDirectory: true }));
+      return group.title ? [{ kind: 'group', id, label: group.title, count: group.files.length, level: 0, open: !st.shut.has(id), children }] : children;
+    });
+    const c = m.commit, here = c && mineHash(c.hash);
+    const commit = c && !m.loading ? {
+      author: c.author, date: new Date(c.at).toISOString(), fullDate: new Date(c.at).toLocaleString(), relative: fmt.relative(c.at),
+      short: c.short, parents: c.parents.map(parent => parent.slice(0, 7)).join(' '), here, jumpHash: here && !foreign() ? c.hash : undefined,
+    } : undefined;
+    const message = m.loading ? t('git.loading') : m.failed ? t('git.failedChanges') : m.groups.every(group => !group.files.length)
+      ? t(key === WT_KEY ? 'git.emptyUncommitted' : 'git.emptyCommit') : '';
+    return { items, commit, message, tree, totals: m.loading ? undefined : m.total, translate: t };
   }
 
+  const changeBoxes = new Map();
+  let mountChangeBox;
+  function disposeChangeBox(node) {
+    changeBoxes.get(node)?.dispose();
+    changeBoxes.delete(node);
+  }
+  function disposeChangeBoxes() {
+    for (const node of changeBoxes.keys()) disposeChangeBox(node);
+  }
   /** コミットしていない変更が無いときの 1 行（「未コミットの変更」の行が出る場所の代わり） */
   const cleanHTML = () => (st.changes.uncommitted && !st.changes.uncommitted.failed && !layout.rows[0]?.wt ? `<div class="git-empty" data-clean>${esc(t('git.emptyUncommitted'))}</div>` : '');
 
@@ -307,13 +304,13 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     row.setAttribute('aria-expanded', 'false'); row.classList.remove('sel');
     fold.classList.add('shut'); fold.inert = true;
     // 畳み終わってから中身を捨てる（開き直したときに作り直す）
-    setTimeout(() => { if (fold.classList.contains('shut')) fold.querySelector('.ins-b').replaceChildren(); }, reduced() ? 0 : 320);
+    setTimeout(() => { if (fold.classList.contains('shut')) disposeChangeBox(fold.querySelector('.ins-b')); }, reduced() ? 0 : 320);
   }
   function openBox(key) {
     const row = rowOfKey(key), fold = foldOfRow(row); if (!row || !fold) return;
-    fold.querySelector('.ins-b').innerHTML = boxInner(key);
     row.setAttribute('aria-expanded', 'true'); row.classList.add('sel');
     fold.classList.remove('shut'); fold.inert = false;
+    refillBox();
     if (key !== WT_KEY && !st.commitData[key]) loadCommit(key);
     // 箱の下が切れていたら、足りない分だけ送る（畳みが開き終わる頃）
     setTimeout(() => { if (st.open === key && fold.isConnected) fold.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); }, reduced() ? 0 : 250);
@@ -328,17 +325,27 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     applySelection();
   }
   function refillBox() {
-    if (!st.open || st.tab !== 'changes' || st.diff) return;
-    const fold = foldOfRow(rowOfKey(st.open)); if (!fold) return;
-    fold.querySelector('.ins-b').innerHTML = boxInner(st.open);
+    const key = st.open;
+    if (!key || st.tab !== 'changes' || st.diff) return;
+    const container = foldOfRow(rowOfKey(key))?.querySelector('.ins-b');
+    if (!container) return;
+    const render = () => {
+      if (!container.isConnected || st.open !== key || !isOpen()) return;
+      const props = boxProps(key);
+      const view = changeBoxes.get(container);
+      if (view) view.update(props);
+      else changeBoxes.set(container, mountChangeBox(container, props));
+    };
+    if (mountChangeBox) render();
+    else void import('./generated/react.mjs').then(module => { mountChangeBox = module.mountGitChangeBox; render(); });
   }
-
   // ---------------------------------------------------------------- 一覧の畳み
   function toggleFold(r) {
     const id = r.dataset.fold; if (!id) return;
     if (st.shut.has(id)) st.shut.delete(id); else st.shut.add(id);
     const open = !st.shut.has(id);
-    r.setAttribute('aria-expanded', String(open)); r.nextElementSibling?.classList.toggle('shut', !open);
+    r.setAttribute('aria-expanded', String(open));
+    const fold = r.nextElementSibling; if (fold) { fold.classList.toggle('shut', !open); fold.inert = !open; }
   }
   /** 箱の中のファイルの行 → そのファイル */
   const fileOf = (row) => boxList[boxKeys[row.dataset.key]];
@@ -431,16 +438,19 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     return { sessionId: sid(), path: f.path, stage: s.stage, commit: s.commit, from: s.from, to: s.to, worktree: s.wt, orig: f.orig, context: 3, after: true };
   }
   async function loadDiffAt(index) {
-    const d = st.diff; if (!d || d.cache.has(index)) return;
+    const d = st.diff; if (!d || d.cache.has(index) || d.pending.has(index)) return;
+    const pending = d.pending;
+    pending.add(index);
     const f = d.list[index]; let res = null;
     try { res = await ask('gitDiff', diffRequest(f)); } catch { /* 取れなかった */ }
-    if (st.diff !== d) return;
+    pending.delete(index);
+    if (st.diff !== d || d.pending !== pending) return;
     if (res?.diff) d.cache.set(index, res.diff); else d.failed.add(index);
     if (d.index === index) paint({ keepScroll: true });
   }
   function openDiff(list, index, from) {
     // 戻ったときに、開いていた箱と押したファイルの行・スクロールの位置へ帰れるよう、行の鍵と位置を持つ
-    st.diff = { list, index, cache: new Map(), failed: new Set(), open: new Set(), cur: -1, nChanges: 0, opener: from?.dataset?.key ?? null, scroll: root.parentElement?.scrollTop ?? 0 };
+    st.diff = { list, index, cache: new Map(), pending: new Set(), failed: new Set(), open: new Set(), cur: -1, nChanges: 0, opener: from?.dataset?.key ?? null, scroll: root.parentElement?.scrollTop ?? 0 };
     paint(); loadDiffAt(index);
     root.querySelector('.dv')?.focus({ preventScroll: true });
   }
@@ -557,6 +567,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
   // ---------------------------------------------------------------- 描画
   let diffContent;
   function disposeContent() {
+    disposeChangeBoxes();
     diffContent?.dispose(); diffContent = null;
     worktreeList?.dispose(); worktreeList = null;
   }
@@ -568,6 +579,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const view = st.diff ? renderDiff() : st.tab === 'worktrees' ? renderWorktrees() : renderChanges();
     if (!reduced() && !keepScroll) view.classList.add('enter');
     root.replaceChildren(view);
+    refillBox();
     if (st.note) root.append(frag(`<div class="gp-toast on" role="status">${esc(st.note)}</div>`));
     if (keepScroll && scrollEl) scrollEl.scrollTop = top;
     for (const f of root.querySelectorAll('.fold.shut')) f.inert = true;
@@ -602,7 +614,9 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const active = document.activeElement?.closest?.('.cg-row')?.dataset.k;
     buildLayout();
     const next = frag(graphHTML());
+    disposeChangeBoxes();
     cg.replaceWith(next);
+    refillBox();
     for (const row of next.querySelectorAll('.cg-row')) if (!had.has(row.dataset.k)) appear(row.parentElement);
     applySelection();
     if (scrollEl) scrollEl.scrollTop = top;
@@ -701,7 +715,7 @@ export function setupGitPanel({ read, cmd: readPage, preview, session, jump, use
     const sameHead = !force && st.hist && data.git.head && st.hist.head?.startsWith(data.git.head);
     if (!sameHead) st.histLoading = true;
     // 差分を開いている間に取り直しが終わったら、差分は開いたまま中身だけ読み直す
-    if (st.diff) { st.diff.cache.clear(); st.diff.failed.clear(); loadDiffAt(st.diff.index); }
+    if (st.diff) { st.diff.cache.clear(); st.diff.failed.clear(); st.diff.pending = new Set(); loadDiffAt(st.diff.index); }
     // 段 1。ここに PR の行など、gitPanel の軽い答えだけで描ける頭の部品を足す（履歴・作業場所を待たせない）
     paint({ keepScroll: had });
     // 段 2
