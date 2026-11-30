@@ -116,7 +116,8 @@ try {
   // スレッドは bot の一覧を開いて確かめる（ADR 0362）。
   await openDrawer();
   await page.locator('#faceChannels').click();
-  await page.waitForFunction(() => document.querySelector('#sideFace')?.dataset.on === 'channels');
+  await page.waitForURL(url => url.hash === `#pleiad/channels/channel/${channel.id}`);
+  await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
   await openDrawer();
   await page.locator(chan).waitFor();
   check(await count(threadRows) === THREADS, `チャンネルのスレッド ${THREADS} 件がすべて並ぶ`, await count(threadRows));
