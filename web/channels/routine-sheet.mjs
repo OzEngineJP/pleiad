@@ -189,10 +189,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     kindSeg.append(b);
   }
   const whenBody = el('div', 'rs-when');
-  const whenControls = el('div');
-  const webhookControls = el('div');
-  whenControls.style.display = webhookControls.style.display = 'contents';
-  whenBody.append(whenControls, webhookControls);
   const fWhen = fld('trigger', kindSeg, whenBody);
 
   // 誰が・どこで
@@ -342,7 +338,6 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   const syncKinds = () => { for (const b of kindSeg.querySelectorAll('button')) { const on = b.dataset.when === D.trigger.kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
 
   // ---- いつ（種類ごとの欄）
-  const row2 = (...nodes) => { const r = el('div', 'row2'); r.append(...nodes); return r; };
   function nextText(tr) {
     if (tr.kind === 'cron') {
       if (!M.parseCron(tr.expr)) return t('channels:routines.cron.hint');
@@ -368,9 +363,14 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
   }
 
   function paintTrigger() {
-    surface.paintTrigger(whenControls, {
+    const savedHook = current?.trigger?.kind === 'webhook' ? current.trigger.hookId : null;
+    surface.paintTrigger(whenBody, {
       trigger: D.trigger, next: nextText(D.trigger), selected: triggerChoice,
       t, update: updateTrigger, choose: chooseTrigger,
+      webhook: savedHook ? {
+        url: remoteInfo(window.plyRemote) ? null : `${location.origin}/hooks/${encodeURIComponent(savedHook)}`,
+        rotate: rotateWebhookSecret, reportError: error => showFail(message(error)),
+      } : null,
     });
   }
 
@@ -414,48 +414,17 @@ function buildSheet({ host, store, routine, bots, channels, channelId, botId, do
     closeChoices();
     syncKinds();
     paintTrigger();
-    const tr = D.trigger;
-    const nodes = [];
-    if (tr.kind === 'webhook') {
-      const savedHook = current?.trigger?.kind === 'webhook' ? current.trigger.hookId : null;
-      if (savedHook) {
-        const url = el('input', 'fin mono');
-        url.id = 'rsWebhookUrl'; url.readOnly = true;
-        url.value = `${location.origin}/hooks/${encodeURIComponent(savedHook)}`;
-        url.setAttribute('aria-label', t('channels:routines.webhook.url'));
-        url.style.cssText = 'flex:1;min-width:0';
-        const copy = el('button', 'btn', t('channels:routines.webhook.copyUrl'));
-        copy.type = 'button';
-        copy.onclick = () => navigator.clipboard.writeText(url.value).then(() => { copy.textContent = t('channels:routines.webhook.copied'); }, (e) => showFail(message(e)));
-        if (remoteInfo(window.plyRemote)) nodes.push(el('span', 'nt', t('channels:routines.webhook.hostOnly')));
-        else nodes.push(row2(url, copy));
-        const rotate = el('button', 'btn', t('channels:routines.webhook.rotate'));
-        rotate.id = 'rsRotateSecret'; rotate.type = 'button';
-        const value = el('input', 'fin mono');
-        value.id = 'rsWebhookSecret'; value.readOnly = true; value.hidden = true;
-        value.style.cssText = 'width:100%;min-width:0';
-        value.setAttribute('aria-label', t('channels:routines.webhook.secret'));
-        const once = el('span', 'nt', t('channels:routines.webhook.once')); once.hidden = true;
-        const copySecret = el('button', 'btn', t('channels:routines.webhook.copySecret'));
-        copySecret.type = 'button'; copySecret.hidden = true;
-        copySecret.onclick = () => navigator.clipboard.writeText(value.value).then(() => { copySecret.textContent = t('channels:routines.webhook.copied'); }, (e) => showFail(message(e)));
-        rotate.onclick = async () => {
-          if (busy) return;
-          setBusy(true); rotate.disabled = true; value.value = ''; value.hidden = copySecret.hidden = once.hidden = true;
-          try {
-            const r = await host.invoke('routines.rotateSecret', { routineId: D.id });
-            if (closed || !value.isConnected) return;
-            value.value = r.secret; value.hidden = copySecret.hidden = once.hidden = false;
-            copySecret.textContent = t('channels:routines.webhook.copySecret');
-            value.focus(); value.select();
-          } catch (e) { showFail(message(e)); }
-          finally { setBusy(false); rotate.disabled = false; }
-        };
-        nodes.push(row2(el('span', 'weak', t('channels:routines.webhook.secret')), rotate), el('span', 'nt', t('channels:routines.webhook.invalidates')), value, row2(copySecret), once);
-      } else nodes.push(el('span', 'nt', t('channels:routines.webhook.saveFirst')));
-      nodes.push(el('span', 'nt', t('channels:routines.webhook.tunnel')));
+  }
+
+  async function rotateWebhookSecret() {
+    if (busy) return null;
+    setBusy(true);
+    try {
+      const result = await host.invoke('routines.rotateSecret', { routineId: D.id });
+      return closed ? null : result.secret;
+    } finally {
+      setBusy(false);
     }
-    webhookControls.replaceChildren(...nodes);
   }
 
   // ---- 選べる面の定義

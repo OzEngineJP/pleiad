@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { EVENT_ONS, isHHMM, minutesText, WEEK_ORDER } from '../../channels/routine-model.mjs';
@@ -14,11 +15,19 @@ type Trigger =
 
 export type TriggerChoice = 'weekdays' | 'every' | 'window';
 
+type Translate = (key: string, options?: Record<string, unknown>) => string;
+type Webhook = {
+  url: string | null;
+  rotate: () => Promise<string | null>;
+  reportError: (failure: unknown) => void;
+};
+
 type Props = {
   trigger: Trigger;
   next: string;
   selected: TriggerChoice | null;
-  t: (key: string, options?: Record<string, unknown>) => string;
+  t: Translate;
+  webhook: Webhook | null;
   update: (fields: Record<string, unknown>) => void;
   choose: (key: TriggerChoice, opener: HTMLButtonElement | null) => void;
 };
@@ -44,7 +53,74 @@ function Choice({ id, label, title, expanded, select }: {
   </Button>;
 }
 
-export function RoutineTrigger({ trigger, next, selected, t, update, choose }: Props) {
+function WebhookTrigger({ webhook, t }: { webhook: Webhook | null; t: Translate }) {
+  const root = useRef<HTMLDivElement>(null);
+  const value = useRef<HTMLInputElement>(null);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [copied, setCopied] = useState<'url' | 'secret' | null>(null);
+  useLayoutEffect(() => {
+    if (secret !== null) {
+      value.current?.focus();
+      value.current?.select();
+    }
+  }, [secret]);
+
+  async function copy(text: string, field: 'url' | 'secret') {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (root.current) setCopied(field);
+    } catch (failure) {
+      if (root.current) webhook?.reportError(failure);
+    }
+  }
+  async function rotate() {
+    if (!webhook || pending) return;
+    setPending(true);
+    setSecret(null);
+    setCopied(null);
+    try {
+      const next = await webhook.rotate();
+      if (root.current) setSecret(next);
+    } catch (failure) {
+      if (root.current) webhook.reportError(failure);
+    } finally {
+      if (root.current) setPending(false);
+    }
+  }
+  const url = webhook?.url;
+  const hostOnly = t('channels:routines.webhook.hostOnly');
+  const saveFirst = t('channels:routines.webhook.saveFirst');
+  return <div style={{ display: 'contents' }} ref={root}>
+    {webhook ? <>
+      {url ? <div className="row2">
+        <Input className="fin mono" id="rsWebhookUrl" readOnly value={url}
+          aria-label={t('channels:routines.webhook.url')} style={{ flex: 1, minWidth: 0 }} />
+        <Button className="btn" onClick={() => copy(url, 'url')}>
+          {copied === 'url' ? t('channels:routines.webhook.copied') : t('channels:routines.webhook.copyUrl')}
+        </Button>
+      </div> : <span className="nt">{hostOnly}</span>}
+      <div className="row2">
+        <span className="weak">{t('channels:routines.webhook.secret')}</span>
+        <Button className="btn" id="rsRotateSecret" disabled={pending} onClick={rotate}>
+          {t('channels:routines.webhook.rotate')}
+        </Button>
+      </div>
+      <span className="nt">{t('channels:routines.webhook.invalidates')}</span>
+      <Input className="fin mono" id="rsWebhookSecret" ref={value} readOnly value={secret ?? ''} hidden={secret === null}
+        aria-label={t('channels:routines.webhook.secret')} style={{ width: '100%', minWidth: 0 }} />
+      <div className="row2">
+        <Button className="btn" hidden={secret === null} onClick={() => copy(secret ?? '', 'secret')}>
+          {copied === 'secret' ? t('channels:routines.webhook.copied') : t('channels:routines.webhook.copySecret')}
+        </Button>
+      </div>
+      <span className="nt" hidden={secret === null}>{t('channels:routines.webhook.once')}</span>
+    </> : <span className="nt">{saveFirst}</span>}
+    <span className="nt">{t('channels:routines.webhook.tunnel')}</span>
+  </div>;
+}
+
+export function RoutineTrigger({ trigger, next, selected, t, webhook, update, choose }: Props) {
   const note = <span className="nt rs-next" id="rsNext">{next}</span>;
   const time = (value: string) => <Time id="rsAt" label={t('channels:routines.time')} value={value}
     input={at => update({ at })} />;
@@ -112,6 +188,6 @@ export function RoutineTrigger({ trigger, next, selected, t, update, choose }: P
       </>;
     }
     case 'webhook':
-      return null;
+      return <WebhookTrigger webhook={webhook} t={t} />;
   }
 }

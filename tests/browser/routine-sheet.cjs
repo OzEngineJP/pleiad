@@ -119,6 +119,8 @@ async page => {
   check(await page.locator('[data-when="daily"]').getAttribute('aria-pressed') === 'true', '種類は毎日');
   await page.locator('[data-when="webhook"]').click();
   check(await page.locator('[data-when="webhook"]').getAttribute('aria-pressed') === 'true', 'webhook も選べる（無効にしない）');
+  check(await sheet.getByText('保存すると受け口の URL と秘密を作るボタンが出ます。').isVisible()
+    && await sheet.locator('#rsRotateSecret').count() === 0, '未保存の webhook には保存後に使える操作を案内する');
   await page.locator('[data-when="daily"]').click();
   check(await page.locator('[data-when="daily"]').getAttribute('aria-pressed') === 'true', '毎日へ戻せる');
   await page.waitForFunction(() => document.querySelector('#rsModeChip .v')?.textContent === '都度確認');
