@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../../preview-confirm.mjs';
@@ -193,13 +193,13 @@ export function BrowserSettings({ available, source, getAgentLabel, focusConfirm
     const stop = onBlockedPreviewOrigins(() => setBlocked(blockedPreviewOrigins()));
     return () => { stop(); };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focusConfirmation || !showAllowed) return;
     allowedRef.current?.focus({ preventScroll: true });
     allowedRef.current?.scrollIntoView?.({ block: 'start' });
   }, [focusConfirmation, showAllowed]);
   const showProfiles = available && chromeCapability === 'available' && profiles.length > 0;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focusProfile || !showProfiles) return;
     profilesRef.current?.focus({ preventScroll: true });
     profilesRef.current?.scrollIntoView?.({ block: 'start' });
