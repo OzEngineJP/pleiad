@@ -272,11 +272,15 @@ export function shotButton(shot, meta) {
   b.append(img);
   b.onclick = (e) => {
     e.preventDefault(); e.stopPropagation();
-    const root = b.closest?.(".bundle") ?? b.closest?.(".m") ?? document.body;
-    const list = [...root.querySelectorAll(".tc-shot")].filter((x) => x.shot && !x.shot.gone);
-    openShots(list.map((x) => x.shot), Math.max(0, list.indexOf(b)));
+    openShotFrom(b);
   };
   return b;
+}
+
+export function openShotFrom(button) {
+  const root = button.closest?.(".bundle") ?? button.closest?.(".m") ?? document.body;
+  const list = [...root.querySelectorAll(".tc-shot")].filter((x) => x.shot && !x.shot.gone);
+  openShots(list.map((x) => x.shot), Math.max(0, list.indexOf(button)));
 }
 
 let dialog = null;

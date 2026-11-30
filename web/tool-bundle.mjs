@@ -11,7 +11,7 @@
 // 1 件だけでも見出しを出す（「止める」の置き場）。
 import { el, svgEl, chevron } from "./dom.mjs";
 import { t } from "./i18n.mjs";
-import { runMark } from "./arc.mjs";
+import { ARC_PATH, runMark } from "./arc.mjs";
 import { pickRows, computerSummary, reasonShort } from "./computer-use.mjs";
 
 const DUR = 240, FAST = 120, STAG = 30, EASE = "cubic-bezier(.2,.7,.2,1)";
@@ -136,6 +136,11 @@ export function markWaiting(card) {
   card.restoreToolRow?.();
   card.classList.remove("tc-running");
   card.classList.add("tc-waiting");
+  clearToolStatus(card);
+}
+
+export function clearToolStatus(card) {
+  if (card.paintStatus) { card.paintStatus(); return; }
   const res = card.querySelector(".tc-res");
   if (!res) return;
   ticking.delete(res);
@@ -174,6 +179,11 @@ export function markRunning(card, since = null) {
   card.updateWhen?.();
   card.classList.remove("tc-waiting");
   card.classList.add("tc-running");
+  if (card.paintStatus) {
+    card.paintStatus({ kind: "running", runningPath: ARC_PATH, runningSince: since, elapsed: secs });
+    card.resumeToolRow?.();
+    return;
+  }
   const res = card.querySelector(".tc-res");
   if (!res) return;
   const sec = el("span", "tc-elapsed");
@@ -208,9 +218,9 @@ function itemOf(card) {
     stopped: card.classList.contains("tc-stopped"),
     unverified: card.classList.contains("tc-unverified"),
     reason: card.dataset?.stopReason || null,
-    shot: Boolean(card.querySelector(".tc-shot, .tc-shot-gone")),
-    verb: card.dataset.verb ?? card.querySelector(".tc-label")?.textContent ?? "",
-    main: card.querySelector(".tc-main")?.textContent ?? "",
+    shot: card.toolHasScreenshot ?? Boolean(card.querySelector(".tc-shot, .tc-shot-gone")),
+    verb: card.dataset.verb ?? card.toolLabel ?? card.querySelector(".tc-label")?.textContent ?? "",
+    main: card.toolSubject ?? card.querySelector(".tc-main")?.textContent ?? "",
     err: card.classList.contains("tc-error"),
     running: card.classList.contains("tc-running"),
     change: card.toolChange ?? null,

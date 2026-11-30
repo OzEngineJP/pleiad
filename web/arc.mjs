@@ -2,6 +2,7 @@
 // display:none の祖先の中では描画されず、document.hidden の間はアニメーションを一時停止する。
 import { svgEl } from "./dom.mjs";
 import { ARC_CENTER, ARC_PATH } from './run-arc-path.mjs';
+export { ARC_PATH };
 
 // 裏で待っている印。点は最大 3 個、半径 4.6 の軌道を回る。
 const SAT = { r: 1.45, orbit: 4.6, max: 3 };
