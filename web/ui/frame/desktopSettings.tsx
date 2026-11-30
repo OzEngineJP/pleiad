@@ -34,7 +34,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
   const entries: SettingsEntry[] = [];
   const { input, notifications, usage, browser, plus, context, apiKeys, remote, setup } = sources;
   if (plus) entries.push({
-    id: 'plus', group: 'application', get label() { return t('settings.nav.plus'); },
+    id: 'plus', group: 'plus', get label() { return t('settings.nav.plus'); },
     loadBody: async () => {
       const { PlusSettings } = await import('./settings/PlusSettings');
       return ({ path, navigate }) => <PlusSettings {...plus} inbox={path[0] === 'inbox'} navigate={navigate} t={t} />;

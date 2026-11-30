@@ -4,18 +4,19 @@ import { applyDom, onLanguageChange, t } from './i18n.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
 import { adoptOpenSidebar, paintOpenSidebar } from './open-sidebar-mark.mjs';
 import { shortcutLabel } from './keyboard.mjs';
-import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
+import { currentFrameRoute, frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
-import { accountSettings, frameSettings, plusSettings, plusSettingVisible, settingsPages } from './frame-settings.mjs';
+import { signOutPlus } from './plus-account.mjs';
+import { settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
-const settingsArea = area => area === 'settings' || area === 'account';
+const settingsArea = area => area === 'settings';
 const nativeArea = area => area === 'chats' || area === 'channels';
 const emptyRoute = area => ({ area, path: [] });
 const addressForTab = id => byId(id === 'chats' ? 'faceChats' : 'faceChannels');
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, loadPlusNavigation }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser, enterHost, beforeSignOut, loadPlusNavigation }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
@@ -46,9 +47,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
-    if (plusSettings.has(id)) return plusSettingVisible(id, frame().plus, entry);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
     if (entry?.loadBody) return entry.visible !== false && (id !== 'plus' || frame().plus.available);
+    // ブラウザー版の Plus のページは、ログインしていれば出す（旧画面の plusTab は使わない）
+    if (plusBrowser && id === 'plus') return frame().plus.connected;
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
 
@@ -106,8 +108,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (!narrow.matches && !listOpen()) setSidebar(true);
     }
     if (narrow.matches && listOpen()) setSidebar(false);
-    const area = accountSettings.has(id) ? 'account' : 'settings';
-    if (current.area !== area || current.path[0] !== id) commit({ area, path: [id] });
+    if (current.area !== 'settings' || current.path[0] !== id) commit({ area: 'settings', path: [id] });
   }
 
   const ownsSettingBody = id => frame().settings.some(entry => entry.id === id && entry.loadBody);
@@ -119,13 +120,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     update({ plus });
     const route = frame().route;
     if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
-      showSettings({ area: 'account', path: ['local-account'] });
+      showSettings({ area: 'settings', path: [visibleSettings('plus') ? 'plus' : 'setup'] });
     }
   }
 
   function showSettings(route) {
     const settings = getSettings();
-    const id = route.path[0] ?? (route.area === 'account' ? (plusBrowser && frame().plus.connected ? 'profile' : 'local-account') : 'setup');
+    const id = route.path[0] ?? 'setup';
     if (!visibleSettings(id)) return false;
     const row = settingsPages.find(([key]) => key === id);
     if (!settingsArea(frame().route.area) && !(plusBrowser && !started && nativeArea(frame().route.area))) settingsParent = frame().route;
@@ -134,7 +135,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     try {
       if (!settings.open(row ? id : 'setup')) return false;
       if (!row) byId('settingsView').setAttribute('aria-labelledby', `frame-setting-${id}`);
-      if (restoring && row && !lazyBody && !frameSettings.includes(id)) byId(row[1]).click();
+      if (restoring && row && !lazyBody) byId(row[1]).click();
     } finally {
       changing = false;
     }
@@ -144,7 +145,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     return true;
   }
 
-  async function apply(route, target, { replace = false } = {}) {
+  async function apply(requested, target, { replace = false } = {}) {
+    // 古い呼び出しが渡す account の住所は、設定の Pleiad Plus のページへ読み替える
+    const route = requested?.area === 'account' ? currentFrameRoute(requested) : requested;
     if (!route) return false;
     const revision = ++routeRevision;
     const navigation = getNativeNavigation?.();
@@ -210,6 +213,22 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   update({ narrow: narrow.matches, listOpen: listOpen() });
+  if (plusBrowser) {
+    // ブラウザー版のログアウト。ログインは入口の画面が受け持つので、ここには出さない（デスクトップ版は registerDesktopSettings が登録）
+    let leaving = false;
+    update({
+      accountActions: {
+        signOut() {
+          if (leaving) return;
+          leaving = true;
+          void signOutPlus(plusBrowser, { leave: url => location.assign(url), beforeLogout: beforeSignOut }).catch(error => {
+            leaving = false;
+            console.error(error);
+          });
+        },
+      },
+    });
+  }
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: route => { void navigate(route).catch(console.error); },
@@ -323,8 +342,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     startLocal() {
       if (plusBrowser || !initial || nativeArea(initial.area)) return;
       if (settingsArea(initial.area)) {
-        const id = initial.path[0] ?? (initial.area === 'account' ? 'local-account' : 'setup');
-        if (!visibleSettings(id)) return;
+        if (!visibleSettings(initial.path[0] ?? 'setup')) return;
       } else if (initial.area !== 'pages' && !frame().areas.some(area => area.id === initial.area)) return;
       started = true;
       void restore(initial).catch(console.error);

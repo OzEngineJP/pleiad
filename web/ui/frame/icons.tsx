@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 export function ChatIcon() {
   return <svg className="side-face-ico side-face-chat" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path className="sf-body" d="M3.4 2.5h9.2A2.9 2.9 0 0 1 15.5 5.4v4.2a2.9 2.9 0 0 1-2.9 2.9H7.6l-3.3 2.4c-.5.35-1.1 0-1.1-.6v-1.8A2.9 2.9 0 0 1 .5 9.6V5.4A2.9 2.9 0 0 1 3.4 2.5Z"/><circle className="sf-dot" cx="4.9" cy="7.5" r="1.15"/><circle className="sf-dot" cx="8" cy="7.5" r="1.15"/><circle className="sf-dot" cx="11.1" cy="7.5" r="1.15"/></svg>;
 }
@@ -9,12 +11,32 @@ export function BotIcon() {
 const gearOutline = 'm9.5 3-.5 2a8 8 0 0 0-1.5.9l-2-.6-2.5 4.4 1.5 1.4a8 8 0 0 0 0 1.8L3 14.3l2.5 4.4 2-.6A8 8 0 0 0 9 19l.5 2h5l.5-2a8 8 0 0 0 1.5-.9l2 .6 2.5-4.4-1.5-1.4a8 8 0 0 0 0-1.8L21 9.7l-2.5-4.4-2 .6A8 8 0 0 0 15 5l-.5-2z';
 
 const solidRailPaths = {
-  pages: 'M7 3h6.4c.6 0 1.2.2 1.6.7l4.3 4.4c.5.5.7 1 .7 1.6V18a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zm6.8 2.7V9h3.3zM8 12.3a.8.8 0 0 0 0 1.6h8a.8.8 0 0 0 0-1.6zm0 3.4a.8.8 0 0 0 0 1.6h6a.8.8 0 0 0 0-1.6z',
   settings: `${gearOutline}M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z`,
   account: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 3.4a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm-5.5 10.4a6.8 6.8 0 0 0 11 0c-.9-1.8-2.8-2.9-5.5-2.9s-4.6 1.1-5.5 2.9z',
 };
 
-export function SolidRailIcon({ name }: { name: keyof typeof solidRailPaths }) {
+/**
+ * ページの札のアイコン。形は従来の 1 本のパス（外形・折り返しの角・文字の 2 行を穴にしたもの）と同じで、穴を mask にして
+ * 角（.sf-flap）と行（.sf-line）を別々に動かせるようにした。穴なので背景（札の面・hover）がそのまま透けるのも従来どおり。
+ * 動き（選ばれたときの 1 回）は web/channels-side.css の side-face-fold / side-face-write
+ */
+const pagesOutline = 'M7 3h6.4c.6 0 1.2.2 1.6.7l4.3 4.4c.5.5.7 1 .7 1.6V18a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z';
+
+function PagesRailIcon() {
+  const mask = useId().replace(/:/g, '');
+  return <svg className="side-face-ico side-face-pages" viewBox="2 2 20 20" aria-hidden="true" focusable="false">
+    <mask id={`pages-rail-${mask}`} maskUnits="userSpaceOnUse" x="2" y="2" width="20" height="20">
+      <path d={pagesOutline} fill="#fff" />
+      <path className="sf-flap" d="M13.8 5.7V9h3.3z" fill="#000" />
+      <rect className="sf-line" x="7.2" y="12.3" width="9.6" height="1.6" rx=".8" fill="#000" />
+      <rect className="sf-line" x="7.2" y="15.7" width="7.6" height="1.6" rx=".8" fill="#000" />
+    </mask>
+    <path className="sf-body" d={pagesOutline} mask={`url(#pages-rail-${mask})`} />
+  </svg>;
+}
+
+export function SolidRailIcon({ name }: { name: 'pages' | keyof typeof solidRailPaths }) {
+  if (name === 'pages') return <PagesRailIcon />;
   return <svg className="side-face-ico" viewBox="2 2 20 20" aria-hidden="true" focusable="false">
     <path className="sf-body" fillRule="evenodd" d={solidRailPaths[name]} />
   </svg>;
@@ -22,6 +44,19 @@ export function SolidRailIcon({ name }: { name: keyof typeof solidRailPaths }) {
 
 export function GearIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={gearOutline}/><circle cx="12" cy="12" r="3"/></svg>;
+}
+
+/** アカウントのメニューの行用。戸口から出る向きの矢印（ログアウト）・戸口へ入る向きの矢印（ログイン）・運営者の画面 */
+export function LogoutIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>;
+}
+
+export function LoginIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>;
+}
+
+export function OperatorIcon() {
+  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>;
 }
 
 export function SearchIcon() {
@@ -77,12 +112,10 @@ const settingsPaths = new Map([
   ['voice', 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 9a6 6 0 0 0 12 0m-6 6v3'],
   ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
 ]);
-const settingsIconAliases = new Map([
-  ['billing', 'usage'], ['organization-billing', 'usage'], ['integrations', 'remote'], ['delegation', 'organization'], ['plus', 'remote'], ['operator', 'apiKeys'],
-]);
+const settingsIconAliases = new Map([['integrations', 'remote'], ['delegation', 'organization']]);
 
 export function SettingsIcon({ name }: { name: string }) {
-  if (['profile', 'local-account'].includes(name)) return <AccountIcon />;
+  if (name === 'plus') return <AccountIcon />;
   if (name === 'notify') return <BellIcon />;
   if (name === 'memory') return <PagesIcon />;
   if (['context', 'browser'].includes(name)) return <ListIcon />;

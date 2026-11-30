@@ -531,7 +531,8 @@ const hostStartup = createHostStartupOperations({ request: requestHost, transpor
 const conversationSupport = createConversationSupportOperations(requestHost);
 const uiStore = createUiStore();
 const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding,
-  plusBrowser, enterHost: () => connect(), getNativeNavigation: () => nativeNavigation,
+  plusBrowser, enterHost: () => connect(), beforeSignOut: plusHost ? () => plusHost.clearHostCaches() : undefined,
+  getNativeNavigation: () => nativeNavigation,
   loadPlusNavigation: desktopHost() ? () => requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
 registerWorkspacePages(uiStore, t, plusBrowser ? async () => {
   const { createPlusWorkspaceReader } = await import('./generated/workspace.mjs');
@@ -1749,7 +1750,7 @@ const clientSettings = createClientSettings({
   showMenu, subscribeBrands, channelActions, routingNames, loadVocab, authListeners, rowAgent,
   askConnLists, connCounts, checkAuthNow, askLogout, toggleAgentConn, connPanel, parkConnPanels,
   restoreConnPanels, restoreConnFocus, closeAgentConns, revealAgentConns,
-  get authFocus() { return agentAuthentication.authFocus; }, set authFocus(value) { agentAuthentication.authFocus = value; }, labelOf,
+  get authFocus() { return agentAuthentication.authFocus; }, set authFocus(value) { agentAuthentication.authFocus = value; }, labelOf, plusBrowser,
 });
 const { onboarding } = clientSettings;
 function openMemorySettings(...args) { return clientSettings.openMemorySettings(...args); }

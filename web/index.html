@@ -108,11 +108,6 @@
     <div id="connLostHost" class="support-host"></div>
     <!-- ログインが要るエージェントがあるときだけ。押すと設定メニューが開く -->
     <button type="button" class="conn-lost" id="authNeed" hidden></button>
-    <!-- 脇の下端に固定の一行（docs/design-system.md「脇の下端」）。左は Pleiad Plus の丸と名、右端は設定。
-         状況の一行（上の #authNeed など）はこの上にそのまま出る -->
-    <footer class="side-foot">
-      <button type="button" class="side-me" id="sidePlus" title="Pleiad Plus"><span class="side-av" id="sidePlusAv" aria-hidden="true"></span><span class="side-me-nm" id="sidePlusName"></span></button>
-    </footer>
   </aside>
   <!-- 狭い画面（700px 以下）で脇を引き出しにしている間だけ、会話の上に敷く幕。押すと閉じる（client.mjs の「脇の開閉」） -->
   <div class="side-veil" id="sideVeil" aria-hidden="true"></div>

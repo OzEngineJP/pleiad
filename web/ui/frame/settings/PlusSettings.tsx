@@ -7,6 +7,7 @@ import { renderInbox } from '../../../plus-inbox.mjs';
 import { renderSync } from '../../../plus-sync.mjs';
 import { fmt } from '../../../i18n.mjs';
 import { Button } from '../../components/Button';
+import { ExternalMark, PlusAccountRow, PlusEntriesSection, PlusRemoteLink } from './plus-page';
 import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 import type { Translate } from '../types';
 
@@ -25,12 +26,7 @@ type Status = {
 export type PlusSettingsOptions = { source: Source; openExternal: (url: string) => void };
 
 function AccountRow({ account, t }: { account: Account; t: Translate }) {
-  return <div className="rm-row">
-    <span className="rm-av">{account.email?.trim().charAt(0).toUpperCase() || '?'}</span>
-    <span className="rm-rt"><span className="rm-nm rm-strong">{account.email}</span>
-      {account.provider === 'google.com' && <span className="rm-sub">{t('settings.plus.providerGoogle')}</span>}
-    </span>
-  </div>;
+  return <PlusAccountRow email={account.email} provider={account.provider} t={t} />;
 }
 
 function PlusSync({ view }: { view: ReturnType<Source['getSnapshot']>['sync'] }) {
@@ -74,58 +70,66 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
   </div></>;
   const mobile = inMobileShell();
   const billing = account?.billing ?? (account?.plan?.id === 'internal' ? { state: 'invited' } : null);
-  const billingActions = !mobile && <BillingActions status={status} billing={billing} source={source} t={t} />;
+  const billingActions = mobile ? [] : billingButtons({ status, billing, source, t });
   const manageUrl = mobile ? status.urls?.profile : status.urls?.account;
-  const summary = <>{warning}{heading}{(account || status.email) && <AccountRow account={account ?? { email: status.email }} t={t} />}
-    {(account?.status !== 'disabled' || billing) && <Plan state={state} retry={source.retryPlan} t={t} billing={mobile ? null : billing} />}</>;
+  // ① アカウント（丸・名前＝メール・プラン・アカウントの管理とログアウト）
+  const summary = <section id="plusAccount">{warning}{heading}{(account || status.email) && <AccountRow account={account ?? { email: status.email }} t={t} />}
+    {(account?.status !== 'disabled' || billing) && <Plan state={state} retry={source.retryPlan} t={t} billing={mobile ? null : billing} />}</section>;
+  // ② 使用状況と請求・組織（今の使用量・請求のボタン・組織と請求の入口）
+  const usage = account?.status === 'plus' && account.usage && account.limits && <>
+    <p className="rm-weak">{t('settings.plus.usage', {
+      used: fmt.number(account.usage.credits ?? 0), limit: fmt.number(account.limits.creditsPerMonth ?? 0),
+      date: resetDateText(account.usage.resetAt),
+    })}</p>
+    {(account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity) && <p className="rm-warn">{t('settings.plus.limitReached')}</p>}
+  </>;
+  const entries = <PlusEntriesSection t={t} lead={(usage || billingActions.length > 0) && <>
+    {usage}{billingActions.length > 0 && <div className="rm-acts">{billingActions}</div>}
+  </>} />;
   if (account?.status === 'disabled') return <>{summary}
-    <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{billingActions}{signOut}</div></>;
+    <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div>{entries}</>;
+  // ③ この PC の接続（Pleiad Plus の中継・同期・リモートの PC）
   return <>{summary}
-    {account?.status === 'plus' && <>
-      {account.usage && account.limits && <>
-        <p className="rm-weak">{t('settings.plus.usage', {
-          used: fmt.number(account.usage.credits ?? 0), limit: fmt.number(account.limits.creditsPerMonth ?? 0),
-          date: resetDateText(account.usage.resetAt),
-        })}</p>
-        {(account.usage.credits ?? 0) >= (account.limits.creditsPerMonth ?? Infinity) && <p className="rm-warn">{t('settings.plus.limitReached')}</p>}
-      </>}
-      <PlusSync view={state.sync} />
-    </>}
-    <HostState host={status.host} confirming={state.confirming} source={source} t={t} />
     <div className="rm-acts">
-      {billingActions}
       {manageUrl && <ExternalButton className="btn btn-quiet" focusKey="manage" onClick={() => openExternal(manageUrl)}>{t('settings.plus.manage')}</ExternalButton>}
       {signOut}
     </div>
+    {entries}
+    <section className="rm-group" id="plusThisPc">
+      <div className="rm-gh">{t('settings.plus.sectionPc')}</div>
+      {account?.status === 'plus' && <PlusSync view={state.sync} />}
+      <HostState host={status.host} confirming={state.confirming} source={source} t={t} />
+      <PlusRemoteLink t={t} />
+    </section>
   </>;
 }
 
 function ExternalButton({ children, className, focusKey, onClick }: { children: string; className: string; focusKey: string; onClick: () => void }) {
-  return <Button className={className} data-fk={focusKey} onClick={onClick}>{children}
-    <svg className="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 3.5H4.5c-.6 0-1 .4-1 1v7c0 .6.4 1 1 1h7c.6 0 1-.4 1-1V9M9.5 3h3.5v3.5M13 3 8 8" /></svg>
-  </Button>;
+  return <Button className={className} data-fk={focusKey} onClick={onClick}>{children}<ExternalMark /></Button>;
 }
 
-function BillingActions({ status, billing, source, t }: { status: Status; billing: Billing; source: Source; t: Translate }) {
+/** 請求のボタン（プランにする・購入状況を確認・契約の管理）。出すものが無ければ空の配列。 */
+function billingButtons({ status, billing, source, t }: { status: Status; billing: Billing; source: Source; t: Translate }) {
   const plans = plansLink(status);
   const contracts = billingContracts(billing);
-  return <>
-    {plans && <ExternalButton className="btn btn-primary" focusKey="getPlus" onClick={() => source.openBilling(plans)}>{t('settings.plus.getPlus')}</ExternalButton>}
-    {billing?.state === 'pending' && <Button className="btn btn-quiet" data-fk="billingRefresh"
-      onClick={() => source.billingRefresh(true)}>{billingText('confirm')}</Button>}
-    {contracts.map(contract => {
-      const url = managementLink(status, contract);
-      if (!url) return null;
-      const failed = contract.state === 'past_due';
-      const label = failed
-        ? (contract.source === 'web' ? 'paymentWeb' : 'paymentStore')
-        : (contracts.length > 1 && contract.source !== 'web' ? 'manageStore' : 'manage');
-      return <ExternalButton key={contract.source} className={failed ? 'btn btn-primary' : 'btn btn-quiet'}
-        focusKey={`billingManage:${contract.source}`} onClick={() => source.openBilling(url)}>
-        {billingText(label, { store: billingText(contract.source ?? '') })}
-      </ExternalButton>;
-    })}
-  </>;
+  const buttons = [];
+  if (plans) buttons.push(<ExternalButton key="getPlus" className="btn btn-primary" focusKey="getPlus"
+    onClick={() => source.openBilling(plans)}>{t('settings.plus.getPlus')}</ExternalButton>);
+  if (billing?.state === 'pending') buttons.push(<Button key="billingRefresh" className="btn btn-quiet" data-fk="billingRefresh"
+    onClick={() => source.billingRefresh(true)}>{billingText('confirm')}</Button>);
+  for (const contract of contracts) {
+    const url = managementLink(status, contract);
+    if (!url) continue;
+    const failed = contract.state === 'past_due';
+    const label = failed
+      ? (contract.source === 'web' ? 'paymentWeb' : 'paymentStore')
+      : (contracts.length > 1 && contract.source !== 'web' ? 'manageStore' : 'manage');
+    buttons.push(<ExternalButton key={contract.source} className={failed ? 'btn btn-primary' : 'btn btn-quiet'}
+      focusKey={`billingManage:${contract.source}`} onClick={() => source.openBilling(url)}>
+      {billingText(label, { store: billingText(contract.source ?? '') })}
+    </ExternalButton>);
+  }
+  return buttons;
 }
 
 function BillingRows({ rows }: { rows: [string, string][] }) {
