@@ -1,4 +1,4 @@
-// 設定を書いている間の選択（web/client.mjs の reserveSettings・pendingChoice・settleNext・composerSelection・syncTopbar・runRefresh）。
+// 設定を書いている間の選択と、一覧・操作結果の適用。
 // エージェントを選んだ直後（setTurnSettings の応答待ち）に別の会話の変更などで一覧の取り直しが走っても、入力欄が前のエージェントへ戻らない。
 //   - 最後に選んだ意図を、書く前の一覧の写しや保存の応答より優先して見せる（モデル・エフォート・承認モード・接続先・アカウントは新しいエージェントの既定）
 //   - 書けた後に届く、書く前に始まった取り直しの写しは、書けた値で載せ直す。書けた後に始まった取り直しは正本として任せる
@@ -7,8 +7,9 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { composerAccount } from '../../web/agent-accounts.mjs';
+import { createSessionSettings, nextSettingsFields } from '../../web/ui/data/session-settings.mjs';
+import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
-import { createConversationTitleSaves } from '../../web/ui/data/conversation-title.mjs';
 
 export const name = 'composer-pending-choice';
 export const title = '設定を書いている間の選択: エージェントを選んだ直後の取り直しで前のエージェントへ戻らない・書けた後の古い写しは載せ直す・失敗は保存できた値へ戻る';
@@ -29,13 +30,14 @@ export default async function (t) {
     if (source.slice(start - 6, start) === 'async ') start -= 6;
     return source.slice(start, source.indexOf('\n}', start) + 2);
   };
-  const FUNCTIONS = ['reserveSettings', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'pendingChoice', 'settleNext', 'composerSelection',
-    'endpointOf', 'selectedMode', 'syncTopbar', 'paintComposerHeader', 'runRefresh', 'activeBackendId', 'capsOf', 'vocabCwd'];
+  const FUNCTIONS = ['reserveSettings', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'pendingChoice', 'receiveNextSettings', 'repaintSavedSettings', 'applySessionListDelta', 'syncMoveRows', 'composerSelection',
+    'endpointOf', 'selectedMode', 'syncTopbar', 'paintComposerHeader', 'runRefresh', 'activeBackendId', 'capsOf', 'vocabCwd', 'applyCwd'];
   const onBackend = /^\s+backend: (\(v\) => \{.*\}),$/m.exec(source);
   if (!onBackend) throw new Error('client.mjs の on.backend が見つからない');
-  const code = `const settingsWrites = new Map(), settingsFailures = new Map();
+  const code = `const turnSettings = createSessionSettings({ request: args => cmd("setTurnSettings", args), changed: repaintSavedSettings, generation: () => 1 });
+const { writes: settingsWrites, failures: settingsFailures } = turnSettings;
 let topbarVersion = 0, refreshVersion = 0, refreshSnapshotReady = false;
-const inflightNext = new Map(), settledNext = new Map();
+const sessionListSync = createSessionListSync(), pendingRows = new Map(), pendingDeletedRows = new Map();
 ${FUNCTIONS.map(take).join('\n')}
 const onBackend = ${onBackend[1]};`;
 
@@ -56,10 +58,9 @@ const onBackend = ${onBackend[1]};`;
   };
   const elements = new Map();
   const context = vm.createContext({
-    state, composerAccount, bootHold: null,
-    titleSaves: createConversationTitleSaves({ changed: noop, write: async () => { throw new Error('unexpected title write'); } }),
+    state, composerAccount, createSessionSettings, nextSettingsFields, createSessionListSync, bootHold: null,
     sessionStore: createSessionStore({ cmd: async () => ({}) }), openRecentOnList: null, document: { documentElement: { lang: 'ja' } },
-    $: (id) => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '' }); return elements.get(id); },
+    $: (id) => { if (!elements.has(id)) elements.set(id, { value: '', textContent: '', classList: { toggle: noop } }); return elements.get(id); },
     setRemoteOrigin: noop, rememberTitle: noop, syncTitleControls: noop, syncSettingsHold: noop, refreshGit: async () => {}, refreshWorktree: async () => {},
     headerUsage: { show: noop }, controls: { paint: () => painted.push({ shown: state.shownBackend, model: state.model }) },
     vocabKey: ({ backend, account, endpoint }) => `${backend}|${account}|${endpoint}`,
@@ -74,7 +75,8 @@ const onBackend = ${onBackend[1]};`;
       return g.promise;
     },
     listSessions: () => { const g = gate(); listings.push(g); return g.promise; },
-    moveLanes: { confirm: noop }, serverMoveFields: new Map(), applyPendingPatches: (rows) => rows, readCompletions: { fromSessions: noop },
+    moveLanes: { unknownIds: () => new Set(), reconcile: noop, entries: new Map() }, titleSaves: { beforeSnapshot: noop, receiveSnapshot: noop },
+    shellComposer: { sync: noop }, paintWorktreeLines: noop, scheduleSessionPaint: noop, applyPendingPatches: (rows) => rows, readCompletions: { fromSessions: noop },
     applyPendingStatuses: (rows) => rows, paintAutoCompactionSettings: noop, browserSettings: { paint: noop }, computerSettings: { paint: noop },
     refreshPreviewConfirmation: noop, filePreview: { prefsChanged: noop }, loadBackends: async () => {}, applyRunning: noop, listLoaded: { sessions: true, threads: true },
     REFRESH_REPLY_TIMEOUT_MS: 1000,
@@ -110,6 +112,7 @@ const onBackend = ${onBackend[1]};`;
   // 書き終わる。書く前に始まった取り直しの写しが後から届いても、書けた値を載せ直す
   const second = refresh();
   await settle();
+  vm.runInContext("receiveNextSettings({ sessionId: 'A', nextSettings: { backend: 'codex', model: '', effort: '' } })", context);
   writes[0].resolve({ backend: 'codex', model: '', effort: '' });   // サーバーの応答は effort を必ず持つ（reserveTurnSettings）
   await settle();
   t.ok('書けた予約は行へ載り、見せるエージェントは新しいまま', hasRow('A').nextSettings?.backend === 'codex' && state.shownBackend === 'codex');
@@ -129,7 +132,7 @@ const onBackend = ${onBackend[1]};`;
   await settle();
   await landed(listings[3], [row('A', { nextSettings: { backend: 'codex', model: 'codex-m' } }), row('B')]);
   await fourth;
-  t.ok('控えは残らない（正本の後に古い値を載せ直さない）', vm.runInContext('settledNext.size', context) === 0);
+  t.ok('控えは残らない（正本の後に古い値を載せ直さない）', vm.runInContext("turnSettings.operations('A').length", context) === 0);
 
   // ---------------------------------------------------------------- 書けなかった
   reset();
@@ -141,14 +144,25 @@ const onBackend = ${onBackend[1]};`;
   const failedWrite = writes[0];
   const stale = refresh();
   await settle();
-  failedWrite.reject(new Error('disk'));
+  failedWrite.reject(Object.assign(new Error('disk'), { commandRejected: true }));
   await settle();
   await landed(listings[0], staleListing());
   await stale;
   t.ok('書けなかったら、保存できた値（前のエージェント）へ戻る', state.shownBackend === 'claude' && sel().backend === 'claude' && sel().draft === null, `${state.shownBackend}`);
-  t.ok('書けなかった予約は控えに残らない', vm.runInContext('inflightNext.size', context) === 0 && vm.runInContext('settledNext.size', context) === 0);
+  t.ok('書けなかった予約は控えに残らない', vm.runInContext("turnSettings.operations('A').length", context) === 0);
   t.ok('失敗は入力欄の上の通知へ渡る（失敗した予約と理由）', vm.runInContext("settingsFailures.get('A')?.error", context) === 'disk');
   await failing.catch(() => {});
+
+  reset();
+  state.draft = { created: 'A', cwd: '/original-draft' };
+  state.sessions[0].nextSettings = { backend: 'claude', cwd: '/reserved' };
+  const folder = vm.runInContext("applyCwd('/rejected')", context);
+  await settle();
+  t.ok('作成直後も作業フォルダーの保存中は選択を表示する', state.cwd === '/rejected' && sel().draft?.cwd === '/rejected');
+  writes[0].reject(Object.assign(new Error('missing folder'), { commandRejected: true }));
+  await folder.catch(() => {});
+  await settle();
+  t.ok('作成直後の拒否でも直前の確定済みフォルダーに戻る', state.cwd === '/reserved');
 
   // ---------------------------------------------------------------- 続けた選択・取り消し・ほかの会話
   reset();

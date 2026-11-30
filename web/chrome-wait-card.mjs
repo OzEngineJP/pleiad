@@ -1,3 +1,4 @@
+import { createHistoryActions } from './history-actions.mjs';
 // 端末の依頼元に出る、ホストの Chrome の操作待ちのカード（docs/remote.md §4.5・docs/design-system.md §4.5、ADR 0204）。
 // ホストの子が Chrome の準備・許可・操作を待っている間、依頼元の会話に 1 会話 1 枚だけ出る。
 // 最初の 1 行で「どの PC の Chrome で何をするか」を言い、ホストの状態（setup → permission → denied）が変わると同じカードの中身を差し替える。
@@ -30,7 +31,7 @@ export function waitState(w) {
 
 /**
  * 本文とボタンを作る。
- *   view = chromeWaitView(ev, { el, t, cmd, now, spinner, foldElsewhere })
+ *   view = chromeWaitView(ev, { el, t, request, operations = createHistoryActions(request), now, spinner, foldElsewhere })
  *   view.body        … 本文（状態で中身が替わる。role=group の中の aria-live=polite）
  *   view.res         … 足の左の 1 行（待った時間・送信中・失敗の理由）
  *   view.skip        … 「Chrome を使わずに続けてもらう」
@@ -39,7 +40,7 @@ export function waitState(w) {
  *   view.tick()      … 待った時間の字を今に合わせる（client が 30 秒ごとに呼ぶ）
  *   view.settle()    … 決着した後に呼ぶ。以後は触らない
  */
-export function chromeWaitView(ev, { el, t, cmd, now = () => Date.now(), spinner = null, foldElsewhere = () => {} }) {
+export function chromeWaitView(ev, { el, t, request, operations = createHistoryActions(request), now = () => Date.now(), spinner = null, foldElsewhere = () => {} }) {
   let w = { ...ev.chromeWait };
   let online = ev.remote?.online !== false;
   let busy = false;
@@ -67,7 +68,7 @@ export function chromeWaitView(ev, { el, t, cmd, now = () => Date.now(), spinner
   const reasonText = () => t(`chat.browserHandoff.reason.${REASONS.includes(w.reason) ? w.reason : 'other'}`);
 
   /** 頼まれた文。会話の AI の返答と同じ Markdown の描画（畳まず全部出す） */
-  const request = text => { const box = el('div', 'body cw-message'); box.innerHTML = renderMarkdown(text); return box; };
+  const requestMessage = text => { const box = el('div', 'body cw-message md-content'); box.innerHTML = renderMarkdown(text); return box; };
 
   function paintBody() {
     const kind = waitState(w);
@@ -84,9 +85,9 @@ export function chromeWaitView(ev, { el, t, cmd, now = () => Date.now(), spinner
     } else if (kind === 'denied') {
       body.replaceChildren(lead('denied.lead'), note('denied.note'));
     } else if (kind === 'operating') {
-      body.replaceChildren(lead('operating.lead'), ...(w.message ? [request(w.message)] : []));
+      body.replaceChildren(lead('operating.lead'), ...(w.message ? [requestMessage(w.message)] : []));
     } else {
-      body.replaceChildren(lead('asked.lead', { reason: reasonText() }), ...(w.message ? [request(w.message)] : []));
+      body.replaceChildren(lead('asked.lead', { reason: reasonText() }), ...(w.message ? [requestMessage(w.message)] : []));
     }
     if (!online) body.append(note('offline'));
   }
@@ -115,7 +116,7 @@ export function chromeWaitView(ev, { el, t, cmd, now = () => Date.now(), spinner
     res.replaceChildren(...(spinner ? [spinner()] : []), t(`${K}skipSending`));
     try {
       // 子には会話の言語で「人が Chrome を使わずに続けるよう選んだ」と返る（サーバーが messageKey を訳す）
-      await cmd('resolvePermission', { id: ev.id, allow: false, always: false, messageKey: 'userDenied' });
+      await operations.decide(ev.id, { allow: false });
     } catch (err) {
       busy = false;
       // 先によそで片付いていた。失敗ではなく、畳む

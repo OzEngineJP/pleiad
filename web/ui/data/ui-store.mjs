@@ -1,4 +1,6 @@
 import { createStore } from 'zustand/vanilla';
+export { createSaveOperation } from './save-operation.mjs';
+export { createSessionSettings, nextSettingsFields } from './session-settings.mjs';
 
 /** @typedef {{ id: number, sessionId: string | null, startedAt: number }} HistoryWait */
 /** @typedef {{ id: string | null, title: string, titleStatus: 'saving' | 'unknown' | null, busy: boolean, suggest: boolean, unsent: boolean }} ConversationHeader */

@@ -20,6 +20,7 @@ async function reconcileRows(t) {
   let failed = false;
   let compositions = 0;
   let placeChecks = 0;
+  const placeChanges = [];
   const backend = {
     id: 'cli',
     nativeListReliable: false,
@@ -35,7 +36,8 @@ async function reconcileRows(t) {
       compositions++;
       return { id, backend: b.id, title: native?.title ?? meta?.title, place: meta?.cwd };
     },
-    isInternal: () => false, checkPlace: async () => { placeChecks++; return true; }, onExternalChange: () => {},
+    isInternal: meta => Boolean(meta?.hidden), checkPlace: async () => { placeChecks++; return true; }, onExternalChange: () => {},
+    onPlaceChange: rows => placeChanges.push(rows),
   });
   await view.initialize({ a: { backend: 'cli', cwd: 'shared' }, b: { backend: 'cli', cwd: 'shared' } }, async () => {});
   t.ok('同じ作業場所を参照する行で確認結果を共有する', placeChecks === 1 && view.get('a').place === 'shared' && view.get('b').place === 'shared');
@@ -70,6 +72,12 @@ async function reconcileRows(t) {
   view.nativeEdit(backend, 'fork', { sessionId: 'fork', title: 'native fork title' });
   await beforeFork;
   t.ok('保存した分岐の題は分岐より前の一覧が届いても残る', view.list().find(row => row.id === 'fork')?.title === 'native fork title');
+
+  view.saved('hidden', { backend: 'cli', cwd: 'new-place', hidden: true });
+  view.saved('created', { backend: 'cli', cwd: 'new-place' });
+  await view.refreshPlaces();
+  t.ok('新しい作業場所の確認結果は一覧に出せる行の差分だけで通知する', placeChanges.length === 1
+    && placeChanges[0].length === 1 && placeChanges[0][0].id === 'created' && placeChanges[0][0].place === 'new-place');
 }
 
 // 委譲の子が多い一覧を、会話の表に直に入れて作る（fake の会話を 400 本立てるより速い）

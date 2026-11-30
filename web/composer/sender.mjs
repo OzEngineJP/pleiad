@@ -19,19 +19,21 @@ export const sendAttachments = (ordered) => ordered.map((a) => ({ path: a.path, 
 /**
  * @param {object} d
  * @param {(key: string, args?: object) => string} d.t
- * @param {(command: string, args: object) => Promise<any>} d.cmd
+ * @param {(command: string, args: object, options?: object) => Promise<any>} [d.cmd]
+ * @param {(request: object) => Promise<void>} [d.accept]
  * @param {(op: string, args: object) => Promise<any>} d.limitOp
  * @param {() => string} d.randomId
  * @param {Map<string, object>} d.receipts 会話 id → 送りかけの要求（再読み込みを越えて持つ。saveReceipts で保存）
  * @param {() => void} d.saveReceipts
- * @param {(sessionId: string) => Promise<object[]>} d.refreshOutbox 送信待ちを読み直す
+ * @param {(sessionId: string) => Promise<object[]>} [d.refreshOutbox] 送信待ちを読み直す
  * @param {(sessionId: string) => void} d.scheduled 予定を置いた（時刻のチップを外す）
  * @param {(sessionId: string, text: string, attachments: object[]) => void} d.clearSent 送った分の下書きを片付け、保存は裏で進める
- * @param {(sessionId: string, request: object, full: string, ordered: object[]) => void} d.beforeSend 送る前に仮の添付を覚える
- * @param {(sessionId: string, request: object, full: string) => void} d.afterSend 送った後の仮の行
+ * @param {(sessionId: string, request: object, full: string, ordered: object[]) => void} [d.beforeSend] 送る前に仮の添付を覚える
+ * @param {(sessionId: string, request: object, full: string) => void} [d.afterSend] 送った後の仮の行
  * @param {(text: string) => void} d.say 理由の一行（成功のときは ''）
  */
 export function createSender(d) {
+  const accept = d.accept ?? (request => d.cmd('sendMessage', request, { timeoutMs: 15_000 }));
   let scheduleAttempt = null;   // 予定を置く応答が届かず送り直しても、同じ予定を二重に作らない
   return {
     capture({ sessionId, text, ordered, agentLang, inDoc, attachedKey, attachmentLine, settings, revision }) {
@@ -43,7 +45,7 @@ export function createSender(d) {
       let receipt = d.receipts.get(key);
       if (receipt && receipt.revision === undefined) {
         const { sessionId, messageId } = receipt;
-        await d.cmd('sendMessage', receipt, { timeoutMs: 15_000 });
+        await accept(receipt);
         d.receipts.delete(key);
         d.saveReceipts();
         return { sessionId, messageId, revision: undefined };
@@ -61,7 +63,7 @@ export function createSender(d) {
       }
       const { revision, creationRequest, ...request } = receipt;
       // 失敗しても受け取りは残す。送れなかった発言は会話の中の吹き出しに残り、［再送する］は同じ発言（同じ messageId）として送り直す
-      await d.cmd('sendMessage', request, { timeoutMs: 15_000 });
+      await accept(request);
       d.receipts.delete(key);
       d.saveReceipts();
       return receipt;

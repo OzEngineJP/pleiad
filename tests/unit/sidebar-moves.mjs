@@ -2,6 +2,7 @@
 // 連続して動かした最後の移動先がそのまま残る・保存は 1 行につき 1 本ずつ・失敗しても後続は続く・
 // 保存の完了が取り直しを待たない、を順序を入れ替えて確かめる。
 import { createMoveLanes, settleAll } from '../../web/sidebar-moves.mjs';
+import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
 
 export const name = 'sidebar-moves';
 export const title = '脇の移動: 最新の移動先を即時に出し、保存を直列にまとめる';
@@ -17,11 +18,10 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 function setup(extra = {}) {
   const log = [];
   const timers = [];
-  let version = 0;
   const lanes = createMoveLanes({
     onChange: () => log.push('change'),
+    createSaveOperation,
     describe: ({ queued, target }) => (queued ? `to:${target}` : 'moving'),
-    stamp: () => version,
     setTimer: (fn) => { timers.push(fn); return fn; },
     clearTimer: (fn) => { const i = timers.indexOf(fn); if (i >= 0) timers.splice(i, 1); },
     ...extra,
@@ -30,7 +30,7 @@ function setup(extra = {}) {
     rows: [id], patches: new Map([[id, { status }]]), before: new Map([[id, { sessionId: id, status: 'old', ungrouped: false }]]),
     coalesceKey: `status:${id}`, run, ...over,
   });
-  return { lanes, log, timers, move, bump: () => ++version };
+  return { lanes, log, timers, move };
 }
 
 export default async function (t) {
@@ -128,6 +128,10 @@ export default async function (t) {
   {
     const settled = await settleAll([Promise.resolve(1), Promise.resolve(2)]);
     t.ok('全部成功なら値を順に返す', settled.join() === '1,2');
+    const denied = Object.assign(new Error('denied'), { commandRejected: true });
+    const disconnected = Object.assign(new Error('disconnected'), { disconnected: true });
+    const failure = await settleAll([Promise.reject(denied), Promise.reject(disconnected)]).catch(error => error);
+    t.ok('明示的な拒否と切断が混在した場合は結果が不明になる', failure === disconnected);
   }
 
   // ---- 対象が違えばまとめない・重ならない行は待たせない ----
@@ -166,37 +170,50 @@ export default async function (t) {
     const saved = [];
     const a = move('a', 'B', async () => { await first.promise; });
     const b = move('a', 'C', async () => { saved.push('C'); });
-    first.reject(new Error('boom'));
+    first.reject(Object.assign(new Error('boom'), { commandRejected: true }));
     const [ra, rb] = await Promise.all([a, b]);
     t.ok('先の保存が失敗しても列にいた移動は続く', ra.status === 'failed' && ra.error.message === 'boom' && rb.status === 'done' && saved.join() === 'C');
-    t.ok('失敗した操作の移動先は外れ、後続の移動先が残る', lanes.patchFor('a').status === 'C');
+    t.ok('後続も確定したら仮変更を残さない', lanes.patchFor('a') === undefined);
   }
   {
     const { lanes, move } = setup();
-    const r = await move('a', 'B', async () => { throw new Error('nope'); });
+    const r = await move('a', 'B', async () => { throw Object.assign(new Error('nope'), { commandRejected: true }); });
     t.ok('後続が無い失敗は表示から外れ、失敗を返す', r.status === 'failed' && lanes.patchFor('a') === undefined && !lanes.isActive('a') && lanes.entries.size === 0);
   }
 
-  // ---- 完了: 保存の応答で印が消え、移動先は取り直しが届くまで保つ ----
+  // ---- 完了: 応答で仮変更を外し、通知で反映された行を表示する ----
   {
-    const { lanes, move, bump } = setup();
-    const stale = bump();   // 保存の前に始まった取り直し（古い一覧を返しうる）
+    const { lanes, move } = setup();
     await move('a', 'B', async () => {});
-    t.ok('保存の応答で移動中の印は消える（一覧の取り直しを待たない）', !lanes.isActive('a') && lanes.entries.size === 0);
-    t.ok('保存済みの移動先は取り直しが届くまで保つ', lanes.patchFor('a').status === 'B');
-    t.ok('保存の前に始まった取り直しの結果では外さない', lanes.confirm(stale) === false && lanes.patchFor('a').status === 'B');
-    t.ok('保存の後に始めた取り直しが届いたら、その一覧に任せる', lanes.confirm(bump()) === true && lanes.patchFor('a') === undefined);
+    t.ok('応答で移動中の印と仮変更が消える',
+      !lanes.isActive('a') && lanes.entries.size === 0 && lanes.patchFor('a') === undefined);
   }
 
-  // ---- 取り直しの途中で次の移動を受理したら、まだ外さない ----
+  // ---- 切断: 保留中の差分は再接続時の一覧で照合する ----
   {
-    const { lanes, move, bump } = setup();
-    await move('a', 'B', async () => {});
-    const gateNext = gate();
-    const next = move('a', 'C', () => gateNext.promise);
-    t.ok('保存中の行は取り直しで外れない', lanes.confirm(bump()) === false && lanes.patchFor('a').status === 'C');
-    gateNext.resolve();
-    await next;
+    const { lanes, move } = setup();
+    await move('a', 'B', async () => { throw Object.assign(new Error('lost'), { disconnected: true }); });
+    t.ok('切断で差分は不明となり、行の移動先は保つ', lanes.patchFor('a')?.status === 'B' && lanes.entries.get('a')?.unknown);
+    lanes.reconcile(lanes.unknownIds());
+    t.ok('接続後の一覧で確認できたら不明の差分を外す', lanes.patchFor('a') === undefined && !lanes.entries.has('a'));
+  }
+
+  // ---- 移動中に拒否されても、すでに配信された他端末の値と成功した行は巻き戻さない ----
+  {
+    const { lanes } = setup();
+    const rows = [{ id: 'a', status: 'old' }, { id: 'b', status: 'old' }];
+    const saving = lanes.accept({
+      rows, patches: new Map(rows.map(row => [row.id, { status: 'B' }])),
+      run: async () => {
+        rows[0].status = 'B';
+        rows[1].status = 'other device';
+        throw Object.assign(new Error('rejected'), { commandRejected: true });
+      },
+    });
+    const visible = row => ({ ...row, ...lanes.patchFor(row.id) }).status;
+    t.ok('グループの仮変更をすぐに表示する', rows.every(row => visible(row) === 'B'));
+    await saving;
+    t.ok('拒否では仮変更だけを外す', rows.map(visible).join() === 'B,other device');
   }
 
   // ---- 先行が失敗して後続が成功: 元に戻す先は、保存されなかった途中の値ではなく、最後に確かだった値 ----
@@ -207,7 +224,7 @@ export default async function (t) {
     // A（保存済み）→ B（保存中）→ C（受理。受理時の表示は B の楽観値なので、C の before は B）
     const ab = lanes.accept({ rows: ['a'], patches: new Map([['a', { status: 'B' }]]), before: snap('a', 'A'), coalesceKey: '', run: () => first.promise });
     const bc = lanes.accept({ rows: ['a'], patches: new Map([['a', { status: 'C' }]]), before: snap('a', 'B'), coalesceKey: '', run: async () => {} });
-    first.reject(new Error('保存できない'));
+    first.reject(Object.assign(new Error('保存できない'), { commandRejected: true }));
     const [rab, rbc] = await Promise.all([ab, bc]);
     t.ok('先行は失敗し、後続は成功する', rab.status === 'failed' && rbc.status === 'done');
     t.ok('後続の元に戻す先は、保存されなかった B ではなく A', rbc.before.get('a').status === 'A');
@@ -223,7 +240,7 @@ export default async function (t) {
     const o1 = lanes.accept({ rows: ['m'], patches: new Map([['m', { status: 'B' }]]), before: snap('m', 'A'), coalesceKey: '', run: () => g1.promise });
     const o2 = lanes.accept({ rows: ['m'], patches: new Map([['m', { status: 'C' }]]), before: snap('m', 'B'), coalesceKey: '', run: () => g2.promise });
     const o3 = lanes.accept({ rows: ['m'], patches: new Map([['m', { status: 'D' }]]), before: snap('m', 'C'), coalesceKey: '', run: async () => {} });
-    g1.reject(new Error('1')); await tick(); g2.reject(new Error('2'));
+    g1.reject(Object.assign(new Error('1'), { commandRejected: true })); await tick(); g2.reject(Object.assign(new Error('2'), { commandRejected: true }));
     const [, , r3] = await Promise.all([o1, o2, o3]);
     t.ok('先行が続けて失敗しても、元に戻す先は最後に確かだった A', r3.before.get('m').status === 'A');
   }
@@ -236,7 +253,7 @@ export default async function (t) {
     const g = gate();
     const first = lanes.accept({ rows: ['a'], patches: new Map([['a', { status: 'B' }]]), before: snap('a', 'A', false), coalesceKey: '', run: () => g.promise });
     const second = lanes.accept({ rows: ['a'], patches: new Map([['a', { ungrouped: true }]]), before: snap('a', 'B', true), coalesceKey: '', run: async () => {} });
-    g.reject(new Error('保存できない'));
+    g.reject(Object.assign(new Error('保存できない'), { commandRejected: true }));
     const [, r2] = await Promise.all([first, second]);
     t.ok('失敗した操作が動かした項目（status）だけ引き継ぐ', r2.before.get('a').status === 'A');
     t.ok('失敗した操作と関係のない項目（ungrouped）は後続の値のまま', r2.before.get('a').ungrouped === true);
@@ -247,7 +264,7 @@ export default async function (t) {
     const rows = ['r', 'c'];
     const group = lanes.accept({ rows, patches: new Map(rows.map((id) => [id, { status: 'B' }])), before: new Map([...snap('r', 'A'), ...snap('c', 'A')]), coalesceKey: '', run: () => g2.promise });
     const follow = lanes.accept({ rows, patches: new Map(rows.map((id) => [id, { status: 'C' }])), before: new Map([...snap('r', 'B'), ...snap('c', 'B')]), coalesceKey: 'x', run: async () => {} });
-    g2.reject(new Error('一部だけ保存できた'));
+    g2.reject(Object.assign(new Error('一部だけ保存できた'), { commandRejected: true }));
     const [, rf] = await Promise.all([group, follow]);
     t.ok('複数の行をまとめた操作の失敗は、後続の戻し先に確かでない印を付ける（全行）', rf.before.get('r').uncertain === true && rf.before.get('c').uncertain === true);
     t.ok('確かでない印がついても、失敗した操作の前の値は引き継ぐ（呼び手が書くかを決める）', rf.before.get('r').status === 'A');
@@ -257,7 +274,7 @@ export default async function (t) {
     const o1 = lanes.accept({ rows: ['p', 'q'], patches: new Map([['p', { status: 'B' }], ['q', { status: 'B' }]]), before: new Map([...snap('p', 'A'), ...snap('q', 'A')]), coalesceKey: '', run: () => g3.promise });
     const o2 = lanes.accept({ rows: ['p'], patches: new Map([['p', { status: 'C' }]]), before: snap('p', 'B'), coalesceKey: '', run: () => g4.promise });
     const o3 = lanes.accept({ rows: ['p'], patches: new Map([['p', { status: 'D' }]]), before: snap('p', 'C'), coalesceKey: '', run: async () => {} });
-    g3.reject(new Error('1')); await tick(); g4.reject(new Error('2'));
+    g3.reject(Object.assign(new Error('1'), { commandRejected: true })); await tick(); g4.reject(Object.assign(new Error('2'), { commandRejected: true }));
     const [, , r3] = await Promise.all([o1, o2, o3]);
     t.ok('確かでない印は、続けて失敗した後続にも残る', r3.before.get('p').uncertain === true);
   }

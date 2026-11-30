@@ -37,8 +37,8 @@ import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChr
 import * as todoPresentation from './conversation-support/TodoPresentation';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
-
-import type { ComponentType } from 'react';
+import { CompactionControls, ContextStripMeter } from './history/ContextUsage';
+import type { ComponentProps, ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
 import { FilePreviewPane, type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
@@ -173,6 +173,22 @@ export const openRoutineDialog = mountRoutine.bind(null, createRoot);
 export const createRoutingCandidateUsage = mountUsage.bind(null, createRoot);
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
+}
+export { createConversationWrites } from './data/conversation-writes.mjs';
+
+export function mountCompactionControls(target: HTMLElement) {
+  const root = createRoot(target);
+  return {
+    paint(props: ComponentProps<typeof CompactionControls>) {
+      flushSync(() => root.render(<CompactionControls {...props} />));
+    },
+    dispose: () => root.unmount(),
+  };
+}
+
+export function mountContextStripMeter(target: HTMLElement) {
+  const root = createRoot(target);
+  return (props: ComponentProps<typeof ContextStripMeter>) => flushSync(() => root.render(<ContextStripMeter {...props} />));
 }
 
 export function createMenuPresentation(labels?: MenuLabels) {

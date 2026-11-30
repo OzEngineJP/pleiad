@@ -318,7 +318,6 @@ body.settings #sidebar .side-foot #settings{background:var(--surface-paper);colo
 .grp.collapsed > .rows{display:none}
 /* 行は見出しより一段右。所属が分かる */
 .rows{display:flex;flex-direction:column;gap:2px;padding-left:16px}
-.pending-new-top{flex:none;padding-left:0}
 .row{border-radius:var(--r-m);padding:7px 10px;cursor:pointer;min-width:0;transition:background-color var(--dur-fast) var(--ease-out)}
 /* 画面の外の行はレイアウトと描画を省く。設定から戻る・脇を開くたびに数百行を組み直していた。高さは一度描いた値を覚える */
 #groups .row{content-visibility:auto;contain-intrinsic-size:auto 52px}

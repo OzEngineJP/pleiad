@@ -90,6 +90,7 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
   return {
     drafts: new Map(),
     loadHistory, updateHeader, vocab, efforts, usage, invalidateVocab, refreshVocab,
+    loadOlderHistory: (sessionId, older) => request('loadSession', { sessionId, lazy: true, lazyInput: true, older }, { bulk: true }),
     invalidateHeader() { header = null; },
     reconnect() {
       header = null;

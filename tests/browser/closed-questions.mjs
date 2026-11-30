@@ -37,11 +37,6 @@ try {
   const sid = (await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:hi' }, { ms: 30_000 })).sessionId;
   const authSid = (await client.runTurn({ backend: 'fake', cwd: work, prompt: 'echo:auth' }, { ms: 30_000 })).sessionId;
 
-  // 質問を出したまま（ターンは答えを待って止まる）
-  let from = client.mark();
-  void client.cmd('runTurn', { sessionId: sid, prompt: 'question' }).catch(() => {});
-  const card = await client.waitFor(e => e.type === 'permission' && e.kind === 'question' && e.sessionId === sid, { from, ms: 20_000 });
-
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ja-JP', reducedMotion: 'reduce' });
   const page = await ctx.newPage();
@@ -60,6 +55,10 @@ try {
   };
   await load();
   await openSession(sid);
+  await page.waitForSelector('#thread .m.user', { timeout: 15_000 });
+  let from = client.mark();
+  void client.cmd('runTurn', { sessionId: sid, prompt: 'question' }).catch(() => {});
+  const card = await client.waitFor(e => e.type === 'permission' && e.kind === 'question' && e.sessionId === sid, { from, ms: 20_000 });
   await page.waitForSelector(`.mw[data-key="perm:${card.id}"] .opt`, { timeout: 15_000 });
 
   // ---- 一覧の行は「回答待ち」
@@ -102,7 +101,8 @@ try {
 
   // ---- 選んで答えを送る
   await page.evaluate(sel => document.querySelector(`${sel} .opt`).click(), closedSel);
-  const enabled = await page.evaluate(sel => [...document.querySelectorAll(`${sel} .card-actions button`)].find(b => b.textContent === 'この答えを送る')?.disabled === false, closedSel);
+  const enabled = await page.waitForFunction(sel =>
+    [...document.querySelectorAll(`${sel} .card-actions button`)].find(b => b.textContent === 'この答えを送る')?.disabled === false, closedSel);
   check(enabled, '選ぶと「この答えを送る」が押せる');
   from = client.mark();
   await page.evaluate(sel => [...document.querySelectorAll(`${sel} .card-actions button`)].find(b => b.textContent === 'この答えを送る').click(), closedSel);
@@ -139,5 +139,5 @@ try {
   await browser?.close().catch(() => {});
   client?.close();
   await server?.stop().catch(() => {});
-  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

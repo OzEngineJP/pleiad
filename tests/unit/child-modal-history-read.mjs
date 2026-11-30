@@ -234,7 +234,7 @@ export default async function (t) {
     const ctx = {
       WINDOW_MESSAGES: 50, WINDOW_BYTES: 262144, anchorSig: () => 1,
       flushBackfill: () => {}, currentSession: () => "child-1", isLoadingSession: () => false, showOlder: () => {}, hideOlder: () => {},
-      cmd: async () => { log.cmd++; await settle(20); return {}; },
+      loadOlderHistory: async () => { log.cmd++; await settle(20); return {}; },
       joinOlder: () => (join(log) ? { messages: [{}], presents: [], base: 0, presentBase: 0 } : false),
       paintOlder: () => { log.painted++; ctx.__set(Math.max(0, ctx.__base() - 50)); },
       select: async (id, opts) => { if (opts?.reload) log.reload++; },

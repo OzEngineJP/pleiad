@@ -6,6 +6,8 @@ const checkInterval = 15_000;
 const waitLimit = 30 * 60_000;
 const testProcess = /^(node(?:\.exe)?|playwright(?:-cli)?(?:\.exe)?|vitest(?:\.exe)?)$/i;
 const browserProcess = /^(chrome[-_]headless(?:[-_]shell)?|headless_shell)(?:\.exe)?$/i;
+// The worker has its own process. A wrapper may only be waiting for this run.
+const lockWrapper = /(?:^|[ /\\"])with-lock\.mjs(?=$|[\s"])/i;
 const testScript = /(?:^|[ /\\"])(tests[/\\](?:(?:run|e2e)\.mjs|(?:browser|desktop)[/\\][\w.-]+\.[cm]?js)|playwright(?:-core|-cli)?|vitest(?:\.mjs)?|compare-react-perf\.mjs)(?=$|[ /\\"])/i;
 const viteBuild = /[/\\]vite[/\\]bin[/\\]vite\.js"?\s+build(?:\s|$)/i;
 
@@ -17,6 +19,7 @@ function heavyProcesses() {
       $detected = foreach ($proc in Get-CimInstance Win32_Process -Property Name,ProcessId,CommandLine) {
         $name = $proc.Name
         $command = $proc.CommandLine
+        if ($name -match '${testProcess.source}' -and $command -match '${lockWrapper.source}') { continue }
         if ($name -match '${browserProcess.source}' -or ($name -eq 'chrome.exe' -and $command -match '\\s--headless(?:[=\\s]|$)')) {
           $kind = $name
         } elseif ($name -match '${testProcess.source}' -and $command -match '${testScript.source}') {
@@ -47,6 +50,7 @@ function heavyProcesses() {
     const [, state, id, name, command] = match;
     const pid = Number(id);
     if (state.startsWith('Z') || pid === process.pid) return [];
+    if (testProcess.test(name) && lockWrapper.test(command)) return [];
     const headless = browserProcess.test(name) || name === 'chrome' && /\s--headless(?:[=\s]|$)/.test(command);
     const kind = headless ? name : testProcess.test(name) && (command.match(testScript)?.[1] || (viteBuild.test(command) ? 'vite build' : null));
     return kind ? [{ pid, name, kind }] : [];

@@ -7,8 +7,7 @@
 //   node tests/browser/history-window-seed.mjs <空のデータ置き場> <作業ディレクトリ>
 //   AGENT_HOST_BACKENDS=fake AGENT_HOST_FAKE_SUBAGENTS=<データ置き場>/fake-subagents.json AGENT_HOST_DATA=<データ置き場> AGENT_HOST_PORT=7434 AGENT_HOST_TOKEN=history-window-test AGENT_HOST_LOCALE=ja node core/server.mjs
 // 起動した fake ホストに authLogin { backend: 'fake' } と completeSetup { backend: 'fake' } を送ってから流す（child-open-routes.mjs と同じ準備）。
-async (page) => {
-  const HOME = 'http://127.0.0.1:7434/?token=history-window-test';
+async (page, HOME = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const ID = 'history-window';
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
@@ -42,12 +41,22 @@ async (page) => {
   check(width >= 2000, `#log is wider than 2000px (${width})`);
   const opened = await rowCount();
   check(opened > 20 && opened < 160, `only the tail window is painted (${opened} rows of 320 messages)`);
+  for (const role of ['user', 'assistant']) {
+    const body = page.locator(`#thread .m[data-role="${role}"] > .md-content`).first();
+    check((await body.textContent())?.trim(), `the ${role} Markdown body is present in the window`);
+  }
   const key0 = await firstKey();
   check(/^m:\d+$/.test(key0) && Number(key0.slice(2)) > 100, `the first painted row is an absolute index in the window (${key0})`);
   check((await gap()) < 40, `opens at the end (gap ${await gap()})`);
   const windowKeys = await page.evaluate(() => [...document.querySelectorAll('#thread > .mw[data-key]')].map(r => r.dataset.key));
   check(!windowKeys.includes('m:1') && !windowKeys.includes('m:21'), 'the first assistant message and the message the late present belongs after are outside the window');
   check(windowKeys.indexOf('p:3') >= 0 && windowKeys.indexOf('p:3') < windowKeys.findIndex(k => k.startsWith('m:')), 'the late present, which has a time before the window, is drawn at the head of the window');
+  const terminal = page.locator('#thread .tc-term').filter({ hasText: 'echo history-terminal' });
+  check((await terminal.textContent()).endsWith('\nhistory-terminal') && await terminal.locator('.tc-term-cursor').count() === 0,
+    'the stored shell tool shows its command and finished output');
+  const storedTool = page.locator('#thread .tc').filter({ has: terminal });
+  check((await storedTool.locator('.tc-pane-input .tc-kv .v').allTextContents()).includes('echo history-terminal'),
+    'the stored shell tool shows its input fields');
 
   // 1b. 窓の外のサブエージェント（最初の AI の発言の Task）が、作業ダイアログの過去の一覧に出る
   await page.waitForFunction(() => !document.getElementById('workEntry').hidden, null, { timeout: 8000 });

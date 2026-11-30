@@ -11,7 +11,6 @@
 // 行は会話の流れの中だけ（ほかの失敗の行と同じく、開き直すと出ない）。動き（ログイン・送り直し・面を開く）は呼び手（web/client.mjs）が渡す
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { authLinks } from './auth-links.mjs';
 
 /** 「✕ 失敗」に続く一文。agent はエージェントの名前（Claude Code）、accountName は名前が添えられていないときの控え（アカウントの一覧） */
 export function authFailureMessage(auth, { agent = '', accountName = '' } = {}) {
@@ -37,70 +36,43 @@ export function shouldAutoResend({ fromRow = false, pristine = false, before = n
  * opts:
  *   auth, pristine, agent, accountName, before（失敗した時点のアカウント）, remote（リモートの窓）
  *   login() → Promise<{ account }>（authLogin。失敗は reject、取り消しは code: 'CANCELLED'）, cancel()
- *   resend({ auto }) → Promise<boolean>（送れたら true）, reissue()（アカウントの面を開いてログインし直しを始める）, spinner()（回る印。web/arc.mjs の runMark）
+ *   resend({ auto }) → Promise<boolean>（送れたら true）, reissue(), project(props)（React の描画口）
  */
 export function paintAuthFailure(node, opts) {
-  const { auth, pristine = false, agent = '', accountName = '', before = null, remote = false, login, cancel, resend, reissue, spinner = () => el('span') } = opts;
+  const { auth, pristine = false, agent = '', accountName = '', before = null, remote = false, login, cancel, resend, reissue, project } = opts;
   node.classList.add('turn-failed', 'auth-fail');
-  const head = el('div');
-  head.append(el('b', null, t('timeline.result.failed')), document.createTextNode(` ${authFailureMessage(auth, { agent, accountName })}`));
-  const acts = el('div', 'acts');
-  acts.setAttribute('role', 'status');
-  node.replaceChildren(head, acts);
   let phase = 'expired';
   let url = '';   // 待っている間に届いたログインの URL（端末のコマンドのことも）
+  let cancelPending = false;
+  let resendPending = false;
 
-  const button = (label, onClick, primary = false) => {
-    const b = el('button', primary ? 'btn btn-primary' : 'btn', label);
-    b.type = 'button';
-    b.onclick = (e) => { e.stopPropagation(); onClick(b); };
-    return b;
-  };
   // focus: 押したボタンが消えるときの行き先（［ログインし直す］→［やめる］、［やめる］→［ログインし直す］）
   const paint = (next, { error = '', focus = false } = {}) => {
     phase = next;
-    acts.classList.remove('fade');
-    void acts.offsetWidth;   // 状態が替わるたびに、短い出し入れ（.fade）をやり直す
-    if (next !== 'expired') acts.classList.add('fade');
-    if (auth?.mode === 'account') {
-      acts.replaceChildren(button(t('chat.authExpired.openAccounts'), () => reissue?.(), true));
-      return;
-    }
-    if (auth?.mode === 'token') {
-      acts.replaceChildren(button(t('chat.authExpired.signInAgain'), () => reissue?.(), true));
-      return;
-    }
-    if (next === 'expired') {
-      if (remote) { acts.replaceChildren(el('span', 'auth-fail-note', t('remote.loginOnHost'))); return; }
-      const again = button(t('chat.authExpired.signInAgain'), () => start(), true);
-      acts.replaceChildren(again);
-      if (error) acts.append(el('span', 'auth-fail-note', error));
-      if (focus) again.focus();
-    } else if (next === 'waiting') {
-      const wait = el('span', 'wait');
-      wait.append(spinner(), el('span', null, t('chat.authExpired.waiting')));
-      const stop = button(t('chat.authExpired.cancel'), (b) => { b.disabled = true; cancel?.(); });
-      stop.setAttribute('aria-label', t('settings.agents.cancelLoginLabel', { agent }));
-      const links = authLinks(url, { cls: 'btn lnk' });
-      acts.replaceChildren(wait, ...(links ? links.childNodes : []), stop);
-      if (focus) stop.focus();
-    } else if (next === 'resending') {
-      acts.replaceChildren(el('span', null, t('chat.authExpired.signedIn')));
-    } else if (next === 'resent') {
-      acts.replaceChildren(el('span', null, t('chat.authExpired.resent')));
-    } else if (next === 'manual') {
-      acts.replaceChildren(el('span', null, t('chat.authExpired.signedIn')), button(t('chat.authExpired.sendAgain'), async (b) => {
-        b.disabled = true;
-        const sent = await resend?.({ auto: false }).catch(() => false);
-        if (!sent && b.isConnected) b.disabled = false;
-      }, true));
-      if (error) acts.append(el('span', 'auth-fail-note', error));
-    }
+    project({ auth, agent, accountName, remote, phase, url, error, cancelPending, resendPending,
+      focusAction: focus ? next === 'waiting' ? 'cancel' : 'login' : undefined,
+      login: start, cancel: stop, resend: sendAgain, reissue });
   };
+
+  function stop() {
+    if (cancelPending) return;
+    cancelPending = true;
+    paint('waiting');
+    cancel?.();
+  }
+
+  async function sendAgain() {
+    if (resendPending) return;
+    resendPending = true;
+    paint('manual');
+    const sent = await resend?.({ auto: false }).catch(() => false);
+    if (!sent && node.isConnected) { resendPending = false; paint('manual'); }
+  }
 
   async function start() {
     if (phase === 'waiting' || !login) return;
     url = '';
+    cancelPending = false;
     paint('waiting', { focus: true });
     let after;
     try { after = await login(); }
@@ -108,7 +80,7 @@ export function paintAuthFailure(node, opts) {
       if (!node.isConnected) return;
       // やめたときは何も言わずに［ログインし直す］へ戻し、焦点もそこへ
       const cancelled = e?.code === 'CANCELLED';
-      paint('expired', { error: cancelled ? '' : t('chat.authExpired.loginFailed', { error: e?.message ?? '' }), focus: cancelled && acts.contains(document.activeElement) || document.activeElement === document.body });
+      paint('expired', { error: cancelled ? '' : t('chat.authExpired.loginFailed', { error: e?.message ?? '' }), focus: cancelled && node.contains(document.activeElement) || document.activeElement === document.body });
       return;
     }
     if (!node.isConnected) return;
@@ -128,9 +100,7 @@ export function paintAuthFailure(node, opts) {
     authUrl(next) {
       url = String(next ?? '');
       if (phase !== 'waiting' || !node.isConnected) return;
-      const focused = acts.contains(document.activeElement) ? document.activeElement.textContent : null;
       paint('waiting');
-      if (focused) [...acts.querySelectorAll('button, a')].find((x) => x.textContent === focused)?.focus();
     },
   };
 }

@@ -60,7 +60,7 @@ export default async function (t) {
   const commands = [];
   const handoffCard = browserHandoffView({ id: 'parent-card', sessionId: 'parent', targetSessionId: 'a',
     browserHandoff: { reason: 'login', state: 'asked', waitingTasks: [{ taskId: 'ta', title: 'A', current: true }, { taskId: 'tb', title: 'B', current: false }] } },
-  { el, t: key => key, cmd: async (name, args) => { commands.push([name, args]); }, openScreen: id => commands.push(['openScreen', id]) });
+  { el, t: key => key, request: async (name, args) => { commands.push([name, args]); }, openScreen: id => commands.push(['openScreen', id]) });
   const waitingList = handoffCard.body.children.find(child => child.tag === 'ul');
   assert.deepEqual(waitingList?.children.map(child => child.textContent), ['A', 'B']);
   assert.deepEqual(waitingList.children.map(child => child.className), ['current', null], 'どの子の窓を開くかを行で示す');

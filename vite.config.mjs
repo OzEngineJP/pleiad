@@ -6,7 +6,10 @@ import react from '@vitejs/plugin-react';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
-const i18n = path.join(source, 'i18n.mjs');
+const browserModules = new Set([
+  'chrome-control.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
+  'server-clock.mjs', 'system-messages.mjs', 'user-message.mjs',
+]);
 const entries = {
   react: 'web/ui/entry.tsx',
   store: 'web/ui/data/ui-store.mjs',
@@ -21,6 +24,16 @@ export default defineConfig(({ mode }) => {
   publicDir: false,
   plugins: [
     react(),
+    {
+      name: 'pleiad-shared-browser-modules',
+      apply: 'build',
+      enforce: 'pre',
+      resolveId(id, importer) {
+        if (!importer || !id.startsWith('.')) return;
+        const relative = path.relative(source, path.resolve(path.dirname(importer), id));
+        if (browserModules.has(relative)) return { id: `/${relative}`, external: true };
+      },
+    },
     {
       name: 'pleiad-web-entries',
       apply: 'build',
@@ -65,12 +78,10 @@ export default defineConfig(({ mode }) => {
     emptyOutDir: true,
     manifest: true,
     rollupOptions: {
+      makeAbsoluteExternalsRelative: false,
       input: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, path.join(root, file)])),
-      // The same unbundled dictionary loader serves the main UI and page listener.
-      external: (id, _importer, resolved) => resolved && path.normalize(id) === i18n,
       preserveEntrySignatures: 'strict',
       output: {
-        paths: id => path.normalize(id) === i18n ? '../i18n.mjs' : id,
         // The client imports the store at boot. Serve its entry directly so
         // Chromium can fetch it without a second module request.
         entryFileNames: ({ name }) => name === 'store' ? 'store.mjs' : 'assets/[name]-[hash].mjs',

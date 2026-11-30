@@ -178,6 +178,16 @@ export function attachmentListItem(p, index) {
   };
 }
 
+export function showAttachmentList(anchor, presents, items, { openItem, copyPath }) {
+  return openAttachmentList({
+    anchor, title: t('chat.attachList.count', { count: presents.length }), items,
+    actions: item => [
+      { label: t('chat.attachList.open'), run: () => openItem?.(item, presents[Number(item.id)]) },
+      { label: t('chat.attachList.copyPath'), run: () => copyPath?.(item.path) },
+    ],
+  });
+}
+
 /**
  * 発言の下の弱い字の行（📎 N ▾）。添付が無ければ null。原文はここに置かず、⋯ と右クリックのメニューからモーダルで見る（web/message-actions.mjs）。
  * openItem(item) は一覧の「開く」（画像は拡大、ほかは右パネル）
@@ -200,14 +210,7 @@ export function userTools({ presents = [], openItem, copyPath }) {
   );
   button.lastChild.setAttribute('aria-hidden', 'true');
   button.children[1].setAttribute('aria-hidden', 'true');
-  button.onclick = () => openAttachmentList({
-    anchor: button, title: t('chat.attachList.count', { count: presents.length }),
-    items: presents.map(attachmentListItem),
-    actions: item => [
-      { label: t('chat.attachList.open'), run: () => openItem?.(item, presents[Number(item.id)]) },
-      { label: t('chat.attachList.copyPath'), run: () => copyPath?.(item.path) },
-    ],
-  });
+  button.onclick = () => showAttachmentList(button, presents, presents.map(attachmentListItem), { openItem, copyPath });
   row.append(button);
   return row;
 }

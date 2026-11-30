@@ -53,7 +53,16 @@ try {
       };
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
+      const failedScripts = [];
+      page.on('response', response => {
+        if (response.request().resourceType() === 'script' && response.status() >= 400) {
+          failedScripts.push(`${response.status()} ${new URL(response.url()).pathname}`);
+        }
+      });
       let lastStatus;
+      const writes = new Map();
+      const operationRequests = [];
+      let countWrites = false;
       let fullLists = 0;
       let recordedFullLists = 0;
       await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
@@ -62,8 +71,9 @@ try {
         let synthetic = [];
         socket.onMessage(raw => {
           const message = JSON.parse(raw);
-          if (['listSessions', 'loadSession', 'setStatus'].includes(message.command) || (recordTrace && message.kind === 'command')) {
-            requests.set(message.id, message);
+          if (countWrites && message.kind === 'command') operationRequests.push(message.command);
+          if (['listSessions', 'loadSession', 'setStatus', 'newSession', 'sendMessage'].includes(message.command) || (recordTrace && message.kind === 'command')) {
+            requests.set(message.id, { ...message, started: performance.now() });
             traceWire('sent', message.command === 'invoke' ? message.args.op : message.command, message.id);
           }
           host.send(raw);
@@ -75,6 +85,9 @@ try {
           requests.delete(response.id);
           traceWire('received', request.command === 'invoke' ? request.args.op : request.command, response.id);
           if (request.command === 'setStatus') lastStatus = response;
+          if (request.command === 'newSession' || request.command === 'sendMessage') {
+            writes.set(request.command, { response, ms: performance.now() - request.started });
+          }
           if (request.command === 'loadSession') {
             setTimeout(() => {
               if (page.isClosed()) return;
@@ -122,10 +135,11 @@ try {
           window.perfResult = new Promise(resolve => {
             const times = {};
             function frame() {
-              for (const [label, { selector, editable, content }] of Object.entries(checks)) {
+              for (const [label, { selector, editable, empty, content }] of Object.entries(checks)) {
                 const node = document.querySelector(selector);
                 if (times[label] === undefined && node?.getClientRects().length &&
                     (!editable || (!node.readOnly && !node.disabled && !node.closest('[inert]'))) &&
+                    (!empty || (node.value ?? node.textContent).trim() === '') &&
                     (!content || node.textContent.includes(content))) {
                   const at = performance.now();
                   times[label] = at - start;
@@ -147,7 +161,10 @@ try {
         const result = await page.evaluate(() => Promise.race([
           window.perfResult,
           new Promise((_, reject) => setTimeout(() => reject(Error('display milestone timed out')), 10000)),
-        ]));
+        ])).catch(async error => {
+          const rows = await page.locator('#groups .row[data-session]').count();
+          throw new Error(`${operation}: ${error.message}. Sidebar rows: ${rows}, full lists: ${fullLists}. Page errors: ${errors.join(', ')}. Script responses: ${failedScripts.join(', ')}`);
+        });
         if (iteration >= 0) raw.push({ iteration, operation, ...result, fullLists: fullLists - recordedFullLists });
         recordedFullLists = fullLists;
       };
@@ -203,6 +220,33 @@ try {
       await statusInput.press('Enter');
       await collect('changeStatus');
       await expectStatus();
+      await settle('#groups', '#thread');
+      writes.clear();
+      countWrites = true;
+      const create = page.locator('#newSession');
+      await create.evaluate(node => {
+        window.perfWatch('createSession', { first: { selector: '#prompt:focus', editable: true, empty: true } });
+        node.click();
+      });
+      await collect('createSession');
+      const created = await expectWrite('newSession');
+      await page.locator(`#groups .row.sel[data-session="${created.response.result.sessionId}"]`).waitFor();
+      await settle('#groups', '#thread');
+      if (iteration >= 0) Object.assign(raw.at(-1), {
+        hostRoundTrip: created.ms, requests: operationRequests.splice(0),
+      });
+      const prompt = 'echo:stage 3b fixture';
+      await page.locator('#prompt').fill(prompt);
+      await page.locator('#send').evaluate((node, content) => {
+        window.perfWatch('sendMessage', { first: { selector: '#thread', content } });
+        node.click();
+      }, prompt);
+      await collect('sendMessage');
+      const accepted = await expectWrite('sendMessage');
+      await settle('#thread');
+      if (iteration >= 0) Object.assign(raw.at(-1), {
+        hostRoundTrip: accepted.ms, requests: operationRequests.splice(0),
+      });
       assert.deepEqual(errors, []);
       if (saveTrace) {
         const origin = await page.evaluate(() => performance.timeOrigin);
@@ -240,6 +284,12 @@ try {
         for (let n = 0; n < 100 && !lastStatus; n++) await new Promise(resolve => setTimeout(resolve, 20));
         assert(lastStatus?.ok, 'host did not accept the status change');
       }
+      async function expectWrite(command) {
+        for (let n = 0; n < 100 && !writes.has(command); n++) await new Promise(resolve => setTimeout(resolve, 20));
+        const write = writes.get(command);
+        assert(write?.response.ok, `host did not accept ${command}`);
+        return write;
+      }
     } finally {
       await context.close();
     }
@@ -248,13 +298,17 @@ try {
   const fetchAsset = (name, headers) => {
     const url = new URL(name, base);
     url.search = base.search;
-    return fetch(url, { headers });
+    return fetch(url, { headers }).catch(error => {
+      const { exitCode, signalCode } = rig.server.child;
+      throw new Error(`Cannot fetch ${url.pathname} after browser trials (host exit: ${exitCode}, signal: ${signalCode})`, { cause: error });
+    });
   };
-  const js = await Promise.all(initialPaths.map(async name => {
+  let initialJs = 0;
+  for (const name of initialPaths) {
     const response = await fetchAsset(name);
     assert(response.ok, `cannot measure ${name}`);
-    return gzipSync(Buffer.from(await response.arrayBuffer()), { level: 6 }).length;
-  }));
+    initialJs += gzipSync(Buffer.from(await response.arrayBuffer()), { level: 6 }).length;
+  }
   const bundle = await fetchAsset('/static-bundle', { 'accept-encoding': 'gzip' });
   assert(bundle.ok && bundle.headers.get('content-encoding') === 'gzip', 'host must serve a compressed static bundle');
   const staticGzip = Number(bundle.headers.get('content-length'));
@@ -275,7 +329,7 @@ try {
   reuse.search = base.search;
   reuse.searchParams.set('have', key);
   assert.equal((await fetch(reuse)).status, 304);
-  sizes = { initialJs: js.reduce((total, size) => total + size, 0), staticGzip, staticBytes: bytes.length, initialPaths, key };
+  sizes = { initialJs, staticGzip, staticBytes: bytes.length, initialPaths, key };
 } finally {
   const chromium = rig.browser.version();
   await rig.close();

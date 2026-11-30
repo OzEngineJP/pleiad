@@ -67,12 +67,12 @@
   "deletedBotReadOnly": "閲覧用 — この bot は削除されました。続けて送信できません。",
   "taskChrome": { "view": "Chrome のウィンドウを見る", "close": "子の Chrome のウィンドウを閉じる", "confirmClose": "ウィンドウを閉じる", "confirmHuman": "このウィンドウは引き継ぎ中です。閉じると、操作の途中で終わります。閉じますか？", "confirmWaiting": "このウィンドウは、あなたの操作（ログインなど）を待っています。閉じると、依頼に応えられなくなります。閉じますか？", "unknown": "プロフィール未確認", "running": "作業中", "paused": "引き継ぎ中", "stopped": "停止中", "idle": "待機中" },
   "pending": {
+    "saveUnknown": "保存できたか確認できませんでした。",
     "moving": "移動中",
     "movingProgress": "移動中 {{done}}/{{total}}",
     "movingTo": "→ {{status}}",
     "deleting": "削除中",
     "deletingProgress": "削除中 {{done}}/{{total}}",
-    "creating": "作成中",
     "creatingBranch": "分岐を作成中",
     "historyLoading": "履歴を読み込み中",
     "olderLoading": "前の発言を読み込んでいます…",
@@ -85,7 +85,6 @@
     "retry": "もう一度",
     "cancel": "やめる",
     "failed": "✕ 操作できませんでした · {{reason}}",
-    "newSession": "新しい会話",
     "deleteStatusConfirm": "「{{status}}」を削除しますか。{{count}} 件の会話は「{{destination}}」へ移ります。",
     "deletedStatus": "「{{status}}」を削除しました",
     "deleteSessionConfirm": "「{{title}}」を削除しますか。元に戻せません。エージェント側の会話の記録（Claude Code の transcript など）は残ります。"

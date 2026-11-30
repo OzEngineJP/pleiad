@@ -75,13 +75,18 @@ export function renderWorktreeLine(ev) {
 export function paintWorktreeLine(row, mode) {
   const note = row.worktreeNote ?? {};
   row.dataset.mode = mode;
+  row.querySelector('.wt-line-t').textContent = worktreeLineText(note, mode);
+  row.querySelector('button').textContent = mode === 'here' ? t('worktree.back') : t('worktree.line.again');
+}
+
+/** @returns {string} */
+export function worktreeLineText(note, mode) {
   const count = note.count ?? note.conflicts?.length ?? 0;
   const who = whoText((note.conflicts ?? []).map((title) => ({ title })).concat(Array.from({ length: Math.max(0, count - (note.conflicts?.length ?? 0)) }, () => ({ title: '' }))));
   const hasWho = (note.conflicts ?? []).length > 0 || count > 0;
-  row.querySelector('.wt-line-t').textContent = mode === 'backing' ? t('worktree.line.backing')
+  return mode === 'backing' ? t('worktree.line.backing')
     : mode === 'back' ? t('worktree.line.backed')
     : hasWho ? t('worktree.line.started', { who }) : t('worktree.line.startedNoWho');
-  row.querySelector('button').textContent = mode === 'here' ? t('worktree.back') : t('worktree.line.again');
 }
 
 // ---------------------------------------------------------------- 取り込みを頼む文

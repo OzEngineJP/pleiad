@@ -3365,6 +3365,7 @@ const sessionView = createSessionList({
   isInternal: isInternalConversationMeta,
   checkPlace: isExistingDirectory,
   onExternalChange: () => emitGlobal({ type: 'sessionsChanged', sessionId: null }),
+  onPlaceChange: (places) => emitGlobal({ type: 'sessionsChanged', sessionId: null, places }),
 });
 
 const LIST_FIELDS = new Set([
@@ -5207,8 +5208,10 @@ async function initializeSession(args, creation, workspaceId) {
   if (sourceId && !sourceBackend) throw new Error(t('session.sourceNotFound'));
   const source = sourceId ? await store.get(sourceId) : null;
   const cwd = isReviewMode() ? reviewWorkDir() : typeof args?.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : os.homedir();
-  const sameRepo = source?.cwd && await repoDefaultKey(source.nextSettings?.cwd ?? source.cwd) === await repoDefaultKey(cwd);
-  const remembered = await repoDefaultFor(cwd);
+  const sourceCwd = source?.nextSettings?.cwd ?? source?.cwd;
+  const repo = await repoDefaultKey(cwd);
+  const sameRepo = sourceCwd && (sourceCwd === cwd || await repoDefaultKey(sourceCwd) === repo);
+  const remembered = (await store.getPrefs()).repoDefaults?.[repo] ?? null;
   const selected = source?.nextSettings?.backend ?? sourceBackend?.id;
   // 引き継ぎ元が対応を終えたエージェントなら、エージェントは継がない（既定へ落とす）
   const selectedBackend = sameRepo && getBackend(selected) ? selected : undefined;
@@ -5278,7 +5281,8 @@ async function initializeSession(args, creation, workspaceId) {
     if (args?.taskLink) await store.setSessionData(sessionId, 'taskLink', args.taskLink, { durable: true });
     if (creation) await store.setSessionData(sessionId, 'creationReady', true, { durable: true });
   } catch (e) { await deleteUnsentConversation(sessionId); await store.removeSession(sessionId); releaseAgentConnection(sessionId); throw e; }
-  emitGlobal({ type: "sessionsChanged", sessionId });
+  const session = sessionView.get(sessionId) ?? withWorktree(sessionRow(backend, null, { ...await store.get(sessionId), id: sessionId }));
+  emitGlobal({ type: "sessionsChanged", sessionId, session, requestId: creation?.requestId });
   return { sessionId };
 }
 
@@ -5673,7 +5677,7 @@ async function acceptWritableMessage(sessionId, messageId, args, { rewind } = {}
     const rewound = await rewindConversation({ sessionId, beforeMessageId: rewind.beforeMessageId, stopRunning: rewind.stopRunning === true });
     return { ...(await outbox.accept(sessionId, messageId, args)), rewind: rewound };
   }
-  return acceptSend(sessionId, messageId, args);
+  return acceptWritableSend(sessionId, messageId, args);
 }
 
 // 別の会話の AI が送った発言の印（sessions.send。ADR 0104）。本文のハッシュと送り手を会話に残し、履歴が「<送り手> があなたの代わりに送信」で描く
@@ -12552,7 +12556,7 @@ wss.on("connection", (ws, req) => {
           // slot: 'modal' は作業のダイアログで開いた子の会話の枠（main は外れない。閉じるときは sessionId を空にして外す）
           // slot: 'thread' はスレッドの画面が開いているスレッド（{ channelId, threadId }。空なら外す）。そのスレッドの bot の書きかけを足して送り、
           //   いま書いている途中の分は返事に載せる（枠を決めた同じ場所で写しを切るので、取りこぼしも重なりも無い。ADR 0367）
-          const { sessionId, slot, channelId, threadId } = msg.args ?? {};
+          const { sessionId, slot, channelId, threadId, checkEmpty } = msg.args ?? {};
           if (slot === "thread") {
             if (!setWatchThread(ws, channelId, threadId)) return reply(true, "ok");
             for (const id of botHost?.threadSessions?.(channelId, threadId) ?? []) browserUnifyWs.snapshot(ws, id);
@@ -12560,6 +12564,11 @@ wss.on("connection", (ws, req) => {
           }
           setWatch(ws, slot, sessionId);
           if (!browserScope) browserUnifyWs.snapshot(ws, sessionId);
+          if (checkEmpty === true && sessionId) {
+            const meta = await store.get(sessionId);
+            const empty = meta.unsent === true && !meta.outbox?.length && !sessionBusy(sessionId);
+            return reply(true, empty && meta.draft ? { empty, draft: meta.draft } : { empty });
+          }
           return reply(true, "ok");
         }
 
@@ -12707,7 +12716,9 @@ wss.on("connection", (ws, req) => {
               if (includeSession !== true) return result;
               const meta = await store.get(result.sessionId);
               const backend = getBackend(meta.backend);
-              return backend ? { ...result, session: sessionRow(backend, null, { ...meta, id: result.sessionId }) } : result;
+              if (!backend) return result;
+              const session = sessionView.get(result.sessionId) ?? withWorktree(sessionRow(backend, null, { ...meta, id: result.sessionId }));
+              return { ...result, session };
             },
           });
         }

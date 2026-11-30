@@ -56,7 +56,9 @@ export default async function(t) {
     // バックエンドがプロンプトを渡す前に失敗した。送信済みのまま消さず、失敗として残す。失敗の表示は 1 回だけ
     const lost = await c.cmd('newSession', { backend: 'fake', cwd: ROOT });
     const lostFrom = c.mark();
-    await c.cmd('sendMessage', { sessionId: lost.sessionId, messageId: 'message-0006', prompt: 'undelivered' });
+    const lostSend = { sessionId: lost.sessionId, messageId: 'message-0006', prompt: 'undelivered' };
+    const accepted = await c.cmd('sendMessage', lostSend);
+    t.ok('送信受付の応答に一覧を読み直さず表示できる項目がある', accepted.id === lostSend.messageId);
     await c.waitFor(e => e.type === 'turnEnd', { from: lostFrom, ms: 3000 });
     const lostItem = (await c.cmd('listMessages', { sessionId: lost.sessionId }))[0];
     t.ok('渡す前の失敗は送信済みにせず、エラー付きの失敗で残す', lostItem.status === 'failed' && lostItem.error?.includes('before the prompt'), JSON.stringify(lostItem));
@@ -65,6 +67,35 @@ export default async function(t) {
       errors.length === 1 && errors[0].messageId === 'message-0006', JSON.stringify(errors));
     t.ok('渡す前の失敗には送信済みの合図を出さない',
       !c.events.slice(lostFrom).some(e => e.type === 'userMessage.delivered' && e.messageId === 'message-0006'));
+    const peer = await open(server);
+    try {
+      const create = { backend: 'fake', cwd: ROOT, requestId: crypto.randomUUID(), includeSession: true };
+      const from = peer.mark();
+      const created = await c.cmd('newSession', create);
+      const announced = await peer.waitFor(e => e.type === 'sessionsChanged' && e.sessionId === created.sessionId, { from });
+      const sessionId = created.sessionId;
+      t.ok('作成応答と別端末への通知に正式な一覧行がある', created.session.id === sessionId
+        && announced.session.id === sessionId && announced.requestId === create.requestId);
+      t.ok('従来の監視開始の応答は ok', await c.cmd('watchSession', { sessionId }) === 'ok');
+      t.ok('作成直後は空の履歴を読まずに監視を始められる', (await c.cmd('watchSession', { sessionId, checkEmpty: true })).empty === true);
+      await peer.cmd('saveDraft', { sessionId, text: '別端末の下書き', revision: 'other-device' });
+      const watched = await c.cmd('watchSession', { sessionId, checkEmpty: true });
+      t.ok('別端末が先に保存した下書きを受け取り、発言がまだ無いことが分かる', watched.empty === true
+        && watched.draft.text === '別端末の下書き' && watched.draft.revision === 'other-device');
+      const send = { sessionId, messageId: crypto.randomUUID(), prompt: 'echo:stage 3b' };
+      const beforeSend = peer.mark();
+      await c.cmd('sendMessage', send);
+      c.close();
+      c = await open(server);
+      const replay = await c.cmd('newSession', create);
+      await c.cmd('sendMessage', send);
+      await peer.waitFor(e => e.type === 'turnEnd' && e.sessionId === sessionId, { from: beforeSend, ms: 5000 });
+      const rows = await c.cmd('listSessions');
+      const history = await c.cmd('loadSession', { sessionId });
+      t.ok('再接続して同じ作成要求を再試行しても会話は一つ', replay.sessionId === sessionId && rows.filter(row => row.id === sessionId).length === 1);
+      t.ok('受付直後の再接続で同じ発言を送っても保存と配送は一度', (await c.cmd('listMessages', { sessionId })).filter(item => item.id === send.messageId).length === 1
+        && history.messages.filter(message => message.role === 'user' && message.text === send.prompt).length === 1);
+    } finally { peer.close(); }
     // contextBridge.open がバックエンドへ渡す前に失敗しても、同じ送信 ID を failed に戻す。
     const overflow = path.join(scratch, 'mcp-overflow');
     await fs.mkdir(path.join(overflow, '.git'), { recursive: true });

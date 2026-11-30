@@ -6,12 +6,20 @@
 async page => {
   const shots = 'temporary/composer-loading-shots';
   await page.addInitScript(() => {
-    const hold = window.__hold = { delay: { listSessions: 1500 }, once: new Set(['listSessions']), fail: new Set(), log: [] };
+    const hold = window.__hold = { delay: { listSessions: 1500 }, once: new Set(['listSessions']), fail: new Set(), log: [], finished: new Set() };
+    const observed = new WeakSet();
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (data) {
       let m = null;
       try { m = JSON.parse(data); } catch {}
       if (m?.kind !== 'command') return send.call(this, data);
+      if (!observed.has(this)) {
+        observed.add(this);
+        this.addEventListener('message', ({ data }) => {
+          const m = JSON.parse(data);
+          if (m.event?.type === 'turnEnd') hold.finished.add(m.event.sessionId);
+        });
+      }
       hold.log.push({ command: m.command, args: m.args, at: Date.now() });
       if (m.command === 'sendMessage' && hold.holdResponse) {
         hold.holdResponse = false;
@@ -22,7 +30,7 @@ async page => {
           hold.release = () => onmessage.call(this, event);
         };
       }
-      const ms = hold.delay[m.command] ?? 0;
+      const ms = m.command === 'watchSession' && m.args.checkEmpty ? hold.emptyWatchDelay : hold.delay[m.command];
       if (hold.once.delete(m.command)) delete hold.delay[m.command];
       if (hold.fail.delete(m.command)) {
         setTimeout(() => this.onmessage?.({ data: JSON.stringify({ kind: 'response', id: m.id, ok: false, error: 'forced failure' }) }), ms);
@@ -52,19 +60,20 @@ async page => {
   await page.waitForFunction(() => !document.querySelector('#cbox').hasAttribute('aria-busy'), null, { timeout: 10000 });
   await page.locator('.row[data-session]').first().waitFor();
   await page.evaluate(() => { const c = document.getElementById('closeOnboarding'); if (c && c.offsetParent) c.click(); });
+  const seed = await page.evaluate(() => localStorage.getItem('ply-test-composer-conversation'));
+  if (seed) await page.locator(`.row[data-session="${seed}"]`).click();
+  await page.locator('#thread .m.user').first().waitFor();
 
-  // ---- ＋ の直後から打つ（newSession・一覧の読み直し・空の履歴の読み込みをそれぞれ 700ms 遅らせる）
-  await page.evaluate(() => Object.assign(window.__hold.delay, { newSession: 700, listSessions: 700, loadSession: 700 }));
+  // ---- ＋ の直後から打つ（新規作成と空の履歴かどうかの確認をそれぞれ 700ms 遅らせる）
+  await page.evaluate(() => { window.__hold.delay.newSession = 700; window.__hold.emptyWatchDelay = 700; window.__hold.log.length = 0; });
   const before = await page.evaluate(() => [...document.querySelectorAll('.row[data-session]')].map(r => r.dataset.session));
   await page.locator('#newSession').click();
   await page.locator('#prompt').pressSequentially('abc');
   s = await ui();
   check('作成中: 欄は書ける（readonly・disabled・aria-busy なし）', !s.readOnly && !s.disabled && !s.busy, JSON.stringify(s));
-  await page.waitForFunction(() => window.__hold.log.some(l => l.command === 'listSessions' && Date.now() - l.at < 600));
-  await page.locator('#prompt').pressSequentially('def');   // 一覧の読み直しの間（以前はここで打った字が消えた）
   await page.screenshot({ path: `${shots}/2-typing-while-creating.png` });
-  await page.waitForFunction(() => window.__hold.log.some(l => l.command === 'loadSession' && Date.now() - l.at < 600));
-  await page.locator('#prompt').pressSequentially('ghi');   // 空の履歴の読み込みの間
+  await page.waitForFunction(() => window.__hold.log.some(l => l.command === 'watchSession' && l.args.checkEmpty));
+  await page.locator('#prompt').pressSequentially('defghi');
   await page.waitForFunction(ids => { const sel = document.querySelector('.row.sel')?.dataset.session; return sel && !ids.includes(sel) && !sel.startsWith('pending-'); }, before, { timeout: 10000 });
   await page.waitForTimeout(900);
   s = await ui();
@@ -72,6 +81,13 @@ async page => {
   const created = await page.evaluate(() => document.querySelector('.row.sel').dataset.session);
   const drafts = new Map(await page.evaluate(() => JSON.parse(localStorage.getItem('agent-host-drafts-v1') ?? '[]')));
   check('作成後: 作った会話の下書きとして保存・"" の仮置きは無い', drafts.get(created)?.text === 'abcdefghi' && !drafts.has(''), JSON.stringify([...drafts]));
+  const rereads = await page.evaluate(() => {
+    window.__hold.emptyWatchDelay = 0;
+    const log = window.__hold.log;
+    return log.slice(log.findIndex(l => l.command === 'newSession'))
+      .filter(l => ['listSessions', 'loadSession', 'listMessages'].includes(l.command));
+  });
+  check('空の会話の作成後: 一覧・履歴・送信待ちの読み直しが無い', rereads.length === 0, JSON.stringify(rereads));
   await page.screenshot({ path: `${shots}/3-created-text-kept.png` });
 
   // ---- 作成中に送信（newSession を 1.5 秒遅らせる）→ 予約 → できしだい送る
@@ -110,7 +126,8 @@ async page => {
   const settingsB = await settings();
   await row(sent).click();
   await ready();
-  await pendingRow('echo:switch-receipt').locator('.outbox-status').filter({ hasText: '送信中' }).waitFor();
+  // The delivery event may already have arrived while the response is held.
+  await pendingRow('echo:switch-receipt').waitFor();
   await row(created).click();
   await ready();
   await page.evaluate(() => window.__hold.release());
@@ -163,11 +180,12 @@ async page => {
   // ---- 作成中に作業場所を選ぶ（newSession を 1.5 秒遅らせる）
   await page.evaluate(() => Object.assign(window.__hold.delay, { newSession: 1500, listSessions: 0, loadSession: 0 }));
   const folderA = await page.evaluate(() => localStorage.getItem('ply-test-folder-a')) ?? 'D:\\dev\\pleiad\\temporary\\cwd-race\\folder-A';
+  const folderChip = name => page.waitForFunction(value => document.querySelector('#cwdChip .v')?.textContent === value, name);
   await page.locator('#newSession').click();
   await page.locator('#cwdChip').click();
   await page.locator('#cwdPop .cpath').fill(folderA);
   await page.locator('#cwdPop .cpath').press('Enter');
-  await page.waitForTimeout(400);
+  await folderChip('folder-A');
   const chipDuringA = await page.evaluate(() => document.querySelector('#cwdChip .v')?.textContent);
   check('作成中: チップに選んだ作業場所が出る', chipDuringA === 'folder-A', chipDuringA);
   await page.screenshot({ path: `${shots}/9-pick-cwd-during.png` });
@@ -180,18 +198,18 @@ async page => {
   await page.waitForTimeout(600);
   const chipAfterA = await page.evaluate(() => document.querySelector('#cwdChip .v')?.textContent);
   check('作成後: チップがホームに戻らず選んだ場所のまま', chipAfterA === 'folder-A', chipAfterA);
-  const createdIdA = await page.evaluate(() => document.querySelector('.row.sel').dataset.session);
   await page.screenshot({ path: `${shots}/10-created-cwd-kept.png` });
 
   // 送信して sendMessage の cwd を確かめる
   await page.locator('#prompt').fill('echo:hello-pick-during');
   await page.locator('#send').click();
   await page.waitForFunction(() => window.__hold.log.some(l => l.command === 'sendMessage' && /hello-pick-during/.test(l.args?.prompt)), null, { timeout: 10000 });
-  await page.waitForTimeout(1000);
   const sendCmdA = await page.evaluate(() => window.__hold.log.find(l => l.command === 'sendMessage' && /hello-pick-during/.test(l.args?.prompt)));
+  const createdIdA = sendCmdA.args.sessionId;
   check('作成後に送信: sendMessage の cwd が選んだ場所', sendCmdA?.args?.settings?.cwd === folderA, JSON.stringify(sendCmdA?.args));
 
   // サーバーで実際に走った cwd を確かめる
+  await page.waitForFunction(id => window.__hold.finished.has(id), createdIdA, { timeout: 10000 });
   const serverRowA = await page.evaluate((id) => new Promise(resolve => {
     const loc = window.location;
     const ws = new WebSocket(`${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/ws${loc.search}`);
@@ -219,17 +237,17 @@ async page => {
   await page.locator('#cwdChip').click();
   await page.locator('#cwdPop .cpath').fill(folderB);
   await page.locator('#cwdPop .cpath').press('Enter');
-  await page.waitForTimeout(400);
+  await folderChip('folder-B');
   await page.locator('#prompt').fill('echo:hello-queued-cwd');
   await page.locator('#send').click();
   await pendingRow('echo:hello-queued-cwd').locator('.outbox-status').filter({ hasText: '送信中' }).waitFor();
   check('作成中の送信: 吹き出しの下に「送信中」（入力欄の上には出さない）', (await ui()).note === null);
 
   await page.waitForFunction(() => window.__hold.log.some(l => l.command === 'sendMessage' && /hello-queued-cwd/.test(l.args?.prompt)), null, { timeout: 10000 });
-  await page.waitForTimeout(1000);
   const sendCmdB = await page.evaluate(() => window.__hold.log.find(l => l.command === 'sendMessage' && /hello-queued-cwd/.test(l.args?.prompt)));
   check('送信予約: sendMessage の cwd が選んだ場所', sendCmdB?.args?.settings?.cwd === folderB, JSON.stringify(sendCmdB?.args));
-  const createdIdB = await page.evaluate(() => document.querySelector('.row.sel').dataset.session);
+  const createdIdB = sendCmdB.args.sessionId;
+  await page.waitForFunction(id => window.__hold.finished.has(id), createdIdB, { timeout: 10000 });
 
   const serverRowB = await page.evaluate((id) => new Promise(resolve => {
     const loc = window.location;
@@ -251,7 +269,7 @@ async page => {
   }), createdIdB);
   check('予約送信: サーバーで走った cwd が選んだ場所', serverRowB?.cwd === folderB, JSON.stringify(serverRowB));
 
-  // ---- 作成中に model・mode・作業場所を選ぶ（newSession の応答後、一覧の読み直しを 3 秒遅らせた間）
+  // ---- 正式 ID に切り替えた後、空の履歴かどうかを確認している間にモデル・承認モード・作業場所を選ぶ。
   // 以前は、チップがその間の選択を会話に渡さず、できた会話の値（サーバーの値・既定）に戻った
   const folderC = folderA;
   const chips = () => page.evaluate(() => ({
@@ -266,11 +284,10 @@ async page => {
   const base = await chips();
   check('基準: 作成中に選ぶ前のチップは smart / default / folder-A 以外', base.model === '' && base.mode === 'default' && base.cwd !== 'folder-A', JSON.stringify(base));
 
-  await page.evaluate(() => { Object.assign(window.__hold.delay, { newSession: 300, listSessions: 3000, loadSession: 0 }); window.__hold.log.length = 0; window.__samples = []; });
+  await page.evaluate(() => { window.__hold.delay.newSession = 300; window.__hold.emptyWatchDelay = 3000; window.__hold.log.length = 0; window.__samples = []; });
   const beforeRows = await page.evaluate(() => [...document.querySelectorAll('.row[data-session]')].map(r => r.dataset.session));
   await page.locator('#newSession').click();
-  // newSession の応答が来て、一覧の読み直し(listSessions)を送ったところで選ぶ
-  await page.waitForFunction(() => { const l = window.__hold.log, i = l.map(x => x.command).lastIndexOf('newSession'); return i >= 0 && l.slice(i).some(x => x.command === 'listSessions'); }, null, { timeout: 10000 });
+  await page.waitForFunction(() => window.__hold.log.some(l => l.command === 'watchSession' && l.args.checkEmpty), null, { timeout: 10000 });
   await page.evaluate(() => {
     const read = () => ({ cwd: document.querySelector('#cwdChip .v')?.textContent, model: document.querySelector('#modelChip')?.dataset.value, mode: document.querySelector('#modelChip')?.dataset.mode });
     window.__sampler = setInterval(() => window.__samples.push({ t: Date.now(), ...read() }), 40);
@@ -289,16 +306,19 @@ async page => {
   await page.locator('#cwdChip').click();
   await page.locator('#cwdPop .cpath').fill(folderC);
   await page.locator('#cwdPop .cpath').press('Enter');
-  await page.waitForTimeout(300);
+  await folderChip('folder-A');
   const picked = await chips();
   const tPicked = await page.evaluate(() => Date.now());
-  check('一覧の読み直し中に選んだ値がチップに出る', picked.model === 'fast' && picked.mode !== 'default' && picked.cwd === 'folder-A', JSON.stringify(picked));
-  // 読み直しが終わる（3 秒後）まで待ち、会話が開いてからさらに待つ
-  await page.waitForFunction(ids => { const sel = document.querySelector('.row.sel')?.dataset.session; return sel && !ids.includes(sel) && !sel.startsWith('pending-'); }, beforeRows, { timeout: 15000 });
-  await page.waitForTimeout(1500);
+  check('空の履歴かどうかを確認中に選んだ値がチップに出る', picked.model === 'fast' && picked.mode !== 'default' && picked.cwd === 'folder-A', JSON.stringify(picked));
+  await page.waitForFunction(ids => {
+    const sel = document.querySelector('.row.sel')?.dataset.session;
+    const watch = window.__hold.log.find(l => l.command === 'watchSession' && l.args.checkEmpty);
+    return sel && !ids.includes(sel) && watch && Date.now() - watch.at >= window.__hold.emptyWatchDelay;
+  }, beforeRows, { timeout: 15000 });
+  await page.waitForTimeout(500);
   const settled = await chips();
   const flicker = await page.evaluate(({ t, want }) => { clearInterval(window.__sampler); return window.__samples.filter(x => x.t >= t && (x.model !== want.model || x.mode !== want.mode || x.cwd !== want.cwd)); }, { t: tPicked, want: picked });
-  check('読み直しが終わって会話が開いても、選んだ値のまま（モデル・承認モード・作業場所）', settled.model === picked.model && settled.mode === picked.mode && settled.cwd === picked.cwd, JSON.stringify(settled));
+  check('空の履歴かどうかを確認した後も、選んだ値のまま（モデル・承認モード・作業場所）', settled.model === picked.model && settled.mode === picked.mode && settled.cwd === picked.cwd, JSON.stringify(settled));
   check('その間、チップが一瞬も戻らない', flicker.length === 0, JSON.stringify(flicker.slice(0, 3)));
   const createdId = await page.evaluate(() => document.querySelector('.row.sel').dataset.session);
   const sentCmds = await page.evaluate(() => window.__hold.log.filter(l => ['setTurnSettings', 'setMode', 'setPref'].includes(l.command)).map(l => ({ command: l.command, args: l.args })));

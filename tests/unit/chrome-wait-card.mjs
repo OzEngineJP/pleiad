@@ -41,7 +41,7 @@ export default async function (t_) {
   let now = T0;
   const folded = [];
   const mk = (extra = {}) => chromeWaitView({ id: 'card-1', remote: { hostName: 'MSI', online: true }, chromeWait: { reason: 'connect', state: 'setup', since: '2026-10-11T00:00:00Z' }, ...extra },
-    { el, t, cmd: async (n, a) => { calls.push([n, a]); }, now: () => now, foldElsewhere: id => folded.push(id) });
+    { el, t, request: async (n, a) => { calls.push([n, a]); }, now: () => now, foldElsewhere: id => folded.push(id) });
 
   const v = mk();
   t_.ok('最初の 1 行が「どの PC の Chrome で何をするか」（setup）', lead(v) === 'MSI の Chrome で、リモート デバッグをオンにしてください', lead(v));
@@ -67,7 +67,7 @@ export default async function (t_) {
   // 長い依頼・Markdown・危ない入力（会話の返答と同じ renderMarkdown。畳まない）
   const steps = ['手順は次のとおりです。', '', '1. example.com を開く', '2. **ユーザー名**を入れる', '', '- 終わったら戻す', '', '結びの段落。'].join('\n');
   const rich = mk({ chromeWait: { reason: 'login', state: 'asked', message: `${'あ'.repeat(600)}\n\n${steps}` } });
-  const msg = view => view.body.children.find(c => c.className === 'body cw-message');
+  const msg = view => view.body.children.find(c => c.className === 'body cw-message md-content');
   const html = msg(rich)?.innerHTML ?? '';
   t_.ok('200 字・400 字を超える依頼も欠けずに出る', html.includes('あ'.repeat(600)) && html.includes('結びの段落。'));
   t_.ok('番号付きリスト・箇条書き・太字・段落が renderMarkdown で出て、畳まない', /<ol[ >]/.test(html) && /<ul[ >]/.test(html) && /<(strong|b)>ユーザー名<\/(strong|b)>/.test(html) && !/fold/.test(html), html);
@@ -86,11 +86,11 @@ export default async function (t_) {
   t_.ok('押すと resolvePermission（allow:false・messageKey: userDenied）を送る', calls.length === 1 && calls[0][0] === 'resolvePermission' && calls[0][1].id === 'card-1' && calls[0][1].allow === false && calls[0][1].always === false && calls[0][1].messageKey === 'userDenied', JSON.stringify(calls));
 
   const failing = chromeWaitView({ id: 'c2', remote: { hostName: 'MSI' }, chromeWait: { reason: 'connect', state: 'setup' } },
-    { el, t, cmd: async () => { throw new Error('boom'); }, now: () => now });
+    { el, t, request: async () => { throw new Error('boom'); }, now: () => now });
   await failing.skip.onclick();
   t_.ok('送れなかったら足の左に理由を出し（role=alert）、押し直せる', failing.res.getAttribute('role') === 'alert' && flat({ textContent: '', children: failing.res.children }).includes('boom') && failing.skip.disabled === false);
   const gone = chromeWaitView({ id: 'c3', remote: { hostName: 'MSI' }, chromeWait: { reason: 'connect', state: 'setup' } },
-    { el, t, cmd: async () => { const e = new Error('x'); e.code = 'ALREADY_RESOLVED'; throw e; }, foldElsewhere: id => folded.push(id) });
+    { el, t, request: async () => { const e = new Error('x'); e.code = 'ALREADY_RESOLVED'; throw e; }, foldElsewhere: id => folded.push(id) });
   await gone.skip.onclick();
   t_.ok('先によそで片付いていたときは失敗にせず、畳む', folded.join() === 'c3' && gone.res.getAttribute('role') !== 'alert');
 

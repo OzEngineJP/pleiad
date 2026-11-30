@@ -15,13 +15,13 @@ const t = key => words[key] ?? key;
 // 依頼の文は renderMarkdown の HTML を innerHTML に入れる（この偽の el は DOM を持たないので、タグを除いた字で比べる）
 const plain = node => node?.innerHTML?.replace(/<[^>]+>/g, '');
 const texts = view => view.body.children.map(child => child.innerHTML === undefined ? child.textContent : plain(child));
-const message = view => view.body.children.find(child => child.className === 'body bh-message');
+const message = view => view.body.children.find(child => child.className === 'body bh-message md-content');
 const hint = view => view.body.children.find(child => child.className === 'browser-setting-note');
 
 export default async function (t_) {
   const commands = [], opened = [];
   const view = browserHandoffView({ id: 'card', sessionId: 's', browserHandoff: { reason: 'other', state: 'asked', message: '同意のチェックを入れて「アプリを作成」を押してください', dialog: false } },
-    { el, t, cmd: async (name, args) => { commands.push([name, args]); }, openScreen: id => opened.push(id) });
+    { el, t, request: async (name, args) => { commands.push([name, args]); }, openScreen: id => opened.push(id) });
   t_.ok('お願いの段階では本文を出す', plain(message(view)) === '同意のチェックを入れて「アプリを作成」を押してください', JSON.stringify(texts(view)));
 
   await view.buttons.at(-1).onclick();
@@ -39,53 +39,53 @@ export default async function (t_) {
 
   const permissionView = browserHandoffView({ sessionId: 's', browserHandoff: {
     reason: 'connect', state: 'setup', assist: 'enable-failed', enable: true, setupReason: 'screen-permission',
-  } }, { el, t, cmd: async () => {} });
+  } }, { el, t, request: async () => {} });
   t_.ok('macOS permission guidance is on the existing card', texts(permissionView).join('|').includes('chat.browserHandoff.connect.macScreenPermission'));
   const axPermissionView = browserHandoffView({ sessionId: 's', browserHandoff: {
     reason: 'connect', state: 'setup', assist: 'enable-failed', enable: true, setupReason: 'accessibility-permission',
-  } }, { el, t, cmd: async () => {} });
+  } }, { el, t, request: async () => {} });
   t_.ok('only the missing accessibility permission is named', texts(axPermissionView).join('|').includes('chat.browserHandoff.connect.macAccessibilityPermission') && !texts(axPermissionView).join('|').includes('macScreenPermission'));
   const dataPermissionView = browserHandoffView({ sessionId: 's', browserHandoff: {
     reason: 'connect', state: 'setup', assist: 'enable-failed', enable: true, setupReason: 'chrome-data-permission',
-  } }, { el, t, cmd: async () => {} });
+  } }, { el, t, request: async () => {} });
   const dataPermissionText = texts(dataPermissionView).join('|');
   t_.ok('Chrome data denial names only its Files and Folders permission on the existing card',
     dataPermissionText.includes('chat.browserHandoff.connect.macChromeDataPermission') && !/macScreenPermission|macAccessibilityPermission/.test(dataPermissionText));
 
 
   // 画面を開く口が無い呼び出し元でも、操作中の戻すボタンは出す（カードが入口の 1 つ）
-  const quiet = browserHandoffView({ id: 'card4', sessionId: 's', browserHandoff: { reason: 'login', state: 'operating', by: 'pc' } }, { el, t, cmd: async (name, args) => { commands.push([name, args]); } });
+  const quiet = browserHandoffView({ id: 'card4', sessionId: 's', browserHandoff: { reason: 'login', state: 'operating', by: 'pc' } }, { el, t, request: async (name, args) => { commands.push([name, args]); } });
   t_.ok('openScreen が無くても「AI に戻す」は出る', quiet.buttons.length === 1 && quiet.buttons[0].textContent === 'AI に戻す', JSON.stringify(quiet.buttons.map(b => b.textContent)));
 
   // 端末で操作している間も同じ
-  const device = browserHandoffView({ id: 'card2', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: 'ログインしてください' } }, { el, t, cmd: async () => {} });
+  const device = browserHandoffView({ id: 'card2', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: 'ログインしてください' } }, { el, t, request: async () => {} });
   device.update({ state: 'operating', by: 'device' });
   t_.ok('別の端末で操作している間も本文が消えない', plain(message(device)) === 'ログインしてください', JSON.stringify(texts(device)));
   t_.ok('別の端末でも「AI に戻す」を出す', device.buttons.length === 1 && device.buttons[0].textContent === 'AI に戻す', JSON.stringify(device.buttons.map(b => b.textContent)));
 
   // 子の会話のカード（targetSessionId）にはその会話へ戻す命令を送る
-  const child = browserHandoffView({ id: 'card5', sessionId: 'parent', targetSessionId: 'child', browserHandoff: { reason: 'login', state: 'operating', by: 'pc', targetSessionId: 'child' } }, { el, t, cmd: async (name, args) => { commands.push([name, args]); } });
+  const child = browserHandoffView({ id: 'card5', sessionId: 'parent', targetSessionId: 'child', browserHandoff: { reason: 'login', state: 'operating', by: 'pc', targetSessionId: 'child' } }, { el, t, request: async (name, args) => { commands.push([name, args]); } });
   await child.buttons.at(-1).onclick();
   t_.ok('子の会話のカードの「AI に戻す」は targetSessionId へ送る', commands.at(-1)[0] === 'chromeResume' && commands.at(-1)[1]?.sessionId === 'child', JSON.stringify(commands.at(-1)));
 
   // 本文の無い依頼（message 無し）は空の行を作らない（案内の行は出す）
-  const bare = browserHandoffView({ id: 'card3', sessionId: 's', browserHandoff: { reason: 'captcha', state: 'asked', message: null } }, { el, t, cmd: async () => {} });
+  const bare = browserHandoffView({ id: 'card3', sessionId: 's', browserHandoff: { reason: 'captcha', state: 'asked', message: null } }, { el, t, request: async () => {} });
   bare.update({ state: 'operating', by: 'pc' });
   t_.ok('本文が無い依頼は、操作中に空の行を足さない', !message(bare) && texts(bare).join('|') === 'あなたが操作中|終わったら「AI に戻す」を押してください', JSON.stringify(texts(bare)));
 
   // 頼んだ状態: 見出しと同じ太字の行は本文に出さず、依頼の文だけを出す。長い文も欠けず、会話の返答と同じ Markdown で描く（docs/design-system.md §4.5）
   const steps = ['ログインの手順は次のとおりです。', '', '1. example.com を開く', '2. **ユーザー名**を入れる', '3. 「ログイン」を押す', '', '- 終わったら戻す', '', '結びの段落。'].join('\n');
   const long = `${'あ'.repeat(600)}\n\n${steps}`;
-  const rich = browserHandoffView({ id: 'r', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: long } }, { el, t, cmd: async () => {} });
-  t_.ok('頼んだ状態は本文だけ（見出しと同じ太字の行 .bh-lead は出さない）', rich.body.children.length === 1 && rich.body.children[0].className === 'body bh-message', JSON.stringify(rich.body.children.map(c => c.className)));
+  const rich = browserHandoffView({ id: 'r', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: long } }, { el, t, request: async () => {} });
+  t_.ok('頼んだ状態は本文だけ（見出しと同じ太字の行 .bh-lead は出さない）', rich.body.children.length === 1 && rich.body.children[0] === message(rich), JSON.stringify(rich.body.children.map(c => c.className)));
   const html = message(rich).innerHTML;
   t_.ok('200 字・400 字を超える依頼も欠けずに出る', html.includes('あ'.repeat(600)) && html.includes('結びの段落。'));
   t_.ok('番号付きリスト・箇条書き・太字・段落が会話の返答と同じ描画（renderMarkdown）で出る', /<ol[ >]/.test(html) && (html.match(/<li/g) || []).length === 4 && /<ul[ >]/.test(html) && /<(strong|b)>ユーザー名<\/(strong|b)>/.test(html) && (html.match(/<p>/g) || []).length >= 3, html);
   t_.ok('畳みの部品は付けない', !/fold/.test(html));
-  const opLong = browserHandoffView({ id: 'r2', sessionId: 's', browserHandoff: { reason: 'login', state: 'operating', by: 'pc', message: steps } }, { el, t, cmd: async () => {} });
+  const opLong = browserHandoffView({ id: 'r2', sessionId: 's', browserHandoff: { reason: 'login', state: 'operating', by: 'pc', message: steps } }, { el, t, request: async () => {} });
   t_.ok('「あなたが操作中」の状態も同じ描画で、状態の行は残す', opLong.body.children[0].textContent === 'あなたが操作中' && /<ol[ >]/.test(message(opLong).innerHTML));
   // 危ない入力は無害のまま
-  const bad = browserHandoffView({ id: 'r3', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: '<script>alert(1)</script>\n\n[押す](javascript:alert(2)) と [ok](https://example.com/)' } }, { el, t, cmd: async () => {} });
+  const bad = browserHandoffView({ id: 'r3', sessionId: 's', browserHandoff: { reason: 'login', state: 'asked', message: '<script>alert(1)</script>\n\n[押す](javascript:alert(2)) と [ok](https://example.com/)' } }, { el, t, request: async () => {} });
   const badHtml = message(bad).innerHTML;
   t_.ok('<script> は字として出て実行されない・javascript: のリンクは作られない', !/<script/i.test(badHtml) && badHtml.includes('&lt;script&gt;') && !/href="javascript:/i.test(badHtml) && /href="https:\/\/example\.com\/"/.test(badHtml), badHtml);
 
@@ -100,7 +100,7 @@ export default async function (t_) {
   const tr = (key, params = {}) => (key === 'chat.browserHandoff.askedLead' ? ja.askedLead : key === 'chat.browserHandoff.reason.login' ? 'ログイン' : key === 'browser.agentFallback' ? FALLBACK : key)
     .replace(/\{\{(\w+)\}\}/g, (_, k) => params[k]);
   const asked = (names, id = 'fake-session', extra = {}) => browserHandoffView({ id: 'c', sessionId: 'parent', ...extra, browserHandoff: { reason: 'login', state: 'asked', message: null } },
-    { el, t: tr, cmd: async () => {}, agentName: names });
+    { el, t: tr, request: async () => {}, agentName: names });
   const looked = [];
   const fake = asked(sid => { looked.push(sid); return 'Fake'; });
   t_.ok('Claude 以外のエージェントでも、見出しがそのエージェントの表示名になる', fake.summary() === 'Fake からの依頼 · ログイン' && !fake.summary().includes('Claude'), fake.summary());
@@ -114,7 +114,7 @@ export default async function (t_) {
 
   // サーバーが依頼に載せた表示名（h.agent）が先。子の会話が一覧に無くても、親のエージェントの名前に化けない
   const carried = browserHandoffView({ id: 'c', sessionId: 'parent', targetSessionId: 'child', browserHandoff: { reason: 'login', state: 'asked', message: null, agent: 'Codex' } },
-    { el, t: tr, cmd: async () => {}, agentName: () => 'Claude' });
+    { el, t: tr, request: async () => {}, agentName: () => 'Claude' });
   t_.ok('依頼に載った表示名（h.agent）を先に使う', carried.summary() === 'Codex からの依頼 · ログイン', carried.summary());
 
   // 実物の chromeAgentName（web/client.mjs）を、一覧が子を含まない・エージェントの一覧が後から届く状態で通す

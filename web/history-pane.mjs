@@ -21,7 +21,7 @@ export function createHistoryPane(hooks) {
   const {
     thread, log,
     atBottom, placeRow, resetLiveTurn, spine, relayoutBranches, placeJunctions, paintDelegateStates, paintCompactions, syncEdit,
-    paintable, updateBranches, cmd, select, finalizing,
+    paintable, updateBranches, loadOlderHistory, select, finalizing,
     systemHistoryNode, stripActions, userMsg, aiMsg, thinkFromText, noteEndpointFailure, linkDelegateCard,
     activeBackendId, subagentToolsOf, isBoundaryTool,
     currentSession, isBusy, isLoadingSession, backendVocab, toolCardMap,
@@ -202,7 +202,8 @@ export function createHistoryPane(hooks) {
         if (it.anchorMi >= 0 && it.anchorMi < fromMi) continue;
         if (!showsAsCard(it, inlined)) continue;
         if (it.anchorMi < 0 && startAt && new Date(it.p.at ?? 0) < startAt) continue;
-        const wrapper = placeRow(renderPresent(paintable(it.p)), `p:${it.pi}`);
+        const present = paintable(it.p);
+        const wrapper = placeRow(historyBodies?.chromeActivity(present, true) ?? renderPresent(present), `p:${it.pi}`);
         wrapper.dataset.h = "1";
         if (it.p.by === "human") wrapper.dataset.humanAttachment = "true";
         added.push(wrapper);
@@ -357,7 +358,7 @@ export function createHistoryPane(hooks) {
    * user を渡すと人の発言をそれで描く（詳細の最初の発言の「依頼」）
    */
   function historyRow(m, { cont = false, refs = [], prev = null, readonly = false, linkCards = false, backend, account = '', sessionId = currentSession(), user = null, presents = [] } = {}) {
-    const system = systemHistoryNode(m);
+    const system = systemHistoryNode(m, !readonly && Boolean(historyBodies));
     if (system !== undefined) {
       const repeated = system?.matches('.m.sys.interrupted') && prev?.querySelector(':scope .m.sys.interrupted');
       const role = system?.classList.contains('user') ? 'user' : null;
@@ -372,7 +373,9 @@ export function createHistoryPane(hooks) {
       if (readonly && m.model) node.querySelector('.who > span:not(.row-be)').textContent = modelDisplayName(backendVocab(backend, account)?.models ?? {}, m.model);
       if (m.thinking) node.append(thinkFromText(m.thinking));
       const cards = (m.toolCalls ?? []).map((c) => {
-        const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at, startedAt: c.startedAt, endAt: c.endAt, lazyInput: lazyInputOf(c, sessionId) });
+        const projection = readonly ? null : historyBodies;
+        const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at, startedAt: c.startedAt, endAt: c.endAt,
+          lazyInput: lazyInputOf(c, sessionId), projectTerminal: projection?.terminal, projectInput: projection?.toolInput, deferred: true });
         if (c.result) {
           // endAt（正規化が tool_result の時刻を持つとき）を結果に乗せて渡す。畳んだ仮の発言は result.at（サーバーの時計）が既にある
           const res = c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result;
@@ -385,10 +388,8 @@ export function createHistoryPane(hooks) {
       if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null));
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
       if (m.text) {
-        const html = renderAssistantMarkdown(m.text, refs);
-        const mountBody = body => { body.innerHTML = html; };
-        if (historyBodies && !readonly) historyBodies.body(node, m.text, false, mountBody);
-        else { const body = el("div", "body"); body.dataset.raw = m.text; mountBody(body); node.append(body); }
+        if (historyBodies && !readonly) historyBodies.assistant(node, m.text, refs);
+        else { const body = el("div", "body"); body.dataset.raw = m.text; body.innerHTML = renderAssistantMarkdown(m.text, refs); node.append(body); }
       }
     }
     // 読むだけの筋は data-uuid を持たない（持つと ⋯ のメニューが分岐・編集を出す）。検索から開いたとき発言へ送る目印だけ別に付ける（revealMessage の inModal）
@@ -478,8 +479,8 @@ export function createHistoryPane(hooks) {
       showOlder('loading');
       let joined = null;
       try {
-        const data = await cmd('loadSession', { sessionId: id, lazy: true, lazyInput: true,
-          older: { ...request, count: WINDOW_MESSAGES, bytes: WINDOW_BYTES, check: anchorSig(prev.messages[0]), ...(reach ? { reach } : {}) } }, { bulk: true });
+        const data = await loadOlderHistory(id,
+          { ...request, count: WINDOW_MESSAGES, bytes: WINDOW_BYTES, check: anchorSig(prev.messages[0]), ...(reach ? { reach } : {}) });
         if (!same()) { if (currentSession() === id) hideOlder(); return false; }   // 会話が替わった・窓が替わった: 捨てる
         joined = joinOlder(prev, data, request);
       } catch {
