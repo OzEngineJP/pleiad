@@ -9,6 +9,7 @@ const source = path.join(root, 'web');
 const entries = {
   react: 'web/ui/entry.tsx',
   store: 'web/ui/data/ui-store.mjs',
+  query: 'web/ui/data/query-engine.mjs',
 };
 
 export default defineConfig(({ mode }) => {

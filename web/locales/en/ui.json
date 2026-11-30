@@ -2922,6 +2922,7 @@
       "gathered_other": "Grouped \"{{title}}\" ({{count}} branches, status set to {{status}})"
     },
     "titleFailed": "Couldn't change the title: {{error}}",
+    "titleUnknown": "Couldn't confirm whether the title was saved.",
     "parentChat": "Parent conversation",
     "titleSuggestFailed": "Couldn't suggest a title: {{error}}",
     "more": "Actions for this conversation",

@@ -24,7 +24,7 @@ import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
-const FUNCTIONS = ['startNew', 'select', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
+const FUNCTIONS = ['startNew', 'select', 'canEditDraft', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
   'syncRunState', 'syncStopAndResume', 'captureSendSettings', 'submit', 'clearSentDraft', 'uploadsHere', 'adoptUploads', 'uploadBlockReason', 'attachFiles', 'adoptAttachment', 'saveDraftSoon', 'flushDraft',
   'reserveSettings', 'writeMode', 'settleNext', 'applyCwd', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree', 'chooseModel'];
 
@@ -94,7 +94,7 @@ export default async function (t) {
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
-    state, $, cmd, refresh, performance, uiStore: createUiStore(), historyWaitId: 0, historyWaitMounted: true, openingDraft: null,
+    state, $, cmd, refresh, performance, uiStore: createUiStore(), historyWaitId: 0, openingDraft: null,
     draftRevision: 'initial', provisionalByMessage: new Map(), provisionalPresent: item => item,
     composerSelection: () => {
       const session = state.sessions.find(s => s.id === state.current);
@@ -109,7 +109,7 @@ export default async function (t) {
     inflightNext: new Map(), settledNext: new Map(), refreshVersion: 0,
     settingsWrites: new Map(), modeWrites: new Map(),
     refreshWorktree: async () => {}, activeBackendId: () => 'fake',
-    vocabRequests: { cache: new Map() }, vocabCwd: () => '', vocabCache: () => '',
+    vocabRequests: createSessionStore({ cmd }).vocab, vocabCwd: () => '', vocabCache: () => '["fake","",""]',
     // 選んだ直後に始めるエフォート・モデル一覧の取得（web/composer-vocab.mjs。tests/unit/composer-vocab.mjs が見る）。このテストは設定の流れだけ
     adoptEfforts: async () => true, warmAgentChoices: noop,
     DRAFT_STORE: 'drafts', draftWrites: new Map(), draftKey: () => state.current ?? '',

@@ -1,6 +1,7 @@
 // 入力欄のモデル・エフォートの一覧が「いま選んでいるもの」の一覧かを決める（DOM を触らない。tests/unit/composer-vocab.mjs から直接呼ぶ）。
 // エージェント・アカウントを切り替えた直後は、前のエージェントの一覧を出さない。同じ取得の鍵なら、取得中も取得済みも 1 本に相乗りする。
-import { createAccountRequestCache } from './agent-accounts.mjs';
+import { isCancelledError } from '@tanstack/query-core';
+import { createCandidateQueries } from './candidate-queries.mjs';
 
 /** モデルの一覧の問い合わせ（接続先を選んでいるときはアカウントを送らない）。
  *  作業場所を付ける —— Claude はその場所のプロジェクト設定が一覧を変える（場所が違うと別の版しか出ないことがある） */
@@ -30,16 +31,17 @@ export const effortsKeyOf = (selection) => JSON.stringify(effortRequest(selectio
  * （失敗は覚えない）。ログイン・アカウント・接続先・モデルの一覧が変わったら invalidate() で捨てる。
  * invalidate のたびに generation が進む（表示側が「捨てられた後の取得か」を見分ける）
  */
-export function createEffortsLoader({ cmd }) {
-  const requests = createAccountRequestCache({ read: (key) => cmd('efforts', JSON.parse(key)) });
+export function createEffortsLoader({ cmd: request, candidates = createCandidateQueries() }) {
+  const requests = candidates('efforts', key => request('efforts', JSON.parse(key)));
   let generation = 0;
   return {
     get generation() { return generation; },
-    load: (selection) => requests.get(effortsKeyOf(selection)),
+    load: (selection) => requests.get(effortsKeyOf(selection)).catch(error => {
+      if (!isCancelledError(error)) throw error;
+    }),
     invalidate(matches) {
       generation += 1;
-      if (!matches) requests.invalidate();
-      else for (const key of requests.keys()) if (matches(JSON.parse(key))) requests.invalidate(key);
+      requests.invalidate(matches && (key => matches(JSON.parse(key))));
     },
   };
 }

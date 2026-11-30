@@ -238,7 +238,7 @@ export default async function test(t) {
         justCreated: () => false, activeBackendId: () => 'codex',
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),
         $: id => { if (!nodes.has(id)) { const node = new Node('div'); node.id = id; } return $(id); },
-        t: tr, syncRemoteOriginLine() {}, rememberTitle() {}, syncTitleControls() {}, controls: { paint() {} },
+        t: tr, setRemoteOrigin() {}, rememberTitle() {}, syncTitleControls() {}, controls: { paint() {} },
         headerUsage: { show: info => headers.push(info) }, refreshGit: async () => {}, refreshWorktree: async () => {},
         paintSettingsNotice() {}, syncResume() {}, paintContextStrip() {}, renderSessions() {}, selectedMode: () => 'default',
         loadVocab: async (backend, account) => { vocabReads.push({ backend, account }); return { modes: { default: {} }, models: { '': {} } }; },
@@ -259,7 +259,9 @@ export default async function test(t) {
       check('real client synchronization uses the same effective account for header/models/efforts, discards stale account-list continuation');
 
       const modelReads = [];
+      const { QueryClient } = await import('@tanstack/query-core');
       const store = createSessionStore({
+        queryClient: new QueryClient(),
         cmd: async (operation, args) => {
           if (operation === 'modes') return { ask: {} };
           assert.equal(operation, 'models'); const response = deferred(); modelReads.push({ args, ...response }); return response.promise;
@@ -274,10 +276,21 @@ export default async function test(t) {
       const newer = store.refreshVocab('codex', 'A'); await tick();
       const sameRefresh = store.refreshVocab('codex', 'A'); await tick();
       assert.equal(modelReads.length, 2);
+      assert.deepEqual(store.vocab.peek(key), { modes: { ask: {} }, models: { initial: {} } });
+      assert.deepEqual(store.vocab.find('codex', 'missing', false), store.vocab.peek(key));
+      assert.equal(store.vocab.find('codex', 'missing', true), null);
       modelReads[1].resolve({ latest: {} }); await tick();
       assert.deepEqual(Object.keys((await newer).models), ['latest']);
       assert.deepEqual(Object.keys((await sameRefresh).models), ['latest']);
-      assert.deepEqual([...store.vocab.cache.values()].map(v => Object.keys(v.models)), [['latest']]);
+      store.invalidateVocab('claude');
+      assert.deepEqual(Object.keys((await store.vocab.get(key)).models), ['latest']);
+      assert.equal(modelReads.length, 2);
+      const empty = store.refreshVocab('codex', 'A'); await tick();
+      modelReads[2].resolve({});
+      assert.deepEqual((await empty).models, { latest: {} });
+      const rejected = store.refreshVocab('codex', 'A'); await tick();
+      modelReads[3].reject(new Error('model list is unavailable'));
+      assert.deepEqual((await rejected).models, { latest: {} });
       assert.ok(modelReads.every(r => r.args.account === 'A'));
       check('model revalidation is scoped to the selected account and joins concurrent model requests');
     }
@@ -293,6 +306,39 @@ export default async function test(t) {
       await Promise.all([store.worktree(first), store.worktree(second)]);
       assert.deepEqual(asks.map(({ args }) => args), [first, second, first]);
       check('worktree checks share in-flight and completed replies and invalidate only the affected directory');
+    }
+    {
+      const asks = [];
+      const { QueryClient } = await import('@tanstack/query-core');
+      const queryClient = new QueryClient();
+      const store = createSessionStore({ queryClient, cmd: (command, args) => new Promise(resolve => asks.push({ command, args, resolve })) });
+      const args = { sessionId: 'session' };
+      const first = store.gitStatus(args, { cwd: 'D:/first' });
+      const same = store.gitStatus(args, { cwd: 'D:/first' });
+      const changed = store.gitStatus(args, { cwd: 'D:/second' });
+      assert.deepEqual(asks.map(ask => ask.args), [{ ...args, fresh: false }, { ...args, fresh: false }]);
+      asks[0].resolve({ git: { branch: 'one' } });
+      asks[1].resolve({ git: { branch: 'two' } });
+      assert.deepEqual((await Promise.all([first, same, changed])).map(row => row.git.branch), ['one', 'one', 'two']);
+      const fresh = store.gitStatus(args, { cwd: 'D:/first', fresh: true });
+      const sameFresh = store.gitStatus(args, { cwd: 'D:/first', fresh: true });
+      assert.equal(asks.length, 3);
+      assert.deepEqual(asks[2].args, { ...args, fresh: true });
+      asks[2].resolve({ git: { branch: 'updated' } });
+      await Promise.all([fresh, sameFresh]);
+      const directory = { path: 'D:/first', dirs: [] };
+      const browse = store.listFolders(directory.path);
+      const verify = store.listFolders(directory.path);
+      assert.equal(asks.length, 4);
+      assert.deepEqual(asks[3].args, { path: directory.path });
+      asks[3].resolve(directory);
+      assert.deepEqual(await Promise.all([browse, verify]), [directory, directory]);
+      const next = store.listFolders(directory.path);
+      assert.equal(asks.length, 5);
+      asks[4].resolve({ ...directory, dirs: ['changed'] });
+      assert.deepEqual((await next).dirs, ['changed']);
+      queryClient.clear();
+      check('git status shares by working directory and freshness, and folder reads only share pending replies');
     }
     {
       const asks = [];

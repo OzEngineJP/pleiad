@@ -51,7 +51,7 @@ const usable = (node) => !node.parentElement?.closest('button,summary,.code-copy
  *   thread は要素か、いまの要素を返す関数（作業のダイアログは更新のたびに筋を作り直すので関数）。
  *   host はシートを付ける先、inertNodes はシートが開いている間に操作を止める面、keyScope はシートの Esc・Tab を受ける先
  */
-export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, host = null, inertNodes = null, keyScope = null }) {
+export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, host = null, inertNodes = null, keyScope = null, presentEntry = null }) {
   const threadOf = typeof threadSource === 'function' ? threadSource : () => threadSource;
   const sheetHost = () => host ?? document.body;
   const surfaces = () => (inertNodes ? inertNodes() : [document.querySelector('body > main'), document.getElementById('sidebar')]);
@@ -366,7 +366,8 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     opener = source ?? (narrow.matches || !button ? document.activeElement : button);
     if (opened) { input.focus(); input.select(); return; }
     opened = true;
-    button?.setAttribute('aria-expanded', 'true');
+    if (presentEntry) presentEntry({ expanded: true });
+    else button?.setAttribute('aria-expanded', 'true');
     if (narrow.matches) openSheet(); else {
       preview.openPanel({ key: KEY, title: t('nav.toc.title'), body: root, label: t('nav.toc.title'), element: button, width: PANEL_WIDTH, onClose: cleanup });
     }
@@ -386,7 +387,8 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     opened = false;
     carried = false;
     clearMarks();
-    button?.setAttribute('aria-expanded', 'false');
+    if (presentEntry) presentEntry({ expanded: false });
+    else button?.setAttribute('aria-expanded', 'false');
   }
   const isOpen = () => opened;
 
@@ -478,7 +480,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
     event.preventDefault();
     if (event.key === 'ArrowUp' && i === 0) input.focus(); else rows[Math.max(0, Math.min(rows.length - 1, i + (event.key === 'ArrowDown' ? 1 : -1)))].focus();
   });
-  button?.addEventListener('click', () => { if (opened) close(); else open(button); });
+  if (!presentEntry) button?.addEventListener('click', () => { if (opened) close(); else open(button); });
 
   // 会話が変わった（発言の増減・ターンの終わり）とき、開いていれば一覧を取り直す。閉じていれば次に開くときに作る
   let refreshTimer = 0;
@@ -515,7 +517,8 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   nav.onUpdate(() => {
     // 発言（自分の依頼）の無い筋（依頼文が分からない読むだけの子）でも、返答があれば探せる。nav が hasContent を持てばそれで決める
     const has = nav.hasContent ? nav.hasContent() : nav.turns().length > 0;
-    if (button && button.hidden === has) button.hidden = !has;
+    if (presentEntry) presentEntry({ hidden: !has });
+    else if (button && button.hidden === has) button.hidden = !has;
     if (opened) paintCurrent();
   });
 

@@ -188,20 +188,18 @@ async function body(t) {
   }
 
   // ---- 頭の行の並び
-  const html = fs.readFileSync(new URL('../../web/index.html', import.meta.url), 'utf8');
-  const start = html.indexOf('<header class="top">');
-  const header = html.slice(start, html.indexOf('</header>', start));
+  const header = fs.readFileSync(new URL('../../web/ui/history/ConversationHeader.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(header, /id="(contextEntry|gitEntry)"/, 'プラグイン・git の入口は頭の行に置かない（＋の新しいタブから行く）');
   const order = ['id="todoEntry"', 'id="tocEntry"', 'id="browserEntry"'].map((id) => header.indexOf(id));
   assert(order[0] > 0 && order[0] < order[1] && order[1] < order[2], 'ToDo・目次・右の欄のボタンの順（ADR 0342）');
-  for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.match(header, new RegExp(`class="btn btn-icon" id="${id}"`), `${id} は 30px のアイコンボタン`);
-  assert.match(header, /id="tocEntry" hidden aria-controls="filePreview" aria-expanded="false" aria-keyshortcuts="Control\+F"/, '目次は発言がある会話でだけ出し、開閉の ARIA と Ctrl+F を持つ');
+  for (const id of ['todoEntry', 'tocEntry', 'browserEntry']) assert.match(header, new RegExp(`id="${id}"[^>]*className=.*'?(?:btn btn-icon)`), `${id} は 30px のアイコンボタン`);
+  assert.match(header, /id="tocEntry"[^>]*hidden=\{toc\.hidden\} aria-controls="filePreview"\s+aria-expanded=\{toc\.expanded\} aria-keyshortcuts="Control\+F"/, '目次は発言がある会話でだけ出し、開閉の ARIA と Ctrl+F を持つ');
   const client = fs.readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
   assert.match(client, /createConversationToc\(\{[^}]*button: \$\('tocEntry'\)/, '目次のボタンを目次につなぐ');
   assert.match(client, /headerBefore: \$\('todoEntry'\)/, '通話のボタンは ToDo の前（通話・ToDo・目次・右の欄の順）');
-  assert.match(header, /id="browserEntry" hidden/, 'ブラウザーは使える画面でだけ出す（既定は隠す）');
+  assert.match(header, /id="browserEntry"[^>]*hidden=\{browser\.hidden\}/, 'ブラウザーは使える画面でだけ出す');
   assert.doesNotMatch(header, /id="chromeEntry"/, '頭の行のブラウザー入口は地球の一つ');
-  assert.match(header, /id="browserEntry"[^>]*aria-controls="filePreview" aria-expanded="false"/, '開閉の ARIA を揃える');
+  assert.match(header, /id="browserEntry"[^>]*aria-controls="filePreview"\s+aria-expanded=\{browser\.expanded\}/, '開閉の ARIA を揃える');
   const css = fs.readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.entry-dot\{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;color:var\(--ink-strong\);background:currentColor;box-shadow:0 0 0 2px var\(--surface-paper\)/);
   assert.doesNotMatch(css, /\.ctxlink\.ply/, 'Pleiad が管理しているときの青い字はやめた');

@@ -37,18 +37,19 @@ export const browserEntryMark = ({ requested = false, paused = false, working = 
 export function setupBrowserEntry({ button, chrome = () => null, windows = null, getSessionId = () => null,
   getAgentName = () => '', getChromeState = () => 'idle', waiting = () => false, chromeAvailable = () => false, pagesOnly = () => false,
   humanHeld = () => false, mac = isMac(), blocked = () => false, announce = () => {},
-  mobile = () => false, tabs = () => [], openEntry = null, panelClose = () => null }) {
+  mobile = () => false, tabs = () => [], openEntry = null, panelClose = () => null, present = null }) {
   if (!button) return null;
   // 開いている間は、このボタンをタブの列の右端の ✖ へ受け渡す（web/panel-handoff.mjs）
   const handoff = createPanelHandoff({ entry: button, target: panelClose, onPress: () => toggle() });
   let mark = null, markVisual = '';
-  button.setAttribute('aria-keyshortcuts', mac ? 'Meta+Shift+B' : 'Control+Shift+B');
+  const shortcut = mac ? 'Meta+Shift+B' : 'Control+Shift+B';
+  if (!present) button.setAttribute('aria-keyshortcuts', shortcut);
   const activeId = () => getSessionId() ?? null;
   const open = () => chrome()?.isOpen() === true;
   // スマホのタブの数の四角。中身は数・100 以上は ∞・0 は「0」（0 でも隠さない。ファイル・フォルダー・git の入口でもある）
-  const tabn = tabCountBadge('entry-tabn'); tabn.setAttribute('aria-hidden', 'true');
-  const tabnValue = tabn.querySelector('.tabn-value');
-  button.append(tabn);
+  const tabn = present ? null : tabCountBadge('entry-tabn');
+  const tabnValue = tabn?.querySelector('.tabn-value');
+  if (tabn) { tabn.setAttribute('aria-hidden', 'true'); button.append(tabn); }
 
   /** いまの会話の角の印（requested / paused / working / ''）。Chrome のタブの印も同じものを読む */
   function currentMark() {
@@ -71,27 +72,37 @@ export function setupBrowserEntry({ button, chrome = () => null, windows = null,
 
   function paint() {
     const id = activeId();
-    button.hidden = !id;
-    if (button.hidden) return;
-    const state = currentMark();
-    if (!button.dataset.unifiedIcon) {
-      const icon = browserIcon('panel'); icon.classList.add('i'); button.querySelector('svg.i')?.replaceWith(icon); button.dataset.unifiedIcon = 'true';
+    if (!present) button.hidden = !id;
+    if (!id) {
+      present?.({ hidden: true });
+      return;
     }
+    const state = currentMark();
     announceChange(id, state);
     const onPhone = mobile();
     const count = onPhone ? tabs(id)?.length ?? 0 : 0;
+    const expanded = open();
+    const label = onPhone ? t('tabs:strip.open', { count })
+      : expanded ? t('tabs:address.closePanel') : pagesOnly() ? t('tabs:address.openPagePanel') : t('tabs:address.openPanel');
+    const title = onPhone ? label : `${label}（${browserShortcutLabel(mac)}）`;
+    const visual = state === 'requested' ? 'paused' : state;
+    if (present) {
+      present({ hidden: false, label, title, expanded, count, mark: visual, shortcut });
+      if (!handoff.moving) handoff.settle(expanded);
+      return;
+    }
+    if (!button.dataset.unifiedIcon) {
+      const icon = browserIcon('panel'); icon.classList.add('i'); button.querySelector('svg.i')?.replaceWith(icon); button.dataset.unifiedIcon = 'true';
+    }
     // 2 桁は字を詰める。100 以上は ∞（読み上げの名には実数を入れる。モック 02・04）
     tabnValue.textContent = count > 99 ? '∞' : String(count);
     tabn.classList.toggle('two', count >= 10 && count <= 99);
     tabn.classList.toggle('sym', count > 99);
     // Chrome が無い会話では Pleiad のページだけを出すので「ブラウザー」と呼ばない（ADR 0294 の 4 の 2）
-    const label = onPhone ? t('tabs:strip.open', { count })
-      : open() ? t('tabs:address.closePanel') : pagesOnly() ? t('tabs:address.openPagePanel') : t('tabs:address.openPanel');
-    button.title = onPhone ? label : `${label}（${browserShortcutLabel(mac)}）`;
+    button.title = title;
     button.setAttribute('aria-label', label);
-    button.setAttribute('aria-expanded', String(open()));
+    button.setAttribute('aria-expanded', String(expanded));
     // 「依頼待ち」も人に返す状態なので、人の操作と同じ II の丸に寄せる（色の点は使わない。承認済み 2026-11-08）
-    const visual = state === 'requested' ? 'paused' : state;
     // 印の要素は、印が変わったときだけ替える（描くたびに付け直すと、弧が始めから回り直す）
     if (visual !== markVisual) {
       mark?.remove(); mark = null; markVisual = visual;
@@ -119,9 +130,9 @@ export function setupBrowserEntry({ button, chrome = () => null, windows = null,
     paint();
   }
 
-  button.addEventListener('click', () => toggle());
+  if (!present) button.addEventListener('click', () => toggle());
   document.addEventListener('keydown', (event) => {
-    if (!isBrowserShortcut(event, mac) || button.hidden || blocked()) return;
+    if (!isBrowserShortcut(event, mac) || !activeId() || blocked()) return;
     event.preventDefault();
     toggle();
   });

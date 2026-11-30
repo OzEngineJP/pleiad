@@ -806,12 +806,12 @@ export function createBotPage(host) {
       const v = value.trim();
       if (!v) return;
       msg.textContent = '';
-      try { const r = await host.cmd('listDirs', { path: v }); await done(r.path || v); }
+      try { const r = await host.listFolders(v); await done(r.path || v); }
       catch (e) { msg.textContent = e.code === 'ENOENT' ? t('composer.cwd.notFound') : message(e); input.setAttribute('aria-invalid', 'true'); }
     };
     input.addEventListener('keydown', (e) => { if (isComposingKey(e) || e.key !== 'Enter') return; e.preventDefault(); check(input.value); });
     input.addEventListener('input', () => { input.removeAttribute('aria-invalid'); msg.textContent = ''; });
-    const browse = folderBrowser({ cmd: (c, a) => host.cmd(c, a), box, err: msg, onChoose: (p) => done(p), closed: () => addPop.hidden });
+    const browse = folderBrowser({ listFolders: host.listFolders, box, err: msg, onChoose: (p) => done(p), closed: () => addPop.hidden });
     const pick = el('button', 'caction');
     pick.type = 'button';
     pick.append(glyph(FOLDER_ADD), el('span', null, t('composer.cwd.choose')));

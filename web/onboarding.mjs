@@ -12,7 +12,7 @@ import { settingsPages as pages } from './frame-settings.mjs';
  * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/desktop-onboarding.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ
  */
-export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, onClose, onView }) {
+export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView }) {
   const $ = id => document.getElementById(id);
   const welcome = $('onboardingDialog');
   let status = null, selected = '', checked = false, locked = false;
@@ -243,7 +243,7 @@ export function setupOnboarding({ cmd, refreshAuth, getAuth, kit, capabilities, 
     paintCwd();
     $('onboardingCwdChoose').focus();
   };
-  const browse = folderBrowser?.({ cmd, box: browseBox, err: cwdError, onChoose: useCwd, closed: () => !welcome.open });
+  const browse = folderBrowser?.({ listFolders, box: browseBox, err: cwdError, onChoose: useCwd, closed: () => !welcome.open });
   $('onboardingCwdChoose').onclick = async () => {
     cwdError.textContent = '';
     // デスクトップ版は OS のダイアログ。ブラウザー版（リモートの窓も）は簡易ブラウザーを案内の中に開く。開いていれば閉じる

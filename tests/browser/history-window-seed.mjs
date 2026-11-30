@@ -50,11 +50,18 @@ const otherInfo = { ...info, sessionId: other, title: 'Other conversation' };
 const child = 'session-open-child';
 const childInfo = { ...info, sessionId: child, title: 'Delegated conversation' };
 fs.writeFileSync(path.join(dir, "conversations", `${ID}.json`), JSON.stringify({ messages }));
-fs.writeFileSync(path.join(dir, "conversations", `${other}.json`), JSON.stringify({ messages: [{ ...messages[0], text: 'Other conversation message' }] }));
+const otherMarkdown = [
+  '| Status |', '| --- |', '| Ready |', '',
+  '```mermaid', 'flowchart TD', '  A[Draft] --> B[Ready]', '```',
+].join('\n');
+fs.writeFileSync(path.join(dir, "conversations", `${other}.json`), JSON.stringify({ messages: [
+  { ...messages[0], text: 'Other conversation message' },
+  { ...messages[1], text: otherMarkdown, toolCalls: undefined },
+] }));
 fs.writeFileSync(path.join(dir, "conversations", `${child}.json`), JSON.stringify({ messages: [{ ...messages[0], text: 'Delegated conversation message' }] }));
 fs.writeFileSync(path.join(dir, "conversations.json"), JSON.stringify({
   [ID]: { segments: [{ backend: "claude", nativeId: `n-${ID}` }], info, backend: "fake", nativeId: `n-${ID}`, base: messages.length },
-  [other]: { segments: [{ backend: "fake", nativeId: `n-${other}` }], info: otherInfo, backend: "fake", nativeId: `n-${other}`, base: 1 },
+  [other]: { segments: [{ backend: "fake", nativeId: `n-${other}` }], info: otherInfo, backend: "fake", nativeId: `n-${other}`, base: 2 },
   [child]: { segments: [{ backend: 'fake', nativeId: `n-${child}` }], info: childInfo, backend: 'fake', nativeId: `n-${child}`, base: 1 },
 }));
 fs.writeFileSync(path.join(dir, "sessions.json"), JSON.stringify({

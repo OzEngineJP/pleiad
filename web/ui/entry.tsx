@@ -1,5 +1,6 @@
+import { createPortal, flushSync } from 'react-dom';
+import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
-import { flushSync } from 'react-dom';
 import { useReducer, useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
@@ -10,10 +11,21 @@ import { frameId } from '../frame-routes.mjs';
 import { createWorkspaceHttpTransport } from './data/workspace-http';
 import { createPagesArea, createWorkspaceClient } from './workspace-pages';
 import { DatabaseBlock, DatabasePage, DatabaseLinkPicker } from './workspace-pages/database';
+import { createHistoryBodies } from './history/HistoryBodies';
+import { BranchTips, type BranchTip } from './history/BranchTips';
+import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 
-export function mountHistoryWait(element: HTMLElement, store: ReturnType<typeof createUiStore>, translations: Translations) {
-  const root = createRoot(element);
-  root.render(<HistoryWait store={store} translations={translations} />);
+export { createConversationTitleSaves } from './data/conversation-title.mjs';
+
+export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
+  store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,
+  actions: TitleActions & HeaderActions) {
+  const root = createRoot(title);
+  flushSync(() => root.render(<>
+    <ConversationTitle store={store} translations={translations} actions={actions} />
+    {createPortal(<HistoryWait store={store} translations={translations} />, wait)}
+    <ConversationHeader store={store} header={header} subtitle={subtitle} actions={actions} translations={translations} />
+  </>));
   return () => root.unmount();
 }
 
@@ -60,4 +72,15 @@ export function registerAppSetting(entry: SettingsEntry) {
 export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
   const client = createWorkspaceClient(store, createWorkspaceHttpTransport());
   return registerAppArea(createPagesArea({ client, translate, DatabaseBlock, DatabasePage, DatabaseLinkPicker }));
+}
+
+export function createThreadPresentation(thread: HTMLElement) {
+  const bodies = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+  return {
+    ...bodies,
+    tips(target: HTMLElement, tips: BranchTip[], selected: string, pick: (id: string) => void,
+      navigate: (event: KeyboardEvent, id: string) => void) {
+      bodies.project(target, <BranchTips tips={tips} selected={selected} pick={pick} navigate={navigate} />);
+    },
+  };
 }

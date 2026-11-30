@@ -153,12 +153,17 @@ export function paintUserBody(body, text, presents = [], { markdown = true } = {
   const r = userBodyHtml(text, presents, { markdown });
   body.classList.remove('fold', 'expanded', 'fold-fit');
   delete body.fold;
-  body.innerHTML = r.html;
-  if (r.folded) mountFold(body, body.querySelector(':scope > .fold-rest'));
-  hydrateFrames(body);
+  mountUserBody(body, r);
   body.dataset.raw = String(text ?? '');
   body.classList.toggle('md-user', markdown);
   return r;
+}
+
+/** @param {HTMLElement} body @param {{html: string, folded: boolean}} content */
+export function mountUserBody(body, { html, folded }) {
+  body.innerHTML = html;
+  if (folded) mountFold(body, body.querySelector(':scope > .fold-rest'));
+  hydrateFrames(body);
 }
 
 /** 一覧の面の 1 行にする */

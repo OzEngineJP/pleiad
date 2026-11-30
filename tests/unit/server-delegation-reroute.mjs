@@ -43,7 +43,7 @@ export default async function (t) {
   // 子の完了通知が依頼元の会話で走っている間は、その会話で次のターンを始められない。空くまで待って頼み直す
   const turnOn = async (sessionId, text) => {
     for (let i = 0; ; i++) {
-      try { return sessionId ? await c.runTurn({ sessionId, prompt: text }) : await c.runTurn({ backend: 'fake', cwd: ROOT, prompt: text }); }
+      try { return sessionId ? await c.runTurn({ sessionId, prompt: text }) : await c.runTurn({ backend: 'fake', cwd: repo, prompt: text }); }
       catch (e) { if (i > 200 || !/切り替え中|実行中|running/.test(e.message)) throw e; await sleep(50); }
     }
   };
@@ -79,7 +79,7 @@ export default async function (t) {
       if (state.candidates.find(x => x.candidate === 'antigravity:gemini-3.8-flash-high')?.usable) break;
       await sleep(100);
     }
-    const sid = (await c.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId;
+    const sid = (await c.cmd('newSession', { backend: 'fake', cwd: repo })).sessionId;
 
     // ---- 返事の前に上限で断られた子は、同じ会話を次の候補で続ける
     await setTiers(['antigravity:gemini-3.8-flash-high', 'fake:fast']);

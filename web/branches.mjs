@@ -126,6 +126,20 @@ export function createBranches({ cmd, lineageOf = sessionId => cmd('lineage', { 
     cache.delete(id);
   }
 
+  /** Seed the immediate parent and child from the successful fork and the displayed window. */
+  function recordFork(source, child, messages, { base, cut, parent }) {
+    revision++;
+    if (!family?.rows.has(source)) family = { rootId: source, rows: new Map() };
+    const rows = family.rows;
+    const previous = rows.get(source);
+    const prefix = previous?.messages.slice(0, base) ?? [];
+    // Keep window positions consistent with the absolute cut until the outlines arrive.
+    const sourceMessages = [...prefix, ...Array(Math.max(0, base - prefix.length)).fill(null), ...messages];
+    rows.set(source, { ...previous, id: source, messages: sourceMessages });
+    rows.set(child, { id: child, parent: { sessionId: source, ...parent }, k: cut,
+      messages: sourceMessages.slice(0, cut + 1), createdAt: new Date().toISOString() });
+  }
+
   const has = (id) => Boolean(family?.rows.has(id));
 
   /** 根から順に、親の直後に子（作られた順）を並べる */
@@ -175,7 +189,7 @@ export function createBranches({ cmd, lineageOf = sessionId => cmd('lineage', { 
     return entries.map((e) => {
       if (count.get(e.name) < 2 || !family?.rows.has(e.id)) return e;
       const messages = (e.id === current?.id && current.messages ? current.messages : family.rows.get(e.id).messages) ?? [];
-      const prompt = messages.slice(Math.max(0, messages.length - e.n)).find((m) => m.role === "user" && promptExcerpt(m));
+      const prompt = messages.slice(Math.max(0, messages.length - e.n)).find((m) => m?.role === "user" && promptExcerpt(m));
       return { ...e, label: ordinalName(e.id), excerpt: prompt ? promptExcerpt(prompt) : null };
     });
   }
@@ -230,6 +244,6 @@ export function createBranches({ cmd, lineageOf = sessionId => cmd('lineage', { 
     return out;
   }
 
-  return { load, reset, update, has, nameOf, distinguish, junctions, boundary,
+  return { load, reset, update, recordFork, has, nameOf, distinguish, junctions, boundary,
     get family() { return family; } };
 }

@@ -10,35 +10,70 @@ function stats(numbers) {
   };
 }
 
+const p95 = numbers => [...numbers].sort((a, b) => a - b)[Math.ceil(numbers.length * 0.95) - 1];
+const trialMax = sample => Math.max(0, ...sample.tasks.filter(task => task.duration >= 50).map(task => task.duration));
+const trialStops = sample => sample.tasks.filter(task => task.duration >= 100).length;
+const sum = numbers => numbers.reduce((total, value) => total + value, 0);
+
 export function summarize(samples) {
   const summary = {};
   for (const operation of new Set(samples.map(sample => sample.operation))) {
     const rows = samples.filter(sample => sample.operation === operation);
     const tasks = rows.flatMap(sample => sample.tasks);
+    const stops = sum(rows.map(trialStops));
     summary[operation] = {
       times: Object.fromEntries(Object.keys(rows[0].times).map(key => [key, stats(rows.map(row => row.times[key]))])),
       longTasks: tasks.length,
-      stops: tasks.filter(task => task.duration >= 100).length,
-      longestTask: Math.max(0, ...tasks.map(task => task.duration)),
+      stops,
+      longestTask: Math.max(...rows.map(trialMax)),
+      trialMaxTaskP95: p95(rows.map(trialMax)),
+      averageStops: stops / rows.length,
       fullLists: rows.reduce((count, sample) => count + sample.fullLists, 0),
     };
   }
   return summary;
 }
 
-export function compareResults(baselines, previous, candidates) {
+function pairedNoise(baselines, calibration, operation, metric, aggregate) {
+  const trialValues = run => run.raw.filter(sample => sample.operation === operation).map(metric);
+  const left = baselines.map(trialValues);
+  const right = calibration.map(trialValues);
+  const center = aggregate(right.flat()) - aggregate(left.flat());
+  const deviations = [];
+  // Enumerate the paired block bootstrap. Six blocks have only 6^6 draws.
+  // Center the differences so a systematic shift does not become its own allowance.
+  function draw(indices) {
+    if (indices.length === left.length) {
+      const estimate = blocks => aggregate(indices.flatMap(index => blocks[index]));
+      deviations.push(Math.abs(estimate(right) - estimate(left) - center));
+      return;
+    }
+    for (let index = 0; index < left.length; index++) draw([...indices, index]);
+  }
+  draw([]);
+  return p95(deviations);
+}
+
+export function compareResults(baselines, previous, candidates, calibration, calibrationBaseline = baselines) {
   const [first] = baselines;
   const middle = baselines.length / 2;
   assert(Number.isInteger(middle) && middle > 0, 'expected two equal baseline groups');
   assert.equal(candidates.length, baselines.length, 'different baseline and candidate block counts');
   if (previous.length) assert.equal(previous.length, baselines.length, 'different previous version block count');
-  for (const result of [...baselines.slice(1), ...previous, ...candidates]) {
+  assert.equal(calibration.length, baselines.length, 'different calibration block count');
+  assert.equal(calibrationBaseline.length, baselines.length, 'different calibration baseline block count');
+  for (const result of [...baselines.slice(1), ...previous, ...candidates, ...calibrationBaseline, ...calibration]) {
     for (const key of ['node', 'platform', 'chromium', 'viewport', 'iterations', 'listSize', 'historyDelay', 'script', 'fixture']) {
       assert.deepEqual(result[key], first[key], `different measurement condition: ${key}`);
     }
     assert.deepEqual(Object.keys(result.summary), Object.keys(first.summary), 'different measured operations');
   }
+  for (const run of [...calibrationBaseline, ...calibration]) {
+    assert.equal(run.commit, first.commit, 'calibration must use the baseline commit');
+    assert.deepEqual(run.sizes, first.sizes, 'calibration assets differ');
+  }
   const reference = previous.length ? previous : baselines;
+  const iterationsPerVersion = first.iterations * baselines.length;
   const pooled = runs => summarize(runs.flatMap(run => run.raw));
   const firstBaseline = pooled(baselines.slice(0, middle));
   const secondBaseline = pooled(baselines.slice(middle));
@@ -67,8 +102,12 @@ export function compareResults(baselines, previous, candidates) {
         check({ name: 'openOrdinary.body.median', current: time.median, threshold: 350 });
       }
     }
-    limit(`${operation}.longestTask`, actual.longestTask, referenceOperation.longestTask, Math.abs(a.longestTask - b.longestTask));
-    check({ name: `${operation}.stops`, current: actual.stops, threshold: referenceOperation.stops });
+    limit(`${operation}.trialMaxTaskP95`, actual.trialMaxTaskP95, referenceOperation.trialMaxTaskP95,
+      pairedNoise(calibrationBaseline, calibration, operation, trialMax, p95));
+    // Scale the count allowance only once so equality remains inclusive.
+    const noiseCount = pairedNoise(calibrationBaseline, calibration, operation, trialStops, sum);
+    check({ name: `${operation}.averageStops`, current: actual.averageStops,
+      threshold: (referenceOperation.stops + noiseCount) / iterationsPerVersion, noise: noiseCount / iterationsPerVersion });
   }
   const bundles = { baseline: first.sizes, candidate: candidates[0].sizes };
   for (const run of baselines.slice(1)) assert.deepEqual(run.sizes, bundles.baseline, 'baseline startup assets differ between runs');
@@ -77,7 +116,7 @@ export function compareResults(baselines, previous, candidates) {
   if (bundles.candidate.staticGzip > bundles.baseline.staticGzip * 1.1) failures.push({ name: 'static bundle gzip increment', ...bundles });
   return {
     baseline: first.commit, reference: reference[0].commit, candidate: candidates[0].commit,
-    iterationsPerVersion: first.iterations * baselines.length,
+    iterationsPerVersion,
     summary: { baseline, reference: before, candidate: current },
     bundles, checks, failures,
   };

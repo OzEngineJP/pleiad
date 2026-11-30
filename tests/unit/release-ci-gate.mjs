@@ -24,11 +24,11 @@ function run(over = {}) {
     repository: { full_name: REPO }, head_repository: { full_name: REPO }, ...over };
 }
 // test.yml が main の push で回すジョブの形（shard に分けた test と safe-storage。実物は test.yml）。ci-gate が必須とするのは test-summary だけで、ほかは「必須でないジョブ」として見る
-const PUSH_JOBS = ['test (ubuntu-latest, 22.16, 1/2)', 'test (windows-latest, 22.16, 1/6)', 'safe-storage (linux-no-keyring)'];
+const PUSH_JOBS = ['test (ubuntu-latest, 22.16, 1/2)', 'test (windows-latest, 22.16, 1/6)', 'safe-storage (linux-no-keyring)', 'ui'];
 function jobs(r = run(), over = {}) {
-  const names = [...REQUIRED_JOBS, ...PUSH_JOBS, 'safe-storage-macos'];
+  const names = [...REQUIRED_JOBS, ...PUSH_JOBS, ...SKIPPED_ON_PUSH];
   return names.map((name, i) => ({ id: 111391832999 + i, run_id: r.id, run_attempt: r.run_attempt, head_sha: r.head_sha, name, status: 'completed',
-    conclusion: name === 'safe-storage-macos' ? 'skipped' : 'success', ...(over[name] ?? {}) }));
+    conclusion: SKIPPED_ON_PUSH.includes(name) ? 'skipped' : 'success', ...(over[name] ?? {}) }));
 }
 const state = (runs, jobsByRun = Object.fromEntries(runs.map(r => [r.id, jobs(r)]))) => ({ repo: REPO, sha: SHA, workflow: WORKFLOW, runs, jobsByRun });
 
@@ -398,9 +398,15 @@ export default async function (t) {
   {
     const testYml = parse(await fs.readFile(path.join(ROOT, WORKFLOW_PATH), 'utf8'));
     const onPush = job => job.if == null || job.if === "github.event_name != 'schedule'";
-    const known = new Set([undefined, "github.event_name != 'schedule'", "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"]);
-    const unknown = Object.entries(testYml.jobs).filter(([, job]) => !known.has(job.if)).map(([id]) => id);
+    const scheduledOrManual = cron => `github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '${cron}')`;
+    const schedules = new Map([['safe-storage-macos', '17 21 * * 0'], ['ui-perf', '47 21 * * *']]);
+    const unknown = Object.entries(testYml.jobs).filter(([id, job]) => {
+      const cron = schedules.get(id);
+      return cron ? job.if !== scheduledOrManual(cron) : !onPush(job);
+    }).map(([id]) => id);
     t.ok('test.yml の各ジョブの if は、push で走るかを判定できる形', unknown.length === 0, unknown.join(', '));
+    const triggers = testYml.on.schedule.map(entry => entry.cron).sort();
+    t.ok('週次の鍵束検査と毎晩の画面計測は別々に起動する', JSON.stringify(triggers) === JSON.stringify([...schedules.values()].sort()), triggers.join(' | '));
     // ci-gate が必須とするのは test-summary 1 つ。test-summary は push で回るほかのジョブ全部を needs に持ち、全部 success のときだけ走る（if なし）。
     // shard や matrix を変えても ci-gate は変えずに済み、ジョブを足して needs に入れ忘れたときはここで落ちる
     const summary = testYml.jobs['test-summary'];
@@ -418,9 +424,8 @@ export default async function (t) {
     t.ok('test.yml の npm test の脚は、落ちた suite だけを 1 回流し直す（--retry-failed 1。docs/adr/0162）', testSteps.some(r => /^node tests\/run\.mjs.*--retry-failed 1/.test(r)), testSteps.join(' | '));
     t.ok('test.yml の npm test の脚は、自分の shard だけを走らせる（--shard matrix.shard/matrix.shards）', testSteps.some(r => /^node tests\/run\.mjs .*--shard \$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.shards \}\}/.test(r)), testSteps.join(' | '));
     const conc = testYml.concurrency;
-    const groupOf = (event, ref, sha) => String(conc.group).replace(/\$\{\{[^}]*\}\}/, event === "pull_request" ? ref : sha);
     t.ok('test.yml: main への push は後の push で取り消さない（cancel-in-progress は PR だけ）', String(conc['cancel-in-progress']) === "${{ github.event_name == 'pull_request' }}", String(conc['cancel-in-progress']));
-    t.ok('test.yml: push の group は commit ごと（待ちの run が次の push に取り消されない）・PR は PR ごと', groupOf('push', 'refs/heads/main', 'aaa') !== groupOf('push', 'refs/heads/main', 'bbb') && groupOf('pull_request', 'refs/pull/1/merge', 'aaa') === groupOf('pull_request', 'refs/pull/1/merge', 'bbb'), String(conc.group));
+    t.ok('test.yml: push と手動はイベントと commit ごと・PR は PR ごと・定期実行は cron ごと', conc.group === "test-${{ github.event_name }}-${{ github.event.schedule || (github.event_name == 'pull_request' && github.ref) || github.sha }}", String(conc.group));
     const skipped = Object.entries(testYml.jobs).filter(([, job]) => !onPush(job)).map(([id, job]) => job.name ?? id);
     t.ok('SKIPPED_ON_PUSH は test.yml が push で飛ばすジョブと一致', JSON.stringify(skipped.sort()) === JSON.stringify([...SKIPPED_ON_PUSH].sort()), skipped.join(' | '));
 

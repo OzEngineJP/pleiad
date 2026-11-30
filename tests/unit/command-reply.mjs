@@ -17,41 +17,40 @@ export default async function (t) {
   t.ok('viaOp は操作が投げたときも返事をする', /catch \(err\)[\s\S]*reply\(false/.test(viaOpBody));
 
   const client = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const transportSource = (await fs.readFile(new URL('../../web/transport.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
-  const implementation = transportSource.slice(transportSource.indexOf('function createTransport('));
-  const start = client.indexOf('function cmd(command');
-  const code = client.slice(start, client.indexOf('\n}\n', start) + 3);
+  const transportSource = await fs.readFile(new URL('../../web/transport.mjs', import.meta.url), 'utf8');
+  const code = transportSource.slice(transportSource.indexOf('function createTransport('));
   const sent = [], timers = new Map();
   let timerSeq = 0;
+  const socket = { readyState: 1, send: raw => sent.push(JSON.parse(raw)) };
   const context = vm.createContext({
     WebSocket: { OPEN: 1 },
-    ws: { readyState: 1, send: (raw) => sent.push(JSON.parse(raw)) },
     setTimeout: (fn, ms) => { const id = ++timerSeq; timers.set(id, { fn, ms }); return id; },
     clearTimeout: (id) => timers.delete(id),
   });
-  vm.runInContext(`${implementation}\nconst transport = createTransport({ message: key => 'app.' + key, canSend: () => true });\n`
-    + `transport.attach(ws, {});\n${code}\nthis.cmd = cmd;`, context);
-  const answer = (id, result) => context.ws.onmessage({ data: JSON.stringify({ kind: 'response', ok: true, id, result }) });
+  vm.runInContext(`${code}\nthis.create = createTransport;`, context);
+  const wire = context.create({ message: key => `app.${key}`, canSend: () => true });
+  wire.attach(socket, { open() {}, close() {} });
+  const reply = result => socket.onmessage({ data: JSON.stringify({ kind: 'response', id: sent.at(-1).id, ok: true, result }) });
 
-  const late = context.cmd('listSessions', {}, { timeoutMs: 60_000 });
+  const late = wire.request('listSessions', {}, { timeoutMs: 60_000 });
   assert.equal(timers.size, 1);
   assert.equal([...timers.values()][0].ms, 60_000);
   const [[firstId, first]] = timers;
   timers.delete(firstId);
   first.fn();
   await assert.rejects(late, /app\.noReply/);
-  answer(sent.at(-1).id, ['late']);
-  t.ok('時間内に返事が無ければ失敗にし、遅れて届いた返事でタイマーを戻さない', timers.size === 0);
+  reply(['late']);
+  t.ok('時間内に返事が無ければ失敗にし、その後の返事を無視する', timers.size === 0);
 
-  const answered = context.cmd('listSessions', {}, { timeoutMs: 60_000 });
-  answer(sent.at(-1).id, ['row']);
+  const answered = wire.request('listSessions', {}, { timeoutMs: 60_000 });
+  reply(['row']);
   assert.deepEqual(Array.from(await answered), ['row']);
   t.ok('返事が来れば時間切れの見張りを外す', timers.size === 0);
 
-  const untimed = context.cmd('setStatus', {});
-  t.ok('timeoutMs を渡さないコマンドは今までどおり待つ（見張りを付けない）', timers.size === 0);
-  answer(sent.at(-1).id, 'done');
-  assert.equal(await untimed, 'done');
+  const untimed = wire.request('setStatus', {});
+  const withoutTimer = timers.size === 0;
+  reply(true);
+  t.ok('timeoutMs を渡さないコマンドは今までどおり待つ（見張りを付けない）', withoutTimer && await untimed);
 
   const refresh = client.slice(client.indexOf('async function runRefresh('), client.indexOf('refreshSnapshotReady = true;'));
   // 一覧は差分で受ける口（listSessions(wait)）を通す。その口も同じ時間切れで cmd を呼ぶ（ADR 0179）

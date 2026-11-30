@@ -162,6 +162,19 @@ export default async function (t) {
   release(); await stale;
   t.ok("遅い系譜の応答でリセットを巻き戻さない", raced.family === null);
 
+  let releaseOldLineage;
+  const provisional = createBranches({
+    cmd: fakeCmd(rootLineage, { P: parent }),
+    lineageOf: () => new Promise(resolve => { releaseOldLineage = resolve; }),
+  });
+  const pending = provisional.load('P', parent.slice(2), { base: 2 });
+  provisional.recordFork('P', 'new', parent.slice(2), { base: 2, cut: 3, parent: { atMessage: 'p3' } });
+  t.ok('系譜の応答前に分岐の位置と戻り先が使える', provisional.boundary('P', 'new') === 3 &&
+    provisional.junctions('new').get(3)?.[0]?.id === 'P');
+  releaseOldLineage({ rootId: 'P', sessions: [{ id: 'P', parent: null }] });
+  await pending;
+  t.ok('分岐作成前に読んだ系譜で新しい枝を消さない', provisional.has('new'));
+
   let fail = true;
   const retry = createBranches({ cmd: async(command, args) => {
     if (command === 'lineage') return lineage;

@@ -5,13 +5,11 @@ name: test
 on:
   push:
     branches: [main]
-    paths-ignore: ['site/**']
   pull_request:
-    paths-ignore: ['site/**']
   workflow_dispatch:
-  # 押すたびには回さない検査（下の safe-storage-macos）を、週に一度だけ拾う
   schedule:
-    - cron: '17 21 * * 0'
+    - cron: '17 21 * * 0' # safe-storage-macos（週次）
+    - cron: '47 21 * * *' # ui-perf（毎晩）
 
 permissions:
   contents: read
@@ -19,16 +17,16 @@ permissions:
 # PR は、同じ PR に続けて押したときに古い実行を止める（見たいのは先端の状態だけ）。
 # main への push は止めない: タグを打った commit の run が後の push で取り消されると、リリースの ci-gate が CI の結果を使えず、
 # release の中で全部のテストを回し直す（約 28 分。docs/release-ci-reuse.md）。cancel-in-progress を切るだけでは、同じ group の待ちの run が
-# 次の push で取り消されるので、push・手動の group は commit ごとに分ける（commit 同士は待たせず並べて回す）。
+# 次の push で取り消されるので、push・手動の group はイベントと commit ごとに分ける。定期実行は cron ごとに分ける。
 concurrency:
-  group: test-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: test-${{ github.event_name }}-${{ github.event.schedule || (github.event_name == 'pull_request' && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # 全部の suite を、重みで割った shard ごとのジョブに分けて並べる（tests/run.mjs --shard。重みは OS ごとの tests/suite-weights.<win32|linux>.json）。
   # 同じ (os, node) の shard は、1..shards が欠けず揃っていること（tests/unit/release-ci-gate.mjs が突き合わせる）。
   test:
-    # 週次の起動は safe-storage-macos のためだけ。同じ main をもう一度回さない
+    # 定期実行は safe-storage-macos と ui-perf が受け持つ。
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
@@ -93,7 +91,8 @@ jobs:
   ui:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # WSL で機能検査とセットアップは約 4 分以内。共有ランナーでの取得と再試行に余裕を持たせる。
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -110,7 +109,64 @@ jobs:
       - run: npm run build:web
       - run: node tests/browser/react-stage1-drafts.mjs
       - run: node tests/browser/sidebar-rail.mjs
-      - run: npm run compare:web
+      - name: Open a conversation
+        run: |
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          if node tests/browser/session-open.mjs >"$log" 2>&1; then
+            cat "$log"
+          else
+            status=$?
+            cat "$log"
+            grep -Fq 'net::ERR_NETWORK_CHANGED' "$log" || exit "$status"
+            echo '::warning::Chromium の通信経路が変わったため会話を開く試験を 1 回やり直す'
+            node tests/browser/session-open.mjs
+          fi
+
+  ui-perf:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '47 21 * * *')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.16.0'
+          cache: npm
+      - run: npm ci
+      - run: node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - name: Find the last successful nightly comparison
+        id: perf-reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          reference=6a840fad1
+          # 成功した定期実行を新しい順に探し、最新の試行に性能ジョブの成功がある版を選ぶ。
+          runs=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs" \
+            -f event=schedule -f status=success -f branch="$DEFAULT_BRANCH" -F per_page=100 \
+            --jq '.workflow_runs[] | [.id, .run_attempt, .head_sha] | @tsv')
+          while IFS=$'\t' read -r run attempt sha; do
+            [[ -n "$run" && "$run" != "$GITHUB_RUN_ID" ]] || continue
+            passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt/jobs" \
+              --jq '.jobs[] | select(.name == "ui-perf" and .conclusion == "success") | .name')
+            if [[ -n "$passed" ]]; then
+              reference=$sha
+              break
+            fi
+          done <<< "$runs"
+          echo "UI performance comparison reference: $reference"
+          echo "sha=$reference" >> "$GITHUB_OUTPUT"
+      - name: Compare UI performance
+        env:
+          PERF_REFERENCE: ${{ steps.perf-reference.outputs.sha }}
+        run: npm run compare:web -- "$PERF_REFERENCE"
       - name: Upload UI measurements
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -184,7 +240,7 @@ jobs:
 
   # macOS の Keychain 側。リリース時の検査に加え、週次と手動でも確かめる。
   safe-storage-macos:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '17 21 * * 0')
     runs-on: macos-latest
     timeout-minutes: 15
     env:

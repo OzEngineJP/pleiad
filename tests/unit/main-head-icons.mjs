@@ -1,6 +1,6 @@
 // メインの頭の行（Chats・チャンネル・DM・スレッド・bot のページ）の絵が 1 つであること（承認済み 2026-11-26。
-// docs/design-system.md「メインの頭」）。index.html の静的な頭（会話の #openSidebar・#titleWand・#sessionMore、
-// Channels の #chOpenSidebar）は web/icons.mjs と同じパスを書き、JS で組む頭（スレッド・流れ・bot のページ）は icons.mjs から取る。
+// docs/design-system.md「メインの頭」）。index.html の静的な頭（#openSidebar・#chOpenSidebar）は
+// web/icons.mjs と同じパスを書き、React や JavaScript で組む頭は icons.mjs から取る。
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +18,10 @@ const pathOf = (html, id) => new RegExp(`id="${id}"[^>]*>\\s*<svg[^>]*>\\s*<path
 export default function (t) {
   const html = read('web/index.html');
   for (const id of ['openSidebar', 'chOpenSidebar']) t.ok(`#${id} の ≡ は MENU_PATH`, pathOf(html, id) === MENU_PATH, pathOf(html, id));
-  t.ok('#titleWand の ✦ は WAND_PATH', pathOf(html, 'titleWand') === WAND_PATH, pathOf(html, 'titleWand'));
-  t.ok('#sessionMore の ⋮ は MORE_PATH', pathOf(html, 'sessionMore') === MORE_PATH, pathOf(html, 'sessionMore'));
+  const conversationTitle = read('web/ui/history/ConversationTitle.tsx');
+  t.ok('#titleWand の ✦ は WAND_PATH', conversationTitle.includes('d={WAND_PATH}') && !conversationTitle.includes(WAND_PATH));
+  const conversationHeader = read('web/ui/history/ConversationHeader.tsx');
+  t.ok('#sessionMore の ⋮ は MORE_PATH', conversationHeader.includes('d={MORE_PATH}') && !conversationHeader.includes(MORE_PATH));
   for (const id of ['openSidebar', 'chOpenSidebar']) {
     t.ok(`#${id} は共通の ≡（.side-opener）`, new RegExp(`class="[^"]*\\bside-opener\\b[^"]*" id="${id}"`).test(html));
   }

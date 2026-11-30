@@ -77,31 +77,56 @@ export function setupChannels(host) {
   const each = (name, ...args) => { for (const part of parts) part[name]?.(...args); };
   // 面を切り替えたら、メインはその面で最後に開いたものへ戻る（ADR 0362）。bot の面で何も開いていなければ最初の bot の DM か初めての bot の段
   let showing = false;   // show() の中の切り替え（開く先はその show が決める）
-  const tabs = createSideTabs({ beforeSelect: async (button) => {
-    if (!host.botEnablement) return true;
-    const answer = await host.botEnablement.request(button);
-    if (answer === 'enabled') {
-      const remembered = host.lastBotView?.() ?? lastView;
-      if (await sidebar.validView(remembered)) {
-        document.dispatchEvent(new CustomEvent('channels:show', { detail: remembered }));
-      } else {
-        lastView = null;
-        await sidebar.openDefault({ refresh: true });
+  const body = document.getElementById('channelsBody');
+  const list = document.getElementById('groups');
+  let access;
+  let requestedView;
+  function hold(on) {
+    body.inert = on;
+    if (list) list.inert = on;
+    if (on) body.setAttribute('aria-busy', 'true');
+    else body.removeAttribute('aria-busy');
+  }
+  async function checkAccess(button) {
+    if (!host.botEnablement || access?.checking) return;
+    const attempt = access = { checking: true };
+    const current = () => access === attempt && tabs.tab === 'channels';
+    hold(true);
+    try {
+      const answer = await host.botEnablement.check(button, current);
+      if (!current()) return;
+      if (answer === 'cancelled') { tabs.set('chats'); return; }
+      if (!answer) return;
+      let view = requestedView;
+      if (!view && answer === 'enabled') {
+        const remembered = host.lastBotView?.() ?? lastView;
+        if (await sidebar.validView(remembered)) view = remembered;
+        if (!current()) return;
+        view = requestedView ?? view;
+        if (!view) lastView = null;
       }
-    }
-    return Boolean(answer);
+      requestedView = null;
+      hold(false);
+      if (view) api.show(view);
+      else if (lastView) host.noteView(lastView);
+      else await sidebar.openDefault({ refresh: answer === 'enabled', current });
+    } catch {
+      // Keep bot actions unavailable until a later selection can read the setting.
+    } finally { attempt.checking = false; }
+  }
+  const tabs = createSideTabs({ onSelect: (tab, button) => {
+    if (tab === 'channels') void checkAccess(button);
   }, onChange: (tab) => {
     each('sideTabChanged', tab);
-    if (tab === 'channels') {
+    if (tab === 'chats') {
+      access = null;
+      requestedView = null;
+      hold(false);
+      host.noteChats?.();
+    } else if (!host.botEnablement && !showing) {
       if (lastView) host.noteView(lastView);
-      else if (!showing) {
-        if (host.botEnablement) host.botEnablement.read().then(on => {
-          if (on && tabs.tab === 'channels' && !lastView) sidebar.openDefault();
-        }).catch(() => {});
-        else sidebar.openDefault();
-      }
+      else sidebar.openDefault();
     }
-    else host.noteChats?.();
   } });
   // 狭い画面で脇を閉じている間の入口（#openSidebar と同じ働き。メインの頭が Channels の見出しに替わっている間だけ見える）
   document.getElementById('chOpenSidebar')?.addEventListener('click', () => host.openSidebar());
@@ -117,6 +142,7 @@ export function setupChannels(host) {
     show(view) {
       // 一時チャットの流れは無い（ADR 0362）。前の回のアドレス・古いリンクの 'home' はチャットの面へ
       if (view?.kind === 'channel' && view.id === 'home' && !view.threadId) { tabs.set('chats'); return; }
+      if (access && body.inert) { requestedView = view; return; }
       showing = true; try { tabs.set('channels'); } finally { showing = false; } each('show', view); host.noteView(view?.threadId ? view : { kind: view?.kind, id: view?.id }); },
     hide() { each('hide'); tabs.set('chats'); },
     sideTabChanged(tab) { each('sideTabChanged', tab); },

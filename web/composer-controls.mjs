@@ -328,7 +328,7 @@ const addNote = (chip, note) => {
  * 入力欄の作業ディレクトリの面と、初回の案内（web/onboarding.mjs）が使う。
  *   onChoose(path): 「このフォルダーにする」 / onAt(path): 開いているフォルダーが変わった / closed(): 面が閉じたか（閉じたら描かない）
  */
-export function folderBrowser({ cmd, box, err, onChoose, onAt = () => {}, closed = () => false }) {
+export function folderBrowser({ listFolders, box, err, onChoose, onAt = () => {}, closed = () => false }) {
   let seq = 0, at = null;
   const move = (dir) => { at = dir; onAt(dir); };
   async function browse(dir, { keepError = false } = {}) {
@@ -338,7 +338,7 @@ export function folderBrowser({ cmd, box, err, onChoose, onAt = () => {}, closed
     box.hidden = false;
     box.setAttribute("aria-busy", "true");
     let r;
-    try { r = await cmd("listDirs", { path: dir }); }
+    try { r = await listFolders(dir); }
     catch (e) {
       if (mine !== seq) return;
       box.removeAttribute("aria-busy");
@@ -964,7 +964,7 @@ export function renderMode({ pop, target: d, on, hide }) {
  * @param {object} o.on 変更を返す口 { cwd, backend, model, effort, account, mode }。openModel はモデルの面を開いたとき
  * @param {{ chips?: { cwd, model }, pops?: { cwd, model } }} [o.els] チップと面の要素。省けば Chats の入力欄の固定の id
  */
-export function setupComposerControls({ cmd, get, on, els = {} }) {
+export function setupComposerControls({ listFolders, get, on, els = {} }) {
   const $ = (id) => document.getElementById(id);
   const chips = els.chips ?? { cwd: $("cwdChip"), model: $("modelChip") };
   const pops = els.pops ?? { cwd: $("cwdPop"), model: $("modelPop") };
@@ -1014,14 +1014,14 @@ export function setupComposerControls({ cmd, get, on, els = {} }) {
     }, 150);
     const done = () => { clearTimeout(timer); wrap.querySelector(".run")?.remove(); };
     let found = null;
-    try { found = await cmd("listDirs", { path: value }); }
+    try { found = await listFolders(value); }
     catch (e) {
       if (seq !== checkSeq) return;
       // あるところまで上へたどる（ENOENT のときだけ。権限などはそのフォルダーの理由を出す）
       let nearest = null;
       if (e.code === "ENOENT") {
         for (let dir = parentOf(value), n = 0; dir && n < 12; dir = parentOf(dir), n++) {
-          const r = await cmd("listDirs", { path: dir }).catch(() => null);
+          const r = await listFolders(dir).catch(() => null);
           if (seq !== checkSeq) return;
           if (r) { nearest = r.path; break; }
         }
@@ -1090,7 +1090,7 @@ export function setupComposerControls({ cmd, get, on, els = {} }) {
     };
     const box = el("div", "cbrowse");
     box.hidden = true;
-    const browse = folderBrowser({ cmd, box, err, onChoose: commitCwd, onAt: (dir) => { browsing = dir; }, closed: () => pops.cwd.hidden });
+    const browse = folderBrowser({ listFolders, box, err, onChoose: commitCwd, onAt: (dir) => { browsing = dir; }, closed: () => pops.cwd.hidden });
     // worktree（ADR 0089）: いるときは面の先頭に元の場所と「元の場所に戻す」、git の場所には末尾に「worktree で始める」
     const current = d.worktree?.current;
     const bar = current ? splitBar(current) : null;

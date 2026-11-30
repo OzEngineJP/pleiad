@@ -150,9 +150,9 @@ export default async function (t) {
     /const open = drawerOpen\(\)/.test(settleBody) && /if \(open\) side\.redraw\(\)/.test(settleBody) && /n\.inert = open/.test(settleBody));
   t.ok("起動・つなぎ直しの select / startNew は脇のパネルを閉じない（keepDrawer）。行を押す道は今まで通り閉じる",
     /if \(keepUpTo === undefined && !quiet && !fresh && !keepDrawer\) setDrawer\(false\)/.test(client) && /if \(!keepDrawer\) setDrawer\(false\)/.test(client)
-      && /select\(restored, \{[^}]*keepDrawer: true \}\)/.test(client) && /startNew\(\{ keepDrawer: true \}\)/.test(client));
-  t.ok("脇の一覧は会話とスレッドの両方が届くまで骨組み（side.skeleton）",
-    /if \(!\(listLoaded\.sessions && listLoaded\.threads\)\) side\.skeleton\(\)/.test(client));
+      && /select\(restored, \{[^}]*\bkeepDrawer: true\b[^}]*\}\)/.test(client) && /startNew\(\{ keepDrawer: true \}\)/.test(client));
+  t.ok("脇の会話一覧は、スレッドの索引を待たずに使える",
+    /if \(!listLoaded\.sessions && surface\(\) !== 'channels'\) side\.skeleton\(\)/.test(client) && client.includes('threadsPending: !listLoaded.threads'));
   t.ok("pointer:coarse で入力欄を 16px 以上", /@media \(pointer:coarse\)\{[^@]*font-size:max\(16px/s.test(css));
   t.ok("hover:none で「…」と ＋ を常に見せる", /@media \(hover:none\)\{[^@]*\.row-more[^@]*\.grp-add\{opacity:1\}/s.test(css));
   t.ok("モバイル版の殻の帯（.host-bar）", css.includes(":root.remote-mobile .host-bar"));
