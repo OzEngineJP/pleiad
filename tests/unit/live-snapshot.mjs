@@ -149,11 +149,11 @@ export default async function (t) {
     && calls[1].result.text === 'small' && calls[1].result.truncated === false, json(calls.map(c => [c.result.text.length, c.result.truncated])));
   t.ok('再生する末尾の結果は切らない（走っているカードの全文）', snap.events.find(e => e.type === 'tool.result')?.text === big);
 
-  // ---- 画面の配線（client.mjs は文字列で）
-  let requested = false;
-  const update = await readHistoryUpdate(async () => { requested = true; return null; }, 'conversation', { messages: [{ live: true }] });
-  t.ok('ターンの終わりの読み直しは、畳んだ発言を持つ窓なら添字で照合せずに読み直す',
-    update.kind === 'reload' && !requested);
+  let reads = 0;
+  const reload = await readHistoryUpdate(async () => { reads++; }, 's', {
+    base: 0, presentBase: 0, messages: [{ live: true }], presents: [],
+  });
+  t.ok('ターンの終わりの読み直しは、畳んだ発言を持つ窓なら添字で照合せずに読み直す', reload.kind === 'reload' && reads === 0);
 
   // ---- サーバー越し: 長いターンの途中で開く
   const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-live-snapshot-'));

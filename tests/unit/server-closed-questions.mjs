@@ -4,6 +4,7 @@
 //   - 答えた・「答えずに進める」で閉じた質問は残さない
 //   - 画面の配線（client.mjs・side.mjs）と辞書
 import fs from 'node:fs/promises';
+import { createHistoryEvents } from '../../web/conversation-view.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,7 +76,10 @@ export default async function (t) {
 
   // ---- 画面の配線
   const client = read('web/client.mjs'), side = read('web/side.mjs');
-  t.ok('画面は questionsClosed を受けて、閉じた質問のカードを描く', /case ['"]questionsClosed['"]/.test(client) && /closedQuestions/.test(client));
+  const event = { type: 'questionsClosed', sessionId: 's', items: [{ id: 'q' }] };
+  let accepted;
+  createHistoryEvents({ closedQuestions: { accept: received => { accepted = received; } } }).applyHistoryEvent(event);
+  t.ok('画面は questionsClosed を受けて、閉じた質問のカードを描く', accepted === event);
   t.ok('画面は待ち一覧から回答待ちの会話を集め、一覧へ渡す', /card\.kind === 'question'/.test(client) && /answerWaitIds/.test(client) && /answerWaitIds/.test(side));
   t.ok('一覧は回答待ちを「承認待ち」と分けて出す', /sidebar\.waitingAnswer/.test(side));
   for (const lng of ['ja', 'en']) {

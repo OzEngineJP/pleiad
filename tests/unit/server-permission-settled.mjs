@@ -4,13 +4,13 @@
 //   - 片付いた承認への resolvePermission は ALREADY_RESOLVED（画面は失敗にせず畳む）。知らない id も同じ
 //   - 画面の配線（client.mjs）: 受ける・突き合わせる・ALREADY_RESOLVED を畳む・辞書
 import fs from 'node:fs/promises';
+import { createTaskIndex } from '../../web/task-cards.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import * as P from '../../core/protocol.mjs';
-import { createTaskIndex } from '../../web/task-cards.mjs';
 
 export const name = 'server-permission-settled';
 export const title = '承認が片付いた知らせ: 子と中継の複製の id ごとに出る・中断でも出る・片付いた承認への答えは ALREADY_RESOLVED・画面の配線';
@@ -85,18 +85,18 @@ export default async function (t) {
   } finally { other.close(); c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 
   const client = read('web/client.mjs');
-  const reads = [];
-  const task = { taskId: 'card', status: 'completed', updatedAt: 2 };
-  const index = createTaskIndex({ tasks: async ids => { reads.push(ids); return [{ ...task, updatedAt: 1 }]; } });
-  const unwatch = index.watch(['main', 'channel'], null, { load: false });
-  try {
-    index.add('channel', [task]);
-    await index.fetch([task.taskId], { known: true });
-    t.ok('画面: 委譲カードの取得結果は更新時刻で比べ、古い行で新しい行を上書きしない', index.get(task.taskId)?.updatedAt === 2);
-    t.ok('画面: 委譲の更新は、チャンネルの写しにしか無いカードも取り直す',
-      reads.length === 1 && reads[0].length === 1 && reads[0][0] === task.taskId
-      && /taskIndex\.fetch\(\[ev\.taskId\], \{ known: true \}\)/.test(client));
-  } finally { unwatch(); index.dispose(); }
+  const fetched = [];
+  const index = createTaskIndex({ tasks: async ids => {
+    fetched.push(...ids);
+    return [{ taskId: 't', status: 'completed', updatedAt: 1 }];
+  } });
+  index.watch(['conversation', 'channel'], undefined, { load: false });
+  index.add('channel', [{ taskId: 't', status: 'completed', updatedAt: 2 }]);
+  await index.fetch(['t'], { known: true });
+  t.ok('画面: 委譲カードの取得結果は更新時刻で比べ、古い行で新しい行を上書きしない', index.get('t')?.updatedAt === 2);
+  t.ok('画面: 委譲の更新は、チャンネルの写しにしか無いカードも取り直す', fetched.join(',') === 't'
+    && /taskIndex\.fetch\(\[ev\.taskId\], \{ known: true \}\)/.test(client));
+  index.dispose();
   const nav = read('web/thread-nav.mjs');
   t.ok('画面: スクロールの補正は表示の世代（generation）が変わったらやめる', /const gen = generation\(\)/.test(nav) && /if \(generation\(\) !== gen\) \{ run\.abort\(\); return; \}/.test(nav)
     && /generation: \(\) => bg\.view\?\.key \?\? null/.test(client));
