@@ -118,7 +118,8 @@ try {
               assert(template, 'fixture missing from listSessions');
               synthetic = Array.from({ length: listSize - rows.length }, (_, i) => ({
                 ...template, id: 'perf-synthetic-' + i, title: 'Synthetic conversation ' + i,
-                status: 'Fixture archive', lastModified: '2000-01-01T00:00:00.000Z',
+                // Keep real rows ahead of the padding in the sidebar's initial viewport.
+                status: '', lastModified: Date.UTC(2000, 0, 1) - i,
               }));
               rows.push(...synthetic);
             } else if (result.order) {
