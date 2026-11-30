@@ -241,7 +241,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   let treeKey = null;   // 今のツリーの会話と根。変わったら前に読んだフォルダーの中身を引き継がない
   let custom = null;   // ファイル以外の中身（この会話のコンテキストなど）を出しているときの { key, label }
   let pdfTask, pdfDoc, pdfPage = 1, pdfZoom = 1, renderTask;
-  let previewContent;
+  let previewContent, previewKind;
   const layout = () => {
     const open = !panel.hidden, expanded = hostNode().classList.contains('file-preview-wide');
     // ダイアログの中では、幅を決める前に開閉を知らせる。一覧の畳み方（web/work-side.mjs）がここで決まり、その列の幅で欄の幅を測る
@@ -341,7 +341,12 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     layout(); paintMotion();
   }
   function disposePdf() { renderTask?.cancel(); renderTask = null; pdfTask?.destroy().catch(() => {}); pdfTask = null; pdfDoc = null; }
-  function disposePreviewContent() { previewContent?.dispose(); previewContent = null; }
+  function disposePreviewContent() { previewContent?.dispose(); previewContent = null; previewKind = null; }
+  function renderPreview(kind, mount, props) {
+    if (previewKind !== kind) disposePreviewContent();
+    if (previewContent) previewContent.update(props);
+    else { previewContent = mount(content, props); previewKind = kind; }
+  }
   /** 今のモードの設定。状態（custom・file）から毎回作り直す */
   function slots() {
     if (custom?.key === 'chrome-window') return chromeSlots({ label:custom.label, toolbar:custom.toolbar ?? [] });
@@ -427,7 +432,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     }
   }
   /** 「原文」の中身 */
-  async function paintPdf(ticket) {
+  async function paintPdf(ticket, mount) {
     const current = generation;
     if (!pdfDoc) {
       const pdf = await import('/vendor/pdfjs/build/pdf.mjs');
@@ -441,14 +446,14 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       pdfDoc = doc;
     }
     if (ticket !== paintId || current !== generation) return;
-    const tools = el('div', 'file-preview-media-tools');
-    const prev = button(t('filePreview.pdf.prev'), () => { pdfPage--; paint(); }); prev.disabled = pdfPage <= 1;
-    const next = button(t('filePreview.pdf.next'), () => { pdfPage++; paint(); }); next.disabled = pdfPage >= pdfDoc.numPages;
-    tools.append(prev, el('span', null, `${pdfPage} / ${pdfDoc.numPages}`), next,
-      button('−', () => { pdfZoom = Math.max(.5, pdfZoom - .25); paint(); }), button('＋', () => { pdfZoom = Math.min(3, pdfZoom + .25); paint(); }));
-    tools.children[3].setAttribute('aria-label',t('filePreview.pdf.zoomOut')); tools.children[4].setAttribute('aria-label',t('filePreview.pdf.zoomIn'));
-    const canvas = el('canvas'); canvas.setAttribute('role','img'); canvas.setAttribute('aria-label', t('filePreview.pdf.page', { name: file.name, page: pdfPage }));
-    const stage = el('div','file-preview-pdf'); stage.append(canvas); content.replaceChildren(tools, stage);
+    let canvas;
+    const props = {
+      page: pdfPage, pages: pdfDoc.numPages, name: file.name, translate: t,
+      canvasRef: node => { canvas = node; },
+      onPage: offset => { pdfPage += offset; paint(); },
+      onZoom: offset => { pdfZoom = Math.min(3, Math.max(0.5, pdfZoom + offset)); paint(); },
+    };
+    renderPreview('pdf', mount, props);
     const page = await pdfDoc.getPage(pdfPage);
     if (ticket !== paintId || current !== generation) return;
     const fit = Math.max(200, content.clientWidth - 40) / page.getViewport({scale:1}).width;
@@ -461,7 +466,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (ticket !== paintId || current !== generation) return;
     const text = await page.getTextContent();
     if (ticket !== paintId || current !== generation) return;
-    const accessible = el('details','file-preview-pdf-text'); accessible.append(el('summary',null,t('filePreview.pdf.text')),el('p',null,text.items.map(item=>item.str).join(' '))); content.append(accessible);
+    renderPreview('pdf', mount, { ...props, text: text.items.map(item => item.str).join(' ') });
   }
   const setPressed = () => {
     rendered.setAttribute('aria-pressed', String(!source));
@@ -481,13 +486,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       return asset;
     };
     try {
-      if (!source && snapshot.kind === 'pdf') {
-        disposePreviewContent();
-        await paintPdf(ticket);
-        return;
-      }
-      const { mountFilePreviewContent } = await import('./generated/react.mjs');
+      const { mountFilePreviewContent, mountPdfPreview } = await import('./generated/react.mjs');
       if (ticket !== paintId || signal.aborted) return;
+      if (!source && snapshot.kind === 'pdf') { await paintPdf(ticket, mountPdfPreview); return; }
       const previewNote = browserEmbedded && snapshot.kind === 'html' ? unavailablePreview() : '';
       const props = {
         file: snapshot, source, line: reference?.line ?? null, translate: t,
@@ -497,8 +498,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
           cwd: snapshot.cwd, sessionId: context.sessionId, base: snapshot.path, element }),
         onNote: text => setNote([text, previewNote].filter(Boolean).join(' ')),
       };
-      if (previewContent) previewContent.update(props);
-      else previewContent = mountFilePreviewContent(content, props);
+      renderPreview('file', mountFilePreviewContent, props);
     } catch (error) {
       if (ticket !== paintId || error.name === 'AbortError' || error.name === 'RenderingCancelledException') return;
       stateMessage(t('filePreview.error.preview'), file.kind === 'pdf' ? t('filePreview.error.pdfHint') : t('filePreview.error.previewHint'));

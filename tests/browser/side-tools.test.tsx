@@ -5,6 +5,7 @@ import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
 import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
 import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { ImageLightbox } from '../../web/ui/side-tools/ImageLightbox';
+import { PdfPreview } from '../../web/ui/side-tools/PdfPreview';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(cleanup);
@@ -31,6 +32,25 @@ test('zooms an image and resets the zoom on another image', () => {
   expect(screen.getByText('125%')).toBeTruthy();
   view.rerender(<FilePreviewContent file={{ ...file, name: 'b.png', path: '/b.png' }} />);
   expect(screen.getByText('100%')).toBeTruthy();
+});
+
+test('PDF page and zoom controls preserve the drawing canvas while text arrives', () => {
+  const canvasRef = vi.fn();
+  const onPage = vi.fn();
+  const onZoom = vi.fn();
+  const props = { page: 1, pages: 2, name: 'report.pdf', translate: (key: string) => key, canvasRef, onPage, onZoom };
+  const view = render(<PdfPreview {...props} />);
+  const canvas = screen.getByRole('img');
+  expect(canvasRef).toHaveBeenCalledWith(canvas);
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.pdf.prev' }));
+  expect(onPage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.pdf.next' }));
+  expect(onPage).toHaveBeenCalledWith(1);
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.pdf.zoomIn' }));
+  expect(onZoom).toHaveBeenCalledWith(0.25);
+  view.rerender(<PdfPreview {...props} text="Text on the first page" />);
+  expect(screen.getByRole('img')).toBe(canvas);
+  expect(screen.getByText('Text on the first page')).toBeTruthy();
 });
 
 test('opens hidden Git lines and reports a failed diff', () => {
