@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { startRig, openPage, makeRoot } from '../tests/lib/child-modal-rig.mjs';
+import { startRig, openPage, makeRoot } from '../lib/child-modal-rig.mjs';
 
 const rig = await startRig({ tag: 'stage5-browser-acceptance' });
 try {
