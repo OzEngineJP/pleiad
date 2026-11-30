@@ -1,8 +1,10 @@
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // 画面の「見るだけ」の関所（実の web/browser-unify.mjs。ADR 0321）: 引き継ぐ前の AI のタブには、アドレスバー・戻る・進む・再読み込み・閉じる・表示の切り替えを送らず、
 // アドレスバーに打った URL は新しい人のタブで開く。サーバーが 'view-only' で断ったら AI の形に描き直して [引き継ぐ] を促し、[引き継ぐ] は映している AI のタブを添える。
 // サーバーの側の関所は browser-unify-ws.mjs、映像の入力は browser-unify-input.mjs が確かめる
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 import { createChromeControlStore, createTabHolderStore } from '../../web/chrome-control.mjs';
 
 export const name = 'browser-unify-view-only';
@@ -49,12 +51,12 @@ export default async function (t) {
       isOpen: () => true, open() {}, close() {}, mountBrowserChrome(root) { this.mounted = root; }, onOpenChange() {}, onTargetChange() {}, onTabChange() {},
       useInput(options) { this.input = options; }, refreshInput() {}, focusScreen() {}, measure: async () => null };
     const holderStore = createTabHolderStore();
-    ui = createBrowserUnify({ state: { current: 's', cwd: '' }, chrome: () => fixture, controlStore: createChromeControlStore(), holderStore, notify: () => {}, showMenu: () => {}, cmd });
+    ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, state: { current: 's', cwd: '' }, chrome: () => fixture, controlStore: createChromeControlStore(), holderStore, notify: () => {}, showMenu: () => {}, operations: createSideToolOperations({ request: cmd }).browser });
     ui.capsChanged({ browserUnify: true });
     ui.onEvent({ type: 'tab:info', sessionId: 's', reset: true, tabs: [{ sessionId: 's', targetId: 'A', url: 'https://ai.example/', title: 'AI のページ', canGoBack: true, canGoForward: true }] });
     await settle();
     const button = () => fixture.mounted?.querySelector('.b2-control')?.querySelector('.b2-action');
-    const nudged = () => { const on = button()?.classList.contains('nudge') === true; button()?.classList.remove('nudge'); return on; };
+    const nudged = () => button()?.classList.contains('nudge') === true;
     const sent = mark => commands.slice(mark).filter(([name]) => name === 'chromeNavigate');
     t.ok('前提: AI のタブを映している間は [引き継ぐ] の行が出る', button()?.textContent === '引き継ぐ', fixture.mounted?.outerHTML?.slice(0, 300));
 

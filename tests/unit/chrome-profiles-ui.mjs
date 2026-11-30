@@ -1,3 +1,4 @@
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
 import { setupBrowserSettings } from '../../web/browser-settings.mjs';
@@ -83,7 +84,7 @@ export default async function (t) {
 
     const pill = setupChromeProfilePill({
       slot,
-      cmd: async (command, args) => {
+      operations: createSideToolOperations({ request: async (command, args) => {
         if (command === 'invoke' && args.op === 'browser.listProfiles') {
           if (hostCaps.chromeBrowser === false && hostCaps.chromeWindow === false) {
             throw new Error('UNSUPPORTED');
@@ -96,7 +97,7 @@ export default async function (t) {
           return { browser: args.args.browser, dir: args.args.profile, name: '個人', changed: true };
         }
         throw new Error('unknown cmd: ' + command);
-      },
+      } }).browser,
       showMenu: (x, y, items, title, opts) => {
         menuCalls.push({ x, y, items, title, opts });
       },

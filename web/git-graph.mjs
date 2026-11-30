@@ -1,5 +1,5 @@
 // git パネルのコミットのグラフ（docs/design-system.md「git の動き」、ADR 0135）。DOM に触れない部分（レーンの割り当て・範囲の判定）と、
-// 1 行ぶんの SVG の文字列を作る部分。線の色は線の族だけ（HEAD の筋は --line-blue、ほかは --line-strong。差分の緑・赤は使わない）。
+// 1 行ぶんの SVG の座標を作る部分。線の色は線の族だけ（HEAD の筋は --line-blue、ほかは --line-strong。差分の緑・赤は使わない）。
 
 export const ROW_H = 30;
 export const ROW_MID = 15;
@@ -78,20 +78,19 @@ export function edgePiece(e, r, rowCount, laneOf) {
 
 const laneClass = (lane) => (lane === 0 ? ' l0' : '');   // HEAD の筋（レーン 0）は --line-blue、ほかは --line-strong（色は web/git.css）
 
-/** 行 r の SVG（文字列）。辺と点に data-e / data-n を付け、強調は呼び出し側が on / dim の class で切り替える */
-export function rowSvg(layout, r) {
+/** 行 r の SVG の座標と表示種別 */
+export function rowGeometry(layout, r) {
   const laneOf = (i) => layout.rows[i].lane;
-  let halo = '', core = '';
+  const edges = [];
   layout.edges.forEach((e, i) => {
     const d = edgePiece(e, r, layout.rows.length, laneOf);
     if (!d) return;
-    halo += `<path class="h" data-e="${i}" d="${d}"/>`;
-    core += `<path class="e${laneClass(e.mid)}" data-e="${i}" d="${d}"${e.dash ? ' stroke-dasharray="3 3"' : ''}/>`;
+    edges.push({ index: i, path: d, className: `e${laneClass(e.mid)}`, dash: e.dash });
   });
   const row = layout.rows[r], x = laneX(row.lane);
   const kind = row.wt ? 'wt' : row.head ? 'head' : row.merge ? 'merge' : '';
   const radius = row.head ? 5 : row.merge ? 3.6 : 4.3;
-  return `<svg class="g" viewBox="0 0 44 ${ROW_H}" aria-hidden="true">${halo}<circle class="hn" data-n="${r}" cx="${x}" cy="${ROW_MID}" r="6.5"/>${core}<circle class="n ${kind}${laneClass(row.lane)}" data-n="${r}" cx="${x}" cy="${ROW_MID}" r="${radius}"/></svg>`;
+  return { edges, x, radius, nodeClass: `n ${kind}${laneClass(row.lane)}` };
 }
 
 /** 行 r の下へ（行を開いた箱の左も）続く縦の線: [{ x, lane, dash, edge }]。箱の左に同じ線を引き継ぐのに使う */

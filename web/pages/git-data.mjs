@@ -4,7 +4,7 @@ import { api, pageUrl, request, requestResult, sessionId, text } from './bridge.
 const reads = { gitPanel:'changes', gitDiff:'diff', gitCommit:'commit', gitHistory:'history',
   gitWorktrees:'worktrees', gitWorktree:'worktree', gitPrs:'prs' };
 
-export function connectGit({ bodySlot, toolbarSlot, branchSlot, onHeader, onRead, diff }) {
+export function connectGit({ bodySlot, toolbarSlot, branchSlot, onHeader, onRead, views }) {
   const lifetime = new AbortController();
   const read = (command, args) => {
     const kind = reads[command];
@@ -14,9 +14,9 @@ export function connectGit({ bodySlot, toolbarSlot, branchSlot, onHeader, onRead
   };
   const hostAction = (action, detail) => requestResult('worktree', { action, ...detail });
   const panel = setupGitPanel({
-    cmd:read,
+    read,
     session:() => ({ id:sessionId }),
-    presentation:{ signal:lifetime.signal, diff, onRead:error => { if (!lifetime.signal.aborted) onRead(error); } },
+    presentation:{ views, signal:lifetime.signal, onRead:error => { if (!lifetime.signal.aborted) onRead(error); } },
     jump:event => { request('jump', { event }); return true; },
     use:value => request('use-text', { text:value }),
     worktrees:{

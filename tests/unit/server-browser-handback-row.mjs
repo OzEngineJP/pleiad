@@ -1,3 +1,4 @@
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // hand_to_user → 人が触ったタブ → ブラウザーの枠の「AI に戻す」（サーバー越し・実の web/browser-unify.mjs）。
 // server-browser-handback.mjs のカードと同じ結合を、残りの 2 つの入口で確かめる:
 //   - PC: 右の欄のブラウザーのアドレスバーの下に出る札（paintControl は会話のどのタブが人のものでも出す。ADR 0296）
@@ -14,6 +15,7 @@ import { startFakeChrome } from '../lib/fake-chrome.mjs';
 import { cleanupTestHolder } from '../lib/cleanup-test-holder.mjs';
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 import { createChromeControlStore } from '../../web/chrome-control.mjs';
 
 export const name = 'server-browser-handback-row';
@@ -125,9 +127,9 @@ export default async function (t) {
           mountBrowserChrome(root) { this.mounted = root; },
           onOpenChange() {}, onTargetChange() {}, onTabChange() {} };
         const commands = [];
-        ui = createBrowserUnify({ state: { current: id, cwd: dataDir }, chrome: () => fixture,
+        ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, state: { current: id, cwd: dataDir }, chrome: () => fixture,
           controlStore, notify: () => {}, showMenu: () => {},
-          cmd: (name, args) => { commands.push([name, args]); return c.cmd(name, args); } });
+          operations: createSideToolOperations({ request: (name, args) => { commands.push([name, args]); return c.cmd(name, args); } }).browser });
         ui.capsChanged({ browserUnify: true });
         // capsChanged → watchSession（本物）→ tab:info の reset が便りとして返る
         t.ok(`${variant}: watchSession はブラウザーの枠の側から出る`, await until(() => commands.some(([name]) => name === 'watchSession'), 5000, 'watchSession'));

@@ -1,3 +1,5 @@
+import { mountChromeSurfaceFixture } from '../lib/chrome-surface-fixture.mjs';
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // スマホで Pleiad のページを端末内で描いている間（chrome-panel の mountPage。web/browser-unify.mjs が置く）は、下の映像を止める（ADR 0295 の追記 2）
 //   - 置いたら browserScreencastStop を 1 回送る。置き換えても送り直さない
 //   - 置いている間は、箱の大きさが変わっても・つなぎ直しても映し直さない
@@ -17,13 +19,13 @@ function rig({ rejectPin = false, holdStart = false, holdPin = false } = {}) {
   const windows = createWindowTable();
   let panelOpen = false, onClose = null;
   const preview = { openPanel: options => { panelOpen = true; onClose = options.onClose; }, panelOpen: () => panelOpen, close: () => { panelOpen = false; onClose?.(); } };
-  const panel = setupChromePanel({ cmd: async (name, args) => {
+  const panel = setupChromePanel({ mountSurface: mountChromeSurfaceFixture, operations: createSideToolOperations({ request: async (name, args) => {
     commands.push([name, args]);
     if (name === 'browserScreencast' && holdStart) return new Promise((resolve, reject) => starts.push({ resolve, reject }));
     if (name === 'chromePinWindow' && holdPin) return new Promise((resolve, reject) => pins.push({ resolve, reject }));
     if (name === 'chromePinWindow' && rejectPin) throw new Error('operating');
     return name === 'browserScreencast' ? { state: { tabId:'T1', suspended: false } } : {};
-  },
+  } }).browser,
     preview, session: () => 'conv', windows });
   const count = command => commands.filter(([name]) => name === command).length;
   return { panel, windows, commands, count, starts, pins };

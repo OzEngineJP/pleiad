@@ -8,8 +8,6 @@ export const name = 'worktree-view';
 export const title = 'worktree の画面: 競合の知らせ・会話の中の静かな 1 行・残っている worktree の操作と結果の行・取り込みの依頼文';
 
 const all = (node, cls) => node.querySelectorAll(`.${cls}`);
-const buttonsOf = (node) => node.querySelectorAll('button');
-const labelled = (node, text) => buttonsOf(node).find((b) => b.textContent.includes(text));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 export default async function (t) {
@@ -68,7 +66,7 @@ export default async function (t) {
   let changed = 0;
   const log = [];
   const ops = {
-    keep: async (id, kept) => { log.push(['keep', id, kept]); },
+    keep: async (id, kept) => { log.push(['keep', id, kept]); if (id === 'keep-failed') throw new Error('keep failed'); },
     ask: async (row) => { log.push(['ask', row.id]); return row.mergeSessionId ? { title: '更新まわりの不具合をまとめて直す', messageId: 'm1', sessionId: row.mergeSessionId } : null; },
     unask: async (sent) => { log.push(['unask', sent.messageId]); return true; },
     archive: async (row) => { log.push(['archive', row.id]); return row.fail ? { action: 'failed', why: 'busy' } : { action: 'removed', ref: `refs/pleiad/archive/${row.id}/x` }; },
@@ -77,27 +75,28 @@ export default async function (t) {
   };
   const left = createLeftovers(ops);
   const row = { id: 'ply-7f3a', branch: 'pleiad/ply-7f3a', mergeSessionId: 's-parent' };
-  let item = left.actions(row);
-  assert.deepEqual(buttonsOf(item).map((b) => b.textContent), ['エージェントに取り込みを頼む', '退避して消す', '残す']);
-  labelled(item, 'エージェントに取り込みを頼む').onclick(); await tick(); await tick();
-  item = left.actions(row);
-  assert.equal(item.dataset.state, 'ask');
-  labelled(item, '取り消す').onclick(); await tick(); await tick();
-  assert.equal(left.actions(row).dataset.state, 'idle');
-  assert.equal(labelled(left.actions({ ...row, id: 'none', mergeSessionId: null }), 'エージェントに取り込みを頼む').disabled, true);
-  labelled(left.actions(row), '残す').onclick(); await tick(); await tick();
-  item = left.actions(row); assert.equal(item.dataset.state, 'keep');
-  labelled(item, '戻す').onclick(); await tick(); await tick();
-  assert.equal(left.actions(row).dataset.state, 'idle');
-  labelled(left.actions(row), '退避して消す').onclick(); await tick(); await tick();
-  item = left.actions(row); assert.equal(item.dataset.state, 'stash');
-  labelled(item, '元に戻す').onclick(); await tick(); await tick();
-  assert.equal(left.actions(row).dataset.state, 'idle');
+  assert.equal(left.actions(row).canAsk, true);
+  await left.actions(row).ask();
+  assert.equal(left.actions(row).kind, 'ask');
+  await left.actions(row).undoAction();
+  assert.equal(left.actions(row).kind, 'idle');
+  assert.equal(left.actions({ ...row, id: 'none', mergeSessionId: null }).canAsk, false);
+  await left.actions(row).keep();
+  assert.equal(left.actions(row).kind, 'keep');
+  await left.actions(row).undoAction();
+  assert.equal(left.actions(row).kind, 'idle');
+  await left.actions(row).archive();
+  assert.equal(left.actions(row).kind, 'stash');
+  await left.actions(row).undoAction();
+  assert.equal(left.actions(row).kind, 'idle');
   const failing = { ...row, id: 'failed', fail: true };
-  labelled(left.actions(failing), '退避して消す').onclick(); await tick(); await tick();
-  assert.equal(left.actions(failing).dataset.state, 'fail');
+  await left.actions(failing).archive();
+  assert.equal(left.actions(failing).kind, 'fail');
+  const keepFailure = { ...row, id: 'keep-failed' };
+  await left.actions(keepFailure).keep();
+  assert.equal(left.actions(keepFailure).kind, 'fail');
   left.reset();
-  assert.equal(left.actions(failing).dataset.state, 'idle');
+  assert.equal(left.actions(failing).kind, 'idle');
   t.ok('git パネルの worktree 行: 取り込み・残す・退避と戻し・失敗・無効の状態', changed > 0 && log.length > 0);
 
 }

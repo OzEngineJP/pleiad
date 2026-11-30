@@ -100,7 +100,7 @@ module.exports = async (page, { shots = '' } = {}) => {
   await open('file', 'shape.svg');
   check(await page.locator('img.image-preview').count() === 1 && await page.evaluate(() => !globalThis.untrusted), 'SVG runs as an image');
   await open('file', 'manual.pdf');
-  check(await page.locator('canvas.pdf-canvas').count() === 1 && await page.locator('canvas').evaluate(c => c.width > 0), 'PDF is rendered by the existing PDF dependency');
+  check(await page.locator('.file-preview-pdf canvas').evaluate(c => c.width > 0), 'PDF is rendered by the shared file preview');
   await open('attachment', 'app.mjs');
   await page.evaluate(() => { globalThis.__requests = []; globalThis.plyPage = message => globalThis.__requests.push(JSON.parse(message)); });
   await page.getByRole('button', { name:'この会話で使う' }).click();

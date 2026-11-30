@@ -1,9 +1,11 @@
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // 欄が別の会話を映しているときのタブの開き方（実の web/browser-unify.mjs と右の欄の代役）。
 // チャンネルのスレッドの可視化は bot の会話にページタブを作る。欄は Chats で最後に開いた会話を映しているので、
 // openTab・focusTab が「欄の会話と同じときだけ選んで開く」だと、bot の会話にタブが黙って増えるだけで欄が開かなかった（「ページで開く」が反応しない）。
 // 別の会話なら、欄をその会話に向けて開いて（chrome-panel の open の { target }。openEntry と同じ）からタブを選ぶ。同じ会話なら今までどおり target を付けない
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 
 export const name = 'browser-unify-other-session';
 export const title = '別の会話のタブ: openTab・focusTab は欄をその会話に向けて開いてからタブを選ぶ（スレッドの可視化の「ページで開く」）・同じ会話は今までどおり';
@@ -57,10 +59,9 @@ export default async function (t) {
   try {
     const rig = () => {
       const box = pane('chat');   // 欄は Chats で最後に開いた会話を映している
-      const ui = createBrowserUnify({
+      const ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge,
         state: { current: 'chat', cwd: '/w' }, chrome: () => box, notify: () => {}, showMenu: () => {},
-        pageOpen: async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` }),
-        cmd: async () => ({}) });
+        operations: { ...createSideToolOperations({ request: async () => ({}) }).browser, openPage: async request => ({ kind: 'viz', hash: request.hash, entry: request.entry, title: request.title, url: `${ISOLATED}/viz/${request.hash}/${request.entry}` }) } });
       uis.push(ui);
       ui.capsChanged({ browserUnify: true });
       // 選ばれているタブ（タブの列の aria-selected）の id

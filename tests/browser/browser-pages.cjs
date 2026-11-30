@@ -8,16 +8,39 @@ module.exports = async function({browser,check,screenshots}) {
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/tree.css"><link rel="stylesheet" href="/web/pages/pages.css">
 <style>body{margin:0;display:flex;height:100vh;background:var(--surface-paper);color:var(--ink);font:14px system-ui}#conversation{flex:1;padding:32px}#filePreview{width:820px;display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}.file-preview-head,.file-preview-toolbar,.file-preview-resize,.file-preview-foot{display:none!important}.file-preview-body-layout,.file-preview-content{display:flex;flex:1;min-height:0;min-width:0}.file-preview-content[hidden],#filePreview[hidden],.file-preview-tree-pane[hidden]{display:none!important}.cp-screen{position:relative;overflow:hidden}.cp-screen>img,.cp-ghost,.cp-veil,.cp-empty,.cp-lag,.cp-stale,.cp-profile-slot,.cp-crop{display:none!important}.i{width:18px;height:18px}#menu{position:fixed;z-index:99;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;padding:10px;background:none;border:0;color:inherit}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#filePreview{width:100%}}</style>
 <nav id="sidebar"></nav><main id="conversation"><h2>ファイルを確認</h2><p>計画と資料を開いています。</p><div id="composer"></div></main><div id="menu" hidden></div>
-<script type="module">
+<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, gitPanelViews, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountFilePreviewPane } from '/web/generated/react.mjs';
+
 import {createBrowserUnify} from '/web/browser-unify.mjs';
 import {setupFilePreview} from '/web/file-preview.mjs';
 import {setupChromePanel} from '/web/chrome-panel.mjs';
+import {setupGitPanel} from '/web/git-panel.mjs';
 import {pageOpenFixture} from '/tests/lib/page-open.mjs';
+localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({open:true,width:208}));
 window.appState={current:'one',cwd:'D:/work'};window.sent=[]; window.errors=[]; window.current='one'; let panelOpen=false;
 const cmd=async(command,args)=>{sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
-window.preview=setupFilePreview({getContext:()=>({sessionId:current}),cmd,useFile(){},onLayout(){}});
-window.cp=setupChromePanel({cmd,preview,session:()=>current});
-window.ui=createBrowserUnify({cmd,state:appState,chrome:()=>cp,pageOpen:pageOpenFixture(location.origin.replace('127.0.0.1','localhost')),notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
+window.preview=setupFilePreview({createFileTreePresentation,mountPane:mountFilePreviewPane,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
+window.cp=setupChromePanel({mountSurface: mountChromeSurface, operations: createSideToolOperations({ request: cmd }).browser,preview,session:()=>current});
+window.gitReads=[];window.gitPanel=setupGitPanel({preview,session:()=>({id:current}),jump:()=>false,use(){},worktrees:{},
+  presentation:{ views:gitPanelViews,onRead:error=>gitReads.push(error?.message??null) },
+  async read(command,args) {
+    sent.push({command,args});
+    if(command==='gitPanel'){
+      if(window.gitUnavailable)throw new Error('git offline');
+      return {git:{root:'D:/work',branch:'main'},changes:{files:[{path:'src/item.txt',state:'M',add:1,del:1}],total:{files:1,add:1,del:1}},timeline:[]};
+    }
+    if(command==='gitHistory')return {history:{commits:[],head:null}};
+    if(command==='gitWorktrees')return {worktrees:{rows:[],total:0}};
+    if(command==='gitDiff') {
+      const result = {diff:{after:['keep','new'],hunks:[{oldStart:2,newStart:2,oldCount:1,newCount:1,lines:[{t:'-',s:'old'},{t:'+',s:'new'}]}]}};
+      if (sent.filter(event => event.command === 'gitDiff').length === 1) return new Promise(resolve => {
+        window.finishOldDiff = () => resolve({diff:{...result.diff, after:['stale','old']}});
+      });
+      return result;
+    }
+    return {};
+  }
+});
+window.ui=createBrowserUnify({createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, mountBrowserOverview, mountDownloadRows, operations: { ...createSideToolOperations({ request: cmd }).browser, openPage: pageOpenFixture(location.origin.replace('127.0.0.1','localhost')) },state:appState,chrome:()=>cp,notify:e=>errors.push(e),confirm:()=>window.allowDiscard===true,composer:()=>document.querySelector('#composer'),
 showMenu(x,y,items){const m=document.querySelector('#menu');m.hidden=false;m.style.left=Math.min(x,innerWidth-180)+'px';m.style.top=y+'px';m.replaceChildren(...items.filter(i=>!i.sep).map(i=>{const b=document.createElement('button');b.textContent=i.label;b.disabled=!!i.disabled;b.onclick=()=>{m.hidden=true;i.onClick?.()};return b}))}});
 ui.capsChanged({browserUnify:{pages:Number(location.port)}});
 window.openFile=path=>ui.openTab({sessionId:'one',kind:'file',path});
@@ -49,13 +72,17 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     if(p==='/_pleiad/s/one/file' && url.searchParams.get('path')?.endsWith('actual.md')){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end((await fs.readFile(path.join(repo,'web/pages/index.html'),'utf8')).replace('<head>','<head><script type="importmap">{"imports":{"i18next":"/vendor/i18next.mjs"}}</script>'))}
     if(p==='/fixture'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(fixture)}
     if(p==='/fixture-page'||p.startsWith('/_pleiad/')){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(pageContent)}
-    if(p==='/file-preview'){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({tree,children:[]}))}
+    if(p==='/file-preview'){
+      const target=url.searchParams.get('path');
+      const file=target?.endsWith('/raw.txt:2') ? {path:target.slice(0,-2),cwd:'D:/work',kind:'text',name:'raw.txt',text:'first\nsecond',fetchedAt:new Date().toISOString()} : {};
+      res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({tree,children:[],...file}))
+    }
     const file=p==='/vendor/i18next.mjs'?path.join(repo,'node_modules/i18next/dist/esm/i18next.js'):path.resolve(repo,'.'+p);
     if(!file.startsWith(path.join(repo,'web')+path.sep)&&p!=='/vendor/i18next.mjs'&&p!=='/tests/lib/page-open.mjs'){res.writeHead(404);return res.end()}
     res.setHeader('Content-Type',p.endsWith('.css')?'text/css':p.endsWith('.json')?'application/json':'text/javascript');res.end(await fs.readFile(file));
   }catch(e){res.writeHead(500);res.end(e.message)}});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
-  const page=await browser.newPage({viewport:{width:1280,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   const shot=async name=>{if(screenshots){await fs.mkdir(screenshots,{recursive:true});await page.screenshot({path:path.join(screenshots,`${name}.png`),animations:'allow'})}};
   try{
     await page.goto(`http://localhost:${server.address().port}/fixture`);
@@ -147,6 +174,31 @@ await openFile('D:/work/docs/plan.md'); window.ready=true;
     await page.frameLocator('.bu-local-page:not([hidden])').getByRole('link',{name:'Related',exact:true}).click();
     await page.waitForFunction(()=>sent.some(x=>x.command==='resolvePath'&&x.args.base==='D:/work/docs/actual.md'));
     check('real Markdown links resolve relative to the containing file',await page.evaluate(()=>sent.some(x=>x.command==='resolvePath'&&x.args.base==='D:/work/docs/actual.md'&&x.args.path==='./related.md')));
+    const hash = 'ab'.repeat(32);
+    await page.evaluate(hash => ui.openTab({ sessionId:'one', kind:'viz', vizHash:hash, entry:'chart.html' }), hash);
+    const viz = page.locator('.bu-local-page:not([hidden])');
+    await viz.waitFor();
+    check('the visualization reuses the isolated page frame with its bundle hash',
+      (await viz.getAttribute('src')).includes('hash='+hash));
+    await page.evaluate(() => gitPanel.open(null, { sessionId:'two' }));
+    await page.locator('.gp .ins-b .fr').filter({ hasText:'item.txt' }).click();
+    await page.waitForFunction(() => typeof window.finishOldDiff === 'function');
+    await page.evaluate(() => gitPanel.reload());
+    await page.locator('.gp .dgap').click();
+    check('the React Git diff reveals hidden context', (await page.locator('.gp .dgap-lines').innerText()).includes('keep'));
+    await page.evaluate(async () => { finishOldDiff(); await new Promise(requestAnimationFrame); });
+    check('a delayed diff cannot replace the refreshed result', (await page.locator('.gp .dgap-lines').innerText()).includes('keep'));
+    check('the child conversation owns the Git diff request', await page.evaluate(() =>
+      sent.some(x => x.command === 'gitDiff' && x.args.sessionId === 'two' && x.args.path === 'src/item.txt')));
+    check('the shared Git panel reports successful reads', await page.evaluate(() => gitReads.length >= 2 && gitReads.every(value => value === null)));
+    await page.evaluate(() => { window.gitUnavailable=true; gitPanel.reload(); });
+    await page.waitForFunction(() => gitReads.at(-1)==='git offline');
+    check('the shared panel reports a failed read', await page.evaluate(() => gitReads.at(-1)==='git offline'));
+    await page.evaluate(() => {
+      cp.close(); preview.open({ path:'D:/work/raw.txt', line:2 }, document.querySelector('#conversation'));
+    });
+    await page.locator('.file-preview-line.on').waitFor();
+    check('the right panel loads the source and highlights the requested line', (await page.locator('.file-preview-line.on').innerText()).includes('second'));
     check('no runtime errors',errors.length===0,errors.join(';'));
     check('no failed commands',await page.evaluate(()=>window.errors.length===0),await page.evaluate(()=>window.errors.join(';')));
   }finally{await page.close();await new Promise(r=>server.close(r))}

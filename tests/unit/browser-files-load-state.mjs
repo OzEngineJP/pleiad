@@ -1,3 +1,4 @@
+import { createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 // 右の欄の待っている間の見せ方（ADR 0320）を、実の web/browser-unify.mjs と DOM の代役で確かめる:
 //   60 秒の打ち切り（時間は差し替え）・打ち切りの後に遅れて届いた中身が失敗の文を外す・dispose・pleiad:page-state の扱い・
 //   描きかけのタブへ戻ったときの線と打ち切り・HTML の読み直しの線。
@@ -6,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { N } from '../lib/dom-stub.mjs';
 import { createBrowserUnify } from '../../web/browser-unify.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge } from '../lib/browser-tab-fixture.mjs';
 
 export const name = 'browser-files-load-state';
 export const title = '右の欄の待ち: 60 秒の打ち切り・遅れて届いた中身が失敗を外す・dispose・page-state・描きかけへ戻る・HTML の読み直しの線（実の browser-unify・DOM の代役）';
@@ -80,14 +82,13 @@ export default async function (t) {
       const box = pane('s1');
       if (extend) Object.assign(box, extend(box));
       const commands = [];
-      const ui = createBrowserUnify({
+      const ui = createBrowserUnify({ createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge,
         state: { current: 's1', cwd: '/w' }, chrome: () => box, notify: () => {}, showMenu: () => {}, loadDelay: DELAY, loadLimit: limit,
-        pageOpen: async request => {
+        operations: { ...createSideToolOperations({ request: async (name, args) => { commands.push([name, args]); return name === 'resolvePath' ? { kind: 'file', path: args.path } : {}; } }).browser, openPage: async request => {
           opens.push(request);
           if (request.kind === 'html') return { kind: 'html', path: request.path, stamp: '1:1', url: `${ISOLATED}/f/key/${encodeURIComponent(String(request.path).split('/').pop())}` };
           return { kind: request.kind, path: request.path, stamp: '1:1', suffix: `/_pleiad/s/s1/file?path=${encodeURIComponent(request.path ?? '')}`, url: `${ORIGIN}/_pleiad/s/s1/file?path=${encodeURIComponent(request.path ?? '')}` };
-        },
-        cmd: async (name, args) => { commands.push([name, args]); return name === 'resolvePath' ? { kind: 'file', path: args.path } : {}; } });
+        } } });
       uis.push(ui);
       ui.capsChanged({ browserUnify: true });
       const line = () => ui.root.querySelector('.bu-load');

@@ -55,7 +55,7 @@ export function createDownloadStore() {
 
 /**
  * ダウンロードの入口と一覧。
- * @param deps.cmd        サーバーへの命令（止めるのは操作 browser.cancelDownload）
+ * @param deps.cancelDownload ダウンロードを中止する操作
  * @param deps.session    () => 右の欄が映している会話
  * @param [deps.store]    一覧の置き場（createDownloadStore）
  * @param [deps.preview]  () => ファイルの入口（open・menu。web/file-preview.mjs）
@@ -63,9 +63,9 @@ export function createDownloadStore() {
  * @param [deps.notify]   止められなかったときの知らせ
  * @returns button（アドレスバーの ⋮ の左に置く）・pop と sheet（欄の枠に足す）・paint・set・forget・menuItem・close
  */
-export function createDownloadsUi({ cmd, session, store = createDownloadStore(), preview = () => null, phone = () => false, notify = () => {} } = {}) {
+export function createDownloadsUi({ cancelDownload, mountRows, session, store = createDownloadStore(), preview = () => null, phone = () => false, notify = () => {} } = {}) {
   let open = null, openFor = null;   // open: 'pop'（PC の吹き出し）| 'sheet'（スマホの一覧）
-  const records = new WeakMap();
+  let content = null;
   const button = browserButton('download', t('tabs:downloads.title'), () => (open ? close(true) : show()));
   button.classList.add('dl-btn'); button.setAttribute('aria-haspopup', 'dialog'); button.setAttribute('aria-expanded', 'false'); button.hidden = true;
   const ring = svgEl('svg', { class: 'dl-ring', viewBox: '0 0 34 34', 'aria-hidden': 'true' });
@@ -83,49 +83,28 @@ export function createDownloadsUi({ cmd, session, store = createDownloadStore(),
   const more = () => button.parentElement?.querySelector?.('.bu-more') ?? null;
   const inMenu = node => Boolean(node?.closest?.('.pop.menu'));
 
-  function rowOf(record) {
-    const row = el('div', 'dl-row'); row.setAttribute('role', 'listitem'); row.dataset.id = record.id; row.dataset.sig = sigOf(record);
-    const main = el('button', 'dl-main'); main.type = 'button'; main.disabled = !(record.state === 'completed' && record.path);
-    const text = el('span', 'dl-tx'); text.append(el('span', 'dl-name', record.name), el('span', 'dl-sub', downloadSubText(record)));
-    main.append(browserIcon('file'), text); row.append(main);
-    main.onclick = () => { const now = records.get(row); if (!now?.path) return; preview()?.open?.({ path: now.path, line: null }, main); close(false); };
-    if (record.state === 'downloading') {
-      row.classList.add('is-run');
-      if (record.stoppable) row.append(browserButton('close', t('tabs:downloads.stop'), () => stop(records.get(row))));
-      const bar = el('div', 'dl-bar'); bar.append(el('i')); row.append(bar);
-    } else if (record.state === 'completed' && record.path) {
-      const actions = browserButton('dots', t('tabs:downloads.actions', { name: record.name }), () => {
-        const now = records.get(row), box = actions.getBoundingClientRect();
-        // 会話は渡さない: 絶対パスなので場所は同じに解け、「会話で使う」が見ている会話の入力欄へ入る
-        if (now?.path) preview()?.menu?.(box.left, box.bottom + 4, { path: now.path, kind: 'file', element: actions });
-      });
-      actions.setAttribute('aria-haspopup', 'menu'); row.append(actions);
-    } else if (record.state === 'failed') row.classList.add('bad');
-    tune(row, record);
-    return row;
-  }
-  /** 行を作り直す境目（状態・止められるか・保存先・名前）。進み具合だけの変化は字と棒の幅だけ替える（フォーカスを保つ） */
-  const sigOf = record => [record.state, record.stoppable ? 1 : 0, record.path ?? '', record.name].join('\n');
-  function tune(row, record) {
-    records.set(row, record);
-    const sub = row.querySelector('.dl-sub'), text = downloadSubText(record);
-    if (sub && sub.textContent !== text) sub.textContent = text;
-    const fill = row.querySelector('.dl-bar>i');
-    if (fill) fill.style.width = `${record.total > 0 ? Math.min(100, Math.round((Number(record.received) || 0) / record.total * 100)) : 0}%`;
-  }
   function fill(box, list) {
     const focused = box.contains(document.activeElement);
-    const old = new Map([...box.children].map(row => [row.dataset.id, row]));
-    const rows = list.map(record => { const row = old.get(record.id); if (row?.dataset.sig !== sigOf(record)) return rowOf(record); tune(row, record); return row; });
-    for (const row of old.values()) if (!rows.includes(row)) row.remove();
-    let at = box.firstElementChild;
-    for (const row of rows) { if (row === at) at = at.nextElementSibling; else box.insertBefore(row, at); }
-    // フォーカスのあった行が作り直された（進行中 → 終わった など）ら、一覧の中へ戻す
-    if (focused && !box.contains(document.activeElement)) (box.querySelector('button:not(:disabled)') ?? (open === 'sheet' ? sheetClose : button)).focus?.({ preventScroll: true });
+    const props = {
+      records: list, subtext: downloadSubText, translate: t,
+      onOpen(path, element) {
+        preview()?.open?.({ path, line: null }, element);
+        close(false);
+      },
+      onMenu(path, element) {
+        // An absolute path resolves on the host. "Use in conversation" targets the current composer.
+        const bounds = element.getBoundingClientRect();
+        preview()?.menu?.(bounds.left, bounds.bottom + 4, { path, kind: 'file', element });
+      },
+      onStop: stop,
+    };
+    if (content) content.update(props);
+    else content = mountRows(box, props);
+    if (focused && !box.contains(document.activeElement)) (box.querySelector('button:not(:disabled)') ?? (open === 'sheet' ? sheetClose : button)).focus({ preventScroll: true });
   }
   function stop(record) {
     if (!record || !openFor) return;
-    cmd('invoke', { op: 'browser.cancelDownload', args: { sessionId: openFor, id: record.id } })
+    cancelDownload({ sessionId: openFor, id: record.id })
       .then(result => { if (result?.stopped !== true) notify(t('files.actionFailed')); }, () => notify(t('files.actionFailed')));
   }
   function show() {
@@ -150,7 +129,7 @@ export function createDownloadsUi({ cmd, session, store = createDownloadStore(),
   function hide(focusBack) {
     if (!open) return;
     const was = open; open = null; openFor = null;
-    pop.hidden = true; sheet.hidden = true; pop.replaceChildren(); sheetList.replaceChildren();
+    pop.hidden = true; sheet.hidden = true; content?.dispose(); content = null;
     button.setAttribute('aria-expanded', 'false'); button.classList.remove('on');
     document.removeEventListener('pointerdown', onOutside, true);
     if (focusBack) (was === 'pop' ? button : more())?.focus?.({ preventScroll: true });

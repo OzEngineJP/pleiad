@@ -4,6 +4,7 @@ import { initializeEnv, page, query, reportPageState, text } from '../../pages/b
 import { installPageDownloads } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
+import type { gitPanelViews } from '../side-tools/entry';
 import { PageError } from './Error';
 import { FilePage } from './FilePage';
 import { GitPage } from './GitPage';
@@ -29,7 +30,7 @@ function FileSnapshot({ file, hidden, languageRevision, source, finish }: {
   </div>;
 }
 
-function ReadOnlyPage({ container }: { container: HTMLElement }) {
+function ReadOnlyPage({ container, gitViews }: { container: HTMLElement; gitViews: typeof gitPanelViews }) {
   const [ready, setReady] = useState(false);
   const [envError, setEnvError] = useState<unknown>();
   const [revision, setRevision] = useState(0);
@@ -104,7 +105,7 @@ function ReadOnlyPage({ container }: { container: HTMLElement }) {
     {Boolean(failed) ? <PageError error={failed} /> : ready && (
       page === 'new' ? <div className="new-page">
         <NewPage revision={revision} finish={finish} />
-      </div> : page === 'git' ? <GitPage revision={revision} finish={finish} reread={reread} />
+      </div> : page === 'git' ? <GitPage revision={revision} finish={finish} reread={reread} views={gitViews} />
         : file ? [shownFile, file === shownFile ? undefined : file].filter((value): value is FileRead => Boolean(value)).map(snapshot =>
           <FileSnapshot key={snapshot.revision} file={snapshot} languageRevision={languageRevision}
             hidden={Boolean(shownFile && shownFile !== snapshot)} source={source} finish={finishFile} />)
@@ -118,9 +119,9 @@ function ReadOnlyPage({ container }: { container: HTMLElement }) {
   </>;
 }
 
-export function mount(container: HTMLElement, createRoot: RootFactory) {
+export function mount(container: HTMLElement, createRoot: RootFactory, gitViews: typeof gitPanelViews) {
   installPageDownloads();
   const root = createRoot(container);
-  root.render(<ReadOnlyPage container={container} />);
+  root.render(<ReadOnlyPage container={container} gitViews={gitViews} />);
   return () => root.unmount();
 }

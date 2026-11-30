@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { markdownContent, parseTable } from '../../file-preview-content.mjs';
-import { fileIcon, folderIcon } from '../../icons.mjs';
-import { Glyph } from '../components/Glyph';
+import { ToolIcon } from './ToolIcon';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
 import { untranslated, type SideToolsTranslation } from './translations';
@@ -26,7 +25,7 @@ export type FilePreviewContentProps = {
   source?: boolean;
   line?: number | null;
   onOpen?: (item: DirectoryItem, element: HTMLElement) => void;
-  onMenu?: (item: DirectoryItem, x: number, y: number) => void;
+  onMenu?: (item: DirectoryItem, x: number, y: number, element: HTMLButtonElement) => void;
   loadAsset?: (path: string, base: string, signal: AbortSignal) => Promise<Parameters<typeof markdownContent>[1] extends (...args: any[]) => Promise<infer Asset> ? Asset : never>;
   renderHtml?: MediaRenderer;
   renderPdf?: MediaRenderer;
@@ -147,8 +146,14 @@ export function FilePreviewContent({ file, source, line = file.line, onOpen, onM
         <p className="dir-desc">{t('filePreview.dir.items', { count: items.length })}</p></div>
       {items.length ? <div className="directory-grid">{items.map(item => <Button key={item.path} className="dir-card"
         onClick={event => onOpen?.(item, event.currentTarget)}
-        onContextMenu={event => { if (onMenu) { event.preventDefault(); onMenu(item, event.clientX, event.clientY); } }}>
-        <span className="dir-card-icon"><Glyph markup={item.kind === 'directory' ? folderIcon : fileIcon} /></span>
+        onContextMenu={event => {
+          if (!onMenu) return;
+          event.preventDefault();
+          const bounds = event.currentTarget.getBoundingClientRect();
+          if (event.clientX || event.clientY) onMenu(item, event.clientX, event.clientY, event.currentTarget);
+          else onMenu(item, bounds.left, bounds.bottom + 4, event.currentTarget);
+        }}>
+        <span className="dir-card-icon"><ToolIcon name={item.kind === 'directory' ? 'folder' : 'file'} /></span>
         <span className="dir-card-info"><span className="dir-card-name">{item.name}</span>
           <span className="dir-card-meta">{item.kind === 'directory' ? t('filePreview.dir.folder') : formatSize?.(item.size)}</span></span>
       </Button>)}</div> : <div className="dir-empty">{t('filePreview.dir.empty')}</div>}

@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { blockedOrigin, externalOrigin } from '../../browser-confirm-policy.mjs';
+import { t } from '../../i18n.mjs';
 import { api, text } from '../../pages/bridge.mjs';
 import { browserEmbedded, readPdf, unavailablePreview } from '../../pages/media.mjs';
 import { Button } from '../components/Button';
+import { PdfPreview } from '../side-tools/PdfPreview';
 import { PageError } from './Error';
 import type { PageFile } from './model';
 
 export type FinishRead = (error?: unknown) => void;
+
+const translate = (key: string, values?: Record<string, unknown>) => String(t(key, values));
 
 export function HtmlPage({ file, finish }: { file: PageFile; finish: FinishRead }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -98,15 +102,7 @@ export function PdfPage({ file, finish }: { file: PageFile; finish: FinishRead }
   }, [doc, number, scale, finish]);
   if (error) return <PageError error={error} />;
   if (!doc) return null;
-  return <>
-    <div className="pdf-controls">
-      <Button aria-label={text('previous')} disabled={number === 1} onClick={() => setNumber(value => value - 1)}>‹</Button>
-      <span>{text('pdfPage', { page:number, total:doc.numPages })}</span>
-      <Button aria-label={text('next')} disabled={number === doc.numPages} onClick={() => setNumber(value => value + 1)}>›</Button>
-      <Button onClick={() => setScale(value => Math.max(.5, value - .25))}>−</Button>
-      <Button onClick={() => setScale(value => Math.min(3, value + .25))}>+</Button>
-    </div>
-    <canvas ref={canvas} className="pdf-canvas" />
-    <details className="pdf-text"><summary>{text('pdfText')}</summary><pre>{content}</pre></details>
-  </>;
+  return <PdfPreview page={number} pages={doc.numPages} name={file.name} text={content} canvasRef={canvas}
+    onPage={offset => setNumber(value => Math.max(1, Math.min(doc.numPages, value + offset)))}
+    onZoom={offset => setScale(value => Math.max(.5, Math.min(3, value + offset)))} translate={translate} />;
 }
