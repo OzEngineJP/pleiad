@@ -71,6 +71,9 @@ class PleiadApp : Application() {
         )
         device.plusIdToken = { plus.currentIdToken() }
         device.plusTicket = ::relayTicket
+        device.onStatus { _, status ->
+            if (status.state == "blocked" && status.closeCode == 4401) plus.refreshAccount()
+        }
         device.plusReadmit = { hostId ->
             val host = plus.cachedHosts().hosts.firstOrNull { it.hostId == hostId } ?: throw PairError("couldnt-connect")
             val token = plus.currentIdToken() ?: throw PairError("plus-signed-out")

@@ -38,6 +38,7 @@ function pickAccount(body) {
     plan: pick(body.plan, ['id', 'name']),
     limits: pick(body.limits, ['hosts', 'devicesPerHost', 'creditsPerMonth', 'syncBytes']),
     usage: pick(body.usage, ['credits', 'periodStart', 'resetAt']),
+    ...(body.billing ? { billing: pick(body.billing, ['state', 'source', 'renewsAt', 'endsAt', 'graceEndsAt', 'manage', 'contracts', 'canPurchase']) } : {}),
     sync: pick(body.sync, ['enabled']),
   };
 }
@@ -81,6 +82,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     config, appVersion, fetchFn,
     getIdToken,
     onAuthFailure: () => void clearSession({ code: 'relogin' }),
+    onNotPlus: () => { void fetchAccount(); },
     onAccountDisabled: () => { if (account) { account = { ...account, status: 'disabled' }; emit('account'); } },
   });
 
@@ -102,6 +104,7 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       reachable,
       error,
       urls: { account: cachedCfg?.urls?.account ?? null, profile: cachedCfg?.urls?.profile ?? null },
+      ...(cachedCfg?.billing ? { billingConfig: cachedCfg.billing } : {}),
       host,
       checkedAt: new Date(now()).toISOString(),
     };
@@ -212,8 +215,9 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
     if (!signedIn()) return;
     accountPolling ??= (async () => {
       try {
+        const uid = stored.uid;
         const next = pickAccount(await client.request('GET', '/v1/account'));
-        if (next) {
+        if (next && stored?.uid === uid && next.uid === uid) {
           account = next;
           accountReadAt = now();
           if (!reachable) reachable = true;
@@ -385,6 +389,13 @@ export function createPlusSession({ config, secrets, openExternal = () => {}, la
       await loadConfig().catch(() => {});
       emit('config');
       if (signedIn()) { startAccountPoll(); void fetchAccount(); }
+      return statusShape();
+    },
+    async billingRefresh({ reconcile = false } = {}) {
+      if (reconcile && signedIn()) await client.request('POST', '/v1/billing/refresh', { body: {} });
+      await accountPolling;
+      await loadConfig();
+      await fetchAccount();
       return statusShape();
     },
     login,

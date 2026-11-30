@@ -79,6 +79,7 @@ export const COMMANDS = new Set([
   // スマホ・この PC への通知（core/notify、ADR 0086）。presence は各画面の「いま見ている会話」、notifyRegister は中継越しのスマホの通知鍵と設定の登録
   // Pleiad Plus（core/plus/。docs/plus.md）。状態は plusStatus イベントで全接続へ。トークンは返さない
   'plusStatus',           // { refresh? } -> PlusStatus（{ available, state, needsUpdate, signedIn, login, account, email, reachable, error, urls, host, checkedAt }）。操作 plus.status と同じ
+  'plusBillingRefresh',   // { reconcile } -> PlusStatus。購入確認またはブラウザーからの復帰。
   'plusLogin',            // {} -> { started: true }。外のブラウザーでログインを始める。人だけ
   'plusLoginCancel',      // {} -> PlusStatus。進行中のログインをやめる。人だけ
   'plusLogout',           // {} -> PlusStatus。人だけ

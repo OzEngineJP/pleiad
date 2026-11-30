@@ -26,7 +26,7 @@ function element(tag = 'div') {
   return el;
 }
 
-async function run(list, calls = [], extra = {}) {
+async function run(list, calls = [], extra = {}, { plus, platform } = {}) {
   const nodes = new Map();
   const toasts = [];
   const document = {
@@ -51,8 +51,8 @@ async function run(list, calls = [], extra = {}) {
     ...extra,
   };
   const window = {
-    shellI18n: { t: k => k, apply() {}, ago: () => '' },
-    Capacitor: { Plugins: { PleiadRemote: Remote } },
+    shellI18n: { t: (k, vars) => k + (vars?.store ? ' '+vars.store : ''), apply() {}, ago: () => '', lang: 'ja' },
+    Capacitor: { getPlatform: () => platform, Plugins: { PleiadRemote: Remote, PleiadPlus: plus } },
     scrollY: 0, innerWidth: 400, addEventListener() {},
     prompt: () => 'new name', confirm: () => true,
   };
@@ -65,7 +65,7 @@ async function run(list, calls = [], extra = {}) {
   for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r));
   const toast = nodes.get('toast');
   if (toast && !toast.hidden && toast.textContent) toasts.push(toast.textContent);
-  return { hosts: nodes.get('hosts'), banner: nodes.get('hostBanner'), toasts, body: document.body };
+  return { hosts: nodes.get('hosts'), banner: nodes.get('hostBanner'), toasts, body: document.body, nodes };
 }
 
 // 行の部品: [開くボタン [名前, 状態の行 [点, 文字]], …ボタン]
@@ -150,5 +150,56 @@ export default async function (t) {
     t.ok('断られた旨は、一覧の取り直しを待たずに出る', lists === 2 && rowText(r.hosts.children[0]) === 'err.plus-denied', `${lists} ${rowText(r.hosts.children[0])}`);
     r.hosts.children[0].children[0].onclick(); await settle();
     t.ok('もう一度選んで断られても、待ち続けずに同じ説明', asked.length === 2 && rowText(r.hosts.children[0]) === 'err.plus-denied', `${asked.length} ${rowText(r.hosts.children[0])}`);
+  }
+
+  for (const platform of ['ios', 'android']) {
+    let change;
+    let completeAction;
+    let request;
+    const free = { plus: 'on', login: 'in', uid: 'fake-1', status: 'free', billing: {
+      state: 'none', canPurchase: { store: true },
+    }, storeConfigured: true };
+    r = await run({ hosts: [] }, [], {}, { platform, plus: {
+      state: async () => free,
+      addListener: (_, listener) => { change = listener; },
+      billingAction: params => {
+        request = params;
+        return new Promise(resolve => { completeAction = resolve; });
+      },
+    } });
+    const openPlan = () => {
+      r.nodes.get('plusAccount').onclick();
+      r.nodes.get('acctPlus').onclick();
+    };
+    const control = label => r.nodes.get('plusPlanCard').children.find(node => node.textContent === label);
+    const purchase = 'billing.buyStore billing.' + platform;
+    openPlan();
+    t.ok(`${platform}: サーバーが許可すると購入と復元を表示`, !!control(purchase) && !!control('billing.restore'));
+    control(purchase)?.onclick();
+    t.ok(`${platform}: ストアにログイン中の uid を渡す`, request?.uid === 'fake-1' && request?.action === 'purchase');
+    completeAction?.({ result: 'waiting' }); await settle();
+    t.ok(`${platform}: 購入結果だけでは契約状態を変えず確認を案内`,
+      !!control('billing.none') && !!control('billing.confirm') && !control(purchase));
+    const pending = { ...free, billing: { ...free.billing, state: 'pending', source: platform, contracts: [] } };
+    change(pending);
+    t.ok(`${platform}: サーバーの保留を表示し、購入が許可されていれば入口を残す`,
+      !!control('billing.pending') && !!control('billing.confirm') && !!control(purchase));
+    change(free);
+    t.ok(`${platform}: 保留が消えたら確認ボタンも消える`, !!control('billing.none') && !control('billing.confirm'));
+    change(pending);
+    control('billing.confirm')?.onclick();
+    change({ ...free, uid: 'fake-2', storeConfigured: false });
+    completeAction?.({ result: 'pending' }); await settle();
+    t.ok(`${platform}: アカウントを切り替えると前のプラン画面を閉じる`, r.nodes.get('plusPlan').hidden === true);
+    openPlan();
+    t.ok(`${platform}: ストア設定のないアカウントに操作と前の結果を表示しない`,
+      !control(purchase) && !control('billing.restore') && !control('billing.confirm'));
+    change({ ...free, uid: 'fake-2', status: 'plus', billing: { state: 'invited' } });
+    t.ok(`${platform}: 招待に購入と復元を表示しない`,
+      !!control('billing.invitedPlan') && !control(purchase) && !control('billing.restore'));
+    r = await run({ hosts: [] }, [], {}, { platform, plus: { state: async () => pending, addListener: () => {} } });
+    openPlan();
+    t.ok(`${platform}: 起動時にサーバーが保留を返せば確認を案内する`,
+      !!control('billing.pending') && !!control('billing.confirm'));
   }
 }

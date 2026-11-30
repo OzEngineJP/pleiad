@@ -72,10 +72,11 @@ if team not in profile['TeamIdentifier']:
 }))
 PY
 bundle_id=$(cat "$work/bundle-id")
+# Apply the app's signing settings through its Release configuration so package resources do not inherit them.
 xcodebuild archive -project mobile/ios/App/App.xcodeproj -scheme App \
   -configuration Release -destination 'generic/platform=iOS' -archivePath "$work/App.xcarchive" \
-  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' \
-  DEVELOPMENT_TEAM="$IOS_TEAM_ID" PROVISIONING_PROFILE_SPECIFIER="$profile_name" \
+  PLEIAD_APP_CODE_SIGN_STYLE=Manual PLEIAD_APP_CODE_SIGN_IDENTITY='Apple Distribution' \
+  PLEIAD_APP_DEVELOPMENT_TEAM="$IOS_TEAM_ID" PLEIAD_APP_PROVISIONING_PROFILE_SPECIFIER="$profile_name" \
   PRODUCT_BUNDLE_IDENTIFIER="$bundle_id" CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" MARKETING_VERSION="$IOS_MARKETING_VERSION"
 xcodebuild -exportArchive -archivePath "$work/App.xcarchive" -exportOptionsPlist "$work/ExportOptions.plist" \
   -exportPath "$work/export" -allowProvisioningUpdates \

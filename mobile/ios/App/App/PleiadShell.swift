@@ -17,6 +17,9 @@ enum PleiadShell {
             let device = RemoteDevice(store: try openStore(), app: app, name: deviceName, platform: "ios", texts: ProxyWords(),
                                       log: { NSLog("Pleiad: %@", $0) })
             device.plusIdToken = { plus.currentIdToken() }
+            _ = device.onStatus { _, status in
+                if status.state == "blocked" && status.closeCode == 4401 { plus.refreshAccount() }
+            }
             device.plusTicket = { hostId, keyPair in
                 do { return try plus.deviceTicket(hostId, keyPair: keyPair)?.relay }
                 catch let e as PlusApiError { throw PlusAdmission.ticketError(e) }

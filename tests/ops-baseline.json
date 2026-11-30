@@ -31,6 +31,7 @@
     "remoteRevoke": "human-only",
     "remoteRevokedHide": "human-only",
     "remotePlusRequestsResume": "human-only",
+    "plusBillingRefresh": "human-only",
     "plusHostRebind": "human-only",
     "setRemoteDeviceAgent": "human-only",
     "mcpAuthStart": "human-only",

@@ -1,9 +1,10 @@
 // 版上げを 1 本で行う: 版の書き換え → 原稿 → release:prepare → 原稿の検査 → 速い確認 → commit → タグ（→ --push のとき push）。
 //
-//   node scripts/release-bump.mjs <version> [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks]
+//   node scripts/release-bump.mjs <version> [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks]
 //   npm run release:bump -- <version> …
 //
 //   <version>         出す版（0.12.0-beta.10 / 0.12.0。先頭の v は付けても付けなくてもよい）。版は人が決める。このスクリプトは決めない
+//   --stable         人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版には付けない
 //   --notes <file>    原稿の JSON を releases/<version>.json に取り込む。無ければ releases/<version>.json を使う。
 //                     どちらも無いときは雛形を置いて止める（書いてから、同じコマンドをもう一度）
 //   --subject <text>  commit の 1 行目。既定は `<version>: <原稿の見出し>`
@@ -31,12 +32,13 @@ export const VERSION_RE = /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/;
 export const TEMPLATE_TITLE = '（見出しを書く）';
 export const TEMPLATE_ITEM = '（利用者に見える変更を書く）';
 
-const USAGE = 'usage: node scripts/release-bump.mjs <version> [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--docs-unchanged <理由>]';
+const USAGE = `usage: node scripts/release-bump.mjs <version> [--stable] [--notes <file>] [--subject <text>] [--trailer <text>]… [--push] [--dry-run] [--offline] [--skip-checks] [--docs-unchanged <理由>]
+  --stable  人から正式版の指示があるときに X.Y.Z と一緒に指定する。先行版 X.Y.Z-beta.N には付けない。`;
 
 export class UsageError extends Error {}
 
 export function parseArgs(argv) {
-  const o = { version: null, notes: null, subject: null, trailers: [], push: false, dryRun: false, offline: false, skipChecks: false, docsUnchanged: null, help: false };
+  const o = { version: null, stable: false, notes: null, subject: null, trailers: [], push: false, dryRun: false, offline: false, skipChecks: false, docsUnchanged: null, help: false };
   const need = (i, key) => {
     const v = argv[i + 1];
     if (v === undefined || v.startsWith('--')) throw new UsageError(`${key} に値が無い`);
@@ -45,6 +47,7 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     switch (a) {
+      case '--stable': o.stable = true; break;
       case '--notes': o.notes = need(i, a); i++; break;
       case '--subject': o.subject = need(i, a); i++; break;
       case '--trailer': o.trailers.push(need(i, a)); i++; break;
@@ -63,6 +66,9 @@ export function parseArgs(argv) {
   if (o.help) return o;
   if (o.version === null) throw new UsageError('版を指定する（例 0.12.0-beta.10）。版は人が決める');
   if (!VERSION_RE.test(o.version)) throw new UsageError(`版の形が違う: ${o.version}（X.Y.Z か X.Y.Z-beta.N）`);
+  const isBeta = o.version.includes('-beta.');
+  if (isBeta && o.stable) throw new UsageError('先行版には --stable を付けない');
+  if (!isBeta && !o.stable) throw new UsageError(`指示が無ければ先行版 ${o.version}-beta.1 で出す。正式版にするなら --stable を付ける。`);
   if (o.push && o.dryRun) throw new UsageError('--push と --dry-run は一緒に使えない');
   return o;
 }
