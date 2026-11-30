@@ -14,10 +14,18 @@ interface Question {
 
 type Answers = Record<string, string | string[]>;
 
-export function QuestionCard({ questions, title = '', host, closed, settled, status, disabled, answer, askAgain }: {
+type QuestionCardProps = {
   questions: Question[]; title?: string; host?: string; closed?: string; settled?: string; status?: CardStatus; disabled?: boolean;
-  answer: (answers: Answers | null) => void; askAgain?: () => void;
-}) {
+  answer: (answers: Answers | null) => void; askAgain?: () => void; result?: string;
+};
+
+export function QuestionCard(props: QuestionCardProps) {
+  return <div className={props.closed !== undefined ? 'm card closed-question' : props.settled !== undefined ? 'm card done' : 'm card'}>
+    <QuestionCardContents {...props} />
+  </div>;
+}
+
+export function QuestionCardContents({ questions, title = '', host, closed, settled, status, disabled, answer, askAgain, result }: QuestionCardProps) {
   const [picked, setPicked] = useState<Record<number, string[]>>({});
   const [notes, setNotes] = useState<Record<number, string>>({});
   if (!questions.length) return null;
@@ -28,10 +36,9 @@ export function QuestionCard({ questions, title = '', host, closed, settled, sta
   const answers = Object.fromEntries(entries);
   const locked = disabled || Boolean(status?.sending) || settled !== undefined;
   const done = settled !== undefined;
-  return <div className={closed !== undefined ? 'm card closed-question' : done ? 'm card done' : 'm card'}>
-    <div className={done ? 'card done' : 'card'}>
+  return <div className={done ? 'card done' : 'card'}>
       <div className="card-head">
-        {done ? <span className="card-kind">{t('chat.ask.done')}</span>
+        {done && closed === undefined ? <span className="card-kind">{t('chat.ask.done')}</span>
           : <MarkedHeading mark={closed !== undefined ? t('chat.closedQuestion.headingMark') : t('chat.ask.headingMark')}
             text={mark => closed !== undefined ? t('chat.closedQuestion.heading', { mark }) : t('chat.ask.heading', { mark })} />}
         <span className="desc">{closed ?? title}</span>
@@ -59,7 +66,7 @@ export function QuestionCard({ questions, title = '', host, closed, settled, sta
           onChange={event => { const text = event.currentTarget.value.trim(); setNotes(old => ({ ...old, [index]: text })); }} />}
       </div>)}
       <div className="card-actions">
-        <CardResult status={done ? undefined : status}>{settled}</CardResult>
+        {(!done || settled) && <CardResult status={done ? undefined : status}>{settled ?? result}</CardResult>}
         {!done && <>
           <Button className="btn" disabled={locked} onClick={() => closed !== undefined ? askAgain?.() : answer(null)}>
             {closed !== undefined ? t('chat.closedQuestion.askAgain') : t('chat.ask.skip')}
@@ -69,6 +76,5 @@ export function QuestionCard({ questions, title = '', host, closed, settled, sta
           </Button>
         </>}
       </div>
-    </div>
   </div>;
 }

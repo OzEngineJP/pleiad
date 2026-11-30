@@ -235,7 +235,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     syncEdit: hooks.syncEdit,
     paintable: hooks.paintable,
     updateBranches: hooks.updateBranches,
-    cmd: hooks.cmd,
+    loadOlderHistory: hooks.loadOlderHistory,
     select: hooks.select,
     finalizing: hooks.finalizing,
     systemHistoryNode: hooks.systemHistoryNode,
@@ -631,7 +631,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
         }
         endStream();
         const stick = atBottom();
-        const card = renderToolCall(ev.name, ev.input, { id: ev.id, at: ev.at, startedAt: ev.startedAt });
+        const card = renderToolCall(ev.name, ev.input, { id: ev.id, at: ev.at, startedAt: ev.startedAt, projectTerminal: hooks.historyBodies?.terminal });
         hooks.linkDelegateCard(card, ev.input);
         const boundary = hooks.isBoundaryTool(ev.name, hooks.subagentToolsOf(ev.backend ?? hooks.activeBackendId()));
         if (boundary) { closeBundle(); ensureTurnEl().append(card); }
@@ -736,7 +736,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
             relayoutBranches();
             return owner.closest('.mw');
           }
-          const wrapper = append(renderPresent(ev), `live:${++seq}`);
+          const wrapper = append(hooks.historyBodies?.chromeActivity(ev, false) ?? renderPresent(ev), `live:${++seq}`);
           wrapper.dataset.humanAttachment = "true";
           if (index >= 0) {
             let anchor = rows[index].closest('.mw');
@@ -747,7 +747,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
           return wrapper;
         }
         closeTurnEl();
-        return append(renderPresent(ev), `live:${++seq}`);
+        return append(hooks.historyBodies?.chromeActivity(ev, false) ?? renderPresent(ev), `live:${++seq}`);
       }
 
       case "turnEnd":

@@ -996,7 +996,7 @@ export function renderToolCall(name, input, opts) {
   // 開いた中身: 主面（.tc-pane-main）＋「入力」の面（.tc-pane-input）。1 面だけのツールはタブを出さない。
   // 入力が印（lazyInput）のときは、頭だけの入力で 1 度描き、行が開かれたら全文を取って同じ関数で body を描き直す（下の fillLazy）。
   // target は 1 行目の面（描き直すときは捨てる行を渡す。行そのものは頭だけの入力で描いたまま変えない）
-  const fillBody = (source, target) => {
+  const fillBody = (source, target, deferTerminal = false) => {
     const dInp = drawInputOf(source);
     const paneMain = el("div", "tc-pane tc-pane-main on");
     paneMain.setAttribute("role", "tabpanel");
@@ -1031,10 +1031,16 @@ export function renderToolCall(name, input, opts) {
     if (draw === drawShell) {
       card.shellCommand = String(dInp.command ?? "");
       card.shellPrompt = raw === "PowerShell" ? "PS> " : "$ ";
-      paneMain.append(termView(card.shellCommand, card.shellPrompt, "", null, true));
+      if (o.projectTerminal) {
+        const terminal = terminalView();
+        terminal.classList.add("tc-res-view");
+        paneMain.append(terminal);
+        card.paintTerminal = o.projectTerminal(terminal, deferTerminal);
+        card.paintTerminal({ command: card.shellCommand, prompt: card.shellPrompt, running: true });
+      } else paneMain.append(termView(card.shellCommand, card.shellPrompt, "", null, true));
     }
   };
-  fillBody(inp, line);
+  fillBody(inp, line, o.deferTerminal);
 
   // 入力の大きい中身が印のとき: 行の右端の量（−N +M）はサーバーが全文から数えて印に添えている。閉じた見た目は頭だけの入力で足りる
   const lazy = isLazyInput(o.lazyInput) ? o.lazyInput : null;
@@ -1259,7 +1265,7 @@ export function applyToolResult(node, result) {
   const exitCode = exitCodeOf(body);
   const terminal = node.querySelector(".tc-term");
   const view = draw === drawShell ? (terminal
-    ? updateTerminal(terminal, { command: node.shellCommand, prompt: node.shellPrompt, output: clip(body, 20000), exitCode })
+    ? paintToolTerminal(node, terminal, { command: node.shellCommand, prompt: node.shellPrompt, output: clip(body, 20000), exitCode })
     : termView(node.shellCommand, node.shellPrompt, body, exitCode))
     : !body.trim() ? null
     : (draw === drawGlob || draw === drawGrep) ? fileList(body) : null;
@@ -1302,4 +1308,10 @@ export function applyToolResult(node, result) {
     node.append(preview);
   }
   return node;
+}
+
+function paintToolTerminal(node, terminal, props) {
+  if (node.paintTerminal) node.paintTerminal(props);
+  else updateTerminal(terminal, props);
+  return terminal;
 }

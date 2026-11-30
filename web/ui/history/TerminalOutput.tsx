@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { elapsedText, shellFailed } from '../../system-messages.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
@@ -12,23 +12,29 @@ interface TerminalProps {
   note?: string;
 }
 
-export function TerminalOutput({ command = '', prompt = '$ ', output, running, exitCode, note }: TerminalProps) {
+export function TerminalContents({ command = '', prompt = '$ ', output, running, exitCode, note }: TerminalProps) {
+  return <>
+    <span className="tc-term-command"><span className="prompt">{prompt}</span>{command}</span>
+    {output ? '\n' + output : null}
+    {note && <span className="prompt">{'\n' + note}</span>}
+    {running ? <>{'\n'}<span className="tc-term-cursor" /></> : exitCode != null && <span className="prompt">{`\nexit ${exitCode}`}</span>}
+  </>;
+}
+
+export function TerminalOutput(props: TerminalProps) {
   const box = useRef<HTMLDivElement>(null);
   const position = useRef({ follow: true, top: 0 });
   useLayoutEffect(() => {
     const terminal = box.current!;
     terminal.scrollTop = position.current.follow ? terminal.scrollHeight : position.current.top;
-  }, [command, prompt, output, running, exitCode, note]);
+  }, [props.command, props.prompt, props.output, props.running, props.exitCode, props.note]);
   return <div className="tc-term" tabIndex={0} ref={box} onScroll={({ currentTarget: terminal }) => {
     position.current = {
       follow: terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 30,
       top: terminal.scrollTop,
     };
   }}>
-    <span className="tc-term-command"><span className="prompt">{prompt}</span>{command}</span>
-    {output ? '\n' + output : null}
-    {note && <span className="prompt">{'\n' + note}</span>}
-    {running ? <>{'\n'}<span className="tc-term-cursor" /></> : exitCode != null && <span className="prompt">{`\nexit ${exitCode}`}</span>}
+    <TerminalContents {...props} />
   </div>;
 }
 
@@ -105,6 +111,26 @@ export function ShellSkip({ skipped, disabled, onChange }: { skipped: boolean; d
   return <Button className="who-act" disabled={disabled} onClick={() => onChange(!skipped)}>
     {skipped ? t('chat.shell.unskip') : t('chat.shell.skip')}
   </Button>;
+}
+
+export function ShellSkipAction({ skipped, change }: { skipped: boolean; change: (skip: boolean) => Promise<void> }) {
+  const [sending, setSending] = useState(false);
+  return <ShellSkip skipped={skipped} disabled={sending} onChange={async skip => {
+    setSending(true);
+    try { await change(skip); }
+    finally { setSending(false); }
+  }} />;
+}
+
+export function CommandContents({ message, stop }: { message: CommandMessage; stop?: () => void }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!message.running) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [message.running]);
+  const output = <CommandOutput message={message} stop={stop} now={now} />;
+  return shellFailed(message) ? <div className="cmd-box">{output}</div> : output;
 }
 
 export function CommandHistoryRow({ message, heading, stop, now, toggleStream }: {

@@ -83,7 +83,7 @@ export default async function (t) {
   const rootLineage = { rootId: 'P', sessions: [
     { id: 'P', parent: null }, { id: 'R', parent: { sessionId: 'P', atMessage: null, beforeMessage: 'p0' } },
   ] };
-  const rootBranch = createBranches({ cmd: fakeCmd(rootLineage, { P: parent, R: parent.map(copy) }) });
+  const rootBranch = createBranches({ request: fakeCmd(rootLineage, { P: parent, R: parent.map(copy) }) });
   await rootBranch.load('R', parent.map(copy));
   t.ok('同じ本文を再送しても根の分岐位置が動かない', rootBranch.boundary('P', 'R') === -1 && rootBranch.junctions('R').has(-1));
 
@@ -98,7 +98,7 @@ export default async function (t) {
 
   // 子を開いている
   const loads = [];
-  let b = createBranches({ cmd: fakeCmd(lineage, { P: parent, C: child }, loads), onSwitch: () => {}, titleOf: (id) => titles[id] });
+  let b = createBranches({ request: fakeCmd(lineage, { P: parent, C: child }, loads), onSwitch: () => {}, titleOf: (id) => titles[id] });
   let fam = await b.load("C", child);
   t.ok("家族の読み直しは outline の digest で頼む（本文を運ばない。詳しくは outline-digest）",
     loads.length > 0 && loads.every((a) => a.outline?.digest === true), JSON.stringify(loads));
@@ -108,24 +108,24 @@ export default async function (t) {
        JSON.stringify([...j]));
 
   // 親を開いている
-  b = createBranches({ cmd: fakeCmd(lineage, { P: parent, C: child }), onSwitch: () => {}, titleOf: (id) => titles[id] });
+  b = createBranches({ request: fakeCmd(lineage, { P: parent, C: child }), onSwitch: () => {}, titleOf: (id) => titles[id] });
   await b.load("P", parent);
   j = b.junctions("P");
   t.ok("親から見て、分岐点の後に子の 2 件の印", j.get(3)?.[0]?.id === "C" && j.get(3)?.[0]?.n === 2, JSON.stringify([...j]));
 
   // atMessage が無い（AI が末尾から分けた・古い記録）→ 接頭辞から
   const noAt = { ...lineage, sessions: lineage.sessions.map((s) => s.id === "C" ? { ...s, parent: { sessionId: "P", atMessage: null } } : s) };
-  b = createBranches({ cmd: fakeCmd(noAt, { P: parent, C: child }), onSwitch: () => {}, titleOf: (id) => titles[id] });
+  b = createBranches({ request: fakeCmd(noAt, { P: parent, C: child }), onSwitch: () => {}, titleOf: (id) => titles[id] });
   fam = await b.load("C", child);
   t.ok("atMessage が無ければ接頭辞から（同じ 3）", fam?.rows.get("C")?.k === 3, String(fam?.rows.get("C")?.k));
 
   // 本文まで違って接頭辞が取れない → それでも戻る札は出る（祖先は頭、それ以外は末尾）
   const alien = [msg("user", "全く別", "z0"), msg("assistant", "別の返事", "z1")];
-  b = createBranches({ cmd: fakeCmd(noAt, { P: parent, C: alien }), onSwitch: () => {}, titleOf: (id) => titles[id] });
+  b = createBranches({ request: fakeCmd(noAt, { P: parent, C: alien }), onSwitch: () => {}, titleOf: (id) => titles[id] });
   await b.load("C", alien);
   j = b.junctions("C");
   t.ok("接頭辞が 0 でも親へ戻る札が頭に出る", j.get("head")?.[0]?.id === "P" && j.get("head")?.[0]?.back === true, JSON.stringify([...j]));
-  b = createBranches({ cmd: fakeCmd(noAt, { P: parent, C: alien }), onSwitch: () => {}, titleOf: (id) => titles[id] });
+  b = createBranches({ request: fakeCmd(noAt, { P: parent, C: alien }), onSwitch: () => {}, titleOf: (id) => titles[id] });
   await b.load("P", parent);
   j = b.junctions("P");
   t.ok("親から見た子は末尾に出る", j.get("tail")?.[0]?.id === "C" && j.get("tail")?.[0]?.n === 2, JSON.stringify([...j]));
@@ -136,7 +136,7 @@ export default async function (t) {
     sessions: [...lineage.sessions, { id: "G", title: "孫", parent: { sessionId: "C", atMessage: null }, createdAt: "2026-01-03T00:00:00Z", lastModified: 3 }],
   };
   const grand = [...child.map((m, i) => ({ ...m, uuid: `g${i}` })), msg("user", "孫の話", "g6")];
-  b = createBranches({ cmd: fakeCmd(three, { P: parent, C: child, G: grand }), onSwitch: () => {}, titleOf: (id) => ({ ...titles, G: "孫" })[id] });
+  b = createBranches({ request: fakeCmd(three, { P: parent, C: child, G: grand }), onSwitch: () => {}, titleOf: (id) => ({ ...titles, G: "孫" })[id] });
   await b.load("G", grand);
   j = b.junctions("G");
   const flat = [...j.values()].flat();
@@ -144,7 +144,7 @@ export default async function (t) {
   t.ok("孫から見た親（C）の印は分岐点 5 の後", j.get(5)?.some((e) => e.id === "C"), JSON.stringify([...j]));
 
   const siblings = { ...lineage, sessions: [...lineage.sessions, {id:'D',title:'もう一つ',parent:{sessionId:'P',atMessage:'p3'},lastModified:3}] };
-  b = createBranches({cmd:fakeCmd(siblings,{P:parent,C:child,D:child.map((m,i)=>({...m,uuid:`d${i}`}))})});
+  b = createBranches({request:fakeCmd(siblings,{P:parent,C:child,D:child.map((m,i)=>({...m,uuid:`d${i}`}))})});
   await b.load('C',child);
   t.ok('同じ続きを書いた兄弟 fork も同じ分岐点に並ぶ', b.junctions('C').get(3)?.some(e=>e.id==='D') && b.boundary('C','D') === 3);
 
@@ -152,7 +152,7 @@ export default async function (t) {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   let requests = 0;
-  const raced = createBranches({ cmd: async(command, args) => {
+  const raced = createBranches({ request: async(command, args) => {
     if (command === 'lineage') { if (++requests === 1) await gate; return lineage; }
     return {messages: args.sessionId === 'P' ? parent : child};
   }});
@@ -164,7 +164,7 @@ export default async function (t) {
 
   let releaseOldLineage;
   const provisional = createBranches({
-    cmd: fakeCmd(rootLineage, { P: parent }),
+    request: fakeCmd(rootLineage, { P: parent }),
     lineageOf: () => new Promise(resolve => { releaseOldLineage = resolve; }),
   });
   const pending = provisional.load('P', parent.slice(2), { base: 2 });
@@ -176,7 +176,7 @@ export default async function (t) {
   t.ok('分岐作成前に読んだ系譜で新しい枝を消さない', provisional.has('new'));
 
   let fail = true;
-  const retry = createBranches({ cmd: async(command, args) => {
+  const retry = createBranches({ request: async(command, args) => {
     if (command === 'lineage') return lineage;
     if (fail) throw Error('offline');
     return {messages: args.sessionId === 'P' ? parent : child};
@@ -194,7 +194,7 @@ export default async function (t) {
   ] };
   const said = (who, text) => [...parent.slice(0, 4).map((m, i) => ({ ...m, uuid: `${who}${i}` })), msg("user", text, `${who}u`), msg("assistant", "はい", `${who}a`)];
   const hist = { P: parent, C: said("c", "React のまま\n  直して"), D: said("d", "Vue で書き直して"), E: said("e", "テストから") };
-  b = createBranches({ cmd: fakeCmd(same, hist), titleOf: (id) => same.sessions.find((s) => s.id === id)?.title });
+  b = createBranches({ request: fakeCmd(same, hist), titleOf: (id) => same.sessions.find((s) => s.id === id)?.title });
   await b.load("C", hist.C);
   const cut = b.junctions("C").get(3) ?? [];
   const tips = b.distinguish([{ id: "C", name: b.nameOf("C"), n: 2 }, ...cut], { id: "C", messages: hist.C });

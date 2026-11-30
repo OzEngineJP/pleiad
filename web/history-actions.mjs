@@ -16,7 +16,7 @@ export function createHistoryActions(request) {
     saveSecret: (requestId, fields) => request('invoke', { op: 'secrets.answerRequest', args: { ...fields, requestId } }),
     stopShell: runId => request('stopShell', { runId }),
     skipShell: (sessionId, runId, skip) => request('skipShell', { sessionId, runId, skip }),
-    stopComputer: sessionId => request('computerStop', { sessionId }, { timeoutMs: 8000 }),
+    stopComputer: sessionId => request('computerStop', { sessionId }),
     compact: sessionId => request('compactConversation', { sessionId }),
     cancelCompaction: sessionId => request('cancelCompaction', { sessionId }),
     setAutoCompactionOff: (sessionId, off) => request('setConversationAutoCompaction', { sessionId, off }),

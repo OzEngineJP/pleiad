@@ -394,10 +394,10 @@ export default async function test(t) {
     {
       let opened = 0, signedIn = 0;
       const node = new Node('div');
-      paintAuthFailure(node, { auth: { mode: 'account', name: 'A' }, reissue: () => opened++, login: () => signedIn++ });
-      const button = node.querySelector('button');
-      assert.equal(button.textContent, tr('chat.authExpired.openAccounts'));
-      button.onclick({ stopPropagation() {} });
+      let props;
+      paintAuthFailure(node, { auth: { mode: 'account', name: 'A' }, reissue: () => opened++, login: () => signedIn++, project: value => { props = value; } });
+      assert.equal(props.auth.mode, 'account');
+      props.reissue();
       assert.equal(opened, 1); assert.equal(signedIn, 0);
       check('account auth-expired action opens account settings without pretending to start a login or resend');
     }

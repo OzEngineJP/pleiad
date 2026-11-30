@@ -41,14 +41,29 @@ function DownloadLine({ download, openFile }: { download: Download; openFile?: (
   const { name = '', state, path, size } = download;
   const marker = '⁣';
   const [head, tail] = t('tabs:downloads.line.completed', { name: marker, size: formatBytes(size) }).split(marker);
-  return <div className="cc-line"><span className="cc-line-ic" aria-hidden="true">
+  return <><span className="cc-line-ic" aria-hidden="true">
     <svg className="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7}
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M8 12l4 4 4-4M5 19h14" /></svg>
   </span><span className="cc-line-t">
     {state === 'completed' ? <>{head}{path
       ? <Button className="cc-file" data-file-path={path} onClick={() => openFile?.(path)}>{name}</Button>
       : name}{tail}</> : t(state === 'canceled' ? 'tabs:downloads.line.canceled' : 'tabs:downloads.line.failed', { name })}
-  </span></div>;
+  </span></>;
+}
+
+type ChromeActivity = Extract<TimelineEventData, { kind: 'chromeHandover' | 'chromeProfile' | 'chromeDownload' }>;
+
+export function ChromeActivityContents({ event, openFile }: { event: ChromeActivity; openFile?: (path: string) => void }) {
+  if (event.kind === 'chromeDownload') return <DownloadLine download={event.chromeDownload ?? {}} openFile={openFile} />;
+  if (event.kind === 'chromeProfile') {
+    const profile = event.chromeProfile;
+    return <span className="cc-line-t">{t('chromeProfiles.switched', {
+      agent: profile?.agent || t('chromeProfiles.agent'), name: profile?.name || profile?.dir || '',
+    })}</span>;
+  }
+  return <><span className="cc-line-ic" aria-hidden="true">
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-5l-2 3-2-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" /></svg>
+  </span><span className="cc-line-t">{t('chromeControl.handover', { duration: durationText(event.chromeHandover?.seconds) })}</span></>;
 }
 
 export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, agent, screenshotUrl, openFile, logo }: {
@@ -76,15 +91,9 @@ export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, ag
       </div>;
     }
     case 'chromeHandover':
-      return <div className="cc-line"><span className="cc-line-ic" aria-hidden="true">
-        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-5l-2 3-2-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" /></svg>
-      </span><span className="cc-line-t">{t('chromeControl.handover', { duration: durationText(event.chromeHandover?.seconds) })}</span></div>;
-    case 'chromeProfile': {
-      const profile = event.chromeProfile;
-      return <div className="cc-line"><span className="cc-line-t">{t('chromeProfiles.switched', {
-        agent: profile?.agent || t('chromeProfiles.agent'), name: profile?.name || profile?.dir || '',
-      })}</span></div>;
-    }
+    case 'chromeProfile':
+    case 'chromeDownload':
+      return <div className="cc-line"><ChromeActivityContents event={event} openFile={openFile} /></div>;
     case 'chromeClosed': {
       const by = event.chromeClosed?.by;
       // i18n-dynamic: ui:chromeControl.closed.
@@ -94,8 +103,6 @@ export function TimelineEvent({ event, worktreeMode = 'here', changeWorktree, ag
           loading="lazy" data-file-path={event.path} onClick={() => openFile?.(event.path!)} />}
       </div>;
     }
-    case 'chromeDownload':
-      return <DownloadLine download={event.chromeDownload ?? {}} openFile={openFile} />;
     case 'settingsChange':
       return <SettingsChangeLine change={event.settingsChange ?? {}} at={event.at} logo={logo} />;
   }

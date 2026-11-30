@@ -41,7 +41,7 @@ export function nodeKeys(junctions, messageCount) {
   return out;
 }
 
-export function createBranches({ cmd, lineageOf = sessionId => cmd('lineage', { sessionId }), titleOf }) {
+export function createBranches({ request, lineageOf = sessionId => request('lineage', { sessionId }), titleOf }) {
   const cache = new Map();     // sessionId -> { lastModified, messages }
   let family = null;           // { rootId, rows: Map<id, { id, title, parent, createdAt, messages, k }> }
   let revision = 0;
@@ -52,7 +52,7 @@ export function createBranches({ cmd, lineageOf = sessionId => cmd('lineage', { 
     // 概要（outline の digest）は照合に要る分（uuid・役割・本文とツール名の指紋・人の発言の抜粋）だけを返す。家族に大きな会話があると全文は数十MBになる。
     // digest を知らない（古い）サーバーは outline を真偽として読み、全文の形（text・tools・toolCalls）で返す。照合はどちらの形でも同じ。
     // 流れの出来事とは関わらない読み出しなので、返事が大きい中継越しは WS の外（bulk。ADR 0179）で受けてよい
-    const data = await cmd("loadSession", { sessionId: row.id, outline: { digest: true } }, { bulk: true }).catch(() => null);
+    const data = await request("loadSession", { sessionId: row.id, outline: { digest: true } }, { bulk: true }).catch(() => null);
     if (!data) return hit?.messages ?? [];
     const messages = data?.messages ?? [];
     cache.set(row.id, { lastModified: row.lastModified, messages });

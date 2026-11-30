@@ -15,13 +15,14 @@ import { configureIsolatedOrigin } from './visualize-frame.mjs';
 import { setupLinkMenu } from './link-menu.mjs';
 import { download, notify, copyPathText } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket, installHostDownloads } from './remote/browser-view.mjs';
-import { paintUserBody, mountUserBody, userBodyHtml, userTools, attachmentImageSrc } from './user-message.mjs';
+import { paintUserBody, showAttachmentList, userTools, attachmentImageSrc } from './user-message.mjs';
+import { createHistoryActions } from './history-actions.mjs';
 import { watchHostOnlyLinks } from './host-only-links.mjs';
 import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createMessageOverlays } from './generated/react.mjs';
+import { createMessageOverlays, mountCompactionControls, mountContextStripMeter } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -36,7 +37,7 @@ import { setupCliSetup } from './cli-setup.mjs';
 import { setupRemoteBadge, remoteInfo } from './remote-badge.mjs';
 import { setupUsage } from './usage.mjs';
 import { setupHeaderUsage, weekUsage } from './header-usage.mjs';
-import { contextMetrics, conversationMenuItems, menuMeter, createConversationSheet, renderContextUsage } from './conversation-usage.mjs';
+import { contextMetrics, conversationMenuItems, menuMeter, createConversationSheet } from './conversation-usage.mjs';
 import { setupOnboarding } from "./onboarding.mjs";
 import { createRowKit } from "./agent-row.mjs";
 import { paintSendFailure, fixable } from "./send-fail.mjs";
@@ -113,7 +114,6 @@ import { createVoiceDelivery } from "./voice/delivery.mjs";
 import { createChatVoiceSender } from "./voice/chat-send.mjs";
 import { setupVoiceSettings } from "./voice/settings.mjs";
 import { setupApiKeysSettings } from "./api-keys-settings.mjs";
-import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
@@ -507,6 +507,9 @@ const transport = createTransport({
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
 const uiStore = createUiStore();
+const historyActions = createHistoryActions(requestHost);
+const handoffActions = createHistoryActions((...args) =>
+  waitingReady ? requestHost(...args) : Promise.reject(new Error(t('app.notConnected'))));
 const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = startConversationPresentation(uiStore, {
   thread, title: $('conversationTitle'), wait: $('historyWait'),
   header: document.querySelector('body > main > header.top'), subtitle: $('titleSub'),
@@ -619,10 +622,10 @@ const mainView = createConversationView({
     syncEdit: () => syncEdit(),
     paintable: (p) => paintable(p),
     updateBranches: (id, messages, opts) => branches.update(id, messages, opts),
-    cmd,
+    loadOlderHistory: sessionStore.loadOlderHistory,
     select: (id, opts) => select(id, opts),
     finalizing: (on) => nav.finalizing(on),
-    systemHistoryNode: (m) => systemHistoryNode(m),
+    systemHistoryNode: (m, history) => systemHistoryNode(m, history),
     stripActions: (node) => stripActions(node),
     userMsg: (text, opts) => userMsg(text, opts),
     historyBodies,
@@ -651,7 +654,7 @@ const mainView = createConversationView({
     // 主だけの仕事（画面全体の送信待ちの一覧・声の配送・走っている印・既読）
     paintOutbox: () => paintOutbox(),
     // 送信待ちの吹き出しの［再送する］［取り消す］（サーバーの送信待ちへの操作。開いている会話の分）
-    messageAction: (messageId, action) => cmd('messageAction', { sessionId: state.current, messageId, action }),
+    messageAction: (messageId, action) => conversationWrites.messageAction(state.current, messageId, action),
     markFailedMessage: (row, item) => markFailedMessage(row, item),
     voiceDelivery,
     provisionalByMessage,
@@ -752,6 +755,7 @@ function paintContextStrip(fit = true) {
   paintContextStripNow();
   if (fit) fitContextStrip();
 }
+let paintContextMeter;
 function paintContextStripNow() {
   document.dispatchEvent(new Event('ply-context-usage'));
   const usage = state.contextWindow;
@@ -777,30 +781,15 @@ function paintContextStripNow() {
   wrap.hidden = !showMeter;
   if (!showMeter) closeMeterPop();
   if (showMeter) {
+    const scheduled = phase === 'scheduled';
     const spoken = [];
-    const parts = [];
-    let caret = null;
-    if (usage) {
-      const rate = Math.min(100, Math.max(0, amounts.rate));
-      // 入力欄のチップと同じ ▾（composer-controls.mjs の CARET。12px の線画）
-      caret = svgEl('svg', { class: 'i caret', viewBox: '0 0 24 24', 'aria-hidden': 'true' }); caret.append(svgEl('path', { d: 'M7 10l5 5 5-5' }));
-      const bar = el('span', 'context-meter-bar'); const fill = el('span'); fill.style.width = `${rate}%`; bar.append(fill);
-      parts.push(document.createTextNode(t('compaction.context')), bar,
-        document.createTextNode(narrow ? t('compaction.meterShort', { rate: amounts.rate }) : t('compaction.meter', amounts)));
-      spoken.push(t('compaction.meterLabel', amounts));
-    }
-    if (phase === 'scheduled') {
-      if (narrow) {
-        if (usage) parts.push(el('span', 'context-meter-sep', '·'));
-        parts.push(el('span', 'context-meter-clock', t('compaction.scheduledShort', { time })));
-      }
-      spoken.push(t('compaction.scheduledSpoken', { time }));
-    }
+    if (usage) spoken.push(t('compaction.meterLabel', amounts));
+    if (scheduled) spoken.push(t('compaction.scheduledSpoken', { time }));
     spoken.push(t('compaction.openActions'));
-    if (caret) parts.push(caret);   // 480px 以下は compaction.css が隠す
-    meter.replaceChildren(...parts);
+    paintContextMeter ??= mountContextStripMeter(meter);
+    paintContextMeter({ amounts, narrow, scheduled, time });
     meter.setAttribute('aria-label', spoken.join(t('compaction.spokenJoin')));
-    paintMeterMenu(narrow, amounts, time, phase === 'scheduled');
+    paintMeterMenu(narrow, amounts, time, scheduled);
   }
   // 状態の文（role=status は文だけ。ボタンの名前を状態として読ませない）
   for (const node of [...status.children]) if (node !== text) node.remove();
@@ -827,7 +816,7 @@ function paintContextStripNow() {
   if (phase !== 'failed') text.removeAttribute('title');
   syncStripVisible();
 }
-function cancelScheduledCompaction() { closeMeterPop(); cmd('cancelCompaction', { sessionId: state.current }).catch(showCompactionError); }
+function cancelScheduledCompaction() { closeMeterPop(); historyActions.cancelCompaction(state.current).catch(showCompactionError); }
 /** メーターのメニューの頭（狭い画面だけ）: 数値と予約、予約のキャンセル。開いている間に描き直しても、中身が同じなら触らない */
 function paintMeterMenu(narrow, amounts, time, scheduled) {
   const pop = $('contextMeterPop');
@@ -866,23 +855,11 @@ async function showRowCompactionError(session, error, setting = false) {
 function requestCompaction() {
   if (!canCompactHere()) return;
   closeMeterPop();
-  cmd('compactConversation', { sessionId: state.current }).catch(showCompactionError);
+  historyActions.compact(state.current).catch(showCompactionError);
 }
-function compactionBoundary(entry) {
+function compactionBoundary(entry, open) {
   const m = el('div', 'm compaction-boundary');
-  const line = el('div', 'boundary-line');
-  // i18n-dynamic: compaction.done compaction.doneAuto
-  line.append(el('strong', null, t(entry.phase === 'failed' ? "compaction.failed" : entry.trigger === 'manual' ? "compaction.done" : "compaction.doneAuto")));
-  if (entry.phase === 'complete' && Number.isFinite(entry.beforeTokens) && Number.isFinite(entry.afterTokens))
-    line.append(el('span', 'boundary-tokens', t('compaction.tokenChange', { before: compactNumber(entry.beforeTokens), after: compactNumber(entry.afterTokens) })));
-  if (entry.phase === 'failed' && canCompactHere()) {
-    const retry = el('button', null, t('compaction.retry')); retry.type = 'button'; retry.onclick = requestCompaction; line.append(retry);
-  }
-  m.append(line);
-  if (entry.phase === 'failed' && entry.reason) m.append(el('small', null, entry.reason));
-  if (entry.phase === 'complete' && entry.summary) {
-    const details = el('details'); details.append(el('summary', null, t('compaction.showSummary')), el('div', 'summary-body', entry.summary)); m.append(details);
-  }
+  historyBodies.compaction(m, { entry, open, retry: entry.phase === 'failed' && canCompactHere() ? requestCompaction : undefined });
   return m;
 }
 /**
@@ -973,9 +950,9 @@ function paintCompactions() {
     if (floor && (entry.beforeMessageId || entry.afterMessageId)) {
       if ((!before && !previous) || (before === messages[0] && !previous)) continue;
     } else if (floor && Number.isFinite(floor.at) && !(entry.at > floor.at)) continue;
-    const row = append(rebuild ? rebuildBoundary(entry) : compactionBoundary(entry), `${rebuild ? 'rebuild' : 'compaction'}:${entry.id}`);
+    const row = append(rebuild ? rebuildBoundary(entry) : compactionBoundary(entry, open.has(entry.id)), `${rebuild ? 'rebuild' : 'compaction'}:${entry.id}`);
     row.classList.add('compaction-boundary'); row.dataset.compactionId = entry.id;
-    if (open.has(entry.id)) { const details = row.querySelector('details'); if (details) details.open = true; }
+    if (rebuild && open.has(entry.id)) { const details = row.querySelector('details'); if (details) details.open = true; }
     const after = before ?? (previous ? messages[messages.indexOf(previous) + 1] : messages.find(message => {
       const at = message.querySelector('.m[data-at]')?.dataset.at;
       return at && Date.parse(at) > entry.at;
@@ -995,6 +972,7 @@ function paintCompactions() {
 // 「答えを送る」は選んだ答えを発言として送り（入力欄に書きかけがあれば足すだけ）、「もう一度聞く」は同じ質問を出し直すよう頼む。
 // 後に人の発言がある（もう続けた）なら、ボタンは出さない
 const CLOSED_QUESTION_REASONS = new Set(['user', 'update', 'quit', 'hostAway', 'restart', 'limit', 'auth', 'settings', 'timeout', 'error', 'turnEnded', 'stopped']);
+const closedQuestionControls = new WeakMap();
 function closedQuestionReason(reason) {
   // i18n-dynamic: chat.closedQuestion.reason
   return t(`chat.closedQuestion.reason.${CLOSED_QUESTION_REASONS.has(reason) ? reason : 'stopped'}`);
@@ -1017,7 +995,7 @@ function paintClosedQuestions() {
     if (!row) {
       // 手前の発言をまだ描いていない範囲の質問は描かない（区切りと同じ）
       if (floor && Number.isFinite(floor.at) && !(at > floor.at)) continue;
-      const m = questionCard({ id: item.id, questions: item.questions }, null, item);
+      const m = closedQuestionCard(item);
       if (!m) continue;
       // 中断で「別の場所で処理された」に畳まれた元のカードは、閉じた質問のカードに置き換える
       thread.querySelector(`.mw[data-key="perm:${CSS.escape(String(item.id))}"]`)?.remove();
@@ -1029,34 +1007,54 @@ function paintClosedQuestions() {
       });
       after?.before(row);
     }
-    if (userAts.some(when => when > at)) closeQuestionActions(row.querySelector('.m.card'), null);
+    if (userAts.some(when => when > at)) closedQuestionControls.get(row.querySelector('.m.card'))?.finish('');
   }
 }
 /** 閉じた質問のカードのボタンを下げる（答えを送った・後に発言がある）。note があれば代わりに出す */
-function closeQuestionActions(m, note) {
-  if (!m || m.dataset.replied) return;
-  m.dataset.replied = '1';
-  m.closest('.mw')?.classList.add('done');
-  m.classList.add('done');
-  const card = m.querySelector('.card');
-  card?.classList.add('done');
-  for (const input of card?.querySelectorAll('button, input') ?? []) input.disabled = true;
-  card?.querySelector('.card-actions')?.replaceChildren(...(note ? [el('span', 'res', note)] : []));
+function closedQuestionCard(item) {
+  const questions = item.questions;
+  if (!Array.isArray(questions) || !questions.length) return null;
+  const m = el('div', 'm card closed-question');
+  const project = historyBodies.closedQuestion(m);
+  const closed = [closedQuestionReason(item.reason), hhmm(Number(item.at))].filter(Boolean).join(' · ');
+  let settled;
+  let result;
+  const paint = () => project({ questions, closed, settled, result, answer, askAgain });
+  function finish(note) {
+    if (settled !== undefined) return;
+    settled = note;
+    m.classList.add('done');
+    m.closest('.mw')?.classList.add('done');
+    paint();
+  }
+  function reply(text) {
+    return replyToClosedQuestion(text, finish, (note) => { result = note; paint(); });
+  }
+  function answer(answers) {
+    return reply(t('chat.closedQuestion.answerText', {
+      answers: questions.map(q => `- ${q.question}: ${shownQuestionAnswer(q, answers[q.question])}`).join('\n'),
+    }));
+  }
+  function askAgain() {
+    return reply(t('chat.closedQuestion.askAgainText', { questions: questions.map(q => `- ${q.question}`).join('\n') }));
+  }
+  closedQuestionControls.set(m, { finish });
+  paint();
+  return m;
 }
 /** 閉じた質問への答え・聞き直しの頼みを送る。入力欄に書きかけがあれば、消さずに後ろへ足して欄へ戻す */
-async function replyToClosedQuestion(m, text) {
+async function replyToClosedQuestion(text, finish, showResult) {
   const prompt = $('prompt');
   if (String(prompt.value ?? '').trim()) {
     prompt.value = `${String(prompt.value).replace(/\s+$/, '')}\n\n${text}`;
     fitPrompt();
     prompt.focus();
-    const res = m.querySelector('.card-actions .res');
-    if (res) res.textContent = t('chat.closedQuestion.filled');
+    showResult(t('chat.closedQuestion.filled'));
     return;
   }
   prompt.value = text;
   fitPrompt();
-  closeQuestionActions(m, t('chat.closedQuestion.sent'));
+  finish(t('chat.closedQuestion.sent'));
   await submit();
 }
 function acceptCompaction(event) {
@@ -1679,13 +1677,17 @@ function userMsg(text, { uuid, at, presents = [], markdown = true, scheduledFor,
   setUuid(m, uuid);
   const markLate = () => { if (scheduledFor) markSentLate(m, at, scheduledFor); };
   if (history) {
-    const content = userBodyHtml(text, presents);
     m.attached = presents;
-    historyBodies.body(m, text, true, body => {
-      mountUserBody(body, content);
-      paintUserTools(m);
-      markLate();
+    historyBodies.user(m, {
+      text, attachments: presents,
+      onMounted: () => {
+        const body = m.querySelector(":scope > .body");
+        const tools = m.querySelector(":scope > .msg-tools");
+        if (tools) body.after(tools);
+        markLate();
+      },
     });
+    paintUserTools(m, true);
   } else {
     m.append(el("div", "body"));
     paintUser(m, text, presents, { markdown });
@@ -1735,16 +1737,24 @@ function paintUser(m, text, presents = [], { markdown = m.querySelector(":scope 
 }
 
 /** 発言の下の「📎 N ▾」。結び付いた添付（m.attached）から作り直す（本文は触らない） */
-function paintUserTools(m) {
+function paintUserTools(m, deferred = false) {
   m.querySelector(":scope > .msg-tools")?.remove();
-  const tools = userTools({ presents: m.attached ?? [],
+  const presents = m.attached ?? [];
+  const actions = {
     openItem: (item, present) => {
       const src = present && attachmentImageSrc(present);
       if (src) openLightbox(src, item.name, item.path);
       else if (item.path) filePreview.open({ path: item.path, line: null }, null);
     },
-    copyPath: (path) => copyPathText(path) });
-  if (tools) m.querySelector(":scope > .body")?.after(tools);
+    copyPath: (path) => copyPathText(path),
+  };
+  const body = m.querySelector(":scope > .body");
+  if (historyBodies.attachmentControl(m, body, {
+    attachments: presents,
+    openList: (anchor, items) => showAttachmentList(anchor, presents, items, actions),
+  }, deferred)) return;
+  const tools = userTools({ presents, ...actions });
+  if (tools) body?.after(tools);
 }
 
 /**
@@ -1814,12 +1824,12 @@ function taskNoticeNode(text, at = '') {
  * 履歴のシステム側のメッセージ（サーバーが kind を付けた発言。core/system-messages.mjs、ADR 0053）の行。
  * 落とすものは null、システム側のものでなければ undefined（呼び出し側が普通の発言として描く）
  */
-function systemHistoryNode(m) {
+function systemHistoryNode(m, history = false) {
   if (m.kind === 'turnFailure') return turnFailedRow(m, { mount: false });
   if (m.kind === 'compactSummary') return null;   // 区切りの「要約を表示」に入っている（サーバーが外す。念のため）
   if (m.kind === 'interrupt') return interruptHistoryLine(m);
   if (m.kind === 'teammate') return teammateNode(m, hhmm(m.at));
-  if (m.kind === 'command' || m.kind === 'shell') return commandMsg(m);
+  if (m.kind === 'command' || m.kind === 'shell') return commandMsg(m, history ? 'history' : null);
   // 中断で止めたものを Pleiad がエージェントへ伝えた文。開くと中身が読める
   // 作業中の設定の変更で止めたとき（hidden）は、エージェントへは伝えるが画面には出さない（ADR 0341）
   if (m.kind === 'interruptionNote') return m.hidden ? null : sysFold((m.reason === 'auth' ? t('chat.sys.authRestartNote') : t('chat.sys.interruptionNote')), m.body ?? '');
@@ -1836,7 +1846,7 @@ function systemHistoryNode(m) {
  * スラッシュコマンド・`!` モードの 1 行。発言者は「あなた」、吹き出しは付けない（web/system-messages.mjs）。
  * 操作は「ここから分岐」だけ。`!` は「入力欄に写す」（走らせない）も。編集して再送信・再送信は付けない
  */
-function commandMsg(m) {
+function commandMsg(m, presentation = null) {
   const node = el('div', 'm user cmd' + (shellFailed(m) ? ' failed' : ''));
   node.dataset.role = 'user';
   if (m.at) node.dataset.at = m.at;
@@ -1847,16 +1857,27 @@ function commandMsg(m) {
   if (m.kind === 'shell') {
     const label = retiredHere() && m.pending ? t('ui:deletedBotReadOnly') : m.kept ? t('chat.shell.kept', { agent }) : m.pending ? (m.skip ? t('chat.shell.skipped', { agent }) : t('chat.shell.pending', { agent })) : t('chat.system.handedTo', { agent });
     who.firstChild.append(' · ', el('span', 'handed', label));
-    if (!retiredHere() && m.pending && m.runId && capsOf(m.backend ?? activeBackendId()).shell === 'host') who.firstChild.append(shellSkipButton(m));
+    if (!retiredHere() && m.pending && m.runId && capsOf(m.backend ?? activeBackendId()).shell === 'host') {
+      if (presentation) historyBodies.shellSkip(who.firstChild, { skipped: m.skip, change: skip => changeShellSkip(m, skip) }, presentation === 'history');
+      else who.firstChild.append(shellSkipButton(m));
+    }
   }
   // 操作は ⋯ のメニュー（コピー・`!` は「入力欄に写す」・ここから分岐）。走らせ直した行の内容は、その時点の行から読む
   node.commandText = () => (m.runId ? shellRows.get(m.runId)?.m : null)?.command ?? m.command ?? '';
   node.shellCommand = () => { const x = (m.runId ? shellRows.get(m.runId)?.m : null) ?? m; return !retiredHere() && x.kind === 'shell' && x.command && !x.running ? x.command : null; };
-  const parts = commandParts(m, { onStop: m.runId ? () => cmd('stopShell', { runId: m.runId }).catch(() => {}) : null });
-  // 0 以外の終了コードが分かるときだけ、行の面を一段上げる（ツールの失敗と同じ語彙。design-system「システム側のメッセージ」）
-  if (shellFailed(m)) { const box = el('div', 'cmd-box'); box.append(...parts); node.append(who, box); }
-  else node.append(who, ...parts);
-  if (m.runId) { node.dataset.runId = m.runId; shellRows.set(m.runId, { m, node }); if (m.running) syncShellTicker(); }
+  const stop = m.runId ? () => historyActions.stopShell(m.runId).catch(() => {}) : undefined;
+  node.append(who);
+  if (presentation) historyBodies.command(node, { message: m, stop }, presentation === 'history');
+  else {
+    const parts = commandParts(m, { onStop: stop });
+    if (shellFailed(m)) { const box = el('div', 'cmd-box'); box.append(...parts); node.append(box); }
+    else node.append(...parts);
+  }
+  if (m.runId) {
+    node.dataset.runId = m.runId;
+    shellRows.set(m.runId, { m, node, presentation });
+    if (m.running && !presentation) syncShellTicker();
+  }
   wireActions(node);
   if (m.uuid) node.dataset.uuid = m.uuid;
   return node;
@@ -1885,24 +1906,28 @@ function shellSkipButton(m) {
   const b = el('button', 'who-act', m.skip ? t('chat.shell.unskip') : t('chat.shell.skip'));
   b.type = 'button';
   b.onclick = async () => {
-    if (retiredHere()) return;
-    const sessionId = state.current;
     b.disabled = true;
-    try {
-      const r = await cmd('skipShell', { sessionId, runId: m.runId, skip: !m.skip });
-      if (sessionId === state.current) { m.skip = r.skip; repaintShellRow(m.runId); }
-      $('settingsError').textContent = '';
-    } catch (e) {
-      b.disabled = false;
-      $('settingsError').textContent = t('chat.shell.skipFailed', { error: e.message });
-    }
+    await changeShellSkip(m, !m.skip);
+    b.disabled = false;
   };
   return b;
 }
 
+async function changeShellSkip(m, skip) {
+  if (retiredHere()) return;
+  const sessionId = state.current;
+  try {
+    const result = await historyActions.skipShell(sessionId, m.runId, skip);
+    if (sessionId === state.current) { m.skip = result.skip; repaintShellRow(m.runId); }
+    $('settingsError').textContent = '';
+  } catch (error) {
+    $('settingsError').textContent = t('chat.shell.skipFailed', { error: error.message });
+  }
+}
+
 /** 走っている行の経過を 1 秒ごとに書き換える。走っている行が無くなったら止める */
 function syncShellTicker() {
-  const running = () => [...shellRows.values()].filter(e => e.m.running && e.node.isConnected);
+  const running = () => [...shellRows.values()].filter(e => !e.presentation && e.m.running && e.node.isConnected);
   if (shellTicker || !running().length) return;
   shellTicker = setInterval(() => {
     const live = running();
@@ -1927,7 +1952,7 @@ function repaintShellRow(runId) {
   entry.m.openStreams = open;
   const stick = atBottom();
   const old = entry.node;
-  const fresh = commandMsg(entry.m);
+  const fresh = commandMsg(entry.m, entry.presentation ? 'live' : null);
   old.replaceWith(fresh);
   for (const d of fresh.querySelectorAll('details[data-stream]')) {
     const pre = d.querySelector('pre');
@@ -1948,7 +1973,7 @@ function onShellEvent(ev) {
     if (shellRows.get(ev.runId)?.node.isConnected) return;
     const m = { role: 'user', kind: 'shell', text: `! ${ev.command}`, command: ev.command, stdout: '', stderr: '', at: ev.at, backend: ev.backend,
       runId: ev.runId, pending: true, running: true, live: true };
-    append(commandMsg(m), `shell:${ev.runId}`);
+    append(commandMsg(m, 'live'), `shell:${ev.runId}`);
     return;
   }
   if (ev.type === 'shell.handed') {
@@ -2155,7 +2180,7 @@ async function stopComputer(bundle) {
   // 応答が来ないまま押せなくならないよう、一定時間で戻す（サーバーが知らないコマンドは黙って捨てられる）
   const silent = new Promise((_, reject) => setTimeout(() => reject(new Error(t("timeline.computer.bundle.stopFailed"))), 8000));
   try {
-    const r = await Promise.race([cmd("computerStop", { sessionId: state.current }), silent]);
+    const r = await Promise.race([historyActions.stopComputer(state.current), silent]);
     if (r?.stopped === false) bundle.setStopping(false);
   } catch (e) {
     bundle.setStopping(false);
@@ -2228,7 +2253,7 @@ function computerApproval(ev, approval, row) {
     res.replaceChildren(el("span", null, t("chat.approval.sending", { action: verb(scope) })));
     const arc = setTimeout(() => res.prepend(runMark()), 150);
     try {
-      await cmd("resolvePermission", { id: ev.id, ...(scope === null ? { allow: false, always: false, messageKey: "userDenied" } : scoped(scope)) });
+      await historyActions.decide(ev.id, scope === null ? { allow: false } : scoped(scope));
     } catch (err) {
       clearTimeout(arc);
       onFailed();
@@ -2352,19 +2377,19 @@ function settleSettingCards(ev) {
   settingCardsOpen.delete(ev.requestId);
 }
 
-function trackSettingCard(ev, m, card, collapse, outcomeText) {
+function trackSettingCard(ev, m, sending, collapse, outcomeText) {
   const requestId = ev.settingChange?.requestId ?? ev.secretRequest?.requestId;
   let outcome;
   if (requestId) {
     if (!settingCardsOpen.has(requestId)) settingCardsOpen.set(requestId, new Set());
     settingCardsOpen.get(requestId).add({ m, setOutcome(value) {
       outcome = value;
-      if (card.classList.contains('done')) collapse(outcomeText(outcome));
+      if (m.classList.contains('done')) collapse(outcomeText(outcome));
     } });
   }
   openCards.add(ev.id, {
     el: m,
-    sending: () => Boolean(card.dataset.sending),
+    sending,
     fold: ({ by }) => {
       const threadCard = m.closest('.th-perms .mw');
       if (threadCard) { threadCard.remove(); return; }
@@ -2422,7 +2447,7 @@ function settingChangeApproval(ev, change) {
     res.replaceChildren(el("span", null, t("chat.approval.sending", { action: verb(ok) })));
     const arc = setTimeout(() => res.prepend(runMark()), 150);
     try {
-      await cmd("resolvePermission", { id: ev.id, receipt: change.receipt, allow: ok, always: false, ...(ok ? {} : { messageKey: "userDenied" }) });
+      await historyActions.decide(ev.id, { receipt: change.receipt, allow: ok });
     } catch (err) {
       clearTimeout(arc);
       delete card.dataset.sending;
@@ -2439,7 +2464,7 @@ function settingChangeApproval(ev, change) {
   allow.onclick = () => settle(true);
   deny.onclick = () => settle(false);
   placeCard(m, ev, null);
-  const resultText = trackSettingCard(ev, m, card, collapse, outcome => settingOutcomeText(change, outcome));
+  const resultText = trackSettingCard(ev, m, () => Boolean(card.dataset.sending), collapse, outcome => settingOutcomeText(change, outcome));
   return m;
 }
 
@@ -2449,98 +2474,40 @@ function settingChangeApproval(ev, change) {
  * カードは承認カードと同じ並びで、ターンが終わっても残る。保存・やめると 1 行に畳む。
  */
 function secretRequestCard(ev) {
-  const req = ev.secretRequest;
-  const name = req.name || req.label || "";
+  const request = ev.secretRequest;
+  const name = request.name || request.label || "";
   const m = el("div", "m card");
-  const card = el("div", "card sr-card");
-  card.setAttribute("role", "group");
-  card.setAttribute("aria-label", `${t("chat.secretRequest.headingMark")} ${name}`.trim());
-  m.append(card);
-  const head = el("div", "card-head");
-  head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), t("chat.secretRequest.headingMark")));
-  const where = req.kind === "login" ? (req.sites ?? []).join(", ") : req.scope && req.scope !== "all" ? req.scope.folders.join(", ") : t("secrets.scope.all");
-  head.append(el("span", "desc", req.agent?.label ? t("chat.secretRequest.from", { agent: req.agent.label }) : ""), el("span", "relay-host", where));
-  const body = el("div", "sr-body");
-  // i18n-dynamic: chat.secretRequest.ask.
-  body.append(el("p", "sr-ask", t(`chat.secretRequest.ask.${["login", "var"].includes(req.kind) ? req.kind : "secret"}`, { name: req.label || name })));
-  if (req.reason) body.append(el("p", "sr-reason", req.reason));
-  const inputs = {};
-  const secretField = (label, key, { mono = false, aria } = {}) => {
-    const { row, input } = keyInput({ ariaLabel: aria ?? label });
-    inputs[key] = input;
-    const f = el("label", "mp-field"); f.append(el("span", mono ? "ak-mono" : null, label), row);
-    return f;
-  };
-  if (req.kind === "login") {
-    const user = el("input"); user.type = "text"; user.autocomplete = "off"; user.spellcheck = false; user.value = req.username ?? ""; user.setAttribute("aria-label", t("secrets.fields.username"));
-    inputs.username = user;
-    const f = el("label", "mp-field"); f.append(el("span", null, t("secrets.fields.username")), user);
-    body.append(f, secretField(t("secrets.fields.password"), "password"));
-  } else if (req.kind === "var") {
-    const v = el("input"); v.type = "text"; v.autocomplete = "off"; v.spellcheck = false; v.classList.add("ak-mono"); v.setAttribute("aria-label", req.name);
-    inputs.value = v;
-    const f = el("label", "mp-field"); f.append(el("span", "ak-mono", req.name), v);
-    body.append(f);
-  } else body.append(secretField(req.name, "value", { mono: true }));
-  const res = el("span", "res");
-  const deny = el("button", "btn btn-quiet", t("chat.secretRequest.cancel"));
-  const save = el("button", "btn btn-primary", t("chat.secretRequest.save"));
-  for (const b of [deny, save]) b.type = "button";
-  const actions = el("div", "card-actions cu-actions");
-  actions.append(res, deny, save);
-  card.append(head, body, actions);
-  let said = null;
-  const collapse = (text) => {
-    for (const i of Object.values(inputs)) i.value = "";
-    if (said) { said.textContent = `${text} · ${said.dataset.at}`; return; }
+  const project = historyBodies.secretRequest(m);
+  let status;
+  let settled;
+  const paint = () => project({ request, status, settled, save: fields => send(true, fields), cancel: () => send(false) });
+  const collapse = (message) => {
+    if (!m.isConnected) return;
+    settled = { text: message, at: settled?.at ?? hhmm(new Date()) };
     m.classList.add("done");
     m.closest(".mw")?.classList.add("done");
-    card.classList.add("done");
-    for (const rest of head.querySelectorAll(".card-kind-rest")) rest.remove();
-    head.querySelector(".card-kind").textContent = t("chat.secretRequest.headingMark");
-    head.querySelector(".desc").textContent = name;
-    said = el("span", "res", "");
-    said.dataset.at = hhmm(new Date());
-    said.textContent = `${text} · ${said.dataset.at}`;
-    head.append(said);
-    body.remove();
-    actions.remove();
+    paint();
   };
   const outcomeText = (outcome) => (outcome === "allowed" ? t("chat.secretRequest.saved", { name }) : outcome === "denied" ? t("chat.secretRequest.cancelled") : t("chat.settingApproval.withdrawn"));
-  const send = async (ok) => {
-    if (card.dataset.sending) return;
-    const args = { requestId: req.requestId };
-    if (ok) {
-      if (req.kind === "login") { args.username = inputs.username.value.trim(); args.password = inputs.password.value; if (!args.password) return inputs.password.focus(); }
-      else { args.value = inputs.value.value; if (req.kind !== "var" && !args.value) return inputs.value.focus(); }
-    }
-    card.dataset.sending = "1";
-    for (const b of [deny, save]) b.disabled = true;
-    res.className = "res";
-    res.removeAttribute("role");
-    res.replaceChildren(el("span", null, ok ? t("chat.secretRequest.saving") : t("chat.approval.sending", { action: t("chat.secretRequest.cancel") })));
-    const arc = setTimeout(() => res.prepend(runMark()), 150);
+  async function send(ok, fields) {
+    if (status?.sending || settled) return;
+    status = { sending: ok ? t("chat.secretRequest.saving") : t("chat.approval.sending", { action: t("chat.secretRequest.cancel") }), startedAt: performance.now() };
+    paint();
     try {
-      if (ok) await cmd("invoke", { op: "secrets.answerRequest", args });
-      else await cmd("resolvePermission", { id: ev.id, allow: false, always: false, messageKey: "userDenied" });
+      if (ok) await historyActions.saveSecret(request.requestId, fields);
+      else await historyActions.decide(ev.id, { allow: false });
     } catch (err) {
-      clearTimeout(arc);
-      delete card.dataset.sending;
+      if (!m.isConnected || settled) return;
       if (alreadyResolved(err, ev.id)) return collapse(resultText());
-      for (const b of [deny, save]) b.disabled = false;
-      res.className = "res fail";
-      res.setAttribute("role", "alert");
-      res.replaceChildren(`✕ ${err.message}`);
+      status = { error: `✕ ${err.message}` };
+      paint();
       return;
     }
-    clearTimeout(arc);
     collapse(resultText(ok ? "allowed" : "denied"));
-  };
-  save.onclick = () => send(true);
-  deny.onclick = () => send(false);
-  body.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); send(true); } };
+  }
+  paint();
   placeCard(m, ev, null);
-  const resultText = trackSettingCard(ev, m, card, collapse, outcomeText);
+  const resultText = trackSettingCard(ev, m, () => Boolean(status?.sending && !settled), collapse, outcomeText);
   return m;
 }
 
@@ -2556,25 +2523,22 @@ function placeCard(m, ev, into) {
   m.scrollIntoView({ block: "nearest" });   // あなたを待っている。見えていないと止まったまま
 }
 
-/**
- * 質問のカード。closed（会話に残った閉じた質問 { id, at, reason, questions }。Issue #231）を渡すと、答えを待たずに閉じた質問として
- * 閉じた理由・時刻と同じ選択肢を出し、「答えを送る」「もう一度聞く」を付ける（答えは承認の経路ではなく発言で送る）
- */
-function questionCard(ev, into = null, closed = null) {
+/** 質問への答えを選択肢のラベルで読める形に戻す。 */
+function shownQuestionAnswer(q, raw) {
+  const byKey = new Map((q.options ?? []).map(o => [String(o.value ?? o.label ?? ""), o.label ?? ""]));
+  return (Array.isArray(raw) ? raw : String(raw ?? "").split(", ")).map(v => byKey.get(v) ?? v).join(", ");
+}
+
+function questionCard(ev, into = null) {
   const qs = Array.isArray(ev.questions) ? ev.questions : [];
   if (!qs.length) return null;
 
-  const m = el("div", closed ? "m card closed-question" : "m card");
+  const m = el("div", "m card");
   const card = el("div", "card");
   m.append(card);
   const head = el("div", "card-head");
-  if (closed) {
-    head.append(...markedHead(t("chat.closedQuestion.heading", { mark: MARK }), t("chat.closedQuestion.headingMark")));
-    head.append(el("span", "desc", [closedQuestionReason(closed.reason), hhmm(Number(closed.at))].filter(Boolean).join(" · ")));
-  } else {
-    head.append(...markedHead(t("chat.ask.heading", { mark: MARK }), t("chat.ask.headingMark")));
-    head.append(el("span", "desc", ev.title ?? ""));
-  }
+  head.append(...markedHead(t("chat.ask.heading", { mark: MARK }), t("chat.ask.headingMark")));
+  head.append(el("span", "desc", ev.title ?? ""));
   // ホストの子の質問の中継（端末の会話のカード。⇄ ホスト名。オフラインの間は答えを止める）
   if (ev.remote) head.append(el("span", "relay-host", t("chat.approval.relay.host", { host: ev.remote.hostName })));
   card.append(head);
@@ -2637,9 +2601,9 @@ function questionCard(ev, into = null, closed = null) {
   }
 
   const actions = el("div", "card-actions");
-  const skip = el("button", "btn", closed ? t("chat.closedQuestion.askAgain") : t("chat.ask.skip"));
+  const skip = el("button", "btn", t("chat.ask.skip"));
   skip.type = "button";
-  const send = el("button", "btn btn-primary", closed ? t("chat.closedQuestion.send") : t("chat.ask.answer"));
+  const send = el("button", "btn btn-primary", t("chat.ask.answer"));
   send.type = "button";
   send.disabled = true;
   actions.append(skip, send);
@@ -2666,17 +2630,6 @@ function questionCard(ev, into = null, closed = null) {
   // 承認カードと同じく、サーバーが受け取るまで「◯◯を送っています…」、受け取ってから決着。失敗したら戻して理由をカードの中に
   const res = el("span", "res");
   actions.prepend(res);
-  /** 答えを選択肢のラベルで読める形にする（value で集めた答えをラベルへ戻す） */
-  const shownOf = (q, raw) => {
-    const byKey = new Map((q.options ?? []).map((o) => [String(o.value ?? o.label ?? ""), o.label ?? ""]));
-    return (Array.isArray(raw) ? raw : String(raw ?? "").split(", ")).map((v) => byKey.get(v) ?? v).join(", ");
-  };
-  if (closed) {
-    send.onclick = () => replyToClosedQuestion(m, t("chat.closedQuestion.answerText", {
-      answers: qs.map((q) => `- ${q.question}: ${shownOf(q, answersNow()[q.question])}`).join("\n") }));
-    skip.onclick = () => replyToClosedQuestion(m, t("chat.closedQuestion.askAgainText", { questions: qs.map((q) => `- ${q.question}`).join("\n") }));
-    return m;
-  }
   async function settle(answers) {
     if (card.dataset.sending) return;
     card.dataset.sending = "1";
@@ -2688,7 +2641,7 @@ function questionCard(ev, into = null, closed = null) {
     res.replaceChildren(el("span", null, t("chat.ask.sending")));
     const arc = setTimeout(() => res.prepend(runMark()), 150);
     try {
-      await cmd("resolvePermission", { id: ev.id, allow: true, answers: answers ?? {} });
+      await historyActions.answer(ev.id, answers);
     } catch (e) {
       clearTimeout(arc);
       delete card.dataset.sending;
@@ -2707,7 +2660,7 @@ function questionCard(ev, into = null, closed = null) {
     for (const rest of head.querySelectorAll(".card-kind-rest")) rest.remove();
     head.querySelector(".card-kind").textContent = t("chat.ask.done");
     const summary = answers
-      ? qs.map((q) => `${q.header || q.question}: ${shownOf(q, answers[q.question])}`).join(" / ")
+      ? qs.map((q) => `${q.header || q.question}: ${shownQuestionAnswer(q, answers[q.question])}`).join(" / ")
       : t("chat.ask.skipped");
     actions.replaceChildren(el("span", "res", summary));
     activity.afterPermission();
@@ -2822,7 +2775,7 @@ function rowApprovalCard(ev, row, { activity: act = activity } = {}) {   // act:
     res.replaceChildren(el("span", null, t("chat.approval.sending", { action: verb(ok, forever) })));
     const arc = setTimeout(() => res.prepend(runMark()), 150);
     try {
-      await cmd("resolvePermission", { id: ev.id, allow: ok, always: forever, ...(ok ? editApproval() : { messageKey: "userDenied" }) });
+      await historyActions.decide(ev.id, { allow: ok, always: forever, ...(ok ? editApproval() : {}) });
     } catch (e) {
       clearTimeout(arc);
       delete box.dataset.sending;
@@ -2898,8 +2851,7 @@ function browserHandoffCard(ev, into = null) {
   // リモートの端末では「この端末で操作する」（右の欄の Chrome の映像で操作する）を足す。人が操作している間の「画面を開く」は右の欄にその会話の映像を開く
   const operateHere = window.plyRemote ? async (target) => (await chromePanel?.measure(null, { target })) ?? null : null;
   const openScreen = (target) => chromePanel?.openAiTab(target);
-  const answer = (...args) => waitingReady ? cmd(...args) : Promise.reject(new Error(t('app.notConnected')));
-  const view = browserHandoffView(ev, { el, t, cmd: answer, operateHere, openScreen, spinner: runMark, agentName: chromeAgentName, onChange: (buttons, res) => actions.replaceChildren(res, ...buttons) });
+  const view = browserHandoffView(ev, { el, t, operations: handoffActions, operateHere, openScreen, spinner: runMark, agentName: chromeAgentName, onChange: (buttons, res) => actions.replaceChildren(res, ...buttons) });
   const desc = el("span", "desc", view.summary());
   head.append(desc);
   card.append(head, view.body, actions);
@@ -2931,7 +2883,7 @@ function chromeWaitCard(ev, into = null) {
   head.append(...markedHead(t("chat.approval.heading", { mark: MARK }), t("chat.browserHandoff.headingMark")));
   head.append(el("span", "desc", ev.title ?? ""), el("span", "relay-host", t("chat.approval.relay.host", { host: ev.remote.hostName })));
   card.setAttribute("aria-label", `${t("chat.browserHandoff.headingMark")} ${ev.title ?? ""}`.trim());
-  const view = chromeWaitView(ev, { el, t, cmd, spinner: runMark, foldElsewhere });
+  const view = chromeWaitView(ev, { el, t, operations: historyActions, spinner: runMark, foldElsewhere });
   const actions = el("div", "card-actions");
   actions.append(view.res, view.skip);
   card.append(head, view.body, actions);
@@ -3027,7 +2979,7 @@ function permissionCard(ev, into = null) {
     const arc = setTimeout(() => res.prepend(runMark()), 150);
     try {
       // 拒否の理由はエージェントに返る。画面の言語ではなく会話の言語で返すよう、文ではなく印を送る（サーバーが会話の言語で訳す）
-      await cmd("resolvePermission", { id: ev.id, allow: ok, always: forever, ...(ok ? editApproval() : { messageKey: "userDenied" }) });
+      await historyActions.decide(ev.id, { allow: ok, always: forever, ...(ok ? editApproval() : {}) });
     } catch (e) {
       clearTimeout(arc);
       delete card.dataset.sending;
@@ -3938,6 +3890,10 @@ const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
  * 返事は HTTP で取ってから渡すので、その間に届いた出来事より後になる。順が要るコマンドには付けない
  */
 function cmd(command, args = {}, options) {
+  return requestHost(command, args, options);
+}
+
+function requestHost(command, args = {}, options) {
   const sent = transport.request(command, args, options);
   // この端末が「端末で操作」で引き継いだ会話を覚える（上の列の切り替えは、自分が操作している間は押せる。inapp-browser.md）
   if (command === 'chromeTakeOver' && args?.by === 'device' && typeof args?.sessionId === 'string') sent.then(() => deviceOperating.add(args.sessionId), () => {});
@@ -4855,10 +4811,10 @@ function authFailureRow(node, ev) {
   const row = paintAuthFailure(node, {
     auth, pristine, agent, accountName, before, remote: Boolean(window.plyRemote) || !b,
     login: () => authLogin(b, { fromRow: true }),
-    cancel: () => cmd('authCancel', { backend: ev.backend }).catch(() => {}),
+    cancel: () => historyActions.cancelLogin(ev.backend).catch(() => {}),
     resend: ({ auto }) => resendFailedTurn({ sessionId: ev.sessionId, messageId: ev.messageId, node, auto, pristine, auth, agent }),
     reissue: () => auth.mode === 'token' ? claudeAccounts.open({ usageLogin: auth.accountId }) : agentAccounts.open(ev.backend),
-    spinner: () => runMark(),
+    project: historyBodies.auth(node),
   });
   authRows = authRows.filter((x) => x.node.isConnected);
   authRows.push({ backend: ev.backend, node, row });
@@ -7534,7 +7490,7 @@ function createModalChildView(item, th) {
       syncEdit: none,
       paintable: (p) => { const e = savedEvent(p); return p?.lazy ? { ...e, lazy: { ...p.lazy, sessionId: childId } } : e; },
       updateBranches: none,
-      cmd: (command, args, opts) => cmd(command, args, opts),
+      loadOlderHistory: sessionStore.loadOlderHistory,
       // 手前の読み足しがつながらなかったとき（historyPane.loadOlder）の読み直し。主の select(reload) と同じく、窓を読み直して描き替える
       select: (_id, opts) => (opts?.reload ? syncModalChildHistory(view, { force: true }) : undefined),
       finalizing: (on) => modalNav.finalizing?.(on),
@@ -7550,7 +7506,7 @@ function createModalChildView(item, th) {
       isEditing: () => false,
       // 送った発言の吹き出しの下（送信待ち・保留・結果不明・送れなかった）。主と同じ描きで、［編集］は入力欄へ戻す
       outbox: () => outboxes.get(childId) ?? [],
-      messageAction: (messageId, action) => cmd('messageAction', { sessionId: childId, messageId, action }),
+      messageAction: (messageId, action) => conversationWrites.messageAction(childId, messageId, action),
       editQueued: (queued) => workComposer.editQueued(queued),
       paintOutbox: () => { if (workComposer?.childId === childId) workComposer.paintOutbox(); },
       onEvent: (ev, replay) => {
@@ -10360,7 +10316,7 @@ async function runRefresh(listed) {
 // ---------------------------------------------------------------- 履歴と枝（web/branches.mjs）
 
 const branches = createBranches({
-  cmd,
+  request: requestHost,
   lineageOf: sessionStore.lineage,
   // 枝の名前は一覧のタイトル。refresh() が保つものを読むだけで、筋の側に写しは持たない
   titleOf: (id) => state.sessions.find((x) => x.id === id)?.title ?? null,
@@ -11848,40 +11804,34 @@ function conversationContext() {
 function openCompactionSheet() {
   const sessionId = state.current;
   const sheet = createConversationSheet(t('compaction.short'), $('sessionMore'));
+  const controls = mountCompactionControls(sheet.body);
   let saving = false, failure = '';
   const paint = () => {
-    const focus = sheet.body.contains(document.activeElement) ? document.activeElement?.dataset.action : null;
     const info = conversationContext();
     if (state.current !== sessionId) { sheet.dialog.close(); return; }
-    const now = el('button', 'btn btn-primary', t('compaction.now'));
-    now.dataset.action = 'compact';
-    now.type = 'button'; now.disabled = !canCompactHere() || state.compactionPhase?.phase === 'start';
-    now.onclick = () => { sheet.dialog.close(); requestCompaction(); };
-    const toggle = el('button', 'conversation-auto-toggle'); toggle.type = 'button';
-    toggle.dataset.action = 'auto'; toggle.disabled = saving;
-    toggle.setAttribute('role', 'switch'); toggle.setAttribute('aria-checked', String(Boolean(info.session?.autoCompactionOff)));
-    toggle.append(el('span', null, t('compaction.disableConversation')), el('span', 'conversation-switch'));
-    const error = el('p', 'cerr', failure); error.setAttribute('role', 'alert');
-    toggle.onclick = async () => {
-      if (saving) return;
-      saving = true; failure = ''; toggle.disabled = true;
-      try {
-        const { off } = await cmd('setConversationAutoCompaction', { sessionId, off: !info.session.autoCompactionOff });
-        info.session.autoCompactionOff = off; renderSessions();
-      } catch (e) { failure = t('compaction.settingFailed', { error: e.message }); }
-      finally { saving = false; paint(); sheet.body.querySelector('[role=switch]')?.focus(); }
-    };
-    sheet.body.replaceChildren(renderContextUsage(info), now, ...(canCompactHere() ? [toggle] : []), error);
-    if (state.compactionPhase) sheet.body.append(el('p', 'usage-note', state.compactionPhase.phase === 'start' ? t('compaction.running') : t('compaction.failed')));
-    if (info.scheduled) {
-      const cancel = el('button', 'btn btn-quiet', t('compaction.cancel')); cancel.type = 'button';
-      cancel.dataset.action = 'cancel';
-      cancel.onclick = () => { sheet.dialog.close(); cancelScheduledCompaction(); }; sheet.body.append(cancel);
-    }
-    if (focus) sheet.body.querySelector(`[data-action="${focus}"]`)?.focus();
+    controls.paint({
+      info, available: canCompactHere(), phase: state.compactionPhase?.phase, saving, failure,
+      compact: () => { sheet.dialog.close(); requestCompaction(); },
+      cancel: () => { sheet.dialog.close(); cancelScheduledCompaction(); },
+      setOff: async off => {
+        if (saving) return;
+        saving = true; failure = ''; paint();
+        try {
+          const saved = await historyActions.setAutoCompactionOff(sessionId, off);
+          info.session.autoCompactionOff = saved.off; renderSessions();
+        } catch (e) { failure = t('compaction.settingFailed', { error: e.message }); }
+        finally {
+          saving = false;
+          if (sheet.dialog.open) { paint(); sheet.body.querySelector('[role=switch]')?.focus(); }
+        }
+      },
+    });
   };
   document.addEventListener('ply-context-usage', paint);
-  sheet.dialog.addEventListener('close', () => document.removeEventListener('ply-context-usage', paint), { once: true });
+  sheet.dialog.addEventListener('close', () => {
+    document.removeEventListener('ply-context-usage', paint);
+    controls.dispose();
+  }, { once: true });
   paint(); sheet.open();
 }
 function openConversationMenu(s, r) {

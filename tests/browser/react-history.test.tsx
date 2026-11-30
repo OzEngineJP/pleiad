@@ -6,15 +6,15 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
 import { CompactionBoundary, CompactionControls, ContextUsage } from '../../web/ui/history/ContextUsage';
 import { AttachmentListButton, MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
-import { AuthFailure } from '../../web/ui/history/AuthFailure';
+import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
 import { PermissionCard } from '../../web/ui/history/PermissionCard';
 import { QuestionCard } from '../../web/ui/history/QuestionCard';
-import { SecretRequestCard } from '../../web/ui/history/SecretRequestCard';
+import { SecretRequestCard, SecretRequestContents } from '../../web/ui/history/SecretRequestCard';
 import { TimelineRow } from '../../web/ui/history/TimelineRow';
 import { TimelineEvent, type TimelineEventData } from '../../web/ui/history/TimelineEvent';
 import { ToolInput, ToolInputJson, ToolLog } from '../../web/ui/history/ToolLog';
-import { createHistoryActions } from '../../web/ui/data/history-actions.mjs';
+import { createHistoryActions } from '../../web/history-actions.mjs';
 import { terminalView, updateTerminal } from '../../web/terminal.mjs';
 import { commandParts } from '../../web/system-messages.mjs';
 import { renderContextUsage } from '../../web/conversation-usage.mjs';
@@ -26,9 +26,10 @@ import { chromeWaitView } from '../../web/chrome-wait-card.mjs';
 import { renderAssistantMarkdown, renderPresent, renderToolCall } from '../../web/render.mjs';
 import { attachmentListItem, paintUserBody, userTools } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
-import { keyInput } from '../../web/api-key-ui.mjs';
 import { approvalTarget } from '../../web/approval-summary.mjs';
 import { cutFunction } from '../lib/cut-source.mjs';
+
+vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
 vi.mock('../../web/i18n.mjs', async () => {
   const [{ default: i18next }, { default: ui }, { default: tabs }, { default: control }] = await Promise.all([
@@ -100,6 +101,7 @@ test('message Markdown and inline attachments use the existing rendering', () =>
   const oldUser = el('div', 'body');
   paintUserBody(oldUser, text, attachments);
   const view = render(<><UserMessageBody text={text} attachments={attachments} /><MarkdownBody raw text={text} /></>);
+  oldUser.classList.add('md-content');
   expect(view.container.firstChild).toEqual(oldUser);
   expect(view.container.lastElementChild?.innerHTML).toBe(renderAssistantMarkdown(text, undefined));
 });
@@ -117,15 +119,15 @@ test('attachment list preserves the trigger and supplies the preview with the sa
 
 test('the compaction boundary shows the token change, summary and failure retry', () => {
   const retry = vi.fn();
-  const old = oldHistoryRenderer('compactionBoundary', {
-    compactNumber: (n: number) => `${Math.round(n / 1000)}k`, canCompactHere: () => true, requestCompaction: retry,
-  });
   const entry = { phase: 'complete', trigger: 'manual', beforeTokens: 9500, afterTokens: 2200, summary: '<summary>' } as const;
-  const view = render(<CompactionBoundary entry={entry} retry={retry} />);
-  expect(view.container.firstChild).toEqual(old(entry));
+  const view = render(<CompactionBoundary entry={entry} retry={retry} open />);
+  expect(view.getByText(t('compaction.done'))).toBeTruthy();
+  expect(view.getByText(t('compaction.tokenChange', { before: '10k', after: '2k' }))).toBeTruthy();
+  expect(view.getByText('<summary>').closest('details')?.open).toBe(true);
   const failed = { phase: 'failed', reason: 'Timed out' } as const;
   view.rerender(<CompactionBoundary entry={failed} retry={retry} />);
-  expect(view.container.firstChild).toEqual(old(failed));
+  expect(view.getByText(t('compaction.failed'))).toBeTruthy();
+  expect(view.getByText('Timed out')).toBeTruthy();
   fireEvent.click(view.getByRole('button', { name: t('compaction.retry') }));
   expect(retry).toHaveBeenCalledTimes(1);
 });
@@ -137,7 +139,7 @@ test.each([
   { reason: 'connect', state: 'denied' },
   { reason: 'login', state: 'operating', message: 'continue' },
 ])('browser handoff uses the old body and actions (%j)', handoff => {
-  const old = browserHandoffView({ id: 'permission', sessionId: 'session', browserHandoff: handoff }, { el, t, cmd: vi.fn() });
+  const old = browserHandoffView({ id: 'permission', sessionId: 'session', browserHandoff: handoff }, { el, t, request: vi.fn() });
   const choose = vi.fn(), copy = vi.fn();
   const view = render(<BrowserHandoffCard handoff={handoff} choose={choose} copy={copy} />);
   expect(view.container.querySelector('.bh-body')).toEqual(old.body);
@@ -150,7 +152,7 @@ test.each([
 test('remote Chrome wait has the old body, disables skip offline and forwards skip online', () => {
   const wait = { reason: 'connect', state: 'setup' };
   const old = chromeWaitView({ id: 'permission', chromeWait: wait, remote: { hostName: 'desk', online: false } },
-    { el, t, cmd: vi.fn() });
+    { el, t, request: vi.fn() });
   const skip = vi.fn();
   const view = render(<ChromeWaitCard wait={wait} host="desk" online={false} now={0} skip={skip} />);
   expect(view.container.querySelector('.cw-body')).toEqual(old.body);
@@ -168,7 +170,7 @@ test('approval matches the old waiting and settled cards and opens by keyboard',
   const foldSource = cutFunction(client, 'foldSettledCard');
   const old = oldHistoryRenderer('permissionCard', {
     activeBackendId: () => 'agent', capsOf: () => ({}), approvalEditor: () => () => ({}),
-    approvalTarget, cmd, hhmm: () => '12:00', activity: { afterPermission: vi.fn() },
+    approvalTarget, historyActions: createHistoryActions(cmd), hhmm: () => '12:00', activity: { afterPermission: vi.fn() },
     foldSettledCard: runInNewContext(`let foldSeq = 0;\n${foldSource}\nfoldSettledCard`, { el }), setTimeout, clearTimeout,
   })({ ...props, id: 'permission', toolName: props.tool }) as HTMLElement;
   const view = render(<PermissionCard {...props} />);
@@ -202,38 +204,45 @@ test('an approval replaces its preview with the full input after a successful re
   expect(view.container.querySelector('.approval-input-load')).toBeNull();
 });
 
-test('secret request matches the old form and clears it after settlement', async () => {
+test('secret request validates the form and clears it after settlement', () => {
   const save = vi.fn(), cancel = vi.fn();
   const request = { kind: 'login', name: 'Portal', username: 'test', sites: ['example.test'] };
   const view = render(<SecretRequestCard request={request} save={save} cancel={cancel} />);
-  const cmd = vi.fn().mockResolvedValue(undefined);
-  const old = oldHistoryRenderer('secretRequestCard', {
-    keyInput, cmd, setTimeout, clearTimeout, hhmm: () => '12:34',
-    trackSettingCard: (_event: unknown, _row: unknown, _card: unknown, _collapse: unknown, outcomeText: unknown) => outcomeText,
-  })({ secretRequest: { ...request, requestId: 'request' } }) as HTMLElement;
-  const [oldUsername, oldPassword] = old.querySelectorAll<HTMLInputElement>('input');
-  // JSDOM does not reflect the spellcheck property set by the old renderer into an attribute.
-  for (const field of [oldUsername, oldPassword]) field.setAttribute('spellcheck', String(field.spellcheck));
-  oldUsername.defaultValue = oldUsername.value;
-  expect(view.container.firstChild).toEqual(old);
   fireEvent.click(view.getByRole('button', { name: t('chat.secretRequest.save') }));
   expect(save).not.toHaveBeenCalled();
   const password = view.getByLabelText(t('secrets.fields.password'));
   fireEvent.change(password, { target: { value: 'example-password' } });
   fireEvent.keyDown(password, { key: 'Enter' });
   expect(save).toHaveBeenCalledWith({ username: 'test', password: 'example-password' });
-  oldPassword.value = 'example-password';
-  old.querySelector<HTMLButtonElement>('.card-actions .btn-primary')!.click();
-  await waitFor(() => expect(old.classList.contains('done')).toBe(true));
-  expect(cmd).toHaveBeenCalledWith('invoke', { op: 'secrets.answerRequest', args: {
-    requestId: 'request', username: 'test', password: 'example-password',
-  } });
   fireEvent.click(view.getByRole('button', { name: t('chat.secretRequest.cancel') }));
   expect(cancel).toHaveBeenCalledTimes(1);
   view.rerender(<SecretRequestCard request={request} save={save} cancel={cancel}
     settled={{ text: t('chat.secretRequest.saved', { name: request.name }), at: '12:34' }} />);
-  delete old.querySelector<HTMLElement>('.card')!.dataset.sending;
-  expect(view.container.firstChild).toEqual(old);
+  expect(view.container.querySelector('.sr-card.done .res')?.textContent).toContain('12:34');
+  expect(view.container.querySelector('input')).toBeNull();
+});
+
+test('the live secret request sends once and settles through the conversation action', async () => {
+  const request = { requestId: 'request', kind: 'login', name: 'Portal', username: 'test', sites: ['example.test'] };
+  const cmd = vi.fn().mockResolvedValue(undefined);
+  const view = render(null);
+  const row = oldHistoryRenderer('secretRequestCard', {
+    historyActions: createHistoryActions(cmd), performance, hhmm: () => '12:34',
+    historyBodies: { secretRequest: () => (props: Parameters<typeof SecretRequestContents>[0]) => view.rerender(<SecretRequestContents {...props} />) },
+    placeCard: (element: HTMLElement) => document.body.append(element),
+    trackSettingCard: (_event: unknown, _row: unknown, _sending: unknown, _collapse: unknown, outcomeText: unknown) => outcomeText,
+  })({ secretRequest: request }) as HTMLElement;
+  try {
+    fireEvent.change(view.getByLabelText(t('secrets.fields.password')), { target: { value: 'example-password' } });
+    fireEvent.click(view.getByRole('button', { name: t('chat.secretRequest.save') }));
+    await waitFor(() => expect(row.classList.contains('done')).toBe(true));
+    expect(cmd).toHaveBeenCalledExactlyOnceWith('invoke', { op: 'secrets.answerRequest', args: {
+      requestId: 'request', username: 'test', password: 'example-password',
+    } });
+    expect(view.container.querySelector('input')).toBeNull();
+  } finally {
+    row.remove();
+  }
 });
 
 test('question sends selections and free text without losing multiple choices', () => {
@@ -251,13 +260,11 @@ test('question sends selections and free text without losing multiple choices', 
   expect(answer).toHaveBeenCalledWith({ Choose: ['one', 'two', 'Extra'] });
 });
 
-test('authentication interruption matches the old row and keeps cancellation and resending available', () => {
+test('authentication interruption keeps cancellation, focus and resending available', () => {
   const auth = { mode: 'cli' };
   const props = { auth, agent: 'Agent', login: vi.fn(), cancel: vi.fn(), resend: vi.fn(), reissue: vi.fn(), copy: vi.fn() };
-  const old = el('div', 'm sys');
-  paintAuthFailure(old, props);
   const view = render(<AuthFailure {...props} phase="expired" />);
-  expect(view.container.firstChild).toEqual(old);
+  expect(view.getByText(t('chat.authExpired.loginNoEmail', { agent: props.agent }))).toBeTruthy();
   fireEvent.click(view.getByRole('button'));
   expect(props.login).toHaveBeenCalledTimes(1);
   view.rerender(<AuthFailure {...props} phase="waiting" url="https://example.test/" focusAction="cancel" />);
@@ -267,6 +274,24 @@ test('authentication interruption matches the old row and keeps cancellation and
   view.rerender(<AuthFailure {...props} phase="manual" />);
   fireEvent.click(view.getByRole('button'));
   expect(props.resend).toHaveBeenCalledTimes(1);
+});
+
+test('the auth controller displays its login URL and resends through the supplied operation', async () => {
+  const view = render(<div />);
+  const login = Promise.withResolvers<{ account: string }>();
+  const resend = vi.fn().mockResolvedValue(false);
+  const row = paintAuthFailure(view.container, {
+    auth: { mode: 'cli' }, login: () => login.promise, resend,
+    project: (props: Parameters<typeof AuthFailureContents>[0]) => view.rerender(<AuthFailureContents {...props} />),
+  });
+  fireEvent.click(view.getByRole('button', { name: t('chat.authExpired.signInAgain') }));
+  row.authUrl('https://example.test/login');
+  expect(view.getByRole('link').getAttribute('href')).toBe('https://example.test/login');
+  login.resolve({ account: 'test' });
+  const button = await view.findByRole('button', { name: t('chat.authExpired.sendAgain') });
+  fireEvent.click(button);
+  expect(resend).toHaveBeenCalledWith({ auto: false });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
 });
 
 test.each([
@@ -354,7 +379,7 @@ test('history actions keep the existing transport payloads and request options',
     ['resolvePermission', { id: 'approval', allow: true, always: true, editedInput: { path: 'new' }, scope: 'workspace' }],
     ['resolvePermission', { id: 'question', allow: true, answers: { Choice: ['one'] } }],
     ['invoke', { op: 'secrets.answerRequest', args: { requestId: 'secret', name: 'Example', password: 'sample' } }],
-    ['computerStop', { sessionId: 'session' }, { timeoutMs: 8000 }],
+    ['computerStop', { sessionId: 'session' }],
     ['skipShell', { sessionId: 'session', runId: 'run', skip: false }],
     ['chromeTakeOver', { sessionId: 'session', width: 400, height: 700, by: 'device' }],
     ['authCancel', { backend: 'codex' }],

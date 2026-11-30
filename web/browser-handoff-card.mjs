@@ -1,3 +1,4 @@
+import { createHistoryActions } from './history-actions.mjs';
 // Chrome の操作待ちのカード（permission の browserHandoff。core/chrome/handoff.mjs、ADR 0148・0168）。
 // 接続の案内（reason: connect。setup / consent / permission / denied）と、人への依頼（asked → operating）の 2 種類を 1 枚で描く。
 // 接続の案内は承認の形（「許可　{エージェント} に Chrome への接続を許可しますか？」）で聞き、押したら Pleiad が Chrome の確認に答える（ADR 0218）。
@@ -51,7 +52,7 @@ export function settledLine(t, ev) {
  * 頼んだエージェントの名前は、サーバーが依頼に載せた h.agent（その会話のエージェントの表示名）を先に使う。無ければ agentName(会話の id)（右の欄の映像の行と同じ引き方。子が頼んだときは子の会話の id を渡す）。
  * どちらも分からなければ辞書の既定名（browser.agentFallback）
  */
-export function browserHandoffView(ev, { el, t, cmd, onChange = () => {}, operateHere = null, openScreen = null, spinner = null, agentName = null }) {
+export function browserHandoffView(ev, { el, t, request, operations = createHistoryActions(request), onChange = () => {}, operateHere = null, openScreen = null, spinner = null, agentName = null }) {
   let h = ev.browserHandoff;
   const targetSessionId = () => h.targetSessionId ?? ev.targetSessionId ?? ev.sessionId;
   const askedBy = () => h.agent || agentName?.(targetSessionId()) || '';
@@ -84,7 +85,7 @@ export function browserHandoffView(ev, { el, t, cmd, onChange = () => {}, operat
     b.onclick = run(b, work);
     return b;
   };
-  const decline = (label = t(`${K}decline`)) => button(label, () => cmd('resolvePermission', { id: ev.id, allow: false, always: false, messageKey: 'userDenied' }), 'btn btn-quiet');
+  const decline = (label = t(`${K}decline`)) => button(label, () => operations.decide(ev.id, { allow: false }), 'btn btn-quiet');
   const note = text => el('p', 'browser-setting-note', text);
   const C = `${K}connect.`;
   let copied = false, copyTimer = null;
@@ -138,50 +139,50 @@ export function browserHandoffView(ev, { el, t, cmd, onChange = () => {}, operat
       manual.append(el('summary', null, t(`${C}manual`)), steps(), note(t(`${C}auto`)));
       body.replaceChildren(ask(t(`${C}enableQuestion`), t(`${C}enableExplain`)), manual);
       buttons = [...(h.auto ? [el('span', 'bh-left', t(`${C}enableAlways`))] : []),
-        decline(t('chat.approval.deny')), button(t(`${C}enableAllow`), () => cmd('chromeEnable'), 'btn btn-primary')];
+        decline(t('chat.approval.deny')), button(t(`${C}enableAllow`), () => operations.enableChrome(), 'btn btn-primary')];
     } else if (h.state === 'setup') {
       lead.textContent = h.assist === 'enable-failed' ? t(`${C}enableFailed`) : t(`${S}setup.status`);
       body.replaceChildren(lead, note(t(h.assist === 'enable-failed' ? `${C}enableFailedNote` : `${C}auto`)), steps());
       // オンにできなかった（Chrome が自分の画面を先に出していた など）: 済ませてから押し直せる
       const permissionNote = { 'screen-permission': 'macScreenPermission', 'accessibility-permission': 'macAccessibilityPermission', 'chrome-data-permission': 'macChromeDataPermission' }[h.setupReason];
       if (permissionNote) body.append(note(t(`${C}${permissionNote}`)));
-      buttons = [decline(), ...(h.enable && h.assist === 'enable-failed' ? [button(t(`${S}denied.retry`), () => cmd('chromeEnable'), 'btn btn-primary')] : [])];
+      buttons = [decline(), ...(h.enable && h.assist === 'enable-failed' ? [button(t(`${S}denied.retry`), () => operations.enableChrome(), 'btn btn-primary')] : [])];
     } else if (h.state === 'consent') {
       body.replaceChildren(ask(t(`${C}question`, { agent: agent() }), t(`${C}explain`)));
-      buttons = [el('span', 'bh-left', t(`${C}blocking`)), decline(t('chat.approval.deny')), button(t('chat.approval.allow'), () => cmd('chromeConsent'), 'btn btn-primary')];
+      buttons = [el('span', 'bh-left', t(`${C}blocking`)), decline(t('chat.approval.deny')), button(t('chat.approval.allow'), () => operations.consentChrome(), 'btn btn-primary')];
     } else if (h.state === 'denied') {
       lead.textContent = t(`${S}denied.status`);
       body.replaceChildren(lead);
-      buttons = [decline(), button(t(`${S}denied.retry`), () => cmd('chromeConnect'), 'btn btn-primary')];
+      buttons = [decline(), button(t(`${S}denied.retry`), () => operations.connectChrome(), 'btn btn-primary')];
     } else if (h.assist === 'allowing') {
       body.replaceChildren(working(t(`${C}allowing`)));
       buttons = [decline()];
     } else {
       lead.textContent = t(`${S}permission.status`);
       body.replaceChildren(lead, note(t(h.assist === 'allow-failed' ? `${C}allowFailedNote` : `${S}permission.note`)));
-      buttons = [decline(), ...(h.dialog ? [button(t(`${S}permission.raise`), () => cmd('chromeRaiseDialog'), 'btn btn-primary')] : [])];
+      buttons = [decline(), ...(h.dialog ? [button(t(`${S}permission.raise`), () => operations.raiseChromeDialog(), 'btn btn-primary')] : [])];
     }
   }
 
   /** 頼まれた文。会話の AI の返答と同じ Markdown の描画（番号の手順・箇条書き・太字・リンク。畳まず全部出す） */
-  const request = text => { const box = el('div', 'body bh-message'); box.innerHTML = renderMarkdown(text); return box; };
+  const requestMessage = text => { const box = el('div', 'body bh-message md-content'); box.innerHTML = renderMarkdown(text); return box; };
 
   function paintRequest() {
     const lead = el('div', 'bh-lead');
     if (h.state === 'operating') {
       lead.textContent = t(`${K}operating`);
       // 人が操作している間も、頼まれたこと（asked のときと同じ本文）と戻す案内を出し続ける
-      body.replaceChildren(lead, ...(h.message ? [request(h.message)] : []), note(t(`${K}returnHint`)));
+      body.replaceChildren(lead, ...(h.message ? [requestMessage(h.message)] : []), note(t(`${K}returnHint`)));
       buttons = [
         ...(openScreen ? [button(t('control:openScreen'), () => openScreen(targetSessionId()), 'btn btn-quiet')] : []),
         // 「AI に戻す」は人のタブを全部 AI に戻す（releaseAll はサーバー側）
-        button(t('tabs:display.resume'), () => cmd('chromeResume', { sessionId: targetSessionId() }), 'btn btn-primary')];
+        button(t('tabs:display.resume'), () => operations.resumeChrome(targetSessionId()), 'btn btn-primary')];
     } else {
       // 見出しの行（handoffSummary）が「だれからの何の依頼か」を言うので、本文には同じ文を出さず、依頼の文だけを出す
-      body.replaceChildren(...(h.message ? [request(h.message)] : []));
+      body.replaceChildren(...(h.message ? [requestMessage(h.message)] : []));
       buttons = operateHere
-        ? [decline(), button(t(`${K}operateOnPc`), () => cmd('chromeTakeOver', { sessionId: targetSessionId() })), button(t(`${K}operateHere`), takeOverHere, 'btn btn-primary')]
-        : [decline(), button(t(`${K}operate`), () => cmd('chromeTakeOver', { sessionId: targetSessionId() }), 'btn btn-primary')];
+        ? [decline(), button(t(`${K}operateOnPc`), () => operations.takeOverChrome(targetSessionId())), button(t(`${K}operateHere`), takeOverHere, 'btn btn-primary')]
+        : [decline(), button(t(`${K}operate`), () => operations.takeOverChrome(targetSessionId()), 'btn btn-primary')];
     }
     if (h.waitingTasks?.length > 1) {
       const list = el('ul', 'bh-waiting-tasks');
@@ -199,7 +200,7 @@ export function browserHandoffView(ev, { el, t, cmd, onChange = () => {}, operat
   async function takeOverHere() {
     const size = await operateHere(targetSessionId());
     if (!size) throw new Error(t(`${K}noWindow`));
-    await cmd('chromeTakeOver', { sessionId: targetSessionId(), by: 'device', ...size });
+    await operations.takeOverChrome(targetSessionId(), size);
   }
 
   function paint() {

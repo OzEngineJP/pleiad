@@ -25,7 +25,11 @@ function PasswordField({ field, label }: { field: RefObject<HTMLInputElement | n
   </div>;
 }
 
-export function SecretRequestCard({ request, status, settled, save, cancel }: {
+export function SecretRequestCard(props: Parameters<typeof SecretRequestContents>[0]) {
+  return <div className={props.settled ? 'm card done' : 'm card'}><SecretRequestContents {...props} /></div>;
+}
+
+export function SecretRequestContents({ request, status, settled, save, cancel }: {
   request: SecretRequest; status?: CardStatus; settled?: { text: string; at: string };
   save: (answer: SecretAnswer) => void; cancel: () => void;
 }) {
@@ -35,6 +39,9 @@ export function SecretRequestCard({ request, status, settled, save, cancel }: {
   const login = kind === 'login';
   const variable = kind === 'var';
   const name = request.name || request.label || '';
+  const askOptions = { name: request.label || name };
+  const ask = login ? t('chat.secretRequest.ask.login', askOptions)
+    : variable ? t('chat.secretRequest.ask.var', askOptions) : t('chat.secretRequest.ask.secret', askOptions);
   const mark = t('chat.secretRequest.headingMark');
   const where = login ? (request.sites ?? []).join(', ')
     : request.scope && request.scope !== 'all' ? request.scope.folders.join(', ') : t('secrets.scope.all');
@@ -44,8 +51,7 @@ export function SecretRequestCard({ request, status, settled, save, cancel }: {
     if (!variable && !field.value) { field.focus(); return; }
     save(login ? { username: username.current!.value.trim(), password: field.value } : { value: field.value });
   };
-  return <div className={settled ? 'm card done' : 'm card'}>
-    <div className={settled ? 'card sr-card done' : 'card sr-card'} role="group" aria-label={`${mark} ${name}`.trim()}>
+  return <div className={settled ? 'card sr-card done' : 'card sr-card'} role="group" aria-label={`${mark} ${name}`.trim()}>
       <div className="card-head">
         {settled ? <span className="card-kind">{mark}</span> : <ApprovalHeading mark={mark} />}
         <span className="desc">{settled ? name : request.agent?.label ? t('chat.secretRequest.from', { agent: request.agent.label }) : ''}</span>
@@ -59,7 +65,7 @@ export function SecretRequestCard({ request, status, settled, save, cancel }: {
             submit();
           }
         }}>
-          <p className="sr-ask">{t(login ? 'chat.secretRequest.ask.login' : variable ? 'chat.secretRequest.ask.var' : 'chat.secretRequest.ask.secret', { name: request.label || name })}</p>
+          <p className="sr-ask">{ask}</p>
           {request.reason && <p className="sr-reason">{request.reason}</p>}
           {login && <label className="mp-field"><span>{t('secrets.fields.username')}</span>
             <Input ref={username} type="text" autoComplete="off" spellCheck={false} defaultValue={request.username}
@@ -76,6 +82,5 @@ export function SecretRequestCard({ request, status, settled, save, cancel }: {
           <Button className="btn btn-primary" disabled={Boolean(status?.sending)} onClick={submit}>{t('chat.secretRequest.save')}</Button>
         </div>
       </>}
-    </div>
   </div>;
 }

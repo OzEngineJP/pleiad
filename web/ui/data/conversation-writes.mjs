@@ -46,5 +46,6 @@ export function createConversationWrites(transport, outbox) {
       return item;
     },
     watchEmpty: sessionId => transport.request('watchSession', { sessionId, checkEmpty: true }),
+    messageAction: (sessionId, messageId, action) => transport.request('messageAction', { sessionId, messageId, action }),
   };
 }

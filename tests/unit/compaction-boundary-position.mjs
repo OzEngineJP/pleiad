@@ -88,6 +88,13 @@ export default async function (t) {
   const thread = el('div', 'thread');
   const state = { compactions: [], busy: false, current: 's' };
   const context = vm.createContext({
+    historyBodies: { compaction: (node, { entry, open }) => {
+      if (!entry.summary) return;
+      const details = el('details');
+      details.open = open;
+      details.append(el('div', 'summary-body', entry.summary));
+      node.append(details);
+    } },
     state, thread, el, userMsg, t: k => k, noop, liveUserWord: () => null, log: { scrollTop: 0, scrollHeight: 0, clientHeight: 0 },
     atBottom: () => false, relayoutBranches: noop, canCompactHere: () => false, compactNumber: String, paintContextStrip: noop, paintClosedQuestions: noop,
     historyPane: { painting: false, paintBefore: null }, replaying: false, isBusy: () => state.busy, paintedFloor: () => 0, provisionalByMessage: new Map(),

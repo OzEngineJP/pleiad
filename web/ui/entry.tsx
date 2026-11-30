@@ -7,12 +7,29 @@ import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
+import { CompactionControls, ContextStripMeter } from './history/ContextUsage';
+import type { ComponentProps } from 'react';
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
 }
 export { createConversationWrites } from './data/conversation-writes.mjs';
+
+export function mountCompactionControls(target: HTMLElement) {
+  const root = createRoot(target);
+  return {
+    paint(props: ComponentProps<typeof CompactionControls>) {
+      flushSync(() => root.render(<CompactionControls {...props} />));
+    },
+    dispose: () => root.unmount(),
+  };
+}
+
+export function mountContextStripMeter(target: HTMLElement) {
+  const root = createRoot(target);
+  return (props: ComponentProps<typeof ContextStripMeter>) => flushSync(() => root.render(<ContextStripMeter {...props} />));
+}
 
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,
   store: ReturnType<typeof createUiStore>, translations: Translations & TitleTranslations & HeaderTranslations,

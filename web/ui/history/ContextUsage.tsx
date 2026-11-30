@@ -50,13 +50,34 @@ export function ContextMeter({ percent }: { percent: number | null }) {
   </span>;
 }
 
-export function CompactionBoundary({ entry, retry }: {
+export function ContextStripMeter({ amounts, narrow, scheduled, time }: {
+  amounts: { rate: number; used: string; window: string } | null;
+  narrow: boolean; scheduled: boolean; time: string;
+}) {
+  return <>
+    {amounts && <>{t('compaction.context')}
+      <span className="context-meter-bar"><span style={{ width: `${Math.min(100, Math.max(0, amounts.rate))}%` }} /></span>
+      {narrow ? t('compaction.meterShort', { rate: amounts.rate }) : t('compaction.meter', amounts)}</>}
+    {scheduled && narrow && <>
+      {amounts && <span className="context-meter-sep">·</span>}
+      <span className="context-meter-clock">{t('compaction.scheduledShort', { time })}</span>
+    </>}
+    {amounts && <svg className="i caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5" /></svg>}
+  </>;
+}
+
+export function CompactionBoundary(props: Parameters<typeof CompactionBoundaryContents>[0]) {
+  return <div className="m compaction-boundary"><CompactionBoundaryContents {...props} /></div>;
+}
+
+export function CompactionBoundaryContents({ entry, retry, open }: {
   entry: { phase: 'complete' | 'failed'; trigger?: string; beforeTokens?: number; afterTokens?: number; reason?: string; summary?: string };
   retry?: () => void;
+  open?: boolean;
 }) {
   const failed = entry.phase === 'failed';
   const tokens = (value: number) => `${Math.round(value / 1000)}k`;
-  return <div className="m compaction-boundary">
+  return <>
     <div className="boundary-line">
       <strong>{failed ? t('compaction.failed') : entry.trigger === 'manual' ? t('compaction.done') : t('compaction.doneAuto')}</strong>
       {!failed && entry.beforeTokens != null && entry.afterTokens != null &&
@@ -65,10 +86,10 @@ export function CompactionBoundary({ entry, retry }: {
       {failed && retry && <Button onClick={() => retry()}>{t('compaction.retry')}</Button>}
     </div>
     {failed && entry.reason && <small>{entry.reason}</small>}
-    {!failed && entry.summary && <details><summary>{t('compaction.showSummary')}</summary>
+    {!failed && entry.summary && <details open={open}><summary>{t('compaction.showSummary')}</summary>
       <div className="summary-body">{entry.summary}</div>
     </details>}
-  </div>;
+  </>;
 }
 
 export function CompactionControls({ info, available, phase, saving, failure, compact, setOff, cancel }: {

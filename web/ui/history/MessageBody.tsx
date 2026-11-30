@@ -1,43 +1,52 @@
 import { useCallback, type ReactNode } from 'react';
-import { mountRenderedMarkdown, renderAssistantMarkdown, renderMarkdown } from '../../render.mjs';
+import { mountRenderedMarkdown } from '../../render.mjs';
+import { renderMarkdown } from '../../md-render.mjs';
+import { withoutVisualizeReferences } from '../../visualize-reference.mjs';
 import { attachmentListItem, paintUserBody } from '../../user-message.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
 
 type Attachment = Parameters<typeof attachmentListItem>[0];
-type References = Parameters<typeof renderAssistantMarkdown>[1];
+type References = Parameters<typeof withoutVisualizeReferences>[1];
 
 export function MarkdownBody({ text, references, className = 'body', raw }: {
   text: string; references?: References; className?: string; raw?: boolean;
 }) {
-  const html = raw ? renderAssistantMarkdown(text, references) : renderMarkdown(text);
+  const html = renderMarkdown(raw ? withoutVisualizeReferences(text, references) : text, { t });
   const mount = useCallback((node: HTMLDivElement | null) => {
     if (node) mountRenderedMarkdown(node, html);
   }, [html]);
-  return <div className={className} data-raw={raw ? text : undefined} ref={mount} />;
+  return <div className={`${className} md-content`} data-raw={raw ? text : undefined} ref={mount} />;
 }
 
-export function UserMessageBody({ text, attachments, markdown = true }: {
-  text: string; attachments?: Attachment[]; markdown?: boolean;
+export function UserMessageBody({ text, attachments, markdown = true, onMounted }: {
+  text: string; attachments?: Attachment[]; markdown?: boolean; onMounted?: () => void;
 }) {
   const mount = useCallback((node: HTMLDivElement | null) => {
-    if (node) paintUserBody(node, text, attachments, { markdown });
-  }, [text, attachments, markdown]);
+    if (!node) return;
+    paintUserBody(node, text, attachments, { markdown });
+    node.classList.toggle('md-content', markdown);
+    onMounted?.();
+  }, [text, attachments, markdown, onMounted]);
   return <div className="body" ref={mount} />;
 }
 
-export function AttachmentListButton({ attachments, openList }: {
+export function AttachmentListButton(props: Parameters<typeof AttachmentListControl>[0]) {
+  return props.attachments.length ? <div className="msg-tools"><AttachmentListControl {...props} /></div> : null;
+}
+
+export function AttachmentListControl({ attachments, openList }: {
   attachments: Attachment[];
   openList: (anchor: HTMLButtonElement, items: ReturnType<typeof attachmentListItem>[]) => void;
 }) {
   const count = attachments.length;
   if (!count) return null;
   const label = t('chat.attachList.openList', { count, n: count });
-  return <div className="msg-tools"><Button className="msg-tool msg-tool-atts" aria-haspopup="dialog"
+  return <Button className="msg-tool msg-tool-atts" aria-haspopup="dialog"
     aria-label={label} title={label} onClick={event => openList(event.currentTarget, attachments.map(attachmentListItem))}>
     <svg viewBox="0 0 24 24" className="i"><path d="M21.4 11.05l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.9-9.9a4 4 0 0 1 5.66 5.66l-9.9 9.9a2 2 0 0 1-2.83-2.83l9.2-9.2" /></svg>
     <span className="msg-tool-n" aria-hidden="true">{count}</span><span className="msg-tool-caret" aria-hidden="true">▾</span>
-  </Button></div>;
+  </Button>;
 }
 
 export function HistoryMessage({ role, at, uuid, hitUuid, className, heading, children }: {
