@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
+import { MORE_PATH } from '../../icons.mjs';
 import type { createUiStore } from '../data/ui-store.mjs';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
@@ -45,7 +46,7 @@ export function ConversationHeader({ store, header, subtitle, actions, translati
   const forkLabel = useSyncExternalStore(translations.subscribe, translations.forkLabel);
   const todoLabel = todo.label || defaultTodo;
   const moreIcon = <>
-    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" strokeWidth="2.6" /></svg>
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={MORE_PATH} strokeWidth="2.6" /></svg>
     {more.changed && <span className="entry-dot" aria-hidden="true" />}
   </>;
   return <>
