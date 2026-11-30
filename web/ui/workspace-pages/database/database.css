@@ -125,6 +125,8 @@
 }
 .workspace-db .workspace-db-primary:hover:not(:disabled) { background: var(--fill-primary-hover); }
 .workspace-db .workspace-db-scroll { overflow: auto; scrollbar-width: thin; padding-block-end: var(--sp-1); margin: 0; }
+/* 表ビューの見た目は共通の .table-wrap（style.css。チャットの表と同じ）。囲みは表の幅に合わせる */
+.workspace-db .table-wrap.workspace-db-scroll { padding-block-end: 0; inline-size: fit-content; }
 .workspace-db-view-layout { animation: workspace-db-appear var(--dur) var(--ease-out); }
 @keyframes workspace-db-appear { from { opacity: .35; transform: translateY(var(--sp-1)); } to { opacity: 1; transform: none; } }
 .workspace-db .workspace-db-table { inline-size: max-content; table-layout: fixed; font-size: var(--fs-ui); }
@@ -141,13 +143,14 @@
   white-space: nowrap;
   font-weight: 600 !important;
 }
-.workspace-db-table .workspace-db-add-column,
-.workspace-db-table .workspace-db-empty-cell,
 .workspace-db-table .workspace-db-insert > td,
 .workspace-db-table .workspace-db-group-heading > th,
 .workspace-db-table tfoot td { background: transparent; }
 .workspace-db-group-heading th { padding: var(--sp-2) var(--sp-1); }
-.workspace-db-table-row[data-selected] td:not(.workspace-db-empty-cell) { background: var(--surface-sel); }
+/* 行の間の挿入の行・グループの見出しが tbody の子に混ざるので、縞は :nth-child ではなく data-stripe で付ける */
+.workspace-db .workspace-db-table tbody tr:nth-child(even) td { background: transparent; }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-stripe] td { background: var(--surface-2); }
+.workspace-db .workspace-db-table .workspace-db-table-row[data-selected] td { background: var(--surface-sel); }
 .workspace-db :is(.workspace-db-row-link, .workspace-db-cell) {
   display: flex;
   align-items: center;
@@ -185,7 +188,14 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.workspace-db-table .workspace-db-insert > td { block-size: var(--sp-1); }
+/* 挿入の行は高さ 0（縞を切らない）。ホバーの当たりは擬似要素で上下に少し広げる */
+.workspace-db-table .workspace-db-insert > td { block-size: 0; z-index: 1; }
+.workspace-db-insert > td::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block: calc(-1 * var(--sp-1));
+}
 .workspace-db-insert:is(:hover, :focus-within) > td::before {
   content: '';
   position: absolute;
@@ -203,9 +213,10 @@
   background: var(--surface-sel);
   color: var(--ink);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
-.workspace-db-insert:is(:hover, :focus-within) .workspace-db-action { opacity: 1; }
+.workspace-db-insert:is(:hover, :focus-within) .workspace-db-action { opacity: 1; pointer-events: auto; }
 .workspace-db .workspace-db-resize {
   display: grid;
   place-items: center;
@@ -409,8 +420,8 @@
     min-inline-size: var(--sp-5);
     min-block-size: var(--sp-5);
     opacity: 1;
+    pointer-events: auto;
   }
-  .workspace-db-table .workspace-db-insert > td { block-size: var(--sp-2); }
 }
 
 @media (prefers-reduced-motion: reduce) {

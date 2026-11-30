@@ -104,14 +104,25 @@
 .wp-block-gap:is(:hover,:focus-within,[data-target])::after,
 .wp-table-gap:is(:hover,:focus-within) td::after{opacity:1}
 .wp-end-add{margin-inline-start:calc(-1 * var(--sp-6));color:var(--ink-weak)}
-.wp-markdown-table{max-width:100%;overflow-x:auto;scrollbar-width:thin}
-.wp-markdown-table table{width:100%;border-spacing:var(--sp-1) 0}
-.wp-markdown-table :is(th,tr:not(.wp-table-gap)>td){padding:var(--sp-1);text-align:start}
-.wp-markdown-table .wp-table-gap td{padding:0;background:none}
-.wp-markdown-table input{width:100%;min-width:8ch;border:0;border-radius:var(--r-s);background:transparent;padding:var(--sp-1) var(--sp-2);text-align:inherit}
+/* 見た目は共通の .table-wrap（style.css。チャットの表と同じ）。ここは編集のための差分だけ */
+.wp-markdown-table{scrollbar-width:thin}
+/* 余白は入力欄の側に持たせる（読むだけの表と同じ位置に字が来る） */
+.wp-markdown-table.table-wrap :is(th,td){padding:0}
+.wp-markdown-table input{
+  width:100%;min-width:8ch;border:0;border-radius:var(--r-s);background:transparent;
+  padding:7px 14px;font:inherit;color:inherit;text-align:inherit;outline-offset:-2px
+}
 .wp-markdown-table [data-align="right"]{text-align:right}
 .wp-markdown-table [data-align="center"]{text-align:center}
-.wp-table-gap:last-child td{height:var(--sp-3)}
+/* 行の間の「＋」の行は高さ 0（縞を切らない）。ホバーの当たりは擬似要素で上下に少し広げる */
+.wp-markdown-table .wp-table-gap td{height:0;z-index:1}
+.wp-markdown-table .wp-table-gap td::before{content:"";position:absolute;inset-inline:0;inset-block:calc(-1 * var(--sp-1))}
+.wp-markdown-table .wp-table-gap .wp-insert{pointer-events:none}
+.wp-markdown-table .wp-table-gap:is(:hover,:focus-within) .wp-insert{pointer-events:auto}
+/* 「＋」の行が tbody の子に混ざるので、縞は :nth-child ではなく data-stripe で付ける */
+.wp-markdown-table.table-wrap tbody tr:nth-child(even) td{background:none}
+.wp-markdown-table.table-wrap tbody tr[data-stripe] td{background:var(--surface-2)}
+.wp-markdown-table .wp-table-gap:last-child td{height:var(--sp-3)}
 .wp-table-gap:last-child .wp-insert{transform:translateY(-75%)}
 .wp-page-link{color:var(--ink-blue);text-decoration:none}
 .wp-image{display:block;max-width:100%;height:auto}
@@ -175,7 +186,7 @@
 @media (hover:none),(pointer:coarse),(max-width:700px){
   .wp-tree-chevron,.wp-tree-add,.wp-block-handle,
   .wp-block:focus-within+.wp-block-gap .wp-insert,.wp-block-gap:has(+.wp-block:focus-within) .wp-insert,
-  .wp-markdown-table:focus-within .wp-table-gap .wp-insert{opacity:1}
+  .wp-markdown-table:focus-within .wp-table-gap .wp-insert{opacity:1;pointer-events:auto}
   .wp-tree-glyph{opacity:0}
   .wp-block-menu{width:266px}
 }

@@ -86,7 +86,7 @@ function Table({ data, selected, readOnly, openRow, openCell, openProperty, crea
   const count = properties.length + Number(!hasTitle) + Number(!readOnly);
   const [preview, setPreview] = useState<{ id: string; width: number }>();
   const insert = !readOnly && !data.view.settings.filters.length && !data.view.settings.sorts.length && !data.view.settings.groupBy;
-  return <div className="cell-plates workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}>
+  return <div className="table-wrap workspace-db-scroll" role="region" aria-label={t('workspacePages.database.scrollTable')} tabIndex={0}>
     <table className="workspace-db-table" aria-label={data.view.name}>
       <colgroup>
         {!hasTitle && <col style={{ width: 48 }} />}
@@ -111,7 +111,7 @@ function Table({ data, selected, readOnly, openRow, openCell, openProperty, crea
       </tr></thead>
       {sections(data).map(section => <tbody key={JSON.stringify(section.group?.value ?? null)}>
         {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>{section.label}</th></tr>}
-        {section.rows.map((row, index) => <TableRow key={row.id} row={row} count={count} insert={insert && index > 0}
+        {section.rows.map((row, index) => <TableRow key={row.id} row={row} count={count} insert={insert && index > 0} stripe={index % 2 === 1}
           properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly}
           openRow={openRow} openCell={openCell} createRow={createRow} />)}
       </tbody>)}
@@ -121,15 +121,15 @@ function Table({ data, selected, readOnly, openRow, openCell, openProperty, crea
   </div>;
 }
 
-function TableRow({ row, count, insert, properties, hasTitle, selected, titles, readOnly, openRow, openCell, createRow }: {
-  row: ViewRow; count: number; insert: boolean; properties: Property[]; hasTitle: boolean;
+function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, titles, readOnly, openRow, openCell, createRow }: {
+  row: ViewRow; count: number; insert: boolean; stripe: boolean; properties: Property[]; hasTitle: boolean;
   selected?: string; titles: Record<string, string>;
 } & Pick<LayoutProps, 'readOnly' | 'openRow' | 'openCell' | 'createRow'>) {
   return <>
     {insert && <tr className="workspace-db-insert"><td colSpan={count}>
       <Action icon="plus" label={t('workspacePages.database.insertBefore', { row: rowTitle(row.title) })} onClick={event => createRow(event.currentTarget, row.id)} />
     </td></tr>}
-    <tr className="workspace-db-table-row" data-selected={selected === row.id || undefined}>
+    <tr className="workspace-db-table-row" data-stripe={stripe || undefined} data-selected={selected === row.id || undefined}>
       {!hasTitle && <td><Action icon="file" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => <td key={property.id}>
         {property.id === 'title' ? <RowLink row={row} open={openRow} selected={selected} /> :

@@ -20,8 +20,8 @@ export default async function (t) {
   t.ok('共通描画に渡した翻訳関数だけで表示名が決まる',
     renderMarkdown(source, { t: () => '"独立"' }).includes('aria-label="&quot;独立&quot;"') &&
     renderAssistantMarkdown(source) === html);
-  t.ok('値と配置を維持した横スクロール領域に、共通の表のクラスを付ける',
-    /class="table-wrap cell-plates" tabindex="0" role="region" aria-label="[^"]+"><table>/.test(html) &&
+  t.ok('値と配置を維持した横スクロール領域に、共通の表のクラス（元の表の見た目）を付ける',
+    /class="table-wrap" tabindex="0" role="region" aria-label="[^"]+"><table>/.test(html) &&
     html.includes('a|b') && html.includes('text-align:right'));
   t.ok('閉じた Mermaid の囲みだけを図として準備し、原文も残す',
     html.includes('<md-mermaid>') && html.includes('A --&gt; B') &&

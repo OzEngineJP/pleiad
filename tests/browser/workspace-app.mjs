@@ -166,7 +166,21 @@ try {
       await page.locator('md-mermaid').scrollIntoViewIfNeeded();
       await diagram.waitFor();
       await diagram.evaluate(img => img.decode());
-      assert.equal(await page.locator('.wp-markdown-table table').evaluate(el => getComputedStyle(el).borderCollapse), 'separate');
+      // チャットと同じ元の表の見た目（罫線なし・見出しだけ濃い面・本文は 1 行おきの縞）。行の間の「＋」の行が縞を切らない
+      const tableLook = await page.locator('.wp-markdown-table').evaluate(root => {
+        const background = element => getComputedStyle(element).backgroundColor;
+        const rows = [...root.querySelectorAll('tbody tr:not(.wp-table-gap)')];
+        return {
+          collapse: getComputedStyle(root.querySelector('table')).borderCollapse,
+          plate: background(root), header: background(root.querySelector('th')),
+          stripes: rows.map(row => background(row.cells[0])),
+        };
+      });
+      assert.equal(tableLook.collapse, 'collapse');
+      assert.notEqual(tableLook.header, tableLook.plate);
+      assert(tableLook.stripes.length >= 2);
+      // 奇数行のセルは透明（後ろの面が見える）、偶数行だけ別の面
+      tableLook.stripes.forEach((color, index) => assert.equal(color === 'rgba(0, 0, 0, 0)', index % 2 === 0));
       await title.scrollIntoViewIfNeeded();
       await shot('editor', 'editor-markdown');
       await diagram.scrollIntoViewIfNeeded();
