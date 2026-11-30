@@ -26,7 +26,7 @@ export function mountTodoControls(root: SurfaceRoot, hosts: Hosts, t: Translate)
     {createPortal(<>
       <Button className="z-out" aria-label={t('todo.zoom.out')} title={t('todo.zoom.outTitle')}>−</Button>
       <Button className="z-in" aria-label={t('todo.zoom.in')} title={t('todo.zoom.inTitle')}>＋</Button>
-      <Button className="z-fit" title={t('todo.zoom.fitTitle')} />
+      <Button className="z-fit" aria-label={t('todo.zoom.fit')} title={t('todo.zoom.fitTitle')} />
     </>, hosts.zoom)}
     {createPortal(<div className="td-addclip" inert>
       <form className="td-add">
