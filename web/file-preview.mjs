@@ -405,11 +405,13 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   async function paintPdf(ticket, mount) {
     const current = generation;
     if (!pdfDoc) {
-      const pdf = await import('/vendor/pdfjs/build/pdf.mjs');
+      const assets = new URL('./vendor/pdfjs/', import.meta.url);
+      const pdf = await import(new URL('build/pdf.mjs', assets).href);
       if (ticket !== paintId || current !== generation) return;
-      pdf.GlobalWorkerOptions.workerSrc = '/vendor/pdfjs/build/pdf.worker.mjs';
+      pdf.GlobalWorkerOptions.workerSrc = new URL('build/pdf.worker.mjs', assets).href;
       const task = pdf.getDocument({ data:Uint8Array.from(atob(file.data), c => c.charCodeAt(0)), isEvalSupported:false,
-        cMapUrl:'/vendor/pdfjs/cmaps/', cMapPacked:true, standardFontDataUrl:'/vendor/pdfjs/standard_fonts/', wasmUrl:'/vendor/pdfjs/wasm/' });
+        cMapUrl:new URL('cmaps/', assets).href, cMapPacked:true,
+        standardFontDataUrl:new URL('standard_fonts/', assets).href, wasmUrl:new URL('wasm/', assets).href });
       pdfTask = task;
       const doc = await task.promise;
       if (ticket !== paintId || current !== generation) { await task.destroy(); return; }

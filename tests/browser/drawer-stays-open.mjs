@@ -3,7 +3,7 @@
 //   - 前の版が保存した好み（chMore・statusMore）が残っていても崩れず、次の保存で消える
 //   - 状態の見出し・チャンネルの開閉・行の「…」・フィルターを押しても閉じない
 //   - 会話の行・チャンネルの名前・チャンネルの新規スレッド・スレッドの行を押すと閉じる。新規スレッドは流れの入力欄に居場所を置く
-// 実行: node tests/browser/drawer-stays-open.mjs   （playwright-core は playwright-cli 同梱のもの。PW_CORE・PW_CHROMIUM で替えられる）
+// 実行: node tests/browser/drawer-stays-open.mjs（PW_CORE・PW_CHROMIUM で替えられる）
 // 本物のサーバー（fake のバックエンド・一時のデータ置き場・別ポート）だけと話す。会話 12 件（同じ状態）と返信のあるスレッド 9 件のチャンネルを WS で作る
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,16 +13,9 @@ import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const results = [];
 const check = (ok, label, detail) => { if (!ok) throw new Error(`${label}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`); results.push(label); };
-
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
 
 const CHATS = 12;     // 前の版の 5 件の上限を大きく超える
 const THREADS = 9;    // 前の版の最近 3 件の上限を大きく超える
@@ -47,7 +40,7 @@ try {
   }
   ws.close();
 
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
   const ctx = await browser.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, isMobile: true, locale: 'ja-JP' });
   // 前の版の好み: 「ほか n 件」を開いた区画を覚えていた（読まずに無視する）
   await ctx.addInitScript(([channelId]) => {
@@ -123,7 +116,8 @@ try {
   // スレッドは bot の一覧を開いて確かめる（ADR 0362）。
   await openDrawer();
   await page.locator('#faceChannels').click();
-  await page.waitForFunction(() => document.querySelector('#sideFace')?.dataset.on === 'channels');
+  await page.waitForURL(url => url.hash === `#pleiad/channels/channel/${channel.id}`);
+  await page.waitForFunction(() => !document.documentElement.classList.contains('side-open'));
   await openDrawer();
   await page.locator(chan).waitFor();
   check(await count(threadRows) === THREADS, `チャンネルのスレッド ${THREADS} 件がすべて並ぶ`, await count(threadRows));

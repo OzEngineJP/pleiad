@@ -169,6 +169,12 @@ export default async function (t) {
   const sh = read('mobile/scripts/ios-testflight.sh');
   t.ok('ios-testflight.sh は渡された版で archive する（実行番号を使わない）', sh.includes('CURRENT_PROJECT_VERSION="$IOS_BUILD_NUMBER" MARKETING_VERSION="$IOS_MARKETING_VERSION"')
     && !sh.includes('GITHUB_RUN_NUMBER'));
+  const project = read('mobile/ios/App/App.xcodeproj/project.pbxproj');
+  const appRelease = project.match(/504EC3181FED79650016851F \/\* Release \*\/ = \{[\s\S]*?name = Release;/)?.[0] ?? '';
+  const appSigningSettings = ['CODE_SIGN_IDENTITY', 'CODE_SIGN_STYLE', 'DEVELOPMENT_TEAM', 'PROVISIONING_PROFILE_SPECIFIER'];
+  t.ok('配布用の署名設定はアプリ本体の Release にだけ適用する', appSigningSettings.every((setting) =>
+    sh.includes('PLEIAD_APP_' + setting + '=') && !new RegExp('\\s' + setting + '=').test(sh)
+      && appRelease.includes(setting + ' = "$(PLEIAD_APP_' + setting + ')";')));
   t.ok('ios-testflight.sh はプロファイルの Bundle ID を確かめ、Keychain の検索リストを元に戻す', sh.includes("os.environ.get('IOS_BUNDLE_ID')")
     && /cleanup\(\) \{\r?\n\s+if \[ \$\{#original_keychains\[@\]\} -gt 0 \]; then security list-keychains -d user -s "\$\{original_keychains\[@\]\}"/.test(sh));
   t.ok('暗号は免除のものだけと Info.plist で宣言する（ビルドごとの輸出コンプライアンスの質問を出さない。docs/ios.md）',

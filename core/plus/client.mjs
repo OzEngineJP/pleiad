@@ -36,7 +36,7 @@ function errorFrom(status, body, headers) {
  * @param {Function} [o.onAuthFailure] 取り直しても 401 だったとき（セッションを「もう一度ログインしてください」へ）
  * @param {Function} [o.onAccountDisabled] 403 account_disabled のとき（覚えているアカウントを disabled に）
  */
-export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fetchFn = fetch, onAuthFailure = () => {}, onAccountDisabled = () => {} }) {
+export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fetchFn = fetch, onAuthFailure = () => {}, onNotPlus = () => {}, onAccountDisabled = () => {} }) {
   async function send(method, path, { body, auth, signal, token, headers: extra, redirect } = {}) {
     const headers = { ...extra, 'x-pleiad-client': `desktop/${appVersion}`, 'x-pleiad-admission': '2' };
     if (auth) headers.authorization = `Bearer ${token ?? await getIdToken()}`;
@@ -80,6 +80,7 @@ export function createPlusClient({ config, getIdToken, appVersion = '0.0.0', fet
   }
 
   function followup(e) {
+    if (e instanceof PlusError && e.status === 403 && e.code === 'not_plus') onNotPlus();
     if (e instanceof PlusError && e.status === 403 && e.code === 'account_disabled') { try { onAccountDisabled(); } catch {} }
     return e;
   }

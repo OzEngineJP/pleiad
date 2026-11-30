@@ -100,16 +100,13 @@ export default async function (t) {
     } } };
     document.body = new N('body');   // createWizard は setup の時点で dialog を body に足す
     try {
-      const hostsPanel = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: () => {} });
+      const hostsPanel = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: name => clicked.push(name) });
       await hostsPanel.refresh();
-      const walk = ns => { for (const n of ns ?? []) { if (n?.dataset?.fk === 'plus-upgrade') return n; const hit = walk(n?.children); if (hit) return hit; } return null; };
+      const walk = ns => { for (const n of ns ?? []) { if (n?.dataset?.fk === 'plus-settings') return n; const hit = walk(n?.children); if (hit) return hit; } return null; };
       const upgrade = walk(hostsPanel.build());
-      t.ok('Pleiad Plus が無料なら「Pleiad Plus にする」の行がある', Boolean(upgrade));
-      // 開き先の末端（新しいタブの a.click）だけを拾う
-      const anchor = { href: '', target: '', rel: '', click() { clicked.push(this.href); }, remove() {} };
-      document.createElement = () => anchor;
+      t.ok('Pleiad Plus が無料なら「Pleiad Plus の設定」の行がある', Boolean(upgrade));
       upgrade.onclick();
-      t.ok('urls.account がパスを持っても /account/plus ではなくオリジンの /plus を開く', clicked.at(-1) === 'https://account.example.com/plus', String(clicked.at(-1)));
+      t.ok('リモート設定から Pleiad Plus の設定を開く', clicked.at(-1) === 'plus');
     } finally {
       globalThis.window = savedWindow;
       document.createElement = savedCreate;
@@ -185,12 +182,12 @@ export default async function (t) {
       const hostsPanel = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: () => {} });
       await hostsPanel.refresh();
       t.ok('モバイルの殻では「ほかの PC へ」の面は出さない（bridge が無く available === false）', hostsPanel.available === false);
-      // デスクトップの殻では変わらない: free なら「Pleiad Plus にする」を出す（直前の節で確かめた通り）
+      // デスクトップの殻では変わらない: free なら「Pleiad Plus の設定」を出す（直前の節で確かめた通り）
       globalThis.window = { plyDesktop: { hosts: { onChange: () => {}, onCode: () => {}, init: async () => ({ ok: true, hosts: [], encrypted: true, plus: { status: 'free', available: true, urls: { account: 'https://account.example.com' }, hosts: [] } }), list: async () => ({ ok: true, hosts: [] }) } } };
       const deskPanel = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: () => {} });
       await deskPanel.refresh();
       const find = (ns, pred) => { for (const n of ns ?? []) { if (pred(n)) return n; const hit = find(n?.children, pred); if (hit) return hit; } return null; };
-      t.ok('デスクトップの殻では free に「Pleiad Plus にする」を出す', Boolean(find(deskPanel.build(), n => n?.dataset?.fk === 'plus-upgrade')));
+      t.ok('デスクトップの殻では free に「Pleiad Plus の設定」を出す', Boolean(find(deskPanel.build(), n => n?.dataset?.fk === 'plus-settings')));
     } finally {
       globalThis.window = savedWindow;
       document.body = savedBody;

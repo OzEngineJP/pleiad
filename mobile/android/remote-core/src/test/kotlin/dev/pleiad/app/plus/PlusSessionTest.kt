@@ -62,6 +62,14 @@ class PlusSessionTest {
 
     private fun api() = FakeApi().also { apis.add(it) }
 
+    @Test fun storePendingPayloadDistinguishesReportingClearingAndOrdinaryRefresh() {
+        assertEquals("android", PlusStorePending.REPORTED.payload().getJSONObject("storePending").getString("source"))
+        val cleared = PlusStorePending.CLEARED.payload()
+        assertTrue(cleared.has("storePending"))
+        assertTrue(cleared.isNull("storePending"))
+        assertFalse(PlusStorePending.UNCHANGED.payload().has("storePending"))
+    }
+
     @Test fun exchangeCodePostsVerifierAndReadsTokens() {
         val api = api()
         api.respond = {

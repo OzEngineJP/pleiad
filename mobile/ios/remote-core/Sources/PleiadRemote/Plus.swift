@@ -104,9 +104,10 @@ public struct PlusConfig {
     public var minClientIOS: String?
     /// 受け入れの版（1 | 2）。数なら券を出す api（docs/plus.md「券」）。欄が無ければ券の口が無い前の版の api
     public var admission: Int?
+    public var billing: JSON?
 
     public init(state: String, visibility: String, tokenProjectId: String?, tokenApiKey: String?, loginUrl: String,
-                accountUrl: String, profileUrl: String, relayUrl: String, refreshUrl: String, minClientIOS: String?, admission: Int? = nil) {
+                accountUrl: String, profileUrl: String, relayUrl: String, refreshUrl: String, minClientIOS: String?, admission: Int? = nil, billing: JSON? = nil) {
         self.state = state
         self.visibility = visibility
         self.tokenProjectId = tokenProjectId
@@ -118,6 +119,7 @@ public struct PlusConfig {
         self.refreshUrl = refreshUrl
         self.minClientIOS = minClientIOS
         self.admission = admission
+        self.billing = billing
     }
 
     public var json: JSON {
@@ -130,6 +132,7 @@ public struct PlusConfig {
                              "relay": .string(relayUrl), "refresh": .string(refreshUrl)]),
             "minClient": .object(["ios": minClientIOS.map { .string($0) } ?? .null]),
         ]
+        if let billing { o.set("billing", billing) }
         if let admission { o.set("admission", .int(Int64(admission))) }
         return o
     }
@@ -151,7 +154,7 @@ public struct PlusConfig {
             relayUrl: s(urls["relay"]),
             refreshUrl: s(urls["refresh"]),
             minClientIOS: ns(minClient["ios"]),
-            admission: o["admission"]?.int.map { Int($0) })
+            admission: o["admission"]?.int.map { Int($0) }, billing: o["billing"])
     }
 
     public static func parse(_ text: String) -> PlusConfig? {
@@ -212,12 +215,16 @@ public struct PlusAccount {
     public var provider: String?
     public var status: String?
     public var devicesPerHost: Int?
+    public var billing: JSON? = nil
+    public var plan: JSON? = nil
+    public var limits: JSON? = nil
 
     public static func from(_ o: JSON) -> PlusAccount {
         PlusAccount(email: o["email"]?.string ?? "",
                     provider: (o["provider"]?.string).flatMap { $0.isEmpty ? nil : $0 },
                     status: (o["status"]?.string).flatMap { $0.isEmpty ? nil : $0 },
-                    devicesPerHost: o["limits"]?["devicesPerHost"].flatMap { $0.int.map(Int.init) })
+                    devicesPerHost: o["limits"]?["devicesPerHost"].flatMap { $0.int.map(Int.init) },
+                    billing: o["billing"], plan: o["plan"], limits: o["limits"])
     }
 }
 
@@ -286,6 +293,18 @@ public enum PlusHttp {
         // Android: read as {}, the host list would look read and empty and the Plus pairings would be forgotten.
         guard !body.isEmpty else { return .object([:]) }
         return try JSON.parse(Bytes(body))
+    }
+}
+
+public enum PlusStorePending {
+    case unchanged, reported, cleared
+
+    public var payload: JSON {
+        switch self {
+        case .unchanged: return .object([:])
+        case .reported: return .object(["storePending": .object(["source": .string("ios")])])
+        case .cleared: return .object(["storePending": .null])
+        }
     }
 }
 
@@ -499,12 +518,14 @@ public final class PlusSession {
         if t == nil { accountValue = nil; return }
         do {
             accountValue = try PlusApi.fetchAccount(apiBase, idToken: t!, clientTag: clientTag)
+            errorValue = nil
         } catch let e as PlusApiError {
             if e.status == 401 {
                 t = idTokenUnlocked(refreshUrl)
                 guard let token = t else { signOutUnlocked(); return }
                 do {
                     accountValue = try PlusApi.fetchAccount(apiBase, idToken: token, clientTag: clientTag)
+                    errorValue = nil
                     return
                 } catch let e2 as PlusApiError {
                     if e2.status == 401 { signOutUnlocked(); return }

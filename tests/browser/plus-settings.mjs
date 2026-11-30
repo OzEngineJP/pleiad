@@ -3,23 +3,16 @@
 // PLUS_EXTERNAL_CAPTURE のファイルに記録する（OS のブラウザーは開かない）。
 // 実行: node tests/browser/plus-settings.mjs   （PLUS_SHOTS=<ディレクトリ> で場面ごとの画像を撮る。明暗 × 1280/360）
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
 import { startServer } from '../lib/server.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { open as openWs } from '../lib/ws-client.mjs';
 
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PW_CORE || 'C:/Program Files/nodejs/node_modules/@playwright/cli/node_modules/playwright-core');
-
-function chromiumPath() {
-  if (process.env.PW_CHROMIUM) return process.env.PW_CHROMIUM;
-  const base = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  const dirs = fs.readdirSync(base).filter(n => n.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
-  return path.join(base, dirs[0], 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
-}
+const { chromium } = require(process.env.PW_CORE || 'playwright-core');
 const SHOTS = process.env.PLUS_SHOTS || '';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -57,7 +50,7 @@ async function openSettings(page) {
 try {
   server = await startPlusServer(dataDir, captureFile);
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
-  browser = await chromium.launch({ executablePath: chromiumPath() });
+  browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
   const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `plus-${name}.png`) }); };
   const panelText = page => page.locator('#plusPanel').innerText();
@@ -137,7 +130,7 @@ try {
 
   // ---- 3. free ----
   await signInAs({ ...BASE_ACCOUNT, status: 'free', plan: null, limits: null, usage: null, sync: null });
-  ok('free: 「無料」と「Pleiad Plus にする」', (await panelText(page)).includes('無料') && (await panelText(page)).includes('Pleiad Plus にする'));
+  ok('free: 課金設定が無い場合は「無料」のみ', (await panelText(page)).includes('無料') && !(await panelText(page)).includes('Pleiad Plus にする'));
   await shots(page, 'free');
 
   // ---- 4. ログアウト → もとに戻る ----
