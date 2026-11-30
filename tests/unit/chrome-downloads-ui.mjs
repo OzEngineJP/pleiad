@@ -70,7 +70,7 @@ export default async function (t) {
   // ---- 画面の入口の配線: サーバーが出すタブの出来事（TAB_EVENTS）は、どれも右の欄（browser-unify）へ回す。
   // ここから漏れた出来事は、サーバーに記録があっても画面に出ない（fixture の試験では見つからない）。
   const client = readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-  const route = client.split(/\r?\n/).find(line => line.includes("'tab:info'") && line.includes('loadBrowserUnify')) || '';
+  const route = client.match(/if \(\[('tab:info',[^[\]]+)\]\.includes\(ev\.type\)\) \{ panels\.onEvent\(ev\); return; \}/)?.[1] || '';
   const unrouted = TAB_EVENTS.filter(type => !route.includes(`'${type}'`));
   t.ok('client.mjs は、タブの出来事をどれも右の欄へ回す（tab:downloads を含む）', route !== '' && unrouted.length === 0, `回していない: ${unrouted.join(', ') || '（行が見つからない）'}`);
 
