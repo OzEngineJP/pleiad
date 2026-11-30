@@ -15,6 +15,7 @@ import { createBotFolders as mountFolders } from './channels/BotFolders';
 import { openRoutineDialog as mountRoutine } from './channels/RoutineDialog';
 import { createRoutingCandidateUsage as mountUsage } from './channels/RoutingCandidateUsage';
 
+export { createChannelActions } from './data/channel-actions.mjs';
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
 export type MountRoot = typeof createRoot;
 export const createChannelPosts = mountPosts.bind(null, createRoot);

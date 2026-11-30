@@ -150,9 +150,19 @@ async function checkNavigation(rig) {
 const rig = await startRig({ tag: 'channels-navigation' });
 try {
   const failures = [];
-  try { await checkNavigation(rig); }
-  catch (error) { failures.push(error); console.error('channels navigation:', error); }
-  for (const name of process.argv.slice(2)) {
+  const reportLoadErrors = (page, errors) => page.on('response', (response) => {
+    if (response.request().resourceType() === 'script' && !response.ok() && response.status() !== 304) {
+      errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+    }
+  });
+  const scenarios = process.argv.slice(2);
+  for (const name of scenarios.length ? scenarios : ['navigation']) {
+    if (name === 'navigation') {
+      reportLoadErrors(rig.page, rig.pageErrors);
+      try { await checkNavigation(rig); }
+      catch (error) { failures.push(error); console.error('channels navigation:', error, rig.pageErrors); }
+      continue;
+    }
     assert.match(name, /^(channels|channels-composer|channels-failed-display|routine-sheet)\.cjs$/);
     const fixture = new URL(name, import.meta.url);
     const source = (await readFile(fixture, 'utf8'))
@@ -163,11 +173,12 @@ try {
       const fixturePage = await context.newPage();
       const errors = [];
       fixturePage.on('pageerror', error => errors.push(error.message));
+      reportLoadErrors(fixturePage, errors);
       console.log(name, await scenario(fixturePage));
       assert.deepEqual(errors, []);
     } catch (error) {
       failures.push(error);
-      console.error(name, error);
+      console.error(name, error, errors);
     } finally { await context.close(); }
   }
   assert.equal(failures.length, 0, 'all Channels browser scenarios pass');
