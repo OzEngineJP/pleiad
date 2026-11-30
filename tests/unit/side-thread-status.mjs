@@ -8,6 +8,7 @@ import { N } from '../lib/dom-stub.mjs';
 import { createSide } from '../../web/side.mjs';
 import { ARCHIVE_FOLDER, ROOT_FOLDER } from '../../web/channels/thread-folders.mjs';
 import { sessionTitle } from '../../core/bots/sessions.mjs';
+import { createChannelActions } from '../../web/ui/data/channel-actions.mjs';
 
 export const name = 'side-thread-status';
 export const title = '脇の木: 会話のドラッグ・スレッドのメニュー・畳み・待ち・フィルター';
@@ -301,7 +302,10 @@ export default async function (t) {
       state: { draft: { status: null } },
       side: { keep: (s) => calls.push(['keep', s]) },
       renderSessions: () => calls.push(['renderSessions']),
-      cmd: (command, args) => { calls.push(['cmd', command, args]); return Promise.resolve({}); },
+      channelActions: createChannelActions((command, args) => {
+        calls.push(['cmd', command, args]);
+        return Promise.resolve({});
+      }),
       loadThreadIndex: () => calls.push(['loadThreadIndex']),
       sideNote: (text) => calls.push(['note', text]),
       t: (key) => key,
