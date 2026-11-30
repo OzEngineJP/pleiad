@@ -189,14 +189,14 @@ try {
   const runChild = childOf();
   await wait(() => composerState().value === '走っている子の書きかけ', 'running child draft restored');
   clickOn('#wkSend', 'send to running');
-  await wait(() => evaluate(() => /送信待ち/.test(document.getElementById('wkOutbox')?.textContent ?? '')), 'queued note shows');
-  assert.ok(evaluate(() => /作業が終わると自動で送信/.test(document.getElementById('wkOutbox').textContent)), 'queued note wording matches the main');
-  console.log('outbox text:', evaluate(() => document.getElementById('wkOutbox').textContent.replace(/\s+/g, ' ').trim()));
+  await wait(() => evaluate(() => /送信待ち/.test(document.querySelector('#workBody [data-unsent="queued"] .outbox-status')?.textContent ?? '')), 'queued note shows');
+  assert.ok(evaluate(() => /作業が終わると自動で送信/.test(document.querySelector('#workBody [data-unsent="queued"] .outbox-status').textContent)), 'queued note wording matches the main');
+  console.log('outbox text:', evaluate(() => document.querySelector('#workBody [data-unsent="queued"] .outbox-status').textContent.replace(/\s+/g, ' ').trim()));
   assert.equal(evaluate(() => document.getElementById('wkPrompt').value), '', 'draft cleared once queued');
   const cancelMark = cmds('messageAction').length;
-  evaluate(() => { const b = [...document.querySelectorAll('#wkOutbox button')].find(x => /取り消す/.test(x.textContent)); b?.click(); });
+  evaluate(() => { const b = [...document.querySelectorAll('#workBody [data-unsent="queued"] .outbox-status button')].find(x => /取り消す/.test(x.textContent)); b?.click(); });
   await wait(() => cmds('messageAction').length > cancelMark && cmds('messageAction').at(-1).sessionId === runChild, 'cancel sent to the child');
-  await wait(() => evaluate(() => !/送信待ち/.test(document.getElementById('wkOutbox')?.textContent ?? '')), 'queued row gone after cancel');
+  await wait(() => evaluate(() => !/送信待ち/.test(document.querySelector('#workBody [data-unsent="queued"] .outbox-status')?.textContent ?? '')), 'queued row gone after cancel');
   console.log('PASS: sending to a running child queues it; cancel removes it');
 
   // ---- 5. 子が流れている間に打っても、文字・キャレット・フォーカスが消えない ----
