@@ -454,9 +454,11 @@ body.settings .settings-menu{display:flex;flex-direction:column;gap:12px;flex:1;
 .settings-group{display:flex;flex-direction:column;gap:2px}
 .settings-group:not(:has(button:not([hidden],.setting-mismatch))),.settings-menu .setting-mismatch{display:none}
 .settings-group h3{margin:0;padding:4px 8px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-weak)}
-.settings-menu button{padding:var(--sp-1) var(--sp-2);min-height:max(32px,var(--hit));text-align:left;
+.settings-menu button{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2);min-height:max(32px,var(--hit));text-align:left;
   border-radius:var(--r-m);background:transparent;color:var(--ink);font-size:var(--fs-target);line-height:1.4;
   cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
+.settings-menu button :is(.i,.side-face-ico){flex:none;width:16px;height:16px}
+.settings-menu button .side-face-ico{fill:currentColor}
 .settings-menu button:hover{background:var(--surface-hover)}
 .settings-menu [aria-pressed=true]{background:var(--surface-paper);color:var(--ink-blue);font-weight:600}
 body.settings .settings-view,body.app-area-open:not(.settings) #appAreaView{display:flex;flex-direction:column;
