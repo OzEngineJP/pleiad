@@ -12,7 +12,9 @@ const blocksPerVersion = 6;
 const iterationsPerBlock = process.env.PLEIAD_PERF_ITERATIONS ?? '10';
 const args = process.argv.slice(2);
 const sameVersion = args.includes('--same-version');
-const [reference = initial, directory = 'temporary/react-perf/comparison'] = args.filter(arg => arg !== '--same-version');
+const calibrationArg = args.find(arg => arg.startsWith('--calibration='));
+const [reference = initial, directory = 'temporary/react-perf/comparison'] =
+  args.filter(arg => arg !== '--same-version' && arg !== calibrationArg);
 const output = path.resolve(root, directory);
 mkdirSync(output, { recursive: true });
 const scratch = mkdtempSync(path.join(output, 'distribution-'));
@@ -21,6 +23,11 @@ const initialCommit = resolveCommit(initial);
 const referenceCommit = resolveCommit(reference);
 const candidateCommit = sameVersion ? initialCommit : resolveCommit('HEAD');
 assert(!sameVersion || referenceCommit === initialCommit, '--same-version requires the initial baseline');
+assert(!sameVersion || !calibrationArg, '--same-version collects its own calibration');
+const readCalibration = (directory, name) => Array.from({ length: blocksPerVersion }, (_, index) =>
+  JSON.parse(readFileSync(path.resolve(root, directory, `${name}-${index + 1}.json`), 'utf8')));
+const recordedCalibration = calibrationArg?.slice('--calibration='.length);
+const calibrationBaseline = recordedCalibration && readCalibration(recordedCalibration, 'baseline');
 const load = [];
 const monitor = monitorPerfLoad(entry => {
   load.push(entry);
@@ -70,21 +77,36 @@ if (!sameVersion) run(process.execPath, ['node_modules/vite/bin/vite.js', 'build
 await monitor.after('prepare');
 
 const baselines = [];
-const calibration = [];
+const calibration = recordedCalibration ? readCalibration(recordedCalibration, 'calibration') : [];
 const references = [];
 const candidates = [];
 for (let block = 1; block <= blocksPerVersion; block++) {
   const baselineRun = async () => baselines.push(await measure(`baseline-${block}`, baseline.commit, baseline.directory));
-  const calibrationRun = async () => calibration.push(await measure(`calibration-${block}`, baseline.commit, baseline.directory));
-  if (block % 2) await baselineRun();
-  else await calibrationRun();
-  if (previous !== baseline) references.push(await measure(`previous-${block}`, previous.commit, previous.directory));
-  if (!sameVersion) candidates.push(await measure(`candidate-${block}`, candidateCommit));
-  if (block % 2) await calibrationRun();
-  else await baselineRun();
+  const calibrationRun = async () => {
+    if (!recordedCalibration) calibration.push(await measure(`calibration-${block}`, baseline.commit, baseline.directory));
+  };
+  const referenceRun = async () => {
+    if (previous !== baseline) references.push(await measure(`previous-${block}`, previous.commit, previous.directory));
+  };
+  const candidateRun = async () => {
+    if (!sameVersion) candidates.push(await measure(`candidate-${block}`, candidateCommit));
+  };
+  const sequence = block % 2 ? [baselineRun, referenceRun, candidateRun, calibrationRun]
+    : recordedCalibration ? [candidateRun, referenceRun, baselineRun]
+    : [calibrationRun, referenceRun, candidateRun, baselineRun];
+  for (const measureVersion of sequence) await measureVersion();
 }
 
-const result = compareResults(baselines, references, sameVersion ? calibration : candidates, calibration);
+const result = compareResults(baselines, references, sameVersion ? calibration : candidates, calibration,
+  calibrationBaseline || baselines);
+if (recordedCalibration) result.calibrationDirectory = recordedCalibration;
 writeFileSync(path.join(output, 'comparison.json'), JSON.stringify(result, null, 2));
 console.log(JSON.stringify({ summary: result.summary, failures: result.failures }, null, 2));
 if (result.failures.length) process.exitCode = 1;
+if (references.length) {
+  const fromBaseline = compareResults(baselines, [], candidates, calibration, calibrationBaseline || baselines);
+  if (recordedCalibration) fromBaseline.calibrationDirectory = recordedCalibration;
+  writeFileSync(path.join(output, 'comparison-baseline.json'), JSON.stringify(fromBaseline, null, 2));
+  console.log(JSON.stringify({ baselineFailures: fromBaseline.failures }, null, 2));
+  if (fromBaseline.failures.length) process.exitCode = 1;
+}
