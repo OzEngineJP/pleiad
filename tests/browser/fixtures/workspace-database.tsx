@@ -1,0 +1,49 @@
+import { useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { DatabaseBlock, DatabasePage, type DatabaseClient } from '../../../web/ui/workspace-pages/database';
+import { createUiStore } from '../../../web/ui/data/ui-store.mjs';
+
+const params = new URLSearchParams(location.search);
+document.documentElement.dataset.theme = params.get('theme') || 'light';
+const ids = JSON.parse(params.get('ids') || '{}');
+const store = createUiStore();
+const client: DatabaseClient = {
+  scope: { subscribe: store.subscribe, getSnapshot: () => store.getState().current ?? 0 },
+  async request(operation, input, options) {
+    const response = await fetch('/workspace-data/' + operation, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      signal: options?.signal,
+    });
+    const result = await response.json();
+    if (!response.ok) throw Object.assign(new Error(result.message ?? result.code), { code: result.code });
+    return result;
+  },
+};
+
+function Fixture() {
+  const [linked, setLinked] = useState(params.get('linked') === 'true');
+  const [full, setFull] = useState<{ databaseId: string; viewId?: string }>();
+  return <>
+    <nav className="fixture-nav" aria-label="試験用ページ一覧">
+      <strong>ページ</strong>
+      <a href="#" onClick={event => { event.preventDefault(); setFull(undefined); setLinked(false); }}>案件管理</a>
+      <a href="#" onClick={event => { event.preventDefault(); setFull(undefined); setLinked(true); }}>週次レビュー</a>
+    </nav>
+    <main className="fixture-main">
+      <div className="fixture-path">ページ　/　{linked ? '週次レビュー' : '案件管理'}</div>
+      {full ? <DatabasePage client={client} {...full} onBack={() => setFull(undefined)} /> : <>
+        <div className="fixture-intro">
+          <small>制作チーム</small>
+          <h1>{linked ? '週次レビュー' : '案件管理'}</h1>
+          <p>{linked ? '今週の進捗と次の対応を確認する。' : '公開に向けた案件の進捗と見積もりをまとめる。'}</p>
+        </div>
+        <DatabaseBlock client={client} pageId={linked ? ids.linkPage : ids.page} blockId={linked ? ids.linkBlock : ids.block}
+          display={linked ? 'linked' : 'inline'} onOpenDatabase={setFull} />
+      </>}
+    </main>
+  </>;
+}
+
+createRoot(document.getElementById('app')!).render(<Fixture />);

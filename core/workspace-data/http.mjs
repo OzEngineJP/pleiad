@@ -6,7 +6,7 @@ export const WORKSPACE_DATA_PATH = '/workspace-data';
 const operations = new Set([
   'listPages', 'createPage', 'getPage', 'updatePage', 'deletePage', 'editBlocks', 'exchange',
   'addComment', 'listComments', 'resolveComment', 'search',
-  'createDatabase', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView',
+  'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
   'previewCsv', 'importCsv', 'exportCsv',

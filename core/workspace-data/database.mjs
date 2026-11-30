@@ -106,6 +106,7 @@ export function cellValue(property, value) {
 const calculated = kind => ['formula', 'rollup', 'created_time', 'updated_time'].includes(kind);
 function filterValue(property, type, op, value) {
   requireValue(value != null, 'Filter value is required');
+  if (type === 'text' && op === 'contains') return cellValue({ ...property, kind: 'text' }, value);
   if (type === 'list' && op === 'contains') {
     if (property.kind === 'multi_select') return cellValue({ ...property, kind: 'select' }, value);
     requireValue(isId(value), 'Expected a related row ID');
@@ -122,7 +123,7 @@ export function normalizeView(database, view, describe) {
   requireValue(isObject(view) && isId(view.id) && isText(view.name) && viewKinds.includes(view.kind), 'Invalid view');
   const { id, name, kind, settings = {} } = view;
   requireValue(isObject(settings), 'Invalid view settings');
-  const { columns, filters = [], sorts = [], propertyId, groupBy, conversation } = settings;
+  const { columns, columnWidths, titleName, filters = [], sorts = [], propertyId, groupBy, conversation } = settings;
   requireValue(Array.isArray(filters) && Array.isArray(sorts), 'Invalid filters or sorts');
   const result = {
     filters: filters.map(entry => {
@@ -144,6 +145,18 @@ export function normalizeView(database, view, describe) {
   if (columns !== undefined) {
     requireValue(Array.isArray(columns) && unique(columns), 'Invalid visible columns');
     result.columns = columns.map(id => known(database, id).id);
+  }
+  if (columnWidths !== undefined) {
+    requireValue(isObject(columnWidths), 'Invalid column widths');
+    result.columnWidths = Object.fromEntries(Object.entries(columnWidths).map(([id, width]) => {
+      known(database, id);
+      requireValue(Number.isSafeInteger(width) && width >= 48 && width <= 1200, 'Invalid column width');
+      return [id, width];
+    }));
+  }
+  if (titleName !== undefined) {
+    requireValue(isText(titleName) && titleName.trim().length > 0, 'Invalid title column name');
+    result.titleName = titleName.trim();
   }
   if (kind === 'board' || kind === 'calendar') {
     const property = known(database, propertyId);
