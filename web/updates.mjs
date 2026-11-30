@@ -106,7 +106,7 @@ export function setupUpdates({ page, open, lock, presentNotices }) {
       : ready ? t('updates.promptReady', { target: state.target }) : t('updates.promptAvailable', { target: state.target });
     presentNotices({ notice: { visible: !!show, text: t('updates.updated', { version: state.version }),
       notesLabel: t('app.update.viewNotes'), dismissLabel: t('app.update.dismiss') },
-    prompt: { visible, text, stage, progress: downloading && !applying ? progress : null, progressing, applying,
+    prompt: { visible, text, stage: progressing ? stage : t('app.update.progress'), progress: downloading && !applying ? progress : null, progressing, applying,
       viewLabel: t('app.update.view'), laterLabel: t('app.update.later') }, onNotes, onDismiss: () => action('dismiss'), onView, onLater });
   }
 
