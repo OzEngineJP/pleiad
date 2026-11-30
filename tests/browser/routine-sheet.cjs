@@ -104,7 +104,7 @@ async page => {
   // 脇のルーティンは木の一番上の畳める見出し。最初は畳んである（ADR 0288）。開くと覚える
   const routinesHead = page.locator('#csRoutinesHead');
   check(await routinesHead.getAttribute('aria-expanded') === 'false' && await page.locator('#groups > .cs-sec[data-sec="routines"]').evaluate(n => n === n.parentElement.firstElementChild), 'ルーティンは木の一番上の見出しで、最初は畳んである');
-  await routinesHead.locator('.chsec-name').click();
+  await routinesHead.locator('.grp-name').click();
   check(await routinesHead.getAttribute('aria-expanded') === 'true' && await page.evaluate(() => localStorage.getItem('agent-host-side-routines-open')) === '1', '見出しを押すと開き、開いたことを覚える');
   check(await page.locator('#groups .cs-sec[data-sec="routines"] .cs-empty').count() === 1, '脇のルーティンの節は、無い間は空の状態');
   await page.waitForFunction(() => window.__rcalls.some(c => c.op === 'routines.list'));   // 接続の前に読めなかったときは、少し待って読み直す
@@ -163,9 +163,9 @@ async page => {
   check(await page.locator('[data-fld="trigger"] .fe').textContent().then(s => s.includes('5 欄')), '読めない式は作らない');
   await shot('03-cron');
   await page.locator('[data-when="event"]').click();
-  check(await page.locator('[data-on]').count() === 3 && await page.locator('[data-on="failed"]').getAttribute('aria-pressed') === 'true', 'イベントは完了・失敗・あなた待ちで、失敗が入っている');
-  await page.locator('[data-on="waiting"]').click();
-  check(await page.locator('[data-on="waiting"]').getAttribute('aria-pressed') === 'true' && await page.locator('.rs-scope').textContent() === 'すべての会話', 'イベントを選べる。対象はすべての会話');
+  check(await sheet.locator('[data-on]').count() === 3 && await sheet.locator('[data-on="failed"]').getAttribute('aria-pressed') === 'true', 'イベントは完了・失敗・あなた待ちで、失敗が入っている');
+  await sheet.locator('[data-on="waiting"]').click();
+  check(await sheet.locator('[data-on="waiting"]').getAttribute('aria-pressed') === 'true' && await sheet.locator('.rs-scope').textContent() === 'すべての会話', 'イベントを選べる。対象はすべての会話');
   await shot('04-event');
 
   // ---- 試しに動かす: 一時停止で作って dryRun で走らせる。取り消すと消す
@@ -250,9 +250,9 @@ async page => {
   check(await page.locator('#groups .cs-row.paused').count() === 1, '一時停止は薄い（.paused）');
   check(await page.locator('#groups .cs-row.paused .row-when').textContent() === '一時停止', '一時停止の行は時刻の代わりに「一時停止」');
   check(await page.locator('.ch-routines .rt-n').textContent() === '4', '見出しの数が出来事で 4 になる');
-  await routinesHead.locator('.chsec-name').click();
+  await routinesHead.locator('.grp-name').click();
   check(await page.locator('#groups .cs-sec[data-sec="routines"] .cs-row').evaluateAll(ns => ns.every(n => !n.checkVisibility())) && await routinesHead.locator('.cs-rt-fails').textContent() === '✕1', '畳むと行は隠れ、見出しに失敗の数「✕1」が残る');
-  await routinesHead.locator('.chsec-name').click();
+  await routinesHead.locator('.grp-name').click();
   await shot('08-side');
 
   // ---- 見出しの入口: 複数あればメニュー（そのルーティン … / ルーティンを作る）

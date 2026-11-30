@@ -11,6 +11,7 @@ import { renderOutbox } from '../outbox.mjs';
 import { setupMentionComplete } from './mention-complete.mjs';
 import { setupMentionBlocks } from './mention-blocks.mjs';
 import { draftStore, persistDrafts } from './ch-composer.mjs';
+import { channelAttachmentHost } from './ch-attachments.mjs';
 import { runMark } from '../arc.mjs';
 import { el } from '../dom.mjs';
 import { t } from '../i18n.mjs';
@@ -126,7 +127,7 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     canSubmit: () => !disabled,
     els, prefix: PREFIX, t,
     attach: {
-      host, bucket, owner: () => draftKey ?? '', accepts: () => !disabled, say, adopt,
+      host: channelAttachmentHost(host), bucket, owner: () => draftKey ?? '', accepts: () => !disabled, say, adopt,
       onChange: () => { dismissWake(); saveDraft(); paintHint(); },
     },
     wait: { runMark, onChange: () => syncSend() },

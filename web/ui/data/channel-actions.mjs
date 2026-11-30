@@ -8,6 +8,7 @@ export function createChannelActions(request) {
   return {
     invoke,
     routing,
+    requestAttachment: request,
     loadModes: backend => request('modes', { backend }),
     loadModels: args => request('models', args),
     loadSkills: cwd => request('slashSkills', { cwd: cwd || undefined }),

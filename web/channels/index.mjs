@@ -69,7 +69,7 @@ export function setupChannels(host) {
   // ルーティンの編集。旧一覧が送るイベントもこの入口につなぐ。
   let beforeRoutine = null;
   const routines = createRoutineSheet(host, {
-    onClose: () => beforeRoutine ? api.show(beforeRoutine) : sidebar.openDefault(),
+    onClose: () => beforeRoutine ? host.noteView(beforeRoutine) : sidebar.openDefault(),
   });
   host.openRoutine = (detail) => detail?.routineId
     ? api.show({ kind: 'routine', id: detail.routineId })

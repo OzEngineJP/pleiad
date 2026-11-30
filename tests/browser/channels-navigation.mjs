@@ -75,16 +75,16 @@ async function checkNavigation(rig) {
   await page.evaluate(() => window.releaseBotSettings());
   console.log('Channels and Chats switch while the bot enablement setting is delayed');
 
-  const bot = await invoke('bots.create', { name: 'Navigation Bot', backend: 'fake' });
+  const bot = await invoke('bots.create', { name: 'NavigationBot', backend: 'fake' });
   const botHash = '#pleiad/channels/bot/' + encodeURIComponent(bot.id);
   await page.goto(rig.url + botHash);
   await page.waitForFunction(name => document.querySelector('#botName')?.value === name, bot.name);
   const botName = page.locator('#botName');
   const botPersona = page.locator('#botPersona');
-  await botName.fill('Discarded name');
+  await botName.fill('DiscardedName');
   await botName.press('Escape');
   assert.equal(await botName.inputValue(), bot.name);
-  await botName.fill('Edited Navigation Bot');
+  await botName.fill('EditedNavigationBot');
   await botName.press('Enter');
   await botPersona.fill('Edited bot persona');
   await botPersona.blur();
@@ -103,7 +103,7 @@ async function checkNavigation(rig) {
   await page.goBack();
   await page.waitForURL(url => url.hash === botHash);
   await page.locator('#botView').waitFor();
-  await page.waitForFunction(() => document.querySelector('#botName')?.value === 'Edited Navigation Bot'
+  await page.waitForFunction(() => document.querySelector('#botName')?.value === 'EditedNavigationBot'
     && document.querySelector('#botPersona')?.value === 'Edited bot persona');
   const avatar = page.locator('#botView .bp-av');
   await avatar.click();
@@ -133,7 +133,7 @@ async function checkNavigation(rig) {
   await folderAccess.waitFor({ state: 'detached' });
   const routine = await invoke('routines.create', {
     name: 'Navigation routine', prompt: 'Review the channel', botId: bot.id,
-    channelId: bot.dmChannelId, trigger: { kind: 'daily', at: '09:00' }, paused: true,
+    channelId: channel.id, trigger: { kind: 'daily', at: '09:00' }, paused: true,
   });
   const routineHash = '#pleiad/channels/routine/' + encodeURIComponent(routine.id);
   await page.goto(rig.url + routineHash);
@@ -164,14 +164,15 @@ try {
       continue;
     }
     assert.match(name, /^(channels|channels-composer|channels-failed-display|routine-sheet)\.cjs$/);
+    await rig.client.cmd('invoke', { op: 'settings.set', args: { key: 'botEnabled', value: true } });
     const fixture = new URL(name, import.meta.url);
     const source = (await readFile(fixture, 'utf8'))
       .replace(/http:\/\/127\.0\.0\.1:\d+\/\?token=[\w-]+/g, rig.url);
     const scenario = runInThisContext('(' + source + '\n)', { filename: name });
     const context = await rig.browser.newContext({ locale: 'ja-JP' });
+    const errors = [];
     try {
       const fixturePage = await context.newPage();
-      const errors = [];
       fixturePage.on('pageerror', error => errors.push(error.message));
       reportLoadErrors(fixturePage, errors);
       console.log(name, await scenario(fixturePage));

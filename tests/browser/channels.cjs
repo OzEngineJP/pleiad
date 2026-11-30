@@ -177,9 +177,13 @@ async page => {
   await summary.click();
   const opened = await page.evaluate(() => window.__threadOpened);
   check(opened.length === 1 && opened[0].channelId === ch.id && opened[0].threadId === firstId, 'clicking the summary calls host.openThread(channelId, threadId)');
+  await page.locator('#chThread[aria-hidden="false"] .th-close').click();
+  await page.locator('#chThread[aria-hidden="true"]').waitFor({ state: 'attached' });
   await first.hover();
   await first.locator('.post-tool.reply').click();
   check((await page.evaluate(() => window.__threadOpened)).length === 2, 'the reply tool calls host.openThread too');
+  await page.locator('#chThread[aria-hidden="false"] .th-close').click();
+  await page.locator('#chThread[aria-hidden="true"]').waitFor({ state: 'attached' });
 
   // ---- @ の補完
   await input.click();
