@@ -33,7 +33,7 @@ interface HistoryRoot {
 // together before scroll restoration, and keep retained rows mounted.
 export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot, workDialog?: HTMLElement) {
   const batches = new Map<HistoryRoot, Placement[]>();
-  const attached = new WeakMap<HTMLElement, HistoryRoot>();
+  const attached = new WeakMap<Element, HistoryRoot>();
   const users = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
   let liveTool: Placement[] | undefined;
@@ -84,9 +84,12 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
     for (const record of records) {
       for (const removed of record.removedNodes) {
         if (!(removed instanceof HTMLElement) || removed.isConnected) continue;
-        for (const target of [removed, ...removed.querySelectorAll<HTMLElement>('*')]) {
+        const detached: Element[] = [removed];
+        while (detached.length) {
+          const target = detached.pop()!;
           const root = attached.get(target);
           if (root) affected.add(root);
+          for (const child of target.children) detached.push(child);
         }
       }
     }
