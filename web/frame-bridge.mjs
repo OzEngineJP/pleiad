@@ -28,7 +28,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   const frame = () => store.getState().frame;
   const update = changes => store.setState(({ frame }) => ({ frame: { ...frame, ...changes } }));
   const listOpen = () => root.classList.contains(narrow.matches ? 'side-open' : 'side-closed') === narrow.matches;
-  let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false;
+  let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false, changingNative = false;
   let selectedNative = emptyRoute(lastTab), settingsParent = selectedNative;
   let counts = {};
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
@@ -129,10 +129,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
     const address = nativeViewForRoute(route);
     if ((route.path.length && !address) || !closeSettings()) return false;
     const native = getNativeView();
-    native.setTab(route.area);
-    if (address) await native.go(address);
+    changingNative = true;
+    try { native.setTab(route.area); } finally { changingNative = false; }
     selectedNative = route;
     commit(route);
+    if (address) void Promise.resolve(native.go(address)).catch(console.error);
     return true;
   }
 
@@ -148,7 +149,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, open
   function noteNative(address) {
     const tab = nativeTab();
     selectedNative = routeForNativeView(address, tab);
-    if (!restoring && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {
+    if (!changingNative && !body.classList.contains('settings') && (nativeReady || nativeArea(frame().route.area))) {
       commit(selectedNative, { replace: !nativeReady });
     }
   }
