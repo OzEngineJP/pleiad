@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareResults } from '../tests/lib/react-perf-results.mjs';
@@ -12,10 +12,14 @@ const blocksPerVersion = 6;
 const iterationsPerBlock = process.env.PLEIAD_PERF_ITERATIONS ?? '10';
 const args = process.argv.slice(2);
 const sameVersion = args.includes('--same-version');
+const resume = args.includes('--resume');
 const calibrationArg = args.find(arg => arg.startsWith('--calibration='));
 const candidateArg = args.find(arg => arg.startsWith('--candidate='));
 const [reference = initial, directory = 'temporary/react-perf/comparison'] =
-  args.filter(arg => arg !== '--same-version' && arg !== calibrationArg && arg !== candidateArg);
+  args.filter(arg => arg !== '--same-version' && arg !== '--resume' && arg !== calibrationArg && arg !== candidateArg);
+const browserScript = 'tests/browser/react-migration-perf.mjs';
+const fixture = 'tests/lib/child-modal-rig.mjs';
+const hashes = resume ? execFileSync('git', ['hash-object', browserScript, fixture], { cwd: root, encoding: 'utf8' }).trim().split(/\s+/) : [];
 const output = path.resolve(root, directory);
 mkdirSync(output, { recursive: true });
 const scratch = mkdtempSync(path.join(output, 'distribution-'));
@@ -30,10 +34,11 @@ const readCalibration = (directory, name) => Array.from({ length: blocksPerVersi
   JSON.parse(readFileSync(path.resolve(root, directory, `${name}-${index + 1}.json`), 'utf8')));
 const recordedCalibration = calibrationArg?.slice('--calibration='.length);
 const calibrationBaseline = recordedCalibration && readCalibration(recordedCalibration, 'baseline');
-const load = [];
+const loadFile = path.join(output, 'machine-load.json');
+const load = resume && existsSync(loadFile) ? JSON.parse(readFileSync(loadFile, 'utf8')) : [];
 const monitor = monitorPerfLoad(entry => {
   load.push(entry);
-  writeFileSync(path.join(output, 'machine-load.json'), JSON.stringify(load, null, 2));
+  writeFileSync(loadFile, JSON.stringify(load, null, 2));
   const tests = entry.processes.map(item => `${item.kind}:${item.pid}`).join(', ');
   console.log(`[${entry.at}] ${entry.run} ${entry.phase}: CPU ${entry.cpuPercent}%${tests ? ' | ' + tests : ''}`);
 });
@@ -45,10 +50,22 @@ function run(command, args, options = {}) {
 }
 
 async function measure(name, commit, distribution, stage3Confirmations = '') {
-  await monitor.before(name);
   const file = path.join(output, name + '.json');
+  if (resume && existsSync(file)) {
+    const saved = JSON.parse(readFileSync(file, 'utf8'));
+    if (saved.sizes) {
+      assert.equal(saved.commit, commit, `${name} commit changed`);
+      assert.equal(saved.iterations, Number(iterationsPerBlock), `${name} iteration count changed`);
+      assert.equal(saved.script, hashes[0], `${name} browser script changed`);
+      assert.equal(saved.fixture, hashes[1], `${name} browser fixture changed`);
+      assert.equal(Boolean(saved.confirmations), stage3Confirmations === '1', `${name} confirmation mode changed`);
+      console.log(`${name}: reusing the completed measurements`);
+      return saved;
+    }
+  }
+  await monitor.before(name);
   try {
-    run(process.execPath, ['tests/browser/react-migration-perf.mjs', file], {
+    run(process.execPath, [browserScript, file], {
       env: {
         ...process.env, PLEIAD_PERF_ROOT: distribution, PLEIAD_PERF_COMMIT: commit,
         PLEIAD_PERF_ITERATIONS: iterationsPerBlock,
@@ -69,7 +86,6 @@ function archive(commit) {
   run('tar', ['-xf', archive, '-C', directory]);
   // Use the same browser fixture for every version. Its relative imports
   // still start the host and load the web assets from each distribution.
-  const fixture = 'tests/lib/child-modal-rig.mjs';
   copyFileSync(path.join(root, fixture), path.join(directory, fixture));
   if (commit !== initialCommit) {
     run(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js'), 'build'], { cwd: directory });
