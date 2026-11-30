@@ -88,7 +88,7 @@ import { approvalChange, changeHeading, changeWord, settingApprovalPresentation 
 import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, groupByOwner, visibleRows } from './background-model.mjs';
 import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale, hostRowRunning, HOST_ROW_STALE_MS } from './host-view.mjs';
 import { createHistoryApprovals, mountSecretRequest } from './history-approvals.mjs';
-import { mergeTasks, tasksToFetch, staleTasks, treeSessions } from './task-cards.mjs';
+import { createTaskIndex } from './task-cards.mjs';
 import { closeRiskOf, confirmCloseWindow } from './task-chrome.mjs';
 import { createBackgroundChip } from './background-chip.mjs';
 import { createSidebarWrites } from './sidebar-writes.mjs';
@@ -3180,7 +3180,7 @@ function onEvent(ev, replay = false) {
     sessionStore.invalidateWorktrees();
     sessionStore.invalidateTaskTrees();
     refreshWorktree().catch(() => {});
-    if (state.current) loadTaskCards(state.current).then(repaintTasks).catch(() => {});
+    if (state.current) void loadTaskCards(state.current);
     return;
   }
   // 委譲の振り分けの設定・キー・使用量が変わった。設定 › 委譲を開いていれば取り直す
@@ -3188,10 +3188,9 @@ function onEvent(ev, replay = false) {
   // 使用枠の正本に新しい値が届いた・無効化した（backend が無ければ全部）。購読している面へ結果を配る
   if (ev.type === 'usageChanged') { ev.backend ? usageSource.changed(ev.backend).catch(() => {}) : usageSource.reload(); return; }
   // 依頼元が委譲の子の設定を替えた（ADR 0134）。持っている行なら読み直す（終わったタスクは running に載らないため）
-  // Channels のスレッドの入れ物（watched.rows）にだけある行も読み直す（ADR 0347 第 3 段）
   if (ev.type === 'agentTaskChanged') {
     sessionStore.invalidateTaskTrees(ev);
-    if (taskCards.rows.has(ev.taskId) || watched.rows.has(ev.taskId)) fetchTaskCards([ev.taskId]).catch(() => {});
+    void taskIndex.fetch([ev.taskId], { known: true });
     return;
   }
   if (ev.type === 'fork' || (ev.type === 'sessionsChanged' && ev.deleted)) sessionStore.invalidateLineage();
@@ -3278,7 +3277,7 @@ function onEvent(ev, replay = false) {
       }
       if (ev.deleted === state.current) {
         // 開いていた会話が消えた（未送信の削除・sessions.delete。ADR 0147）。前の会話の文脈のメーター・圧縮の予約も持ち越さない
-        state.current = null; clearThread(); loadDraft();
+        state.current = null; watchTaskRoot(null); clearThread(); loadDraft();
         state.messages = []; state.base = 0; state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
         state.rebuilds = []; state.rebuildPhase = null; state.closedQuestions = [];
         paintContextStrip();
@@ -3443,7 +3442,7 @@ function applyRunning(work) {
   const previous = state.work.turns ?? [];
   state.work = work ?? { count: 0, turns: [], subagents: [], background: [] };
   worktreeTurnsChanged(previous, state.work.turns ?? []);
-  syncTaskCards();
+  taskIndex.update(state.work.tasks);
   const running = new Set((state.work.turns ?? []).map((t) => t.sessionId).filter(Boolean));
   const behind = new Map();
   for (const t of state.work.turns ?? []) {
@@ -5480,6 +5479,7 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
     ? { backend: shownBackend, model: state.model ?? '', effort: state.effort ?? '', mode: state.mode, endpoint: state.endpoint ?? '', account: state.account ?? '' }
     : null;
   state.current = null;
+  watchTaskRoot(null);
   // changes: 作っている間も集め続ける。created: できた会話の id（できた後の選び直しはその場で流す）
   const previousRequest = !source ? state.drafts.get('')?.creationRequest : null;
   const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
@@ -5636,13 +5636,29 @@ const TASK_STATUS = { queued: t('dialog.tasks.status.queued'), running: t('dialo
 const TASK_MARK = { queued: 'running', running: 'running', cancelling: 'running', waiting: 'running',
   completed: 'completed', failed: 'failed', cancelled: 'stopped', interrupted: 'stopped', stopUnconfirmed: 'waiting' };
 const TASK_LIVE = new Set(['queued', 'running', 'cancelling']);
-/**
- * 委譲のタスクの行（web/task-cards.mjs）。running は終わっていない・通知が届いていない短い行だけなので、
- * 開いている会話の分（子孫まで。依頼文・振り分けの記録付き）を読んで持ち、running の行を重ねて使う。
- * rows: taskId → 行、live: 前の running の行（taskId → 行）、asked: 会話の中のカードのために読みに行った id。
- * 重ねた結果は、rows を書き換える（ver を進める）か running が届くまで使い回す（カードごとに引くので）
- */
-const taskCards = { sessionId: null, rows: new Map(), ver: 0, live: new Map(), asked: new Set(), merged: null };
+const taskIndex = createTaskIndex({
+  taskTree: id => sessionStore.taskTree(id),
+  tasks: ids => sessionStore.tasks(ids),
+  invalidateTaskTrees: item => sessionStore.invalidateTaskTrees(item),
+});
+let taskRoot = null;
+let releaseTaskRoot;
+const askedTasks = new Set();
+function watchTaskRoot(id) {
+  if (id === taskRoot) return;
+  const previous = releaseTaskRoot;
+  taskRoot = id;
+  askedTasks.clear();
+  releaseTaskRoot = id ? taskIndex.watch([id], undefined, { load: false }) : undefined;
+  previous?.();
+}
+let taskPaintPending = false;
+taskIndex.subscribe(() => {
+  if (taskPaintPending) return;
+  taskPaintPending = true;
+  queueMicrotask(() => { taskPaintPending = false; repaintTasks(); });
+});
+addEventListener('pagehide', event => { if (!event.persisted) taskIndex.dispose(); });
 const taskChromeRows = new Map();
 /** browser.chromeWindows の行そのまま（この会話と直接の子。入口の窓数と ⋯ の一覧が読む）。会話を替えたら捨てる */
 let chromeWindowRows = [];
@@ -5695,113 +5711,31 @@ async function refreshTaskChromeWindows({ opening = false } = {}) {
   paintDelegateCards();
   browserEntry?.paint();
 }
-/**
- * Channels のスレッドが見ている bot の会話（子孫まで）の委譲の行。Chats の会話の分（taskCards.rows）とは別に持つので、Chats の会話を切り替えても消えない。
- * sessions: 見ている会話、rows: taskId → 行、loaded: 読み終えた会話、listeners: 一覧・数が変わったときに呼ぶ（スレッドの入口）。
- * 委譲のカード・一覧は Chats と同じ部品で、taskById / allTasks がこの行も引く
- */
-const watched = { sessions: new Set(), rows: new Map(), loaded: new Set(), listeners: new Set() };
+const channelTaskListeners = new Set();
+let channelTaskRoots = [];
+let releaseChannelTasks;
 /** Channels の画面の委譲カード（スレッドの作業ログ）の置き場 → そのスレッドの範囲。card → { scope, sessionId, backend }（linkDelegateCard が覚える） */
 const channelRoots = new Map();
 const cardCtx = new WeakMap();
 /** 委譲カードを探して描く置き場: Chats の会話と、Channels のスレッド。[置き場, 範囲 | null] */
 const delegateRoots = () => [[thread, null], ...channelRoots];
-const notifyWatchers = () => { for (const fn of [...watched.listeners]) fn(); };
-function mergedTasks() {
-  const m = taskCards.merged;
-  if (m && m.ver === taskCards.ver && m.live === state.work.tasks) return m;
-  const list = mergeTasks(watched.rows.size ? new Map([...watched.rows, ...taskCards.rows]) : taskCards.rows, state.work.tasks);
-  return (taskCards.merged = { ver: taskCards.ver, live: state.work.tasks, list, byId: new Map(list.map(r => [r.taskId, r])) });
+const notifyWatchers = () => { for (const listener of channelTaskListeners) listener(); };
+const allTasks = taskIndex.all;
+const taskById = taskIndex.get;
+function loadTaskCards(id) {
+  if (state.current !== id || !id) return;
+  watchTaskRoot(id);
+  askedTasks.clear();
+  return taskIndex.refresh([id]);
 }
-const allTasks = () => mergedTasks().list;
-const taskById = (id) => (id ? mergedTasks().byId.get(id) : undefined);
-/** 会話を開いた・つなぎ直した・作業場所が変わった。その会話の分を読み直す（読めなければ今の分のまま） */
-async function loadTaskCards(sessionId) {
-  if (!sessionId) return;
-  const load = state.displayLoad;
-  const rows = await sessionStore.taskTree(sessionId).catch(() => null);
-  if (Array.isArray(rows) && state.current === sessionId && state.displayLoad === load) setTaskCards(sessionId, rows);
-}
-function setTaskCards(sessionId, rows) {
-  const previous = taskCards.sessionId === sessionId ? taskCards.rows : new Map();
-  taskCards.sessionId = sessionId;
-  taskCards.rows = new Map(rows.map(r => [r.taskId, isOlderTask(r, previous.get(r.taskId)) ? previous.get(r.taskId) : r]));
-  taskCards.ver++;
-  taskCards.asked.clear();
-  const stale = staleTasks(rows, state.work.tasks);
-  if (stale.length) fetchTaskCards(stale, { again: false }).catch(() => {});
-}
-/** 指定の行だけ読み直す。読んでいる間に終わったもの（running から外れた）は、もう一度だけ読む */
-async function fetchTaskCards(ids, { again = true } = {}) {
-  const sessionId = taskCards.sessionId;
-  const rows = [];
-  for (let i = 0; i < ids.length; i += 100) {
-    const part = await sessionStore.tasks(ids.slice(i, i + 100)).catch(() => null);
-    if (!Array.isArray(part) || taskCards.sessionId !== sessionId) return;
-    rows.push(...part);
-  }
-  // 読んでいる間に、より新しい行（updatedAt が後）が届いていたら古い取得結果で戻さない
-  const fresh = rows.filter(r => !isOlderTask(r, taskCards.rows.get(r.taskId)) && !isOlderTask(r, watched.rows.get(r.taskId)));
-  for (const r of fresh) taskCards.rows.set(r.taskId, r);
-  const forWatched = keepWatched(fresh);
-  taskCards.ver++;
-  if (state.current === sessionId || forWatched) repaintTasks();
-  const stale = staleTasks(rows, state.work.tasks);
-  if (again && stale.length) fetchTaskCards(stale, { again: false }).catch(() => {});
-}
-/** 取った行 r が、持っている行 have より古いか（同じ委譲の updatedAt で比べる。無ければ古いとは言わない） */
-function isOlderTask(r, have) {
-  return Boolean(have && r && have.updatedAt != null && r.updatedAt != null && r.updatedAt < have.updatedAt);
-}
-/** running が届いた。この会話の木の新しい委譲と、終わって running から外れたものを読む */
-function syncTaskCards() {
-  const live = state.work.tasks ?? [];
-  const nextLive = new Map(live.map(r => [r.taskId, r]));
-  for (const r of live) {
-    const old = taskCards.live.get(r.taskId);
-    if (!old || old.updatedAt !== r.updatedAt || old.status !== r.status) sessionStore.invalidateTaskTrees(r);
-  }
-  for (const r of taskCards.live.values()) {
-    if (!nextLive.has(r.taskId)) sessionStore.invalidateTaskTrees(r);
-  }
-  const ids = taskCards.sessionId === state.current
-    ? tasksToFetch({ cards: taskCards.rows, live, prevLive: taskCards.live, sessionId: state.current }) : [];
-  // Channels のスレッドが見ている会話の分も、同じ規則で（持っている行は Chats の分と合わせて引く）
-  if (watched.sessions.size) {
-    const cards = new Map([...watched.rows, ...taskCards.rows]);
-    for (const sessionId of watched.sessions) ids.push(...tasksToFetch({ cards, live, prevLive: taskCards.live, sessionId }));
-  }
-  taskCards.live = nextLive;
-  if (ids.length) fetchTaskCards([...new Set(ids)]).catch(() => {});
-}
-/** 読んだ行のうち、Channels のスレッドが見ている会話の木に入るものを、その分の入れ物にも置く。置いたものがあれば true */
-function keepWatched(rows) {
-  if (!watched.sessions.size) return false;
-  const all = [...watched.rows.values(), ...taskCards.rows.values(), ...rows];
-  const tree = new Set([...watched.sessions].flatMap(id => [...treeSessions(id, all)]));
-  let kept = false;
-  for (const r of rows) if (watched.rows.has(r.taskId) || tree.has(r.parentSessionId)) { watched.rows.set(r.taskId, r); kept = true; }
-  return kept;
-}
-/**
- * Channels のスレッドが見る会話（bot の会話）を決める。まだ読んでいない会話の分（子孫まで）を読む。force は読み直す（一覧を開いたとき。
- * 配信の間に始まって終わった子孫の委譲も出すため）
- */
 function watchSessions(ids, { force = false } = {}) {
-  watched.sessions = new Set(ids);
-  if (force) for (const id of watched.sessions) watched.loaded.delete(id);
-  for (const id of watched.sessions) {
-    if (watched.loaded.has(id)) continue;
-    watched.loaded.add(id);
-    sessionStore.taskTree(id).then((rows) => {
-      if (!rows) { watched.loaded.delete(id); return; }
-      for (const r of rows) if (!isOlderTask(r, watched.rows.get(r.taskId))) watched.rows.set(r.taskId, r);
-      taskCards.ver++;
-      const stale = staleTasks(rows, state.work.tasks);
-      if (stale.length) fetchTaskCards(stale, { again: false }).catch(() => {});
-      repaintTasks();
-    }).catch(() => { watched.loaded.delete(id); });
+  if (ids.length !== channelTaskRoots.length || ids.some(id => !channelTaskRoots.includes(id))) {
+    const previous = releaseChannelTasks;
+    channelTaskRoots = ids;
+    releaseChannelTasks = taskIndex.watch(ids, undefined, { load: !force });
+    previous?.();
   }
+  if (force) void taskIndex.refresh(ids);
   notifyWatchers();
 }
 function repaintTasks() {
@@ -6253,7 +6187,7 @@ function openWork(key, scope = null) {
   restoreChildSubagents();
   // 配信の間に始まって終わった子孫の委譲も一覧に出すため、会話の分を読み直す
   if (scope) watchSessions([...scope.sessions()], { force: true });
-  else loadTaskCards(state.current).then(repaintTasks).catch(() => {});
+  else void loadTaskCards(state.current);
   if (typeof key !== 'string') $('workList').scrollTop = 0;
   else $('workList').querySelector(`[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
 }
@@ -7553,10 +7487,13 @@ function paintDelegateCardsIn(root, scope) {
     else decorateDelegateCard(card);
     // 始まって終わるまでが running の配信の間に収まった委譲は、会話の分を読んだ後に増えている。カードの分だけ 1 度読む
     const id = card.dataset.taskId;
-    if ((scope || taskCards.sessionId === state.current) && !taskCards.asked.has(id) && !taskById(id)) { taskCards.asked.add(id); missing.push(id); }
+    if ((scope || (taskRoot && taskRoot === state.current)) && !askedTasks.has(id) && !taskById(id)) {
+      askedTasks.add(id);
+      missing.push(id);
+    }
   }
   paintDelegateStates(root, scope);
-  if (missing.length) fetchTaskCards(missing).catch(() => {});
+  if (missing.length) void taskIndex.fetch(missing, { roots: scope ? [...scope.sessions()] : [taskRoot] });
 }
 
 /**
@@ -7656,7 +7593,10 @@ async function toggleRetry(card, button) {
       close: result => {
         retryMenus.delete(button);
         button.setAttribute('aria-expanded', 'false');
-        if (result?.task && !taskById(result.task.taskId)) { taskCards.rows.set(result.task.taskId, result.task); taskCards.ver++; }
+        if (result?.task) {
+          const scope = cardCtx.get(card)?.scope;
+          for (const id of scope ? scope.sessions() : [taskRoot]) taskIndex.add(id, [result.task]);
+        }
         paintRetried(card);
       } }));
     button.setAttribute('aria-expanded', 'true');
@@ -8204,7 +8144,7 @@ const channelsUi = setupChannels({
   background: {
     watch: (ids) => watchSessions(ids),
     items: (scope) => backgroundItems(scope).filter(i => i.group === 'agent'),
-    subscribe: (fn) => { watched.listeners.add(fn); return () => watched.listeners.delete(fn); },
+    subscribe: (fn) => { channelTaskListeners.add(fn); return () => channelTaskListeners.delete(fn); },
     open: (scope, key) => openWork(key, scope),
     link: (card, input, result, ctx) => linkDelegateCard(card, input, result, ctx),
     mount: (root, scope) => { channelRoots.set(root, scope); },
@@ -9057,6 +8997,7 @@ async function select(id, { keepUpTo, reload = false, fresh = false, retry = fal
     // （後で作る別の会話に紛れ込まない。届いたら "" の下書きに積む）
     if (state.current === null && !fresh && !creatingSession) chatAttach.adoptOwner(null, "");
     state.current = id;
+    watchTaskRoot(id);
     taskChromeRows.clear(); chromeWindowRows = [];
     if (fresh) adoptUploads(id);
     state.contextWindow = null; state.compactionAt = null; state.compactionPhase = null; state.compactions = [];
@@ -9148,11 +9089,8 @@ async function openConversation(id, { jump = null, keepDrawer = false } = {}) {
   const rows = await requested;
   if (ticket.stale() || state.current !== route.root) return;
   if (rows.length) {
-    if (taskCards.sessionId !== route.root) setTaskCards(route.root, []);
-    for (const row of rows) {
-      if (!isOlderTask(row, taskById(row.taskId))) taskCards.rows.set(row.taskId, row);
-    }
-    taskCards.ver++;
+    watchTaskRoot(route.root);
+    taskIndex.add(route.root, rows);
   }
   const key = `t:${route.taskId}`;
   // 上書きされた古い会話（タスクが今の子として指す会話が別）・まだ行が無い子は開けない。根の会話だけを開いたままにする
@@ -9398,9 +9336,7 @@ async function paintSession(id, data, { keepUpTo, transition, load, quiet = fals
   }
   if (panels.isContextOpen()) refreshContextInfo().catch(() => {});
   if (rightPane.isOpen() || $('workDialog').open) refreshTaskChromeWindows();
-  loadTaskCards(id).then(() => {
-    if (state.current === id && (!load || state.displayLoad === load)) repaintTasks();
-  }).catch(() => {});
+  void loadTaskCards(id);
   thread.classList.toggle("branched", branches.has(id));   // 枝があるとき、筋は「今いる枝」として青く太い
   if (isRunningHere()) activity.show(activity.text || ACTIVITY_LABEL.running);   // 走っている会話を開いたら末尾に弧
   else if (behindHere() || backgroundCounts().live) activity.show(t("activity.waitingBackground"));     // ターンは終わったが裏の子が残っている会話は衛星（待てないものだけなら印なし）

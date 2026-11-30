@@ -1,7 +1,7 @@
 // 委譲のタスクの行を画面に持つ（docs/agent-delegation.md「保存・画面・再起動」）。
 // running は終わっていないもの・完了通知が届いていないものの短い行（依頼文・振り分けの記録なし）だけを配る。
 // 委譲カード・バックグラウンドの一覧が使う過去の分は、開いている会話の分（子孫まで）を delegation.tasks で読んで持ち、
-// その上に running の行を重ねる。ここは状態を持たない計算だけ（持つのは web/client.mjs）
+// その上に running の行を重ねる。
 
 const LIVE = new Set(['queued', 'running', 'cancelling']);
 const UNDELIVERED = new Set(['none', 'pending', 'delivering']);
@@ -80,9 +80,15 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
 
   function load(root, force = false) {
     if (root.pending && !force) return root.pending;
+    const previous = new Map(root.rows);
     const request = taskTree(root.id).catch(() => null).then(rows => {
       if (roots.get(root.id) !== root || root.pending !== request || !Array.isArray(rows)) return;
+      root.loaded = true;
+      const deliveredSinceStart = [...root.rows.values()].filter(row => row !== previous.get(row.taskId));
       root.rows = new Map(rows.map(row => [row.taskId, older(row, root.rows.get(row.taskId)) ? root.rows.get(row.taskId) : row]));
+      for (const row of deliveredSinceStart) {
+        if (!older(row, root.rows.get(row.taskId))) root.rows.set(row.taskId, row);
+      }
       publish();
       return refreshRows(root, staleTasks(rows, [...live.values()]), false);
     }).finally(() => { if (root.pending === request) root.pending = null; });
@@ -94,18 +100,20 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
     all: () => [...merged.values()],
     get: id => merged.get(id),
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    watch(ids, listener = () => {}) {
+    watch(ids, listener, { load: loadInitially = true } = {}) {
       if (disposed) throw new Error('Task index is disposed');
       const owner = Symbol();
       const watched = new Set(ids.filter(Boolean));
-      const notify = () => listener();
+      const notify = () => listener?.();
       owners.set(owner, watched);
       listeners.add(notify);
       for (const id of watched) {
-        if (roots.has(id)) continue;
-        const root = { id, rows: new Map(), pending: null };
-        roots.set(id, root);
-        void load(root);
+        let root = roots.get(id);
+        if (!root) {
+          root = { id, rows: new Map(), pending: null, loaded: false };
+          roots.set(id, root);
+        }
+        if (loadInitially && !root.loaded) void load(root);
       }
       return () => {
         if (!owners.delete(owner)) return;
@@ -115,6 +123,20 @@ export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
         }
         publish();
       };
+    },
+    add(id, rows) {
+      const root = roots.get(id);
+      if (!root) return;
+      for (const row of rows) {
+        if (!older(row, root.rows.get(row.taskId))) root.rows.set(row.taskId, row);
+      }
+      publish();
+    },
+    fetch(ids, { roots: requested = [...roots.keys()], known = false } = {}) {
+      return Promise.all(requested.map(id => roots.get(id)).filter(Boolean).map(root => {
+        const wanted = [...new Set(ids)].filter(id => !known || root.rows.has(id));
+        return refreshRows(root, wanted);
+      }));
     },
     refresh(ids = [...roots.keys()]) {
       return Promise.all(ids.map(id => roots.get(id)).filter(Boolean).map(root => load(root, true)));
