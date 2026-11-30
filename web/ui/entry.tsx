@@ -62,6 +62,7 @@ import { BrowserControlBadge, type BrowserControlBadgeProps } from './side-tools
 import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
+import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
 import { SolidRailIcon } from './frame/icons';
@@ -390,6 +391,24 @@ export function registerAppArea(area: FrameArea) {
 export function registerAppSetting(entry: SettingsEntry) {
   if (!entry.id) throw new Error('A settings entry needs an ID');
   return register('settings', entry);
+}
+
+export { createSettingsConnection } from './data/settings-connection.mjs';
+export { createInputSettings, createNotificationSettings } from './data/desktop-settings.mjs';
+export { createBrowserSettings } from './data/browser-settings.mjs';
+export { createDeviceSettings } from './data/device-settings.mjs';
+export { createUpdateSettings } from './data/update-settings.mjs';
+export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
+export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
+export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
+
+export function registerDesktopSettings(sources: DesktopSettingsSources) {
+  for (const entry of desktopSettingsEntries(sources, t)) {
+    registerAppSetting(entry);
+    if (entry.id === 'general') sources.device?.general.subscribeAvailability(() => {
+      applicationStore?.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } }));
+    });
+  }
 }
 
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,

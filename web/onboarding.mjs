@@ -13,7 +13,7 @@ import { createSettingsOperations } from './settings-operations.mjs';
  * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/desktop-onboarding.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ
  */
-export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView, ownsSettingBody = () => false }) {
+export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView }) {
   const operations = createSettingsOperations(request);
   const $ = id => document.getElementById(id);
   const welcome = $('onboardingDialog');
@@ -31,8 +31,7 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
   let shown = null;
   function page(active = 'setup') {
     if (locked || !pages.some(([name]) => name === active)) return false;
-    for (const [name, button, panel] of pages) {
-      if (!ownsSettingBody(name)) $(panel).hidden = name !== active;
+    for (const [name, button] of pages) {
       $(button).setAttribute('aria-pressed', String(name === active));
       // ページの名前は選んだメニューのボタンが持つ（本文の上に重複する見出しは置かない）
       if (name === active) $('settingsView').setAttribute('aria-labelledby', button);
@@ -194,14 +193,6 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
     if (gate && !leaving) setTimeout(() => { if (gate && !welcome.open && !isOpen() && !leaving) showGate(); }, 0);
   });
   $('onboardingGear').onclick = () => { welcome.close(); open('setup'); };
-  $('setupTab').onclick = () => page();
-  $('generalTab').onclick = () => page('general');
-  $('appearanceTab').onclick = () => page('appearance');
-  if (!ownsSettingBody('input')) $('inputTab').onclick = () => page('input');
-  $('autoCompactionTab').onclick = () => page('autoCompaction');
-  $('memoryTab').onclick = () => page('memory');
-  if (!ownsSettingBody('browser')) $('browserTab').onclick = () => page('browser');
-  $('computerTab').onclick = () => page('computer');
   $('backToChat').onclick = () => close();
   // Esc でも会話へ戻る。重なった dialog と、combo・メニューが既に受け取った Esc は横取りしない
   document.addEventListener('keydown', event => {
@@ -209,12 +200,6 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
     if (document.querySelector('dialog[open]')) return;
     close();
   });
-  if (!ownsSettingBody('setup')) $('refreshAgents').onclick = async () => {
-    $('refreshAgents').disabled = true; $('setupError').textContent = '';
-    try { await refreshAuth(); }
-    catch (e) { $('setupError').textContent = e.message; }
-    finally { $('refreshAgents').disabled = false; }
-  };
   $('completeSetup').onclick = async () => {
     $('completeSetup').disabled = true;
     try {
@@ -266,5 +251,5 @@ export function setupOnboarding({ cmd, request = cmd, refreshAuth, getAuth, kit,
   welcome.addEventListener('close', () => { browseBox.hidden = true; browseBox.replaceChildren(); cwdError.textContent = ''; });
 
   page();
-  return { open, close, isOpen, lock, refresh, paint, page, gated: () => gate, agents: agentsOf };
+  return { open, close, isOpen, lock, refresh, paint, gated: () => gate, agents: agentsOf };
 }

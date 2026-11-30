@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { inMobileShell } from '../../../remote-badge.mjs';
 import { paintInto, focusRemoteControl } from '../../../remote-parts.mjs';
+import { billingText, plansLink, managementLink, billingContracts, contractRows, offerRows } from '../../../plus-billing.mjs';
 import { resetDateText } from '../../../plus-key-row.mjs';
 import { renderInbox } from '../../../plus-inbox.mjs';
 import { renderSync } from '../../../plus-sync.mjs';
@@ -10,14 +11,15 @@ import type { createPlusSettings } from '../../../plus-settings-source.mjs';
 import type { Translate } from '../types';
 
 type Source = ReturnType<typeof createPlusSettings>;
+type Billing = Parameters<typeof billingContracts>[0];
 type Account = {
-  email?: string; provider?: string; status?: string; plan?: { name?: string };
+  email?: string; provider?: string; status?: string; plan?: { id?: string; name?: string }; billing?: Billing;
   usage?: { credits?: number; resetAt?: string }; limits?: { creditsPerMonth?: number };
 };
 type Status = {
   account?: Account; reachable?: boolean; signedIn?: boolean; needsUpdate?: boolean; state?: string; email?: string;
   login?: { phase?: string }; error?: { code?: string }; host?: { state?: string; notice?: string };
-  urls?: { account?: string; profile?: string };
+  urls?: { account?: string; profile?: string }; billingConfig?: { plan?: Parameters<typeof offerRows>[0] };
 };
 
 export type PlusSettingsOptions = { source: Source; openExternal: (url: string) => void };
@@ -70,12 +72,15 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
     <span className="rm-lbl rm-plain">{t(status.error?.code === 'relogin' ? 'settings.plus.relogin' : 'settings.plus.signedOut')}</span>
     <ExternalButton className="btn btn-primary" focusKey="login" onClick={() => source.send('plusLogin')}>{t('settings.plus.signIn')}</ExternalButton>
   </div></>;
-  if (account?.status === 'disabled') return <>{warning}{heading}<AccountRow account={account} t={t} />
-    <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{signOut}</div></>;
   const mobile = inMobileShell();
+  const billing = account?.billing ?? (account?.plan?.id === 'internal' ? { state: 'invited' } : null);
+  const billingActions = !mobile && <BillingActions status={status} billing={billing} source={source} t={t} />;
   const manageUrl = mobile ? status.urls?.profile : status.urls?.account;
-  return <>{warning}{heading}{(account || status.email) && <AccountRow account={account ?? { email: status.email }} t={t} />}
-    <Plan state={state} retry={source.retryPlan} t={t} />
+  const summary = <>{warning}{heading}{(account || status.email) && <AccountRow account={account ?? { email: status.email }} t={t} />}
+    {(account?.status !== 'disabled' || billing) && <Plan state={state} retry={source.retryPlan} t={t} billing={mobile ? null : billing} />}</>;
+  if (account?.status === 'disabled') return <>{summary}
+    <p className="rm-warn">{t('settings.plus.disabled')}</p><div className="rm-acts">{billingActions}{signOut}</div></>;
+  return <>{summary}
     {account?.status === 'plus' && <>
       {account.usage && account.limits && <>
         <p className="rm-weak">{t('settings.plus.usage', {
@@ -88,8 +93,7 @@ function AccountSettings({ source, t, openExternal, state }: PlusSettingsOptions
     </>}
     <HostState host={status.host} confirming={state.confirming} source={source} t={t} />
     <div className="rm-acts">
-      {account?.status === 'free' && status.urls?.account && !mobile && <ExternalButton className="btn btn-primary" focusKey="getPlus"
-        onClick={() => openExternal(new URL('/plus', status.urls!.account).href)}>{t('settings.plus.getPlus')}</ExternalButton>}
+      {billingActions}
       {manageUrl && <ExternalButton className="btn btn-quiet" focusKey="manage" onClick={() => openExternal(manageUrl)}>{t('settings.plus.manage')}</ExternalButton>}
       {signOut}
     </div>
@@ -102,7 +106,33 @@ function ExternalButton({ children, className, focusKey, onClick }: { children: 
   </Button>;
 }
 
-function Plan({ state, retry, t }: { state: ReturnType<Source['getSnapshot']>; retry: () => void; t: Translate }) {
+function BillingActions({ status, billing, source, t }: { status: Status; billing: Billing; source: Source; t: Translate }) {
+  const plans = plansLink(status);
+  const contracts = billingContracts(billing);
+  return <>
+    {plans && <ExternalButton className="btn btn-primary" focusKey="getPlus" onClick={() => source.openBilling(plans)}>{t('settings.plus.getPlus')}</ExternalButton>}
+    {billing?.state === 'pending' && <Button className="btn btn-quiet" data-fk="billingRefresh"
+      onClick={() => source.billingRefresh(true)}>{billingText('confirm')}</Button>}
+    {contracts.map(contract => {
+      const url = managementLink(status, contract);
+      if (!url) return null;
+      const failed = contract.state === 'past_due';
+      const label = failed
+        ? (contract.source === 'web' ? 'paymentWeb' : 'paymentStore')
+        : (contracts.length > 1 && contract.source !== 'web' ? 'manageStore' : 'manage');
+      return <ExternalButton key={contract.source} className={failed ? 'btn btn-primary' : 'btn btn-quiet'}
+        focusKey={`billingManage:${contract.source}`} onClick={() => source.openBilling(url)}>
+        {billingText(label, { store: billingText(contract.source ?? '') })}
+      </ExternalButton>;
+    })}
+  </>;
+}
+
+function BillingRows({ rows }: { rows: [string, string][] }) {
+  return rows.map(([label, value]) => <div key={label} style={{ display: 'contents' }}><dt>{label}</dt><dd>{value}</dd></div>);
+}
+
+function Plan({ state, retry, t, billing }: { state: ReturnType<Source['getSnapshot']>; retry: () => void; t: Translate; billing: Billing }) {
   const status: Status = state.status ?? {};
   const account = status.account;
   let value;
@@ -114,7 +144,14 @@ function Plan({ state, retry, t }: { state: ReturnType<Source['getSnapshot']>; r
     <Button className="btn btn-quiet" data-fk="planRetry" onClick={retry}>{t('settings.plus.retry')}</Button>
   </span>;
   else value = <span className="rm-skel" role="img" aria-label={t('settings.plus.loading')} />;
-  return <dl className="rm-kv">{value && <><dt>{t('settings.plus.plan')}</dt><dd>{value}</dd></>}</dl>;
+  const contracts = billingContracts(billing);
+  const rows = billing ? contractRows(billing) : [];
+  if (billing?.state === 'none') rows.push(...offerRows(status.billingConfig?.plan));
+  return <>
+    <dl className="rm-kv">{value && <><dt>{t('settings.plus.plan')}</dt><dd>{value}</dd></>}<BillingRows rows={rows} /></dl>
+    {contracts.length > 1 && contracts.map(contract => <dl key={contract.source} className="rm-kv"><BillingRows rows={contractRows(contract)} /></dl>)}
+    {billing?.state === 'pending' && <p className="rm-weak">{billingText('confirmHint')}</p>}
+  </>;
 }
 
 function HostState({ host, confirming, source, t }: { host: Status['host']; confirming: boolean; source: Source; t: Translate }) {

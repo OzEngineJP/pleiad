@@ -64,7 +64,7 @@ export function setupAgentAccounts({ cmd, request = cmd, openSettings, requests,
   <p class="mp-state" id="aaFormState" role="status"></p></form>
   <p class="mp-state" id="aaState" role="status"></p>`;
   applyDom(panel);
-  document.getElementById('agentControls').append(panel);
+  document.getElementById('agentControls')?.append(panel);
 
   const lists = requests ?? createAccountRequestCache({ read: async id => (await accountCmd('list', { backend: id })).accounts ?? [] });
   const cache = lists.cache;

@@ -1,7 +1,11 @@
 import { t } from './i18n.mjs';
+import { billingText } from './plus-billing.mjs';
+import { desktopHost, openExternalLink } from './link-open.mjs';
 
 /** Plus account, sync and inbox state shared by the settings page and app-level approval. */
-export function createPlusSettings({ request, getPrefs = () => ({}) }) {
+export function createPlusSettings({ request, getPrefs = () => ({}),
+  refreshBilling = reconcile => request('plusBillingRefresh', { reconcile }),
+}) {
   const listeners = new Set();
   let snapshot, focusRequest;
   let status = null;
@@ -306,6 +310,33 @@ export function createPlusSettings({ request, getPrefs = () => ({}) }) {
     }
   }
 
+  let billingBrowserOpen = false;
+  function openBilling(url) {
+    billingBrowserOpen = openExternalLink(url) && desktopHost();
+  }
+
+  async function billingRefresh(reconcile) {
+    if (busy) return;
+    busy = true;
+    message = '';
+    const previous = status;
+    try {
+      const next = await refreshBilling(reconcile);
+      if (status === previous) status = next;
+    } catch {
+      message = billingText('failed');
+    } finally {
+      busy = false;
+      paint();
+    }
+  }
+
+  globalThis.window?.addEventListener?.('focus', () => {
+    if (!billingBrowserOpen || busy) return;
+    billingBrowserOpen = false;
+    void billingRefresh(false);
+  });
+
   async function refresh() {
     try { status = await request('plusStatus', { refresh: true }); }
     catch (e) { message = e.message; }
@@ -349,6 +380,8 @@ export function createPlusSettings({ request, getPrefs = () => ({}) }) {
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     refresh, event, reconnected, send, askRebind, cancelRebind, retryPlan, hostReregister, dismissAutoNotice,
     openInbox, closeInbox, decideApproval, publishApproval: paint,
+    openBilling, billingRefresh,
+    get status() { return status; },
     openMain() { inbox = null; recoveryNote = ''; paint(); },
   };
 }

@@ -222,10 +222,10 @@ export function renderPlus(status, { send = () => {}, openExternal = () => {}, a
   return out;
 }
 
-export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}) }) {
+export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => ({}), refreshBilling }) {
   const root = document.getElementById('plusPanel');
   const tab = document.getElementById('plusTab');
-  const source = createPlusSettings({ request, getPrefs });
+  const source = createPlusSettings({ request, getPrefs, refreshBilling });
   mountPlusApproval(source);
   let lastFocus;
   function paint() {
@@ -235,7 +235,8 @@ export function setupPlusSettings({ cmd, request = cmd, page, getPrefs = () => (
     if (inbox) paintInto(root, JSON.stringify(['inbox', inbox]), () => renderInbox(inbox));
     else paintInto(root, JSON.stringify([status, confirming, retrying, message, autoNotice, sync]), () => {
       const nodes = renderPlus(status, { send: source.send, openExternal: openExternalLink, askRebind: source.askRebind,
-        cancelRebind: source.cancelRebind, confirming, syncView: sync, retrying, onRetry: source.retryPlan, reregister: source.hostReregister });
+        cancelRebind: source.cancelRebind, confirming, syncView: sync, retrying, onRetry: source.retryPlan, reregister: source.hostReregister,
+        openBilling: source.openBilling, onBillingRefresh: () => source.billingRefresh(true) });
       if (autoNotice) nodes.unshift(autoNoticeRow());
       if (message) nodes.push(errorLine(message));
       return nodes;

@@ -15,7 +15,7 @@ const nativeArea = area => area === 'chats' || area === 'channels';
 const emptyRoute = area => ({ area, path: [] });
 const addressForTab = id => byId(id === 'chats' ? 'faceChats' : 'faceChannels');
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, openPlus, plusBrowser }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, plusBrowser }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
@@ -46,6 +46,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const entry = frame().settings.find(item => item.id === id);
     if (plusSettings.has(id)) return frame().plus.connected && (id !== 'operator' || frame().plus.operator);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
+    if (entry?.loadBody) return entry.visible !== false && (id !== 'plus' || frame().plus.available);
     return row ? !byId(row[1]).hidden : Boolean(entry);
   };
 
@@ -69,7 +70,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     body.classList.toggle('app-area-open', custom);
     body.classList.toggle('frame-custom-area', custom && !nativeArea(route.area));
     body.classList.toggle('frame-list-replaced', Boolean(extension?.List || nativeLists?.[route.area]));
-    body.classList.toggle('frame-settings-replaced', settingsOpen && Boolean(settings.find(entry => entry.id === route.path[0])?.Body));
+    const setting = settings.find(entry => entry.id === route.path[0]);
+    body.classList.toggle('frame-settings-replaced', settingsOpen && Boolean(setting?.Body || setting?.loadBody));
     for (const node of covered) {
       const isChannels = node.id === 'channelsView';
       node.inert = custom || settingsOpen || (nativeTab() === 'channels') !== isChannels;
@@ -106,19 +108,20 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (current.area !== area || current.path[0] !== id) commit({ area, path: [id] });
   }
 
+  const ownsSettingBody = id => frame().settings.some(entry => entry.id === id && entry.loadBody);
+
   function showSettings(route) {
     const settings = getSettings();
     const id = route.path[0] ?? (route.area === 'account' ? (plusBrowser && frame().plus.connected ? 'profile' : 'local-account') : 'setup');
     if (!visibleSettings(id)) return false;
     const row = settingsPages.find(([key]) => key === id);
     if (!settingsArea(frame().route.area) && !(plusBrowser && nativeArea(frame().route.area))) settingsParent = frame().route;
-    const wasOpen = settings.isOpen();
+    const lazyBody = ownsSettingBody(id);
     changing = true;
     try {
       if (!settings.open(row ? id : 'setup')) return false;
       if (!row) byId('settingsView').setAttribute('aria-labelledby', `frame-setting-${id}`);
-      if (id === 'plus' && !wasOpen) openPlus();
-      if (restoring && row && !frameSettings.includes(id)) byId(row[1]).click();
+      if (restoring && row && !lazyBody && !frameSettings.includes(id)) byId(row[1]).click();
     } finally {
       changing = false;
     }
@@ -202,7 +205,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   update({ narrow: narrow.matches, listOpen: listOpen() });
   mountAppFrame(byId('appFrameMount'), store, {
-    outlets, translate: t, subscribeLanguage: onLanguageChange, legacyNativeTabs: true, onListChange: setSidebar,
+    outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: route => { void navigate(route).catch(console.error); },
     onExternal(url) {
       if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
@@ -275,7 +278,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   });
 
   return {
-    settingsChanged, noteNative, listOpen, navigate,
+    settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
     async openPlusBrowserSettings(section) {
       const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
       const url = await plusSettingsDestination(plusBrowser, section, {

@@ -176,8 +176,8 @@ function ProfilePicker({ value, label, options, onCommit }: {
   return <span style={{ display: 'contents' }} ref={mount} />;
 }
 
-export function BrowserSettings({ available, source, getAgentLabel, focusConfirmation, t }: BrowserSettingsOptions & {
-  focusConfirmation: boolean; t: Translate;
+export function BrowserSettings({ available, source, getAgentLabel, focusConfirmation, focusProfile, t }: BrowserSettingsOptions & {
+  focusConfirmation: boolean; focusProfile?: boolean; t: Translate;
 }) {
   const { prefs, chromeCapability, chromeWaiting, hostRevision } = useSyncExternalStore(source.subscribe, source.getSnapshot);
   const [blocked, setBlocked] = useState(blockedPreviewOrigins);
@@ -185,6 +185,7 @@ export function BrowserSettings({ available, source, getAgentLabel, focusConfirm
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [error, setError] = useState('');
   const allowedRef = useRef<HTMLHeadingElement>(null);
+  const profilesRef = useRef<HTMLHeadingElement>(null);
   const showAllowed = prefs.confirmExternalLoads || (available && prefs.confirmAgentSites);
   const k = 'settings.browser.confirm.';
   const pk = 'settings.browser.profiles.';
@@ -197,6 +198,12 @@ export function BrowserSettings({ available, source, getAgentLabel, focusConfirm
     allowedRef.current?.focus({ preventScroll: true });
     allowedRef.current?.scrollIntoView?.({ block: 'start' });
   }, [focusConfirmation, showAllowed]);
+  const showProfiles = available && chromeCapability === 'available' && profiles.length > 0;
+  useEffect(() => {
+    if (!focusProfile || !showProfiles) return;
+    profilesRef.current?.focus({ preventScroll: true });
+    profilesRef.current?.scrollIntoView?.({ block: 'start' });
+  }, [focusProfile, showProfiles]);
   useEffect(() => {
     if (!available || chromeCapability == null || chromeCapability === false) return;
     let mounted = true;
@@ -270,8 +277,8 @@ export function BrowserSettings({ available, source, getAgentLabel, focusConfirm
     </section>
     {available && chromeCapability && chrome && <ChromeConnection chrome={chrome} waiting={chromeWaiting}
       autoAllow={prefs.chromeAutoAllow !== false} save={value => save('chromeAutoAllow', value)} command={source.command} t={t} />}
-    {available && chromeCapability === 'available' && profiles.length > 0 && <section className="browser-confirm-settings browser-profile-setting">
-      <h3>{t(pk + 'title')}</h3><p className="browser-setting-note">{t(pk + 'description')}</p>
+    {showProfiles && <section className="browser-confirm-settings browser-profile-setting">
+      <h3 ref={profilesRef} tabIndex={-1}>{t(pk + 'title')}</h3><p className="browser-setting-note">{t(pk + 'description')}</p>
       <div className="browser-setting"><span>{t(pk + 'newDefault')}</span>
         <ProfilePicker label={t(pk + 'newDefault')} value={profiles.some(p => profileKey(p) === wanted) ? wanted : ''}
           options={[{ value: '', label: t(pk + 'lastUsed') }, ...profiles.map(p => ({ value: profileKey(p), label: nameOf(p) }))]}

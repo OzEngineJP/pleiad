@@ -5,10 +5,8 @@ import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegat
 import { isComposingKey, shortcutLabel } from "./keyboard.mjs";
 import { createCompletionNotifications, createNotificationNavigation } from './notifications.mjs';
 import { isManagedContext, setupBrowserEntry } from './header-entries.mjs';
-import { setupBrowserSettings } from './browser-settings.mjs';
-import { setupComputerSettings } from './computer-settings.mjs';
 import { download, notify, copyPathText } from './file-actions.mjs';
-import { browserEmbedded, createHostSocket, installHostDownloads } from './remote/browser-view.mjs';
+import { browserEmbedded, createHostSocket, installHostDownloads, unavailableVoice } from './remote/browser-view.mjs';
 import { paintUserBody, showAttachmentList, userTools, attachmentImageSrc } from './user-message.mjs';
 import { createHistoryActions } from './history-actions.mjs';
 import { watchHostOnlyLinks } from './host-only-links.mjs';
@@ -26,10 +24,7 @@ import { mountFold, revealFold } from './fold.mjs';
 import { captureViewState, restoreViewState } from './view-state.mjs';
 import { followMode, followsEvent, createDetailGate, gapFor, shouldHold, typingIn, selectingIn, markFocus, restoreFocus, FOLLOW_MIN_MS, SUBAGENT_MIN_MS, FOLLOW_INSURANCE_MS } from './detail-follow.mjs';
 setupCodeCopy();
-import { setupUpdates } from './updates.mjs';
-import { setupCliSetup } from './cli-setup.mjs';
 import { setupRemoteBadge, remoteInfo } from './remote-badge.mjs';
-import { setupUsage } from './usage.mjs';
 import { setupHeaderUsage, weekUsage } from './header-usage.mjs';
 import { contextMetrics, conversationMenuItems, menuMeter, createConversationSheet } from './conversation-usage.mjs';
 import { setupOnboarding } from "./onboarding.mjs";
@@ -38,17 +33,15 @@ import { paintSendFailure, fixable } from "./send-fail.mjs";
 import { usableReport, listKind } from "./agent-usable.mjs";
 import { setupNoAgent } from "./no-agent.mjs";
 import { createRecheck } from "./agent-recheck.mjs";
-import { setupMemorySettings } from "./memory-settings.mjs";
 import { createBotEnablement } from "./bot-enablement.mjs";
 import { setupClaudeAccounts } from './claude-accounts.mjs';
 import { setupAgentAccounts, composerAccount } from './agent-accounts.mjs';
 import { setupCompatEndpoints } from './compat-endpoints.mjs';
-import { setupRemote } from './remote.mjs';
-import { setupPlusSettings } from './plus-settings.mjs';
+import { createRemoteSettings } from './remote-settings-source.mjs';
+import { createPlusSettings } from './plus-settings-source.mjs';
+import { mountPlusApproval } from './plus-approval.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
-import { setupResidentSettings } from './resident-settings.mjs';
-import { setupNotifySettings } from './notify-settings.mjs';
-import { setupInputSettings, inputPrefs } from './input-settings.mjs';
+import { inputPrefs } from './input-settings.mjs';
 import { createRecall } from './composer/recall.mjs';
 import { createSuggestion } from './composer/suggestion.mjs';
 import { setupMobileNotify } from './mobile-notify.mjs';
@@ -100,7 +93,6 @@ import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from 
 import { behindOfTasks, liveTasksOf } from './work-status.mjs';
 
 import { isAutoRouting, routingLine, routingDetail, pinnedDetail, retryOptions, retryCandidates, splitCandidate, fallbackName, parseRoutingFailure, routingFailureView, kindText, difficultyText } from './delegation-routing-view.mjs';
-import { setupDelegationSettings } from './delegation-settings.mjs';
 
 import { paintSidebar } from './sidebar-rows.mjs';
 import { createSide, backendLogo } from "./side.mjs";
@@ -110,8 +102,6 @@ import { setupChannels } from "./channels/index.mjs";
 import { setupVoice } from "./voice/index.mjs";
 import { createVoiceDelivery } from "./voice/delivery.mjs";
 import { createChatVoiceSender } from "./voice/chat-send.mjs";
-import { setupVoiceSettings } from "./voice/settings.mjs";
-import { setupApiKeysSettings } from "./api-keys-settings.mjs";
 
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
@@ -121,14 +111,16 @@ import { createHostStartupOperations, createPlusBrowserTransport, createTranspor
 import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore, createSaveOperation, createSessionSettings, nextSettingsFields } from './generated/store.mjs';
 import { mountChannelHistory, mountHistoryView, startConversationPresentation } from './conversation-presentation.mjs';
-import { registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
+import { createAutoCompactionSettings, createBrowserSettings, createDelegationPageOperations, createDeviceSettings,
+  createInputSettings, createMemoryPageOperations, createNotificationSettings, createSettingsConnection, createUpdateSettings,
+  registerDesktopSettings, registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
 import { setupFrame } from './frame-bridge.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
 import { settledLine as handoffSettledLine } from "./browser-handoff-card.mjs";
 import { chromeSettledLine } from "./chrome-wait-card.mjs";
-import { t, fmt, lang as uiLang, applyDom, languageName, rememberLang } from "./i18n.mjs";
+import { t, fmt, lang as uiLang, applyDom, rememberLang } from "./i18n.mjs";
 import { savedEvent, savedTitle } from "./saved-text.mjs";
 import { buildItems, attachmentMessageIndex, attachmentLine, ATTACHMENT_LINE, normalizeAttachmentPath } from "./timeline.mjs";
 import { sysFold, teammateNode, shellFailed } from "./system-messages.mjs";
@@ -138,7 +130,6 @@ import { createReadCompletions, createDisplayedCompletions } from "./unread.mjs"
 import { isInterrupted, interruptReadPoint, interruptLineText, reasonOf, stopMark, pausedCount, resumeLabel,
   createResumeController, createResumeStrip, limitLineNote, versionReload } from './interrupt.mjs';
 import { workStop } from './work-stop.mjs';
-import { setupContext } from './context.mjs';
 import { budgetOf } from './instruction-amount.mjs';
 import { renderOutbox } from './outbox.mjs';
 import { injectTaskInstructions, waitsForNextTurn } from './task-instructions.mjs';
@@ -154,7 +145,7 @@ import { createConversationNav } from './conversation-nav-view.mjs';
 import { createConversationRail } from './conversation-rail.mjs';
 import { createConversationToc } from './conversation-toc.mjs';
 import { createSessionTodo } from './session-todo.mjs';
-import { openExternalLink } from './link-open.mjs';
+import { desktopHost, openExternalLink } from './link-open.mjs';
 import { createThreadNav } from './thread-nav.mjs';
 
 import { busyPlan, paintWorktreeLine, setWorktreeLineMode, askText, shortPath } from './worktree-ui.mjs';
@@ -522,7 +513,7 @@ const conversationSupport = createConversationSupportOperations(requestHost);
 const uiStore = createUiStore();
 const plusStartup = document.querySelector('meta[name="pleiad-plus-startup"]');
 const plusBrowser = plusStartup ? createPlusBrowserTransport(plusStartup.content, location) : null;
-const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding, openPlus: () => plusSettings.openMain(),
+const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding,
   plusBrowser, getNativeNavigation: () => nativeNavigation });
 registerWorkspacePages(uiStore, t, plusBrowser ? async () => {
   const { createPlusWorkspaceReader } = await import('./generated/workspace.mjs');
@@ -1055,95 +1046,8 @@ function acceptRebuild(event) {
   }
   paintContextStrip();
 }
-function paintAutoCompactionSettings() {
-  const settings = state.prefs.autoCompaction ?? { enabled: true, minTokens: 150_000, delegatedHeadroom: 100_000 };
-  $('autoCompactionEnabled').setAttribute('aria-checked', String(settings.enabled));
-  $('autoCompactionMin').value = String(settings.minTokens / 1000);
-  $('autoCompactionDelegated').value = String((settings.delegatedHeadroom ?? 100_000) / 1000);
-  paintAutoCompactionAgents(settings);
-  paintAutoCompactionOff();
-}
-/**
- * 「会話の区切りで、要約せず記録から組み立て直す」（ADR 0287。すべての会話に効く設定で、記憶とは関係ない）は自動圧縮のページの先頭にある。
- * 入っている間は、放置後の圧縮の面（全体の入切・最小サイズ・エージェントごとの行・決まり）を止まった見た目にして触れなくする
- * （理由は、すぐ上のスイッチの説明に書いてある）。委譲の子の自動圧縮の設定は別の仕組みなので触れるまま
- */
-function paintAutoCompactionOff() {
-  const off = state.prefs.contextRebuild === true;
-  $('contextRebuildEnabled').setAttribute('aria-checked', String(off));
-  $('autoCompactionEnabled').disabled = off;
-  if (off) $('autoCompactionEnabled').setAttribute('aria-describedby', 'contextRebuildNote');
-  else $('autoCompactionEnabled').removeAttribute('aria-describedby');
-  $('autoCompactionEnabled').closest('.rm-switch').classList.toggle('off-part', off);
-  for (const part of $('autoCompactionPanel').querySelectorAll('.auto-compaction-minimum')) {
-    // 委譲の子の枠（delegatedHeadroom）は組み立て直しと関係ないので止めない
-    if (part.contains($('autoCompactionDelegated'))) continue;
-    part.classList.toggle('off-part', off);
-    for (const input of part.querySelectorAll('input')) input.disabled = off;
-  }
-  const agents = $('autoCompactionAgents').closest('.mp-panel');
-  agents.classList.toggle('off-part', off);
-  for (const input of agents.querySelectorAll('input,button')) input.disabled = off;
-  $('autoCompactionRules').classList.toggle('off-part', off);
-}
-// 設定 › bot のページ（毎晩の整理。web/memory-settings.mjs。ページの内部名は memory）
-let memorySettings = null;
-
-/** 設定 › bot を開く（bot の記憶欄の導線から）。状態は開くたびに読み直す */
 function openMemorySettings() {
-  onboarding.open('memory');
-  memorySettings?.refresh();
-}
-/**
- * エージェントごとの行。会話を離れた後の自動の圧縮の行を持つエージェント（記述の idleCompaction が自分の id）は入切と待ち時間、
- * 自分で圧縮するエージェント（compact を持たない）は 1 行の注記。並びはエージェントの一覧の順。入力中に作り直さないよう、顔ぶれが変わったときだけ作る
- */
-function paintAutoCompactionAgents(settings) {
-  const box = $('autoCompactionAgents');
-  const own = state.backends.filter((b) => b.idleCompaction === b.id && settings[b.id]);
-  const managed = state.backends.filter((b) => !b.capabilities?.compact);
-  const key = JSON.stringify([document.documentElement.lang, own.map((b) => b.id), managed.map((b) => b.id)]);
-  if (box.dataset.key !== key) {
-    box.dataset.key = key;
-    box.replaceChildren(...own.map((b) => {
-      const row = el('div', 'auto-compaction-row');
-      row.dataset.agent = b.id;
-      const sw = el('button', 'cx-sw');
-      sw.type = 'button';
-      sw.setAttribute('role', 'switch');
-      sw.setAttribute('aria-label', t('compaction.agentEnabled', { agent: b.label }));
-      const delay = el('label', 'rt-number-row');
-      const input = el('input');
-      Object.assign(input, { type: 'number', min: '1', max: '10080' });
-      input.setAttribute('aria-label', t('compaction.agentDelay', { agent: b.label }));
-      delay.append(input, ' ', el('span', 'rt-unit', t('compaction.minutes')));
-      row.append(el('span', null, b.label), sw, delay);
-      return row;
-    }), ...managed.map((b) => el('div', 'auto-compaction-managed', t('compaction.agentAutoManaged', { agent: b.label }))));
-  }
-  for (const row of box.querySelectorAll('.auto-compaction-row')) {
-    const value = settings[row.dataset.agent];
-    row.querySelector('.cx-sw').setAttribute('aria-checked', String(Boolean(value?.enabled)));
-    row.querySelector('input').value = String(value?.delayMinutes ?? '');
-  }
-}
-async function saveAutoCompactionSettings() {
-  // 今の設定を土台にする（無効にしていて行を出していないエージェントの行を、既定に戻さない）
-  const settings = { ...(state.prefs.autoCompaction ?? {}), enabled: $('autoCompactionEnabled').getAttribute('aria-checked') === 'true',
-    minTokens: Number($('autoCompactionMin').value) * 1000,
-    delegatedHeadroom: Number($('autoCompactionDelegated').value) * 1000 };
-  for (const row of $('autoCompactionAgents').querySelectorAll('.auto-compaction-row')) {
-    settings[row.dataset.agent] = { enabled: row.querySelector('.cx-sw').getAttribute('aria-checked') === 'true', delayMinutes: Number(row.querySelector('input').value) };
-  }
-  try {
-    const saved = await settingsOperations.setAutoCompaction(settings);
-    state.prefs.autoCompaction = saved;
-    $('autoCompactionError').textContent = '';
-    paintAutoCompactionSettings();
-  } catch (error) {
-    $('autoCompactionError').textContent = t('compaction.saveFailed', { error: error.message });
-    paintAutoCompactionSettings();
-  }
+  return settingsConnection.openSettings('memory');
 }
 
 // ---------------------------------------------------------------- 表示の下請け
@@ -2775,7 +2679,8 @@ function paintWaitingCards(ev) {
   if (state.current && !state.loadingSession && !sessionLoads.isPending(state.displayLoad)) paintPendingPerms(state.current);
   channelsUi.onEvent(ev);
   browserEntry?.paint();
-  browserSettings.chromeRepaint();
+  browserSettings.receiveWaiting([...state.waitingCards.values()].filter(p => p.browserHandoff && !p.remote)
+    .map(p => state.sessions.find(s => s.id === p.sessionId)?.title || t('session.untitled')));
   paintComputerWait();
   if (syncWaitingStatus()) renderSessions();
   syncStopAndResume();
@@ -3074,7 +2979,6 @@ function hasFailedOutbox() {
 function syncOutboxRows(messages) { mainView.syncOutboxRows(messages); }
 
 function onEvent(ev, replay = false) {
-  if (ev.type === 'botEnablementChanged') { memorySettings?.refresh(); return; }
   if (['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads', 'page:changed', 'page:moved',
     'chromeControl', 'chromeTap', 'chromeWindow', 'chromeProfile'].includes(ev.type)) { panels.onEvent(ev); return; }
   // bot・Channels・ルーティンの画面（web/channels/）。この画面の出来事ならここで終わる。ほかの出来事（permission など）も部品へ渡る
@@ -3091,7 +2995,7 @@ function onEvent(ev, replay = false) {
     if (ev.outcome !== 'error' && !ev.bot) void mobileNotify.completed(replay);
     return;
   }
-  if (ev.type === 'notifyStatus') { notifySettings.event(ev); return; }
+  if (ev.type === 'notifyStatus') return;
   if (ev.type === 'outbox') {
     outboxes.set(ev.sessionId, ev.messages);
     for (const m of ev.messages) settleReceipt(m.id);   // サーバーの送信待ちに載ったら、以後の姿はサーバーが決める
@@ -3127,8 +3031,8 @@ function onEvent(ev, replay = false) {
   if (!replay && sessionLoads.capture(ev, state.current)) return;
   // 作業のダイアログが子の会話の実例で開いているなら、その会話の出来事は実例が描く（主が同じ会話を開いているときは主が描く）
   if (!replay && modalChild && routeModalChild(ev)) return;
-  if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; if (connPrefsSig() !== connPrefsSeen) { connPrefsSeen = connPrefsSig(); repaintConn(); } applyLocale(ev.locale); paintAutoCompactionSettings(); memorySettings?.refresh(); browserSettings.paint(); computerSettings.paint(); panels.refreshPreviewConfirmation(); panels.refreshContext(); inputSettings.paint(); chatSuggestion.refresh(); return; }
-  if (ev.type === 'autoCompactionSettings') { state.prefs.autoCompaction = ev.settings; paintAutoCompactionSettings(); document.dispatchEvent(new Event('ply-context-usage')); return; }
+  if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; if (connPrefsSig() !== connPrefsSeen) { connPrefsSeen = connPrefsSig(); repaintConn(); } applyLocale(ev.locale); panels.refreshPreviewConfirmation(); panels.refreshContext(); chatSuggestion.refresh(); return; }
+  if (ev.type === 'autoCompactionSettings') { state.prefs = { ...state.prefs, autoCompaction: ev.settings }; document.dispatchEvent(new Event('ply-context-usage')); return; }
   if (ev.type === 'schedules') {
     state.schedules = ev.entries ?? [];
     paintOutbox(); renderSessions();
@@ -3136,12 +3040,12 @@ function onEvent(ev, replay = false) {
     return;
   }
   // どの口（画面・AI・CLI）から設定を変えても届く。prefs などの既存の配信が無い設定（コンテキストの既定）は、開いている設定の画面がここで取り直す
-  if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('ply:settings-changed', { detail: ev })); voiceSettings.event(ev); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return; }
+  if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('ply:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return; }
   // 通話に使うキーの選び直し・差し替え・削除（設定 › 通話。core/voice/host.mjs）
-  if (ev.type === 'voiceChanged') { voiceSettings.event(ev); voiceUi.refresh({ changed: true }); return; }
+  if (ev.type === 'voiceChanged') { voiceUi.refresh({ changed: true }); return; }
   // API キーの登録・差し替え・削除・割り当て・確認の結果（設定 › API キー。core/api-keys.mjs）。キーを選ぶ 3 つの画面も取り直す
-  if (ev.type === 'apiKeysChanged') { apiKeysSettings.event(ev); voiceSettings.event(ev); delegationSettings.event(ev); computerSettings.event(ev); plusSettings.event(ev); compatEndpoints.keysChanged(); return; }
-  if (ev.type === 'secretsChanged') { apiKeysSettings.event(ev); return; }
+  if (ev.type === 'apiKeysChanged') { plusSettings.event(ev); compatEndpoints.keysChanged(); return; }
+  if (ev.type === 'secretsChanged') return;
   // 設定の変更の承認が決着した（どの端末で答えても・取り下げても）。開いているカードを 1 行に畳む（ADR 0088）
   if (ev.type === 'settingApproval') { settleSettingCards(ev); return; }
   if (ev.type === 'compactionSchedule') {
@@ -3164,7 +3068,7 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'remoteStatus' || ev.type === 'remotePairing') {
     // 端末の追加の承認待ちは、ホストの画面だけが OS の通知でも知らせる（端末の画面では許可できない）
     if (ev.type === 'remotePairing' && ev.phase === 'request' && state.osActions === true) completionNotifications.deviceWaiting(ev.request);
-    remoteSettings.event(ev); residentSettings.event(ev); return;
+    remoteSettings.event(ev); return;
   }
   // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
   if (ev.type === 'plusStatus') {
@@ -3185,7 +3089,6 @@ function onEvent(ev, replay = false) {
     return;
   }
   // 委譲の振り分けの設定・キー・使用量が変わった。設定 › 委譲を開いていれば取り直す
-  if (ev.type === 'delegationRoutingChanged') { delegationSettings.event(ev); return; }
   // 使用枠の正本に新しい値が届いた・無効化した（backend が無ければ全部）。購読している面へ結果を配る
   if (ev.type === 'usageChanged') { ev.backend ? usageSource.changed(ev.backend).catch(() => {}) : usageSource.reload(); return; }
   // 依頼元が委譲の子の設定を替えた（ADR 0134）。持っている行なら読み直す（終わったタスクは running に載らないため）
@@ -3199,7 +3102,7 @@ function onEvent(ev, replay = false) {
   // コンピューターの操作の状態（別の会話が操作中で待っている）。全部の会話の分が届くので、開いている会話の分だけ行に出す
   if (ev.type === 'computer.state') { onComputerState(ev); return; }
   // エージェントのブラウザー（PC の Chrome）への接続の状態。ホストの画面だけに届く（設定 › ブラウザー）
-  if (ev.type === 'chromeBrowser') { chromeLink = ev.state ?? null; browserSettings.chromeEvent(ev); return; }
+  if (ev.type === 'chromeBrowser') { chromeLink = ev.state ?? null; return; }
   // 次のメッセージの候補（どの会話のものも覚える。開いている会話なら出す）。発言が入った会話の候補は捨てる
   if (ev.type === 'promptSuggestion' && ev.sessionId) {
     suggestions.set(ev.sessionId, ev.text);
@@ -3296,7 +3199,6 @@ function onEvent(ev, replay = false) {
     case 'claudeAccountsChanged':
       claudeAccounts.invalidate();
       forgetVocab(claudeAccounts.agent);
-      delegationSettings.event({ change: 'accounts' });
       window.dispatchEvent(new CustomEvent('ply:claude-accounts-changed'));
       connAsked.clear(); renderAuth();
       try { channelsUi.connChanged(); } catch {}
@@ -3304,7 +3206,6 @@ function onEvent(ev, replay = false) {
     case 'agentAccountsChanged':
       agentAccounts.invalidate(ev.backend);
       forgetVocab(ev.backend);
-      delegationSettings.event({ change: 'accounts' });
       connAsked.clear(); renderAuth();
       try { channelsUi.connChanged(); } catch {}
       break;
@@ -3317,7 +3218,6 @@ function onEvent(ev, replay = false) {
       connAsked.clear(); renderAuth();
       try { channelsUi.connChanged(); } catch {}
       // 設定 › 委譲の互換の接続先の候補（名前・「使えない（確認に失敗）」。ADR 0361）を取り直す
-      try { delegationSettings.event({ type: 'delegationRoutingChanged', change: 'endpoints' }); } catch {}
       break;
     case "nextSettings":
       return receiveNextSettings(ev);
@@ -3555,7 +3455,7 @@ async function loadBackends(early = null) {
   state.backends = Array.isArray(list) ? list : [];
   renameHandoffCards();
   // ロゴと短い名前（エージェントの記述）。脇の行・入口のチップ・入力欄の区切りがここから引く
-  if (setAgentBrands(state.backends)) context.refreshBrands();
+  if (setAgentBrands(state.backends)) for (const listener of contextBrands) listener();
   // mark 型のロゴを文書内シンボルとして先に読み始める（開く前に届いていればちかちかしない）
   preloadBrandMarks(state.backends);
   for (const b of state.backends) { applyToolHints(b.toolHints); applySubagentTools(b.subagentTools); }
@@ -3564,9 +3464,9 @@ async function loadBackends(early = null) {
   state.shownBackend ??= state.backendId;
   controls.paint();
   // 次の発言の候補の行も、届いたエージェントの能力で出し分ける
-  inputSettings.paint();
+  inputSettings.receiveBackends(state.backends);
   // 自動の圧縮の行はエージェントの一覧から作る
-  if (state.prefs.autoCompaction) paintAutoCompactionSettings();
+  autoCompactionSettings.receiveBackends(state.backends);
   // 認証の状態はエージェントを引いたときに 1 回だけ。以降はログイン / ログアウトの後に取り直す
   refreshAuth().catch(() => {});
   return state.backends;
@@ -3673,9 +3573,15 @@ const connIsDefault = (bid, kind, id = '') => { const d = connDefaultOf(bid); re
  * （サーバーの compatEndpointDefault が 1 回で両方を書く）
  */
 async function setConnDefault(bid, target) {
-  $("setupError").textContent = "";
+  const errorLine = $('setupError');
+  if (errorLine) errorLine.textContent = '';
   try { await settingsOperations.defaultEndpoint(bid, target); }
-  catch (e) { $("setupError").textContent = t('conn.defaultFailed', { error: e.message }); return; }
+  catch (error) {
+    const text = t('conn.defaultFailed', { error: error.message });
+    if (errorLine?.isConnected) errorLine.textContent = text;
+    else notify(text);
+    return;
+  }
   if (target.account !== undefined) {
     // prefs の便りを待たずに印を移す（便りが来れば同じ値で上書きされる）
     const prefs = state.prefs ?? {};
@@ -3954,17 +3860,20 @@ function connPanel(b, st, { accounts, endpoints }) {
 function connAddEnd() {
   const id = openConnAgent;
   renderAuth();
-  if (id) $("authSec").querySelector(`[data-agent="${id}"] [data-add]`)?.focus({ preventScroll: true });
+  if (id) $("authSec")?.querySelector(`[data-agent="${id}"] [data-add]`)?.focus({ preventScroll: true });
 }
 
 /** 設定のそのエージェントの「接続先」の一覧を開く（入力欄の「接続先を管理…」・API キーのページなど） */
 function openAgentConns(bid) {
-  const b = state.backends.find((x) => x.id === bid);
   if ($('onboardingDialog').open) $('onboardingDialog').close();
-  onboarding.open();
+  return settingsConnection.openSettings('setup', bid ? [bid] : []);
+}
+
+function revealAgentConns(bid, cards) {
+  const b = state.backends.find(agent => agent.id === bid);
   if (!b) return;
   if (openConnAgent !== bid) toggleAgentConn(b);
-  $("authSec").querySelector(`[data-agent="${bid}"]`)?.scrollIntoView({ block: 'nearest' });
+  cards.querySelector(`[data-agent="${CSS.escape(bid)}"]`)?.scrollIntoView({ block: 'nearest' });
 }
 /** そのエージェントの一覧の面（アカウント・互換）のうち、まだ開いていないものを開く（片方だけが外から開かれたとき） */
 function openConnModules(id) {
@@ -3982,11 +3891,13 @@ function openConnModules(id) {
  */
 function mountPanel(agentId, sec, panel) {
   const slot = document.querySelector(`#authSec [data-agent="${agentId}"] .agent-conn [data-sec="${sec}"] .conn-slot`);
-  if (!slot || !panel) return;
-  slot.append(panel);
+  if (!panel) return;
   const fresh = openConnAgent !== agentId;
   openConnAgent = agentId;
-  if (fresh) { connAddOpen = ''; openConnModules(agentId); }
+  if (fresh) connAddOpen = '';
+  if (!slot) return;
+  slot.append(panel);
+  if (fresh) openConnModules(agentId);
   paintConnState();
 }
 
@@ -4027,7 +3938,8 @@ function toggleAgentConn(b) {
 function restoreConnPanels() {
   if (!openConnAgent) return;
   const conn = document.querySelector(`#authSec [data-agent="${openConnAgent}"] .agent-conn`);
-  if (!conn) { openConnAgent = ''; return; }
+  if (!conn) return;
+  openConnModules(openConnAgent);
   const slots = {
     accounts: conn.querySelector('[data-sec="accounts"] .conn-slot'),
     endpoints: conn.querySelector('[data-sec="endpoints"] .conn-slot'),
@@ -4041,7 +3953,7 @@ function restoreConnPanels() {
 }
 
 /**
- * 描き直しの前に、カードの枠へ移した管理の面を元の置き場（#agentControls。#authSec の外）へ戻す。
+ * 描き直しの前に、カードの枠へ移した管理の面を一時的に外す。
  * 戻さないと、面は古いカードごと文書から外れて二度と出せない。面は作り直さないので、打ちかけのフォームと認可の途中はそのまま。
  * 面の中で打っていた欄を返す（移すとフォーカスが外れるので、描き直しの後に restoreConnFocus で戻す）
  */
@@ -4050,7 +3962,7 @@ function parkConnPanels(sec) {
   const active = document.activeElement;
   const focus = active && panels.some((p) => p.contains(active))
     ? { el: active, start: active.selectionStart ?? null, end: active.selectionEnd ?? null } : null;
-  if (panels.length) $("agentControls").append(...panels);
+  for (const panel of panels) panel.remove();
   return focus;
 }
 
@@ -4100,147 +4012,16 @@ const agentRows = createRowKit({
   },
   onChange: () => { renderAuth(); onboarding.paint(); },
 });
-/** 読み上げに伝えたカードの状態（変わったときだけ #authLive に書く） */
-const authSpoken = new Map();
-
-/** 設定のカードの中で、描き直しのたびに作り直される要素に居るとき、描き直しの後に同じ役の要素を指す selector（無ければ null） */
-function authKeepSel(a) {
-  if (!a?.closest?.("#authSec .agent-card")) return null;
-  if (a.matches(".connect")) return ".connect";
-  if (a.matches("[data-add]")) return "[data-add]";
-  if (a.matches(".conn-kinds .mp-preset")) return `.conn-kinds .mp-preset[data-kind="${CSS.escape(a.dataset.kind ?? "")}"]`;
-  // CLI のログインのカードの中の確かめ（ログアウトの［やめる］［ログアウト］）。描き直しても確かめの中に居させる（Esc が確かめに届くように）
-  if (a.matches(".mp-confirm [data-confirm]")) return `[data-conn="cli"] .mp-confirm [data-confirm="${CSS.escape(a.dataset.confirm ?? "")}"]`;
-  const act = a.closest("[data-act]");
-  return act ? `[data-act="${act.dataset.act}"]` : null;
-}
+const authListeners = new Set();
 
 function renderAuth() {
-  const sec = $("authSec");
-  const targets = state.backends;
-  sec.hidden = targets.length === 0;
-  const focus = parkConnPanels(sec);
-  // 描き直しで消えるカードの要素（［ログイン］［やめる］・［接続先］・［＋ 接続先を追加］・種類のタイル）に居たら、同じカードの同じ役の要素へ戻す
-  const keepSel = authKeepSel(document.activeElement);
-  const keepAgent = keepSel ? document.activeElement.closest(".agent-card")?.dataset.agent : null;
   for (const id of authCancelling) if (!state.auth.get(id)?.pending) authCancelling.delete(id);
-  sec.replaceChildren();
-  if (!targets.length) { $("authNeed").hidden = true; syncAuthDot(); return; }
-  const need = [];
-  const plan = agentRows.plan(targets.map(rowAgent));
-  const list = el("div", "agent-list");
-  for (const b of targets) {
+  for (const listener of authListeners) listener();
+  if (!state.backends.length) { $("authNeed").hidden = true; syncAuthDot(); return; }
+  const need = state.backends.filter(b => {
     const st = state.auth.get(b.id) ?? {};
-    const card = el("article", "agent-card");
-    card.dataset.agent = b.id;
-    const text = st.installed === false ? t("settings.agents.notInstalled") : !st.supported ? (st.error ? t("settings.agents.statusError", { error: st.error }) : t("settings.agents.loginUnsupported"))
-      : st.pending ? t("settings.agents.loginPending")
-      : st.checkFailed ? t("settings.agents.checkFailed")
-      : st.unconfirmed ? t("settings.agents.unconfirmed")
-      : st.loggedIn ? t("settings.agents.stateOn")
-      : t("settings.agents.loggedOut");
-    // 行は初回の案内・会話の中の一覧と同じ部品（web/agent-row.mjs）。ここだけが持つ操作（ログアウト・状態を確認・接続）は行の右の列へ足す
-    const rowEl = agentRows.build(rowAgent(b), { near: plan.near });
-    const actions = rowEl.querySelector(".ar2-a");
-    // 接続先の一覧を持つエージェント（アカウント・互換）。持たない Devin の頭の行は今のまま（ADR 0359。Antigravity は 2 つ目以降のアカウントを持つので Claude・Codex と同じ）
-    const accounts = b.capabilities?.accounts && st.installed !== false;
-    const endpoints = b.capabilities?.compatEndpoints && st.installed !== false;
-    const conns = st.installed !== false && Boolean(accounts || endpoints || b.defaultConnectionLabel);
-    if (conns) {
-      askConnLists(b);
-      // 頭の行の状態は「● 接続先 N」か「⚠ 対応が要る接続先 N」。ログイン・ログアウトは CLI のログインのカードへ移す
-      const body = agentRows.bodyOf(rowAgent(b));
-      // 登録したアカウントが使えるだけで CLI のログインが無い（accountReady）行も、数で見せる（CLI のカードに「ログインしていません」が出る）
-      if (["ok", "nologin", "expired"].includes(body) || (body === "unconfirmed" && st.accountReady && !st.loggedIn && !st.unconfirmed)) {
-        const { n, fix } = connCounts(b, st);
-        rowEl.querySelector(".ar2-h .arow-s")?.replaceChildren(el("span", fix ? "st fail" : "st", fix ? t("conn.needFix", { n: fix }) : t("conn.count", { n })));
-      }
-      actions.querySelector(':scope > [data-act="login"]')?.remove();
-      if (st.supported && !st.pending && !window.plyRemote && !actions.querySelector('[data-act="check"]')) {
-        const check = el("button", "btn", t("settings.agents.checkStatus"));
-        check.type = "button";
-        check.dataset.act = "check";
-        check.onclick = (e) => { e.stopPropagation(); checkAuthNow(b); };
-        actions.append(check);
-      }
-    } else if (st.supported && st.loggedIn && !st.pending && !window.plyRemote) {
-      const out = el("button", "btn", t("settings.agents.signOut"));
-      out.type = "button";
-      out.dataset.act = "login";
-      out.onclick = (e) => { e.stopPropagation(); askLogout(b); };
-      // ログイン済みでも［状態を確認］を残す: 受動の確認では接続やモデルが空のまま残ることがあるため、人の明示操作で確かめ直せる入口にする
-      const check = el("button", "btn", t("settings.agents.checkStatus"));
-      check.type = "button";
-      check.dataset.act = "check";
-      check.onclick = (e) => { e.stopPropagation(); checkAuthNow(b); };
-      actions.append(out, check);
-    }
-    if (conns) {
-      const connect = el("button", "btn connect");
-      connect.type = "button";
-      connect.append(el("span", "t", t("conn.toggle")));
-      const chev = svgEl("svg", { viewBox: "0 0 12 12", "aria-hidden": "true" });
-      chev.append(svgEl("path", { d: "M2 4l4 4 4-4", fill: "none", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round" }));
-      connect.append(chev);
-      connect.setAttribute("aria-expanded", "false");
-      connect.onclick = (e) => { e.stopPropagation(); toggleAgentConn(b); };
-      actions.append(connect);
-    }
-    card.append(rowEl);
-    // 使っているアカウントと CLI の在り処（あるものだけ。版は説明の title に出す。ADR 0212）。接続先の一覧を持つエージェントのメールは CLI のログインのカードへ
-    const meta = el("div", "agent-meta");
-    if (!conns && st.loggedIn && st.account) meta.append(el("span", "acct", st.account));
-    if (st.cliPath) {
-      if (meta.childNodes.length) meta.append(el("span", "sep", "·"));
-      const where = el("span", "path", st.cliPath);
-      if (st.cliVersion) where.title = t("settings.agents.cliVersion", { agent: b.label, version: st.cliVersion });
-      meta.append(where);
-    }
-    if (meta.childNodes.length) card.append(meta);
-    // 接続先の一覧（開け閉めはカードの右上の［接続先］だけ。面に見出しと［閉じる］は置かない）
-    if (conns) {
-      const conn = el("div", "agent-conn");
-      conn.hidden = true;
-      conn.append(connPanel(b, st, { accounts, endpoints }));
-      card.append(conn);
-    }
-    // 直前のログインの時間切れ・失敗（やめたものは出さない）
-    const failed = !st.pending && state.authNote.get(b.id);
-    if (failed) card.append(el("div", "auth-note", failed));
-    // 接続先の一覧を持たないエージェントのログアウトの失敗は、頭の行の［ログアウト］を押したこのカードに出す（持つものは CLI のログインのカード）
-    const outFailed = !conns && state.logoutNote.get(b.id);
-    if (outFailed) { const note = el("div", "auth-note", outFailed); note.setAttribute("role", "alert"); card.append(note); }
-    // 待っている間の、ログインの画面を開く・リンクを写す入口（URL はホストの窓にだけ届く）
-    const pend = st.pending && state.authUrl.get(b.id);
-    const links = pend && authLinks(pend.url);
-    if (links) card.append(links);
-    if (st.installed !== false && st.supported && !st.loggedIn && !st.pending && !st.unconfirmed) need.push(b.label);
-
-    const box = authUrlBox(b.id);
-    if (box) card.append(box);
-    list.append(card);
-    // 状態が変わったカードだけ読み上げる（初めて描くときは読まない）
-    const said = [text, failed].filter(Boolean).join(" ");
-    if (authSpoken.has(b.id) && authSpoken.get(b.id) !== said) $("authLive").textContent = `${b.label}: ${said}`;
-    authSpoken.set(b.id, said);
-  }
-  sec.append(list);
-  restoreConnPanels();
-  restoreConnFocus(focus);
-  // 押したボタンが消えたカードでは、入れ替わったボタンへ。描き直しで消えたボタンは同じ役のボタンへ戻す
-  const lost = !document.activeElement || document.activeElement === document.body;
-  if (authFocus && Boolean(state.auth.get(authFocus.agent)?.pending) === authFocus.pending) {
-    const target = sec.querySelector(`[data-agent="${authFocus.agent}"] :is([data-act="login"],[data-act="cancel"])`);
-    authFocus = null;
-    if (lost) target?.focus();
-  } else if (keepSel && keepAgent && lost) {
-    sec.querySelector(`[data-agent="${keepAgent}"] ${keepSel}`)?.focus({ preventScroll: true });
-  }
-  // ログアウトの確かめを開いた（［やめる］へ）・閉じた（［ログアウト］へ）・済んだ（［ログインする］へ）
-  if (logoutFocus) {
-    sec.querySelector(`[data-agent="${logoutFocus.agent}"] ${logoutFocus.sel}`)?.focus({ preventScroll: true });
-    logoutFocus = null;
-  }
+    return st.installed !== false && st.supported && !st.loggedIn && !st.pending && !st.unconfirmed;
+  }).map(b => b.label);
   const line = $("authNeed");
   // 使えるものが 1 つも無いと分かっているときは、その一言（押すと設定）。一部にだけログインが要るときは従来どおり
   const none = usableNow().count0;
@@ -4812,7 +4593,7 @@ function cwdOptions() {
 // Claude のアカウントの設定（web/claude-accounts.mjs）。入力欄のチップが候補を引くので、controls より先に作る
 const claudeAccounts = setupClaudeAccounts({ cmd: requestHost, requests: sessionStore.connections.claude,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
-  onChange: () => { forgetVocab(claudeAccounts.agent); delegationSettings.event({ change: 'accounts' }); connAsked.clear(); renderAuth(); },
+  onChange: () => { forgetVocab(claudeAccounts.agent); connAsked.clear(); renderAuth(); },
   isDefault: (id) => connIsDefault(claudeAccounts.agent, 'account', id),
   makeDefault: (id) => setConnDefault(claudeAccounts.agent, { account: id }),
   onAddEnd: () => connAddEnd() });
@@ -5128,7 +4909,7 @@ const controls = chatComposer.useControls({
       destination: {
         sent: true, backendLabel: labelOf,
         // エージェントの一覧の下の「使用量」（使用量の画面を開く）
-        openUsage: () => { onboarding.open('usage'); $('usageTab').click(); },
+        openUsage: () => { void settingsConnection.openSettings('usage'); },
       },
       git: state.git.data,
       worktree: state.worktree.data,
@@ -7403,8 +7184,8 @@ function decorateFailedDelegate(card, result) {
   // 入力と返り値（エージェント向けのエラー文）は、成功・固定のカードと同じ「入力・出力（JSON）」の折りたたみの奥へ
   const open = (reason) => {
     if (reason === 'unavailable') return { label: t('routing.failure.openAgents'), run: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open('setup'); } };
-    if (reason === 'model_unknown' || reason === 'model_rejected') return { label: t('routing.failure.openDelegation'), run: () => { onboarding.open('delegation'); $('delegationTab').click(); } };
-    if (['quota_full', 'quota_high', 'pace_high', 'pace_unknown'].includes(reason)) return { label: t('routing.failure.openUsage'), run: () => { onboarding.open('usage'); $('usageTab').click(); } };
+    if (reason === 'model_unknown' || reason === 'model_rejected') return { label: t('routing.failure.openDelegation'), run: () => { void settingsConnection.openSettings('delegation'); } };
+    if (['quota_full', 'quota_high', 'pace_high', 'pace_unknown'].includes(reason)) return { label: t('routing.failure.openUsage'), run: () => { void settingsConnection.openSettings('usage'); } };
     return null;
   };
   const host = el('div', 'support-host');
@@ -7625,7 +7406,6 @@ function applyTheme(mode) {
   if (m === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = m;
   try { localStorage.setItem("agent-host-theme", m); } catch { /* 保存できなくても動く */ }
-  for (const b of $("themeSeg").querySelectorAll("button")) b.classList.toggle("on", b.dataset.theme === m);
   paintShellTheme();
   // 会話の Chrome のファイルのページと右パネルの iframe も同じ配色にする（ADR 0295。browserUnify を返す本体だけ）
   if (state.hostCaps?.browserUnify) updatePanelEnvironment(m);
@@ -7670,11 +7450,12 @@ function watchShellTheme() {
   soon();
 }
 
+function savedTheme() {
+  try { return localStorage.getItem('agent-host-theme') ?? 'auto'; } catch { return 'auto'; }
+}
+
 function initTheme() {
-  let saved = "auto";
-  try { saved = localStorage.getItem("agent-host-theme") ?? "auto"; } catch { /* 読めなくても動く */ }
-  applyTheme(saved);
-  for (const b of $("themeSeg").querySelectorAll("button")) b.onclick = () => applyTheme(b.dataset.theme);
+  applyTheme(savedTheme());
   // 自動のときは OS の明暗が変わると面の色も変わる。窓のボタンの地も追いかける
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintShellTheme);
 }
@@ -7685,19 +7466,6 @@ function initTheme() {
 // 途中で文言を差し替える経路は持たない（読み直せば全部が確実にその言語になる）。
 
 state.locale = { setting: "auto", lang: uiLang };
-
-function paintLocale() {
-  const { setting, lang } = state.locale;
-  for (const b of $("localeSeg").querySelectorAll("button")) {
-    const v = b.dataset.locale;
-    b.classList.toggle("on", v === setting);
-    b.setAttribute("aria-pressed", String(v === setting));
-    b.textContent = v === "auto"
-      ? setting === "auto" ? t("settings.appearance.language.autoResolved", { lang: languageName(lang) }) : t("settings.appearance.language.auto")
-      : languageName(v);
-  }
-  $("localeNow").textContent = t("settings.appearance.language.current", { lang: languageName(uiLang) });
-}
 
 /** サーバーから届いた言語を受ける。読み直すなら true */
 /** 版の違うサーバーにつながったら、入力欄の下書きを保存してから読み直す。読み直すなら true（docs/zero-downtime-update/design.md §8） */
@@ -7717,18 +7485,7 @@ function applyLocale(info) {
   state.locale = { setting: info.setting ?? "auto", lang: info.lang };
   // 写しを書けないとき（保存が禁止されている）は読み直しても同じ言語で始まるので、読み直さない（繰り返さないため）
   if (rememberLang(info.lang) && info.lang !== uiLang) { location.reload(); return true; }
-  paintLocale();
   return false;
-}
-
-function initLocale() {
-  for (const b of $("localeSeg").querySelectorAll("button")) b.onclick = () => {
-    if (b.dataset.locale === state.locale.setting) return;
-    // 結果は prefs イベントで届く（ほかのタブにも）。ここでは失敗だけ拾う
-    settingsOperations.setPreference('locale', b.dataset.locale)
-      .catch((e) => { $("localeNow").textContent = t("settings.appearance.language.saveFailed", { error: e.message }); });
-  };
-  paintLocale();
 }
 
 // ---------------------------------------------------------------- 窓の上端（デスクトップ版）
@@ -7752,7 +7509,7 @@ const promptPlaceholder = () => (matchMedia("(pointer:coarse)").matches ? t("cha
 
 const sidebarDrawer = createSidebarDrawer({
   side, frame, t, getPlusStatus: () => plusSettings.status,
-  openPlusSettings: () => { onboarding.open("plus"); plusSettings.openMain(); },
+  openPlusSettings: () => settingsConnection.openSettings('plus'),
   openRoutines: () => channelsUi.openRoutines?.(),
   toggleWorkList: () => workSide.set(!workSide.folded()),
   syncStripVisible, paintMoreEntry,
@@ -7912,7 +7669,7 @@ const panels = mountConversationSideTools({
     isRunning: () => Boolean(state.current && state.runningIds.has(state.current)), budget: () => budgetOf(state.prefs),
     askReview: draftReview, openAccount: options => claudeAccounts.open(options),
   },
-  previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => openBrowserSettings('browserAllowedSites') },
+  previewConfirmation: { getPrefs: () => state.prefs, openSettings: () => settingsConnection.openPreviewSettings() },
   browserOptions: {
     banner: $('chromeBanner'),
     chrome: {
@@ -7931,7 +7688,7 @@ const panels = mountConversationSideTools({
         const box = document.querySelector('.bu-more')?.getBoundingClientRect();
         showMenu(box ? box.left : x, box ? box.bottom + 4 : y, items, title, options);
       },
-      openSettings: () => openBrowserSettings($('browserNewProfile') ? 'browserNewProfile' : 'browserAllowedSites'),
+      openSettings: () => settingsConnection.openSettings('browser', ['profile']),
     },
   },
   onBrowserState: event => {
@@ -7958,12 +7715,6 @@ function updatePanelEnvironment(theme) {
   const environment = { theme };
   panels.environmentChanged(environment);
   void sideTools.browser.environment(environment).catch(() => {});
-}
-function openBrowserSettings(id) {
-  onboarding.open('browser');
-  const target = $(id);
-  target?.focus({ preventScroll: true });
-  target?.scrollIntoView({ block: 'start' });
 }
 function inWorkModal(element) {
   return element ? Boolean(element.closest?.('#workDialog')) : $('filePreview')?.parentElement?.id === 'workSplit';
@@ -8079,7 +7830,7 @@ const nativeNavigation = createNativeNavigation({
   onDisplayed: noteNativeAddress,
 });
 // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
-const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => { onboarding.open('voice'); voiceSettings.load(); }, available: () => state.voice === true });
+const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => settingsConnection.openSettings('voice'), available: () => state.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelHistory = mountChannelHistory($('channelsView'));
@@ -8115,7 +7866,7 @@ const channelsUi = setupChannels({
   agentView: (id) => { const b = state.backends.find((x) => x.id === id); return b ? agentRows.condensed(rowAgent(b)) : null; },
   recentCwds: () => cwdOptions(),   // チャンネルの設定の作業フォルダーの「最近」（入力欄の作業フォルダーと同じ一覧）
   onUsage: (fn) => usageSource.onResult(fn),
-  openUsage: () => { onboarding.open('usage'); $('usageTab').click(); },
+  openUsage: () => { void settingsConnection.openSettings('usage'); },
   // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
   openMemory: () => openMemorySettings(),
   scheduleEnvironment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
@@ -8162,10 +7913,6 @@ mountNotificationInbox({
   titleOf: id => { const title = state.sessions.find(s => s.id === id)?.title; return title && title !== '(no title)' ? title : ''; },
   narrow: narrowView, anchor: () => $('sidebar'),
 });
-// External resource confirmation is available on every screen.
-const computerSettings = setupComputerSettings({ cmd: requestHost, getPrefs: () => state.prefs, getHostCaps: () => state.hostCaps, openPage: name => $(`${name}Tab`)?.click() });
-const browserSettings = setupBrowserSettings({ cmd: requestHost, getPrefs: () => state.prefs, getAgentLabel: labelOf, getHostCaps: () => state.hostCaps,
-  getChromeWaiting: () => [...state.waitingCards.values()].filter(p => p.browserHandoff && !p.remote).map(p => state.sessions.find(s => s.id === p.sessionId)?.title || t("session.untitled")) });
 // 通話モードの差し込み口（Chats の会話）。契約は web/voice/index.mjs の冒頭。入力欄・頭・メインの面へは、ここの 1 か所だけで繋ぐ
 const voiceWraps = new WeakMap();
 voiceUi.mount({
@@ -8435,8 +8182,7 @@ const { showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } =
 
 /** 設定のコンテキストのページを開く。place（フォルダーのパス）を渡すと、範囲をそのフォルダーにして開く（無ければ全体の設定。ADR 0348） */
 function openContextPage(place = null) {
-  onboarding.open('context');
-  context.openPage({ place });
+  return settingsConnection.openSettings('context', place ? [place] : []);
 }
 /** 頭の行の右の欄のボタンと「…」の点を描き直す。会話が替わったとき・読み込み記録が届いたとき */
 function paintHeaderEntries() {
@@ -8823,9 +8569,10 @@ const sessionList = createSessionListRefresh({
   },
   publishPrefs(prefs) {
     state.prefs = prefs ?? {};
-    paintAutoCompactionSettings();
-    browserSettings.paint();
-    computerSettings.paint();
+    inputSettings.receivePrefs(state.prefs);
+    autoCompactionSettings.receivePrefs(state.prefs);
+    browserSettings.receivePrefs(state.prefs);
+    deviceSettings.receivePrefs(state.prefs);
     panels.refreshPreviewConfirmation();
     syncTopbar().catch(() => {});
   },
@@ -9105,9 +8852,7 @@ function openNotificationSettings(page, pane) {
   // 同期で届いた変更（ADR 0250）は 設定 › Pleiad Plus の「届いた変更」、鍵を待つ PC（同期の鍵の承認）は Plus の面を開く
   if (page === 'plus') {
     if ($('onboardingDialog').open) $('onboardingDialog').close();
-    onboarding.open('plus');
-    if (pane === 'inbox') plusSettings.openInbox();
-    else plusSettings.openMain();
+    void settingsConnection.openSettings('plus', pane === 'inbox' ? ['inbox'] : []);
     return;
   }
   // 端末の承認待ち（ADR 0248）は 設定 › リモート
@@ -9119,7 +8864,6 @@ document.addEventListener('ply-open-settings', e => { if (e.detail?.page) openSe
 function openSettingsPage(page) {
   onboarding.open(page);
   if (page === 'remote') remoteSettings.refresh();
-  if (page === 'memory') memorySettings?.refresh();
 }
 
 /**
@@ -9809,16 +9553,14 @@ function onHostMessage(m) {
       panels.disconnected();
       panels.reconnected();
       paintBrowserEntries();
-      // 設定 › プラグインの「外の AI から Pleiad を使う」。ホストの画面でだけ取れて、取れたら出す（web/cli-setup.mjs）
-      cliSetup.load();
       // OS の操作（エクスプローラー・ブラウザーで開く）を出してよいか。接続元を見てサーバーが答える（遠隔なら false）
       // 同じ答えで、添付の札に出どころを付けるか（ホストの画面でない接続）も決める（composer-layout.mjs の attachSources）
       hostStartup.hostCapabilities((c) => {
         state.hostCaps = c ?? null;
         remoteSettings.setReviewMode(c?.reviewMode === true);
-        computerSettings.paint();
+        deviceSettings.receiveCapabilities(state.hostCaps);
         // エージェントのブラウザー（PC の Chrome）への接続の入口。使える環境なら今の状態を取る（設定 › ブラウザー）
-        browserSettings.hostCapsChanged();
+        browserSettings.receiveHost(c?.chromeBrowser ?? null);
         state.osActions = c?.osActions === true && !window.plyRemote;
         remoteSettings.setHostScreen(state.osActions);
         // 可視化を隔離の origin（ADR 0295 の 3）の localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
@@ -9837,10 +9579,10 @@ function onHostMessage(m) {
       }).catch(() => {});
       // 開く前から承認待ちがあれば、ここでダイアログに出す
       remoteSettings.refresh();
-      residentSettings.refresh();
       // 設定 › Pleiad Plus の項目の出し入れと開いているページ。WS が開くまでは取れないので、つなぐたびに取り直す
-      void plusSettings.reconnected().then(status => {
+      void plusSettings.reconnected({ refreshSync: onboarding.isOpen() && frame.ownsSettingBody('plus') && $('plusTab').getAttribute('aria-pressed') === 'true' }).then(status => {
         if (status) sessionTodo.onEvent({ type: 'plusStatus', status });
+        paintSideFoot();
       });
       paintSideFoot();
       // この PC の通知の設定。見ている会話を知らせ直す（つなぎ直した接続には、まだ印が無い）
@@ -10032,10 +9774,7 @@ const shellComposer = chatComposer.useShell({
   onChange: () => { composerPlain = shellComposer.active; composerShellMode = shellComposer.mode; composerEditor.modeChanged(); fitPrompt(); controls.fit(); syncRunState(); } });
 // 設定 › コンテキストは全体の設定だけ（フォルダーごとは会話の右パネルの「この場所だけ変える」）。
 // 最近の会話の場所は「探す場所を足す」の候補、「設定 › 委譲で変える →」は委譲のページへ
-const context = setupContext({ button: $('openContext'), cmd: requestHost, showMenu,
-  show: () => onboarding.page('context'), recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
-  openDelegation: () => { $('delegationTab').click(); $('delegationTab').focus(); },
-  openClaudeAccount: o => claudeAccounts.open(o) });
+const contextBrands = new Set();
 // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
 // 会話の目次と検索（右パネル。狭い画面は下からのシート）。見出しの虫眼鏡と、会話の画面にいるときの Ctrl+F（macOS は ⌘F）で開く
 const toc = createConversationToc({ thread, log, nav, preview: filePreview, narrow: navNarrow, button: $('tocEntry'),
@@ -10112,29 +9851,6 @@ document.addEventListener('keydown', event => {
     event.preventDefault(); items[next]?.focus();
   }
 });
-// エージェントごとの行は後から作る（paintAutoCompactionAgents）ので、パネルで受ける
-$('autoCompactionPanel').addEventListener('change', (event) => { if (event.target.matches('input')) saveAutoCompactionSettings(); });
-$('autoCompactionPanel').addEventListener('click', (event) => {
-  const button = event.target.closest('.cx-sw');
-  if (!button || button.id === 'contextRebuildEnabled') return;   // 組み立て直しの入切は下の別の口（prefs.contextRebuild）
-  button.setAttribute('aria-checked', String(button.getAttribute('aria-checked') !== 'true'));
-  saveAutoCompactionSettings();
-});
-// 自動圧縮のページの先頭の「会話の区切りで、要約せず記録から組み立て直す」の入切（ADR 0287。旧「試験的な機能」から移設）。次の区切りから効く。
-// 入れると下の放置後の圧縮が止まるので、保存したらすぐ見た目を映す
-$('contextRebuildEnabled').onclick = async () => {
-  const next = $('contextRebuildEnabled').getAttribute('aria-checked') !== 'true';
-  $('contextRebuildEnabled').setAttribute('aria-checked', String(next));
-  try {
-    await settingsOperations.setPreference('contextRebuild', next);
-    $('contextRebuildSaved').textContent = t('contextRebuild.saved');
-  } catch (error) {
-    $('contextRebuildEnabled').setAttribute('aria-checked', String(!next));
-    $('contextRebuildSaved').textContent = t('contextRebuild.saveFailed', { error: String(error?.message ?? error) });
-  }
-};
-// bot のページ（毎晩の整理）を開いたら状態を読み直す（札の切り替え自体は onboarding の page() が受け持つ）
-$('memoryTab').addEventListener('click', () => memorySettings?.refresh());
 // 止めるのは今見ているセッションだけ。他のセッションは走らせたままにする
 $("abort").onclick = () => {
   const sessionId = state.current;
@@ -10277,7 +9993,7 @@ async function suggestTitle(id) {
   }
 }
 
-const onboarding = setupOnboarding({ cmd: requestHost, refreshAuth,
+const onboarding = setupOnboarding({ request: requestHost,
   getAuth: () => new Map([...state.auth].map(([id, st]) => [id, authCancelling.has(id) ? { ...st, cancelling: true } : st])),
   kit: agentRows, capabilities: (id) => state.backends.find((b) => b.id === id)?.capabilities,
   loadEndpoints: () => loadConfirmedEndpoints(true), getEndpoints: () => confirmedEndpoints,
@@ -10309,13 +10025,21 @@ const agentRecheck = createRecheck({
   check: () => refreshAuth({ unsettled: true }).finally(() => { const d = document.documentElement.dataset; d.agentRechecks = String((Number(d.agentRechecks) || 0) + 1); }),
 });
 // 設定 › bot（web/memory-settings.mjs。毎晩の整理の入切・時刻・引き継ぎと、状態・明示操作・bot ごとの記憶への入口。［ログイン］はエージェント設定へ移す）
-memorySettings = setupMemorySettings({
-  botEnablement,
-  cmd: requestHost,
-  invoke: settingsOperations.invoke,
+const settingsTransport = { request: requestHost, subscribe: transport.subscribe };
+const settingsConnection = createSettingsConnection({
+  transport: settingsTransport, accounts: sessionStore.connections, navigate: frame.navigate,
+});
+const deviceSettings = createDeviceSettings({
+  transport: settingsTransport, connection: settingsConnection,
+  initialLocale: state.locale, initialTheme: savedTheme(), initialPrefs: state.prefs, applyTheme,
+  loginItem: !window.plyRemote ? window.plyDesktop?.loginItem : undefined,
+  platform: window.plyDesktop?.platform, voiceUnavailable: browserEmbedded ? unavailableVoice() : undefined,
+});
+const autoCompactionSettings = createAutoCompactionSettings(settingsTransport, { prefs: state.prefs, backends: state.backends });
+const memorySettings = {
+  operations: createMemoryPageOperations(settingsTransport, botEnablement),
   getPrefs: () => state.prefs,
   getAuth: (id) => state.auth.get(id),
-  setAuth: (id, st) => { if (id) { state.auth.set(id, st); renderAuth(); } },
   // 設定を閉じて、その bot のページへ（記憶の欄がそこにある）
   openBot: (id) => { onboarding.close(); channelsUi.show({ kind: 'bot', id, memory: true }); },
   memoryDirectory: () => ({ sessions: state.sessions }),
@@ -10330,10 +10054,21 @@ memorySettings = setupMemorySettings({
     return wanted ? state.backends.find((b) => b.id === wanted) ?? null : state.backends[0] ?? null;
   },
   onLogin: (b) => { if (b) { authLogin(b); onboarding.open('setup'); } },
+};
+updatesUi = createUpdateSettings({
+  desktop: window.plyDesktop, remote: Boolean(window.plyRemote),
+  open: () => {
+    if ($('onboardingDialog').open) $('onboardingDialog').close();
+    onboarding.open('updates');
+  },
+  lock: onboarding.lock,
+  hasUpdate(available) {
+    $('settings').classList.toggle('has-update', available);
+    $('settings').title = t(available ? 'updates.settingsHasUpdate' : 'app.settings');
+  },
+  focusSettings: () => $('settings').focus(),
+  presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')),
 });
-const cliSetup = setupCliSetup({ cmd: requestHost });
-updatesUi = setupUpdates({ page: onboarding.page, open: onboarding.open, lock: onboarding.lock,
-  presentNotices: createUpdateNoticesPresentation($('updateNoticesHost')) });
 async function flushUpdateDrafts() {
   if (creatingSession || state.loadingSession) throw new Error(t('app.update.loading'));
   if (!state.current && ($('prompt').value || state.attached.length)) throw new Error(t('app.update.draftNoSession'));
@@ -10381,7 +10116,7 @@ function usageAccountName(backend, id) {
 }
 function setupComposerUsage(options) {
   return setupHeaderUsage({ $, source: usageSource, getBackends: () => state.backends, onUsageLogin: usageLogin, accountName: usageAccountName,
-    openSettings: () => { onboarding.open('usage'); $('usageTab').click(); }, ...options });
+    openSettings: () => { void settingsConnection.openSettings('usage'); }, ...options });
 }
 const headerUsage = setupComposerUsage({ onVisibility: syncStripVisible });
 // 子の会話のモーダルには子の使用量を出す。詳細もモーダルの中に置く（body に置くと下に隠れる）
@@ -10389,35 +10124,49 @@ const headerUsage = setupComposerUsage({ onVisibility: syncStripVisible });
   const pop = el('div', 'pop usage-pop');
   pop.id = 'wkUsagePop'; pop.setAttribute('role', 'dialog'); pop.hidden = true;
   workUsage = setupComposerUsage({
-    openSettings: () => { $('workDialog').close(); onboarding.open('usage'); $('usageTab').click(); },
+    openSettings: () => { $('workDialog').close(); void settingsConnection.openSettings('usage'); },
     onVisibility: () => workComposer?.syncStrip(), chip: workComposer.els.usageChip, pop, host: $('workDialog'), column: $('workDialog') });
   syncWorkUsage();
 }
-setupUsage({ $, cmd: requestHost, source: usageSource, getBackends: () => state.backends, endpoints: async (agent) => (await compatEndpoints.load(true)).filter((e) => e.agent === agent), page: onboarding.page, isOpen: onboarding.isOpen,
+const usageSettings = {
+  source: usageSource,
+  get backends() { return state.backends; },
+  endpoints: async agent => (await compatEndpoints.load(true)).filter(e => e.agent === agent),
   onUsageLogin: usageLogin,
   onAccountLogin: (backend, account) => account && capsOf(backend).accounts === 'agent' ? agentAccounts.open(backend, { focus: account })
     : account && capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account }) : openAgentConns(backend),
-  current: () => ({ backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }) });
-const remoteSettings = setupRemote({ cmd: requestHost, page: onboarding.page, open: onboarding.open });
+  get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
+};
+const remoteSettings = createRemoteSettings({ request: requestHost, open: onboarding.open });
 // 設定 › Pleiad Plus（docs/plus.md「設定 › Pleiad Plus」）
-const plusSettings = setupPlusSettings({
-  cmd: requestHost, page: onboarding.page, getPrefs: () => state.prefs,
+const plusSettings = createPlusSettings({
+  request: requestHost, getPrefs: () => state.prefs,
   refreshBilling(reconcile) {
     const command = 'plusBillingRefresh';
     const args = { reconcile };
     return slowClient.track(command, args, transport.request(command, args));
   },
 });
+mountPlusApproval(plusSettings);
 paintSideFoot();   // 脇の下端の丸と名（status が届くまで「使えない」の出し方）
 // 設定 › 全般 › 常駐（デスクトップ版だけ。状態は remoteStatus の resident）
-const residentSettings = setupResidentSettings({ cmd: requestHost });
 // 設定 › 通知。この PC の設定とスマホの一覧（スマホの種類・ロック画面の会話名はスマホのアプリで変える）
-const inputSettings = setupInputSettings({ cmd: requestHost, getPrefs: () => state.prefs, getBackends: () => state.backends });
-const notifySettings = setupNotifySettings({ cmd: requestHost, page: onboarding.page, onPc: pc => { notifyPc = pc; } });
-const voiceSettings = setupVoiceSettings({ cmd: requestHost, page: onboarding.page, openPage: name => $(`${name}Tab`)?.click() });
+const browserSettings = createBrowserSettings(settingsTransport, { prefs: state.prefs, chromeCapability: null, chromeWaiting: [] });
+const inputSettings = createInputSettings(settingsConnection, { prefs: state.prefs, backends: state.backends });
+const notifySettings = createNotificationSettings(settingsConnection, pc => { notifyPc = pc; });
 // 設定 › API キー。使っている所のリンクは、接続先は設定 › エージェント設定の接続先の面、通話・委譲はそのページへ
-const apiKeysSettings = setupApiKeysSettings({ cmd: requestHost, page: onboarding.page, openEndpoints: agent => { if (compatEndpoints.openAgent !== agent) openAgentConns(agent); else $('setupTab').click(); },
-  recentFolders: () => cwdOptions().map((o) => o.value) });
+const apiKeysSettings = { request: requestHost, subscribe: settingsConnection.subscribe,
+  openEndpoints: openAgentConns, recentFolders: () => cwdOptions().map((o) => o.value) };
+const contextSettings = {
+  request: requestHost, subscribe: settingsConnection.subscribe, showMenu,
+  recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
+  openDelegation: () => settingsConnection.openSettings('delegation'),
+  openClaudeAccount: options => claudeAccounts.open(options),
+  subscribeBrands(listener) {
+    contextBrands.add(listener);
+    return () => contextBrands.delete(listener);
+  },
+};
 // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
 const mobileNotify = setupMobileNotify({ band: $('notifyBand'), openSession: openNotificationTarget });
 // 手元の窓の中継のカードの「子の会話を見る」で、このリモートの窓の会話を開く（desktop/remote-windows.cjs の openHost）
@@ -10443,9 +10192,12 @@ presenceReporter.start();
 modalPresence.start();
 channelPresence.start();
 // 設定 › 委譲（委譲先の自動選択）。モデルの名前は入力欄と同じ語彙から
-const delegationSettings = setupDelegationSettings({ cmd: requestHost, routingOperations: channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, page: onboarding.page, showMenu, labelOf: routingNames.backend,
+const delegationSettings = {
+  operations: createDelegationPageOperations(settingsTransport),
+  ...channelActions.routing, createCandidateUsage: createRoutingCandidateUsage, showMenu, labelOf: routingNames.backend,
   modelsOf: async (id, account = '') => (state.backends.some((b) => b.id === id) ? (await loadVocab(id, account, state.cwd || '')).models : null),
-  modelName: (backend, model, account = '') => routingNames.model(backend, model, account), openPage: name => $(`${name}Tab`)?.click(),
+  modelName: (backend, model, account = '') => routingNames.model(backend, model, account),
+  openPage: name => settingsConnection.openSettings(name),
   workingDirectory: () => state.cwd || '',
   // 使えないアカウントの候補の「ログインし直す」: エージェント設定のそのエージェントのアカウントを開き、その行へフォーカス（ADR 0264）
   openAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
@@ -10453,10 +10205,37 @@ const delegationSettings = setupDelegationSettings({ cmd: requestHost, routingOp
   // 候補に足せるのは有効なエージェント（試験用の fake は出さない）
   agents: () => state.backends.map((b) => b.id).filter((id) => id !== 'fake'),
   // 候補の面の「接続先を管理…」: エージェント設定のそのエージェントの接続先の一覧（ADR 0361）
-  openConns: (bid) => openAgentConns(bid) });
+  openConns: openAgentConns,
+};
+const setupSettings = {
+  recheck: refreshAuth,
+  presentation: {
+    read: () => state,
+    subscribe(listener) {
+      authListeners.add(listener);
+      return () => authListeners.delete(listener);
+    },
+    agentRows, rowAgent, isRemote: () => Boolean(window.plyRemote), askConnLists, connCounts,
+    checkAuthNow, askLogout, toggleAgentConn, connPanel, authLinks, authUrlBox,
+    parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns, openAgent: revealAgentConns,
+    focusTargets: {
+      get auth() { return authFocus; },
+      set auth(value) { authFocus = value; },
+      get logout() { return logoutFocus; },
+      set logout(value) { logoutFocus = value; },
+    },
+  },
+};
+registerDesktopSettings({
+  setup: setupSettings, device: deviceSettings, updates: updatesUi,
+  memory: memorySettings, autoCompaction: autoCompactionSettings, delegation: delegationSettings,
+  input: inputSettings, notifications: notifySettings, usage: usageSettings,
+  apiKeys: apiKeysSettings, context: contextSettings,
+  plus: { source: plusSettings, openExternal: openExternalLink }, remote: remoteSettings,
+  browser: { available: desktopHost(), source: browserSettings, getAgentLabel: labelOf },
+});
 clearThread();
 initTheme();
-initLocale();
 sidebarDrawer.start();
 uiStore.setState(({ frame }) => ({ frame: { ...frame, nativeLists: side.frameLists } }));
 frame.startLocal();

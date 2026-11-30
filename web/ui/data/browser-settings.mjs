@@ -7,7 +7,7 @@ import { createStore } from 'zustand/vanilla';
 /**
  * @param {Pick<Transport, 'request' | 'subscribe'>} transport
  * @param {Snapshot} initial
- * @returns {PageSource & { receiveHost: (capability: Snapshot['chromeCapability']) => void, receiveWaiting: (waiting: Snapshot['chromeWaiting']) => void, dispose: () => void }}
+ * @returns {PageSource & { receiveHost: (capability: Snapshot['chromeCapability']) => void, receivePrefs: (prefs: Snapshot['prefs']) => void, receiveWaiting: (waiting: Snapshot['chromeWaiting']) => void, dispose: () => void }}
  */
 export function createBrowserSettings(transport, initial) {
   const store = createStore(() => ({ ...initial, hostRevision: 0 }));
@@ -39,6 +39,7 @@ export function createBrowserSettings(transport, initial) {
       if (at === prefsVersion && prefs) receivePrefs(prefs);
     },
     command: action => transport.request(action),
+    receivePrefs,
     receiveHost(chromeCapability) {
       store.setState(state => ({ chromeCapability, hostRevision: state.hostRevision + 1 }));
     },

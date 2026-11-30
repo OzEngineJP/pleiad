@@ -27,7 +27,7 @@ const when = (iso) => fmt.dateTime(iso, { month: 'numeric', day: 'numeric', hour
 export function setupCompatEndpoints({ cmd, request = cmd, requests, openSettings, openPage = () => {}, onChange = () => {}, onAddEnd = () => {} }) {
   const panel = document.createElement('section');
   panel.className = 'mp-panel'; panel.id = 'compatEndpointsPanel'; panel.hidden = true;
-  document.getElementById('agentControls').append(panel);
+  document.getElementById('agentControls')?.append(panel);
 
   let endpoints = [], defaults = Object.fromEntries(COMPAT_AGENTS.map((a) => [a, '']));
   /** 設定 › API キーの一覧（キーの欄で選ぶ）。取れなければ null（古い置き場の入力欄にする） */

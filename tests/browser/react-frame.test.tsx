@@ -46,7 +46,7 @@ test('the Plus page reads only after opening and uses the shared account source'
   const subscribe = source.subscribe;
   const unsubscribe = vi.fn();
   source.subscribe = listener => { const stop = subscribe(listener); return () => { stop(); unsubscribe(); }; };
-  const { props, update } = renderFrame({ legacyNativeTabs: true,
+  const { props, update } = renderFrame({
     desktopSettings: { plus: { source, openExternal: vi.fn() } } });
   fireEvent.click(screen.getByRole('button', { name: 'settings.nav.plus' }));
   expect(props.onNavigate).toHaveBeenCalledWith({ area: 'account', path: ['plus'] });
@@ -73,7 +73,7 @@ test('context tables mount inside their page and release host updates on close',
     if (command === 'invoke') return { json: '{}', claude: 'pleiad mcp' };
     return new Promise(() => {});
   });
-  const { props, update } = renderFrame({ legacyNativeTabs: true,
+  const { props, update } = renderFrame({
     desktopSettings: { context: { request, subscribe, showMenu: vi.fn() } } });
   fireEvent.click(screen.getByRole('button', { name: 'settings.nav.context' }));
   expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['context'] });
@@ -104,7 +104,7 @@ test('remote settings fetch on open and still accept pairing requests after the 
   const source = createRemoteSettings({ request });
   source.setHostScreen(true);
   try {
-    const { props, update } = renderFrame({ legacyNativeTabs: true, desktopSettings: { remote: source } });
+    const { props, update } = renderFrame({ desktopSettings: { remote: source } });
     expect(request).not.toHaveBeenCalled();
     expect(props.outlets.settingsBody.querySelector('#remotePanel')).toBeNull();
     expect(document.getElementById('remotePairDialog')).toBeNull();
@@ -170,7 +170,7 @@ test('the agent settings route attaches the requested agent and rechecks without
     focusTargets: {},
   };
   const recheck = vi.fn().mockRejectedValueOnce(new Error('Check failed'));
-  const { update } = renderFrame({ legacyNativeTabs: true, desktopSettings: { setup: { presentation, recheck } } });
+  const { update } = renderFrame({ desktopSettings: { setup: { presentation, recheck } } });
   expect(subscribe).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['setup', 'codex'] } });
   const button = await screen.findByRole('button', { name: 'settings.agents.recheck' });
@@ -189,7 +189,7 @@ test('API keys are read on open and their event callback stops after leaving the
   const request = vi.fn(async (_command: string, params: { op: string }) => params.op === 'apiKeys.list'
     ? { keys: [{ id: 'key', label: 'Local provider', provider: 'custom', uses: [] }] }
     : { items: [], keyUses: {} });
-  const { props, update } = renderFrame({ legacyNativeTabs: true, desktopSettings: { apiKeys: { request, subscribe } } });
+  const { props, update } = renderFrame({ desktopSettings: { apiKeys: { request, subscribe } } });
   expect(request).not.toHaveBeenCalled();
   update({ route: { area: 'settings', path: ['apiKeys'] } });
   const region = await screen.findByRole('region', { name: 'settings.nav.apiKeys' });
@@ -230,14 +230,20 @@ test('organization and billing depend on Plus and billing uses the shared extern
   expect(props.onExternal).toHaveBeenCalledWith('https://app.pleiad.dev/settings/billing');
 });
 
-test('existing settings keep their controller state when the frame changes', () => {
-  const { props, update } = renderFrame({ legacyNativeTabs: true, route: { area: 'settings', path: ['setup'] } });
-  const settings = props.outlets.settingsBody.querySelector('#setupPanel')!;
-  const auth = settings.querySelector('#authSec')!;
-  auth.textContent = 'Connection status from the settings controller';
+test('the current settings body survives frame updates and unmounts when leaving the page', async () => {
+  const route = { area: 'settings' as const, path: ['setup'] };
+  const loadBody = vi.fn(async () => () => <input aria-label="Connection name" />);
+  const { props, update } = renderFrame({
+    route, settings: [{ id: 'setup', group: 'application', label: 'Agents', loadBody }],
+  });
+  const input = await screen.findByRole('textbox', { name: 'Connection name' });
+  fireEvent.change(input, { target: { value: 'Connection status from the settings controller' } });
+  update({ listOpen: false, route });
+  expect(screen.getByRole('textbox', { name: 'Connection name' })).toBe(input);
+  expect((input as HTMLInputElement).value).toBe('Connection status from the settings controller');
+  expect(loadBody).toHaveBeenCalledOnce();
   update({ listOpen: false, route: { area: 'settings', path: ['appearance'] } });
-  expect(props.outlets.settingsBody.querySelector('#setupPanel')).toBe(settings);
-  expect(auth.textContent).toBe('Connection status from the settings controller');
+  expect(props.outlets.settingsBody.querySelector('#setupPanel')).toBeNull();
 });
 
 test('a registered desktop setting loads by route and ignores a result after leaving', async () => {
@@ -363,9 +369,9 @@ test('input reads changes while closed, shows rejected writes, and keeps one set
   const host = settingsHost();
   const input = createInputSettings(host.connection, { prefs: {}, backends: [] });
   try {
-    const { props, update } = renderFrame({ legacyNativeTabs: true, desktopSettings: { input } });
+    const { props, update } = renderFrame({ desktopSettings: { input } });
     expect(props.outlets.settingsBody.querySelector('#inputPanel')).toBeNull();
-    expect(props.outlets.settingsBody.querySelector('#apiKeysPanel')).not.toBeNull();
+    expect(props.outlets.settingsBody.querySelector('#apiKeysPanel')).toBeNull();
     act(() => host.emit({ type: 'prefs', prefs: { composerHistoryRecall: false } }));
     update({ route: { area: 'settings', path: ['input'] } });
     const control = await screen.findByRole('switch', { name: 'settings.input.historyRecall.title' });
@@ -431,7 +437,7 @@ test('usage reads the shared source only after opening the page and unsubscribes
   });
   const endpoints = vi.fn().mockResolvedValue([]);
   try {
-    const { props, update } = renderFrame({ legacyNativeTabs: true,
+    const { props, update } = renderFrame({
       desktopSettings: { usage: { source, backends: [{ id: 'codex', label: 'Codex' }], endpoints } } });
     expect(props.outlets.settingsBody.querySelector('#usagePanel')).toBeNull();
     expect(readUsage).not.toHaveBeenCalled();
@@ -454,7 +460,7 @@ test('the browser confirmation route focuses permissions and saves through the h
   const source = createBrowserSettings(host.transport, { prefs: {}, chromeCapability: null, chromeWaiting: [] });
   const origin = 'https://preview.example.invalid';
   try {
-    const { props, update } = renderFrame({ legacyNativeTabs: true,
+    const { props, update } = renderFrame({
       desktopSettings: { browser: { source, available: false, getAgentLabel: id => id } } });
     fireEvent.click(screen.getByRole('button', { name: 'settings.nav.browser' }));
     expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['browser'] });
@@ -484,7 +490,7 @@ test('desktop browser settings follow Chrome events, refresh profiles on reconne
     if (command === 'invoke') return { profiles };
   });
   try {
-    const { update } = renderFrame({ legacyNativeTabs: true,
+    const { update } = renderFrame({
       desktopSettings: { browser: { source, available: true, getAgentLabel: id => id } } });
     act(() => source.receiveHost('available'));
     expect(host.request).not.toHaveBeenCalled();

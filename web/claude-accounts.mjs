@@ -40,7 +40,7 @@ export function setupClaudeAccounts({ cmd, request = cmd, openSettings, requests
   // 面の中の要素は面の中で探す。面はカードの枠へ移り、カードの描き直しで文書から外れることがある（そのときも例外で止めない）
   const $ = s => panel.querySelector(s);
   panel.className = 'mp-panel'; panel.id = 'claudeAccountsPanel'; panel.hidden = true;
-  document.getElementById('agentControls').append(panel);
+  document.getElementById('agentControls')?.append(panel);
 
   let accounts = [], envKey = false;
   let openId = '';                 // 開いているカード（追加のカードは draftId）

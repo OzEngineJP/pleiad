@@ -93,7 +93,7 @@ export function desktopSettingsEntries(sources: DesktopSettingsSources, t: Trans
     id: 'browser', group: 'application', get label() { return t('settings.nav.browser'); },
     loadBody: async () => {
       const { BrowserSettings } = await import('./settings/BrowserSettings');
-      return ({ path }) => <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} t={t} />;
+      return ({ path }) => <BrowserSettings {...browser} focusConfirmation={path[0] === 'confirmation'} focusProfile={path[0] === 'profile'} t={t} />;
     },
   });
   const { device, updates } = sources;
