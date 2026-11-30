@@ -53,14 +53,21 @@ const orRow = page => page.locator('#delegationPanel .rm-opt', { hasText: 'OpenR
 const checked = async loc => (await loc.getAttribute('aria-checked')) === 'true';
 const selectable = async loc => (await loc.getAttribute('aria-disabled')) !== 'true';
 
+async function prepareHost({ port, token }) {
+  const client = await open({ port, token });
+  try {
+    await client.cmd('authLogin', { backend: 'fake' });
+    await client.cmd('completeSetup', { backend: 'fake' });
+  } finally {
+    client.ws.close();
+  }
+}
+
 async function newPage(ctx, url) {
   const page = await ctx.newPage();
   await page.goto(url, { waitUntil: 'load' });
-  await page.waitForTimeout(1500);
-  await page.evaluate(() => document.getElementById('onboardingDialog')?.close());
-  await page.evaluate(() => document.getElementById('settings')?.click());
-  await page.waitForSelector('#settingsView:not([hidden])');
-  await page.locator('#delegationTab').click();
+  await page.locator('#settings').click();
+  await page.locator('#settingsNav #delegationTab').click();
   await page.waitForSelector('#delegationPanel .rm-opts');
   return page;
 }
@@ -69,6 +76,7 @@ try {
   server = await startServer({ dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
     env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: captureFile } });
   const url = `http://127.0.0.1:${server.port}/?token=${server.token}`;
+  await prepareHost(server);
   const admin = await open({ port: server.port, token: server.token });
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const [VW, VH] = (process.env.SHOT_VIEWPORT || '1280x820').split('x').map(Number);
@@ -228,6 +236,7 @@ try {
     const server2 = await startServer({ dataDir: dataDir2, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
       env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLUS: '0', PLUS_EXTERNAL_CAPTURE: capture2 } });
     try {
+      await prepareHost(server2);
       const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 1000 }, locale: 'ja-JP' });
       const page2 = await newPage(ctx2, `http://127.0.0.1:${server2.port}/?token=${server2.token}`);
       ok('AGENT_HOST_PLUS=0 → Pleiad Plus の行ごと出さない', (await plusRow(page2).count()) === 0 && (await orRow(page2).count()) === 1);
