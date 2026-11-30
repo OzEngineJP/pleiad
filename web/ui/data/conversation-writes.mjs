@@ -4,8 +4,9 @@ const timeout = { timeoutMs: 15_000 };
 
 /**
  * @param {{ request: (name: string, args: object, options?: object) => Promise<any> }} transport
+ * @param {{ outboxes: Map<string, any[]>, onAccepted: (sessionId: string, messages: any[]) => void }} [outbox]
  */
-export function createConversationWrites(transport) {
+export function createConversationWrites(transport, outbox) {
   const saving = createSaveOperation(null, (_value, patch) => patch);
   const send = createSaveOperation(null, (_value, patch) => patch);
 
@@ -32,7 +33,18 @@ export function createConversationWrites(transport) {
     },
     isSending: id => send.store.getState().operations.some(item => item.id === id && item.status === 'saving'),
     settleSend: send.settle,
-    accept: request => transport.request('sendMessage', request, timeout),
+    async accept(request) {
+      const { sessionId } = request;
+      const before = outbox?.outboxes.get(sessionId);
+      const item = await transport.request('sendMessage', request, timeout);
+      // A notification or targeted read may already have supplied a newer list.
+      if (outbox && outbox.outboxes.get(sessionId) === before && !before?.some(message => message.id === item.id)) {
+        const messages = [...(before ?? []), item];
+        outbox.outboxes.set(sessionId, messages);
+        outbox.onAccepted(sessionId, messages);
+      }
+      return item;
+    },
     watchEmpty: sessionId => transport.request('watchSession', { sessionId, checkEmpty: true }),
   };
 }

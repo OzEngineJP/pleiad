@@ -26,7 +26,7 @@ import { createSessionListSync } from '../../web/session-list-sync.mjs';
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
-const FUNCTIONS = ['startNew', 'applySessionListDelta', 'select', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
+const FUNCTIONS = ['startNew', 'applySessionListDelta', 'acceptChatMessage', 'select', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
   'syncRunState', 'syncStopAndResume', 'captureSendSettings', 'submit', 'clearSentDraft', 'uploadsHere', 'adoptUploads', 'uploadBlockReason', 'attachFiles', 'adoptAttachment', 'saveDraftSoon', 'flushDraft',
   'reserveSettings', 'writeMode', 'settleNext', 'applyCwd', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree', 'chooseModel'];
 
@@ -165,7 +165,7 @@ export default async function (t) {
   context.conversationWrites = createConversationWrites({ request: (...args) => context.cmd(...args) });
   vm.runInContext(`${code}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
   // submit が引く配送の核（web/client.mjs の chatSender。submit だけ切り出して流すので、同じ作りのものをここで作る）
-  context.chatSender = createSender({ t: (k) => context.t(k), accept: context.conversationWrites.accept, limitOp: (op, args) => context.limitOp(op, args), randomId: () => context.randomId(),
+  context.chatSender = createSender({ t: (k) => context.t(k), accept: request => context.acceptChatMessage(request), limitOp: (op, args) => context.limitOp(op, args), randomId: () => context.randomId(),
     receipts: context.receipts, saveReceipts: () => context.saveReceipts(), refreshOutbox: (id) => context.refreshOutbox(id),
     scheduled: (id) => { context.armedSends.delete(id); context.paintArmed(); }, clearSent: (id, text, atts, revision) => context.clearSentDraft(id, text, atts, revision),
     beforeSend: () => {}, afterSend: (id, request, full) => { if (context.state.current === id && !context.messageRow(request.messageId)) context.markDelivery(context.ensureMessageRow(request.messageId, full, new Date().toISOString()), 'sending'); },
@@ -257,6 +257,17 @@ export default async function (t) {
   await reply('loadSession', { messages: [], presents: [], draft: peerDraft });
   await openingWhileTyping;
   t.ok('読み込み中に入力した字は別端末の下書きで上書きされない', prompt.value === 'この端末の入力');
+
+  const checkingFirstSend = run('startNew()');
+  await reply('newSession', { sessionId: 'check-first-send' });
+  type('履歴を確認してから送信');
+  const firstSendWhileChecking = run('submit()');
+  const firstSends = () => calls.filter(c => c.command === 'sendMessage' && c.args.sessionId === 'check-first-send');
+  await reply('watchSession', { empty: false });
+  t.ok('正式な会話 ID が届いても、別端末の書き込みの確認中は受付要求を出さない', firstSends().length === 0);
+  await reply('loadSession', { messages: [], presents: [], draft: peerDraft });
+  await checkingFirstSend; await firstSendWhileChecking;
+  t.ok('読み込み後に押したときの本文を一度だけ送る', firstSends().length === 1 && firstSends()[0].args.prompt === '履歴を確認してから送信');
 
   // ---------------------------------------------------------------- 別の会話を開く・読み込みの失敗
   state.sessions.push({ id: 'existing', backend: 'fake' });

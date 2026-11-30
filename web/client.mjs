@@ -513,7 +513,8 @@ const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = 
 }, { save: commitTitle, suggest: suggestTitle, more: openMainConversationMenu,
   todo: () => sessionTodo.toggle(), toc: anchor => toc.toggle(anchor), browser: anchor => browserEntry.toggle(anchor) });
 const sessionStore = createSessionStore({ cmd, browserEmbedded });
-const conversationWrites = createConversationWrites(transport);
+const conversationWrites = createConversationWrites(transport, { outboxes,
+  onAccepted: (id, messages) => { if (state.current === id) syncOutboxRows(messages); } });
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
   // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
@@ -11168,17 +11169,14 @@ const submitVoiceText = createChatVoiceSender({
   },
 });
 
-// メインの入力欄の配送（web/composer/sender.mjs。子の会話のモーダルの入力欄も同じ核を使う）
+async function acceptChatMessage(request) {
+  if (request.sessionId === freshSessionId) await creatingSession;
+  if (request.sessionId === state.loadingSession) throw new Error(t('chat.composer.historyNotLoaded'));
+  await conversationWrites.accept(request);
+}
+// 子の会話のモーダルの入力欄も同じ配送の核を使う。
 const chatSender = createSender({
-  t, accept: async request => {
-    const before = outboxes.get(request.sessionId);
-    const accepted = await conversationWrites.accept(request);
-    if (outboxes.get(request.sessionId) === before && !before?.some(item => item.id === accepted.id)) {
-      const messages = [...(before ?? []), accepted];
-      outboxes.set(request.sessionId, messages);
-      if (state.current === request.sessionId) syncOutboxRows(messages);
-    }
-  }, limitOp, randomId, receipts, saveReceipts,
+  t, accept: acceptChatMessage, limitOp, randomId, receipts, saveReceipts,
   scheduled: (sessionId) => { armedSends.delete(sessionId); paintArmed(); },
   clearSent: clearSentDraft,
   say: (text) => { $('settingsError').textContent = text; },
