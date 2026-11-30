@@ -31,7 +31,9 @@ function renderFrame(changes: Partial<AppFrameProps> = {}) {
 test('the rail uses one Tab stop and arrows move focus before activation', () => {
   const { props } = renderFrame();
   const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
-  expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+  // 札は チャット・ボット・ページ・設定 の 4 つ。アカウントは札ではなく、列のいちばん下の丸（AccountMenu）にある
+  expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1]);
+  expect(tabs.map(tab => tab.id)).toEqual(['faceChats', 'faceChannels', 'facePages', 'settings']);
   fireEvent.keyDown(tabs[0], { key: 'ArrowDown' });
   expect(document.activeElement).toBe(tabs[1]);
   expect(tabs[0].getAttribute('aria-selected')).toBe('true');
@@ -50,9 +52,9 @@ test('the Plus page reads only after opening and uses the shared account source'
   const { props, update } = renderFrame({
     desktopSettings: { plus: { source, openExternal: vi.fn() } } });
   fireEvent.click(screen.getByRole('button', { name: 'settings.nav.plus' }));
-  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'account', path: ['plus'] });
+  expect(props.onNavigate).toHaveBeenCalledWith({ area: 'settings', path: ['plus'] });
   expect(request).not.toHaveBeenCalled();
-  update({ route: { area: 'account', path: ['plus'] } });
+  update({ route: { area: 'settings', path: ['plus'] } });
   expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
   expect(request).toHaveBeenCalledWith('plusStatus', { refresh: true });
   fireEvent.click(screen.getByRole('button', { name: 'settings.plus.rebind' }));
@@ -219,62 +221,176 @@ test('the registered list and body share the route and the list can close the na
   expect(props.onListChange).toHaveBeenCalledWith(false);
 });
 
-test('organization and billing depend on Plus and billing uses the shared external link handler', () => {
-  const { props, update } = renderFrame({ route: { area: 'account', path: ['billing'] } });
-  const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  expect(within(menu).queryByRole('button', { name: 'app.frame.consumption' })).toBeNull();
-  expect(within(menu).queryByRole('button', { name: 'app.frame.organization' })).toBeNull();
-  update({ plus: { available: true, connected: true, email: 'test@example.invalid', operator: false } });
-  expect(within(menu).getByRole('button', { name: 'app.frame.organization' })).toBeDefined();
-  expect(within(menu).queryByRole('button', { name: 'app.frame.operator' })).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: 'app.frame.openBilling' }));
-  expect(props.onExternal).toHaveBeenCalledWith('https://app.pleiad.dev/settings/billing');
+const signedIn = { available: true, connected: true, email: 'test@example.invalid', operator: false };
+
+test('the Plus page in the browser form keeps the same order and opens billing and organization from its rows', async () => {
+  // ブラウザー版（Plus が配る画面）には PlusSettings の登録が無い。枠が同じ並びのページを組み立てる。
+  const plusSections = vi.fn();
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus'] } });
+  // 入口の行は、開いている間（非同期）押せない。1 つ押すたびに、開き終わるのを待つ
+  const open = async (name: string | RegExp) => {
+    fireEvent.click(within(props.outlets.settingsBody.querySelector('#plusPanel') as HTMLElement).getByRole('button', { name }));
+    await act(async () => {});
+  };
+  // ログインしていなければ、設定の左の項目も出さず、ページは「ログインしていません」だけ
+  expect(screen.queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
+  update({ plus: signedIn, plusSections: undefined });
+  const page = props.outlets.settingsBody.querySelector('#plusPanel')!;
+  expect(page).not.toBeNull();
+  const order = [...page.children].map(section => section.id);
+  expect(order).toEqual(['plusAccount', 'plusEntries']);
+  expect(within(page as HTMLElement).getByText('test@example.invalid')).toBeDefined();
+  // 「この PC の接続」は、この PC だけの設定なのでブラウザー版には出さない
+  expect(page.querySelector('#plusThisPc')).toBeNull();
+  expect(within(page as HTMLElement).queryByRole('button', { name: 'settings.plus.signOut' })).toBeNull();
+  // 組織の名前が空でなければ、請求と組織の行がある。運営者でなければ運営者の行は無い
+  expect(page.querySelectorAll('[data-plus-entry]')).toHaveLength(2);
+  await open('app.frame.consumption');
+  expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/billing');
+  await open('app.frame.organization');
+  expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/organization');
+
+  // ブラウザー版の画面が自分で請求・組織の画面を開く入口を渡したときは、そちらで開き、組織の請求の行も出る
+  update({ plus: { ...signedIn, operator: true, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true } },
+    plusSections });
+  await open('app.frame.consumption');
+  expect(plusSections).toHaveBeenLastCalledWith('billing', 'personal');
+  await open(/settings\.plus\.organizationBilling/);
+  expect(plusSections).toHaveBeenLastCalledWith('billing', 'organization');
+  await open(/^app\.frame\.organization/);
+  expect(plusSections).toHaveBeenLastCalledWith('organization', 'organization');
+  await open('app.frame.operator');
+  expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
+  expect(props.onExternal).toHaveBeenCalledTimes(3);
+
+  // 個人の請求を出さない契約・組織の無いアカウントでは、その行を出さない
+  update({ plus: { ...signedIn, settings: { organizationName: '', personalBilling: false, organizationBilling: false } } });
+  expect(page.querySelectorAll('[data-plus-entry]')).toHaveLength(0);
+  expect(page.querySelector('#plusEntries')).toBeNull();
 });
 
-test('settings keep their destinations and separate personal billing from organization billing', () => {
+test('the desktop Plus page lists account, then usage and billing, then this PC in one page', async () => {
+  const status = { signedIn: true, account: { email: 'person@example.invalid', status: 'free' }, host: { state: 'ok' } };
+  const request = vi.fn(async (command: string) => command === 'plusStatus' ? status : null);
+  const source = createPlusSettings({ request });
+  const plus = { ...signedIn, email: 'person@example.invalid', operator: true,
+    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true } };
+  const { props } = renderFrame({
+    route: { area: 'settings', path: ['plus'] }, plus,
+    desktopSettings: { plus: { source, openExternal: vi.fn() } },
+  });
+  expect(await screen.findByText('person@example.invalid', {}, { timeout: 5000 })).toBeDefined();
+  const page = props.outlets.settingsBody.querySelector('#plusPanel') as HTMLElement;
+  expect([...page.querySelectorAll('#plusAccount, #plusEntries, #plusThisPc')].map(section => section.id))
+    .toEqual(['plusAccount', 'plusEntries', 'plusThisPc']);
+  const entries = [...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry);
+  expect(entries).toEqual(['billing', 'organization', 'operator', 'remote']);
+  // ログアウトはアカウントの節にある（①）。②の前
+  const logout = within(page).getByRole('button', { name: 'settings.plus.signOut' });
+  expect(page.querySelector('#plusAccount')!.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(page.querySelector('#plusEntries')!.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+  fireEvent.click(within(page).getByRole('button', { name: 'settings.nav.remote' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['remote'] });
+  fireEvent.click(within(page).getByRole('button', { name: 'app.frame.operator' }));
+  expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
+  fireEvent.click(logout);
+  expect(request).toHaveBeenCalledWith('plusLogout');
+});
+
+test('the account menu is one avatar under the settings gear and carries login, settings and logout', async () => {
+  // ログイン・ログアウトは、デスクトップ版が store に登録する（設定の Pleiad Plus のボタンと同じ操作）
+  const accountActions = { signIn: vi.fn(), signOut: vi.fn() };
+  const { props, update } = renderFrame({ plus: { available: true, connected: false, email: '', operator: false }, accountActions });
+  const rail = props.outlets.rail.querySelector('#sideRail')!;
+  // ログインしていなければ人のアイコン。列の中の位置は、設定の歯車の次（いちばん下）
+  const person = within(rail as HTMLElement).getByRole('button', { name: 'app.frame.account' });
+  expect(person.id).toBe('sideAvatar');
+  expect(person.querySelector('.side-av')).toBeNull();
+  expect(rail.querySelectorAll('#sideAvatar')).toHaveLength(1);
+  expect(rail.querySelector('#settings')!.compareDocumentPosition(person) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(person);
+  const menu = await screen.findByRole('menu', { name: 'app.frame.account' });
+  expect(within(menu).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['settings.remote.groups.plusLogin', 'app.settings']);
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'settings.remote.groups.plusLogin' }));
+  expect(accountActions.signIn).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('menu')).toBeNull();
+
+  // ログインしていれば頭文字の丸。名前（＝メール）と、設定・ログアウトが入る。運営者のときは運営者の画面が先頭
+  update({ plus: { ...signedIn, operator: true } });
+  const avatar = within(rail as HTMLElement).getByRole('button', { name: 'test@example.invalid' });
+  expect(avatar.querySelector('.side-av')?.textContent).toBe('T');
+  fireEvent.click(avatar);
+  const open = await screen.findByRole('menu', { name: 'app.frame.account' });
+  expect(open.querySelector('.head')?.textContent).toBe('test@example.invalid');
+  expect(within(open).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.frame.operator', 'app.settings', 'settings.plus.signOut']);
+  fireEvent.click(within(open).getByRole('menuitem', { name: 'app.frame.operator' }));
+  expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
+  fireEvent.click(avatar);
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.settings' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus'] });
+  fireEvent.click(avatar);
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'settings.plus.signOut' }));
+  expect(accountActions.signOut).toHaveBeenCalledTimes(1);
+});
+
+test('the account menu stays out of the way when Plus is unavailable or the page has no login of its own', () => {
+  const { props, update } = renderFrame({ plus: { available: false, connected: false, email: '', operator: false } });
+  expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
+  // ブラウザー版（Plus が配る画面）にはログイン・ログアウトが無い。ログイン後は「設定」だけ
+  update({ plus: signedIn });
+  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map(item => item.textContent)).toEqual(['app.settings']);
+  // 未ログインでログインの入口も無ければ、入れるものが無いので出さない
+  update({ plus: { available: true, connected: false, email: '', operator: false } });
+  expect(props.outlets.rail.querySelector('#sideAvatar')).toBeNull();
+});
+
+test('settings have one Pleiad Plus item above the application items and no separate account or profile item', () => {
   const settings = [
     { id: 'general', label: 'General', group: 'application' },
     { id: 'browser', label: 'Browser', group: 'application' },
-    { id: 'plus', label: 'Plus', group: 'application' },
-    { id: 'organization-billing', label: 'app.frame.consumption', group: 'organization' },
+    // Plus 側が古いまとまりの名前で登録した項目も、Plus のまとまりに並ぶ
     { id: 'integrations', label: 'app.frame.connections', group: 'organization' },
+    { id: 'plan-admin', label: 'Plan admin', group: 'account', requiresPlus: true },
   ] as const;
-  const plus = { available: true, connected: true, email: 'test@example.invalid', operator: true,
+  const plus = { ...signedIn, operator: true,
     settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true } };
   const route = { area: 'settings', path: ['setup'] };
   const { props, update } = renderFrame({ route, settings, plus });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
-  const headings = within(menu).getAllByRole('heading');
-  expect(headings.map(heading => heading.textContent)).toEqual([
-    'app.frame.profile', 'app.frame.account', 'Production team', 'app.frame.application', 'app.frame.management',
-  ]);
-  const groups = headings.map(heading => within(heading.parentElement!));
-  const [, account, organization, app, operator] = groups;
-  const personalBilling = account.getByRole('button', { name: 'app.frame.consumption' });
-  const organizationBilling = organization.getByRole('button', { name: 'app.frame.consumption' });
-  expect(account.getAllByRole('button').map(button => button.id)).toEqual(['local-accountTab', 'billingTab']);
-  expect(organization.getAllByRole('button').map(button => button.id)).toEqual([
-    'organizationTab', 'organization-billingTab', 'integrationsTab',
-  ]);
-  fireEvent.click(personalBilling);
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'account', path: ['billing'] });
-  fireEvent.click(organizationBilling);
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'account', path: ['organization-billing'] });
-  fireEvent.click(organization.getByRole('button', { name: 'app.frame.connections' }));
-  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'account', path: ['integrations'] });
-  expect(operator.getByRole('button', { name: 'app.frame.operator' })).toBeDefined();
-  expect(app.getByRole('button', { name: 'settings.nav.usage' })).toBeDefined();
-  expect(app.getByRole('button', { name: 'settings.nav.remote' })).toBeDefined();
-  const agents = app.getByRole('button', { name: 'settings.nav.agents', pressed: true });
+  // まとまりの見出しは「アプリ」だけ。Plus のまとまりは見出しを持たず、入口は 1 つ
+  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['app.frame.application']);
+  const [plusGroup, appGroup] = [...menu.querySelectorAll('.settings-group')].map(group => within(group as HTMLElement));
+  expect(plusGroup.getAllByRole('button').map(button => button.id)).toEqual(['plusTab', 'frame-setting-integrations', 'frame-setting-plan-admin']);
+  expect(plusGroup.getByRole('button', { name: 'settings.nav.plus' }).id).toBe('plusTab');
+  // 旧設定の「アカウント」「プロフィール」「請求」「組織」「運営者」の入口は、左の項目としては無い（Plus のページの中の行になった）
+  for (const name of ['app.frame.account', 'app.frame.profile', 'app.frame.consumption', 'app.frame.organization', 'app.frame.operator', 'app.frame.management']) {
+    expect(within(menu).queryByRole('button', { name })).toBeNull();
+  }
+  fireEvent.click(plusGroup.getByRole('button', { name: 'settings.nav.plus' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus'] });
+  fireEvent.click(plusGroup.getByRole('button', { name: 'app.frame.connections' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['integrations'] });
+  expect(appGroup.getByRole('button', { name: 'settings.nav.usage' })).toBeDefined();
+  expect(appGroup.getByRole('button', { name: 'settings.nav.remote' })).toBeDefined();
+  const agents = appGroup.getByRole('button', { name: 'settings.nav.agents', pressed: true });
   expect(agents.querySelector('svg')?.getAttribute('class')).toBe('i');
   expect(agents.querySelector('svg [fill]')).toBeNull();
-  expect(within(menu).getAllByRole('button').map(button => button.id)).toEqual(settingsPages.map(([, button]) => button));
+  // 登録した項目（settingsPages に無いもの）を除くと、左の並びは settingsPages のとおり。Plus は先頭の 1 つ
+  expect(within(menu).getAllByRole('button').map(button => button.id).filter(id => !id.startsWith('frame-setting-')))
+    .toEqual(settingsPages.map(([, button]) => button));
+  expect(settingsPages.filter(([, , , key]) => key === 'settings.nav.plus')).toHaveLength(1);
 
-  update({ route, settings: settings.slice(0, 3), plus: { ...plus, settings: {
-    organizationName: '', personalBilling: true, organizationBilling: false,
-  } } });
-  expect(within(menu).getAllByRole('button', { name: 'app.frame.consumption' })).toHaveLength(1);
-  expect(within(menu).queryByRole('button', { name: 'app.frame.connections' })).toBeNull();
+  // ログインしていなければ、Plus の項目も Plus が登録した項目も出さない（アプリの項目は変わらない）
+  update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
+  expect(within(menu).queryByRole('button', { name: 'settings.nav.plus' })).toBeNull();
+  expect(within(menu).queryByRole('button', { name: 'Plan admin' })).toBeNull();
+  expect(within(menu).getByRole('button', { name: 'settings.nav.usage' })).toBeDefined();
+  // 検索は「請求」「組織」「アカウント」の名前でも Pleiad Plus の項目に当たる
+  update({ route, settings, plus });
+  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'app.frame.consumption' } });
+  expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).className).not.toContain('setting-mismatch');
+  expect(within(menu).getByRole('button', { name: 'settings.nav.usage' }).className).toContain('setting-mismatch');
 });
 
 test('the current settings body survives frame updates and unmounts when leaving the page', async () => {
@@ -361,7 +477,7 @@ test('settings connection operations work without a mounted page and release the
   host.connection.openSettings('setup', ['codex']);
   expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['setup', 'codex'] });
   host.connection.openSettings('plus');
-  expect(host.navigate).toHaveBeenCalledWith({ area: 'account', path: ['plus'] });
+  expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['plus'] });
   host.connection.openPreviewSettings();
   expect(host.navigate).toHaveBeenCalledWith({ area: 'settings', path: ['browser', 'confirmation'] });
   host.connection.listAgentAccounts('codex', { force: true });

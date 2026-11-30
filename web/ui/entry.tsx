@@ -1,12 +1,11 @@
 import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
-import { lazy, Suspense, useReducer, useEffect, useState } from 'react';
+import { lazy, Suspense, useReducer, useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
 import { t } from '../i18n.mjs';
-import { Button } from './components/Button';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
@@ -410,6 +409,15 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
       applicationStore?.setState(({ frame }) => ({ frame: { ...frame, settings: [...frame.settings] } }));
     });
   }
+  // アカウントのメニュー（列のいちばん下の丸）の「ログイン」「ログアウト」は、設定の Pleiad Plus のボタンと同じ操作を送る
+  const store = applicationStore;
+  const plus = sources.plus;
+  if (!store || !plus) return () => {};
+  const actions = { signIn: () => { void plus.source.send('plusLogin'); }, signOut: () => { void plus.source.send('plusLogout'); } };
+  store.setState(({ frame }) => ({ frame: { ...frame, accountActions: actions } }));
+  return () => store.setState(({ frame }) => frame.accountActions === actions
+    ? { frame: { ...frame, accountActions: undefined } }
+    : { frame });
 }
 
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,
@@ -438,32 +446,15 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   });
 }
 
-export function registerPlusBrowserSettings(open: (
-  section: 'organization' | 'billing', kind: 'personal' | 'organization'
-) => Promise<unknown>) {
-  const entries = [
-    { id: 'organization', group: 'organization', section: 'organization', kind: 'organization' },
-    { id: 'billing', group: 'account', section: 'billing', kind: 'personal' },
-    { id: 'organization-billing', group: 'organization', section: 'billing', kind: 'organization' },
-  ] as const;
-  const remove = entries.map(({ id, group, section, kind }) =>
-    registerAppSetting({
-      id,
-      group,
-      get label() { return section === 'organization' ? t('app.frame.organization') : t('app.frame.consumption'); },
-      requiresPlus: true,
-      Body() {
-        const [pending, setPending] = useState(false);
-        const [failed, setFailed] = useState(false);
-        return <>
-          <Button disabled={pending} onClick={() => {
-            setPending(true);
-            setFailed(false);
-            void open(section, kind).catch(() => setFailed(true)).finally(() => setPending(false));
-          }}>{section === 'organization' ? t('app.frame.openOrganization') : t('app.frame.openBilling')}</Button>
-          {failed && <p role="alert">{t('app.frame.plusSettingUnavailable')}</p>}
-        </>;
-      },
-    }));
-  return () => remove.forEach(unregister => unregister());
+/**
+ * Plus が配る画面（ブラウザー版）と、デスクトップ版の両方が、組織・請求の設定を開く関数をここへ渡す。
+ * 設定の項目は増やさず、Pleiad Plus のページの「使用状況と請求・組織」の行が、この関数で開く。
+ */
+export function registerPlusBrowserSettings(open: NonNullable<FrameState['plusSections']>) {
+  const store = applicationStore;
+  if (!store) throw new Error('The application frame has not been mounted');
+  store.setState(({ frame }) => ({ frame: { ...frame, plusSections: open } }));
+  return () => store.setState(({ frame }) => frame.plusSections === open
+    ? { frame: { ...frame, plusSections: undefined } }
+    : { frame });
 }

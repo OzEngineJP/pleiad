@@ -3,11 +3,13 @@ import { createPortal } from 'react-dom';
 import { LazySettingBody } from './LazySettingBody';
 import { SettingsNavigation } from './SettingsNavigation';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './desktopSettings';
+import { AccountMenu } from './AccountMenu';
+import { PlusBrowserPage, PlusPageContext } from './settings/plus-page';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { TabList, TabPanel } from '../components/Tabs';
 import { BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, ListIcon, MenuIcon, RoutineIcon, SearchIcon, SolidRailIcon } from './icons';
-import { frameSettings, plusSettings, settingsPages } from '../../frame-settings.mjs';
+import { settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry } from './types';
 
 export type { AppRoute, FrameArea, FrameSectionProps, SettingsEntry } from './types';
@@ -28,7 +30,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, nativeRailTabs }: AppFrameProps) {
+function Rail({ areas, route, plus, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLSpanElement>(null);
   const tabs = useRef(new Map<string, HTMLButtonElement>());
@@ -48,7 +50,7 @@ function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, 
   }, [route.area, areas]);
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
-    const keys = [...areas.map(area => area.id), 'settings', 'account'];
+    const keys = [...areas.map(area => area.id), 'settings'];
     const index = keys.indexOf((event.target as HTMLElement).dataset.area ?? '');
     const nextByKey: Record<string, number> = {
       ArrowDown: (index + 1) % keys.length, ArrowRight: (index + 1) % keys.length,
@@ -92,9 +94,9 @@ function Rail({ areas, route, translate: t, onNavigate, listOpen, onListChange, 
       <span id="railGap" aria-hidden="true" />
       {tab({ id: 'settings', label: t('app.settings'), icon: <><SolidRailIcon name="settings" /><span className="auth-dot" id="settingsAuthDot" hidden /></> },
         { id: 'settings', 'aria-controls': 'settingsView', title: t('app.settings') })}
-      {tab({ id: 'account', label: t('app.frame.account'), icon: <SolidRailIcon name="account" /> },
-        { id: 'sideAvatar', 'aria-controls': 'settingsView', title: t('app.frame.account') })}
     </TabList>
+    <AccountMenu plus={plus} translate={t} onNavigate={onNavigate} onExternal={onExternal}
+      signIn={accountActions?.signIn} signOut={accountActions?.signOut} />
     <div className="rail-tools" id="railTools">
       <Button className="btn btn-icon" id="railSearch" title={t('app.searchTitle', { key: shortcutLabel('F', { shift: true }) })}
         aria-label={t('app.search')}><SearchIcon /></Button>
@@ -121,11 +123,10 @@ function Opener({ id, listOpen, translate: t, onListChange }: { id: string } & A
     onClick={() => onListChange(true)}><MenuIcon /></Button>;
 }
 
-function SettingsPanels({ route, settings, plus, translate: t, onNavigate, onExternal, onListChange, narrow }: AppFrameProps) {
+function SettingsPanels({ route, settings, plus, plusSections, translate: t, onNavigate, onExternal, onListChange, narrow }: AppFrameProps) {
   const id = route.path[0];
-  const available = (!plusSettings.has(id) || plus.connected) && (id !== 'operator' || plus.operator)
-    && (id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody));
-  const active = available && ['settings', 'account'].includes(route.area) ? id : '';
+  const available = id !== 'plus' || plus.available || !settings.some(entry => entry.id === id && entry.loadBody);
+  const active = available && route.area === 'settings' ? id : '';
   const entry = settings.find(setting => setting.id === active);
   const allowed = entry?.visible !== false && (!entry?.requiresPlus || plus.connected);
   const Body = allowed ? entry?.Body : undefined;
@@ -134,33 +135,19 @@ function SettingsPanels({ route, settings, plus, translate: t, onNavigate, onExt
     navigate: (path: readonly string[]) => onNavigate({ area: route.area, path: [active, ...path] }),
     closeList: () => { if (narrow) onListChange(false); } };
   const body = loadBody ? <LazySettingBody key={active} load={loadBody} section={details} translate={t} /> : Body && <Body {...details} />;
-  const desktopRow = body && !frameSettings.includes(active) && settingsPages.find(([id]) => id === active);
-  return <>
-    {settingsPages.filter(([id]) => frameSettings.includes(id)).map(([id, , panel]) => {
-      return <section key={id} id={panel} hidden={id !== active}>
-        {id === active && (body || <SettingFallback id={id} plus={plus} translate={t} onExternal={onExternal} />)}
-      </section>;
-    })}
-    {desktopRow && <section id={desktopRow[2]} aria-label={entry?.label ?? t(desktopRow[3])}>{body}</section>}
-    <section id="frameSettingBody" hidden={!body || Boolean(desktopRow) || frameSettings.includes(active)}>
-      {body && !desktopRow && !frameSettings.includes(active) && body}
+  // Pleiad Plus のページ。デスクトップ版は PlusSettings（loadBody）、ブラウザー版（Plus が配る画面）は枠が組み立てる同じ並びのページ
+  const browserPlus = active === 'plus' && !body;
+  const desktopRow = (body || browserPlus) && settingsPages.find(([rowId]) => rowId === active);
+  const page = useMemo(() => ({ plus, plusSections, onExternal, openSettings: (setting: string) => onNavigate({ area: 'settings', path: [setting] }) }),
+    [plus, plusSections, onExternal, onNavigate]);
+  return <PlusPageContext.Provider value={page}>
+    {desktopRow && <section id={desktopRow[2]} aria-label={entry?.label ?? t(desktopRow[3])}>
+      {body || <PlusBrowserPage t={t} />}
+    </section>}
+    <section id="frameSettingBody" hidden={!body || Boolean(desktopRow)}>
+      {body && !desktopRow && body}
     </section>
-  </>;
-}
-
-function SettingFallback({ id, plus, translate: t, onExternal }: Pick<AppFrameProps, 'plus' | 'translate' | 'onExternal'> & { id: string }) {
-  const destination = {
-    organization: { href: 'https://app.pleiad.dev/settings/organization', label: t('app.frame.openOrganization') },
-    billing: { href: 'https://app.pleiad.dev/settings/billing', label: t('app.frame.openBilling') },
-    operator: { href: 'https://account.pleiad.dev/admin/tenant-billing', label: t('app.frame.openOperator') },
-  }[id];
-  if (destination) return <a className="btn" href={destination.href} onClick={event => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    onExternal(destination.href);
-  }}>{destination.label}</a>;
-  if (id === 'profile' || (id === 'local-account' && plus.connected)) return <p>{plus.email}</p>;
-  return <p>{t('app.frame.localAccount')}</p>;
+  </PlusPageContext.Provider>;
 }
 
 export function AppFrame(props: AppFrameProps) {
@@ -176,7 +163,7 @@ export function AppFrame(props: AppFrameProps) {
   ].map<FrameArea>(area => ({ ...area, ...props.areas.find(entry => entry.id === area.id) }))
     .concat(props.areas.filter(entry => !['chats', 'channels', 'pages'].includes(entry.id)));
   const area = areas.find(item => item.id === route.area);
-  const label = area?.label ?? (route.area === 'account' ? t('app.frame.account') : t('app.settings'));
+  const label = area?.label ?? t('app.settings');
   const settingId = route.path[0];
   const setting = settings.find(entry => entry.id === settingId);
   const settingRow = settingsPages.find(([id]) => id === settingId);

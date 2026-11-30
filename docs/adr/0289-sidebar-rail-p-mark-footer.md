@@ -1,6 +1,6 @@
 # 0289 脇を閉じると 52px のレールに畳み、P の印・下端のアカウントと設定を固定にする
 
-- 状態: 承認（2026-11-06）。[ADR 0288](0288-sidebar-bot-strip-and-create-entries.md) の決定 5（脇の開閉ボタンを頭の左端に置く）を置き換える
+- 状態: 承認（2026-11-06）。[ADR 0288](0288-sidebar-bot-strip-and-create-entries.md) の決定 5（脇の開閉ボタンを頭の左端に置く）を置き換える。決定 4 の下端の一行（Plus の丸とメール）は [ADR 0384](0384-account-entry-single-avatar.md) でアイコンの列の下の丸に置き換えた
 
 ## 状況
 

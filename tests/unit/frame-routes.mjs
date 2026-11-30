@@ -20,4 +20,21 @@ export default function (t) {
       isDeepStrictEqual(nativeViewForRoute(readFrameRoute(frameHash(routeForNativeView(address, tab)))), address));
   }
   t.ok('追加された画面の URL は既存の選択へ渡さない', nativeViewForRoute(route) === null);
+  for (const [old, current] of [
+    ['#pleiad/account', ['settings', 'plus']],
+    ['#pleiad/account/local-account', ['settings', 'plus']],
+    ['#pleiad/account/profile', ['settings', 'plus']],
+    ['#pleiad/account/billing', ['settings', 'plus']],
+    ['#pleiad/account/organization-billing', ['settings', 'plus']],
+    ['#pleiad/account/operator', ['settings', 'plus']],
+    ['#pleiad/account/plus/inbox', ['settings', 'plus', 'inbox']],
+    ['#pleiad/account/integrations', ['settings', 'integrations']],
+    ['#pleiad/settings/profile', ['settings', 'plus']],
+    ['#pleiad/settings/billing', ['settings', 'plus']],
+    ['#pleiad/settings/general', ['settings', 'general']],
+    ['#pleiad/settings/plus', ['settings', 'plus']],
+  ]) {
+    t.ok(`なくなったアカウントの入口の住所は Pleiad Plus のページへ読み替える: ${old}`,
+      isDeepStrictEqual(readFrameRoute(old), { area: current[0], path: current.slice(1) }));
+  }
 }

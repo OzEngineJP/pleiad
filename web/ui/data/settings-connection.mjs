@@ -1,4 +1,3 @@
-import { accountSettings } from '../../frame-settings.mjs';
 import { gateKind, usableReport } from '../../agent-usable.mjs';
 import { blockedPreviewOrigins, onBlockedPreviewOrigins } from '../../preview-confirm.mjs';
 import { createSettingsOperations } from '../../settings-operations.mjs';
@@ -40,7 +39,7 @@ export function createSettingsConnection({ transport, accounts, navigate }) {
   return {
     operations,
     openSettings(page = 'setup', path = []) {
-      return navigate({ area: accountSettings.has(page) ? 'account' : 'settings', path: [page, ...path] });
+      return navigate({ area: 'settings', path: [page, ...path] });
     },
     listClaudeAccounts: (options = {}) => accounts.claude.get('claude', options),
     listAgentAccounts: (backend, options = {}) => accounts.accounts.get(backend, options),

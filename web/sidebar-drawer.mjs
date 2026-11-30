@@ -5,7 +5,7 @@ import { isSearchShortcut } from './session-find.mjs';
 import { setOpenSidebarsExpanded } from './open-sidebar-mark.mjs';
 
 export function createSidebarDrawer({
-  side, frame, t, getPlusStatus, openPlusSettings, openRoutines, toggleWorkList,
+  side, frame, getPlusStatus, openPlusSettings, openRoutines, toggleWorkList,
   syncStripVisible, paintMoreEntry, onLayout,
 }) {
   const controller = new AbortController();
@@ -67,26 +67,12 @@ export function createSidebarDrawer({
   /** 今見えている ≡（Chats・チャンネル・スレッドの頭のどれか）。Channels の面に覆われた Chats の頭（inert）は数えない。見えていなければ Chats の #openSidebar */
   const visibleOpener = () => [...document.querySelectorAll(".side-opener")].find(b => b.getClientRects().length && !b.closest("[inert]")) ?? $("openSidebar");
 
-  // 脇の下端の一行: Pleiad Plus の丸と名（設定 › Pleiad Plus の status で塗る。web/plus-settings.mjs）。
-  //   ログイン中は頭文字の丸とメール、ログアウト中は人の形の丸と「Pleiad Plus にログイン」、
-  //   使えない（status.available === false）は左を出さず設定だけ。どれも押すと設定 › Pleiad Plus を開く
+  // Pleiad Plus の状態（設定 › Pleiad Plus の status。web/plus-settings.mjs）を画面の枠へ渡す。
+  //   アカウントの入口は、アイコンの列のいちばん下の丸（web/ui/frame/AccountMenu.tsx）だけ。枠が状態から丸とメニューを描く
   function paintSideFoot() {
-    const s = getPlusStatus();
-    const off = !s || s.available === false;
-    $("sidebar").classList.toggle("plus-off", off);
-    const email = s?.account?.email ?? s?.email ?? "";
-    const signedIn = Boolean(s?.signedIn && email);
-    const face = signedIn ? document.createTextNode((email.trim()[0] ?? "?").toUpperCase())
-      : (() => { const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-        svg.setAttribute("class", "i"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("aria-hidden", "true");
-        svg.innerHTML = '<circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/>';
-        return svg; })();
-    $("sidePlusAv").replaceChildren(face);
-    frame.plus(s);
-    $("sidePlusName").textContent = signedIn ? email : t("settings.remote.groups.plusLogin");
-    $("sidePlus").setAttribute("aria-label", signedIn ? `Pleiad Plus（${email}）` : t("settings.remote.groups.plusLogin"));
+    frame.plus(getPlusStatus());
   }
-  /** 設定 › Pleiad Plus のページを開く（脇の下端の丸・名・レールの丸から）。引き出しは閉じておく */
+  /** 設定 › Pleiad Plus のページを開く（接続状態の「ログイン」の行から）。引き出しは閉じておく */
   function openPlusPage() { setDrawer(false); openPlusSettings(); }
 
   // 「ログインが要る」の印は #authNeed の行と、下端・レールの設定の点の両方に出す
@@ -119,7 +105,6 @@ export function createSidebarDrawer({
     $("sideVeil").addEventListener("click", () => setDrawer(false), { signal });
     $("railSearch").addEventListener("click", () => { setSidebar(true); side.focusSearch(); }, { signal });
     $("railRoutines").addEventListener("click", () => { setSidebar(true); openRoutines(); side.focusKey("c:routines"); }, { signal });
-    $("sidePlus").addEventListener("click", openPlusPage, { signal });
     // 引き出しは移動したときだけ閉じる。脇の中で済む操作（見出しの開閉・フィルター・「…」）では閉じない。
     // 押して閉じるのは会話の行（開いている会話の行は会話へ戻る）と設定。メニューから開く・新しく始めるときは select / startNew が、
     // チャンネルの面へ移るとき（チャンネルの名前・＋・スレッドの行・bot）は channels:show が閉じる

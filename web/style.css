@@ -221,7 +221,7 @@ html[data-remote-embedded] body>main{grid-column:1}
   padding-inline-start:var(--rail-w)}
 /* 脇とデスクトップのタイトルバーは共通の面を使う */
 #sidebar,.titlebar{background:var(--surface-0);background-image:radial-gradient(var(--line-faint) 1px,transparent 1.2px);background-size:24px 24px}
-#sidebar header{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:10px 8px 4px;position:relative}
+#sidebar header{display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:10px var(--sp-2) 4px var(--sp-3);position:relative}
 #sideAreaTitle{min-width:0;margin:0 auto 0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font-size:var(--fs-ui);font-weight:600;color:var(--ink-strong)}
 #closeSidebar .ic-x{display:none}
@@ -240,15 +240,9 @@ html[data-remote-embedded] body>main{grid-column:1}
 .side-av{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;
   background:var(--surface-paper);box-shadow:inset 0 0 0 1px var(--line);color:var(--ink-strong);font-weight:600;font-size:var(--fs-s);overflow:hidden}
 .side-av svg.i{width:16px;height:16px}
-.side-foot{flex:none;display:flex;align-items:center;height:52px;padding:0 8px}
-.side-me{flex:1;min-width:0;height:36px;display:flex;align-items:center;gap:8px;border:0;background:transparent;
-  font-size:var(--fs-s);color:var(--ink);cursor:pointer;border-radius:var(--r-pill);padding:0 8px;text-align:left;
-  transition:background-color var(--dur-fast) var(--ease-out)}
-.side-me:hover{background:var(--surface-hover)}
-.side-me-nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .auth-dot{position:absolute;top:1px;right:1px;width:8px;height:8px;border-radius:50%;color:var(--ink-mark);background:currentColor;box-shadow:0 0 0 2px var(--surface-0)}
-#sidebar.plus-off .side-foot{display:none}
-.search{display:flex;align-items:center;gap:4px;padding:4px 12px 6px;position:relative}
+/* 一覧の中身（検索欄・新しいチャット・行）は、レールの右の端から承認済みのモックと同じだけ離す（検索欄 --sp-1、行 --sp-2。以前は 12px・10px で、レールとの間が空いて見えた） */
+.search{display:flex;align-items:center;gap:4px;padding:var(--sp-1) var(--sp-1) var(--sp-2);position:relative}
 /* 検索欄。消すボタンは欄の中の右端（語があるときだけ）。焦点の輪は欄全体に付く */
 .qbox{flex:1;min-width:0;display:flex;align-items:center;background:var(--surface-paper);border-radius:var(--r-pill)}
 .qbox:has(input:focus-visible){outline:2px solid var(--line-blue);outline-offset:1px}
@@ -260,7 +254,7 @@ html[data-remote-embedded] body>main{grid-column:1}
 .side-add-row{display:flex;align-items:center;gap:6px;min-height:32px;padding:0 8px;text-align:left;border-radius:var(--r-s);background:transparent;color:var(--ink);font-size:var(--fs);font-weight:400;cursor:pointer}
 .side-add-row > svg.i{width:20px;height:16px;flex:none;color:var(--ink-weak)}
 .side-add-row:hover,.side-add-row:focus-visible{background:var(--surface-hover)}
-#newSession{margin:4px 10px 0;flex:none}
+#newSession{margin:var(--sp-1) var(--sp-2) 0;flex:none}
 @media (pointer:coarse), (max-width:700px){
   .qbox #filterBtn{width:44px;height:44px}
   .side-add-row,.qbox input{font-size:16px}
@@ -282,7 +276,7 @@ html[data-remote-embedded] body>main{grid-column:1}
 .fchip .v{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fchip .x{background:transparent;color:var(--ink-weak);cursor:pointer;padding:0 6px;line-height:1;border-radius:var(--r-pill);flex:none}
 .fchip .x:hover{color:var(--ink)}
-.groups{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 10px 16px;display:flex;flex-direction:column;gap:2px}
+.groups{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:var(--sp-1) var(--sp-2) var(--sp-4);display:flex;flex-direction:column;gap:2px}
 .grp-head{display:flex;align-items:center;gap:4px;padding:2px 4px 6px 2px;font-size:var(--fs-s);min-height:28px}
 /* 落とせる先。掴んでいる間、上に来たグループの面が一段持ち上がる（線は引かない） */
 .grp{border-radius:var(--r-m);transition:background-color var(--dur-fast) var(--ease-out)}
@@ -443,12 +437,13 @@ body:is(.settings,.frame-custom-area) > #sidebar > :is(.search,.fchips,.filter-o
 .back-chat:hover{background:var(--surface-hover);color:var(--ink)}
 .back-chat svg{width:14px;height:14px}
 body.settings .settings-menu{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;overflow-y:auto;
-  overscroll-behavior:contain;padding:4px 10px 16px}
+  overscroll-behavior:contain;padding:var(--sp-1) var(--sp-1) var(--sp-4)}
 .settings-search{display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:0 var(--sp-3);
   border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak)}
 .settings-search input{width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--ink);font:inherit}
 .settings-search:focus-within{outline:1px solid var(--line-blue)}
-.settings-group{display:flex;flex-direction:column;gap:2px}
+/* 検索欄は列の右の端から --sp-1、行は --sp-2（チャットの一覧と同じ。.search・.groups と同じ値） */
+.settings-group{display:flex;flex-direction:column;gap:2px;margin-inline:var(--sp-1)}
 .settings-group:not(:has(button:not([hidden],.setting-mismatch))),.settings-menu .setting-mismatch{display:none}
 .settings-group h3{margin:0;padding:4px 8px;font-size:var(--fs-xs);font-weight:600;color:var(--ink-weak)}
 .settings-menu button{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-2);min-height:max(32px,var(--hit));text-align:left;
@@ -541,7 +536,7 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 
 /* ==================== リモートの窓（docs/remote.md §7.2。web/remote-badge.mjs、desktop/remote-preload.cjs の plyRemote） ====================
    帯・脇の見出し・タイトル行はホストと同じ構造（リモート専用の配置ルールは無い。2026-11-09 承認）。リモートの印は
-   脇のいちばん下、アカウント行（.side-foot）の下の 1 行「⇄ リモート: ホスト名」（差しの青 --ink-blue、ホスト名は等幅）。
+   脇のいちばん下の 1 行「⇄ リモート: ホスト名」（差しの青 --ink-blue、ホスト名は等幅）。
    押すと接続の情報の面が上向きに開く。つながっていない間だけ、行の右に弱い字で状態を添える。
    畳んだレールでは ⇄ を設定の上に、700px 以下ではタイトルの下の行に「· ⇄ ホスト名」（.host-sub。モバイル版の殻と同じ置き方）。
    見分けはこの印と、OS の窓タイトル（Pleiad — リモート: ホスト名）・タスクバーの重ねアイコンで行う（desktop/remote-windows.cjs）。
@@ -562,7 +557,7 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
   background:linear-gradient(var(--line-faint),var(--line-faint));pointer-events:none}
 :root.remote:not(.remote-mobile) #sidebar > .remote-badge .host{flex:1}
 .side-rail .remote-rail{color:var(--ink-blue)}
-/* 面は脇の下端の行の上に開く */
+/* 面は脇のいちばん下の行の上に開く */
 :root.remote .remote-pop:not([hidden]){display:block;position:fixed;left:12px;bottom:44px;z-index:60;
   width:min(300px,calc(100vw - 24px));padding:12px 14px;font-size:var(--fs-s)}
 .remote-pop .remote-host{font-family:var(--font-mono);overflow-wrap:anywhere}
@@ -2331,7 +2326,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   :root.side-dragging body > #sidebar{visibility:visible;transition:none}
   :root.side-dragging body > .side-veil{transition:none;pointer-events:auto}
   /* 引き出しの見出し: 左は P の印（.side-pm の重ね置き）、右端は通知と ✕（どちらも 44px、✕ は引き出しの右端から 8px。hover の丸が端に触れない） */
-  #sidebar header{padding:9px 8px 4px}
+  #sidebar header{padding:9px var(--sp-2) 4px var(--sp-3)}
   #sidebar header .btn-icon{width:44px;height:44px;min-width:44px;min-height:44px}
   #closeSidebar .ic-side{display:none}
   #closeSidebar .ic-x{display:block}
@@ -2339,10 +2334,6 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
   #openSidebar,#settingsOpener,#appAreaOpener{display:inline-flex}
   .settings-top{padding:4px 8px}
   .side-opener{margin-left:4px}
-  /* 引き出しの下端のアカウントと設定の一行（60px）。丸は 30px で名の左に入れる（重ね置きの #sideAvatar は出さない） */
-  .side-foot{height:60px;padding:0 4px 0 6px}
-  .side-me{height:44px;display:flex;align-items:center;gap:10px;padding:0 12px 0 10px}
-  .side-me .side-av{display:inline-flex;width:30px;height:30px}
   #sessionMore:not([hidden]){display:inline-flex}
   /* 脇の見出しは 1 行（引き出しの幅なら入る） */
   :root.desktop #sidebar header{-webkit-app-region:no-drag}

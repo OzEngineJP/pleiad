@@ -208,23 +208,26 @@ export default async function (t) {
     t.ok('P のボタンは一覧を指し、畳んだときは件数を名前に加える',
       pm && /aria-label="Pleiad"/.test(pm) && /aria-controls="sidebar"/.test(pm)
         && /paintOpenSidebar\(mark, counts, t\)/.test(bridge));
-    const foot = /<footer[^>]*class="side-foot"[\s\S]*?<\/footer>/.exec(html)?.[0] ?? '';
-    t.ok('接続状態の Pleiad Plus の丸と名前を下端に残す',
-      /id="sidePlus"/.test(foot) && /id="sidePlusAv"/.test(foot) && /id="sidePlusName"/.test(foot));
+    t.ok('アカウントの入口はレールの丸の 1 つだけ（下端の行 .side-foot・#sidePlus は無い）。丸は AccountMenu が描く',
+      !/side-foot|id="sidePlus/.test(html) && /<AccountMenu\b/.test(appFrame)
+        && /id="sideAvatar"/.test(await fs.readFile(new URL('../../web/ui/frame/AccountMenu.tsx', import.meta.url), 'utf8')));
     t.ok('閉じるボタンは通知の右（#notifBell の次が #closeSidebar）。引き出しは ✕（ic-x）',
       /id="notifBell"[\s\S]{0,600}id="closeSidebar"/.test(appFrame) && /ic-side/.test(appFrame) && /<CloseIcon/.test(appFrame)
         && /#closeSidebar \.ic-x\{display:none\}/.test(css) && /#closeSidebar \.ic-x\{display:block\}/.test(css));
+    // 脇の開閉・Plus の丸・ログインの点は web/sidebar-drawer.mjs に切り出してある（client.mjs には呼び出しだけ残る）
+    const drawer = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
     t.ok('レールの検索は脇を開いて検索欄へ、ルーティンは脇を開いてルーティンの見出しを開いて指す',
-      /\$\("railSearch"\)\.onclick[\s\S]{0,120}side\.focusSearch\(\)/.test(client)
-        && /\$\("railRoutines"\)\.onclick[\s\S]{0,160}focusKey\("c:routines"\)/.test(client));
+      /\$\("railSearch"\)\.addEventListener\("click"[\s\S]{0,120}side\.focusSearch\(\)/.test(drawer)
+        && /\$\("railRoutines"\)\.addEventListener\("click"[\s\S]{0,160}focusKey\("c:routines"\)/.test(drawer));
     t.ok('ルーティンの見出しを外から開ける（openRoutines → setRoutinesOpen）。木の項目を指す focusKey',
       /openRoutines\(\)\s*\{\s*setRoutinesOpen\(true\)\s*;?\s*\}/.test(chSide)
         && /openRoutines\(\)\s*\{\s*each\('openRoutines'\)\s*;?\s*\}/.test(chIndex)
         && /focusKey\(key\)/.test(side) && /'c:routines'/.test(chSide));
-    t.ok('Plus の丸・名前は接続状態から設定する',
-      /function paintSideFoot\(\)/.test(client) && /plus-off/.test(client) && /signedIn/.test(client));
+    t.ok('Plus の状態は接続状態から枠（丸とメニュー）へ渡す（paintSideFoot → frame.plus）',
+      /function paintSideFoot\(\)\s*\{\s*frame\.plus\(getPlusStatus\(\)\);?\s*\}/.test(drawer)
+        && /paintSideFoot\(\);/.test(client) && !/sidePlus/.test(drawer));
     t.ok('「ログインが要る」ときは設定に点を付ける',
-      /\$\("settingsAuthDot"\)\.hidden = !need/.test(client) && /id="settingsAuthDot"/.test(appFrame));
+      /\$\("settingsAuthDot"\)\.hidden = !need/.test(drawer) && /id="settingsAuthDot"/.test(appFrame));
     const ja = JSON.parse(await fs.readFile(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8'));
     const en = JSON.parse(await fs.readFile(new URL('../../web/locales/en/ui.json', import.meta.url), 'utf8'));
     t.ok('レールの検索の title の鍵（app.searchTitle）は日英にある',

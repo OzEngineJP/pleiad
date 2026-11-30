@@ -1,7 +1,7 @@
 import { dismissPopup } from './dismiss-popup.mjs';
 // リモートの窓の印（docs/remote.md §7.2 の 1。2026-11-09 承認: 帯のバッジから脇のいちばん下の行へ。案 A）。
 // 端末のアプリ（デスクトップ版の desktop/remote-preload.cjs）が window.plyRemote を渡したときだけ描く。
-// 脇のいちばん下（アカウント行 .side-foot の下）に差しの青の 1 行「⇄ リモート: ホスト名」を常に出す（閉じるボタンは無い）。
+// 脇のいちばん下に差しの青の 1 行「⇄ リモート: ホスト名」を常に出す（閉じるボタンは無い）。
 // 押すと接続の情報と「この窓を閉じる」の小さな面が上向きに開く。畳んだレールでは ⇄ を設定の上、
 // 700px 以下ではタイトルの下の行に「· ⇄ ホスト名」（.host-sub。モバイル版の殻と同じ置き方）を出す。
 // 帯の色は脇と同じ面（style.css の .titlebar。client.mjs の paintTitleBar が読んで OS へ送る）。
@@ -164,11 +164,11 @@ export function setupRemoteBadge({ remote = globalThis.window?.plyRemote, doc = 
   retry.onclick = () => { Promise.resolve(remote.retry?.()).catch(() => {}); };
   close.onclick = () => { remote.closeWindow?.(); };
 
-  // 脇のいちばん下（アカウント行 .side-foot の下）に置く。帯は掴んで窓を動かす場所で、印は脇の中の行
-  const foot = doc.querySelector('.side-foot');
-  if (foot) foot.after(badge); else doc.body.append(badge);
+  // 脇のいちばん下に置く。帯は掴んで窓を動かす場所で、印は脇の中の行
+  const side = doc.querySelector('#sidebar');
+  if (side) side.append(badge); else doc.body.append(badge);
   doc.querySelector('#railTools')?.append(rail);
-  // 面は body の直下（fixed で脇の下端の行の上に開く）。帯は aria-hidden なので、面は帯の外の要素にする
+  // 面は body の直下（fixed で脇のいちばん下の行の上に開く）。帯は aria-hidden なので、面は帯の外の要素にする
   const bar = doc.querySelector('.titlebar');
   if (bar) bar.after(pop); else doc.body.prepend(pop);
   paint();
