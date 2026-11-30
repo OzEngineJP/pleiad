@@ -10,11 +10,15 @@ afterEach(cleanup);
 
 test('opens directory entries through the caller and keeps a source line selected', () => {
   const onOpen = vi.fn();
+  const onMenu = vi.fn();
   const view = render(<FilePreviewContent file={{ kind: 'directory', name: 'src', path: '/src', items: [
     { kind: 'file', name: 'index.js', path: '/src/index.js', size: 3 },
-  ] }} onOpen={onOpen} />);
-  fireEvent.click(screen.getByRole('button', { name: /index.js/ }));
+  ] }} onOpen={onOpen} onMenu={onMenu} />);
+  const entry = screen.getByRole('button', { name: /index.js/ });
+  fireEvent.click(entry);
   expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ path: '/src/index.js' }), expect.any(HTMLElement));
+  fireEvent.contextMenu(entry, { clientX: 15, clientY: 20 });
+  expect(onMenu).toHaveBeenCalledWith(expect.objectContaining({ path: '/src/index.js' }), 15, 20, entry);
   view.rerender(<FilePreviewContent file={{ kind: 'text', name: 'index.js', path: '/src/index.js', text: 'one\ntwo' }} line={2} />);
   expect(view.container.querySelector('.file-preview-line.on')?.textContent).toBe('2two');
 });

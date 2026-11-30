@@ -493,7 +493,8 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
         file: snapshot, source, line: reference?.line ?? null, translate: t,
         renderMarkdown: markdownContent, parseTable, formatSize, loadAsset,
         onOpen: (item, element) => activate({ path: item.path }, element, snapshot.path),
-        onMenu: (item, x, y) => menu(x, y, { path: item.path, kind: item.kind === 'directory' ? 'directory' : 'file', cwd: snapshot.cwd }),
+        onMenu: (item, x, y, element) => menu(x, y, { path: item.path, kind: item.kind === 'directory' ? 'directory' : 'file',
+          cwd: snapshot.cwd, sessionId: context.sessionId, base: snapshot.path, element }),
         onNote: text => setNote([text, previewNote].filter(Boolean).join(' ')),
       };
       if (previewContent) previewContent.update(props);
@@ -558,8 +559,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   function open(ref, element, base) {
     finishLeave();
-    if (!base) opener = element;
+    const previous = custom;
     leaveCustom();
+    previous?.onClose?.();
+    if (!base) opener = element;
     reference = ref; file = null; context = { ...getContext(element), ...(base ? {base} : {}) };
     panel.hidden = false; hostNode().classList.add('file-preview-open');
     save.download = '';
@@ -597,7 +600,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     if (!tab?.page?.path) return [];
     const where = resolvedFiles.get(tab.page.path) ?? tab.page;
     const items = fileMenuItems(where, { osActions:osActions(), defaultAppAllowed:where.defaultAppAllowed === true,
-      canUse:canUseHere(tab.element), run:action => run(action, { ...where, element:tab.element }) });
+      canUse:canUseHere(tab.element), run:action => run(action, { ...where, sessionId:tab.sessionId ?? where.sessionId, element:tab.element }) });
     const viz = savedVizOf(tab);
     if (viz) {
       const target = { path:viz.path, sessionId:tab.sessionId, element:tab.element,
@@ -785,7 +788,7 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   /** 会話・Markdown プレビューの中のファイル（リンク・画像・⋯）から操作の対象を作る */
   function targetOf(node) {
     const holder = node.closest('[data-file-path],[data-file-menu]');
-    if (!holder || (!holder.closest('#log') && !holder.closest('#channelsView') && !holder.closest('.file-preview-document') && !holder.closest('#lightbox') && !(holder.closest('#workBody') && getContext(holder)?.sessionId))) return null;
+    if (!holder || (!holder.closest('#log') && !holder.closest('#channelsView') && !holder.closest('.file-preview-document') && !(holder.closest('#workBody') && getContext(holder)?.sessionId))) return null;
     const path = holder.dataset.filePath ?? holder.dataset.fileMenu;
     if (!path) return null;
     return { path, line:Number(holder.dataset.fileLine) || null, element:holder, base:holder.closest('.file-preview-document') ? file?.path : undefined };

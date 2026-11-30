@@ -25,7 +25,7 @@ export type FilePreviewContentProps = {
   source?: boolean;
   line?: number | null;
   onOpen?: (item: DirectoryItem, element: HTMLElement) => void;
-  onMenu?: (item: DirectoryItem, x: number, y: number) => void;
+  onMenu?: (item: DirectoryItem, x: number, y: number, element: HTMLButtonElement) => void;
   loadAsset?: (path: string, base: string, signal: AbortSignal) => Promise<Parameters<typeof markdownContent>[1] extends (...args: any[]) => Promise<infer Asset> ? Asset : never>;
   renderHtml?: MediaRenderer;
   renderPdf?: MediaRenderer;
@@ -143,8 +143,8 @@ export function FilePreviewContent({ file, source, line = file.line, onOpen, onM
           if (!onMenu) return;
           event.preventDefault();
           const bounds = event.currentTarget.getBoundingClientRect();
-          if (event.clientX || event.clientY) onMenu(item, event.clientX, event.clientY);
-          else onMenu(item, bounds.left, bounds.bottom + 4);
+          if (event.clientX || event.clientY) onMenu(item, event.clientX, event.clientY, event.currentTarget);
+          else onMenu(item, bounds.left, bounds.bottom + 4, event.currentTarget);
         }}>
         <span className="dir-card-icon"><ToolIcon name={item.kind === 'directory' ? 'folder' : 'file'} /></span>
         <span className="dir-card-info"><span className="dir-card-name">{item.name}</span>
