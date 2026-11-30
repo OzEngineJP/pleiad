@@ -242,6 +242,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     stripActions: hooks.stripActions,
     userMsg: hooks.userMsg,
     historyBodies: hooks.historyBodies,
+    present: hooks.present,
     aiMsg: hooks.aiMsg,
     thinkFromText: (text) => liveTurn.thinkFromText(text),
     noteEndpointFailure: hooks.noteEndpointFailure,
