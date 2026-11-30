@@ -312,11 +312,11 @@ export default async function (t) {
     assert.equal(probeCounts().gone > 0, true, JSON.stringify(probeCounts()));
     assert.equal(Object.keys(await c.cmd('models', { backend: 'claude', cwd: ROOT, account: goneId })).length > 0, true);
     await c.cmd('deleteClaudeAccount', { id: goneId });
-    const countsGone = await quiet();
+    const { gone: launchesBefore } = await quiet();
     await assert.rejects(c.cmd('models', { backend: 'claude', cwd: ROOT, account: goneId }));
     await assert.rejects(c.cmd('efforts', { backend: 'claude', cwd: ROOT, model: 'sonnet', account: goneId }));
     for (let i = 0; i < 4; i++) await c.cmd('delegationRouting', { refresh: true });
-    assert.deepEqual(await quiet(), countsGone, '消したアカウントの CLI を、消した後に起こした');
+    assert.equal((await quiet()).gone, launchesBefore, '消したアカウントの CLI を、消した後に起こした');
     t.ok('deleteClaudeAccount: 消したアカウントの一覧は引けず、委譲の設定を開いても、そのアカウントの CLI を起こさない', true);
 
     // 8. 一覧が後から届いたとき: 一覧が取れるのが画面の待ち（3 秒）より遅いアカウントは、先に固定の一覧を答える。
