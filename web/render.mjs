@@ -818,10 +818,13 @@ function rawJsonFold(inp) {
   return json;
 }
 
-function fillInputPane(pane, inp, raw) {
+function fillInputPane(pane, inp, raw, projectInput, deferred) {
   const box = el("div", "tc-inp");
   // 委譲は client.mjs が依頼と内訳を描く（キーと値の格子にしない。drawMcp と同じ判断）
-  if (!isDelegateToolName(raw)) { const kv = kvGrid(inp); if (kv) box.append(kv); }
+  if (!isDelegateToolName(raw)) {
+    const kv = projectInput ? projectInput(inp, deferred) : kvGrid(inp);
+    if (kv) box.append(kv);
+  }
   box.append(rawJsonFold(inp));
   pane.append(box);
 }
@@ -996,7 +999,7 @@ export function renderToolCall(name, input, opts) {
   // 開いた中身: 主面（.tc-pane-main）＋「入力」の面（.tc-pane-input）。1 面だけのツールはタブを出さない。
   // 入力が印（lazyInput）のときは、頭だけの入力で 1 度描き、行が開かれたら全文を取って同じ関数で body を描き直す（下の fillLazy）。
   // target は 1 行目の面（描き直すときは捨てる行を渡す。行そのものは頭だけの入力で描いたまま変えない）
-  const fillBody = (source, target, deferTerminal = false) => {
+  const fillBody = (source, target, deferred = false) => {
     const dInp = drawInputOf(source);
     const paneMain = el("div", "tc-pane tc-pane-main on");
     paneMain.setAttribute("role", "tabpanel");
@@ -1015,7 +1018,7 @@ export function renderToolCall(name, input, opts) {
       // 「入力」の面: キーと値の格子 ＋ 生の入力 JSON の折りたたみ（コンピューター操作は題を除く）
       const kvInp = draw === drawComputer
         ? Object.fromEntries(Object.entries(dInp).filter(([k]) => k !== "title")) : dInp;
-      fillInputPane(paneInput, kvInp, raw);
+      fillInputPane(paneInput, kvInp, raw, o.projectInput, deferred);
     } else {
       body.append(paneMain);
     }
@@ -1035,12 +1038,12 @@ export function renderToolCall(name, input, opts) {
         const terminal = terminalView();
         terminal.classList.add("tc-res-view");
         paneMain.append(terminal);
-        card.paintTerminal = o.projectTerminal(terminal, deferTerminal);
+        card.paintTerminal = o.projectTerminal(terminal, deferred);
         card.paintTerminal({ command: card.shellCommand, prompt: card.shellPrompt, running: true });
       } else paneMain.append(termView(card.shellCommand, card.shellPrompt, "", null, true));
     }
   };
-  fillBody(inp, line, o.deferTerminal);
+  fillBody(inp, line, o.deferred);
 
   // 入力の大きい中身が印のとき: 行の右端の量（−N +M）はサーバーが全文から数えて印に添えている。閉じた見た目は頭だけの入力で足りる
   const lazy = isLazyInput(o.lazyInput) ? o.lazyInput : null;

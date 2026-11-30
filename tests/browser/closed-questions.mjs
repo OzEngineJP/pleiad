@@ -139,5 +139,5 @@ try {
   await browser?.close().catch(() => {});
   client?.close();
   await server?.stop().catch(() => {});
-  fs.rmSync(scratch, { recursive: true, force: true });
+  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }

@@ -373,8 +373,9 @@ export function createHistoryPane(hooks) {
       if (readonly && m.model) node.querySelector('.who > span:not(.row-be)').textContent = modelDisplayName(backendVocab(backend, account)?.models ?? {}, m.model);
       if (m.thinking) node.append(thinkFromText(m.thinking));
       const cards = (m.toolCalls ?? []).map((c) => {
+        const projection = readonly ? null : historyBodies;
         const card = renderToolCall(c.name, c.input, { id: c.id, at: c.at, startedAt: c.startedAt, endAt: c.endAt,
-          lazyInput: lazyInputOf(c, sessionId), projectTerminal: readonly ? undefined : historyBodies?.terminal, deferTerminal: true });
+          lazyInput: lazyInputOf(c, sessionId), projectTerminal: projection?.terminal, projectInput: projection?.toolInput, deferred: true });
         if (c.result) {
           // endAt（正規化が tool_result の時刻を持つとき）を結果に乗せて渡す。畳んだ仮の発言は result.at（サーバーの時計）が既にある
           const res = c.result && typeof c.result === 'object' ? { ...c.result, at: c.endAt ?? c.result.at } : c.result;

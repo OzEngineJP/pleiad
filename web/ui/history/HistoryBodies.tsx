@@ -7,6 +7,7 @@ import { AuthFailureContents } from './AuthFailure';
 import { SecretRequestContents } from './SecretRequestCard';
 import { ChromeActivityContents, type TimelineEventData } from './TimelineEvent';
 import { QuestionCardContents } from './QuestionCard';
+import { ToolInputPairs, toolInputEntries } from './ToolLog';
 
 interface Placement {
   key: number;
@@ -126,6 +127,16 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         paint(content);
         target.scrollTop = follow ? target.scrollHeight : position;
       };
+    },
+    toolInput(input: Record<string, unknown>, deferred: boolean) {
+      const entries = toolInputEntries(input);
+      if (!entries.length) return null;
+      const target = document.createElement('div');
+      target.className = 'tc-kv';
+      const placement = { target, key: key++, content: <ToolInputPairs entries={entries} /> };
+      if (deferred) pending.push(placement);
+      else mount([placement]);
+      return target;
     },
     compaction(target: HTMLElement, props: ComponentProps<typeof CompactionBoundaryContents>) {
       mount([{ key: key++, target, content: <CompactionBoundaryContents {...props} /> }]);

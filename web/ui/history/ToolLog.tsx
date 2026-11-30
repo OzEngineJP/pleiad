@@ -8,16 +8,20 @@ import { fmt } from '../../i18n.mjs';
 import './tool-log.css';
 
 const clip = (value: string, length: number) => value.length > length ? value.slice(0, length) + '…' : value;
+export const toolInputEntries = (input: Record<string, unknown>) => Object.entries(input).filter(([, value]) => value != null).slice(0, 20);
 
 export function ToolInput({ input, rawInput, result, delegated }: {
   input: Record<string, unknown>; rawInput?: Record<string, unknown>; result?: ReactNode; delegated?: boolean;
 }) {
-  const entries = Object.entries(input).filter(([, value]) => value != null).slice(0, 20);
+  const entries = toolInputEntries(input);
   return <div className="tc-inp">
-    {!delegated && entries.length > 0 && <div className="tc-kv">{entries.map(([key, value]) =>
-      <ToolInputPair key={key} name={key} value={value} />)}</div>}
+    {!delegated && entries.length > 0 && <div className="tc-kv"><ToolInputPairs entries={entries} /></div>}
     <ToolInputJson input={rawInput ?? input} result={result} />
   </div>;
+}
+
+export function ToolInputPairs({ entries }: { entries: [string, unknown][] }) {
+  return entries.map(([key, value]) => <ToolInputPair key={key} name={key} value={value} />);
 }
 
 function ToolInputPair({ name, value }: { name: string; value: unknown }) {
