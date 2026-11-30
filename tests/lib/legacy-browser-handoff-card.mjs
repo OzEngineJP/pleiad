@@ -53,7 +53,11 @@ export function settledLine(t, ev) {
  * 頼んだエージェントの名前は、サーバーが依頼に載せた h.agent（その会話のエージェントの表示名）を先に使う。無ければ agentName(会話の id)（右の欄の映像の行と同じ引き方。子が頼んだときは子の会話の id を渡す）。
  * どちらも分からなければ辞書の既定名（browser.agentFallback）
  */
-export function browserHandoffView(ev, { el, t, request, operations = createHistoryActions(request), onChange = () => {}, operateHere = null, openScreen = null, spinner = null, agentName = null }) {
+export function browserHandoffView(ev, { el, t, request, operations = {
+  ...createHistoryActions(request),
+  takeOverChrome: (sessionId, size) => request('chromeTakeOver', { sessionId, ...(size ? { ...size, by: 'device' } : {}) }),
+  resumeChrome: sessionId => request('chromeResume', { sessionId }),
+}, onChange = () => {}, operateHere = null, openScreen = null, spinner = null, agentName = null }) {
   let h = ev.browserHandoff;
   const targetSessionId = () => h.targetSessionId ?? ev.targetSessionId ?? ev.sessionId;
   const askedBy = () => h.agent || agentName?.(targetSessionId()) || '';

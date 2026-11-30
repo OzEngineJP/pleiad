@@ -361,7 +361,11 @@ function drawTodo(card, head, inp) {
 function drawPresent(card, head, inp) {
   const cap = String(inp.caption ?? "").trim();
   head.append(cap ? textMain(cap) : pathSpan(inp.path));
-  const bits = [["image", "html", "text", "file", "visualization"].includes(inp.kind) ? kindLabel(inp.kind) : String(inp.kind ?? "")];
+  // i18n-dynamic: timeline.present.kind.
+  const kind = ["image", "text", "file", "visualization"].includes(inp.kind)
+    ? t(`timeline.present.kind.${inp.kind}`)
+    : inp.kind === "html" ? "HTML" : String(inp.kind ?? "");
+  const bits = [kind];
   if (cap && inp.path) bits.push(shortPath(inp.path, 2));
   head.append(noteSpan(bits.filter(Boolean).join(" · "), inp.path ? String(inp.path) : null));
 }
