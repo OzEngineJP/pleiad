@@ -21,7 +21,7 @@ export default async function (t) {
   // ---- 画面の側の並び
   const task = fnSource('async function taskThread(');
   const watchAt = task.indexOf('syncModalWatch()');
-  const loadAt = task.indexOf("cmd('loadSession'");
+  const loadAt = task.indexOf('conversationSupport.childTimeline(');
   const paneAt = task.indexOf("dataset.paneKind = 'task'");
   t.ok('taskThread: 見張り（syncModalWatch）を loadSession より前に呼ぶ', watchAt > 0 && loadAt > 0 && watchAt < loadAt, `watch=${watchAt} load=${loadAt}`);
   t.ok('taskThread: 見張りの元の印（paneKind）は見張りより前に置く（modalWatchId が読む）', paneAt > 0 && paneAt < watchAt, `pane=${paneAt} watch=${watchAt}`);
