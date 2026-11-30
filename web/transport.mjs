@@ -77,7 +77,7 @@ export function createTransport({ message, canSend, fetchBulk }) {
       const socket = connection?.socket;
       return new Promise((resolve, reject) => {
         if (socket?.readyState !== WebSocket.OPEN || !canSend(command, args)) {
-          reject(new Error(message('notConnected')));
+          reject(Object.assign(new Error(message('notConnected')), { commandRejected: true }));
           return;
         }
         const id = String(++sequence);

@@ -644,7 +644,7 @@ const SUITES = [
   './unit/composer-vocab.mjs',
   // 入力欄の下の帯（git のブランチ・書き込み中）の補足情報（web/composer-aux.mjs）: 確認中・失敗を安全と扱わない・作業場所が同じなら id の変更で消さない
   './unit/composer-aux.mjs',
-  // 設定を書いている間の選択（web/client.mjs の pendingChoice・settleNext）: エージェントを選んだ直後に取り直しが走っても前のエージェントへ戻らない・書けた後の古い写しは載せ直す・失敗は保存できた値へ戻る
+  // 設定の楽観的表示と一覧の差分適用。古い一覧や保存の失敗で別の変更が消えないことを確かめる。
   './unit/composer-pending-choice.mjs',
   // 子の会話のモーダルの入力欄のチップ（web/composer/work-controls.mjs）: アカウント・互換の接続先を子の値で出し、次のターンの予約へ流す
   './unit/work-controls.mjs',

@@ -18,6 +18,20 @@ export function createSaveOperation(initial, apply) {
     return { operations: state.operations.filter(item => item.id !== id) };
   });
 
+  /** @param {string} id @param {P} patch */
+  function begin(id, patch) {
+    if (store.getState().operations.some(item => item.id === id)) throw new Error('Duplicate operation ID');
+    store.setState(state => ({ operations: [...state.operations, { id, patch, status: 'saving' }] }));
+  }
+
+  /** @param {string} id @param {{ commandRejected?: boolean } | null} error */
+  function reject(id, error) {
+    if (error?.commandRejected) remove(id);
+    else store.setState(state => ({
+      operations: state.operations.map(item => item.id === id ? { ...item, status: 'unknown' } : item),
+    }));
+  }
+
   /**
    * @param {T} value
    * @param {number | null} version
@@ -32,7 +46,7 @@ export function createSaveOperation(initial, apply) {
   }
 
   return {
-    store, confirm,
+    store, confirm, begin, reject,
     value(state = store.getState()) { return state.operations.reduce((value, item) => apply(value, item.patch), state.confirmed); },
     /**
      * Resolve after a targeted read or notification has established the outcome.
@@ -46,17 +60,13 @@ export function createSaveOperation(initial, apply) {
      * @param {{ independent?: boolean }} [options]
      */
     save(id, patch, write, { independent = false } = {}) {
-      if (store.getState().operations.some(item => item.id === id)) throw new Error('Duplicate operation ID');
-      store.setState(state => ({ operations: [...state.operations, { id, patch, status: 'saving' }] }));
+      begin(id, patch);
       const run = async () => {
         try {
           const reply = await write();
           if (reply) confirm(reply.value, reply.version, id);
         } catch (error) {
-          if (error?.commandRejected) remove(id);
-          else store.setState(state => ({
-            operations: state.operations.map(item => item.id === id ? { ...item, status: 'unknown' } : item),
-          }));
+          reject(id, error);
           throw error;
         }
       };

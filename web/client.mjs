@@ -95,7 +95,7 @@ import { createCardRoll } from './card-roll.mjs';
 import { mergeTasks, tasksToFetch, staleTasks, treeSessions } from './task-cards.mjs';
 import { paintTaskChrome, closeRiskOf, confirmCloseWindow } from './task-chrome.mjs';
 import { createBackgroundChip } from './background-chip.mjs';
-import { overlaySessions, revertFailed, currentRows } from './pending-sidebar.mjs';
+import { overlaySessions, currentRows } from './pending-sidebar.mjs';
 import { createMoveLanes, settleAll } from './sidebar-moves.mjs';
 import { vocabKey, vocabReady, defaultModelOf, createEffortsView } from './composer-vocab.mjs';
 import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
@@ -118,7 +118,7 @@ import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createConversationTitleSaves, createConversationWrites } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
-import { createUiStore } from './generated/store.mjs';
+import { createUiStore, createSaveOperation, createSessionSettings, nextSettingsFields } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
@@ -3687,7 +3687,7 @@ function onEvent(ev, replay = false) {
       return mainView.apply(ev, replay);
     case "sessionsChanged":
       if (ev.session?.id === ev.sessionId && ev.sessionId) {
-        if (applySessionListDelta({ rows: [ev.session] }) && !(creatingSession && ev.requestId && ev.requestId === state.draft.creationRequest?.requestId)) renderSessions();
+        if (applySessionListDelta({ rows: [ev.session], insertOnly: true }) && !(creatingSession && ev.requestId && ev.requestId === state.draft.creationRequest?.requestId)) renderSessions();
         return;
       }
       if (ev.deleted === state.current) {
@@ -3733,28 +3733,8 @@ function onEvent(ev, replay = false) {
       // 設定 › 委譲の互換の接続先の候補（名前・「使えない（確認に失敗）」。ADR 0361）を取り直す
       try { delegationSettings.event({ type: 'delegationRoutingChanged', change: 'endpoints' }); } catch {}
       break;
-    case "nextSettings": {
-      // 送った瞬間、サーバーは予約を消す知らせを「走っている」より先に流す。取り直しを待つと、その間だけ
-      // 「走っている、かつ行には古い予約」になり、止まっていた会話の帯が一瞬出る。知らせの値を先に行へ載せ、帯はここですぐ描く。
-      // 消す知らせではチップを描き直さない（行のモデルはまだ予約の前の値で、描き直すと選んだモデルが一瞬戻る）。
-      // 書く前に始まった取り直しが古い予約のまま届いても、settleNext が消した値を載せ直す。
-      const row = ev.sessionId ? state.sessions.find((s) => s.id === ev.sessionId) : null;
-      if (row && Object.hasOwn(ev, "nextSettings")) {
-        const previous = row.nextSettings;
-        row.nextSettings = ev.nextSettings;
-        settledNext.set(ev.sessionId, {
-          value: ev.nextSettings,
-          // サーバーが効かせて消した予約（applied: true）だけ、古い取り直しがチップを予約の前へ戻さないように行へ写す。
-          // 今の値に戻した・取り消しは applied を持たないので写さない（推測しない）
-          applied: ev.applied === true && ev.nextSettings == null ? previous : null,
-          worktreePending: typeof ev.worktreePending === "boolean" ? ev.worktreePending : row.worktreePending,
-          version: refreshVersion,
-        });
-      }
-      paintSettingsNotice();
-      if (ev.nextSettings) syncTopbar().catch(() => {});
-      return refresh().then(() => { shellComposer.sync(); paintWorktreeLines(); });
-    }
+    case "nextSettings":
+      return receiveNextSettings(ev);
     // エージェントの変更は会話に行を出さない（入力欄の「次のターンから」の行と引き継ぎの案内が持つ。ADR 0067）
     case "backend":
       return refresh().then(() => shellComposer.sync());
@@ -3773,7 +3753,8 @@ function onEvent(ev, replay = false) {
     // 設定の変化（状態・タイトル・承認モード・モデル・作業ディレクトリ・AI の分岐・指示の読み直し）は会話に行を出さない。
     // 結果は別の場所（脇の行・見出し・入力欄のチップと「次のターンから」・分岐の節）に出ている。誰がいつ変えたかは脇の行の「変更の記録」（ADR 0067）
     case "status":
-      return refresh();
+      if (!ev.sessionId) return refresh();
+      return receiveSessionMove(ev.sessionId, { status: ev.status });
 
     case 'statusProgress': {
       // i18n-dynamic: pending.movingProgress
@@ -3792,7 +3773,7 @@ function onEvent(ev, replay = false) {
 
     // グループ（fork のまとまり）から外れた / 戻った。会話には何も出さない（脇の見た目だけが変わる）
     case "group":
-      return refresh();
+      return receiveSessionMove(ev.sessionId, { ungrouped: ev.ungrouped });
 
     case "title":
       return refresh().then(paintBranchNames);
@@ -4985,9 +4966,14 @@ function onAuthEvent(ev) {
 // ---------------------------------------------------------------- 入力欄の combo
 // 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
 
-const settingsWrites = new Map();
+const turnSettings = createSessionSettings({
+  request: args => transport.request("setTurnSettings", args),
+  generation: () => transport.generation,
+  notConnected: () => t("app.notConnected"),
+  changed: repaintSavedSettings,
+});
+const { writes: settingsWrites, failures: settingsFailures } = turnSettings;
 const modeWrites = new Map();
-const settingsFailures = new Map();
 
 function writeMode(sessionId, mode) {
   const write = reserveSettings({ mode, rememberMode: true }, sessionId);
@@ -4995,44 +4981,25 @@ function writeMode(sessionId, mode) {
   write.finally(() => { if (modeWrites.get(sessionId) === write) modeWrites.delete(sessionId); }).catch(() => {});
   return write;
 }
-let cwdSaving = 0;   // 作業ディレクトリを保存している間、チップの字を弱くする（docs/design-system.md §4.6）
-// 予約を書いている間（まだ行の nextSettings に載っていない間）の選択。入力欄の表示は、最後に選んだ意図をこれで重ねて決める。
-// 書いている間に別の会話の変更などで取り直しが走っても、チップが前の選択へ戻らない（pendingChoice）
-const inflightNext = new Map();   // sessionId -> [{ patch }]（書く順）
-// 書けた予約と、そのときの取り直しの版。それ以前に始まった取り直しの写しは書く前の値を持つので、載せ直す（settleNext）
-const settledNext = new Map();    // sessionId -> { value, applied?, worktreePending, version }
-function reserveSettings(patch, targetId = state.current) {
-  const id = targetId;
-  if (!id) return;
-  const entry = { patch };
-  inflightNext.set(id, [...(inflightNext.get(id) ?? []), entry]);
-  if (state.current === id) syncTopbar().catch(() => {});
-  const release = () => {
-    const rest = (inflightNext.get(id) ?? []).filter((e) => e !== entry);
-    if (rest.length) inflightNext.set(id, rest); else inflightNext.delete(id);
-  };
-  const write = (settingsWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
-    let value;
-    try { value = await cmd("setTurnSettings", { sessionId: id, ...patch }); } catch (e) { release(); throw e; }
-    release();
-    const row = state.sessions.find(s => s.id === id);
-    if (row && patch.worktreePending === false) row.worktreePending = false;
-    settledNext.set(id, { value, worktreePending: row?.worktreePending, version: refreshVersion });
-    if (row) row.nextSettings = value;
-    settingsFailures.delete(id);
-    // 設定保存を待つ操作から、チップの描き直しは独立させる。
-    if (state.current === id) { syncSettingsHold(); syncTopbar().catch(() => {}); }
-    else syncWorkResume();
-    return value;
-  });
-  settingsWrites.set(id, write);
-  write.catch(e => {
-    settingsFailures.set(id, { patch, error: e.message });
-    // チップは保存できた値に戻し、欄の上に理由と操作を出す。
-    if (state.current === id) { syncSettingsHold(); syncTopbar().catch(() => {}); }
-    else syncWorkResume();
-  }).finally(() => { if (settingsWrites.get(id) === write) settingsWrites.delete(id); }).catch(() => {});
-  return write;
+function reserveSettings(patch, id = state.current) {
+  if (id) return turnSettings.save(id, patch);
+}
+function repaintSavedSettings(id) {
+  if (state.current === id) { syncSettingsHold(); syncTopbar().catch(() => {}); }
+  else syncWorkResume();
+}
+function receiveNextSettings(ev) {
+  if (!ev.sessionId || !Object.hasOwn(ev, "nextSettings")) return;
+  const previous = state.sessions.find(row => row.id === ev.sessionId)?.nextSettings;
+  const patch = nextSettingsFields(ev, previous);
+  applySessionListDelta({ rows: [{ id: ev.sessionId, ...patch }], existingOnly: true });
+  if (ev.sessionId === state.current) {
+    paintSettingsNotice();
+    if (ev.applied !== true) syncTopbar().catch(() => {});
+    shellComposer.sync();
+    paintWorktreeLines();
+  }
+  scheduleSessionPaint();
 }
 /**
  * 設定のチップの入口。会話があれば次のターンへ予約する。新しい会話の欄（まだ会話が無い・作っている間）なら state.draft.changes に
@@ -5075,12 +5042,7 @@ function draftView(changes, base = null) {
  */
 function sendDraftSettings(draft, sessionId, requestedCwd) {
   const chosenCwd = draft.cwd;
-  if (chosenCwd && chosenCwd !== requestedCwd) {
-    const ticket = ++cwdSaving;
-    $("cwdChip")?.classList.add("saving");
-    const write = reserveSettings({ cwd: chosenCwd }, sessionId);
-    write?.catch(() => {}).finally(() => { if (ticket === cwdSaving) $("cwdChip")?.classList.remove("saving"); });
-  }
+  if (chosenCwd && chosenCwd !== requestedCwd) reserveSettings({ cwd: chosenCwd }, sessionId);
   for (const patch of draft.changes ?? []) reserveSettings(patch, sessionId);
 }
 /**
@@ -5091,9 +5053,9 @@ function syncSettingsHold() {
   const id = state.current;
   const failure = settingsFailures.get(id);
   if (!failure) { composerWait.release(); return; }
-  const { patch, error } = failure;
+  const { patch, error, unknown } = failure;
   const cwd = typeof patch.cwd === "string" ? patch.cwd : null;
-  const drop = () => { settingsFailures.delete(id); composerWait.release(); };
+  const drop = () => { turnSettings.discardFailure(id); composerWait.release(); };
   // 押したボタンは一行ごと消える。結果が出たら、また失敗なら出し直した一行の「再試行」へ、通れば入力欄へフォーカスを移す
   // （その間にほかへ移っていたら動かさない）
   const retry = () => {
@@ -5102,10 +5064,10 @@ function syncSettingsHold() {
     const lost = () => !document.activeElement || document.activeElement === document.body;
     Promise.resolve(work).then(() => { if (state.current === id && lost()) $("prompt").focus(); }, () => { if (state.current === id && lost() && !composerWait.focusAction()) $("prompt").focus(); });
   };
-  const actions = [{ label: t("chat.settingsHold.retry"), onClick: retry }];
-  if (cwd != null) actions.push({ label: t("chat.settingsHold.rechoose"), onClick: () => { drop(); syncTopbar().catch(() => {}); controls.panels.folder.show(); controls.typeCwd(cwd); } });
+  const actions = unknown ? [] : [{ label: t("chat.settingsHold.retry"), onClick: retry }];
+  if (cwd != null && !unknown) actions.push({ label: t("chat.settingsHold.rechoose"), onClick: () => { drop(); syncTopbar().catch(() => {}); controls.panels.folder.show(); controls.typeCwd(cwd); } });
   actions.push({ label: t("chat.settingsHold.cancel"), onClick: () => { drop(); syncTopbar().catch(() => {}); $("prompt").focus(); } });
-  const reason = cwd != null ? t("chat.settingsHold.cwd", { error }) : t("chat.settingsHold.settings", { error });
+  const reason = unknown ? t("pending.saveUnknown") : cwd != null ? t("chat.settingsHold.cwd", { error }) : t("chat.settingsHold.settings", { error });
   composerWait.hold(`✕ ${reason}`, actions);
 }
 function paintSettingsNotice() {
@@ -5310,37 +5272,17 @@ async function loadAccounts(bid) {
  * 取り消す操作（cancel）が混ざるときは重ねない（保存できた値を見せる）
  */
 function pendingChoice(session) {
-  const list = session ? inflightNext.get(session.id) : null;
+  const list = session ? turnSettings.operations(session.id) : null;
   if (!list?.length || list.some((e) => e.patch.cancel)) return null;
   const view = draftView(list.map((e) => e.patch));
   const saved = session.nextSettings?.backend ?? session.backend;
   return view.backend !== undefined && view.backend !== saved ? { ...view, reset: true } : view;
 }
-/** 取り直しの写しを載せた後に呼ぶ。書けた予約より前に始まった取り直しなら、書けた値を載せ直す（後に始まった取り直しなら、正本として任せる） */
-function settleNext(version) {
-  for (const [id, entry] of settledNext) {
-    if (version > entry.version) { settledNext.delete(id); continue; }
-    const row = state.sessions.find((s) => s.id === id);
-    if (!row) continue;
-    // 送って消した予約を、書く前の取り直しが古い nextSettings のまま戻しても帯を出し直さない。
-    // チップの元（会話の行）も、その予約の値にしてから消す（予約の前のモデルへ戻さない）。取り消しは applied を持たない
-    if (entry.value == null && entry.applied) {
-      const applied = entry.applied;
-      if (applied.backend !== undefined) row.backend = applied.backend;
-      if (applied.model !== undefined) row.model = applied.model;
-      if (applied.effort !== undefined) row.effort = applied.effort;
-      if (applied.mode !== undefined) row.mode = applied.mode;
-      if (applied.cwd) row.cwd = applied.cwd;
-      if (applied.account !== undefined) row.claudeAccount = applied.account;
-      if (applied.endpoint !== undefined) row.compatEndpoint = applied.endpoint;
-    }
-    row.nextSettings = entry.value;
-    if (entry.worktreePending !== undefined) row.worktreePending = entry.worktreePending;
-  }
-}
 function composerSelection() {
   const session = state.sessions.find(s => s.id === state.current);
-  const draft = !session || justCreated() ? draftView(state.draft.changes, state.draft.base) : pendingChoice(session);
+  const pending = state.current ? pendingChoice(session ?? { id: state.current }) : null;
+  const draft = !session || justCreated() ? draftView(state.draft.changes, state.draft.base) : pending;
+  if (pending?.cwd !== undefined) draft.cwd = pending.cwd;
   const backend = draft?.backend ?? session?.nextSettings?.backend ?? activeBackendId();
   const account = composerAccount({ backend, session, draft, prefs: state.prefs, kind: capsOf(backend).accounts });
   const endpoint = draft?.endpoint ?? (draft?.reset ? '' : endpointOf(session));
@@ -5493,17 +5435,10 @@ const connChoices = {
 
 /** 作業ディレクトリを変える（入力欄のチップ・フォルダーを送り終えたとき）。送信済みの会話は次のターンから */
 function applyCwd(v) {
-  state.cwd = v;
+  if (state.current) return reserveSettings({ cwd: v });
+  state.draft.cwd = state.cwd = v;
   controls.paint();
-  // 会話がまだ無い間、または作ったばかりで一覧に行が載る前は、作業場所は草稿（syncTopbar が読む）に持つ
-  if (!state.current || justCreated()) state.draft.cwd = v;
-  if (!state.current) { adoptEfforts().catch(() => {}); return; }
-  // 保存できるまでは弱い字。失敗したら reserveSettings がチップを元の値へ戻す
-  const ticket = ++cwdSaving;
-  $("cwdChip").classList.add("saving");
-  const write = reserveSettings({ cwd: v });
-  write?.catch(() => {}).finally(() => { if (ticket === cwdSaving) $("cwdChip").classList.remove("saving"); });
-  return write;
+  adoptEfforts().catch(() => {});
 }
 
 // 手元のフォルダーをホストへ送る（リモートの窓だけ。入口は添付のボタンのメニュー。web/folder-upload.mjs・web/attach-menu.mjs、
@@ -5517,11 +5452,11 @@ const folderUpload = canSendFolders() ? createFolderUpload({
     if (!makeCwd) return "other";   // 送り先は送る面の「applied.other」が知らせる
     if (sessionId === (state.current ?? null)) {
       const unsent = !sessionId || state.sessions.find((s) => s.id === sessionId)?.unsent;
-      applyCwd(dest);
+      await applyCwd(dest);
       return unsent ? "now" : "next";
     }
     if (!sessionId) return "other";
-    await cmd("setTurnSettings", { sessionId, cwd: dest });
+    await reserveSettings({ cwd: dest }, sessionId);
     return "next";
   },
   onChange: () => attachMenu?.refresh(),
@@ -5538,10 +5473,10 @@ function syncAttachButton() {
 }
 
 /** モデルの一覧・エフォートの段が見る作業場所。会話があればその次のターンの場所、まだ無い草稿では選んでいる場所。
- *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える（作ったばかりの会話は予約が届くまで下書きの場所） */
+ *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える。 */
 function vocabCwd(s, choice = null) {
-  if (s) return (justCreated() && state.draft.cwd) || choice?.cwd || s.nextSettings?.cwd || s.cwd || '';
-  return state.draft.cwd || state.cwd || '';
+  if (s) return choice?.cwd ?? pendingChoice(s)?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? '';
+  return choice?.cwd ?? (state.draft.cwd || state.cwd || '');
 }
 /** いま入力欄で選んでいるものの、エフォートの段の問い合わせ（モデル・作業場所・接続先まで。表示の鍵と取得の鍵は同じ） */
 function effortSelection() {
@@ -5858,7 +5793,7 @@ function renderSessions() {
   // DM・ルーティンの待ちは Bots の行に出す。待っている会話は脇を開く入口の印にも数える
   // 端末の AI から任された会話（delegation.remote）は、依頼元の会話がこの PC に無いので一覧に出す（⇄ の印つき）
   const ids = new Set(state.sessions.map(s => s.id));
-  const listed = state.sessions.filter(s => (!s.delegation || s.delegation.remote || !ids.has(s.delegation.parentSessionId)) && (!s.bot || (state.waitingIds.has(s.id) && s.bot.kind !== 'thread')));
+  const listed = visibleSessionRows().filter(s => (!s.delegation || s.delegation.remote || !ids.has(s.delegation.parentSessionId)) && (!s.bot || (state.waitingIds.has(s.id) && s.bot.kind !== 'thread')));
   const unreadIds = new Set(listed.filter(s => readCompletions.hasUnread(s)).map(s => s.id));
   // bot のスレッド（channels.threads の索引）。会話に似た行にして、走っている・あなた待ち・未読の印は会話と同じ集合で渡す
   const runningIds = new Set(state.runningIds), waitingIds = new Set(state.waitingIds);
@@ -6190,7 +6125,7 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
     try {
       const result = await conversationWrites.create(creationRequest);
       side.keep(status);
-      if (result.session) applySessionListDelta({ rows: [result.session] });
+      if (result.session) applySessionListDelta({ rows: [result.session], insertOnly: true });
       draft.created = draft.sessionId = result.sessionId;
       sendDraftSettings(draft, result.sessionId, creationRequest.cwd);
       let opening;
@@ -9389,7 +9324,7 @@ const copy = (text, done, failed) => {
 function setStatusOf(sessionId, status) {
   const s = state.sessions.find((x) => x.id === sessionId);
   if (s) return changeStatus(s, status);
-  cmd("setStatus", { sessionId, status, reasonKey: "menu" })
+  writeSessionMove("setStatus", { sessionId, status, reasonKey: "menu" })
     .catch((e) => sideNote(t("session.statusFailed", { error: e.message })));
 }
 
@@ -9413,23 +9348,37 @@ function pendingAfterDelay(entry, repaint = renderSessions) {
 
 /** Keep local changes while an older listSessions response is in flight. */
 function applyPendingPatches(sessions) {
-  return overlaySessions(sessions, new Map([...pendingPatches, ...moveLanes.patches()]), pendingDeletedRows);
+  return overlaySessions(sessions, pendingPatches, pendingDeletedRows);
 }
 function applyPendingStatuses(statuses) {
   return statuses.map(s => pendingStatusRenames.has(s.status) ? { ...s, status: pendingStatusRenames.get(s.status) } : s);
 }
 
-/**
- * 行の移動は web/sidebar-moves.mjs の列に並べる。画面へは受理した瞬間に最新の移動先を出し、保存は行ごとに 1 本ずつ流す。
- * 保存の完了は一覧と入力欄の取り直しを待たない（取り直しは裏で走る）。
- */
+function visibleSessionRows() {
+  const patches = moveLanes.patches();
+  return patches.size ? overlaySessions(state.sessions, patches) : state.sessions;
+}
+function writeSessionMove(command, args) {
+  return transport.request(command, args);
+}
+function receiveSessionMove(id, patch) {
+  applySessionListDelta({ rows: [{ id, ...patch }], existingOnly: true });
+  if (patch.status && !state.statuses.some(row => row.status === patch.status)) {
+    state.statuses = [...state.statuses, { status: patch.status }];
+  }
+  scheduleSessionPaint();
+}
+let sessionPaintFrame = 0;
+function scheduleSessionPaint() {
+  if (sessionPaintFrame) return;
+  sessionPaintFrame = requestAnimationFrame(() => { sessionPaintFrame = 0; renderSessions(); });
+}
 const moveLanes = createMoveLanes({
-  onChange: () => { syncMoveRows(); renderSessions(); },
-  describe: ({ queued, target }) => (queued ? t('pending.movingTo', { status: statusWord(target) }) : t('pending.moving')),
-  stamp: () => refreshVersion,
+  createSaveOperation,
+  onChange: () => { syncMoveRows(); scheduleSessionPaint(); },
+  describe: ({ unknown, queued, target }) => unknown ? t('pending.saveUnknown')
+    : queued ? t('pending.movingTo', { status: statusWord(target) }) : t('pending.moving'),
 });
-/** 最後に受け取ったサーバーの一覧の、移動で動く項目（失敗した移動を戻す先の正本） */
-const serverMoveFields = new Map();
 function syncMoveRows() {
   // 削除を受理した行は「削除中」の印を保つ（移動の印で上書きしない）
   for (const [id, entry] of moveLanes.entries) if (!pendingDeletedRows.has(id)) pendingRows.set(id, entry);
@@ -9441,11 +9390,10 @@ function syncMoveRows() {
  * coalesceKey が同じで、まだ送っていない移動は、この最新の 1 件へまとまる
  */
 async function sidebarChange({ rows, patches, run, success, retry, coalesceKey }) {
-  rows = [...new Map(currentRows(rows, state.sessions).map(row => [row.id, row])).values()];
+  rows = [...new Map(currentRows(rows, visibleSessionRows()).map(row => [row.id, row])).values()];
   if (rows.some(row => pendingDeletedRows.has(row.id))) return;
   side.showUndo(null);
   const before = snapOf(rows);
-  for (const row of rows) Object.assign(row, patches.get(row.id) ?? {});
   const result = await moveLanes.accept({ rows, patches, before: new Map(before.map(b => [b.sessionId, b])), coalesceKey, run });
   if (result.status === 'superseded') return;
   const settledRows = !rows.some(row => moveLanes.isActive(row.id));
@@ -9453,18 +9401,17 @@ async function sidebarChange({ rows, patches, run, success, retry, coalesceKey }
   const covered = rows.every(row => moveLanes.isActive(row.id));
   const snapshots = [...result.before.values()];
   if (result.status === 'done') {
-    renderSessions();
-    refresh().catch(() => {});
     // 先行の失敗が一部だけ保存できていたかもしれない行（uncertain）は、戻す先が確かでない。確かでない過去の値を「元に戻す」として書かない
     if (success && settledRows && !snapshots.some(b => b.uncertain)) side.showUndo(success, () => restore(snapshots));
     return;
   }
-  // 失敗: 列に残る移動 → 最後に受け取ったサーバーの値 → 操作前の値、の順で戻す（後から来た移動・別の端末の変更を古い値で上書きしない）。
-  // 途中まで保存できていることもあるので、サーバーへ逆向きの書き込みはせず、一覧を取り直して正本に合わせる
-  state.sessions = revertFailed(state.sessions, snapshots, result.patches, serverMoveFields, id => moveLanes.patchFor(id));
-  renderSessions();
-  for (const row of rows) document.querySelector(`[data-session="${CSS.escape(row.id)}"]`)?.classList.add('pending-bounce');
-  refresh().catch(() => {});
+  if (!result.error?.commandRejected) {
+    sideNote(t('pending.saveUnknown'));
+    return;
+  }
+  requestAnimationFrame(() => {
+    for (const { id } of rows) document.querySelector(`#groups .row[data-session="${CSS.escape(id)}"]`)?.classList.add('pending-bounce');
+  });
   const reason = result.error?.message ?? String(result.error);
   // 再試行は操作の全対象をやり直す。後続の移動に覆われた行まで巻き戻さないよう、再試行の札は全対象が落ち着いたときだけ付ける
   if (settledRows) side.showUndo(t('pending.failed', { reason }), retry, { retry: true });
@@ -9477,8 +9424,8 @@ const snapOf = (rows) => rows.map((s) => ({ sessionId: s.id, status: s.status ??
 /** 覚えた通りに戻す。1 本ずつ戻すので、途中の伝播（根を動かすと中も動く）は起こさない。全部の応答が決着してから結果を返す */
 function restoreServer(before) {
   return settleAll(before.map(async (b) => {
-    await cmd("setStatus", { sessionId: b.sessionId, status: b.status, reasonKey: "undo", alone: true });
-    await cmd("setGrouped", { sessionId: b.sessionId, ungrouped: b.ungrouped });
+    await writeSessionMove("setStatus", { sessionId: b.sessionId, status: b.status, reasonKey: "undo", alone: true });
+    await writeSessionMove("setGrouped", { sessionId: b.sessionId, ungrouped: b.ungrouped });
   }));
 }
 /** 元に戻す。ほかの移動と同じ列に並べるので、保存中の移動と重ならない */
@@ -9493,7 +9440,8 @@ function restore(before) {
 
 /** その行と同じグループに居る行（描画と同じ規則。web/family.mjs） */
 function groupOf(root) {
-  const fam = familiesOf(state.sessions, state.sessions).find((f) => f.root.id === root.id);
+  const rows = visibleSessionRows();
+  const fam = familiesOf(rows, rows).find((f) => f.root.id === root.id);
   return fam ? [fam.root, ...fam.kin] : [root];
 }
 
@@ -9502,11 +9450,13 @@ function groupOf(root) {
  * 中の行なら、その 1 本だけが出る。どちらも脇の下に「元に戻す」を出す
  */
 function changeStatus(s, status) {
-  const fam = familiesOf(state.sessions, state.sessions).find((f) => f.kin.length && f.root.id === s.id);
+  const rows = visibleSessionRows();
+  const families = familiesOf(rows, rows);
+  const fam = families.find((f) => f.kin.length && f.root.id === s.id);
   if (fam) return moveGroup(s, status);
-  const wasIn = familiesOf(state.sessions, state.sessions).some((f) => f.kin.some((k) => k.id === s.id));
+  const wasIn = families.some((f) => f.kin.some((k) => k.id === s.id));
   return sidebarChange({ rows: [s], patches: new Map([[s.id, { status }]]),
-    run: () => cmd("setStatus", { sessionId: s.id, status, reasonKey: "manual", alone: true }),
+    run: () => writeSessionMove("setStatus", { sessionId: s.id, status, reasonKey: "manual", alone: true }),
     success: wasIn ? t("session.undo.statusLeft", { title: rowLabel(s), status: statusWord(status) }) : t("session.undo.status", { title: rowLabel(s), status: statusWord(status) }),
     retry: () => changeStatus(s, status), coalesceKey: `status:${s.id}` });
 }
@@ -9516,8 +9466,8 @@ function moveGroup(root, status) {
   const rows = groupOf(root);
   return sidebarChange({ rows, patches: new Map(rows.map(s => [s.id, { status }])),
     run: async () => {
-      await cmd("setStatus", { sessionId: root.id, status, reasonKey: "groupMove", alone: true });
-      await settleAll(rows.filter(row => row.id !== root.id).map(row => cmd("setStatus", { sessionId: row.id, status, reasonKey: "groupMove", alone: true })));
+      await writeSessionMove("setStatus", { sessionId: root.id, status, reasonKey: "groupMove", alone: true });
+      await settleAll(rows.filter(row => row.id !== root.id).map(row => writeSessionMove("setStatus", { sessionId: row.id, status, reasonKey: "groupMove", alone: true })));
     },
     success: t("session.undo.groupMoved", { title: rowLabel(root), status: statusWord(status), count: rows.length }),
     retry: () => moveGroup(root, status), coalesceKey: `status:${root.id}` });
@@ -9526,7 +9476,7 @@ function moveGroup(root, status) {
 /** グループから外す / 戻す。外すだけなら状態は動かさない */
 function setGrouped(s, ungrouped) {
   return sidebarChange({ rows: [s], patches: new Map([[s.id, { ungrouped }]]),
-    run: () => cmd("setGrouped", { sessionId: s.id, ungrouped }),
+    run: () => writeSessionMove("setGrouped", { sessionId: s.id, ungrouped }),
     success: ungrouped ? t("session.undo.left", { title: rowLabel(s) }) : t("session.undo.rejoined", { title: rowLabel(s) }),
     retry: () => setGrouped(s, ungrouped), coalesceKey: `grouped:${s.id}` });
 }
@@ -9539,8 +9489,8 @@ function joinGroup(s, root) {
   const status = root.status ?? '';
   return sidebarChange({ rows, patches: new Map(rows.map(row => [row.id, { status, ungrouped: false }])),
     run: async () => {
-      await cmd("setGrouped", { sessionId: s.id, ungrouped: false });
-      await settleAll(rows.map(row => cmd("setStatus", { sessionId: row.id, status, reasonKey: row.id === s.id ? "joinGroup" : "groupMove", alone: true })));
+      await writeSessionMove("setGrouped", { sessionId: s.id, ungrouped: false });
+      await settleAll(rows.map(row => writeSessionMove("setStatus", { sessionId: row.id, status, reasonKey: row.id === s.id ? "joinGroup" : "groupMove", alone: true })));
     },
     success: t("session.undo.joined", { title: rowLabel(s), group: rowLabel(root), status: statusWord(status) }),
     retry: () => joinGroup(s, root), coalesceKey: `join:${s.id}` });
@@ -9549,7 +9499,7 @@ function joinGroup(s, root) {
 /** グループを解除する。中の会話は独立した行になり、状態はそのまま */
 function ungroupFamily(root, members) {
   return sidebarChange({ rows: members, patches: new Map(members.map(m => [m.id, { ungrouped: true }])),
-    run: () => settleAll(members.map(m => cmd("setGrouped", { sessionId: m.id, ungrouped: true }))),
+    run: () => settleAll(members.map(m => writeSessionMove("setGrouped", { sessionId: m.id, ungrouped: true }))),
     success: t("session.undo.ungrouped", { title: rowLabel(root), count: members.length }),
     retry: () => ungroupFamily(root, members), coalesceKey: `ungroup:${root.id}` });
 }
@@ -9563,9 +9513,9 @@ function gatherKin(root, loose) {
   const different = new Set(rows.filter(m => (m.status ?? null) !== (root.status ?? null)).map(m => m.id));
   return sidebarChange({ rows, patches: new Map(rows.map(m => [m.id, { ungrouped: false, status }])),
     run: () => settleAll(rows.map(async (m) => {
-    await cmd("setGrouped", { sessionId: m.id, ungrouped: false });
+    await writeSessionMove("setGrouped", { sessionId: m.id, ungrouped: false });
     if (different.has(m.id)) {
-      await cmd("setStatus", { sessionId: m.id, status, reasonKey: "mergeBranches", alone: true });
+      await writeSessionMove("setStatus", { sessionId: m.id, status, reasonKey: "mergeBranches", alone: true });
     }
   })), success: t("session.undo.gathered", { title: rowLabel(root), count: loose.length, status: statusWord(status) }),
     retry: () => gatherKin(root, loose), coalesceKey: `gather:${root.id}` });
@@ -10205,6 +10155,8 @@ async function syncTopbar({ list = true } = {}) {
   setRemoteOrigin(s?.delegation?.remote, state.modes?.[s?.mode]?.label);
   if (s?.title && s.title !== "(no title)") rememberTitle(s.id, s.title);
   const id = state.current;
+  $("cwdChip").classList.toggle("saving", turnSettings.operations(id)
+    .some(item => item.status === 'saving' && Object.hasOwn(item.patch, 'cwd')));
   // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
   // 流している途中に来た一覧の読み直しは書く前の予約を持つことがあり、そのまま見せるとチップが一瞬戻る（chooseSettings）
   const { draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel } = composerSelection();
@@ -10215,8 +10167,8 @@ async function syncTopbar({ list = true } = {}) {
   // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
   if (id && !s && !listLoaded.sessions) return;
   const prefs = (state.prefs.backends ? state.prefs.backends[bid] : state.prefs) ?? {};
-  const cwd = s ? ((justCreated() && state.draft.cwd) || (chosen?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? state.homeDir ?? ''))
-    : state.draft.cwd || state.homeDir || state.cwd;
+  const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? state.homeDir ?? ''
+    : state.draft.cwd || state.homeDir || state.cwd);
   const workingDirectory = vocabCwd(s, chosen);
   const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
     chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
@@ -10347,11 +10299,13 @@ async function listSessions(wait) {
 const REFRESH_REPLY_TIMEOUT_MS = 60_000;
 async function runRefresh(listed) {
   const version = ++refreshVersion;
-  const checkpoint = sessionListSync.checkpoint();
   const titleSnapshot = titleSaves.beforeSnapshot();
+  const listSnapshot = sessionListSync.beginSnapshot();
+  const unknownMoves = moveLanes.unknownIds();
+  const unknownSettings = turnSettings.unknownSnapshot();
   const wait = { timeoutMs: REFRESH_REPLY_TIMEOUT_MS };
   // 互いに待たない問い合わせ（エージェントの一覧・走っている作業）も最初に一緒に出す。順に待つと中継を通るスマホでは往復の数だけ遅くなる
-  const [sessions, statuses, prefs, backends, running] = await Promise.all([
+  const [snapshotRows, statuses, prefs, backends, running] = await Promise.all([
     listSessions(wait).then(sessions => {
       const open = openRecentOnList;
       openRecentOnList = null;
@@ -10362,16 +10316,17 @@ async function runRefresh(listed) {
     cmd("prefs", {}, wait).catch(() => ({})),
     state.backends.length ? null : cmd("backends").catch(() => []),
     cmd("running").catch(() => null),
-  ]);
+  ]).finally(listSnapshot.cancel);
+  const sessions = listSnapshot.finish(snapshotRows);
   refreshSnapshotReady = true;
   if (version !== refreshVersion) return;
   titleSaves.receiveSnapshot(sessions, titleSnapshot);
-  moveLanes.confirm(version);
-  serverMoveFields.clear();
-  for (const s of sessions) serverMoveFields.set(s.id, { status: s.status ?? '', ungrouped: Boolean(s.ungrouped) });
-  state.sessions = applyPendingPatches(sessionListSync.includeCreated(sessions, checkpoint));
+  moveLanes.reconcile(unknownMoves);
+  turnSettings.reconcile(unknownSettings);
+  syncMoveRows();
+  state.sessions = applyPendingPatches(sessions);
   renameHandoffCards();
-  settleNext(version);
+  syncSettingsHold();
   readCompletions.fromSessions(sessions);
   state.statuses = applyPendingStatuses(statuses);
   state.prefs = prefs ?? {};
@@ -11253,7 +11208,7 @@ async function submit({ at = armedSends.get(state.current), retry = false } = {}
     if (pending?.creationRequest && !creatingSession) {
       const result = await conversationWrites.create(pending.creationRequest);
       id = result.sessionId;
-      if (result.session && applySessionListDelta({ rows: [result.session] })) renderSessions();
+      if (result.session && applySessionListDelta({ rows: [result.session], insertOnly: true })) renderSessions();
       const blank = state.drafts.get('');
       if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
         const { creationRequest: _, ...value } = blank;
