@@ -117,7 +117,13 @@ export default async function rightPanelTabs({ browser, check }) {
     check('the new tab in the real strip carries no mark', firstMark.tag === 'SPAN' && firstMark.children === 0, JSON.stringify(firstMark));
 
     // 1 枚目をフォルダーにする（一覧の検索で絞るため）
-    await page.frameLocator('#filePreview iframe.bu-local-page').getByText('rp-demo-ws', { exact: true }).first().click();
+    const newTab = page.frameLocator('#filePreview iframe.bu-local-page');
+    try {
+      await newTab.getByText('rp-demo-ws', { exact: true }).first().click();
+    } catch (error) {
+      const contents = await newTab.locator('body').innerText({ timeout: 2000 }).catch(() => '');
+      throw new Error(`The new tab did not show the working folder. ${contents.slice(0, 500)} ${errors.join('; ')}`, { cause: error });
+    }
     await page.waitForFunction(() => /rp-demo-ws/.test(document.querySelector('#filePreview .bu-tab.on .bu-tab-title')?.textContent ?? ''), null, { timeout: 10000 });
     await settle(page);
 

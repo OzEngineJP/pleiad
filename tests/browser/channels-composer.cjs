@@ -110,7 +110,7 @@ async page => {
 
   // ---- 画像を押すと大きく見る
   await page.locator('#chFeed .msg-att-zoom').click();
-  await page.locator('#lightbox[open]').waitFor();
+  await page.getByRole('dialog').filter({ has: page.locator('img') }).waitFor();
   check(true, 'clicking the image opens the lightbox');
   await page.keyboard.press('Escape');
 

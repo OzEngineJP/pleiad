@@ -90,6 +90,9 @@ export default defineConfig(({ mode }) => {
       input: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, path.join(root, file)])),
       preserveEntrySignatures: 'strict',
       output: {
+        // The read-only iframe serves the same chunks under /_pleiad/assets/.
+        // Resolve shared modules from the deployed web root in either listener.
+        paths: id => browserModules.has(id.slice(1)) ? `../../${id.slice(1)}` : id,
         // The client imports the store at boot. Serve its entry directly so
         // Chromium can fetch it without a second module request.
         entryFileNames: ({ name }) => name === 'store' ? 'store.mjs' : 'assets/[name]-[hash].mjs',

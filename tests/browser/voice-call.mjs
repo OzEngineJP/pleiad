@@ -292,9 +292,9 @@ try {
   }
 
   // ===== 作業中に 3 回話す（間は 2.6 秒）: 差し込み待ち → AI に渡しました / 送信待ち ＋ 取り消す =====
-  browserThree = await launch(wavThree);
   identifyBursts = true;
   for (const scenario of ['steer', 'queued']) {
+    browserThree = await launch(wavThree);
     // 2 回目・3 回目は作業中に届く。steer: 途中送信を受ける台本（bg）→ 差し込み待ち（1.5 秒）→ 渡しました。queued: 受けない台本（長いツール）→ 送信待ち
     fs.writeFileSync(replyFile, JSON.stringify(scenario === 'steer'
       ? { when: QUESTION, script: 'bg 1 16' }
@@ -339,11 +339,11 @@ try {
       check(true, '作業が終わると、送信待ちだった 1 通が自動で送られ「AI に渡しました」になる');
     }
     await context.close();
-    await sleep(500);
+    await browserThree.close();
+    browserThree = null;
   }
   await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { sounds: 'off' } } });
   identifyBursts = false;
-  await browserThree.close().catch(() => {});
 
   // ===== 待っている間の声（ADR 0158）: 受け取りの一言・待ちの実況 =====
   // 受け取りの一言・待ちの実況は読み上げの間マイクを閉じる（このテストはエコー除去を切った半二重）ので、声を話し終えたあとの場面だけで入れる

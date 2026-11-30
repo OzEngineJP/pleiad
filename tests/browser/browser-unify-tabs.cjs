@@ -68,6 +68,11 @@ window.ready=true;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ viewport:{width:1280,height:720}, deviceScaleFactor:1 });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    if (response.request().resourceType() === 'script' && response.status() >= 400) {
+      errors.push(`${response.status()} ${new URL(response.url()).pathname}`);
+    }
+  });
   const shot = async name => { if (screenshots) { await fs.mkdir(screenshots, {recursive:true}); await page.screenshot({path:path.join(screenshots, `b1-${name}.png`),animations:'allow'}); } };
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/fixture`);
