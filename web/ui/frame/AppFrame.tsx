@@ -198,6 +198,10 @@ export function AppFrame(props: AppFrameProps) {
     .concat(props.areas.filter(entry => !['chats', 'channels', 'pages'].includes(entry.id)));
   const area = areas.find(item => item.id === route.area);
   const label = area?.label ?? (route.area === 'account' ? t('app.frame.account') : t('app.settings'));
+  const settingId = route.path[0];
+  const setting = props.settings.find(entry => entry.id === settingId);
+  const settingRow = settingsPages.find(([id]) => id === settingId);
+  const settingLabel = setting?.label ?? (settingRow ? t(settingRow[3]) : t('app.settings'));
   const section: FrameSectionProps = {
     path: route.path, active: true,
     navigate: path => onNavigate({ area: route.area, path }),
@@ -222,7 +226,7 @@ export function AppFrame(props: AppFrameProps) {
     </section>, outlets.body)}
     {createPortal(<div className="settings-top">
       <Opener {...props} id="settingsOpener" />
-      <h2>{t('app.settings')}</h2>
+      <h2>{settingLabel}</h2>
       <Button id="backToChat" className="back-chat"><BackIcon />{t('app.backToChat')}</Button>
     </div>, outlets.settingsHeader)}
     {createPortal(<>

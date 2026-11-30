@@ -122,6 +122,7 @@ try {
     await page.locator('#settingsSearch').fill('');
     await page.locator('#appearanceTab').click();
     await page.waitForURL(/#pleiad\/settings\/appearance$/);
+    await page.getByRole('heading', { name: '外観', exact: true }).waitFor();
     await page.goBack();
     await page.locator('#setupPanel').waitFor();
     await page.keyboard.press('Escape');
@@ -212,6 +213,7 @@ try {
             await openDrawer(page, 'settingsOpener');
             await drawer(page, true);
             await page.locator('#settingsNav').evaluate(el => { el.scrollTop = 0; });
+            await page.mouse.move(359, 799);
           }
           await shot(page, `settings-${width}-${theme}`);
         });
