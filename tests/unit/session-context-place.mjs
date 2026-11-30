@@ -50,8 +50,9 @@ export default async function (t) {
 
     // ---------------- 右パネルの 1 行
     const opened = [];
-    let body, changes, open = false, scopesCalls = 0, failScopes = false, activeId = 'session', finishDiff;
+    let body, changes, open = false, scopesCalls = 0, failScopes = false, activeId = 'session';
     const diffSessions = [];
+    const pendingDiffs = [];
     let places = [scope(SITE, 2)];
     const kinds = Object.fromEntries(['instruction', 'skill', 'mcp'].map(kind => [kind, { value: { owner: 'native', user: null, directory: null } }]));
     const view = { defaults: { kinds }, places: [{ current: true, saved: true, overrides: 2, kinds, roots: {} }] };
@@ -62,8 +63,8 @@ export default async function (t) {
       if (command === 'nativeInstructions' || command === 'scanContext') return { entries: [] };
       if (command === 'contextDiff') {
         diffSessions.push(args.sessionId);
-        if (finishDiff) return { files: [{ path: 'other.txt', before: '', after: 'other' }] };
-        return new Promise(resolve => { finishDiff = resolve; });
+        if (args.sessionId === 'other') return { files: [{ path: 'other.txt', before: '', after: 'other' }] };
+        return new Promise(resolve => { pendingDiffs.push(resolve); });
       }
       return {};
     };
@@ -112,11 +113,16 @@ export default async function (t) {
 
     const previousDiff = changes.onToggle();
     activeId = 'other'; panel.refresh();
-    finishDiff({ files: [{ path: 'old.txt', before: '', after: 'old' }] });
-    await previousDiff;
     await changes.onToggle();
     t.ok('別の会話に移った後は、その会話の差分を読む', diffSessions.join(',') === 'session,other'
       && changes.difference?.files?.map(file => file.path).join(',') === 'other.txt');
+    activeId = 'session'; panel.refresh();
+    const currentDiff = changes.onToggle();
+    pendingDiffs[1]({ files: [{ path: 'new.txt', before: '', after: 'new' }] });
+    await currentDiff;
+    pendingDiffs[0]({ files: [{ path: 'old.txt', before: '', after: 'old' }] });
+    await previousDiff;
+    t.ok('元の会話に戻っても、前に発行した差分は新しい結果を上書きしない', changes.difference?.files?.[0]?.path === 'new.txt');
 
     await setLanguage('en');
     t.ok('英語は数で単数・複数を分ける',

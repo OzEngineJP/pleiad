@@ -107,6 +107,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   let issuesOpen = true;        // 「気になる所」を開いているか（最初は開く）
   let reviewing = false, reviewError = ''; // 「見直しを頼む」で会話を作っている途中か（二度押しで 2 つ作らない）・作れなかった理由
   let diff = null, diffOpen = false, busy = false, notice = '';
+  let diffPending = null, refreshPending = null;
   let refreshLoadingVisible = false;
   let changesContent = null;
   const removedPending = new Map();
@@ -175,6 +176,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
       disposeChanges();
       shownFor = session()?.id ?? null;
       diff = null; diffOpen = false; notice = ''; reviewError = ''; busy = false; refreshLoadingVisible = false;
+      diffPending = null; refreshPending = null;
       logins.clear(); removedPending.clear(); choiceOpen.clear();
     }
     const data = info();
@@ -927,12 +929,14 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
   async function toggleDiff() {
     diffOpen = !diffOpen;
-    if (diffOpen && !diff) {
+    if (diffOpen && !diff && !diffPending) {
       refresh();
       const id = session()?.id;
-      const result = await operations.diff({ sessionId: id }).catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
-      if (session()?.id !== id) return;
-      diff = result;
+      const pending = operations.diff({ sessionId: id });
+      diffPending = pending;
+      const result = await pending.catch(e => ({ error: t('sessionContext.diff.failed', { error: e.message }) }));
+      if (session()?.id !== id || diffPending !== pending) return;
+      diffPending = null; diff = result;
     }
     refresh();
   }
@@ -942,19 +946,22 @@ export function setupSessionContext({ operations, preview, session, info, refres
     refreshLoadingVisible = false;
     refresh();
     const id = session()?.id;
+    const pending = {};
+    refreshPending = pending;
+    const current = () => session()?.id === id && refreshPending === pending;
     const timer = setTimeout(() => {
-      if (session()?.id !== id) return;
+      if (!current()) return;
       refreshLoadingVisible = true; refresh();
     }, 150);
     try {
       await operations.refresh({ sessionId: id });
-      if (session()?.id !== id) return;
-      diff = null; diffOpen = false;
+      if (!current()) return;
+      diff = null; diffOpen = false; diffPending = null;
       await refreshInfo(true);
-    } catch (e) { if (session()?.id === id) notice = t('sessionContext.refreshFailed', { error: e.message }); }
+    } catch (e) { if (current()) notice = t('sessionContext.refreshFailed', { error: e.message }); }
     finally {
       clearTimeout(timer);
-      if (session()?.id === id) { busy = false; refreshLoadingVisible = false; refresh(); }
+      if (current()) { refreshPending = null; busy = false; refreshLoadingVisible = false; refresh(); }
     }
   }
   async function setRemoved(name, removed) {
