@@ -17,7 +17,10 @@ import { createSessionLoads } from '../../web/session-stream.mjs';
 import { createOpenGate } from '../../web/child-route.mjs';
 import { createComposerWait } from '../../web/composer-wait.mjs';
 import { createComposerAttachments } from '../../web/composer/attachments.mjs';
-import { createSender } from '../../web/composer/sender.mjs';
+import { createMainComposer } from '../../web/composer/main-composer.mjs';
+import { createChatDelivery } from '../../web/composer/chat-delivery.mjs';
+import { createChatAttachments } from '../../web/composer/chat-attachments.mjs';
+import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
@@ -26,14 +29,14 @@ import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
 import { createSideToolOperations, startConversationWorktree } from '../../web/ui/data/side-tools.mjs';
 import { createConversationDrafts } from '../../web/ui/data/conversation-drafts.mjs';
-import { createConversationRequests, createConversationSchedules, createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
+import { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites } from '../../web/ui/data/conversation-writes.mjs';
 
 export const name = 'composer-new-session';
 export const title = '新しい会話を作っている間に書いた字が消えない・作成中の送信の予約・作成中の作業場所と設定の反映・読み込み失敗で欄が戻る';
 
-const FUNCTIONS = ['startNew', 'applySessionListDelta', 'acceptChatMessage', 'select', 'canEditDraft', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
-  'syncRunState', 'syncStopAndResume', 'captureSendSettings', 'submit', 'clearSentDraft', 'uploadsHere', 'adoptUploads', 'uploadBlockReason', 'attachFiles', 'adoptAttachment', 'saveDraftSoon', 'flushDraft',
-  'reserveSettings', 'writeMode', 'receiveNextSettings', 'applyCwd', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree', 'chooseModel'];
+const FUNCTIONS = ['startNew', 'applySessionListDelta', 'select', 'canEditDraft', 'beginHistoryWait', 'loadAndPaint', 'paintSession', 'saveDraft', 'persistDraft', 'dropBlankDraft', 'loadDraft',
+  'syncStopAndResume', 'saveDraftSoon', 'flushDraft',
+  'reserveSettings', 'writeMode', 'receiveNextSettings', 'chooseSettings', 'justCreated', 'noteDraftChange', 'draftView', 'sendDraftSettings', 'startWorktree'];
 
 export default async function (t) {
   const source = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
@@ -86,7 +89,7 @@ export default async function (t) {
   const refresh = () => { throw new Error('creation requested a list refresh'); };
 
   const uploading = [];
-  const state = { current: 'old', busy: false, loadingSession: null, drafts: new Map(), attached: [], sessions: [], messages: [], presents: [],
+  const state = { model: '', effort: '', switched: null, shownBackend: null, current: 'old', busy: false, loadingSession: null, drafts: new Map(), attached: [], sessions: [], messages: [], presents: [],
     waitingCards: new Map(), cwd: '', homeDir: 'C:/home', backendId: 'fake', prefs: {}, draft: {}, mode: 'default', runningIds: new Set(), stopping: new Set(), worktree: {} };
   const storage = new Map();
   const drafts = createConversationDrafts({
@@ -120,7 +123,11 @@ export default async function (t) {
     voiceUi: { sync() {} },
     // Chats の面か（web/channels/index.mjs）と、見ている場所のアドレス（web/view-address.mjs）。会話を開くと残す。このテストの対象外
     channelsUi: { tab: 'chats', onEvent: () => false }, viewAddress: { note: () => {} },
-    state, $, cmd, refresh, performance,
+    state, $, cmd, refresh, performance, createConversationDelivery, createConversationWrites,
+    transport: { request: (...args) => context.cmd(...args), generation: 1 },
+    mainView: { syncOutboxRows: noop }, capsOf: () => ({}), endpointOf: () => "",
+    loadVocab: async () => ({ models: {} }), effortsLoader: { load: async () => {} }, effortsView: { fresh: () => true },
+    sessionStore: {}, readStorage: null,
     conversationRequests: createConversationRequests((...args) => context.cmd(...args)),
     watchTaskRoot: noop, noteNativeAddress: noop, displayed: { clearShown: noop },
     panels: {
@@ -172,9 +179,9 @@ export default async function (t) {
     nav: { syncRunning: noop, reset: noop }, navSession: null, toc: { reset: () => {}, refresh: () => {} },
     // 入力欄の `!`（web/shell-composer.mjs）。tests/unit/shell-composer.mjs が見る。このテストでは使わない（ふつうの欄のまま）
     shellComposer: { active: false, blocked: false, draftText: () => prompt.value, reset: noop },
-    completionNotifications: { requestPermission: noop }, slashSkills: { close: noop }, uiLang: 'ja', attachmentLine: (l, p) => p,
+    completionNotifications: { requestPermission: noop }, slashSkills: { close: noop }, uiLang: 'ja',
     // 入力欄の編集欄（web/md-editor.mjs）と添付（文中の札・送っている途中）。このテストでは添付は使わない
-    composerEditor: editor(), chatAttach: null, composerShellMode: null,
+    composerEditor: editor(), chatAttach: null,
     uploadBlockReason: () => null, orderedAttachments: () => state.attached.slice(), attachedKey: p => `p:${p}`, notify: noop, flashAttachEntry: noop,
     receipts: new Map(), saveReceipts: noop, messageRow: () => true, ensureMessageRow: noop, markDelivery: noop,
     createComposerWait,
@@ -194,14 +201,21 @@ export default async function (t) {
     onboarding: { gated: () => false },
     usableNow: () => ({ levels: new Map(), usable: [{}], count0: false }),
   });
-  context.conversationWrites = createConversationWrites({ request: (...args) => context.cmd(...args) });
   vm.runInContext(`${code}\n${openBridge()}`, context);   // mainView は web/conversation-view.mjs の会話を開く仕事（ADR 0319 段 6-5）
-  // submit が引く配送の核（web/client.mjs の chatSender。submit だけ切り出して流すので、同じ作りのものをここで作る）
-  context.chatSender = createSender({ t: (k) => context.t(k), accept: request => context.acceptChatMessage(request), limitOp: (op, args) => context.limitOp(op, args), randomId: () => context.randomId(),
-    receipts: context.receipts, saveReceipts: () => context.saveReceipts(), refreshOutbox: (id) => context.refreshOutbox(id),
-    scheduled: (id) => { context.schedules.disarm(id); context.paintArmed(); }, clearSent: (id, text, atts, revision) => context.clearSentDraft(id, text, atts, revision),
-    beforeSend: () => {}, afterSend: (id, request, full) => { if (context.state.current === id && !context.messageRow(request.messageId)) context.markDelivery(context.ensureMessageRow(request.messageId, full, new Date().toISOString()), 'sending'); },
-    say: (text) => { context.$('settingsError').textContent = text; } });
+  const ports = new Proxy(context, {
+    get(target, key) { return key in state ? state[key] : target[key]; },
+    set(target, key, value) { (key in state ? state : target)[key] = value; return true; },
+  });
+  const mainComposer = createMainComposer(ports);
+  const delivery = createChatDelivery(ports);
+  const { applyCwd, uploadsHere, adoptUploads, uploadBlockReason, adoptAttachment } = createChatAttachments(ports);
+  Object.assign(context, delivery.initDelivery(), { applyCwd, uploadsHere, adoptUploads, uploadBlockReason, adoptAttachment,
+    submit: delivery.submit, syncRunState: mainComposer.syncRunState,
+  });
+  delivery.initSender();
+  let on;
+  context.chatComposer = { fit: noop, useControls: input => { on = input.on; return context.controls; }, useSlash: noop };
+  createMainControls(ports).mountControls();
   context.composerWait = createComposerWait({ box: $('cbox'), prompt: $('prompt'), send: $('send'), note: $('composerNote'),
     busyLine: $('composerBusy'), busyText: $('composerBusyText'), t: k => k, runMark: () => { const s = new N('span'); s.className = 'run'; return s; },
     onChange: () => context.syncRunState(),
@@ -213,6 +227,7 @@ export default async function (t) {
     onRender: () => context.syncRunState(), adopt: (owner, item) => context.adoptAttachment(owner, item),
     sendFile: (o) => new Promise((res, rej) => uploading.push({ o, res, rej })),
   });
+  context.attachFiles = (...args) => context.chatAttach.attachFiles(...args);
   context.uploads = context.chatAttach.uploads;
   const run = (js) => vm.runInContext(js, context);
   const prompt = $('prompt');
@@ -378,7 +393,7 @@ export default async function (t) {
   await run('submit()');
   const inline = calls.filter(c => c.command === 'sendMessage').slice(before);
   t.ok('本文の印は 1 回だけ（二重にしない）・文中に無い添付だけ末尾に印を足す',
-    inline.length === 1 && inline[0].args.prompt === `# 見出し\n[添付] ${A}\n説明\n\n${B}` && inline[0].args.prompt.split(A).length === 2, JSON.stringify(inline.map(c => c.args.prompt)));
+    inline.length === 1 && inline[0].args.prompt === `# 見出し\n[添付] ${A}\n説明\n\n[添付] ${B}` && inline[0].args.prompt.split(A).length === 2, JSON.stringify(inline.map(c => c.args.prompt)));
   t.ok('runTurn の attachments は今までどおり全件（文中の位置の順）', inline[0].args.attachments?.map(a => a.path).join() === `${A},${B}`, JSON.stringify(inline[0].args.attachments));
 
   // 送っている途中・失敗の添付があるうちは送らない
@@ -392,10 +407,10 @@ export default async function (t) {
   t.ok('送信中・失敗の添付があれば送らず、理由を知らせる', calls.filter(c => c.command === 'sendMessage').length === held && told === '添付を送っている間は送れません' && prompt.value === 'あとで送る');
   t.ok('送信ボタンは押せず、title に理由を出す', (run('syncRunState()'), $('send').disabled === true && $('send').getAttribute('title') === '添付を送っている間は送れません'));
   // シェルの形（!）の実行は添付の送信と関係ないので、送っている途中の添付があってもボタンは押せて、title にも理由を出さない
-  context.composerShellMode = 'shell';
+  mainComposer.setShellMode(true, 'shell');
   run('syncRunState()');
   t.ok('シェルの形では、送っている途中の添付があっても送信ボタンは押せる（理由も出さない）', $('send').disabled === false && $('send').getAttribute('title') !== '添付を送っている間は送れません');
-  context.composerShellMode = null;
+  mainComposer.setShellMode(false, null);
   context.uploadBlockReason = () => null;
   run('syncRunState()');
   t.ok('添付が届けば送信ボタンと title は元に戻る', $('send').disabled === false && $('send').getAttribute('title') !== '添付を送っている間は送れません', `${$('send').disabled} ${$('send').getAttribute('title')}`);
@@ -506,9 +521,6 @@ export default async function (t) {
   // ---------------------------------------------------------------- 作成中に設定（モデル・effort・承認モード・エージェント・作業場所）を変える
   // 変えた時点 3 つ × 項目 5 つ。どれも、できた会話の予約（setTurnSettings。承認モードは会話が開いた後なら setMode）に載る
   const turnSettingsOf = (id) => calls.filter(c => c.command === 'setTurnSettings' && c.args.sessionId === id).map(c => c.args);
-  // 設定のチップのハンドラ（client.mjs の controls の on。cwd・backend・model・effort・mode）をそのまま取り出して走らせる
-  const onStart = source.indexOf('    cwd: applyCwd,');
-  const on = run(`({ ${source.slice(onStart, source.indexOf('    // モデルの面を開いた', onStart))} })`);
   context.activeBackendId = () => 'fake';
   context.composerError = noop;
   const ITEMS = {

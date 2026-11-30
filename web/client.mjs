@@ -46,6 +46,15 @@ import { createPlusSettings } from './plus-settings-source.mjs';
 import { mountPlusApproval } from './plus-approval.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
 // ── 第2組（C）の import ──
+import { createChatOutbox } from './outbox.mjs';
+import { createMainComposer } from './composer/main-composer.mjs';
+import { createMessageEditing } from './composer/message-editing.mjs';
+import { createChatDelivery } from './composer/chat-delivery.mjs';
+import { createChatVoice } from './composer/chat-voice.mjs';
+import { createChatShell } from './composer/chat-shell.mjs';
+import { createMainControls } from './composer/main-controls.mjs';
+import { createChatAttachments } from './composer/chat-attachments.mjs';
+import { createChildComposer } from './composer/child-composer.mjs';
 import { inputPrefs } from './input-settings.mjs';
 import { createRecall } from './composer/recall.mjs';
 import { createSuggestion } from './composer/suggestion.mjs';
@@ -166,73 +175,250 @@ const { transport, requestHost, slowClient, readyDiagnostics } = createClientTra
   canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
-const submittingMessages = new Set();
-/** 入力欄の上は送信予定だけ。送った発言は会話の中の吹き出しに出す（送信待ち・保留は conversation-view.mjs の syncOutboxRows、送りかけは paintReceiptRow） */
-function paintOutbox() {
-  renderOutbox($('outbox'), schedules.forSession(state.current), scheduleActions);
-  paintReceiptRow(mainView, state.current, () => submit({ retry: true }));
-  // 保留の件数で「再開」の字が変わる（renderSessions より先に届くこともある）
-  syncResume();
-}
-/**
- * 送りかけの発言の吹き出しを、会話（view。主か子のモーダル）の中に出す・描き直す。応答を待つ間は「送信中」、応答が無かったものは
- * 「送信結果を確認できません」、送れなかったものは「送れませんでした · 理由」。ページを開き直したあとの受け取りは、結果不明として出す。
- * サーバーの送信待ちが持っている発言の姿はそちらが決める（conversation-view.mjs の syncOutboxRows）ので、受け取りは捨てる。
- * retry: 吹き出しの［再送する］（欄ごとの送り直し）
- */
-function paintReceiptRow(view, id, retry) {
-  const receipt = receiptFor(id);
-  if (!receipt || (view === mainView && state.loadingSession && state.loadingSession !== freshSessionId)) return;
-  const sending = conversationWrites.isSending(receipt.messageId) || sendingIds.has(receipt.messageId);
-  let row = view.messageRow(receipt.messageId);
-  // サーバーの送信待ちに載った・もう会話の行になって渡った（送信中の印も、送れなかった印も付いていない）: 役目を終えた
-  if ((outboxes.get(id) ?? []).some(m => m.id === receipt.messageId)
-    || (!sending && row && !row.dataset.unsent && !row.dataset.deliverySending)) { settleReceipt(receipt.messageId); return; }
-  row ??= view.ensureMessageRow(receipt.messageId, receipt.prompt, new Date().toISOString());
-  if (sending) {
-    if (row.dataset.unsent || !row.dataset.deliverySending) view.markDelivery(row, 'sending');
-    return;
-  }
-  const local = unsentLocal.get(receipt.messageId) ?? { kind: 'unknown' };
-  if (row.dataset.unsent === local.kind) return;
-  view.paintUnsentRow(row, local.kind, { error: local.error, leave: ['cancel'], act: { retry, cancel: () => cancelReceipt(receipt) } });
-}
-const scheduleActions = {
-  now: entry => schedules.sendNow(entry.id),
-  cancel: entry => schedules.cancel(entry.id),
-  async edit(entry) {
-    const taken = await schedules.cancel(entry.id);
-    if (taken?.entry) restoreScheduled(taken.entry);
-  },
+// 第2組の配線。後で初期化・更新される値は、操作が呼ばれた時点で読む。
+const composerPorts = {
+  get $() { return $; },
+  get accountList() { return accountList; },
+  get accountOptionsOf() { return accountOptionsOf; },
+  get activeBackendId() { return activeBackendId; },
+  get activity() { return activity; },
+  get adoptAttachment() { return adoptAttachment; },
+  get adoptEfforts() { return adoptEfforts; },
+  get agentRows() { return agentRows; },
+  get answeredByChosen() { return answeredByChosen; },
+  get append() { return append; },
+  get applyCwd() { return applyCwd; },
+  get applySessionListDelta() { return applySessionListDelta; },
+  get atBottom() { return atBottom; },
+  get attachMenu() { return attachMenu; }, set attachMenu(value) { attachMenu = value; },
+  get attachedByPath() { return attachedByPath; },
+  get attachedKey() { return attachedKey; },
+  get backFromWorktree() { return backFromWorktree; },
+  get backgroundCounts() { return backgroundCounts; },
+  get behindHere() { return behindHere; },
+  get canCompactHere() { return canCompactHere; },
+  get cancelReceipt() { return cancelReceipt; },
+  get capsOf() { return capsOf; },
+  get captureSendSettings() { return captureSendSettings; },
+  get channelActions() { return channelActions; },
+  get channelsUi() { return channelsUi; },
+  get acceptChatMessage() { return chatDelivery.acceptChatMessage; },
+  get chatAttach() { return chatAttach; },
+  get chatComposer() { return chatComposer; },
+  get chatEdit() { return chatEdit; },
+  get chatRecall() { return chatRecall; },
+  get chatSuggestion() { return chatSuggestion; },
+  get chooseSettings() { return chooseSettings; },
+  get closeMenu() { return closeMenu; },
+  get closeTurnEl() { return closeTurnEl; },
+  get commandMsg() { return commandMsg; },
+  get compactFromDialog() { return compactFromDialog; },
+  get compatEndpoints() { return compatEndpoints; },
+  get completionNotifications() { return completionNotifications; },
+  get composerAgentLang() { return composerAgentLang; },
+  get composerEditor() { return composerEditor; },
+  get composerError() { return composerError; },
+  get composerSelection() { return composerSelection; },
+  get composerShellMode() { return mainComposer.shellMode(); },
+  setShellMode(active, mode) { mainComposer.setShellMode(active, mode); },
+  get composerWait() { return composerWait; },
+  get connChoices() { return connChoices; },
+  get connStatus() { return connStatus; },
+  get connectorsFailure() { return connectorsFailure; },
+  get controls() { return controls; },
+  get conversationRequests() { return conversationRequests; },
+  get conversationSupport() { return conversationSupport; },
+  get conversationWrites() { return conversationWrites; },
+  get copyShellToComposer() { return copyShellToComposer; },
+  get createConversationDelivery() { return createConversationDelivery; },
+  get createConversationSchedules() { return createConversationSchedules; },
+  get createConversationWrites() { return createConversationWrites; },
+  get creatingSession() { return creatingSession; },
+  get cwdOptions() { return cwdOptions; },
+  get draftRevision() { return draftRevision; },
+  get draftView() { return draftView; },
+  get drafts() { return drafts; },
+  get dropBlankDraft() { return dropBlankDraft; },
+  get dropSuggestion() { return dropSuggestion; },
+  get editBranch() { return editBranch; },
+  get editDecorate() { return editDecorate; },
+  get editLocate() { return editLocate; },
+  get editPutExtra() { return editPutExtra; },
+  get editRead() { return editRead; },
+  get editSend() { return editSend; },
+  get editTakeExtra() { return editTakeExtra; },
+  get editWrite() { return editWrite; },
+  get effortsLoader() { return effortsLoader; },
+  get effortsView() { return effortsView; },
+  get endpointOf() { return endpointOf; },
+  get endpointViewOf() { return endpointViewOf; },
+  get ensureMessageRow() { return ensureMessageRow; },
+  get filePreview() { return filePreview; },
+  get fitPrompt() { return fitPrompt; },
+  get flashAttachEntry() { return flashAttachEntry; },
+  get flashMessage() { return flashMessage; },
+  get flushDraft() { return flushDraft; },
+  get forkAtReplyEnd() { return forkAtReplyEnd; },
+  get forkFrom() { return forkFrom; },
+  get freshSessionId() { return freshSessionId; },
+  get headerUsage() { return headerUsage; },
+  get historyActions() { return historyActions; },
+  get isRunningHere() { return isRunningHere; },
+  get justCreated() { return justCreated; },
+  get labelOf() { return labelOf; },
+  get limitOp() { return limitOp; },
+  get listLoaded() { return listLoaded; },
+  get loadAccounts() { return loadAccounts; },
+  get loadVocab() { return loadVocab; },
+  get log() { return log; },
+  get mainView() { return mainView; },
+  get markDelivery() { return markDelivery; },
+  get messageAttachments() { return messageAttachments; },
+  get messageCopyText() { return messageCopyText; },
+  get messageOverlays() { return messageOverlays; },
+  get messageRow() { return messageRow; },
+  get modalChild() { return modalChild; },
+  get modeWrites() { return modeWrites; },
+  get mountContextMeterMenu() { return mountContextMeterMenu; },
+  get narrowView() { return narrowView; },
+  get nav() { return nav; },
+  get noAgent() { return noAgent; },
+  get noEfforts() { return noEfforts; },
+  get noteDraftChange() { return noteDraftChange; },
+  get noteSent() { return noteSent; },
+  notify,
+  get openAutoCompactionSettings() { return openAutoCompactionSettings; },
+  get openLightbox() { return openLightbox; },
+  get orderedAttachments() { return orderedAttachments; },
+  get outboxes() { return outboxes; },
+  get paintArmed() { return paintArmed; },
+  get paintContextStrip() { return paintContextStrip; },
+  get paintOutbox() { return paintOutbox; },
+  get paintReceiptRow() { return paintReceiptRow; },
+  get paintSettingsNotice() { return paintSettingsNotice; },
+  get peekVocab() { return peekVocab; },
+  get pendingChoice() { return pendingChoice; },
+  get persistDraft() { return persistDraft; },
+  get place() { return place; },
+  get provisionalByMessage() { return provisionalByMessage; },
+  get provisionalPresent() { return provisionalPresent; },
+  get readStorage() { return readStorage; },
+  get receiptFor() { return receiptFor; },
+  get receipts() { return receipts; },
+  get refreshAuth() { return refreshAuth; },
+  get refreshGit() { return refreshGit; },
+  get refreshOutbox() { return refreshOutbox; },
+  get refreshWorktree() { return refreshWorktree; },
+  get rememberTitle() { return rememberTitle; },
+  get renderAttached() { return renderAttached; },
+  get renderSessions() { return renderSessions; },
+  get replyHead() { return replyHead; },
+  get repository() { return repository; },
+  get resendFrom() { return resendFrom; },
+  get reserveSettings() { return reserveSettings; },
+  get resumeSession() { return resumeSession; },
+  get retiredHere() { return retiredHere; },
+  get revalidateVocab() { return revalidateVocab; },
+  get rewindingNow() { return rewindingNow; }, set rewindingNow(value) { rewindingNow = value; },
+  get rowAgent() { return rowAgent; },
+  get runShellFromComposer() { return runShellFromComposer; },
+  get runtime() { return runtime; },
+  get saveDraft() { return saveDraft; },
+  get saveDraftSoon() { return saveDraftSoon; },
+  get saveReceipts() { return saveReceipts; },
+  get schedules() { return schedules; },
+  get select() { return select; },
+  get selectedBackend() { return selectedBackend; },
+  get selectedMode() { return selectedMode; },
+  get sendMenu() { return sendMenu; },
+  get sendingIds() { return sendingIds; },
+  get sessionStore() { return sessionStore; },
+  get setRemoteOrigin() { return setRemoteOrigin; },
+  get settingsConnection() { return settingsConnection; },
+  get settingsWrites() { return settingsWrites; },
+  get settleReceipt() { return settleReceipt; },
+  get shellComposer() { return shellComposer; },
+  get showMenu() { return showMenu; },
+  get slashSkills() { return slashSkills; },
+  get slowClient() { return slowClient; },
+  get startNew() { return startNew; },
+  get startWorktree() { return startWorktree; },
+  get stopFromDialog() { return stopFromDialog; },
+  get submit() { return submit; },
+  get submittingMessages() { return submittingMessages; },
+  get syncEditTail() { return syncEditTail; },
+  get syncOutboxRows() { return syncOutboxRows; },
+  get syncResume() { return syncResume; },
+  get syncRunState() { return syncRunState; },
+  get syncStopAndResume() { return syncStopAndResume; },
+  get syncTitleControls() { return syncTitleControls; },
+  get syncWorkContext() { return syncWorkContext; },
+  get syncWorkResume() { return syncWorkResume; },
+  get syncWorkUsage() { return syncWorkUsage; },
+  get sys() { return sys; },
+  get thread() { return thread; },
+  get token() { return token; },
+  get transport() { return transport; },
+  get turnSettings() { return turnSettings; },
+  get unsentLocal() { return unsentLocal; },
+  get uploadBlockReason() { return uploadBlockReason; },
+  get usableNow() { return usableNow; },
+  get usageSource() { return usageSource; },
+  get userRaw() { return userRaw; },
+  get vocabCwd() { return vocabCwd; },
+  get voiceUi() { return voiceUi; },
+  get whenOnline() { return whenOnline; },
+  get whoLine() { return whoLine; },
+  get workComposer() { return workComposer; },
+  get worktreeBusyPlan() { return worktreeBusyPlan; },
+  get worktreeCheckState() { return worktreeCheckState; },
+  get wrap() { return wrap; },
+  get writeMode() { return writeMode; },
+  get account() { return state.account; }, set account(value) { state.account = value; },
+  get accountShown() { return state.accountShown; }, set accountShown(value) { state.accountShown = value; },
+  get attached() { return state.attached; }, set attached(value) { state.attached = value; },
+  get auth() { return state.auth; },
+  get backendId() { return state.backendId; },
+  get backends() { return state.backends; },
+  get base() { return state.base; },
+  get busy() { return state.busy; },
+  get current() { return sessionAccess.currentId(); },
+  get cwd() { return state.cwd; }, set cwd(value) { state.cwd = value; },
+  get draft() { return state.draft; },
+  get effort() { return state.effort; }, set effort(value) { state.effort = value; },
+  get effortDisabled() { return state.effortDisabled; }, set effortDisabled(value) { state.effortDisabled = value; },
+  get efforts() { return state.efforts; }, set efforts(value) { state.efforts = value; },
+  get endpoint() { return state.endpoint; }, set endpoint(value) { state.endpoint = value; },
+  get endpointShown() { return state.endpointShown; }, set endpointShown(value) { state.endpointShown = value; },
+  get loadingSession() { return sessionAccess.loadingId(); },
+  get messages() { return state.messages; },
+  get mode() { return state.mode; }, set mode(value) { state.mode = value; },
+  get model() { return state.model; }, set model(value) { state.model = value; },
+  get models() { return state.models; }, set models(value) { state.models = value; },
+  get modes() { return state.modes; }, set modes(value) { state.modes = value; },
+  get prefs() { return state.prefs; },
+  get runningIds() { return state.runningIds; },
+  get sessions() { return sessionAccess.sessions(); },
+  get shownBackend() { return state.shownBackend; }, set shownBackend(value) { state.shownBackend = value; },
+  get switched() { return state.switched; }, set switched(value) { state.switched = value; },
+  get vocabKey() { return state.vocabKey; }, set vocabKey(value) { state.vocabKey = value; },
 };
-function restoreScheduled(entry) {
-  if (state.current !== entry.sessionId) return;
-  const prompt = entry.args?.prompt ?? '';
-  const field = $('prompt');
-  const current = field.value;
-  if (current.trim()) field.setRangeText(`${prompt}\n\n`, 0, 0);
-  else field.value = prompt;
-  for (const a of entry.args?.attachments ?? []) {
-    if (!attachedByPath(a.path)) state.attached.push({ path: a.path, name: a.name ?? shortPath(a.path), kind: 'file', mime: a.mime ?? '', from: 'host' });
-  }
-  schedules.arm(entry.sessionId, entry.at);
-  renderAttached(); fitPrompt(); paintArmed();
-  saveDraft().catch(() => {});
-  $('prompt').focus();
-}
-/** 時刻のチップ「◷ 10/4（日）9:00 ×」と、入力欄の下の「送ると、〜の送信予定にし直します」 */
-function paintArmed() {
-  const at = schedules.armed(state.current);
-  const chip = $('armedChip'), note = $('armedNote');
-  const was = !chip.hidden;
-  chip.hidden = !at;
-  if (was !== Boolean(at)) controls.fit();
-  if (!at) { if (note.dataset.armed) { note.hidden = true; delete note.dataset.armed; } return; }
-  $('armedText').textContent = whenText(at);
-  note.dataset.armed = '1';
-  note.hidden = false; note.classList.remove('quiet');
-  note.textContent = t('schedule.armedNoteEdit', { when: whenText(at) });
-}
+const chatOutbox = createChatOutbox(composerPorts);
+const { paintOutbox, paintReceiptRow, paintArmed, syncSendMore } = chatOutbox;
+const mainComposer = createMainComposer(composerPorts);
+const { noteSent, suggestions, dropSuggestion, syncRunState } = mainComposer;
+const messageEditing = createMessageEditing(composerPorts);
+const { resendFrom, openMessageMenu, resendPayload, rewindSend, editTarget, editWrite, editTakeExtra, editPutExtra, editDecorate, editLocate, editSend, editBranch, syncEdit, syncEditTail, setUuid } = messageEditing;
+const chatDelivery = createChatDelivery(composerPorts);
+const { repaintSendFailures, markFailedMessage, hasFailedOutbox, syncOutboxRows, captureSendSettings, submit } = chatDelivery;
+const chatVoice = createChatVoice(composerPorts);
+const chatShell = createChatShell(composerPorts);
+const { copyShellToComposer, changeShellSkip, runShellFromComposer } = chatShell;
+const mainControls = createMainControls(composerPorts);
+const { chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar } = mainControls;
+const chatAttachments = createChatAttachments(composerPorts);
+const { applyCwd, syncAttachButton, attachHostFiles, uploadsHere, adoptUploads, uploadBlockReason, orderedAttachments, renderAttached, flashAttachEntry, adoptAttachment, fitPrompt, wireDropZone, useGitText } = chatAttachments;
+const { submittingMessages } = chatOutbox.initSubmissions();
 const readStorage = readLocalStorage();
 const runtime = createClientRuntime({ isConnected: () => transport.connected });
 const { whenOnline } = runtime;
@@ -262,8 +448,7 @@ const showWorkDialog = mountWorkDialog($('workDialog'), {
   closeList: t('dialog.work.closeList'), list: t('dialog.work.listLabel'),
 });
 applyDom(document);
-// 入力欄の骨組みを写しておく（スレッドの入力欄はこの写しから作る。web/composer/composer.mjs）
-rememberComposerTemplate($("composer"));
+mainComposer.captureTemplate();
 // 「サイドバーを開く」の名前は件数を入れて書く（web/open-sidebar-mark.mjs）ので、HTML の data-i18n には置かない。一覧が届くまでは件数なし
 paintOpenSidebars({}, t);
 // 開閉の状態（aria-expanded）も始めから全部の ≡ に持たせる（引き出しは閉じて始まる。以後は setDrawer が写す）
@@ -287,125 +472,12 @@ for (const [name, text] of [["untitled", t("session.untitled")], ["default", t("
 // 入力欄（web/md-editor.mjs、ADR 0060）。Markdown をその場で整える編集欄。textarea と同じ窓口（value・selectionStart・placeholder…）を持つので、
 // 以降のコードは今までどおり $("prompt").value などで触る。添付は字の間の 1 行の印（[添付] パス）が原子になり、実体の情報は state.attached、
 // 送っている途中のものは uploads（仮の ID）が持つ。シェルの形の間は整形も文中の添付もしない（composerPlain）
-let composerPlain = false, composerShellMode = null;
 // 入力欄の部品（web/composer/composer.mjs）。字の欄・添付・書けない待ち・高さ・キー・送信の口を持つ。チップ・送信の日時・/・! は下で use〜 で差し込む。
 // 添付の実体は state.attached に置き、持ち主は今の会話（作っている間は null）。書けない待ちの間は積まない（開いた会話の下書きで消されるか、
 // 予約した送信に紛れる）。札の出入りだけでは下書きを保存しない（字の入力で保存される）。
 // 書けない待ちは disabled ではなく readonly + aria-busy。初めて接続して会話を開くまでは「接続しています…」（その間に書いた字は、開いた会話の下書きで上書きされるため）
 const conversationRequests = createConversationRequests(requestHost);
-const chatComposer = createComposer({
-  els: composerEls(""), t,
-  attach: {
-    host: { operations: conversationRequests.attachments, whenOnline: (err) => whenOnline(err), openImage: (src, name, path) => openLightbox(src, name, path),
-      filePreview: { open: (...a) => filePreview.open(...a) } },
-    owner: () => state.current ?? null,
-    store: { get: () => state.attached, set: (items) => { state.attached = items; } },
-    accepts: () => composerWait.accepts(),
-    say: (text) => composerError(text),
-    notify: (text) => notify(text),
-    onChange: saveDraftSoon,
-    changeOnAtoms: false,
-    onRender: () => syncRunState(),
-    adopt: (owner, item) => adoptAttachment(owner, item),
-    thumbnails: true,
-    locale: () => composerAgentLang(),
-  },
-  isPlain: () => composerPlain,
-  wait: { runMark, onChange: () => syncRunState() },
-  // 入力欄の `!` と「/」の候補が開いている間は、その操作を先に取る（Ctrl+Enter は送信のまま）。次に候補の Tab、↑ の呼び出し
-  keys: [(e) => shellComposer.keydown(e), (e) => slashSkills.keydown(e), (e) => chatSuggestion.keydown(e), (e) => chatRecall.keydown(e)],
-  onSubmit: () => submit(),
-  onSchedule: () => sendMenu.open(),
-});
-const chatAttach = chatComposer.attach, composerEditor = chatComposer.editor, composerWait = chatComposer.wait;
-// 発言の ⋯ › 「編集して再送信」「再送信」は、いつもの入力欄を「編集中」にする（web/composer/edit-mode.mjs。ADR 0178）。関数は下で宣言する
-const chatEdit = chatComposer.useEdit({
-  announce: (text) => announce(text),
-  host: {
-    read: () => editRead(), write: (content) => editWrite(content),
-    send: (ctx) => editSend(ctx), branch: (ctx) => editBranch(ctx),
-    decorate: (id, on, tail) => editDecorate(id, on, tail), locate: (id) => editLocate(id),
-    takeExtra: () => editTakeExtra(), putExtra: (extra) => editPutExtra(extra),
-    change: () => saveDraftSoon(),
-  },
-});
-// 入力欄の ↑ で送信済みのメッセージを呼び出す（web/composer/recall.mjs。設定 › 入力）。並びはこの会話 → ほかの会話の新しい順
-// （sessions.sentMessages。検索の写しはターンの終わりに追いつくので、このページで送ったばかりの分を先に足す）
-const recentSent = [];
-const RECENT_SENT_MAX = 50;
-function noteSent(sessionId, text, shell = false) {
-  if (!sessionId || !String(text ?? '').trim()) return null;
-  const item = { sessionId, title: '', uuid: '', at: new Date().toISOString(), text: String(text), shell };
-  recentSent.unshift(item);
-  recentSent.length = Math.min(recentSent.length, RECENT_SENT_MAX);
-  return item;
-}
-async function loadSentMessages(shell) {
-  const { items = [] } = await conversationRequests.sentMessages({ sessionId: state.current, shell });
-  const local = recentSent.filter(r => r.shell === shell && r.sessionId === state.current);
-  const seen = new Set();
-  return [...local, ...items].filter(r => { const key = r.text.trim(); if (!key || seen.has(key)) return false; seen.add(key); return true; })
-    .map(r => (r.title || r.sessionId !== state.current ? r : { ...r, title: state.sessions.find(s => s.id === r.sessionId)?.title ?? '' }));
-}
-const chatRecall = createRecall({
-  prompt: $('prompt'), box: $('cbox'), t,
-  enabled: () => inputPrefs(state.prefs).historyRecall,
-  blocked: () => chatEdit.active || slashSkills.isOpen?.(),
-  shell: () => shellComposer.active,
-  load: ({ shell }) => loadSentMessages(shell),
-  current: () => state.current,
-  take: () => ({ text: $('prompt').value, attached: state.attached.slice(), editing: composerEditor.snapshotEditing() }),
-  restore: (draft) => { state.attached = draft?.attached ?? []; composerEditor.restoreDraft(draft?.text ?? '', draft?.editing); fitPrompt(); renderAttached(); },
-  put: (item) => putRecalled(item),
-  // タッチの画面は欄の右に履歴のボタン。候補を入れるボタンが出ている間は譲る
-  touch: () => matchMedia('(pointer:coarse)').matches,
-  covered: () => chatSuggestion.visible,
-});
-/** 呼び出したものを欄に入れる。文中の添付の印があれば、その発言の添付も戻す（再送信と同じ。recalledAttachments） */
-function putRecalled(item) {
-  state.attached = [];
-  $('prompt').value = item.text;
-  fitPrompt(); renderAttached();
-  if (!shellComposer.active && item.uuid && item.text.split(/\r?\n/).some(line => ATTACHMENT_LINE.test(line.trim()))) void recalledAttachments(item);
-}
-async function recalledAttachments(item) {
-  const data = await conversationRequests.loadSession(item.sessionId).catch(() => null);
-  const index = data?.messages?.findIndex(row => row.uuid === item.uuid) ?? -1;
-  if (index < 0 || $('prompt').value !== item.text || !chatRecall.active) return;
-  state.attached = messageAttachments(data, index);
-  // 印は添付の実体があるときだけ札になる。実体を置いたので値を入れ直す（入れ直さないと印が字のまま残り、末尾にも札が付く）
-  $('prompt').value = item.text;
-  fitPrompt();
-  renderAttached();
-}
-// 次のメッセージの候補（web/composer/suggestion.mjs。設定 › 入力）。会話ごとに最後に届いたもの（promptSuggestion の出来事）を持つ。
-// 送った・別の端末から発言が入ったら捨てる
-const suggestions = new Map();
-const chatSuggestion = createSuggestion({
-  prompt: $('prompt'), box: $('cbox'), t,
-  touch: () => matchMedia('(pointer:coarse)').matches,
-  enabled: () => inputPrefs(state.prefs).suggestions,
-  blocked: () => !state.current || state.current === freshSessionId || isRunningHere() || chatEdit.active || chatRecall.active
-    || shellComposer.active || shellComposer.blocked || Boolean(state.loadingSession),
-  accept: (text) => {
-    suggestions.delete(state.current);
-    const prompt = $('prompt');
-    prompt.value = text;
-    prompt.setSelectionRange?.(text.length, text.length);
-    prompt.dispatchEvent(new Event('input', { bubbles: true }));
-    prompt.focus();
-  },
-  announce: (text) => announce(text),
-  // Esc で消した候補は、次の返答で新しい候補が届くまで出さない
-  dismiss: () => suggestions.delete(state.current),
-  painted: () => chatRecall.refresh(),
-});
-function dropSuggestion(sessionId) {
-  if (!suggestions.delete(sessionId) && sessionId !== state.current) return;
-  if (sessionId === state.current) chatSuggestion.set(null);
-}
-$('prompt').addEventListener('input', () => { chatRecall.input(); chatSuggestion.refresh(); });
-$('prompt').addEventListener('focus', () => chatSuggestion.refresh());
+const { chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion } = mainComposer.mountInput();
 // 接続の状態（web/connection-status.mjs）。切れた一行は 1.5 秒続いてから、トークンが古いと分かったら案内に替えて再接続をやめる
 const connStatus = createClientConnectionStatus({ token, remote: window.plyRemote, t,
   present: connectionNotice => uiStore.setState({ connectionNotice }),
@@ -414,7 +486,6 @@ const connStatus = createClientConnectionStatus({ token, remote: window.plyRemot
 // 作ったばかりで、いま select している会話の id。開き直しと違い入力欄が正本（saveDraft・送信の予約・送信ボタンが見る）
 let freshSessionId = null;
 
-const NL = String.fromCharCode(10);
 const PROTOCOL = 4;
 // この画面を配ったサーバーの版（サーバーが index.html に埋める。web/interrupt.mjs の versionReload）
 const SERVED_BUILD = document.querySelector('meta[name="pleiad-build"]')?.content ?? "";
@@ -458,18 +529,7 @@ const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = 
 }, { save: commitTitle, suggest: suggestTitle, more: openMainConversationMenu,
   todo: () => sessionTodo.toggle(), toc: anchor => toc.toggle(anchor), browser: anchor => browserEntry.toggle(anchor) });
 const sessionStore = createSessionStore({ cmd: requestHost, browserEmbedded });
-const delivery = createConversationDelivery({
-  storage: readStorage, commands: conversationRequests, generation: () => transport.generation,
-  settleSend: id => conversationWrites.settleSend(id),
-  changed(id, messages) {
-    if (state.current === id) syncOutboxRows(messages);
-    if (modalChild?.id === id) modalChild.view.syncOutboxRows(messages);
-  },
-});
-const { outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt,
-  getReceipt: receiptFor, sending: sendingIds, local: unsentLocal } = delivery;
-const conversationWrites = createConversationWrites(transport, { outboxes,
-  onAccepted: (id, messages) => { if (state.current === id) syncOutboxRows(messages); } });
+const { outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites } = chatDelivery.initDelivery();
 const sessionAccess = createSessionAccess(uiStore, sessionStore);
 const agents = createClientAgents({
   sessions: sessionAccess.sessions, currentId: sessionAccess.currentId, getDefaultBackend: () => state.backendId,
@@ -573,11 +633,7 @@ const repository = createRepositoryStatus({
 const { refreshGit, refreshWorktree, worktreeTurnsChanged, worktreeLineMode,
   worktreeBusyPlan, worktreeCheckState, worktreeNextText } = repository;
 
-// 会話の本文の面（web/conversation-view.mjs。ADR 0319 段 6-5）。進行中のターン（live-turn.mjs）と履歴の面（history-pane.mjs）の実例、
-// 履歴を読む間の出来事の取り置き、筋への行の置き方をこの実例が持つ。今の関数名は、この実例への薄い委任として残す。
-// 部品は state.current などを直に読まない。主の会話の値は下の hooks で渡す。
-// 声で送った発言の配送の一行（3 つの言い方。web/voice/delivery.mjs）。入力欄から送った発言の言い方は変えない
-const voiceDelivery = createVoiceDelivery({ cancel: (item) => conversationRequests.messageAction(state.current, item.id, 'cancel') });
+const { voiceDelivery } = chatVoice.initVoiceDelivery();
 // 送った直後の仮の添付（messageId -> 添付）。本物の添付が届くまで、吹き出しにその場で出す
 const provisionalByMessage = new Map();
 const mainView = mountHistoryView({
@@ -894,295 +950,17 @@ function messageAttachments(data, index) {
  * 編集は、いつもの入力欄に元の本文と添付を入れて「編集中」にする（chatEdit。送り直すと消えるものは入力欄の上の帯に出る）。
  * 後ろに消えるものがある再送信も同じ形で、［送り直す］へフォーカスを置く。何も消えない再送信はすぐ送り直す
  */
-async function resendFrom(m, edit) {
-  if (state.busy || m.dataset.resending || rewindingNow === state.current || chatEdit.sending) return;
-  const source = state.current;
-  m.dataset.resending = '1';
-  try {
-    const data = await conversationRequests.loadSession(source);
-    if (state.current !== source || !m.isConnected || state.busy) return;
-    const index = data.messages.findIndex(row => row.uuid === m.dataset.uuid);
-    if (index < 0) throw new Error(t('chat.message.notSaved'));
-    const attached = messageAttachments(data, index);
-    // 印（[添付] / [Attachment]）は本文の位置のまま入力欄へ戻す。文中の位置を保つ（編集で印を消した添付は送らない。resendPayload）
-    const content = { text: data.messages[index].text ?? '', attached };
-    // 委譲された作業の会話は同じ会話では送り直せない（サーバーも断る）。分岐して送るだけにする
-    const forkOnly = Boolean(state.sessions.find(x => x.id === source)?.delegation);
-    const tail = tailInfo(data.messages, index, { running: isRunningHere(), forkOnly });
-    // 何も消えない再送信は、確かめずにすぐ送り直す
-    if (!edit && !tail.any && !forkOnly) { void rewindSend({ m, source, tail, text: content.text, attached }); return; }
-    chatEdit.begin({ id: m.dataset.uuid, time: m.querySelector(':scope > .who .when')?.textContent ?? '', tail }, content, { focus: edit ? 'text' : 'send' });
-  } catch (e) { composerError(t('chat.message.resendPrepareFailed', { error: e.message })); }
-  finally { delete m.dataset.resending; }
-}
 
-/**
- * 発言のメニューを開く。hit.m は触れた発言、hit.part は続きの発言（見出しの行が無い）を右クリックしたとき。
- * at: { via } ⋯ のボタンの下に右を揃えて出す / { x, y } 押した位置 / { key: true } キーボード（⋯ の下）
- */
-function openMessageMenu({ m, part = false }, at = {}) {
-  const head = replyHead(m);
-  const owner = part ? head : m;
-  const more = (part ? head : m).querySelector(':scope > .who .who-more');
-  const user = m.dataset.role === 'user';
-  const kind = user ? (m.classList.contains('cmd') ? 'cmd' : 'user') : 'ai';
-  const target = kind === 'ai' && !part ? forkAtReplyEnd(m) : (m.dataset.uuid ? m : null);
-  const canFork = Boolean(target) && capsOf(activeBackendId()).fork !== false;
-  const command = kind === 'cmd' ? m.shellCommand?.() : null;
-  const plan = messageMenuPlan({ kind, part, canFork, shell: Boolean(command), source: kind === 'user', editable: Boolean(m.dataset.uuid), ...(m.closest('#workBody') ? CHILD_MENU : {}) });
-  const busy = state.busy || Boolean(retiredHere());
-  const run = {
-    copy: () => copyToClipboard(messageCopyText(m), owner.querySelector(':scope > .who .who-copy')),
-    toComposer: () => copyShellToComposer(command),
-    fork: () => forkFrom(target, { pending: more }),
-    edit: () => resendFrom(m, true),
-    resend: () => resendFrom(m, false),
-    source: () => messageOverlays.source({ text: userRaw(m), at: m.querySelector(':scope > .who .when')?.textContent ?? '',
-      opener: more, copyText: copyToClipboard, copiedDuration: COPIED_MS, labels: {
-        title: t('chat.message.sourceTitle'), close: t('dialog.close'), closeHint: t('dialog.closeWithEscape'),
-        copy: t('chat.message.copy'), copied: t('chat.message.copied'),
-      } }),
-    report: reportAiContent,
-  };
-  const items = plan.map(p => (p.sep ? { sep: true } : { label: p.label, disabled: busy && ['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key] }));
-  // ホバーが無い端末は、時刻を出す手段が押すことしか無いので、メニューの先頭に置く
-  const when = m.querySelector(':scope > .who .when')?.textContent ?? '';
-  const title = hoverless() && when
-    ? (user ? t('chat.message.sentAt', { time: when }) : `${when} · ${m.querySelector(':scope > .who > span:not(.row-be):not(.when)')?.textContent ?? ''}`)
-    : undefined;
-  let x = at.x, y = at.y, alignRight = false;
-  if (at.via || at.key || (!x && !y)) {
-    const r = (more ?? m).getBoundingClientRect();
-    x = more ? r.right : r.left + 8; y = r.bottom + 4; alignRight = Boolean(more);
-  }
-  closeMenu();
-  owner.classList.add('menu-open');
-  more?.setAttribute('aria-expanded', 'true');
-  showMenu(x, y, items, title, { alignRight, opener: more, onClose: () => {
-    owner.classList.remove('menu-open');
-    more?.setAttribute('aria-expanded', 'false');
-  } });
-}
 
-setupMessageMenu(thread, {
-  resolve: (target) => {
-    const m = target.closest('.m[data-role]');
-    if (!m) return null;
-    return { m, part: m.classList.contains('ai') && m.classList.contains('cont') };
-  },
-  open: (hit, at) => openMessageMenu(hit, at),
-});
-// 作業のダイアログの子の会話の発言も、同じメニュー（項目は CHILD_MENU で絞る）
-setupMessageMenu($('workBody'), {
-  resolve: (target) => {
-    const m = target.closest('.m[data-role]');
-    if (!m) return null;
-    return { m, part: m.classList.contains('ai') && m.classList.contains('cont') };
-  },
-  open: (hit, at) => openMessageMenu(hit, at),
-});
+const { editRead } = messageEditing.mountMessageMenus();
 // 同じ会話で送り直している間の会話（サーバーの rewind イベントで自分の画面を二重に読み直さない）
 let rewindingNow = null;
 
-/** 送り直す発言の後ろの行（送り直すと消える範囲） */
-function rowsAfter(m) {
-  const rows = [];
-  for (let w = m.closest('.mw')?.nextElementSibling; w; w = w.nextElementSibling) if (!w.classList.contains('spine')) rows.push(w);
-  return rows;
-}
 
-/** 送り直す本文と添付（入力欄の送信と同じ決め方: 文中に印の無い添付だけ末尾に印を足す） */
-function resendPayload(text, attached, sessionId) {
-  const agentLang = state.sessions.find(s => s.id === sessionId)?.agentLocale ?? uiLang;
-  const marked = new Set(String(text).split(/\r?\n/).map(line => ATTACHMENT_LINE.exec(line.trim())?.[1]).filter(Boolean).map(normalizeAttachmentPath));
-  const unmarked = attached.filter(a => !marked.has(normalizeAttachmentPath(a.path)));
-  return {
-    prompt: [text.trim(), unmarked.map(a => attachmentLine(agentLang, a.path)).join(NL)].filter(Boolean).join(NL + NL),
-    attachments: attached.map(a => ({ path: a.path, name: a.name, mime: a.mime ?? '' })),
-  };
-}
 
-/**
- * 同じ会話の中で送り直す（sendMessage の rewind）。消える範囲は先に畳み、サーバーが巻き戻して送り終えたら履歴を読み直して
- * 消えた発言を片付け、新しい発言の吹き出しを置く（会話は切り替えない）。送れなかったら畳んだ範囲を戻して理由を出す。成功したら true。
- * 押した時点の実行中の判定は、帯を開いたときのものではなく今のもの（開いたあとに走り出していたら、入力欄の帯を作り直して、もう一度押してもらう）。
- * 実行中かは送り直す会話（source）で見る（画面がいま開いている会話ではない）。止めてよいかは、押した時に見せた帯（tail.running）で決める。
- * 送る中身と設定は押した時に決め、巻き戻しと受け付けはサーバーの 1 つの操作（sendMessage の rewind）。設定を添えたら保存は待たない（ADR 0347）。
- * 巻き戻しは済んで受け付けだけが失敗したときは、rewind を外して同じ messageId で送り直す（起点の発言はもう無いので、巻き戻し直せない）
- */
-async function rewindSend({ m, source, tail, text, attached, editing = false, after = null }) {
-  if (state.runningIds.has(source) && !tail.running) {
-    const next = { ...tail, running: true, any: true };
-    if (editing) chatEdit.setTail(next);
-    return false;
-  }
-  const { prompt, attachments } = resendPayload(text, attached, source);
-  const messageId = randomId();
-  const doomed = rowsAfter(m);
-  for (const w of doomed) w.classList.add('leaving');
-  if (attached.length) provisionalByMessage.set(messageId, attached.map(provisionalPresent));
-  rewindingNow = source;
-  // 設定は押した時の入力欄のもの（送り直す会話を開いているときだけ。メインの送信と同じ settings）。開いていなければ会話の保存済みの設定で届ける
-  const captured = state.current === source ? captureSendSettings() : null;
-  const settings = typeof captured?.worktreePending === 'boolean' ? captured : null;
-  const request = { sessionId: source, messageId, prompt, ...(settings ? { settings } : {}), ...(attachments.length ? { attachments } : {}) };
-  const done = async () => {
-    $('settingsError').textContent = '';
-    announce(tail.users > 0 ? t('chat.resend.doneUsers', { count: tail.users }) : tail.saved > 0 ? t('chat.resend.doneReplies') : t('chat.resend.done'));
-    // 履歴を読み直す。同じ先頭の行は残し、巻き戻した所から後ろだけ描き替える（消えた発言と新しい発言）
-    if (state.current === source) await select(source, { reload: true });
-    // 読み直せなかったときに、畳んだ行が隠れたまま残らないように（高さ 0・不透明度 0 のまま）
-    for (const w of doomed) if (w.isConnected) w.remove();
-    // 呼び手の後始末（ログインし直して自動で送ったときの「送りました」の行。resendFailedTurn）
-    if (state.current === source) after?.();
-    return true;
-  };
-  try {
-    if (!settings) {
-      await settingsWrites.get(source)?.catch(() => {});
-      await modeWrites.get(source);
-    }
-    await conversationRequests.sendMessage({ ...request, rewind: { beforeMessageId: m.dataset.uuid, ...(tail.running ? { stopRunning: true } : {}) } });
-    return await done();
-  } catch (e) {
-    for (const w of doomed) w.classList.remove('leaving');
-    // サーバーの見立ては「実行中」だった（開いたあとに走り出した）。帯を作り直して、もう一度押してもらう
-    if (e.code === 'SESSION_RUNNING' && !tail.running && editing) chatEdit.setTail({ ...tail, running: true, any: true });
-    composerError(t('chat.resend.failed', { error: e.message }));
-    const data = await conversationRequests.loadSession(source).catch(() => null);
-    const uuids = list => (list ?? []).map(x => x.uuid).join();
-    if (data && state.current === source && uuids(data.messages?.slice(state.base)) !== uuids(state.messages)) {
-      // 巻き戻しは済んでいる（受け付けだけが失敗した）。同じ本文を、巻き戻さずに同じ messageId で送る
-      try {
-        await conversationRequests.sendMessage(request);
-        return await done();
-      } catch (retry) {
-        provisionalByMessage.delete(messageId);
-        const copied = await writeClipboard(prompt);
-        composerError(copied ? t('chat.resend.failedCopied', { error: retry.message }) : t('chat.resend.failed', { error: retry.message }));
-        select(source, { reload: true }).catch(() => {});
-        return false;
-      }
-    }
-    provisionalByMessage.delete(messageId);
-    return false;
-  } finally { rewindingNow = null; }
-}
 
 // ---- 入力欄の「編集中」の持ち分（chatEdit の host。web/composer/edit-mode.mjs）
-/** 元の発言の行 */
-function editRow(id) {
-  return [...thread.querySelectorAll('.m[data-uuid]')].find(x => x.dataset.uuid === id) ?? null;
-}
-/** 履歴から見た元の発言と、送り直すと消えるものの見立て。無ければ null */
-function editTarget(id) {
-  if (!state.current) return null;
-  const local = state.messages.findIndex(x => x.uuid === id);
-  if (local < 0) return null;
-  const forkOnly = Boolean(state.sessions.find(x => x.id === state.current)?.delegation);
-  return { index: state.base + local, tail: tailInfo(state.messages, local, { running: isRunningHere(), forkOnly }) };
-}
-const editRead = () => ({ text: shellComposer.draftText(), attached: orderedAttachments(), editing: shellComposer.active ? undefined : composerEditor.snapshotEditing() });
-function editWrite({ text, attached, editing }) {
-  shellComposer.reset();
-  state.attached = attached.slice();
-  chatAttach.dropFailed();
-  composerEditor.restoreDraft(text, editing);
-  fitPrompt();
-  renderAttached();
-}
-function editTakeExtra() {
-  const at = schedules.armed(state.current);
-  if (at === undefined) return undefined;
-  schedules.disarm(state.current);
-  paintArmed();
-  return at;
-}
-function editPutExtra(at) {
-  if (state.current) schedules.arm(state.current, at);
-  paintArmed();
-}
-let editObserver = null;
-/** 元の発言に「編集中」の札を付け、消える範囲の行を薄くする。帯を開いたあとに（走っている返答などで）増える行にも付ける */
-function editDecorate(id, on, tail) {
-  editObserver?.disconnect();
-  editObserver = null;
-  for (const w of thread.querySelectorAll('.mw.doomed')) w.classList.remove('doomed');
-  for (const x of thread.querySelectorAll('.editing-tag')) x.remove();
-  for (const x of thread.querySelectorAll('.edit-src')) x.classList.remove('edit-src');
-  if (!on) return;
-  const m = editRow(id);
-  if (!m) return;
-  m.classList.add('edit-src');
-  const tag = el('span', 'editing-tag');
-  tag.append(penGlyph(), t('chat.resend.tag'));
-  const name = m.querySelector(':scope > .who > span:not(.row-be):not(.when)');
-  (name ?? m.querySelector(':scope > .who'))?.after(tag);
-  if (!tail?.any || tail.forkOnly) return;
-  for (const w of rowsAfter(m)) w.classList.add('doomed');
-  const mw = m.closest('.mw');
-  if (typeof MutationObserver !== 'function' || !mw) return;
-  editObserver = new MutationObserver((records) => {
-    for (const record of records) for (const node of record.addedNodes) {
-      if (node.nodeType === 1 && node.classList.contains('mw') && (mw.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) node.classList.add('doomed');
-    }
-  });
-  editObserver.observe(thread, { childList: true });
-}
-function editLocate(id) {
-  const m = editRow(id);
-  const row = m?.closest('.mw');
-  if (m && row) nav.scrollToRow(row, 90, () => flashMessage(m));
-}
-/** 送れない理由（設定の保存待ち・送っている途中の添付）があれば、理由を出して true */
-function editBlocked() {
-  if (composerWait.held) { composerWait.point(); return true; }
-  const reason = uploadBlockReason();
-  if (reason) { notify(reason); flashAttachEntry(); return true; }
-  return false;
-}
-async function editSend({ id, text, attached, tail }) {
-  if (editBlocked()) return false;
-  const m = editRow(id);
-  if (!m) { chatEdit.targetLost(); return false; }
-  return rewindSend({ m, source: state.current, tail, text, attached, editing: true });
-}
-async function editBranch({ id, text, attached }) {
-  if (editBlocked()) return false;
-  const m = editRow(id);
-  const found = editTarget(id);
-  if (!m || !found) { chatEdit.targetLost(); return false; }
-  const source = state.current;
-  const stash = chatEdit.stashed();
-  const made = await forkFrom(m, { draft: { text, attached, editing: composerEditor.snapshotEditing(), index: found.index } });
-  // 分岐の先へ移ったなら、元の会話の下書きは編集前の書きかけに戻す（直した内容は分岐の先へ渡った）。移れなかったら（理由は forkFrom が出した）開いたまま。
-  // 分岐の先へ送れたのに移れなかったときは、編集を終える（開いたままだと、同じ内容をもう一度送れてしまう）
-  if (state.current === source) return Boolean(made?.sent);
-  persistDraft(source, { text: stash?.text ?? '', attached: stash?.attached ?? [], editing: stash?.editing, version: 2, dirty: true }).catch(() => {});
-  if (stash?.extra !== undefined) schedules.arm(source, stash.extra);
-  announce(t('chat.resend.doneBranch'));
-  return false;
-}
-/** 履歴を描き直したあと: 元の発言がまだあれば札と薄めを付け直し、無ければ編集をやめる（送っている間は rewindSend が読み直すので触らない） */
-function syncEdit() {
-  if (!chatEdit.active || chatEdit.sending) return;
-  const found = editTarget(chatEdit.id);
-  if (!found) { chatEdit.targetLost(); return; }
-  chatEdit.setTail(found.tail);
-}
-/** 走り出した・止まったとき、帯の「走っている返答は止まる」とボタンの名前だけを合わせる */
-function syncEditTail() {
-  const tail = chatEdit.tail;
-  if (!tail || chatEdit.sending) return;
-  const running = isRunningHere();
-  if (running === tail.running) return;
-  chatEdit.setTail({ ...tail, running, any: tail.saved > 0 || running });
-}
 
-function setUuid(m, uuid) {
-  if (!uuid) return;
-  m.dataset.uuid = uuid;   // ⋯ のメニューの「ここから分岐」は、uuid が分かった発言だけに出る（openMessageMenu）
-}
 
 /**
  * 発言者の行。「[ロゴ] 名前 …… 時刻」。ロゴ（エージェントの発言だけ。「あなた」には付けない）は名前の左に置き、読み上げには出さない。
@@ -1432,78 +1210,12 @@ function commandMsg(m, presentation = null) {
  * `!` の行の「入力欄に写す」（走らせない）。空の欄で走らせられる会話なら、シェルの形でコマンドを入れる（web/shell-composer.mjs）。
  * 書きかけがある・使えない会話では、`! コマンド` の文として後ろに足す
  */
-function copyShellToComposer(command) {
-  if (retiredHere()) return;
-  if (!shellComposer.copy(command)) return copyToComposer(`! ${command}`);
-  const prompt = $('prompt');
-  prompt.dispatchEvent(new Event('input', { bubbles: true }));
-  prompt.focus();
-}
 
-const shellHistory = createShellHistory({
-  currentSession: () => state.current, atBottom,
-  followBottom: () => { log.scrollTop = log.scrollHeight; },
-  appendRun: message => append(commandMsg(message, 'live'), 'shell:' + message.runId),
-});
+const { shellHistory } = chatShell.initHistory();
 
-async function changeShellSkip(m, skip) {
-  if (retiredHere()) return;
-  const sessionId = state.current;
-  try {
-    const result = await historyActions.skipShell(sessionId, m.runId, skip);
-    if (sessionId === state.current) { m.skip = result.skip; shellHistory.update(m.runId); }
-    $('settingsError').textContent = '';
-  } catch (error) {
-    $('settingsError').textContent = t('chat.shell.skipFailed', { error: error.message });
-  }
-}
 
-/** 空の欄の先頭で `!` を打ったときに、いまの会話で走らせられるか */
-function shellAvailability() {
-  const row = state.sessions.find(s => s.id === state.current);
-  // 次の送信でエージェントが替わる予約があれば、渡す先（替えた先）で決める。ホストで走らせる形どうしでなければ渡せない
-  const current = activeBackendId();
-  const backend = row?.nextSettings?.backend ?? current;
-  const caps = capsOf(backend);
-  if (!caps.shell || (backend !== current && !(caps.shell === 'host' && capsOf(current).shell === 'host'))) return { ok: false, text: t('chat.shell.unavailable', { agent: labelOf(backend) || t('browser.agentFallback') }) };
-  // Codex はスレッドができてから（最初の発言の後）
-  if (caps.shell === 'native' && (!row || row.unsent || state.current === freshSessionId)) return { ok: false, text: t('chat.shell.notStarted') };
-  return { ok: true };
-}
 
-/** シェルの形の欄で Ctrl+Enter / ▶。欄はすぐ空に戻し、行は shell.start で会話に積む。送信待ちにも送り直しの控えにも積まない */
-async function runShellFromComposer() {
-  if (connStatus.blocksSend() || retiredHere()) return;
-  const command = $('prompt').value;
-  if (!command.trim()) return;
-  if (!state.current) {
-    const created = await (creatingSession ?? startNew());
-    if (!created || state.current !== created) return;
-  }
-  const sessionId = state.current;
-  const runId = randomId();
-  chatRecall.sent(noteSent(sessionId, command, true));
-  $('prompt').value = '';
-  shellComposer.exit();
-  fitPrompt();
-  saveDraft().catch(() => {});
-  try {
-    await conversationRequests.runShell({ sessionId, runId, command, cwd: state.cwd.trim() || undefined });
-    $('settingsError').textContent = '';
-  } catch (e) {
-    // 走らなかった。書いたコマンドを欄に戻す（送り直しはしない。もう一度押すかは人が決める）
-    if (state.current === sessionId && !$('prompt').value) { shellComposer.enter(); $('prompt').value = command; fitPrompt(); }
-    $('settingsError').textContent = t('chat.shell.runFailed', { error: e.message });
-  }
-}
 
-/** 入力欄に字を入れる（送らない）。書きかけがあれば改行して後ろに足す */
-function copyToComposer(text) {
-  const prompt = $('prompt');
-  composerEditor.append(prompt.value && !prompt.value.endsWith('\n') ? `\n${text}` : text);
-  prompt.dispatchEvent(new Event('input', { bubbles: true }));
-  prompt.focus();
-}
 
 /**
  * 履歴に残った中断（CLI の `[Request interrupted by user]`）。吹き出しにせず、保存された中断と同じ 1 行にする。
@@ -1550,25 +1262,7 @@ function switchRow(m) {
 }
 
 /** モデルを人が選んだ（入力欄・「次のターンから使う」）。切り替わった印は人の選択で消える */
-function chooseModel(v) {
-  state.switched = null;
-  state.model = v;
-  controls.paint();
-  adoptEfforts().catch(() => {});
-  chooseSettings({ model: v, rememberModel: true });
-  if (retryRow) {
-    const row = retryRow; retryRow = null;
-    resendFrom(row, false);
-  }
-}
 
-let retryRow = null;
-/** 応答が止まって切り替え先も無いとき: モデルの選び直しを開き、選んだら同じ発言をそのモデルで送り直す */
-function retryWithModel() {
-  const rows = thread.querySelectorAll('.m[data-role="user"]:not(.cmd)');
-  retryRow = rows[rows.length - 1] ?? null;
-  controls.panels.model.show();
-}
 
 /** 切り替えの出来事で、札と使用量の行き先を合わせる（ターンが終わるまで持ち、切り替えなしで通って終わると消す） */
 function trackSwitch(ev) {
@@ -1760,71 +1454,7 @@ function ensureMessageRow(messageId, text, at, sentBy = null) { return mainView.
  * 送れなかった原因が「エージェントがまだ使えない」ことなら、原因の一文と、設定と同じ形の行をその場に出す（web/send-fail.mjs）。
  * 状態が変わるたびに描き直し（renderAuth → repaintSendFailures）、直ったら「再送する」が塗りになる。
  */
-const sendFailures = new Set();
-function paintFixableFailure(status, item) {
-  const sid = state.current;
-  const bid = item.args?.backend ?? state.sessions.find((s) => s.id === sid)?.backend ?? state.backendId;
-  const b = state.backends.find((x) => x.id === bid);
-  if (!b || window.plyRemote) return false;
-  if (!fixable(usableNow().levels.get(b.id))) return false;
-  const entry = { status, bid: b.id };
-  const act = (action) => conversationRequests.messageAction(sid, item.id, action).catch((e) => composerError(e.message));
-  entry.paint = () => {
-    const level = usableNow().levels.get(entry.bid);
-    paintSendFailure(status, { agent: rowAgent(b), st: state.auth.get(b.id), kit: agentRows, level, on: { resend: () => act('retry'), cancel: () => act('cancel') } });
-  };
-  entry.paint();
-  status.classList.add('outbox-fix');
-  sendFailures.add(entry);
-  return true;
-}
-function repaintSendFailures() {
-  for (const e of [...sendFailures]) { if (!e.status.isConnected) sendFailures.delete(e); else e.paint(); }
-}
-// 送れなかった時点で画面の状態が古く「使える」のままだったとき: 状態を読み直して、原因が分かれば行に出す（発言ごとに 1 回）
-const failureChecked = new Set();
-function recheckFailure(status, item) {
-  if (failureChecked.has(item.id)) return;
-  failureChecked.add(item.id);
-  refreshAuth().then(() => { if (status.isConnected && status.classList.contains('outbox-status-failed')) paintFixableFailure(status, item); }).catch(() => {});
-}
 
-function markFailedMessage(row, item) {
-  const status = row.querySelector('.outbox-status');
-  // コネクターで止まった発言（ADR 0340 段 3）。描いた行は送信待ちの読み直しのたびに描き直さない（ログインを待っている間の姿を保つ）
-  if (item.connectorsError) {
-    if (status.dataset.connectors === item.id && status.isConnected) return;
-    mainView.clearDeliveryTimer(row);
-    delete row.dataset.deliveryPending;
-    delete row.dataset.deliverySending;
-    status.classList.remove('outbox-status-mark');
-    status.classList.add('outbox-status-failed');
-    status.dataset.connectors = item.id;
-    connectorsFailure(status, { sessionId: state.current, messageId: item.id, ce: item.connectorsError, layout: 'outbox' });
-    return;
-  }
-  if (status.dataset.connectors) { delete status.dataset.connectors; status.classList.remove('outbox-fix', 'conn-fail'); }
-  mainView.clearDeliveryTimer(row);
-  delete row.dataset.deliveryPending;
-  delete row.dataset.deliverySending;
-  status.classList.remove('outbox-status-mark');
-  status.classList.add('outbox-status-failed');
-  const reason = item.error ? ` · ${item.error}` : '';
-  status.replaceChildren(el('b', null, t('chat.delivery.failed')), document.createTextNode(reason));
-  if (paintFixableFailure(status, item)) return;
-  recheckFailure(status, item);
-  for (const [action, label] of [['retry', t('outbox.retry')], ['cancel', t('outbox.cancel')]]) {
-    const button = el('button', 'btn', label);
-    button.type = 'button';
-    button.onclick = async () => {
-      button.disabled = true;
-      try { await conversationRequests.messageAction(state.current, item.id, action); }
-      catch (e) { status.childNodes[1].textContent = ` · ${e.message}`; }
-      finally { button.disabled = false; }
-    };
-    status.append(button);
-  }
-}
 
 /**
  * 登録した Claude アカウントの claude.ai のコネクターで止まった発言・ターンの、直す入口（web/connectors-fail.mjs。ADR 0340 段 3）。
@@ -1861,10 +1491,6 @@ function connectorsFailure(node, { sessionId, messageId, ce, layout, pristine = 
 }
 
 /** 送れなかった発言が会話に残っている（発言のある会話には一覧を出さず、送れなかった行で知らせる） */
-function hasFailedOutbox() {
-  return (outboxes.get(state.current) ?? []).some(m => m.status === 'failed');
-}
-function syncOutboxRows(messages) { mainView.syncOutboxRows(messages); }
 
 function onEvent(ev, replay = false) {
   if (['tab:info', 'tab:holder', 'tab:page-request', 'tab:viewport', 'tab:downloads', 'page:changed', 'page:moved',
@@ -1875,7 +1501,7 @@ function onEvent(ev, replay = false) {
   if (channelsUi.onEvent(ev, replay)) return;
   if (ev.type === 'notificationsChanged') { notificationInbox.onEvent(ev); return; }
   if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { sessionTodo.onEvent(ev); return; }
-  if (ev.type?.startsWith('shell.')) return shellHistory.receive(ev);
+  if (ev.type?.startsWith('shell.')) return chatShell.receiveShell(ev);
   if (ev.type === 'completionReady') {
     completionNotifications.completed(ev, state.sessions.find(s => s.id === ev.sessionId), replay);
     // スマホのアプリでは、最初の作業が終わったときに「離れていても知らせますか？」を尋ねる
@@ -1884,12 +1510,7 @@ function onEvent(ev, replay = false) {
     return;
   }
   if (ev.type === 'notifyStatus') return;
-  if (ev.type === 'outbox') {
-    delivery.receiveOutbox(ev.sessionId, ev.messages);
-    if (state.current === ev.sessionId) noAgent?.sync();
-    if (workComposer?.childId === ev.sessionId) workComposer.paintOutbox();
-    return;
-  }
+  if (ev.type === 'outbox') return chatDelivery.receiveOutbox(ev);
   if (ev.type === "turnEnd" && ev.sessionId) {
     // ターンが終わったのに「送信中」のままの吹き出し（渡った合図が来なかった）は片付ける。失敗なら outbox が先に失敗へ替えている
     if (ev.sessionId === state.current && !ev.requeued) mainView.settleSending();
@@ -1919,10 +1540,7 @@ function onEvent(ev, replay = false) {
   if (!replay && modalChild && routeModalChild(ev)) return;
   if (ev.type === "prefs") { state.prefs = ev.prefs ?? {}; agentConnections.refreshDefaults(); applyLocale(ev.locale); panels.refreshPreviewConfirmation(); panels.refreshContext(); chatSuggestion.refresh(); return; }
   if (ev.type === 'autoCompactionSettings') { state.prefs = { ...state.prefs, autoCompaction: ev.settings }; document.dispatchEvent(new Event('ply-context-usage')); return; }
-  if (ev.type === 'schedules') {
-    schedules.receive(ev.entries);
-    return;
-  }
+  if (ev.type === 'schedules') return chatOutbox.receiveSchedules(ev);
   // どの口（画面・AI・CLI）から設定を変えても届く。prefs などの既存の配信が無い設定（コンテキストの既定）は、開いている設定の画面がここで取り直す
   if (ev.type === 'settingsChanged') { window.dispatchEvent(new CustomEvent('ply:settings-changed', { detail: ev })); if (ev.keys?.includes?.('voice')) voiceUi.refresh({ changed: true }); return; }
   // 通話に使うキーの選び直し・差し替え・削除（設定 › 通話。core/voice/host.mjs）
@@ -1987,19 +1605,11 @@ function onEvent(ev, replay = false) {
   if (ev.type === 'computer.state') { onComputerState(ev); return; }
   // エージェントのブラウザー（PC の Chrome）への接続の状態。ホストの画面だけに届く（設定 › ブラウザー）
   if (ev.type === 'chromeBrowser') { chromeLink = ev.state ?? null; return; }
-  // 次のメッセージの候補（どの会話のものも覚える。開いている会話なら出す）。発言が入った会話の候補は捨てる
-  if (ev.type === 'promptSuggestion' && ev.sessionId) {
-    suggestions.set(ev.sessionId, ev.text);
-    if (ev.sessionId === state.current) chatSuggestion.set(ev.text);
-    return;
-  }
+  if (ev.type === 'promptSuggestion' && ev.sessionId) return mainComposer.receiveSuggestion(ev);
   if (ev.type === 'userMessage' && ev.sessionId && !replay) dropSuggestion(ev.sessionId);
-  // 渡った（会話の行になった）発言の受け取りは役目を終える（開いていない会話・子の会話の分も）
+  // 渡った発言の受け取りは、開いていない会話と子の会話の分も片付ける。
   if ((ev.type === 'userMessage' || ev.type === 'userMessage.delivered') && ev.messageId) settleReceipt(ev.messageId);
-  if (ev.type === 'nextSettings' && typeof ev.worktreePending === 'boolean') {
-    const row = state.sessions.find(s => s.id === ev.sessionId);
-    if (row) row.worktreePending = ev.worktreePending;
-  }
+  if (ev.type === 'nextSettings' && typeof ev.worktreePending === 'boolean') mainComposer.receiveWorktreePending(ev);
   // 子の会話のモーダルの入力欄の上の帯（文脈）は、子ごとの最後の値を持つ。メインの state.contextWindow とは別
   if (ev.type === 'contextWindow' && ev.sessionId) {
     childContext.set(ev.sessionId, ev);
@@ -2955,33 +2565,6 @@ async function loadAccounts(bid) {
  * エージェントを変える選択は、その先の既定へ戻る（draftView と同じ）ので reset を付け、前のエージェントの予約の値を読ませない。
  * 取り消す操作（cancel）が混ざるときは重ねない（保存できた値を見せる）
  */
-function pendingChoice(session) {
-  const list = session ? turnSettings.operations(session.id) : null;
-  if (!list?.length || list.some((e) => e.patch.cancel)) return null;
-  const view = draftView(list.map((e) => e.patch));
-  const saved = session.nextSettings?.backend ?? session.backend;
-  return view.backend !== undefined && view.backend !== saved ? { ...view, reset: true } : view;
-}
-function composerSelection() {
-  const session = state.sessions.find(s => s.id === state.current);
-  const pending = state.current ? pendingChoice(session ?? { id: state.current }) : null;
-  const draft = !session || justCreated() ? draftView(state.draft.changes, state.draft.base) : pending;
-  if (pending?.cwd !== undefined) draft.cwd = pending.cwd;
-  const backend = draft?.backend ?? session?.nextSettings?.backend ?? activeBackendId();
-  const account = composerAccount({ backend, session, draft, prefs: state.prefs, kind: capsOf(backend).accounts });
-  const endpoint = draft?.endpoint ?? (draft?.reset ? '' : endpointOf(session));
-  const model = draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model) ?? '';
-  return { session, draft, backend, account, endpoint, model, hasAccounts: Boolean(capsOf(backend).accounts) };
-}
-function selectedBackend() { return composerSelection().backend; }
-/**
- * アカウントの候補。選んでいたものが消えていれば、その旨の行を残す（黙って別のものに見せない）。
- * 使えるアカウントの行には、その週の使用量を添える（quota はそのエージェントの使用量。web/header-usage.mjs の weekUsage）
- */
-function accountOptions(quota) {
-  const { backend, account, model } = composerSelection();
-  return accountOptionsOf(backend, account, quota, model || state.models['']?.resolvesTo);
-}
 /**
  * 登録した Claude アカウントの claude.ai のコネクター（ADR 0340 段 3）の、モデルの面の 2 行目の短い文。
  * スイッチがオンのアカウントだけ（サーバーの enrichClaudeAccountsList が connectors を足す）。止まっていれば warn
@@ -3018,27 +2601,6 @@ function accountLabel(id, bid = null) {
 /**
  * 接続先の警告（入力欄の上の一文）は 1 つ。互換の接続先を選んでいればその警告、公式なら選んだアカウントの警告（ADR 0359）
  */
-const connWarnings = { account: "", endpoint: "" };
-let connWarning = "";
-function paintConnWarning(part, text) {
-  connWarnings[part] = text;
-  const next = state.endpoint ? connWarnings.endpoint : connWarnings.account;
-  if (connWarning && $("settingsError").textContent === connWarning) $("settingsError").textContent = "";
-  connWarning = next;
-  if (next) $("settingsError").textContent = next;
-}
-/** 入力欄のアカウントの出し分け。登録が無く、選んでもいない会話には、モデルの面にアカウントの節を出さない */
-async function syncAccount(s, bid, { value = composerSelection().account, visible = true, current = () => true } = {}) {
-  const supported = Boolean(capsOf(bid).accounts);
-  const list = supported && visible && !browserEmbedded ? await loadAccounts(bid) : [];
-  if (!current()) return;
-  state.accountShown = visible && supported && (list.length > 0 || Boolean(value));
-  const chosen = list.find((a) => a.id === value);
-  const warning = !state.accountShown || !value ? "" : !chosen ? t("chat.endpoint.deletedWarning")
-    : !chosen.ready ? t("chat.account.noTokenWarning", { name: chosen.name }) : "";
-  state.account = value;
-  paintConnWarning("account", warning);
-}
 
 // 互換の接続先の設定（web/compat-endpoints.mjs）。入力欄の面が候補を引くので、controls より先に作る
 const compatEndpoints = setupCompatEndpoints({ cmd: requestHost, requests: sessionStore.connections.endpoints,
@@ -3061,25 +2623,6 @@ function endpointOf(s) {
   if (!s) return "";
   const next = s.nextSettings;
   return next?.endpoint ?? (next && next.backend !== s.backend ? "" : s.compatEndpoint ?? "");
-}
-/** 入力欄の接続先の出し分け。選べないエージェントでは節を出さない。消えた・確認に失敗した接続先は入力欄の上に一文 */
-async function syncEndpoint(s, bid, { value: selected = endpointOf(s), visible = Boolean(s), current = () => true } = {}) {
-  const supported = Boolean(capsOf(bid).compatEndpoints);
-  const list = supported && !browserEmbedded ? await compatEndpoints.load().catch(() => []) : [];
-  if (!current()) return;
-  const value = supported ? selected : '';
-  state.endpointShown = visible && supported;
-  const chosen = list.find((e) => e.id === value);
-  const warning = !value ? "" : !chosen ? t("chat.endpoint.deletedWarning")
-    : chosen.limited ? t('chatgpt.limitTurn')
-    : chosen.ready === false ? t("chat.endpoint.failedWarning", { name: chosen.name }) : "";
-  state.endpoint = value;
-  paintConnWarning("endpoint", warning);
-}
-/** 入力欄のモデルの面に渡す接続先の値と口（web/composer-controls.mjs の endpointSection / compatModelSection） */
-function endpointView(bid) {
-  if (!state.endpointShown) return null;
-  return endpointViewOf(bid, state.endpoint);
 }
 /** 接続先の値と口（選んでいる接続先 selected を渡す版。子の会話のモーダルの入力欄もこれで作る） */
 function endpointViewOf(bid, selected) {
@@ -3117,197 +2660,20 @@ const connChoices = {
   hasAccounts: (backend) => accountList(backend).length > 0,
 };
 
-/** 作業ディレクトリを変える（入力欄のチップ・フォルダーを送り終えたとき）。送信済みの会話は次のターンから */
-function applyCwd(v) {
-  if (state.current) return reserveSettings({ cwd: v });
-  state.draft.cwd = state.cwd = v;
-  controls.paint();
-  adoptEfforts().catch(() => {});
-}
 
-// 手元のフォルダーをホストへ送る（リモートの窓だけ。入口は添付のボタンのメニュー。web/folder-upload.mjs・web/attach-menu.mjs、
-// docs/remote.md §8.1）。送り終えたら、「作業フォルダーにする」が入なら送り先を送り始めたときの会話の作業フォルダーにする。
-// 切ってあれば作業フォルダーは変えず、送り先を会話に一行で知らせる
-const folderUpload = canSendFolders() ? createFolderUpload({
-  operations: conversationRequests.attachments,
-  connected: () => transport.connected,
-  session: () => state.current ?? null,
-  onDone: async (dest, sessionId, { makeCwd = true } = {}) => {
-    if (!makeCwd) return "other";   // 送り先は送る面の「applied.other」が知らせる
-    if (sessionId === (state.current ?? null)) {
-      const unsent = !sessionId || state.sessions.find((s) => s.id === sessionId)?.unsent;
-      await applyCwd(dest);
-      return unsent ? "now" : "next";
-    }
-    if (!sessionId) return "other";
-    await reserveSettings({ cwd: dest }, sessionId);
-    return "next";
-  },
-  onChange: () => attachMenu?.refresh(),
-}) : null;
+const { folderUpload } = chatAttachments.initFolderUpload();
 let attachMenu = null;   // 添付のボタン（+）のメニュー（wireDropZone で作る。どの接続でも開く。ADR 0252）
 
-/** 添付のボタンの読み上げと title（いつもメニューを開く。開いている間は + が × に回る。style.css の .attach-plus） */
-function syncAttachButton() {
-  const b = $("attach");
-  b.title = t("chat.attach.source.buttonTitle");
-  b.setAttribute("aria-label", b.title);
-  b.setAttribute("aria-haspopup", "dialog");
-  if (!b.hasAttribute("aria-expanded")) b.setAttribute("aria-expanded", "false");
-}
 
 /** モデルの一覧・エフォートの段が見る作業場所。会話があればその次のターンの場所、まだ無い草稿では選んでいる場所。
  *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える。 */
-function vocabCwd(s, choice = null) {
-  if (s) return choice?.cwd ?? pendingChoice(s)?.cwd ?? s.nextSettings?.cwd ?? s.cwd ?? '';
-  return choice?.cwd ?? (state.draft.cwd || state.cwd || '');
-}
-/** いま入力欄で選んでいるものの、エフォートの段の問い合わせ（モデル・作業場所・接続先まで。表示の鍵と取得の鍵は同じ） */
-function effortSelection() {
-  const s = state.sessions.find(x => x.id === state.current);
-  const choice = composerSelection();
-  return { backend: state.shownBackend ?? activeBackendId(), account: choice.account, endpoint: choice.endpoint, model: state.model, cwd: vocabCwd(s, choice.draft) };
-}
-/**
- * これから選ぶ値（予約の保存はまだ）のエフォートの段を、裏で取っておく。予約が書けたあとの描き直しは、同じ鍵の取得に相乗りする。
- * 選び直された後の結果は、鍵が違うので使われない
- */
-function warmEfforts(next) {
-  effortsLoader.load({ ...effortSelection(), ...next }).catch(() => {});
-}
-/** いま選んでいるもののエフォートの段を取り、まだ同じ選択なら描く。モデルを選んだ直後から始め、予約の保存を待たない */
-async function adoptEfforts() {
-  const selection = effortSelection();
-  if (effortsView.fresh(selection)) return true;
-  if (!await effortsView.adopt(selection, effortSelection, noEfforts())) return false;
-  state.efforts = effortsView.efforts;
-  state.effortDisabled = Object.keys(state.efforts).length <= 1;
-  controls.paint();
-  return true;
-}
-/**
- * エージェントを選んだ瞬間に、そのエージェントのモデル・エフォートの取得を始める。会話があるときは、選択の予約を書き終えてから
- * syncTopbar が描き直すので、取得をそれまで待たせない（同じ鍵の取得は相乗りする）。選び直されたら結果は使われない（鍵が違う）
- */
-function warmAgentChoices(backend) {
-  const s = state.sessions.find(x => x.id === state.current);
-  const { backend: curBackend, endpoint: curEndpoint } = composerSelection();
-  const draft = s ? drafts.get(s.id) : state.draft;
-  const sameDraft = draft && (!draft.backend || draft.backend === backend);
-  const account = curBackend === backend && curEndpoint ? '' : composerAccount({
-    backend, session: s, draft: sameDraft ? draft : null, prefs: state.prefs, kind: capsOf(backend).accounts,
-  });
-  const cwd = vocabCwd(s);
-  loadVocab(backend, account, cwd).then(({ models }) => {
-    if (state.shownBackend !== backend) return;
-    effortsLoader.load({ backend, account, model: defaultModelOf(models), cwd }).catch(() => {});
-  }).catch(() => {});
-}
 
 // 使用量の取得は設定の「使用量」とヘッダーのチップで共有する（同じエージェントの取得が走っていれば相乗り）。
 // 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
 const usageSource = sessionStore.usage;
 // i18n-dynamic: channels:side.botState.
-const controls = chatComposer.useControls({
-  listFolders: sessionStore.listFolders,
-  get: () => {
-    const bid = state.shownBackend ?? activeBackendId();
-    // 切り替えた直後は、前のエージェントのモデル・エフォートの一覧を出さない（取れたら syncTopbar が鍵を合わせる）
-    const choice = composerSelection();
-    const wanted = vocabKey({ backend: bid, account: choice.account, endpoint: choice.endpoint,
-      cwd: vocabCwd(choice.session, choice.draft) });
-    const modelsReady = vocabReady(state.vocabKey, wanted), effortsReady = modelsReady && effortsView.ready(effortSelection());
-    return {
-      cwd: state.cwd, recent: cwdOptions(),
-      backends: state.backends, backend: bid,
-      // エージェントの行の右端の週の使用量（取れないものは出さない）
-      backendUsage: (id) => weekUsage(usageSource.get(id)?.quota, ""),
-      // 一覧のほかのエージェントがアカウントを登録しているか（登録していれば棒はアカウントの行だけ。今のエージェントは accounts で決まる）
-      backendHasAccounts: (id) => accountList(id).length > 0,
-      // エージェントが 1 つしか無ければ選ぶ口を出さない
-      backendSwitchable: state.backends.length > 1,
-      agentView: (id) => { const b = state.backends.find((x) => x.id === id); return b ? agentRows.condensed(rowAgent(b)) : null; },
-      models: modelsReady ? state.models : {}, modelsPending: !modelsReady, model: state.model,
-      // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
-      switched: state.switched && state.switched.sessionId === state.current && !answeredByChosen(state.switched.model) ? { label: modelDisplayName(state.models ?? {}, state.switched.model) } : null,
-      efforts: effortsReady ? state.efforts : {}, effortsPending: !effortsReady, effort: state.effort, effortDisabled: !effortsReady || state.effortDisabled,
-      accounts: state.accountShown ? accountOptions(usageSource.get(bid)?.quota) : null, account: state.account,
-      endpoint: endpointView(bid),
-      modes: modelsReady ? state.modes : {}, modesPending: !modelsReady, mode: state.mode,
-      // 普通のチャットは bot を選ばない（bot の仕事は bot の面の DM から。ADR 0362）。エージェントの名前と「使用量」の口だけ
-      destination: {
-        sent: true, backendLabel: labelOf,
-        // エージェントの一覧の下の「使用量」（使用量の画面を開く）
-        openUsage: () => { void settingsConnection.openSettings('usage'); },
-      },
-      git: repository.git,
-      worktree: repository.worktree,
-      worktreePending: Boolean(state.sessions.find(s => s.id === state.current)?.worktreePending),
-      // 別の会話が同じリポジトリに書き込み中なら { who }。チップと面に知らせる
-      worktreeBusy: worktreeBusyPlan(),
-      // 書き込み中の確認の状態（'checking' / 'failed' / 'confirmed'）。確認中・失敗を「書き込みなし」の顔で出さない
-      worktreeCheck: worktreeCheckState(),
-    };
-  },
-  on: {
-    cwd: applyCwd,
-    worktreeSplit: () => startWorktree(),
-    worktreeBack: () => backFromWorktree(),
-    backend: (v) => { state.shownBackend = v; controls.paint(); warmAgentChoices(v); chooseSettings({ backend: v, model: "" }); },
-    model: (v) => chooseModel(v),
-    // 互換の接続先。'' は公式。モデルは接続先の既定（メイン）に戻る（server も同じ）
-    endpoint: (v) => { state.endpoint = v; state.model = ""; state.effort = ""; controls.paint(); chooseSettings({ endpoint: v }); warmEfforts({ endpoint: v, model: "" }); },
-    // Claude のアカウント。'' は CLI のログイン
-    account: (v) => { state.account = v; controls.paint(); chooseSettings({ account: v }); warmEfforts({ account: v }); },
-    // 接続先の一覧で CLI のログイン・アカウントを選んだ（互換を選んでいれば公式に戻す。1 回の予約で両方を書く。ADR 0359）
-    conn: ({ endpoint = "", account = "" }) => {
-      const moved = endpoint !== (state.endpoint ?? "");
-      state.endpoint = endpoint; state.account = account;
-      if (moved) { state.model = ""; state.effort = ""; }
-      controls.paint();
-      chooseSettings(capsOf(state.shownBackend ?? activeBackendId()).compatEndpoints ? { endpoint, account } : { account });
-      warmEfforts(moved ? { endpoint, account, model: "" } : { account });
-    },
-    effort: (effort) => { state.effort = effort; controls.paint(); chooseSettings({ effort, rememberEffort: true }); },
-    mode: (v) => {
-      state.mode = v;
-      controls.paint();
-      // 新しい会話の欄（まだ会話が無い・作っている間）: 覚える印つきで集め、会話ができたらそこへ流す。
-      // 以前はここで setPref を送り、新しい会話に届かないまま既定のモードだけを書き換えていた
-      if (!state.current) { chooseSettings({ mode: v, rememberMode: true }); return; }
-      if (justCreated()) noteDraftChange({ mode: v, rememberMode: true });
-      const sessionId = state.current, backend = activeBackendId();
-      const s = state.sessions.find(s => s.id === sessionId);
-      if (s?.nextSettings?.backend && s.nextSettings.backend !== backend) {
-        reserveSettings({ mode: v, rememberMode: true });
-        return;
-      }
-      // この会話の次の送信と、同じエージェントで作る会話の既定に使う
-      writeMode(sessionId, v).catch(() => {});
-    },
-    // モデルの面を開いた。候補を裏で取り直し、変わっていたら描き直す
-    openModel: () => {
-      const { backend, account, endpoint } = composerSelection();
-      revalidateVocab(backend, endpoint ? '' : account, vocabCwd(state.sessions.find(x => x.id === state.current)));
-      usageSource.load(backend).catch(() => {});
-      // エージェントの一覧で、ほかのエージェントの棒を出すかを決めるのに、そのアカウントの登録も要る（取ってあれば何もしない）
-      const registered = () => state.backends.map((b) => accountList(b.id).length > 0).join();
-      const before = registered();
-      Promise.all(state.backends.filter((b) => b.id !== backend && capsOf(b.id).accounts).map((b) => loadAccounts(b.id)))
-        .then(() => { if (registered() !== before && controls.panels.model.open) controls.paint(); }).catch(() => {});
-    },
-  },
-});
+const { controls, slashSkills } = mainControls.mountControls();
 
-// カーソル位置の「/」。候補はコンテキスト画面と同じ探索結果から来る（core の slashSkills）。
-// 送信・下書きの後片付けからも触るので、入力欄と送信の配線より先に用意する
-const slashSkills = chatComposer.useSlash({
-  cwd: () => state.cwd.trim() || state.draft.cwd || "",
-  canCompact: () => canCompactHere(),
-  compactNote: () => t('compaction.agentManaged', { agent: labelOf(selectedBackend()) }),
-  load: conversationRequests.slashSkills,
-  off: () => shellComposer.active || composerEditor.inCode(),
-});
 
 // ---------------------------------------------------------------- セッション一覧（web/side.mjs）
 
@@ -3548,18 +2914,7 @@ $('resume').onclick = () => {
   resumeSession(sessionId).catch(e => { $('settingsError').textContent = t('interrupt.resumeFailed', { error: e.message }); });
 };
 
-const limitOp = conversationSupport.invoke;
-const schedules = createConversationSchedules({
-  invoke: limitOp,
-  generation: () => transport.generation,
-  changed() {
-    paintOutbox();
-    workComposer?.paintOutbox();
-    syncWorkResume();
-    renderSessions();
-    channelsUi.schedulesChanged();
-  },
-});
+const { limitOp, schedules } = chatOutbox.initSchedules();
 
 const resumeStrip = createResumeStrip({
   resume, sessions: () => state.sessions, startedAt: () => runtime.serverStartedAt ?? 0,
@@ -5615,8 +4970,7 @@ function watchTitleBar() {
   }
 }
 
-// 入力欄の既定の案内。指で使う画面には Ctrl+Enter が無いので、送信のボタンを案内する
-const promptPlaceholder = () => (matchMedia("(pointer:coarse)").matches ? t("chat.composer.placeholderTouch") : t("chat.composer.placeholder"));
+const { promptPlaceholder } = mainComposer.initPlaceholder();
 
 // ---------------------------------------------------------------- 脇の開閉
 // 端末ごとの好みなのでブラウザ側に覚える。最初の描画での反映は index.html の先頭の script が済ませている。
@@ -5936,8 +5290,7 @@ const nativeNavigation = createNativeNavigation({
   openChannels: (detail, postId) => channelsUi.show(detail, postId),
   onDisplayed: noteNativeAddress,
 });
-// 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
-const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => settingsConnection.openSettings('voice'), available: () => runtime.voice === true });
+const { voiceUi } = chatVoice.initVoice();
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelHistory = mountChannelHistory($('channelsView'));
@@ -6021,33 +5374,8 @@ mountNotificationInbox({
   narrow: narrowView, anchor: () => $('sidebar'),
 });
 // 通話モードの差し込み口（Chats の会話）。契約は web/voice/index.mjs の冒頭。入力欄・頭・メインの面へは、ここの 1 か所だけで繋ぐ
-const voiceWraps = new WeakMap();
-voiceUi.mount({
-  id: 'chat',
-  canStart: () => !retiredHere(),
-  header: document.querySelector('body > main > header.top'), headerBefore: $('todoEntry'),
-  composer: chatComposer.voiceSlot(),
-  main: document.querySelector('body > main'), log: $('log'), overlay: $('logFrame'), replyScope: () => $('log'),
-  tail: {
-    // 本物の行と同じ入れ物（.mw > 筋 + .mw-body。wrap・place が作る）に入れて、同じ列・同じ幅の規則で出す。「止める」の行も同じ列へ（一度だけ包む）
-    place: (node) => place(node.classList.contains('mw') ? node : (voiceWraps.get(node) ?? voiceWraps.set(node, wrap(node)).get(node))), rows: thread,
-    isRow: (node) => node.classList.contains('mw') && Boolean(node.querySelector('.m.user')),   // 会話の列の行は .mw の中に .m.user が入る
-    markHost: (row) => row.querySelector('.m.user > .who > span'),
-    createRow: () => { const m = el('div', 'm user'); m.append(whoLine(t('chat.message.you'), new Date().toISOString(), { actions: false })); const body = el('div', 'body'); m.append(body); return { el: wrap(m), body }; },
-  },
-  target: () => ({ kind: 'chat', sessionId: state.current && state.current !== freshSessionId ? state.current : null }),
-  // 送り先は発言を確定した時の会話（target）。新しい会話の欄（sessionId: null）なら、そのとき会話を作る
-  send: (text, target) => submitVoiceText(text, target ? { sessionId: target.sessionId ?? null, fresh: !target.sessionId } : null),
-  sendTo: (target, text) => submitVoiceText(text, { sessionId: target.sessionId ?? null }),
-  follow: () => { const log = $('log'); if (log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight; },
-});
-/** ホストのファイルをパスのまま添付に積む（送らない。ファイルプレビューの「会話で使う」とホストのファイルの面）。積めたら true */
-function attachHostFiles(files, o) {
-  return chatAttach.attachHost(files, o);
-}
-$("prompt").addEventListener("input", saveDraftSoon);
-$("prompt").addEventListener("blur", flushDraft);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
+chatVoice.mountVoice();
+mainComposer.watchDraft();
 addEventListener('pagehide', event => {
   void saveDraft().catch(() => {});
   if (event.persisted) return;
@@ -6066,57 +5394,9 @@ addEventListener('pagehide', event => {
 // 送るときに末尾へ印を足す。会話に載るのは送信のとき（runTurn の attachments → present）。
 // 札・入口・一覧・送っている途中のものは入力欄の部品（web/composer/attachments.mjs の chatAttach）が持つ。
 
-/** 添付の札に出どころを付けるか（null ならホストの画面で、付けない）。composer-layout.mjs の attachSources */
-const currentAttachSources = () => attachSources({ remote: window.plyRemote, osActions: runtime.hostCaps?.osActions });
+const { attachedKey, attachedByPath, composerAgentLang } = chatAttachments.initAttachmentLookups();
 
-const attachedKey = (path) => `p:${normalizeAttachmentPath(path)}`;
-const attachedByPath = (path) => chatAttach.byPath(path);
-/** 添付の印の言語（会話の言語。まだ決まっていない会話は画面の言語） */
-const composerAgentLang = () => state.sessions.find(s => s.id === state.current)?.agentLocale ?? uiLang;
 
-/**
- * この会話の、まだ届いていない添付（送信中・失敗）。札を外した（やめた）ものは数えない。
- * 新しい会話を作っている間（state.current が null）に始めたものは持ち主が null で、会話ができたら adoptUploads がその id へ付け替える
- */
-function uploadsHere() {
-  return chatAttach.here();
-}
-/**
- * 新しい会話の欄（持ち主が null）で始めた添付の持ち主を、できた会話 id にする。会話を開く（select の fresh）のと同時に呼ぶので、
- * 作成中から作成後へ変わる間も「送っている途中の添付がある」判定（uploadsHere・uploadBlockReason）が途切れない
- */
-function adoptUploads(id) {
-  chatAttach.adoptOwner(null, id);
-}
-/** 送れない理由（送信中・失敗の添付があるとき）。無ければ null */
-function uploadBlockReason() {
-  return chatAttach.blockReason();
-}
-/** 添付を字の欄の位置の順に並べる。文中に無いものは後ろ（文末に付く） */
-function orderedAttachments() {
-  return chatAttach.ordered();
-}
-/**
- * 添付の実体が替わった。文中に無い添付（古い下書き・予定から戻したもの）は字の欄の末尾に札で置き（一覧の面は無い。ADR 0252）、
- * 送信ボタンの状態を合わせる。字の欄の値を入れた後に呼ぶ
- */
-function renderAttached() {
-  chatAttach.placeTail();
-  chatAttach.render();
-}
-/** 送れない理由を知らせたとき、理由の札（送信中・失敗）を短く強調する */
-function flashAttachEntry() {
-  chatAttach.flash();
-}
-/**
- * 送っている間に別の会話へ移った添付を、その会話の下書きに積む（位置は持たない: 文末に付く）。"" は持ち主の会話が無い欄の下書き。
- * 保存できなければ例外のまま返す（部品が札を消さず、本当の理由つきの失敗にする）
- */
-async function adoptAttachment(owner, item) {
-  const key = owner ?? "";
-  const draft = drafts.get(key) ?? { text: "", attached: [] };
-  await persistDraft(key, { ...draft, attached: [...(draft.attached ?? []), item], version: 2, dirty: true });
-}
 
 // 切れている間に待っている断片の送り手。ready で起こす（attach-upload.mjs の online）
 /**
@@ -6144,92 +5424,8 @@ function openLightbox(src, caption, path, origin) {
 }
 
 /** この端末のファイルを添付として送る（ドロップ・貼り付け・クリップの「ファイル…」）。web/composer/attachments.mjs の attachFiles */
-function attachFiles(files, o) {
-  return chatAttach.attachFiles(files, o);
-}
-/**
- * 入力欄の高さの上限を決める。1 行から始めて中身に合わせて伸び（CSS）、上限はマウス 10 行・タッチ 6 行（promptMaxLines）。
- * その先は欄の中でスクロールする（送信の行は常に見える）。画面が低いとき（キーボードが出ている）は画面の 40% でも止める
- */
-function fitPrompt() {
-  chatComposer.fit();
-}
 
-function wireDropZone() {
-  // + → 「この端末から / ホストから」のメニュー（web/attach-menu.mjs）。ホストの PC の画面でも同じ面を出す（ADR 0252）。
-  // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
-  attachMenu = setupAttachMenu({
-    button: $("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => $("fileIn").click(), recent: cwdOptions, listFiles: conversationRequests.attachments.listFiles,
-    hostName: () => remoteInfo(window.plyRemote)?.host ?? runtime.hostCaps?.hostName ?? "",
-    startDir: () => state.cwd.trim(),
-    attachHost: (files) => { if (attachHostFiles(files)) $("prompt").focus(); },
-  });
-  // クリップを押す前の字の欄の位置を覚える（メニューやファイルの選択でフォーカスが移っても、そこへ札を置く）
-  $("attach").addEventListener("pointerdown", chatAttach.rememberAt, true);
-  $("attach").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") chatAttach.rememberAt(); }, true);
-  syncAttachButton();
-  $("fileIn").onchange = () => { attachFiles([...$("fileIn").files]); $("fileIn").value = ""; };
-  // 会話に載った画像も同じライトボックスで大きく見る
-  const zoomImage = (e) => {
-    const zoom = e.target.closest(".msg-att-zoom");
-    const img = zoom ? zoom.querySelector("img") : e.target.closest(".present-body > img, .tc-preview > img, .md-img");
-    if (img) openLightbox(img.src, img.alt, img.dataset.filePath, img);
-  };
-  log.addEventListener("click", zoomImage);
-  // サブエージェントの会話（作業のダイアログ）の画像も。ライトボックスはダイアログの上に重なる
-  $("workBody").addEventListener("click", zoomImage);
-  const zone = document.querySelector("main");
-  let depth = 0;
-  const show = (on) => zone.classList.toggle("dropping", on);
-  // Channels の画面（#channelsView）に落としたファイルは、そこの入力欄（web/channels/ch-attachments.mjs）が受ける。Chats の入力欄へは入れない
-  // （受け口の無い所へ落としたときも、ブラウザーがファイルを開いて画面を離れないよう、既定の動作だけは止める）
-  const inChannels = (e) => Boolean(e.target?.closest?.("#channelsView"));
-  zone.addEventListener("dragenter", (e) => {
-    if (![...e.dataTransfer.types].includes("Files")) return;
-    e.preventDefault();
-    if (!inChannels(e)) { depth++; show(true); }
-  });
-  zone.addEventListener("dragover", (e) => {
-    if (![...e.dataTransfer.types].includes("Files")) return;
-    e.preventDefault();
-    if (!inChannels(e)) e.dataTransfer.dropEffect = "copy";
-  });
-  zone.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; show(false); } });
-  zone.addEventListener("drop", (e) => {
-    if (!e.dataTransfer.files?.length) return;
-    e.preventDefault();
-    if (inChannels(e)) return;
-    depth = 0; show(false);
-    // リモートの窓にフォルダーを落としたら、添付するか作業フォルダーとして送るかを聞く。
-    // webkitGetAsEntry はイベントの中でしか読めないので、先に取っておく
-    if (folderUpload) {
-      const entries = [...e.dataTransfer.items].map((i) => (i.kind === "file" ? i.webkitGetAsEntry?.() : null)).filter(Boolean);
-      if (entries.some((x) => x.isDirectory)) { dropFolder(entries); return; }
-    }
-    // 字の欄の上に落としたら、その位置へ。それ以外はキャレットの位置
-    attachFiles([...e.dataTransfer.files], { at: composerEditor.posFromPoint(e.clientX, e.clientY) });
-  });
-  // 貼り付けで渡すファイル（スクショを撮ってそのまま貼る動線）は、部品が字の欄で受ける（chatAttach.bind）
-}
 
-/** リモートの窓に落としたフォルダー（最初のフォルダーを送る。添付はフォルダーの中のファイルと、一緒に落としたファイル） */
-async function dropFolder(entries) {
-  const dir = entries.find((x) => x.isDirectory);
-  let picked;
-  try { picked = await entriesFromDirectory(dir); }
-  catch (e) { composerError(t("upload.dropFailed", { error: e?.message ?? String(e) })); return; }
-  const excludes = folderUpload.state.excludes;
-  const sum = summarize(picked.entries, excludes);
-  const choice = await askDroppedFolder({ name: picked.name, files: sum.files, bytes: sum.bytes, excludes });
-  if (choice === "send") {
-    if (folderUpload.busy) { composerError(t("upload.busy")); attachMenu?.openUpload(); return; }
-    folderUpload.choose(picked, { makeCwd: true });
-    attachMenu?.openUpload();
-  } else if (choice === "attach") {
-    const loose = await Promise.all(entries.filter((x) => x.isFile).map((x) => new Promise((res) => x.file(res, () => res(null)))));
-    attachFiles([...sum.included.map((x) => x.file), ...loose.filter(Boolean)]);
-  }
-}
 
 // ---------------------------------------------------------------- 右クリックのメニュー
 // サブメニューはホバーで右へ展開。端では左へ返し、クリックとキーボードでも辿れる。
@@ -6368,14 +5564,6 @@ function jumpToConversation({ uuid, toolId }) {
   if (animated) setTimeout(() => nav.scrollToRow(row, 90), 320); else nav.scrollToRow(row, 90);
   return true;
 }
-/** 「会話で使う」: 入力欄の末尾へ字を足す */
-function useGitText(text) {
-  const field = $('prompt');
-  const end = field.value.length;
-  field.setRangeText(`${end ? String.fromCharCode(10) : ''}${text}`, end, end);
-  field.dispatchEvent(new Event('input', { bubbles: true }));
-  if (!narrowView.matches) field.focus();
-}
 
 // ---------------------------------------------------------------- 上部と入力欄の同期
 
@@ -6470,80 +5658,7 @@ function readBootTitle() {
     return saved && rec?.id === saved && typeof rec.title === "string" && rec.title ? { id: saved, title: rec.title } : null;
   } catch { return null; }
 }
-async function syncTopbar({ list = true } = {}) {
-  const s = state.sessions.find((x) => x.id === state.current);
-  setRemoteOrigin(s?.delegation?.remote, state.modes?.[s?.mode]?.label);
-  if (s?.title && s.title !== "(no title)") rememberTitle(s.id, s.title);
-  const id = state.current;
-  $("cwdChip").classList.toggle("saving", turnSettings.operations(id)
-    .some(item => item.status === 'saving' && Object.hasOwn(item.patch, 'cwd')));
-  // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
-  // 流している途中に来た一覧の読み直しは書く前の予約を持つことがあり、そのまま見せるとチップが一瞬戻る（chooseSettings）
-  const { draft: chosen, backend: bid, account: selectedAccount, endpoint: selectedEndpoint, model: selectedModel } = composerSelection();
-  syncResume();
-  paintContextStrip();
-  syncTitleControls(s);
 
-  // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
-  if (id && !s && !listLoaded.sessions) return;
-  const prefs = (state.prefs.backends ? state.prefs.backends[bid] : state.prefs) ?? {};
-  const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? runtime.homeDir ?? ''
-    : state.draft.cwd || runtime.homeDir || state.cwd);
-  const workingDirectory = vocabCwd(s, chosen);
-  const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
-    chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
-    s?.effort, s?.nextSettings?.effort, prefs.mode, prefs.model, capsOf(bid).accounts, capsOf(bid).compatEndpoints,
-    state.switched?.sessionId === id ? state.switched?.model : null, document.documentElement.lang]);
-  return sessionStore.updateHeader(key, current => paintComposerHeader({
-    s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list,
-  }));
-}
-
-async function paintComposerHeader({ s, bid, chosen, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, current, list }) {
-  if (bid) state.shownBackend = bid;
-  state.account = selectedAccount;
-  // 帯の使用量の札は、この会話（予約があれば次のターン）のエージェントとアカウントの枠を出す
-  headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: selectedModel });
-
-  state.cwd = cwd;
-  controls.paint();
-  refreshGit().catch(() => {});
-
-  // 語彙はエージェントごとに違う。切り替えたら取り直す。互いに待たない問い合わせ（語彙・接続先・アカウント）は一緒に出す
-  const wanted = vocabKey({ backend: bid, account: selectedAccount, endpoint: selectedEndpoint, cwd: workingDirectory });
-  const vocabRequest = loadVocab(bid, selectedEndpoint ? '' : selectedAccount, workingDirectory);
-  const endpointRequest = syncEndpoint(s, bid, { value: selectedEndpoint, visible: Boolean(s), current });
-  const accountRequest = syncAccount(s, bid, { value: selectedAccount, visible: true, current });
-  endpointRequest.catch(() => {}); accountRequest.catch(() => {});
-  const { modes, models } = await vocabRequest;
-  if (!current()) return;
-  state.modes = modes;
-  state.models = models;
-  if (s) { state.mode = s.mode ?? "default"; state.model = selectedModel; }
-  else { const prefs = (state.prefs.backends ? state.prefs.backends[bid] : state.prefs) ?? {}; state.mode = prefs.mode ?? "default"; state.model = chosen.model ?? prefs.model ?? ""; }
-  state.mode = selectedMode(s, bid, modes, chosen);
-  refreshWorktree().catch(() => {});   // 作業場所・モードが決まったら始める（接続先・エフォート・アカウントの取得を待たない）
-  await endpointRequest;
-  if (!current()) return;
-  // 互換の接続先のモデルは接続先の一覧＋自由入力なので、公式の一覧に無くても戻さない
-  if (!state.endpoint && !(state.model in models)) state.model = defaultModelOf(models);
-  // モデルの一覧が揃ったらすぐ描く（エフォートの段を待たない）。エフォートは取れるまで「読み込み中」
-  state.vocabKey = wanted;
-  controls.paint();
-  const adopted = await adoptEfforts();
-  if (!current()) return;
-  if (adopted) {
-    state.effort = chosen?.effort ?? (chosen?.reset ? '' : s?.nextSettings?.effort ?? s?.effort) ?? '';
-    controls.paint();
-  }
-  await accountRequest;
-  if (!current()) return;
-  controls.paint();
-  // 確定したモデルで使用量の札をもう一度絞り直す（先の呼び出し時点ではモデルが未確定のことがある）
-  headerUsage.show({ backend: bid, account: selectedEndpoint ? '' : selectedAccount, endpoint: selectedEndpoint, model: (state.switched?.sessionId === state.current ? state.switched.model : '') || state.model, models: state.models });
-  paintSettingsNotice();
-  if (list) renderSessions();
-}
 
 const sessionList = createSessionListRefresh({
   actions: sidebarActions,
@@ -7261,240 +6376,12 @@ function syncStopAndResume() {
   syncResume();
 }
 
-/** 実行状態から見た目を合わせる。走っている本数ではなく「この画面が走っているか」で決める。 */
-function syncRunState() {
-  const here = isRunningHere();
-  const deletedBot = state.sessions.find(x => x.id === state.current)?.deletedBot;
-  $('deletedBotNotice').hidden = !deletedBot;
-  $('deletedBotNotice').textContent = deletedBot ? t('deletedBotReadOnly') : '';
-  $('composer').hidden = Boolean(deletedBot);
-  voiceUi.sync();
-  nav.syncRunning();
-  // エージェント・作業ディレクトリは実行中も次のターンの分を予約できる（チップは無効にしない）
-  // 新規会話は会話の ID を受け取ったら、履歴の応答を待たずに送れる
-  $("send").disabled = submittingMessages.has(state.current)
-    || state.loadingSession === state.current && Boolean(state.current) && state.current !== freshSessionId
-    || noAgent.blocks() || composerWait.blocksSend() || Boolean(retiredHere()) || connStatus.blocksSend() || Boolean(composerShellMode ? null : uploadBlockReason());
-  // 送れない理由（送信中・失敗の添付）は送信ボタンの title に出す
-  const sendBtn = $("send"), upReason = composerShellMode ? null : uploadBlockReason();
-  if (upReason) { if (sendBtn.dataset.upBlock === undefined) sendBtn.dataset.upBlock = sendBtn.getAttribute("title") ?? ""; sendBtn.setAttribute("title", upReason); }
-  else if (sendBtn.dataset.upBlock !== undefined) { sendBtn.setAttribute("title", sendBtn.dataset.upBlock); delete sendBtn.dataset.upBlock; }
-  syncStopAndResume();
-  syncEditTail();   // 編集中の帯の「走っている返答は止まる」
-  chatSuggestion.refresh();   // 次のメッセージの候補は、返答が終わってから出す
-  controls.fit();   // 中断が出入りすると行の幅の配分が変わる
-  if (!here) {
-    closeTurnEl();
-    // ターンは終わったが裏の作業が残っている。末尾の節は消さずに衛星にする（中断は出さない）
-    // 待てないもの（端末・裏のコマンド）だけが残っているときも、止める口（バックグラウンド N）のために行を残す
-    if ((behindHere() || backgroundCounts().live) && !state.loadingSession) activity.show(activity.text || t("activity.waitingBackground"));
-    else activity.hide();
-  }
-}
 
-function clearSentDraft(id, text, attachments, revision) {
-  const key = id ?? '';   // 新しい会話の欄（id が null）の下書きのキーは ''
-  const draft = state.current === id ? { text: $('prompt').value, attached: state.attached } : drafts.get(key);
-  if (revision !== undefined) {
-    if (state.current === id) {
-      if (draftRevision !== revision) return;
-      const saved = drafts.get(key);
-      if (saved && (saved.text !== draft.text || JSON.stringify(saved.attached) !== JSON.stringify(draft.attached))) return;
-    } else if (draft?.revision !== revision) return;
-  } else {
-    const paths = (list) => JSON.stringify(list.map(a => a.path).sort());
-    if (draft?.text !== text || paths(draft.attached ?? []) !== paths(attachments)) return;
-  }
-  const cleared = randomId();
-  const sent = noteSent(id, draft?.text ?? text);
-  if (state.current === id) {
-    $('prompt').value = ''; state.attached = []; renderAttached(); $('slashHint').textContent = ''; slashSkills.close(); fitPrompt();
-    draftRevision = cleared;
-    chatRecall.sent(sent);
-  }
-  dropSuggestion(id);
-  persistDraft(key, { text: '', attached: [], revision: cleared, dirty: true }).catch(() => {});
-}
-/**
- * 通話で確定した発言を会話へ送る（web/voice/index.mjs の slot.send）。入力欄を通さず、sendMessage へ直に渡して会話の行に置く
- * （状態は声の 3 つの言い方。web/voice/chat-send.mjs・delivery.mjs）。入力欄の書きかけには触れない
- */
-const submitVoiceText = createChatVoiceSender({
-  state, operations: conversationRequests, randomId, freshId: () => freshSessionId, delivery: voiceDelivery,
-  ensureSession: async () => {
-    const id = state.current ?? await (creatingSession ?? startNew());
-    return state.current === id ? id : null;
-  },
-  settingsSettled: async (id) => { await settingsWrites.get(id)?.catch(() => {}); await modeWrites.get(id); },
-  // その会話を開いて落ち着いているときだけ、入力欄の今の設定（メインの送信と同じ settings）。開き途中・移った後は添えない
-  captureSettings: (id) => {
-    if (state.current !== id || state.busy || state.loadingSession) return undefined;
-    const settings = captureSendSettings();
-    return typeof settings?.worktreePending === 'boolean' ? settings : undefined;
-  },
-  place: (sessionId, messageId, text) => {
-    if (messageRow(messageId)) return;
-    markDelivery(ensureMessageRow(messageId, text, new Date().toISOString()), 'sending');
-    syncOutboxRows(outboxes.get(sessionId) ?? []);
-  },
-});
+chatVoice.initVoiceSender();
 
-async function acceptChatMessage(request) {
-  if (request.sessionId === freshSessionId) await creatingSession;
-  if (request.sessionId === state.loadingSession) throw new Error(t('chat.composer.historyNotLoaded'));
-  await conversationWrites.accept(request);
-}
-// 子の会話のモーダルの入力欄も同じ配送の核を使う。
-const chatSender = createSender({
-  t, accept: acceptChatMessage, limitOp, randomId, receipts, saveReceipts,
-  scheduled: (sessionId) => { schedules.disarm(sessionId); paintArmed(); },
-  clearSent: clearSentDraft,
-  say: (text) => { $('settingsError').textContent = text; },
-});
+chatDelivery.initSender();
 
-function captureSendSettings() {
-  const { session, draft, backend, account, endpoint } = composerSelection();
-  // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
-  if (state.current && !session) return undefined;
-  const prefs = (state.prefs.backends ? state.prefs.backends[backend] : state.prefs) ?? {};
-  const vocab = peekVocab(backend, endpoint ? '' : account, vocabCwd(session, draft));
-  const mode = draft?.mode ?? (draft?.reset ? undefined : session?.nextSettings?.mode)
-    ?? (session?.backend === backend ? session.mode : prefs.mode);
-  return {
-    backend,
-    account: account ?? '',
-    endpoint: endpoint ?? '',
-    cwd: (draft?.cwd ?? session?.nextSettings?.cwd ?? session?.cwd ?? state.cwd).trim(),
-    model: draft?.model ?? (draft?.reset ? '' : session?.nextSettings?.model ?? session?.model ?? (session ? '' : state.model ?? prefs.model ?? '')),
-    effort: draft?.effort ?? (draft?.reset ? '' : session?.nextSettings?.effort ?? session?.effort ?? (session ? '' : state.effort ?? prefs.effort ?? '')),
-    mode: mode ?? (vocab ? selectedMode(session, backend, vocab.modes, draft) : ''),
-    worktreePending: session ? Boolean(session.worktreePending) : null,
-  };
-}
 
-/**
- * 入力欄から送る。押した瞬間に入力欄を空にし、会話の中に吹き出し（下に「送信中」）を出す。渡れば行になり、
- * 応答が無い・送れなかったときは、同じ吹き出しの下に［再送する］［取り消す］が残る（retry: 吹き出しの［再送する］）
- */
-async function submit({ at = schedules.armed(state.current), retry = false } = {}) {
-  if (!retry) {
-    if (chatEdit.active) return chatEdit.send();
-    if (shellComposer.active) return runShellFromComposer();
-    if (shellComposer.blocked) return shellComposer.flash();
-    if (composerWait.held) { composerWait.point(); return; }
-    const upBlock = uploadBlockReason();
-    if (upBlock) { notify(upBlock); flashAttachEntry(); return; }
-  }
-  const target = state.current;
-  if (submittingMessages.has(target) || state.busy ||
-      (state.loadingSession && state.loadingSession !== freshSessionId) || (!retry && (composerWait.blocksSend() || retiredHere()))) return;
-  const key = receipts.has(target ?? '') || receipts.get('')?.sessionId !== target ? target ?? '' : '';
-  const pending = receipts.get(key);
-  if (target && receipts.get('')?.sessionId === target && submittingMessages.has(null)) return;
-  const text = retry ? '' : $('prompt').value;
-  const ordered = retry ? [] : orderedAttachments();
-  if (!pending && !text.trim() && !ordered.length) return;
-  if (retry && !pending) return;
-  if (!retry) saveDraft().catch(() => {});
-  // 送りかけの発言（応答が無かった・送れなかった）が残っている間は、次の発言を送らない。その吹き出しの［再送する］か［取り消す］で片付ける
-  if (!retry && pending) {
-    if (text.trim() || ordered.length) { paintOutbox(); notify(t('chat.send.unknownPrevious')); }
-    return;
-  }
-  completionNotifications.requestPermission();
-  slashSkills.close();
-  const revision = draftRevision;
-  const settings = pending ? pending.settings : captureSendSettings();
-  const input = pending ? null : { text, ordered, at, agentLang: state.sessions.find(s => s.id === target)?.agentLocale ?? uiLang,
-    inDoc: composerEditor.attachmentKeys(), attachedKey, attachmentLine, cwd: settings?.cwd, mode: settings?.mode, settings, revision };
-  const compact = !pending && text.trim() === '/compact' && !ordered.length;
-  if (compact && !canCompactHere()) {
-    sys(t('compaction.agentManaged', { agent: labelOf(selectedBackend()) }));
-    return;
-  }
-  const captured = pending ?? (!at && !compact ? chatSender.capture({ ...input, sessionId: target }) : null);
-  if (captured && !pending && !target && state.draft.creationRequest) captured.creationRequest = state.draft.creationRequest;
-  if (captured && !pending && ordered.length) provisionalByMessage.set(captured.messageId, ordered.map(provisionalPresent));
-  // 押した瞬間に入力欄を空にする。送れなかった発言は入力欄へ戻さず、会話の中の吹き出しに残る（［再送する］は同じ発言を送り直す）
-  if (captured && !retry) clearSentDraft(target, undefined, [], revision);
-  const acceptStart = performance.now();
-  let sessionId = target;
-  const resolveSession = async () => {
-    let id;
-    if (pending?.creationRequest && !creatingSession) {
-      const result = await conversationWrites.create(pending.creationRequest);
-      id = result.sessionId;
-      if (result.session && applySessionListDelta({ rows: [result.session], insertOnly: true })) renderSessions();
-      const blank = drafts.get('');
-      if (blank?.creationRequest?.requestId === pending.creationRequest.requestId) {
-        const { creationRequest: _, ...value } = blank;
-        if (value.text || value.attached?.length) persistDraft(id, value).catch(() => {});
-        dropBlankDraft();
-      }
-    } else {
-      id = await (creatingSession ?? startNew());
-    }
-    if (captured?.settings?.worktreePending === null) {
-      // 作成中に画面に出ていなかったリポジトリの初期設定だけを補う。
-      const row = state.sessions.find(s => s.id === id);
-      captured.settings.worktreePending = Boolean(row?.worktreePending && row.cwd === captured.settings.cwd);
-    }
-    waitInfo.newSessionMs = Math.round(performance.now() - acceptStart);
-    // 会話を作ると画面が開き直る（吹き出しが消える）。受け取りが会話の id を持った後に、吹き出しを置き直す
-    setTimeout(paintOutbox, 0);
-    return id;
-  };
-  const waitInfo = { phase: 'send', hasNewSession: !target, hadWorktree: Boolean(settings?.worktreePending) };
-  submittingMessages.add(target);
-  if (captured) unsentLocal.delete(captured.messageId);
-  syncRunState();
-  let outcome = 'error';
-  try {
-    if (captured) {
-      // 受け取りは同期で置かれる。応答を待たずに、会話の中へ「送信中」の吹き出しを出す
-      const sending = conversationWrites.send(captured.messageId, captured, () => chatSender.sendCaptured(key, captured, resolveSession));
-      paintOutbox();
-      const receipt = await sending;
-      sessionId = receipt.sessionId;
-      // 新しい会話の最初の発言も、↑ の並びと入力欄の呼び出しに足す（会話があるときは押した瞬間に足した）
-      if (!target && !retry && text.trim()) {
-        const sent = noteSent(sessionId, text);
-        if (state.current === sessionId) chatRecall.sent(sent);
-      }
-    } else {
-      sessionId ??= await resolveSession();
-      if (!sessionId) return;
-      if (compact) {
-        await historyActions.compact(sessionId);
-        clearSentDraft(sessionId, text, [], revision);
-      } else {
-        await chatSender.send({ ...input, sessionId });
-      }
-    }
-    if (state.current === sessionId) $('settingsError').textContent = '';
-    outcome = 'sent';
-  } catch (e) {
-    const here = state.current === target || sessionId && state.current === sessionId;
-    if (captured) {
-      // 受け取りが残っているなら、吹き出しの下に出す（応答が無かった・線が切れた = 結果不明、それ以外 = 送れなかった）。
-      // 受け取りがもう無いのは、サーバーの送信待ちが引き取った（応答だけ失われた）とき。以後の姿はサーバーが決める
-      if ([...receipts.values()].some((r) => r.messageId === captured.messageId)) {
-        unsentLocal.set(captured.messageId, { kind: e.noReply || e.disconnected ? 'unknown' : 'failed', error: e.message });
-        if (!here) notify(`${t('chat.delivery.failed')} · ${e.message}`);
-      }
-    } else {
-      const message = at ? t('schedule.scheduleFailed', { error: e.message }) : t('chat.send.failed', { error: e.message });
-      if (here) $('settingsError').textContent = message;
-      else notify(message);
-    }
-  } finally {
-    waitInfo.sendMs = Math.round(performance.now() - acceptStart) - (waitInfo.newSessionMs ?? 0);
-    slowClient.recordSubmitWait({ sessionId: sessionId ?? undefined, ms: performance.now() - acceptStart, outcome, wait: waitInfo });
-    submittingMessages.delete(target);
-    paintOutbox();
-    syncRunState();
-  }
-}
 
 // ---------------------------------------------------------------- 接続
 
@@ -7619,101 +6506,12 @@ function onHostMessage(m) {
 // ---------------------------------------------------------------- 操作
 
 // 送信の日時の面（▾・送信の円の右クリックと長押し・Ctrl+Shift+Enter。web/send-menu.mjs）
-const sendMenu = chatComposer.useSchedule({
-  context: () => ({ available: canScheduleHere() }),
-  // 窓を閉じても動き続けるか（常駐しているか）。動き続けないときだけ、面の一言「閉じている間は送れません」を出す
-  environment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
-  onSchedule: (at) => submit({ at }),
-  onSendNow: () => submit({ at: null }) });
-$('armedRemove').onclick = () => { schedules.disarm(state.current); paintArmed(); $('prompt').focus(); };
-// 時刻が近づくと「あと 7 時間」が変わる。予定のある会話を開いている間だけ、30 秒ごとに描き直す
-setInterval(() => { if (state.current && schedules.forSession(state.current).some(r => !r.held)) paintOutbox(); }, 30_000);
-/** いま日時を指定して送れるか（送る中身があり、シェルの形でなく、送れる会話か） */
-function canScheduleHere() { return Boolean(($('prompt').value.trim() || state.attached.length) && !composerShellMode && !retiredHere()); }
-function syncSendMore() { $('sendMore').disabled = !canScheduleHere() || $('send').disabled; }
+const { sendMenu } = chatOutbox.mountSchedule();
 
-// 子の会話のモーダルの入力欄（ADR 0315 段 4）。メインと同じ部品を #workBody の外に置き、送る先は「いま詳細に出している子」。
-// 下書き・添付・送信中・送信待ちは子ごと。送る核・送信待ちの行・チップ・日時の面はメインと同じ部品
-const workEfforts = createEffortsView({ loader: effortsLoader });
-const workControls = createWorkControls({
-  row: (id) => state.sessions.find(s => s.id === id),
-  item: (id) => (workComposer?.childId === id ? workComposer.item : null),
-  pending: pendingChoice,
-  backends: () => state.backends,
-  labelOf,
-  vocab: peekVocab,
-  loadVocab,
-  efforts: workEfforts,
-  reserve: (patch, id) => reserveSettings(patch, id),
-  setMode: writeMode,
-  recent: cwdOptions,
-  worktreeNote: (branch) => t('worktree.childLocked', { branch }),
-  // 子のアカウント・接続先の候補（メインの入力欄と同じ部品。選んでいる値だけ子のもの。connChoices）
-  loadChoices: connChoices.load,
-  accounts: connChoices.accounts,
-  endpointView: connChoices.endpointView,
-  revalidate: revalidateVocab,
-  repaint: () => { workComposer?.paintControls(); syncWorkUsage(); syncWorkResume(); },
-  fail: (error, kind) => workComposer?.say(kind === 'mode' ? t('chat.sys.modeSaveFailed', { error }) : t('chat.settingsHold.settings', { error }), true),
-  empty: noEfforts,
-});
-workComposer = createWorkComposer({
-  slot: $('workComposerSlot'),
-  mountContextMeterMenu,
-  slashSkills: conversationRequests.slashSkills,
-  editQueued: (id, messageId) => conversationRequests.messageAction(id, messageId, 'cancel'),
-  drafts: { get: (id) => drafts.get(id), set: persistDraft },
-  attachHost: { operations: conversationRequests.attachments, whenOnline: (err) => whenOnline(err), openImage: (src, name, path) => openLightbox(src, name, path),
-    filePreview: { open: (...a) => filePreview.open(...a) } },
-  adopt: (owner, item) => adoptAttachment(owner, item),
-  notify: (text) => notify(text),
-  agentLang: (id) => state.sessions.find(s => s.id === id)?.agentLocale ?? uiLang,
-  format: { attachedKey, attachmentLine },
-  send: { accept: conversationRequests.sendMessage, limitOp, randomId, receipts, saveReceipts, refreshOutbox,
-    // 子の吹き出しの「送りかけ」の表示（メインと同じ。paintReceiptRow）
-    sending: sendingIds, local: unsentLocal, shown: (id) => modalChild?.id === id,
-    paintRow: (id, retry) => { if (modalChild?.id === id) paintReceiptRow(modalChild.view, id, retry); },
-    settle: settleReceipt, cancelReceipt },
-  submitting: submittingMessages,
-  settled: async (id) => { await settingsWrites.get(id)?.catch(() => {}); await modeWrites.get(id)?.catch(() => {}); },
-  sendOptions: (id) => { const s = workControls.selection(id); return { cwd: s.cwd || '', mode: s.mode || undefined }; },
-  // 押した時の子の設定（メインの captureSendSettings と同じ形。サーバーが届ける前にこの値で会話を整える）
-  captureSettings: (id) => {
-    const s = workControls.selection(id);
-    const row = state.sessions.find(x => x.id === id);
-    if (!s.backend || !row) return undefined;
-    return { backend: s.backend, account: s.endpoint ? '' : s.account ?? '', endpoint: s.endpoint ?? '', cwd: s.cwd ?? '', model: s.model ?? '', effort: s.effort ?? '', mode: s.mode ?? '',
-      worktreePending: Boolean(row.worktreePending) };
-  },
-  controls: workControls,
-  outbox: {
-    schedules: schedules.forSession,
-    cancelSchedule: schedules.cancel,
-    sendScheduledNow: schedules.sendNow,
-  },
-  environment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
-  cwdOf: (id) => workControls.selection(id).cwd || '',
-  hostName: () => remoteInfo(window.plyRemote)?.host ?? runtime.hostCaps?.hostName ?? '',
-  compactNote: (id) => t('compaction.agentManaged', { agent: labelOf(workControls.selection(id).backend) }),
-  onStop: (item) => stopFromDialog(item),
-  onStripLevel: () => syncWorkContext(),
-  onResume: (id) => {
-    completionNotifications.requestPermission();
-    workComposer.say('');
-    resumeSession(id).catch((e) => workComposer.say(t('interrupt.resumeFailed', { error: e.message }), true));
-  },
-  onSync: () => syncWorkResume(),
-  compact: (id) => compactFromDialog(id),
-  // 自動圧縮の設定は全体のページ。モーダルを閉じてそのページを開く
-  compactionSettings: () => { $('workDialog').close(); openAutoCompactionSettings(); },
-});
+const { composer: childComposer, controls: workControls } = createChildComposer(composerPorts);
+workComposer = childComposer;
 
-const shellComposer = chatComposer.useShell({
-  availability: shellAvailability,
-  where: () => ({ cwd: state.cwd.trim() || state.sessions.find(s => s.id === state.current)?.cwd || '', host: remoteInfo(window.plyRemote)?.host ?? '' }),
-  touch: () => matchMedia('(pointer:coarse)').matches,
-  onAsText: () => submit(),
-  onChange: () => { composerPlain = shellComposer.active; composerShellMode = shellComposer.mode; composerEditor.modeChanged(); fitPrompt(); controls.fit(); syncRunState(); } });
+const { shellComposer } = chatShell.mountShell();
 // 設定 › コンテキストは全体の設定だけ（フォルダーごとは会話の右パネルの「この場所だけ変える」）。
 // 最近の会話の場所は「探す場所を足す」の候補、「設定 › 委譲で変える →」は委譲のページへ
 // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
