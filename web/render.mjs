@@ -1,5 +1,5 @@
 import { withoutVisualizeReferences } from './visualize-reference.mjs';
-import { fileReference, baseName } from './file-reference.mjs';
+import { fileReference, baseName, looksLikePath } from './file-reference.mjs';
 import * as markdown from './md-render.mjs';
 import { langFromPath, esc, safeUrl, fileAnchor } from './md-render.mjs';
 import { installMarkdownMermaid } from './md-mermaid-browser.mjs';
