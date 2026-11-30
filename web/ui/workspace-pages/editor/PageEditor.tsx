@@ -93,6 +93,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode;
 }) {
   const { id } = doc;
+  const readOnly = store.client.readOnly;
   const pages = useStore(store, state => state.pages);
   const title = useStore(store, state => state.titles[id] ?? doc.title);
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
@@ -144,13 +145,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   }, [panel, comments, doc.blocks]);
   useEffect(() => {
     const field = editor.current;
-    if (!field || menu || comment) return;
+    if (readOnly || !field || menu || comment) return;
     function readSelection() {
       if (field) setSelected(selectedText(field));
     }
     document.addEventListener('selectionchange', readSelection);
     return () => document.removeEventListener('selectionchange', readSelection);
-  }, [menu, comment]);
+  }, [menu, comment, readOnly]);
 
   function addBlock(block: Block, before?: string, replace?: string) {
     const insertion = store.insert(id, block, before, replace);
@@ -335,7 +336,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
           <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'}
+            label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
             onValue={onText} onKey={textKey} onThread={openThread} />
@@ -360,7 +361,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {(block.content ?? []).slice(1).map((item, index) => <Fragment key={index}>{renderBlock(item, blockId, [...path, index + 1], cursor)}</Fragment>)}</details>;
       case 'pageCallout': return <div className="wp-callout">{children()}</div>;
       case 'checklistItem': return <div className="wp-check">
-        <Input type="checkbox" aria-label={t('workspacePages.properties.done')} checked={!!attrs.checked} onChange={event => attributes({ checked: event.target.checked })} />
+        <Input type="checkbox" aria-label={t('workspacePages.properties.done')} checked={!!attrs.checked} disabled={readOnly} onChange={event => attributes({ checked: event.target.checked })} />
         {field(t('workspacePages.editor.enterItem'))}
       </div>;
       case 'codeBlock':
@@ -373,10 +374,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         return <div className="wp-code" data-diagram={mermaid || undefined}>
           <div className="wp-code-tools">
             {type === 'codeBlock' ? <Input aria-label={t('workspacePages.editor.codeLanguage')} placeholder={t('workspacePages.editor.language')} value={attrs.language ?? ''}
-              onChange={event => attributes({ language: event.target.value }, blockId + ':language')} /> : <small>mermaid</small>}
+              readOnly={readOnly} onChange={event => attributes({ language: event.target.value }, blockId + ':language')} /> : <small>mermaid</small>}
             {mermaid && source && <>
               <Button type="button" onClick={() => setDiagramEdit(previous => ({ ...previous, [blockId]: !previous[blockId] }))}
-                aria-pressed={!!diagramEdit[blockId]}><Icon name="code" />{t('workspacePages.editor.editCode')}</Button>
+                aria-pressed={!!diagramEdit[blockId]}><Icon name="code" />{readOnly ? t('app.frame.viewCode') : t('workspacePages.editor.editCode')}</Button>
             </>}
           </div>
           {mermaid && source && !diagramEdit[blockId] ? <SharedMarkdown source={markdown} translate={options.translate} />
@@ -384,9 +385,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         </div>;
       }
       case 'horizontalRule': return <hr />;
-      case 'markdownTable': return <MarkdownTable attrs={attrs} write={patch => attributes(patch, blockId + ':table')} />;
+      case 'markdownTable': return <MarkdownTable attrs={attrs} write={readOnly ? undefined : patch => attributes(patch, blockId + ':table')} />;
       case 'image':
-      case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={store.client} />;
+      case 'file': return <Attachment attrs={attrs} image={type === 'image'} client={store.client} pageId={id} />;
       case 'childPage': {
         const child = pages.find(page => page.id === attrs.pageId);
         return <Button type="button" className="wp-page-link" disabled={!attrs.pageId}
@@ -451,7 +452,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {!row && <>
           {parent ? <Button type="button" className="wp-page-link" onClick={() => open([parent.id])}><Icon name="back" />{pageName(parent)}</Button>
             : <p className="wp-kicker">{options.workspaceName ?? t('workspacePages.pages.workspace')}</p>}
-          <h1><Input ref={pageTitle} aria-label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
+          {readOnly ? <h1>{pageName({ ...doc, title })}</h1> : <h1><Input ref={pageTitle} aria-label={doc.kind === 'database' ? t('workspacePages.database.name') : t('workspacePages.editor.pageTitle')}
             placeholder={pageName({ ...doc, title: '' })} value={title} autoComplete="off"
             onChange={event => { void store.rename(id, event.target.value); }}
             onBlur={() => { if (doc.kind === 'database' && titleFocus) store.setState({ focusTitle: undefined }); }}
@@ -464,9 +465,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
                 field?.focus();
               }
               else addBlock(paragraph());
-            }} /></h1>
-          <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
-            <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span></div>
+            }} /></h1>}
+          {readOnly ? <div className="wp-meta">{t('app.frame.readOnlyPage')}</div> :
+            <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
+              <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span></div>}
         </>}
         {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button></p>}
         <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')}>
@@ -474,10 +476,10 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             const blockId = block.attrs?.blockId;
             if (!blockId) return null;
             const threads = comments.filter(thread => !thread.threadId && !thread.resolvedAt && thread.blockId === blockId);
-            return <Fragment key={blockId}>{insertGap(blockId)}
+            return <Fragment key={blockId}>{!readOnly && insertGap(blockId)}
               <div ref={node => { if (node) blockNodes.current.set(blockId, node); else blockNodes.current.delete(blockId); }}
                 className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}>
-                <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
+                {!readOnly && <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
                   onDragStart={event => {
                     drag.current = blockId;
                     setSource(blockId);
@@ -490,7 +492,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
                     if (!event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
                     event.preventDefault();
                     moveBlock(blockId, event.key === 'ArrowUp' ? -1 : 1);
-                  }}><Icon name="grip" /></Button>
+                  }}><Icon name="grip" /></Button>}
                 {renderBlock(block, blockId, [], { leaf: 0, focused: false })}
                 {threads.length > 0 && <Button type="button" className="wp-comment-marker" aria-label={t('workspacePages.comments.count', { commentCount: threads.length })}
                   onClick={event => {
@@ -500,9 +502,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               </div>
             </Fragment>;
           })}
-          {insertGap()}
-          <Button type="button" className="wp-icon-button wp-end-add" aria-label={t('workspacePages.editor.addBlock')}
-            onClick={event => openMenu(event.currentTarget)}><Icon name="plus" /></Button>
+          {!readOnly && <>
+            {insertGap()}
+            <Button type="button" className="wp-icon-button wp-end-add" aria-label={t('workspacePages.editor.addBlock')}
+              onClick={event => openMenu(event.currentTarget)}><Icon name="plus" /></Button>
+          </>}
         </div>
         <Input hidden ref={upload} type="file" onChange={event => {
           const file = event.target.files?.[0];
@@ -524,7 +528,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       showPanel(false);
       requestAnimationFrame(() => commentsButton.current?.focus({ preventScroll: true }));
     }}
-      open={openThread} add={anchor => setComment({ anchor })} />}
+      open={openThread} add={readOnly ? undefined : anchor => setComment({ anchor })} />}
     {menu && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
       anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu}
       manual={!menu.field} mention={mention} mentionNames={menu.trigger === '@' ? options.mentionNames : undefined} />}
@@ -543,12 +547,12 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       if (comment.anchor instanceof HTMLElement) comment.anchor.focus({ preventScroll: true });
       else commentsButton.current?.focus({ preventScroll: true });
       setComment(undefined);
-    }} post={(body, { range, threadId, blockId, anchor }) => {
+    }} post={readOnly ? undefined : (body, { range, threadId, blockId, anchor }) => {
       return store.postComment(id, author, body, { range, threadId, blockId }).then(postedId => {
         if (threadId) return;
         setComment(current => current === comment ? { ...current, threadId: postedId, anchor } : current);
       });
-    }} resolve={(threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />}
+    }} resolve={readOnly ? undefined : (threadId, resolved) => { void store.resolveComment(id, threadId, resolved); }} />}
     {operations && <Popover anchor={operations.anchor} role="dialog" label={t('workspacePages.editor.blockActions')} className="wp-actions"
       close={() => { operations.anchor.focus(); setOperations(undefined); }}>
       <Button type="button" autoFocus onClick={() => { setComment({ anchor: operations.anchor, blockId: operations.blockId }); setOperations(undefined); }}>{t('workspacePages.comments.add')}</Button>

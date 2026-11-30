@@ -1,6 +1,7 @@
 import type { WorkspaceTransport } from '../data/workspace-http';
 
 export interface WorkspaceClient {
+  readOnly?: boolean;
   request<T = any>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<T>;
   scope?: { getSnapshot: () => string | number; subscribe: (notify: () => void) => () => void };
 }
@@ -14,6 +15,7 @@ export function createWorkspaceClient(store: object, transport: WorkspaceTranspo
   if (!client) {
     client = {
       scope,
+      readOnly: transport.readOnly,
       async request(operation, input = {}, options) {
         const snapshot = scope?.getSnapshot();
         const result = await transport.requestWorkspace(operation, input, options);

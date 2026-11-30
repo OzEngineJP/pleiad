@@ -117,11 +117,11 @@ import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
 import { createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
 import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
-import { createTransport } from './transport.mjs';
+import { createPlusBrowserTransport, createTransport, createWorkspaceDataTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore, createSaveOperation, createSessionSettings, nextSettingsFields } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
-import { registerWorkspacePages } from './generated/react.mjs';
+import { registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
 import { setupFrame } from './frame-bridge.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
@@ -514,9 +514,15 @@ const transport = createTransport({
 });
 const conversationSupport = createConversationSupportOperations(requestHost);
 const uiStore = createUiStore();
+const plusStartup = document.querySelector('meta[name="pleiad-plus-startup"]');
+const plusBrowser = plusStartup ? createPlusBrowserTransport(plusStartup.content, location) : null;
 const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding, openPlus: () => plusSettings.openMain(),
-  getNativeNavigation: () => nativeNavigation });
-registerWorkspacePages(uiStore, t);
+  plusBrowser, getNativeNavigation: () => nativeNavigation });
+registerWorkspacePages(uiStore, t, plusBrowser ? async () => {
+  const { createPlusWorkspaceReader } = await import('./generated/workspace.mjs');
+  return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(plusBrowser) });
+} : undefined);
+const unregisterPlusBrowserSettings = plusBrowser && registerPlusBrowserSettings(frame.openPlusBrowserSettings);
 mountConnectionNotice({ store: uiStore, noteHost: $('connNoteHost'), sideHost: $('connLostHost'), liveHost: $('connLiveHost'),
   recheck: connStatus.recheck, leave: connStatus.leave });
 const historyActions = createHistoryActions(requestHost);
@@ -8311,6 +8317,7 @@ addEventListener('pagehide', event => {
   resumeStrip.dispose();
   resume.dispose();
   notificationNavigation.dispose();
+  unregisterPlusBrowserSettings?.();
 });
 
 // ---------------------------------------------------------------- 添付
@@ -10642,5 +10649,11 @@ if (bootHold) {
 }
 side.skeleton();
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
-transport.subscribe(onHostMessage);
-connect();
+if (plusBrowser) {
+  void plusBrowser.loadSession().then(({ account }) => {
+    frame.plus({ signedIn: true, account: { email: account.email, operator: Boolean(account.billingAdminUrl) } });
+  }).catch(console.error).finally(() => frame.start());
+} else {
+  transport.subscribe(onHostMessage);
+  connect();
+}

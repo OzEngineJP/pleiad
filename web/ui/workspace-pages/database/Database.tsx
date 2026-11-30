@@ -96,8 +96,9 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   const toolbarAdd = useRef<HTMLButtonElement>(null);
   const id = useId();
   const canReuse = resolved?.view.id === active;
-  const query = useDatabaseQuery<ViewData | null>(client, block ? 'resolveView' : 'getView', !active || canReuse ? null :
-    { ...(block ?? { databaseId: definition.id }), viewId: active });
+  const linked = client.readOnly ? undefined : block;
+  const query = useDatabaseQuery<ViewData | null>(client, linked ? 'resolveView' : 'getView', !active || canReuse ? null :
+    { ...(linked ?? { databaseId: definition.id }), viewId: active });
   const page = useDatabaseQuery<Page>(client, 'getPage', { id: definition.id });
   const row = useDatabaseQuery<RowData>(client, 'getRow', rowId ? { id: rowId, includeValues: true } : null);
   const data = canReuse ? resolved : query.data;
@@ -260,7 +261,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
                   if (node) tabRefs.current.set(item.id, node); else tabRefs.current.delete(item.id);
                 }} onClick={() => selectView(item.id)} onKeyDown={event => keyOnTab(event, index)}>{item.name}</Action>)}
             </TabList>
-            <Action icon="plus" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
+            {!client.readOnly && <><Action icon="plus" label={t('workspacePages.views.add')} aria-haspopup="dialog" aria-expanded={editor?.kind === 'newView'}
               onClick={launchEditor('newView')} />
             <div className="workspace-db-tools" role="group" aria-label={t('workspacePages.views.settings')}>
               <Action icon="filter" label={t('workspacePages.views.filter')} disabled={!data} data-active={!!view?.settings.filters.length || undefined}
@@ -273,12 +274,12 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
                 aria-expanded={['menu', 'import', 'export', 'name'].includes(editor?.kind ?? '')} onClick={launchEditor('menu')} />
               <Action ref={toolbarAdd} icon="plus" label={t('workspacePages.actions.new')} className="workspace-db-primary" disabled={!view}
                 onClick={event => beginRow(event.currentTarget)}>{t('workspacePages.actions.new')}</Action>
-            </div>
+            </div></>}
           </div>
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
-            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId}
+            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId} readOnly={client.readOnly}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={beginRow}
               openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
               updateRow={async (target, patch) => {
@@ -339,16 +340,17 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
     <div className="workspace-db-detail-content">
       <h2 id={titleId}>{row ? rowTitle(row.title) : t('workspacePages.database.rowDetails')}</h2>
       {row ? <>
-        {editing ? <NameEditor value={row.title} label={t('workspacePages.database.rowName')} button={t('workspacePages.actions.save')} onSave={async title => {
+        {!client.readOnly && (editing ? <NameEditor value={row.title} label={t('workspacePages.database.rowName')} button={t('workspacePages.actions.save')} onSave={async title => {
           await updateTitle(row, title); setEditing(false); close.current?.focus({ preventScroll: true });
-        }} /> : <Action icon="text" label={t('workspacePages.database.editRowName')} onClick={() => setEditing(true)} />}
+        }} /> : <Action icon="text" label={t('workspacePages.database.editRowName')} onClick={() => setEditing(true)} />)}
         {database.properties.length > 0 && <dl className="workspace-db-detail-fields">
           {database.properties.map(property => <div key={property.id}>
             <dt><Icon name={propertyIcon(property)} />{property.name}</dt>
-            <dd><DatabaseButton className="workspace-db-cell" aria-label={t('workspacePages.actions.openNamed', { name: property.name })}
+            <dd>{client.readOnly ? <CellValue property={property} cell={row.values[property.id]} titles={row.relatedTitles} /> :
+              <DatabaseButton className="workspace-db-cell" aria-label={t('workspacePages.actions.openNamed', { name: property.name })}
               onClick={event => onCell(row, property, event.currentTarget)}>
               <CellValue property={property} cell={row.values[property.id]} titles={row.relatedTitles} />
-            </DatabaseButton></dd>
+            </DatabaseButton>}</dd>
           </div>)}
         </dl>}
         <div className="workspace-db-row-content">

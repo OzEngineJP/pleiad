@@ -12,14 +12,14 @@ export async function uploadAttachment(client: WorkspaceClient, pageId: string, 
   });
 }
 
-export function Attachment({ image, attrs, client }: { image: boolean; attrs: Block['attrs']; client: WorkspaceClient }) {
+export function Attachment({ image, attrs, client, pageId }: { image: boolean; attrs: Block['attrs']; client: WorkspaceClient; pageId: string }) {
   const [attachment, setAttachment] = useState<{ id: string; url?: string }>();
   const id = attrs?.attachmentId;
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
     let url: string | undefined;
-    void client.request<{ bytes: string; mediaType: string }>('getAttachment', { id }, { signal: controller.signal })
+    void client.request<{ bytes: string; mediaType: string }>('getAttachment', client.readOnly ? { id, pageId } : { id }, { signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return;
         const type = image && result.mediaType.startsWith('image/') ? result.mediaType : 'application/octet-stream';
@@ -27,7 +27,7 @@ export function Attachment({ image, attrs, client }: { image: boolean; attrs: Bl
         setAttachment({ id, url });
       }).catch(() => { if (!controller.signal.aborted) setAttachment({ id }); });
     return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [client, id, image]);
+  }, [client, id, image, pageId]);
   const url = id && attachment?.id === id ? attachment.url : safeMediaUrl(attrs?.url);
   if (!url) return <p role="status">{id && attachment?.id !== id ? t('workspacePages.editor.loadingAttachment') : t('workspacePages.editor.attachmentLoadFailed')}</p>;
   if (image) return <img className="wp-image" src={url} alt={attrs?.alt ?? attrs?.name ?? ''} />;

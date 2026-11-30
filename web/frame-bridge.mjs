@@ -6,6 +6,7 @@ import { adoptOpenSidebar, paintOpenSidebar } from './open-sidebar-mark.mjs';
 import { shortcutLabel } from './keyboard.mjs';
 import { frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
+import { plusSettingsDestination } from './plus-settings-destination.mjs';
 import { accountSettings, frameSettings, plusSettings, settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
@@ -14,11 +15,16 @@ const nativeArea = area => area === 'chats' || area === 'channels';
 const emptyRoute = area => ({ area, path: [] });
 const addressForTab = id => byId(id === 'chats' ? 'faceChats' : 'faceChannels');
 
-export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, openPlus }) {
+export function setupFrame(store, { setSidebar, getSettings, getNativeView, getNativeNavigation, openPlus, plusBrowser }) {
   const root = document.documentElement;
   const body = document.body;
   const narrow = matchMedia('(max-width:700px)');
-  const initial = readFrameRoute(location.hash);
+  const query = new URLSearchParams(location.search);
+  const page = query.get('page');
+  const view = query.get('view');
+  const browserRoute = { area: 'pages', path: page ? [page, ...(view ? [view] : [])] : [] };
+  const fromHash = readFrameRoute(location.hash);
+  const initial = plusBrowser && (!fromHash || nativeArea(fromHash.area)) ? browserRoute : fromHash;
   const outlets = {
     rail: byId('appFrameRailMount'), header: byId('appFrameHeaderMount'), list: byId('appFrameListMount'),
     body: byId('appFrameBodyMount'), settingsNav: byId('appFrameSettingsNavMount'),
@@ -30,7 +36,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const update = changes => store.setState(({ frame }) => ({ frame: { ...frame, ...changes } }));
   const listOpen = () => root.classList.contains(narrow.matches ? 'side-open' : 'side-closed') === narrow.matches;
   let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false, changingNative = false;
-  let selectedNative = emptyRoute(lastTab), settingsParent = selectedNative;
+  let selectedNative = emptyRoute(lastTab), settingsParent = plusBrowser ? browserRoute : selectedNative;
   const nativeRoutes = { chats: selectedNative, channels: emptyRoute('channels') };
   let routeRevision = 0;
   let counts = {};
@@ -102,10 +108,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   function showSettings(route) {
     const settings = getSettings();
-    const id = route.path[0] ?? (route.area === 'account' ? 'local-account' : 'setup');
+    const id = route.path[0] ?? (route.area === 'account' ? (plusBrowser && frame().plus.connected ? 'profile' : 'local-account') : 'setup');
     if (!visibleSettings(id)) return false;
     const row = settingsPages.find(([key]) => key === id);
-    if (!settingsArea(frame().route.area)) settingsParent = frame().route;
+    if (!settingsArea(frame().route.area) && !(plusBrowser && nativeArea(frame().route.area))) settingsParent = frame().route;
     const wasOpen = settings.isOpen();
     changing = true;
     try {
@@ -132,6 +138,15 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
       if (!closeSettings()) return false;
       commit(route);
+      return true;
+    }
+    if (plusBrowser) {
+      const legacy = new URL('/legacy', location.origin);
+      for (const key of ['workspace', 'tenant']) {
+        const value = query.get(key);
+        if (value !== null) legacy.searchParams.set(key, value);
+      }
+      location.assign(legacy);
       return true;
     }
     const address = nativeViewForRoute(route);
@@ -202,6 +217,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   for (const area of ['chats', 'channels']) {
     addressForTab(area).addEventListener('click', event => {
+      if (plusBrowser) {
+        event.stopImmediatePropagation();
+        void navigate(emptyRoute(area)).catch(console.error);
+        return;
+      }
       if (getNativeNavigation?.()) {
         event.stopImmediatePropagation();
         if (frame().route.area !== area || area === 'channels') {
@@ -256,6 +276,14 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   return {
     settingsChanged, noteNative, listOpen, navigate,
+    async openPlusBrowserSettings(section) {
+      const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
+      const url = await plusSettingsDestination(plusBrowser, section, {
+        origin: location.origin, pageId, viewId,
+        theme: root.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+      });
+      location.assign(url);
+    },
     syncList() {
       const open = listOpen();
       if (frame().listOpen !== open || frame().narrow !== narrow.matches) update({ listOpen: open, narrow: narrow.matches });
@@ -283,7 +311,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       }
     },
     startLocal() {
-      if (!initial || nativeArea(initial.area)) return;
+      if (plusBrowser || !initial || nativeArea(initial.area)) return;
       if (settingsArea(initial.area)) {
         const id = initial.path[0] ?? (initial.area === 'account' ? 'local-account' : 'setup');
         if (!visibleSettings(id)) return;

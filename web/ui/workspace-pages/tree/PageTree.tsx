@@ -11,6 +11,7 @@ type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
 export function PageTree({ store, path, open }: {
   store: PagesStore; path: readonly string[]; open: (path: string[]) => void;
 }) {
+  const readOnly = store.client.readOnly;
   const pages = useStore(store, state => state.pages);
   const drafts = useStore(store, state => state.titles);
   const ready = useStore(store, state => state.treeReady);
@@ -81,6 +82,7 @@ export function PageTree({ store, path, open }: {
     if (event.target !== event.currentTarget) return;
     const index = visible.indexOf(page.id);
     if (event.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      if (readOnly) return;
       event.preventDefault();
       const siblings = byParent.get(page.parentId) ?? [];
       const position = siblings.findIndex(sibling => sibling.id === page.id);
@@ -134,7 +136,7 @@ export function PageTree({ store, path, open }: {
         onKeyDown={event => keys(event, page, children)}>
         <div className="wp-tree-row" data-current={current === page.id || undefined}
           data-drop={drop && drop.id === page.id ? drop.relation : undefined}
-          style={{ '--wp-depth': depth } as CSSProperties} draggable
+          style={{ '--wp-depth': depth } as CSSProperties} draggable={!readOnly}
           onDragStart={event => { drag.current = page.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', label); }}
           onDragOver={event => dragOver(event, page.id)}
           onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDrop(undefined); }}
@@ -152,7 +154,7 @@ export function PageTree({ store, path, open }: {
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>
+          {!readOnly && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
         </div>
         {children.length > 0 && isOpen(page.id) && <ul role="group">{renderNodes(page.id, depth + 1)}</ul>}
       </li>;
@@ -163,7 +165,7 @@ export function PageTree({ store, path, open }: {
     <h2>{t('workspacePages.pages.title')}</h2>
     <label className="wp-search"><Icon name="search" /><Input type="search" placeholder={t('workspacePages.pages.search')} aria-label={t('workspacePages.pages.search')}
       value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
-    <div className="wp-new-row">
+    {!readOnly && <div className="wp-new-row">
       <Button type="button" onClick={() => add(null)}><Icon name="plus" />{t('workspacePages.pages.create')}</Button>
       <Button ref={newPageButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.pages.chooseNewType')}
         aria-expanded={createMenu} onClick={() => setCreateMenu(!createMenu)}><Icon name="down" /></Button>
@@ -172,7 +174,7 @@ export function PageTree({ store, path, open }: {
       }}>
         <Button autoFocus type="button" onClick={() => add(null, true)}><Icon name="table" />{t('workspacePages.database.create')}</Button>
       </div>}
-    </div>
+    </div>}
     {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry('tree')}>{t('workspacePages.actions.retry')}</Button></p>}
     {query.trim() ? <div className="wp-search-results" aria-live="polite">
       {searchError ? <p>{t('workspacePages.pages.searchFailed')}</p> : results === null ? <p>{t('workspacePages.actions.searching')}</p> : results.length ? results.map((result, index) =>

@@ -56,6 +56,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     if (!current || !Object.is(snapshot, current.snapshot)) {
       const scoped: WorkspaceClient = {
         scope,
+        readOnly: client.readOnly,
         request(operation, input, requestOptions) {
           if (!Object.is(snapshot, scope?.getSnapshot())) {
             return Promise.reject(new DOMException('Workspace scope changed', 'AbortError'));
@@ -80,9 +81,9 @@ export function createPagesArea(options: PagesAreaOptions): {
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <div className="wp-empty">
-        <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
+        {store.client.readOnly ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
-        </Button>
+        </Button>}
       </div></>;
   }
   return {

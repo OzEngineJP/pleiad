@@ -65,6 +65,8 @@ import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
 import { SolidRailIcon } from './frame/icons';
+import { createWorkspaceDataTransport } from '../transport.mjs';
+import type { WorkspaceTransport } from './data/workspace-http';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -390,13 +392,14 @@ export function registerAppSetting(entry: SettingsEntry) {
   return register('settings', entry);
 }
 
-export function registerWorkspacePages(store: Store, translate: (key: string) => string) {
+export function registerWorkspacePages(store: Store, translate: (key: string) => string,
+  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => createWorkspaceDataTransport()) {
   const loadArea = () => Promise.all([
     import('./workspace-pages'),
     import('./workspace-pages/database'),
-    import('./data/workspace-http'),
-  ]).then(([pages, database, http]) => {
-    const client = pages.createWorkspaceClient(store, http.createWorkspaceHttpTransport());
+    loadTransport(),
+  ]).then(([pages, database, transport]) => {
+    const client = pages.createWorkspaceClient(store, transport);
     return pages.createPagesArea({ client, translate, ...database });
   });
   let area: ReturnType<typeof loadArea> | undefined;
