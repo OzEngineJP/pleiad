@@ -175,6 +175,7 @@ try {
       await commentsButton.click();
       await page.getByText('公開日の表記を案内ページと揃えました。').first().waitFor();
       const commentsPanel = page.getByRole('complementary', { name: 'すべてのコメント' });
+      await commentsPanel.getByText('12月3日の公開', { exact: true }).waitFor();
       const panelBounds = await commentsPanel.boundingBox();
       if (width === 360) {
         assert.deepEqual(panelBounds, await page.locator('.wp-editor').boundingBox());
@@ -186,11 +187,11 @@ try {
       await shot('editor-comments');
       await page.getByRole('button', { name: 'コメントを閉じる' }).click();
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'コメント');
-      const gap = page.locator('.wp-block-gap').nth(1);
+      const gap = page.locator('.wp-block-gap').nth(2);
       await gap.hover();
+      await shot('editor-block-insert');
       await gap.locator('button').click();
       await page.getByRole('listbox', { name: 'ブロックを追加' }).waitFor();
-      await shot('editor-block-insert');
       await page.keyboard.press('Escape');
       const inline = page.locator('.wp-editor .workspace-db[data-display=inline]');
       const openFull = inline.getByRole('button', { name: '全面で開く' });
@@ -235,6 +236,7 @@ try {
         const detail = database.locator('.workspace-db-detail');
         assert.equal(await detail.getAttribute('data-overlay'), width === 360 ? 'true' : null);
         assert.equal(await detail.locator('h2').first().evaluate(el => getComputedStyle(el).fontSize), await titleFontSize(page));
+        if (width === 1280) assert.equal(await database.locator('h1').isVisible(), false);
         if (preview) {
           await preview.locator('[data-act=db-view][data-value$=":table"]').first().click();
           await preview.locator('[data-act=open-row]').first().evaluate(button => button.click());

@@ -317,6 +317,7 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
   }) {
   const titleId = useId();
   const close = useRef<HTMLButtonElement>(null);
+  const expand = useRef<HTMLButtonElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
@@ -324,15 +325,15 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
     role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-labelledby={titleId}
     onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
-      if (event.key === 'Tab' && overlay && event.shiftKey && event.target === close.current) {
+      if (event.key === 'Tab' && overlay && event.shiftKey && event.target === (expand.current ?? close.current)) {
         event.preventDefault(); end.current?.focus({ preventScroll: true });
       }
     }} tabIndex={-1}>
     <header className="workspace-db-detail-bar">
       {mobile && <Action icon="back" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
       <span>{mobile && row ? rowTitle(row.title) : name}</span>
+      {!mobile && <Action icon="expand" ref={expand} label={expanded ? t('workspacePages.database.moveRowToSide') : t('workspacePages.database.openRowFull')} onClick={onExpand} />}
       {!mobile && <Action icon="close" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
-      {!mobile && <Action icon="expand" label={expanded ? t('workspacePages.database.moveRowToSide') : t('workspacePages.database.openRowFull')} onClick={onExpand} />}
     </header>
     <div className="workspace-db-detail-content">
       <h2 id={titleId}>{row ? rowTitle(row.title) : t('workspacePages.database.rowDetails')}</h2>
@@ -355,7 +356,7 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
       </> : <LoadState error={error} retry={retry} />}
     </div>
     {overlay && <div className="workspace-db-visually-hidden" tabIndex={0} ref={end} onKeyDown={event => {
-      if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); close.current?.focus({ preventScroll: true }); }
+      if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); (expand.current ?? close.current)?.focus({ preventScroll: true }); }
     }} />}
   </aside>;
 }

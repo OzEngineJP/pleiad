@@ -51,10 +51,12 @@ export function CommentPopover({ target, comments, close, post, resolve }: {
   </Popover>;
 }
 
-export function CommentsPanel({ comments, close, open, add }: {
-  comments: Comment[]; close: () => void; open: (id: string, anchor: HTMLElement) => void; add: (anchor: HTMLElement) => void;
+export function CommentsPanel({ comments, excerpts, close, open, add }: {
+  comments: Comment[]; excerpts: ReadonlyMap<string, string>; close: () => void;
+  open: (id: string, anchor: HTMLElement) => void; add: (anchor: HTMLElement) => void;
 }) {
   const threads = comments.filter(comment => !comment.threadId);
+  const latestReplies = new Map(comments.filter(comment => comment.threadId).map(comment => [comment.threadId, comment.body]));
   return <aside aria-label={t('workspacePages.comments.all')} className="wp-comments-panel">
     <div className="wp-pop-heading"><strong>{t('workspacePages.comments.title')}</strong>
       <Button autoFocus type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.close')} onClick={close}><Icon name="close" /></Button>
@@ -62,8 +64,8 @@ export function CommentsPanel({ comments, close, open, add }: {
     <div className="wp-thread-list">
       {threads.length ? threads.map(thread => <Button type="button" key={thread.id}
         onClick={event => open(thread.id, event.currentTarget)}>
-        <Icon name="comment" /><span><strong>{thread.author}{thread.resolvedAt && t('workspacePages.comments.resolvedSuffix')}</strong>
-          <small>{thread.body}</small></span>
+        <Icon name="comment" /><span><strong>{excerpts.get(thread.id) ?? thread.author}{thread.resolvedAt && t('workspacePages.comments.resolvedSuffix')}</strong>
+          <small>{latestReplies.get(thread.id) ?? thread.body}</small></span>
       </Button>) : <p>{t('workspacePages.comments.empty')}</p>}
       <Button type="button" onClick={event => add(event.currentTarget)}><Icon name="plus" />{t('workspacePages.comments.addToPage')}</Button>
     </div>

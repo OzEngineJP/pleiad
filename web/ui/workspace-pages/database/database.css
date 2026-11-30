@@ -33,6 +33,7 @@
   align-items: stretch;
   gap: 0;
 }
+#appAreaBodies > .workspace-db[data-display="full"] .workspace-db-split[data-split] .workspace-db-heading { display: none; }
 #appAreaBodies > .workspace-db[data-display="full"] .workspace-db-main {
   display: flex;
   flex-direction: column;

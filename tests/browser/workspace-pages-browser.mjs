@@ -46,7 +46,7 @@ try {
   data.close();
 
   const api = makeWorkspaceDataHttp(dataDir, { authorize: () => true, log: message => console.error(message) });
-  server = await createServer({ configFile: false, plugins: [react(), {
+  server = await createServer({ configFile: false, cacheDir: path.join(dataDir, 'vite-cache'), plugins: [react(), {
     name: 'test-workspace-data',
     configureServer(vite) {
       vite.middlewares.use((req, res, next) => {
@@ -55,7 +55,7 @@ try {
       });
     },
   }], optimizeDeps: { entries: ['tests/browser/fixtures/workspace-pages.html'] },
-  server: { host: '127.0.0.1' }, clearScreen: false });
+  server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }, clearScreen: false });
   await server.listen();
   const { port } = server.httpServer.address();
   const url = `http://127.0.0.1:${port}/tests/browser/fixtures/workspace-pages.html?page=${root.id}`;

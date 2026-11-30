@@ -111,6 +111,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const [selected, setSelected] = useState<TextSelection>();
   const [comment, setComment] = useState<CommentTarget>();
   const [panel, showPanel] = useState(false);
+  const [commentExcerpts, setCommentExcerpts] = useState<ReadonlyMap<string, string>>(new Map());
   const [operations, setOperations] = useState<{ anchor: HTMLElement; blockId: string }>();
   const [links, setLinks] = useState<{ anchor: HTMLElement | DOMRect; before?: string; replace?: string }>();
   const [focusBlock, setFocusBlock] = useState('');
@@ -131,6 +132,16 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (!routeBlock) return;
     blockNodes.current.get(routeBlock)?.scrollIntoView({ block: 'center' });
   }, [routeBlock]);
+  useEffect(() => {
+    if (!panel || !editor.current) return;
+    const excerpts = new Map<string, string>();
+    for (const marker of elements(editor.current, element => Boolean(element.dataset.wpComment))) {
+      const threadId = marker.dataset.wpComment;
+      const excerpt = marker.textContent?.trim();
+      if (threadId && excerpt && !excerpts.has(threadId)) excerpts.set(threadId, excerpt);
+    }
+    setCommentExcerpts(excerpts);
+  }, [panel, comments, doc.blocks]);
   useEffect(() => {
     const field = editor.current;
     if (!field || menu || comment) return;
@@ -509,7 +520,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         {sendingAttachment && <p role="status">{t('workspacePages.editor.savingFile')}</p>}
       </article>
     </div>
-    {panel && <CommentsPanel comments={comments} close={() => {
+    {panel && <CommentsPanel comments={comments} excerpts={commentExcerpts} close={() => {
       showPanel(false);
       requestAnimationFrame(() => commentsButton.current?.focus({ preventScroll: true }));
     }}
