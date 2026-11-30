@@ -264,6 +264,48 @@ function transferTests(t, s, copy, fixture) {
   return attachmentId;
 }
 
+function databaseViewEditingTests(t, s, root) {
+  const column = uuid(), link = uuid(), table = uuid(), secondView = uuid();
+  const target = s.createDatabase({ title: '関係先', properties: [{ id: column, name: '額', kind: 'number' }] }).database;
+  const related = s.createRow({ databaseId: target.id, title: '参照する行', cells: { [column]: 5 } });
+  const { database, blockId } = s.createDatabase({ title: '列幅と行順', parentId: root.id, inline: true,
+    properties: [{ id: link, name: '関係', kind: 'relation', databaseId: target.id, multiple: true }],
+    views: [
+      { id: table, name: '表', kind: 'table', settings: { columnWidths: { title: 171 }, titleName: '案件名' } },
+      { id: secondView, name: 'リスト', kind: 'list', settings: { filters: [{ propertyId: 'title', op: 'contains', value: '先頭' }] } },
+    ] });
+  assert.ok(s.listDatabases().some(database => database.title === '列幅と行順'));
+  const a = s.createRow({ databaseId: database.id, title: '先頭', cells: { [link]: [related.id] } });
+  const c = s.createRow({ databaseId: database.id, title: '末尾' });
+  const request = { databaseId: database.id, title: '途中', beforeRowId: c.id, requestId: uuid() };
+  const b = s.createRow(request);
+  assert.equal(s.createRow(request).id, b.id);
+  assert.deepEqual(values(s, database).map(row => row.id), [a.id, b.id, c.id]);
+  assert.throws(() => s.createRow({ ...request, requestId: uuid(), beforeRowId: related.id }), code('INVALID'));
+  s.updateRow({ id: c.id, ifVersion: c.version, beforeRowId: b.id });
+  assert.deepEqual(values(s, database).map(row => row.id), [a.id, c.id, b.id]);
+  s.updateRow({ id: a.id, ifVersion: a.version, beforeRowId: b.id });
+  assert.deepEqual(values(s, database).map(row => row.id), [c.id, a.id, b.id]);
+  assert.equal(s.getRow({ id: a.id, includeValues: true }).relatedTitles[related.id], '参照する行');
+  assert.equal(s.resolveView({ pageId: root.id, blockId }).relatedTitles[related.id], '参照する行');
+  assert.equal(s.resolveView({ pageId: root.id, blockId, viewId: secondView }).rows.length, 1);
+  assert.throws(() => s.resolveView({ pageId: root.id, blockId, viewId: target.views[0].id }), code('NOT_FOUND'));
+  assert.equal(s.getDatabase({ id: database.id }).views[0].settings.columnWidths.title, 171);
+  const badView = { ...database.views[0], settings: { columnWidths: { title: 47 } } };
+  assert.throws(() => s.saveDatabase({ id: database.id, properties: database.properties,
+    ifRevision: database.revision, views: [badView, database.views[1]] }), code('INVALID'));
+  t.ok('列幅と見出し名を保存し、行の前への挿入・移動を同じデータベースに限定し、関係先の表示名を返す', true);
+
+  const { markdown } = s.exportMarkdown({ databaseId: database.id, viewId: table });
+  assert.match(markdown, /案件名.*関係/);
+  assert.match(markdown, /先頭.*参照する行/);
+  assert.doesNotMatch(s.exportCsv({ databaseId: database.id, viewId: secondView }).csv, /途中/);
+  assert.match(s.exportCsv({ databaseId: database.id, viewId: secondView, allRows: true }).csv, /途中/);
+  assert.deepEqual(s.previewCsv({ databaseId: database.id, csv: '案件名,未対応\n案件,値\n', headersOnly: true }),
+    { headers: ['案件名', '未対応'] });
+  t.ok('Markdown と CSV はビューの列名と範囲で書き出し、CSV プレビューに未対応の見出しも返す', true);
+}
+
 async function syncTests(t, s) {
   const { id, generation } = s.createPage({ title: 'Collaborative' });
   // The existing Plus editor writes a ProseMirror XML fragment with formatted XmlText.
@@ -396,6 +438,7 @@ export default async function (t) {
     const page = pageTests(t, s);
     const fixture = databaseTests(t, s, page);
     const attachmentId = transferTests(t, s, copy, fixture);
+    databaseViewEditingTests(t, s, page);
     await syncTests(t, s);
     s.close();
     s = openWorkspaceData(dir);

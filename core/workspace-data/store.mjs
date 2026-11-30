@@ -61,6 +61,20 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     requireValue(row, 'Row does not exist', 'NOT_FOUND');
     return row;
   }
+  function relationTitles(definition, visibleRows, groups = [], groupBy) {
+    const titles = new Map();
+    function include(value) {
+      for (const id of value ?? []) {
+        if (!titles.has(id)) titles.set(id, needRow(id).title);
+      }
+    }
+    for (const property of definition.properties) {
+      if (property.kind !== 'relation') continue;
+      for (const row of visibleRows) include(row.values[property.id]?.value);
+      if (property.id === groupBy) for (const group of groups) include(group.value);
+    }
+    return Object.fromEntries(titles);
+  }
   function children(parentId, { showInternal = true } = {}) {
     return query('SELECT ' + pageFields + ' FROM workspace_pages WHERE parent_id IS ?'
       + (showInternal ? '' : " AND inline = 0 AND kind <> 'row'") + ' ORDER BY position, id').all(parentId).map(publicPage);
@@ -184,6 +198,13 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     return query('SELECT ' + pageFields + ', ' + rowFields + ' FROM workspace_rows r JOIN workspace_pages p USING(id)'
       + ' WHERE r.database_id = ? ORDER BY position, id').all(databaseId).map(unpackRow);
   }
+  function rowPosition(databaseId, beforeRowId, movingId) {
+    const before = needRow(beforeRowId);
+    requireValue(before.databaseId === databaseId && before.id !== movingId, 'Invalid insertion point');
+    if (!movingId) return before.position;
+    const moving = needRow(movingId);
+    return before.position - Number(moving.position < before.position);
+  }
   function deletePage(id) {
     const origin = page(id);
     const queue = [origin];
@@ -282,7 +303,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     for (const [row, cells] of changes) writeRow(row, cells, { bump: encode(cells) !== encode(row.cells) });
     return needDatabase(id);
   }
-  function viewData(id, viewId, { offset = 0, limit = Infinity } = {}, includedRows, includedDatabases) {
+  function viewData(id, viewId, { offset = 0, limit = Infinity, allRows = false } = {}, includedRows, includedDatabases) {
     requireValue(isIndex(offset) && (limit === Infinity || (isIndex(limit) && limit > 0)), 'Invalid view pagination');
     const definition = needDatabase(id);
     const view = definition.views.find(v => v.id === viewId);
@@ -291,12 +312,16 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       canReadRow: row => !includedRows || includedRows.has(row.id),
       canReadDatabase: target => !includedDatabases || includedDatabases.has(target) });
     const candidates = includedRows ? rows(id).filter(row => includedRows.has(row.id)) : rows(id);
-    return { database: definition, view, ...projectView(definition, candidates, view, read, { offset, limit }) };
+    const projection = allRows ? { ...view, settings: { ...view.settings, filters: [], sorts: [] } } : view;
+    const projected = projectView(definition, candidates, projection, read, { offset, limit });
+    return { database: definition, view, ...projected,
+      relatedTitles: relationTitles(definition, projected.rows, projected.groups, view.settings.groupBy) };
   }
-  function createRow({ databaseId, id, title, position, cells = {} }) {
+  function createRow({ databaseId, id, title, beforeRowId, position, cells = {} }) {
     const definition = needDatabase(databaseId);
     checkCapacity({ operation: 'createRow', databaseId });
-    const entry = createPage({ id, title, position, parentId: databaseId }, 'row');
+    const at = beforeRowId === undefined ? position : rowPosition(databaseId, beforeRowId);
+    const entry = createPage({ id, title, position: at, parentId: databaseId }, 'row');
     query('INSERT INTO workspace_rows (id, database_id, cells) VALUES (?, ?, ?)').run(entry.id, databaseId, '{}');
     const row = needRow(entry.id);
     writeRow(row, validateCells(definition, cells, getRow), { bump: false });
@@ -455,6 +480,9 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       });
     },
     getDatabase({ id }) { return needDatabase(id); },
+    listDatabases() {
+      return query('SELECT p.id, p.title FROM workspace_databases d JOIN workspace_pages p USING(id) ORDER BY p.title, p.id').all();
+    },
     saveDatabase({ id, properties, views, ifRevision }) {
       return transaction(db, () => saveDefinition(id, properties, views, ifRevision));
     },
@@ -468,20 +496,27 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       }, formulaLimits);
     },
     getView({ databaseId, viewId, ...options }) { return viewData(databaseId, viewId, options); },
-    resolveView({ pageId, blockId, ...options }) {
+    resolveView({ pageId, blockId, viewId, ...options }) {
       return withDocument(pageId, doc => {
         const block = blocksOf(doc).find(block => block.attrs.blockId === blockId && block.type === 'databaseView');
         if (!block) return null;
         const definition = database(block.attrs.databaseId);
         if (!definition?.views.some(view => view.id === block.attrs.viewId)) return null;
-        return viewData(definition.id, block.attrs.viewId, options);
+        return viewData(definition.id, viewId ?? block.attrs.viewId, options);
       });
     },
     createRow({ requestId, ...input }) { return once(requestId, 'createRow', input, () => createRow(input)); },
-    getRow({ id }) { return needRow(id); },
+    getRow({ id, includeValues = false }) {
+      const row = needRow(id);
+      if (!includeValues) return row;
+      const definition = needDatabase(row.databaseId);
+      const read = rowCalculator({ getRow, getDatabase: database, now: timestamp(), limits: formulaLimits });
+      const values = Object.fromEntries(definition.properties.map(property => [property.id, read(definition, row, property.id)]));
+      return { ...row, values, relatedTitles: relationTitles(definition, [{ values }]) };
+    },
     updateRow({ requestId, ...input }) {
       return once(requestId, 'updateRow', input, () => {
-        const { id, title, cells = {}, position, ifVersion } = input;
+        const { id, title, cells = {}, beforeRowId, position, ifVersion } = input;
         const row = needRow(id);
         conflict(row.version === ifVersion, 'Row changed');
         requireValue(isObject(cells), 'Invalid row patch');
@@ -490,7 +525,8 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
           requireValue(isText(title), 'Invalid row title');
           query('UPDATE workspace_pages SET title = ?, revision = revision + 1 WHERE id = ?').run(title, id);
         }
-        if (position !== undefined) place(id, row.databaseId, position);
+        const at = beforeRowId === undefined ? position : rowPosition(row.databaseId, beforeRowId, id);
+        if (at !== undefined) place(id, row.databaseId, at);
         writeRow(row, next);
         return needRow(id);
       });

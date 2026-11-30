@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workspace database browser test</title>
+<link rel="stylesheet" href="/web/tokens.css">
+<style>
+  body { margin: 0; background: var(--surface-paper); color: var(--ink); font: var(--fs-body)/var(--lh) var(--font); }
+  .fixture-nav { position: fixed; inset: 0 auto 0 0; box-sizing: border-box; width: 292px; padding: 18px 22px 0 72px; background: var(--surface-0); }
+  .fixture-nav a { color: var(--ink); display: block; margin-block: var(--sp-2); }
+  .fixture-main { margin-inline-start: 292px; padding: 0 var(--sp-5) var(--sp-5); min-width: 0; }
+  .fixture-path { height: 48px; display: flex; align-items: center; color: var(--ink-weak); font-size: var(--fs-ui); }
+  .fixture-intro { box-sizing: border-box; min-height: 140px; padding-block-start: var(--sp-5); }
+  .fixture-intro h1 { margin: var(--sp-1) 0 var(--sp-2); color: var(--ink-strong); font-size: var(--fs-xl); }
+  .fixture-intro small { color: var(--ink-weak); }
+  .fixture-intro p { margin: 0; }
+  @media (max-width:700px) {
+    .fixture-nav { display: none; }
+    .fixture-main { margin-inline-start: 0; padding: 0 var(--sp-4) var(--sp-4); }
+    .fixture-path { height: 56px; }
+    .fixture-intro { min-height: 140px; }
+  }
+</style>
+<div id="app"></div>
+<script type="module" src="./workspace-database.tsx"></script>
+</html>
