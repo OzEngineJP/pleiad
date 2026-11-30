@@ -16,7 +16,10 @@ const deferred = () => {
 
 export default async function(t) {
   const events = {}, entry = { focus() { focused = entry; } }, surface = {};
-  const popupDocument = { addEventListener(type, fn) { events[type] = fn; } };
+  const popupDocument = {
+    addEventListener(type, fn) { events[type] = fn; },
+    removeEventListener(type, fn) { if (events[type] === fn) delete events[type]; },
+  };
   let opened = true, focused, max = false, editing = false;
   dismissPopup({ doc: popupDocument,
     isOpen: () => opened, surfaces: () => [surface], opener: entry,
@@ -44,8 +47,10 @@ export default async function(t) {
     createElement: tag => { const node = new N(tag); node.focus = () => { document.activeElement = node; }; return node; },
     createElementNS: (_ns, tag) => new N(tag),
     addEventListener: (type, fn) => { documentEvents[type] = fn; },
+    removeEventListener: (type, fn) => { if (documentEvents[type] === fn) delete documentEvents[type]; },
   };
-  globalThis.window = { innerHeight: 900, addEventListener: (type, fn) => { if (type === 'pagehide') pagehide.push(fn); } };
+  globalThis.window = { innerHeight: 900, addEventListener: (type, fn) => { if (type === 'pagehide') pagehide.push(fn); },
+    removeEventListener: (type, fn) => { if (type === 'pagehide' && pagehide.includes(fn)) pagehide.splice(pagehide.indexOf(fn), 1); } };
   const initial = { current: deferred(), other: deferred() };
   const replies = new Map(Object.entries(initial).map(([id, task]) => [id, () => task.promise]));
   const source = createUsageSource((_command, args) => replies.get(args.backend ?? args.args.backend)());
@@ -305,7 +310,7 @@ export default async function(t) {
     assert.equal(usagePopBounds({ left: 400, top: 300 }, { left: 292, right: 806, top: 0 }, { ...view, top: 100, bottom: 450 }).maxHeight, 186);
     t.ok('会話列・上端の帯・表示ビューポートの内側に幅と高さを収める', true);
   } finally {
-    for (const stop of pagehide) stop();
+    for (const stop of [...pagehide]) stop();
     globalThis.document = globals.document;
     globalThis.window = globals.window;
   }
