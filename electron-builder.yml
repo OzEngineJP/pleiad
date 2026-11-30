@@ -28,6 +28,13 @@ files:
   - bin/**
   - web/**
   - "!web/ui/**"
+  # web/client.mjs が ./ui/… で直接読む .mjs は配る（core/published-web.mjs の SERVED_UI_MODULES と同じ。tests/unit/published-web.mjs が突き合わせる）
+  - web/ui/side-tools/conversation-context.mjs
+  - web/ui/data/connector-login.mjs
+  - web/ui/side-tools/browser-windows.mjs
+  - web/ui/side-tools/conversation-panels.mjs
+  - web/ui/data/frame-presentation.mjs
+  - web/ui/data/client-settings.mjs
   - "!web/generated/.vite/**"
   - skills/visualize/**
   - package.json

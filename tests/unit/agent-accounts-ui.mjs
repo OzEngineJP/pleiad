@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { createMainControls } from '../../web/composer/main-controls.mjs';
 import { createSessionSettings } from '../../web/ui/data/session-settings.mjs';
 import { createClientRuntime } from '../../web/client-runtime.mjs';
+import { endpointOf } from '../../web/agent-connections.mjs';
 
 export const name = 'agent-accounts-ui';
 export const title = 'Account UI keeps login attempts, views and cache generations separate across delayed responses';
@@ -228,7 +229,7 @@ export default async function test(t) {
       const effortsView = createEffortsView({ loader: effortsLoader });
       const sessionStore = createSessionStore({ cmd: effortCmd });
       const runtime = createClientRuntime({ isConnected: () => true });
-      const ports = { ...state, runtime, sessionStore, draftView: () => ({}), endpointOf: () => "",
+      const ports = { ...state, runtime, sessionStore, draftView: () => ({}), endpointOf,
         vocabKey, vocabReady, defaultModelOf, effortsLoader, effortsView, noEfforts: () => ({ '': {} }),
         justCreated: () => false, activeBackendId: () => 'codex', turnSettings: createSessionSettings({}),
         capsOf: () => ({ accounts: 'agent', compatEndpoints: false }),

@@ -976,6 +976,8 @@ const SUITES = [
   './unit/server-claude-connectors-list.mjs',
   // Claude Agent SDK を配布物に入れず npm から取る（ADR 0208）: 固定の版と package-lock・配布の設定から外す行／integrity・外へ出るパス・途中で止まった展開・オフライン・版の切り替え・peer 依存の解決・同意
   './unit/claude-sdk-pin.mjs',
+  // 画面として配る web/ の範囲（client.mjs が直接読む web/ui の .mjs を、ホスト・vite・配布物が揃って配る）
+  './unit/published-web.mjs',
   './unit/claude-sdk.mjs',
   // 前の版から Claude を使っていた人は、取得への同意を済ませたものとみなして取る（ADR 0208）
   './unit/claude-sdk-legacy.mjs',

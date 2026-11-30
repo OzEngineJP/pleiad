@@ -60,6 +60,7 @@ import { writeAtomic } from './atomic-file.mjs';
 import os from "node:os";
 import { readLocalFile } from "./local-files.mjs";
 import { createStaticBundle } from './static-bundle.mjs';
+import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
   browserCommandTarget, browserHttpResource } from './remote/browser-workspace.mjs';
@@ -2767,7 +2768,6 @@ const MIME = {
 };
 
 /** 配る index.html に版を書き込む。web/client.mjs が ready の版と比べ、違えば 1 回だけ読み直す（docs/zero-downtime-update/design.md §8） */
-const publishedWebFile = rel => !/^(ui|generated\/\.vite)(\/|$)/.test(rel);
 async function stampBuild(body) {
   const styles = await fs.readFile(path.join(WEB, 'generated', 'styles.links'), 'utf8');
   return Buffer.from(String(body)

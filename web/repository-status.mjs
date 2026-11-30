@@ -1,3 +1,5 @@
+import { browserEmbedded } from './remote/browser-view.mjs';
+
 import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
 import { t } from './i18n.mjs';
 import { busyPlan, shortPath } from './worktree-ui.mjs';
@@ -95,5 +97,43 @@ export function createRepositoryStatus({ sessionStore, selection, embedded, gitC
       if (!note?.path || !insideDir(actual, note.path)) return 'back';
       return reserved && !insideDir(reserved, note.path) ? 'backing' : 'here';
     },
+  };
+}
+
+export function createConversationRepository(dependencies) {
+  const {
+    sessionStore, state, paintMoreEntry, paintSettingsNotice,
+    paintWorktreeLines
+  } = dependencies;
+
+  const repository = createRepositoryStatus({
+    sessionStore, embedded: browserEmbedded,
+    selection() {
+      const sessionId = state.current;
+      const session = state.sessions.find(row => row.id === sessionId);
+      return {
+        sessionId, session, cwd: state.cwd, mode: state.mode,
+        backend: state.shownBackend ?? session?.backend ?? state.backendId ?? null,
+        running: Boolean(sessionId && state.runningIds.has(sessionId)),
+      };
+    },
+    gitChanged({ reset } = {}) {
+      if (reset) dependencies.panels.resetGit();
+      paintMoreEntry();
+      dependencies.controls.paint();
+    },
+    worktreeChanged() {
+      dependencies.controls.paint();
+      paintSettingsNotice();
+      paintWorktreeLines();
+    },
+  });
+  const { refreshGit, refreshWorktree, worktreeTurnsChanged, worktreeLineMode,
+    worktreeBusyPlan, worktreeCheckState, worktreeNextText } = repository;
+
+  return {
+    repository, refreshGit, refreshWorktree, worktreeTurnsChanged, worktreeLineMode, worktreeBusyPlan,
+    worktreeCheckState,
+    worktreeNextText
   };
 }

@@ -3,6 +3,7 @@ import { cp, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { copiedToStandalone } from './core/published-web.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
@@ -52,7 +53,7 @@ export default defineConfig(({ mode }) => {
         if (distribution === source) return;
         for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
           const file = path.join(entry.parentPath, entry.name);
-          if (entry.isFile() && !/^(ui|generated)[\\/]/.test(path.relative(source, file))) this.addWatchFile(file);
+          if (entry.isFile() && copiedToStandalone(path.relative(source, file))) this.addWatchFile(file);
         }
       },
       async writeBundle() {
@@ -78,7 +79,7 @@ export default defineConfig(({ mode }) => {
         if (distribution !== source) {
           await cp(source, distribution, {
             recursive: true,
-            filter: file => !/^(ui|generated)([\\/]|$)/.test(path.relative(source, file)),
+            filter: file => copiedToStandalone(path.relative(source, file)),
           });
           // The desktop server supplies these package files at runtime. A
           // standalone distribution must carry them at the same relative URLs.
