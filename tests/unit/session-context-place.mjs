@@ -50,7 +50,7 @@ export default async function (t) {
 
     // ---------------- 右パネルの 1 行
     const opened = [];
-    let body, changes, open = false, scopesCalls = 0, failScopes = false, activeId = 'session';
+    let body, changes, placeView, open = false, scopesCalls = 0, failScopes = false, activeId = 'session';
     const diffSessions = [];
     const pendingDiffs = [];
     let places = [scope(SITE, 2)];
@@ -76,18 +76,18 @@ export default async function (t) {
       return { update: next => { changes = next; }, dispose: () => { changes = null; } };
     },
     mountAmount: () => ({ update() {}, dispose() {} }),
+    mountPlace: (_host, props) => {
+      placeView = props;
+      return { update: next => { placeView = next; }, dispose: () => { placeView = null; } };
+    },
     info: () => ({ changed: { differs: true, files: [] }, report: { status: 'native', cwd: SITE, entries: [] }, owners: { instruction: 'native', skill: 'native', mcp: 'native' } }),
     refreshInfo() {}, openSettings: (place) => opened.push(place ?? null) });
 
     panel.open();
     await settle();
-    const row = () => nodes(body).find(n => has(n, 'scx-place'));
-    const status = () => nodes(row()).find(n => has(n, 's'));
-    const go = () => nodes(row()).find(n => n.tagName === 'BUTTON' && has(n, 'tbtn'));
-    t.ok('1 行に作業場所のパス（code）と一言（.s）', nodes(row()).find(n => n.tagName === 'CODE')?.textContent === SITE
-      && status()?.textContent === 'このフォルダーで 2 件変更' && has(status(), 'chg'), status()?.textContent);
-    t.ok('「この場所の設定を開く」のボタンがある', go()?.textContent === 'この場所の設定を開く');
-    go().onclick();
+    t.ok('1 行に作業場所のパスと一言を渡す', nodes(body).some(n => has(n, 'scx-place')) && placeView.cwd === SITE
+      && placeView.summary?.text === 'このフォルダーで 2 件変更' && placeView.summary.changed, placeView.summary?.text);
+    placeView.openSettings(placeView.cwd);
     t.ok('ボタンは作業場所を openSettings に渡す', opened.length === 1 && opened[0] === SITE, opened);
     t.ok('「この場所だけ変える」と末尾の「プラグインの設定を開く →」は無い',
       !nodes(body).some(n => n.dataset?.act === 'placeStart' || has(n, 'scx-foot'))
@@ -98,19 +98,18 @@ export default async function (t) {
     panel.open();
     await settle();
     t.ok('開き直すと contextScopes を読み直し、上のフォルダーに従う一言になる（青くしない）',
-      scopesCalls === 2 && status()?.textContent === 'dev の設定どおり' && !has(status(), 'chg'), status()?.textContent);
+      scopesCalls === 2 && placeView.summary?.text === 'dev の設定どおり' && !placeView.summary.changed, placeView.summary?.text);
 
     // 読めないときは理由と再試行。ボタンは押せる
     failScopes = true;
     panel.open();
     await settle();
-    const retry = nodes(row()).find(n => n.tagName === 'BUTTON' && n.textContent === '再試行');
     t.ok('読めなければ「設定を読み取れませんでした」と再試行を出し、開くボタンは残す',
-      row().textContent.includes('設定を読み取れませんでした') && retry && go()?.textContent === 'この場所の設定を開く');
+      placeView.status?.text === '設定を読み取れませんでした' && placeView.status.retry && placeView.openSettings);
     failScopes = false;
-    retry.onclick();
+    placeView.status.retry();
     await settle();
-    t.ok('再試行で読み直すと一言に戻る', scopesCalls === 4 && status()?.textContent === 'dev の設定どおり' && !row().textContent.includes('再試行'));
+    t.ok('再試行で読み直すと一言に戻る', scopesCalls === 4 && placeView.summary?.text === 'dev の設定どおり' && !placeView.status);
 
     const previousDiff = changes.onToggle();
     activeId = 'other'; panel.refresh();

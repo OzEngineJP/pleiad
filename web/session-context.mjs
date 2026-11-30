@@ -97,7 +97,7 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null }) {
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -111,6 +111,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
   let refreshLoadingVisible = false;
   let changesContent = null;
   let amountContent = null;
+  let placeContent = null;
   const removedPending = new Map();
   let chip = null;
   // 作業場所の設定（contextSettings。Skills の定義の選択に使う）と、保存したフォルダーの一覧（contextScopes。面の一言に使う）。placeBusy は保存の途中か
@@ -175,6 +176,10 @@ export function setupSessionContext({ operations, preview, session, info, refres
     amountContent?.view.dispose();
     amountContent = null;
   }
+  function disposePlace() {
+    placeContent?.view.dispose();
+    placeContent = null;
+  }
   function render() {
     // 別の会話へ移った。前の会話の差分・ログインの途中経過は持ち越さない
     if (session()?.id !== shownFor) {
@@ -186,7 +191,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     const data = info();
     if (!data?.report || !data.changed?.differs) disposeChanges();
-    if (!data?.report) disposeAmount();
+    if (!data?.report) { disposeAmount(); disposePlace(); }
     const box = el('div', 'scx');
     if (data?.pending || data?.error) box.append(stateLine(t(data.pending
       ? (data.report ? 'sessionContext.state.refreshing' : 'sessionContext.state.loading') : 'sessionContext.state.error'),
@@ -365,23 +370,21 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
   /** 「<場所>  <一言>  [この場所の設定を開く]」。押すと設定 › プラグインを、範囲をこのフォルダーにして開く */
   function placeFace(data) {
-    const face = el('section', 'scx-place');
-    face.setAttribute('aria-label', t('sessionContext.place.aria'));
     const cwd = cwdOf(data) ?? '';
-    const text = el('div', 't');
-    text.append(el('code', null, cwd));
     const known = Boolean(place.view && place.scopes);
-    if (known) {
-      const st = placeLine(cwd, place.scopes);
-      text.append(el('span', 's' + (st.changed ? ' chg' : ''), st.text));
+    const status = place.loading || place.error || !known ? {
+      text: t(place.error ? 'sessionContext.state.settingsError'
+        : place.loading ? (known ? 'sessionContext.state.settingsRefreshing' : 'sessionContext.state.settingsLoading') : 'sessionContext.state.settingsUnknown'),
+      pending: place.loading, error: place.error, retry: place.error ? () => { place.stale = true; refresh(); } : null,
+    } : null;
+    const props = { cwd, summary: known ? placeLine(cwd, place.scopes) : null, status, openSettings, translate: t };
+    if (placeContent) placeContent.view.update(props);
+    else {
+      const host = el('section', 'scx-place');
+      host.setAttribute('aria-label', t('sessionContext.place.aria'));
+      placeContent = { host, view: mountPlace(host, props) };
     }
-    if (place.loading || place.error || !known) text.append(stateLine(t(place.error ? 'sessionContext.state.settingsError'
-      : place.loading ? (known ? 'sessionContext.state.settingsRefreshing' : 'sessionContext.state.settingsLoading') : 'sessionContext.state.settingsUnknown'),
-      { pending: place.loading, error: place.error, retry: place.error ? () => { place.stale = true; refresh(); } : null }));
-    const go = button(t('sessionContext.place.open'), 'tbtn', () => openSettings(cwd || null));
-    go.dataset.act = 'placeOpen';
-    face.append(text, go);
-    return face;
+    return placeContent.host;
   }
   /** この場所の設定を 1 つ変えて保存する。focus は描き直した後に戻す先 */
   async function placeWork(fn, focus) {
@@ -910,7 +913,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     for (const part of backendCache.values()) if (!part.pending) part.stale = true;
     for (const cache of [nativeCache, findingsCache]) for (const part of cache.values()) if (!part.pending) part.stale = true;
     preview.openPanel({ key: KEY, title, subtitle: data.report ? subtitle(data) : '', body: render(), label: title, element: chip,
-      onClose: () => { disposeChanges(); disposeAmount(); chip?.setAttribute('aria-expanded', 'false'); } });
+      onClose: () => { disposeChanges(); disposeAmount(); disposePlace(); chip?.setAttribute('aria-expanded', 'false'); } });
   }
   /** 記録が変わったとき（ターンの開始・読み込み直し・外す）。開いていれば描き直す */
   function refresh() {

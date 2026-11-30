@@ -16,6 +16,7 @@ import { WorktreeList } from '../../web/ui/side-tools/WorktreeList';
 import { BrowserControlBadge } from '../../web/ui/side-tools/BrowserControlBadge';
 import { ChromeSurface } from '../../web/ui/side-tools/ChromeSurface';
 import { ContextAmount } from '../../web/ui/side-tools/ContextAmount';
+import { ContextPlace } from '../../web/ui/side-tools/ContextPlace';
 import { instructionAmount } from '../../web/instruction-amount.mjs';
 import { createFileTreePresentation } from '../../web/ui/entry';
 
@@ -100,6 +101,19 @@ test('the context budget measures the user instructions and the details show the
   expect(container.querySelector('.scx-over')).toBeNull();
   expect(screen.getByText('sessionContext.amount.part.browser')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'sessionContext.state.retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+test('the context opens the settings for the visible conversation folder even after a failed refresh', () => {
+  const openSettings = vi.fn(), retry = vi.fn();
+  const cwd = '/workspace/folder';
+  const { container } = render(<ContextPlace cwd={cwd} summary={{ text: 'Two changes', changed: true }}
+    status={{ text: 'Could not read settings', error: true, retry }} openSettings={openSettings} translate={key => key} />);
+  expect(container.querySelector('code')?.textContent).toBe(cwd);
+  expect(container.querySelector('.s.chg')?.textContent).toBe('Two changes');
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.place.open' }));
+  fireEvent.click(screen.getByRole('button', { name: 'sessionContext.state.retry' }));
+  expect(openSettings).toHaveBeenCalledWith(cwd);
   expect(retry).toHaveBeenCalledOnce();
 });
 
