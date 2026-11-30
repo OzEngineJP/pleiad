@@ -3323,7 +3323,8 @@ function sessionRow(b, s, extra = {}, compactionAt = null) {
     place: (extra.delegation || HIDDEN_BOT_KINDS.has(extra.bot?.kind) || typeof extra.cwd !== 'string' || !extra.cwd.trim()) ? null : extra.cwd.trim(),
     // Pleiad で保存したターンは次のネイティブ照合を待たずに並び順へ反映する。
     lastModified: nativeModified === null || (savedModified !== null && savedModified > nativeModified) ? savedModified : nativeModified,
-    createdAt: s?.createdAt ?? extra.createdAt ?? null,
+    // A conversation already listed from saved metadata keeps its creation time when first seen in native history.
+    createdAt: extra.createdAt ?? s?.createdAt ?? null,
   };
 }
 
