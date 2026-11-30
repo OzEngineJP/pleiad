@@ -377,7 +377,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   let skeletal = false;
   function render() {
     if (skeletal) return;
-    if (!(frame ? frame.active : isVisible())) { dirty = true; return; }
+    if (!isVisible() || frame?.active === false) { dirty = true; return; }
     if (root.dataset.loading) { delete root.dataset.loading; root.removeAttribute("aria-busy"); }
     const q = $("q").value.trim();
     syncSearchBar(q);
