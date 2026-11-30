@@ -37,9 +37,12 @@ try {
   ws.close();
   browser = await chromium.launch({ executablePath: chromiumPath() });
 
-  async function withPage(width, options, fn) {
+  async function withPage(width, { desktop = false, ...options }, fn) {
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, locale: 'ja-JP', ...options });
     const page = await context.newPage();
+    if (desktop) await page.addInitScript(() => {
+      window.plyDesktop = { platform: 'win32', setTitleBar: colors => { window.titleBarColors = colors; } };
+    });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -63,6 +66,7 @@ try {
   if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
 
   await withPage(1280, {}, async page => {
+    assert.equal(await page.locator('.titlebar').isVisible(), false);
     assert.equal(await page.getByRole('tablist', { name: '画面の切り替え' }).count(), 1);
     assert.equal(await selected(page), 'chats');
     assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0.24s');
@@ -145,6 +149,18 @@ try {
     await page.locator('#railRoutines').click();
     await page.waitForFunction(() => localStorage.getItem('agent-host-side-routines-open') === '1');
     console.log('OK 1280: navigation, history, registered Pages, settings, notifications, search, routines');
+  });
+
+  await withPage(1280, { desktop: true }, async page => {
+    await page.waitForFunction(() => document.documentElement.classList.contains('desktop') && window.titleBarColors);
+    const titlebar = await page.locator('.titlebar').boundingBox();
+    const main = await page.locator('body > main').boundingBox();
+    assert.equal(titlebar.height, 40);
+    assert.equal(main.y, titlebar.y + titlebar.height);
+    await page.locator('#settings').click();
+    await page.locator('#setupPanel').waitFor();
+    assert.equal((await page.locator('body > main').boundingBox()).y, main.y);
+    console.log('OK 1280 desktop shell: title row, renderer layout, settings');
   });
 
   await withPage(360, { hasTouch: true, isMobile: true, reducedMotion: 'reduce' }, async page => {
