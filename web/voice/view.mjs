@@ -13,6 +13,11 @@ const svg = (inner, cls = 'i', box = 24) => {
   return s;
 };
 const WARN = '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.01"/>';
+export const MIC_OFF_PATHS = [
+  'M3 3l18 18',
+  'M9 9v2a3 3 0 0 0 5 2.2M15 10V6a3 3 0 0 0-5.6-1.5',
+  'M5 11a7 7 0 0 0 11 5.7M19 11a7 7 0 0 1-.6 2.8M12 18v3',
+];
 
 /** 「聞き取れなかった」の行頭の印（斜線のマイク。送られた発言ではないと分かる） */
 export function micOffMark(label) {
@@ -20,7 +25,7 @@ export function micOffMark(label) {
   mark.title = label;
   mark.setAttribute('role', 'img');
   mark.setAttribute('aria-label', label);
-  mark.append(svg(MIC_OFF, 'i s'));
+  mark.append(svg(MIC_OFF_PATHS.map(d => `<path d="${d}"/>`).join(''), 'i s'));
   return mark;
 }
 

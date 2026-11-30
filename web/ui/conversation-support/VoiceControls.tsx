@@ -2,6 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { Button } from '../components/Button';
 import type { SurfaceRoot } from '../components/MessageOverlays';
 import type { ReactNode } from 'react';
+import { MIC_OFF_PATHS } from '../../voice/view.mjs';
 
 type Slot = {
   header: HTMLElement;
@@ -36,11 +37,7 @@ function Speaker({ muted, waves = 3, className }: { muted?: boolean; waves?: num
 }
 
 function Microphone({ muted }: { muted: boolean }) {
-  return <Icon>{muted ? <>
-    <path d="M3 3l18 18" />
-    <path d="M9 9v2a3 3 0 0 0 5 2.2M15 10V6a3 3 0 0 0-5.6-1.5" />
-    <path d="M5 11a7 7 0 0 0 11 5.7M19 11a7 7 0 0 1-.6 2.8M12 18v3" />
-  </> : <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>}</Icon>;
+  return <Icon>{muted ? MIC_OFF_PATHS.map(d => <path key={d} d={d} />) : <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></>}</Icon>;
 }
 
 export function mountVoiceControls(root: SurfaceRoot, slot: Slot, actions: Actions, labels: Labels) {

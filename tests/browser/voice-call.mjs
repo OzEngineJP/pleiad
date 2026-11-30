@@ -122,6 +122,7 @@ async function newPage({ width = 1280, height = 820, scheme = 'light', reduced =
 try {
   // ---- 準備: fake のログイン・キー・設定（エコー除去を切って、偽のマイクの音を素通しにする）
   await admin.cmd('authLogin', { backend: 'fake' }).catch(() => {});
+  await admin.cmd('completeSetup', { backend: 'fake' });
   await admin.cmd('setVoiceKey', { key: KEY });
   // 受け取りの一言・待ちの実況は、読み上げの間はマイクを閉じる（半二重。エコー除去を切っているため）ので、時刻で話す偽のマイクの場面では切る。専用の場面（下）で入れる
   await admin.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { echoCancellation: false, ackPhrase: false, narration: false } } });
