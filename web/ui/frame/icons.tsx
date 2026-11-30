@@ -49,3 +49,30 @@ export function PagesIcon() {
 export function AccountIcon() {
   return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.5"/><path d="M5.5 19c1.2-3.2 3.6-4.8 6.5-4.8s5.3 1.6 6.5 4.8"/></svg>;
 }
+
+const settingsPaths = new Map([
+  ['usage', 'M4 17a8 8 0 0 1 16 0H4zm8 0 3-5'],
+  ['organization', 'M15 19v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m16 0v-2a4 4 0 0 0-2.5-3.7M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zm3-3a3 3 0 0 1 0 6'],
+  ['remote', 'M10 13a4 4 0 0 0 5.7 0l4-4a4 4 0 0 0-5.7-5.7l-2 2m2 5.7a4 4 0 0 0-5.7 0l-4 4a4 4 0 0 0 5.7 5.7l2-2'],
+  ['appearance', 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zm-4-9v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4'],
+  ['apiKeys', 'm12 3 7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zm-3 9 2 2 4-4'],
+  ['input', 'M4 7h16M4 12h16M4 17h9'],
+  ['autoCompaction', 'M4 5h16v4H4zm2 4v10h12V9m-8 4h4'],
+  ['computer', 'M3 5h18v12H3zm9 12v4m-4 0h8'],
+  ['voice', 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 9a6 6 0 0 0 12 0m-6 6v3'],
+  ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
+]);
+const settingsIconAliases = new Map([
+  ['billing', 'usage'], ['delegation', 'organization'], ['plus', 'remote'], ['operator', 'apiKeys'],
+]);
+
+export function SettingsIcon({ name }: { name: string }) {
+  if (['profile', 'local-account'].includes(name)) return <AccountIcon />;
+  if (name === 'notify') return <BellIcon />;
+  if (name === 'setup') return <BotIcon />;
+  if (name === 'memory') return <PagesIcon />;
+  if (['context', 'browser'].includes(name)) return <ListIcon />;
+  const key = settingsIconAliases.get(name) ?? name;
+  const path = settingsPaths.get(key);
+  return path ? <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg> : <GearIcon />;
+}

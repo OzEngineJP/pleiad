@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { shortcutAria, shortcutLabel } from '../../keyboard.mjs';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
-import { AccountIcon, BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, GearIcon, ListIcon, MenuIcon, PagesIcon, RoutineIcon, SearchIcon } from './icons';
+import { AccountIcon, BackIcon, BellIcon, BotIcon, BrandIcon, ChatIcon, CloseIcon, GearIcon, ListIcon, MenuIcon, PagesIcon, RoutineIcon, SearchIcon, SettingsIcon } from './icons';
 import { accountSettings, frameSettings, plusSettings, settingsGroups, settingsPages } from '../../frame-settings.mjs';
 import type { AppRoute, FrameArea, FrameSectionProps, FrameState, SettingsEntry } from './types';
 
@@ -136,14 +136,16 @@ function SettingsNavigation({ route, settings, plus, translate: t, onNavigate, l
         return <Button key={id} id={button} aria-controls={panel}
           aria-pressed={route.path[0] === id && ['settings', 'account'].includes(route.area)}
           hidden={hostControlled || plusHidden} className={matches(label) ? undefined : 'setting-mismatch'}
-          onClick={legacy ? undefined : () => onNavigate({ area: accountSettings.has(id) ? 'account' : 'settings', path: [id] })}>{label}</Button>;
+          onClick={legacy ? undefined : () => onNavigate({ area: accountSettings.has(id) ? 'account' : 'settings', path: [id] })}>
+          <SettingsIcon name={id} />{label}
+        </Button>;
       })}
       {settings.filter(entry => entry.group === group && !settingsPages.some(([id]) => id === entry.id)).map(entry =>
         <Button key={entry.id} id={`frame-setting-${entry.id}`} aria-controls="frameSettingBody"
           aria-pressed={route.path[0] === entry.id && ['settings', 'account'].includes(route.area)}
           hidden={!matches(entry.label) || (entry.requiresPlus && !plus.connected)}
           onClick={() => onNavigate({ area: ['profile', 'account', 'organization', 'operator'].includes(group) ? 'account' : 'settings', path: [entry.id] })}>
-          {entry.label}
+          <SettingsIcon name={entry.id} />{entry.label}
         </Button>)}
     </section>)}
   </nav>;
