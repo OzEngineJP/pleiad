@@ -15,7 +15,7 @@ import { configureIsolatedOrigin } from './visualize-frame.mjs';
 import { setupLinkMenu } from './link-menu.mjs';
 import { download, notify, copyPathText } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket, installHostDownloads } from './remote/browser-view.mjs';
-import { paintUserBody, userTools, attachmentImageSrc } from './user-message.mjs';
+import { paintUserBody, mountUserBody, userBodyHtml, userTools, attachmentImageSrc } from './user-message.mjs';
 import { watchHostOnlyLinks } from './host-only-links.mjs';
 import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
@@ -116,14 +116,16 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
+import { createConversationTitleSaves } from './ui/data/conversation-title.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
+import { startConversationPresentation } from './ui/data/conversation-presentation.mjs';
 import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
-import { makeBranchRow, layoutBranchSpine, motionDuration, EASING } from "./branch-view.mjs";
+import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
 import { browserHandoffView, settledLine as handoffSettledLine, handoffMark } from "./browser-handoff-card.mjs";
 import { chromeWaitView, chromeSettledLine } from "./chrome-wait-card.mjs";
-import { t, fmt, lang as uiLang, applyDom, languageName, rememberLang, onLanguageChange } from "./i18n.mjs";
+import { t, fmt, lang as uiLang, applyDom, languageName, rememberLang } from "./i18n.mjs";
 import { savedEvent, savedTitle } from "./saved-text.mjs";
 import { buildItems, attachmentMessageIndex, attachmentLine, ATTACHMENT_LINE, normalizeAttachmentPath } from "./timeline.mjs";
 import { commandParts, sysFold, teammateNode, shellFailed, elapsedText as shellElapsed } from "./system-messages.mjs";
@@ -503,6 +505,11 @@ const transport = createTransport({
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
 const uiStore = createUiStore();
+const { historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending } = startConversationPresentation(uiStore, {
+  thread, title: $('conversationTitle'), wait: $('historyWait'),
+  header: document.querySelector('body > main > header.top'), subtitle: $('titleSub'),
+}, { save: commitTitle, suggest: suggestTitle, more: openMainConversationMenu,
+  todo: () => sessionTodo.toggle(), toc: anchor => toc.toggle(anchor), browser: anchor => browserEntry.toggle(anchor) });
 const sessionStore = createSessionStore({ cmd, browserEmbedded });
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
@@ -609,12 +616,13 @@ const mainView = createConversationView({
     syncEdit: () => syncEdit(),
     paintable: (p) => paintable(p),
     updateBranches: (id, messages, opts) => branches.update(id, messages, opts),
-    cmd: (command, args, opts) => cmd(command, args, opts),
+    cmd,
     select: (id, opts) => select(id, opts),
     finalizing: (on) => nav.finalizing(on),
     systemHistoryNode: (m) => systemHistoryNode(m),
     stripActions: (node) => stripActions(node),
     userMsg: (text, opts) => userMsg(text, opts),
+    historyBodies,
     noteEndpointFailure: (card, result, sessionId) => noteEndpointFailure(card, result, sessionId),
     linkDelegateCard: (card, input, result, ctx) => linkDelegateCard(card, input, result, ctx),
     activeBackendId: () => activeBackendId(),
@@ -1652,18 +1660,28 @@ function whoLine(who, at, { backend, account = '', actions = true, model = '' } 
  * 自分の発言。本文は Markdown で描き、この発言に結び付いた添付（presents。human の present）は本文の印の位置に置く
  * （web/user-message.mjs、ADR 0059）。markdown: false は今までの平文（委譲の子の会話を読む面）
  */
-function userMsg(text, { uuid, at, presents = [], markdown = true, scheduledFor, sentBy = null } = {}) {
+function userMsg(text, { uuid, at, presents = [], markdown = true, scheduledFor, sentBy = null, history = false } = {}) {
   const m = el("div", "m user");
   m.dataset.role = "user";
   if (at) m.dataset.at = at;
   m.append(whoLine(t("chat.message.you"), at));
   if (sentBy) markSentBy(m, sentBy);
-  const body = el("div", "body");
-  m.append(body);
   wireActions(m);
-  paintUser(m, text, presents, { markdown });
   setUuid(m, uuid);
-  if (scheduledFor) markSentLate(m, at, scheduledFor);
+  const markLate = () => { if (scheduledFor) markSentLate(m, at, scheduledFor); };
+  if (history) {
+    const content = userBodyHtml(text, presents);
+    m.attached = presents;
+    historyBodies.body(m, text, true, body => {
+      mountUserBody(body, content);
+      paintUserTools(m);
+      markLate();
+    });
+  } else {
+    m.append(el("div", "body"));
+    paintUser(m, text, presents, { markdown });
+    markLate();
+  }
   return m;
 }
 
@@ -3621,6 +3639,7 @@ function onEvent(ev, replay = false) {
     if (ev.phase === 'start' || ev.phase === 'failed') childCompaction.set(ev.sessionId, ev); else childCompaction.delete(ev.sessionId);
     if (ev.sessionId === workComposer?.childId) syncWorkContext();
   }
+  if (ev.type === 'title') titleSaves.receive(ev.sessionId, ev.title);
   if (!isMine(ev)) {
     // 一覧に効くものだけは取り込む（画面には出さない）。セッションに紐づかないもの（statusIcon 等）はここへ来ない
     if (["status", "group", "title", "fork", "mode", "model", "cwd", "backend", "nextSettings"].includes(ev.type)) {
@@ -6748,19 +6767,6 @@ function syncWorkEntry() {
 }
 $('workEntryButton').onclick = () => openWork();
 
-/**
- * 端末の AI から任された会話（delegation.remote。メインで開く例外の子）では、題の下に出所の行を出す。
- * 委譲の子はメインに開かないので、依頼元へ戻る「↖ 依頼元」の口は無い（ADR 0318。子はモーダルで、Esc で根へ戻る）
- */
-function syncRemoteOriginLine() {
-  const remote = state.sessions.find(s => s.id === state.current)?.delegation?.remote ?? null;
-  const origin = $('remoteOriginLine');
-  origin.hidden = !remote;
-  origin.textContent = remote ? [t('session.remoteOrigin.badge', { device: remote.deviceName || '' }),
-    ...(remote.title ? [t('session.remoteOrigin.request', { title: remote.title })] : []),
-    (() => { const label = state.modes?.[state.sessions.find(s => s.id === state.current)?.mode]?.label; return label ? t('session.remoteOrigin.modeIs', { mode: label }) : t('session.remoteOrigin.mode'); })()].join(' · ') : '';
-}
-
 /** 作業の項目の会話のアカウント（項目が持つか、無ければタスクの記録から。ログイン中・持たないものは ''）。モデルの表示名はこのアカウントの一覧で引く */
 function itemAccount(item) {
   return item?.account ?? (item?.taskId && taskById(item.taskId)?.account) ?? '';
@@ -8998,6 +9004,7 @@ function syncModalWatch({ force = false } = {}) {
   modalPresence.report(force);
 }
 browserEntry = setupBrowserEntry({ button: $('browserEntry'),
+  present: patch => updateHeaderEntry('browser', patch),
   chrome: () => rightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(state.current), getSessionId: () => state.current ?? null, getAgentName: () => labelOf(activeBackendId()),
   getChromeState: id => chromeControlStore.get(id).state,
   humanHeld: id => tabHolderStore.anyHuman(id),
@@ -9702,9 +9709,8 @@ function rowMenu(s, x, y, lead = []) {
     ...(parentId ? [{ label: t("session.menu.openParent"), hint: parent ? rowLabel(parent).slice(0, 20) : "", onClick: () => openConversation(parentId) }] : []),
     ...(hasKin ? [{ label: t("session.menu.branches"), sub: kinItems }] : []),
     { label: t("session.menu.rename"), sub: () => [
-      { input: { placeholder: t("session.menu.newTitle"), value: s.title === "(no title)" ? "" : s.title, onCommit: (v) =>
-        cmd("setTitle", { sessionId: s.id, title: v, reasonKey: "menu" })
-          .catch((e) => sideNote(t("session.titleFailed", { error: e.message }))) } },
+      { input: { placeholder: t("session.menu.newTitle"), value: s.title === "(no title)" ? "" : s.title,
+        onCommit: (v) => commitTitle(s.id, v, "menu") } },
     ] },
     { label: t('compaction.compact'), disabled: !capsOf(s.nextSettings?.backend ?? s.backend).compact,
       note: !capsOf(s.nextSettings?.backend ?? s.backend).compact ? t('compaction.agentManaged', { agent: labelOf(s.nextSettings?.backend ?? s.backend) }) : '',
@@ -9874,13 +9880,9 @@ function paintHeaderEntries() {
 }
 /** 「…」の右上の変更ありの点。700px 以下の「…」のメニューにあるプラグイン・git の状態を見る。 */
 function paintMoreEntry() {
-  const button = $('sessionMore');
   // ToDo の未確認の変更（AI が変えた項目）も、狭い画面では ⋮ の点で知らせる（web/session-todo.mjs）
   const changed = narrowView.matches && !!state.current && (!!state.contextInfo?.changed?.differs || (state.git.data?.dirty ?? 0) > 0 || sessionTodo.hasUnseen());
-  const dot = button.querySelector('.entry-dot');
-  if (changed && !dot) { const mark = el('span', 'entry-dot'); mark.setAttribute('aria-hidden', 'true'); button.append(mark); }
-  else if (!changed) dot?.remove();
-  button.setAttribute('aria-label', changed ? `${t('session.more')} · ${t('session.context.changed')}` : t('session.more'));
+  updateHeaderEntry('more', { changed });
 }
 /** 今のセッションの読み込み記録を取り直す。固定された会話ではサーバが今のファイルと突き合わせる */
 let contextInfoRequest = 0;
@@ -10182,15 +10184,23 @@ function noteEndpointFailure(card, result, sessionId = state.current) {
 
 // AI がタイトルを考えている会話。その間は欄に書き込ませず、途中で一覧が更新されても開け直さない
 const titleGenerating = new Set();
-function syncTitleControls(s = state.sessions.find((x) => x.id === state.current)) {
+const titleSaves = createConversationTitleSaves({
+  write: (sessionId, title, reasonKey) => transport.request('setTitle', { sessionId, title, reasonKey }),
+  changed: id => { if (id === state.current) syncTitle(); },
+});
+function syncTitle(s = state.sessions.find((x) => x.id === state.current)) {
   const id = state.current;
   const held = !s && bootHold && (!id || bootHold.id === id) ? bootHold.title : null;
+  const { title, titleStatus } = titleSaves.view(id, s?.title ?? held ?? "");
   uiStore.setState({ header: {
-    id, title: s?.title === "(no title)" ? "" : (s?.title ?? held ?? ""),
+    id, title: title === "(no title)" ? "" : title, titleStatus,
     busy: titleGenerating.has(id), suggest: capsOf(activeBackendId()).suggestTitle !== false, unsent: Boolean(s?.unsent),
   } });
+}
+function syncTitleControls(s = state.sessions.find(x => x.id === state.current)) {
+  syncTitle(s);
   // この会話の操作（脇の行の「…」と同じメニュー）。一覧に載っている会話だけ
-  $("sessionMore").hidden = !s;
+  updateHeaderEntry('more', { hidden: !s });
   // 会話の ToDo（ADR 0342）。一覧に載っている（送った）会話だけ。入口の出し入れは session-todo.mjs
   sessionTodo.load(s && !s.unsent ? s.id : null);
   paintHeaderEntries();
@@ -10220,8 +10230,8 @@ function readBootTitle() {
   } catch { return null; }
 }
 async function syncTopbar() {
-  syncRemoteOriginLine();
   const s = state.sessions.find((x) => x.id === state.current);
+  setRemoteOrigin(s?.delegation?.remote, state.modes?.[s?.mode]?.label);
   if (s?.title && s.title !== "(no title)") rememberTitle(s.id, s.title);
   const id = state.current;
   // 新しい会話の欄（まだ会話が無い）と、作ったばかりの会話（startNew が予約を流し終えるまで）は、そこで選んだ設定を見せる。
@@ -10360,6 +10370,7 @@ async function listSessions(wait) {
 const REFRESH_REPLY_TIMEOUT_MS = 60_000;
 async function runRefresh(listed) {
   const version = ++refreshVersion;
+  const titleSnapshot = titleSaves.beforeSnapshot();
   const wait = { timeoutMs: REFRESH_REPLY_TIMEOUT_MS };
   // 互いに待たない問い合わせ（エージェントの一覧・走っている作業）も最初に一緒に出す。順に待つと中継を通るスマホでは往復の数だけ遅くなる
   const [sessions, statuses, prefs, backends, running] = await Promise.all([
@@ -10376,6 +10387,7 @@ async function runRefresh(listed) {
   ]);
   refreshSnapshotReady = true;
   if (version !== refreshVersion) return;
+  titleSaves.receiveSnapshot(sessions, titleSnapshot);
   moveLanes.confirm(version);
   serverMoveFields.clear();
   for (const s of sessions) serverMoveFields.set(s.id, { status: s.status ?? '', ungrouped: Boolean(s.ungrouped) });
@@ -10454,14 +10466,14 @@ async function reloadBranches(ev) {
 }
 /** 今の会話の系譜を読む。窓だけを持っているときは、手前を会話の概要（outline）で埋めて通し番号を揃える（web/branches.mjs） */
 const loadBranches = (id) => branches.load(id, state.messages, { base: state.base });
-async function finishBranchChange() {
+function finishBranchChange() {
   state.busy = false;
-  if (pendingHistorySync) { pendingHistorySync = false; await syncHistory(); }
+  log.classList.remove('branch-transition');
+  if (pendingHistorySync) { pendingHistorySync = false; syncHistory().catch(() => {}); }
   if (pendingBranchReload) {
     pendingBranchReload = false;
-    await reloadBranches({ sessionId: state.current });
+    reloadBranches({ sessionId: state.current }).catch(() => {});
   }
-  log.classList.remove('branch-transition');
 }
 function paintBranchNames() {
   if (state.busy) { pendingBranchReload = true; return; }
@@ -10500,7 +10512,7 @@ function placeJunctions({ snapshots = branchSnapshots() } = {}) {
     const key = `m:${mi}`;
     const all = branches.distinguish([{ id: state.current, name: branches.nameOf(state.current), n: Math.max(0, total-mi-1) }, ...entries],
       { id: state.current, messages: state.base ? undefined : state.messages });
-    const row = makeBranchRow(key, all, state.current, switchTo, snapshots.get(key));
+    const row = makeBranchRow(key, all, state.current, switchTo, snapshots.get(key), historyBodies.tips);
     const anchor = mi >= 0 ? branchAnchor(mi) : null;
     // Two boundaries may share one live DOM row; keep their order.
     let after = anchor;
@@ -10959,14 +10971,13 @@ async function syncHistory() {
 
 // ---------------------------------------------------------------- 分岐
 
-function forkPending(button) {
-  if (!button) return () => {};
-  const old = [...button.childNodes].map(node => node.cloneNode(true));
-  button.disabled = true;
-  // 発言の ⋯ は絵だけのボタンなので、弧だけを出す（名前は今のまま）。ほかは弧と字
-  const icon = button.classList.contains('who-btn');
-  const timer = setTimeout(() => button.replaceChildren(...(icon ? [runMark(t('pending.creatingBranch'))] : [runMark(t('pending.creatingBranch')), t('pending.creatingBranch')])), 150);
-  return () => { clearTimeout(timer); if (button.isConnected) button.replaceChildren(...old); button.disabled = false; };
+async function revealFork(source, child, cut, parent) {
+  if (state.current !== source) return;
+  branches.recordFork(source, child, state.messages, { base: state.base, cut, parent });
+  refresh({ listedOnly: true }).catch(() => {});
+  const row = placeJunctions().find(group => group.dataset.key === `m:${cut}`);
+  if (row) await row.grow(child);
+  if (state.current === source) await changeBranch(child, row);
 }
 
 /**
@@ -10994,28 +11005,23 @@ async function forkFrom(m, { draft, pending } = {}) {
     if (settingsFailures.has(source)) throw new Error(settingsFailures.get(source).error);
     await modeWrites.get(source);
     const boundary = draft ? { beforeMessageId: uuid } : { upToMessageId: uuid };
-    const result = await cmd('fork', { sessionId: source, ...boundary, ...(send ? { send } : {}) });
+    const result = await transport.request('fork', { sessionId: source, ...boundary, ...(send ? { send } : {}) });
     if (!result?.sessionId) throw new Error(t('chat.fork.noId'));
     made = { sessionId: result.sessionId, sent: Boolean(send) && !result.sendError };
     if (send && result.sendError) {
       // 分岐はできたが受け付けられなかった。直した中身は分岐先の下書きに残す（移った先で、もう一度送れる）
       sendError = result.sendError;
       provisionalByMessage.delete(send.messageId);
-      await persistDraft(result.sessionId, { text: draft.text, attached: draft.attached, editing: draft.editing, version: 2, revision: randomId(), dirty: true });
+      persistDraft(result.sessionId, { text: draft.text, attached: draft.attached, editing: draft.editing, version: 2, revision: randomId(), dirty: true }).catch(() => {});
     }
-    await refresh();
-    await loadBranches(source);
-    const groups = placeJunctions();
-    const row = groups.find(r => r.dataset.key === `m:${mi}`);
-    if (row) await row.grow(result.sessionId);
-    await changeBranch(result.sessionId, row);
+    await revealFork(source, result.sessionId, mi, draft ? { beforeMessage: uuid } : { atMessage: uuid });
     if (made.sent) refreshOutbox(result.sessionId).catch(() => {});
     $('prompt').focus({ preventScroll: true });
   } catch (e) {
     if (send && !made) provisionalByMessage.delete(send.messageId);
     placeJunctions();
     composerError(t("chat.fork.failed", { error: e.message }));
-  } finally { clearPending(); await finishBranchChange(); }
+  } finally { clearPending(); finishBranchChange(); }
   if (sendError) composerError(t('chat.send.failed', { error: sendError }));
   return made;
 }
@@ -11023,7 +11029,8 @@ async function forkFrom(m, { draft, pending } = {}) {
 /** The session menu uses the same creation animation as the message action. */
 async function forkTail(id) {
   if (state.busy) return;
-  const clearPending = forkPending(document.querySelector(`[data-session="${CSS.escape(id)}"] .row-more`) ?? $('sessionMore'));
+  const rowButton = document.querySelector(`[data-session="${CSS.escape(id)}"] .row-more`);
+  const clearPending = rowButton ? forkPending(rowButton) : startForkPending();
   try {
   await select(id);
   if (state.current !== id || state.busy) return;
@@ -11035,14 +11042,10 @@ async function forkTail(id) {
     await settingsWrites.get(id);
     if (settingsFailures.has(id)) throw new Error(settingsFailures.get(id).error);
     await modeWrites.get(id);
-    const r = await cmd('fork', { sessionId: id });
-    await refresh();
-    await loadBranches(id);
-    const row = placeJunctions().at(-1);
-    if (row) await row.grow(r.sessionId);
-    await changeBranch(r.sessionId, row);
+    const { sessionId } = await transport.request('fork', { sessionId: id });
+    await revealFork(id, sessionId, state.base + state.messages.length - 1);
   } catch (e) { composerError(t("chat.fork.failed", { error: e.message })); }
-  finally { await finishBranchChange(); }
+  finally { finishBranchChange(); }
   } finally { clearPending(); }
 }
 
@@ -11070,7 +11073,7 @@ async function changeBranch(id, row) {
   } finally {
     sessionLoads.cancel(load);
     // 読んだ時点でサーバーは移り先を開いたものとして流れを絞っている。移れなかったなら元の会話に戻す
-    if (!painted && state.current === source) cmd('watchSession', { sessionId: source }).catch(() => {});
+    if (!painted && state.current === source) transport.request('watchSession', { sessionId: source }).catch(() => {});
   }
 }
 async function switchTo(id, row) {
@@ -11079,7 +11082,7 @@ async function switchTo(id, row) {
   log.classList.add('branch-transition');
   try { await changeBranch(id, row); }
   catch (e) { row?.unlock(); composerError(t("chat.fork.switchFailed", { error: e.message })); }
-  finally { await finishBranchChange(); }
+  finally { finishBranchChange(); }
 }
 
 // ---------------------------------------------------------------- 送信
@@ -11663,12 +11666,14 @@ const sessionContext = setupSessionContext({ cmd, preview: filePreview,
   isRunning: () => Boolean(state.current && state.runningIds.has(state.current)), budget: () => budgetOf(state.prefs), askReview: draftReview,
   openAccount: o => claudeAccounts.open(o) });
 // 会話の目次と検索（右パネル。狭い画面は下からのシート）。見出しの虫眼鏡と、会話の画面にいるときの Ctrl+F（macOS は ⌘F）で開く
-const toc = createConversationToc({ thread, log, nav, preview: filePreview, narrow: navNarrow, button: $('tocEntry'), onOpen: loadAllOlder });
+const toc = createConversationToc({ thread, log, nav, preview: filePreview, narrow: navNarrow, button: $('tocEntry'),
+  onOpen: loadAllOlder, presentEntry: patch => updateHeaderEntry('toc', patch) });
 // 会話の ToDo（承認済み 2026-11-19。web/session-todo.mjs。ADR 0342）。PC は頭の ToDo の入口、700px 以下は ⋮ のメニューの先頭から開く。
 // 成果物はファイルのリンクと同じ開き方（ファイル・フォルダーは Pleiad のページ、URL は既定のブラウザー）。右クリックはファイルのメニュー
 const sessionTodo = createSessionTodo({
   host: document.querySelector('body > main'), header: document.querySelector('body > main > header.top'), entry: $('todoEntry'), narrow: navNarrow,
   moreButton: $('sessionMore'), cmd, notify: (text) => notify(text), labelOf, logo: (backend) => backendLogo(backend, ''),
+  presentEntry: patch => updateHeaderEntry('todo', patch),
   openTask: taskId => { sessionTodo.close(); openWork(`t:${taskId}`); },
   openLink: (link) => (link.kind === 'url' ? openExternalLink(link.url) : filePreview.open({ path: link.path, line: null }, null)),
   linkMenu: (x, y, link, missing) => filePreview.menu(x, y, { path: link.path, kind: link.kind === 'dir' ? 'directory' : 'file', sessionId: state.current, missing }),
@@ -11867,32 +11872,26 @@ $("workDialog").addEventListener("click", (e) => {
   if (e.target.closest('button[data-close]') || e.target === $("workDialog")) $("workDialog").close();
 });
 
-// タイトルは人間もその場で変えられる。AI 用ツールと同じ store を通る（設計メモ 2.2）
-// 保存中の名前（会話 ID → 値）。応答を待つ間の再編集で同じ値を重ねて送らない。
-// 会話ごとに持つので、別の会話に同じ名前を付けるのは止めない。応答が来たら（失敗でも）外すので、同じ値で直しても送れる（ADR 0347 第 3 段）
-const titleSending = new Map();
-async function commitTitle(sessionId, v) {
-  const s = state.sessions.find((x) => x.id === sessionId);
-  if (sessionId !== state.current || !v || v === s?.title || titleSending.get(sessionId) === v) return;
-  titleSending.set(sessionId, v);
+async function commitTitle(sessionId, title, reason = 'manual') {
+  const session = state.sessions.find(row => row.id === sessionId);
+  if (!session || reason === 'manual' && state.current !== sessionId) return;
   try {
-    await transport.request("setTitle", { sessionId, title: v, reasonKey: "manual" });
+    await titleSaves.save(sessionId, title, session.title ?? '', reason);
   } catch (e) {
-    if (state.current === sessionId) composerError(t("session.titleFailed", { error: e.message }));
-    else sideNote(t("session.titleFailed", { error: e.message }));
-  } finally {
-    if (titleSending.get(sessionId) === v) titleSending.delete(sessionId);
+    const message = e.commandRejected ? t("session.titleFailed", { error: e.message }) : t("session.titleUnknown");
+    if (state.current === sessionId) composerError(message);
+    else sideNote(message);
   }
 }
 
-$("sessionMore").onclick = () => {
-  if (contextMenu.isOpenFor($('sessionMore'))) return contextMenu.close(true);
+function openMainConversationMenu(button) {
+  if (contextMenu.isOpenFor(button)) return contextMenu.close(true);
   const s = state.sessions.find((x) => x.id === state.current);
   if (!s) return;
-  const r = $("sessionMore").getBoundingClientRect();
+  const r = button.getBoundingClientRect();
   if (narrowView.matches) openConversationMenu(s, r);
   else rowMenu(s, r.right, r.bottom + 4);
-};
+}
 function conversationContext() {
   const session = state.sessions.find(s => s.id === state.current);
   const auto = state.prefs.autoCompaction;
@@ -12194,15 +12193,5 @@ if (bootHold) {
 }
 side.skeleton();
 if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
-import('./generated/react.mjs').then(({ mountConversation }) => {
-  const unmount = mountConversation($("conversationTitle"), $("historyWait"), uiStore, {
-    subscribe: onLanguageChange,
-    historyLoading: () => t('pending.historyLoading'),
-    placeholder: () => t('session.untitled'),
-    titleLabel: () => t('session.titleLabel'),
-    suggestLabel: () => t('session.titleWand'),
-  }, { save: commitTitle, suggest: suggestTitle });
-  addEventListener('pagehide', event => { if (!event.persisted) unmount(); });
-}).catch(error => console.error('Could not load the conversation view', error));
 transport.subscribe(onHostMessage);
 connect();

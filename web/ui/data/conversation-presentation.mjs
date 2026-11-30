@@ -1,0 +1,47 @@
+import { createThreadPresentation, mountConversation } from '../../generated/react.mjs';
+import { t, onLanguageChange } from '../../i18n.mjs';
+
+/** @param {ReturnType<typeof import('./ui-store.mjs').createUiStore>} store */
+export function startConversationPresentation(store, { thread, title, wait, header, subtitle }, actions) {
+  const presentation = createThreadPresentation(thread);
+  const unmount = mountConversation(title, wait, header, subtitle, store, {
+    subscribe: onLanguageChange,
+    historyLoading: () => t('pending.historyLoading'),
+    placeholder: () => t('session.untitled'),
+    titleLabel: () => t('session.titleLabel'),
+    suggestLabel: () => t('session.titleWand'),
+    todoLabel: () => t('todo.entry'),
+    tocLabel: () => t('nav.toc.entry'),
+    moreLabel: () => t('session.more'),
+    changedLabel: () => t('session.context.changed'),
+    forkLabel: () => t('pending.creatingBranch'),
+  }, actions);
+  addEventListener('pagehide', event => {
+    if (event.persisted) return;
+    presentation.dispose();
+    unmount();
+  });
+
+  return {
+    historyBodies: presentation,
+    startForkPending() {
+      store.setState({ forkPending: performance.now() });
+      return () => store.setState({ forkPending: null });
+    },
+    setRemoteOrigin(remote, mode) {
+      // The remote delegation is the child opened in the main conversation (ADR 0318).
+      const origin = remote ? [
+        t('session.remoteOrigin.badge', { device: remote.deviceName || '' }),
+        ...(remote.title ? [t('session.remoteOrigin.request', { title: remote.title })] : []),
+        mode ? t('session.remoteOrigin.modeIs', { mode }) : t('session.remoteOrigin.mode'),
+      ].join(' · ') : '';
+      if (store.getState().origin !== origin) store.setState({ origin });
+    },
+    updateHeaderEntry(key, patch) {
+      const before = store.getState()[key];
+      if (Object.keys(patch).some(property => before[property] !== patch[property])) {
+        store.setState({ [key]: { ...before, ...patch } });
+      }
+    },
+  };
+}

@@ -25,6 +25,7 @@ export function createHistoryPane(hooks) {
     systemHistoryNode, stripActions, userMsg, aiMsg, thinkFromText, noteEndpointFailure, linkDelegateCard,
     activeBackendId, subagentToolsOf, isBoundaryTool,
     currentSession, isBusy, isLoadingSession, backendVocab, toolCardMap,
+    historyBodies,
     child = null,
   } = hooks;
 
@@ -166,7 +167,7 @@ export function createHistoryPane(hooks) {
   function paintHistory(fromMi = 0, retained = null, older = null) {
     paintingHistory = true;
     try { return paintHistoryRows(fromMi, retained, older); }
-    finally { paintingHistory = false; relayoutBranches(); paintDelegateStates(); }
+    finally { historyBodies?.commit(); paintingHistory = false; relayoutBranches(); paintDelegateStates(); }
   }
 
   function paintHistoryRows(fromMi, retained = null, older = null) {
@@ -365,7 +366,7 @@ export function createHistoryPane(hooks) {
       return { node: system, role, system: true };
     }
     let node;
-    if (m.role === "user") node = user ? user(m) : userMsg(m.text, { uuid: readonly ? undefined : m.uuid, at: m.at, presents, markdown: !readonly, scheduledFor: m.scheduledFor, sentBy: m.sentBy });
+    if (m.role === "user") node = user ? user(m) : userMsg(m.text, { uuid: readonly ? undefined : m.uuid, at: m.at, presents, markdown: !readonly, scheduledFor: m.scheduledFor, sentBy: m.sentBy, history: !readonly && Boolean(historyBodies) });
     else {
       node = aiMsg({ uuid: readonly ? undefined : m.uuid, at: m.at, backend: m.backend ?? backend, cont, model: m.switchedModel });
       if (readonly && m.model) node.querySelector('.who > span:not(.row-be)').textContent = modelDisplayName(backendVocab(backend, account)?.models ?? {}, m.model);
@@ -383,7 +384,12 @@ export function createHistoryPane(hooks) {
       });
       if (!m.toolCalls) for (const name of m.tools ?? []) cards.push(renderToolCall(name, null));
       node.append(...toolNodes(cards, subagentToolsOf(m.backend ?? backend ?? activeBackendId())));
-      if (m.text) { const b = el("div", "body"); b.dataset.raw = m.text; b.innerHTML = renderAssistantMarkdown(m.text, refs); node.append(b); }
+      if (m.text) {
+        const html = renderAssistantMarkdown(m.text, refs);
+        const mountBody = body => { body.innerHTML = html; };
+        if (historyBodies && !readonly) historyBodies.body(node, m.text, false, mountBody);
+        else { const body = el("div", "body"); body.dataset.raw = m.text; mountBody(body); node.append(body); }
+      }
     }
     // 読むだけの筋は data-uuid を持たない（持つと ⋯ のメニューが分岐・編集を出す）。検索から開いたとき発言へ送る目印だけ別に付ける（revealMessage の inModal）
     if (readonly && m.uuid && node) node.dataset.hitUuid = m.uuid;

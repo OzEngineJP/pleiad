@@ -1,5 +1,24 @@
 import { el, svgEl } from "./dom.mjs";
 import { t } from "./i18n.mjs";
+import { runMark } from "./arc.mjs";
+
+/** Show branch progress on a legacy sidebar or message menu button. */
+export function forkPending(button) {
+  if (!button) return () => {};
+  const old = [...button.childNodes].map(node => node.cloneNode(true));
+  button.disabled = true;
+  const timer = setTimeout(() => {
+    const label = t('pending.creatingBranch');
+    const mark = runMark(label);
+    if (button.classList.contains('who-btn')) button.replaceChildren(mark);
+    else button.replaceChildren(mark, label);
+  }, 150);
+  return () => {
+    clearTimeout(timer);
+    if (button.isConnected) button.replaceChildren(...old);
+    button.disabled = false;
+  };
+}
 
 export const BRANCH = { X: 20, SPLIT: 16, Y: 96, HEIGHT: 176, STEP: 104 };
 const originX = node => parseFloat(globalThis.getComputedStyle?.(node)?.getPropertyValue('--gut')) === 24 ? 12 : BRANCH.X;
@@ -50,7 +69,7 @@ function revealBranch(row) {
   else if (box.top + height > bottom) log.scrollTop += box.top + height - bottom;
 }
 
-export function makeBranchRow(key, entries, selected, onPick, previous) {
+export function makeBranchRow(key, entries, selected, onPick, previous, renderTips = null) {
   const row = el("div", "branch-row");
   row.dataset.key = key;
   row.setAttribute("role", "group");
@@ -58,36 +77,28 @@ export function makeBranchRow(key, entries, selected, onPick, previous) {
   const track = el("div", "branch-track"), svg = svgEl("svg", { class: "branch-edges", "aria-hidden": "true" });
   track.append(svg); row.append(track);
   const order = branchOrder(entries.map(e => e.id), selected, previous?.order);
-  const nodes = entries.map(entry => {
-    const tip = el("button", "branch-tip");
-    tip.type = "button";
-    tip.dataset.session = entry.id;
-    tip.setAttribute("aria-pressed", String(entry.id === selected));
+  const tips = order.map(id => {
+    const entry = entries.find(entry => entry.id === id);
     // 兄弟と名前がぶつかる枝（branches.distinguish が label を付けたもの）は、分岐後の最初の自分の発言と「枝 N · M 件」で見分ける
     const name = entry.label ? entry.excerpt ?? entry.label : entry.name;
     const note = entry.id === selected ? t("timeline.branch.current")
       : entry.excerpt ? t("timeline.branch.numberedCount", { name: entry.label, count: entry.n })
       : t("timeline.branch.continues", { count: entry.n });
-    tip.setAttribute("aria-label", entry.excerpt
+    const label = entry.excerpt
       ? t("timeline.branch.switchToExcerpt", { name: entry.label, excerpt: entry.excerpt, count: entry.n })
-      : t("timeline.branch.switchTo", { name, count: entry.n }));
-    tip.title = name;
-    const ring = svgEl("svg", { class: "branch-ring", viewBox: "0 0 16 16", "aria-hidden": "true" });
-    ring.append(svgEl("circle", { cx: 8, cy: 8, r: 5 }));
-    tip.append(ring, el("span", "branch-name" + (entry.excerpt ? " ex" : ""), name), el("span", "branch-note", note));
-    tip.onclick = () => { if (!row.locked && entry.id !== selected) onPick(entry.id, row); };
-    tip.onkeydown = e => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-      e.preventDefault();
-      const at = order.indexOf(entry.id);
-      const i = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
-      nodes.find(n => n.id === order[i]).tip.focus();
-    };
-    track.append(tip);
-    return { ...entry, tip, x: 0, growth: null };
+      : t("timeline.branch.switchTo", { name, count: entry.n });
+    return { id, name, label, note, excerpt: Boolean(entry.excerpt) };
   });
-  // DOM/tab order matches the visual order, including after a selection.
-  for (const id of order) track.append(nodes.find(n => n.id === id).tip);
+  const pick = id => { if (!row.locked && id !== selected) onPick(id, row); };
+  const navigate = (e, id) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const at = order.indexOf(id);
+    const i = e.key === "Home" ? 0 : e.key === "End" ? order.length - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length;
+    nodes[i].tip.focus();
+  };
+  (renderTips ?? renderLegacyTips)(track, tips, selected, pick, navigate);
+  const nodes = order.map((id, index) => ({ id, tip: track.children[index + 1], x: 0, growth: null }));
   const step = () => Math.min(BRANCH.STEP, Math.max(64, (row.clientWidth - 48) / Math.max(1, nodes.length - 1)));
   const target = n => originX(row) + order.indexOf(n.id) * step();
   function draw() {
@@ -148,6 +159,23 @@ export function makeBranchRow(key, entries, selected, onPick, previous) {
   };
   row.layout();
   return row;
+}
+
+function renderLegacyTips(track, tips, selected, pick, navigate) {
+  for (const { id, name, label, note, excerpt } of tips) {
+    const tip = el("button", "branch-tip");
+    tip.type = "button";
+    tip.dataset.session = id;
+    tip.setAttribute("aria-pressed", String(id === selected));
+    tip.setAttribute("aria-label", label);
+    tip.title = name;
+    const ring = svgEl("svg", { class: "branch-ring", viewBox: "0 0 16 16", "aria-hidden": "true" });
+    ring.append(svgEl("circle", { cx: 8, cy: 8, r: 5 }));
+    tip.append(ring, el("span", "branch-name" + (excerpt ? " ex" : ""), name), el("span", "branch-note", note));
+    tip.onclick = () => pick(id);
+    tip.onkeydown = event => navigate(event, id);
+    track.append(tip);
+  }
 }
 
 // The spine is segmented around each group; no straight line runs behind a moving node.

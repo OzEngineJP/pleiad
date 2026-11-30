@@ -622,9 +622,7 @@ export function createSessionTodo(o) {
     nativeStatus.hidden = !unavailable;
     for (const b of seg.children) { const on = (b.dataset.v === 'flow') === flowView(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
     if (isOpen) apply(anim, how);
-    const label = entryLabel();
-    entry.setAttribute('aria-label', label); entry.title = label;
-    o.onChange?.();
+    paintDot();
   }
   function flash(id) {
     const node = els.get(id);
@@ -1129,10 +1127,15 @@ export function createSessionTodo(o) {
     }
   }
   function paintDot() {
-    const dot = entry.querySelector('.entry-dot');
-    if (dot) dot.hidden = !entryUnseen() || isOpen;
     const label = entryLabel();
-    entry.setAttribute('aria-label', label); entry.title = label;
+    const unread = Boolean(entryUnseen()) && !isOpen;
+    if (o.presentEntry) o.presentEntry({ label, unread, hidden: !conversationId, expanded: isOpen });
+    else {
+      const dot = entry.querySelector('.entry-dot');
+      if (dot) dot.hidden = !unread;
+      entry.setAttribute('aria-label', label); entry.title = label;
+      entry.setAttribute('aria-expanded', String(isOpen)); entry.classList.toggle('on', isOpen);
+    }
     o.onChange?.();
   }
   function open() {
@@ -1140,7 +1143,6 @@ export function createSessionTodo(o) {
     isOpen = true;
     placeTop();
     root.hidden = false; root.classList.remove('out'); root.classList.add('in');
-    entry.setAttribute('aria-expanded', 'true'); entry.classList.add('on');
     if (narrow.matches) veil.classList.add('on');
     if (!boardActive) shown();
     paintDot(); tabs.refresh();
@@ -1152,7 +1154,6 @@ export function createSessionTodo(o) {
     if (rename) rename(true);
     if (isMax) { isMax = false; root.classList.remove('max'); setMaxButton(); }
     veil.classList.remove('on'); root.classList.remove('in'); root.classList.add('out');
-    entry.setAttribute('aria-expanded', 'false'); entry.classList.remove('on');
     setTimeout(() => {
       if (isOpen) return;
       root.hidden = true; root.classList.remove('out'); clearFrame();
@@ -1189,7 +1190,7 @@ export function createSessionTodo(o) {
     run(spr().smooth, (p) => setFrame({ l: lerp(from.l, to.l, p), t: lerp(from.t, to.t, p), w: lerp(from.w, to.w, p), h: lerp(from.h, to.h, p) }),
       () => { if (!isMax) clearFrame(); relayout(null, false); });
   }
-  entry.addEventListener('click', () => (isOpen ? close() : open()));
+  if (!o.presentEntry) entry.addEventListener('click', () => (isOpen ? close() : open()));
   closeBtn.onclick = () => { close(); (entry.offsetWidth ? entry : o.moreButton)?.focus({ preventScroll: true }); };
   maxBtn.onclick = toggleMax;
 
@@ -1265,7 +1266,8 @@ export function createSessionTodo(o) {
     conversationId = id;
     conversationRev = -1;
     conversationStats = stats([]);
-    entry.hidden = !id;
+    if (o.presentEntry) paintDot();
+    else entry.hidden = !id;
     if (!id) close();
     return tabs.load(id, isOpen);
   }

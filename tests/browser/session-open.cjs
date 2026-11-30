@@ -4,6 +4,7 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   const saved = 'history-window', other = 'session-open-other', child = 'session-open-child';
   const candidateCommands = new Set(['models', 'modes', 'providerUsage', 'worktreeCheck', 'efforts']);
   const sent = [];
+  let forkedId;
   const held = new Map();
   function release(group) {
     const sends = held.get(group);
@@ -35,12 +36,16 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
       const group = command === 'invoke' && args.op === 'channels.threads' && args.args.all ? 'threadIndex'
         : command === 'invoke' && args.op === 'settings.get' && args.args.key === 'botEnabled' ? 'botSetting'
         : command === 'listSessions' ? 'list' : command === 'agentTasks' && args.tree ? 'cards'
-        : command === 'lineage' ? 'lineage' : candidateCommands.has(command) ? 'header' : command === 'loadSession' && args.sessionId === saved && !args.older ? 'savedHistory' : null;
+        : command === 'lineage' ? 'lineage' : command === 'setTitle' ? 'title'
+        : candidateCommands.has(command) ? 'header' : command === 'loadSession' && args.sessionId === saved && !args.older ? 'savedHistory' : null;
       if (held.has(group)) pending.set(msg.id, group);
       upstream.send(raw);
     });
     upstream.onMessage(raw => {
       const msg = JSON.parse(raw);
+      if (msg.kind === 'response' && msg.ok && sent.some(item => item.id === msg.id && item.command === 'fork')) {
+        forkedId = msg.result.sessionId;
+      }
       const group = msg.kind === 'response' ? pending.get(msg.id) : undefined;
       if (group) pending.delete(msg.id);
       if (held.has(group)) held.get(group).push(() => ws.send(raw));
@@ -83,11 +88,17 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await row(other).click();
   await ready('Other conversation message');
   const title = page.locator('#titleEdit');
+  held.set('title', []);
   await title.fill('Stage 2 conversation title');
   await title.press('Enter');
   await waitForCommand('setTitle');
   check(sent.some(m => m.command === 'setTitle' && m.args.sessionId === other && m.args.title === 'Stage 2 conversation title'),
     'editing the React title saves the selected conversation');
+  await waitForHeld('title');
+  await page.locator('#titleField[data-save-status="saving"]').waitFor();
+  check(await title.inputValue() === 'Stage 2 conversation title', 'the edited title is visible before acknowledgement');
+  release('title');
+  await page.locator('#titleField:not([data-save-status])').waitFor();
   await waitForHeld('threadIndex');
   release('threadIndex');
   await threadIndexWait.waitFor({ state: 'hidden' });
@@ -153,5 +164,28 @@ async (page, url = 'http://127.0.0.1:7434/?token=history-window-test') => {
   await page.waitForTimeout(500);
   await ready('Other conversation message');
   check(!(await page.locator('#thread').textContent()).includes('質問 159'), 'the earlier selection did not repaint the thread');
-  return 'Restoration, delayed requests, command reuse, notification link, and rapid switching passed';
+
+  held.set('lineage', []);
+  const sourceMessage = page.locator('#thread .m.user[data-uuid]').first();
+  await sourceMessage.hover();
+  await sourceMessage.locator('.who-more').click();
+  await page.getByRole('menuitem', { name: 'ここから分岐', exact: true }).click();
+  await waitForCommand('fork');
+  await page.waitForFunction(source => {
+    const current = localStorage.getItem('agent-host-current');
+    return current && current !== source;
+  }, other);
+  check(await page.evaluate(() => localStorage.getItem('agent-host-current')) === forkedId, 'the returned fork became the active conversation');
+  await waitForHeld('lineage');
+  await ready('Other conversation message');
+  await page.locator(`.branch-tip[data-session="${forkedId}"][aria-pressed="true"]:not(:disabled)`).waitFor();
+  await page.locator('#prompt').fill('Input works while lineage is held');
+  check(await page.locator('#prompt').inputValue() === 'Input works while lineage is held', 'the new branch is editable before lineage returns');
+  release('lineage');
+  const parentTip = page.locator(`.branch-tip[data-session="${other}"][aria-pressed="false"]`).first();
+  await parentTip.click();
+  await page.waitForFunction(source => localStorage.getItem('agent-host-current') === source, other);
+  await ready('Other conversation message');
+  await page.locator(`.branch-tip[data-session="${other}"][aria-pressed="true"]:not(:disabled)`).first().waitFor();
+  return 'Restoration, delayed requests, command reuse, optimistic title, notification link, rapid switching, and fork with held lineage passed';
 }

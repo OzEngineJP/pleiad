@@ -241,6 +241,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     systemHistoryNode: hooks.systemHistoryNode,
     stripActions: hooks.stripActions,
     userMsg: hooks.userMsg,
+    historyBodies: hooks.historyBodies,
     aiMsg: hooks.aiMsg,
     thinkFromText: (text) => liveTurn.thinkFromText(text),
     noteEndpointFailure: hooks.noteEndpointFailure,

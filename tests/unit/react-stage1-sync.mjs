@@ -1,6 +1,7 @@
 import { commandResponse, eventFrame } from '../../core/protocol.mjs';
 import { createTransport } from '../../web/transport.mjs';
 import { createSaveOperation } from '../../web/ui/data/save-operation.mjs';
+import { createConversationTitleSaves } from '../../web/ui/data/conversation-title.mjs';
 
 export const name = 'react-stage1-sync';
 export const title = '画面の通信世代と保存中の差分';
@@ -66,4 +67,42 @@ export default async function (t) {
   saves.confirm('third', 5, 'c');
   saves.confirm('duplicate', 5);
   t.ok('照合で解決して同じ版の通知を重ねない', saves.value() === 'third' && !saves.store.getState().operations.length);
+
+  const responses = [];
+  const titles = createConversationTitleSaves({
+    changed() {},
+    write: () => new Promise((resolve, reject) => responses.push({ resolve, reject })),
+  });
+  const change = name => titles.save('id', name, 'original', 'manual').catch(error => error);
+  const value = () => titles.view('id', 'original');
+  const firstTitle = change('first');
+  const secondTitle = change('second');
+  t.ok('タイトルは押した時点で最新の差分を表示する', value().title === 'second' && value().titleStatus === 'saving');
+  await Promise.resolve();
+  titles.receive('id', 'first');
+  responses.shift().resolve('first');
+  await firstTitle;
+  responses.shift().reject(Object.assign(new Error('rejected'), { commandRejected: true }));
+  await secondTitle;
+  t.ok('タイトルの明示的な拒否で直前の確定値に戻る', value().title === 'first' && value().titleStatus === null);
+  const oldSnapshot = titles.beforeSnapshot();
+  const thirdTitle = change('third');
+  await Promise.resolve();
+  responses.shift().reject(Object.assign(new Error('lost'), { disconnected: true }));
+  await thirdTitle;
+  titles.receiveSnapshot([{ id: 'id', title: 'first' }], oldSnapshot);
+  t.ok('切断したタイトルには不明を表示し、古い一覧は無視する', value().title === 'third' && value().titleStatus === 'unknown');
+  titles.receiveSnapshot([{ id: 'id', title: 'third' }], titles.beforeSnapshot());
+  t.ok('再接続後の一覧で保存結果が分かる', titles.view('id', 'third').titleStatus === null && titles.view('id', 'third').title === 'third');
+  const lostTitle = change('lost');
+  await Promise.resolve();
+  responses.shift().reject(new Error('disconnected'));
+  await lostTitle;
+  const delayedSnapshot = titles.beforeSnapshot();
+  const nextTitle = change('next');
+  await Promise.resolve();
+  responses.shift().resolve('next');
+  await nextTitle;
+  titles.receiveSnapshot([{ id: 'id', title: 'third' }], delayedSnapshot);
+  t.ok('後続の保存に成功したら古い不明の差分を外し、古い一覧で上書きしない', value().title === 'next' && value().titleStatus === null);
 }

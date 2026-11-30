@@ -2856,6 +2856,7 @@
       "gathered_other": "「{{title}}」のグループを作った（枝 {{count}} 件、状態を {{status}} に揃えた）"
     },
     "titleFailed": "タイトル変更に失敗: {{error}}",
+    "titleUnknown": "タイトルを保存できたか確認できませんでした。",
     "parentChat": "親の会話",
     "titleSuggestFailed": "タイトルを考えられなかった: {{error}}",
     "more": "この会話の操作",

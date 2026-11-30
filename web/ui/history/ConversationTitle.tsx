@@ -29,6 +29,7 @@ export function ConversationTitle({ store, actions, translations }: {
   const input = useRef<HTMLInputElement>(null);
   const title = header.id === current ? header.title : '';
   const busy = header.id === current && header.busy;
+  const titleStatus = header.id === current ? header.titleStatus : null;
   useLayoutEffect(() => {
     if (input.current) input.current.value = title;
   }, [current, title]);
@@ -47,9 +48,9 @@ export function ConversationTitle({ store, actions, translations }: {
     });
   }
 
-  return <span className={busy ? 'title-field generating' : 'title-field'} id="titleField">
+  return <span className={busy ? 'title-field generating' : 'title-field'} id="titleField" data-save-status={titleStatus ?? undefined}>
     <Input id="titleEdit" ref={input} placeholder={placeholder} aria-label={titleLabel} autoComplete="off"
-      disabled={!current || busy} aria-busy={busy}
+      disabled={!current || busy} aria-busy={busy || titleStatus === 'saving'}
       onBlur={event => { if (current && !busy) actions.save(current, event.currentTarget.value.trim()); }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter') return;
