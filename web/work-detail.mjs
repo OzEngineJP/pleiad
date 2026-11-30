@@ -254,13 +254,14 @@ export function createWorkHostTree({ changed, now = Date.now }) {
   }
   return {
     update(root, rows, { replace, seenAt }) {
-      const merged = mergeHostTree(trees.get(root), rows, { replace });
+      const before = trees.get(root) ?? [];
+      const merged = mergeHostTree(before, rows, { replace });
       const deadlines = new Map(replace ? [] : seen.get(root));
       for (const row of rows) if (hostRowRunning(row)) deadlines.set(row.taskId, seenAt + HOST_ROW_STALE_MS);
       trees.set(root, merged);
       seen.set(root, deadlines);
       schedule();
-      changed();
+      if (merged.some(hostRowRunning) || JSON.stringify(merged) !== JSON.stringify(before)) changed();
     },
     get: root => trees.get(root) ?? [],
     seenAt: (root, task) => seen.get(root)?.has(task) ? seen.get(root).get(task) - HOST_ROW_STALE_MS : null,

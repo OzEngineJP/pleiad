@@ -78,8 +78,9 @@ import { channelNoticeId, createNativeNavigation, readLegacyBotView, readLegacyF
 import { nativeViewForRoute, readFrameRoute } from './frame-routes.mjs';
 import { childRoute, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
-import { backgroundTitle, taskTree, nativeChildren, backgroundTotals, childNativeEntry, createChildSubagentIndex, groupByOwner, visibleRows } from './background-model.mjs';
-import { hostViewCursor, joinHostView, hostTreeRows, mergeHostTree, hostRowStale, hostRowRunning, HOST_ROW_STALE_MS } from './host-view.mjs';
+import { backgroundTitle, taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from './background-model.mjs';
+import { hostViewCursor, joinHostView, hostRowRunning } from './host-view.mjs';
+import { createWorkHostTree } from './work-detail.mjs';
 import { createHistoryApprovals } from './history-approvals.mjs';
 import { createHistoryApprovalCards } from './history-approval-cards.mjs';
 import { createTaskIndex } from './task-cards.mjs';
@@ -4369,8 +4370,6 @@ const TASK_STATUS = { queued: t('dialog.tasks.status.queued'), running: t('dialo
   waiting: t('dialog.tasks.status.waiting'), completed: t('dialog.tasks.status.completed'), failed: t('dialog.tasks.status.failed'),
   cancelled: t('dialog.tasks.status.cancelled'), interrupted: t('dialog.tasks.status.interrupted'),
   stopUnconfirmed: t('dialog.tasks.status.stopUnconfirmed') };
-const TASK_MARK = { queued: 'running', running: 'running', cancelling: 'running', waiting: 'running',
-  completed: 'completed', failed: 'failed', cancelled: 'stopped', interrupted: 'stopped', stopUnconfirmed: 'waiting' };
 const TASK_LIVE = new Set(['queued', 'running', 'cancelling']);
 const taskIndex = createTaskIndex({
   taskTree: id => sessionStore.taskTree(id),
@@ -4481,8 +4480,6 @@ function repaintTasks() {
   restoreChildSubagents();
   if ($('workDialog').open) renderBackground();
 }
-/** 子の会話を親として辿り、この会話からの委譲とその子孫を集める。 */
-const plyTasksHere = () => state.current ? taskTree(allTasks(), state.current) : [];
 /** 子の会話が人間の承認を待っているか。work.tasks の status は保存した値なので、承認の一覧から引く */
 const taskWaiting = (task) => task.host ? [...state.waitingCards.values()].some(p => p.remote?.taskId === task.taskId)
   : [...state.waitingCards.values()].some(p => p.sessionId === task.sessionId && !p.relay);
@@ -4500,12 +4497,9 @@ function hostMark(host) {
 // ---- ホストに任せた子の経過（docs/remote.md §4.5「経過の読み出し」、docs/design-system.md「バックグラウンド」） ----
 // 詳細を開いている間だけ、ホストの子の会話を delegation.hostView で読む（今の読み直し refreshDetail と同じ作り。購読は持たない）。
 /** 根のタスク id → 読み出しで知ったホストの子孫の要約。一覧へ字下げの行で出す（端末の台帳には保存しない。詳細を一度でも開いた後に出る） */
-const hostTree = new Map();
+const hostTree = createWorkHostTree({ changed: () => setTimeout(repaintTasks, 0) });
 /** タスク id → 最後に読み出しの答えに入った時刻（読んだタスク自身と、答えの子孫の要約の行。オフラインの「HH:MM までの分」・孫の行が古いかの目安） */
 const hostSeen = new Map();
-/** 孫の行が古くなる時刻に一覧を描き直す（「動いている」の数から外す）。1 つだけ持つ */
-let hostStaleTimer = null;
-const hostChildKey = (sessionId) => `hs:${sessionId}`;
 const hostInfo = (hostId) => state.work.remoteHosts?.[hostId] ?? null;
 const hostOnlineNow = (hostId) => hostInfo(hostId)?.online !== false;
 /** オフラインの間の「ここまでの分」の時刻（ms）。線が使えなくなった時刻、無ければ最後に読めた時刻・台帳の更新 */
@@ -4580,19 +4574,6 @@ function restorePastSubagents(sessionId) {
   }
 }
 
-/**
- * 一覧の項目。種類ごとの違いはここで吸収し、描く側は同じ形だけを見る。
- * group: agent（サブエージェント。ネイティブと Pleiad タスクを区別しない）| command（裏のコマンド・端末）
- */
-function nativeItem(a, extra = {}) {
-  return {
-    key: `a:${a.sessionId}:${a.id}`, group: 'agent', source: 'native', title: a.description || a.saying || a.id,
-    backend: a.backend ?? activeBackendId(), model: a.model ?? null, effort: null, status: a.status ?? null,
-    live: subagentLive(a), startedAt: a.startedAt ?? null, endedAt: a.endedAt ?? null, messages: a.messages,
-    origin: a.origin ?? null, parentId: a.sessionId, agentId: a.id, ...extra,
-  };
-}
-
 const childSubagents = createChildSubagentIndex({
   subagents: conversationSupport.subagents,
   changed: () => {
@@ -4609,75 +4590,24 @@ function restoreChildSubagents() {
 }
 
 function backgroundItems(scope = null) {
-  const items = [];
-  // scope: Channels のスレッドの一覧。そのスレッドの bot の会話から委譲した子だけ（裏のコマンド・過去のネイティブの子は含めない）
-  const here = scope ? new Set(scope.sessions()) : null;
-  const natives = here ? (state.work.subagents ?? []).filter(a => here.has(a.sessionId))
-    : [...subagentsHere(), ...bg.history.values()].filter(a => a.sessionId === state.current);
-  for (const a of natives) items.push(nativeItem(a));
-  const nativeKeys = new Set(items.map(i => i.key));
-  const trees = here ? [...here].flatMap(id => taskTree(allTasks(), id)) : plyTasksHere();
-  for (const { task, depth, rootLive, childCount } of trees) {
-    // 終わった子へ人が直接送った・Chrome を戻した続きのターンも、タスクそのものが running になる（ADR 0355）。状態はタスクの記録どおりに出す
-    const taskStatus = task.status;
-    const live = TASK_LIVE.has(taskStatus);
-    const waiting = live && taskWaiting(task);
-    const hostOffline = Boolean(task.host) && live && !hostOnlineNow(task.host.hostId);
-    const item = {
-      key: `t:${task.taskId}`, group: 'agent', source: 'task', title: backgroundTitle(task), request: task.task,
-      depth, rootLive, childCount, parentSessionId: task.parentSessionId, backend: task.backend,
-      model: task.model || null, effort: task.effort || null, status: TASK_MARK[taskStatus] ?? null,
-      taskStatus: waiting ? 'waiting' : taskStatus, live, waiting, startedAt: task.createdAt ?? null, endedAt: live ? null : task.updatedAt ?? null,
-      childId: task.sessionId, taskId: task.taskId, error: task.error, notification: task.notification, routing: task.routing ?? null,
-      pendingMessages: task.pendingMessages ?? 0, instructionRevision: task.instructionRevision ?? 0,
-      worktree: task.worktree ?? null, updatedAt: task.updatedAt ?? null,
-      // 上限で止まった（{ resetsAt, backend, model, account }。ADR 0229・Issue #111）。カードの右端に解除の見込みを出す
-      limit: task.status === 'failed' ? task.limit ?? null : null,
-      // ホストに任せたタスク: 子の会話はホストにある（childId はホストでの会話の印。孫の行の親子に使う）。オフラインの間は経過を止める
-      ...(task.host ? { host: task.host, remoteSessionId: task.remoteSessionId ?? null, childId: task.remoteSessionId ? hostChildKey(task.remoteSessionId) : null,
-        hostOffline, hostUntil: hostOffline ? hostUntil(task.host.hostId, task.taskId, task.updatedAt) : null } : {}),
-    };
-    items.push(item);
-    // 委譲した子の会話が生んだネイティブのサブエージェント（孫）も、手元の孫と同じ字下げの行で出す。親の行の「委譲 N」にも数える
-    const liveSubagents = state.work.subagents ?? [];
-    const archived = task.host ? [] : childSubagents.rows(task.sessionId, liveSubagents);
-    for (const a of task.host ? [] : nativeChildren(task.sessionId, liveSubagents, archived)) {
-      const sub = nativeItem(a, { depth: depth + 1, rootLive, parentSessionId: task.sessionId, ...childNativeEntry(a, live) });
-      if (nativeKeys.has(sub.key)) continue;
-      nativeKeys.add(sub.key);
-      items.push(sub);
-      item.childCount++;
-    }
-    // ホストで孫に任せた分は、詳細を読んだ後、手元と同じ字下げの行で出す（端末の台帳には無い。読み出しの答えの子孫の要約）
-    if (task.host && hostTree.has(task.taskId)) {
-      const subs = hostTreeRows(task.taskId, task.remoteSessionId, hostTree.get(task.taskId), hostChildKey);
-      item.childCount = subs.filter(x => x.depth === 1).length;
-      for (const sub of subs) items.push(hostDescendantItem(item, sub));
-    }
-  }
-  for (const { task, entry } of here ? [] : backgroundHere()) items.push({
-    key: `c:${entry.sessionId}:${task.id}`, group: 'command', title: task.label || task.id, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other,
-    status: 'running', live: true, startedAt: task.startedAtMs ?? null, task, entry,
+  const roots = scope ? [...scope.sessions()] : [state.current];
+  return workItems({
+    roots,
+    tasks: allTasks(),
+    subagents: (state.work.subagents ?? []).filter(agent => agent.sessionId || (!scope && belongsHere(agent))),
+    past: [...bg.history.values()],
+    commands: scope ? [] : backgroundHere().map(({ task, entry }) => ({ task, entry, kindLabel: KIND_SUB[task.kind] ?? KIND_SUB.other })),
+    extra: bg.extra.values(),
+    scoped: Boolean(scope),
+    backend: activeBackendId(),
+    hostTree,
+    childSubagents,
+    waiting: taskWaiting,
+    hostState(task, live) {
+      const hostOffline = live && !hostOnlineNow(task.host.hostId);
+      return { hostOffline, hostUntil: hostOffline ? hostUntil(task.host.hostId, task.taskId, task.updatedAt) : null };
+    },
   });
-  for (const x of bg.extra.values()) if ((!here || here.has(x.parentId)) && !items.some(i => i.key === x.key)) items.push(x);
-  // 親を区分・時刻で並べ、子孫はその直後に置く。途中の子が終わっても親から離さない。
-  const roots = [], children = new Map();
-  for (const item of items) {
-    if (item.depth > 0) {
-      const siblings = children.get(item.parentSessionId) ?? [];
-      siblings.push(item); children.set(item.parentSessionId, siblings);
-    } else roots.push(item);
-  }
-  roots.sort((a, b) => Number(!a.live) - Number(!b.live) || timeOf(b.startedAt) - timeOf(a.startedAt));
-  const ordered = [], seen = new Set();
-  // owner: 親（根）の会話。Channels のスレッドの一覧が bot ごとに分けるのに使う（子孫は根と同じ）
-  const add = (item, owner) => {
-    if (seen.has(item.key)) return;
-    seen.add(item.key); item.owner = owner; ordered.push(item);
-    for (const child of children.get(item.childId) ?? []) add(child, owner);
-  };
-  roots.forEach(item => add(item, item.parentSessionId ?? item.parentId ?? null));
-  return ordered;
 }
 
 function backgroundCounts() {
@@ -5049,7 +4979,7 @@ function openDetail(item) {
   workComposer?.show(item);
   syncWorkStop();
   if (!item) return;
-  if (item.source === 'task' && item.childId) refreshOutbox(item.childId).then(() => workComposer?.paintOutbox()).catch(() => {});
+  if (item.source === 'task' && item.childId && !item.host) refreshOutbox(item.childId).then(() => workComposer?.paintOutbox()).catch(() => {});
   // 最初の描画が終わる約束。外から開いた（openConversation）とき、描けた後に検索の発言へ送るために待つ
   if (liveChildEligible(item)) { bg.view.liveChild = true; bg.view.firstPaint = openLiveChild(bg.view); return; }
   body.append(el('div', 'work-head', t('dialog.work.loading')));
@@ -5208,38 +5138,6 @@ function openOnHost(item) {
 }
 
 /**
- * 読み出しで知ったホストの孫の行（一覧へ字下げで出す）。根と同じ「⇄ ホスト名」・オフラインの扱い。
- * 詳細を閉じると読み出しは止まるので、走っている印のまましばらく読めていない行は古い（hostStale）として「動いている」に数えず、
- * 弧の代わりに衛星と「HH:MM の時点」を出す（根か孫の詳細を開けば読み直す）
- */
-function hostDescendantItem(root, { row, depth, parentKey, childCount }) {
-  const raw = row.rawStatus ?? row.status;
-  const seenAt = hostSeen.get(row.taskId) ?? null;
-  const stale = hostRowStale(row, seenAt, Date.now());
-  if (hostRowRunning(row) && !stale) hostStaleSoon(seenAt + HOST_ROW_STALE_MS);
-  const live = TASK_LIVE.has(raw) && !stale;
-  const waiting = live && row.status === 'waiting';
-  const hostOffline = live && root.hostOffline === true;
-  return {
-    key: `t:${row.taskId}`, group: 'agent', source: 'task', title: row.title || row.taskId, request: undefined,
-    depth: (root.depth ?? 0) + depth, rootLive: root.rootLive, childCount, parentSessionId: parentKey,
-    backend: row.backend, model: row.model || null, effort: row.effort || null, status: TASK_MARK[raw] ?? null,
-    taskStatus: waiting ? 'waiting' : raw, live, waiting, startedAt: row.createdAt ?? null, endedAt: live || stale ? null : row.updatedAt ?? null, updatedAt: row.updatedAt ?? null,
-    childId: row.sessionId ? hostChildKey(row.sessionId) : null, taskId: row.taskId, error: row.error ?? null, notification: null, routing: null,
-    pendingMessages: 0, instructionRevision: 0, worktree: null,
-    host: root.host, remoteSessionId: row.sessionId ?? null, hostDescendant: true, rootTaskId: root.rootTaskId ?? root.taskId,
-    hostOffline, hostUntil: hostOffline ? root.hostUntil : stale ? seenAt : null, hostStale: stale,
-  };
-}
-
-/** 孫の行が古くなる時刻（at）に一覧と入口の数を描き直す。近い方の 1 つだけを持つ */
-function hostStaleSoon(at) {
-  if (hostStaleTimer && hostStaleTimer.at <= at) return;
-  clearTimeout(hostStaleTimer?.id);
-  hostStaleTimer = { at, id: setTimeout(() => { hostStaleTimer = null; repaintTasks(); }, Math.max(0, at - Date.now()) + 50) };
-}
-
-/**
  * ホストに任せたタスクの詳細（docs/remote.md §4.5「経過の読み出し」）。子の会話はホストにあるので、端末のサーバーが /agent 越しに読み、
  * 手元の委譲と同じ筋（readonlyThread）で描く。読み出しは詳細を開いている間だけ（refreshDetail の読み直しに乗る）。続きは cursor から、
  * 終わったタスクは 1 回読んで止まる。読めないホスト（古い版・許可が無い）や読めなかったときも同じ筋で、端末の台帳にある分（依頼と、
@@ -5262,13 +5160,10 @@ async function hostTaskThread(item) {
     hostSeen.set(item.taskId, now);
     for (const d of r.descendants ?? []) if (typeof d?.taskId === 'string') hostSeen.set(d.taskId, now);
     if (hostSeen.size > 2000) hostSeen.delete(hostSeen.keys().next().value);
-    const before = JSON.stringify(hostTree.get(rootId) ?? []);
-    // 孫の詳細の答えは、孫自身の今の形（r.task）でその行も置き換える（終われば行の弧が止まり、読み直しも止まる）
-    const rows = mergeHostTree(hostTree.get(rootId), [...(r.descendants ?? []), ...(item.hostDescendant && r.task ? [r.task] : [])], { replace: !item.hostDescendant });
-    if (rows.length || hostTree.has(rootId)) hostTree.set(rootId, rows);
-    // 行が変わった・走っている孫がいる（読んだ時刻が新しくなり、古い印が外れる）ときは一覧を描き直す
-    const running = rows.some(hostRowRunning);
-    if (running || JSON.stringify(rows) !== before) setTimeout(() => repaintTasks(), 0);
+    // 孫を読んだときは孫自身の状態も更新する。根を読んだときは一覧全体を置き換える。
+    hostTree.update(rootId, [...(r.descendants ?? []), ...(item.hostDescendant && r.task ? [r.task] : [])],
+      { replace: !item.hostDescendant, seenAt: now });
+    const running = hostTree.get(rootId).some(hostRowRunning);
     // 根が終わっていても、孫が走っている間は根の詳細を読み直す（走っている根は running の配信で読み直す）
     clearTimeout(view.treeTimer);
     if (running && !item.live && !item.hostDescendant) view.treeTimer = setTimeout(() => { if (bg.view === view && $('workDialog').open) refreshDetail(); }, 4000);
@@ -6801,6 +6696,7 @@ addEventListener('pagehide', event => {
   resumeStrip.dispose();
   resume.dispose();
   childSubagents.dispose();
+  hostTree.dispose();
   notificationNavigation.dispose();
   unregisterPlusBrowserSettings?.();
 });

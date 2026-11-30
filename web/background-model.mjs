@@ -182,6 +182,7 @@ export function createChildSubagentIndex({ subagents, changed, now = Date.now })
 export function workItems({ roots, tasks, subagents = [], past = [], commands = [], extra = [],
   hostTree, childSubagents, hostState, waiting, backend, scoped = false, now = Date.now() }) {
   const items = [];
+  const nativeKeys = new Set();
   function native(agent, extra = {}) {
     const live = subagentLive(agent);
     return {
@@ -192,10 +193,21 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
     };
   }
   for (const root of roots) {
-    for (const agent of nativeChildren(root, subagents, scoped ? [] : past.filter(agent => agent.sessionId === root))) items.push(native(agent));
+    const nativeRows = root
+      ? nativeChildren(root, subagents, scoped ? [] : past.filter(agent => agent.sessionId === root))
+      : subagents.filter(agent => !agent.sessionId);
+    for (const agent of nativeRows) {
+      const item = native(agent);
+      if (nativeKeys.has(item.key)) continue;
+      nativeKeys.add(item.key);
+      items.push(item);
+    }
+  }
+  for (const root of roots) {
+    if (!root) continue;
     for (const { task, depth, rootLive, childCount } of taskTree(tasks, root)) {
-      const live = liveTasks.has(task.status), isWaiting = live && waiting(task);
-      const host = task.host && hostState(task);
+      const live = liveTasks.has(task.status), isWaiting = task.status === 'waiting' || (live && waiting(task));
+      const host = task.host && hostState(task, live);
       const item = {
         ...task, key: `t:${task.taskId}`, group: 'agent', source: 'task', title: backgroundTitle(task), request: task.task,
         depth, rootLive, childCount, status: taskMarks[task.status], taskStatus: isWaiting ? 'waiting' : task.status,
@@ -208,7 +220,10 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
         const cached = childSubagents?.rows(task.sessionId, subagents) ?? [];
         const archived = nativeChildren(task.sessionId, cached, past.filter(agent => agent.sessionId === task.sessionId));
         for (const agent of nativeChildren(task.sessionId, subagents, archived)) {
-          items.push(native(agent, { depth: depth + 1, rootLive, parentSessionId: task.sessionId, ...childNativeEntry(agent, live) }));
+          const child = native(agent, { depth: depth + 1, rootLive, parentSessionId: task.sessionId, ...childNativeEntry(agent, live) });
+          if (nativeKeys.has(child.key)) continue;
+          nativeKeys.add(child.key);
+          items.push(child);
           item.childCount++;
         }
         continue;
@@ -218,13 +233,14 @@ export function workItems({ roots, tasks, subagents = [], past = [], commands = 
       for (const { row, parentKey, depth: childDepth, childCount: count } of descendants) {
         const id = row.taskId, raw = row.rawStatus ?? row.status, seenAt = hostTree.seenAt(task.taskId, id);
         const stale = hostRowStale(row, seenAt, now), childLive = liveTasks.has(raw) && !stale;
+        const childWaiting = childLive && row.status === 'waiting';
         items.push({
           ...row, key: `t:${id}`, group: 'agent', source: 'task', title: row.title || id,
           depth: depth + childDepth, childCount: count, parentSessionId: parentKey, rootLive,
-          childId: row.sessionId ? hostKey(row.sessionId) : `ht:${id}`, status: taskMarks[raw], taskStatus: row.status,
-          waiting: childLive && row.status === 'waiting', live: childLive, host: task.host,
+          childId: row.sessionId ? hostKey(row.sessionId) : `ht:${id}`, status: taskMarks[raw], taskStatus: childWaiting ? 'waiting' : raw,
+          waiting: childWaiting, live: childLive, host: task.host,
           hostDescendant: true, rootTaskId: task.taskId, remoteSessionId: row.sessionId,
-          hostOffline: childLive && item.hostOffline, hostStale: stale, hostUntil: item.hostOffline ? item.hostUntil : stale ? seenAt : null,
+          hostOffline: childLive && item.hostOffline, hostStale: stale, hostUntil: childLive && item.hostOffline ? item.hostUntil : stale ? seenAt : null,
           startedAt: row.createdAt, endedAt: childLive || stale ? null : row.updatedAt,
         });
       }
