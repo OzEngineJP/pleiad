@@ -79,25 +79,26 @@ export function readAddress(storage) {
   } catch { return null; }
 }
 
-/**
- * @param {object} o
- * @param {Storage} o.storage
- * @param {(a: { sessionId: string, uuid?: string }) => any} o.openSession 会話を開く（uuid があればその発言へ送る）
- * @param {(detail: object) => any} o.openChannels チャンネルの面で開く（channels:show の detail）
- */
 const FRAME_PREFIX = '#pleiad/';
 const CHANNELS_ROOT = { area: 'channels' };
+
+/** 共通画面枠から渡される、復号済みの Channels の経路。 */
+export function channelAddressForPath([kind, id, threadId, ...extra]) {
+  if (extra.length || [kind, id, threadId].includes('')) return null;
+  if (!kind) return CHANNELS_ROOT;
+  if (!id) return null;
+  if (kind === 'channel') return toAddress({ channelId: id, threadId });
+  if (!threadId && (kind === 'bot' || kind === 'routine')) return toAddress({ kind, id });
+  return null;
+}
 
 function addressFromHash(hash) {
   if (!hash.startsWith(FRAME_PREFIX)) return null;
   try {
-    const [area, kind, id, threadId, ...extra] = hash.slice(FRAME_PREFIX.length).split('/').map(decodeURIComponent);
-    if (extra.length || [kind, id, threadId].includes('')) return null;
-    if (area === 'chats' && !id && !threadId) return kind ? toAddress({ sessionId: kind }) : { channelId: HOME };
-    if (area === 'channels' && !kind) return CHANNELS_ROOT;
-    if (area !== 'channels' || !id) return null;
-    if (kind === 'channel') return toAddress({ channelId: id, threadId });
-    if (!threadId && (kind === 'bot' || kind === 'routine')) return toAddress({ kind, id });
+    const [area, ...path] = hash.slice(FRAME_PREFIX.length).split('/').map(decodeURIComponent);
+    if (area === 'channels') return channelAddressForPath(path);
+    if (area === 'chats' && path.length === 0) return { channelId: HOME };
+    if (area === 'chats' && path.length === 1) return toAddress({ sessionId: path[0] });
   } catch { /* Invalid percent encoding. */ }
   return null;
 }
@@ -118,16 +119,14 @@ export function storedSession(storage) {
 export function createViewAddress({ storage, openSession, openChannels, location, history }) {
   let current = null;
   let initialPending = true;
-  const route = addressFromHash(location?.hash ?? '');
+  const route = addressFromHash(location.hash);
   const savedAddress = readAddress(storage);
   const initialAddress = route ?? savedAddress;
-  let initialTab;
-  if (location) {
-    if (route) initialTab = addressHash(route).startsWith(FRAME_PREFIX + 'chats') ? 'chats' : 'channels';
-    else {
-      try { initialTab = storage.getItem('agent-host-side-tab') === 'channels' ? 'channels' : 'chats'; }
-      catch { initialTab = 'chats'; }
-    }
+  let initialTab = 'chats';
+  if (route) initialTab = addressHash(route).startsWith(FRAME_PREFIX + 'chats') ? 'chats' : 'channels';
+  else {
+    try { if (storage.getItem('agent-host-side-tab') === 'channels') initialTab = 'channels'; }
+    catch { /* 開いていた面を確認できなければチャットから始める。 */ }
   }
   const isBotView = (a) => Boolean(a?.botId && a.botId !== 'new' || a?.routineId || a?.channelId && a.channelId !== HOME);
   let lastBot = savedAddress;
@@ -136,7 +135,6 @@ export function createViewAddress({ storage, openSession, openChannels, location
     const saved = toAddress(JSON.parse(storage.getItem(BOT_VIEW_KEY) ?? 'null'));
     if (isBotView(saved)) lastBot = saved;
   } catch { /* 保存先を読めなくても開ける */ }
-  const save = () => { try { storage.setItem(VIEW_KEY, JSON.stringify(storedAddress(current))); } catch { /* 覚えられなくても開ける */ } };
   return {
     initialAddress,
     initialTab,
@@ -155,11 +153,11 @@ export function createViewAddress({ storage, openSession, openChannels, location
       const a = toAddress(input);
       if (!a) return undefined;
       if (isSession(a)) return openSession(a);
-      const detail = toShowDetail(history ? storedAddress(a) : a);
+      const detail = toShowDetail(storedAddress(a));
       return detail ? openChannels(detail, a.postId ?? null) : undefined;
     },
     restore() {
-      const address = addressFromHash(location?.hash ?? '');
+      const address = addressFromHash(location.hash);
       if (!address) return undefined;
       current = address;
       if (isBotView(address)) lastBot = address;
@@ -171,19 +169,13 @@ export function createViewAddress({ storage, openSession, openChannels, location
       const a = toAddress(input);
       if (!a || sameAddress(a, current)) return;
       current = storedAddress(a);
-      if (history) {
-        const hash = addressHash(current);
-        if (hash !== location.hash) {
-          if (location.hash.startsWith(FRAME_PREFIX)) history.pushState(history.state, '', hash);
-          else history.replaceState(history.state, '', hash);
-        }
-      } else save();
-      if (isBotView(current) && !sameAddress(lastBot, current)) {
-        lastBot = current;
-        if (!history) {
-          try { storage.setItem(BOT_VIEW_KEY, JSON.stringify(lastBot)); } catch { /* 覚えられなくても開ける */ }
-        }
+      const hash = addressHash(current);
+      const previous = addressFromHash(location.hash);
+      if (hash !== location.hash) {
+        if (previous) history.pushState(history.state, '', hash);
+        else if (!location.hash.startsWith(FRAME_PREFIX)) history.replaceState(history.state, '', hash);
       }
+      if (isBotView(current)) lastBot = current;
     },
   };
 }

@@ -1,5 +1,5 @@
 // いま見ている場所のアドレス（web/view-address.mjs）。通知の一覧・検索・脇の行が渡す行き先の形を 1 つにし、見ている場所を 1 つで残す。
-import { toAddress, toShowDetail, storedAddress, sameAddress, readAddress, createViewAddress, HOME, VIEW_KEY } from '../../web/view-address.mjs';
+import { toAddress, toShowDetail, storedAddress, sameAddress, readAddress, createViewAddress, channelAddressForPath, HOME, VIEW_KEY } from '../../web/view-address.mjs';
 
 export const name = 'view-address';
 export const title = '見ている場所のアドレス: 通知・検索・channels:show の形をまとめる・残す・前の版の印を読む';
@@ -38,18 +38,24 @@ export default async function (t) {
   // ---- go と note
   const opened = [];
   const storage = memoryStorage();
-  const view = createViewAddress({ storage, openSession: (a) => opened.push(['session', a]), openChannels: (d) => opened.push(['channels', d]) });
+  const legacyLocation = { hash: '' };
+  const legacyHistory = {
+    replaceState(_state, _title, hash) { legacyLocation.hash = hash; },
+    pushState(_state, _title, hash) { legacyLocation.hash = hash; },
+  };
+  const view = createViewAddress({ storage, location: legacyLocation, history: legacyHistory,
+    openSession: (a) => opened.push(['session', a]), openChannels: (d, postId) => opened.push(['channels', d, postId]) });
   view.go({ sessionId: 's1', uuid: 'u1' });
   view.go({ channelId: 'c_1', threadId: 'p_0', postId: 'p_2' });
   view.go({ kind: 'bot', id: 'b_1' });
   view.go({ nothing: true });
-  t.ok('go: 会話は openSession（uuid つき）、それ以外は channels:show の detail で開く。わからない形は開かない',
-    j(opened) === j([['session', { channelId: HOME, sessionId: 's1', uuid: 'u1' }], ['channels', { kind: 'channel', id: 'c_1', threadId: 'p_0', postId: 'p_2' }], ['channels', { kind: 'bot', id: 'b_1' }]]), j(opened));
-  t.ok('go だけでは残さない（開いた側が note で知らせる）', storage.getItem(VIEW_KEY) === null);
+  t.ok('go: 会話は uuid つき、Channels は画面と投稿を分けて開く。わからない形は開かない',
+    j(opened) === j([['session', { channelId: HOME, sessionId: 's1', uuid: 'u1' }], ['channels', { kind: 'channel', id: 'c_1', threadId: 'p_0' }, 'p_2'], ['channels', { kind: 'bot', id: 'b_1' }, null]]), j(opened));
+  t.ok('go だけでは残さない（開いた側が note で知らせる）', legacyLocation.hash === '');
   view.note({ kind: 'channel', id: 'c_1', threadId: 'p_0', postId: 'p_2' });
-  t.ok('note: 見ている場所を残す（送る先は残さない）', storage.getItem(VIEW_KEY) === j({ channelId: 'c_1', threadId: 'p_0' }) && j(view.current) === j({ channelId: 'c_1', threadId: 'p_0' }));
+  t.ok('note: URL には見ている場所だけを残す', legacyLocation.hash === '#pleiad/channels/channel/c_1/p_0' && j(view.current) === j({ channelId: 'c_1', threadId: 'p_0' }));
   view.note({ sessionId: 's2' });
-  t.ok('note: 会話へ移った', j(readAddress(storage)) === j({ channelId: HOME, sessionId: 's2' }));
+  t.ok('note: 会話へ移った', legacyLocation.hash === '#pleiad/chats/s2' && readAddress(storage) === null);
 
   const location = { hash: '#pleiad/channels/channel/c%2F1/t%20a' };
   const entries = [];
@@ -58,7 +64,8 @@ export default async function (t) {
     replaceState(_state, _title, hash) { entries.push(['replace', hash]); location.hash = hash; },
   };
   const calls = [];
-  const routed = createViewAddress({ storage, location, history,
+  const previousStorage = memoryStorage({ [VIEW_KEY]: j({ channelId: HOME, sessionId: 's2' }) });
+  const routed = createViewAddress({ storage: previousStorage, location, history,
     openSession: a => calls.push(['session', a.sessionId]),
     openChannels: (detail, postId) => calls.push(['channels', detail, postId]),
   });
@@ -68,7 +75,7 @@ export default async function (t) {
   routed.note({ kind: 'channel', id: 'c/1', threadId: 't a' });
   routed.note({ kind: 'bot', id: 'b' });
   t.ok('画面操作の移動だけを URL に追加し、旧保存値は更新しない', j(entries) === j([['push', '#pleiad/channels/bot/b']])
-    && readAddress(storage).sessionId === 's2');
+    && readAddress(previousStorage).sessionId === 's2');
   routed.go({ channelId: 'c/1', threadId: 't a', postId: 'p' });
   t.ok('通知の投稿 ID は URL の対象と別に一度渡す', j(calls.at(-1)) === j(['channels', { kind: 'channel', id: 'c/1', threadId: 't a' }, 'p']));
   location.hash = '#pleiad/channels/routine/r';
@@ -81,4 +88,9 @@ export default async function (t) {
   routed.restore();
   t.ok('Channels の空の経路も復元する', entries.length === 1
     && j(calls.at(-1)) === j(['channels', null, null]));
+  t.ok('共通画面枠の経路を直接渡せる', j(channelAddressForPath(['channel', 'c/1', 't a'])) === j({ channelId: 'c/1', threadId: 't a' })
+    && j(channelAddressForPath(['bot', 'b'])) === j({ botId: 'b' }) && channelAddressForPath(['routine', 'r', 'extra']) === null);
+  location.hash = '#pleiad/settings/setup';
+  routed.note({ sessionId: 'behind-settings' });
+  t.ok('共通画面枠の設定の経路を会話の状態変化で上書きしない', location.hash === '#pleiad/settings/setup' && entries.length === 1);
 }
