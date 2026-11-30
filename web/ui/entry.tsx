@@ -6,11 +6,106 @@ import { HistoryWait, type Translations } from './history/HistoryWait';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
 import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
-import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
+import { createMessageOverlays as configureMessageOverlays, createMenuPresentation as configureMenuPresentation } from './components/MessageOverlays';
+import type { MenuLabels } from './components/Menu';
+import { NotificationInbox, type NotificationInboxProps } from './conversation-support/NotificationInbox';
+import { ChangeLog, type ChangeLogProps } from './conversation-support/ChangeLog';
+import { NoAgent, type NoAgentView } from './conversation-support/NoAgent';
+import { WorkList, type WorkListProps } from './conversation-support/WorkList';
+import { ResumeStrip, type ResumeStripProps } from './conversation-support/ResumeStrip';
+import { TocRows, type TocRow } from './conversation-support/TocRows';
+import { ConnectionNotice, type ConnectionNoticeProps } from './conversation-support/ConnectionNotice';
+import { WorkDialog, type WorkDialogLabels } from './conversation-support/WorkDialog';
+import { openMountedDialog } from './components/Dialog';
+import { WorkDetailHead, type WorkDetailHeadProps } from './conversation-support/WorkDetailHead';
+import { mountVoiceControls as presentVoiceControls } from './conversation-support/VoiceControls';
+import { createSearchResultsPresentation as presentSearchResults } from './conversation-support/SearchResults';
+import { mountTodoRow as presentTodoRow } from './conversation-support/TodoRow';
+import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMenu';
+
+export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
+  return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
+}
+
+export function createSearchResultsPresentation(host: HTMLElement) {
+  return presentSearchResults(createRoot(host), () => [...host.querySelectorAll<HTMLElement>('.res')]);
+}
+
+export function mountTodoRow(host: HTMLElement, labels: Parameters<typeof presentTodoRow>[1]) {
+  return presentTodoRow(createRoot(host), labels);
+}
+
+export function createTodoMenu(host: HTMLElement, onClose: () => void) {
+  return presentTodoMenu(createRoot(document.createDocumentFragment()), host, onClose);
+}
+
+export function mountWorkDialog(host: HTMLDialogElement, labels: WorkDialogLabels) {
+  const root = createRoot(host);
+  flushSync(() => root.render(<WorkDialog labels={labels} close={() => host.close()} />));
+  return () => openMountedDialog(host);
+}
+
+export function mountConnectionNotice(props: ConnectionNoticeProps) {
+  const root = createRoot(document.createDocumentFragment());
+  root.render(<ConnectionNotice {...props} />);
+}
+
+export function createTocRowsPresentation(host: HTMLElement) {
+  const root = createRoot(host);
+  return (rows: TocRow[], empty: string) => flushSync(() => root.render(<TocRows rows={rows} empty={empty} />));
+}
+
+export function mountResumeStrip(host: HTMLElement, props: ResumeStripProps) {
+  const root = createRoot(host);
+  root.render(<ResumeStrip {...props} />);
+}
+
+export function createWorkListPresentation(host: HTMLElement) {
+  const root = createRoot(host);
+  return (props: WorkListProps) => flushSync(() => root.render(<WorkList {...props} />));
+}
+
+export function createWorkDetailHeadPresentation(host: HTMLElement) {
+  const root = createRoot(host);
+  return (props: WorkDetailHeadProps | null) => flushSync(() => root.render(props ? <WorkDetailHead {...props} /> : null));
+}
+
+export function createNoAgentPresentation(host: HTMLElement, fixed: Pick<NoAgentView, 'renderAgentRows'>) {
+  const root = createRoot(host);
+  host.classList.add('setup');
+  return (view: Omit<NoAgentView, 'renderAgentRows'>) => {
+    host.hidden = !view.visible;
+    host.classList.toggle('leave', view.leaving);
+    root.render(<NoAgent {...view} {...fixed} />);
+  };
+}
+
+let changeLogRoot: ReturnType<typeof createRoot> | null = null;
+export function openChangeLog(props: Omit<ChangeLogProps, 'onClose'>) {
+  changeLogRoot?.unmount();
+  const root = createRoot(document.createDocumentFragment());
+  changeLogRoot = root;
+  flushSync(() => root.render(<ChangeLog {...props} onClose={() => {
+    root.unmount();
+    if (changeLogRoot === root) changeLogRoot = null;
+  }} />));
+}
 
 export { createConversationTitleSaves } from './data/conversation-title.mjs';
+export { createNotificationInbox } from './data/notification-inbox.mjs';
 export function createMessageOverlays() {
   return configureMessageOverlays(() => createRoot(document.createDocumentFragment()));
+}
+
+export function createMenuPresentation(labels?: MenuLabels) {
+  return configureMenuPresentation(() => createRoot(document.createDocumentFragment()),
+    () => [...document.querySelectorAll<HTMLElement>('dialog[open]')].at(-1), labels);
+}
+
+export function mountNotificationInbox(props: NotificationInboxProps) {
+  const root = createRoot(document.createDocumentFragment());
+  flushSync(() => root.render(<NotificationInbox {...props} />));
+  return () => root.unmount();
 }
 
 export function mountConversation(title: HTMLElement, wait: HTMLElement, header: HTMLElement, subtitle: HTMLElement,

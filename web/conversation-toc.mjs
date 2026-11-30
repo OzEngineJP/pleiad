@@ -12,7 +12,7 @@ import { dismissPopup } from './dismiss-popup.mjs';
 import { turnKinds } from './conversation-rail.mjs';
 import { bundleOf } from './tool-bundle.mjs';
 import { revealFold } from './fold.mjs';
-import { SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, toolTarget, appendPieces, badge } from './conversation-nav.mjs';
+import { SCOPES, inScope, matchRanges, countMatches, scopeTallies, assignHits, entryOfHit, listRows, excerptAround, toolTarget, badge } from './conversation-nav.mjs';
 
 const KEY = 'conversation-toc';
 /** 右パネルの幅（px）。モックの 340px */
@@ -51,7 +51,7 @@ const usable = (node) => !node.parentElement?.closest('button,summary,.code-copy
  *   thread は要素か、いまの要素を返す関数（作業のダイアログは更新のたびに筋を作り直すので関数）。
  *   host はシートを付ける先、inertNodes はシートが開いている間に操作を止める面、keyScope はシートの Esc・Tab を受ける先
  */
-export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, host = null, inertNodes = null, keyScope = null, presentEntry = null }) {
+export function createConversationToc({ thread: threadSource, log, nav, preview, narrow, button, entriesOf = null, onOpen = null, host = null, inertNodes = null, keyScope = null, presentEntry = null, createRows = null }) {
   const threadOf = typeof threadSource === 'function' ? threadSource : () => threadSource;
   const sheetHost = () => host ?? document.body;
   const surfaces = () => (inertNodes ? inertNodes() : [document.querySelector('body > main'), document.getElementById('sidebar')]);
@@ -116,6 +116,7 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
   const scopeRow = el('div', 'toc-scope-row');
   scopeRow.append(seg, sortButton);
   const list = el('div', 'toc-list');
+  const paintRows = createRows?.(list);
   const searchbox = el('div', 'toc-searchbox');
   searchbox.append(combo);
   root.append(searchbox, scopeRow, list);
@@ -294,52 +295,67 @@ export function createConversationToc({ thread: threadSource, log, nav, preview,
 
   // ---- 一覧
   function rowExcerpt(entry) {
-    const body = el('span', 'toc-excerpt');
+    const parts = [];
     const searching = Boolean(query);
     if (entry.kind === 'tool') {
       const label = entry.el.querySelector('.tc-label')?.textContent ?? '';
-      body.append(el('span', 'toc-verb', label), ' ');
+      parts.push({ className: 'toc-verb', text: label }, ' ');
       if (searching) {
         const line = [...entry.el.querySelectorAll('.tc-output')].flatMap((x) => x.textContent.split(/\r?\n/)).find((l) => matchRanges(l, query).length);
-        appendWindow(body, line ?? '', 8);
-      } else body.append(toolTarget(entry.el.querySelector('.tc-input')?.textContent ?? '') || collapse(entry.el.querySelector('.tc-head')?.textContent).replace(label, '').trim());
-      return body;
+        parts.push(...windowParts(line ?? '', 8));
+      } else parts.push(toolTarget(entry.el.querySelector('.tc-input')?.textContent ?? '') || collapse(entry.el.querySelector('.tc-head')?.textContent).replace(label, '').trim());
+      return parts;
     }
-    if (entry.pending) body.append(el('span', 'toc-pending', '◆'), ' ');
-    if (searching) { appendWindow(body, entryText(entry), entry.kind === 'user' ? 14 : 8); return body; }
-    if (entry.kind === 'user') appendPieces(body, nav.turnInfo(entry.turnObj).pieces);
-    else body.append(entryText(entry).slice(0, 200));
-    return body;
+    if (entry.pending) parts.push({ className: 'toc-pending', text: '◆' }, ' ');
+    if (searching) parts.push(...windowParts(entryText(entry), entry.kind === 'user' ? 14 : 8));
+    else if (entry.kind === 'user') nav.turnInfo(entry.turnObj).pieces.forEach(({ token, text }, index) => {
+      if (index) parts.push(' ');
+      if (token) parts.push({ className: 'nav-token', text: token });
+      if (text) parts.push(token ? ` ${text}` : text);
+    });
+    else parts.push(entryText(entry).slice(0, 200));
+    return parts;
   }
-  function appendWindow(body, text, before) {
+  function windowParts(text, before) {
     const w = excerptAround(text, query, { before });
-    if (!w) { body.append(collapse(text).slice(0, 140)); return; }
-    body.append(`${w.cut ? '…' : ''}${w.head}`, el('b', 'searchhit', w.hit), w.tail);
+    if (!w) return [collapse(text).slice(0, 140)];
+    return [`${w.cut ? '…' : ''}${w.head}`, { className: 'searchhit', text: w.hit }, w.tail];
   }
   /** 行の title（全文）。発言は抜粋の規則で畳んだ全文、返答は先頭 600 字、ツールは行の文字 */
   function fullLabel(entry, excerpt) {
     if (entry.kind === 'user') return nav.turnInfo(entry.turnObj).plain;
-    return entry.kind === 'answer' ? entryText(entry).slice(0, 600) : collapse(excerpt.textContent);
+    return entry.kind === 'answer' ? entryText(entry).slice(0, 600) : collapse(excerpt.map(part => typeof part === 'string' ? part : part.text).join(''));
   }
 
   function paintList() {
-    const rows = listRows(entries, { scope, searching: Boolean(query), newestFirst });
-    const frag = document.createDocumentFragment();
-    turnRows = new Map();
-    for (const entry of rows) {
-      const b = el('button', `toc-row k-${entry.kind}`);
-      b.type = 'button';
-      b.dataset.id = String(entry.id);
-      const excerpt = rowExcerpt(entry);
-      b.append(excerpt, el('small', null, entry.at));
-      b.title = fullLabel(entry, excerpt);
-      if (entry.kind === 'user') { b.dataset.turn = String(entry.turn); turnRows.set(entry.turn, b); }
-      frag.append(b);
-    }
-    if (!rows.length) frag.append(el('p', 'toc-empty', query ? t('nav.toc.noMatch') : t('nav.toc.noItems')));
-    list.replaceChildren(frag);
+    const rows = listRows(entries, { scope, searching: Boolean(query), newestFirst }).map(entry => {
+      const pieces = rowExcerpt(entry);
+      return { id: entry.id, kind: entry.kind, turn: entry.turn, at: entry.at, pieces, title: fullLabel(entry, pieces) };
+    });
+    const empty = query ? t('nav.toc.noMatch') : t('nav.toc.noItems');
+    turnRows.get(active)?.removeAttribute('aria-current');
+    if (paintRows) paintRows(rows, empty);
+    else paintLegacyRows(rows, empty);
+    turnRows = new Map([...list.querySelectorAll('.toc-row[data-turn]')].map(row => [Number(row.dataset.turn), row]));
     active = -1;
     paintCurrent();
+  }
+
+  function paintLegacyRows(rows, empty) {
+    const frag = document.createDocumentFragment();
+    for (const row of rows) {
+      const b = el('button', `toc-row k-${row.kind}`);
+      b.type = 'button';
+      b.dataset.id = String(row.id);
+      const excerpt = el('span', 'toc-excerpt');
+      excerpt.append(...row.pieces.map(part => typeof part === 'string' ? part : el(part.className === 'searchhit' ? 'b' : 'span', part.className, part.text)));
+      b.append(excerpt, el('small', null, row.at));
+      b.title = row.title;
+      if (row.kind === 'user') b.dataset.turn = String(row.turn);
+      frag.append(b);
+    }
+    if (!rows.length) frag.append(el('p', 'toc-empty', empty));
+    list.replaceChildren(frag);
   }
   function paintCurrent() {
     const current = nav.currentIndex();

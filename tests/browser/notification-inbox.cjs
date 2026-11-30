@@ -4,8 +4,8 @@
 // Open an isolated AGENT_HOST_BACKENDS=fake server first (port 7434, token inbox-test, fresh data dir). Never run against live data.
 // 通知の元は本物の操作で作る（会話の完了・失敗・承認は fake の台本 echo / fail / ask を別の会話で走らせる。@あなた は bot の投稿）。
 // 狭い幅（360px）の脇は引き出しなので、広い幅で作ってから setViewportSize で狭める。
-async page => {
-  const URL = 'http://127.0.0.1:7434/?token=inbox-test';
+async (page, url = 'http://127.0.0.1:7434/?token=inbox-test') => {
+  const URL = url;
   const results = [];
   const check = (ok, label) => { if (!ok) throw Error(label); results.push(label); };
   const later = page.getByRole('button', { name: 'あとで', exact: true });
@@ -158,17 +158,18 @@ async page => {
   await page.waitForTimeout(400);
   await bell.click();
   await panel.waitFor();
-  check(await panel.evaluate((n) => n.classList.contains('sheet')) && await page.locator('#notifVeil').isVisible(), 'a narrow window shows the bottom sheet with a veil');
+  check(await panel.evaluate(n => n.classList.contains('sheet') && n.matches(':modal') &&
+    getComputedStyle(n, '::backdrop').backgroundColor !== 'rgba(0, 0, 0, 0)'), 'a narrow window shows the bottom sheet with a veil');
   await page.waitForTimeout(400);   // 下からせり上がる動きが終わるのを待つ
   const box = await panel.boundingBox();
   check(Math.abs(box.x) < 1 && Math.abs(box.width - 360) < 1 && Math.abs(box.y + box.height - 780) < 2, 'the sheet is as wide as the window and sits at the bottom');
   const rowH = await rows.first().evaluate((n) => n.getBoundingClientRect().height);
   check(rowH >= 44, `rows are at least 44px tall for fingers (${rowH})`);
   await page.keyboard.press('Escape');
-  check(await panel.isHidden() && await page.locator('#notifVeil').isHidden(), 'Esc closes the sheet and the veil');
+  check(await panel.isHidden(), 'Esc closes the sheet and the veil');
   await bell.click();
   await panel.waitFor();
-  await page.locator('#notifVeil').click({ position: { x: 180, y: 40 } });
+  await page.mouse.click(180, 40);
   check(await panel.isHidden(), 'pressing the veil closes the sheet');
   await bell.click();
   await rows.first().click();

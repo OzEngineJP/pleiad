@@ -11,16 +11,14 @@
 //     線が戻ったら（接続中・接続済み・中継やホストを待つ）、すぐ開き直して上の「切れた」に戻る
 //
 // 読み上げは画面外の role=status（live）1 か所だけ。切れたとき・戻ったとき・案内に替えたとき・確かめた結果を 1 回ずつ読む。
-// DOM は触る要素だけ受け取る（tests/unit/connection-status.mjs が最小の DOM で回す）。
+// 表示する状態は present へ、読み上げる文は announce へ渡す。
 
 /**
  * @param {object} o
- * @param {HTMLElement} o.note      入力欄の上の一行・案内の面（#connNote）
- * @param {HTMLElement} o.sideLine  脇の下の一行（#connLost）
- * @param {HTMLElement} o.live      画面外の role=status（#connLive）
  * @param {(key: string, opts?: object) => string} o.t
  * @param {(ms: number) => string} o.time  確かめた時刻の書き方（HH:MM）
- * @param {() => HTMLElement} o.runMark
+ * @param {(view: object) => void} o.present
+ * @param {(text: string) => void} o.announce
  * @param {() => Promise<'ok'|'denied'|'unreachable'>} o.check  今のトークンが HTTP で通るか
  * @param {() => void} o.reconnect  WebSocket を開き直す
  * @param {() => void} [o.onChange] 送信の押せる・押せないが変わったとき
@@ -29,7 +27,7 @@
 /** 待っても戻らない線の状態（core/remote/device-link.mjs・Android の DeviceLink）。stopped は窓を開いた直後にも出るので含めない */
 const STOP_STATES = new Set(['revoked', 'reapprove', 'removed', 'blocked', 'limit', 'update', 'signed-out']);
 
-export function createConnectionStatus({ note, sideLine, live, t, time, runMark, check, reconnect, onChange = () => {}, leave = null,
+export function createConnectionStatus({ present, announce, t, time, check, reconnect, onChange = () => {}, leave = null,
   delay = 1500, retryMs = 1500, minBusy = 500, doneMs = 6000, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now() }) {
   let phase = 'online';     // online | down（自動で戻る見込み）| stale（トークンが古い）
   let shown = false;        // 切れた一行を出したか（1.5 秒続いた）
@@ -43,30 +41,6 @@ export function createConnectionStatus({ note, sideLine, live, t, time, runMark,
   let done = null;          // 「再確認」から戻った時刻（しばらく出して消す）
   let showTimer = null, retryTimer = null, doneTimer = null;
 
-  // 案内の面は作り置き、文言だけ替える（押したボタンからフォーカスを落とさない）
-  const title = document.createElement('b');
-  const body = document.createElement('div');
-  const status = document.createElement('div');
-  status.className = 'conn-result';
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'btn';
-  button.onclick = () => recheck();
-  const panelText = document.createElement('div');
-  panelText.append(title, body, status);
-  // 線が止まったときの案内
-  const stopTitle = document.createElement('b');
-  const stopBody = document.createElement('div');
-  const stopText = document.createElement('div');
-  stopText.append(stopTitle, stopBody);
-  let leaveButton = null;
-  if (typeof leave === 'function') {
-    leaveButton = document.createElement('button');
-    leaveButton.type = 'button';
-    leaveButton.className = 'btn';
-    leaveButton.onclick = () => { try { Promise.resolve(leave()).catch(() => {}); } catch {} };
-  }
-
   const lostText = () => (reason === 'relay' ? t('app.connLostRelay') : reason === 'host' ? t('app.connLostHost') : t('app.connLost'));
   const staleText = () => `${t('app.authStale.title')} ${t('app.authStale.body')}`;
   // i18n-dynamic: app.remoteStop.
@@ -78,58 +52,24 @@ export function createConnectionStatus({ note, sideLine, live, t, time, runMark,
     const at = { time: time(result.at) };
     return result.kind === 'stale' ? t('app.authStale.stillStale', at) : t('app.authStale.unreachable', at);
   }
-  function announce(text) { live.textContent = text; }
-
   function render() {
     if (held) {
-      // 線が止まっている: 切れた一行・トークンの案内より先に出す
       const kind = held === 'paused' ? 'paused' : 'stop';
-      sideLine.textContent = heldHead();
-      sideLine.dataset.kind = kind;
-      sideLine.hidden = false;
-      if (kind === 'stop') {
-        stopTitle.textContent = heldHead();
-        stopBody.textContent = t(`app.remoteStop.${held}.body`);
-        if (leaveButton) leaveButton.textContent = t('app.remoteStop.back');
-        if (note.dataset.kind !== 'stop') note.replaceChildren(stopText, ...(leaveButton ? [leaveButton] : []));
-      } else {
-        const span = document.createElement('span');
-        span.textContent = heldHead();
-        note.replaceChildren(span);
-      }
-      note.dataset.kind = kind;
-      note.hidden = false;
-      return;
+      const title = heldHead();
+      return present({ kind, side: title, title, text: kind === 'stop' ? t(`app.remoteStop.${held}.body`) : '',
+        actionLabel: kind === 'stop' && leave ? t('app.remoteStop.back') : '' });
     }
     if (phase === 'stale') {
-      sideLine.textContent = t('app.authStale.title');
-      sideLine.dataset.kind = 'stale';
-      sideLine.hidden = false;
-    } else {
-      delete sideLine.dataset.kind;
-      sideLine.removeAttribute('data-kind');
-      sideLine.hidden = !(phase === 'down' && shown);
-      if (!sideLine.hidden) sideLine.textContent = lostText();
+      const title = t('app.authStale.title');
+      return present({ kind: 'stale', side: title, title, text: t('app.authStale.body'),
+        result: resultText(), checking: result?.kind === 'checking', actionLabel: t('app.authStale.recheck') });
     }
-    if (phase === 'stale') {
-      title.textContent = t('app.authStale.title');
-      body.textContent = t('app.authStale.body');
-      status.textContent = resultText();
-      status.hidden = !result;
-      button.textContent = t('app.authStale.recheck');
-      button.setAttribute('aria-disabled', String(result?.kind === 'checking'));
-      if (note.dataset.kind !== 'stale') note.replaceChildren(panelText, button);
-      note.dataset.kind = 'stale';
-      note.hidden = false;
-      return;
+    if (phase === 'down' && shown) {
+      const text = lostText();
+      return present({ kind: 'lost', text, side: text });
     }
-    const line = phase === 'down' && shown ? lostText() : done ? t('app.reconnectedAt', { time: time(done) }) : '';
-    if (!line) { note.replaceChildren(); note.hidden = true; delete note.dataset.kind; note.removeAttribute('data-kind'); return; }
-    const span = document.createElement('span');
-    span.textContent = line;
-    note.replaceChildren(...(phase === 'down' ? [runMark()] : []), span);
-    note.dataset.kind = phase === 'down' ? 'lost' : 'done';
-    note.hidden = false;
+    if (done) return present({ kind: 'done', text: t('app.reconnectedAt', { time: time(done) }) });
+    present({ kind: 'hidden' });
   }
 
   function scheduleReconnect(ms = retryMs) {
@@ -173,15 +113,12 @@ export function createConnectionStatus({ note, sideLine, live, t, time, runMark,
     if (phase !== 'stale') return;
     if (answer === 'ok') {
       // トークンが通った。案内をたたみ、切れた一行のまま開き直す（戻れば「再接続しました」）
-      const hadFocus = document.activeElement === button;
       result = null;
       phase = 'down';
       shown = true;
       manual = true;
       failedOpens = 0;
       render();
-      // 押したボタンは消える。フォーカスを body に落とさず、同じ場所の一行に置く（キーボードは出さない）
-      if (hadFocus) { note.tabIndex = -1; note.focus?.({ preventScroll: true }); }
       onChange();
       reconnect();
       return;
@@ -269,6 +206,7 @@ export function createConnectionStatus({ note, sideLine, live, t, time, runMark,
       render();
     },
     recheck,
+    leave() { try { Promise.resolve(leave?.()).catch(() => {}); } catch {} },
     /** トークンが古いと分かった間・線が止まっている間は送信を押せない（押しても届かない口を残さない） */
     blocksSend: () => phase === 'stale' || held != null,
     get phase() { return phase; },

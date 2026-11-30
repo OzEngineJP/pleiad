@@ -1,0 +1,21 @@
+.notification-popover.shared-popover {
+  z-index: 60;
+  max-block-size: min(520px, calc(100dvh - 16px));
+  overflow: hidden;
+}
+.notification-sheet {
+  border: 0;
+  margin: auto 0 0;
+  padding: 0;
+}
+.notification-sheet::backdrop {
+  background: var(--surface-veil);
+}
+.notification-sheet > .shared-dialog-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.notification-sheet .nhead {
+  flex-wrap: wrap;
+}

@@ -2,23 +2,24 @@
 // Open an authenticated isolated fake server first. No LLM calls.
 async page => {
   return await page.evaluate(async () => {
-    const { createContextMenu } = await import('/context-menu.mjs');
+    const { createMenuPresentation } = await import('/generated/react.mjs');
     const { createCombo } = await import('/combo.mjs');
     const assert = (ok, message) => { if (!ok) throw Error(message); };
     const wait = () => new Promise(resolve => setTimeout(resolve, 350));
-    const pointer = (node, type, relatedTarget = null) => node.dispatchEvent(new PointerEvent(type, { pointerType: 'mouse', relatedTarget }));
+    const pointer = (node, type, relatedTarget = null) => node.dispatchEvent(new PointerEvent(type === 'pointerenter' ? 'pointerover' : 'pointerout',
+      { bubbles: true, pointerType: 'mouse', relatedTarget }));
     const key = (node, key, extra = {}) => {
       const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra });
       node.dispatchEvent(event);
       return event;
     };
-    const menu = createContextMenu();
+    const menu = createMenuPresentation();
     const commits = [];
     const opener = document.createElement('button');
     document.body.append(opener);
     // Native dialogs in the app may be open on first launch.
     document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
-    const open = () => {
+    const open = async () => {
       opener.focus();
       menu.open(40, 40, [
         { label: 'Edit', sub: () => [{ input: { placeholder: 'Test name', onCommit: value => commits.push(value) } }] },
@@ -27,10 +28,11 @@ async page => {
       ]);
       const root = document.querySelector('.menu');
       root.querySelector('button').click();
+      await wait();
       return { root, input: document.querySelector('.menu input') };
     };
     try {
-      let { root, input } = open();
+      let { root, input } = await open();
       input.value = 'abc';
       pointer(input.parentElement, 'pointerleave', document.body);
       await wait();
@@ -59,15 +61,20 @@ async page => {
       key(input, 'Enter');
       assert(commits.length === 1 && commits[0] === '確認待ち' && !input.isConnected, 'normal Enter did not commit once');
       assert(document.activeElement === opener, 'commit did not restore focus');
-      ({ root, input } = open());
+      ({ root, input } = await open());
       key(input, 'Escape');
+      await wait();
       assert(!input.isConnected && document.activeElement === root.querySelector('button'), 'Escape did not close submenu');
       key(document.activeElement, 'ArrowRight');
+      await wait();
       input = document.querySelector('.menu input');
       assert(document.activeElement === input, 'keyboard submenu did not reopen');
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      assert(!input.isConnected && !root.isConnected, 'outside click did not close menu');
-      ({ root, input } = open());
+      await wait();
+      assert(!input.isConnected && root.isConnected, 'outside click did not close just the front menu');
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      assert(!root.isConnected, 'second outside click did not close the root menu');
+      ({ root, input } = await open());
       root.querySelector('button').focus();
       pointer(input.parentElement, 'pointerleave', document.body);
       await wait();

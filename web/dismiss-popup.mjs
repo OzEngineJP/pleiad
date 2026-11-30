@@ -4,7 +4,7 @@ const foreground = new WeakMap();
 
 // The first outside gesture belongs to dismissal, including its later click.
 export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
-  outside = () => true, escape = null, stacked = false }) {
+  outside = () => true, escape = null, captureEscape = true, stacked = false }) {
   const stack = foreground.get(doc) ?? [];
   foreground.set(doc, stack);
   const layer = { isOpen };
@@ -31,7 +31,7 @@ export function dismissPopup({ doc = document, isOpen, surfaces, opener, close,
   };
   const up = e => { if (swallowClick) consume(e); };
   const key = e => {
-    if (!isOpen() || !isFront() || e.key !== 'Escape' || isComposingKey(e)) return;
+    if (!captureEscape || !isOpen() || !isFront() || e.key !== 'Escape' || isComposingKey(e)) return;
     consume(e);
     if (!escape || escape(e) !== false) finish();
   };

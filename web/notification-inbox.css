@@ -7,11 +7,9 @@
   background:var(--surface-paper);color:var(--ink-strong);font-size:10px;font-weight:700;line-height:1;box-shadow:0 1px 3px var(--shadow);pointer-events:none}
 .bell-badge .mark{font-size:9px;color:var(--ink-mark)}
 
-.nveil{position:fixed;inset:0;z-index:61;background:var(--surface-veil)}
-.nveil[hidden]{display:none}
 .npop{position:fixed;z-index:60;width:360px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;overflow:hidden;
   background:var(--surface-paper);color:var(--ink);border-radius:var(--r-m);box-shadow:0 8px 28px var(--shadow);transform-origin:30px 0;animation:npop-in var(--dur) var(--ease-out)}
-.npop[hidden]{display:none}
+.npop:not([open]):is(dialog){display:none}
 @keyframes npop-in{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
 .nhead{display:flex;align-items:center;gap:6px;padding:10px 10px 6px 12px;flex:none}
 .nhead .grow{flex:1}

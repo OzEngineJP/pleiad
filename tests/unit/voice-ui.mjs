@@ -401,8 +401,9 @@ export default async function (t) {
     t.ok('次の通話を始めたら、通話の状態の一行も消える', (() => { const x = rig(); x.n.showStatus('no-key'); x.n.callStarted(); return x.n.status === null; })());
     t.ok('通話を終えても、通話の状態の一行は残る（終わった理由を読めるように）', (() => { const x = rig(); x.n.showStatus('link', 'chat:1'); x.n.callEnded(); return x.n.status?.code === 'link'; })());
     t.ok('時間では消さない（判定のモジュールに時計・タイマーが無い）', !/setTimeout|setInterval|Date\.now|performance\.now/.test(read('web/voice/notices.mjs')));
+    const controls = read('web/ui/conversation-support/VoiceControls.tsx');
     const view = read('web/voice/view.mjs'), index = read('web/voice/index.mjs'), css = read('web/voice.css');
-    t.ok('状態の一行: × に名前（閉じる。aria-label と title）が付く', /vc-nx/.test(view) && /voice\.note\.close/.test(view) && /onClose/.test(index));
+    t.ok('状態の一行: × に名前（閉じる。aria-label と title）が付く', /vc-nx.*title=\{labels\.close\} aria-label=\{labels\.close\}/.test(controls) && /voice\.note\.close/.test(index));
     t.ok('配線: 通話を終えたら聞き取れなかった行・読み上げの失敗を消し、次の通話を始めたら状態の一行を消す', /r\.board\.callEnded\(\)/.test(index) && /r\.board\.callStarted\(\)/.test(index));
     t.ok('配線: 次に話し始めた（聞き取り中・吹き出しが出た）で畳み、何か聞き取れたら回数を戻し、次の発言を送ったら読み上げの失敗を消す', /board\.speaking\(\)/.test(index) && /board\.heard\(\)/.test(index) && /board\.turnSent\(\)/.test(index));
     t.ok('配線: 終わった理由は通話が終わったあとも見張る（別の会話へ移ったら消える）。設定が変わったら（refresh の changed）キー・上限の一行が消える', /function syncWatch/.test(index) && /board\.watch\(/.test(index) && /fixed\('fixed-settings'\)/.test(index) && /voiceUi\.refresh\(\{ changed: true \}\)/.test(read('web/client.mjs')));

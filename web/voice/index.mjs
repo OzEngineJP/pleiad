@@ -33,7 +33,8 @@
 //
 // 通話は 1 度に 1 本。別の slot で始めると前の通話は終わる。見ている会話・スレッドが別のものに変わったら通話は終わる（新しい会話の id が決まっただけなら続ける）。
 import { createCallEngine } from './engine.mjs';
-import { createCallButton, createComposerParts, createGlow, createHint, createJump, createListenFail, createNote } from './view.mjs';
+import { createGlow, createListenFail } from './view.mjs';
+import { mountVoiceControls } from '../generated/react.mjs';
 import { createNotices } from './notices.mjs';
 import { createReadingMark } from './reading-mark.mjs';
 import { createLiveBubble, micMark } from './live-bubble.mjs';
@@ -119,12 +120,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     const base = msOf(rec);
     const ms = base === 'speaking' && engine.bargeActive ? 'speaking-live' : base;   // 読み上げ中でも聞いている（話すと止まる）
     const time = on ? fmtTime(Math.floor((now() - engine.startedAt) / 1000)) : '';
-    rec.call.el.hidden = !(browserEmbedded || usable()) || !canStart(rec);
-    rec.call.paint({ on, time });
-    if (browserEmbedded) {
-      rec.call.el.title = unavailableVoice();
-      rec.call.el.setAttribute('aria-label', rec.call.el.title);
-    }
+    const callHidden = !(browserEmbedded || usable()) || !canStart(rec);
+    const callLabel = browserEmbedded ? unavailableVoice() : on ? t('voice.call.endAt', { time }) : t('voice.call.start');
     const root = rec.slot.composer.root;
     const wasShown = root.classList.contains('vc-in-call') || root.classList.contains('vc-deny');
     root.classList.toggle('vc-in-call', on);
@@ -139,9 +136,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     const micLabel = ms === 'denied' ? t(`voice.mic.${deniedReason === 'no-device' ? 'noDevice' : deniedReason === 'busy' ? 'busy' : 'denied'}`)
       : ms === 'off' ? t('voice.call.start')
         : ms === 'muted' ? t('voice.mic.unmute', { state: stateWord }) : t('voice.mic.mute', { state: stateWord });
-    rec.parts.paintMic(ms, micLabel);
     const spkLabel = (engine.speakerMuted && on ? t('voice.spk.unmute') : t('voice.spk.mute')) + (on && engine.state === 'speaking' ? t('voice.spk.speaking') : '');
-    rec.parts.paintSpeaker(on && engine.speakerMuted, spkLabel);
     // 返事の下の一行: 読み上げている間は「止める」、止めたあとは「ここで止めました · 続きを読む」（新しい発言を送るまで）
     const speaking = on && engine.state === 'speaking';
     let hintMode = null, hintText = '';
@@ -153,10 +148,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       else hintText = t('voice.hint.readingClosed');
     } else if (on && rec.cut) { hintMode = 'cut'; hintText = t('voice.hint.cut'); }
     else if (on && rec.board.ttsFailed) { hintMode = 'fail'; hintText = t('voice.hint.fail'); }   // 読み上げられなかった返事の下。次の発言を送るまで残る
-    if (hintMode) {
-      if (rec.hint.hidden) { rec.slot.tail.place(rec.hint); rec.hint.hidden = false; rec.slot.follow(); }
-      if (rec.hintSig !== `${hintMode}|${hintText}`) { rec.hintSig = `${hintMode}|${hintText}`; rec.hint.paint(hintMode, hintText); }
-    } else if (!rec.hint.hidden) { rec.hint.hidden = true; rec.hintSig = ''; }
+    rec.controls.paint({ callHidden, callLabel, on, time, micState: ms, micLabel,
+      speakerMuted: on && engine.speakerMuted, speakerLabel: spkLabel }, hintMode ? { mode: hintMode, text: hintText } : null);
     if (rec === active || rec === deniedRec) announce(ms);
   }
   const paintAll = () => { for (const rec of recs) paint(rec); };
@@ -195,7 +188,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     if (active && active !== rec) engine.end('switch');
     active = rec;
     deniedRec = null; deniedReason = null;
-    for (const r of recs) { r.board.callStarted(); r.note.hide(); }   // 次の通話を始めたら、通話の状態の一行・聞き取れなかった行は消える
+    for (const r of recs) { r.board.callStarted(); r.controls.hideNote(); }   // 次の通話を始めたら、通話の状態の一行・聞き取れなかった行は消える
     startedTarget = rec.slot.target();
     startedKey = keyOf(startedTarget);
     paintAll();
@@ -261,9 +254,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
   function cleanupRec(rec) {
     rec.live.remove();
     rec.mark.stop();
-    rec.jump.hide();
-    rec.hint.hidden = true;
-    rec.hintSig = ''; rec.cut = false;
+    rec.controls.showJump(null);
+    rec.cut = false;
   }
 
   // ---- engine のイベント
@@ -279,7 +271,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       case 'cancel': rec?.mark.stop(); break;
       // まとめ待ち: 組み立て中の文を 1 つの吹き出しへ、残り時間はマイクの縁の弧へ（同じ長さで減る）
       case 'final': rec?.board.heard(); break;   // 何か 1 つ聞き取れた: 続けて失敗した回数を戻す
-      case 'hold': if (rec) { if (ev.view?.text) rec.board.speaking(); rec.live.update(ev.view); rec.parts.wrap.style.setProperty('--hold-p', (ev.view.active ? ev.view.fraction : 1).toFixed(3)); } break;
+      case 'hold': if (rec) { if (ev.view?.text) rec.board.speaking(); rec.live.update(ev.view); setVar(rec.slot.main, '--hold-p', (ev.view.active ? ev.view.fraction : 1).toFixed(3)); } break;
       case 'turn': if (rec) onTurn(rec, ev.text, ev.ended === true); break;
       case 'turn.discard': rec?.live.discard(); break;
       case 'barge': case 'halt':
@@ -335,7 +327,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
       (e) => {
         engine.noteSent(false);
         if (rec.live.row === bubble) rec.live.remove();
-        rec.note.show(t('voice.note.sendFailed', { error: e?.message ?? String(e) }), { settings: false });
+        rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false, account: null });
         sounds.play('fail');
       },
     );
@@ -353,7 +345,7 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     sendQueue.push(() => (here ? rec.slot.send(text, target ?? rec.slot.target()) : sendTo(rec, target, text))).then(
       () => { sounds.play('sent'); if (!here) say(t('voice.note.sentOnLeave')); },
       (e) => {
-        rec.note.show(t('voice.note.sendFailed', { error: e?.message ?? String(e) }), { settings: false });
+        rec.controls.showNote({ text: t('voice.note.sendFailed', { error: e?.message ?? String(e) }), settings: false, account: null });
         sounds.play('fail');
       },
     );
@@ -390,15 +382,23 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
     engine,
     /** 部品を差し込む（契約は冒頭）。返す handle は取り外し */
     mount(slot) {
-      const call = createCallButton();
-      const parts = createComposerParts();
-      const note = createNote({ onSettings: () => openSettings(), onClose: () => { note.hide(); rec.board.clear('close'); } });
       const glow = createGlow();
-      const hint = createHint({ onStop: () => engine.halt(), onResume: () => { rec.cut = false; engine.resume(); paintAll(); } });
       let rec = null;
-      const jump = createJump({ onJump: () => { rec.mark.reveal(); jump.hide(); } });
+      const controls = mountVoiceControls(slot, {
+        call: () => { if (active === rec && engine.active) engine.end('user'); else start(rec); },
+        mic: () => { if (active === rec && engine.active) engine.setMuted(!engine.muted); else start(rec); },
+        speaker: () => { if (active === rec && engine.active) engine.setSpeakerMuted(!engine.speakerMuted); },
+        settings: openSettings,
+        close: () => { controls.hideNote(); rec.board.clear('close'); },
+        stop: () => engine.halt(),
+        resume: () => { rec.cut = false; engine.resume(); paintAll(); },
+        jump: () => { rec.mark.reveal(); controls.showJump(null); },
+      }, {
+        call: t('voice.call.start'), settings: t('voice.openSettings'), account: t('settings.plus.manage'),
+        close: t('voice.note.close'), stop: t('voice.hint.stop'), resume: t('voice.hint.resume'), jump: t('voice.hint.jump'),
+      });
       const mark = createReadingMark({ host: slot.log, scope: () => slot.replyScope(), reduced: reducedMotion,
-        onOffscreen: (dir) => (dir ? jump.show(dir) : jump.hide()) });
+        onOffscreen: (dir) => controls.showJump(dir) });
       const liveBubble = createLiveBubble({ createRow: () => slot.tail.createRow(), place: (row) => slot.tail.place(row), label: t('voice.mark'), reduced: reducedMotion, follow: () => slot.follow(),
         text: { group: t('voice.hold.group'), listening: t('voice.hold.listening'), waiting: (seconds) => t('voice.hold.waiting', { seconds }), finishing: t('voice.hold.finishing'), sendNow: t('voice.hold.sendNow'), cancel: t('voice.hold.cancel') },
         actions: { sendNow: () => engine.sendNow(), cancel: () => engine.cancelTurn() } });
@@ -408,8 +408,9 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         bubbleActive: () => liveBubble.active,
         status: (view) => {
           // i18n-dynamic: voice.note.
-          if (view) note.show(t(`voice.note.${view.key}`), { settings: view.settings,
-            account: view.account && plusProfileUrl ? { onclick: () => openExternalLink(plusProfileUrl) } : null }); else note.hide();
+          if (view) controls.showNote({ text: t(`voice.note.${view.key}`), settings: view.settings,
+            account: view.account && plusProfileUrl ? () => openExternalLink(plusProfileUrl) : null });
+          else controls.hideNote();
           syncWatch();
         },
         listen: (view) => {
@@ -420,25 +421,11 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
         },
         ttsFail: (on) => { if (on) say(t('voice.note.tts')); paint(rec); },
       });
-      rec = { slot, call, parts, note, glow, hint, jump, mark, live: liveBubble, board, listenFail };
+      rec = { slot, controls, mark, live: liveBubble, board, listenFail };
       recs.add(rec);
 
-      // 入口: 頭の通話ボタン・入力欄のマイクとスピーカー・失敗の一行・背景・止めるの一行・話している場所へ
-      if (slot.headerBefore) slot.header.insertBefore(call.el, slot.headerBefore); else slot.header.prepend(call.el);
-      slot.composer.row.insertBefore(parts.spk, slot.composer.before);
-      slot.composer.row.insertBefore(parts.wrap, slot.composer.before);
-      slot.composer.below.after(note.el);
       slot.main.setAttribute('data-vc-glow', '');
       slot.main.prepend(glow);
-      slot.overlay.append(jump.el);
-      hint.hidden = true;
-
-      call.el.onclick = () => { if (active === rec && engine.active) engine.end('user'); else start(rec); };
-      parts.mic.onclick = () => {
-        if (active === rec && engine.active) engine.setMuted(!engine.muted);
-        else start(rec);
-      };
-      parts.spk.onclick = () => { if (active === rec && engine.active) engine.setSpeakerMuted(!engine.speakerMuted); };
 
       // 本物の発言の行が現れたら声の吹き出しを外し、その行にマイクの印を付ける（吹き出しと行が重ならない）。
       // 行が描き直される場所（スレッドの投稿）は、印を付けた行の key を覚えておき、描き直されたら付け直す（画面を開いている間だけ）
@@ -472,7 +459,8 @@ export function setupVoice({ token, invoke, openSettings, available = () => true
           rows.disconnect();
           mark.destroy();
           listenFail.hide();
-          for (const node of [call.el, parts.spk, parts.wrap, note.el, glow, jump.el]) node.remove();
+          controls.destroy();
+          glow.remove();
           recs.delete(rec);
         },
       };

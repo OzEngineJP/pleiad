@@ -1,20 +1,13 @@
 // 走っている印（docs/design-system.md §6）。形はここで作り、動きは CSS に任せる。
 // display:none の祖先の中では描画されず、document.hidden の間はアニメーションを一時停止する。
 import { svgEl } from "./dom.mjs";
-
-const ARC = { r: 5, cx: 7, cy: 7 };
-const pt = (deg) => {
-  const a = (deg - 90) * Math.PI / 180;
-  return `${(ARC.cx + ARC.r * Math.cos(a)).toFixed(2)},${(ARC.cy + ARC.r * Math.sin(a)).toFixed(2)}`;
-};
-// 270° の道の先頭を固定長で切り出す。reduced motion では道を丸ごと見せる。
-const ARC_PATH = `M${pt(0)} A${ARC.r},${ARC.r} 0 1 1 ${pt(270)}`;
+import { ARC_CENTER, ARC_PATH } from './run-arc-path.mjs';
 
 // 裏で待っている印。点は最大 3 個、半径 4.6 の軌道を回る。
 const SAT = { r: 1.45, orbit: 4.6, max: 3 };
 const orbit = (deg) => {
   const a = (deg - 90) * Math.PI / 180;
-  return [(ARC.cx + SAT.orbit * Math.cos(a)).toFixed(2), (ARC.cy + SAT.orbit * Math.sin(a)).toFixed(2)];
+  return [(ARC_CENTER + SAT.orbit * Math.cos(a)).toFixed(2), (ARC_CENTER + SAT.orbit * Math.sin(a)).toFixed(2)];
 };
 
 if (typeof document !== 'undefined' && document.addEventListener) {

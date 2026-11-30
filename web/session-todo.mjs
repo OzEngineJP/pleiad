@@ -10,7 +10,7 @@ import { createTodoTabs } from './session-todo-tabs.mjs';
 import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { reducedMotion, solveSpring, springPreset } from './motion.mjs';
-import { expandIcon, collapseIcon, linkIcon, chevRightIcon, moreIcon } from './icons.mjs';
+import { expandIcon, collapseIcon, chevRightIcon } from './icons.mjs';
 import {
   isFlowGraph, hasFlowDependencies, materialize, normalizeAfter, reaches, kindOf, leaves, changesFor,
   layoutList, layoutFlow, flowViewport, linkParts, linkInput, afterMap,
@@ -43,13 +43,6 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /* ---- 印（静的な SVG の文字列だけを innerHTML で入れる） ---- */
 const PENCIL = '<svg class="i" viewBox="0 0 16 16" style="stroke-width:1.1" aria-hidden="true"><path d="M10.5 2.8l2.7 2.7L5.5 13.2l-3.4.7.7-3.4z"/></svg>';
-const GRIP = '<svg viewBox="0 0 12 16" aria-hidden="true"><circle cx="4" cy="3.5" r="1.1"/><circle cx="8" cy="3.5" r="1.1"/><circle cx="4" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="4" cy="12.5" r="1.1"/><circle cx="8" cy="12.5" r="1.1"/></svg>';
-const PORT = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.5"/></svg>';
-const KIND = {
-  file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h10l6 6v10H4z"/><path d="M14 4v6h6"/></svg>',
-  dir: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
-  url: '<svg viewBox="0 0 16 16" style="stroke-width:1.1" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c-1.8 1.8-1.8 10.2 0 12M8 2c1.8 1.8 1.8 10.2 0 12"/></svg>',
-};
 export const TODO_ICON = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7l2.2 2.2L9.5 5M13 7.5h7.5M3.5 16.5l2.2 2.2 3.8-4.2M13 17h7.5"/></svg>';
 function markSvg(kind) {
   if (kind === 'done') return '<svg viewBox="0 0 16 16" aria-hidden="true"><path class="ck-path" pathLength="1" d="M3.2 8.6l3.1 3.1 6.5-7.2"/></svg>';
@@ -77,7 +70,8 @@ const BY_KEY = { done: 'done', started: 'started', added: 'added', reopened: 'ch
  * @param {HTMLElement} o.header      会話の頭（パネルの上端をその下に合わせる）
  * @param {HTMLElement} o.entry       頭の ToDo の入口（PC）
  * @param {MediaQueryList} o.narrow   700px 以下
- * @param {(command: string, args: object) => Promise<any>} o.cmd
+ * @param {(op: string, args: object) => Promise<any>} o.invoke
+ * @param {() => Promise<any>} o.login
  * @param {(text: string) => void} [o.notify]
  * @param {(link: object) => void} o.openLink          成果物を開く（ファイル・フォルダーは Pleiad のページ、URL はブラウザー）
  * @param {(x: number, y: number, link: object, missing: boolean) => void} [o.linkMenu]  右クリックのメニュー
@@ -149,11 +143,11 @@ export function createSessionTodo(o) {
   nativeStatus.hidden = true;
   stage.prepend(nativeStatus);
   const invoke = async (op, args = {}) => {
-    const response = await o.cmd('invoke', { op, args });
+    const response = await o.invoke(op, args);
     return response?.result ?? response;
   };
   const tabs = createTodoTabs({ invoke, stage, addWrap, showNative,
-    openLink: o.openLink, login: () => o.cmd('plusLogin') });
+    openLink: o.openLink, login: o.login });
   root.append(grab, head, tabs.bar, tabs.panel, tabs.chooser);
   root.dataset.mode = 'view';
 
@@ -197,31 +191,14 @@ export function createSessionTodo(o) {
   /* ---- 行・箱の要素 ---- */
   function itemEl(cls) {
     const node = el('div', cls);
-    const grip = el('span', 'td-grip'); grip.setAttribute('aria-hidden', 'true'); grip.innerHTML = GRIP;
-    const mark = el('button', 'td-mark'); mark.type = 'button'; mark.setAttribute('role', 'checkbox');
-    const content = el('div', 'td-content');
-    const text = el('span', 'td-text');
-    const meta = el('div', 'td-meta');
-    const owner = el('span', 'td-owner');
-    const human = el('span', 'td-human', t('todo.humanWaiting'));
-    const task = el('button', 'td-child', t('todo.child')); task.type = 'button';
-    const issue = el('span', 'td-task-issue');
-    meta.append(owner, human, task, issue);
-    content.append(text, meta);
-    const foot = el('span', 'td-foot'); foot.hidden = true;
-    const by = el('span', 'td-by'); by.setAttribute('role', 'img'); by.hidden = true;
-    const byLogo = el('span', 'td-logo'), byText = el('span');
-    by.append(byLogo, byText);
-    const badge = el('button', 'td-badge'); badge.type = 'button'; badge.hidden = true;
-    badge.setAttribute('aria-haspopup', 'dialog'); badge.setAttribute('aria-expanded', 'false');
-    badge.innerHTML = linkIcon;
-    const badgeN = el('span'); badge.append(badgeN);
-    foot.append(by, badge);
-    const more = el('button', 'td-more'); more.type = 'button'; more.innerHTML = moreIcon;
-    more.setAttribute('aria-label', t('todo.more')); more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false');
-    const port = el('span', 'td-port'); port.setAttribute('aria-hidden', 'true'); port.innerHTML = PORT;
-    node.append(grip, mark, content, foot, more, port);
-    node._p = { mark, text, meta, owner, human, task, issue, foot, by, byLogo, byText, badge, badgeN, more };
+    node._unmount = o.mountRow(node, { human: t('todo.humanWaiting'), child: t('todo.child'), more: t('todo.more') });
+    const part = (selector) => node.querySelector(selector);
+    node._p = {
+      mark: part('.td-mark'), text: part('.td-text'), meta: part('.td-meta'),
+      owner: part('.td-owner'), human: part('.td-human'), task: part('.td-child'), issue: part('.td-task-issue'),
+      foot: part('.td-foot'), by: part('.td-by'), byLogo: part('.td-logo'), byText: part('.td-by > span:last-child'),
+      badge: part('.td-badge'), badgeN: part('.td-badge > span'), more: part('.td-more'),
+    };
     return node;
   }
   const meas = itemEl('td-item td-meas');
@@ -611,7 +588,7 @@ export function createSessionTodo(o) {
       if (!els.has(it.id)) { const node = itemEl('td-item'); node.setAttribute('role', 'listitem'); node.dataset.id = it.id; canvas.append(node); els.set(it.id, node); }
       paint(it);
     }
-    for (const [id, node] of els) if (!byId(id)) { els.delete(id); node.style.transition = 'opacity 120ms'; node.style.opacity = '0'; node.style.pointerEvents = 'none'; setTimeout(() => node.remove(), 130); }
+    for (const [id, node] of els) if (!byId(id)) { els.delete(id); node.style.transition = 'opacity 120ms'; node.style.opacity = '0'; node.style.pointerEvents = 'none'; setTimeout(() => { node._unmount(); node.remove(); }, 130); }
     const st = stats();
     const unavailable = listScope(S.session) && S.rev < 0;
     countEl.textContent = !boardActive && st.n ? `${st.done}/${st.n}` : '';
@@ -865,155 +842,114 @@ export function createSessionTodo(o) {
   /* 行の「…」のメニューと、成果物の一覧 */
   function closeMenu() {
     if (!menu) return;
-    menu.remove(); menu = null;
+    const previous = menu;
+    menu = null;
+    previous.view.close();
     root.querySelectorAll('.td-more[aria-expanded=true],.td-badge[aria-expanded=true]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
   }
-  function place(m, btn) {
-    const rr = root.getBoundingClientRect(), br = btn.isConnected && btn.offsetWidth ? btn.getBoundingClientRect() : rr;
-    let top = br.bottom - rr.top + 4;
-    if (top + m.offsetHeight > rr.height - 6) top = Math.max(6, rr.height - m.offsetHeight - 6);
-    m.style.top = `${top}px`;
-    m.style.left = `${clamp(br.right - rr.left - m.offsetWidth, 6, Math.max(6, rr.width - m.offsetWidth - 6))}px`;
-  }
-  // 依存を変えるとリスト ⇄ フローの変形で行が動く。動き終わるまで（最長 0.8 秒）メニューを行に付いて行かせる（面の外で切れない）
-  function follow(m, btn) {
-    const until = performance.now() + 800;
-    const step = () => { if (menu !== m) return; place(m, btn); if (performance.now() < until) requestAnimationFrame(step); };
-    requestAnimationFrame(step);
-  }
-  function li(m, label, fn, opt = {}) {
-    const b = el('button', 'li', label); b.type = 'button'; b.setAttribute('role', 'menuitem');
-    if (opt.cls) b.classList.add(opt.cls);
-    if (opt.off) b.setAttribute('aria-disabled', 'true'); else b.onclick = fn;
-    m.append(b);
-    return b;
+  function menuFor(key, button) {
+    const wasOpen = menu?.key === key;
+    closeMenu();
+    if (wasOpen) return null;
+    const view = o.createMenu(root, closeMenu);
+    menu = { key, view };
+    button.setAttribute('aria-expanded', 'true');
+    return view;
   }
   function openMenu(it, btn) {
-    const again = menu && menu._for === it.id;
-    closeMenu();
-    if (again) return;
-    const m = el('div', 'pop menu td-menu'); m.setAttribute('role', 'menu'); m._for = it.id;
-    m._btn = btn; menu = m; root.append(m); btn.setAttribute('aria-expanded', 'true');
+    const view = menuFor(it.id, btn);
+    if (!view) return;
+    // i18n-dynamic: todo.menu.
+    const action = (key, run, options) => ({ label: t(`todo.menu.${key}`), run, ...options });
+    const finish = run => () => { closeMenu(); run(); };
     const main = () => {
-      m.replaceChildren();
       const cur = byId(it.id) ?? it;
-      if (cur.status === 'todo') li(m, t('todo.menu.start'), () => { closeMenu(); setStatus(cur, 'doing'); });
-      else li(m, t('todo.menu.reopen'), () => { closeMenu(); setStatus(cur, 'todo'); });
-      li(m, t('todo.menu.rename'), () => { closeMenu(); startRename(cur); });
-      li(m, t('todo.menu.deps'), sub);
-      li(m, t('todo.menu.links'), () => { const p = els.get(cur.id)._p; closeMenu(); openLinks(cur, cur.links.length ? p.badge : p.more); });
+      const actions = [
+        cur.status === 'todo' ? action('start', finish(() => setStatus(cur, 'doing')))
+          : action('reopen', finish(() => setStatus(cur, 'todo'))),
+        action('rename', finish(() => startRename(cur))),
+        action('deps', () => sub(S.items.find(x => x.id !== it.id)?.id)),
+        action('links', finish(() => {
+          const parts = els.get(cur.id)?._p;
+          if (parts) openLinks(cur, cur.links.length ? parts.badge : parts.more);
+        })),
+      ];
       if (!S.hasDependencies && !flowView()) {
-        const i = S.items.findIndex((x) => x.id === cur.id);
-        li(m, t('todo.menu.up'), () => { closeMenu(); moveTo(cur, S.items[i - 1].id); }, { off: i === 0 });
-        li(m, t('todo.menu.down'), () => { closeMenu(); moveTo(cur, S.items[i + 2]?.id ?? null); }, { off: i === S.items.length - 1 });
+        const i = S.items.findIndex(x => x.id === cur.id);
+        actions.push(action('up', finish(() => moveTo(cur, S.items[i - 1].id)), { disabled: i === 0 }));
+        actions.push(action('down', finish(() => moveTo(cur, S.items[i + 2]?.id ?? null)), { disabled: i === S.items.length - 1 }));
       }
-      m.append(el('div', 'sep'));
-      li(m, t('todo.menu.remove'), () => { closeMenu(); removeItem(cur); }, { cls: 'danger' });
+      actions.push({ separator: true }, action('remove', finish(() => removeItem(cur)), { danger: true }));
+      view.draw({ actions, focus: 'first' }, btn);
     };
-    const sub = () => {
-      m.replaceChildren();
-      const hd = el('div', 'head');
-      const back = el('button', 'back', '‹'); back.type = 'button'; back.setAttribute('aria-label', t('todo.menu.back'));
-      back.onclick = () => { main(); place(m, btn); m.querySelector('.li')?.focus({ preventScroll: true }); };
-      hd.append(back, el('span', null, t('todo.menu.depsHead')));
-      m.append(hd);
+    const sub = (focus, track) => {
       const d = deps();
-      for (const x of S.items) {
-        if (x.id === it.id) continue;
-        const on = (d.get(it.id) ?? []).includes(x.id), off = !on && reaches(x.id, it.id, d);
-        const b = el('button', 'li'); b.type = 'button'; b.setAttribute('role', 'menuitemcheckbox');
-        const ck = el('span', 'ck', on ? '✓' : ''); ck.setAttribute('aria-hidden', 'true');
-        b.append(ck, el('span', 'lbl', x.text));
-        b.setAttribute('aria-checked', on ? 'true' : 'false');
-        b.dataset.id = x.id;
-        if (off) b.setAttribute('aria-disabled', 'true');
-        // 作り直した後も同じ行にフォーカスを残す（Esc・矢印で続けて操作できる）
-        else b.onclick = async () => {
-          const cur = byId(it.id); if (!cur) return closeMenu();
+      const actions = S.items.filter(x => x.id !== it.id).map(x => {
+        const checked = (d.get(it.id) ?? []).includes(x.id);
+        return { label: x.text, key: x.id, checked, disabled: !checked && reaches(x.id, it.id, d), run: async () => {
+          const cur = byId(it.id);
+          if (!cur) return closeMenu();
           await toggleDep(cur, x);
-          if (menu !== m) return;
-          sub(); follow(m, btn);
-          [...m.querySelectorAll('.li')].find((n) => n.dataset.id === x.id)?.focus({ preventScroll: true });
-        };
-        m.append(b);
-      }
-      place(m, btn);
+          if (menu?.view === view) sub(x.id, true);
+        } };
+      });
+      view.draw({ title: t('todo.menu.depsHead'), back: { label: t('todo.menu.back'), run: main }, actions, focus: focus ?? 'first', track }, btn);
     };
-    main(); place(m, btn);
-    m.querySelector('.li')?.focus({ preventScroll: true });
+    main();
   }
   async function openLinks(it, btn) {
-    const key = `L${it.id}`, again = menu && menu._for === key;
-    closeMenu();
-    if (again) return;
-    const m = el('div', 'pop menu td-menu td-links'); m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', t('todo.links.title')); m._for = key;
-    m._btn = btn; menu = m; root.append(m); btn.setAttribute('aria-expanded', 'true');
+    const view = menuFor(`L${it.id}`, btn);
+    if (!view) return;
     const missing = new Set();
-    const draw = () => {
+    const draw = (focus) => {
       const cur = byId(it.id);
-      if (!cur) { closeMenu(); return; }
-      const hd = el('div', 'head'); hd.append(el('span', null, t('todo.links.title')));
-      m.replaceChildren(hd);
-      for (const l of cur.links) {
-        const p = linkParts(l), gone = missing.has(l.id);
-        const row = el('div', 'td-lrow'), a = el('button', 'li td-link'); a.type = 'button';
-        const ic = el('span', 'td-kind'); ic.innerHTML = KIND[l.kind] ?? KIND.file;
-        a.append(ic, el('span', 'nm', p.name), el('span', 'wh', gone ? t('todo.links.missing') : p.where));
-        a.title = l.url ?? l.path ?? '';
-        a.setAttribute('aria-label', t(gone ? 'todo.links.missingLabel' : 'todo.links.itemLabel', { kind: t(`todo.links.kind.${l.kind}`), name: p.name }));
-        if (gone) a.setAttribute('aria-disabled', 'true');
-        else a.onclick = () => { closeMenu(); o.openLink(l); };
-        if (l.kind !== 'url' && o.linkMenu) a.addEventListener('contextmenu', (e) => { e.preventDefault(); o.linkMenu(e.clientX, e.clientY, l, gone); });
-        row.append(a);
-        if (edit) {
-          const x = el('button', 'td-unlink', '×'); x.type = 'button'; x.setAttribute('aria-label', t('todo.links.unlink')); x.title = t('todo.links.unlink');
-          x.onclick = async () => {
+      if (!cur) return closeMenu();
+      const links = cur.links.map(l => {
+        const parts = linkParts(l);
+        const gone = missing.has(l.id);
+        return {
+          id: l.id, kind: l.kind, name: parts.name, where: gone ? t('todo.links.missing') : parts.where,
+          title: l.url ?? l.path ?? '', missing: gone,
+          label: t(gone ? 'todo.links.missingLabel' : 'todo.links.itemLabel', { kind: t(`todo.links.kind.${l.kind}`), name: parts.name }),
+          open: () => { closeMenu(); o.openLink(l); },
+          context: l.kind !== 'url' && o.linkMenu ? (x, y) => o.linkMenu(x, y, l, gone) : undefined,
+          unlink: edit ? async () => {
             await send('todos.update', { items: [{ id: cur.id, removeLinks: [l.id] }] }, [cur.id]);
             refresh(true, spr().snappy);
-            if (menu !== m) return;
+            if (menu?.view !== view) return;
             if (!btn.isConnected || !btn.offsetWidth) btn = els.get(cur.id)?._p.more ?? btn;
-            draw(); place(m, btn);
-          };
-          row.append(x);
-        }
-        m.append(row);
-      }
-      if (edit) {
-        const f = el('form', 'td-linkadd'), inp = el('input', 'field');
-        inp.type = 'text'; inp.placeholder = t('todo.links.add'); inp.setAttribute('aria-label', t('todo.links.add')); inp.autocomplete = 'off';
-        f.append(inp);
-        f.onsubmit = async (e) => {
-          e.preventDefault();
-          const v = inp.value.trim();
-          if (!v) return;
-          await send('todos.update', { items: [{ id: cur.id, addLinks: [linkInput(v)] }] }, [cur.id]);
-          refresh(true, spr().snappy);
-          if (menu !== m) return;
-          btn = els.get(cur.id)?._p.badge ?? btn; btn.setAttribute('aria-expanded', 'true');
-          draw(); place(m, btn); m.querySelector('.td-linkadd input')?.focus({ preventScroll: true });
+            btn.setAttribute('aria-expanded', 'true');
+            draw();
+          } : undefined,
         };
-        m.append(f);
-      }
+      });
+      const add = edit ? async value => {
+        await send('todos.update', { items: [{ id: cur.id, addLinks: [linkInput(value)] }] }, [cur.id]);
+        refresh(true, spr().snappy);
+        if (menu?.view !== view) return;
+        btn.setAttribute('aria-expanded', 'false');
+        btn = els.get(cur.id)?._p.badge ?? btn;
+        btn.setAttribute('aria-expanded', 'true');
+        draw('link');
+      } : undefined;
+      view.draw({ title: t('todo.links.title'), unlinkLabel: t('todo.links.unlink'), addLabel: t('todo.links.add'), links, add, focus }, btn);
     };
-    draw(); place(m, btn);
-    // 開いたときに、ファイル・フォルダーが今あるかを確かめる（無ければ「見つかりません」にして押せなくする）
-    if (it.links.some((l) => l.kind !== 'url')) {
+    draw();
+    if (it.links.some(l => l.kind !== 'url')) {
       try {
         const out = await nativeCall('checkLinks', S.session, { id: it.id });
-        if (menu !== m) return;
+        if (menu?.view !== view) return;
         for (const x of out?.links ?? []) if (!x.exists) missing.add(x.id);
-        if (missing.size) { draw(); place(m, btn); }
-      } catch { /* 確かめられなければ、押してから開く側が知らせる */ }
+        if (missing.size) draw();
+      } catch { /* The open operation reports inaccessible files. */ }
     }
   }
-  root.addEventListener('pointerdown', (e) => { if (menu && !e.target.closest('.td-menu,.td-more,.td-badge')) closeMenu(); });
   dismissPopup({ isOpen: () => isOpen, surfaces: () => [root],
     opener: () => entry.offsetWidth ? entry : o.moreButton,
     close, outside: () => !isMax,
     escape: () => {
       if (tabs.closeChooser()) return false;
-      if (menu) { const button = menu._btn; closeMenu(); button?.focus({ preventScroll: true }); }
-      else if (rename) rename(false);
+      if (rename) rename(false);
       else if (edit) { setEdit(false); editBtn.focus({ preventScroll: true }); }
       else if (isMax) toggleMax();
       else return true;
@@ -1224,7 +1160,7 @@ export function createSessionTodo(o) {
     if (edit) setEdit(false, false, false);
     badges.clear(); unseen.clear(); expandedText = null; flowCamera = null;
     S.items = []; S.rev = -1; S.hasDependencies = S.autoFlow = false; S.view = 'auto'; S.expand = false; S.L = null;
-    for (const node of els.values()) node.remove();
+    for (const node of els.values()) { node._unmount(); node.remove(); }
     els.clear();
     for (const p of edgeEls.values()) p.remove();
     edgeEls.clear();
