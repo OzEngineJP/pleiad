@@ -1,3 +1,6 @@
+import { remoteInfo } from './remote-badge.mjs';
+import { versionReload } from './interrupt.mjs';
+
 // 接続の状態の見せ方（docs/design-system.md「接続の状態」）。困っているときだけ、困り方で 2 段に分けて出す。
 //
 //   切れた（自動で戻る見込みがある）: 1.5 秒続いたら、脇の下と入力欄の上に同じ一行「接続が切れました。再接続しています…」。
@@ -211,4 +214,51 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     blocksSend: () => phase === 'stale' || held != null,
     get phase() { return phase; },
   };
+}
+
+/**
+ * このページのトークンが HTTP で通るか（web/connection-status.mjs が、続けて開けなかったときに 1 回だけ聞く）。
+ * Cookie は送らない（別のタブが新しいトークンの Cookie を置いていても、このページの WebSocket は ?token= で開くため）
+ */
+export async function checkToken(token) {
+  try {
+    const res = await fetch(`/auth-check?token=${encodeURIComponent(token)}`,
+      { method: "HEAD", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(5000) });
+    if (res.status === 401) return "denied";
+    // サーバーは 204 か 401 だけを返す。ほかの値（ブラウザーのリモートの SW の 403・503 など）は、ホストまで届いていない
+    return res.ok || res.status === 304 ? "ok" : "unreachable";
+  } catch { return "unreachable"; }
+}
+
+/** @param {Omit<Parameters<typeof createConnectionStatus>[0], 'check' | 'leave'> & { token: string, remote: any }} options */
+export function createClientConnectionStatus({ token, remote, ...options }) {
+  return createConnectionStatus({
+    ...options,
+    check: () => checkToken(token),
+    leave: remoteInfo(remote)?.shell === 'mobile' && typeof remote.backToHosts === 'function'
+      ? () => remote.backToHosts() : null,
+  });
+}
+
+/** 版の違うサーバーにつながったら、入力欄の下書きを保存してから読み直す。読み直すなら true（docs/zero-downtime-update/design.md §8） */
+export function reloadForVersion(servedBuild, ready, saveDraft) {
+  let done = null;
+  try { done = sessionStorage.getItem("ply-version-reload"); } catch {}
+  const key = versionReload(servedBuild, ready, done);
+  if (!key) return false;
+  // 印を残せない（保存が禁止されている）と、読み直しを繰り返しうるので読み直さない
+  try { sessionStorage.setItem("ply-version-reload", key); } catch { return false; }
+  Promise.race([saveDraft().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]).finally(() => location.reload());
+  return true;
+}
+
+/**
+ * @param {any} remote
+ * @param {ReturnType<typeof createConnectionStatus>['setRemoteState']} setRemoteState
+ */
+export function watchRemoteReason(remote, setRemoteState) {
+  if (!remoteInfo(remote)) return;
+  const apply = (s) => setRemoteState(s?.state ?? null);
+  Promise.resolve(remote.status?.()).then(apply).catch(() => {});
+  return remote.onStatus?.(apply);
 }

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import { createSessionListRefresh, REFRESH_REPLY_TIMEOUT_MS } from '../../web/session-list-sync.mjs';
+import { createSidebarActions } from '../../web/ui/data/sidebar-actions.mjs';
 
 export const name = 'command-reply';
 export const title = '画面のコマンドの返事: 操作が投げても返事をし、画面の取り直しは返事が来なければ時間切れにする';
@@ -16,9 +18,9 @@ export default async function (t) {
   const viaOpBody = server.slice(server.indexOf('const viaOp = async'), server.indexOf('let releaseUpdateGate;'));
   t.ok('viaOp は操作が投げたときも返事をする', /catch \(err\)[\s\S]*reply\(false/.test(viaOpBody));
 
-  const client = (await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   const transportSource = await fs.readFile(new URL('../../web/transport.mjs', import.meta.url), 'utf8');
-  const code = transportSource.slice(transportSource.indexOf('function createTransport('));
+  const start = transportSource.indexOf('function createTransport(');
+  const code = transportSource.slice(start, transportSource.indexOf('\n}', start) + 2);
   const sent = [], timers = new Map();
   let timerSeq = 0;
   const socket = { readyState: 1, send: raw => sent.push(JSON.parse(raw)) };
@@ -52,9 +54,18 @@ export default async function (t) {
   reply(true);
   t.ok('timeoutMs を渡さないコマンドは今までどおり待つ（見張りを付けない）', withoutTimer && await untimed);
 
-  const refresh = client.slice(client.indexOf('async function runRefresh('), client.indexOf('refreshSnapshotReady = true;'));
-  // 一覧は差分で受ける口（listSessions(wait)）を通す。その口も同じ時間切れで cmd を呼ぶ（ADR 0179）
-  const listing = client.slice(client.indexOf('async function listSessions(wait)'), client.indexOf('async function runRefresh('));
-  t.ok('取り直しの一覧・状態・設定は時間切れ付きで読む', /listSessions\(wait\)/.test(refresh) && /cmd\("listSessions", sessionListSync\.args\(\), \{ \.\.\.wait, bulk: true \}\)/.test(listing)
-    && /cmd\("listStatuses", \{\}, wait\)/.test(refresh) && /cmd\("prefs", \{\}, wait\)/.test(refresh));
+  const options = new Map();
+  const actions = createSidebarActions(async (command, args, wait) => {
+    options.set(command, wait);
+    if (command === 'listSessions') return [];
+  });
+  const refresh = createSessionListRefresh({
+    actions, hasBackends: () => true, publishRows() {}, publishStatuses() {}, publishPrefs() {},
+  });
+  await refresh.refresh();
+  const timeoutMs = REFRESH_REPLY_TIMEOUT_MS;
+  assert.deepEqual(options.get('listSessions'), { timeoutMs, bulk: true });
+  assert.deepEqual(options.get('listStatuses'), { timeoutMs });
+  assert.deepEqual(options.get('prefs'), { timeoutMs });
+  t.ok('取り直しの一覧・状態・設定は時間切れ付きで読む', true);
 }

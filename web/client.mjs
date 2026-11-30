@@ -1,11 +1,12 @@
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
+// ── 第1組（H）の import ──
 import { paintHistoryBoundaries } from './history-boundaries.mjs';
 import { createClosedQuestions } from './history-closed-questions.mjs';
 import { compactNumber, compactTime, createContextStrip } from './context-strip.mjs';
 import { batchTerminalUpdates } from './terminal.mjs';
 import { createSidebarDrawer } from './sidebar-drawer.mjs';
 import { delegateResult, delegateTaskId, isPlyDelegateToolName } from './delegate-result.mjs';
-import { isComposingKey, shortcutLabel } from "./keyboard.mjs";
+import { isComposingKey } from "./keyboard.mjs";
 import { createCompletionNotifications, createNotificationNavigation } from './notifications.mjs';
 import { isManagedContext, setupBrowserEntry } from './header-entries.mjs';
 import { download, notify, copyPathText } from './file-actions.mjs';
@@ -17,7 +18,7 @@ import { fileDownloadUrl } from './file-reference.mjs';
 import { setupCodeCopy, copyText } from './code-copy.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { actionButtons, copyToClipboard, messageMenuPlan, CHILD_MENU, COPIED_MS, hoverless, setupMessageMenu, announce, writeClipboard, reportAiContent } from './message-actions.mjs';
-import { createMenuPresentation, createMessageOverlays, createNoAgentPresentation, createNotificationInbox, createSidebarActions, createSidebarViewport, createTaskChromePresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, mountWorkCommand, createWorkDetailHeadPresentation, createWorkListPresentation, mountCompactionControls, mountConnectionNotice, mountContextMeterMenu, mountNotificationInbox, mountRecentSearch, mountResumeStrip, mountRetryEntry, mountRoutingFailure, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog, openChangeLog, openRoutingRetry, openTocSheet, showRetriedTasks, showRoutingCandidates } from './generated/react.mjs';
+import { createNoAgentPresentation, createNotificationInbox, createSidebarActions, createSidebarViewport, createTaskChromePresentation, createTocRowsPresentation, createTodoMenu, createUpdateNoticesPresentation, mountWorkCommand, createWorkDetailHeadPresentation, createWorkListPresentation, mountCompactionControls, mountConnectionNotice, mountContextMeterMenu, mountNotificationInbox, mountRecentSearch, mountResumeStrip, mountRetryEntry, mountRoutingFailure, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog, openChangeLog, openRoutingRetry, openTocSheet, showRetriedTasks, showRoutingCandidates } from './generated/react.mjs';
 import { tailInfo, penGlyph } from './resend-band.mjs';
 import { paintAuthFailure, resentNote } from './auth-expired.mjs';
 import { paintConnectorsFailure } from './connectors-fail.mjs';
@@ -44,6 +45,7 @@ import { createRemoteSettings } from './remote-settings-source.mjs';
 import { createPlusSettings } from './plus-settings-source.mjs';
 import { mountPlusApproval } from './plus-approval.mjs';
 import { createSettingsOperations } from './settings-operations.mjs';
+// ── 第2組（C）の import ──
 import { inputPrefs } from './input-settings.mjs';
 import { createRecall } from './composer/recall.mjs';
 import { createSuggestion } from './composer/suggestion.mjs';
@@ -55,10 +57,10 @@ import { createAgentConnections } from './agent-connections.mjs';
 // host の UI。core とは WebSocket + protocolVersion で話す。
 // 人間の操作と AI のツールは、経路が違っても同じ store・同じイベントを通る（設計メモ 2.2）。
 // 見た目の規則は docs/design-system.md。
-import { batchToolMeasurements, renderAssistantMarkdown, renderMarkdown, applyToolHints, applySubagentTools, plainTextHtml } from "./render.mjs";
+import { batchToolMeasurements, renderAssistantMarkdown, plainTextHtml } from "./render.mjs";
 import { ACTIVITY_LABEL } from "./live-turn.mjs";
 import { batchToolUpdates, bundleOf, clock, fadeIn, markWaiting, swapHeight } from "./tool-bundle.mjs";
-import { localTime, syncServerClock } from "./server-clock.mjs";
+import { localTime } from "./server-clock.mjs";
 import { setupLongPress } from "./long-press.mjs";
 import { whenText, timeText } from './schedule-times.mjs';
 import { setupSendMenu } from './send-menu.mjs';
@@ -66,17 +68,14 @@ import { resolvedModel, folderBrowser, modelChipLabel } from "./composer-control
 import { createFolderUpload, canSendFolders, entriesFromDirectory, summarize, askDroppedFolder } from "./folder-upload.mjs";
 import { setupAttachMenu } from "./attach-menu.mjs";
 import { promptMaxHeight, attachSources, attachFolderHints } from "./composer-layout.mjs";
-import { sendAttachment, ATTACH_MAX_BYTES, IMAGE_READ_HINT_BYTES } from "./attach-upload.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
 import { modelSwitchNode } from "./model-switch.mjs";
-import { setupSlashSkills } from "./slash-skills.mjs";
-import { createMarkdownEditor } from "./md-editor.mjs";
-import { attachedImageSrc } from "./composer/attachments.mjs";
 import { createComposer, composerEls, rememberComposerTemplate } from "./composer/composer.mjs";
 import { channelNoticeId, createNativeNavigation, readLegacyBotView, readLegacyFrameRoute, toAddress, toShowDetail } from "./view-address.mjs";
 import { nativeViewForRoute, readFrameRoute } from './frame-routes.mjs';
 import { childRoute, createOpenGate } from "./child-route.mjs";
 import { runMark, satMark, stillMark } from "./arc.mjs";
+// ── 第3組（W）の import ──
 import { backgroundTitle, taskTree, backgroundTotals, createChildSubagentIndex, groupByOwner, visibleRows, workItems } from './background-model.mjs';
 import { hostViewCursor, joinHostView, hostRowRunning } from './host-view.mjs';
 import { createWorkHostTree } from './work-detail.mjs';
@@ -98,18 +97,17 @@ import { isAutoRouting, routingLine, routingDetail, pinnedDetail, retryOptions, 
 
 import { paintSidebar } from './sidebar-rows.mjs';
 import { createSide, backendLogo } from "./side.mjs";
-import { setAgentBrands } from "./agent-brands.mjs";
-import { preloadBrandMarks } from "./brand-marks.mjs";
+// ── 第4組（N・C・W）の import ──
 import { setupChannels } from "./channels/index.mjs";
 import { setupVoice } from "./voice/index.mjs";
 import { createVoiceDelivery } from "./voice/delivery.mjs";
 import { createChatVoiceSender } from "./voice/chat-send.mjs";
 
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
-import { createSessionStore } from './session-store.mjs';
+import { createSessionAccess, createSessionStore } from './session-store.mjs';
 import { createConversationDelivery, createConversationDrafts, createConversationRequests, createConversationSchedules, createConversationTitleSaves, createConversationWrites, createImageLightbox, createRoot, createSideToolOperations, mountConversationSideTools, mountContextAmount, mountContextChanges, mountContextPlace } from './generated/react.mjs';
 import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
-import { createHostStartupOperations, createPlusBrowserTransport, createTransport, createWorkspaceDataTransport } from './transport.mjs';
+import { createHostStartupOperations, createPlusBrowserTransport, createClientTransport, createWorkspaceDataTransport } from './transport.mjs';
 import { createConversationSupportOperations } from './generated/react.mjs';
 import { createUiStore, createSaveOperation, createSessionSettings, nextSettingsFields } from './generated/store.mjs';
 import { mountChannelHistory, mountHistoryView, startConversationPresentation } from './conversation-presentation.mjs';
@@ -117,7 +115,7 @@ import { createAutoCompactionSettings, createBrowserSettings, createDelegationPa
   createInputSettings, createMemoryPageOperations, createNotificationSettings, createSettingsConnection, createUpdateSettings,
   registerDesktopSettings, registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
 import { createFrameTheme, setupFrame } from './frame-bridge.mjs';
-import { retainPlan, subagentCalls, subagentToolSet, DEFAULT_SUBAGENT_TOOLS } from "./history-sync.mjs";
+import { retainPlan, subagentCalls } from "./history-sync.mjs";
 import { makeBranchRow, layoutBranchSpine, motionDuration, EASING, forkPending } from "./branch-view.mjs";
 import { el, svgEl, icon, relTime, randomId, chevron } from "./dom.mjs";
 import { t, fmt, lang as uiLang, applyDom, rememberLang } from "./i18n.mjs";
@@ -125,10 +123,9 @@ import { savedEvent, savedTitle } from "./saved-text.mjs";
 import { buildItems, attachmentMessageIndex, attachmentLine, ATTACHMENT_LINE, normalizeAttachmentPath } from "./timeline.mjs";
 import { sysFold, teammateNode, shellFailed } from "./system-messages.mjs";
 import { parseTaskNotice, parseSettingNotices } from "./task-notice.mjs";
-import { createShellComposer } from "./shell-composer.mjs";
 import { createReadCompletions, createDisplayedCompletions } from "./unread.mjs";
 import { isInterrupted, interruptReadPoint, interruptLineText, reasonOf, stopMark, pausedCount, resumeLabel,
-  createResumeController, createResumeStrip, limitLineNote, versionReload } from './interrupt.mjs';
+  createResumeController, createResumeStrip, limitLineNote } from './interrupt.mjs';
 import { workStop } from './work-stop.mjs';
 import { budgetOf } from './instruction-amount.mjs';
 import { renderOutbox } from './outbox.mjs';
@@ -136,9 +133,12 @@ import { injectTaskInstructions, waitsForNextTurn } from './task-instructions.mj
 
 import { mergeToolTurns } from './tool-turns.mjs';
 import { streamMessages } from './stream-messages.mjs';
-import { createComposerWait } from './composer-wait.mjs';
-import { createSlowClient } from './slow-client.mjs';
-import { createConnectionStatus } from './connection-status.mjs';
+import { createClientConnectionStatus, reloadForVersion, watchRemoteReason } from './connection-status.mjs';
+import { createClientAgents } from './client-agents.mjs';
+import { escText, hhmm, html } from './client-format.mjs';
+import { watchConversationSearch, watchShellBack } from './client-keyboard.mjs';
+import { createClientOverlays, createOperationNotices } from './client-overlays.mjs';
+import { createClientRuntime, readLocalStorage } from './client-runtime.mjs';
 import { paintOpenSidebars, setOpenSidebarsExpanded, paintOpenList } from './open-sidebar-mark.mjs';
 import { createWorkSide, SIDE_STORE as WORK_SIDE_STORE } from './work-side.mjs';
 import { createConversationNav } from './conversation-nav-view.mjs';
@@ -148,6 +148,7 @@ import { createSessionTodo } from './session-todo.mjs';
 import { desktopHost, openExternalLink } from './link-open.mjs';
 import { createThreadNav } from './thread-nav.mjs';
 
+// ── 第5組（R・A）の import ──
 import { paintWorktreeLine, setWorktreeLineMode, askText, shortPath } from './worktree-ui.mjs';
 import { closedChromeShot, setChromeHandoverAgentName, setChromeClosedSession } from './chrome-control.mjs';
 import { setSettingsTraceLabels, settingsTraceParts, settingsTraceHandoff } from './settings-trace.mjs';
@@ -160,12 +161,10 @@ import { createWorkComposer } from './composer/work-composer.mjs';
 import { createWorkControls } from './composer/work-controls.mjs';
 import { fetchToolInput } from './tool-input-lazy.mjs';
 let workComposer = null;   // 子の会話のモーダルの入力欄（web/composer/work-composer.mjs。下の操作の節で作る）
-const slowClient = createSlowClient({
-  isConnected: () => transport.connected,
-  sendBatch: (entries) => {
-    if (!transport.connected) return Promise.reject(new Error('not connected'));
-    return transport.request('invoke', { op: 'app.reportSlow', args: { entries } });
-  },
+const { transport, requestHost, slowClient, readyDiagnostics } = createClientTransport({
+  message: key => t(`app.${key}`),
+  canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
+    && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
 const submittingMessages = new Set();
 /** 入力欄の上は送信予定だけ。送った発言は会話の中の吹き出しに出す（送信待ち・保留は conversation-view.mjs の syncOutboxRows、送りかけは paintReceiptRow） */
@@ -234,8 +233,9 @@ function paintArmed() {
   note.hidden = false; note.classList.remove('quiet');
   note.textContent = t('schedule.armedNoteEdit', { when: whenText(at) });
 }
-let readStorage;
-try { readStorage = localStorage; } catch {}
+const readStorage = readLocalStorage();
+const runtime = createClientRuntime({ isConnected: () => transport.connected });
+const { whenOnline } = runtime;
 // 確認済みはホストのもの（markRead / read イベント / 一覧の readAt）。どの窓・端末から見ても同じ（web/unread.mjs）
 const readCompletions = createReadCompletions({ storage: readStorage, send: reads => conversationSupport.markCompletionsRead(reads) });
 const displayed = createDisplayedCompletions({
@@ -407,11 +407,10 @@ function dropSuggestion(sessionId) {
 $('prompt').addEventListener('input', () => { chatRecall.input(); chatSuggestion.refresh(); });
 $('prompt').addEventListener('focus', () => chatSuggestion.refresh());
 // 接続の状態（web/connection-status.mjs）。切れた一行は 1.5 秒続いてから、トークンが古いと分かったら案内に替えて再接続をやめる
-const connStatus = createConnectionStatus({ t, present: connectionNotice => uiStore.setState({ connectionNotice }),
+const connStatus = createClientConnectionStatus({ token, remote: window.plyRemote, t,
+  present: connectionNotice => uiStore.setState({ connectionNotice }),
   announce: connectionAnnouncement => uiStore.setState({ connectionAnnouncement }),
-  time: (ms) => fmt.time(ms), check: checkToken, reconnect: () => connect(), onChange: () => syncRunState(),
-  // モバイルの殻: 線が止まった案内から、ホストの一覧へ戻れる（殻の plyRemote は文書の頭で入る）
-  leave: remoteInfo(window.plyRemote)?.shell === "mobile" && typeof window.plyRemote.backToHosts === "function" ? () => window.plyRemote.backToHosts() : null });
+  time: fmt.time, reconnect: () => connect(), onChange: () => syncRunState() });
 // 作ったばかりで、いま select している会話の id。開き直しと違い入力欄が正本（saveDraft・送信の予約・送信ボタンが見る）
 let freshSessionId = null;
 
@@ -432,11 +431,6 @@ const completionNotifications = createCompletionNotifications({ openSession: ope
 const approvals = createHistoryApprovals({
   canPrune: () => !sessionLoads.isPending(state.displayLoad),
   onChange: paintWaitingCards,
-});
-const transport = createTransport({
-  message: key => t(`app.${key}`), fetchBulk,
-  canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
-    && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
 });
 const settingsOperations = createSettingsOperations(requestHost);
 const hostStartup = createHostStartupOperations({ request: requestHost, transport });
@@ -476,27 +470,37 @@ const { outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelRe
   getReceipt: receiptFor, sending: sendingIds, local: unsentLocal } = delivery;
 const conversationWrites = createConversationWrites(transport, { outboxes,
   onAccepted: (id, messages) => { if (state.current === id) syncOutboxRows(messages); } });
+const sessionAccess = createSessionAccess(uiStore, sessionStore);
+const agents = createClientAgents({
+  sessions: sessionAccess.sessions, currentId: sessionAccess.currentId, getDefaultBackend: () => state.backendId,
+  fetchBackends: () => conversationRequests.backends(), beforeBrands: () => renameHandoffCards(),
+  onBackends(backends) {
+    state.backendId = backends.some(b => b.id === state.prefs.backend)
+      ? state.prefs.backend : state.backendId ?? backends[0]?.id ?? null;
+    state.shownBackend ??= state.backendId;
+    controls.paint();
+    inputSettings.receiveBackends(backends);
+    autoCompactionSettings.receiveBackends(backends);
+    refreshAuth().catch(() => {});
+  },
+  getComposerBackend: () => composerSelection().backend, syncTopbar, sessionStore,
+});
+const { retiredHere, activeBackendId, capsOf, subagentToolsOf, labelOf, backendLabels, loadBackends,
+  cachedVocabFor, peekVocab, loadVocab, revalidateVocab, forgetVocab, subscribeBrands, cwdOptions } = agents;
 const state = {
   // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
   // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
   switched: null,
   threadIndex: { threads: [], totals: {} },   // bot のスレッドの索引（channels.threads。脇の置き場所の木）
-  get current() { return uiStore.getState().current; },
-  set current(id) {
-    if (id === uiStore.getState().current) return;
-    sessionStore.invalidateHeader();
-    uiStore.setState({ current: id });
-  },
-  get loadingSession() { return uiStore.getState().loadingSession; },
+  get current() { return sessionAccess.currentId(); },
+  set current(id) { sessionAccess.select(id); },
+  get loadingSession() { return sessionAccess.loadingId(); },
   set loadingSession(id) { uiStore.setState({ loadingSession: id }); },
-  homeDir: "",
-  serverStartedAt: null,   // サーバーの起動時刻（ready の startedAt）
-  osActions: false,   // サーバーのある PC の画面から見ているか（エクスプローラー・ブラウザーで開くを出す）。hostCapabilities で知る
   draft: { status: null, cwd: "" },   // 新規セッションの予約（引き継いだ状態と作業ディレクトリ）。current が null のときだけ意味を持つ
-  get sessions() { return uiStore.getState().sessions; },
+  get sessions() { return sessionAccess.sessions(); },
   set sessions(sessions) { uiStore.setState({ sessions }); },
   statuses: [],
-  backends: [],       // 使えるエージェント [{id,label,capabilities,toolHints}]
+  get backends() { return agents.backends(); },
   backendId: null,    // 新しいセッションを始めるときに使うエージェント
   modes: {},
   mode: "default",     // 次のターンに使う承認モード
@@ -538,7 +542,6 @@ const state = {
   busy: false,             // 枝の動きの最中。重ねて動かさない
   compactions: [],
   rebuilds: [],            // 記録からの組み立て直しの区切り（contextRebuild イベント・loadSession の rebuilds。ADR 0287）
-  hostTimeZone: null,
   contextWindow: null,
   compactionAt: null,
   compactionPhase: null,
@@ -757,20 +760,6 @@ function openMemorySettings() {
   return settingsConnection.openSettings('memory');
 }
 
-// ---------------------------------------------------------------- 表示の下請け
-
-const escText = (s) => {
-  const n = document.createElement("span");
-  n.textContent = String(s ?? "");
-  return n.innerHTML;
-};
-
-const hhmm = (at) => {
-  if (!at) return "";
-  const d = new Date(at);
-  return Number.isNaN(d.getTime()) ? "" : d.toTimeString().slice(0, 5);
-};
-
 /** 発言の入れ物（本体は web/conversation-view.mjs） */
 function wrap(node, key) { return mainView.wrap(node, key); }
 
@@ -820,25 +809,10 @@ function sys(html, { mount = true } = {}) {
  * 脇の行・メニューからの操作は脇の帯（side.showUndo。失敗は再試行の無い形）へ、入力欄・メッセージ・タイトルからの操作は入力欄の上のエラー行（#settingsError）へ、
  * ログインの時間切れ・失敗はそのエージェントのカードの中（state.authNote）へ出す
  */
-const sideNote = (text, { failed = true } = {}) => side.showUndo(text, null, { retry: failed });
-const composerError = (text) => { $("settingsError").textContent = text; };
-
-/**
- * 訳文を sys() に渡す HTML にする。訳文も差し込みの値もエスケープし、bold に挙げた差し込みだけ <b> で包む。
- * 訳文と HTML を混ぜないため、差し込みは印に置き換えて訳してから、エスケープした値に戻す
- */
-function tHtml(key, params = {}, bold = []) {
-  const slots = [];
-  const opts = {};
-  for (const [k, v] of Object.entries(params)) {
-    if (k === "count") { opts.count = v; continue; }   // 複数形の選択に使う数。数字だけなのでそのまま
-    opts[k] = `\u{E000}${slots.length}\u{E001}`;
-    slots.push(bold.includes(k) ? `<b>${escText(v)}</b>` : escText(v));
-  }
-  return escText(t(key, opts)).replace(/\u{E000}(\d+)\u{E001}/gu, (_, i) => slots[Number(i)]);
-}
-/** sys(html.t('キー', 差し込み, 太字にする差し込み))。.t の形にしておくと tests/lint-i18n.mjs がキーを拾う */
-const html = { t: tHtml };
+const { sideNote, composerError } = createOperationNotices({
+  showUndo: (...args) => side.showUndo(...args),
+  showComposerError: text => { $("settingsError").textContent = text; },
+});
 
 function spine() {
   const svg = svgEl("svg", { class: "spine", "aria-hidden": "true" });
@@ -1977,7 +1951,7 @@ function onEvent(ev, replay = false) {
   // リモート（ホスト側）の状態とペアリング。承認のダイアログはどの画面にいても出す（web/remote.mjs）
   if (ev.type === 'remoteStatus' || ev.type === 'remotePairing') {
     // 端末の追加の承認待ちは、ホストの画面だけが OS の通知でも知らせる（端末の画面では許可できない）
-    if (ev.type === 'remotePairing' && ev.phase === 'request' && state.osActions === true) completionNotifications.deviceWaiting(ev.request);
+    if (ev.type === 'remotePairing' && ev.phase === 'request' && runtime.osActions === true) completionNotifications.deviceWaiting(ev.request);
     remoteSettings.event(ev); return;
   }
   // Pleiad Plus のアカウントの状態（設定 › Pleiad Plus）
@@ -2305,119 +2279,9 @@ function applyRunning(work) {
 
 const sameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
 
-// ---------------------------------------------------------------- コマンド
-
-/**
- * timeoutMs を渡すと、その間に返事が無ければ失敗にする（返事を待ち続けて後の処理まで止めないため。refresh）
- * bulk を渡すと、大きい返事をサーバーが WS の外（/bulk/<id>）に置いてよい。中継越しの線で後の返事・出来事を待たせない（ADR 0179）。
- * 返事は HTTP で取ってから渡すので、その間に届いた出来事より後になる。順が要るコマンドには付けない
- */
-function requestHost(command, args = {}, options) {
-  const sent = transport.request(command, args, options);
-  return typeof slowClient !== 'undefined' ? slowClient.track(command, args, sent) : sent;
-}
-
-/** WS の外に置かれた返事を取る（同じ源なのでクッキーのトークンで通る） */
-async function fetchBulk(url) {
-  const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok) throw new Error(`bulk ${res.status}`);
-  return res.json();
-}
-
-// ---------------------------------------------------------------- エージェント
-// 実行先と次ターンの予約を区別する。履歴の発言は生成したエージェントを表示する。
-// できること（fork / タイトル提案 / 常に許可 / サブエージェント）はエージェントごとに違うので、
-// capabilities を見て口を出し分ける。押せるのに何も起きない口は作らない。
-
-/** 今の会話が対応を終えたエージェントのものなら、続けられない理由（core/backends/index.mjs の RETIRED） */
-function retiredHere() {
-  const session = state.sessions.find((x) => x.id === state.current);
-  return session?.deletedBot ? t('deletedBotReadOnly') : session?.retired ?? null;
-}
-
-function activeBackendId() {
-  const s = state.sessions.find((x) => x.id === state.current);
-  return s?.backend ?? state.backendId ?? null;
-}
-
-function capsOf(id) {
-  return state.backends.find((b) => b.id === id)?.capabilities ?? {};
-}
-
-/** エージェントが申告した、サブエージェントを呼ぶツール名の集合（describeBackends の subagentTools）。申告が無い・一覧がまだなら既定の一覧（互換） */
-function subagentToolsOf(id) {
-  return subagentToolSet(state.backends.find((b) => b.id === id)?.subagentTools);
-}
-
-function labelOf(id) {
-  return state.backends.find((b) => b.id === id)?.label ?? id ?? "";
-}
-
-/** 一覧に2つ以上並ぶときだけ、どのエージェントのものか出す（1つなら情報にならない）。 */
-function backendLabels() {
-  if (state.backends.length <= 1) return null;
-  return Object.fromEntries(state.backends.map((b) => [b.id, b.label]));
-}
-
-async function loadBackends(early = null) {
-  if (state.backends.length) return state.backends;
-  const list = early ?? await conversationRequests.backends().catch(() => []);
-  state.backends = Array.isArray(list) ? list : [];
-  renameHandoffCards();
-  // ロゴと短い名前（エージェントの記述）。脇の行・入口のチップ・入力欄の区切りがここから引く
-  if (setAgentBrands(state.backends)) for (const listener of contextBrands) listener();
-  // mark 型のロゴを文書内シンボルとして先に読み始める（開く前に届いていればちかちかしない）
-  preloadBrandMarks(state.backends);
-  for (const b of state.backends) { applyToolHints(b.toolHints); applySubagentTools(b.subagentTools); }
-  state.backendId = state.backends.some((b) => b.id === state.prefs.backend)
-    ? state.prefs.backend : state.backendId ?? state.backends[0]?.id ?? null;
-  state.shownBackend ??= state.backendId;
-  controls.paint();
-  // 次の発言の候補の行も、届いたエージェントの能力で出し分ける
-  inputSettings.receiveBackends(state.backends);
-  // 自動の圧縮の行はエージェントの一覧から作る
-  autoCompactionSettings.receiveBackends(state.backends);
-  // 認証の状態はエージェントを引いたときに 1 回だけ。以降はログイン / ログアウトの後に取り直す
-  refreshAuth().catch(() => {});
-  return state.backends;
-}
-
-const { vocab: vocabRequests, efforts: effortsLoader, loadHistory } = sessionStore;
+const { efforts: effortsLoader, loadHistory } = sessionStore;
 const effortsView = createEffortsView({ loader: effortsLoader });
 const noEfforts = () => ({ '': { label: t('chat.next.useDefault') } });
-const vocabCache = (id, account, cwd) => JSON.stringify([id, account ?? '', cwd ?? '']);
-function cachedVocabFor(backend, account = '', { exact = false } = {}) {
-  return backend ? vocabRequests.find(backend, account ?? '', exact) : null;
-}
-async function loadVocab(id, account = '', cwd = '') {
-  return id ? vocabRequests.get(vocabCache(id, account, cwd)) : { modes: {}, models: {} };
-}
-
-/**
- * 語彙を裏で取り直す（モデルの面を開いたとき）。codex のモデルは更新や入れ替えで変わる。
- * 届くまでは取得済みの一覧を出す。空（失敗）なら取得済みの方を残す
- */
-function revalidateVocab(id, account = '', cwd = '') {
-  if (!id) return;
-  const key = vocabCache(id, account, cwd);
-  const before = JSON.stringify(vocabRequests.peek(key));
-  sessionStore.refreshVocab(id, account, cwd).then((v) => {
-    const current = JSON.stringify(vocabRequests.peek(key));
-    if (before === current || current !== JSON.stringify(v)) return;
-    effortsLoader.invalidate(selection => selection.backend === id);
-    sessionStore.invalidateHeader();
-    syncTopbar().catch(() => {});
-  }).catch(() => {});
-}
-
-/** ログイン・ログアウトの後。使えるモデルはアカウントで変わるので、そのエージェントの覚えた語彙を捨てて描き直す */
-function forgetVocab(id) {
-  sessionStore.invalidateVocab(id);
-  if (!id || id === composerSelection().backend) {
-    sessionStore.invalidateHeader();
-    syncTopbar().catch(() => {});
-  }
-}
 
 // ---------------------------------------------------------------- エージェントの認証
 // ログインの持ち方はエージェントごとに違う（Claude は Claude Code のログインをそのまま、
@@ -3055,16 +2919,6 @@ $("cancelSettings").onclick = () => {
   } else reserveSettings({ cancel: true });
 };
 
-/** 最近使った作業ディレクトリ。いつ使ったかを添える */
-function cwdOptions() {
-  const seen = new Map();
-  for (const s of state.sessions) {
-    if (!s.place) continue;
-    if (!seen.has(s.place) || (s.lastModified ?? 0) > seen.get(s.place)) seen.set(s.place, s.lastModified ?? 0);
-  }
-  return [...seen].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([d, t]) => ({ value: d, hint: relTime(t), time: t }));
-}
-
 // Claude のアカウントの設定（web/claude-accounts.mjs）。入力欄のチップが候補を引くので、controls より先に作る
 const claudeAccounts = setupClaudeAccounts({ cmd: requestHost, requests: sessionStore.connections.claude,
   openSettings: () => { if ($('onboardingDialog').open) $('onboardingDialog').close(); onboarding.open(); },
@@ -3464,6 +3318,8 @@ const surface = () => { try { return channelsUi.tab; } catch { return 'chats'; }
 /** 脇の行の id がスレッドの行（"thread:<チャンネル>:<根>"）なら { channelId, threadId } */
 const sidebarActions = createSidebarActions(requestHost);
 const channelActions = createChannelActions(requestHost);
+const { contextMenu, messageOverlays, closeMenu, showMenu, showChannelMenu } =
+  createClientOverlays({ closeSidebarPops: () => side.closePops() });
 const side = createSide({
   setSearchResults: (rows, footer) => uiStore.setState({ sidebarSearch: { rows, footer } }),
   mountRecentSearch,
@@ -3706,7 +3562,7 @@ const schedules = createConversationSchedules({
 });
 
 const resumeStrip = createResumeStrip({
-  resume, sessions: () => state.sessions, startedAt: () => state.serverStartedAt,
+  resume, sessions: () => state.sessions, startedAt: () => runtime.serverStartedAt ?? 0,
   applying: () => updatesUi?.applying, storage: { getItem: key => localStorage.getItem(key), setItem: (key, value) => localStorage.setItem(key, value) },
   present: resumeStrip => uiStore.setState({ resumeStrip }),
 });
@@ -3728,7 +3584,7 @@ async function startNew({ status = null, cwd = "", backend, changes, keepDrawer 
   bootHold = null; uiStore.setState({ historyWait: null });
   saveDraft().catch(() => {});
   const source = state.current;
-  const requestedCwd = cwd || state.cwd || state.homeDir || '';
+  const requestedCwd = cwd || state.cwd || runtime.homeDir || '';
   // もう新しい会話の欄にいる（作成に失敗してやり直す・最初の送信）なら、そこで選んだ設定（chooseSettings）を持ち越す。
   // 別の会話から作るときは、その会話の設定をサーバーが引き継ぐ（newSession の sourceSessionId）
   const carried = changes ?? (source ? [] : state.draft.changes ?? []);
@@ -3834,7 +3690,7 @@ function draftReview({ cwd, text }) {
       await saveDraft().catch(() => {});
       await settingsWrites.get(source)?.catch(() => {});
       await modeWrites.get(source);
-      const { sessionId } = await conversationRequests.draftReview({ sourceSessionId: source, cwd: cwd || state.cwd || state.homeDir || "", draft: text });
+      const { sessionId } = await conversationRequests.draftReview({ sourceSessionId: source, cwd: cwd || state.cwd || runtime.homeDir || "", draft: text });
       await refresh().catch(() => {});
       await select(sessionId);
       // 依頼文は頭から読むので、欄の先頭を見せる（末尾に置くと下書きの終わりだけが見える）
@@ -5728,7 +5584,7 @@ async function openFromCard(card, button) {
 $('workDialog').addEventListener('close', () => { disposeModalChild(); workComposer?.hide(); workSide.end(); childSubagents.close(); bg.view?.command?.dispose(); clearTimeout(bg.view?.commandTimer); bg.view?.follow?.cancel(); flushDetailSettled(bg.view); bg.view = null; bg.extra.clear(); bg.scope = null; modalToc.reset(); closeModalPane(); delete $('workBody').dataset.paneKind; syncModalWatch(); });
 
 const { applyTheme, savedTheme, initTheme, watchShellTheme } = createFrameTheme({
-  onChange: (theme) => { if (state.hostCaps?.browserUnify) updatePanelEnvironment(theme); },
+  onChange: (theme) => { if (runtime.hostCaps?.browserUnify) updatePanelEnvironment(theme); },
 });
 
 // ---------------------------------------------------------------- 言語
@@ -5739,18 +5595,6 @@ const { applyTheme, savedTheme, initTheme, watchShellTheme } = createFrameTheme(
 state.locale = { setting: "auto", lang: uiLang };
 
 /** サーバーから届いた言語を受ける。読み直すなら true */
-/** 版の違うサーバーにつながったら、入力欄の下書きを保存してから読み直す。読み直すなら true（docs/zero-downtime-update/design.md §8） */
-function reloadForVersion(ready) {
-  let done = null;
-  try { done = sessionStorage.getItem("ply-version-reload"); } catch {}
-  const key = versionReload(SERVED_BUILD, ready, done);
-  if (!key) return false;
-  // 印を残せない（保存が禁止されている）と、読み直しを繰り返しうるので読み直さない
-  try { sessionStorage.setItem("ply-version-reload", key); } catch { return false; }
-  Promise.race([saveDraft().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 3000))]).finally(() => location.reload());
-  return true;
-}
-
 function applyLocale(info) {
   if (!info || !["ja", "en"].includes(info.lang)) return false;
   state.locale = { setting: info.setting ?? "auto", lang: info.lang };
@@ -5909,10 +5753,10 @@ const panels = mountConversationSideTools({
   },
   useText: (text, id) => dialogPanelId === id ? workComposer?.insert({ text }) : useGitText(text),
   jump: jumpToConversation, showMenu, notify,
-  getCapabilities: () => state.hostCaps,
+  getCapabilities: () => runtime.hostCaps,
   onLayout: () => { requestAnimationFrame(relayoutBranchesStill); paintBrowserEntries(); },
   onMotion: (progress, phase, pixels) => browserEntry?.motion?.(progress, phase, pixels),
-  osActions: () => state.osActions === true,
+  osActions: () => runtime.osActions === true,
   canUse: element => inWorkModal(element) ? Boolean(workComposer?.visible) : undefined,
   worktrees: {
     ask: row => worktreeOps.ask(row), unask: sent => worktreeOps.unask(sent),
@@ -6025,7 +5869,7 @@ browserEntry = setupBrowserEntry({ button: $('browserEntry'),
   getChromeState: id => panelControl(id).state,
   humanHeld: id => panels.browserStatus(id).hasHumanTab,
   waiting: handoffWaiting, announce,
-  chromeAvailable: () => state.hostCaps?.chromeWindow === true,
+  chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
   // スマホは窓のアイコンでなくタブの数の四角（承認済み 2026-11-08）。押すと人の操作中・最後に見たタブを全画面で開く（数が 0 でもファイル・フォルダー・git の入口として出す）
   mobile: () => phoneEntryView.matches,
   tabs: panels.tabsOf,
@@ -6047,7 +5891,7 @@ const workMore = $('workMore');
     getChromeState: id => panelControl(id).state,
     humanHeld: id => panels.browserStatus(id).hasHumanTab,
     waiting: handoffWaiting,
-    chromeAvailable: () => state.hostCaps?.chromeWindow === true,
+    chromeAvailable: () => runtime.hostCaps?.chromeWindow === true,
     mobile: () => phoneEntryView.matches,
     tabs: panels.tabsOf,
     openEntry: () => modalRightPane.open(),
@@ -6093,7 +5937,7 @@ const nativeNavigation = createNativeNavigation({
   onDisplayed: noteNativeAddress,
 });
 // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
-const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => settingsConnection.openSettings('voice'), available: () => state.voice === true });
+const voiceUi = setupVoice({ token, invoke: conversationSupport.invoke, openSettings: () => settingsConnection.openSettings('voice'), available: () => runtime.voice === true });
 const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
 // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
 const channelHistory = mountChannelHistory($('channelsView'));
@@ -6132,7 +5976,7 @@ const channelsUi = setupChannels({
   openUsage: () => { void settingsConnection.openSettings('usage'); },
   // bot の記憶欄の「自動整理: …」から、全 bot 共通の 設定 › bot へ
   openMemory: () => openMemorySettings(),
-  scheduleEnvironment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
+  scheduleEnvironment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
   // bot のページの接続先の行（入力欄と同じ部品。登録が変わったら connChanged で知らせる）
   conn: connChoices,
   openRoutingAccount: (backend, account) => capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account })
@@ -6223,7 +6067,7 @@ addEventListener('pagehide', event => {
 // 札・入口・一覧・送っている途中のものは入力欄の部品（web/composer/attachments.mjs の chatAttach）が持つ。
 
 /** 添付の札に出どころを付けるか（null ならホストの画面で、付けない）。composer-layout.mjs の attachSources */
-const currentAttachSources = () => attachSources({ remote: window.plyRemote, osActions: state.hostCaps?.osActions });
+const currentAttachSources = () => attachSources({ remote: window.plyRemote, osActions: runtime.hostCaps?.osActions });
 
 const attachedKey = (path) => `p:${normalizeAttachmentPath(path)}`;
 const attachedByPath = (path) => chatAttach.byPath(path);
@@ -6275,16 +6119,6 @@ async function adoptAttachment(owner, item) {
 }
 
 // 切れている間に待っている断片の送り手。ready で起こす（attach-upload.mjs の online）
-const onlineWaiters = new Set();
-function whenOnline(err) {
-  if (transport.connected) return Promise.reject(err);   // 切れたのではない失敗
-  return new Promise((res, rej) => {
-    const done = () => { clearTimeout(timer); onlineWaiters.delete(done); res(); };
-    const timer = setTimeout(() => { onlineWaiters.delete(done); rej(err); }, 120_000);
-    onlineWaiters.add(done);
-  });
-}
-
 /**
  * 画像を大きく見る。会話の present・生成画像・本文の画像も入力欄の添付も同じ。
  * 下端に所在（フルパスとコピー）と操作（右パネルで開く・エクスプローラーで表示・保存）を並べる。
@@ -6303,8 +6137,8 @@ function openLightbox(src, caption, path, origin) {
     copyPath: button => copyText(button, path, t("files.menu.copyPath")),
     openPreview: () => panels.openFile({ path, line: null }, origin),
     defaultAppAllowed: () => filePreview.defaultAppAllowed(target),
-    reveal: path && state.osActions === true ? () => filePreview.reveal(target) : undefined,
-    openDefault: path && state.osActions === true ? () => filePreview.openDefault(target) : undefined,
+    reveal: path && runtime.osActions === true ? () => filePreview.reveal(target) : undefined,
+    openDefault: path && runtime.osActions === true ? () => filePreview.openDefault(target) : undefined,
     download: downloadable ? () => download(absolute ? fileDownloadUrl(path, sessionId) : src, name) : undefined,
   });
 }
@@ -6326,7 +6160,7 @@ function wireDropZone() {
   // 「ファイル…」は隠した file input。選んだものはドロップ・貼り付けと同じ列に入る。フォルダーを送るのはリモートの窓だけ
   attachMenu = setupAttachMenu({
     button: $("attach"), sources: () => currentAttachSources() ?? { folder: false }, upload: folderUpload, pickFiles: () => $("fileIn").click(), recent: cwdOptions, listFiles: conversationRequests.attachments.listFiles,
-    hostName: () => remoteInfo(window.plyRemote)?.host ?? state.hostCaps?.hostName ?? "",
+    hostName: () => remoteInfo(window.plyRemote)?.host ?? runtime.hostCaps?.hostName ?? "",
     startDir: () => state.cwd.trim(),
     attachHost: (files) => { if (attachHostFiles(files)) $("prompt").focus(); },
   });
@@ -6399,15 +6233,6 @@ async function dropFolder(entries) {
 
 // ---------------------------------------------------------------- 右クリックのメニュー
 // サブメニューはホバーで右へ展開。端では左へ返し、クリックとキーボードでも辿れる。
-
-const contextMenu = createMenuPresentation({ loading: t('pending.loading'), input: t('common.input') });
-const messageOverlays = createMessageOverlays();
-const closeMenu = contextMenu.close;
-function showMenu(x, y, items, title, opts) { side.closePops(); return contextMenu.open(x, y, items, title, opts); }
-
-function showChannelMenu({ x, y, alignRight }, items, title, opener, onClose) {
-  return showMenu(x, y, items, title, { alignRight, opener, onClose });
-}
 
 const sidebarWrites = createSidebarWrites({
   actions: sidebarActions, createSaveOperation, sessions: () => state.sessions, statuses: () => state.statuses,
@@ -6662,8 +6487,8 @@ async function syncTopbar({ list = true } = {}) {
   // 復元 ID で履歴を開く間は、別のエージェントの候補を先に取りに行かない。
   if (id && !s && !listLoaded.sessions) return;
   const prefs = (state.prefs.backends ? state.prefs.backends[bid] : state.prefs) ?? {};
-  const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? state.homeDir ?? ''
-    : state.draft.cwd || state.homeDir || state.cwd);
+  const cwd = chosen?.cwd ?? (s ? s.nextSettings?.cwd ?? s.cwd ?? runtime.homeDir ?? ''
+    : state.draft.cwd || runtime.homeDir || state.cwd);
   const workingDirectory = vocabCwd(s, chosen);
   const key = JSON.stringify([id, bid, selectedAccount, selectedEndpoint, selectedModel, cwd, workingDirectory, s?.cwd,
     chosen?.mode, chosen?.reset, chosen?.effort, s?.backend, s?.mode, s?.nextSettings?.mode,
@@ -7532,7 +7357,7 @@ function captureSendSettings() {
   // 一覧より先に開いた会話は、ホストに保存済みの設定で送る。
   if (state.current && !session) return undefined;
   const prefs = (state.prefs.backends ? state.prefs.backends[backend] : state.prefs) ?? {};
-  const vocab = vocabRequests.peek(vocabCache(backend, endpoint ? '' : account, vocabCwd(session, draft)));
+  const vocab = peekVocab(backend, endpoint ? '' : account, vocabCwd(session, draft));
   const mode = draft?.mode ?? (draft?.reset ? undefined : session?.nextSettings?.mode)
     ?? (session?.backend === backend ? session.mode : prefs.mode);
   return {
@@ -7673,20 +7498,6 @@ async function submit({ at = schedules.armed(state.current), retry = false } = {
 
 // ---------------------------------------------------------------- 接続
 
-/**
- * このページのトークンが HTTP で通るか（web/connection-status.mjs が、続けて開けなかったときに 1 回だけ聞く）。
- * Cookie は送らない（別のタブが新しいトークンの Cookie を置いていても、このページの WebSocket は ?token= で開くため）
- */
-async function checkToken() {
-  try {
-    const res = await fetch(`/auth-check?token=${encodeURIComponent(token)}`,
-      { method: "HEAD", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(5000) });
-    if (res.status === 401) return "denied";
-    // サーバーは 204 か 401 だけを返す。ほかの値（ブラウザーのリモートの SW の 403・503 など）は、ホストまで届いていない
-    return res.ok || res.status === 304 ? "ok" : "unreachable";
-  } catch { return "unreachable"; }
-}
-
 function connect() {
   transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`), {
     open() { thread.classList.remove("activity-offline"); connStatus.opened(); },
@@ -7697,15 +7508,15 @@ function connect() {
 function onHostMessage(m) {
     if (m.kind === "ready") {
       // 通話モード（/voice-ws）に対応した接続か（キーを持つこの PC の画面だけ。docs/voice-call.md）
-      state.voice = m.voice === 1; voiceUi.refresh();
+      runtime.receiveVoice(m); voiceUi.refresh();
       // protocolVersion は必ず gate する。想定外なら黙って誤動作させない
       if (m.protocolVersion !== PROTOCOL) {
-        if (reloadForVersion(m)) return;
+        if (reloadForVersion(SERVED_BUILD, m, saveDraft)) return;
         sys(html.t("app.protocolUnsupported", { version: m.protocolVersion }));
         return transport.close();
       }
       // 画面を配ったのと違う版のサーバーにつながった（無停止の更新の切り替え）。下書きを保存して 1 回だけ読み直す
-      if (reloadForVersion(m)) return;
+      if (reloadForVersion(SERVED_BUILD, m, saveDraft)) return;
       if (approvals.host !== m.hostInstance) {
         clearSettingCards();
         bg.view?.detailCards?.clear();
@@ -7713,24 +7524,18 @@ function onHostMessage(m) {
       approvals.connect(m.hostInstance);
       sessionStore.reconnect();
       usageSource.reconnect();
-      if (m.homeDir) state.homeDir = m.homeDir;
-      // サーバーの起動時刻。これより前の更新による中断だけを「更新の後」の一行に数える（syncResumeStrip）
-      state.serverStartedAt = Number.isFinite(m.startedAt) ? m.startedAt : null;
-      // サーバーの時計とのずれ。出来事の時刻（tool.start の at・ターンの startedAt）から経過を数えるときに補う
-      syncServerClock(m.now);
+      runtime.receiveClock(m);
       // 画面と違う言語なら読み直すので、ここで止める
       if (applyLocale(m.locale)) return;
       connStatus.ready();
-      state.hostTimeZone = m.hostTimeZone ?? null;
-      slowClient.configure(m.slow);
-      enableWaitingTrace(m.waitingTrace === true);
-      slowClient.flush();
+      runtime.receiveTimeZone(m);
+      readyDiagnostics(m, enableWaitingTrace);
       schedules.refresh().catch(() => {});
       // 切れている間の確認と、旧版がこのブラウザーに持っていた確認済みを送る（受け取られたら旧版の分は消す）
       readCompletions.flush();
       // 切れて止まっていたフォルダーの送信・添付の送信を、受け取り済みの位置から続ける
       folderUpload?.online();
-      for (const wake of [...onlineWaiters]) wake();
+      runtime.resumeOnline();
       // Chrome の窓の表はつなぎ直しで作り直す（サーバーは続けて今の分を送る）
       panels.disconnected();
       panels.reconnected();
@@ -7738,13 +7543,13 @@ function onHostMessage(m) {
       // OS の操作（エクスプローラー・ブラウザーで開く）を出してよいか。接続元を見てサーバーが答える（遠隔なら false）
       // 同じ答えで、添付の札に出どころを付けるか（ホストの画面でない接続）も決める（composer-layout.mjs の attachSources）
       hostStartup.hostCapabilities((c) => {
-        state.hostCaps = c ?? null;
+        runtime.receiveCapabilities(c);
         remoteSettings.setReviewMode(c?.reviewMode === true);
-        deviceSettings.receiveCapabilities(state.hostCaps);
+        deviceSettings.receiveCapabilities(runtime.hostCaps);
         // エージェントのブラウザー（PC の Chrome）への接続の入口。使える環境なら今の状態を取る（設定 › ブラウザー）
         browserSettings.receiveHost(c?.chromeBrowser ?? null);
-        state.osActions = c?.osActions === true && !window.plyRemote;
-        remoteSettings.setHostScreen(state.osActions);
+        runtime.receiveHostScreen(c, window.plyRemote);
+        remoteSettings.setHostScreen(runtime.osActions);
         // 可視化を隔離の origin（ADR 0295 の 3）の localhost で描く。隔離のリスナーはループバックだけで待つので、LAN のブラウザーの画面では使わず srcdoc で描く
         // （端末のアプリは端末の中のプロキシの port が来る）
         panels.capabilitiesChanged();
@@ -7754,7 +7559,7 @@ function onHostMessage(m) {
         paintBrowserEntries();
         panels.refreshBrowserProfile();
         if (c?.browserUnify) updatePanelEnvironment(document.documentElement.dataset.theme ?? 'auto');
-        if (c?.browserUnify && state.osActions) sideTools.browser.status().then(status => {
+        if (c?.browserUnify && runtime.osActions) sideTools.browser.status().then(status => {
           chromeLink = status?.state ?? null;
           paintBrowserEntries();
         }, () => {});
@@ -7817,7 +7622,7 @@ function onHostMessage(m) {
 const sendMenu = chatComposer.useSchedule({
   context: () => ({ available: canScheduleHere() }),
   // 窓を閉じても動き続けるか（常駐しているか）。動き続けないときだけ、面の一言「閉じている間は送れません」を出す
-  environment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
+  environment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
   onSchedule: (at) => submit({ at }),
   onSendNow: () => submit({ at: null }) });
 $('armedRemove').onclick = () => { schedules.disarm(state.current); paintArmed(); $('prompt').focus(); };
@@ -7836,7 +7641,7 @@ const workControls = createWorkControls({
   pending: pendingChoice,
   backends: () => state.backends,
   labelOf,
-  vocab: (backend, account, cwd) => vocabRequests.peek(vocabCache(backend, account, cwd)) ?? null,
+  vocab: peekVocab,
   loadVocab,
   efforts: workEfforts,
   reserve: (patch, id) => reserveSettings(patch, id),
@@ -7886,9 +7691,9 @@ workComposer = createWorkComposer({
     cancelSchedule: schedules.cancel,
     sendScheduledNow: schedules.sendNow,
   },
-  environment: () => channelActions.scheduleEnvironment(state.hostTimeZone),
+  environment: () => channelActions.scheduleEnvironment(runtime.hostTimeZone),
   cwdOf: (id) => workControls.selection(id).cwd || '',
-  hostName: () => remoteInfo(window.plyRemote)?.host ?? state.hostCaps?.hostName ?? '',
+  hostName: () => remoteInfo(window.plyRemote)?.host ?? runtime.hostCaps?.hostName ?? '',
   compactNote: (id) => t('compaction.agentManaged', { agent: labelOf(workControls.selection(id).backend) }),
   onStop: (item) => stopFromDialog(item),
   onStripLevel: () => syncWorkContext(),
@@ -7911,7 +7716,6 @@ const shellComposer = chatComposer.useShell({
   onChange: () => { composerPlain = shellComposer.active; composerShellMode = shellComposer.mode; composerEditor.modeChanged(); fitPrompt(); controls.fit(); syncRunState(); } });
 // 設定 › コンテキストは全体の設定だけ（フォルダーごとは会話の右パネルの「この場所だけ変える」）。
 // 最近の会話の場所は「探す場所を足す」の候補、「設定 › 委譲で変える →」は委譲のページへ
-const contextBrands = new Set();
 // 会話の右パネル「この会話のコンテキスト」。「…」のメニュー（700px 以下・タッチの画面）から開く
 // 会話の目次と検索（右パネル。狭い画面は下からのシート）。見出しの虫眼鏡と、会話の画面にいるときの Ctrl+F（macOS は ⌘F）で開く
 const toc = createConversationToc({ thread, log, nav, preview: filePreview, narrow: navNarrow, button: $('tocEntry'),
@@ -7954,18 +7758,9 @@ function chromeAgentName(id) {
 document.addEventListener('ply-browser-toggle', event => {
   void panels.toggleBrowser(event.detail?.sessionId, event.target).catch(reportPanelError);
 });
-document.addEventListener('keydown', event => {
-  const mac = /Mac/.test(navigator.platform);
-  if (event.defaultPrevented || isComposingKey(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f' || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
-  // 最前面の面を探す: 作業のダイアログだけが開いているときは子の会話、ほかのダイアログがあれば探さない、無ければ本体の会話
-  const dialogs = [...document.querySelectorAll('dialog[open]')];
-  const inWork = dialogs.length === 1 && dialogs[0] === $('workDialog') && Boolean(workThread());
-  if (document.body.classList.contains('settings') || (dialogs.length && !inWork) || (!inWork && !state.current)) return;
-  const field = event.target;
-  // 入力欄（#prompt。Markdown の編集欄は contenteditable。web/md-editor.mjs）と目次の検索欄では奪う。ほかの入力要素の中では奪わない
-  if ((field.matches?.('input,textarea') || field.isContentEditable) && !field.closest?.('#prompt, .toc')) return;
-  event.preventDefault();
-  (inWork ? modalToc : toc).focusSearch();
+watchConversationSearch({
+  getWorkDialog: () => $('workDialog'), hasWorkThread: () => Boolean(workThread()), getCurrentId: sessionAccess.currentId,
+  focusMainSearch: () => toc.focusSearch(), focusWorkSearch: () => modalToc.focusSearch(),
 });
 function openAutoCompactionSettings() { closeMeterPop(); onboarding.open('autoCompaction'); }
 bindContextMenu();
@@ -8069,32 +7864,6 @@ function openConversationMenu(s, r) {
     copy: { label: t('session.menu.copyCwd'), onClick: () => copy(s.cwd, t('session.menu.cwdCopied'), t('session.menu.cwdCopyFailed')) },
   });
   showMenu(r.right, r.bottom + 4, items, null, { alignRight: true });
-}
-/**
- * モバイル版の殻の戻る（戻るボタン・画面端のスワイプ）。開いている面を手前から 1 つ閉じる:
- * ダイアログ → メニュー・浮く面 → ファイルのプレビュー・設定 → 引き出し。どれも Esc と同じ閉じ方にする。
- * 閉じるものが無ければ取り消さず、殻がアプリを背面へ回す（ホスト一覧へは戻らない。戻るのはタイトルの下のホスト名から）
- */
-function watchShellBack() {
-  const escape = target => target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
-  addEventListener("plyremote:back", (e) => {
-    const dialog = [...document.querySelectorAll("dialog[open]")].at(-1);
-    if (dialog) {
-      e.preventDefault();
-      if (typeof dialog.requestClose === "function") dialog.requestClose();
-      else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
-      return;
-    }
-    const pop = document.querySelector(".pop.menu, .pop:not([hidden])");
-    if (pop) {
-      const focus = document.activeElement;
-      escape(pop.contains(focus) ? focus : pop);
-      // Esc で閉じない面が残っていても、戻るを飲み込み続けない
-      if (!pop.isConnected || pop.hidden) return e.preventDefault();
-    }
-    if (!$("filePreview").hidden || onboarding.isOpen()) { e.preventDefault(); escape(document); return; }
-    if (drawerOpen()) { e.preventDefault(); setDrawer(false); }
-  });
 }
 async function suggestTitle(id) {
   if (id !== state.current || titleGenerating.has(id)) return;
@@ -8215,17 +7984,6 @@ window.plyDesktop?.onUpdateDrafts?.(async id => {
 // 狭い画面の引き出しから開いたなら閉じておく（docs/design-system.md「幕・会話の行・設定・Esc で閉じる」）。
 // 設定の間は引き出しの見た目が効かないので、閉じないと「会話に戻る」で会話ではなく引き出しが出ていた
 function openSettings() { setDrawer(false); onboarding.open(); }
-/**
- * リモートの窓: 線の状態（web/remote-badge.mjs と同じ値）を接続の状態へ渡す。中継・ホストにつながらない間は理由の語で、
- * 取り消し・外された・止められた ほかは「何が起きたか・どうすればよいか」、Plus が止まっている間は待っている旨を出す
- */
-function watchRemoteReason() {
-  const remote = window.plyRemote;
-  if (!remoteInfo(remote)) return;
-  const apply = (s) => connStatus.setRemoteState(s?.state ?? null);
-  Promise.resolve(remote.status?.()).then(apply).catch(() => {});
-  remote.onStatus?.(apply);
-}
 usageSource.onResult(() => { if (controls.panels.model.open) controls.paint(); });
 // 使用量の認可が済んでいないアカウントの「使用量の表示を認可」。アカウントの画面を開いて、そのまま認可を始める
 function usageLogin(accountId) { claudeAccounts.open({ usageLogin: accountId }); }
@@ -8263,7 +8021,7 @@ const plusSettings = createPlusSettings({
   refreshBilling(reconcile) {
     const command = 'plusBillingRefresh';
     const args = { reconcile };
-    return slowClient.track(command, args, transport.request(command, args));
+    return requestHost(command, args);
   },
 });
 mountPlusApproval(plusSettings);
@@ -8281,10 +8039,7 @@ const contextSettings = {
   recentPlaces: cwdOptions, backends: () => state.backends, getPrefs: () => state.prefs,
   openDelegation: () => settingsConnection.openSettings('delegation'),
   openClaudeAccount: options => claudeAccounts.open(options),
-  subscribeBrands(listener) {
-    contextBrands.add(listener);
-    return () => contextBrands.delete(listener);
-  },
+  subscribeBrands,
 };
 // スマホのアプリの中だけ: 最初の作業が終わったときの帯と、通知から開く会話
 const mobileNotify = setupMobileNotify({ band: $('notifyBand'), openSession: openNotificationTarget });
@@ -8363,12 +8118,15 @@ $("prompt").placeholder = promptPlaceholder();
 setupLongPress();
 // リモートの窓（端末のアプリが plyRemote を渡したとき）の帯のバッジ。帯の色を送るより先に置く
 setupRemoteBadge();
-watchRemoteReason();
+watchRemoteReason(window.plyRemote, connStatus.setRemoteState);
 watchTitleBar();
 watchShellTheme();
-watchShellBack();
+watchShellBack({
+  isPreviewOpen: () => !$('filePreview').hidden, isSettingsOpen: () => onboarding.isOpen(),
+  isDrawerOpen: drawerOpen, closeDrawer: () => setDrawer(false),
+});
 // localhost のリンクは、サーバーのある PC の画面でなければ開かずに知らせる（docs/remote.md §8.5）
-watchHostOnlyLinks({ onHostScreen: () => state.osActions === true, notify });
+watchHostOnlyLinks({ onHostScreen: () => runtime.osActions === true, notify });
 wireDropZone();
 fitPrompt();
 // 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる

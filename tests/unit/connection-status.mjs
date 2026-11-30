@@ -165,8 +165,9 @@ export default async function (t) {
     t.ok('ページの接続が戻れば消え、「再接続しました」を読む', s.view.kind === 'hidden' && !s.view.side && s.said.at(-1) === '[app.reconnected]');
   }
   {
+    const connection = await fs.readFile(new URL('../../web/connection-status.mjs', import.meta.url), 'utf8');
     const client = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-    t.ok('リモートの窓は、線の状態をそのまま接続の状態へ渡す（中継・ホストの 2 つだけにしない）', /connStatus\.setRemoteState\(s\?\.state/.test(client));
+    t.ok('リモートの窓は、線の状態をそのまま接続の状態へ渡す（中継・ホストの 2 つだけにしない）', /setRemoteState\(s\?\.state/.test(connection) && /watchRemoteReason\(window\.plyRemote, connStatus\.setRemoteState\)/.test(client));
   }
   // ---- サイドバーを開くボタンの印
   {
@@ -214,17 +215,21 @@ export default async function (t) {
     t.ok('閉じるボタンは通知の右（#notifBell の次が #closeSidebar）。引き出しは ✕（ic-x）',
       /id="notifBell"[\s\S]{0,600}id="closeSidebar"/.test(appFrame) && /ic-side/.test(appFrame) && /<CloseIcon/.test(appFrame)
         && /#closeSidebar \.ic-x\{display:none\}/.test(css) && /#closeSidebar \.ic-x\{display:block\}/.test(css));
+    const drawer = await fs.readFile(new URL('../../web/sidebar-drawer.mjs', import.meta.url), 'utf8');
     t.ok('レールの検索は脇を開いて検索欄へ、ルーティンは脇を開いてルーティンの見出しを開いて指す',
-      /\$\("railSearch"\)\.onclick[\s\S]{0,120}side\.focusSearch\(\)/.test(client)
-        && /\$\("railRoutines"\)\.onclick[\s\S]{0,160}focusKey\("c:routines"\)/.test(client));
+      /\$\("railSearch"\)\.addEventListener\("click",[^\n]+setSidebar\(true\); side\.focusSearch\(\)/.test(drawer)
+        && /\$\("railRoutines"\)\.addEventListener\("click",[^\n]+setSidebar\(true\); openRoutines\(\); side\.focusKey\("c:routines"\)/.test(drawer));
     t.ok('ルーティンの見出しを外から開ける（openRoutines → setRoutinesOpen）。木の項目を指す focusKey',
       /openRoutines\(\)\s*\{\s*setRoutinesOpen\(true\)\s*;?\s*\}/.test(chSide)
         && /openRoutines\(\)\s*\{\s*each\('openRoutines'\)\s*;?\s*\}/.test(chIndex)
         && /focusKey\(key\)/.test(side) && /'c:routines'/.test(chSide));
     t.ok('Plus の丸・名前は接続状態から設定する',
-      /function paintSideFoot\(\)/.test(client) && /plus-off/.test(client) && /signedIn/.test(client));
+      /getPlusStatus: \(\) => plusSettings\.status/.test(client)
+        && /function paintSideFoot\(\)\s*\{\s*const s = getPlusStatus\(\)/.test(drawer)
+        && /classList\.toggle\("plus-off", off\)/.test(drawer) && /Boolean\(s\?\.signedIn && email\)/.test(drawer));
     t.ok('「ログインが要る」ときは設定に点を付ける',
-      /\$\("settingsAuthDot"\)\.hidden = !need/.test(client) && /id="settingsAuthDot"/.test(appFrame));
+      /syncAuthDot\(\);/.test(client) && /\$\("settingsAuthDot"\)\.hidden = !need/.test(drawer)
+        && /id="settingsAuthDot"/.test(appFrame));
     const ja = JSON.parse(await fs.readFile(new URL('../../web/locales/ja/ui.json', import.meta.url), 'utf8'));
     const en = JSON.parse(await fs.readFile(new URL('../../web/locales/en/ui.json', import.meta.url), 'utf8'));
     t.ok('レールの検索の title の鍵（app.searchTitle）は日英にある',

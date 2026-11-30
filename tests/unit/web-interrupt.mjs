@@ -103,13 +103,15 @@ export default function (t) {
   t.ok('style.css: 三角は --ink、既読は --ink-weak（差し色は使わない）', /\.warn-mark\{[^}]*color:var\(--ink\)/.test(css) && /\.warn-mark\.read\{color:var\(--ink-weak\)\}/.test(css) && !/\.warn-mark[^{]*\{[^}]*--ink-mark/.test(css));
   t.ok('旧サーバーの通常停止には 30 秒の上限がある', read('desktop/switch.cjs').includes('STOP_TIMEOUT_MS = 30_000'));
   // 再開の後、中断の印はターンの開始（applyRunning・turnEnd）まで下ろさない。ボタンは送っている間押せない
-  const resumeFn = client.slice(client.indexOf('async function resumeSession('), client.indexOf("$('resume').onclick"));
-  t.ok('再開で中断の印を先に下ろさない', resumeFn.length > 0 && !resumeFn.includes('interrupted = null') && resumeFn.includes('resuming.set(sessionId'));
+  const interrupt = read('web/interrupt.mjs');
+  const resumeFn = client.slice(client.indexOf('async function resumeSession('), client.indexOf('function syncWorkResume('));
+  t.ok('再開で中断の印を先に下ろさない', !resumeFn.includes('interrupted = null') && resumeFn.includes('resume.start(sessionId)') && interrupt.includes('pending.set(id, entry)'));
   t.ok('ターンの開始・終わりで再開の受け付けを解く', /for \(const id of running\) if \(resumeSettled\(id\)\)/.test(client) && client.includes('resumeSettled(ev.sessionId)'));
-  const resumeAll = client.slice(client.indexOf('async function resumeAll('), client.indexOf('function dismissResumeStrip('));
-  t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない', resumeAll.includes('if (session?.deletedBot || !isInterrupted(session) || resuming.has(id)) continue;') && resumeAll.includes("e.code !== 'NOT_INTERRUPTED'"));
+  t.ok('まとめて再開は、もう続いた会話と閲覧用会話を飛ばし、失敗に数えない',
+    client.includes('resume: resumeStrip.startAll') && interrupt.includes('!session?.deletedBot && isInterrupted(session) && !resume.pending(id)') && interrupt.includes("error.code !== 'NOT_INTERRUPTED'"));
+  const runtime = read('web/client-runtime.mjs');
   t.ok('更新の後の一行は、サーバーの起動時刻より前の中断だけ・更新を進めている間は出さない',
-    client.includes('startedAt: state.serverStartedAt ?? 0') && client.includes('updatesUi?.applying') && client.includes('state.serverStartedAt = Number.isFinite(m.startedAt)'));
+    client.includes('startedAt: () => runtime.serverStartedAt') && client.includes('updatesUi?.applying') && runtime.includes('Number.isFinite(ready.startedAt)'));
   t.ok('更新の確認に実行作業の一覧や中断確認を持たない', !updates.includes('stopWork') && !updates.includes('workRows') && !html.includes('updatePromptWork'));
 
   // ---- 版の違うサーバーにつながったときの読み直し（無停止の更新 1-6。docs/zero-downtime-update/design.md §8）
@@ -123,9 +125,10 @@ export default function (t) {
   const server = read('core/server.mjs');
   t.ok('サーバーは index.html の pleiad-build に「<版>+<ビルド>」を埋め、ready に build を載せる',
     html.includes('<meta name="pleiad-build" content="">') && server.includes('<meta name="pleiad-build" content="${APP_VERSION}+${BUILD ?? ') && /version: APP_VERSION,\s*build: BUILD,/.test(server));
-  const readyFn = client.slice(client.indexOf('if (m.kind === "ready")'), client.indexOf('if (m.homeDir) state.homeDir'));
-  t.ok('画面: protocolVersion を確かめた後、初期化の前に読み直しを判定する', readyFn.includes('m.protocolVersion !== PROTOCOL') && readyFn.indexOf('reloadForVersion(m)') > readyFn.indexOf('m.protocolVersion !== PROTOCOL'));
-  const reloadFn = client.slice(client.indexOf('function reloadForVersion('), client.indexOf('function applyLocale('));
+  const readyFn = client.slice(client.indexOf('if (m.kind === "ready")'), client.indexOf('runtime.receiveClock(m)'));
+  t.ok('画面: protocolVersion を確かめた後、初期化の前に読み直しを判定する', readyFn.includes('m.protocolVersion !== PROTOCOL') && readyFn.lastIndexOf('reloadForVersion(SERVED_BUILD, m, saveDraft)') > readyFn.indexOf('m.protocolVersion !== PROTOCOL'));
+  const connection = read('web/connection-status.mjs');
+  const reloadFn = connection.slice(connection.indexOf('function reloadForVersion('), connection.indexOf('function watchRemoteReason('));
   t.ok('画面: 印を sessionStorage に残してから、下書きを保存して読み直す（印を残せなければ読み直さない）',
     reloadFn.indexOf('sessionStorage.setItem("ply-version-reload", key)') < reloadFn.indexOf('saveDraft()') && reloadFn.includes('catch { return false; }') && reloadFn.includes('location.reload()'));
   t.ok('画面の旧更新待ちコメントを持たない', !read('web/client.mjs').includes('載らない作業が終わるのを main が待つ'));

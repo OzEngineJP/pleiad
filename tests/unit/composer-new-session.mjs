@@ -20,6 +20,7 @@ import { createComposerAttachments } from '../../web/composer/attachments.mjs';
 import { createSender } from '../../web/composer/sender.mjs';
 import { retainPlan } from '../../web/history-sync.mjs';
 import { createSessionStore } from '../../web/session-store.mjs';
+import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createSessionSettings, nextSettingsFields } from '../../web/ui/data/session-settings.mjs';
 import { createSessionListSync } from '../../web/session-list-sync.mjs';
 import { createUiStore } from '../../web/ui/data/ui-store.mjs';
@@ -141,7 +142,8 @@ export default async function (t) {
     turnSettings, sessionList: sessionListSync, sessionListSync, nextSettingsFields, scheduleSessionPaint: noop, paintWorktreeLines: noop, shellComposer: { sync: noop },
     settingsWrites: turnSettings.writes, modeWrites: new Map(),
     refreshWorktree: async () => {}, activeBackendId: () => 'fake',
-    vocabRequests: createSessionStore({ cmd }).vocab, vocabCwd: () => '', vocabCache: () => '["fake","",""]',
+    runtime: createClientRuntime({ isConnected: () => true }),
+    peekVocab: () => null, vocabCwd: () => '',
     // 選んだ直後に始めるエフォート・モデル一覧の取得（web/composer-vocab.mjs。tests/unit/composer-vocab.mjs が見る）。このテストは設定の流れだけ
     adoptEfforts: async () => true, warmAgentChoices: noop,
     drafts, draftKey: () => state.current ?? '',

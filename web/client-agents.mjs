@@ -1,0 +1,124 @@
+import { setAgentBrands } from './agent-brands.mjs';
+import { preloadBrandMarks } from './brand-marks.mjs';
+import { vocabKey } from './composer-vocab.mjs';
+import { relTime } from './dom.mjs';
+import { subagentToolSet } from './history-sync.mjs';
+import { t } from './i18n.mjs';
+import { applyToolHints, applySubagentTools } from './render.mjs';
+
+/**
+ * @param {{ sessions: () => readonly any[], currentId: () => string | null,
+ *   getDefaultBackend: () => string | null, fetchBackends: () => Promise<any[]>,
+ *   beforeBrands: () => void, onBackends: (backends: readonly any[]) => void,
+ *   getComposerBackend: () => string | null, syncTopbar: () => Promise<unknown>,
+ *   sessionStore: ReturnType<typeof import('./session-store.mjs').createSessionStore> }} options
+ */
+export function createClientAgents({ sessions, currentId, getDefaultBackend, fetchBackends, beforeBrands,
+  onBackends, getComposerBackend, syncTopbar, sessionStore }) {
+  let backends = [];
+  const brandListeners = new Set();
+  const { vocab: vocabRequests, efforts: effortsLoader } = sessionStore;
+  const vocabCache = (backend, account, cwd) => vocabKey({ backend, account: account ?? '', cwd: cwd ?? '' });
+
+  /** 今の会話が対応を終えたエージェントのものなら、続けられない理由（core/backends/index.mjs の RETIRED） */
+  function retiredHere() {
+    const session = sessions().find((x) => x.id === currentId());
+    return session?.deletedBot ? t('deletedBotReadOnly') : session?.retired ?? null;
+  }
+
+  function activeBackendId() {
+    const s = sessions().find((x) => x.id === currentId());
+    return s?.backend ?? getDefaultBackend() ?? null;
+  }
+
+  function capsOf(id) {
+    return backends.find((b) => b.id === id)?.capabilities ?? {};
+  }
+
+  /** エージェントが申告した、サブエージェントを呼ぶツール名の集合（describeBackends の subagentTools）。申告が無い・一覧がまだなら既定の一覧（互換） */
+  function subagentToolsOf(id) {
+    return subagentToolSet(backends.find((b) => b.id === id)?.subagentTools);
+  }
+
+  function labelOf(id) {
+    return backends.find((b) => b.id === id)?.label ?? id ?? "";
+  }
+
+  /** 一覧に2つ以上並ぶときだけ、どのエージェントのものか出す（1つなら情報にならない）。 */
+  function backendLabels() {
+    if (backends.length <= 1) return null;
+    return Object.fromEntries(backends.map((b) => [b.id, b.label]));
+  }
+
+  async function loadBackends(early = null) {
+    if (backends.length) return backends;
+    const list = early ?? await fetchBackends().catch(() => []);
+    backends = Array.isArray(list) ? list : [];
+    beforeBrands();
+    // ロゴと短い名前（エージェントの記述）。脇の行・入口のチップ・入力欄の区切りがここから引く
+    if (setAgentBrands(backends)) for (const listener of brandListeners) listener();
+    // mark 型のロゴを文書内シンボルとして先に読み始める（開く前に届いていればちかちかしない）
+    preloadBrandMarks(backends);
+    for (const b of backends) { applyToolHints(b.toolHints); applySubagentTools(b.subagentTools); }
+    onBackends(backends);
+    return backends;
+  }
+
+  function subscribeBrands(listener) {
+    brandListeners.add(listener);
+    return () => brandListeners.delete(listener);
+  }
+
+  function peekVocab(backend, account = '', cwd = '') {
+    return vocabRequests.peek(vocabCache(backend, account, cwd)) ?? null;
+  }
+
+  function cachedVocabFor(backend, account = '', { exact = false } = {}) {
+    return backend ? vocabRequests.find(backend, account ?? '', exact) : null;
+  }
+  async function loadVocab(id, account = '', cwd = '') {
+    return id ? vocabRequests.get(vocabCache(id, account, cwd)) : { modes: {}, models: {} };
+  }
+
+  /**
+   * 語彙を裏で取り直す（モデルの面を開いたとき）。codex のモデルは更新や入れ替えで変わる。
+   * 届くまでは取得済みの一覧を出す。空（失敗）なら取得済みの方を残す
+   */
+  function revalidateVocab(id, account = '', cwd = '') {
+    if (!id) return;
+    const key = vocabCache(id, account, cwd);
+    const before = JSON.stringify(vocabRequests.peek(key));
+    sessionStore.refreshVocab(id, account, cwd).then((v) => {
+      const current = JSON.stringify(vocabRequests.peek(key));
+      if (before === current || current !== JSON.stringify(v)) return;
+      effortsLoader.invalidate(selection => selection.backend === id);
+      sessionStore.invalidateHeader();
+      syncTopbar().catch(() => {});
+    }).catch(() => {});
+  }
+
+  /** ログイン・ログアウトの後。使えるモデルはアカウントで変わるので、そのエージェントの覚えた語彙を捨てて描き直す */
+  function forgetVocab(id) {
+    sessionStore.invalidateVocab(id);
+    if (!id || id === getComposerBackend()) {
+      sessionStore.invalidateHeader();
+      syncTopbar().catch(() => {});
+    }
+  }
+
+  /** 最近使った作業ディレクトリ。いつ使ったかを添える */
+  function cwdOptions() {
+    const seen = new Map();
+    for (const s of sessions()) {
+      if (!s.place) continue;
+      if (!seen.has(s.place) || (s.lastModified ?? 0) > seen.get(s.place)) seen.set(s.place, s.lastModified ?? 0);
+    }
+    return [...seen].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([d, t]) => ({ value: d, hint: relTime(t), time: t }));
+  }
+
+  return {
+    backends: () => backends,
+    retiredHere, activeBackendId, capsOf, subagentToolsOf, labelOf, backendLabels, loadBackends,
+    subscribeBrands, cachedVocabFor, peekVocab, loadVocab, revalidateVocab, forgetVocab, cwdOptions,
+  };
+}
