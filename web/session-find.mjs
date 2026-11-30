@@ -144,3 +144,44 @@ export function isSearchShortcut(event, mac = isMac()) {
 export const searchShortcutLabel = (mac = isMac()) => (mac ? "⌘⇧F" : "Ctrl+Shift+F");
 /** aria-keyshortcuts の値 */
 export const searchShortcutAria = (mac = isMac()) => (mac ? "Meta+Shift+F" : "Control+Shift+F");
+
+/** Routes search to the selected history and keeps ToDo and the contents panel scoped to that target. */
+export function createConversationTargets({ openTarget, currentTarget, todo }) {
+  let selected = null;
+  let generation = 0;
+  let disposed = false;
+
+  return {
+    setTarget(target) {
+      if (disposed || target === selected) return;
+      selected?.toc.reset();
+      selected = target;
+      return todo.load(target?.sessionId ?? null);
+    },
+    async openResult(result) {
+      if (disposed) return false;
+      const version = ++generation;
+      const isCurrent = () => !disposed && version === generation;
+      const target = await openTarget(result, { isCurrent });
+      if (!target || !isCurrent() || currentTarget() !== target) return false;
+      const { uuid, query, role, speaker } = result;
+      if (!uuid) return true;
+      const reveal = await target.history.prepareReveal(uuid, { isCurrent });
+      if (!isCurrent() || currentTarget() !== target) return false;
+      target.toc.carry(query, { scope: role === 'tool' ? 'tool' : speaker === 'user' ? 'user' : 'answer', uuid });
+      reveal?.();
+      return true;
+    },
+    focusSearch() { if (!disposed) currentTarget()?.toc.focusSearch(); },
+    onEvent(event) { if (!disposed) todo.onEvent(event); },
+    reconnect() { if (!disposed) return todo.reconnected(); },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      generation++;
+      selected?.toc.reset();
+      selected = null;
+      todo.reset();
+    },
+  };
+}

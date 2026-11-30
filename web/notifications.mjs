@@ -3,7 +3,7 @@ import { t } from './i18n.mjs';
 import { savedTitle } from './saved-text.mjs';
 import { approvalApps, approvalNotice } from './computer-use.mjs';
 import { approvalChange, changeNotice } from './setting-change.mjs';
-import { channelNoticeId } from './view-address.mjs';
+import { channelNoticeAddress, channelNoticeId } from './view-address.mjs';
 
 /** 人に見せない bot の会話（夜の整理・心拍。core/channels/types.mjs の HIDDEN_BOT_KINDS と同じ） */
 const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
@@ -20,25 +20,29 @@ const SETTINGS_TARGET = 'settings:';
  * openSettings(page) は設定のそのページを開く
  */
 export function createCompletionNotifications({ host = window, openSession, openSettings = () => {}, settings = () => ({ done: true, reply: true, failed: true }),
-  isViewing = () => false, isFocused = () => false }) {
+  isViewing = () => false, isFocused = () => false, managedLifecycle = false }) {
   const seen = new Map();
   const seenReplies = new Set();
-  let requested = false;
-  const openTarget = id => String(id).startsWith(SETTINGS_TARGET) ? openSettings(String(id).slice(SETTINGS_TARGET.length)) : openSession(id);
-  host.plyDesktop?.onNotificationClick?.(id => { void openTarget(id); });
+  let requested = false, disposed = false;
+  const openTarget = id => disposed ? undefined
+    : String(id).startsWith(SETTINGS_TARGET) ? openSettings(String(id).slice(SETTINGS_TARGET.length)) : openSession(id);
+  const release = managedLifecycle ? null : host.plyDesktop?.onNotificationClick?.(id => { void openTarget(id); });
   const show = notice => {
+    if (disposed) return;
     try {
       if (host.plyDesktop?.notifyCompletion) {
         Promise.resolve(host.plyDesktop.notifyCompletion(notice)).catch(() => {});
       } else if (host.Notification?.permission === 'granted') {
         const notification = new host.Notification(notice.title, { body: notice.body,
           tag: notice.kind === 'reply' || notice.kind === 'device' ? `ply:${notice.kind}:${notice.noticeId}` : `ply:${notice.sessionId}` });
-        notification.onclick = () => { notification.close(); host.focus(); void (notice.kind === 'device' ? openSettings('remote') : openSession(notice.sessionId)); };
+        notification.onclick = () => { notification.close(); if (!disposed) { host.focus(); void openTarget(notice.sessionId); } };
       }
     } catch { /* Unsupported OS / denied permission must not affect the conversation. */ }
   };
   const body = title => String(title ? savedTitle(title) : t('notify.untitled')).slice(0, 200);
   return {
+    openTarget,
+    dispose() { disposed = true; if (typeof release === 'function') release(); seen.clear(); seenReplies.clear(); },
     requestPermission() {
       if (host.plyDesktop || requested || host.Notification?.permission !== 'default') return;
       requested = true;
@@ -86,4 +90,33 @@ export function createCompletionNotifications({ host = window, openSession, open
       show({ kind: 'device', noticeId: request.id, sessionId: `${SETTINGS_TARGET}remote`, title: t('notify.deviceWaiting'), body: t('notify.deviceBody', { name }) });
     },
   };
+}
+
+/** Open a notification through the owning conversation, channel or settings surface. */
+export function createNotificationNavigation({ openSession, jumpToMessage, openChannel, openSettings, closeDrawer }) {
+  let active = null;
+  let disposed = false;
+  function open(value, options = {}) {
+    if (!value || disposed) return Promise.resolve(false);
+    const target = typeof value === 'string'
+      ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
+      : value;
+    if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
+    const key = JSON.stringify([target.settings, target.pane, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
+    if (active?.key === key) return active.promise;
+    const visit = { key, promise: null };
+    active = visit;
+    const isCurrent = () => visit === active;
+    visit.promise = (async () => {
+      if (!options.keepDrawer) closeDrawer();
+      if (target.settings) return openSettings(target.settings, target.pane);
+      if (!target.sessionId && target.channelId) return openChannel(target);
+      const opened = await openSession(target.sessionId, { ...options, isCurrent });
+      if (!opened || !isCurrent()) return false;
+      if (target.uuid) await jumpToMessage(target.uuid, { sessionId: target.sessionId, isCurrent });
+      return isCurrent();
+    })().finally(() => { if (active === visit) active = null; });
+    return visit.promise;
+  }
+  return { open, dispose() { disposed = true; active = null; } };
 }

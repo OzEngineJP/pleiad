@@ -391,6 +391,7 @@ const SUITES = [
   './unit/background-model.mjs',
   // 委譲の行: running は終わっていない・通知が届いていない短い行だけ。会話の分は agentTasks の tree・taskIds で読み、running を重ねる
   './unit/task-cards.mjs',
+  './unit/work-support-lifecycle.mjs',
   './unit/server-running-slim.mjs',
   './unit/task-instructions.mjs',
   // 委譲した子の詳細: ツールだけの発言を本文が来るまで 1 つにまとめる・変更の記録の行（新しい順・項目・誰がの訳）

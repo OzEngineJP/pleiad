@@ -42,3 +42,105 @@ export function staleTasks(rows, live = []) {
   const now = new Set(live.map(r => r.taskId));
   return rows.filter(r => (LIVE.has(r.status) || UNDELIVERED.has(r.notification)) && !now.has(r.taskId)).map(r => r.taskId);
 }
+
+/** One index for the main conversation, work dialog and channel threads. */
+export function createTaskIndex({ taskTree, tasks, invalidateTaskTrees }) {
+  const owners = new Map();
+  const listeners = new Set();
+  const roots = new Map();
+  let live = new Map();
+  let merged = new Map();
+  let disposed = false;
+
+  function publish() {
+    const cards = new Map();
+    for (const root of roots.values()) for (const row of root.rows.values()) {
+      if (!older(row, cards.get(row.taskId))) cards.set(row.taskId, row);
+    }
+    merged = new Map(mergeTasks(cards, [...live.values()]).map(row => [row.taskId, row]));
+    for (const fn of listeners) fn();
+  }
+
+  function older(row, previous) {
+    return row.updatedAt != null && previous?.updatedAt != null && row.updatedAt < previous.updatedAt;
+  }
+
+  async function refreshRows(root, ids, retry = true) {
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      const rows = await tasks(ids.slice(offset, offset + 100)).catch(() => null);
+      if (!Array.isArray(rows) || roots.get(root.id) !== root) return;
+      for (const row of rows) {
+        if (!older(row, root.rows.get(row.taskId))) root.rows.set(row.taskId, row);
+      }
+      publish();
+      const stale = staleTasks(rows, [...live.values()]);
+      if (retry && stale.length) await refreshRows(root, stale, false);
+    }
+  }
+
+  function load(root, force = false) {
+    if (root.pending && !force) return root.pending;
+    const request = taskTree(root.id).catch(() => null).then(rows => {
+      if (roots.get(root.id) !== root || root.pending !== request || !Array.isArray(rows)) return;
+      root.rows = new Map(rows.map(row => [row.taskId, older(row, root.rows.get(row.taskId)) ? root.rows.get(row.taskId) : row]));
+      publish();
+      return refreshRows(root, staleTasks(rows, [...live.values()]), false);
+    }).finally(() => { if (root.pending === request) root.pending = null; });
+    root.pending = request;
+    return request;
+  }
+
+  return {
+    all: () => [...merged.values()],
+    get: id => merged.get(id),
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    watch(ids, listener = () => {}) {
+      if (disposed) throw new Error('Task index is disposed');
+      const owner = Symbol();
+      const watched = new Set(ids.filter(Boolean));
+      const notify = () => listener();
+      owners.set(owner, watched);
+      listeners.add(notify);
+      for (const id of watched) {
+        if (roots.has(id)) continue;
+        const root = { id, rows: new Map(), pending: null };
+        roots.set(id, root);
+        void load(root);
+      }
+      return () => {
+        if (!owners.delete(owner)) return;
+        listeners.delete(notify);
+        for (const id of watched) {
+          if (![...owners.values()].some(ids => ids.has(id))) roots.delete(id);
+        }
+        publish();
+      };
+    },
+    refresh(ids = [...roots.keys()]) {
+      return Promise.all(ids.map(id => roots.get(id)).filter(Boolean).map(root => load(root, true)));
+    },
+    update(rows = []) {
+      if (disposed) return;
+      const previous = live;
+      live = new Map(rows.map(row => [row.taskId, row]));
+      for (const row of rows) {
+        const old = previous.get(row.taskId);
+        if (!old || old.updatedAt !== row.updatedAt || old.status !== row.status) invalidateTaskTrees(row);
+      }
+      for (const row of previous.values()) if (!live.has(row.taskId)) invalidateTaskTrees(row);
+      for (const root of roots.values()) {
+        const ids = tasksToFetch({ cards: root.rows, live: rows, prevLive: previous, sessionId: root.id });
+        if (ids.length) void refreshRows(root, ids);
+      }
+      publish();
+    },
+    dispose() {
+      disposed = true;
+      owners.clear();
+      listeners.clear();
+      roots.clear();
+      live.clear();
+      merged.clear();
+    },
+  };
+}

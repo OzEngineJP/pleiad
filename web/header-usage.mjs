@@ -211,7 +211,7 @@ export function usagePopBounds(chip, column, viewport, titleBottom = 0) {
  * chip / pop で渡し、ポップを置く先（モーダルの最前面の中。body に置くとダイアログの下に隠れる）を host、
  * 吹き出しを収める枠を column で渡して、もう 1 つ作る
  */
-export function setupHeaderUsage({ $, source, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
+export function setupHeaderUsage({ $, source, managedLifecycle = false, getBackends, accountName = () => '', onUsageLogin, openSettings, onVisibility = () => {}, chip = $('usageChip'), pop = $('usagePop'), host = document.body, column = chip.closest?.('main'), hideWithoutBackend = false }) {
   const mobile = globalThis.matchMedia?.('(max-width:700px)') ?? { matches: false, addEventListener() {} };
   let sheet = null, anchor = chip;
   host?.append(pop);
@@ -229,7 +229,8 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
   head.append(heading, when, again, dismiss);
   const body = el('div', 'usage-pop-body'); body.tabIndex = 0;
   pop.append(head, body);
-  mobile.addEventListener('change', () => { close(); onVisibility(); });
+  const mediaChanged = () => { close(); onVisibility(); };
+  mobile.addEventListener('change', mediaChanged);
   // エージェントごとの最後の値。{ label, quota, failed }。failed は直前の取得に失敗した（quota はその前の値）
   const data = new Map();
   const refreshedAt = new Map();
@@ -246,8 +247,8 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     if (newGeneration || usable(result?.quota) || !prev || !usable(prev.quota)) data.set(backend, { label: result?.label, quota: result?.quota ?? null, failed: false, held });
     else data.set(backend, { ...prev, failed: true, held });
   }
-  source.onResult((backend, result) => { take(backend, result); paint(); });
-  source.onState?.(() => paint());
+  const unsubscribeResult = source.onResult((backend, result) => { take(backend, result); paint(); });
+  const unsubscribeState = source.onState?.(() => paint());
 
   const labelOf = id => data.get(id)?.label ?? getBackends().find(b => b.id === id)?.label ?? id;
   const ids = () => getBackends().map(b => b.id);
@@ -583,8 +584,10 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     if (!sheet) pop.focus({ preventScroll: true });
     follow();
   }
-  window.addEventListener('resize', () => { if (!pop.hidden) positionPop(); });
-  document.addEventListener('ply-context-usage', () => { if (sheet) paintPop(); });
+  const resize = () => { if (!pop.hidden) positionPop(); };
+  const contextChanged = () => { if (sheet) paintPop(); };
+  window.addEventListener('resize', resize);
+  document.addEventListener('ply-context-usage', contextChanged);
   function close(focus = false) {
     if (pop.hidden) return;
     stopFollowing();
@@ -593,7 +596,7 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     if (focus) anchor.focus({ preventScroll: true });
   }
   chip.onclick = e => { e.stopPropagation(); if (pop.hidden) open(); else close(true); };
-  dismissPopup({ isOpen: () => !pop.hidden && !sheet, surfaces: () => [pop],
+  const detachDismiss = dismissPopup({ isOpen: () => !pop.hidden && !sheet, surfaces: () => [pop],
     opener: () => anchor, close: () => close(true) });
 
   // 5 分ごとに、表示中の札と開いている明細の分を取り直す。
@@ -604,11 +607,30 @@ export function setupHeaderUsage({ $, source, getBackends, accountName = () => '
     if (due.length) refresh(due);
   }
   const timer = setInterval(refreshVisible, 60_000);
-  document.addEventListener('visibilitychange', () => { source.resume?.(); paint(); refreshVisible(); });
-  window.addEventListener('pagehide', () => { stopFollowing(); clearInterval(timer); source.dispose?.(); }, { once: true });
+  function foreground() { paint(); refreshVisible(); }
+  function visibilityChanged() { source.resume?.(); foreground(); }
+  function dispose() {
+    close();
+    stopFollowing();
+    clearInterval(timer);
+    detachDismiss();
+    chip.onclick = null;
+    pop.replaceChildren();
+    mobile.removeEventListener?.('change', mediaChanged);
+    window.removeEventListener('resize', resize);
+    document.removeEventListener('ply-context-usage', contextChanged);
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    window.removeEventListener('pagehide', dispose);
+    if (typeof unsubscribeResult === 'function') unsubscribeResult();
+    if (typeof unsubscribeState === 'function') unsubscribeState();
+  }
+  if (!managedLifecycle) {
+    document.addEventListener('visibilitychange', visibilityChanged);
+    window.addEventListener('pagehide', dispose, { once: true });
+  }
 
   return {
-    open,
+    open, foreground, dispose,
     currentPercent: () => usedOf(topWindow(currentRow()?.windows)),
     /** 今の会話のエージェント・アカウント・互換の接続先・モデル。client.mjs の syncTopbar が呼ぶ */
     show(next) {

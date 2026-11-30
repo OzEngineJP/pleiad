@@ -112,6 +112,7 @@ export function createWorkSide({ dialog, openButton, closeButton, width, duratio
     setWaiting(value) { waiting = Boolean(value); paint?.(waiting); },
     folded: () => state.folded,
     state: () => ({ ...state }),
+    dispose() { api.end(); openButton.onclick = null; closeButton.onclick = null; },
   };
   openButton.onclick = () => api.set(false);
   closeButton.onclick = () => api.set(true);
