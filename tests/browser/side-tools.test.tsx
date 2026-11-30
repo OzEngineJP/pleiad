@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { FilePreviewContent } from '../../web/ui/side-tools/FilePreviewContent';
+import { FilePreviewPane } from '../../web/ui/side-tools/FilePreviewPane';
 import { GitDiffContent } from '../../web/ui/side-tools/GitDiffContent';
 import { GitDiffView } from '../../web/ui/side-tools/GitDiffView';
 import { GitChangeBox } from '../../web/ui/side-tools/GitChangeBox';
@@ -19,6 +20,29 @@ import { createFileTreePresentation } from '../../web/ui/entry';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 afterEach(cleanup);
+
+test('shared side panel actions still work when the panel changes mode', () => {
+  const close = vi.fn(), reload = vi.fn(), view = vi.fn();
+  const noop = () => {};
+  const { container } = render(<FilePreviewPane translate={key => key} actions={{
+    toggleTree: noop, more: noop, widen: noop, close, view, location: noop, reload,
+    copyPath: noop, locate: noop, collapse: noop, reveal: noop, use: noop,
+  }} />);
+  const closeButton = container.querySelector('[data-file-control="close"]')!;
+  const reloadButton = container.querySelector('[data-file-control="reload"]')!;
+  const headerActions = container.querySelector('.file-preview-actions')!;
+  const toolbarActions = container.querySelector('.file-preview-tools')!;
+  headerActions.replaceChildren(closeButton);
+  toolbarActions.replaceChildren(reloadButton);
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.close' }));
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.reload' }));
+  toolbarActions.replaceChildren();
+  fireEvent.click(screen.getByRole('button', { name: 'filePreview.original' }));
+  expect(close).toHaveBeenCalledOnce();
+  expect(reload).toHaveBeenCalledOnce();
+  expect(view).toHaveBeenCalledWith(true);
+  expect(screen.queryByRole('button', { name: 'filePreview.reload' })).toBeNull();
+});
 
 test('Git change rows keep paths and commit metadata as text and preserve the row key', () => {
   const text = '"><img src=x>.js';

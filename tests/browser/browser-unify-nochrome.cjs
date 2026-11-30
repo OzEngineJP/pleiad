@@ -3,7 +3,7 @@
 (async () => {
   const check = (value, message) => { if (!value) throw Error(message); };
   const { setupFilePreview } = await import('/file-preview.mjs');
-  const { createFileTreePresentation, createSideToolOperations } = await import('/generated/react.mjs');
+  const { createFileTreePresentation, createSideToolOperations, mountFilePreviewPane } = await import('/generated/react.mjs');
   const { createContextMenu } = await import('/context-menu.mjs');
   const { renderPresent, renderMarkdown, renderToolCall } = await import('/render.mjs');
   const { userBodyHtml } = await import('/user-message.mjs');
@@ -24,7 +24,7 @@
     if (state.pendingResolve) await new Promise(resolve => { state.finishResolve = resolve; });
     return { path:args.path, cwd:'D:/work', kind:args.path.endsWith('/docs') ? 'directory' : 'file', defaultAppAllowed:args.path.endsWith('.md') };
   };
-  const preview = setupFilePreview({ createFileTreePresentation, getContext:() => ({ sessionId:state.sessionId }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
+  const preview = setupFilePreview({ createFileTreePresentation, mountPane:mountFilePreviewPane, getContext:() => ({ sessionId:state.sessionId }), fileOperations: createSideToolOperations({ request: cmd }).files, useFile:() => {}, osActions:() => state.host,
     showMenu:(...args) => menu.open(...args) });
   preview.configureBrowserUnify({ caps:() => ({ pages:8124 }), connected:() => state.connected, tabs:() => state.tabs,
     openTab:args => { state.calls.push(['openTab', args]); if (args.path) state.tabs.push({ id:'tab'+state.tabs.length, local:true, page:{path:args.path} }); },

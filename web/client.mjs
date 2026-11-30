@@ -117,7 +117,7 @@ import { keyInput } from "./api-key-ui.mjs";
 import { familiesOf } from "./family.mjs";
 import { createBranches, commonPrefix, nodeKeys } from "./branches.mjs";
 import { createSessionStore } from './session-store.mjs';
-import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountDownloadRows } from './generated/react.mjs';
+import { createBrowserTabPresentation, createFileTreePresentation, createConversationTitleSaves, createImageLightbox, createSideToolOperations, mountBrowserControlBadge, mountBrowserOverview, mountChromeSurface, mountContextAmount, mountContextChanges, mountDownloadRows, mountFilePreviewPane } from './generated/react.mjs';
 import { createTransport } from './transport.mjs';
 import { createUiStore } from './generated/store.mjs';
 import { startConversationPresentation } from './conversation-presentation.mjs';
@@ -8881,7 +8881,7 @@ const filePreview = setupFilePreview({
   onMotion: (p, phase, px) => browserEntry?.motion?.(p, phase, px),
   // ファイルの操作メニューは会話一覧と同じ 1 つを使う。OS の操作はサーバーが「この PC の画面」と答えたときだけ
   showMenu: (x, y, items, title) => showMenu(x, y, items, title),
-  fileOperations: sideTools.files, createFileTreePresentation,
+  fileOperations: sideTools.files, createFileTreePresentation, mountPane:mountFilePreviewPane,
   osActions: () => state.osActions === true,
   // 作業のダイアログの中（子の会話・その右の欄）で押したら、いま選んでいる子の入力欄へ。そのほかはメインの入力欄へ
   useFile: (file, element) => {

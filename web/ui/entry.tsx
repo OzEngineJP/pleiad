@@ -9,6 +9,7 @@ import { ConversationHeader, type HeaderActions, type HeaderTranslations } from 
 import { createMessageOverlays as configureMessageOverlays } from './components/MessageOverlays';
 import type { ComponentType } from 'react';
 import { FilePreviewContent } from './side-tools/FilePreviewContent';
+import { FilePreviewPane, type FilePreviewPaneActions } from './side-tools/FilePreviewPane';
 import { PdfPreview, type PdfPreviewProps } from './side-tools/PdfPreview';
 import { GitDiffContent } from './side-tools/GitDiffContent';
 import { GitDiffView, type GitDiffViewProps } from './side-tools/GitDiffView';
@@ -67,6 +68,11 @@ function mountContent<Props extends object>(container: HTMLElement, View: Compon
 
 export const mountFilePreviewContent = (container: HTMLElement, props: Parameters<typeof FilePreviewContent>[0]) =>
   mountContent(container, FilePreviewContent, props);
+
+export function mountFilePreviewPane(container: HTMLElement, actions: FilePreviewPaneActions, translate: (key: string) => string) {
+  const root = createRoot(container);
+  flushSync(() => root.render(<FilePreviewPane actions={actions} translate={translate} />));
+}
 
 export const mountPdfPreview = (container: HTMLElement, props: PdfPreviewProps) =>
   mountContent(container, PdfPreview, props, true);

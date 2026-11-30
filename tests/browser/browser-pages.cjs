@@ -8,7 +8,7 @@ module.exports = async function({browser,check,screenshots}) {
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/tree.css"><link rel="stylesheet" href="/web/pages/pages.css">
 <style>body{margin:0;display:flex;height:100vh;background:var(--surface-paper);color:var(--ink);font:14px system-ui}#conversation{flex:1;padding:32px}#filePreview{width:820px;display:flex;flex-direction:column;min-width:0;height:100vh;overflow:hidden}.file-preview-head,.file-preview-toolbar,.file-preview-resize,.file-preview-foot{display:none!important}.file-preview-body-layout,.file-preview-content{display:flex;flex:1;min-height:0;min-width:0}.file-preview-content[hidden],#filePreview[hidden],.file-preview-tree-pane[hidden]{display:none!important}.cp-screen{position:relative;overflow:hidden}.cp-screen>img,.cp-ghost,.cp-veil,.cp-empty,.cp-lag,.cp-stale,.cp-profile-slot,.cp-crop{display:none!important}.i{width:18px;height:18px}#menu{position:fixed;z-index:99;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;padding:10px;background:none;border:0;color:inherit}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#filePreview{width:100%}}</style>
 <nav id="sidebar"></nav><main id="conversation"><h2>ファイルを確認</h2><p>計画と資料を開いています。</p><div id="composer"></div></main><div id="menu" hidden></div>
-<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows } from '/web/generated/react.mjs';
+<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountChromeSurface, mountDownloadRows, mountFilePreviewPane } from '/web/generated/react.mjs';
 
 import {createBrowserUnify} from '/web/browser-unify.mjs';
 import {setupFilePreview} from '/web/file-preview.mjs';
@@ -18,7 +18,7 @@ import {pageOpenFixture} from '/tests/lib/page-open.mjs';
 localStorage.setItem('pleiad.browser-tree.one', JSON.stringify({open:true,width:208}));
 window.appState={current:'one',cwd:'D:/work'};window.sent=[]; window.errors=[]; window.current='one'; let panelOpen=false;
 const cmd=async(command,args)=>{sent.push({command,args});if(command==='resolvePath')return {path:args.path,kind:args.path.endsWith('/docs')?'directory':'file'};if(command==='chromeNavigate')return {targetId:args.targetId??'chrome:'+sent.length};return {}};
-window.preview=setupFilePreview({createFileTreePresentation,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
+window.preview=setupFilePreview({createFileTreePresentation,mountPane:mountFilePreviewPane,getContext:()=>({sessionId:current}),fileOperations: createSideToolOperations({ request: cmd }).files,useFile(){},onLayout(){}});
 window.cp=setupChromePanel({mountSurface: mountChromeSurface, operations: createSideToolOperations({ request: cmd }).browser,preview,session:()=>current});
 window.gitPanel=setupGitPanel({preview,session:()=>({id:current}),jump:()=>false,use(){},worktrees:{},
   async read(command,args) {

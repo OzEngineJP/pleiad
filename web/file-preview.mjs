@@ -6,7 +6,7 @@ import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { visualizationFrame, configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
-import { copyIcon, closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, locateIcon, collapseAllIcon, historyIcon, openInBrowserIcon, downloadIcon } from './icons.mjs';
+import { closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
 import { applySlots, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';
@@ -52,12 +52,12 @@ export function fileActionErrorMessage(error) {
 }
 
 /**
- * showMenu は web/client.mjs の右クリックメニュー（1 つを共有する）。cmd はサーバーへのコマンド。
+ * showMenu は web/client.mjs の右クリックメニュー（1 つを共有する）。
  * osActions() はサーバーのある PC の画面から見ているか（OS の操作を出してよいか。判定はサーバー）。
  * ファイル・可視化のクリックは Pleiad のページ（画面内のタブ。configureBrowserUnify。ADR 0294）で開く。
  * ページの口がまだ無い間（サーバーの hostCapabilities が届く前）は右パネルで開く（HTML は原文）
  */
-export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, createFileTreePresentation, osActions = () => false }) {
+export function setupFilePreview({ getContext, useFile, canUse = null, onLayout, onMotion = null, showMenu, fileOperations, mountPane, createFileTreePresentation, osActions = () => false }) {
   let unified = null, openPage = null;
   let sessionGeneration = 0;
   const resolvedFiles = new Map();
@@ -78,14 +78,46 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   }
   const panel = el('aside', 'file-preview'); panel.id = 'filePreview'; panel.hidden = true;
   panel.setAttribute('aria-label', t('filePreview.panel')); panel.tabIndex = -1;
-  const head = el('header', 'file-preview-head'), title = el('div', 'file-preview-title');
-  // 見出しは名前と種類の印
-  const heading = el('h2'), name = el('span', 'file-preview-name'), kind = el('span', 'file-preview-kind');
-  heading.append(name, kind);
-  const path = el('div', 'file-preview-path'); title.append(heading, path);
-  const wide = iconButton(expandIcon, t('filePreview.expand'), () => { hostNode().classList.toggle('file-preview-wide'); layout(); });
-  wide.classList.add('btn-wide');
-  const closeButton = iconButton(closeIcon, t('filePreview.close'), () => close());
+  mountPane(panel, {
+    toggleTree: () => setTreeOpen(treePane.classList.contains('collapsed')),
+    more: () => {
+      if (!file) return;
+      const r = more.getBoundingClientRect();
+      menu(r.left, r.bottom + 4, { path:file.path, kind:file.kind === 'directory' ? 'directory' : 'file', cwd:file.cwd, current:true });
+    },
+    widen: () => { hostNode().classList.toggle('file-preview-wide'); layout(); },
+    close: () => close(),
+    view: original => { source = original; paint(); },
+    location: () => {
+      location.hidden = !location.hidden;
+      locationButton.setAttribute('aria-expanded', String(!location.hidden));
+      if (!location.hidden) { fullPath.focus(); fullPath.select(); }
+    },
+    reload: () => load(),
+    copyPath: () => copyText(copyPath, fullPath.value, t('filePreview.copyPath')),
+    locate: () => revealCurrent({ force:true }),
+    collapse: () => tree.collapseAll(),
+    reveal: () => file && osAction('revealPath', { path:file.path }),
+    use: () => {
+      if (!file || context.sessionId !== getContext().sessionId) return;
+      const selectedFile = file;
+      hostNode().classList.remove('file-preview-wide');
+      if (narrow()) close(false); else layout();
+      useFile(selectedFile, panel);
+    },
+  }, t);
+  const part = name => panel.querySelector(`.file-preview-${name}`);
+  const control = name => panel.querySelector(`[data-file-control="${name}"]`);
+  const name = part('name'), kind = part('kind'), path = part('path'), actions = part('actions');
+  const toolbar = part('toolbar'), switcher = part('switch'), tools = part('tools');
+  const location = part('location'), fullPath = location.querySelector('input'), note = part('note');
+  const treePane = part('tree-pane'), treeRoot = part('tree');
+  const content = part('content'), browserContent = part('browser-content');
+  const footer = part('foot'), footActions = part('foot-actions'), status = footer.querySelector('[role="status"]');
+  const handle = part('resize');
+  const treeToggle = control('tree'), more = control('more'), wide = control('wide'), closeButton = control('close');
+  const rendered = control('rendered'), original = control('original'), locationButton = control('path');
+  const reload = control('reload'), copyPath = control('copy'), reveal = control('reveal'), save = control('save'), use = control('use');
   // ツリーは畳んで始める（本文を広く読む）。開いたら今のファイルまで祖先を開いて、その行を見える位置へ送る。
   // 開閉は同じパネルの中では保ち、閉じたら畳みに戻す（docs/design-system.md「右パネル」）
   const setTreeOpen = (on) => {
@@ -93,45 +125,6 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
     treeToggle.setAttribute('aria-expanded', String(on));
     if (on) revealCurrent();
   };
-  const treeToggle = iconButton(folderIcon, t('filePreview.tree'), () => setTreeOpen(treePane.classList.contains('collapsed')));
-  treeToggle.setAttribute('aria-expanded', 'false');
-  // 今のファイルの操作。道具の列を増やさず、ツリー・会話のリンクと同じメニューにまとめる
-  const more = iconButton(moreIcon, t('files.currentActions'), () => {
-    const r = more.getBoundingClientRect();
-    if (!file) return;
-    menu(r.left, r.bottom + 4, { path:file.path, kind:file.kind === 'directory' ? 'directory' : 'file', cwd:file.cwd, current:true });
-  });
-  more.setAttribute('aria-haspopup', 'menu');
-  // 並べるのは show()（web/side-panel.mjs の applySlots）。モードの設定に無いボタンはここに入らない
-  const actions = el('div', 'file-preview-actions'); head.append(title, actions);
-  const toolbar = el('div', 'file-preview-toolbar'), switcher = el('div', 'file-preview-switch');
-  switcher.setAttribute('aria-label', t('filePreview.viewMode'));
-  const rendered = button(t('filePreview.preview'), () => { source = false; paint(); });
-  const original = button(t('filePreview.original'), () => { source = true; paint(); }); switcher.append(rendered, original);
-  const locationButton = button(t('filePreview.path'), () => { location.hidden = !location.hidden; locationButton.setAttribute('aria-expanded', String(!location.hidden)); if (!location.hidden) { fullPath.focus(); fullPath.select(); } });
-  locationButton.setAttribute('aria-expanded', 'false');
-  const reload = button(t('filePreview.reload'), () => load());
-  const tools = el('div', 'file-preview-tools');
-  toolbar.append(switcher, tools);
-  const location = el('div', 'file-preview-location'); location.hidden = true;
-  const fullPath = el('input'); fullPath.readOnly = true; fullPath.setAttribute('aria-label', t('filePreview.fullPath'));
-  const copyPath = iconButton(copyIcon, t('filePreview.copyPath'), () => copyText(copyPath, fullPath.value, t('filePreview.copyPath')));
-  location.append(fullPath, copyPath);
-  const note = el('div', 'file-preview-note'); note.hidden = true; note.setAttribute('role', 'status');
-  const bodyLayout = el('div', 'file-preview-body-layout');
-  const treePane = el('div', 'file-preview-tree-pane collapsed');
-  const treeHeader = el('div', 'file-preview-tree-header');
-  // 見出しの道具: 祖先を開き直して今のファイルを選び直す・根の直下だけ残して畳む（docs/design-system.md「右パネル」）
-  const treeTools = el('div', 'file-preview-tree-tools');
-  treeTools.append(iconButton(locateIcon, t('filePreview.treeLocate'), () => revealCurrent({ force:true })),
-    iconButton(collapseAllIcon, t('filePreview.treeCollapseAll'), () => tree.collapseAll()));
-  treeHeader.append(el('span', null, t('filePreview.explorer')), treeTools);
-  const treeRoot = el('div', 'tree file-preview-tree');
-  treePane.append(treeHeader, treeRoot);
-  const content = el('div', 'file-preview-content'); content.setAttribute('aria-label', t('filePreview.contents')); content.tabIndex = 0;
-  // Keep page browsing contexts connected when another panel is displayed.
-  const browserContent = el('div', 'file-preview-content file-preview-browser-content'); browserContent.hidden = true;
-  bodyLayout.append(treePane, content, browserContent);
   const renderTreeRows = createFileTreePresentation();
   const tree = createTree(treeRoot, {
     nodes: [],
@@ -200,25 +193,10 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
   function treeMenu(node, x, y) {
     menu(x, y, { path:node.id, kind:node.kind === 'directory' ? 'directory' : 'file', cwd:file?.cwd, current:samePath(node.id, file?.path) });
   }
-  const footer = el('footer', 'file-preview-foot'), status = el('span'); status.setAttribute('role', 'status');
-  const reveal = button(t('files.menu.revealFile'), () => file && osAction('revealPath', { path:file.path }));
-  const save = el('a', 'btn', t('filePreview.save')); save.download = '';
-  save.title = t('filePreview.saveFile');
-  const use = button(t('filePreview.use'), () => {
-    if (!file || context.sessionId !== getContext().sessionId) return;
-    const selectedFile = file;
-    hostNode().classList.remove('file-preview-wide');
-    if (narrow()) close(false); else layout();
-    useFile(selectedFile, panel);
-  });
-  const footActions = el('div', 'file-preview-foot-actions');
-  footer.append(status, footActions);
   // 枠の部品。どれを出すかはモードの設定（web/side-panel.mjs）が決め、show() だけが当てる
   const parts = { panel, name, kind, path, actions, toolbar, switcher, tools, location, note, treePane, footer, footActions, status, content,
     buttons: { tree:treeToggle, more, wide, close:closeButton, path:locationButton, reload, reveal, save, use } };
-  const handle = el('div', 'file-preview-resize'); handle.tabIndex = 0; handle.setAttribute('role', 'separator');
-  handle.setAttribute('aria-label', t('filePreview.width')); handle.setAttribute('aria-orientation', 'vertical'); handle.setAttribute('aria-valuemin', '30'); handle.setAttribute('aria-valuemax', '65');
-  panel.append(handle, head, toolbar, location, note, bodyLayout, footer); document.body.append(panel);
+  document.body.append(panel);
   const main = document.querySelector('body > main'), sidebar = document.getElementById('sidebar');
   const mobile = matchMedia('(max-width:760px)');
   // 右の欄を置いている場所。会話の本体（body）が既定で、作業のダイアログを開いている間はそのダイアログ（mountIn）。
