@@ -80,4 +80,3 @@ export function gapSection(gap, after) {
   const section = gap.section || after?.slice(0, gap.from - 1).findLast(line => /^(export )?(default )?(async )?(function|class) /.test(line));
   return section?.trim().slice(0, 60);
 }
-
