@@ -419,6 +419,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     }
     const out = { exists: true, ok: true, dirty: status.dirty, ahead, merged, tip, branch: status.branch, at: entry.createdAt };
     if (auto) out.unmergedVerified = unmergedVerified;
+    // 未追跡を数えない形に落ちた status（時間切れのあとの --untracked-files=no）。dirty は未追跡を含まないので、消す根拠にしない（classify が unknown にする）
+    if (status.degraded) out.degraded = true;
     if (!(out.dirty === 0 && merged)) {
       const [last, tree] = await run([() => ahead > 0 ? git.readGit(entry.root, ['log', '-1', '--format=%ct', tip]) : null,
         () => files ? git.snapshotTree(entry.path) : null]);
@@ -439,6 +441,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   function classify(info) {
     if (!info.exists) return 'missing';
     if (!info.ok) return 'unknown';
+    if (info.degraded) return 'unknown';   // 未追跡の数が入っていない status は、変更なし・取り込み済みと読んで消さない（git が消すのを断る安全だけに頼らない）
     if (info.dirty === 0 && info.ahead === 0) return 'empty';
     if (info.dirty === 0 && info.merged) return 'merged';
     return 'unmerged';
@@ -547,6 +550,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     await load();
     const entry = entries[id];
     if (!entry || entry.state !== 'ready' || busyIds.has(id)) return { action: 'skip' };
+    // 「残す」の印は、自動の片付けでは消さない（sweep が先に外すが、settle を直接呼ばれても同じ。消すのは人が頼んだ片付けだけ）
+    if (auto && entry.kept) return { action: 'kept', why: 'kept' };
     if (auto && !due(entry)) { stats.backoff++; return { action: 'skip', why: 'backoff' }; }
     busyIds.add(id);
     try {

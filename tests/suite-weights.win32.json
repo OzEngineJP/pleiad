@@ -765,6 +765,7 @@
     "worktree-host": 9294,
     "worktree-leak-guard": 1677,
     "worktree-mcp": 2442,
+    "worktree-sweep-lean": 250000,
     "worktree-view": 159,
     "worktrees": 25634,
     "ws-client-run-turn": 2218,

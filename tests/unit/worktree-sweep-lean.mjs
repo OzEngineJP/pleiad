@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as git from '../../core/git-info.mjs';
 import * as wtgit from '../../core/git-worktree.mjs';
 import { createWorktrees } from '../../core/worktrees.mjs';
@@ -182,6 +183,235 @@ export default async function (t) {
     const repoOnly = await wts.sweep({ repoDir: repo });
     const repoLast = (await fs.readFile(logFile, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line)).at(-1);
     t.ok('リポジトリを指した片付け: 範囲は repo', repoOnly.length >= 3 && repoLast.scope === 'repo', JSON.stringify(repoLast));
+
+    // ================= 読み直しの指摘への対応 =================
+    const waitFor = async (cond, ms = 15_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await cond()) return true; await new Promise(resolve => setTimeout(resolve, 25)); } return false; };
+
+    // ---- 「残す」の印（kept）は、自動の片付けでは消えない（settle(auto) の直接呼び出しも・only も・全部の sweep も）
+    {
+      const k1 = await made('lean-keep-empty');   // 変更なし（印が無ければ消える）
+      const k2 = await made('lean-keep-merged');  // 取り込み済み（印が無ければ消える）
+      await commitIn(k2, 'keep2.txt'); merge(k2, '--no-ff');
+      await wts.keep(k1.id); await wts.keep(k2.id);
+      stat = wts.stats(); mark = spawns();
+      const rk = await wts.settle(k1.id, { auto: true });
+      t.ok('残す印: settle(auto) を直接呼んでも消さない（点検も git も起こさない）', rk.action === 'kept' && rk.why === 'kept' && await exists(k1.path) && wts.stats().inspected === stat.inspected && spawns() === mark, JSON.stringify(rk));
+      const ro = await wts.sweep({ only: entry => entry.id === k1.id || entry.id === k2.id });
+      t.ok('残す印: sweep({ only }) は印の付いた場所を見ない（結果に入らず・数えず・消さない）', ro.length === 0 && wts.stats().considered === stat.considered && await exists(k1.path) && await exists(k2.path), JSON.stringify({ ro, stat, now: wts.stats() }));
+      const rf = await wts.sweep();
+      t.ok('残す印: 全部の sweep も消さない', !rf.some(r => r.id === k1.id || r.id === k2.id) && await exists(k1.path) && await exists(k2.path), JSON.stringify(rf));
+      await wts.keep(k1.id, false); await wts.keep(k2.id, false);
+      const rn = await wts.sweep({ only: entry => entry.id === k1.id || entry.id === k2.id });
+      t.ok('印を外すと、同じ場所が消える（止めていたのは印だけ）', rn.length === 2 && rn.every(r => r.action === 'removed') && !(await exists(k1.path)) && !(await exists(k2.path)), JSON.stringify(rn));
+    }
+
+    // ---- 失敗の注入: status の時間切れ・rev-list の失敗・取り込み先のルートが無い・ルートの HEAD が無い。どれも消す側へ傾かない
+    // 試験用の git（tests/lib/proxy-git.mjs）は、普段は本物へ渡し、決めた呼び出しだけ失敗・停止させる。各場面は「失敗の間は残す → 直れば本来の判定どおり」の 2 段で確かめる（注入が効いていたことの対照）
+    {
+      const HERE = path.dirname(fileURLToPath(import.meta.url));
+      const PROXY = path.resolve(HERE, '..', 'lib', 'proxy-git.mjs');
+      const ctlFile = `${scratch}/proxy-ctl.json`;
+      const savedCtl = process.env.PROXY_GIT_CTL;
+      const under = async (rules, work) => {
+        await fs.writeFile(ctlFile, JSON.stringify({ rules }));
+        process.env.PROXY_GIT_CTL = ctlFile;
+        git.setGitBin(process.execPath, { args: [PROXY] });
+        try { return await work(); } finally {
+          git.setGitBin(process.env.AGENT_HOST_GIT_BIN || null);
+          if (savedCtl === undefined) delete process.env.PROXY_GIT_CTL; else process.env.PROXY_GIT_CTL = savedCtl;
+        }
+      };
+      const settleUnder = (rules, entry) => under(rules, () => wts.settle(entry.id, { auto: true }));
+      const intact = async (entry) => (await exists(entry.path)) && (await wts.get(entry.id))?.state === 'ready' && (await wtgit.branchTip(repo, entry.branch)) != null;
+      const mergedEntry = async (id, { untracked = false } = {}) => {
+        const entry = await made(id);
+        await commitIn(entry, `${id}.txt`); merge(entry, '--no-ff');
+        if (untracked) await fs.writeFile(`${entry.path}/wip-${id}.txt`, 'wip\n');
+        return entry;
+      };
+      const STATUS_NORMAL = [{ sub: 'status', has: ['--untracked-files=normal'], exit: 1 }];
+      const STATUS_ALL = [{ sub: 'status', exit: 1 }];
+      const REVLIST_ALL = [{ sub: 'rev-list', exit: 1 }];
+      const REVLIST_NOT = [{ sub: 'rev-list', re: ' --not ', exit: 1 }];
+      const REVLIST_NOT_AND_MERGEBASE = [...REVLIST_NOT, { sub: 'merge-base', exit: 128 }];
+
+      // status（未追跡あり）だけが失敗: 未追跡なしの status に落ちる → degraded → unknown
+      const f1 = await mergedEntry('lean-fail-status-normal');
+      const i1 = await under(STATUS_NORMAL, () => wts.inspect(f1, { auto: true }));
+      t.ok('status が失敗して未追跡なしに落ちた結果には degraded の印が付き、unknown に分類される', i1.ok === true && i1.degraded === true && wts.classify(i1) === 'unknown', JSON.stringify(i1));
+      const r1 = await settleUnder(STATUS_NORMAL, f1);
+      t.ok('status（未追跡あり）が失敗: 取り込み済み・変更なしに見えても消さない（unknown）', r1.action === 'kept' && r1.kind === 'unknown' && await intact(f1), JSON.stringify(r1));
+      const rr1 = await wts.settle(f1.id, { auto: true });
+      t.ok('失敗が直れば、取り込み済みとして消える（対照）', rr1.action === 'removed' && rr1.kind === 'merged' && !(await exists(f1.path)), JSON.stringify(rr1));
+
+      // 未追跡のファイルがある場所: 落ちた status は未追跡を数えないので「変更なし」に見える。消す根拠にしない
+      const f1b = await mergedEntry('lean-fail-status-untracked', { untracked: true });
+      const wip1b = `${f1b.path}/wip-lean-fail-status-untracked.txt`;
+      const r1b = await settleUnder(STATUS_NORMAL, f1b);
+      t.ok('未追跡のファイルがある場所で status が落ちても、消さない（未追跡のファイルも残る）', r1b.action === 'kept' && r1b.kind === 'unknown' && await intact(f1b) && await exists(wip1b), JSON.stringify(r1b));
+      const rr1b = await wts.settle(f1b.id, { auto: true });
+      t.ok('失敗が直れば、未追跡のファイルが数えられて未取り込みとして残す（対照）', rr1b.action === 'kept' && rr1b.kind === 'unmerged' && await exists(wip1b), JSON.stringify(rr1b));
+      await fs.rm(wip1b);
+      const rr1c = await wts.settle(f1b.id, { auto: true });
+      t.ok('未追跡のファイルを片付ければ消える（対照）', rr1c.action === 'removed' && !(await exists(f1b.path)), JSON.stringify(rr1c));
+
+      // status が全部失敗
+      const f2 = await mergedEntry('lean-fail-status-all');
+      const r2 = await settleUnder(STATUS_ALL, f2);
+      t.ok('status が全部失敗: 消さない（unknown）', r2.action === 'kept' && r2.kind === 'unknown' && await intact(f2), JSON.stringify(r2));
+      const rr2 = await wts.settle(f2.id, { auto: true });
+      t.ok('失敗が直れば消える（対照）', rr2.action === 'removed' && !(await exists(f2.path)), JSON.stringify(rr2));
+
+      // status が本物の時間切れ（READ_TIMEOUT 4 秒）。止めた後に未追跡なしの status が走れても、BUSY で起こされなくても、どちらも消さない
+      const f3 = await mergedEntry('lean-fail-status-hang', { untracked: true });
+      const wip3 = `${f3.path}/wip-lean-fail-status-hang.txt`;
+      const r3 = await settleUnder([{ sub: 'status', has: ['--untracked-files=normal'], hang: true }], f3);
+      t.ok('status が時間切れ（本物の上限）でも消さない（未追跡のファイルも残る）', r3.action === 'kept' && r3.kind === 'unknown' && await intact(f3) && await exists(wip3), JSON.stringify(r3));
+      await waitFor(() => git.placeGuard.alive(git.placeGuard.placeOf(f3.path)) === 0);
+      git.placeGuard.reset();
+      const rr3 = await wts.settle(f3.id, { auto: true });
+      t.ok('時間切れが直れば、未追跡のファイルが数えられて残す（対照）', rr3.action === 'kept' && rr3.kind === 'unmerged', JSON.stringify(rr3));
+      await fs.rm(wip3);
+      const rr3b = await wts.settle(f3.id, { auto: true });
+      t.ok('未追跡のファイルを片付ければ消える（対照）', rr3b.action === 'removed' && !(await exists(f3.path)), JSON.stringify(rr3b));
+
+      // rev-list が全部失敗
+      const f4 = await mergedEntry('lean-fail-revlist-all');
+      const r4 = await settleUnder(REVLIST_ALL, f4);
+      t.ok('rev-list が全部失敗: 消さない（unknown）', r4.action === 'kept' && r4.kind === 'unknown' && await intact(f4), JSON.stringify(r4));
+      const rr4 = await wts.settle(f4.id, { auto: true });
+      t.ok('失敗が直れば消える（対照）', rr4.action === 'removed' && !(await exists(f4.path)), JSON.stringify(rr4));
+
+      // `rev-list --not` だけが失敗: 昔の確かめ（merge-base）に戻って同じ答えになる
+      const f5 = await made('lean-fail-not-unmerged');
+      await commitIn(f5, 'f5.txt');
+      const want5 = await wts.inspect(f5, { auto: true });
+      const got5 = await under(REVLIST_NOT, () => wts.inspect(f5, { auto: true }));
+      t.ok('rev-list --not が失敗しても、昔の確かめで同じ判定（未取り込み・確かめ済み）', got5.ok && got5.ahead === want5.ahead && got5.merged === want5.merged && got5.unmergedVerified === want5.unmergedVerified && got5.merged === false && wts.classify(got5) === 'unmerged', JSON.stringify({ want5, got5 }));
+      const r5 = await settleUnder(REVLIST_NOT, f5);
+      t.ok('rev-list --not が失敗: 未取り込みは残す', r5.action === 'kept' && r5.kind === 'unmerged' && await intact(f5), JSON.stringify(r5));
+      const f5b = await mergedEntry('lean-fail-not-merged');
+      const r5b = await settleUnder(REVLIST_NOT, f5b);
+      t.ok('rev-list --not が失敗しても、取り込み済みは昔の確かめで見つかって消える（同じ答え）', r5b.action === 'removed' && r5b.kind === 'merged' && !(await exists(f5b.path)), JSON.stringify(r5b));
+
+      // `rev-list --not` と merge-base が失敗: 取り込みを確かめられないので、残す
+      const f6 = await made('lean-fail-both-unmerged');
+      await commitIn(f6, 'f6.txt');
+      const r6 = await settleUnder(REVLIST_NOT_AND_MERGEBASE, f6);
+      t.ok('取り込みを確かめる git が全部失敗: 未取り込みのコミットは残す', r6.action === 'kept' && await intact(f6), JSON.stringify(r6));
+      const f6b = await mergedEntry('lean-fail-both-merged');
+      const r6b = await settleUnder(REVLIST_NOT_AND_MERGEBASE, f6b);
+      t.ok('取り込みを確かめる git が全部失敗: 取り込み済みでも確かめられない間は消さない（遅れるだけ）', r6b.action === 'kept' && await intact(f6b), JSON.stringify(r6b));
+      const rr6b = await wts.settle(f6b.id, { auto: true });
+      t.ok('失敗が直れば消える（対照）', rr6b.action === 'removed' && !(await exists(f6b.path)), JSON.stringify(rr6b));
+
+      // 取り込み先のルートが無くなる（ドライブが外れた・移された）
+      const f7 = await mergedEntry('lean-fail-root-gone');
+      const away = `${scratch}/repo-away`;
+      await fs.rename(repo, away);
+      let r7;
+      try { r7 = await wts.settle(f7.id, { auto: true }); } finally { await fs.rename(away, repo); }
+      t.ok('取り込み先のルートが無くなっても、作業場所は消さない（unknown）', r7.action === 'kept' && r7.kind === 'unknown' && await intact(f7), JSON.stringify(r7));
+      const rr7 = await wts.settle(f7.id, { auto: true });
+      t.ok('ルートが戻れば消える（対照）', rr7.action === 'removed' && !(await exists(f7.path)), JSON.stringify(rr7));
+
+      // ルートの HEAD がまだ無い（git checkout --orphan の直後）: 未取り込みのコミットは消さない
+      const f8 = await made('lean-fail-head-unborn');
+      await commitIn(f8, 'f8.txt');
+      sh(repo, 'checkout', '-q', '--orphan', 'orphan-f8');
+      let i8, r8, unborn;
+      try {
+        unborn = !probe(repo, 'rev-parse', '--verify', '-q', 'HEAD').ok;
+        i8 = await wts.inspect(f8, { auto: true });
+        r8 = await wts.settle(f8.id, { auto: true });
+      } finally { sh(repo, 'checkout', '-q', '-f', 'main'); }
+      t.ok('ルートの HEAD が無くても、未取り込みのコミットは未取り込みと判定する', unborn && i8.ok && i8.merged === false && wts.classify(i8) === 'unmerged', JSON.stringify({ unborn, i8 }));
+      t.ok('ルートの HEAD が無くても、未取り込みの場所は消さない', r8.action === 'kept' && r8.kind === 'unmerged' && await intact(f8), JSON.stringify(r8));
+      merge(f8, '--no-ff');
+      const rr8 = await wts.settle(f8.id, { auto: true });
+      t.ok('取り込めば消える（対照）', rr8.action === 'removed' && !(await exists(f8.path)), JSON.stringify(rr8));
+
+      // 失敗の間に押し込んだ規則は、後の呼び出しに残らない
+      const after = await wts.inspect(await made('lean-fail-after'), { auto: true });
+      t.ok('注入を外した後は本物の git に戻っている', after.ok === true && after.degraded === undefined, JSON.stringify(after));
+    }
+
+    // ---- 追跡しているファイルの変更だけ（未コミット・ahead 0）: 取り込み済み（ahead 0 は merged 扱い）と読んでも、消さない・印も付けない
+    {
+      const tr = await made('lean-tracked');
+      await fs.writeFile(`${tr.path}/a.txt`, 'changed\n');
+      const trWant = oracle(tr);
+      const trInfo = await wts.inspect(tr, { auto: true });
+      t.ok('追跡しているファイルの変更だけ: 判定が昔と同じ（dirty 1・ahead 0・未取り込み扱い）', trWant.dirty === 1 && trWant.ahead === 0 && trWant.kind === 'unmerged' && trInfo.ok && trInfo.dirty === 1 && trInfo.ahead === 0 && wts.classify(trInfo) === 'unmerged', JSON.stringify({ trWant, trInfo }));
+      for (const phase of ['未ステージ', '未ステージ（2 回目）']) {
+        stat = wts.stats(); mark = spawns();
+        const rt = await wts.settle(tr.id, { auto: true });
+        const now = wts.stats();
+        t.ok(`追跡しているファイルの変更だけ（${phase}）: 毎回点検し直して残す（省略の印を付けない）`, rt.action === 'kept' && rt.kind === 'unmerged' && now.inspected - stat.inspected === 1 && now.retainedHit === stat.retainedHit && now.leanKept === stat.leanKept && spawns() - mark === 2 && await exists(tr.path), JSON.stringify({ rt, stat, now, spawns: spawns() - mark }));
+      }
+      sh(tr.path, 'add', 'a.txt');
+      stat = wts.stats();
+      const rs = await wts.settle(tr.id, { auto: true });
+      t.ok('追跡しているファイルの変更だけ（ステージ済み）: 同じく残して、印は付けない', rs.action === 'kept' && rs.kind === 'unmerged' && wts.stats().retainedHit === stat.retainedHit && await exists(tr.path), JSON.stringify(rs));
+      sh(tr.path, 'checkout', 'HEAD', '--', 'a.txt');
+      const rd2 = await wts.settle(tr.id, { auto: true });
+      t.ok('変更を捨てれば（変更なし）消える（対照）', rd2.action === 'removed' && rd2.kind === 'empty' && !(await exists(tr.path)), JSON.stringify(rd2));
+    }
+
+    // ---- 省略の印が付いた後に、ルート・作業場所の HEAD を切り替えても、取り込みを隠さない（印が外れて見つかる）
+    {
+      const hs = await made('lean-headswitch-root');
+      await commitIn(hs, 'hs-root.txt');
+      await wts.settle(hs.id, { auto: true });
+      mark = spawns(); stat = wts.stats();
+      const h2 = await wts.settle(hs.id, { auto: true });
+      t.ok('（前提）ルートの HEAD を切り替える前: 印が付いていて git を起こさない', h2.action === 'kept' && spawns() - mark === 0 && wts.stats().retainedHit - stat.retainedHit === 1, JSON.stringify({ h2, spawns: spawns() - mark }));
+      sh(repo, 'switch', '-q', 'side'); merge(hs, '--no-ff');   // ルートの HEAD を替え、その HEAD にだけ取り込む（元のブランチ main には入らない）
+      stat = wts.stats();
+      let h3;
+      try { h3 = await wts.settle(hs.id, { auto: true }); } finally { sh(repo, 'switch', '-q', 'main'); }
+      t.ok('ルートの HEAD を切り替えたら印は外れ、取り込みが見つかって消える', h3.action === 'removed' && h3.kind === 'merged' && wts.stats().retainedHit === stat.retainedHit && !(await exists(hs.path)), JSON.stringify({ h3, stat, now: wts.stats() }));
+
+      const hc = await made('lean-headswitch-child');
+      const hcTip = await commitIn(hc, 'hs-child.txt');
+      await wts.settle(hc.id, { auto: true });
+      mark = spawns(); stat = wts.stats();
+      const c2 = await wts.settle(hc.id, { auto: true });
+      t.ok('（前提）作業場所の HEAD を切り替える前: 印が付いていて git を起こさない', c2.action === 'kept' && spawns() - mark === 0 && wts.stats().retainedHit - stat.retainedHit === 1, JSON.stringify({ c2, spawns: spawns() - mark }));
+      sh(hc.path, 'switch', '-q', '--detach', 'main');   // 作業場所の HEAD を、取り込み先（main の先頭）へ切り替える
+      stat = wts.stats();
+      const c3 = await wts.settle(hc.id, { auto: true });
+      // 取り込み先の先頭へ切り替えた場所は「変更なし」（empty）。昔の点検（印なし）でも同じ判定。コミットを持つブランチは消さずに残る（branchLeft）
+      t.ok('作業場所の HEAD を切り替えたら印は外れ、点検し直されて（印で省かれず）場所だけ消える', c3.action === 'removed' && c3.kind === 'empty' && c3.branchLeft === true && wts.stats().retainedHit === stat.retainedHit && wts.stats().inspected - stat.inspected === 1 && !(await exists(hc.path)), JSON.stringify({ c3, stat, now: wts.stats() }));
+      t.ok('切り替える前のブランチの未取り込みのコミットは、ブランチに残る（失われない）', (await wtgit.branchTip(repo, hc.branch)) === hcTip, JSON.stringify({ hcTip, branch: hc.branch }));
+    }
+
+    // ---- worktree-sweeps.log: 上限（48 KB）を超えたら新しい半分だけ残す・以後も上限の中・常に 1 行 1 JSON
+    {
+      const cap = 48 * 1024;
+      const base = JSON.stringify({ at: 'seed-0000', pad: '' }).length + 1;
+      const seed = Array.from({ length: 491 }, (_, i) => `${JSON.stringify({ at: `seed-${String(i).padStart(4, '0')}`, pad: 'x'.repeat(100 - base) })}\n`).join('');
+      await fs.writeFile(logFile, seed);
+      t.ok('（前提）種の記録は上限の手前（1 行 100 バイト × 491 行）', Buffer.byteLength(seed) === 49_100 && Buffer.byteLength(seed) < cap);
+      await wts.sweep({ only: entry => entry.id === a.id });
+      const text = await fs.readFile(logFile, 'utf8');
+      const rows = text.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
+      const seeds = rows.filter(row => String(row?.at).startsWith('seed-'));
+      const firstSeed = seeds.length ? Number(String(seeds[0].at).slice(5)) : -1;
+      t.ok('上限を超えたら、新しい半分だけ残る（上限の中・全行が JSON・末尾は改行）', Buffer.byteLength(text) <= cap && rows.every(Boolean) && text.endsWith('\n') && seeds.length > 150 && seeds.length < 300, JSON.stringify({ size: Buffer.byteLength(text), rows: rows.length, seeds: seeds.length }));
+      t.ok('残るのは新しい側（古い行の先頭は消え、半分より後ろから続く）', firstSeed >= 200 && firstSeed <= 300 && seeds.at(-1)?.at === 'seed-0490', JSON.stringify({ firstSeed, last: seeds.at(-1)?.at }));
+      t.ok('今の 1 回分の集計の行は残っている（最後の行）', rows.at(-1)?.scope === 'touched' && typeof rows.at(-1)?.ms === 'number' && typeof rows.at(-1)?.git === 'number', JSON.stringify(rows.at(-1)));
+      let maxSize = 0, shrank = false, prev = Buffer.byteLength(text);
+      for (let i = 0; i < 600 && !shrank; i++) {   // 1 回分は約 160 バイト。半分（約 24 KB）から上限まで 150 回ほどで届く
+        await wts.sweep({ only: entry => entry.id === a.id });
+        const size = (await fs.stat(logFile)).size;
+        if (size < prev) shrank = true;
+        maxSize = Math.max(maxSize, size); prev = size;
+      }
+      const tail = (await fs.readFile(logFile, 'utf8'));
+      const tailRows = tail.split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return null; } });
+      t.ok('その後も上限を超えない・もう一度切り詰められる・全行が JSON', maxSize <= cap && shrank && tailRows.every(Boolean) && tail.endsWith('\n') && tailRows.every(row => row.scope === 'touched' || String(row.at).startsWith('seed-')), JSON.stringify({ maxSize, shrank, rows: tailRows.length, bad: tailRows.filter(row => !row).length }));
+    }
 
     // 後始末: 残した場所はテストの一時フォルダーごと消える（worktree の登録は一時リポジトリの中）
     for (const entry of [a, b, c, d, m]) { sh(entry.path, 'add', '-A'); if (sh(entry.path, 'status', '--porcelain').trim()) sh(entry.path, 'commit', '-q', '-m', 'tidy'); }

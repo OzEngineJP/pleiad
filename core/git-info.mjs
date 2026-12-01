@@ -162,7 +162,8 @@ function fieldsAfter(line, n) {
 
 /**
  * 今のブランチ・変更の数（コミットしていない分）。git 管理外・失敗は null。
- * 未追跡の走査が時間切れになったら、未追跡を数えないでもう一度だけ試す。
+ * 未追跡の走査が時間切れになったら、未追跡を数えないでもう一度だけ試す。そのときの結果には degraded: true を付ける
+ * （未追跡のファイル数が入っていない。「変更なし」と読んで消す根拠にしない。worktree の片付けは unknown = 残す に倒す）。
  * oid は今の HEAD の完全なコミット（まだコミットが無ければ null）。
  * direct: true は、cwd がすでに作業ツリーのルートと分かっているとき（worktree の台帳の場所）。ルートを調べる rev-parse を省き、cwd でそのまま status を呼ぶ
  * （git はルートを自分で探すので、数える対象は同じ。root・linked は null）
@@ -171,7 +172,8 @@ export async function readStatus(cwd, { direct = false } = {}) {
   const info = direct ? (cwd ? { root: cwd, linked: null } : null) : await repoInfo(cwd);
   if (!info) return null;
   let r = await readGit(info.root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']);
-  if (!r.ok) r = await readGit(info.root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
+  let degraded = false;
+  if (!r.ok) { degraded = true; r = await readGit(info.root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no']); }
   if (!r.ok) return null;
   const s = parseStatus(r.stdout);
   return {
@@ -179,6 +181,7 @@ export async function readStatus(cwd, { direct = false } = {}) {
     branch: s.branch, detached: s.detached, head: s.oid ? s.oid.slice(0, 7) : null, oid: s.oid,
     upstream: s.upstream, ahead: s.ahead, behind: s.behind,
     changed: s.changed, untracked: s.untracked, conflicts: s.conflicts, dirty: s.dirty,
+    ...(degraded ? { degraded: true } : {}),
   };
 }
 
