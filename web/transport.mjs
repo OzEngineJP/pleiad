@@ -63,7 +63,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   let session;
   let workspace;
 
-  // ログインの期限が切れた（401）とき、同じ画面を 1 回だけ読み直す。入口（旧画面）が Google のログインを黙って確かめて
+  // ログインの期限が切れた（401）とき、同じ画面を 1 回だけ読み直す。入口（web/plus-entrance.mjs）が Google のログインを黙って確かめて
   // （アカウントのログインが残っていれば）このページへ戻してくれるので、画面の中でログインを持ち直す必要は無い。
   // 戻ってもまた 401 のとき（ログアウト直後・アカウント側のログインも切れている）に読み直しを繰り返さないよう、直前の 1 分は見送る。
   function reloadForLogin() {
@@ -79,30 +79,30 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     }
   }
 
-  async function request(path, { body, csrf, signal } = {}) {
+  async function request(path, { body, csrf, signal, quiet } = {}) {
     const response = await send(path, {
       credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
       ...(csrf && { method: 'POST', headers: { 'X-CSRF-Token': csrf,
         ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body) }),
     });
-    if (response.status === 401) reloadForLogin();
+    if (response.status === 401 && !quiet) reloadForLogin(); // quiet: 入口（起動時）が 401 を受ける。読み直さない
     if (!response.ok) {
       const json = await response.json().catch(() => ({}));
       const error = json.error ?? json;
       const codes = { 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_FOUND' };
       throw Object.assign(new Error(error.message ?? 'Plus request failed'), {
         code: /^[A-Z_]+$/.test(error.code) ? error.code : codes[response.status] ?? error.code,
-        status: response.status, quota: error.quota,
+        status: response.status, reason: error.code, quota: error.quota,
       });
     }
     return response.json();
   }
 
-  function loadSession() {
+  function loadSession({ quiet } = {}) {
     session ??= (async () => {
       const release = releaseStartup.exec(startup)?.[1];
       if (!release) throw new Error('Invalid Plus startup URL');
-      const [manifest, account] = await Promise.all([request(startup), request('/session')]);
+      const [manifest, account] = await Promise.all([request(startup, { quiet }), request('/session', { quiet })]);
       if (manifest.release !== release || !account.csrf || manifest.api?.browser !== 1 || account.appApi?.browser !== 1) {
         throw new Error('Incompatible Plus startup contract');
       }

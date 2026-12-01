@@ -398,6 +398,7 @@ export { createUpdateSettings } from './data/update-settings.mjs';
 export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
 export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
 export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
+export { mountPlusEntrance } from './frame/PlusEntrance';
 
 export function registerDesktopSettings(sources: DesktopSettingsSources) {
   for (const entry of desktopSettingsEntries(sources, t)) {

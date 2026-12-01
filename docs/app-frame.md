@@ -43,6 +43,22 @@ export function mountSettingsEntry(id, root, ctx)
 - 契約が無い・合わない（`api.settings` / `appApi.settings` が 1 でない、上の 2 つが無い古い固定版、読み込みの失敗）ときは、今までどおり固定の「Pleiad Plus」のページを出し、組織・請求は別の画面へ移る。
 - 契約があるとき、`/settings/organization|billing`（`?tenant=<id>`）で起動すると、対応する項目を枠の中で開いて URL を `/` に置き換える。請求は ID（個人は `plus-billing`、組織は `plus-organization-billing`）をワークスペースの種類で選ぶ。
 
+### ログインの入口（Plus のブラウザー版）
+
+`<meta name="pleiad-plus-startup">` がある起動（`app.plusBrowser`）だけ、通常の画面を組む前に `web/plus-entrance.mjs`（画面は `web/ui/frame/PlusEntrance.tsx`、文言は `plusEntrance.*`）が走る。デスクトップとほかの起動は変わらない。`GET /session` と固定版の目録を `loadSession({ quiet: true })` で読み、ログイン済みならそのまま通常の画面を始める。401 のときの行き先は次の 3 つで、旧画面（Plus の `services/api/web/shell/app.mjs`）と同じ順。
+
+1. URL の `#` に `code` / `state` がある（ログインから戻った）→ `#` を消して `POST /session/exchange { code, state }`。応答の `X-Pleiad-Return`（同じオリジンの相対パス）があれば `location.replace`。無いときは、いま居る URL が入口の URL（`/`・`/settings/…`）ならその場で続け、そうでなければ（`/auth/browser/callback`）`/` へ置き換える。引き換えが 401 でも、黙ってのログインは繰り返さない（`#` が付いて来た印）。
+2. それ以外 → 黙ってのログイン `POST /session/login { passive: true, returnTo }` を 1 回だけ試し、返った `redirect` へ `location.replace`。アカウント側のログインが残っていれば画面を出さずに戻る。204（ログアウトの印）や失敗なら 3 へ。1 分のうちは 2 度目を試さない（sessionStorage `pleiad.plus.passive`。`#login=required` の `#` も同じく試さない印）。
+3. それ以外 → 「Pleiad Plus にログイン」とボタンの画面。ボタンは `POST /session/login { tenantId?, returnTo, switchAccount }` から返った `redirect` へ `location.assign`。
+
+失敗の表示は旧画面の文言のまま: 招待制（403 `not_plus` / `account_disabled`。ボタン無し）・組織の席が無い（メッセージ `seat_limit`）・そのほかの失敗・期限切れ（読み直し `pleiad.plus.relogin` の直後）。設定のリンク（`/settings/organization|billing?tenant=`）は `GET /session/navigation?path=` で権限を確かめ、`account_mismatch`（別アカウント。ボタンは `switchAccount: true`）・`sso_required`（組織の認証。ボタンは `tenantId` 付き）・それ以外の権限なしを、「アプリに戻る」付きで出す。招待のリンク（`/?tenant=<uuid>`。設定の URL と `page` 付きでは使わない）は、ログアウト中か、まだ入っていない組織なら、`tenantId` 付きのログインの画面を出す。
+
+`returnTo` は Plus の `appReturn` と同じ規則で、`/`（`tenant`・`workspace`・`page`・`view` だけ）か `/settings/organization|billing`（`tenant` 必須、`theme`・`return`・`navigation` だけ）。設定の URL・`workspace`・`page` を持つ入口はその URL、それ以外は `/`。`/legacy` は使わない。
+
+ログインの期限が切れた固定版（`web/transport.mjs` の 401 → 1 分に 1 回の読み直し）も、読み直しで同じ入口に戻り、黙って入り直す。読み直したあとも 401（passive が失敗した）なら、`pleiad.plus.passive` の印で繰り返さず、「期限切れ」の画面で止まる。
+
+**Plus 側の前提**（Plus の `rollout.json` の `retireLegacy` が true のとき）: ログインしていない人にも、固定版の入口の HTML（`<meta name="pleiad-plus-startup">` 付き）を `/`・`/settings/*`・`/auth/browser/callback`・`?tenant=` のリンクで返す。`/legacy` は 303 で `/`。`/session` の 401、`/session/login`、`/session/exchange` の形は変えない。`retireLegacy` が false の間は、Plus は今までどおり旧画面を配り、この入口は動かない。
+
 ## URL と履歴
 
 画面枠は `#pleiad/<area>/<path…>` を使い、区切りごとに URL エンコードする。既存のパスとクエリは保持する。対象の例は `#pleiad/pages/doc-123`、`#pleiad/chats/session-id`、`#pleiad/channels/channel/channel-id/thread-id`、`#pleiad/account/organization/members`。初回表示は現在の履歴項目を使う。操作による移動を追加し、ブラウザーの戻る・進むから対応する区画を復元する。

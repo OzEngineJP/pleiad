@@ -8,7 +8,8 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
+import { mountPlusEntrance, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
+import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
 import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings-contract.mjs';
 import { t, fmt, lang } from '../i18n.mjs';
@@ -74,6 +75,16 @@ export function wireFrame() {
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),
     recheck: app.connStatus.recheck, leave: app.connStatus.leave, act: app.connStatus.hostAction });
+}
+
+/**
+ * Plus のブラウザー版のログインの入口（web/plus-entrance.mjs）。ログイン済みなら session で終わる。
+ * ログインの画面を出した・ほかのページへ移るときは終わらない（通常の画面は始めない）。
+ */
+export function enterPlus() {
+  let show;
+  return createPlusEntrance({ plusBrowser: app.plusBrowser, location, history, fetch: globalThis.fetch.bind(globalThis),
+    present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter();
 }
 
 /**

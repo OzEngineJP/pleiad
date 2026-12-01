@@ -1,0 +1,58 @@
+// Plus のブラウザー版の入口（web/plus-entrance.mjs）が、ログインのあとに戻る先（returnTo）と、招待のリンクの組織を決める。
+// 規則は Plus の services/api/web/lib/app-navigation.mjs の appReturn・settingsTarget と同じ（Plus がこの形だけを受け付ける）。
+// 旧画面の /legacy は、Plus が固定版を全員に配ったあとは / へ 303 で戻るので、戻り先には使わない。
+const tenantIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const settingsPath = /^\/settings\/(organization|billing)\/?$/;
+const navigationId = /^[A-Za-z0-9_-]{43}$/;
+const locator = /^[\w./:-]{1,256}$/;
+
+/**
+ * Plus が受け付ける戻り先（`/` か `/settings/organization|billing`、決まった問い合わせだけ）なら、そのパスと問い合わせ。違えば null。
+ * @param {unknown} value
+ * @param {{ settings?: boolean }} [options]
+ * @returns {string | null}
+ */
+export function appReturn(value, { settings = true } = {}) {
+  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//') ||
+      /[\\\u0000-\u001f]/.test(value)) return null;
+  const url = new URL(value, 'https://app.invalid');
+  if (url.origin !== 'https://app.invalid' || url.hash ||
+      (url.pathname !== '/' && (!settings || !settingsPath.test(url.pathname)))) return null;
+  const query = url.searchParams;
+  const isSettings = settingsPath.test(url.pathname);
+  const permitted = isSettings ? ['tenant', 'theme', 'return', 'navigation'] : ['tenant', 'workspace', 'page', 'view'];
+  for (const [key, item] of query) {
+    if (!permitted.includes(key) || query.getAll(key).length !== 1) return null;
+    if (['tenant', 'workspace'].includes(key) && !tenantIdPattern.test(item)) return null;
+    if (key === 'theme' && !['light', 'dark'].includes(item)) return null;
+    if (key === 'navigation' && !navigationId.test(item)) return null;
+    if (['page', 'view'].includes(key) && !locator.test(item)) return null;
+    if (key === 'return' && !appReturn(item, { settings: false })) return null;
+  }
+  if (isSettings && !query.has('tenant')) return null;
+  return url.pathname + url.search;
+}
+
+/** 設定の URL（/settings/organization|billing?tenant=…）なら、その組織と項目。 */
+export function settingsTarget(url) {
+  const match = settingsPath.exec(url.pathname);
+  const tenantId = url.searchParams.get('tenant');
+  if (!match || !tenantIdPattern.test(tenantId ?? '')) return null;
+  return { section: match[1], tenantId: tenantId.toLowerCase() };
+}
+
+/**
+ * 入口に着いた URL から、ログインのあとの戻り先と、招待のリンクの組織を決める。
+ * 戻り先は、設定・ワークスペース・ページの指定があるときだけその URL、無ければ / 。
+ * 招待のリンク（?tenant=<組織>）は、設定の URL とページの指定があるときは使わない。
+ * @param {{ pathname: string, search: string }} location
+ */
+export function entryContext(location) {
+  const query = new URLSearchParams(location.search);
+  const settingsRoute = settingsPath.test(location.pathname);
+  const entryPath = location.pathname + location.search;
+  const returnTo = settingsRoute || query.has('workspace') || query.has('page') ? appReturn(entryPath) ?? '/' : '/';
+  const tenant = settingsRoute || query.has('page') ? null : query.get('tenant');
+  const joinTenant = tenant && tenantIdPattern.test(tenant) ? tenant.toLowerCase() : null;
+  return { settingsRoute, entryPath, returnTo, joinTenant, settingsTenant: settingsTarget(new URL(entryPath, 'https://app.invalid'))?.tenantId ?? null };
+}

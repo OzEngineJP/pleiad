@@ -5804,5 +5804,21 @@
       "linkDatabase": "Database to link",
       "noDatabases": "No databases"
     }
+  },
+  "plusEntrance": {
+    "label": "Sign in",
+    "loading": "Loading…",
+    "login": "Sign in to Pleiad Plus",
+    "loginButton": "Sign in",
+    "loginFailed": "Could not start signing in.",
+    "expired": "Your session has expired. Please sign in again.",
+    "join": "Sign in with your organization's single sign-on",
+    "inviteOnly": "Pleiad Plus is invite-only",
+    "seatLimit": "Your organization has no seats left. Contact your organization's administrator.",
+    "failed": "Could not finish signing in. Please try again.",
+    "mismatch": "Sign in with the account you use in the desktop app.",
+    "sso": "Sign in with your organization's authentication.",
+    "denied": "You can't open this setting. Check your account and workspace permissions.",
+    "back": "Back to the app"
   }
 }
