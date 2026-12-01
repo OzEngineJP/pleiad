@@ -200,6 +200,40 @@ export default async function (t) {
   assert.equal(appReturn(`/settings/organization?tenant=${tenant}&navigation=${'n'.repeat(43)}`).includes('navigation='), true);
   t.ok('returnTo は / と /settings/organization|billing（決まった問い合わせだけ）。/legacy・別オリジン・不正な値は / に落とす', true);
 
+  // アカウント・運営者の入口（account.pleiad.dev の /account・/admin の転送先）: 組織の指定も権限の問い合わせも要らず、theme だけ受ける
+  assert.equal(entryContext(place('/settings/account')).returnTo, '/settings/account');
+  assert.equal(entryContext(place('/settings/account?theme=dark')).returnTo, '/settings/account?theme=dark');
+  assert.equal(entryContext(place('/settings/operator/accounts')).returnTo, '/settings/operator/accounts');
+  assert.equal(entryContext(place('/settings/operator/tenant-billing?theme=light')).returnTo, '/settings/operator/tenant-billing?theme=light');
+  assert.equal(entryContext(place('/settings/account')).settingsRoute, false);
+  assert.equal(entryContext(place('/settings/account')).entryRoute, true);
+  assert.equal(entryContext(place('/settings/operator/audit')).entryRoute, true);
+  assert.equal(entryContext(place(`/settings/account?tenant=${tenant}`)).returnTo, '/');
+  assert.equal(entryContext(place(`/settings/account?tenant=${tenant}`)).joinTenant, null);
+  assert.equal(entryContext(place('/settings/operator/secrets')).returnTo, '/');
+  assert.equal(entryContext(place('/settings/operator')).entryRoute, false);
+  assert.equal(entryContext(place('/')).entryRoute, false);
+  assert.equal(appReturn('/settings/account?theme=dark&x=1'), null);
+  assert.equal(appReturn('/settings/operator/audit', { settings: false }), null);
+  assert.equal(appReturn('/settings/account/'), '/settings/account/');
+  t.ok('/settings/account・/settings/operator/<節> は returnTo にできる（theme だけ。組織の招待のリンクには使わない）。知らない節・別の問い合わせは / に落とす', true);
+  const entryUrl = '/settings/account?theme=dark';
+  const entered = await run({ url: entryUrl });
+  assert.equal(entered.result.session, signedIn);
+  assert.deepEqual(entered.calls, []);
+  const operatorEntered = await run({ url: '/settings/operator/audit' });
+  assert.equal(operatorEntered.result.session, signedIn);
+  assert.deepEqual(operatorEntered.calls, []);
+  t.ok('ログイン済みのアカウント・運営者の入口では、権限の問い合わせ（/session/navigation）を呼ばず、そのまま通常の画面を始める', true);
+  const entryLost = await run({ url: entryUrl, outcome: fail(401) });
+  assert.deepEqual(logins(entryLost), [{ passive: true, returnTo: entryUrl }]);
+  assert.deepEqual(entryLost.calls.filter(call => call.path === '/session/navigation'), []);
+  const operatorLost = await run({ url: '/settings/operator/accounts', outcome: fail(401), memory: new Map([[passiveKey, '999999']]) });
+  assert.equal(operatorLost.last.kind, 'login');
+  await operatorLost.last.login();
+  assert.deepEqual(logins(operatorLost), [{ passive: false, returnTo: '/settings/operator/accounts' }]);
+  t.ok('ログアウト中にアカウント・運営者の URL へ来たら、その URL を returnTo にして黙ってログインする（手動のログインでも同じ）', true);
+
   // transport: 入口は 401 を quiet で受ける（読み直さない）。通常の読み込みは今までどおり 1 回だけ読み直す。契約は変わらない
   const release = 'a'.repeat(64);
   const startup = `/_app/releases/${release}/startup.json`;

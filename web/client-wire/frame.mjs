@@ -90,7 +90,8 @@ export function enterPlus() {
 /**
  * Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）を読み、返った項目を設定の左の列に登録する。
  * 契約が無い・合わない・読めないときは何もしない（設定は今までどおり、組織・請求は別の画面へ移る）。
- * 枠の開始（app.frame.start）の前に呼ぶ。起動の URL が /settings/organization|billing のとき、その項目を最初の画面にして URL を / に置き換える。
+ * 枠の開始（app.frame.start）の前に呼ぶ。起動の URL が /settings/organization|billing・/settings/account・/settings/operator/<節> のとき、
+ * その項目を最初の画面にして URL を / に置き換える。
  * @param {{ manifest: any, account: any, tenant?: any }} session  app.plusBrowser.loadSession() の結果
  */
 export async function wirePlusSettingsContract(session) {

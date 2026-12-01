@@ -199,6 +199,26 @@ export default async function (t) {
   assert.equal(startupSettingsEntry(ids, { pathname: '/settings/organization' }, []).id, 'plus-organization');
   t.ok('該当しない URL・項目が無い・請求の種類が分からない場合は null（URL もそのまま）', true);
 
+  // アカウント・運営者の入口（account.pleiad.dev の /account・/admin の転送先）。組織の指定は要らない
+  const operatorIds = [...ids, 'operator-accounts', 'operator-invites', 'operator-usage', 'operator-tenant-billing', 'operator-deletions', 'operator-audit', 'operator-admins'];
+  assert.deepEqual(at('/settings/account', '', '', [], operatorIds), { id: 'plus-account', replace: '/' });
+  assert.deepEqual(at('/settings/account/', '?theme=dark', '#pleiad/pages/p1', tenants), { id: 'plus-account', replace: '/#pleiad/pages/p1' });
+  for (const section of ['accounts', 'invites', 'usage', 'tenant-billing', 'deletions', 'audit', 'admins']) {
+    assert.deepEqual(at(`/settings/operator/${section}`, '?theme=light', '', [], operatorIds), { id: `operator-${section}`, replace: '/' }, section);
+  }
+  t.ok('/settings/account は plus-account、/settings/operator/<節> は operator-<節> を開く（組織は要らない。theme だけ受ける）', true);
+  for (const [label, result] of [
+    ['運営者の項目が無い（運営者でない人・古い固定版）', at('/settings/operator/accounts', '', '', tenants, ids)],
+    ['アカウントの項目が無い', at('/settings/account', '', '', tenants, ['plus-billing'])],
+    ['知らない節', at('/settings/operator/secrets', '', '', tenants, operatorIds)],
+    ['節が無い', at('/settings/operator', '', '', tenants, operatorIds)],
+    ['奥のパス', at('/settings/account/delete', '', '', tenants, operatorIds)],
+    ['別の前置き', at('/app/settings/account', '', '', tenants, operatorIds)],
+    ['theme 以外の問い合わせ', at('/settings/account', '?tenant=tenant-org', '', tenants, operatorIds)],
+    ['theme と別の問い合わせ', at('/settings/operator/audit', '?theme=dark&return=%2F', '', tenants, operatorIds)],
+  ]) assert.equal(result, null, label);
+  t.ok('項目が無い・知らない節・奥のパス・theme 以外の問い合わせは null（URL もそのまま。運営者でない人はいつもの最初の画面）', true);
+
   // ctx.openExternal の URL の検査
   assert.equal(externalUrl('https://billing.example.com/portal?x=1', origin), 'https://billing.example.com/portal?x=1');
   assert.equal(externalUrl('http://localhost:8080/a', origin), 'http://localhost:8080/a');

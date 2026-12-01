@@ -43,6 +43,7 @@ export function mountSettingsEntry(id, root, ctx)
 - `profileChanged({ displayName })` は、利用者が自分の表示名を変えて保存できた（`PATCH /session/profile` が成功した）あとに本文が呼ぶ。古い Pleiad には無いので、本文は `ctx.profileChanged?.(…)` で呼ぶ。`displayName` は文字列を trim して 1〜40 文字（サロゲートペアは 1 文字）のものだけ受け取り、それ以外は捨てる（`web/plus-profile.mjs`）。受け取ると `GET /session` を読み直さずに、枠の `plus.displayName` を変え、アイコン列のアカウントの丸（頭文字）と名前（`aria-label`・`title`）がすぐ新しい名前になる。名前が無い（古い Plus の応答に `displayName` が無い・捨てた）ときは今までどおりメール。メニューの見出しはメールのまま。`ctx.session`（`session.account`）の `displayName` も書き換えるので、ページのコメントの自分の作者名（`web/ui/data/plus-workspace.mjs` の `identity`）とワークスペース切り替えの個人の頭文字は、次に読むときから新しい名前になる。ほかの人の行（Plus の `authorName`）と保存済みの行は書き換えない。
 - 契約が無い・合わない（`api.settings` / `appApi.settings` が 1 でない、上の 2 つが無い古い固定版、読み込みの失敗）ときは、今までどおり固定の「Pleiad Plus」のページを出し、組織・請求は別の画面へ移る。
 - 契約があるとき、`/settings/organization|billing`（`?tenant=<id>`）で起動すると、対応する項目を枠の中で開いて URL を `/` に置き換える。請求は ID（個人は `plus-billing`、組織は `plus-organization-billing`）をワークスペースの種類で選ぶ。
+- `/settings/account` は `plus-account`、`/settings/operator/<節>`（`accounts`・`invites`・`usage`・`tenant-billing`・`deletions`・`audit`・`admins`）は `operator-<節>` を開いて URL を `/` に置き換える（`account.pleiad.dev` の `/account`・`/admin` の古い URL の転送先）。組織の指定は要らず、問い合わせは `theme` だけ。それ以外の問い合わせが付く・項目が登録されていない（運営者でない人・古い固定版）ときは開かず、いつもの最初の画面になる。
 
 ### ログインの入口（Plus のブラウザー版）
 
@@ -54,7 +55,7 @@ export function mountSettingsEntry(id, root, ctx)
 
 失敗の表示は旧画面の文言のまま: 招待制（403 `not_plus` / `account_disabled`。ボタン無し）・組織の席が無い（メッセージ `seat_limit`）・そのほかの失敗・期限切れ（読み直し `pleiad.plus.relogin` の直後）。設定のリンク（`/settings/organization|billing?tenant=`）は `GET /session/navigation?path=` で権限を確かめ、`account_mismatch`（別アカウント。ボタンは `switchAccount: true`）・`sso_required`（組織の認証。ボタンは `tenantId` 付き）・それ以外の権限なしを、「アプリに戻る」付きで出す。招待のリンク（`/?tenant=<uuid>`。設定の URL と `page` 付きでは使わない）は、ログアウト中か、まだ入っていない組織なら、`tenantId` 付きのログインの画面を出す。
 
-`returnTo` は Plus の `appReturn` と同じ規則で、`/`（`tenant`・`workspace`・`page`・`view` だけ）か `/settings/organization|billing`（`tenant` 必須、`theme`・`return`・`navigation` だけ）。設定の URL・`workspace`・`page` を持つ入口はその URL、それ以外は `/`。`/legacy` は使わない。
+`returnTo` は Plus の `appReturn` と同じ規則で、`/`（`tenant`・`workspace`・`page`・`view` だけ）か `/settings/organization|billing`（`tenant` 必須、`theme`・`return`・`navigation` だけ）か `/settings/account`・`/settings/operator/<節>`（`theme` だけ）。設定の URL・`workspace`・`page` を持つ入口はその URL、それ以外は `/`。`/legacy` は使わない。アカウント・運営者の URL は、組織・請求と違って権限を Plus に問い合わせる相手がいないので `GET /session/navigation` を呼ばず、招待のリンク（`?tenant=`）にも使わない。
 
 ログインの期限が切れた固定版（`web/transport.mjs` の 401 → 1 分に 1 回の読み直し）も、読み直しで同じ入口に戻り、黙って入り直す。読み直したあとも 401（passive が失敗した）なら、`pleiad.plus.passive` の印で繰り返さず、「期限切れ」の画面で止まる。
 

@@ -6,6 +6,8 @@
 // ここは「読み込み・検査・対応づけ」だけを持つ（枠への登録は web/ui/entry.tsx の registerPlusSettingsContract）。
 // 契約が無い・合わない・読めないときは null を返し、画面は今までどおり（旧画面へ移る設定）に動く。
 
+import { entryRoutePath } from './plus-entrance-return.mjs';
+
 const RELEASE = /^[a-f0-9]{64}$/;
 const BODY = /^[\w./-]+\.mjs$/;
 export const SETTINGS_ENTRY_ID = /^(plus|operator)-[a-z0-9-]+$/;
@@ -122,12 +124,22 @@ export function plusSectionEntryId(ids, section, kind) {
  * 起動の URL が /settings/organization・/settings/billing（?tenant=<id>&return=…&theme=…）のとき、枠の中で開く契約の項目の ID と、
  * 開いたあとに置き換える URL（/ とそのときの hash）。該当しなければ null（URL もそのまま）。
  * 請求は、tenant の種類（個人・組織）で項目が分かれる。tenant が分からなければ見つけられないので null。
+ * /settings/account は plus-account、/settings/operator/<節> は operator-<節>（アカウントの設定・運営者の画面。account.pleiad.dev/account・/admin の
+ * 転送先）。組織の指定は要らない。項目が登録されていない（運営者でない人・古い固定版）ときは null で、いつもの最初の画面になる。
  * @param {readonly string[]} ids 契約の項目の ID
  * @param {{ pathname: string, search?: string, hash?: string }} location
  * @param {ReadonlyArray<{ id: string, kind?: string }>} tenants
  * @returns {{ id: string, replace: string } | null}
  */
 export function startupSettingsEntry(ids, location, tenants) {
+  if (entryRoutePath.test(location.pathname)) {
+    // 問い合わせは theme だけを受ける（Plus の入口と同じ）。それ以外が付いていれば、Plus はこの URL を出さないので、ここでも開かない
+    const query = new URLSearchParams(location.search ?? '');
+    if ([...query.keys()].some(key => key !== 'theme')) return null;
+    const section = entryRoutePath.exec(location.pathname)?.[1];
+    const id = section ? 'operator-' + section : 'plus-account';
+    return ids.includes(id) ? { id, replace: '/' + (location.hash ?? '') } : null;
+  }
   const section = /^\/settings\/(organization|billing)\/?$/.exec(location.pathname)?.[1];
   if (!section) return null;
   const requested = new URLSearchParams(location.search ?? '').get('tenant')?.toLowerCase();

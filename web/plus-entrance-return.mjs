@@ -3,11 +3,18 @@
 // 旧画面の /legacy は、Plus が固定版を全員に配ったあとは / へ 303 で戻るので、戻り先には使わない。
 const tenantIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export const settingsPath = /^\/settings\/(organization|billing)\/?$/;
+/**
+ * Plus の固定版だけが返す、設定の中の入口（アカウントと運営者の画面。account.pleiad.dev/account・/admin の転送先）。
+ * 組織・請求と違って組織の指定が要らず、問い合わせは theme だけ。Plus の app-navigation.mjs の entryPath と同じ形。
+ * 運営者の節の名前は、契約の項目の ID（operator-<節>）の後ろと同じ。
+ */
+export const entryRoutePath = /^\/settings\/(?:account|operator\/(accounts|invites|usage|tenant-billing|deletions|audit|admins))\/?$/;
 const navigationId = /^[A-Za-z0-9_-]{43}$/;
 const locator = /^[\w./:-]{1,256}$/;
 
 /**
- * Plus が受け付ける戻り先（`/` か `/settings/organization|billing`、決まった問い合わせだけ）なら、そのパスと問い合わせ。違えば null。
+ * Plus が受け付ける戻り先（`/`・`/settings/organization|billing`・`/settings/account`・`/settings/operator/<節>`、決まった問い合わせだけ）なら、
+ * そのパスと問い合わせ。違えば null。
  * @param {unknown} value
  * @param {{ settings?: boolean }} [options]
  * @returns {string | null}
@@ -17,10 +24,11 @@ export function appReturn(value, { settings = true } = {}) {
       /[\\\u0000-\u001f]/.test(value)) return null;
   const url = new URL(value, 'https://app.invalid');
   if (url.origin !== 'https://app.invalid' || url.hash ||
-      (url.pathname !== '/' && (!settings || !settingsPath.test(url.pathname)))) return null;
+      (url.pathname !== '/' && (!settings || !(settingsPath.test(url.pathname) || entryRoutePath.test(url.pathname))))) return null;
   const query = url.searchParams;
+  const isEntry = entryRoutePath.test(url.pathname);
   const isSettings = settingsPath.test(url.pathname);
-  const permitted = isSettings ? ['tenant', 'theme', 'return', 'navigation'] : ['tenant', 'workspace', 'page', 'view'];
+  const permitted = isEntry ? ['theme'] : isSettings ? ['tenant', 'theme', 'return', 'navigation'] : ['tenant', 'workspace', 'page', 'view'];
   for (const [key, item] of query) {
     if (!permitted.includes(key) || query.getAll(key).length !== 1) return null;
     if (['tenant', 'workspace'].includes(key) && !tenantIdPattern.test(item)) return null;
@@ -43,16 +51,19 @@ export function settingsTarget(url) {
 
 /**
  * 入口に着いた URL から、ログインのあとの戻り先と、招待のリンクの組織を決める。
- * 戻り先は、設定・ワークスペース・ページの指定があるときだけその URL、無ければ / 。
- * 招待のリンク（?tenant=<組織>）は、設定の URL とページの指定があるときは使わない。
+ * 戻り先は、設定・設定の入口（アカウント・運営者）・ワークスペース・ページの指定があるときだけその URL、無ければ / 。
+ * 招待のリンク（?tenant=<組織>）は、設定の URL・設定の入口とページの指定があるときは使わない。
+ * 設定の入口（entryRoute）は、組織・請求のように権限を Plus に問い合わせる相手がいない（settingsRoute は false）。
+ * 運営者でない人は、枠が項目を持たないので開かれず、いつもの最初の画面になる。
  * @param {{ pathname: string, search: string }} location
  */
 export function entryContext(location) {
   const query = new URLSearchParams(location.search);
   const settingsRoute = settingsPath.test(location.pathname);
+  const entryRoute = entryRoutePath.test(location.pathname);
   const entryPath = location.pathname + location.search;
-  const returnTo = settingsRoute || query.has('workspace') || query.has('page') ? appReturn(entryPath) ?? '/' : '/';
-  const tenant = settingsRoute || query.has('page') ? null : query.get('tenant');
+  const returnTo = settingsRoute || entryRoute || query.has('workspace') || query.has('page') ? appReturn(entryPath) ?? '/' : '/';
+  const tenant = settingsRoute || entryRoute || query.has('page') ? null : query.get('tenant');
   const joinTenant = tenant && tenantIdPattern.test(tenant) ? tenant.toLowerCase() : null;
-  return { settingsRoute, entryPath, returnTo, joinTenant, settingsTenant: settingsTarget(new URL(entryPath, 'https://app.invalid'))?.tenantId ?? null };
+  return { settingsRoute, entryRoute, entryPath, returnTo, joinTenant, settingsTenant: settingsTarget(new URL(entryPath, 'https://app.invalid'))?.tenantId ?? null };
 }
