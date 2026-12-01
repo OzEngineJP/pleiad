@@ -9,7 +9,15 @@ export const propertyNames = {
   created_by: t('workspacePages.properties.createdBy'), updated_by: t('workspacePages.properties.updatedBy'),
 } as const;
 export type PropertyKind = keyof typeof propertyNames;
-export type Option = { id: string; label: string };
+/** Notion's ten option colours; an option without one shows 'default' (the local store keeps no colour for it) */
+export const optionColors = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'] as const;
+export type OptionColor = typeof optionColors[number];
+export type Option = { id: string; label: string; color?: OptionColor };
+// i18n-dynamic: ui:workspacePages.properties.colors.
+export const colorNames: Record<OptionColor, string> = Object.fromEntries(optionColors.map(color =>
+  [color, t(`workspacePages.properties.colors.${color}`)])) as Record<OptionColor, string>;
+/** A new option takes a colour at random, as in Notion (never 'default', so new options stand apart) */
+export const randomColor = (): OptionColor => optionColors[1 + Math.floor(Math.random() * (optionColors.length - 1))];
 export type DateValue = { date: string } | { instant: string; timeZone: string };
 export type Value = string | number | boolean | string[] | DateValue | null;
 export type Cell = { value: Value; error?: { code: string; message: string } };
@@ -122,20 +130,35 @@ export const rollupReads = (operation: RollupOperation, property: Property) => {
   const needs = rollupNeeds[operation];
   return needs === 'any' || (needs !== null && valueType(property) === needs);
 };
-const filled = (value: Value) => value !== null && value !== '' && !(Array.isArray(value) && !value.length);
+export const filled = (value: Value) => value !== null && value !== '' && !(Array.isArray(value) && !value.length);
 /**
  * How many values a column change throws away, so the screen can ask first. A column that becomes calculated loses every
  * value it holds, and a relation pointed at another database loses its links. Other kind changes convert the values
  * (the host refuses the change when one cannot be converted), and a calculated column holds no values of its own.
+ * A select that keeps its kind but drops options loses those options from the cells that held them (as in Notion).
  */
 export function lostValues(rows: ViewRow[], before: Property, after: Property) {
   if (isComputed(before)) return 0;
   const values = rows.map(row => row.values[before.id]?.value ?? null).filter(filled);
   if (isComputed(after)) return values.length;
+  if ((before.kind === 'select' || before.kind === 'multi_select') && after.kind === before.kind) {
+    return optionUses(rows, before, removedOptions(before.options, after.options));
+  }
   if (before.kind === 'relation' && after.kind === 'relation' && before.databaseId !== after.databaseId) {
     return values.reduce<number>((sum, value) => sum + (Array.isArray(value) ? value.length : 1), 0);
   }
   return 0;
+}
+/** The ids of the options a select had before and no longer has */
+export const removedOptions = (before: Option[], after: Option[]) =>
+  before.filter(option => !after.some(item => item.id === option.id)).map(option => option.id);
+/** How many cells of a select column hold one of these options (each such cell loses it) */
+export function optionUses(rows: ViewRow[], property: Property, ids: string[]) {
+  if (!ids.length) return 0;
+  return rows.filter(row => {
+    const value = row.values[property.id]?.value ?? null;
+    return Array.isArray(value) ? value.some(id => ids.includes(id)) : typeof value === 'string' && ids.includes(value);
+  }).length;
 }
 /** The distinct texts a column holds (at most 100), to offer as the options of the select it becomes */
 export function labelsOf(rows: ViewRow[], property: Property) {
@@ -231,6 +254,8 @@ export function errorMessage(error: unknown) {
     // A kind change the host refuses (both Plus and the local store name the reason in the message)
     if (/\bproperty_conversion\b/.test(error.message)) return t('workspacePages.properties.conversionRefused');
     if (/\bproperty_used_in_(formula|view)\b/.test(error.message)) return t('workspacePages.properties.kindInUse');
+    // A name another column has (Plus says property_name, the local store refuses the duplicate)
+    if (/\bproperty_name\b|^Duplicate property ID or name$/.test(error.message)) return t('workspacePages.properties.nameTaken');
     if (error.code === 'CONFLICT') return t('workspacePages.database.conflict');
     if (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN' || error.code === 'UNAUTHORIZED') {
       return t('workspacePages.database.unavailable');

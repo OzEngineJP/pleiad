@@ -2,14 +2,16 @@ import { t } from '../../../i18n.mjs';
 import { useEffect, useId, useRef, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
 import { uploadAttachment } from '../editor/Attachments';
-import { changeAllowed, kindAllowed, useCapabilities } from './capabilities';
+import { isComposingKey } from '../../../keyboard.mjs';
+import { changeAllowed, kindAllowed, optionsAllowed, renameAllowed, useCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import {
-  databaseTitle, displayValue, errorMessage, formulaSource, isComputed, labelsOf, lostValues, propertyNames, rollupNames, rollupNeeds,
-  rollupReads, rowTitle, valueType,
-  type Cell, type Database, type DatabaseName, type DateValue, type Formula, type Option, type Page,
+  databaseTitle, displayValue, errorMessage, filled, formulaSource, isComputed, labelsOf, lostValues, optionUses, propertyNames,
+  removedOptions, rollupNames, rollupNeeds, rollupReads, rowTitle, valueType,
+  type Cell, type Database, type DatabaseName, type DateValue, type Formula, type Option, type OptionColor, type Page,
   type Property, type PropertyKind, type RollupOperation, type Value, type ViewData,
 } from './model';
+import { newOption, OptionDot, optionEdits, OptionRow } from './Options';
 import { useDatabaseQuery, type DatabaseClient } from './queries';
 
 const icons: Partial<Record<PropertyKind, string>> = {
@@ -24,13 +26,16 @@ const statusLabels = new Map([
   [t('workspacePages.properties.done'), { icon: '✓', state: 'done' }],
 ]);
 
-export function SelectLabel({ label }: { label: string }) {
+/** A select value: its status mark (未着手・進行中・完了) or, when the option is known, its colour dot */
+export function SelectLabel({ label, color }: { label: string; color?: OptionColor }) {
   const status = statusLabels.get(label);
   return <span className="workspace-db-pill">
-    {status && <span className="workspace-db-status-icon" data-status={status.state} aria-hidden="true">{status.icon}</span>}
+    {status ? <span className="workspace-db-status-icon" data-status={status.state} aria-hidden="true">{status.icon}</span>
+      : color && <OptionDot color={color} />}
     {label}
   </span>;
 }
+const OptionLabel = ({ option }: { option: Option }) => <SelectLabel label={option.label} color={option.color ?? 'default'} />;
 
 export function CellValue({ property, cell, titles, compact, link = false }: {
   property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean; link?: boolean;
@@ -43,10 +48,13 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   if (!text) return <span className="workspace-db-muted"><span aria-hidden="true">—</span>
     <span className="workspace-db-visually-hidden">{t('workspacePages.properties.empty')}</span>
   </span>;
-  if (property.kind === 'select') return <SelectLabel label={text} />;
+  if (property.kind === 'select') {
+    const option = property.options.find(item => item.id === value);
+    return option ? <OptionLabel option={option} /> : <SelectLabel label={text} />;
+  }
   if (property.kind === 'multi_select') return <span className="workspace-db-pills">
     {property.options.filter(option => Array.isArray(value) && value.includes(option.id))
-      .map(option => <span key={option.id} className="workspace-db-pill">{option.label}</span>)}
+      .map(option => <OptionLabel key={option.id} option={option} />)}
   </span>;
   if (property.kind === 'relation') return <span className="workspace-db-relation"><Icon name="relation" />{text}</span>;
   if (property.kind === 'url' && link && /^https?:\/\/[^\s]+$/i.test(text)) {
@@ -61,26 +69,81 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   return <span title={text}>{text}</span>;
 }
 
-function ChoiceList({ options, value, multiple, onChange, label }: {
+/**
+ * What a cell may do to its column's options (Notion's select menu): typing a new name creates an option, and each
+ * option's "…" renames, recolours, moves or deletes it. `onOptions` saves the column at once; `onRemove` asks first.
+ */
+type ChoiceEdit = { onOptions: (options: Option[]) => Promise<unknown>; onRemove: (option: Option) => void };
+
+function ChoiceList({ options, value, multiple, onChange, label, edit, colored = false }: {
   options: Option[]; value: string[]; multiple: boolean; onChange: (value: string[]) => void; label: string;
+  edit?: ChoiceEdit; colored?: boolean;
 }) {
   const group = useId();
   const [search, setSearch] = useState('');
-  const visible = options.filter(option => option.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  // Options this list created, by id: a host that gives its own id is matched back by name once the column reloads
+  const created = useRef(new Map<string, string>());
+  const text = search.trim();
+  const visible = options.filter(option => option.label.toLocaleLowerCase().includes(text.toLocaleLowerCase()));
+  const exact = options.find(option => option.label === text);
+  useEffect(() => {
+    const swap = new Map<string, string>();
+    for (const id of value) {
+      const name = created.current.get(id);
+      const match = name !== undefined && !options.some(option => option.id === id) && options.find(option => option.label === name);
+      if (match) swap.set(id, match.id);
+    }
+    if (swap.size) onChange(value.map(id => swap.get(id) ?? id));
+  }, [options, value, onChange]);
+  const pick = (id: string) => onChange(multiple ? value.includes(id) ? value : [...value, id] : [id]);
+  async function save(next: Option[]) {
+    if (!edit) return false;
+    setError('');
+    setSaving(true);
+    try { await edit.onOptions(next); return true; }
+    catch (failure) { setError(errorMessage(failure)); return false; }
+    finally { setSaving(false); }
+  }
+  async function create() {
+    if (!text || exact) return;
+    const option = newOption(text);
+    created.current.set(option.id, option.label);
+    if (await save([...options, option])) { pick(option.id); setSearch(''); }
+  }
+  const edits = edit && optionEdits(options, next => void save(next), setError, edit.onRemove);
+  const searchable = edit || options.length > 6;
   return <div className="workspace-db-choice-list">
-    {options.length > 6 && <DatabaseInput type="search" aria-label={t('workspacePages.properties.searchNamed', { name: label })} value={search}
-      onChange={event => setSearch(event.currentTarget.value)} placeholder={t('workspacePages.actions.search')} />}
+    {searchable && <DatabaseInput type="search" value={search} disabled={saving}
+      aria-label={edit ? t('workspacePages.properties.searchOrCreateNamed', { name: label }) : t('workspacePages.properties.searchNamed', { name: label })}
+      placeholder={edit ? t('workspacePages.properties.searchOrCreate') : t('workspacePages.actions.search')}
+      onChange={event => setSearch(event.currentTarget.value)} onKeyDown={event => {
+        // Enter chooses the option of that name, or creates it; an empty search leaves Enter to the form
+        if (event.key !== 'Enter' || !text || isComposingKey(event.nativeEvent)) return;
+        event.preventDefault();
+        if (exact) { pick(exact.id); setSearch(''); }
+        else if (edit) void create();
+      }} />}
     <div className="workspace-db-options" role="group" aria-label={label}>
       {!multiple && <label><DatabaseInput type="radio" name={group} checked={!value.length} onChange={() => onChange([])} />{t('workspacePages.properties.noSelection')}</label>}
-      {visible.map(option => <label key={option.id} title={option.label}>
-        <DatabaseInput type={multiple ? 'checkbox' : 'radio'} name={group} checked={value.includes(option.id)}
-          onChange={event => onChange(multiple
-            ? event.currentTarget.checked ? [...value, option.id] : value.filter(id => id !== option.id)
-            : [option.id])} />
-        {multiple ? option.label : <SelectLabel label={option.label} />}
-      </label>)}
-      {!visible.length && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
+      {visible.map(option => <OptionRow key={option.id} option={option} first={options.indexOf(option) === 0}
+        last={options.indexOf(option) === options.length - 1} edits={edits?.(option, options.indexOf(option))}>
+        <label title={option.label}>
+          <DatabaseInput type={multiple ? 'checkbox' : 'radio'} name={group} checked={value.includes(option.id)}
+            onChange={event => onChange(multiple
+              ? event.currentTarget.checked ? [...value, option.id] : value.filter(id => id !== option.id)
+              : [option.id])} />
+          {colored ? <OptionLabel option={option} /> : multiple ? option.label : <SelectLabel label={option.label} />}
+        </label>
+      </OptionRow>)}
+      {edit && text && !exact && <Action icon="plus" className="workspace-db-create" disabled={saving} onClick={() => void create()}
+        label={t('workspacePages.properties.createOption', { name: text })}>{t('workspacePages.properties.createOption', { name: text })}</Action>}
+      {!visible.length && !(edit && text) && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
     </div>
+    {multiple && value.length > 0 && <DatabaseButton className="workspace-db-clear" onClick={() => onChange([])}>{t('workspacePages.properties.clearAll')}</DatabaseButton>}
+    {saving && <p role="status">{t('workspacePages.actions.processing')}</p>}
+    {error && <p role="alert">{error}</p>}
   </div>;
 }
 
@@ -92,13 +155,13 @@ function DateInput({ value, onChange, autoFocus }: { value: DateValue | null; on
   return <>
     {withTime ? <>
       <label>{t('workspacePages.properties.isoDateTime')}
-        <DatabaseInput autoFocus={autoFocus} required placeholder="2026-12-02T09:00:00+09:00" value={instant}
-          onChange={event => onChange({ instant: event.currentTarget.value, timeZone: zone })} />
+        <DatabaseInput autoFocus={autoFocus} placeholder="2026-12-02T09:00:00+09:00" value={instant}
+          onChange={event => onChange(event.currentTarget.value ? { instant: event.currentTarget.value, timeZone: zone } : null)} />
       </label>
       <label>{t('workspacePages.properties.timeZone')}
         <DatabaseInput required placeholder="Asia/Tokyo" value={zone} onChange={event => {
           setZone(event.currentTarget.value);
-          onChange({ instant, timeZone: event.currentTarget.value });
+          if (instant) onChange({ instant, timeZone: event.currentTarget.value });
         }} />
       </label>
     </> : <label>{t('workspacePages.properties.date')}<DatabaseInput type="date" autoFocus={autoFocus} value={date}
@@ -125,14 +188,19 @@ function RelationInput({ client, property, value, onChange, single }: {
     multiple={!single && property.multiple} onChange={values => onChange(single ? values[0] ?? null : values)} />;
 }
 
-export function ValueInput({ client, property, value, onChange, contains = false, autoFocus = false }: {
+export function ValueInput({ client, property, value, onChange, contains = false, autoFocus = false, cell = false, edit }: {
   client: DatabaseClient; property: Property; value: Value; onChange: (value: Value) => void; contains?: boolean; autoFocus?: boolean;
+  /** A cell (not a filter): a select shows its options as a list, and with `edit` they can be created and edited in place */
+  cell?: boolean; edit?: ChoiceEdit;
 }) {
   const type = valueType(property);
   if (property.kind === 'relation') return <RelationInput client={client} property={property} value={value}
     onChange={onChange} single={contains} />;
   if (property.kind === 'multi_select' && !contains) return <ChoiceList label={property.name} options={property.options}
-    value={Array.isArray(value) ? value : []} onChange={onChange} multiple />;
+    value={Array.isArray(value) ? value : []} onChange={values => onChange(cell && !values.length ? null : values)} multiple
+    colored={cell} edit={cell ? edit : undefined} />;
+  if (property.kind === 'select' && cell) return <ChoiceList label={property.name} options={property.options}
+    value={typeof value === 'string' ? [value] : []} onChange={values => onChange(values[0] ?? null)} multiple={false} colored edit={edit} />;
   if (property.kind === 'select' || property.kind === 'multi_select') {
     return <DatabaseSelect aria-label={property.name} autoFocus={autoFocus} value={typeof value === 'string' ? value : ''}
       onChange={event => onChange(event.currentTarget.value || null)}>
@@ -157,25 +225,64 @@ export function ValueInput({ client, property, value, onChange, contains = false
     }} />;
 }
 
+/** The options of a select in its column settings; saved with the column (a removed option in use is confirmed then) */
 function SelectOptions({ options, setOptions }: { options: Option[]; setOptions: (options: Option[]) => void }) {
   const [label, setLabel] = useState('');
+  const [error, setError] = useState('');
+  const edits = optionEdits(options, next => { setError(''); setOptions(next); }, setError);
   const add = () => {
-    if (!label.trim() || options.some(option => option.label === label.trim())) return;
-    setOptions([...options, { id: crypto.randomUUID(), label: label.trim() }]);
+    const text = label.trim();
+    if (!text) return;
+    if (options.some(option => option.label === text)) { setError(t('workspacePages.properties.optionTaken', { name: text })); return; }
+    setError('');
+    setOptions([...options, newOption(text)]);
     setLabel('');
   };
-  return <>
-    {options.map((option, index) => <label key={option.id}>{t('workspacePages.properties.options')} {index + 1}
-      <DatabaseInput required value={option.label} onChange={event => setOptions(options.map(item =>
-        item.id === option.id ? { ...item, label: event.currentTarget.value } : item))} />
-    </label>)}
+  return <div className="workspace-db-option-list" role="group" aria-label={t('workspacePages.properties.options')}>
+    <span>{t('workspacePages.properties.options')}</span>
+    {options.map((option, index) => <OptionRow key={option.id} option={option} first={index === 0} last={index === options.length - 1}
+      edits={edits(option, index)}><OptionLabel option={option} /></OptionRow>)}
+    {!options.length && <span className="workspace-db-muted">{t('workspacePages.properties.noOptions')}</span>}
+    {error && <p role="alert">{error}</p>}
     <div className="workspace-db-inline">
       <DatabaseInput aria-label={t('workspacePages.properties.newOption')} placeholder={t('workspacePages.properties.addOption')} value={label}
         onChange={event => setLabel(event.currentTarget.value)}
-        onKeyDown={event => { if (event.key === 'Enter' && label.trim()) { event.preventDefault(); add(); } }} />
+        onKeyDown={event => {
+          if (event.key === 'Enter' && label.trim() && !isComposingKey(event.nativeEvent)) { event.preventDefault(); add(); }
+        }} />
       <Action icon="plus" label={t('workspacePages.properties.addOption')} disabled={!label.trim()} onClick={add} />
     </div>
-  </>;
+  </div>;
+}
+
+/** The rows a column change reaches: a view without filters when there is one (Plus has no "every row" read) */
+const sampleView = (database: Database) => database.views.find(view => view.kind === 'table' && !view.settings.filters?.length)
+  ?? database.views.find(view => !view.settings.filters?.length) ?? database.views[0];
+
+/** Asks before an option leaves its column from a cell: it cannot be undone, and the cells holding it lose it */
+function OptionRemoval({ client, database, property, option, onConfirm, onBack }: {
+  client: DatabaseClient; database: Database; property: Property; option: Option; onConfirm: () => Promise<unknown>; onBack: () => void;
+}) {
+  const editable = useCapabilities().propertyEdit !== false;
+  const sample = sampleView(database);
+  const exact = editable || !sample?.settings.filters?.length;
+  const rows = useDatabaseQuery<ViewData>(client, 'getView', sample
+    ? { databaseId: database.id, viewId: sample.id, ...(editable && { allRows: true }) } : null);
+  const uses = !sample ? 0 : rows.data ? optionUses(rows.data.rows, property, [option.id]) : undefined;
+  const heading = useRef<HTMLDivElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  const values = { property: property.name, count: uses ?? 0 };
+  return <EditorForm label={t('workspacePages.properties.removeOption')} onBack={onBack} disabled={uses === undefined && rows.error == null}
+    onSave={onConfirm}>
+    <div ref={heading} tabIndex={-1} aria-live="polite" className="workspace-db-change-confirm">
+      <h3>{t('workspacePages.properties.removeOptionTitle', { option: option.label, property: property.name })}</h3>
+      <p>{t('workspacePages.properties.cannotUndo')}</p>
+      {rows.error != null ? <p role="alert">{t('workspacePages.properties.countFailed')} {errorMessage(rows.error)}</p>
+        : uses === undefined ? <p role="status">{t('workspacePages.properties.countingLoss')}</p>
+          : uses > 0 && <p><strong>{exact ? t('workspacePages.properties.valuesLost', values) : t('workspacePages.properties.valuesLostAtLeast', values)}</strong></p>}
+      <p>{t('workspacePages.properties.optionRemoved')}</p>
+    </div>
+  </EditorForm>;
 }
 
 export function PropertyEditor({ client, database, property, width, onSave, onMove }: {
@@ -187,6 +294,8 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   // rollup reads (also a Plus that answers its kinds). The title column only has a name.
   const editable = capabilities.propertyEdit !== false;
   const changeable = changeAllowed(capabilities) && property?.id !== 'title';
+  // renamable: the name of a column (also a Plus that renames columns; its title column keeps the name Plus gives it)
+  const renamable = renameAllowed(capabilities) && (editable || property?.id !== 'title');
   const [id] = useState(() => property?.id ?? crypto.randomUUID());
   const [pairId] = useState(() => crypto.randomUUID());
   const [name, setName] = useState(property?.name ?? '');
@@ -216,16 +325,18 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   const retargeted = property?.kind === 'relation' && kind === 'relation' && target !== property.databaseId;
   const kindChanged = !!property && kind !== property.kind;
   const pairDropped = !!oldPair && (kind !== 'relation' || retargeted || !twoWay);
-  const changing = kindChanged || retargeted || pairDropped;
+  // Options removed from a select that keeps its kind: the cells holding them lose them (as in Notion)
+  const dropped = property && !kindChanged && (property.kind === 'select' || property.kind === 'multi_select')
+    ? removedOptions(property.options, options) : [];
+  const changing = kindChanged || retargeted || pairDropped || dropped.length > 0;
   // The rows the change reaches: every row with the local store; with Plus, a view without filters when there is one
   // (Plus has no "every row" read, so through a filtered view the count is only a lower bound)
-  const sample = database.views.find(view => view.kind === 'table' && !view.settings.filters?.length)
-    ?? database.views.find(view => !view.settings.filters?.length) ?? database.views[0];
+  const sample = sampleView(database);
   const exact = editable || !sample?.settings.filters?.length;
   const rows = useDatabaseQuery<ViewData>(client, 'getView', property && changing && sample
     ? { databaseId: database.id, viewId: sample.id, ...(editable && { allRows: true }) } : null);
   const lost = property && rows.data
-    ? lostValues(rows.data.rows, property, { id, name, kind, databaseId: target, multiple } as Property) : undefined;
+    ? lostValues(rows.data.rows, property, { id, name, kind, databaseId: target, multiple, options } as Property) : undefined;
   // A text column becoming a select offers the texts it holds as the options, so its values carry over
   useEffect(() => {
     if (!property || !rows.data || options.length || (kind !== 'select' && kind !== 'multi_select')) return;
@@ -235,7 +346,7 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   useEffect(() => { if (confirming) confirmation.current?.focus(); }, [confirming]);
 
   async function draft(): Promise<Property> {
-    const base = { id, name: property && !editable ? property.name : name.trim() };
+    const base = { id, name: property && !renamable ? property.name : name.trim() };
     if (kind === 'select' || kind === 'multi_select') return { ...base, kind, options };
     if (kind === 'relation') {
       const sameTarget = property?.kind === 'relation' && property.databaseId === target;
@@ -272,11 +383,13 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
       <h3>{kindChanged
         ? t('workspacePages.properties.changeKindTitle', { property: property.name, from: propertyNames[property.kind], to: propertyNames[kind] })
         : retargeted ? t('workspacePages.properties.changeTargetTitle', { property: property.name })
-          : t('workspacePages.properties.removePairTitle', { property: property.name })}</h3>
+          : pairDropped ? t('workspacePages.properties.removePairTitle', { property: property.name })
+            : t('workspacePages.properties.removeOptionsTitle', { property: property.name, count: dropped.length })}</h3>
       <p>{t('workspacePages.properties.cannotUndo')}</p>
       {loss()}
       {kindChanged && !isComputed(property) && !isComputed({ kind }) && <p>{t('workspacePages.properties.valuesConverted')}</p>}
       {pairDropped && <p>{t('workspacePages.properties.pairRemoved')}</p>}
+      {dropped.length > 0 && <p>{t('workspacePages.properties.optionRemoved')}</p>}
     </div>
   </EditorForm>;
 
@@ -286,15 +399,15 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
     if (changing) { setConfirming(true); return; }
     return onSave(next, size);
   }}>
-    <label>{t('workspacePages.properties.name')}<DatabaseInput required autoFocus={!property || editable} value={name} readOnly={!!property && !editable}
-      aria-describedby={property && !editable ? id + '-rename' : undefined} onChange={event => setName(event.currentTarget.value)} /></label>
-    {property && !editable && <p id={id + '-rename'} className="workspace-db-muted">{t('workspacePages.properties.renameUnavailable')}</p>}
+    <label>{t('workspacePages.properties.name')}<DatabaseInput required autoFocus={!property || renamable} value={name} readOnly={!!property && !renamable}
+      aria-describedby={property && !renamable ? id + '-rename' : undefined} onChange={event => setName(event.currentTarget.value)} /></label>
+    {property && !renamable && <p id={id + '-rename'} className="workspace-db-muted">{t('workspacePages.properties.renameUnavailable')}</p>}
     {width !== undefined && capabilities.columnWidths !== false && <label>{t('workspacePages.properties.columnWidth')}<DatabaseInput required type="number" min={48} max={1200}
       value={size ?? ''} onChange={event => setSize(event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} /></label>}
-    {(!property || changeable) && <label>{t('workspacePages.properties.type')}<DatabaseSelect autoFocus={!!property && !editable} value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
+    {(!property || changeable) && <label>{t('workspacePages.properties.type')}<DatabaseSelect autoFocus={!!property && !renamable} value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
       {kinds.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </DatabaseSelect></label>}
-    {(kind === 'select' || kind === 'multi_select') && (!property || editable || kindChanged) &&
+    {(kind === 'select' || kind === 'multi_select') && (!property || optionsAllowed(capabilities) || kindChanged) &&
       <SelectOptions options={options} setOptions={setOptions} />}
     {kind === 'relation' && <>
       <label>{t('workspacePages.properties.relationTarget')}<DatabaseSelect required value={target} onChange={event => setTarget(event.currentTarget.value)}>
@@ -392,21 +505,50 @@ function FileInput({ client, pageId, property, value, titles, onChange }: {
   </div>;
 }
 
-export function CellEditor({ client, pageId, property, cell, titles, onSave }: {
-  client: DatabaseClient; pageId?: string; property: Property; cell?: Cell; titles: Record<string, string>; onSave: (value: Value) => Promise<unknown>;
+/**
+ * The editor of one cell. A filled value can be emptied in one step ("空にする" saves the empty value). With `onOptions`
+ * (a host that edits options) a select cell creates options by typing and edits them through each option's "…".
+ */
+export function CellEditor({ client, pageId, database, property, cell, titles, onSave, onOptions }: {
+  client: DatabaseClient; pageId?: string; database?: Database; property: Property; cell?: Cell; titles: Record<string, string>;
+  onSave: (value: Value) => Promise<unknown>; onOptions?: (options: Option[]) => Promise<unknown>;
 }) {
   const [value, setValue] = useState<Value>(cell?.value ?? null);
+  const [removing, setRemoving] = useState<Option | null>(null);
+  const clearing = useRef(false);
+  const choices = property.kind === 'select' || property.kind === 'multi_select';
+  const edit: ChoiceEdit | undefined = choices && onOptions && database ? { onOptions, onRemove: setRemoving } : undefined;
+  if (removing && edit && database && choices) return <>
+    <strong>{property.name}</strong>
+    <OptionRemoval client={client} database={database} property={property} option={removing} onBack={() => setRemoving(null)}
+      onConfirm={async () => {
+        await edit.onOptions(property.options.filter(option => option.id !== removing.id));
+        // The hosts take the option out of every cell; this unsaved value follows
+        setValue(current => {
+          if (!Array.isArray(current)) return current === removing.id ? null : current;
+          const kept = current.filter(id => id !== removing.id);
+          return kept.length ? kept : null;
+        });
+        setRemoving(null);
+      }} />
+  </>;
   return <>
     <strong>{property.name}</strong>
     {isComputed(property) || (property.kind === 'file' && !pageId) ? <>
       <CellValue property={property} cell={cell} titles={titles} />
       {cell?.error && <p role="alert">{cell.error.message}</p>}
-    </> : <EditorForm onSave={() => onSave(value)}>
+    </> : <EditorForm onSave={async () => {
+      const next = clearing.current ? null : value;
+      clearing.current = false;
+      await onSave(next);
+    }}>
       {property.kind === 'file' && pageId
         ? <FileInput client={client} pageId={pageId} property={property} value={value} titles={titles} onChange={setValue} />
-        : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus />}
+        : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus cell edit={edit} />}
       {property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value) &&
         <a href={value} target="_blank" rel="noreferrer">{t('workspacePages.actions.openUrl')}</a>}
+      {property.kind !== 'boolean' && filled(cell?.value ?? null) && <DatabaseButton type="submit" formNoValidate className="workspace-db-clear"
+        onClick={() => { clearing.current = true; }}>{t('workspacePages.properties.clearValue')}</DatabaseButton>}
     </EditorForm>}
   </>;
 }

@@ -1,9 +1,11 @@
 import {
-  useLayoutEffect, useRef, type ComponentPropsWithRef, type ReactNode,
+  useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../../i18n.mjs';
 import { Select } from './Input';
+import { dismissPopup } from '../../dismiss-popup.mjs';
+import { OverlayContainer } from './useOverlay';
 
 export function DatabaseButton({ type = 'button', ...props }: ComponentPropsWithRef<'button'>) {
   return <button type={type} {...props} />;
@@ -19,6 +21,11 @@ export function DatabaseTextarea(props: ComponentPropsWithRef<'textarea'>) {
   return <textarea {...props} />;
 }
 
+/**
+ * The panel of a database editor. It takes part in the shared overlay stack (dismissPopup), and the shared overlays
+ * opened inside it (an option's "…" menu) are placed inside it: so the front one alone answers Escape and outside
+ * presses, a press in that menu stays inside this panel, and the menu shows above the panel.
+ */
 export function DatabasePopover({ anchor, label, modal = false, onClose, children }: {
   anchor: HTMLElement;
   label: string;
@@ -28,6 +35,7 @@ export function DatabasePopover({ anchor, label, modal = false, onClose, childre
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const [container, setContainer] = useState<HTMLElement | null>(null);
   const close = useRef(onClose);
   useLayoutEffect(() => { close.current = onClose; }, [onClose]);
   useLayoutEffect(() => {
@@ -36,6 +44,7 @@ export function DatabasePopover({ anchor, label, modal = false, onClose, childre
     node.showModal();
     return () => node.close();
   }, [modal]);
+  useLayoutEffect(() => setContainer(modal ? dialog.current : panel.current), [modal]);
 
   useLayoutEffect(() => {
     const node = panel.current;
@@ -53,37 +62,30 @@ export function DatabasePopover({ anchor, label, modal = false, onClose, childre
       node.style.left = `${left}px`;
       node.style.top = `${Math.max(margin, Math.min(top, innerHeight - node.offsetHeight - margin))}px`;
     }
-    function dismiss(event: PointerEvent) {
-      const target = event.target;
-      if (target instanceof Node && !panel.current?.contains(target) && !anchor.contains(target)) close.current(false);
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      event.stopPropagation();
-      close.current(true);
-    }
     place();
     if (!node.contains(document.activeElement)) node.focus({ preventScroll: true });
     const size = new ResizeObserver(place);
     size.observe(node);
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
-    document.addEventListener('pointerdown', dismiss, true);
-    document.addEventListener('keydown', escape, true);
+    // A press outside closes without moving focus; Escape closes and gives focus back (the caller decides where)
+    const dispose = dismissPopup({
+      doc: document, stacked: true, isOpen: () => node.isConnected, surfaces: () => [node], opener: null, exempt: anchor,
+      close: () => close.current(false), escape: () => { close.current(true); return false; },
+    });
     return () => {
       size.disconnect();
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
-      document.removeEventListener('pointerdown', dismiss, true);
-      document.removeEventListener('keydown', escape, true);
+      dispose();
     };
   }, [anchor]);
 
+  const content = <OverlayContainer.Provider value={container}>{children}</OverlayContainer.Provider>;
   return createPortal(modal ? <dialog className="workspace-db workspace-db-popover workspace-db-modal" aria-label={label}
     ref={dialog} onCancel={event => { event.preventDefault(); onClose(true); }}>
     <header><h2>{label}</h2><DatabaseButton aria-label={t('workspacePages.actions.closeNamed', { name: label })} onClick={() => onClose(true)}>×</DatabaseButton></header>
-    {children}
+    {content}
   </dialog> : <div className="workspace-db workspace-db-popover" role="dialog"
-    aria-label={label} tabIndex={-1} ref={panel}>{children}</div>, document.body);
+    aria-label={label} tabIndex={-1} ref={panel}>{content}</div>, document.body);
 }

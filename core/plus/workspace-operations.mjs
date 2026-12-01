@@ -58,7 +58,7 @@ export const isInvalidReference = error => error?.status === 400
  * 画面がその理由を出せるよう、中継はこの message を残す
  */
 export const isPropertyConflict = error => error?.status === 409
-  && /^property_(conversion|used_in_formula|used_in_view)\b/.test(String(error.message ?? ''));
+  && /^property_(conversion|used_in_formula|used_in_view|name)\b/.test(String(error.message ?? ''));
 
 /** HTTP の状態から、画面が読む誤りの名前を決める（Plus が名前を返さなかったとき） */
 export function codeForStatus(status) {
@@ -105,7 +105,11 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * 画面が知らない（古い画面・ローカルのストア）ときは印が無い = 全部出す。中継・ブラウザー版が持たない操作の入口を出さないための表で、
  * 読み取り専用（readOnly）の見分けとは別。
  * - propertyKinds: 列を足すときに選べる種類
- * - propertyEdit: 今ある列の名前・選択肢・並び・幅の編集（Plus に列の改名・選択肢の編集の操作が無い）
+ * - propertyEdit: 今ある列の名前・選択肢・並び・幅の編集（Plus に選択肢の編集・列の並べ替えの操作が無い）
+ * - propertyRename: 今ある列の名前の変更。capabilitiesWithPlus が、propertyRename: true と答える Plus のときだけ true にする
+ *   （無い = propertyEdit に従う。Plus では false）
+ * - propertyOptions: 選択肢の追加・名前・色・並び・削除（セルで新しい値を打って作るのも含む）。capabilitiesWithPlus が、propertyOptions: true と
+ *   答える Plus のときだけ true にする（無い = propertyEdit に従う。Plus では false）
  * - propertyChange: 今ある列の種類の変更と、数式・関係・集計の中身の編集。capabilitiesWithPlus が、種類を答える Plus のときだけ true にする
  *   （それより古い Plus・つながらないときは false。印が無い = ローカルのストアは出す）
  * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
@@ -150,11 +154,14 @@ export const capabilitiesFor = tenant => tenant?.role === 'guest' || scheduledFo
  */
 export async function capabilitiesWithPlus(tenant, ask) {
   const base = capabilitiesFor(tenant);
-  let offered;
-  try { offered = (await ask())?.propertyKinds; } catch { return base; }
+  let answer;
+  try { answer = await ask(); } catch { return base; }
+  const offered = answer?.propertyKinds;
   if (!Array.isArray(offered)) return base;
-  // 種類を答える Plus は、列の種類の変更・数式や関係や集計の編集（changeProperty）も持つ。答えない Plus では出さない
-  return { ...base, propertyKinds: [...base.propertyKinds, ...offeredKinds.filter(kind => offered.includes(kind))], propertyChange: true };
+  // 種類を答える Plus は、列の種類の変更・数式や関係や集計の編集（changeProperty）も持つ。答えない Plus では出さない。
+  // 列の名前の変更（renameProperty）は propertyRename: true、選択肢の編集（changeOptions）は propertyOptions: true と答える Plus だけ
+  return { ...base, propertyKinds: [...base.propertyKinds, ...offeredKinds.filter(kind => offered.includes(kind))], propertyChange: true,
+    ...(answer.propertyRename === true && { propertyRename: true }), ...(answer.propertyOptions === true && { propertyOptions: true }) };
 }
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
@@ -453,7 +460,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   }
 
   // 定義の保存。画面は定義まるごとを送るので、今の定義との差を Plus の個別の操作に分けて順に出す。
-  // 順は 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）。
+  // 順は 列の名前を変える → 選択肢の一覧を置き換える → 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）。
   // Plus の操作は 1 回ごとに ifRevision を要り、1 回ごとに revision が進むので、毎回読み直して次へ渡す。
   // Plus が決める新しい列・ビューの id は、画面の id との対応 ids にして返す（画面が開き直すのに使う）。
   async function saveDatabase({ id, properties, views, ifRevision }, { send }) {
@@ -461,8 +468,19 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
       && Number.isSafeInteger(ifRevision) && ifRevision >= 1, 'Invalid database definition');
     const current = await send('getDatabase', { id });
     if (current.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Database definition changed');
-    const plan = planDefinition(current, { properties, views }, fail);
-    if (!plan.adds.length && !plan.kinds.length && !plan.views.length) return { ...current, ids: {} };
+    const plan = planDefinition(current, { properties, views }, fail, { rename: true, options: true });
+    if (!plan.renames.length && !plan.options.length && !plan.adds.length && !plan.kinds.length && !plan.views.length) {
+      return { ...current, ids: {} };
+    }
+    // 列の名前の変更は renameProperty、選択肢の編集は changeOptions を持つと答える Plus だけ（古い Plus には 1 つも書く前に断る）。
+    // 新しい選択の列の選択肢の色も、changeOptions を持つ Plus にだけ送る（古い Plus は名前だけを受け取る）
+    const choosing = [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.color !== 'default'));
+    const answer = plan.renames.length || plan.options.length || choosing ? await send('capabilities', {}).catch(() => null) : null;
+    if (plan.renames.length && answer?.propertyRename !== true) fail('UNSUPPORTED', 'Renaming a column is not available with this Pleiad Plus');
+    if (plan.options.length && answer?.propertyOptions !== true) {
+      fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
+    }
+    const optionsOf = change => answer?.propertyOptions === true ? change.choices : change.labels;
     const ids = {};
     let revision = ifRevision;
     let latest = current;
@@ -478,13 +496,15 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     const withIds = fields => fields.relationId === undefined ? fields : { ...fields, relationId: ids[fields.relationId] ?? fields.relationId,
       ...(fields.targetPropertyId !== undefined && { targetPropertyId: ids[fields.targetPropertyId] ?? fields.targetPropertyId }) };
     try {
+      for (const rename of plan.renames) await write('renameProperty', { propertyId: rename.id, name: rename.name });
+      for (const change of plan.options) await write('changeOptions', { propertyId: change.id, options: change.options });
       for (const add of plan.adds) {
-        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }),
+        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: optionsOf(add) }),
           ...withIds(add.fields) });
         ids[add.id] = created.id;
       }
       for (const change of plan.kinds) {
-        await write('changeProperty', { kind: change.kind, ...(change.labels.length && { options: change.labels }),
+        await write('changeProperty', { kind: change.kind, ...(change.labels.length && { options: optionsOf(change) }),
           ...withIds(change.fields), propertyId: change.id });
       }
       for (const view of plan.views) {

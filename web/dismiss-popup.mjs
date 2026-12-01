@@ -6,7 +6,8 @@ const foreground = new WeakMap();
 // `opener` gets the focus back and, by default, is also the element whose presses do not dismiss.
 // `exempt` replaces the second role when focus restore must not decide what counts as "inside".
 export function dismissPopup({ doc = document, isOpen, surfaces, opener, exempt = opener, close,
-  outside = () => true, escape = null, captureEscape = true, stacked = false }) {
+  outside = () => true, escape = /** @type {((e: KeyboardEvent) => unknown) | null} */ (null), captureEscape = true,
+  stacked = false }) {
   const stack = foreground.get(doc) ?? [];
   foreground.set(doc, stack);
   const layer = { isOpen };

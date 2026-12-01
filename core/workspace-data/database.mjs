@@ -16,6 +16,8 @@ export const rollupType = operation => rollupOperations[operation] === 'date' ? 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^[0-9+()\-.\s#*,;/pwxPWX]+$/;
 const viewKinds = ['table', 'board', 'list', 'calendar'];
+/** The colours of a select option, as Notion's (Plus keeps the same names in plus.database_options.color) */
+export const optionColors = Object.freeze(['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
 const empty = value => value == null || (Array.isArray(value) && !value.length);
 const title = Object.freeze({ id: 'title', name: 'Title', kind: 'text' });
 export const field = (database, id) => id === 'title' ? title : database.properties.find(p => p.id === id);
@@ -34,8 +36,10 @@ export function normalizeProperty(input) {
   if (kind === 'select' || kind === 'multi_select') {
     const { options = [] } = input;
     requireValue(Array.isArray(options) && options.every(option => isObject(option) && isId(option.id) && isText(option.label)
-      && option.label.trim()) && unique(options.map(o => o.id)) && unique(options.map(o => o.label)), 'Invalid select options');
-    property.options = options.map(({ id, label }) => ({ id, label }));
+      && option.label.trim() && (option.color === undefined || optionColors.includes(option.color)))
+      && unique(options.map(o => o.id)) && unique(options.map(o => o.label)), 'Invalid select options');
+    // The colour is one of Notion's option colours; 'default' (Notion's light grey) is kept as no colour, as before colours.
+    property.options = options.map(({ id, label, color }) => color && color !== 'default' ? { id, label, color } : { id, label });
   }
   if (kind === 'relation') {
     requireValue(isId(input.databaseId) && typeof input.multiple === 'boolean'
@@ -165,6 +169,13 @@ function converted(from, to, value) {
 export function convertCell(from, to, value) {
   if (calculated(to.kind)) return null;
   if (from.kind === 'relation' && to.kind === 'relation' && from.databaseId !== to.databaseId) return null;
+  // A removed option leaves the cells that held it, as Plus's changeOptions: a select becomes empty, a multi-select keeps
+  // its other tags (none left = empty)
+  if (from.kind === to.kind && to.kind === 'select') return to.options.some(option => option.id === value) ? value : null;
+  if (from.kind === to.kind && to.kind === 'multi_select') {
+    const kept = to.options.map(option => option.id).filter(id => value.includes(id));
+    return kept.length ? kept : null;
+  }
   if (from.kind === to.kind) return value;
   const next = converted(from, to, value);
   if (next != null) {
@@ -256,7 +267,8 @@ export function validateCells(database, cells, getRow, { rowId, getAttachment } 
     if (property.kind === 'file' && value !== null && getAttachment) {
       requireValue(value.every(attachmentId => getAttachment(attachmentId)?.pageId === rowId), 'Invalid file for this row');
     }
-    return value === null ? [] : [[id, value]];
+    // A multi-select with every option removed is an empty cell, as in Plus (not an empty list that differs from a cleared one)
+    return value === null || (property.kind === 'multi_select' && !value.length) ? [] : [[id, value]];
   }));
 }
 
@@ -380,6 +392,10 @@ export function rowCalculator({ getRow, getDatabase, now, canReadDatabase = () =
   };
 }
 
+// The order of text, as Notion sorts it: kana by reading with katakana beside hiragana, kanji after kana, full-width and
+// half-width forms together, numbers by their value (2 before 10).
+const textOrder = new Intl.Collator('ja', { numeric: true });
+
 function orderValue(property, value, sort = false) {
   if (value?.instant || value?.date) return dateNumber(value);
   if (Array.isArray(value)) return JSON.stringify(value);
@@ -406,12 +422,19 @@ export function projectView(database, rows, view, read, { offset = 0, limit = In
   const candidates = rows.filter(row => conditions.every(([property, filter]) => matches(property, cell(row, property.id).value, filter)));
   candidates.sort((a, b) => {
     for (const [property, direction] of order) {
-      const left = orderValue(property, cell(a, property.id).value, true);
-      const right = orderValue(property, cell(b, property.id).value, true);
+      const leftValue = cell(a, property.id).value;
+      const rightValue = cell(b, property.id).value;
+      const left = orderValue(property, leftValue, true);
+      const right = orderValue(property, rightValue, true);
       if (left === right) continue;
       if (left == null) return 1;
       if (right == null) return -1;
-      return (left < right ? -1 : 1) * (direction === 'asc' ? 1 : -1);
+      // A text sorts in the natural Japanese order (Plus sorts with the same order, its plus.natural_ja collation); the
+      // values it calls equal (さくら and サクラ) go on to the next sort and keep the row order.
+      const text = typeof left === 'string' && typeof right === 'string' && left === leftValue && right === rightValue;
+      const compared = text ? textOrder.compare(left, right) : left < right ? -1 : 1;
+      if (compared === 0) continue;
+      return compared * (direction === 'asc' ? 1 : -1);
     }
     return a.position - b.position || a.id.localeCompare(b.id);
   });

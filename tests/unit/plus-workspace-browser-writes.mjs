@@ -253,7 +253,7 @@ async function browserTests(t) {
 
     // データベースの定義の保存: 画面は定義まるごとを送り、差を Plus の addProperty / changeProperty / saveView に分ける
     const definitionOf = () => fake.withStore(store => store.getDatabase({ id: databaseId }));
-    const definitionWrites = ['addProperty', 'changeProperty', 'saveView'];
+    const definitionWrites = ['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions'];
     const marker = () => fake.state.operations.length;
     const writesSince = start => fake.state.operations.slice(start).filter(item => definitionWrites.includes(item.operation));
     const first = await personal.run('getDatabase', { id: databaseId });

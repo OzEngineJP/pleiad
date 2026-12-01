@@ -47,13 +47,14 @@ const FAM = {
   diff:    n => n.startsWith('--diff-'),   /* git の差分と状態の文字だけ（ADR 0135）。使える場所は DIFF_FILE */
   glow:    n => n.startsWith('--glow-'),   /* 通話中のメインの背景（radial-gradient）だけ（ADR 0150）。使える場所は GLOW_FILE */
   bot:     n => /^--bc\d$/.test(n) || n === '--bot-color',   /* bot の色（--bc1〜8）と、それを受けて要素に置く --bot-color。bot の顔と @ の宛先の塊だけ（ADR 0362）。面にだけ使える（ALLOW） */
+  tag:     n => n.startsWith('--tag-'),    /* データベースの選択肢の色（Notion の 10 色）。札の中の小さな点（svg の fill）にだけ使える（ALLOW）。札の面・文字には使わない */
 };
 /* プロパティごとに許す族。ここに無い族のトークンを色のプロパティに書いたら落とす。 */
 const ALLOW = {
   background: ['surface', 'fill', 'diff', 'bot'],
   color:      ['ink', 'onfill', 'diff'],
   border:     ['line', 'surface', 'shadow', 'fill'],   /* 主要ボタンの枠だけ fill を許す */
-  svg:        ['line', 'ink', 'fill', 'surface'],
+  svg:        ['line', 'ink', 'fill', 'surface', 'tag'],
   decoration: ['line', 'ink'],                          /* リンクの下線 */
 };
 /* --diff-* を使ってよいファイル。差分の色は面が彩度を持つので、他の画面に流用させない（design-system §2.1 の例外） */

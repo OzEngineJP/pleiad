@@ -187,7 +187,18 @@
 .workspace-db-cell .workspace-db-relation { display: inline-flex; gap: var(--sp-1); align-items: center; color: var(--ink-blue); }
 .workspace-db-pills { display: inline-flex; gap: var(--sp-1); }
 .workspace-db-pill { border-radius: var(--r-pill); padding: 0 var(--sp-2); background: var(--surface-sel); }
-.workspace-db-pill:has(.workspace-db-status-icon) { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.workspace-db-pill:has(.workspace-db-status-icon, .workspace-db-dot) { display: inline-flex; align-items: center; gap: var(--sp-1); }
+/* An option's colour: a dot in its pill (Notion's ten colour names; the pill itself stays neutral) */
+.workspace-db-dot { inline-size: 0.5rem; block-size: 0.5rem; flex: none; fill: var(--tag-default); }
+.workspace-db-dot[data-color="gray"] { fill: var(--tag-gray); }
+.workspace-db-dot[data-color="brown"] { fill: var(--tag-brown); }
+.workspace-db-dot[data-color="orange"] { fill: var(--tag-orange); }
+.workspace-db-dot[data-color="yellow"] { fill: var(--tag-yellow); }
+.workspace-db-dot[data-color="green"] { fill: var(--tag-green); }
+.workspace-db-dot[data-color="blue"] { fill: var(--tag-blue); }
+.workspace-db-dot[data-color="purple"] { fill: var(--tag-purple); }
+.workspace-db-dot[data-color="pink"] { fill: var(--tag-pink); }
+.workspace-db-dot[data-color="red"] { fill: var(--tag-red); }
 .workspace-db-status-icon { color: var(--ink-weak); }
 .workspace-db-status-icon[data-status="active"] { color: var(--ink-blue); }
 .workspace-db-status-icon[data-status="done"] { color: var(--ink-strong); }
@@ -415,6 +426,23 @@
 .workspace-db-options { max-block-size: min(14rem, 35dvh); overflow: auto; }
 .workspace-db-inline { display: flex; align-items: center; gap: var(--sp-1); min-inline-size: 0; }
 .workspace-db-inline button { white-space: normal; }
+/* One option with its "…" (name, colour, place, delete): the pill or choice first, the button at the end */
+.workspace-db-option-list { display: grid; gap: var(--sp-1); }
+.workspace-db-option { display: flex; align-items: center; gap: var(--sp-1); min-inline-size: 0; }
+.workspace-db-option > :first-child { flex: 0 1 auto; min-inline-size: 0; margin-inline-end: auto; }
+.workspace-db-option > label:first-child { flex: 1 1 auto; }
+.workspace-db-choice-list > button, .workspace-db-options > .workspace-db-create { justify-self: start; }
+/* Emptying a value: a text button, as the shared .btn (a surface only on hover) */
+.workspace-db .workspace-db-clear {
+  justify-self: start;
+  min-block-size: var(--hit);
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-pill);
+  color: var(--ink-weak);
+  background: transparent;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.workspace-db .workspace-db-clear:hover { color: var(--ink); background: var(--surface-hover); }
 .workspace-db-sort-rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4rem, auto) auto auto; gap: var(--sp-1); }
 .workspace-db [role="alert"] { color: var(--ink-strong); overflow-wrap: anywhere; }
 .workspace-db a { color: var(--ink-blue); }

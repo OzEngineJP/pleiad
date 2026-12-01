@@ -245,7 +245,9 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
         onDragOver={event => { if (dragging && canMove) { event.preventDefault(); setOver(key); } }}
         onDrop={event => { if (dragging && canMove) { event.preventDefault(); drop(dragging, value); } }}>
         <header className="workspace-db-board-header">
-          <h3><SelectLabel label={section.label ?? t('workspacePages.database.row')} /> <span>{section.rows.length}</span></h3>
+          <h3><SelectLabel label={section.label ?? t('workspacePages.database.row')}
+            color={property?.kind === 'select' ? property.options.find(option => option.id === value)?.color ?? (value === null ? undefined : 'default') : undefined} />
+            {' '}<span>{section.rows.length}</span></h3>
           {!readOnly && <Action icon="plus" label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })} onClick={() => createRow(undefined, canMove ? { [property.id]: value } : undefined)} />}
         </header>
         {section.rows.map(row => <div key={row.id} className="workspace-db-card" data-menu={rowMenu?.current === row.id || undefined}

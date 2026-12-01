@@ -428,6 +428,23 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     if (groupBy === propertyId) delete settings.groupBy;
     return { ...view, settings };
   }
+  // A deleted select option also leaves the saved filters that name it, as Plus's changeOptions does.
+  function withoutRemovedOptions(current, draft) {
+    const gone = new Map();
+    for (const before of current.properties) {
+      const after = draft.properties.find(p => p.id === before.id);
+      if (!after || !['select', 'multi_select'].includes(before.kind) || after.kind !== before.kind) continue;
+      const ids = before.options.filter(o => !after.options.some(a => a.id === o.id)).map(o => o.id);
+      if (ids.length) gone.set(before.id, new Set(ids));
+    }
+    if (!gone.size) return draft.views;
+    return draft.views.map(view => {
+      const filters = view?.settings?.filters;
+      if (!Array.isArray(filters)) return view;
+      const kept = filters.filter(f => !gone.get(f?.propertyId)?.has(f?.value));
+      return kept.length === filters.length ? view : { ...view, settings: { ...view.settings, filters: kept } };
+    });
+  }
   function withDatabaseDraft(id, properties, views) {
     const current = needDatabase(id);
     requireValue(Array.isArray(properties) && Array.isArray(views), 'Invalid database definition');
@@ -442,7 +459,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       const result = describe(draft, property.id);
       return property.kind === 'formula' ? { ...property, resultType: result.type, dependencies: result.dependencies } : property;
     });
-    draft.views = draft.views.map(view => normalizeView(draft, view, describe));
+    draft.views = withoutRemovedOptions(current, draft).map(view => normalizeView(draft, view, describe));
     requireValue(unique(draft.views.map(view => view.id)), 'Duplicate view ID');
 
     // Other databases can calculate from this database, including via several relations.

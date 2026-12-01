@@ -185,6 +185,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     formulas: true,       // false なら、数式の列（capabilities・parseFormula・kind formula）を持たない古い Plus を真似る
     allKinds: true,       // false なら、数式までしか持たない（propertyKinds 2 の）Plus を真似る（関係・集計・URL・ファイルなどを作れない）
+    rename: false,        // true なら、列の名前を変えられる（renameProperty。capabilities に propertyRename: true）新しい Plus を真似る
+    optionEdits: false,   // true なら、選択肢の一覧を置き換えられる（changeOptions。capabilities に propertyOptions: true）新しい Plus を真似る
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
@@ -215,14 +217,22 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   const via = req => viaSession(req) ? { session: true } : {};
   const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
   const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
-    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView']);
+    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions']);
   // Plus の定義の操作は、1 回ごとに ifRevision（今の revision と同じ整数）を要る。違えば 409
   const atRevision = (store, body) => {
     const current = store.getDatabase({ id: body.databaseId });
     if (!Number.isSafeInteger(body.ifRevision) || current.revision !== body.ifRevision) throw new WorkspaceError('CONFLICT', 'database_revision');
     return current;
   };
-  const choices = labels => labels.map(label => ({ id: crypto.randomUUID(), label }));
+  // 選択肢は名前だけ（古い画面）か {label, color}（changeOptions を持つ Plus へ）。色の default はストアでは持たない
+  const optionColors = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
+  const choice = (entry, id = crypto.randomUUID()) => {
+    const { label, color = 'default' } = typeof entry === 'string' ? { label: entry } : entry ?? {};
+    if (typeof label !== 'string' || !label.trim() || label.length > 256 || !optionColors.includes(color)) throw new WorkspaceError('INVALID', 'options');
+    return { id, label: label.trim(), ...(color !== 'default' && { color }) };
+  };
+  const choices = labels => labels.map(entry => choice(entry));
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const creatable = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
   // propertyKinds 3 の Plus はローカルのストアの種類をみな作れる（本物は sharedPropertyKinds(3) = 同じ部品の propertyKinds）
   const kinds = () => !state.formulas ? creatable : state.allKinds ? [...propertyKinds] : [...creatable, 'formula'];
@@ -329,6 +339,35 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
         views: body.viewId ? current.views.map(old => old.id === id ? view : old) : [...current.views, view], ifRevision: current.revision });
       return { id, name: view.name, kind: view.kind, settings: body.settings };
     },
+    // 新しい Plus の列の名前の変更（state.rename）。古い Plus はこの操作を持たない
+    renameProperty: (store, body) => {
+      if (!state.rename) throw new WorkspaceError('INVALID', 'operation');
+      const current = atRevision(store, body);
+      const old = current.properties.find(property => property.id === body.propertyId);
+      if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
+      if (typeof body.name !== 'string' || !body.name.trim()) throw new WorkspaceError('INVALID', 'name');
+      const name = body.name.trim();
+      store.saveDatabase({ id: body.databaseId, views: current.views, ifRevision: current.revision,
+        properties: stored(current.properties).map(property => property.id === old.id ? { ...property, name } : property) });
+      return store.getDatabase({ id: body.databaseId }).properties.find(property => property.id === old.id);
+    },
+    // 新しい Plus の選択肢の一覧の置き換え（state.optionEdits）。今ある id は名前・色・並びを変え、知らない id は足し、
+    // 送られなかった選択肢は消す（そのセルと、それを値にした絞り込みはストアが外す。本物の Plus と同じ）
+    changeOptions: (store, body) => {
+      if (!state.optionEdits) throw new WorkspaceError('INVALID', 'operation');
+      const current = atRevision(store, body);
+      const old = current.properties.find(property => property.id === body.propertyId);
+      if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
+      if (!['select', 'multi_select'].includes(old.kind)) throw new WorkspaceError('INVALID', 'kind');
+      if (!Array.isArray(body.options) || body.options.length > 100) throw new WorkspaceError('INVALID', 'options');
+      const options = body.options.map(entry => choice(entry, typeof entry?.id === 'string' && uuid.test(entry.id) ? entry.id : crypto.randomUUID()));
+      if (new Set(options.map(option => option.label)).size !== options.length || new Set(options.map(option => option.id)).size !== options.length) {
+        throw new WorkspaceError('INVALID', 'options');
+      }
+      store.saveDatabase({ id: body.databaseId, views: current.views, ifRevision: current.revision,
+        properties: stored(current.properties).map(property => property.id === old.id ? { ...property, options } : property) });
+      return store.getDatabase({ id: body.databaseId }).properties.find(property => property.id === old.id);
+    },
     updateRow: (store, body) => {
       const row = store.updateRow({ id: body.id, title: body.title, cells: body.cells, ifVersion: body.ifVersion, requestId: body.requestId,
         ...(body.beforeId === undefined ? {} : { beforeRowId: body.beforeId }) });
@@ -373,7 +412,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     // 数式の列を持つ Plus（state.formulas）は、作れる種類を答える（allKinds ならストアの種類をみな）。古い Plus はこの操作を持たない
     capabilities: () => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
-      return { propertyKinds: kinds() };
+      return { propertyKinds: kinds(), ...(state.rename && { propertyRename: true }), ...(state.optionEdits && { propertyOptions: true }) };
     },
     parseFormula: (store, body) => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');

@@ -7,7 +7,7 @@ import { TabList, TabPanel } from '../../components/Tabs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { Button } from '../../components/Controls';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
-import { CapabilitiesContext, usePagesCapabilities } from './capabilities';
+import { CapabilitiesContext, optionsAllowed, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import { ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
@@ -246,10 +246,14 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       onSave={saveProperty} onMove={open.property && data ? direction => moveColumn(data, open.property!.id, direction) : undefined} />;
     if (open.kind === 'cell') {
       const target = rowData?.id === open.row.id ? rowData : data?.rows.find(item => item.id === open.row.id) ?? open.row;
-      return <CellEditor client={client} pageId={target.id} property={open.property} cell={target.values[open.property.id]}
+      // The column as it is now: an option created or edited from this cell (or by someone else) shows at once
+      const property = database.properties.find(item => item.id === open.property.id) ?? open.property;
+      const choices = property.kind === 'select' || property.kind === 'multi_select';
+      return <CellEditor client={client} pageId={target.id} database={database} property={property} cell={target.values[property.id]}
         titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} onSave={async value => {
-          await updateRow(target, { cells: { [open.property.id]: value } }); closeEditor();
-        }} />;
+          await updateRow(target, { cells: { [property.id]: value } }); closeEditor();
+        }} onOptions={choices && optionsAllowed(capabilities) ? options => saveDefinition(
+          database.properties.map(item => item.id === property.id ? { ...property, options } as Property : item), database.views) : undefined} />;
     }
     if (open.kind === 'menu') return <div className="workspace-db-menu">
       {block && onOpenDatabase && <Action icon="expand" label={t('workspacePages.database.openFull')} onClick={() => {

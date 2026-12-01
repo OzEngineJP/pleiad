@@ -61,6 +61,9 @@
   /* -- bot の顔の色（--bc1〜--bc8）。用途は bot の顔と @ の塊だけ。作った順に 1 から割り当て、9 体目から循環する（承認済み 2026-11-26、ADR 0362） -- */
   --bc1:#3a6fd8;--bc2:#e07a2e;--bc3:#2f9a6a;--bc4:#d0559a;--bc5:#8a55d0;--bc6:#c99a12;--bc7:#1f9aa8;--bc8:#d64550;
 
+  /* -- データベースの選択肢の色（Notion と同じ 10 色の名前）。選択肢の札の中の小さな点（svg の fill）にだけ使う。札の面は無彩色のまま（提案 2026-12-01） -- */
+  --tag-default:#c4c7d4;--tag-gray:#8e93a8;--tag-brown:#a27a5c;--tag-orange:#d9822b;--tag-yellow:#c9a227;--tag-green:#3f9b6c;--tag-blue:#3a77c9;--tag-purple:#8a5cc7;--tag-pink:#c95b9b;--tag-red:#cf4d4d;
+
   /* -- 線（line）。会話の筋・枝・フォーカスの輪・光の走り。枠を引くためのものではない -- */
   --line:#c9cee0;             /* 会話の筋・脇の枝 */
   --line-strong:#9eabde;      /* 分岐点の曲線・リンクの下線 */
@@ -155,6 +158,7 @@
     --fill-primary:#5665cd;--fill-primary-hover:#6573d6;--fill-off:#8a91b8;--on-fill:#f4f5ff;
     --ink:#dfe3f2;--ink-strong:#f4f6ff;--ink-weak:#8a91b8;--ink-blue:#9eabde;--ink-mark:#e07ab8;--ink-danger:#f28b98;
     --bc1:#6f9bf0;--bc2:#f0a060;--bc3:#5cc495;--bc4:#ec8cc0;--bc5:#b08cf0;--bc6:#e8c04a;--bc7:#52c4d0;--bc8:#f07c84;
+    --tag-default:#5a5e70;--tag-gray:#8a91a8;--tag-brown:#b8906f;--tag-orange:#e89a52;--tag-yellow:#dcbb4a;--tag-green:#5cc08e;--tag-blue:#6fa0e8;--tag-purple:#a985e6;--tag-pink:#e48bbd;--tag-red:#ec7b7b;
     --line:#2c2f3f;--line-strong:#454a66;--line-blue:#728cd7;--line-mark:#c94f9a;--line-faint:#1a1b22;
     --ink-code-comment:#6f7699;--ink-code-string:#b8c4e0;--ink-code-number:#c48fd4;
     --ink-code-keyword:#8fa0e6;--ink-code-fn:#dfe3f2;
@@ -177,6 +181,7 @@
   --fill-primary:#5665cd;--fill-primary-hover:#6573d6;--fill-off:#8a91b8;--on-fill:#f4f5ff;
   --ink:#dfe3f2;--ink-strong:#f4f6ff;--ink-weak:#8a91b8;--ink-blue:#9eabde;--ink-mark:#e07ab8;--ink-danger:#f28b98;
   --bc1:#6f9bf0;--bc2:#f0a060;--bc3:#5cc495;--bc4:#ec8cc0;--bc5:#b08cf0;--bc6:#e8c04a;--bc7:#52c4d0;--bc8:#f07c84;
+  --tag-default:#5a5e70;--tag-gray:#8a91a8;--tag-brown:#b8906f;--tag-orange:#e89a52;--tag-yellow:#dcbb4a;--tag-green:#5cc08e;--tag-blue:#6fa0e8;--tag-purple:#a985e6;--tag-pink:#e48bbd;--tag-red:#ec7b7b;
   --line:#2c2f3f;--line-strong:#454a66;--line-blue:#728cd7;--line-mark:#c94f9a;--line-faint:#1a1b22;
   --ink-code-comment:#6f7699;--ink-code-string:#b8c4e0;--ink-code-number:#c48fd4;
   --ink-code-keyword:#8fa0e6;--ink-code-fn:#dfe3f2;

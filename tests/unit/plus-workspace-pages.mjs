@@ -374,7 +374,7 @@ export default async function (t) {
 
     // データベースの定義の保存: 画面は定義まるごとを送る。中継は今の定義との差を、Plus の addProperty / changeProperty / saveView に分ける
     const definitionOf = () => fake.withStore(store => store.getDatabase({ id: databaseId }));
-    const definitionWrites = ['addProperty', 'changeProperty', 'saveView'];
+    const definitionWrites = ['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions'];
     const writesSince = start => fake.state.operations.slice(start).filter(item => definitionWrites.includes(item.operation));
     const marker = () => fake.state.operations.length;
     const first = await ok('getDatabase', { id: databaseId });
@@ -486,6 +486,53 @@ export default async function (t) {
       properties: [...definitionOf().properties, { id: randomUUID(), name: '読むだけ', kind: 'text' }], views: definitionOf().views });
     fake.state.stage = 'write';
     t.ok('書けない状態の Plus への定義の保存は 403 FORBIDDEN', readOnly.status === 403 && readOnly.body.code === 'FORBIDDEN');
+
+    // 列の名前の変更（renameProperty）と選択肢の編集（changeOptions）は、それを持つと答える新しい Plus にだけ送る
+    fake.state.rename = true;
+    fake.state.optionEdits = true;
+    const newPlus = await ok('capabilities', {});
+    t.ok('renameProperty・changeOptions を持つ Plus なら capabilities に propertyRename・propertyOptions: true が載る',
+      newPlus.propertyRename === true && newPlus.propertyOptions === true);
+    const beforeRename = await ok('getDatabase', { id: databaseId });
+    const renameColumn = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: beforeRename.revision, views: beforeRename.views,
+      properties: beforeRename.properties.map(property => property.id === addedStatus.id ? { ...property, name: '  進み具合 ' } : property) });
+    t.ok('列の名前の変更は renameProperty 1 回（名前は前後の空白を除く。ほかの列・ビューには触れない）',
+      writesSince(renameColumn).map(item => item.operation).join() === 'renameProperty'
+      && writesSince(renameColumn)[0].body.propertyId === addedStatus.id && writesSince(renameColumn)[0].body.name === '進み具合'
+      && definitionOf().properties.find(property => property.id === addedStatus.id).name === '進み具合',
+      JSON.stringify(writesSince(renameColumn).map(item => [item.operation, item.body.name])));
+    // 「完了」を値にした行と絞り込みを用意し、「完了」を消す・「未着手」の名前と色を変える・「進行中」を先頭に足す
+    const [todo, done] = definitionOf().properties.find(property => property.id === addedStatus.id).options;
+    const doneRow = await ok('createRow', { databaseId, title: '済み', cells: { [addedStatus.id]: done.id }, requestId: randomUUID() });
+    const withFilter = await ok('getDatabase', { id: databaseId });
+    await ok('saveDatabase', { id: databaseId, ifRevision: withFilter.revision, properties: withFilter.properties,
+      views: withFilter.views.map(view => view.id === addedBoard.id ? { ...view, settings: { ...view.settings,
+        filters: [{ propertyId: addedStatus.id, op: 'eq', value: done.id }, { propertyId: addedStatus.id, op: 'not_empty' }] } } : view) });
+    const beforeOptions = await ok('getDatabase', { id: databaseId });
+    const doing = randomUUID();
+    const optionsMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: beforeOptions.revision, views: beforeOptions.views,
+      properties: beforeOptions.properties.map(property => property.id === addedStatus.id
+        ? { ...property, options: [{ id: doing, label: '進行中', color: 'blue' }, { ...todo, label: '未着手!', color: 'red' }] } : property) });
+    const [changeOptions] = writesSince(optionsMark);
+    const afterOptions = definitionOf();
+    const optionsNow = afterOptions.properties.find(property => property.id === addedStatus.id).options;
+    t.ok('選択肢の追加・名前・色・並び・削除は、一覧まるごとの changeOptions 1 回（色は default も含めて必ず付ける）',
+      writesSince(optionsMark).length === 1 && changeOptions.operation === 'changeOptions' && changeOptions.body.propertyId === addedStatus.id
+      && JSON.stringify(changeOptions.body.options) === JSON.stringify([{ id: doing, label: '進行中', color: 'blue' }, { id: todo.id, label: '未着手!', color: 'red' }]),
+      JSON.stringify(writesSince(optionsMark).map(item => [item.operation, item.body.options])));
+    t.ok('Plus の選択肢は送った並び・名前・色になり、画面の決めた新しい id が残る',
+      optionsNow.map(option => [option.id, option.label, option.color].join(':')).join() === [doing + ':進行中:blue', todo.id + ':未着手!:red'].join());
+    t.ok('消した選択肢を値にしていた行は空になり、それを値にした絞り込みだけが外れる（Notion と同じく、行は残る）',
+      fake.withStore(store => store.getRow({ id: doneRow.id }).cells[addedStatus.id]) === undefined
+      && JSON.stringify(afterOptions.views.find(view => view.id === addedBoard.id).settings.filters) === JSON.stringify([{ propertyId: addedStatus.id, op: 'not_empty' }]));
+    const badOptions = await call('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: afterOptions.views,
+      properties: afterOptions.properties.map(property => property.id === addedStatus.id
+        ? { ...property, options: [...property.options, { id: randomUUID(), label: '進行中' }] } : property) });
+    t.ok('同じ名前の選択肢は、書く前に 400 INVALID', badOptions.status === 400 && badOptions.body.code === 'INVALID');
+    fake.state.rename = false;
+    fake.state.optionEdits = false;
     const capabilities = await ok('capabilities', {});
     t.ok('capabilities は、この版の Plus のページで出す入口の印を返す（列の種類・列の編集・幅・グループ分け・「含む」）',
       capabilities.propertyKinds.slice(0, 6).join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false

@@ -393,6 +393,201 @@ try {
   } finally { await unknownHost.close(); }
   assert.deepEqual(plusErrors, []);
   console.log('Plus-connected pages hide the entries the relay cannot save; a host without capabilities shows all');
+
+  // 選択肢の編集と値を空にする（Notion と同じ）。ここより前の取り込みで同じ名前の行が増えているので、行は最初の 1 つを使う
+  const editErrors = [];
+  const cellOf = (target, name, property) => target.getByRole('button', { name: new RegExp('^' + name + '、' + property + '、') }).first();
+  const optionMenu = (target, name) => target.getByRole('menu', { name: '「' + name + '」の操作', exact: true });
+  for (const viewport of sizes) for (const theme of ['light', 'dark']) {
+    const shot = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+    shot.on('pageerror', error => editErrors.push(error.message));
+    try {
+      await shot.goto(url(theme));
+      await row(shot, first).first().waitFor();
+      await cellOf(shot, first, '状態').click();
+      let editor = dialog(shot, 'セルの内容');
+      const search = editor.getByRole('searchbox', { name: '状態の選択肢を検索・作成', exact: true });
+      await search.fill('レビュー');
+      await button(editor, '「レビュー」を作成').waitFor();
+      await saveShot(shot, `database-cell-create-${viewport.width}-${theme}`);
+      await search.fill('');
+      await button(editor, '「進行中」の操作').click();
+      await optionMenu(shot, '進行中').getByRole('menuitemradio', { name: 'グリーン', exact: true }).waitFor();
+      await saveShot(shot, `database-option-menu-${viewport.width}-${theme}`);
+      await optionMenu(shot, '進行中').getByRole('menuitem', { name: '削除', exact: true }).click();
+      await editor.getByRole('heading', { name: '「状態」の選択肢「進行中」を削除します', exact: true }).waitFor();
+      await editor.getByText(/^「状態」の値 \d+ 件が消えます。$/).waitFor();
+      await saveShot(shot, `database-option-remove-${viewport.width}-${theme}`);
+      await button(editor, '戻る').click();
+      await editor.getByRole('radio', { name: '進行中', exact: true }).waitFor();
+      await shot.keyboard.press('Escape');
+      await editor.waitFor({ state: 'detached' });
+      await button(shot, '状態のプロパティを編集').click();
+      editor = dialog(shot, 'プロパティの設定');
+      await editor.getByRole('group', { name: '選択肢', exact: true }).waitFor();
+      assert.equal(await shot.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+      await saveShot(shot, `database-column-options-${viewport.width}-${theme}`);
+    } finally { await shot.close(); }
+  }
+
+  const editPage = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
+  editPage.on('pageerror', error => editErrors.push(error.message));
+  try {
+    await editPage.goto(url('light'));
+    await row(editPage, first).first().waitFor();
+    // セルで新しい値を打つと選択肢ができて、そのセルに入る
+    await cellOf(editPage, first, '状態').click();
+    panel = dialog(editPage, 'セルの内容');
+    const search = panel.getByRole('searchbox', { name: '状態の選択肢を検索・作成', exact: true });
+    await search.fill('保留');
+    await search.press('Enter');
+    await panel.getByRole('radio', { name: '保留', exact: true }).waitFor();
+    assert.equal(await panel.getByRole('radio', { name: '保留', exact: true }).isChecked(), true);
+    // 「…」の共通のメニューで、色・名前・並びを変える（その場で列に保存する）
+    await button(panel, '「保留」の操作').click();
+    await optionMenu(editPage, '保留').getByRole('menuitemradio', { name: 'グリーン', exact: true }).click();
+    await panel.locator('label', { hasText: '保留' }).locator('[data-color="green"]').waitFor();
+    await button(panel, '「保留」の操作').click();
+    const optionName = optionMenu(editPage, '保留').getByRole('textbox', { name: '選択肢の名前', exact: true });
+    await optionName.fill('保留中');
+    await optionName.press('Enter');
+    await panel.getByRole('radio', { name: '保留中', exact: true }).waitFor();
+    await button(panel, '「保留中」の操作').click();
+    await optionMenu(editPage, '保留中').getByRole('menuitem', { name: '上へ移動', exact: true }).click();
+    const choices = panel.getByRole('group', { name: '状態', exact: true }).locator('label');
+    for (let tries = 0; ; tries++) {
+      // 完了の組の印（✓）は名前の前に付く
+      const labels = (await choices.allTextContents()).slice(-2).map(text => text.replace(/^✓/, ''));
+      if (labels.join('/') === '保留中/完了') break;
+      if (tries > 50) assert.deepEqual(labels, ['保留中', '完了']);
+      await editPage.waitForTimeout(100);
+    }
+    await button(panel, '適用').click();
+    await button(editPage, first + '、状態、保留中').first().waitFor();
+    // 選んだ値を空に戻す
+    await cellOf(editPage, first, '状態').click();
+    await button(dialog(editPage, 'セルの内容'), '空にする').click();
+    await button(editPage, first + '、状態、空欄').first().waitFor();
+    // 使っている選択肢を消すと、件数を見せて確かめてから、その値を使っていた行から外す
+    await cellOf(editPage, first, '状態').click();
+    panel = dialog(editPage, 'セルの内容');
+    await panel.getByRole('radio', { name: '保留中', exact: true }).check();
+    await button(panel, '適用').click();
+    await button(editPage, first + '、状態、保留中').first().waitFor();
+    await cellOf(editPage, third, '状態').click();
+    panel = dialog(editPage, 'セルの内容');
+    await button(panel, '「保留中」の操作').click();
+    await optionMenu(editPage, '保留中').getByRole('menuitem', { name: '削除', exact: true }).click();
+    await panel.getByText('「状態」の値 1 件が消えます。', { exact: true }).waitFor();
+    await button(panel, '削除する').click();
+    await panel.getByRole('radio', { name: '完了', exact: true }).waitFor();
+    assert.equal(await panel.getByRole('radio', { name: '保留中', exact: true }).count(), 0);
+    await editPage.keyboard.press('Escape');
+    await button(editPage, first + '、状態、空欄').first().waitFor();
+    // 日付も空に戻せる
+    await cellOf(editPage, first, '期限').click();
+    await button(dialog(editPage, 'セルの内容'), '空にする').click();
+    await button(editPage, first + '、期限、空欄').first().waitFor();
+    // 列の設定から足す・消す（使っている選択肢を消すときは確かめる）
+    await button(editPage, '状態のプロパティを編集').click();
+    panel = dialog(editPage, 'プロパティの設定');
+    let optionList = panel.getByRole('group', { name: '選択肢', exact: true });
+    await optionList.getByRole('textbox', { name: '新しい選択肢', exact: true }).fill('レビュー中');
+    await optionList.getByRole('textbox', { name: '新しい選択肢', exact: true }).press('Enter');
+    await optionList.getByText('レビュー中', { exact: true }).waitFor();
+    await button(optionList, '「未着手」の操作').click();
+    await optionMenu(editPage, '未着手').getByRole('menuitem', { name: '削除', exact: true }).click();
+    await button(panel, '保存').click();
+    await panel.getByRole('heading', { name: '「状態」の選択肢 1 個を削除します', exact: true }).waitFor();
+    await panel.getByText(/^「状態」の値 \d+ 件が消えます。$/).waitFor();
+    await button(panel, '変更する').click();
+    await panel.waitFor({ state: 'detached' });
+    await button(editPage, second + '、状態、空欄').first().waitFor();
+    // 複数選択は全部外せる（外しきったら空欄）
+    await button(editPage, 'プロパティを追加').click();
+    panel = dialog(editPage, 'プロパティの設定');
+    await panel.getByLabel('プロパティ名').fill('タグ');
+    await panel.getByLabel('種類').selectOption('multi_select');
+    optionList = panel.getByRole('group', { name: '選択肢', exact: true });
+    for (const label of ['急ぎ', '確認待ち']) {
+      await optionList.getByRole('textbox', { name: '新しい選択肢', exact: true }).fill(label);
+      await optionList.getByRole('textbox', { name: '新しい選択肢', exact: true }).press('Enter');
+    }
+    await button(panel, '追加').click();
+    await panel.waitFor({ state: 'detached' });
+    await cellOf(editPage, first, 'タグ').click();
+    panel = dialog(editPage, 'セルの内容');
+    await panel.getByRole('checkbox', { name: '急ぎ', exact: true }).check();
+    await panel.getByRole('checkbox', { name: '確認待ち', exact: true }).check();
+    await button(panel, '適用').click();
+    await button(editPage, first + '、タグ、急ぎ、確認待ち').first().waitFor();
+    await cellOf(editPage, first, 'タグ').click();
+    panel = dialog(editPage, 'セルの内容');
+    await button(panel, 'すべて外す').click();
+    assert.equal(await panel.getByRole('checkbox', { checked: true }).count(), 0);
+    await button(panel, '適用').click();
+    await button(editPage, first + '、タグ、空欄').first().waitFor();
+    // 日本語の名前は、数字を数として並べる（第1回・第2回・第10回）
+    for (const name of ['第10回 確認', '第2回 確認', '第1回 確認']) {
+      await button(editPage, '新規行を末尾に追加').click();
+      const rowName = editPage.getByRole('textbox', { name: '行の名前', exact: true });
+      await rowName.fill(name);
+      await rowName.press('Enter');
+      await row(editPage, name).waitFor();
+    }
+    await button(editPage, '並べ替え').click();
+    panel = dialog(editPage, '並べ替え');
+    await button(panel, '並べ替えを追加').click();
+    await panel.getByRole('combobox', { name: '並べ替え 1 のプロパティ' }).selectOption({ label: '案件名' });
+    await panel.getByRole('combobox', { name: '並べ替え 1 の順序' }).selectOption('asc');
+    await button(panel, '適用').click();
+    await panel.waitFor({ state: 'detached' });
+    await editPage.waitForFunction(() => [...document.querySelectorAll('tbody .workspace-db-row-link')]
+      .map(link => link.textContent).filter(text => text?.startsWith('第')).join('/') === '第1回 確認/第2回 確認/第10回 確認');
+    // 写し: 空に戻した値・消した選択肢・足した選択肢・日本語の並び
+    await editPage.reload();
+    await row(editPage, first).first().waitFor();
+    await button(editPage, first + '、状態、空欄').first().waitFor();
+    await button(editPage, first + '、期限、空欄').first().waitFor();
+    await saveShot(editPage, 'database-cleared-1280-light');
+    await button(editPage, '並べ替え').click();
+    panel = dialog(editPage, '並べ替え');
+    await button(panel, '並べ替え 1 を削除').click();
+    await button(panel, '適用').click();
+    await panel.waitFor({ state: 'detached' });
+  } finally { await editPage.close(); }
+  console.log('Options created in a cell and in the column settings, renamed, recoloured, moved and deleted with confirmation; select, date and multi-select cleared; natural Japanese order');
+
+  // Plus: 列の名前の変更・選択肢の編集を答える Plus なら名前の欄と選択肢の編集が出る。答えない（古い）Plus では出さない
+  for (const newer of [true, false]) {
+    const capabilities = { ...plusCapabilities, propertyChange: true, ...(newer && { propertyRename: true, propertyOptions: true }) };
+    for (const viewport of newer ? sizes : [sizes[0]]) for (const theme of newer ? ['light', 'dark'] : ['light']) {
+      const plusPage = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+      plusPage.on('pageerror', error => editErrors.push(error.message));
+      try {
+        await plusPage.goto(url(theme) + '&' + new URLSearchParams({ capabilities: JSON.stringify(capabilities) }));
+        await row(plusPage, first).first().waitFor();
+        await button(plusPage, '状態のプロパティを編集').click();
+        const editor = dialog(plusPage, 'プロパティの設定');
+        const nameBox = editor.getByLabel('プロパティ名');
+        await nameBox.waitFor();
+        assert.equal(await nameBox.getAttribute('readonly'), newer ? null : '');
+        assert.equal(await editor.getByText('この Pleiad Plus は、列の名前の変更にまだ対応していません。').count(), newer ? 0 : 1);
+        assert.equal(await editor.getByRole('group', { name: '選択肢', exact: true }).count(), newer ? 1 : 0);
+        await saveShot(plusPage, `database-plus-${newer ? 'rename' : 'old'}-${viewport.width}-${theme}`);
+        await plusPage.keyboard.press('Escape');
+        await editor.waitFor({ state: 'detached' });
+        await cellOf(plusPage, first, '状態').click();
+        const cellEditor = dialog(plusPage, 'セルの内容');
+        await cellEditor.getByRole('group', { name: '状態', exact: true }).waitFor();
+        assert.equal(await cellEditor.getByRole('searchbox', { name: '状態の選択肢を検索・作成', exact: true }).count(), newer ? 1 : 0);
+        assert.equal(await cellEditor.getByRole('button', { name: /^「.+」の操作$/ }).count() > 0, newer);
+        await plusPage.keyboard.press('Escape');
+      } finally { await plusPage.close(); }
+    }
+  }
+  assert.deepEqual(editErrors, []);
+  console.log('A Plus that renames columns and edits options shows the name field and the option editing; an older Plus does not');
 } finally {
   await browser?.close();
   await server?.close();

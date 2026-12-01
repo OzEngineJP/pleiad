@@ -657,6 +657,49 @@ function newKindTests(t, dir) {
   } finally { s.close(); }
 }
 
+// Select options as in Notion and Plus's changeOptions: colours, renaming, reordering and deleting; clearing values; natural sort
+function optionTests(t, s) {
+  const single = uuid(), multi = uuid(), name = uuid(), when = uuid(), table = uuid();
+  const [todo, done, red, blue] = [uuid(), uuid(), uuid(), uuid()];
+  let db = s.createDatabase({ title: '選択肢', properties: [
+    { id: single, name: '状態', kind: 'select', options: [{ id: todo, label: '未着手' }, { id: done, label: '完了', color: 'green' }] },
+    { id: multi, name: 'タグ', kind: 'multi_select', options: [{ id: red, label: '赤', color: 'red' }, { id: blue, label: '青', color: 'default' }] },
+    { id: name, name: '名前', kind: 'text' }, { id: when, name: '日付', kind: 'date' }],
+  views: [{ id: table, kind: 'table', name: 'All', settings: { filters: [{ propertyId: single, op: 'eq', value: done },
+    { propertyId: multi, op: 'contains', value: blue }, { propertyId: single, op: 'not_empty' }] } }] }).database;
+  const options = id => db.properties.find(p => p.id === id).options;
+  assert.deepEqual(options(single), [{ id: todo, label: '未着手' }, { id: done, label: '完了', color: 'green' }]);
+  assert.deepEqual(options(multi)[1], { id: blue, label: '青' });
+  assert.throws(() => s.saveDatabase({ id: db.id, ifRevision: db.revision, views: db.views,
+    properties: db.properties.map(p => p.id === single ? { ...p, options: [{ id: todo, label: '未着手', color: 'teal' }] } : p) }), code('INVALID'));
+  t.ok('選択肢の色は Notion の 10 色だけを持ち、default は持たない（知らない色は INVALID）', true);
+
+  const row = s.createRow({ databaseId: db.id, title: '一', cells: { [single]: done, [multi]: [red, blue], [when]: { date: '2026-12-01' } } });
+  const other = s.createRow({ databaseId: db.id, title: '二', cells: { [single]: todo } });
+  const fresh = uuid();
+  db = s.saveDatabase({ id: db.id, ifRevision: db.revision, views: db.views, properties: db.properties.map(p =>
+    p.id === single ? { ...p, options: [{ id: fresh, label: '進行中', color: 'blue' }, { id: todo, label: '未着手!', color: 'red' }] }
+    : p.id === multi ? { ...p, options: [{ id: red, label: '赤' }] } : p) });
+  assert.deepEqual(options(single).map(o => [o.label, o.color ?? 'default']), [['進行中', 'blue'], ['未着手!', 'red']]);
+  const after = s.getRow({ id: row.id });
+  assert.ok(!(single in after.cells) && after.cells[multi].join() === red && after.version > row.version);
+  assert.equal(s.getRow({ id: other.id }).cells[single], todo);
+  assert.deepEqual(db.views[0].settings.filters, [{ propertyId: single, op: 'not_empty' }]);
+  t.ok('選択肢の追加・名前・色・並び・削除を 1 回で保存し、消した選択肢は行から外れ（複数選択はその選択肢だけ）、それを値にした絞り込みも外れる', true);
+
+  const cleared = s.updateRow({ id: other.id, ifVersion: s.getRow({ id: other.id }).version, cells: { [single]: null } });
+  const emptied = s.updateRow({ id: row.id, ifVersion: after.version, cells: { [multi]: [], [when]: null } });
+  assert.ok(!(single in cleared.cells) && !(multi in emptied.cells) && !(when in emptied.cells));
+  t.ok('選択・日付は null で空に戻り、複数選択は全部外すと（[] でも）空のセルになる（Plus と同じ）', true);
+
+  const titles = ['第10章', 'か', '第2章', 'あ', '第1章'];
+  for (const title of titles) s.createRow({ databaseId: db.id, title: '', cells: { [name]: title } });
+  db = s.saveDatabase({ id: db.id, ifRevision: db.revision, properties: db.properties,
+    views: [{ ...db.views[0], settings: { filters: [{ propertyId: name, op: 'not_empty' }], sorts: [{ propertyId: name, direction: 'asc' }] } }] });
+  assert.deepEqual(values(s, db).map(r => r.values[name].value), ['あ', 'か', '第1章', '第2章', '第10章']);
+  t.ok('文字の並べ替えは日本語の自然な順（数字は数の大きさで並ぶ。Plus の plus.natural_ja と同じ）', true);
+}
+
 export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-data-'));
   const dir = path.join(root, 'original'), copyDir = path.join(root, 'copy'), restoreDir = path.join(root, 'restore');
@@ -669,6 +712,7 @@ export default async function (t) {
     const fixture = databaseTests(t, s, page);
     const attachmentId = transferTests(t, s, copy, fixture);
     databaseViewEditingTests(t, s, page);
+    optionTests(t, s);
     fs.mkdirSync(path.join(root, 'trash'));
     trashTests(t, path.join(root, 'trash'));
     fs.mkdirSync(path.join(root, 'kinds'));

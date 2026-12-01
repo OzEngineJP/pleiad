@@ -11,6 +11,9 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
  * - propertyEdit: renaming a column, editing its options, moving it
  * - propertyChange: changing the kind of an existing column, and editing a formula, relation or rollup.
  *   When absent it follows propertyEdit (the local store has both); a Plus that answers its kinds says true.
+ * - propertyRename: renaming an existing column. When absent it follows propertyEdit; a Plus that renames columns says true.
+ * - propertyOptions: adding, renaming, recolouring, reordering and deleting the options of a select column (typing a new
+ *   value in a cell creates one too). When absent it follows propertyEdit; a Plus with changeOptions says true.
  * - columnWidths: resizing a column
  * - groupBy: the "group by" setting of a view
  * - filterContains: the kinds of column that can use the "contains" filter
@@ -25,6 +28,8 @@ export type PagesCapabilities = {
   propertyKinds?: PropertyKind[];
   propertyEdit?: boolean;
   propertyChange?: boolean;
+  propertyRename?: boolean;
+  propertyOptions?: boolean;
   columnWidths?: boolean;
   groupBy?: boolean;
   filterContains?: string[];
@@ -37,7 +42,7 @@ export type PagesCapabilities = {
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
 export const restricted: PagesCapabilities = {
-  propertyKinds: ['text'], propertyEdit: false, propertyChange: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
+  propertyKinds: ['text'], propertyEdit: false, propertyChange: false, propertyRename: false, propertyOptions: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 };
 
@@ -47,6 +52,10 @@ export const kindAllowed = (capabilities: PagesCapabilities, kind: PropertyKind)
   !capabilities.propertyKinds || capabilities.propertyKinds.includes(kind);
 export const changeAllowed = (capabilities: PagesCapabilities) =>
   capabilities.propertyChange ?? capabilities.propertyEdit !== false;
+export const renameAllowed = (capabilities: PagesCapabilities) =>
+  capabilities.propertyRename ?? capabilities.propertyEdit !== false;
+export const optionsAllowed = (capabilities: PagesCapabilities) =>
+  capabilities.propertyOptions ?? capabilities.propertyEdit !== false;
 export const structureAllowed = (capabilities: PagesCapabilities) => capabilities.structure !== false;
 export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
   !capabilities.blocks || capabilities.blocks.includes(block);

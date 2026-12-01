@@ -1318,6 +1318,8 @@ Codex は OpenAI Blossom、Claude Code は Claude マーク、Antigravity は An
 - 役割の大きさ `--fs-body` / `--fs-title` / `--fs-ui` / `--fs-meta` / `--fs-target` / `--fs-verb` / `--fs-term`、アイコン `--icon` / `--icon-s`、押せる大きさ `--hit`。PC は上の段の別名で、700px 以下だけ上がる（「スマホの大きさの段階」、[ADR 0256](adr/0256-mobile-size-scale.md)）
 - 動き `--dur-fast` 120ms / `--dur` 240ms / `--dur-slow` 560ms / `--dur-branch` 900ms、`--ease-out` / `--ease-organic`。
   `prefers-reduced-motion` では全部 0ms。走っている弧は静止した 3/4 周に落とす
+- 選択肢の色 `--tag-default/gray/brown/orange/yellow/green/blue/purple/pink/red`（**提案（2026-12-01）**。ワークスペースの DB の選択・複数選択の選択肢の色。Notion の 10 色に合わせた名前で、Plus にも同じ名前で保存する）。
+  面には使わない。選択肢の札は無彩色の面のまま、名前の前の 8px の丸だけをこの色で塗る（§2.1 の「薄い色地 + 同系の濃い文字」を作らない）。ライトとダークで別の値を持つ
 
 ---
 

@@ -1,7 +1,9 @@
 // デスクトップ版の「データベースの定義の保存」（saveDatabase）を、Plus の個別の操作に分ける計画の部分（Plus へは出ない）。
-// 画面は「定義まるごと（列・ビューの一覧）」を送る。Plus は 列を足す（addProperty）・列の種類を変える（changeProperty）・
-// ビューを足す／直す（saveView）しか持たないので、今の定義との差を取り、Plus が持つ操作だけに分ける。
-// Plus が持たない変更（列の名前・選択肢の編集、列・ビューの削除、列の並べ替え、列の幅・先頭列の名前・グループ分け）は、
+// 画面は「定義まるごと（列・ビューの一覧）」を送る。Plus は 列の名前を変える（renameProperty、新しい Plus だけ）・列を足す
+// （addProperty）・列の種類を変える（changeProperty）・ビューを足す／直す（saveView）しか持たないので、今の定義との差を取り、
+// Plus が持つ操作だけに分ける。
+// 選択肢の追加・名前・色・並び・削除は、選択肢の一覧まるごとの置き換え（changeOptions、新しい Plus だけ）にする。
+// Plus が持たない変更（古い Plus での列の名前・選択肢の編集、列・ビューの削除、列の並べ替え、列の幅・先頭列の名前・グループ分け）は、
 // 1 つも書く前に UNSUPPORTED で断る（書き始めてから断ると、半分だけ保存された状態が残る）。
 
 /** Plus で新しく足せる列の種類（画面の選べる種類 = 中継の capabilities.propertyKinds と同じ） */
@@ -21,7 +23,6 @@ const isObject = value => value !== null && typeof value === 'object' && !Array.
 const sortKeys = value => Array.isArray(value) ? value.map(sortKeys)
   : isObject(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sortKeys(value[key])])) : value;
 const same = (a, b) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
-const labelsOf = property => (property.options ?? []).map(option => option.label);
 // Plus が持つビューの設定（database-query.mjs の viewSettings）。ほかの項目は Plus が捨てる
 const settingsOf = ({ filters = [], sorts = [], propertyId, columns, conversation } = {}) =>
   ({ filters, sorts, ...(propertyId !== undefined && { propertyId }), ...(columns !== undefined && { columns }),
@@ -62,17 +63,43 @@ function fieldsOf(property, fail) {
   return {};
 }
 
-/** 新しい列の入力を確かめる（Plus の propertyInput・label と同じ決まり。書く前に断るため） */
+/** 選択肢の色（Notion と同じ 10 色。Plus の plus.database_options.color と同じ名前）。色の無い選択肢は default */
+const colors = new Set(['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
+const colorOf = option => option?.color ?? 'default';
+
+/**
+ * 選択肢の一覧を確かめ、Plus に送る形（名前は前後の空白を除く・色は必ず付ける）にする。Plus の changeOptions・propertyInput と同じ決まり
+ * （100 個まで・空でない・256 字まで・\0 を含まない・名前が重ならない）。id は今の選択肢の id か、画面が決めた新しい id
+ */
+function checkOptions(options, fail) {
+  if (!Array.isArray(options) || options.length > 100) fail('INVALID', 'Invalid select options');
+  const checked = options.map(option => {
+    if (!isObject(option) || typeof option.label !== 'string' || (option.id !== undefined && !isId(option.id))
+      || !colors.has(colorOf(option))) fail('INVALID', 'Invalid select options');
+    const label = option.label.trim();
+    if (!label || label.length > 256 || label.includes('\0')) fail('INVALID', 'Invalid select options');
+    return { ...(option.id !== undefined && { id: option.id }), label, color: colorOf(option) };
+  });
+  if (new Set(checked.map(option => option.label)).size !== checked.length
+    || new Set(checked.flatMap(option => option.id ?? [])).size !== checked.filter(option => option.id !== undefined).length) {
+    fail('INVALID', 'Invalid select options');
+  }
+  return checked;
+}
+const sameOptions = (a = [], b = []) => same(a.map(o => ({ id: o.id, label: o.label, color: colorOf(o) })),
+  b.map(o => ({ id: o.id, label: o.label, color: colorOf(o) })));
+
+/**
+ * 新しい列の入力を確かめる（Plus の propertyInput・label と同じ決まり。書く前に断るため）。
+ * labels は選択肢の名前だけ（古い Plus へ）、choices は名前と色（changeOptions を持つ Plus へ）
+ */
 function checkNewProperty(property, fail) {
   const { name, kind } = property;
   if (typeof name !== 'string' || !name.trim() || name.length > 256 || name.includes('\0')) fail('INVALID', 'Invalid property name');
   if (!addableKinds.has(kind)) fail('UNSUPPORTED', `A ${kind} column cannot be added with Pleiad Plus pages yet`);
-  const labels = choiceKinds.has(kind) ? labelsOf(property).map(label => typeof label === 'string' ? label.trim() : '') : [];
   if (!choiceKinds.has(kind) && (property.options ?? []).length) fail('INVALID', 'Only select columns have options');
-  if (labels.length > 100 || labels.some(label => !label || label.length > 256) || new Set(labels).size !== labels.length) {
-    fail('INVALID', 'Invalid select options');
-  }
-  return { name: name.trim(), kind, labels, fields: fieldsOf(property, fail) };
+  const choices = choiceKinds.has(kind) ? checkOptions(property.options ?? [], fail).map(({ label, color }) => ({ label, color })) : [];
+  return { name: name.trim(), kind, labels: choices.map(choice => choice.label), choices, fields: fieldsOf(property, fail) };
 }
 
 /**
@@ -100,13 +127,18 @@ function sameKindChange(property, old, fail) {
  * @param {{ properties: object[], views: object[] }} current
  * @param {{ properties: object[], views: object[] }} next
  * @param {(code: string, message: string) => never} fail 誤りを投げる（中継の WorkspaceRelayError）
- * @returns {{ adds: {id: string, name: string, kind: string, labels: string[], fields: object}[],
- *   kinds: {id: string, kind: string, labels: string[], fields: object}[],
+ * @param {{ rename?: boolean, options?: boolean }} [options] rename: Plus が列の名前を変えられる（capabilities の propertyRename）。
+ *   無ければ名前の変更は断る。options: Plus が選択肢の一覧を置き換えられる（capabilities の propertyOptions。changeOptions）。
+ *   無ければ選択肢の追加・名前・色・並び・削除は断る
+ * @returns {{ renames: {id: string, name: string}[], options: {id: string, options: {id?: string, label: string, color: string}[]}[],
+ *   adds: {id: string, name: string, kind: string, labels: string[], choices: object[], fields: object}[],
+ *   kinds: {id: string, kind: string, labels: string[], choices: object[], fields: object}[],
  *   views: {id?: string, screenId: string, name: string, kind: string, settings: object}[] }}
  *   adds・kinds の id は画面が決めた id（kinds は Plus の id）。fields は種類ごとの設定（Plus の入力の名前。fieldsOf）。
+ *   options は選択肢の一覧まるごと（並びのとおり。無い選択肢は Plus が消し、使っていたセルから外す）。
  *   views の settings は新しい列の id がまだ画面の id のまま
  */
-export function planDefinition(current, next, fail) {
+export function planDefinition(current, next, fail, { rename = false, options: optionEdits = false } = {}) {
   const ids = new Set();
   for (const property of next.properties) {
     if (!isObject(property) || typeof property.id !== 'string' || ids.has(property.id)) fail('INVALID', 'Invalid database property');
@@ -126,22 +158,34 @@ export function planDefinition(current, next, fail) {
     fail('UNSUPPORTED', 'Reordering columns is not available with Pleiad Plus pages yet');
   }
 
-  const plan = { adds: [], kinds: [], views: [] };
+  const plan = { renames: [], options: [], adds: [], kinds: [], views: [] };
   for (const property of next.properties) {
     const old = before.get(property.id);
     if (!old) { plan.adds.push({ id: property.id, ...checkNewProperty(property, fail) }); continue; }
-    if (property.name !== old.name) fail('UNSUPPORTED', 'Renaming a column is not available with Pleiad Plus pages yet');
+    if (property.name !== old.name) {
+      if (!rename) fail('UNSUPPORTED', 'Renaming a column is not available with this Pleiad Plus');
+      const { name } = property;
+      if (typeof name !== 'string' || !name.trim() || name.length > 256 || name.includes('\0')) fail('INVALID', 'Invalid property name');
+      if (name.trim() !== old.name) plan.renames.push({ id: property.id, name: name.trim() });
+    }
     if (property.kind === old.kind) {
-      if (!same(property.options ?? [], old.options ?? [])) {
-        fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
+      if (!sameOptions(property.options, old.options)) {
+        if (!optionEdits || !choiceKinds.has(old.kind)) fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
+        plan.options.push({ id: property.id, options: checkOptions(property.options ?? [], fail) });
       }
       // 式だけを直した数式・先を変えた関係・元を変えた集計は、同じ種類のまま changeProperty で設定を置き換える
       const fields = sameKindChange(property, old, fail);
-      if (fields) plan.kinds.push({ id: property.id, kind: old.kind, labels: [], fields });
+      if (fields) plan.kinds.push({ id: property.id, kind: old.kind, labels: [], choices: [], fields });
       continue;
     }
-    const { kind, labels, fields } = checkNewProperty(property, fail);
-    plan.kinds.push({ id: property.id, kind, labels, fields });
+    const { kind, labels, choices, fields } = checkNewProperty(property, fail);
+    plan.kinds.push({ id: property.id, kind, labels, choices, fields });
+  }
+  // A name another column has is refused before anything is written (Plus would refuse it too, with property_name)
+  for (const { id, name } of plan.renames) {
+    if (next.properties.some(other => other.id !== id && typeof other.name === 'string' && other.name.trim() === name)) {
+      fail('CONFLICT', 'property_name');
+    }
   }
 
   const known = new Set(['title', ...ids]);
