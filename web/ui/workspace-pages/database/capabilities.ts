@@ -14,6 +14,8 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
  * - filterContains: the kinds of column that can use the "contains" filter
  * - transfer: the import / export entries of the database menu
  * - blocks: the entries of the block menu (the "/" menu) a page body can save
+ * - structure: creating, deleting and moving pages and databases, and so the entries that do it (new page, child page,
+ *   database, delete, drag). A workspace the person can only work inside (a guest of a shared page) answers false.
  */
 export type PagesCapabilities = {
   propertyKinds?: PropertyKind[];
@@ -23,6 +25,7 @@ export type PagesCapabilities = {
   filterContains?: string[];
   transfer?: boolean;
   blocks?: string[];
+  structure?: boolean;
 };
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
@@ -35,6 +38,7 @@ export const CapabilitiesContext = createContext<PagesCapabilities>({});
 export const useCapabilities = () => useContext(CapabilitiesContext);
 export const kindAllowed = (capabilities: PagesCapabilities, kind: PropertyKind) =>
   !capabilities.propertyKinds || capabilities.propertyKinds.includes(kind);
+export const structureAllowed = (capabilities: PagesCapabilities) => capabilities.structure !== false;
 export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
   !capabilities.blocks || capabilities.blocks.includes(block);
 

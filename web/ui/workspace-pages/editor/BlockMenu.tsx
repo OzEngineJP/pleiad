@@ -37,18 +37,20 @@ export function makeBlock(type: BlockChoice): Block {
   }
 }
 
-export function BlockMenu({ anchor, query, choose, close, mentionNames, mention, manual, id, allowed }: {
+export function BlockMenu({ anchor, query, choose, close, mentionNames, mention, manual, id, allowed, hidden }: {
   anchor: DOMRect | HTMLElement; query: string; choose: (choice: BlockChoice) => void; close: () => void;
   mentionNames?: string[]; mention: (name: string) => void; manual: boolean; id: string;
   /** The entries the host can save; absent means all of them */
   allowed?: readonly string[];
+  /** Entries to leave out whatever the host saves (the ones that create a page or a database, where the person cannot) */
+  hidden?: readonly string[];
 }) {
   const [manualQuery, setManualQuery] = useState('');
   const term = (manual ? manualQuery : query).toLocaleLowerCase();
   const items = mentionNames
     ? mentionNames.filter(name => name.toLocaleLowerCase().includes(term))
       .map(name => ({ label: name, icon: 'text' as const, group: t('workspacePages.editor.mention'), description: '', run: () => mention(name) }))
-    : choices.filter(choice => (!allowed || allowed.includes(choice[0])) && choice.some(value => value.toLocaleLowerCase().includes(term)))
+    : choices.filter(choice => (!allowed || allowed.includes(choice[0])) && !hidden?.includes(choice[0]) && choice.some(value => value.toLocaleLowerCase().includes(term)))
       .map(([key, label, icon, group, description]) => ({ label, icon, group, description, run: () => choose(key) }));
   const [index, setIndex] = useState(0);
   const options = useRef<(HTMLButtonElement | null)[]>([]);

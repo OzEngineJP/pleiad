@@ -3,16 +3,20 @@ import { Button, Input } from '../../components/Controls';
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from 'react';
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
+import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { moveTarget, pageName, type Page, type SearchResult } from '../model';
 import type { PagesStore } from '../pages-store';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
 
 export function PageTree({ store, path, open, onDelete }: {
   store: PagesStore; path: readonly string[]; open: (path: string[]) => void; onDelete?: (id: string) => void;
 }) {
-  const readOnly = store.client.readOnly;
+  // 作る・消す・動かすの入口は、読むだけの所と、中を編集するだけの所（共有されたページのゲスト）では出さない
+  const structure = structureAllowed(usePagesCapabilities(store.client));
+  const readOnly = store.client.readOnly || !structure;
   const pages = useStore(store, state => state.pages);
   const drafts = useStore(store, state => state.titles);
   const ready = useStore(store, state => state.treeReady);
@@ -173,6 +177,7 @@ export function PageTree({ store, path, open, onDelete }: {
   }
 
   return <section className="wp-list" aria-label={t('workspacePages.pages.list')}>
+    {store.client.workspaces && <WorkspaceSwitcher switcher={store.client.workspaces} />}
     <label className="wp-search"><Icon name="search" /><Input type="search" placeholder={t('workspacePages.pages.search')} aria-label={t('workspacePages.pages.search')}
       value={query} onChange={event => { setQuery(event.target.value); setResults(null); setSearchError(false); }} /></label>
     {!readOnly && <div className="wp-new-row">

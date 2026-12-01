@@ -5689,7 +5689,14 @@
       "restore": "Undo",
       "restored": "Restored \"{{page}}\"",
       "deleteFailed": "Could not delete the page",
-      "restoreFailed": "Could not restore the page"
+      "restoreFailed": "Could not restore the page",
+      "switchFailed": "Could not switch workspace",
+      "personalWorkspace": "My pages",
+      "workspaceGroup": {
+        "personal": "Personal",
+        "organization": "Organizations",
+        "shared": "Shared pages"
+      }
     },
     "editor": {
       "file": "File",

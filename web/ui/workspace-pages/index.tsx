@@ -6,6 +6,7 @@ import { Icon } from './Icon';
 import { SolidRailIcon } from '../frame/icons';
 import type { FrameSectionProps } from '../frame/types';
 import { deleteWithUndo, type Notice } from './delete-page';
+import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { createPagesStore, type PagesStore, type SyncState } from './pages-store';
 import { PageTree } from './tree/PageTree';
@@ -58,8 +59,17 @@ export function createPagesArea(options: PagesAreaOptions): {
   // The route on screen right now: a delete finishes later, and where to go (or come back to) depends on where the person is by then.
   const route: { path: readonly string[] } = { path: [] };
   const useFollow = (path: readonly string[]) => useEffect(() => { route.path = path; });
-  // A read-only workspace (the Plus browser reader) cannot delete, so no entry for it is offered.
-  const remove = (store: PagesStore, navigate: (path: string[]) => void) => client.readOnly ? undefined : (id: string) => {
+  // The page on screen belongs to the workspace that was shown: when the workspace changes (the person chose another one, or the
+  // account behind the host changed) it is closed. Both the list and the body watch, because either may be the one on screen.
+  const shown: { version?: number } = {};
+  const useCloseOnSwitch = (version: number, path: readonly string[], navigate: (path: string[]) => void) => useEffect(() => {
+    const before = shown.version;
+    shown.version = version;
+    if (client.workspaces && before !== undefined && before !== version && path.length) navigate([]);
+    // only a new workspace closes the page, not a new path
+  }, [version]);
+  // A read-only workspace (the Plus browser reader) cannot delete, and neither can one the person only works inside (a guest).
+  const remove = (store: PagesStore, navigate: (path: string[]) => void, structure: boolean) => client.readOnly || !structure ? undefined : (id: string) => {
     void deleteWithUndo({ store, id, getPath: () => route.path, open: navigate, notify: options.notify });
   };
   function usePages() {
@@ -67,6 +77,7 @@ export function createPagesArea(options: PagesAreaOptions): {
     if (!current || !Object.is(snapshot, current.snapshot)) {
       const scoped: WorkspaceClient = {
         scope,
+        workspaces: client.workspaces,
         readOnly: client.readOnly,
         request(operation, input, requestOptions) {
           if (!Object.is(snapshot, scope?.getSnapshot())) {
@@ -81,22 +92,26 @@ export function createPagesArea(options: PagesAreaOptions): {
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {
     const { store, version } = usePages();
+    const structure = structureAllowed(usePagesCapabilities(store.client));
     useFollow(path);
+    useCloseOnSwitch(version, path, navigate);
     return <PageTree key={version} store={store} path={path} open={next => { navigate(next); closeList(); }}
-      onDelete={remove(store, navigate)} />;
+      onDelete={remove(store, navigate, structure)} />;
   }
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();
+    const structure = structureAllowed(usePagesCapabilities(store.client));
     useFollow(path);
+    useCloseOnSwitch(version, path, navigate);
     const [id, block] = path;
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
       store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} row />;
     if (id) return <Document key={version + ':' + id} id={id} store={store} options={options}
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
-      onDelete={remove(store, navigate)} />;
+      onDelete={remove(store, navigate, structure)} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <div className="wp-empty">
-        {store.client.readOnly ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
+        {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
           <Icon name="plus" />{t('workspacePages.pages.create')}
         </Button>}
       </div></>;

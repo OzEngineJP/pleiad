@@ -14,6 +14,22 @@
 
 .wp-list{height:100%;min-height:0;overflow:auto;padding:var(--sp-1) var(--sp-3) var(--sp-2)} /* チャットの一覧（web/style.css の .search）と同じ余白 */
 .wp-list h3{margin:var(--sp-3) var(--sp-1) var(--sp-1);color:var(--ink-weak);font-size:var(--fs-meta);font-weight:600}
+/* 今のワークスペース。検索欄と同じ左右の余白で、チャットの一覧の上の並びと高さをそろえる */
+.wp-workspace{
+  display:flex;align-items:center;justify-content:flex-start;gap:var(--sp-2);width:100%;min-height:var(--hit);
+  margin:0 0 var(--sp-1);padding:var(--sp-1) var(--sp-3);border-radius:var(--r-s);
+  color:var(--ink-strong);font-size:var(--fs);font-weight:600;text-align:start
+}
+.wp-workspace[data-static]{cursor:default}
+.wp-ws-mark{
+  flex:none;display:grid;place-items:center;width:calc(var(--icon) + var(--sp-1));height:calc(var(--icon) + var(--sp-1));
+  border-radius:var(--r-s);background:var(--surface-paper);box-shadow:inset 0 0 0 var(--hair) var(--line);
+  color:var(--ink-strong);font-size:var(--fs-meta);font-weight:600
+}
+.wp-ws-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wp-workspace>.wp-icon{color:var(--ink-weak)}
+/* ワークスペースの行が名前を出しているときは、その下の「ワークスペース」の見出しは目では要らない（読み上げには残す） */
+.wp-list>.wp-workspace~h3{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .wp-search{
   display:flex;align-items:center;gap:var(--sp-2);min-height:var(--hit);padding:6px var(--sp-3);
   border-radius:var(--r-pill);background:var(--surface-paper);color:var(--ink-weak);font-size:var(--fs)

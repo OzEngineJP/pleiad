@@ -9,7 +9,7 @@ import type { PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
-import { usePagesCapabilities } from '../database/capabilities';
+import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
 import { EditableText, offsets, restore, type TextField, type Highlight } from './EditableText';
 import { Attachment, uploadAttachment } from './Attachments';
@@ -543,6 +543,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
       open={openThread} add={readOnly ? undefined : anchor => setComment({ anchor })} />}
     {menu && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
       anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu} allowed={capabilities.blocks}
+      hidden={structureAllowed(capabilities) ? undefined : ['childPage', 'databaseView']}
       manual={!menu.field} mention={mention} mentionNames={menu.trigger === '@' ? options.mentionNames : undefined} />}
     {selected && !menu && !comment && <Popover anchor={selected.anchor} role="toolbar" label={t('workspacePages.editor.formatting')} above
       className="wp-format" close={() => setSelected(undefined)}>

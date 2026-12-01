@@ -5570,7 +5570,14 @@
       "restore": "元に戻す",
       "restored": "「{{page}}」を元に戻しました",
       "deleteFailed": "ページを削除できませんでした",
-      "restoreFailed": "ページを元に戻せませんでした"
+      "restoreFailed": "ページを元に戻せませんでした",
+      "switchFailed": "ワークスペースを切り替えられませんでした",
+      "personalWorkspace": "自分のページ",
+      "workspaceGroup": {
+        "personal": "個人",
+        "organization": "組織",
+        "shared": "共有されたページ"
+      }
     },
     "editor": {
       "file": "ファイル",
