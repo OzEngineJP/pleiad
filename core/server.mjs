@@ -135,6 +135,7 @@ import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createPlusConfig } from './plus/config.mjs';
 import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
+import { createWorkspaceSelection } from './plus/workspace-selection.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
 import { createIdTokenVerifier } from './plus/verify.mjs';
@@ -3005,7 +3006,8 @@ const REVIEW_CLOSED_PATHS = [AGENTS_MCP_PATH, CONTEXT_MCP_PATH, COMPUTER_MCP_PAT
 const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
-  backend: createPlusWorkspacePages({ session: plusSession }),
+  backend: createPlusWorkspacePages({ session: plusSession,
+    selection: createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') }) }),
 });
 const browserConnections = new WeakMap();
 

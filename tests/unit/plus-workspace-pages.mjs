@@ -5,8 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import * as Y from 'yjs';
 import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
+import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
+import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
 import { createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
+import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 
@@ -33,8 +36,152 @@ async function clientErrorTests(t) {
     plain.code === 'unauthenticated' && authFailures === 1);
 }
 
+// ワークスペースの切り替え（段 3）: 中継だけを、偽の Plus（個人・組織・ゲストの所）と話させて確かめる
+async function workspaceSwitchTests(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-switch-'));
+  const plus = await startFakePlus();
+  const fake = installFakePlusWorkspace(plus, { dir: path.join(root, 'personal') });
+  const file = path.join(root, 'plus-workspace.json');
+  const failing = new Set();
+  let account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
+  const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  const session = { status: async () => account, client: { request: (method, requestPath, options) => failing.has(requestPath)
+    ? Promise.reject(new PlusError({ status: 503, code: 'unavailable' })) : real.request(method, requestPath, options) } };
+  const relay = () => createPlusWorkspacePages({ session, selection: createWorkspaceSelection({ file }) });
+  const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
+  try {
+    let pages = relay();
+    const only = await pages.run('workspaces', {});
+    t.ok('ワークスペースが 1 つだけなら、一覧は個人の 1 件（key は uid と tenant の組）',
+      only.items.length === 1 && only.items[0].id === fake.state.tenantId && only.items[0].group === 'personal'
+      && only.current === fake.state.tenantId && only.key === 'user-1:' + fake.state.tenantId && only.email === 'user@example.com');
+
+    const acme = fake.addWorkspace({ name: 'Acme', role: 'owner' });
+    const beta = fake.addWorkspace({ name: 'Beta', role: 'member' });
+    const guest = fake.addWorkspace({ name: 'Shared by Cho', role: 'guest' });
+    const all = await pages.run('workspaces', {});
+    t.ok('一覧は個人・組織・共有されたページ（ゲストとして入っている所）に分かれ、いつも Plus に聞き直す（足した所がすぐ出る）',
+      all.items.map(item => item.group + ':' + item.name).join() === 'personal:Personal,organization:Acme,organization:Beta,shared:Shared by Cho'
+      && all.items.find(item => item.id === guest.tenantId).writable === false && all.items.find(item => item.id === acme.tenantId).writable === true
+      && all.current === fake.state.tenantId);
+    t.ok('選んでいなければ個人の範囲で読み書きする（今までと同じ）',
+      (await pages.run('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '個人のページ' })).title === '個人のページ'
+      && fake.withStore(store => store.listPages({ all: true }).length) === 1);
+
+    // 切り替え: 選んだ所のページ・データベースを読み書きする。保管して、次の起動でも同じ所
+    fake.withStore(store => store.createPage({ parentId: null, title: 'Acme の資料', position: 0, requestId: randomUUID() }), acme);
+    const selected = await pages.run('selectWorkspace', { id: acme.tenantId });
+    t.ok('組織を選ぶと current が変わり、key も変わる（画面はこれで今の所が変わったと知る）',
+      selected.current === acme.tenantId && selected.key === 'user-1:' + acme.tenantId && (await pages.run('workspaces', {})).current === acme.tenantId);
+    const acmeTree = await pages.run('listPages', { all: true });
+    t.ok('選んだ組織のページだけが一覧に出る（個人のページは出ない）', acmeTree.map(page => page.title).join() === 'Acme の資料');
+    const orgPage = await pages.run('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '組織で作った' });
+    const orgCreate = fake.state.operations.filter(item => item.operation === 'createPage').at(-1);
+    t.ok('作るのは選んだ組織の範囲（tenantId・workspaceId）で、その所のストアに入る。個人には入らない',
+      orgCreate.body.scope.tenantId === acme.tenantId && orgCreate.body.scope.workspaceId === acme.workspaceId
+      && fake.withStore(store => store.getPage({ id: orgPage.id }), acme).title === '組織で作った'
+      && fake.withStore(store => store.listPages({ all: true }).length) === 1);
+    t.ok('ページ同期（本文）の範囲も選んだ組織になる',
+      (await pages.run('editBlocks', { id: orgPage.id, ifRevision: orgPage.revision, edits: [{ type: 'insert', at: 0, block: { type: 'paragraph',
+        attrs: { blockId: randomUUID() }, content: [{ type: 'text', text: '組織の本文' }] } }] })).page.id === orgPage.id
+      && fake.state.operations.filter(item => item.operation === 'sync.authorize').at(-1).body.scope.tenantId === acme.tenantId);
+    t.ok('保管したファイルは tenant の id と uid だけ（秘密を入れない）',
+      JSON.stringify(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()) === JSON.stringify(['tenantId', 'uid', 'version'])
+      && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === acme.tenantId);
+
+    pages = relay();
+    t.ok('ホストを起こし直しても（新しい中継と選択の保管）、同じ所を開く',
+      (await pages.run('workspaces', {})).current === acme.tenantId
+      && (await pages.run('listPages', { all: true })).some(page => page.title === 'Acme の資料'));
+
+    // 役割: ゲストは読むだけ。画面に作る・消す・動かす入口を出さない印を返す
+    const memberCaps = await pages.run('capabilities', {});
+    t.ok('メンバーの所の capabilities には structure の印が無い（作る入口を全部出す）', !('structure' in memberCaps));
+    await pages.run('selectWorkspace', { id: guest.tenantId });
+    const guestCaps = await pages.run('capabilities', {});
+    t.ok('ゲストとして入っている所は capabilities.structure が false（残りの印はほかと同じ）',
+      guestCaps.structure === false && guestCaps.transfer === false && guestCaps.blocks.includes('paragraph'));
+    t.ok('ゲストの所でページを作ると、Plus が 403 FORBIDDEN にする（だから入口を出さない）',
+      await code(pages.run('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' })) === 'FORBIDDEN');
+    await pages.run('selectWorkspace', { id: beta.tenantId });
+    t.ok('メンバーの所に戻すと structure の印は消える', !('structure' in await pages.run('capabilities', {})));
+
+    // 切り替えられないとき: 元の所のまま（保管も戻る）
+    failing.add(`/v1/tenants/${acme.tenantId}/workspace`);
+    t.ok('切り替え先のワークスペースが開けないときは誤りを返し、選びは元のまま',
+      await code(pages.run('selectWorkspace', { id: acme.tenantId })) === 'UNAVAILABLE'
+      && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === beta.tenantId && (await pages.run('workspaces', {})).current === beta.tenantId);
+    failing.clear();
+    t.ok('一覧に無い id は 404 NOT_FOUND で、選びは変わらない',
+      await code(pages.run('selectWorkspace', { id: randomUUID() })) === 'NOT_FOUND' && JSON.parse(fs.readFileSync(file, 'utf8')).tenantId === beta.tenantId);
+    t.ok('id の無い切り替えは 400 INVALID', await code(pages.run('selectWorkspace', {})) === 'INVALID');
+
+    // 所属が外れた: 個人に戻して、保管も消す
+    fake.removeWorkspace(beta.tenantId);
+    const lost = await pages.run('workspaces', {});
+    t.ok('選んでいた組織から外れたら、一覧は個人を今の所にして、保管した選びも消す',
+      lost.current === fake.state.tenantId && !fs.existsSync(file) && lost.items.every(item => item.id !== beta.tenantId));
+    const afterLost = await pages.run('listPages', { all: true });
+    t.ok('外れたあとの読み書きは個人の範囲（開けなくなった組織を指し続けない）',
+      afterLost.map(page => page.title).join() === '個人のページ'
+      && fake.state.operations.filter(item => item.operation === 'listPages').at(-1).body.scope.tenantId === fake.state.tenantId);
+    await pages.run('selectWorkspace', { id: acme.tenantId });
+    fake.removeWorkspace(acme.tenantId);
+    await pages.run('workspaces', {}); // 画面は、ページの一覧を開くたびに一覧を聞き直す
+    t.ok('一覧を聞き直した時点で所属が外れていたら、読み書きは個人の範囲に戻る',
+      (await pages.run('listPages', { all: true })).map(page => page.title).join() === '個人のページ' && !fs.existsSync(file));
+
+    // ログインし直して別のアカウントになったら個人に戻す（前の人の選びを使わない）
+    const again = fake.addWorkspace({ name: 'Again', role: 'admin' });
+    await pages.run('selectWorkspace', { id: again.tenantId });
+    account = { signedIn: true, uid: 'user-2', email: 'other@example.com' };
+    pages = relay();
+    const other = await pages.run('workspaces', {});
+    t.ok('別のアカウントでは個人に戻り、前の人の選びは消える',
+      other.current === fake.state.tenantId && other.key === 'user-2:' + fake.state.tenantId && !fs.existsSync(file)
+      && other.email === 'other@example.com');
+    account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
+    t.ok('元の人に戻っても、前の選びは戻らない（個人から始まる）', (await relay().run('workspaces', {})).current === fake.state.tenantId);
+
+    // 同じ中継が動いている間のアカウント切り替え（選びを引き継がない）
+    pages = relay();
+    await pages.run('selectWorkspace', { id: again.tenantId });
+    account = { signedIn: true, uid: 'user-3', email: 'third@example.com' };
+    t.ok('動いている中継でログインが別の人に変わっても、前の人の範囲を使わない',
+      (await pages.run('workspaces', {})).current === fake.state.tenantId);
+    account = { signedIn: false };
+    t.ok('ログアウト中は workspaces が 401 UNAUTHORIZED、capabilities は落ちずに共通の印を返す',
+      await code(pages.run('workspaces', {})) === 'UNAUTHORIZED' && !('structure' in await pages.run('capabilities', {})));
+    account = { signedIn: true, uid: 'user-1', email: 'user@example.com' };
+    const bare = createPlusWorkspacePages({ session });
+    await bare.run('selectWorkspace', { id: again.tenantId });
+    t.ok('保管するファイルを渡さない中継は、この起動の間だけ選びを覚える（ファイルは作らない）',
+      (await bare.run('workspaces', {})).current === again.tenantId && !fs.existsSync(file));
+  } finally {
+    fake.close();
+    await plus.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  // 選びの保管そのもの
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-selection-'));
+  try {
+    const stored = path.join(dir, 'sub', 'selection.json');
+    const first = createWorkspaceSelection({ file: stored });
+    t.ok('選んでいない間は undefined', first.get('u1') === undefined);
+    first.set('u1', 't1');
+    t.ok('保管して、新しく開き直しても同じ値（次の起動）', createWorkspaceSelection({ file: stored }).get('u1') === 't1');
+    t.ok('別の uid には返さず、保管も消す', createWorkspaceSelection({ file: stored }).get('u2') === undefined && !fs.existsSync(stored));
+    fs.writeFileSync(stored, '{ broken');
+    t.ok('壊れたファイルは「選んでいない」として扱う（止めない）', createWorkspaceSelection({ file: stored }).get('u1') === undefined);
+    createWorkspaceSelection({ file: stored }).set('u1', undefined);
+    t.ok('空を入れると選びが消える', !fs.existsSync(stored));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
 export default async function (t) {
   await clientErrorTests(t);
+  await workspaceSwitchTests(t);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-pages-'));
   const dataDir = path.join(root, 'host');
@@ -385,6 +532,20 @@ export default async function (t) {
     fake.state.honorIds = true;
     t.ok('画面の id を使わない古い Plus には書かない（作られたページは片付けて 503 UNAVAILABLE）',
       old.status === 503 && old.body.code === 'UNAVAILABLE' && count() === pagesBefore);
+
+    // ホスト（画面の POST /workspace-data/<op>）から。個人 1 つなら一覧は 1 件、組織を足すと選べて、保管はホストの dataDir に残る
+    const hostList = await ok('workspaces', {});
+    t.ok('ホスト経由: ワークスペースが 1 つなら一覧は個人の 1 件', hostList.items.length === 1 && hostList.items[0].group === 'personal'
+      && hostList.current === fake.state.tenantId);
+    const team = fake.addWorkspace({ name: 'Team', role: 'owner' });
+    const switched = await ok('selectWorkspace', { id: team.tenantId });
+    t.ok('ホスト経由: 組織を選ぶと、その所のページ・データベースを読み、選びがホストの dataDir に保管される',
+      switched.current === team.tenantId && (await ok('listPages', { all: true })).length === 0
+      && JSON.parse(fs.readFileSync(path.join(dataDir, 'plus-workspace.json'), 'utf8')).tenantId === team.tenantId);
+    const unknownSwitch = await call('selectWorkspace', { id: randomUUID() });
+    t.ok('ホスト経由: 一覧に無い所を選ぶと 404 NOT_FOUND', unknownSwitch.status === 404 && unknownSwitch.body.code === 'NOT_FOUND');
+    await ok('selectWorkspace', { id: fake.state.tenantId });
+    fake.removeWorkspace(team.tenantId);
 
     await server.signOut();
     const signedOut = await call('listPages', {});

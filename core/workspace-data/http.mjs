@@ -9,7 +9,7 @@ const operations = new Set([
   'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
-  'previewCsv', 'importCsv', 'exportCsv', 'capabilities',
+  'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace',
 ]);
 const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
   ['FORBIDDEN', 403], ['CAPACITY', 413]]);
@@ -49,6 +49,9 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       if (backend) return send(res, 200, await backend.run(operation, input));
       // この画面の「Plus では出さない入口」の印。ローカルのストアは全部持つので、印は空（= 全部出す）
       if (operation === 'capabilities') return send(res, 200, {});
+      // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）
+      if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
+      if (operation === 'selectWorkspace') return send(res, 404, { code: 'NOT_FOUND' });
       data = openWorkspaceData(dataDir);
       return send(res, 200, data[operation](input));
     } catch (error) {

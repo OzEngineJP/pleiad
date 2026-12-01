@@ -11,6 +11,7 @@ import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
+import { createWorkspaceSelection } from './workspace-selection.mjs';
 import { creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
@@ -73,6 +74,8 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
  * - transfer: データベースの「インポート」「エクスポート」の入口（中継が取り込み・書き出しの操作を持たない）
+ * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース）。
+ *   中継が足すのはこの 1 つだけで、pagesCapabilities には無い（出さない = 全部出す）
  * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format）が本文に持てるものだけ。
  *   画像・ファイル・Mermaid・表（Markdown）・リンクしたビューは、本文に書くと 400（unsupported_block）になる。
  *   子ページとデータベース（ページとして作る）は本文のブロックを書かないので残す
@@ -87,12 +90,17 @@ export const pagesCapabilities = Object.freeze({
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 });
 
+/** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
+const groupOf = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
+
 /**
  * @param {object} o
  * @param {{ status: Function, client: { request: Function } }} o.session core/plus/session.mjs の createPlusSession の結果
+ * @param {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined) => void }} [o.selection]
+ *   選んでいるワークスペース（tenant の id）の保管（core/plus/workspace-selection.mjs）。無ければ、この起動の間だけ覚える
  */
-export function createPlusWorkspacePages({ session }) {
-  let scoped; // { uid, promise }: ログインした人ごとの、個人のワークスペースの範囲
+export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}) }) {
+  let scoped; // { uid, wanted, promise }: ログインした人・選んだワークスペースごとの範囲
 
   async function signedInUid() {
     const { signedIn, uid } = await session.status({ refresh: false });
@@ -100,21 +108,75 @@ export function createPlusWorkspacePages({ session }) {
     return uid;
   }
 
-  async function loadScope() {
+  async function listTenants() {
+    const { tenants = [] } = await session.client.request('GET', '/v1/tenants');
+    return tenants.filter(item => item?.id);
+  }
+
+  /** 選んだ所。所属が外れていたら選びを消して個人に戻す。個人が無ければ最初の所 */
+  function currentTenant(uid, tenants, wanted) {
+    const chosen = wanted ? tenants.find(item => item.id === wanted) : undefined;
+    if (wanted && !chosen) selection?.set(uid, undefined);
+    return chosen ?? tenants.find(item => item.kind === 'personal') ?? tenants[0];
+  }
+
+  async function loadWorkspace() {
     const uid = await signedInUid();
-    if (scoped?.uid !== uid) {
-      const entry = { uid, promise: (async () => {
-        const { tenants = [] } = await session.client.request('GET', '/v1/tenants');
-        const tenant = tenants.find(item => item.kind === 'personal') ?? tenants[0];
+    const wanted = selection?.get(uid);
+    if (scoped?.uid !== uid || scoped.wanted !== wanted) {
+      const entry = { uid, wanted };
+      entry.promise = (async () => {
+        const tenants = await listTenants();
+        const tenant = currentTenant(uid, tenants, wanted);
         if (!tenant?.id) throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace unavailable');
+        if (wanted && tenant.id !== wanted) entry.wanted = undefined; // 選びを消して個人に戻した
         const { workspace_id: workspaceId } = await session.client.request('POST', `/v1/tenants/${encodeURIComponent(tenant.id)}/workspace`);
         if (!workspaceId) throw new WorkspaceRelayError('NOT_FOUND', 'Plus workspace unavailable');
-        return { tenantId: tenant.id, workspaceId };
-      })() };
+        return { scope: { tenantId: tenant.id, workspaceId }, tenant };
+      })();
       entry.promise.catch(() => { if (scoped === entry) scoped = undefined; });
       scoped = entry;
     }
     return scoped.promise;
+  }
+
+  const loadScope = async () => (await loadWorkspace()).scope;
+
+  /** 切り替えの一覧。いつも Plus に聞き直す（組織に入った・外れた・共有された、をすぐ映す） */
+  async function workspaces() {
+    const uid = await signedInUid();
+    const tenants = await listTenants();
+    const current = currentTenant(uid, tenants, selection?.get(uid));
+    if (!current) throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace unavailable');
+    const status = await session.status({ refresh: false });
+    return {
+      key: `${uid}:${current.id}`,
+      current: current.id,
+      ...(status?.email && { email: status.email }),
+      items: tenants.map(item => ({ id: item.id, name: String(item.name ?? ''), kind: item.kind === 'personal' ? 'personal' : 'organization',
+        role: item.role ?? 'member', group: groupOf(item), writable: item.role !== 'guest' })),
+    };
+  }
+
+  /** 選びを保管して、その所へ切り替える。切り替えられなければ元に戻して誤りを返す */
+  async function selectWorkspace({ id }) {
+    requireValue(typeof id === 'string' && id, 'Invalid workspace');
+    const uid = await signedInUid();
+    const tenants = await listTenants();
+    if (!tenants.some(item => item.id === id)) throw new WorkspaceRelayError('NOT_FOUND', 'Workspace not found');
+    const previous = selection?.get(uid);
+    selection?.set(uid, id);
+    try { await loadScope(); }
+    catch (error) { selection?.set(uid, previous); throw error; }
+    return { key: `${uid}:${id}`, current: id };
+  }
+
+  /** 画面の入口の出し分けの印。読むだけのワークスペース（ゲスト）は、ページ・データベースを作る・消す・動かす入口を出さない */
+  async function capabilities() {
+    try {
+      const { tenant } = await loadWorkspace();
+      return tenant.role === 'guest' ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
+    } catch { return pagesCapabilities; }
   }
 
   const post = (path, body, signal) => session.client.request('POST', path, { body, signal });
@@ -352,7 +414,7 @@ export function createPlusWorkspacePages({ session }) {
   }
 
   const operations = {
-    capabilities: () => pagesCapabilities,
+    capabilities, workspaces, selectWorkspace,
     // 読む（ブラウザー版と同じ読み手）
     listPages: input => read('listPages', input), getPage: input => read('getPage', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
