@@ -253,6 +253,24 @@ test('the registered list and body share the route and the list can close the na
   expect(props.onListChange).toHaveBeenCalledWith(false);
 });
 
+// 見出しのアイコンのボタン（ベル・一覧を閉じる）は、印の svg をボタンの直下に置く。span で包むと字の行の下の線に乗り、
+// 題の字より 2〜3px 上に見える（React へ移したときに一度戻った。12-02 のオーナーの報告）
+test('the list header icon buttons hold their icons directly, so they line up with the title', () => {
+  const { props, update } = renderFrame({ plus: signedIn });
+  for (const area of ['chats', 'channels', 'pages', 'settings']) {
+    update({ plus: signedIn, route: { area, path: area === 'settings' ? ['setup'] : [] } });
+    const header = props.outlets.header.querySelector('header')!;
+    const buttons = [...header.querySelectorAll('.btn-icon')];
+    expect(buttons.map(button => button.id)).toEqual(['notifBell', 'closeSidebar']);
+    for (const button of buttons) {
+      const icons = [...button.querySelectorAll('svg')];
+      expect(icons.length).toBeGreaterThan(0);
+      for (const icon of icons) expect(icon.parentElement, `${area} #${button.id}`).toBe(button);
+    }
+    expect([...header.querySelectorAll('#closeSidebar > svg')].map(icon => icon.getAttribute('class'))).toEqual(['i ic-side', 'i ic-x']);
+  }
+});
+
 test('the Plus page in the browser form keeps the same order and opens billing and organization from its rows', async () => {
   // ブラウザー版（Plus が配る画面）には PlusSettings の登録が無い。枠が同じ並びのページを組み立てる。
   const plusSections = vi.fn();

@@ -71,8 +71,9 @@ export function BrandIcon({ src = '/brand/pleiad-icon.svg' }: { src?: string } =
   return <svg className="pm-mk" viewBox="0 0 96 96" aria-hidden="true"><use href={src + '#mark'}/></svg>;
 }
 
-export function ListIcon() {
-  return <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg>;
+/** className はボタンの直下に置く印の切り替え用（例: ic-side）。span で包むと字の行の下の線に乗って上へずれる */
+export function ListIcon({ className }: { className?: string } = {}) {
+  return <svg className={className ? `i ${className}` : 'i'} viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M9.5 4v16"/></svg>;
 }
 
 export function BellIcon() {

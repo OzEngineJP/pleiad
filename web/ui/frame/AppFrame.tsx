@@ -76,7 +76,7 @@ function Rail({ areas, route, plus, settings, accountActions, translate: t, onNa
   return <nav className="side-rail" id="sideRail" aria-label={t('channels:side.face.label')}>
     <Button className="side-pm" id="sideMark" aria-controls="sidebar" aria-expanded={listOpen}
       aria-keyshortcuts={shortcutAria('B')} aria-label="Pleiad" onClick={() => onListChange(!listOpen)}>
-      <BrandIcon /><span className="pm-op"><ListIcon /></span>
+      <BrandIcon /><ListIcon className="pm-op" />
     </Button>
     <TabList className="side-face" id="sideFace" ref={tablist} aria-orientation="vertical"
       aria-label={t('app.frame.navigation')} onKeyDown={move}
@@ -113,7 +113,7 @@ function ListHeader({ label, translate: t, onListChange }: { label: string } & A
     <Button className="btn btn-icon side-toggle" id="closeSidebar" data-shortcut="B"
       aria-label={t('app.closeSidebar')} title={t('app.closeSidebarTitle', { key: shortcutLabel('B') })} aria-controls="sidebar"
       aria-keyshortcuts={shortcutAria('B')} onClick={() => onListChange(false)}>
-      <span className="ic-side"><ListIcon /></span><CloseIcon />
+      <ListIcon className="ic-side" /><CloseIcon />
     </Button>
   </header>;
 }
