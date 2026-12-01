@@ -2,7 +2,7 @@
 // 規則は Plus の services/api/web/lib/app-navigation.mjs の appReturn・settingsTarget と同じ（Plus がこの形だけを受け付ける）。
 // 旧画面の /legacy は、Plus が固定版を全員に配ったあとは / へ 303 で戻るので、戻り先には使わない。
 const tenantIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-export const settingsPath = /^\/settings\/(organization|billing)\/?$/;
+export const settingsPath = /^\/settings\/(organization|billing|storage)\/?$/;
 /**
  * Plus の固定版だけが返す、設定の中の入口（アカウントと運営者の画面。account.pleiad.dev/account・/admin の転送先）。
  * 組織・請求と違って組織の指定が要らず、問い合わせは theme だけ。Plus の app-navigation.mjs の entryPath と同じ形。
@@ -14,7 +14,7 @@ const navigationId = /^[A-Za-z0-9_-]{43}$/;
 const locator = /^[\w./:-]{1,256}$/;
 
 /**
- * Plus が受け付ける戻り先（`/`・`/settings/organization|billing`・`/settings/account`・`/settings/operator/<節>`、決まった問い合わせだけ）なら、
+ * Plus が受け付ける戻り先（`/`・`/settings/organization|billing|storage`・`/settings/account`・`/settings/operator/<節>`、決まった問い合わせだけ）なら、
  * そのパスと問い合わせ。違えば null。
  * @param {unknown} value
  * @param {{ settings?: boolean }} [options]
@@ -42,7 +42,7 @@ export function appReturn(value, { settings = true } = {}) {
   return url.pathname + url.search;
 }
 
-/** 設定の URL（/settings/organization|billing?tenant=…）なら、その組織と項目。 */
+/** 設定の URL（/settings/organization|billing|storage?tenant=…）なら、その組織と項目。 */
 export function settingsTarget(url) {
   const match = settingsPath.exec(url.pathname);
   const tenantId = url.searchParams.get('tenant');

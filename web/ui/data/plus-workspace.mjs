@@ -171,8 +171,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       try { return await capabilitiesWithPlus((await loadAccount()).tenant, () => send('capabilities', {})); } catch { return pagesCapabilities; }
     }
     if (storageOperations.includes(operation)) {
-      // Reading usage is open to a read-only reader too (the meter is not a write); "restore" brings back what was deleted, so it is one
-      if (operation === 'restoreStorage' && !writable) throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace is read-only');
+      // Reading usage is open to a read-only reader too (the meter is not a write)
       try { return await storage[operation](input, options); } catch (error) { throw failureOf(error); }
     }
     if (unsupportedOperations.includes(operation)) {

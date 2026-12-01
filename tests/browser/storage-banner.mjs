@@ -2,7 +2,9 @@
 // ページの画面とチャットの画面の上に、80・95・100% の帯が出る。80・95 は × で閉じて覚える（段階が上がるまで出し直さない）、100 は閉じられない。
 // 添付が保存容量で断られたら、その添付の場所に名前と「ストレージを管理」が出る。使用量が読めない・80% 未満のときは何も出さない。
 // 前提: ビルド済みの web/generated（vite build）。実行: node tests/browser/storage-banner.mjs
-// PLY_STORAGE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+// 設定の「ストレージ」の行も確かめる（デスクトップ相当のページ）。契約が無い起動の固定の「Pleiad Plus」のページは、Plus の account の storageEnabled が真のときだけ行を出す。
+// 契約がある起動の行は Plus が返す項目 plus-storage（Pleiad は決め打ちの行を足さない）。本物の本文は Plus が描くので、ここでは契約を差し込み、本文は撮影用の代わりの文字にしている。
+// PLY_STORAGE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す（storage-settings-* が設定の行）。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -61,6 +63,7 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(12000);
     const errors = [];
+    let desk; // 設定の行（7）を見る、デスクトップ版の窓の目印を持つ別の窓
     page.on('pageerror', error => errors.push(error.message));
     // ページの画面は、チャット（main）を消さずにその上へ重ねる面。帯はチャット側（#storageBannerHost）とページ側（#appAreaBodies）に 1 本ずつ持つので、
     // ページの画面ではページ側だけを見る。banner() は「どちらにも無い」ことの確認に使う
@@ -219,13 +222,90 @@ try {
       assert.equal(await page.locator('#storageBannerHost .sb-banner').getByRole('button', { name: '閉じる' }).count(), 1);
       await noOverflow('チャット 80%');
       await shot('storage-chat-80');
+
+      // 7. 設定の［ストレージ］の行
+      //    (a) 契約が無い起動（デスクトップ）: 固定の「Pleiad Plus」のページの行。Plus の account.storageEnabled が真のときだけ（無いうちは出さない）
+      //        デスクトップ版の窓だけが、Plus の設定の入口（組織・請求・ストレージの有無）をホストから読む。窓の目印（window.plyDesktop）を持つ別の窓で見る
+      desk = await context.newPage();
+      desk.setDefaultTimeout(12000);
+      desk.on('pageerror', error => errors.push(error.message));
+      await desk.addInitScript(() => { window.plyDesktop = { openExternal: () => true }; });
+      const openSettings = async hash => {
+        await desk.evaluate(next => { location.hash = next; }, hash);
+        await desk.waitForFunction(next => location.hash === next, hash);
+      };
+      const deskOverflow = async label => assert.ok(!(await desk.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)), label + ': 横にあふれる');
+      const deskShot = async name => {
+        if (!shots) return;
+        await desk.mouse.move(0, 0);
+        await desk.screenshot({ path: path.join(shots, `${name}-${width}-${theme}.png`), animations: 'disabled' });
+      };
+      const fixedRows = () => desk.locator('[data-plus-entry]').evaluateAll(items => items.map(item => item.getAttribute('data-plus-entry')));
+      await desk.goto(base + '#pleiad/settings/plus');
+      await desk.waitForSelector('html[data-agent-gate=off]');
+      await desk.locator('#plusAccountRow').waitFor();
+      // 設定の入口を読み終えた印。読むまでは組織の行も出ていて、読み終えると（偽の Plus に組織は無いので）消える
+      await desk.locator('[data-plus-entry="billing"]').waitFor();
+      await desk.locator('[data-plus-entry="organization"]').waitFor({ state: 'detached' });
+      assert.equal(await desk.locator('[data-plus-entry="storage"]').count(), 0, 'storageEnabled が無いのに行が出ている');
+      // 偽の Plus 本体（plus はその上に足したページ・ストレージの口）の GET /v1/account が返す欄
+      const account = server.plus.state.accounts['user-1'];
+      server.plus.state.accounts['user-1'] = { ...account, storageEnabled: true };
+      await desk.reload();
+      await desk.waitForSelector('html[data-agent-gate=off]');
+      await desk.locator('[data-plus-entry="storage"]').waitFor();
+      const rows = await fixedRows();
+      assert.ok(rows.indexOf('storage') >= 0 && (rows.indexOf('organization') < 0 || rows.indexOf('storage') < rows.indexOf('organization')) &&
+        (rows.indexOf('billing') < 0 || rows.indexOf('billing') < rows.indexOf('storage')), `固定のページの行の並び: ${rows}`);
+      assert.equal(await desk.locator('[data-plus-entry="storage"]').innerText().then(label => label.trim()), 'ストレージ');
+      await deskOverflow('設定 › Pleiad Plus');
+      await deskShot('storage-settings-fixed');
+
+      //    (b) 契約がある起動（Plus が配る画面）: 左の列の「ストレージ」は Plus の項目 plus-storage。Pleiad は決め打ちの行を足さない。
+      //        ここは実ホスト（デスクトップ）で、Plus の本文を持たないので、契約をその場で登録して左の列と枠の動きだけを見る（本文は撮影用の代わりの文字）
+      const tenantId = id();
+      await desk.evaluate(async tenant => {
+        const react = await import('/generated/react.mjs');
+        window.__storageContract = react.registerPlusSettingsContract({
+          entries: [
+            { id: 'plus-account', group: 'plus', label: 'アカウント' },
+            { id: 'plus-billing', group: 'plus', label: '使用量', tenantId: tenant },
+            { id: 'plus-storage', group: 'plus', label: 'ストレージ', tenantId: tenant },
+            { id: 'plus-organization', group: 'plus', label: '組織', tenantId: tenant },
+          ],
+          mount: (item, root, context) => {
+            const title = document.createElement('h2');
+            title.textContent = item === 'plus-storage' ? 'ストレージ' : item;
+            const note = document.createElement('p');
+            note.textContent = `この本文は Plus が描きます（撮影用の代わりの文字・tenant ${context.tenantId?.slice(0, 8)}）`;
+            root.append(title, note);
+          },
+        }, { session: {}, tenantId: tenant, close: () => {}, openExternal: () => {}, signOut: () => {}, changed: () => {}, theme: () => 'light' });
+      }, tenantId);
+      await openSettings('#pleiad/settings/plus-storage');
+      if (width === 360) await desk.locator('#settingsOpener').click();
+      const nav = desk.locator('#appFrameSettingsNavMount');
+      await nav.locator('#frame-setting-plus-storage').waitFor();
+      assert.deepEqual(await nav.locator('[id^="frame-setting-plus-"]').evaluateAll(items => items.map(item => item.id)),
+        ['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization'],
+        '契約の項目の並び（使用量の後・組織の前）');
+      assert.equal(await nav.getByRole('button', { name: /ストレージ/ }).count(), 1, 'ストレージの行が 2 本ある（Pleiad が足している）');
+      assert.equal(await nav.locator('[data-plus-entry]').count(), 0, '契約があるのに固定の Pleiad Plus の行が残っている');
+      await deskOverflow('設定 › ストレージ（契約）');
+      await deskShot('storage-settings-contract-nav');
+      if (width === 360) await nav.locator('#frame-setting-plus-storage').click();
+      await desk.locator('#appFrameSettingsBodyMount').getByText('この本文は Plus が描きます').waitFor();
+      assert.ok(await desk.locator('#appFrameSettingsBodyMount .plus-settings-entry').count() >= 1, 'Plus の本文を描く場所が無い');
+      await deskOverflow('設定 › ストレージ（本文）');
+      await deskShot('storage-settings-contract-body');
+      await desk.evaluate(() => window.__storageContract());
       assert.deepEqual(errors, []);
       console.log(`  OK  ${width}px ${theme}`);
     } catch (error) {
       // 落ちた所の画面と、帯の置き場・本文の状態を残す（PLY_STORAGE_SHOTS があるとき）
       if (shots) {
-        await page.screenshot({ path: path.join(shots, `fail-${width}-${theme}.png`) }).catch(() => {});
-        console.log(await page.evaluate(() => JSON.stringify({ hash: location.hash, body: document.body.className,
+        await (desk ?? page).screenshot({ path: path.join(shots, `fail-${width}-${theme}.png`) }).catch(() => {});
+        console.log(await (desk ?? page).evaluate(() => JSON.stringify({ hash: location.hash, body: document.body.className,
           host: document.querySelector('#storageBannerHost')?.outerHTML.slice(0, 600),
           hostBox: document.querySelector('#storageBannerHost')?.getBoundingClientRect().toJSON(),
           main: getComputedStyle(document.querySelector('main')).display })).catch(() => '(state unavailable)'));

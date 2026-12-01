@@ -1,13 +1,15 @@
 /**
  * Select a workspace for a settings entry, preferring the one asked for (the screen's own), then the currently selected one.
+ * Organization and billing settings are for owners and admins; storage is for everyone who works in the workspace (anyone but a guest).
  * @param {Awaited<ReturnType<ReturnType<import('./transport.mjs').createPlusBrowserTransport>['loadSession']>>} session
  * @param {'personal' | 'organization'} [kind]
  * @param {string} [tenantId]
+ * @param {boolean} [anyMember] true for storage: every role but guest
  */
-function settingsWorkspace({ account, tenant }, kind, tenantId) {
-  const canManage = item => ['owner', 'admin'].includes(item.role) && (!kind || item.kind === kind);
-  if (tenantId) return account.tenants.find(item => item.id === tenantId && canManage(item));
-  return tenant && canManage(tenant) ? tenant : account.tenants.find(canManage);
+function settingsWorkspace({ account, tenant }, kind, tenantId, anyMember = false) {
+  const allowed = item => (anyMember ? item.role !== 'guest' : ['owner', 'admin'].includes(item.role)) && (!kind || item.kind === kind);
+  if (tenantId) return account.tenants.find(item => item.id === tenantId && allowed(item));
+  return tenant && allowed(tenant) ? tenant : account.tenants.find(allowed);
 }
 
 /** @param {Parameters<typeof settingsWorkspace>[0]} session */
@@ -17,6 +19,7 @@ export function plusSettingsNavigation(session) {
     organizationName: organization?.name ?? '',
     organizationBilling: Boolean(session.account.billingEnabled && organization),
     personalBilling: Boolean(session.account.billingEnabled && settingsWorkspace(session, 'personal')),
+    storageEnabled: session.account.storageEnabled === true && Boolean(settingsWorkspace(session, undefined, undefined, true)),
   };
 }
 
@@ -33,7 +36,8 @@ export async function plusSettingsDestination(app, section, { origin, kind, tena
   const { manifest, account, tenant } = session;
   if (manifest.api?.settings !== 1 || account.appApi?.settings !== 1) throw new Error('Incompatible Plus settings contract');
   const target = (section !== 'billing' || account.billingEnabled)
-    && settingsWorkspace(session, section === 'organization' ? 'organization' : kind, section === 'organization' ? undefined : tenantId);
+    && (section === 'storage' ? settingsWorkspace(session, kind, tenantId, true)
+      : settingsWorkspace(session, section === 'organization' ? 'organization' : kind, section === 'organization' ? undefined : tenantId));
   if (!target) throw Object.assign(new Error('Plus setting unavailable'), { code: 'FORBIDDEN' });
 
   const from = new URL('/', origin);

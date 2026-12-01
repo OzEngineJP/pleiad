@@ -14,7 +14,7 @@ vi.mock('../../web/generated/react.mjs', () => ({ mountAppFrame: vi.fn() }));
 
 const mounts = ['appFrameMount', 'appFrameRailMount', 'appFrameHeaderMount', 'appFrameListMount', 'appFrameBodyMount',
   'appFrameSettingsNavMount', 'appFrameSettingsHeaderMount', 'appFrameSettingsBodyMount'];
-const others = ['sideFace', 'sideMark', 'faceChats', 'faceChannels', 'railSearch', 'railRoutines'];
+const others = ['sideFace', 'sideMark', 'faceChats', 'faceChannels', 'railSearch', 'railRoutines', 'settingsView'];
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })));
@@ -24,11 +24,11 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
 /** The browser's frame as client-wire/frame.mjs starts it: signed in with the account GET /session answered */
-function startFrame() {
+function startFrame(plusBrowser: object = {}) {
   const store = createUiStore();
   const loadPlusNavigation = vi.fn(async () => undefined);
   const frame = setupFrame(store, { setSidebar: vi.fn(), getSettings: () => ({ isOpen: () => false, open: () => true, close() {} }),
-    plusBrowser: {}, loadPlusNavigation } as never);
+    plusBrowser, loadPlusNavigation } as never);
   const plus = () => store.getState().frame.plus;
   return { frame, plus, store, loadPlusNavigation };
 }
@@ -62,6 +62,28 @@ test('profileChanged changes the frame\'s plus.displayName at once, without aski
   frame.profileChanged('次郎');
   expect(seen).toEqual(['太郎', '次郎']);
   expect(loadPlusNavigation).toHaveBeenCalledTimes(1);
+});
+
+// The capacity banner's "ストレージを管理" and the storage row go through frame.plusSections('storage', …) = openPlusBrowserSettings
+test('opening the storage setting goes to Plus\'s plus-storage item inside the frame when the contract registered it, and to the destination page when it did not', async () => {
+  const loadSession = vi.fn(async () => { throw new Error('destination asked'); });
+  const { frame, store } = startFrame({ loadSession });
+  frame.plus(account());
+  const route = () => store.getState().frame.route;
+  const register = (ids: string[]) => store.setState(({ frame }) => ({ frame: { ...frame,
+    settings: ids.map(id => ({ id, label: id, group: 'plus', contract: true, loadBody: async () => () => {} })) as never } }));
+
+  // no storage item (an older Plus, or storage off): the old way, a destination from Plus (here the session read is the proof)
+  register(['plus-account', 'plus-organization']);
+  await expect(frame.openPlusBrowserSettings('storage', undefined, 'tenant-a')).rejects.toThrow('destination asked');
+  expect(loadSession).toHaveBeenCalledTimes(1);
+  expect(route().area).not.toBe('settings');
+
+  // with the item: settings › ストレージ opens in the frame, whatever tenant the screen had; Plus is not asked for a page to move to
+  register(['plus-account', 'plus-storage', 'plus-organization']);
+  await frame.openPlusBrowserSettings('storage', undefined, 'tenant-a');
+  expect(route()).toEqual({ area: 'settings', path: ['plus-storage'] });
+  expect(loadSession).toHaveBeenCalledTimes(1);
 });
 
 test('profileChanged drops an invalid name and does nothing while signed out', () => {

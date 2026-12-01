@@ -34,13 +34,16 @@ export const settingsPages = settingsGroups.flatMap(([, , rows]) => rows);
 /**
  * Pleiad Plus のページの中の入口（使用状況と請求・ストレージ・組織・運営者）を、今のアカウントの状態で出すか決める。
  * 旧設定の「請求」「組織」「組織の請求」「運営者」を出す条件をそのまま持ち込んでいる。
- * ストレージはログインしていれば出す（開けるのは権限のあるワークスペースだけで、無ければ開いたときに「開けません」を出す）。
+ * ストレージは Plus の account.storageEnabled が true のときだけ出す（ブラウザー版は GET /session、デスクトップ版は GET /v1/account から読む）。
+ * 権限では絞らない（ゲストを除く全員に出す。組織全体の一覧は Plus の画面の中で管理者にだけ出る）。
+ * 古い Plus（storageEnabled が無い）・false・まだ読めていないときは出さない。
+ * Plus の設定の契約があるブラウザー版は、この固定の行ではなく契約の項目（plus-storage）が左の列に並ぶ。
  * @param {'billing' | 'storage' | 'organization' | 'organization-billing' | 'operator'} section
  * @param {import('./ui/frame/types').FrameState['plus']} plus
  */
 export function plusSectionVisible(section, plus) {
   if (!plus.connected) return false;
-  if (section === 'storage') return true;
+  if (section === 'storage') return plus.settings?.storageEnabled === true;
   if (section === 'operator') return plus.operator;
   if (section === 'billing') return plus.settings?.personalBilling !== false;
   if (section === 'organization-billing') return plus.settings?.organizationBilling ?? true;

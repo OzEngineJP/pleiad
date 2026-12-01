@@ -9,7 +9,6 @@ import { bannerFor, readDismissed, rememberDismissed, settleDismissed, type Stor
 import { createStorageOpener } from '../../web/ui/storage/open-storage';
 import { formatStorageSize } from '../../web/ui/storage/size';
 import { StorageBanner, StorageFullAttachment } from '../../web/ui/storage/StorageBanner';
-import { TRASH_NOTICE_MS, noticeMovedToTrash, restoreAttachment } from '../../web/ui/storage/trash-undo';
 import { createStorageUsageStore } from '../../web/ui/storage/usage-store';
 
 // 辞書はブラウザーの組み立てが読む。ここでは、キーと渡した値が文の代わり
@@ -210,41 +209,6 @@ test('the attachment that Plus refused for storage names the file, the reason an
   expect(row.textContent).toContain('storage.attachFailed.full');
   fireEvent.click(screen.getByText('storage.attachFailed.manage'));
   expect(open).toHaveBeenCalledTimes(1);
-});
-
-test('after an attachment goes to the trash the notice lasts 6 seconds and "元に戻す" restores exactly that attachment', async () => {
-  const notify = vi.fn();
-  const requests: [string, unknown][] = [];
-  const client = { request: vi.fn(async (operation: string, input: unknown) => {
-    requests.push([operation, input]);
-    if (operation === 'storageUsage') return usage(1 * GB);
-    if (operation === 'restoreStorage') return { restored: 1, restoredBytes: 10, usage: usage(1 * GB) };
-    throw new Error('unexpected ' + operation);
-  }), workspaces: undefined } as unknown as WorkspaceClient;
-  const restored = vi.fn();
-  noticeMovedToTrash({ client, attachmentId: 'att-1', notify, onRestored: restored });
-  expect(TRASH_NOTICE_MS).toBe(6000);
-  expect(notify).toHaveBeenCalledWith('storage.trash.moved', { label: 'storage.trash.undo', onClick: expect.any(Function) }, { ms: 6000 });
-  const action = notify.mock.calls[0][1] as { onClick: () => void };
-  action.onClick();
-  await waitFor(() => expect(restored).toHaveBeenCalledTimes(1));
-  expect(requests).toContainEqual(['restoreStorage', { ids: ['att-1'] }]);
-  // 戻したあと、使用量を読み直す（帯の段が下がる）
-  expect(requests.filter(([operation]) => operation === 'storageUsage').length).toBeGreaterThanOrEqual(2);
-});
-
-test('a restore Plus refuses for storage shows Plus\'s own sentence as it is, and other failures say they failed', async () => {
-  const notify = vi.fn();
-  const failing = (error: unknown) => ({ request: vi.fn(async (operation: string) => { if (operation === 'restoreStorage') throw error; return usage(1 * GB); }), workspaces: undefined }) as unknown as WorkspaceClient;
-  const full = Object.assign(new Error('保存容量がいっぱいのため、元に戻せません（残り 0 MB）'), { code: 'QUOTA_EXCEEDED' });
-  expect(await restoreAttachment({ client: failing(full), attachmentId: 'a', notify })).toBe(false);
-  expect(notify).toHaveBeenLastCalledWith('保存容量がいっぱいのため、元に戻せません（残り 0 MB）');
-  // 文が人の文でない（名前だけ）ときは、Pleiad の文
-  const bare = Object.assign(new Error('workspace_storage_limit'), { code: 'QUOTA_EXCEEDED' });
-  await restoreAttachment({ client: failing(bare), attachmentId: 'a', notify });
-  expect(notify).toHaveBeenLastCalledWith('storage.trash.restoreFull');
-  await restoreAttachment({ client: failing(new Error('offline')), attachmentId: 'a', notify });
-  expect(notify).toHaveBeenLastCalledWith('storage.trash.restoreFailed');
 });
 
 // ---- ページの画面（PageEditor）の中 ----

@@ -5463,12 +5463,6 @@
     "attachFailed": {
       "full": "Storage is full, so it could not be added",
       "manage": "Manage storage"
-    },
-    "trash": {
-      "moved": "Moved to trash",
-      "undo": "Undo",
-      "restoreFailed": "Could not restore it. Try again in a moment",
-      "restoreFull": "Storage is full, so it could not be restored"
     }
   },
   "workspacePages": {

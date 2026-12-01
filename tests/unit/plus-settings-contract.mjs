@@ -175,6 +175,15 @@ export default async function (t) {
   assert.equal(plusSectionEntryId(ids, 'operator'), null);
   assert.equal(plusSectionEntryId(ids, undefined), null);
   t.ok('該当する項目が無い・種類が分からない請求は null（今までどおり別の画面へ移る）', true);
+  // ストレージは Plus の項目 plus-storage（Pleiad は行を持たない）。種類（個人・組織）は問わず、登録されていれば開く
+  const storageIds = [...ids, 'plus-storage'];
+  assert.equal(plusSectionEntryId(storageIds, 'storage'), 'plus-storage');
+  assert.equal(plusSectionEntryId(storageIds, 'storage', 'personal'), 'plus-storage');
+  assert.equal(plusSectionEntryId(storageIds, 'storage', 'organization'), 'plus-storage');
+  assert.equal(plusSectionEntryId(ids, 'storage'), null);
+  assert.equal(plusSectionEntryId([], 'storage'), null);
+  assert.equal(plusSectionEntryId(['plus-storage-extra', 'operator-storage'], 'storage'), null);
+  t.ok('ストレージ → plus-storage（種類は問わない）。項目が登録されていない（古い Plus・ストレージが無効）なら null で、今までどおり別の画面へ移る', true);
 
   // 起動の URL の解釈
   const tenants = [{ id: 'tenant-personal', kind: 'personal' }, { id: 'tenant-org', kind: 'organization' }];
@@ -198,6 +207,26 @@ export default async function (t) {
   ]) assert.equal(result, null, label);
   assert.equal(startupSettingsEntry(ids, { pathname: '/settings/organization' }, []).id, 'plus-organization');
   t.ok('該当しない URL・項目が無い・請求の種類が分からない場合は null（URL もそのまま）', true);
+
+  // /settings/storage?tenant=<id>: 組織と同じ作りで plus-storage を枠の中で開き、URL を / に置き換える
+  const withStorage = (pathname, search = '', hash = '', list = tenants) => at(pathname, search, hash, list, storageIds);
+  assert.deepEqual(withStorage('/settings/storage', '?tenant=tenant-personal&return=%2F&theme=dark'), { id: 'plus-storage', replace: '/' });
+  assert.deepEqual(withStorage('/settings/storage', '?tenant=tenant-org'), { id: 'plus-storage', replace: '/' });
+  assert.deepEqual(withStorage('/settings/storage/', '?tenant=TENANT-PERSONAL'), { id: 'plus-storage', replace: '/' });
+  assert.deepEqual(withStorage('/settings/storage', '?tenant=tenant-personal', '#pleiad/pages/p1'), { id: 'plus-storage', replace: '/#pleiad/pages/p1' });
+  assert.deepEqual(withStorage('/settings/storage'), { id: 'plus-storage', replace: '/' });
+  assert.deepEqual(withStorage('/settings/storage', '?tenant=unknown'), { id: 'plus-storage', replace: '/' });
+  assert.deepEqual(startupSettingsEntry(storageIds, { pathname: '/settings/storage' }, []), { id: 'plus-storage', replace: '/' });
+  for (const [label, result] of [
+    ['plus-storage が登録されていない（古い Plus・ストレージが無効）', at('/settings/storage', '?tenant=tenant-personal')],
+    ['奥のパス', withStorage('/settings/storage/files', '?tenant=tenant-personal')],
+    ['別の前置き', withStorage('/app/settings/storage', '?tenant=tenant-personal')],
+    ['別の設定のパス', withStorage('/settings/storages', '?tenant=tenant-personal')],
+  ]) assert.equal(result, null, label);
+  // 組織・請求の起動は今までどおり（項目の登録に plus-storage があっても変わらない）
+  assert.deepEqual(withStorage('/settings/organization', '?tenant=tenant-org'), { id: 'plus-organization', replace: '/' });
+  assert.deepEqual(withStorage('/settings/billing', '?tenant=tenant-personal'), { id: 'plus-billing', replace: '/' });
+  t.ok('/settings/storage は plus-storage を開き、URL は / と今の hash に置き換える。項目が無い・奥のパスは null（いつもの最初の画面）', true);
 
   // アカウント・運営者の入口（account.pleiad.dev の /account・/admin の転送先）。組織の指定は要らない
   // 運営者の節は Pleiad に決め打ちしない。契約の項目の ID（operator-<節>）が登録されている節だけ開く。名前は試験用の例で、実在の節とは関係しない

@@ -8,14 +8,22 @@ export const title = 'デスクトップの Plus 設定から組織・請求・�
 export default async function (t) {
   const team = 'aabbccdd-0000-4000-8000-0123456789ab';
   const personal = 'aabbccdd-0000-4000-8000-0123456789ac';
+  const memberOrganization = 'aabbccdd-0000-4000-8000-0123456789ad';
+  const guestOrganization = 'aabbccdd-0000-4000-8000-0123456789ae';
+  const guestTenant = { id: guestOrganization, kind: 'organization', role: 'guest' };
   const tenants = [
     { id: personal, kind: 'personal', role: 'owner' },
-    { id: 'aabbccdd-0000-4000-8000-0123456789ad', kind: 'organization', role: 'member' },
+    { id: memberOrganization, kind: 'organization', role: 'member' },
     { id: team, kind: 'organization', role: 'admin', name: 'Production team' },
   ];
-  const client = (list, modify = () => {}) => ({
+  // account は GET /v1/account の答え。Error ならその読み取りが失敗する。既定はストレージが有効な Plus
+  const client = (list, modify = () => {}, account = { storageEnabled: true }) => ({
     async request(method, endpoint, options) {
       if (method === 'GET') {
+        if (endpoint === '/v1/account') {
+          if (account instanceof Error) throw account;
+          return account;
+        }
         assert.equal(endpoint, '/v1/tenants');
         return { tenants: list };
       }
@@ -37,17 +45,40 @@ export default async function (t) {
   await assert.rejects(plusSettingsLink(client(tenants.slice(0, 2)), {
     section: 'billing', kind: 'organization',
   }), /unavailable/);
-  const navigation = { organizationName: 'Production team', organizationBilling: true, personalBilling: true };
+  const navigation = { organizationName: 'Production team', organizationBilling: true, personalBilling: true, storageEnabled: true };
   assert.deepEqual(await plusSettingsNavigation(client(tenants)), navigation);
   const session = {
     manifest: { api: { settings: 1 } },
-    account: { tenants, billingEnabled: true, appApi: { settings: 1 } },
+    account: { tenants, billingEnabled: true, storageEnabled: true, appApi: { settings: 1 } },
     tenant: tenants[2],
   };
   assert.deepEqual(browserNavigation(session), navigation);
   assert.deepEqual(browserNavigation({ ...session, account: { ...session.account, billingEnabled: false } }), {
     ...navigation, organizationBilling: false, personalBilling: false,
   });
+
+  // 設定の「ストレージ」の行（契約が無いときの固定の Pleiad Plus ページの行）の条件は、Plus の account.storageEnabled が true であること。
+  // 権限（owner / admin）では絞らず、ゲスト以外の全員に出す。古い Plus（欄が無い）・false・読めないときは出さない
+  const storageRow = async account => (await plusSettingsNavigation(client(tenants, () => {}, account))).storageEnabled;
+  assert.equal(await storageRow({ storageEnabled: true }), true);
+  for (const [label, account] of [
+    ['false', { storageEnabled: false }], ['古い Plus（欄が無い）', {}], ['null', null], ['文字列', { storageEnabled: 'true' }],
+    ['数', { storageEnabled: 1 }], ['読み取りの失敗', new Error('offline')],
+  ]) assert.equal(await storageRow(account), false, `デスクトップ: ${label}`);
+  assert.equal((await plusSettingsNavigation(client([{ id: personal, kind: 'personal', role: 'member' }]))).storageEnabled, true);
+  assert.equal((await plusSettingsNavigation(client([{ id: personal, kind: 'personal' }]))).storageEnabled, true);
+  assert.equal((await plusSettingsNavigation(client([guestTenant]))).storageEnabled, false);
+  assert.equal((await plusSettingsNavigation(client([]))).storageEnabled, false);
+  const browserRow = (account, tenant = session.tenant) => browserNavigation({ ...session, tenant, account: { ...session.account, ...account } }).storageEnabled;
+  assert.equal(browserRow({}), true);
+  for (const [label, account] of [
+    ['false', { storageEnabled: false }], ['古い Plus（欄が無い）', { storageEnabled: undefined }], ['文字列', { storageEnabled: 'true' }],
+  ]) assert.equal(browserRow(account), false, `ブラウザー: ${label}`);
+  const onlyMember = { id: personal, kind: 'personal', role: 'member' };
+  assert.equal(browserRow({ tenants: [onlyMember] }, onlyMember), true);
+  assert.equal(browserRow({ tenants: [guestTenant] }, guestTenant), false);
+  assert.equal(browserRow({ tenants: [] }, null), false);
+  t.ok('ストレージの行は account.storageEnabled が true でゲスト以外のワークスペースがあるときだけ（owner / admin に絞らない。古い Plus・false・読めないときは無し）', true);
   const origin = 'https://app.pleiad.dev';
   for (const [kind, id] of [['personal', personal], ['organization', team]]) {
     const url = await plusSettingsDestination({ loadSession: async () => session }, 'billing', {
@@ -83,10 +114,21 @@ export default async function (t) {
   t.ok('個人のワークスペースのストレージも開ける', storagePersonal.searchParams.get('tenant') === personal);
   const storageDefault = new URL(await plusSettingsLink(client(tenants), { section: 'storage' }));
   t.ok('ワークスペースを渡さないときは、権限のある最初のもの', storageDefault.searchParams.get('tenant') === personal);
-  await assert.rejects(plusSettingsLink(client(tenants), { section: 'storage', tenantId: 'aabbccdd-0000-4000-8000-0123456789ad' }), /unavailable/);
+  // owner / admin に絞らない: member の組織も、役割が無い（古い Plus の）ワークスペースも開ける。開けないのはゲスト
+  const storageMember = new URL(await plusSettingsLink(client(tenants), { section: 'storage', tenantId: memberOrganization }));
+  t.ok('member の組織のストレージも開ける（owner / admin に絞らない）', storageMember.pathname === '/settings/storage' &&
+    storageMember.searchParams.get('tenant') === memberOrganization && storageMember.searchParams.get('return') === '/');
+  const storageNoRole = new URL(await plusSettingsLink(client([{ id: team, kind: 'organization' }]), { section: 'storage', tenantId: team }));
+  assert.equal(storageNoRole.searchParams.get('tenant'), team);
+  const withGuest = [...tenants, guestTenant];
+  await assert.rejects(plusSettingsLink(client(withGuest), { section: 'storage', tenantId: guestOrganization }), /unavailable/);
+  await assert.rejects(plusSettingsLink(client([guestTenant]), { section: 'storage' }), /unavailable/);
+  await assert.rejects(plusSettingsLink(client(withGuest), { section: 'organization', tenantId: guestOrganization }), /unavailable/);
   await assert.rejects(plusSettingsLink(client(tenants), { section: 'storage', tenantId: 'not-a-workspace' }), /Invalid workspace/);
   await assert.rejects(plusSettingsLink(client(tenants), { section: 'storage', tenantId: '../settings' }), /Invalid workspace/);
-  t.ok('権限の無い・形の違うワークスペースのストレージは開かない', true);
+  t.ok('ゲストのワークスペース・形の違うワークスペースのストレージは開かない', true);
+  // 組織・請求は今までどおり owner / admin だけ（member の組織は開かない）
+  await assert.rejects(plusSettingsLink(client(tenants), { section: 'billing', kind: 'organization', tenantId: memberOrganization }), /unavailable/);
 
   const storageSession = { ...session, account: { ...session.account, billingEnabled: false }, tenant: tenants[0] };
   const browserStorage = async (options, current = storageSession) => plusSettingsDestination({ loadSession: async () => current }, 'storage', {
@@ -103,8 +145,13 @@ export default async function (t) {
     inBrowser.searchParams.get('return') === '/?workspace=' + personal + '&page=current-page');
   const inBrowserNow = new URL(await browserStorage({}));
   t.ok('ワークスペースを渡さないときは今選んでいるもの', inBrowserNow.searchParams.get('tenant') === personal);
-  await assert.rejects(browserStorage({ tenantId: 'aabbccdd-0000-4000-8000-0123456789ad' }), /unavailable/);
+  const inBrowserMember = new URL(await browserStorage({ tenantId: memberOrganization }));
+  t.ok('ブラウザーでも member の組織のストレージを開ける（owner / admin に絞らない）',
+    inBrowserMember.searchParams.get('tenant') === memberOrganization);
+  const withGuestSession = { ...storageSession, account: { ...storageSession.account, tenants: [...tenants, guestTenant] } };
+  await assert.rejects(browserStorage({ tenantId: guestOrganization }, withGuestSession), /unavailable/);
+  await assert.rejects(browserStorage({ kind: 'organization', tenantId: personal }), /unavailable/);
   await assert.rejects(browserStorage({}, { ...storageSession, account: { ...storageSession.account, appApi: {} } }), /Incompatible/);
   await assert.rejects(plusSettingsDestination({ loadSession: async () => session }, 'other', { origin }), /Invalid Plus setting/);
-  t.ok('ブラウザーでは権限の無いワークスペース・古い契約・未知の設定を開かない', true);
+  t.ok('ブラウザーではゲストのワークスペース・古い契約・未知の設定を開かない', true);
 }

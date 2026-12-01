@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { createPlusClient } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
-import { STORAGE_LIMIT, createPlusStorageOperations, isHumanMessage, isStorageLimit, normalizeStorageUsage, storagePath }
+import { STORAGE_LIMIT, createPlusStorageOperations, isStorageLimit, normalizeStorageUsage, storagePath }
   from '../../core/plus/storage.mjs';
-import { WorkspaceRelayError, failureOf } from '../../core/plus/workspace-operations.mjs';
+import { WorkspaceRelayError } from '../../core/plus/workspace-operations.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 import { createPlusBrowserTransport } from '../../web/transport.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
@@ -14,7 +14,7 @@ import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 
 export const name = 'plus-storage';
-export const title = 'ストレージ（保存容量）: 使用量の読み取りと「元に戻す」を、デスクトップの中継とブラウザー版が同じ組み立てで Plus へ送る';
+export const title = 'ストレージ（保存容量）: 使用量の読み取りを、デスクトップの中継とブラウザー版が同じ組み立てで Plus から読む';
 
 const failure = async promise => promise.then(() => undefined, error => error);
 
@@ -42,11 +42,8 @@ async function sharedTests(t) {
     isStorageLimit({ code: STORAGE_LIMIT }) && isStorageLimit({ code: 'QUOTA_EXCEEDED', message: STORAGE_LIMIT })
     && isStorageLimit({ body: { code: STORAGE_LIMIT } }) && isStorageLimit({ body: { error: { code: STORAGE_LIMIT } } })
     && !isStorageLimit({ code: 'QUOTA_EXCEEDED', message: 'pages' }) && !isStorageLimit(undefined));
-  t.ok('人に見せる文は、名前だけ・HTTP の状態・口の既定の文を除く',
-    isHumanMessage('保存容量がいっぱいです') && isHumanMessage('Storage is full.')
-    && !isHumanMessage(STORAGE_LIMIT) && !isHumanMessage('HTTP 413') && !isHumanMessage('Plus request failed') && !isHumanMessage('') && !isHumanMessage(undefined));
   t.ok('Plus の道は、tenant の id を符号化して、口の prefix（/v1 か /session）の下に置く',
-    storagePath('/v1', 'a b', 'usage') === '/v1/tenants/a%20b/storage/usage' && storagePath('/session', 't1', 'restore') === '/session/tenants/t1/storage/restore');
+    storagePath('/v1', 'a b', 'usage') === '/v1/tenants/a%20b/storage/usage' && storagePath('/session', 't1', 'usage') === '/session/tenants/t1/storage/usage');
 
   // 組み立て（Plus の口は差し替え）
   const calls = [];
@@ -56,31 +53,11 @@ async function sharedTests(t) {
     && calls.length === 1 && calls[0][0] === 'GET' && calls[0][1] === 'usage' && calls[0][2] === undefined);
   const unreadable = await failure(createPlusStorageOperations(send({ nope: true })).storageUsage({}));
   t.ok('読めない使用量は UNAVAILABLE（画面は、バナーを出さないだけ）', unreadable instanceof WorkspaceRelayError && unreadable.code === 'UNAVAILABLE');
-  const before = calls.length;
-  for (const ids of [undefined, [], [''], [1], Array.from({ length: 101 }, (_, index) => 'id' + index), 'a']) {
-    const refused = await failure(ok.restoreStorage({ ids }));
-    t.ok('元に戻す id が空・数・多すぎる・配列でないときは、Plus へ出さず INVALID: ' + JSON.stringify(ids)?.slice(0, 20),
-      refused?.code === 'INVALID' && calls.length === before);
-  }
-  const restored = await createPlusStorageOperations(send({ restored: 1, restoredBytes: 50, usage: full })).restoreStorage({ ids: ['x'] });
-  t.ok('元に戻すは POST restore に { ids } を送り、戻した数・byte 数・新しい使用量を返す',
-    calls.at(-1)[0] === 'POST' && calls.at(-1)[1] === 'restore' && JSON.stringify(calls.at(-1)[2]) === JSON.stringify({ ids: ['x'] })
-    && restored.restored === 1 && restored.restoredBytes === 50 && restored.usage.usedBytes === 800);
-  const noUsage = await createPlusStorageOperations(send({ restored: 1, restoredBytes: 0 })).restoreStorage({ ids: ['x'] });
-  t.ok('答えに使用量が無ければ usage は null（画面が取り直す）', noUsage.usage === null);
-  const refusedRestore = await failure(createPlusStorageOperations(send(() => {
-    throw Object.assign(new Error('保存容量がいっぱいのため、元に戻せません'), { code: STORAGE_LIMIT, status: 413 });
-  })).restoreStorage({ ids: ['x'] }));
-  t.ok('元に戻すが容量で断られたら、Plus の文をそのまま持った 413 QUOTA_EXCEEDED にする',
-    refusedRestore instanceof WorkspaceRelayError && refusedRestore.code === 'QUOTA_EXCEEDED' && refusedRestore.status === 413
-    && refusedRestore.message === '保存容量がいっぱいのため、元に戻せません' && failureOf(refusedRestore) === refusedRestore);
-  const bare = await failure(createPlusStorageOperations(send(() => { throw Object.assign(new Error(STORAGE_LIMIT), { code: STORAGE_LIMIT, status: 413 }); })).restoreStorage({ ids: ['x'] }));
-  t.ok('Plus が文を返さない（名前だけ）ときは、名前のまま返す（画面が Pleiad の文に置き換える）', bare.code === 'QUOTA_EXCEEDED' && bare.message === STORAGE_LIMIT);
   const other = Object.assign(new Error('later'), { code: 'unavailable', status: 503 });
-  t.ok('容量以外の誤りは、組み立てを変えずそのまま投げる', (await failure(createPlusStorageOperations(send(() => { throw other; })).restoreStorage({ ids: ['x'] }))) === other);
+  t.ok('Plus の誤りは、組み立てを変えずそのまま投げる', (await failure(createPlusStorageOperations(send(() => { throw other; })).storageUsage({}))) === other);
 }
 
-// ホストの HTTP の口: ローカルのストアは使用量を持たない（404）。Plus につながる backend は 413 の文を {code, message, quota} で返す
+// ホストの HTTP の口: ローカルのストアは使用量を持たない（404）。Plus につながる backend は容量の誤りを {code, message, quota} で返す
 async function hostHttpTests(t) {
   const calls = [];
   const backend = { run: async (operation, input) => {
@@ -102,13 +79,12 @@ async function hostHttpTests(t) {
   const plus = await serve(makeWorkspaceDataHttp(os.tmpdir(), { authorize: () => true, backend }));
   try {
     const localUsage = await post(local, 'storageUsage', {});
-    const localRestore = await post(local, 'restoreStorage', { ids: ['x'] });
-    t.ok('ローカルのストアには使用量も元に戻すも無い（どちらも 404 NOT_FOUND。画面はバナーを出さない）',
-      localUsage.status === 404 && localUsage.body.code === 'NOT_FOUND' && localRestore.status === 404 && localRestore.body.code === 'NOT_FOUND');
+    t.ok('ローカルのストアには使用量が無い（404 NOT_FOUND。画面はバナーを出さない）',
+      localUsage.status === 404 && localUsage.body.code === 'NOT_FOUND');
     const usage = await post(plus, 'storageUsage', {});
     t.ok('Plus につながる backend は、使用量の操作をそのまま回す', usage.status === 200 && usage.body.operation === 'storageUsage' && calls.at(-1)[0] === 'storageUsage');
-    const refused = await post(plus, 'restoreStorage', { ids: ['x'], full: true });
-    t.ok('容量で断られた元に戻すは、413 と Plus の文（message）と quota を画面へ返す',
+    const refused = await post(plus, 'storageUsage', { full: true });
+    t.ok('容量で断られた操作は、413 と Plus の文（message）と quota を画面へ返す',
       refused.status === 413 && refused.body.code === 'QUOTA_EXCEEDED' && refused.body.message === 'いっぱいです' && refused.body.quota.limit === 10);
   } finally {
     await Promise.all([local, plus].map(server => new Promise(resolve => server.close(resolve))));
@@ -146,23 +122,7 @@ async function browserTests(t) {
 
     const lockedReader = open({ writable: false });
     t.ok('読み取り専用の読み手も使用量は読める（メーターは書き込みではない）', (await lockedReader.run('storageUsage')).usedBytes === 850_000_000);
-    fake.state.storage.trash.set('att-1', 100_000_000);
-    const locked = await failure(lockedReader.run('restoreStorage', { ids: ['att-1'] }));
-    t.ok('読み取り専用の読み手の「元に戻す」は Plus へ出さず 403 FORBIDDEN', locked?.code === 'FORBIDDEN' && !sent('storage.restore').length);
-
-    const restored = await writer.run('restoreStorage', { ids: ['att-1'] });
-    const restoreHttp = requests.find(item => item.path.endsWith('/storage/restore'));
-    t.ok('元に戻すは、同じ tenant の /storage/restore へ { ids } を POST（セッション + CSRF）',
-      restoreHttp.method === 'POST' && restoreHttp.path === `/session/tenants/${fake.state.tenantId}/storage/restore` && restoreHttp.csrf === session.csrf
-      && JSON.stringify(sent('storage.restore')[0].body) === JSON.stringify({ ids: ['att-1'] }));
-    t.ok('戻した数・byte 数と、戻したあとの使用量（95 に上がる）が返る',
-      restored.restored === 1 && restored.restoredBytes === 100_000_000 && restored.usage.usedBytes === 950_000_000 && restored.usage.warningPercent === 95);
-
-    fake.state.storage.trash.set('att-2', 500_000_000);
-    const refused = await failure(writer.run('restoreStorage', { ids: ['att-2'] }));
-    t.ok('容量を超える「元に戻す」は 413 QUOTA_EXCEEDED で、Plus の文をそのまま画面へ返す',
-      refused?.code === 'QUOTA_EXCEEDED' && refused.status === 413 && refused.message === fake.state.storage.humanMessage
-      && fake.state.storage.trash.has('att-2') && fake.state.storage.usage.usedBytes === 950_000_000);
+    t.ok('Pleiad は使用量を読むだけ（添付を消す・戻す口は無い）', !requests.some(item => item.method !== 'GET' && item.path.includes('/storage/')));
 
     fake.state.storage.usageFail = { status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
     const down = await failure(writer.run('storageUsage'));
@@ -200,15 +160,6 @@ async function desktopTests(t) {
     t.ok('デスクトップの使用量は、ログイン（Bearer）で /v1/tenants/{id}/storage/usage を読み、100 の段階を返す',
       usage.warningPercent === 100 && usage.remainingBytes === 0 && usage.hostsBytes === null && sent('storage.usage')[0].tenant === fake.state.tenantId
       && /^Bearer /.test(sent('storage.usage')[0].authorization) && !sent('storage.usage')[0].session);
-    fake.state.storage.trash.set('att-1', 10);
-    const refused = await failure(pages.run('restoreStorage', { ids: ['att-1'] }));
-    t.ok('デスクトップの「元に戻す」が容量で断られたら、413 QUOTA_EXCEEDED と Plus の文をそのまま返す',
-      refused?.code === 'QUOTA_EXCEEDED' && refused.status === 413 && refused.message === fake.state.storage.humanMessage);
-    fake.state.storage.usage.usedBytes = 500_000_000;
-    const restored = await pages.run('restoreStorage', { ids: ['att-1'] });
-    t.ok('容量が空けば戻り、{ restored, restoredBytes, usage } を返す（Bearer・同じ tenant の口）',
-      restored.restored === 1 && restored.restoredBytes === 10 && restored.usage.usedBytes === 500_000_010
-      && /^Bearer /.test(sent('storage.restore').at(-1).authorization) && sent('storage.restore').at(-1).tenant === fake.state.tenantId);
     t.ok('ログインしていなければ Plus へ出さず UNAUTHORIZED', await (async () => {
       const signedOut = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: false }), client: real } });
       return (await failure(signedOut.run('storageUsage', {})))?.code === 'UNAUTHORIZED';

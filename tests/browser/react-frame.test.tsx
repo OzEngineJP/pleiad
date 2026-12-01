@@ -264,18 +264,23 @@ test('the Plus page in the browser form keeps the same order and opens billing a
   // 「この PC の接続」は、この PC だけの設定なのでブラウザー版には出さない
   expect(page.querySelector('#plusThisPc')).toBeNull();
   expect(within(page as HTMLElement).queryByRole('button', { name: 'settings.plus.signOut' })).toBeNull();
-  // 組織の名前が空でなければ、請求・ストレージ・組織の行がある（この順）。運営者でなければ運営者の行は無い
-  expect(page.querySelectorAll('[data-plus-entry]')).toHaveLength(3);
+  // 組織の名前が空でなければ、請求・組織の行がある（この順）。運営者でなければ運営者の行は無い。
+  // ストレージの行は、Plus が storageEnabled を返す（settings に storageEnabled: true がある）ときだけ。まだ読めていない・古い Plus には出ない
+  expect(page.querySelectorAll('[data-plus-entry]')).toHaveLength(2);
+  expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['billing', 'organization']);
+  update({ plus: { ...signedIn, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: false } } });
+  expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['billing', 'organization']);
+  update({ plus: { ...signedIn, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } } });
   expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['billing', 'storage', 'organization']);
   await open('app.frame.consumption');
   expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/billing');
   await open('app.frame.storage');
   expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/storage');
-  await open('app.frame.organization');
+  await open(/^app\.frame\.organization/); // 組織の名前（Production team）が副題に付くので、名前は前方一致
   expect(props.onExternal).toHaveBeenLastCalledWith('https://app.pleiad.dev/settings/organization');
 
   // ブラウザー版の画面が自分で請求・組織の画面を開く入口を渡したときは、そちらで開き、組織の請求の行も出る
-  update({ plus: { ...signedIn, operator: true, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true } },
+  update({ plus: { ...signedIn, operator: true, settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } },
     plusSections });
   await open('app.frame.consumption');
   expect(plusSections).toHaveBeenLastCalledWith('billing', 'personal');
@@ -290,10 +295,12 @@ test('the Plus page in the browser form keeps the same order and opens billing a
   expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
   expect(props.onExternal).toHaveBeenCalledTimes(4);
 
-  // 個人の請求を出さない契約・組織の無いアカウントでは、その行を出さない。ストレージはログインしていれば残る
-  update({ plus: { ...signedIn, settings: { organizationName: '', personalBilling: false, organizationBilling: false } } });
+  // 個人の請求を出さない契約・組織の無いアカウントでは、その行を出さない。ストレージは権限（owner / admin）で絞らず、storageEnabled だけで決まる
+  update({ plus: { ...signedIn, settings: { organizationName: '', personalBilling: false, organizationBilling: false, storageEnabled: true } } });
   expect([...page.querySelectorAll('[data-plus-entry]')].map(row => (row as HTMLElement).dataset.plusEntry)).toEqual(['storage']);
   expect(page.querySelector('#plusEntries')).not.toBeNull();
+  update({ plus: { ...signedIn, settings: { organizationName: '', personalBilling: false, organizationBilling: false, storageEnabled: false } } });
+  expect(page.querySelector('#plusEntries')).toBeNull();
 });
 
 test('the desktop Plus page lists account, then usage and billing, then this PC in one page', async () => {
@@ -301,7 +308,7 @@ test('the desktop Plus page lists account, then usage and billing, then this PC 
   const request = vi.fn(async (command: string) => command === 'plusStatus' ? status : null);
   const source = createPlusSettings({ request });
   const plus = { ...signedIn, email: 'person@example.invalid', operator: true,
-    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true } };
+    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } };
   const { props } = renderFrame({
     route: { area: 'settings', path: ['plus'] }, plus,
     desktopSettings: { plus: { source, openExternal: vi.fn() } },
@@ -401,7 +408,7 @@ test('settings have one Pleiad Plus item above the application items and no sepa
     { id: 'plan-admin', label: 'Plan admin', group: 'account', requiresPlus: true },
   ] as const;
   const plus = { ...signedIn, operator: true,
-    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true } };
+    settings: { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true } };
   const route = { area: 'settings', path: ['setup'] };
   const { props, update } = renderFrame({ route, settings, plus });
   const menu = screen.getByRole('navigation', { name: 'app.settings' });
@@ -445,7 +452,7 @@ test('settings have one Pleiad Plus item above the application items and no sepa
 });
 
 // Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）の項目。本文は Plus のモジュール（mount）が描くので、ここでは偽の mount を渡す
-function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operator = true) {
+function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operator = true, storage = true) {
   const handlers: PlusSettingsHandlers = {
     session: { id: 'account-1' }, tenantId: 'tenant-1', theme: () => 'dark',
     close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn(), ...overrides,
@@ -460,6 +467,8 @@ function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operato
     entries: [
       { id: 'plus-account', group: 'plus', label: 'Account' },
       { id: 'plus-billing', group: 'plus', label: 'Billing' },
+      // ストレージは Plus が storageEnabled のときだけ項目を返す（使用量の次、組織の前。個人のワークスペースのもの）
+      ...(storage ? [{ id: 'plus-storage', group: 'plus', label: 'Storage', tenantId: 'tenant-personal' }] as const : []),
       { id: 'plus-organization', group: 'plus', label: 'Organization', sub: 'Production team', tenantId: 'tenant-org' },
       ...(operator ? [
         { id: 'operator-accounts', group: 'operator', label: 'Accounts' },
@@ -484,7 +493,7 @@ test('settings with a Plus contract list Plus, operator and application groups a
     .toEqual(['settings.nav.plus', 'app.frame.operatorGroup', 'app.frame.application']);
   const [plusGroup, operatorGroup, appGroup] = [...menu.querySelectorAll('.settings-group')].map(group => within(group as HTMLElement));
   const visible = (group: ReturnType<typeof within>) => group.getAllByRole('button').filter(button => !button.hidden).map(button => button.id);
-  expect(visible(plusGroup)).toEqual(['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-organization']);
+  expect(visible(plusGroup)).toEqual(['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-storage', 'frame-setting-plus-organization']);
   expect(visible(operatorGroup)).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
   expect(appGroup.getByRole('button', { name: 'General' })).toBeDefined();
   // 固定の「Pleiad Plus」の行は隠れる。本文は枠の 1 か所（#frameSettingBody）で、Plus の入口のページ（#plusPanel）は出ない
@@ -511,6 +520,29 @@ test('settings with a Plus contract list Plus, operator and application groups a
   expect(within(menu).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['app.frame.application']);
   expect(within(menu).queryByRole('button', { name: 'Audit log' })).toBeNull();
   expect(within(menu).queryByRole('button', { name: 'Billing' })).toBeNull();
+});
+
+test('the storage item is Plus\'s own item: Pleiad adds no storage row of its own with a contract, and none when Plus returns no item', async () => {
+  const settings = { organizationName: 'Production team', personalBilling: true, organizationBilling: true, storageEnabled: true };
+  const withItem = contractSettings();
+  const first = renderFrame({ route: { area: 'settings', path: ['plus-storage'] }, settings: withItem.settings, plus: { ...signedIn, settings } });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  // 左の列にある「Storage」は Plus の項目（plus-storage）ひとつだけ。Pleiad の固定の行（ページの中の行・左の行）は足さない
+  expect(within(menu).getAllByRole('button', { name: /Storage/ }).map(button => button.id)).toEqual(['frame-setting-plus-storage']);
+  expect(within(menu).queryByRole('button', { name: 'app.frame.storage' })).toBeNull();
+  expect(first.props.outlets.settingsBody.querySelector('[data-plus-entry="storage"]')).toBeNull();
+  // 開くと Plus の本文が、項目の tenantId（個人のワークスペース）で mount される
+  await waitFor(() => expect(withItem.mount).toHaveBeenCalledTimes(1));
+  expect(withItem.mount.mock.calls[0][0]).toBe('plus-storage');
+  expect(withItem.mount.mock.calls[0][2].tenantId).toBe('tenant-personal');
+  cleanup();
+
+  // Plus が storageEnabled でないとき（項目を返さない）は、storageEnabled が true でも Pleiad は行を作らない
+  const without = contractSettings({}, true, false);
+  renderFrame({ route: { area: 'settings', path: ['plus-account'] }, settings: without.settings, plus: { ...signedIn, settings } });
+  const menuWithout = screen.getByRole('navigation', { name: 'app.settings' });
+  expect(within(menuWithout).queryByRole('button', { name: /Storage/ })).toBeNull();
+  expect(within(menuWithout).queryByRole('button', { name: 'app.frame.storage' })).toBeNull();
 });
 
 test('the operator group has no heading when the contract returns no operator entries', () => {

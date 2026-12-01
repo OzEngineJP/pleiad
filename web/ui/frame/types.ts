@@ -53,6 +53,8 @@ export interface PlusSettingsNavigation {
   organizationName: string;
   personalBilling: boolean;
   organizationBilling: boolean;
+  /** Plus が保存容量の管理を出している（GET /session の account.storageEnabled が true）かつ、ゲスト以外のワークスペースがある。無い・古い Plus は false。 */
+  storageEnabled: boolean;
 }
 
 /**

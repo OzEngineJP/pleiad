@@ -200,6 +200,16 @@ export default async function (t) {
   assert.equal(appReturn(`/settings/organization?tenant=${tenant}&navigation=${'n'.repeat(43)}`).includes('navigation='), true);
   t.ok('returnTo は / と /settings/organization|billing（決まった問い合わせだけ）。/legacy・別オリジン・不正な値は / に落とす', true);
 
+  // ストレージ: 組織・請求と同じ形（tenant 必須、theme・return・navigation だけ）。招待のリンクとは取り違えない
+  assert.equal(entryContext(place(`/settings/storage?tenant=${tenant}&theme=dark`)).returnTo, `/settings/storage?tenant=${tenant}&theme=dark`);
+  assert.equal(entryContext(place(`/settings/storage?tenant=${tenant}`)).settingsRoute, true);
+  assert.equal(entryContext(place(`/settings/storage?tenant=${tenant}`)).joinTenant, null);
+  assert.equal(entryContext(place(`/settings/storage?tenant=${tenant}`)).settingsTenant, tenant);
+  assert.equal(entryContext(place('/settings/storage')).returnTo, '/');
+  assert.equal(entryContext(place(`/settings/storage?tenant=${tenant}&extra=1`)).returnTo, '/');
+  assert.equal(appReturn(`/settings/storage?tenant=${tenant}&navigation=${'n'.repeat(43)}`).includes('navigation='), true);
+  t.ok('ストレージの設定の URL（/settings/storage?tenant=）も戻り先に使える。tenant が無い・知らない問い合わせは / に落とす', true);
+
   // アカウント・運営者の入口（account.pleiad.dev の /account・/admin の転送先）: 組織の指定も権限の問い合わせも要らず、theme だけ受ける
   assert.equal(entryContext(place('/settings/account')).returnTo, '/settings/account');
   assert.equal(entryContext(place('/settings/account?theme=dark')).returnTo, '/settings/account?theme=dark');

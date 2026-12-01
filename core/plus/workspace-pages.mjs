@@ -142,7 +142,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
       return post(`/v1/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}`
         + `/pages/${encodeURIComponent(pageId)}/sharing/attachments`, body, signal);
     },
-    // ストレージ（保存容量）。今の範囲の tenant の /storage/usage（読む）と /storage/restore（ごみ箱から戻す）だけ
+    // ストレージ（保存容量）。今の範囲の tenant の /storage/usage（読む）だけ
     async storageRequest(method, name, body, { signal } = {}) {
       const { tenantId } = await loadScope();
       return session.client.request(method, storagePath('/v1', tenantId, name), { body, signal });
@@ -183,7 +183,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     parseFormula: input => read('parseFormula', input),
     // 書く（と、書く操作と同じ組み立ての読み。ブラウザー版と同じ組み立て）
     ...writes,
-    // ストレージの使用量と「元に戻す」（ブラウザー版と同じ組み立て）
+    // ストレージの使用量（ブラウザー版と同じ組み立て。添付を消す・戻す口は Pleiad に無い）
     ...storage,
   };
   for (const name of unsupportedOperations) {

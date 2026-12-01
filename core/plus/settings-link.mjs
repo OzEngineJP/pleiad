@@ -3,19 +3,39 @@ const navigationId = /^[A-Za-z0-9_-]{43}$/;
 /** Plus が配る設定のページ。storage（保存容量の管理）は請求と違い、組織の種類を問わず、今のワークスペースのものを開く。 */
 const sections = ['organization', 'billing', 'storage'];
 
-async function manageableWorkspaces(client) {
+/**
+ * 設定を開けるワークスペース。組織・請求は owner / admin だけ（manageable）。ストレージはゲスト以外の全員（notGuest。役割が無い応答も含む）。
+ */
+async function workspacesOf(client) {
   const { tenants } = await client.request('GET', '/v1/tenants');
-  return tenants.filter(tenant => typeof tenant.id === 'string' && tenantIdPattern.test(tenant.id)
-    && ['owner', 'admin'].includes(tenant.role));
+  return tenants.filter(tenant => typeof tenant.id === 'string' && tenantIdPattern.test(tenant.id));
+}
+const manageable = tenants => tenants.filter(tenant => ['owner', 'admin'].includes(tenant.role));
+const notGuest = tenants => tenants.filter(tenant => tenant.role !== 'guest');
+
+/**
+ * storageEnabled は Plus の GET /v1/account の storageEnabled が true のとき（読めない・無い・古い Plus は false）。
+ * Plus が返す欄の名前はブラウザー版の GET /session の account.storageEnabled に合わせている。
+ */
+async function storageEnabled(client) {
+  try {
+    const account = await client.request('GET', '/v1/account');
+    return account?.storageEnabled === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function plusSettingsNavigation(client) {
-  const tenants = await manageableWorkspaces(client);
+  const all = await workspacesOf(client);
+  const tenants = manageable(all);
   const organization = tenants.find(tenant => tenant.kind === 'organization');
+  const storage = notGuest(all).length > 0 && await storageEnabled(client);
   return {
     organizationName: organization?.name ?? '',
     organizationBilling: Boolean(organization),
     personalBilling: tenants.some(tenant => tenant.kind === 'personal'),
+    storageEnabled: storage,
   };
 }
 
@@ -28,7 +48,8 @@ export async function plusSettingsLink(client, { section, kind, theme, tenantId 
   if (kind !== undefined && !['organization', 'personal'].includes(kind)) throw new TypeError('Invalid workspace kind');
   if (tenantId !== undefined && !(typeof tenantId === 'string' && tenantIdPattern.test(tenantId))) throw new TypeError('Invalid workspace');
   const workspaceKind = section === 'organization' ? 'organization' : kind;
-  const tenants = await manageableWorkspaces(client);
+  const workspaces = await workspacesOf(client);
+  const tenants = section === 'storage' ? notGuest(workspaces) : manageable(workspaces);
   const target = tenants.find(tenant => (!tenantId || tenant.id === tenantId) && (!workspaceKind || tenant.kind === workspaceKind));
   if (!target) throw new Error('Plus setting unavailable');
 
