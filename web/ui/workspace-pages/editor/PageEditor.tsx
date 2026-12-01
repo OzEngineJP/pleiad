@@ -97,7 +97,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void;
 }) {
   const { id } = doc;
-  const readOnly = store.client.readOnly;
+  // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
+  const access = useStore(store, state => state.live[id]);
+  const readOnly = store.client.readOnly || access === 'read';
   const capabilities = usePagesCapabilities(store.client);
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
@@ -178,8 +180,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
   }
 
-  function onText(field: TextField, value: string) {
-    void store.writeText(id, field, value);
+  function onText(field: TextField, value: string, base?: string) {
+    // co-editing: the typing is merged with edits that arrived meanwhile, and the field shows the result
+    const merged = store.typeText(id, field, value, base);
+    if (merged === undefined) void store.writeText(id, field, value);
+    followCommand(field, value);
+    return merged;
+  }
+
+  function followCommand(field: TextField, value: string) {
     const caret = window.getSelection();
     if (field.element.closest('pre') || !caret?.rangeCount || !field.element.contains(caret.focusNode) || !caret.isCollapsed) {
       setMenu(undefined);
@@ -351,7 +360,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
           <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly}
+            label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
             onValue={onText} onKey={textKey} onThread={openThread} />

@@ -9,7 +9,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
+import { collabDocumentName, encodeFrame, frameReader } from '../../core/plus/collab-feed.mjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
@@ -415,6 +417,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const page = store.getPage({ id: scope.pageId });
       if (page.generation !== scope.generation) throw new WorkspaceError('GENERATION', 'generation');
       if (operation === 'sync.authorize') return { version: 1, scope, access: workspace.stage === 'write' ? 'edit' : 'read', ticket: 'fake-ticket' };
+      // like Plus: a reader may pull, never push
+      if (body.update !== undefined && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       const newer = state.newerDocs.get(scope.pageId);
       if (newer) {
         if (body.update !== undefined) Y.applyUpdate(newer, fromBase64(body.update));
@@ -423,9 +427,59 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       }
       if (body.update !== undefined) requirePlusPageFormat(store, scope, body.update);
       const result = store.exchange({ id: scope.pageId, generation: scope.generation, vector: body.vector, update: body.update });
+      // like Plus: a saved change is told to everyone listening to the page on collab
+      if (body.update !== undefined) collab.notify(scope, { update: body.update });
       return { version: 1, scope, ack: { requestId: body.requestId, durable: true }, update: result.update };
     }, operation);
   });
+
+  // The collab notices (Plus's services/collab on Hocuspocus): a WebSocket at /collab. The client sends Auth(Token) with the page
+  // sync ticket, and receives Stateless frames {version, scope, update} after each saved change. state.collab steers it.
+  const collab = (() => {
+    const wss = new WebSocketServer({ noServer: true });
+    const control = {
+      sockets: new Set(),   // { ws, name } of authenticated connections
+      notices: [],          // { name, message } sent
+      deny: null,           // a reason string: the next authentications are refused with it (PermissionDenied)
+      paused: false,        // true: saved changes are not told (as while the connection was down)
+      /** closes every connection (as Plus restarting); the clients connect again */
+      drop() { for (const { ws } of control.sockets) ws.terminate(); control.sockets.clear(); },
+      notify(scope, message) {
+        if (control.paused) return;
+        const name = collabDocumentName(scope);
+        const frame = encodeFrame(name, 5, JSON.stringify({ version: 1, scope, ...message }));
+        control.notices.push({ name, message });
+        for (const socket of control.sockets) if (socket.name === name) socket.ws.send(frame);
+      },
+    };
+    plus.server?.on('upgrade', (req, socket, head) => {
+      if (new URL(req.url, 'http://x').pathname !== '/collab') return;
+      wss.handleUpgrade(req, socket, head, ws => {
+        let entry;
+        ws.on('message', data => {
+          const read = frameReader(new Uint8Array(data));
+          const name = read.string();
+          const type = read.uint();
+          if (type !== 2 || entry) return;
+          read.uint();
+          const ticket = read.string();
+          if (control.deny || ticket !== 'fake-ticket') {
+            ws.send(encodeFrame(name, 2, 1, control.deny ?? 'FORBIDDEN'));
+            ws.close(1000);
+            return;
+          }
+          entry = { ws, name };
+          control.sockets.add(entry);
+          ws.send(encodeFrame(name, 2, 2, 'read-write'));
+        });
+        ws.on('close', () => { if (entry) control.sockets.delete(entry); });
+        ws.on('error', () => {});
+      });
+    });
+    control.close = () => { control.drop(); wss.close(); };
+    return control;
+  })();
+  state.collab = collab;
   // ブラウザー版が起動で読む 2 つ: 配布の manifest（api.browser）と GET /session（アカウント・csrf・所属・ページが使えるか）
   plus.route('GET', new RegExp('^/_app/releases/[a-f0-9]{64}/startup\\.json$'), (req, res, url) =>
     send(res, 200, { release: url.pathname.split('/')[3], api: { browser: 1 } }));
@@ -439,5 +493,5 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   });
 
   return { state, open, withStore, addWorkspace, removeWorkspace,
-    close() { for (const dir of [dataDir, ...extraDirs]) fs.rmSync(dir, { recursive: true, force: true }); } };
+    close() { collab.close(); for (const dir of [dataDir, ...extraDirs]) fs.rmSync(dir, { recursive: true, force: true }); } };
 }

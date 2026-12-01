@@ -35,7 +35,11 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   useEffect(() => {
     if (!active) return;
     void store.openPage(id);
-    return options.subscribeSync?.(id, state => store.setSyncState(id, state));
+    const unsubscribe = options.subscribeSync?.(id, state => store.setSyncState(id, state));
+    return () => {
+      unsubscribe?.();
+      store.closePage(id);
+    };
   }, [active, id, options, store]);
   if (!doc) return <>{listOpener && <header className="wp-top">{listOpener}</header>}{error
     ? <div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div>
@@ -80,6 +84,7 @@ export function createPagesArea(options: PagesAreaOptions): {
         scope,
         workspaces: client.workspaces,
         readOnly: client.readOnly,
+        ...(client.live ? { live: client.live } : {}),
         request(operation, input, requestOptions) {
           if (!Object.is(snapshot, scope?.getSnapshot())) {
             return Promise.reject(new DOMException('Workspace scope changed', 'AbortError'));

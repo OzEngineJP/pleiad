@@ -1,9 +1,10 @@
 import { t } from '../../i18n.mjs';
 import { createWorkspaceUiStore } from '../data/ui-store.mjs';
 import { refreshDatabaseQueries } from './database/queries';
+import type { LivePage } from '../data/workspace-http';
 import type { WorkspaceClient } from './workspace-client';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
-  moveTarget, newId, segments, textSplice } from './model';
+  moveTarget, newId, rebaseText, segments, textSplice } from './model';
 
 export type SyncState = {
   status: string; dirty: boolean; code?: string;
@@ -21,7 +22,12 @@ type State = {
    * or the id is a page Plus refused to create (it was taken off the screen again; only the reason stays). Those errors offer no "retry".
    */
   final: Record<string, true | undefined>;
+  /** Pages held as a live copy (co-editing): what this person may do with the body. Absent: edits go out one operation at a time. */
+  live: Record<string, 'read' | 'edit' | undefined>;
 };
+/** One page's live copy: how many views have it open, and the copy once it has caught up with what was saved before it. */
+type Live = { refs: number; page?: LivePage; ready: boolean; closeTimer?: ReturnType<typeof setTimeout>;
+  commentTimer?: ReturnType<typeof setTimeout> };
 /** What a deletion leaves behind: enough to undo it and to move the screen off the deleted page. */
 export type Deletion = {
   id: string; title: string; kind: Page['kind']; parentId: string | null; next: string | null;
@@ -37,10 +43,16 @@ export const retryable = (state: Pick<State, 'final'>, ...ids: (string | undefin
 
 export function createPagesStore(client: WorkspaceClient) {
   const store = createWorkspaceUiStore<State>({
-    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {},
+    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {},
   });
   /** Why Plus refused to create the page, by page id: whoever waited for the page to exist gets the same answer. */
   const whyRefused = new Map<string, unknown>();
+  const lives = new Map<string, Live>();
+  /** The live copy that edits of this page go to (once it has caught up), else undefined: the operation path. */
+  const liveOf = (id: string) => {
+    const entry = lives.get(id);
+    return entry?.ready ? entry.page : undefined;
+  };
   const queues = new Map<string, Job[]>();
   const running = new Set<string>();
   const reads = new Map<string, Promise<unknown>>();
@@ -97,6 +109,9 @@ export function createPagesStore(client: WorkspaceClient) {
         await client.request('editBlocks', { id, ifRevision: doc.revision, edits: [{ type: 'ensureBlockIds' }] });
         doc = await client.request<PageDocument>('getPage', input);
       }
+      // A live copy is the newer body: the operation's answer only refreshes the page's details
+      const page = liveOf(id);
+      if (page) doc = { ...doc, blocks: page.blocks() as Block[] };
       set(state => ({ docs: { ...state.docs, [id]: doc } }));
       receivePage(doc);
       return doc;
@@ -127,12 +142,115 @@ export function createPagesStore(client: WorkspaceClient) {
     set(state => ({ errors: { ...state.errors, [id]: errorFor(error) }, final: { ...state.final, [id]: final } }));
   }
 
-  async function openPage(id: string) {
+  async function showPage(id: string) {
     try {
       await loadPage(id);
       await loadComments(id);
     } catch (error) {
       fail(id, error);
+      return;
+    }
+    const entry = lives.get(id);
+    if (entry && !entry.page) void startLive(id, entry);
+  }
+
+  /** A view opened the page. With client.live, the body is held as a live copy while any view has it open. */
+  function openPage(id: string) {
+    if (client.live) {
+      let entry = lives.get(id);
+      if (!entry) lives.set(id, entry = { refs: 0, ready: false });
+      entry.refs += 1;
+      clearTimeout(entry.closeTimer);
+      entry.closeTimer = undefined;
+    }
+    return showPage(id);
+  }
+
+  /** The view closed the page. The copy is kept a moment (the same page often opens again), then sends what is left and closes. */
+  function closePage(id: string) {
+    const entry = lives.get(id);
+    if (!entry || --entry.refs > 0) return;
+    entry.closeTimer = setTimeout(() => {
+      if (entry.refs > 0 || lives.get(id) !== entry) return;
+      lives.delete(id);
+      endLive(id, entry);
+    }, 1_000);
+  }
+
+  function endLive(id: string, entry: Live) {
+    clearTimeout(entry.commentTimer);
+    const page = entry.page;
+    entry.page = undefined;
+    entry.ready = false;
+    set(state => state.live[id] ? { live: { ...state.live, [id]: undefined } } : state);
+    if (page) void page.flush().catch(() => {}).finally(() => page.close());
+  }
+
+  /** The body on screen follows the live copy. */
+  function publish(id: string, page: LivePage) {
+    set(state => state.docs[id] ? { docs: { ...state.docs, [id]: { ...state.docs[id], blocks: page.blocks() as Block[] } } } : state);
+  }
+
+  async function startLive(id: string, entry: Live) {
+    const doc = store.getState().docs[id];
+    if (!client.live || !doc || doc.kind === 'database' || !(doc.generation > 0)) return;
+    const current = () => lives.get(id) === entry && entry.page === page;
+    const page: LivePage = client.live.open({ id, generation: doc.generation, databaseViews: (doc as { databaseViews?: unknown[] }).databaseViews }, {
+      onChange: () => {
+        if (!entry.ready || !current()) return;
+        publish(id, page);
+        // Comment ranges move with the text: read them again now and then while it changes
+        if (store.getState().comments[id]?.length && !entry.commentTimer) {
+          entry.commentTimer = setTimeout(() => {
+            entry.commentTimer = undefined;
+            if (current()) void loadComments(id).catch(() => {});
+          }, 1_500);
+        }
+      },
+      onState: state => {
+        if (!current()) return;
+        setSyncState(id, state);
+        if (state.status === 'blocked') {
+          // The access was taken away or the page was made again: stop writing, and say so
+          fail(id, state);
+          if (entry.ready) set(previous => ({ live: { ...previous.live, [id]: 'read' } }));
+          return;
+        }
+        const access = page.access();
+        if (entry.ready && access && store.getState().live[id] !== access) set(previous => ({ live: { ...previous.live, [id]: access } }));
+      },
+      onStructure: structure => {
+        if (!current()) return;
+        if (structure.type === 'comments') void loadComments(id).catch(() => {});
+        else void loadTree().then(() => {
+          const latest = store.getState().pages.find(item => item.id === id);
+          if (latest && current()) receivePage(latest);
+        });
+      },
+    });
+    entry.page = page;
+    try {
+      await page.ready;
+      // Edits made before the copy was ready went out as operations: let them finish, then take what they saved
+      while (current() && queues.has(id) && running.has(id)) await new Promise(resolve => setTimeout(resolve, 50));
+      if (!current()) return;
+      await page.refresh();
+      if (!current()) return;
+      entry.ready = true;
+      const access = page.access();
+      // Blocks without an id are named by their place ("legacy-<n>"), which moves as others edit: give them ids first
+      if (access === 'edit' && page.blocks().some(block => /^legacy-/.test(String((block as Block).attrs?.blockId ?? '')))) {
+        try { page.edit([{ type: 'ensureBlockIds' }]); } catch { /* the place names still work */ }
+      }
+      publish(id, page);
+      set(state => ({ live: { ...state.live, [id]: access } }));
+      setSyncState(id, page.status());
+    } catch {
+      if (entry.page === page) {
+        entry.page = undefined;
+        entry.ready = false;
+      }
+      page.close();
     }
   }
 
@@ -191,6 +309,13 @@ export function createPagesStore(client: WorkspaceClient) {
     const current = store.getState().docs[id] ?? await loadPage(id);
     const edits = build(current);
     if (!edits.length) return;
+    const page = liveOf(id);
+    if (page) {
+      // The page is open as a live copy: the edit goes into it, and this waits until Plus has it
+      page.edit(edits);
+      await page.flush();
+      return;
+    }
     try {
       const result = await client.request<{ page: Page }>('editBlocks', { id, ifRevision: current.revision, edits });
       receivePage(result.page);
@@ -200,7 +325,20 @@ export function createPagesStore(client: WorkspaceClient) {
     }
   }
 
-  function edit(id: string, build: (doc: PageDocument) => Edit[], key?: string, refreshComments = true) {
+  function edit(id: string, build: (doc: PageDocument) => Edit[], key?: string, refreshComments = true): Promise<void> {
+    const page = liveOf(id);
+    if (page) {
+      // Co-editing: the edit goes into the live copy at once (the screen follows it) and is sent shortly after with others' edits merged
+      try {
+        const edits = build(store.getState().docs[id]);
+        if (edits.length) page.edit(edits);
+        return Promise.resolve();
+      } catch (error) {
+        fail(id, error);
+        // like a queued edit that failed: it does not settle (the error is on screen)
+        return new Promise(() => {});
+      }
+    }
     let committed = false;
     return enqueue(id, async () => {
       if (!committed) {
@@ -227,7 +365,25 @@ export function createPagesStore(client: WorkspaceClient) {
     };
   }
 
+  /**
+   * Co-editing: writes what the person typed into the live copy, and returns the field's text after it. `base` is the text the field
+   * showed before the typing; when others' edits arrived since, the typing is moved across them (rebaseText) so neither is lost.
+   * Undefined when the page is not live (use writeText).
+   */
+  function typeText(id: string, target: Segment, value: string, base?: string) {
+    if (!liveOf(id)) return undefined;
+    const { blockId, path, segment } = target;
+    let block = store.getState().docs[id]?.blocks.find(candidate => candidate.attrs?.blockId === blockId);
+    for (const index of path) block = block?.content?.[index];
+    if (!block) return value;
+    const current = segments(block)[segment]?.map(part => part.text ?? '').join('') ?? '';
+    const merged = base !== undefined && base !== current ? rebaseText(base, value, current) : value;
+    if (merged !== current) void edit(id, () => [{ type: 'text', blockId, path, segment, ...textSplice(current, merged) }]);
+    return merged;
+  }
+
   function writeText(id: string, target: Segment, value: string) {
+    if (typeText(id, target, value) !== undefined) return Promise.resolve();
     const { blockId, path, segment } = target;
     return edit(id, doc => {
       let block = doc.blocks.find(candidate => candidate.attrs?.blockId === blockId);
@@ -331,10 +487,19 @@ export function createPagesStore(client: WorkspaceClient) {
     const gone = new Set(ids);
     const keep = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => !gone.has(key)));
     for (const id of ids) if (!running.has(id)) queues.delete(id);
+    for (const id of ids) {
+      const entry = lives.get(id);
+      if (!entry) continue;
+      lives.delete(id);
+      clearTimeout(entry.closeTimer);
+      clearTimeout(entry.commentTimer);
+      entry.page?.close();
+      entry.page = undefined;
+    }
     set(state => ({
       pages: state.pages.filter(page => !gone.has(page.id)),
       docs: keep(state.docs), comments: keep(state.comments), errors: keep(state.errors), pending: keep(state.pending),
-      creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync),
+      creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync), live: keep(state.live),
       focusTitle: state.focusTitle && gone.has(state.focusTitle) ? undefined : state.focusTitle,
     }));
   }
@@ -385,13 +550,28 @@ export function createPagesStore(client: WorkspaceClient) {
     const requestId = newId();
     let comment: Comment;
     return enqueue(pageId, async () => {
+      // The range may point at text that is still only in the live copy: send it first
+      await liveOf(pageId)?.flush();
       comment = await client.request<Comment>('addComment', { pageId, author, body, ...anchor, requestId });
       await loadComments(pageId);
     }).then(() => comment.id);
   }
 
+  function setSyncState(id: string, sync: SyncState) {
+    set(state => ({ sync: { ...state.sync, [id]: sync } }));
+  }
+
+  // A database block reads its view through the saved page (resolveView). A block just added to a live copy is drawn at once,
+  // before the copy is sent: send it first, or Plus answers that the block is not there.
+  const viewClient: WorkspaceClient = Object.assign(Object.create(client) as WorkspaceClient, {
+    async request<T>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }) {
+      if (operation === 'resolveView' && typeof input?.pageId === 'string') await liveOf(input.pageId)?.flush().catch(() => {});
+      return client.request<T>(operation, input, options);
+    },
+  });
+
   return Object.assign(store, {
-    client, loadTree, openPage, edit, insert, writeText, rename, create, movePage, deletePage, restorePage, postComment,
+    client: viewClient, loadTree, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, postComment,
     resolveComment: (pageId: string, id: string, resolved: boolean) => enqueue(pageId, async () => {
       await client.request('resolveComment', { pageId, id, resolved });
       await loadComments(pageId);
@@ -400,11 +580,9 @@ export function createPagesStore(client: WorkspaceClient) {
       const queuedCreate = creating.get(id);
       if (queuedCreate && queues.has(queuedCreate.queueId)) flush(queuedCreate.queueId);
       else if (queues.has(id)) flush(id);
-      else { clearError(id); if (id === treeKey) void loadTree(); else void openPage(id); }
+      else { clearError(id); if (id === treeKey) void loadTree(); else void showPage(id); }
     },
-    setSyncState(id: string, sync: SyncState) {
-      set(state => ({ sync: { ...state.sync, [id]: sync } }));
-    },
+    setSyncState,
   });
 }
 

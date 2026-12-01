@@ -65,6 +65,7 @@ import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
 import { SolidRailIcon } from './frame/icons';
 import { createWorkspaceDataTransport } from '../transport.mjs';
+import { hostLivePages } from './data/workspace-live-host.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 
@@ -417,7 +418,12 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
 }
 
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,
-  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => createWorkspaceDataTransport()) {
+  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => {
+    // デスクトップ版: 本文はホストの中継で同期し、collab の知らせはホストの SSE で受ける（共同編集）
+    const transport = createWorkspaceDataTransport();
+    const live = hostLivePages(transport);
+    return live ? { ...transport, live } : transport;
+  }) {
   const loadArea = () => Promise.all([
     import('./workspace-pages'),
     import('./workspace-pages/database'),

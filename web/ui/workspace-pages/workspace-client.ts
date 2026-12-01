@@ -1,4 +1,4 @@
-import type { WorkspaceTransport } from '../data/workspace-http';
+import type { LivePages, WorkspaceTransport } from '../data/workspace-http';
 import { createWorkspaceSwitcher, type WorkspaceSwitcher } from './workspaces';
 
 export interface WorkspaceClient {
@@ -7,6 +7,8 @@ export interface WorkspaceClient {
   scope?: { getSnapshot: () => string | number; subscribe: (notify: () => void) => () => void };
   /** Which workspace the screen shows, and how to change it. Absent when the client has its own scope. */
   workspaces?: WorkspaceSwitcher;
+  /** Real-time co-editing of a page's body (Plus pages). Absent: the screen writes each edit as an operation. */
+  live?: LivePages;
 }
 
 const clients = new WeakMap<object, WeakMap<WorkspaceTransport, WorkspaceClient>>();
@@ -23,6 +25,7 @@ export function createWorkspaceClient(store: object, transport: WorkspaceTranspo
       scope: followed,
       workspaces,
       readOnly: transport.readOnly,
+      ...(transport.live ? { live: transport.live } : {}),
       async request(operation, input = {}, options) {
         // The first request of a page load waits for the host to say which workspace it is in: a host that lost the chosen
         // organization falls back to the personal one when asked, and the list must not be read from the old one meanwhile.

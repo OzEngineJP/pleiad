@@ -151,6 +151,60 @@ export async function openPageDocument(app, meta, options) {
 }
 
 /**
+ * 画面が読む本文のブロック。blockId の無いブロックは「legacy-<番号>」と呼び、本文に無いデータベースのビューは決まった位置に差し込む
+ * @param {import('yjs').Doc} doc
+ * @param {Array<{ blockId: string, databaseId: string, viewId: string, position: number, inline?: boolean, fullPage?: boolean }>} [databaseViews]
+ */
+export function pageBlocks(doc, databaseViews) {
+  const blocks = blocksOf(doc, { includeEmptyText: true }).map((block, index) => ({
+    ...block, attrs: { ...block.attrs, blockId: block.attrs?.blockId ?? 'legacy-' + index },
+  }));
+  for (const { blockId, databaseId, viewId, position, inline, fullPage } of databaseViews ?? []) {
+    if (fullPage || blocks.some(block => block.attrs.blockId === blockId)) continue;
+    blocks.splice(position, 0, { type: 'databaseView', attrs: {
+      blockId, databaseId, viewId, display: inline ? 'inline' : 'linked',
+    }, content: [] });
+  }
+  return blocks;
+}
+
+/**
+ * 画面の編集を、開いている本文（Yjs）へ 1 つの変更として入れる。返すのは編集ごとの結果。
+ * skipMissing: 指すブロックがもう無い編集（ほかの人が先に消した）を飛ばす（共同編集の本文。消した方が勝つ）
+ * @param {import('yjs').Doc} doc
+ * @param {object[]} edits
+ * @param {{ skipMissing?: boolean, origin?: unknown }} [options]
+ */
+export function applyPageEdits(doc, edits, { skipMissing = false, origin } = {}) {
+  requireValue(Array.isArray(edits), 'Block edits must be a list');
+  const results = [];
+  // blockId の無いブロックは、読み手が「legacy-<番号>」と呼んでいる。書くときに本物の id を付けて、同じ番号のブロックへ寄せる
+  if (edits.some(edit => legacyId.test(edit?.blockId ?? ''))) doc.transact(() => ensureBlockIds(doc), origin);
+  const blocks = blocksOf(doc, { includeEmptyText: true });
+  const resolve = edit => {
+    const index = legacyId.exec(edit.blockId ?? '')?.[1];
+    return index === undefined ? edit : { ...edit, blockId: blocks[Number(index)]?.attrs?.blockId ?? edit.blockId };
+  };
+  // Plus が先に新しい種類のブロックを持つことがある。この版はそれを読めないだけで、壊さない:
+  // 中身は読み手がそのまま画面へ渡し、書くときも触らない（blockId も足さない）。そのブロックを指す編集だけを断り、ほかのブロックの編集は通す
+  const newer = new Set(blocks.flatMap((block, index) => isKnownBlock(block.type) ? [] : [block.attrs?.blockId ?? 'legacy-' + index]));
+  doc.transact(() => {
+    for (const edit of edits) {
+      requireValue(isObject(edit), 'Invalid block edit');
+      const target = resolve(edit);
+      requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
+      try {
+        results.push(applyBlockEdit(doc, target) ?? null);
+      } catch (error) {
+        if (!skipMissing || error?.code !== 'NOT_FOUND') throw error;
+        results.push(null);
+      }
+    }
+  }, origin);
+  return results;
+}
+
+/**
  * 書く操作（と、書く操作が使う読み）の組み立て。画面の POST /workspace-data/<operation> の入力を受けて、Plus の個別の操作に分けて出す。
  * 返す操作は (input, { signal }) の形で、誤りは Plus の誤りのまま（failureOf を通すのは呼び出し側）。
  * @param {object} o
@@ -225,25 +279,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     if (ifRevision !== undefined && meta.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Page changed');
     const { doc, sync, close } = await openPageDocument(app, meta, options);
     try {
-      const results = [];
-      // blockId の無いブロックは、読み手が「legacy-<番号>」と呼んでいる。書くときに本物の id を付けて、同じ番号のブロックへ寄せる
-      if (edits.some(edit => legacyId.test(edit?.blockId ?? ''))) doc.transact(() => ensureBlockIds(doc));
-      const blocks = blocksOf(doc, { includeEmptyText: true });
-      const resolve = edit => {
-        const index = legacyId.exec(edit.blockId ?? '')?.[1];
-        return index === undefined ? edit : { ...edit, blockId: blocks[Number(index)]?.attrs?.blockId ?? edit.blockId };
-      };
-      // Plus が先に新しい種類のブロックを持つことがある。この版はそれを読めないだけで、壊さない:
-      // 中身は読み手がそのまま画面へ渡し、書くときも触らない（blockId も足さない）。そのブロックを指す編集だけを断り、ほかのブロックの編集は通す
-      const newer = new Set(blocks.flatMap((block, index) => isKnownBlock(block.type) ? [] : [block.attrs?.blockId ?? 'legacy-' + index]));
-      doc.transact(() => {
-        for (const edit of edits) {
-          requireValue(isObject(edit), 'Invalid block edit');
-          const target = resolve(edit);
-          requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
-          results.push(applyBlockEdit(doc, target) ?? null);
-        }
-      });
+      const results = applyPageEdits(doc, edits);
       await sync.sync();
       return { page: await pageOf(id), results };
     } finally { close(); }

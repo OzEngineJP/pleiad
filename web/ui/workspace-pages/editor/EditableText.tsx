@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
-import { type Block, type Segment, safeMediaUrl } from '../model';
+import { type Block, type Segment, safeMediaUrl, textSplice } from '../model';
 
 export type Highlight = { id: string; from: number; to: number };
 export type TextField = Segment & { leaf: number; element: HTMLElement };
@@ -81,10 +81,35 @@ function paint(field: HTMLElement, parts: Block[], highlights: Highlight[]) {
   field.append(fragment);
 }
 
-export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, onValue, onKey, onThread }: {
+/** Where a caret at `position` in `before` ends up once the field shows `after` (others' edits move it, not jump it). */
+function follow(before: string, after: string, position: number) {
+  const { at, remove, insert } = textSplice(before, after);
+  if (position <= at) return position;
+  if (position >= at + remove) return position - remove + insert.length;
+  return at + insert.length;
+}
+
+/** Repaints the field and keeps the caret on the same characters. */
+function repaint(element: HTMLElement, parts: Block[], highlights: Highlight[]) {
+  const before = element.textContent ?? '';
+  const after = parts.map(part => part.text ?? '').join('');
+  const selection = window.getSelection();
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+  const position = range && element.contains(range.startContainer) && element.contains(range.endContainer)
+    ? offsets(element, range) : undefined;
+  paint(element, parts, highlights);
+  if (position && document.activeElement === element) {
+    restore(element, follow(before, after, position.from), follow(before, after, position.to));
+  }
+}
+
+export function EditableText({ target, leaf, parts, highlights, label, placeholder, focus, multiline, menuId, readOnly, live, onValue, onKey, onThread }: {
   target: Segment; leaf: number; parts: Block[]; highlights: Highlight[]; label: string; placeholder?: string;
   focus: boolean; multiline?: boolean; menuId?: string; readOnly?: boolean;
-  onValue: (field: TextField, value: string) => void;
+  /** Co-editing: others' edits arrive while the person types, so the field is repainted whenever it differs from the page */
+  live?: boolean;
+  /** `base` is the text the field showed before this input. Returns the field's text after the write when it differs (co-editing). */
+  onValue: (field: TextField, value: string, base?: string) => string | void;
   onKey: (event: KeyboardEvent<HTMLSpanElement>, field: TextField) => void;
   onThread: (id: string, anchor: HTMLElement) => void;
 }) {
@@ -93,20 +118,18 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   const painting = useRef<string | null>(null);
   const composing = useRef(false);
   const text = parts.map(part => part.text ?? '').join('');
+  // the page's text the field last agreed with: what the next input is a change of
+  const shown = useRef(text);
   const signature = JSON.stringify([parts, highlights]);
   useLayoutEffect(() => {
     const element = node.current!;
-    if (composing.current || (draft.current !== null && draft.current !== text)) return;
+    if (composing.current || (!live && draft.current !== null && draft.current !== text)) return;
     draft.current = null;
+    shown.current = text;
     if (painting.current === signature && element.textContent === text) return;
-    const selection = window.getSelection();
-    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
-    const position = range && element.contains(range.startContainer) && element.contains(range.endContainer)
-      ? offsets(element, range) : undefined;
-    paint(element, parts, highlights);
+    repaint(element, parts, highlights);
     painting.current = signature;
-    if (position && document.activeElement === element) restore(element, position.from, position.to);
-  }, [signature, text, parts, highlights]);
+  }, [signature, text, parts, highlights, live]);
   useLayoutEffect(() => {
     if (!focus || !node.current) return;
     node.current.focus();
@@ -116,7 +139,14 @@ export function EditableText({ target, leaf, parts, highlights, label, placehold
   function changed(element: HTMLElement) {
     const value = element.textContent ?? '';
     draft.current = value;
-    onValue({ ...target, leaf, element }, value);
+    const result = onValue({ ...target, leaf, element }, value, shown.current);
+    if (typeof result !== 'string') return;
+    shown.current = draft.current = result;
+    // someone else's edit came in during the typing (or the composition): show both now
+    if (result !== value) {
+      repaint(element, result === text ? parts : [{ type: 'text', text: result }], result === text ? highlights : []);
+      painting.current = null;
+    }
   }
   function insertPlain(element: HTMLElement, value: string) {
     const selection = window.getSelection();

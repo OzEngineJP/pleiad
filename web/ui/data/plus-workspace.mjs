@@ -1,5 +1,5 @@
-import { blocksOf } from '../../../core/workspace-data/document.mjs';
-import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pagesCapabilities,
+import { collabSubscriber, createLivePages } from '../../../core/plus/live-page.mjs';
+import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
   scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
 
 /**
@@ -40,11 +40,13 @@ function projectDatabaseView(database, view, rows) {
  * Reads are assembled here; writes come from core/plus/workspace-operations.mjs, the same code the desktop host relay uses.
  * @param {ReturnType<import('../../transport.mjs').createPlusBrowserTransport>} app
  *   `writable: true` on the transport opens the writes. Without it the reader is read-only (the screen hides every write entry).
- * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch, readOnly?: boolean }} [options]
+ * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch, readOnly?: boolean, WebSocket?: typeof WebSocket | null }} [options]
  *   location: where the address is changed to switch workspace; fetch: sends the attachment upload (the same origin, with the session);
- *   readOnly: true opens no write even on a writable transport (a workspace scheduled for deletion, which refuses every write)
+ *   readOnly: true opens no write even on a writable transport (a workspace scheduled for deletion, which refuses every write);
+ *   WebSocket: listens to collab for the changes other screens save (null turns the live pages off)
  */
-export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args), readOnly = false } = {}) {
+export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args),
+  readOnly = false, WebSocket: Socket = globalThis.WebSocket } = {}) {
   const writable = app.writable === true && !readOnly;
 
   /** The same list as /session: what the browser already knows about the account, so no extra request. */
@@ -58,16 +60,8 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     const { snapshot, databaseViews, ...page } = metadata;
     const { doc, close } = await openPageDocument(app, page, options);
     try {
-      const blocks = blocksOf(doc, { includeEmptyText: true }).map((block, index) => ({
-        ...block, attrs: { ...block.attrs, blockId: block.attrs?.blockId ?? 'legacy-' + index },
-      }));
-      for (const { blockId, databaseId, viewId, position, inline, fullPage } of databaseViews ?? []) {
-        if (fullPage || blocks.some(block => block.attrs.blockId === blockId)) continue;
-        blocks.splice(position, 0, { type: 'databaseView', attrs: {
-          blockId, databaseId, viewId, display: inline ? 'inline' : 'linked',
-        }, content: [] });
-      }
-      return { ...page, blocks };
+      // databaseViews は、共同編集の複製（live）が同じ位置にビューを差し込むために残す
+      return { ...page, ...(databaseViews ? { databaseViews } : {}), blocks: pageBlocks(doc, databaseViews) };
     } finally {
       close();
     }
@@ -173,5 +167,21 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     return result;
   }
 
-  return { readOnly: !writable, requestWorkspace };
+  // 共同編集: 開いたページの本文を手元の複製で持ち、collab の知らせで他の画面の変更を受け取る（core/plus/live-page.mjs）。
+  // 購読は同じオリジンの /collab（app.pleiad.dev の Traefik が collab へ渡す）。読むだけの人も受け取る（書く入口は出ない）
+  // 削除予定の組織（readOnly）は全部の書き込みを Plus が断るので、複製（collab 経由の書き込み口）も開かず、読む口だけにする
+  const live = Socket && location?.href && !readOnly ? createLivePages({
+    loadScope: () => app.loadScope(),
+    request: (action, body) => app.syncRequest(action, body),
+    subscribe: collabSubscriber({
+      request: (action, body) => app.syncRequest(action, body),
+      connect: () => {
+        const url = new URL('/collab', location.href);
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        return new Socket(url.href);
+      },
+    }),
+  }) : undefined;
+
+  return { readOnly: !writable, requestWorkspace, ...(live ? { live } : {}) };
 }

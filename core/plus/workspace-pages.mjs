@@ -10,6 +10,7 @@
 import { WorkspaceError, requireValue } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
+import { collabSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
 import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isInvalidReference, pagesCapabilities,
   passthrough, codeForStatus, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
@@ -40,7 +41,7 @@ export function relayErrorOf(error) {
  * @param {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined) => void }} [o.selection]
  *   選んでいるワークスペース（tenant の id）の保管（core/plus/workspace-selection.mjs）。無ければ、この起動の間だけ覚える
  */
-export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}) }) {
+export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab }) {
   let scoped; // { uid, wanted, promise }: ログインした人・選んだワークスペースごとの範囲
 
   async function signedInUid() {
@@ -141,8 +142,23 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   };
   const writes = createPlusWorkspaceOperations({ app, read, identity });
 
+  // 共同編集: 画面が手元に持つページの複製（core/plus/live-page.mjs）の同期を、ホストのログインで Plus へ中継する
+  /** @param {{ action?: unknown, body?: unknown }} input */
+  async function pageSync({ action, body }) {
+    requireValue((action === 'authorize' || action === 'exchange') && body && typeof body === 'object' && !Array.isArray(body),
+      'Invalid page sync request');
+    try { return await app.syncRequest(action, body); }
+    catch (error) {
+      // 券の期限切れは、画面の同期が券を取り直して送り直す（ログインの切れとは分ける）
+      if (error instanceof PlusError && error.code === 'TICKET_EXPIRED') throw new WorkspaceRelayError('TICKET_EXPIRED', 'Page sync ticket expired');
+      throw error;
+    }
+  }
+  const pageSyncScope = async () => ({ scope: await loadScope() });
+  const subscribeCollab = connectCollab ? collabSubscriber({ request: (action, body) => app.syncRequest(action, body), connect: connectCollab }) : undefined;
+
   const operations = {
-    capabilities, workspaces, selectWorkspace,
+    capabilities, workspaces, selectWorkspace, pageSync, pageSyncScope,
     // 読む（ブラウザー版と同じ読み手）
     listPages: input => read('listPages', input), getPage: input => read('getPage', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
@@ -161,5 +177,15 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
       try { return await operations[operation](input); }
       catch (error) { throw relayErrorOf(error); }
     },
+    /**
+     * GET /workspace-data/pageEvents の本体: 今のワークスペースのページの、collab の知らせを聞く。止める関数を返す。
+     * connectCollab が無い（試験の器など）ときは無い
+     */
+    ...(subscribeCollab ? {
+      async subscribe({ pageId, generation }, handlers) {
+        const scope = await loadScope();
+        return subscribeCollab({ ...scope, pageId, generation }, handlers);
+      },
+    } : {}),
   };
 }
