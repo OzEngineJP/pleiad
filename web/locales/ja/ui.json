@@ -5409,7 +5409,6 @@
     "database": {
       "actions": "データベースの操作",
       "name": "データベース名",
-      "newRow": "新規行",
       "loading": "データベースを読み込み中",
       "title": "データベース",
       "rowName": "行の名前",
@@ -5564,7 +5563,21 @@
       "chooseNewType": "追加の種類を選ぶ",
       "searchFailed": "検索できませんでした",
       "noMatches": "一致するページがありません",
-      "workspacePages": "ワークスペースのページ"
+      "workspacePages": "ワークスペースのページ",
+      "pageActions": "ページの操作",
+      "pageMore": "{{page}}の操作",
+      "deleted": "「{{page}}」を削除しました",
+      "restore": "元に戻す",
+      "restored": "「{{page}}」を元に戻しました",
+      "deleteFailed": "ページを削除できませんでした",
+      "restoreFailed": "ページを元に戻せませんでした",
+      "switchFailed": "ワークスペースを切り替えられませんでした",
+      "personalWorkspace": "自分のページ",
+      "workspaceGroup": {
+        "personal": "個人",
+        "organization": "組織",
+        "shared": "共有されたページ"
+      }
     },
     "editor": {
       "file": "ファイル",
@@ -5576,6 +5589,7 @@
       "heading": "見出し",
       "headingHint": "節の題を付ける",
       "childPage": "子ページ",
+      "removedPage": "削除されたページ",
       "childPageHint": "このページの下にページを作る",
       "quote": "引用",
       "quoteHint": "引用した文章を示す",

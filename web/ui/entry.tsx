@@ -65,6 +65,7 @@ import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
 import { frameId } from '../frame-routes.mjs';
 import { SolidRailIcon } from './frame/icons';
 import { createWorkspaceDataTransport } from '../transport.mjs';
+import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
@@ -423,13 +424,14 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     loadTransport(),
   ]).then(([pages, database, transport]) => {
     const client = pages.createWorkspaceClient(store, transport);
-    return pages.createPagesArea({ client, translate, ...database });
+    // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
+    return pages.createPagesArea({ client, translate, notify, ...database });
   });
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
   const Body = lazy(() => load().then(area => ({ default: area.Body })));
-  return registerAppArea({
+  const remove = registerAppArea({
     id: 'pages',
     get label() { return translate('app.frame.pages'); },
     icon: <SolidRailIcon name="pages" />,
@@ -439,6 +441,10 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
       <Body {...props} />
     </Suspense>,
   });
+  // ブラウザー版は Plus を直接読む。デスクトップ版は、ホストが Plus へ中継する（core/plus/workspace-pages.mjs）。
+  // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
+  store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
+  return remove;
 }
 
 /**

@@ -1,0 +1,50 @@
+import { t } from '../../../i18n.mjs';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Button } from '../../components/Controls';
+import { Menu, type MenuItem } from '../../components/Menu';
+import { Icon } from '../Icon';
+import { below } from './PageMenu';
+import type { WorkspaceGroup, WorkspaceItem, WorkspaceSwitcher as Switcher } from '../workspaces';
+
+const order: WorkspaceGroup[] = ['personal', 'organization', 'shared'];
+const heading = (group: WorkspaceGroup) => group === 'personal' ? t('workspacePages.pages.workspaceGroup.personal')
+  : group === 'organization' ? t('workspacePages.pages.workspaceGroup.organization') : t('workspacePages.pages.workspaceGroup.shared');
+
+/** The name on the row and in the menu. The personal workspace is the person's own pages, whatever Plus calls it. */
+const nameOf = (item: WorkspaceItem) => item.kind === 'personal' ? t('workspacePages.pages.personalWorkspace') : item.name;
+/** A square with the first letter: the organization's for an organization, the account's for the personal one. */
+const initialOf = (item: WorkspaceItem, email?: string) => (Array.from((item.kind === 'personal' ? email : '') || nameOf(item))[0] ?? '').toLocaleUpperCase();
+
+/**
+ * The workspace the page list shows, above the search. One workspace to choose from: a plain name (nothing to press).
+ * Several: it opens the menu of personal / organizations / pages shared with the person.
+ */
+export function WorkspaceSwitcher({ switcher }: { switcher: Switcher }) {
+  const state = useSyncExternalStore(switcher.subscribe, switcher.getState);
+  const button = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<ReturnType<typeof below> | null>(null);
+  useEffect(() => { void switcher.refresh(); }, [switcher]);
+  const current = state.items.find(item => item.id === state.current);
+  if (!current) return null;
+  const mark = <span className="wp-ws-mark" aria-hidden="true">{initialOf(current, state.email)}</span>;
+  if (state.items.length < 2) {
+    return <div className="wp-workspace" data-static="true">{mark}<span className="wp-ws-name">{nameOf(current)}</span></div>;
+  }
+  const items: MenuItem[] = [];
+  for (const group of order) {
+    const members = state.items.filter(item => item.group === group);
+    if (!members.length) continue;
+    items.push({ head: heading(group) });
+    for (const item of members) {
+      items.push({ key: item.id, label: nameOf(item), checked: item.id === current.id, onClick: () => { void switcher.select(item.id); } });
+    }
+  }
+  return <>
+    <Button ref={button} type="button" className="wp-workspace" aria-haspopup="menu" aria-expanded={anchor !== null}
+      onClick={event => setAnchor(anchor ? null : { ...below(event.currentTarget), x: event.currentTarget.getBoundingClientRect().left, alignRight: false })}>
+      {mark}<span className="wp-ws-name">{nameOf(current)}</span><Icon name="down" />
+    </Button>
+    {anchor && <Menu label={t('workspacePages.pages.workspace')} anchor={anchor} opener={button.current} items={items} onClose={() => setAnchor(null)} />}
+    {state.failed && <p role="alert" className="wp-error">{t('workspacePages.pages.switchFailed')}</p>}
+  </>;
+}

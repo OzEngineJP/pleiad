@@ -13,6 +13,7 @@ const paths = {
   rule: 'M4 12h16', code: 'm8 6-6 6 6 6m8-12 6 6-6 6M14 5l-4 14',
   upload: 'M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5',
   link: 'M10 14l4-4M8 16l-1 1a3 3 0 0 1-4-4l4-4a3 3 0 0 1 4 0m2 6a3 3 0 0 0 4 0l4-4a3 3 0 0 0-4-4l-1 1',
+  trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5',
   send: 'm3 4 18 8-18 8 4-8zm4 8h14', expand: 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7',
 } as const;
 

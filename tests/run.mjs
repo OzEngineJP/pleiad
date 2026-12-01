@@ -1258,6 +1258,8 @@ const SUITES = [
   // 会話の ToDo（ADR 0342）: 保存・操作・会話の削除で消える・形式 3 → 4 の移行
   './unit/session-todos.mjs',
   './unit/workspace-data.mjs',
+  // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）
+  './unit/plus-workspace-pages.mjs',
   // 会話の ToDo の面の計算（リスト ⇄ フロー・依存の正規化・配置）
   './unit/session-todo-model.mjs',
   './unit/notification-inbox.mjs',

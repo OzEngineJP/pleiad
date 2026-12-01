@@ -6,10 +6,13 @@ import { createUiStore } from '../../../web/ui/data/ui-store.mjs';
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') || 'light';
 const ids = JSON.parse(params.get('ids') || '{}');
+// 試験用: ホストの capabilities の答えを差し替える（Plus につないだページの入口の絞り込みを確かめる）
+const capabilities = params.get('capabilities');
 const store = createUiStore();
 const client: DatabaseClient = {
   scope: { subscribe: store.subscribe, getSnapshot: () => store.getState().current ?? 0 },
   async request(operation, input, options) {
+    if (operation === 'capabilities' && capabilities) return JSON.parse(capabilities);
     const response = await fetch('/workspace-data/' + operation, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

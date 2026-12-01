@@ -4,13 +4,13 @@ import path from 'node:path';
 import { transaction } from '../db.mjs';
 import { openData } from '../data-schema.mjs';
 import {
-  applyPageUpdate, blockText, blocksOf, createPageDocument, deleteBlock, diffOf, duplicateBlock, editText, insertBlock,
-  makeRange, moveBlock, resolveRange, setBlockAttributes, snapshotOf, stateVectorOf, validateDocument,
-  formatText, ensureBlockIds,
+  applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
+  makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument,
 } from './document.mjs';
 import { field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from './database.mjs';
 import { FORMULA_LIMITS, parseFormula } from './formula.mjs';
 import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from './validation.mjs';
+import { WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
 const pageFields = 'id, parent_id AS parentId, position, title, kind, inline, generation, revision, created_at AS createdAt, updated_at AS updatedAt';
@@ -18,6 +18,8 @@ const rowFields = 'r.database_id AS databaseId, r.version, r.cells';
 const attachmentFields = 'id, page_id AS pageId, name, media_type AS mediaType, digest, size';
 const publicPage = ({ snapshot, inline, ...page }) => ({ ...page, inline: Boolean(inline) });
 const conflict = (condition, message) => requireValue(condition, message, 'CONFLICT');
+// How long a deleted page subtree can still be restored. There is no trash screen: this is the undo behind the "元に戻す" toast.
+const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function openWorkspaceData(dataDir, options) {
   const handle = openData(dataDir);
@@ -218,10 +220,12 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       conflict(!definition.properties.some(p => p.kind === 'relation' && removed.has(p.databaseId)), 'Remove relations to this database before deleting it');
     }
     const updates = new Map();
+    const links = [];
     for (const target of queue) {
       if (target.kind !== 'row') continue;
       for (const link of query('SELECT source_row_id AS rowId, property_id AS propertyId FROM workspace_relations WHERE target_row_id = ?').all(target.id)) {
         if (removed.has(link.rowId)) continue;
+        links.push({ ...link, targetId: target.id });
         if (!updates.has(link.rowId)) updates.set(link.rowId, needRow(link.rowId));
         const source = updates.get(link.rowId);
         const remaining = (source.cells[link.propertyId] ?? []).filter(id => !removed.has(id));
@@ -229,26 +233,98 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
         else delete source.cells[link.propertyId];
       }
     }
+    const deletionId = randomUUID();
+    ensureTrash();
+    query('INSERT INTO workspace_trash (id, deleted_at, payload) VALUES (?, ?, ?)')
+      .run(deletionId, timestamp(), encode(trashPayload(origin, queue, links)));
+    query('DELETE FROM workspace_trash WHERE deleted_at < ?')
+      .run(new Date(clock().getTime() - TRASH_RETENTION_MS).toISOString());
     for (const row of updates.values()) writeRow(row, row.cells);
     for (const entry of queue.reverse()) {
       query('DELETE FROM workspace_search WHERE page_id = ?').run(entry.id);
       query('DELETE FROM workspace_pages WHERE id = ?').run(entry.id);
     }
     reorder(children(origin.parentId).map(node => node.id));
-    return { deleted: queue.length };
+    return { deleted: queue.length, deletionId, pageIds: [...removed] };
   }
-  function changeBlock(doc, edit) {
-    switch (edit.type) {
-      case 'insert': return insertBlock(doc, edit.block, edit.at);
-      case 'delete': return deleteBlock(doc, edit.blockId);
-      case 'move': return moveBlock(doc, edit.blockId, edit.at);
-      case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at);
-      case 'attributes': return setBlockAttributes(doc, edit.blockId, edit.attributes);
-      case 'text': return editText(doc, edit.blockId, edit);
-      case 'format': return formatText(doc, edit.blockId, edit);
-      case 'ensureBlockIds': return ensureBlockIds(doc);
-      default: requireValue(false, 'Unknown block edit');
+  let trashReady = false;
+  function ensureTrash() {
+    // Data directories made by beta.1 have no trash table, so make it the first time it is needed.
+    if (trashReady) return;
+    db.exec(WORKSPACE_TRASH_SCHEMA);
+    trashReady = true;
+  }
+  /** Everything that deleting a page subtree removes, so that restorePage can put it back. */
+  function trashPayload(origin, queue, links) {
+    const each = sql => queue.flatMap(({ id }) => query(sql).all(id));
+    return {
+      version: 1, rootId: origin.id, parentId: origin.parentId, position: origin.position,
+      pages: queue.map(({ id }) => {
+        const row = query('SELECT id, parent_id AS parentId, position, title, kind, inline, generation, revision,'
+          + ' created_at AS createdAt, updated_at AS updatedAt, snapshot FROM workspace_pages WHERE id = ?').get(id);
+        return { ...row, snapshot: toBase64(row.snapshot) };
+      }),
+      comments: each('SELECT id, page_id AS pageId, thread_id AS threadId, data FROM workspace_comments WHERE page_id = ?'),
+      databases: each('SELECT id, revision, properties, views FROM workspace_databases WHERE id = ?'),
+      rows: each('SELECT id, database_id AS databaseId, version, cells FROM workspace_rows WHERE id = ?'),
+      attachments: each('SELECT id, page_id AS pageId, name, media_type AS mediaType, digest, size FROM workspace_attachments WHERE page_id = ?'),
+      links,
+    };
+  }
+  function restorePage(deletionId) {
+    requireValue(isId(deletionId), 'Invalid deletion ID');
+    ensureTrash();
+    const saved = query('SELECT payload FROM workspace_trash WHERE id = ?').get(deletionId);
+    requireValue(saved, 'Nothing to restore', 'NOT_FOUND');
+    const trash = decode(saved.payload);
+    for (const entry of trash.pages) conflict(!query('SELECT 1 FROM workspace_pages WHERE id = ?').get(entry.id), 'Page already exists');
+    const root = trash.pages.find(entry => entry.id === trash.rootId);
+    // The old parent may have been deleted since: pages come back at the top, rows cannot (they belong to the database).
+    const parentId = trash.parentId !== null && query('SELECT 1 FROM workspace_pages WHERE id = ?').get(trash.parentId) ? trash.parentId : null;
+    conflict(root.kind !== 'row' || parentId !== null, 'The database of this row no longer exists');
+    const insertPage = query('INSERT INTO workspace_pages (id, parent_id, position, title, kind, inline, generation, revision, created_at, updated_at, snapshot)'
+      + ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    for (const entry of trash.pages) {
+      insertPage.run(entry.id, entry.id === root.id ? parentId : entry.parentId, entry.position, entry.title, entry.kind, entry.inline,
+        entry.generation, entry.revision, entry.createdAt, entry.updatedAt, fromBase64(entry.snapshot));
     }
+    for (const entry of trash.databases) {
+      query('INSERT INTO workspace_databases (id, revision, properties, views) VALUES (?, ?, ?, ?)').run(entry.id, entry.revision, entry.properties, entry.views);
+    }
+    for (const entry of trash.rows) {
+      query('INSERT INTO workspace_rows (id, database_id, version, cells) VALUES (?, ?, ?, ?)').run(entry.id, entry.databaseId, entry.version, '{}');
+    }
+    for (const entry of [...trash.comments].sort((a, b) => Number(a.threadId !== null) - Number(b.threadId !== null))) {
+      query('INSERT INTO workspace_comments VALUES (?, ?, ?, ?)').run(entry.id, entry.pageId, entry.threadId, entry.data);
+    }
+    for (const entry of trash.attachments) {
+      query('INSERT INTO workspace_attachments VALUES (?, ?, ?, ?, ?, ?)').run(entry.id, entry.pageId, entry.name, entry.mediaType, entry.digest, entry.size);
+    }
+    const exists = id => Boolean(getRow(id));
+    for (const entry of trash.rows) {
+      // Relations to rows that were deleted after this page was are dropped rather than left dangling.
+      const cells = decode(entry.cells);
+      for (const property of needDatabase(entry.databaseId).properties) {
+        if (property.kind === 'relation' && cells[property.id]) cells[property.id] = cells[property.id].filter(exists);
+      }
+      writeRow(needRow(entry.id), cells, { bump: false, reindex: false });
+    }
+    // Rows outside the subtree that pointed into it get those links back, without touching anything else they changed.
+    const sources = new Map();
+    for (const link of trash.links) {
+      if (!exists(link.rowId) || !exists(link.targetId)) continue;
+      if (!sources.has(link.rowId)) sources.set(link.rowId, needRow(link.rowId));
+      const source = sources.get(link.rowId);
+      if (!needDatabase(source.databaseId).properties.some(property => property.id === link.propertyId)) continue;
+      const current = source.cells[link.propertyId] ?? [];
+      if (!current.includes(link.targetId)) source.cells[link.propertyId] = [...current, link.targetId];
+    }
+    for (const source of sources.values()) writeRow(source, source.cells);
+    for (const entry of trash.pages) withDocument(entry.id, doc => indexPage(entry.id, doc));
+    const siblings = children(parentId).filter(node => node.id !== root.id).length;
+    place(root.id, parentId, parentId === trash.parentId ? Math.min(trash.position, siblings) : undefined);
+    query('DELETE FROM workspace_trash WHERE id = ?').run(deletionId);
+    return { restored: trash.pages.length, pageIds: trash.pages.map(entry => entry.id), page: publicPage(page(root.id)) };
   }
   function getComment(pageId, id) {
     const comment = query('SELECT data FROM workspace_comments WHERE page_id = ? AND id = ?').get(pageId, id);
@@ -387,6 +463,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
         return deletePage(id);
       });
     },
+    restorePage({ deletionId }) { return transaction(db, () => restorePage(deletionId)); },
     editBlocks({ id, ifRevision, edits }) {
       requireValue(Array.isArray(edits), 'Block edits must be a list');
       return transaction(db, () => withDocument(id, (doc, entry) => {
@@ -399,7 +476,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
               const range = resolveRange(doc, comment.range);
               return range && [range.start.blockId, range.end.blockId].includes(edit.blockId) ? [[comment, range]] : [];
             }) : [];
-            results.push(changeBlock(doc, edit) ?? null);
+            results.push(applyBlockEdit(doc, edit) ?? null);
             for (const [comment, range] of affected) {
               // A move rebuilds the XML element, so reattach ranges in the same SQLite transaction.
               try { comment.range = makeRange(doc, range); }

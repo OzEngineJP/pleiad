@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { startServer } from '../lib/server.mjs';
+import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
+import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
-import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PW_CORE || 'playwright-core');
@@ -20,10 +20,11 @@ try {
   fs.mkdirSync(cwd);
   fs.mkdirSync(dataDir);
   fs.writeFileSync(path.join(dataDir, 'prefs.json'), JSON.stringify({ botEnablement: { enabled: true, since: 0 } }));
-  const workspace = openWorkspaceData(dataDir);
-  const documentId = workspace.createPage({ title: 'チーム / 計画' }).id;
-  workspace.close();
-  server = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  // ページとデータベースは Pleiad Plus のログインが要る。ログインしていない間は左の列に出ないことを先に見て、あとでログインする。
+  // ページは偽の Plus に置く（画面はホストの中継 core/plus/workspace-pages.mjs 経由で読む）
+  server = await startPlusHost({ dataDir, signedIn: false, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: 'ja' } });
+  const plusWorkspace = installFakePlusWorkspace(server.plus, { dir: path.join(scratch, 'plus') });
+  const documentId = plusWorkspace.withStore(store => store.createPage({ title: 'チーム / 計画' }).id);
   const ws = await open({ port: server.port, token: server.token });
   await ws.cmd('authLogin', { backend: 'fake' });
   await ws.cmd('completeSetup', { backend: 'fake', cwd });
@@ -57,6 +58,11 @@ try {
   const openDrawer = (page, id = 'openSidebar') => page.locator(`#${id}`).click();
   const drawer = (page, open) => page.waitForFunction(value =>
     document.documentElement.classList.contains('side-open') === value && document.querySelector('main').inert === value, open);
+  // 起動のときにログインしていれば、画面の入口（paintSideFoot → frame.plus(status)）が状態を枠へ届けるので、ページの札が出る
+  const plusKnown = async page => {
+    if (!server.signedIn) await server.signIn();
+    await page.locator('#facePages').waitFor({ state: 'attached' });
+  };
   const railIconAppearance = tab => tab.locator('.side-face-ico').evaluate(svg => {
     const { fill, stroke } = getComputedStyle(svg.querySelector('.sf-body'));
     const { width, height } = svg.getBoundingClientRect();
@@ -66,7 +72,43 @@ try {
 
   if (process.env.PLY_FRAME_SHOTS) await captureComparisons(process.env.PLY_FRAME_SHOTS);
 
+  // ログインしていない: 左の列にページが出ない。ページの住所で開いても会話へ戻る。ログインすると出る
   await withPage(1280, {}, async page => {
+    await plusKnown(page);
+    await page.locator('#facePages').waitFor();
+    await server.signOut();
+    await page.locator('#facePages').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#facePages').count(), 0);
+    assert.deepEqual(await page.locator('#sideFace [role=tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.area)),
+      ['chats', 'channels', 'settings']);
+    const backToChats = () => page.waitForFunction(() => location.hash.startsWith('#pleiad/chats'));
+    await page.evaluate(() => { location.hash = '#pleiad/pages'; });
+    await backToChats();
+    assert.equal(await page.locator('#pagesList').count(), 0);
+    await server.signIn();
+    await page.locator('#facePages').waitFor();
+    assert.equal(await selected(page), 'chats');
+    await page.locator('#facePages').click();
+    await page.locator('#pagesList').waitFor();
+    assert.equal(await selected(page), 'pages');
+    // ページを開いたままログアウトすると、直前の会話へ戻る。そのあとページの住所で開いても戻る
+    await server.signOut();
+    await page.locator('#facePages').waitFor({ state: 'detached' });
+    await backToChats();
+    assert.equal(await page.locator('#pagesList').count(), 0);
+    await page.evaluate(() => { location.hash = '#pleiad/pages'; });
+    await backToChats();
+    assert.equal(await page.locator('#pagesList').count(), 0);
+    assert.equal(await page.locator('#facePages').count(), 0);
+    await server.signIn();
+    await page.locator('#facePages').waitFor();
+    assert.equal(await selected(page), 'chats');
+    console.log('OK 1280: Pages is hidden while signed out to Pleiad Plus and shown after sign-in');
+  });
+
+  await withPage(1280, {}, async page => {
+    await plusKnown(page);
+    await page.locator('#facePages').waitFor();
     assert.equal(await page.locator('.titlebar').isVisible(), false);
     assert.equal(await page.getByRole('tablist', { name: '画面の切り替え' }).count(), 1);
     assert.equal(await selected(page), 'chats');
@@ -163,6 +205,7 @@ try {
       assert.equal(await page.locator(`#settingsNav #${id}Tab`).count(), 1, id);
     }
     assert.equal(await page.locator('#openContext').isVisible(), true);
+    // 課金・組織・プロフィールは設定の「Pleiad Plus」の中にあり、設定の一覧には別の行として出ない
     assert.equal(await page.locator('#settingsNav :is(#billingTab,#organizationTab,#operatorTab,#profileTab):visible').count(), 0);
     await page.locator('#settingsSearch').fill('外観');
     assert.equal(await page.locator('#setupTab').isVisible(), false);
@@ -243,6 +286,7 @@ try {
 
   await withPage(360, { hasTouch: true, isMobile: true, reducedMotion: 'reduce' }, async page => {
     assert.equal(await page.locator('#sideFace .side-face-plate').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+    await plusKnown(page);
     await openDrawer(page);
     await drawer(page, true);
     assert.equal(await focused(page), 'closeSidebar');
@@ -293,11 +337,13 @@ try {
   }
 
   async function captureComparisons(output) {
+    await server.signIn();
     fs.mkdirSync(output, { recursive: true });
     const shot = (page, name) => page.screenshot({ path: path.join(output, `${name}.png`), animations: 'disabled' });
     for (const theme of ['light', 'dark']) {
       for (const width of [1280, 360]) {
         await withPage(width, { colorScheme: theme, ...(width === 360 && { hasTouch: true, isMobile: true }) }, async page => {
+          await plusKnown(page);
           if (width === 360) {
             await openDrawer(page);
             await drawer(page, true);

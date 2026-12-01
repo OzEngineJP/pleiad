@@ -1,5 +1,5 @@
 // Pleiad Plus の api を呼ぶ手。ヘッダー・誤りの形・401 の取り直しをここに集める。
-// 誤りは {"error":{"code","message"}} を PlusError（status・code・message・retryAfter・resetAt・body）にして投げる。
+// 誤りは {"error":{"code","message"}}（ページ・DB は最上位の {"code"}）を PlusError（status・code・message・retryAfter・resetAt・body）にして投げる。
 // 本文が読めないとき・ネットの誤りは PlusError({ code: 'network' })。
 // どの要求にも X-Pleiad-Admission: 2 を付ける（受け入れの v2 を知っているクライアントの印。前の版の api は読まない）。
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -24,7 +24,11 @@ function errorFrom(status, body, headers) {
   if (err && typeof err === 'object' && typeof err.code === 'string') {
     return new PlusError({ status, code: err.code, message: typeof err.message === 'string' ? err.message : err.code, retryAfter, resetAt: typeof err.resetAt === 'string' ? err.resetAt : null, body });
   }
-  return new PlusError({ status, code: status === 401 ? 'unauthenticated' : 'http', message: `HTTP ${status}`, retryAfter });
+  // ページ・DB の api は {"version", "code", "quota"?} と最上位に code を置く（401 のチケット切れも）。code と本文を残す
+  if (body && typeof body === 'object' && typeof body.code === 'string') {
+    return new PlusError({ status, code: body.code, message: body.code, retryAfter, body });
+  }
+  return new PlusError({ status, code: status === 401 ? 'unauthenticated' : 'http', message: `HTTP ${status}`, retryAfter, body });
 }
 
 /**

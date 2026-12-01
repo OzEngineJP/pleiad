@@ -24,8 +24,22 @@ function projectDatabaseView(database, view, rows) {
   return { database, view, columns, rows: projected, groups: [...groups.values()], relatedTitles, nextOffset: null };
 }
 
-/** @param {ReturnType<import('../../transport.mjs').createPlusBrowserTransport>} app */
-export function createPlusWorkspaceReader(app) {
+/** Which heading of the switcher a membership goes under: the person's own, an organization, or pages shared as a guest. */
+const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
+
+/**
+ * @param {ReturnType<import('../../transport.mjs').createPlusBrowserTransport>} app
+ * @param {{ location?: Pick<Location, 'href' | 'assign'> }} [options] location: where the address is changed to switch workspace
+ */
+export function createPlusWorkspaceReader(app, { location = globalThis.location } = {}) {
+  /** The same list as /session: what the browser already knows about the account, so no extra request. */
+  async function workspaceList() {
+    const { account, tenant } = await app.loadSession();
+    if (!tenant || !Array.isArray(account?.tenants)) throw Object.assign(new Error('Plus workspace unavailable'), { code: 'FORBIDDEN' });
+    const key = id => `${account.uid ?? account.accountId ?? ''}:${id}`;
+    return { account, key, current: tenant.id };
+  }
+
   async function pageDocument(metadata, options) {
     const { snapshot, databaseViews, ...page } = metadata;
     const { scope } = await app.loadScope();
@@ -64,6 +78,30 @@ export function createPlusWorkspaceReader(app) {
      */
     async requestWorkspace(operation, input, options = {}) {
       const send = (name, data) => app.workspaceRequest(name, data, options);
+      if (operation === 'workspaces') {
+        const { account, key, current } = await workspaceList();
+        return {
+          key: key(current), current, ...(account.email && { email: account.email }),
+          items: account.tenants.map(item => ({
+            id: item.id, name: String(item.name ?? ''), kind: item.kind === 'personal' ? 'personal' : 'organization',
+            role: item.role ?? 'member', group: workspaceGroup(item), writable: item.role !== 'guest',
+          })),
+        };
+      }
+      if (operation === 'selectWorkspace') {
+        // The scope of this page is fixed when it loads (transport.mjs), so another workspace means loading the page again
+        // with ?workspace= pointing at it: the same value the address already accepts (and that preferredTenant falls back from).
+        const { account, key } = await workspaceList();
+        const id = String(input.id ?? '');
+        if (!account.tenants.some(item => item.id === id)) throw Object.assign(new Error('Unknown workspace'), { code: 'NOT_FOUND' });
+        if (!location) throw Object.assign(new Error('No address to change'), { code: 'FORBIDDEN' });
+        const url = new URL(location.href);
+        url.searchParams.set('workspace', id);
+        for (const name of ['tenant', 'page', 'view']) url.searchParams.delete(name);
+        url.hash = '#pleiad/pages';
+        location.assign(url.href);
+        return { key: key(id), current: id, reload: true };
+      }
       if (operation === 'search') {
         const query = String(input.text ?? '').trim().toLocaleLowerCase();
         const pages = await send('listPages', {});

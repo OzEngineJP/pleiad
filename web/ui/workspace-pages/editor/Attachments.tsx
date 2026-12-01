@@ -19,7 +19,7 @@ export function Attachment({ image, attrs, client, pageId }: { image: boolean; a
     if (!id) return;
     const controller = new AbortController();
     let url: string | undefined;
-    void client.request<{ bytes: string; mediaType: string }>('getAttachment', client.readOnly ? { id, pageId } : { id }, { signal: controller.signal })
+    void client.request<{ bytes: string; mediaType: string }>('getAttachment', { id, pageId }, { signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return;
         const type = image && result.mediaType.startsWith('image/') ? result.mediaType : 'application/octet-stream';

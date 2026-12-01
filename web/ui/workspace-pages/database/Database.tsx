@@ -5,8 +5,10 @@ import {
 import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
+import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
+import { CapabilitiesContext, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
-import { ViewLayout } from './Layouts';
+import { ViewLayout, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
 import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
@@ -23,17 +25,16 @@ export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase?: (location: Location) => void;
 };
-export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode };
+export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode; onDelete?: () => void };
 type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' | 'name' }
   | { kind: 'property'; property?: Property }
   | { kind: 'cell'; row: ViewRow; property: Property }
-  | { kind: 'newRow'; beforeRowId?: string; cells?: Record<string, Value> }
 );
 const editorNames = {
   newView: t('workspacePages.views.add'), filters: t('workspacePages.views.filter'), sorts: t('workspacePages.views.sort'), options: t('workspacePages.views.visibility'),
   menu: t('workspacePages.database.actions'), import: t('workspacePages.transfer.importTitle'), export: t('workspacePages.transfer.exportTitle'), name: t('workspacePages.database.name'),
-  property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'), newRow: t('workspacePages.database.newRow'),
+  property: t('workspacePages.properties.settings'), cell: t('workspacePages.properties.cellValue'),
 };
 const mobileQuery = '(max-width: 700px)';
 function subscribeMobile(listener: () => void) {
@@ -59,13 +60,13 @@ export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onO
     block={{ pageId, blockId }} resolved={data} display={display} onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage} />;
 }
 
-export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onDelete }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}</header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} display="full" onBack={onBack}
-    renderRowPage={renderRowPage} listOpener={listOpener} />;
+    renderRowPage={renderRowPage} listOpener={listOpener} onDelete={onDelete} />;
 }
 
 function NameEditor({ value, label, placeholder, button, onSave }: {
@@ -78,15 +79,17 @@ function NameEditor({ value, label, placeholder, button, onSave }: {
   </EditorForm>;
 }
 
-function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener }: SharedProps & {
+function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onDelete }: SharedProps & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
-  listOpener?: ReactNode;
+  listOpener?: ReactNode; onDelete?: () => void;
 }) {
+  const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
   const [selection, setActive] = useState(preferred);
   const active = selection ?? definition.views[0]?.id;
   const [editor, setEditor] = useState<Editor>();
   const [rowId, setRowId] = useState<string>();
+  const [titleEdit, setTitleEdit] = useState<string>();
   const [expanded, setExpanded] = useState(false);
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
@@ -101,6 +104,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     { ...(linked ?? { databaseId: definition.id }), viewId: active });
   const page = useDatabaseQuery<Page>(client, 'getPage', { id: definition.id });
   const row = useDatabaseQuery<RowData>(client, 'getRow', rowId ? { id: rowId, includeValues: true } : null);
+  // The entries the host cannot save are not shown
+  const capabilities = usePagesCapabilities(client);
   const data = canReuse ? resolved : query.data;
   const database = data?.database ?? definition;
   const view = data?.view ?? database.views.find(item => item.id === active);
@@ -117,6 +122,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   function selectView(viewId: string) {
     setActive(viewId);
     setEditor(undefined);
+    setTitleEdit(undefined);
     setFailure('');
   }
   function keyOnTab(event: KeyboardEvent, index: number) {
@@ -142,7 +148,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     });
   }
   function saveDefinition(properties: Property[], views: View[]) {
-    return writeDatabase(client, 'saveDatabase', { id: database.id, properties, views, ifRevision: database.revision });
+    return writeDatabase<{ ids?: Record<string, string> }>(client, 'saveDatabase',
+      { id: database.id, properties, views, ifRevision: database.revision });
   }
   async function saveView(next: View) {
     await saveDefinition(database.properties, database.views.map(item => item.id === next.id ? next : item));
@@ -173,8 +180,22 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   async function updateRow(target: ViewRow, patch: RowPatch) {
     return writeDatabase<RowData>(client, 'updateRow', { id: target.id, ifVersion: target.version, ...patch }, { idempotent: true });
   }
-  function beginRow(anchor: HTMLButtonElement, beforeRowId?: string, cells?: Record<string, Value>) {
-    setEditor({ kind: 'newRow', anchor, beforeRowId, cells });
+  // Adding a row never asks for a name: the empty row is created at once and its title is typed in place.
+  async function addRow(beforeRowId?: string, cells?: Record<string, Value>) {
+    setFailure('');
+    try {
+      const created = await writeDatabase<ViewRow>(client, 'createRow', { databaseId: database.id, title: '',
+        beforeRowId, cells }, { idempotent: true });
+      setNotice(t('workspacePages.database.rowAdded'));
+      setTitleEdit(created.id);
+    } catch (error) { setFailure(errorMessage(error)); }
+  }
+  async function finishTitle(target: ViewRow, title: string | null, end: TitleEnd) {
+    setTitleEdit(undefined);
+    if (end !== 'blur') requestAnimationFrame(() => toolbarAdd.current?.focus({ preventScroll: true }));
+    if (title === null || title.trim() === target.title.trim()) return;
+    try { await updateRow(target, { title: title.trim() }); }
+    catch (error) { setFailure(errorMessage(error)); }
   }
   function beginCell(target: ViewRow, property: Property, anchor: HTMLButtonElement) {
     setEditor({ kind: 'cell', row: target, property, anchor });
@@ -185,16 +206,10 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
 
   function editorContent(open: Editor) {
     if (open.kind === 'newView') return <NewView database={database} onSave={async (next, properties) => {
-      await saveDefinition(properties, [...database.views, next]);
-      selectView(next.id);
+      // A host that decides the ids (Plus) answers with the ids it gave to the new view and columns.
+      const saved = await saveDefinition(properties, [...database.views, next]);
+      selectView(saved.ids?.[next.id] ?? next.id);
       open.anchor.focus({ preventScroll: true });
-    }} />;
-    if (open.kind === 'newRow') return <NameEditor value="" label={t('workspacePages.database.rowName')} placeholder={t('workspacePages.actions.untitled')} button={t('workspacePages.actions.add')} onSave={async title => {
-      const result = await writeDatabase<ViewRow>(client, 'createRow', { databaseId: database.id, title,
-        beforeRowId: open.beforeRowId, cells: open.cells }, { idempotent: true });
-      setNotice(t('workspacePages.database.rowAdded'));
-      closeEditor();
-      if (!open.beforeRowId) openRow(result.id, open.anchor);
     }} />;
     if (open.kind === 'name' && page.data) return <NameEditor value={page.data.title} label={t('workspacePages.database.name')} button={t('workspacePages.actions.save')} onSave={async title => {
       await writeDatabase(client, 'updatePage', { id: page.data?.id, title, ifRevision: page.data?.revision });
@@ -220,7 +235,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       <Action icon="plus" label={t('workspacePages.properties.add')} onClick={() => setEditor({ kind: 'property', anchor: open.anchor })}>
         {t('workspacePages.properties.add')}
       </Action>
-      {data && <>
+      {data && capabilities.transfer !== false && <>
         <Action icon="upload" label={t('workspacePages.transfer.importTitle')} onClick={() => setEditor({ kind: 'import', anchor: open.anchor })}>{t('workspacePages.transfer.importTitle')}</Action>
         <Action icon="download" label={t('workspacePages.transfer.exportTitle')} onClick={() => setEditor({ kind: 'export', anchor: open.anchor })}>{t('workspacePages.transfer.exportTitle')}</Action>
       </>}
@@ -237,10 +252,14 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     return null;
   }
 
-  return <section className="workspace-db" data-display={display} aria-label={name}>
+  return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
       {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{name}</strong>
+      {onDelete && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+        onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })} />}
     </header>}
+    {pageMenu && onDelete && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
+      onDelete={() => { setPageMenu(null); onDelete(); }} />}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>
         <div className="workspace-db-content">
@@ -273,14 +292,14 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
               <Action icon="more" label={t('workspacePages.database.actions')} aria-haspopup="dialog"
                 aria-expanded={['menu', 'import', 'export', 'name'].includes(editor?.kind ?? '')} onClick={launchEditor('menu')} />
               <Action ref={toolbarAdd} icon="plus" label={t('workspacePages.actions.new')} className="workspace-db-primary" disabled={!view}
-                onClick={event => beginRow(event.currentTarget)}>{t('workspacePages.actions.new')}</Action>
+                onClick={() => void addRow()}>{t('workspacePages.actions.new')}</Action>
             </div></>}
           </div>
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
-            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId} readOnly={client.readOnly}
-              openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={beginRow}
+            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId} readOnly={client.readOnly} titleEdit={titleEdit} finishTitle={finishTitle}
+              openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={(...input) => void addRow(...input)}
               openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
               updateRow={async (target, patch) => {
                 setFailure('');
@@ -307,7 +326,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       modal={editor.kind === 'import'} onClose={closeEditor}>
       {editorContent(editor)}
     </DatabasePopover>}
-  </section>;
+  </section></CapabilitiesContext.Provider>;
 }
 
 function RowDetail({ client, pageId, database, name, row, error, retry, overlay, mobile, expanded, onExpand,

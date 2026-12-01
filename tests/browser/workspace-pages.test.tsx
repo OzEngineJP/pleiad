@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { createWorkspaceHttpTransport } from '../../web/ui/data/workspace-http';
+import { deleteWithUndo } from '../../web/ui/workspace-pages/delete-page';
 import { moveTarget, textSplice, type Page } from '../../web/ui/workspace-pages/model';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
 import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
@@ -42,4 +43,103 @@ test('passes cancellation and cookie authentication through the HTTP transport a
   const { signal } = new AbortController();
   await expect(transport.requestWorkspace('getPage', { id: 'page' }, { signal })).rejects.toHaveProperty('name', 'AbortError');
   expect(send).toHaveBeenCalledWith('/workspace-data/getPage', expect.objectContaining({ credentials: 'same-origin', signal }));
+});
+
+// A tree of  a (b, c)  and  d  on the server; deleting answers with every page that went with it.
+function server(options: { conflictOnce?: boolean } = {}) {
+  let pages = [item('a', null, 0), item('b', 'a', 0), item('c', 'a', 1), item('d', null, 1)];
+  let conflict = options.conflictOnce ?? false;
+  const request = vi.fn(async (operation: string, input: { id?: string; ifRevision?: number; deletionId?: string }) => {
+    if (operation === 'listPages') return pages;
+    if (operation === 'getPage') return { ...pages.find(page => page.id === input.id), revision: 3 };
+    if (operation === 'deletePage') {
+      if (conflict) { conflict = false; throw Object.assign(new Error('revision'), { code: 'CONFLICT' }); }
+      const gone = new Set([input.id!, ...pages.filter(page => page.parentId === input.id).map(page => page.id)]);
+      pages = pages.filter(page => !gone.has(page.id));
+      return { deleted: true, deletionId: 'del-1', pageIds: [...gone] };
+    }
+    if (operation === 'restorePage') {
+      pages = [item('a', null, 0), item('b', 'a', 0), item('c', 'a', 1), item('d', null, 1)];
+      return { restored: true, pageIds: ['a', 'b', 'c'], page: pages[0] };
+    }
+    throw new Error(`unexpected ${operation}`);
+  });
+  return { request, store: createPagesStore({ request } as unknown as WorkspaceClient) };
+}
+
+test('deletes a page with its children, forgets them locally and says where to go next', async () => {
+  const { request, store } = server();
+  await store.loadTree();
+  const deletion = await store.deletePage('a');
+  expect(request).toHaveBeenCalledWith('deletePage', { id: 'a', ifRevision: 0 });
+  expect(deletion).toMatchObject({ id: 'a', parentId: null, next: 'd', deletionId: 'del-1', pageIds: expect.arrayContaining(['a', 'b', 'c']) });
+  expect(store.getState().pages.map(page => page.id)).toEqual(['d']);
+  // the last page of a list hands the screen to the one before it
+  expect((await store.deletePage('d')).next).toBeNull();
+});
+
+test('asks for the deletion again with the latest revision when an edit still in flight moved it on', async () => {
+  const { request, store } = server({ conflictOnce: true });
+  await store.loadTree();
+  await store.deletePage('d');
+  expect(request).toHaveBeenCalledWith('deletePage', { id: 'd', ifRevision: 0 });
+  expect(request).toHaveBeenCalledWith('deletePage', { id: 'd', ifRevision: 3 });
+});
+
+test('moves a deleted open page to its parent, else the next page, else the empty state; the undo brings it back', async () => {
+  const { request, store } = server();
+  await store.loadTree();
+  let path: string[] = ['b'];
+  const open = vi.fn((next: string[]) => { path = next; });
+  const notify = vi.fn();
+  await deleteWithUndo({ store, id: 'b', getPath: () => path, open, notify });
+  expect(open).toHaveBeenLastCalledWith(['a']);
+  expect(notify).toHaveBeenLastCalledWith(expect.any(String), { label: expect.any(String), onClick: expect.any(Function) });
+
+  notify.mock.calls.at(-1)![1].onClick();
+  await vi.waitFor(() => expect(request).toHaveBeenCalledWith('restorePage', { deletionId: 'del-1' }));
+  await vi.waitFor(() => expect(open).toHaveBeenLastCalledWith(['b']));
+
+  path = ['d'];
+  open.mockClear();
+  await deleteWithUndo({ store, id: 'a', getPath: () => path, open, notify });
+  expect(open).not.toHaveBeenCalled();      // a page that is not on screen leaves the screen alone
+
+  const alone = server();
+  await alone.store.loadTree();
+  await alone.store.deletePage('a');
+  path = ['d'];
+  await deleteWithUndo({ store: alone.store, id: 'd', getPath: () => path, open, notify });
+  expect(open).toHaveBeenLastCalledWith([]);  // nothing left: the empty state
+});
+
+test('does not bring the page back on screen when the person has moved elsewhere since', async () => {
+  const { store } = server();
+  await store.loadTree();
+  let path: string[] = ['d'];
+  const open = vi.fn((next: string[]) => { path = next; });
+  const notify = vi.fn();
+  await deleteWithUndo({ store, id: 'd', getPath: () => path, open, notify });
+  expect(open).toHaveBeenLastCalledWith(['a']);   // the next page (the one before it)
+  path = ['c'];
+  open.mockClear();
+  notify.mock.calls.at(-1)![1].onClick();
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+  expect(open).not.toHaveBeenCalled();
+});
+
+test('tells the person when the deletion fails and leaves the page alone', async () => {
+  const request = vi.fn(async (operation: string) => {
+    if (operation === 'listPages') return [item('a', null, 0)];
+    throw Object.assign(new Error('no'), { code: 'FORBIDDEN' });
+  });
+  const store = createPagesStore({ request } as unknown as WorkspaceClient);
+  await store.loadTree();
+  const open = vi.fn();
+  const notify = vi.fn();
+  await deleteWithUndo({ store, id: 'a', getPath: () => ['a'], open, notify });
+  expect(open).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify.mock.calls[0]).toHaveLength(1);
+  expect(store.getState().pages.map(page => page.id)).toEqual(['a']);
 });

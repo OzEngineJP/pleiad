@@ -223,14 +223,33 @@ try {
   await button(panel, '適用').click();
   await panel.waitFor({ state: 'detached' });
   const insert = button(page, second + 'の前に行を挿入');
+  // 挿入のボタンはホバーするまで pointer-events: none。直前のマウス位置に頼らず、行の境目へマウスを置いて出す
+  const seam = await page.locator('tr.workspace-db-insert', { has: insert }).boundingBox();
+  await page.mouse.move(seam.x + seam.width / 2, seam.y + seam.height / 2);
   await insert.hover();
   assert.equal(await insert.evaluate(element => getComputedStyle(element).opacity), '1');
   await insert.click();
-  panel = dialog(page, '新規行');
-  await panel.getByLabel('行の名前').fill('途中の案件');
-  await button(panel, '追加').click();
+  // 行の追加は名前を聞かない。空の行をすぐ作り、題名のセルにカーソルを置く。
+  assert.equal(await page.getByRole('dialog', { name: '新規行', exact: true }).count(), 0);
+  let title = page.getByRole('textbox', { name: '行の名前', exact: true });
+  await title.waitFor();
+  assert.equal(await focus(title), true);
+  assert.equal(await title.inputValue(), '');
+  assert.equal(await title.getAttribute('placeholder'), '無題');
+  assert.deepEqual(await tableTitles(page), originalOrder);
+  await title.fill('途中の案件');
+  await title.press('Enter');
   await row(page, '途中の案件').waitFor();
+  assert.equal(await focus(button(page, '新規')), true);
   assert.deepEqual(await tableTitles(page), originalOrder.flatMap(name => name === second ? ['途中の案件', name] : [name]));
+  // 何も書かずに Escape で抜けても、空の行は「無題」として残る。末尾にも同じ流れで足せる。
+  await button(page, '新規行を末尾に追加').click();
+  title = page.getByRole('textbox', { name: '行の名前', exact: true });
+  await title.waitFor();
+  await title.press('Escape');
+  await row(page, '無題').waitFor();
+  assert.equal(await title.count(), 0);
+  assert.deepEqual((await tableTitles(page)).at(-1), '無題');
   const width = button(page, '案件名の列幅 192 ピクセル');
   await width.press('ArrowRight');
   await button(page, '案件名の列幅 202 ピクセル').waitFor();
@@ -305,6 +324,69 @@ try {
   await row(page, 'CSV の案件').waitFor();
   assert.deepEqual(runtimeErrors, []);
   console.log('CSV, Markdown and JSON import/export, full-page navigation and linked data');
+
+  // Plus につないだページ: 中継が持たない操作の入口は出さない（ホストの capabilities の印）。読み取り専用とは別
+  const plusCapabilities = { propertyKinds: ['text', 'number', 'boolean', 'select', 'multi_select', 'date'],
+    propertyEdit: false, columnWidths: false, groupBy: false, filterContains: ['text', 'multi_select'], transfer: false };
+  const plusUrl = (theme, extra = {}) => url(theme) + '&' + new URLSearchParams({ capabilities: JSON.stringify(plusCapabilities), ...extra });
+  const plusErrors = [];
+  for (const viewport of sizes) for (const theme of ['light', 'dark']) {
+    const plusPage = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+    plusPage.on('pageerror', error => plusErrors.push(error.message));
+    try {
+      await plusPage.goto(plusUrl(theme));
+      await row(plusPage, first).waitFor();
+      for (const name of ['案件名', '状態', '担当', '期限']) {
+        await plusPage.getByRole('columnheader', { name, exact: true }).waitFor();
+      }
+      assert.equal(await plusPage.getByRole('button', { name: /のプロパティを編集$/ }).count(), 0);
+      assert.equal(await plusPage.getByRole('button', { name: /の列幅 \d+ ピクセル$/ }).count(), 0);
+      await button(plusPage, 'プロパティを追加').waitFor();
+      assert.equal(await plusPage.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+      await saveShot(plusPage, `database-plus-${viewport.width}-${theme}`);
+      await button(plusPage, 'プロパティを追加').click();
+      let editor = dialog(plusPage, 'プロパティの設定');
+      assert.deepEqual(await editor.getByLabel('種類').locator('option').allTextContents(),
+        ['テキスト', '数値', '選択', '複数選択', '日付', 'チェック']);
+      assert.equal(await editor.getByLabel('列幅（ピクセル）').count(), 0);
+      await saveShot(plusPage, `database-plus-kinds-${viewport.width}-${theme}`);
+      await plusPage.keyboard.press('Escape');
+      await button(plusPage, '表示プロパティとグループ').click();
+      editor = dialog(plusPage, '表示プロパティとグループ');
+      assert.equal(await editor.getByLabel('グループ化').count(), 0);
+      assert.equal(await editor.getByRole('checkbox', { name: '担当', exact: true }).count(), 1);
+      await saveShot(plusPage, `database-plus-options-${viewport.width}-${theme}`);
+      await plusPage.keyboard.press('Escape');
+      await button(plusPage, '絞り込み').click();
+      editor = dialog(plusPage, '絞り込み');
+      const conditions = () => editor.getByLabel('条件').locator('option').allTextContents();
+      assert.ok((await conditions()).includes('含む'));
+      await editor.locator('select').first().selectOption({ label: '担当' });
+      assert.ok(!(await conditions()).includes('含む'));
+      assert.ok((await conditions()).length > 0);
+      await saveShot(plusPage, `database-plus-filter-${viewport.width}-${theme}`);
+      await plusPage.keyboard.press('Escape');
+      // データベースの操作: 取り込み・書き出しは中継が持たないので出さない。名前の変更・プロパティの追加は残る
+      await button(plusPage, 'データベースの操作').click();
+      const menu = dialog(plusPage, 'データベースの操作');
+      await button(menu, 'プロパティを追加').waitFor();
+      assert.equal(await button(menu, '取り込み').count(), 0);
+      assert.equal(await button(menu, '書き出し').count(), 0);
+      await saveShot(plusPage, `database-plus-menu-${viewport.width}-${theme}`);
+    } finally { await plusPage.close(); }
+  }
+  // ホストが capabilities を持たない（古いホスト: NOT_FOUND）なら、入口は全部出る。読み取り専用の版は印を問い合わせない
+  const unknownHost = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
+  unknownHost.on('pageerror', error => plusErrors.push(error.message));
+  try {
+    await unknownHost.route('**/workspace-data/capabilities', route => route.fulfill({ status: 404, contentType: 'application/json', body: '{"code":"NOT_FOUND"}' }));
+    await unknownHost.goto(url('light'));
+    await row(unknownHost, first).waitFor();
+    await button(unknownHost, '案件名のプロパティを編集').waitFor();
+    await unknownHost.getByRole('button', { name: /^案件名の列幅 \d+ ピクセル$/ }).waitFor();
+  } finally { await unknownHost.close(); }
+  assert.deepEqual(plusErrors, []);
+  console.log('Plus-connected pages hide the entries the relay cannot save; a host without capabilities shows all');
 } finally {
   await browser?.close();
   await server?.close();

@@ -20,6 +20,8 @@ export interface FrameArea {
   List?: ComponentType<FrameSectionProps>;
   Body?: ComponentType<FrameSectionProps>;
   providesHeader?: boolean;
+  /** Pleiad Plus にログインしていないときは、左のアイコンの列に出さない（ページとデータベースは Plus に置く） */
+  requiresPlus?: boolean;
 }
 
 /**
@@ -63,6 +65,8 @@ export interface FrameState {
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];
   plus: { available: boolean; connected: boolean; email: string; operator: boolean; settings?: PlusSettingsNavigation };
+  /** True once this screen has a way to reach the Plus pages. Until then Pages stay out of the rail, even when signed in. */
+  pagesReady: boolean;
   /** 登録されていれば、Pleiad Plus のページの「使用状況と請求」「組織」がこれで開く。無ければ既定の外部リンクを開く。 */
   plusSections?: PlusSectionOpen;
   /** 登録されていれば、アカウントのメニューに「ログイン」「ログアウト」が出る。無ければ「設定」（と運営の画面）だけ。 */

@@ -41,6 +41,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const nativeRoutes = { chats: selectedNative, channels: emptyRoute('channels') };
   let routeRevision = 0;
   let counts = {};
+  // Plus の状態が最初に届くまでは「ログインしていない」と見分けがつかない。届いてからだけ、ページの画面を閉じる。
+  // （ログアウト中は起動のときに状態の知らせが来ない。ログアウトの知らせを受けたあとから閉じられる。左の列は、知らせが来るまでは出さない）
+  // 画面からページへ届く道（pagesReady）がまだ無い間は、ログインしていてもページを出さない。
+  let plusKnown = false;
+  const pagesClosed = () => !frame().pagesReady || (plusKnown && !frame().plus.connected);
   let plusAccount = null;
   let pendingPlusNavigation = null;
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
@@ -113,12 +118,16 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   const ownsSettingBody = id => frame().settings.some(entry => entry.id === id && entry.loadBody);
 
-  function syncPlus(plus) {
+  function syncPlus(plus, learned = false) {
     const before = frame().plus;
-    if (plus.available === before.available && plus.connected === before.connected && plus.email === before.email &&
-        plus.operator === before.operator && plus.settings === before.settings) return;
-    update({ plus });
+    const same = plus.available === before.available && plus.connected === before.connected && plus.email === before.email &&
+      plus.operator === before.operator && plus.settings === before.settings;
+    if (same && !learned) return;
+    if (!same) update({ plus });
     const route = frame().route;
+    // ログインしていないとき、ページは左の列から消す。開いていたページの画面からは、直前の会話・チャンネルへ戻す
+    if (route.area === 'pages' && pagesClosed()) { commit(selectedNative, { replace: true }); return; }
+    if (same) return;
     if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
       showSettings({ area: 'settings', path: [visibleSettings('plus') ? 'plus' : 'setup'] });
     }
@@ -155,6 +164,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (settingsArea(route.area)) return showSettings(route);
     if (!nativeArea(route.area)) {
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
+      if (route.area === 'pages' && pagesClosed()) return false;
       if (!closeSettings()) return false;
       commit(route);
       return true;
@@ -329,7 +339,10 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       if (account !== plusAccount) pendingPlusNavigation = null;
       settings ??= account !== null && account === plusAccount ? frame().plus.settings : undefined;
       plusAccount = account;
-      syncPlus({ available, connected, email, operator, settings });
+      // 状態が最初に届いたときだけ、同じ値でも「ページを閉じるか」を見直す
+      const learned = status != null && !plusKnown;
+      if (status != null) plusKnown = true;
+      syncPlus({ available, connected, email, operator, settings }, learned);
       if (connected && loadPlusNavigation && !settings && !pendingPlusNavigation) {
         const pending = pendingPlusNavigation = loadPlusNavigation();
         void pending.then(settings => {

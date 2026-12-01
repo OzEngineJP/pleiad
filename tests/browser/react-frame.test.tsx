@@ -21,15 +21,36 @@ function renderFrame(changes: Partial<AppFrameProps> = {}) {
     .map(name => [name, document.body.appendChild(document.createElement('div'))])) as FrameOutlets;
   const props: AppFrameProps = {
     outlets, route: { area: 'chats', path: [] }, areas: [], settings: [],
-    plus: { available: true, connected: false, email: '', operator: false }, listOpen: true, narrow: true,
+    plus: { available: true, connected: false, email: '', operator: false }, pagesReady: true, listOpen: true, narrow: true,
     translate: key => key, onNavigate: vi.fn(), onExternal: vi.fn(), onListChange: vi.fn(), ...changes,
   };
   const view = render(<AppFrame {...props} />);
   return { props, update: (state: Partial<AppFrameProps>) => view.rerender(<AppFrame {...props} {...state} />) };
 }
 
+const signedIn = { available: true, connected: true, email: 'test@example.invalid', operator: false };
+
+test('the rail shows Pages only while signed in to Pleiad Plus', () => {
+  const { update } = renderFrame();
+  const names = () => within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
+  expect(names()).toEqual(['chats', 'channels', 'settings']);
+  update({ plus: signedIn });
+  expect(names()).toEqual(['chats', 'channels', 'pages', 'settings']);
+  update({ plus: { ...signedIn, connected: false, email: '' } });
+  expect(names()).toEqual(['chats', 'channels', 'settings']);
+});
+
+test('the rail keeps Pages out, even signed in, until this screen can reach the Plus pages', () => {
+  const { update } = renderFrame({ pagesReady: false });
+  const names = () => within(screen.getByRole('tablist')).getAllByRole('tab').map(tab => tab.getAttribute('data-area'));
+  update({ plus: signedIn });
+  expect(names()).toEqual(['chats', 'channels', 'settings']);
+  update({ plus: signedIn, pagesReady: true });
+  expect(names()).toEqual(['chats', 'channels', 'pages', 'settings']);
+});
+
 test('the rail uses one Tab stop and arrows move focus before activation', () => {
-  const { props } = renderFrame();
+  const { props } = renderFrame({ plus: signedIn });
   const tabs = within(screen.getByRole('tablist')).getAllByRole('tab');
   // 札は チャット・ボット・ページ・設定 の 4 つ。アカウントは札ではなく、列のいちばん下の丸（AccountMenu）にある
   expect(tabs.map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1]);
@@ -220,8 +241,6 @@ test('the registered list and body share the route and the list can close the na
   expect(props.onNavigate).toHaveBeenCalledWith({ area: 'pages', path: ['second'] });
   expect(props.onListChange).toHaveBeenCalledWith(false);
 });
-
-const signedIn = { available: true, connected: true, email: 'test@example.invalid', operator: false };
 
 test('the Plus page in the browser form keeps the same order and opens billing and organization from its rows', async () => {
   // ブラウザー版（Plus が配る画面）には PlusSettings の登録が無い。枠が同じ並びのページを組み立てる。

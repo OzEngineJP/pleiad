@@ -5528,7 +5528,6 @@
     "database": {
       "actions": "Database actions",
       "name": "Database name",
-      "newRow": "New row",
       "loading": "Loading database",
       "title": "Database",
       "rowName": "Row name",
@@ -5683,7 +5682,21 @@
       "chooseNewType": "Choose what to add",
       "searchFailed": "Could not search pages",
       "noMatches": "No matching pages",
-      "workspacePages": "Workspace pages"
+      "workspacePages": "Workspace pages",
+      "pageActions": "Page actions",
+      "pageMore": "Actions for {{page}}",
+      "deleted": "Deleted \"{{page}}\"",
+      "restore": "Undo",
+      "restored": "Restored \"{{page}}\"",
+      "deleteFailed": "Could not delete the page",
+      "restoreFailed": "Could not restore the page",
+      "switchFailed": "Could not switch workspace",
+      "personalWorkspace": "My pages",
+      "workspaceGroup": {
+        "personal": "Personal",
+        "organization": "Organizations",
+        "shared": "Shared pages"
+      }
     },
     "editor": {
       "file": "File",
@@ -5695,6 +5708,7 @@
       "heading": "Heading",
       "headingHint": "Add a section heading",
       "childPage": "Child page",
+      "removedPage": "Deleted page",
       "childPageHint": "Create a page under this one",
       "quote": "Quote",
       "quoteHint": "Show quoted text",

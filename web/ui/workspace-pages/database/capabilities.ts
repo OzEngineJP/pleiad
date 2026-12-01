@@ -1,0 +1,53 @@
+import { createContext, useContext } from 'react';
+import type { PropertyKind } from './model';
+import { useDatabaseQuery, type DatabaseClient } from './queries';
+
+/**
+ * The entries a workspace host cannot honour, so the screen does not show them
+ * (answer of `capabilities`). An absent flag means allowed: the local store and a browser
+ * version that never asks have every entry. This is not `readOnly`: a screen that can write
+ * still hides the entries whose save the host would refuse.
+ * - propertyKinds: the kinds a new column can take
+ * - propertyEdit: renaming a column, editing its options, moving it
+ * - columnWidths: resizing a column
+ * - groupBy: the "group by" setting of a view
+ * - filterContains: the kinds of column that can use the "contains" filter
+ * - transfer: the import / export entries of the database menu
+ * - blocks: the entries of the block menu (the "/" menu) a page body can save
+ * - structure: creating, deleting and moving pages and databases, and so the entries that do it (new page, child page,
+ *   database, delete, drag). A workspace the person can only work inside (a guest of a shared page) answers false.
+ */
+export type PagesCapabilities = {
+  propertyKinds?: PropertyKind[];
+  propertyEdit?: boolean;
+  columnWidths?: boolean;
+  groupBy?: boolean;
+  filterContains?: string[];
+  transfer?: boolean;
+  blocks?: string[];
+  structure?: boolean;
+};
+
+/** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
+export const restricted: PagesCapabilities = {
+  propertyKinds: ['text'], propertyEdit: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
+  blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
+};
+
+export const CapabilitiesContext = createContext<PagesCapabilities>({});
+export const useCapabilities = () => useContext(CapabilitiesContext);
+export const kindAllowed = (capabilities: PagesCapabilities, kind: PropertyKind) =>
+  !capabilities.propertyKinds || capabilities.propertyKinds.includes(kind);
+export const structureAllowed = (capabilities: PagesCapabilities) => capabilities.structure !== false;
+export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
+  !capabilities.blocks || capabilities.blocks.includes(block);
+
+/**
+ * Asks the host which entries it can save. A host without the operation (NOT_FOUND) has them all;
+ * until the host answers, or when it cannot be asked, only what every host saves is shown.
+ */
+export function usePagesCapabilities(client: DatabaseClient): PagesCapabilities {
+  const query = useDatabaseQuery<PagesCapabilities>(client, 'capabilities', client.readOnly ? null : {});
+  if (client.readOnly) return {};
+  return query.data ?? ((query.error as { code?: unknown } | undefined)?.code === 'NOT_FOUND' ? {} : restricted);
+}

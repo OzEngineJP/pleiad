@@ -255,6 +255,21 @@ export function formatText(doc, id, { at, length, path = [], segment = 0, mark, 
   text.format(at, length, { [mark]: attrs });
 }
 
+/** One block edit of an editBlocks request; the local store and the Plus relay apply the same edits. */
+export function applyBlockEdit(doc, edit) {
+  switch (edit.type) {
+    case 'insert': return insertBlock(doc, edit.block, edit.at);
+    case 'delete': return deleteBlock(doc, edit.blockId);
+    case 'move': return moveBlock(doc, edit.blockId, edit.at);
+    case 'duplicate': return duplicateBlock(doc, edit.blockId, edit.at);
+    case 'attributes': return setBlockAttributes(doc, edit.blockId, edit.attributes);
+    case 'text': return editText(doc, edit.blockId, edit);
+    case 'format': return formatText(doc, edit.blockId, edit);
+    case 'ensureBlockIds': return ensureBlockIds(doc);
+    default: requireValue(false, 'Unknown block edit');
+  }
+}
+
 function anchor(doc, point, association) {
   requireValue(isObject(point) && isIndex(point.offset) && isIndex(point.leaf ?? 0), 'Invalid comment position');
   const text = textLeaf(doc, point.blockId, point.leaf);

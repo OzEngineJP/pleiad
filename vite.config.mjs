@@ -8,7 +8,7 @@ import { copiedToStandalone } from './core/published-web.mjs';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
 const browserModules = new Set([
-  'chrome-control.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
+  'chrome-control.mjs', 'file-actions.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
   'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
   'user-message.mjs', 'visualize-frame.mjs',
   // Plus ホストの通信。ワーカー（new Worker）と実行時の URL（/shell/host-cache.mjs）を持つので束ねず、
