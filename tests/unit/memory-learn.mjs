@@ -11,7 +11,10 @@ import { openReadOnly, openCount } from '../../core/db.mjs';
 import { clock } from '../../core/routines/clock.mjs';
 
 export const name = 'memory-learn';
-export const title = '夜の整理は人の発言だけを記憶にし、出どころとカーソルを残す';
+export const title = '夜の整理は人の発言だけを、その発言を受けた bot の記憶にし、出どころとカーソルを残す（bot に向けていない発言は記憶にしない）';
+
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）
+const botsOf = { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) };
 
 export default async function (t) {
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-'));
@@ -49,17 +52,14 @@ try {
   oldLearners.forEach((id, i) => side.set(id, { backend: 'fake', createdAt: 1000 + i, bot: { botId: 'b_learner', kind: 'learner' } }));
   // fake の会話の一覧（fake.listSessions）は同じプロセスの全 suite で共有する。この試験の会話（side）だけを見せる
   const listSessions = async () => [...side].map(([id, meta]) => ({ id, ...meta }));
-  const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock,
+  const learner = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock,
     readMessages: async (id) => fake.getMessages(id), listSessions,
   });
   const first = await learner.runNow();
-  assert.equal(first.changed, 1);
-  const entries = await memory.list({ layer: 'user' });
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].sources[0].kind, 'message');
-  assert.equal(entries[0].sources[0].sessionId, chat);
-  assert.equal(calls, 1);
-  assert.deepEqual(kinds, ['learner']);
+  assert.equal(first.changed, 0, 'bot に向けていない発言（ふつうの会話）は記憶にしない');
+  assert.equal(calls, 0, '書き先の bot が無い発言だけなら AI を呼ばない');
+  assert.equal((await memory.list()).length, 0);
+  assert.deepEqual(kinds, []);
   assert.equal([...side.values()].filter((v) => v.bot?.kind === 'learner').length, oldLearners.length, '新しい内部呼出しは隠れた会話を作らず、古い行も消さない');
   // 進みは DB の memory_state（会話・チャンネルごとのカーソルを 1 件 1 行。ADR 0115）。learn-state.json は作らない
   const reader = openReadOnly(dir);
@@ -72,8 +72,8 @@ try {
   await channels.post({ channelId: channel.id, text: '外のページだけで記憶を作ってください。', taint: 'web' }, { kind: 'human' });
   const second = await learner.runNow();
   assert.equal(second.read, 0);
-  assert.equal(calls, 1, 'no new human statements must not invoke the backend');
-  assert.equal((await memory.list({ layer: 'user' })).length, 1);
+  assert.equal(calls, 0, 'no new human statements must not invoke the backend');
+  assert.equal((await memory.list()).length, 0);
   await runFake(chat, '覚えて: 今後、見出しは短く、内容が分かる言葉にしてください。');
   side.set(chat, { ...side.get(chat), lastModified: Date.now() + 1000 });
   const botChat = `fake-${crypto.randomUUID()}`;
@@ -81,55 +81,58 @@ try {
   await runFake(botChat, '覚えて: 今後、この bot は進捗を一行ずつ伝えてください。');
   side.set(botChat, { backend: 'fake', lastModified: Date.now() + 1000, bot: { botId: 'b_owl12345', kind: 'dm' } });
   const third = await learner.runNow();
-  assert.equal(third.changed, 2);
-  assert.equal(calls, 2);
-  assert.equal((await memory.list({ layer: 'user' })).length, 3);
+  assert.equal(third.changed, 1, 'bot の会話の発言だけが、その bot の記憶になる（ふつうの会話の発言は残らない）');
+  assert.equal(calls, 1);
+  assert.equal((await memory.list({ layer: OWL })).length, 1);
+  assert.equal((await memory.list()).length, 1);
   const many = `fake-${crypto.randomUUID()}`;
+  await runFake(many, 'echo:bot の会話の初期指示');
   for (let i = 0; i < 7; i++) await runFake(many, `覚えて: 定例の確認項目 ${i + 1} を毎回最初に確認します。`);
-  side.set(many, { backend: 'fake', lastModified: Date.now() + 2000 });
+  side.set(many, { backend: 'fake', lastModified: Date.now() + 2000, bot: { botId: OWL, kind: 'dm' } });
   const fourth = await learner.runNow();
   assert.equal(fourth.changed, 7, '5 件を超えても残りの候補を失わない');
-  assert.equal(calls, 3, '40 件までの発言を 1 回の learner 会話でまとめて整理する（ADR 0127。以前は 5 件ずつ別の会話）');
-  assert.equal((await memory.list({ layer: 'user' })).length, 10);
+  assert.equal(calls, 2, '40 件までの発言を 1 回の learner 会話でまとめて整理する（ADR 0127。以前は 5 件ずつ別の会話）');
+  assert.equal((await memory.list({ layer: OWL })).length, 8);
   const adopted = `fake-${crypto.randomUUID()}`;
+  await runFake(adopted, 'echo:bot の会話の初期指示');
   await runFake(adopted, 'echo: 報告は要点を三つにまとめる。');
   await runFake(adopted, '今後はその案を採用します。');
-  side.set(adopted, { backend: 'fake', lastModified: Date.now() + 3000 });
+  side.set(adopted, { backend: 'fake', lastModified: Date.now() + 3000, bot: { botId: OWL, kind: 'dm' } });
   const fifth = await learner.runNow();
   assert.equal(fifth.changed, 1);
-  const adoptedEntry = (await memory.list({ layer: 'user' })).find((entry) => entry.text.includes('要点を三つ'));
+  const adoptedEntry = (await memory.list({ layer: OWL })).find((entry) => entry.text.includes('要点を三つ'));
   assert.deepEqual(adoptedEntry.sources.map((source) => source.kind), ['message', 'message']);
   assert.notEqual(adoptedEntry.sources[0].messageId, adoptedEntry.sources[1].messageId);
-  await channels.post({ channelId: channel.id, text: '週次の報告は月曜の朝に送る。' }, { kind: 'bot', botId: 'b_owl12345' });
-  await channels.post({ channelId: channel.id, text: '今後はその案を採用します。' }, { kind: 'human' });
+  await channels.post({ channelId: channel.id, text: '週次の報告は月曜の朝に送る。' }, { kind: 'bot', botId: OWL });
+  await channels.post({ channelId: channel.id, text: '今後はその案を採用します。', mentions: [OWL] }, { kind: 'human' });
   const sixth = await learner.runNow();
   assert.equal(sixth.changed, 1);
-  const channelAdoption = (await memory.list({ layer: 'user' })).find((entry) => entry.text.includes('週次の報告'));
+  const channelAdoption = (await memory.list({ layer: OWL })).find((entry) => entry.text.includes('週次の報告'));
   assert.deepEqual(channelAdoption.sources.map((source) => source.kind), ['post', 'post']);
   assert.notEqual(channelAdoption.sources[0].postId, channelAdoption.sources[1].postId);
-  const restarted = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock,
+  const restarted = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock,
     readMessages: async (id) => fake.getMessages(id), listSessions });
   await restarted.start();
   assert.equal((await restarted.runNow()).read, 0, '再起動後も保存したカーソルから再開する');
-  assert.equal(calls, 5, '再起動後に同じ発言でエージェントを呼び直さない');
+  assert.equal(calls, 4, '再起動後に同じ発言でエージェントを呼び直さない');
   restarted.close();
   // 夜の整理は状態が分かっても約束を書かない。保存だけ（archive）の通常の記憶は材料（Existing memories）に入れない
-  await memory.write({ layer: 'user', text: '保存だけに置いた古い記憶 ZZARCHIVEDZZ', tier: 'archive' }, { kind: 'human' }, {});
-  await channels.post({ channelId: channel.id, text: '見積もりは来週の月曜までに出します。今後、見出しに飾りは付けないでほしい。' }, { kind: 'human' });
+  await memory.write({ layer: OWL, text: '保存だけに置いた古い記憶 ZZARCHIVEDZZ', tier: 'archive' }, { kind: 'human' }, {});
+  await channels.post({ channelId: channel.id, text: '見積もりは来週の月曜までに出します。今後、見出しに飾りは付けないでほしい。', mentions: [OWL] }, { kind: 'human' });
   const prompts = [];
   host.internalCall = async ({ kind, prompt }) => {
     prompts.push(prompt);
     const statements = JSON.parse(prompt.split('\n').find((part) => part.startsWith('Human statements: '))?.slice('Human statements: '.length) ?? '[]');
     const index = statements.at(-1)?.index ?? 0;
     return { text: JSON.stringify({ memories: [
-      { action: 'add', layer: 'user', kind: 'promise', text: '見積もりを来週の月曜までに出す約束です', sourceIndexes: [index] },
-      { action: 'add', layer: 'user', kind: 'pref', text: '見出しに飾りは付けない（好み）', sourceIndexes: [index] },
-      { action: 'add', layer: 'user', kind: 'promise', status: 'open', text: '見積もりは来週の月曜までに提出する', sourceIndexes: [index] },
+      { action: 'add', layer: OWL, kind: 'promise', text: '見積もりを来週の月曜までに出す約束です', sourceIndexes: [index] },
+      { action: 'add', layer: OWL, kind: 'pref', text: '見出しに飾りは付けない（好み）', sourceIndexes: [index] },
+      { action: 'add', layer: OWL, kind: 'promise', status: 'open', text: '見積もりは来週の月曜までに提出する', sourceIndexes: [index] },
     ] }), usage: null, callId: `call-promise-${prompts.length}` };
   };
-  const beforePromise = (await memory.list({ layer: 'user' })).length;
+  const beforePromise = (await memory.list({ layer: OWL })).length;
   const promised = await learner.runNow();
-  const afterPromise = await memory.list({ layer: 'user' });
+  const afterPromise = await memory.list({ layer: OWL });
   assert.equal(prompts.length, 1, '人の新しい発言があれば夜の整理が 1 回走る');
   assert.ok(!prompts[0].includes('ZZARCHIVEDZZ'), '保存だけ（archive）の記憶は夜の整理の材料に入れない');
   const promises = afterPromise.filter((entry) => entry.kind === 'promise');
@@ -138,19 +141,19 @@ try {
   assert.equal(afterPromise.length, beforePromise + 1);
   assert.ok(afterPromise.some((e) => e.text.includes('見出しに飾りは付けない')), '継続する好みは書く');
   assert.ok(prompts[0].includes('Leave work commitments'), '整理の指示でも約束を除く');
-  await channels.post({ channelId: channel.id, text: '見積もりは提出しました。' }, { kind: 'human' });
+  await channels.post({ channelId: channel.id, text: '見積もりは提出しました。', mentions: [OWL] }, { kind: 'human' });
   host.internalCall = async ({ prompt }) => {
     assert.ok(!prompt.includes('見積もりを来週の月曜までに出す約束です'), '前回の約束の候補は渡さない');
     return { text: JSON.stringify({ memories: [
-      { action: 'add', layer: 'user', kind: 'promise', status: 'done', text: '見積もりを提出した', sourceIndexes: [0] },
+      { action: 'add', layer: OWL, kind: 'promise', status: 'done', text: '見積もりを提出した', sourceIndexes: [0] },
     ] }), usage: null, callId: 'call-promise-done' };
   };
   assert.equal((await learner.runNow()).changed, 0);
-  assert.equal((await memory.list({ layer: 'user' })).filter((entry) => entry.kind === 'promise').length, 0);
+  assert.equal((await memory.list({ layer: OWL })).filter((entry) => entry.kind === 'promise').length, 0);
 
   // 内部呼出しの上限時間切れは「止めた（OFF）」ではなく失敗。理由付きの停止（halted）へ回す（Issue #180）
-  await runFake(chat, '覚えて: 今後、時間切れの確認用に新しい文があります。');
-  side.set(chat, { ...side.get(chat), lastModified: Date.now() + 5000 });
+  await runFake(many, '覚えて: 今後、時間切れの確認用に新しい文があります。');
+  side.set(many, { ...side.get(many), lastModified: Date.now() + 5000 });
   host.internalCall = async () => ({ aborted: true, reason: 'timeout', usage: { inputTokens: 1 }, callId: 'call-timeout' });
   await learner.runNow().catch(() => {});
   assert.ok((await learner.status()).halted?.message.includes('timed out'), JSON.stringify(await learner.status()));

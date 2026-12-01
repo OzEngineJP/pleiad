@@ -43,7 +43,7 @@ export const nightlyMemoryBudget = (otherTokens) => Math.max(0, Math.min(NIGHTLY
 
 /**
  * 夜の整理で AI へ渡す既存の記憶を選ぶ。
- *   entries … 全層の記憶（保存だけ・約束は入れない）。workspaces … 今回読む会話の正規の作業場所の配列。layers … 見る層（user と、読む会話の bot の id）
+ *   entries … 全層の記憶（保存だけ・約束は入れない）。workspaces … 今回読む会話の正規の作業場所の配列。layers … 見る層（読む会話の bot の id）
  *   budget … 記憶の合計の上限（トークン。既定は 12,000）。alwaysBudget … 「いつも」へ使う分（既定は 400 トークン）
  * 返りは { entries（渡す記憶。「いつも」が先）, tokens（見積もり）, omitted（候補にあって渡さなかった数）, total（保存だけ・約束を除いた全部の数） }
  */

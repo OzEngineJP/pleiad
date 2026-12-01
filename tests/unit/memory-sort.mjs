@@ -91,7 +91,7 @@ export default async function (t) {
       stack.push(close);
       return { dir, channels, memory, host, calls, learner, learnerOf, prefs };
     }
-    const add = (memory, text, extra = {}) => memory.store.add({ layer: 'user', text, by: HUMAN, ...extra }).then((r) => r.entry);
+    const add = (memory, text, extra = {}) => memory.store.add({ layer: 'b_owl12345', text, by: HUMAN, ...extra }).then((r) => r.entry);
     const logsOf = (memory, migration) => memory.store.recordsSince(0).filter((r) => r.migration === migration);
     const byId = async (memory, id) => (await memory.list({})).find((e) => e.id === id);
     const sortRunIds = (memory) => [...new Set(memory.store.recordsSince(0).filter((r) => /^sort:/.test(r.migration ?? '')).map((r) => r.migration))];
@@ -274,7 +274,7 @@ export default async function (t) {
     const row = table.get('memory.sort', 'run');
     table.save([['memory.sort', 'run', { ...row, status: 'running', processed: 50 }]]);
     handle.release();
-    await e.memory.store.add({ layer: 'user', text: '落ちた後に増えた段なしの行', by: HUMAN }).then(() => {});
+    await e.memory.store.add({ layer: 'b_owl12345', text: '落ちた後に増えた段なしの行', by: HUMAN }).then(() => {});
     e.learner.close();
     const e2 = e.learnerOf();
     stack.push(async () => e2.close());

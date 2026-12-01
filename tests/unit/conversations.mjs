@@ -35,6 +35,7 @@ export default async function(t) {
     [fileURLToPath(new URL('../lib/conversations-compaction-worker.mjs', import.meta.url))], { timeout: 30000 });
   t.ok('圧縮の ID 変換・未送信・旧来会話・Claude の経路', child.stdout.includes('compaction contracts passed'));
   t.ok('旧プロンプトの bot 会話は履歴を保持して文脈を切り替え、以後の引継ぎにも旧メモを混ぜない', child.stdout.includes('bot context contracts passed'), child.stdout + child.stderr);
+  t.ok('ADR 0287・0385: 記録から組み立て直す機能は、記憶の受け渡しに頼らずふつうの会話で動く（ON なら記録から組み立てた引き継ぎ・OFF なら JSON の写し）', child.stdout.includes('rebuild contracts passed'), child.stdout + child.stderr);
   t.ok('ADR 0127: 隠れた会話の片付けは、ネイティブの会話を消せるときだけ記録ごと消す（一覧に戻ってこない）', child.stdout.includes('hidden delete contracts passed'), child.stdout + child.stderr);
   t.ok('プロンプトを渡す前に終わったターンの session id は採用を戻し、transcript の無い id の空の会話は新しく始める（本文のある会話は外さない）', child.stdout.includes('abandoned session contracts passed'), child.stdout + child.stderr);
   t.ok('transcript の無い nativeId の会話は、題・状態の変更と削除を Pleiad の記録だけで通す（別の失敗は隠さない）', child.stdout.includes('missing transcript contracts passed'), child.stdout + child.stderr);
@@ -225,6 +226,53 @@ export async function botContextContracts() {
   (await conversation(user)).nativeId = 'user-native';
   await wrapped.runTurn({ ...args, sessionId: user });
   assert.equal(turns.at(-1).sessionId, 'user-native', 'User conversations keep their execution context');
+}
+
+// 「会話の区切りで、記録から組み立て直す」（ADR 0287）は、記憶の受け渡しに頼らない（全 bot 共通の記憶を廃したあとも bot でないふつうの会話で動く。ADR 0385）。
+// 区切りの印（rebuild）が立ち、設定が ON なら、次の送信の引き継ぎは記録から組み立てた文になり、新しい会話を採用した区切りで印を使い切る。OFF なら今の JSON の写しのまま
+export async function rebuildContracts() {
+  const store = await import('../../core/store.mjs');
+  const { agentT } = await import('../../core/i18n.mjs');
+  const turns = [], reports = [];
+  let seq = 0;
+  const native = { id: 'fake',
+    async getMessages() { return [{ role: 'user', uuid: 'rebuild-input', text: 'ok' }]; },
+    async getSession() { return { title: 'Rebuild' }; },
+    async runTurn(args) {
+      turns.push(args);
+      args.emit({ type: 'session', sessionId: `rebuild-native-${++seq}` });
+      return 'ok';
+    },
+  };
+  const wrapped = wrapBackend(native);
+  const args = { prompt: 'next-request', locale: 'en', emit() {}, askPermission: async () => ({ behavior: 'deny' }), onContextRebuild: (info) => reports.push(info) };
+  const marked = async () => {
+    const id = await createConversation(native, { title: 'Rebuild' });
+    const record = await conversation(id);
+    record.messages = [{ role: 'user', uuid: 'r-1', text: 'rebuild-first-request' }, { role: 'assistant', uuid: 'r-2', text: 'rebuild-first-answer' }];
+    record.base = record.messages.length;
+    record.rebuild = { kind: 'switch', beforeTokens: 1000 };
+    return { id, record };
+  };
+
+  await store.setPref('contextRebuild', true);
+  const on = await marked();
+  assert.equal((await store.get(on.id))?.bot, undefined, 'The conversation is an ordinary one (no bot)');
+  await wrapped.runTurn({ ...args, sessionId: on.id });
+  assert.equal(turns[0].sessionId, null);
+  assert.ok(turns[0].prompt.includes('rebuild-first-request') && turns[0].prompt.includes('next-request'));
+  assert.ok(turns[0].prompt.includes(agentT('en', 'handoff.rebuild.userTitle', { count: 1 })), 'The handoff is rebuilt from the records');
+  assert.equal(turns[0].prompt.includes('"messages"'), false, 'It is not the JSON copy of the history');
+  assert.deepEqual(reports.map((r) => [r.kind, r.phase]), [['switch', 'start'], ['switch', 'complete']]);
+  assert.equal(on.record.rebuild, undefined, 'The mark is used up when the new conversation is adopted');
+
+  await store.setPref('contextRebuild', false);
+  reports.length = 0;
+  const off = await marked();
+  await wrapped.runTurn({ ...args, sessionId: off.id });
+  assert.ok(turns[1].prompt.includes('"messages"') && turns[1].prompt.includes('rebuild-first-request'), 'Off: the JSON copy as before');
+  assert.equal(turns[1].prompt.includes(agentT('en', 'handoff.rebuild.userTitle', { count: 1 })), false);
+  assert.deepEqual(reports, []);
 }
 
 // 隠れた会話（夜の整理・心拍）の片付け（ADR 0127）。ネイティブの会話を消せるときだけ host の記録ごと消す。

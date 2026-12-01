@@ -170,28 +170,20 @@ async page => {
   await waitBot('Owl2', b => b.mode === 'auto', '承認モードを戻す');
   check(await page.locator('#botView .bp-fold.allf').count() === 0 && await page.locator('#botAddFolder').isEnabled(), '戻すとフォルダーを限れる');
 
-  // ---- 記憶: あなたについて（共通）と、この bot だけ。直す・忘れる・元に戻す・出どころ
+  // ---- 記憶（bot ごとの層だけ。ADR 0385）。直す・忘れる・元に戻す・出どころ
   const dm = (await call('bots.list')).bots.find(b => b.name === 'Owl2').dmChannelId;
   const post = await call('channels.post', { channelId: dm, text: 'ベンチマークは 3 回の中央値で比べて' });
   const botId = (await botOf('Owl2')).id;
   await call('memory.write', { layer: botId, text: 'ベンチマークは 3 回の中央値で比べる', sources: [{ kind: 'post', channelId: dm, postId: post.id, quote: '3 回の中央値で比べて' }] });
-  await call('memory.write', { layer: 'user', text: 'です・ます調で短く', kind: 'pref' });
   const panel = page.locator('#botView .bp-memory');
-  const scope = panel.locator('select.mem-control');
+  check(await panel.locator('select.mem-control').count() === 0, '記憶の欄に層を切り替える選択は無い（bot の記憶だけを見せる）');
   const note = panel.locator('[data-folder="note"]');
   const pref = panel.locator('[data-folder="pref"]');
   const own = panel.locator('.mem').filter({ hasText: 'ベンチマーク' });
-  const shared = panel.locator('.mem').filter({ hasText: 'です・ます調で短く' });
   const openNote = async () => { if (await note.getAttribute('aria-expanded') !== 'true') await note.click(); };
   await openNote();
   await own.waitFor();
   check((await own.locator('.mem-origin').innerText()).includes('ベンチマーク'), '記憶の行に元のスレッド名が出る');
-  await scope.selectOption('user');
-  if (await pref.getAttribute('aria-expanded') !== 'true') await pref.click();
-  await shared.waitFor();
-  check(await shared.locator('.mem-origin').innerText() === 'あなたが書いた', '全 bot 共通に切り替えると出どころの無い記憶を読める');
-  await scope.selectOption('own');
-  await openNote();
   await own.locator('.mem-record').click();
   await shot('04-memory');
   await page.evaluate(() => { window.__shown = null; document.addEventListener('channels:show', e => { window.__shown = e.detail; }); });
@@ -219,13 +211,8 @@ async page => {
   await own.waitFor();
   const back = await call('memory.list', { layer: botId });
   check(back.length === 1 && back[0].sources.length === 1, '元に戻すと出どころごと戻る');
-  await scope.selectOption('user');
+  await call('memory.write', { layer: botId, text: '金曜に本番へ出さない', kind: 'pref' });
   if (await pref.getAttribute('aria-expanded') !== 'true') await pref.click();
-  await shared.locator('.mem-record').click();
-  await shared.locator('[data-act="forget"]').click();
-  await shared.waitFor({ state: 'detached' });
-  check((await call('memory.list', { layer: 'user' })).length === 0, '共通の記憶も忘れられる');
-  await call('memory.write', { layer: 'user', text: '金曜に本番へ出さない', kind: 'pref' });
   await panel.getByText('金曜に本番へ出さない', { exact: true }).waitFor();
   check(true, '別の経路で書いた記憶が一覧に現れる');
 

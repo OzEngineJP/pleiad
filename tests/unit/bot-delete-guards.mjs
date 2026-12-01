@@ -110,22 +110,22 @@ export default async function(t) {
     let rejected = false; try { await runner.run(routine); } catch (e) { rejected = e.code === 'BOT_NOT_FOUND'; }
     t.ok('削除後のルーティン発火で新しい会話を取り残さない', rejected && created === 1);
 
-    // 生きた記憶・忘れた記憶の両方を取り消し履歴から除き、他 bot と共通層を保持。
+    // 生きた記憶・忘れた記憶の両方を取り消し履歴から除き、他 bot の記憶を保持。
     let memories = createMemoryStore({ dir: path.join(dir, 'memory') });
     await memories.init();
     const add = (layer, text) => memories.add({ layer, text, by: human });
     await add('b_deleted', 'private live');
     const forgotten = await add('b_deleted', 'private forgotten');
     await memories.forget({ id: forgotten.entry.id, by: human });
-    await add('user', 'common'); await add('b_other', 'other');
+    await add('b_other', 'other');
     await memories.purgeLayer('b_deleted'); memories.close();
     memories = createMemoryStore({ dir: path.join(dir, 'memory') });
     closers.push(() => memories.close()); await memories.init();
-    t.ok('再起動しても専用記憶・復元用履歴は消え、共通と他 bot は残る', memories.entries('b_deleted').length === 0 && !memories.forgottenEntry(forgotten.entry.id)
-      && memories.entries('user')[0]?.text === 'common' && memories.entries('b_other')[0]?.text === 'other'
+    t.ok('再起動しても専用記憶・復元用履歴は消え、他 bot の記憶は残る', memories.entries('b_deleted').length === 0 && !memories.forgottenEntry(forgotten.entry.id)
+      && memories.entries('b_other')[0]?.text === 'other'
       && !JSON.stringify(memories.recordsSince(0)).includes('private'));
-    await add('user', 'after migration');
-    t.ok('移行後も共通記憶を追記できる', memories.entries('user').length === 2);
+    await add('b_other', 'after migration');
+    t.ok('移行後も他の bot の記憶を追記できる', memories.entries('b_other').length === 2);
 
     // 呼び元の保護は、別の生存会話への操作にも掛け、承認後にも取り直す。
     const origin = await make('Origin');

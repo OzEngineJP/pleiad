@@ -57,19 +57,19 @@ export default async function (t) {
     // ---- store: markdown の読み書き
     const FUTURE = '- 古い形の行 <!-- {"id":"m_0old000000001","at":1,"up":1,"by":{"kind":"human"},"src":[]} -->';
     const MD = [
-      '<!-- pleiad-memory v1 layer=user -->', '# あなたについて', '',
+      `<!-- pleiad-memory v1 layer=${BOT} -->`, '# あなたについて', '',
       FUTURE,
       '- 段つきの行 <!-- {"id":"m_0tier0000001","at":2,"up":2,"by":{"kind":"human"},"src":[],"tier":"workspace","ws":"D:/dev/app","future":{"x":1}} -->',
       '- 正しくない段・場所の行 <!-- {"id":"m_0tier0000002","at":3,"up":3,"by":{"kind":"human"},"src":[],"tier":"everything","ws":"D:\\\\dev\\\\app\\\\"} -->',
       '',
     ].join('\n');
-    const parsed = parseLayer(MD, 'user');
+    const parsed = parseLayer(MD, BOT);
     t.ok('tier / ws の無い古い行は未振り分けのまま読める', !('tier' in parsed[0]) && !('workspace' in parsed[0]));
     t.ok('tier / ws を tier / workspace として読む（extraMeta には入れない）', parsed[1].tier === 'workspace' && parsed[1].workspace === 'D:/dev/app' && parsed[1].extraMeta.future.x === 1 && !('tier' in parsed[1].extraMeta) && !('ws' in parsed[1].extraMeta));
     t.ok('正しくない段・\\ や末尾 / の作業場所は無いものとして読む', !('tier' in parsed[2]) && !('workspace' in parsed[2]));
-    const rendered = renderLayer('user', parsed, 'あなたについて');
+    const rendered = renderLayer(BOT, parsed, 'あなたについて');
     t.ok('書き直しても tier / ws と知らないキーが残る', rendered.includes('"tier":"workspace"') && rendered.includes('"ws":"D:/dev/app"') && rendered.includes('"future":{"x":1}'));
-    const again = parseLayer(rendered, 'user');
+    const again = parseLayer(rendered, BOT);
     t.ok('書き直した形を読み戻すと同じ', again[1].tier === 'workspace' && again[1].workspace === 'D:/dev/app' && !('tier' in again[0]));
 
     // ---- store: add / edit
@@ -77,16 +77,16 @@ export default async function (t) {
     let clock = 1_000;
     const store = createMemoryStore({ dir, now: () => ++clock, titleOf: () => 'あなたについて' });
     await store.init();
-    const added = await store.add({ layer: 'user', text: '段つきで足す行', by: HUMAN, tier: 'workspace', workspace: 'D:/dev/app' });
-    t.ok('add は tier / workspace を入れて、markdown にも残す', added.entry.tier === 'workspace' && added.entry.workspace === 'D:/dev/app' && (await fs.readFile(path.join(dir, 'user.md'), 'utf8')).includes('"ws":"D:/dev/app"'));
-    const plainAdd = await store.add({ layer: 'user', text: '段なしで足す行', by: HUMAN });
+    const added = await store.add({ layer: BOT, text: '段つきで足す行', by: HUMAN, tier: 'workspace', workspace: 'D:/dev/app' });
+    t.ok('add は tier / workspace を入れて、markdown にも残す', added.entry.tier === 'workspace' && added.entry.workspace === 'D:/dev/app' && (await fs.readFile(path.join(dir, 'bots', `${BOT}.md`), 'utf8')).includes('"ws":"D:/dev/app"'));
+    const plainAdd = await store.add({ layer: BOT, text: '段なしで足す行', by: HUMAN });
     t.ok('tier を渡さない add は段なし（未振り分け）のまま', !('tier' in plainAdd.entry) && !('workspace' in plainAdd.entry));
     const before = store.get(added.entry.id);
     const placed = await store.edit({ id: added.entry.id, tier: 'archive', by: BOT_AUTHOR });
     t.ok('tier だけの edit は updatedAt を進めず、by も替えない', placed.entry.tier === 'archive' && placed.entry.updatedAt === before.updatedAt && placed.entry.by.kind === 'human' && !placed.entry.origBy);
     t.ok('tier だけの edit も log.jsonl に edit として残る', store.recordsSince(0).at(-1).op === 'edit' && store.recordsSince(0).at(-1).id === added.entry.id);
     const cleared = await store.edit({ id: added.entry.id, workspace: null, by: HUMAN });
-    t.ok('workspace は null で外れる（updatedAt は進まない）', !('workspace' in cleared.entry) && cleared.entry.tier === 'archive' && cleared.entry.updatedAt === before.updatedAt && !(await fs.readFile(path.join(dir, 'user.md'), 'utf8')).includes('"ws"'));
+    t.ok('workspace は null で外れる（updatedAt は進まない）', !('workspace' in cleared.entry) && cleared.entry.tier === 'archive' && cleared.entry.updatedAt === before.updatedAt && !(await fs.readFile(path.join(dir, 'bots', `${BOT}.md`), 'utf8')).includes('"ws"'));
     const both = await store.edit({ id: added.entry.id, tier: null, by: HUMAN });
     t.ok('tier は null で外れて未振り分けに戻る', !('tier' in both.entry));
     const withText = await store.edit({ id: added.entry.id, tier: 'always', text: '本文も変える', by: HUMAN });
@@ -94,7 +94,7 @@ export default async function (t) {
     const why = await store.edit({ id: added.entry.id, why: '理由だけ', by: HUMAN });
     t.ok('理由だけの edit は従来どおり updatedAt を進め、tier を保つ', why.entry.updatedAt > withText.entry.updatedAt && why.entry.tier === 'always');
     t.ok('正しくない tier・workspace を渡しても段・場所は入らない（無いものとして扱う）', await (async () => {
-      const e = await store.add({ layer: 'user', text: '正しくない段の行', by: HUMAN, tier: 'nope', workspace: 'D:\\dev' });
+      const e = await store.add({ layer: BOT, text: '正しくない段の行', by: HUMAN, tier: 'nope', workspace: 'D:\\dev' });
       return !('tier' in e.entry) && !('workspace' in e.entry);
     })());
     const reopened = createMemoryStore({ dir, now: () => ++clock, titleOf: () => 'あなたについて' });
@@ -108,9 +108,9 @@ export default async function (t) {
     const svc = createMemoryService({ dataDir: path.join(root, 'svc'), channels, now: (() => { let c = 5_000; return () => ++c; })() });
     await svc.start();
     const botCtx = (cwd, n) => ({ sessions, botOfSession, sessionId: `sbot-${n}`, sessionCwd: cwd });
-    const h = await svc.write({ layer: 'user', text: '人が書く行は standard' }, HUMAN, {});
+    const h = await svc.write({ layer: BOT, text: '人が書く行は standard' }, HUMAN, {});
     t.ok('人の新規は always（場所なし）', h.tier === 'standard' && !('workspace' in h));
-    const hCwd = await svc.write({ layer: 'user', text: '人が書く行は cwd があっても always' }, HUMAN, { sessionCwd: sub });
+    const hCwd = await svc.write({ layer: BOT, text: '人が書く行は cwd があっても always' }, HUMAN, { sessionCwd: sub });
     t.ok('人の新規は standard', hCwd.tier === 'standard' && !('workspace' in hCwd));
     const b1 = await svc.write({ layer: BOT, text: 'bot が書く行はリポジトリなら workspace', sources: grounds }, BOT_AUTHOR, botCtx(sub, 1));
     t.ok('bot の新規は、会話の cwd に git の本体があれば standard + その場所', b1.tier === 'standard' && b1.workspace === mainSlash, JSON.stringify(b1));
@@ -119,23 +119,23 @@ export default async function (t) {
     const b3 = await svc.write({ layer: BOT, text: 'git の外の会話で書く行は always', sources: grounds }, BOT_AUTHOR, botCtx(plain, 3));
     const b4 = await svc.write({ layer: BOT, text: 'cwd の無い会話で書く行も always', sources: grounds }, BOT_AUTHOR, botCtx(null, 4));
     t.ok('git の外・cwd なしの bot の新規は standard（場所なし）', b3.tier === 'standard' && !('workspace' in b3) && b4.tier === 'standard' && !('workspace' in b4));
-    const ag = await svc.write({ layer: 'user', text: '別の会話の AI も cwd で決まる', sources: grounds }, { kind: 'agent', sessionId: 'sx' }, { sessions, botOfSession, sessionId: 'sx', sessionCwd: sub });
+    const ag = await svc.write({ layer: BOT, text: '別の会話の AI も cwd で決まる', sources: grounds }, { kind: 'agent', sessionId: 'sx' }, { sessions, botOfSession, sessionId: 'sx', sessionCwd: sub });
     t.ok('bot でない AI の新規も同じ規則', ag.tier === 'standard' && ag.workspace === mainSlash);
     const botAlways = await svc.write({ layer: BOT, text: 'bot が明示した全会話の記憶', sources: grounds, tier: 'always' }, BOT_AUTHOR, botCtx(sub, 5));
     const botWorkspace = await svc.write({ layer: BOT, text: 'bot が明示した作業場所の記憶', sources: grounds, tier: 'workspace' }, BOT_AUTHOR, botCtx(sub, 6));
     t.ok('根拠のある bot の新規記憶は always・workspace を明示できる', botAlways.tier === 'always' && !botAlways.workspace
       && botWorkspace.tier === 'workspace' && botWorkspace.workspace === mainSlash);
     t.ok('人も bot も明示した作業場所が不明ならエラー', await code(() => svc.write({ layer: BOT, text: '場所が決まらない行', sources: grounds, tier: 'workspace' }, BOT_AUTHOR, botCtx(plain, 5))) === 'MEMORY_REJECTED:workspaceUnknown'
-      && await code(() => svc.write({ layer: 'user', text: '人が場所なしで workspace を選ぶ' , tier: 'workspace' }, HUMAN, {})) === 'MEMORY_REJECTED:workspaceUnknown');
+      && await code(() => svc.write({ layer: BOT, text: '人が場所なしで workspace を選ぶ' , tier: 'workspace' }, HUMAN, {})) === 'MEMORY_REJECTED:workspaceUnknown');
     t.ok('断られた書き込みは何も書かない', !svc.store.entries().some((e) => e.text === '人が場所なしで workspace を選ぶ'));
-    const explicit = await svc.write({ layer: 'user', text: '場所を渡した行です', tier: 'workspace', workspace: 'D:\\dev\\other\\' }, HUMAN, {});
+    const explicit = await svc.write({ layer: BOT, text: '場所を渡した行です', tier: 'workspace', workspace: 'D:\\dev\\other\\' }, HUMAN, {});
     t.ok('明示の workspace は \\ を / へ・末尾の / を落として入る', explicit.tier === 'workspace' && explicit.workspace === 'D:/dev/other');
-    const onlyWs = await svc.write({ layer: 'user', text: '場所だけ渡した行です', workspace: '/home/u/app' }, HUMAN, {});
+    const onlyWs = await svc.write({ layer: BOT, text: '場所だけ渡した行です', workspace: '/home/u/app' }, HUMAN, {});
     t.ok('workspace だけ渡すと tier は workspace', onlyWs.tier === 'workspace' && onlyWs.workspace === '/home/u/app');
-    const arch = await svc.write({ layer: 'user', text: '保存だけの行です', tier: 'archive', workspace: '/ignored' }, HUMAN, {});
+    const arch = await svc.write({ layer: BOT, text: '保存だけの行です', tier: 'archive', workspace: '/ignored' }, HUMAN, {});
     t.ok('tier=archive・always には作業場所を入れない', arch.tier === 'archive' && !('workspace' in arch));
-    t.ok('正しくない tier・workspace は MEMORY_REJECTED（tier / workspace）', await code(() => svc.write({ layer: 'user', text: '段が変な行です', tier: 'nope' }, HUMAN, {})) === 'MEMORY_REJECTED:tier'
-      && await code(() => svc.write({ layer: 'user', text: '場所が長すぎる行です', workspace: `/${'a'.repeat(WORKSPACE_MAX)}` }, HUMAN, {})) === 'MEMORY_REJECTED:workspace');
+    t.ok('正しくない tier・workspace は MEMORY_REJECTED（tier / workspace）', await code(() => svc.write({ layer: BOT, text: '段が変な行です', tier: 'nope' }, HUMAN, {})) === 'MEMORY_REJECTED:tier'
+      && await code(() => svc.write({ layer: BOT, text: '場所が長すぎる行です', workspace: `/${'a'.repeat(WORKSPACE_MAX)}` }, HUMAN, {})) === 'MEMORY_REJECTED:workspace');
 
     // ---- service: edit / list / get / search
     const clock0 = svc.store.get(h.id).updatedAt;
@@ -153,16 +153,16 @@ export default async function (t) {
       return !('workspace' in e) && e.tier === 'always';
     })());
     t.ok('edit: 正しくない tier は MEMORY_REJECTED', await code(() => svc.edit({ id: h.id, tier: 'nope' }, HUMAN, {})) === 'MEMORY_REJECTED:tier');
-    const listed = (await svc.list({ layer: 'user' })).find((e) => e.id === explicit.id);
+    const listed = (await svc.list({ layer: BOT })).find((e) => e.id === explicit.id);
     t.ok('list の行に tier / workspace（と強さ）が付く', listed.tier === 'workspace' && listed.workspace === 'D:/dev/other' && typeof listed.strength === 'number');
     t.ok('get に tier / workspace が付く', (await svc.get({ id: explicit.id })).workspace === 'D:/dev/other');
-    const found = (await svc.search({ query: '場所を渡した行', layer: 'user' })).find((e) => e.id === explicit.id);
+    const found = (await svc.search({ query: '場所を渡した行', layer: BOT })).find((e) => e.id === explicit.id);
     t.ok('search の行にも tier / workspace が付く（段を直した後の search にも最新が出る）', found?.tier === 'workspace' && found.workspace === 'D:/dev/other');
     await svc.edit({ id: explicit.id, tier: 'archive' }, HUMAN, {});
-    t.ok('保存だけ（archive）に直すと search には出ない（list・get には出る）', !(await svc.search({ query: '場所を渡した行', layer: 'user' })).some((e) => e.id === explicit.id)
-      && (await svc.list({ layer: 'user' })).find((e) => e.id === explicit.id)?.tier === 'archive' && (await svc.get({ id: explicit.id })).tier === 'archive');
+    t.ok('保存だけ（archive）に直すと search には出ない（list・get には出る）', !(await svc.search({ query: '場所を渡した行', layer: BOT })).some((e) => e.id === explicit.id)
+      && (await svc.list({ layer: BOT })).find((e) => e.id === explicit.id)?.tier === 'archive' && (await svc.get({ id: explicit.id })).tier === 'archive');
     await svc.edit({ id: explicit.id, tier: 'workspace' }, HUMAN, {});
-    t.ok('段を戻すとまた search に出て、最新の段が付く', (await svc.search({ query: '場所を渡した行', layer: 'user' })).find((e) => e.id === explicit.id)?.tier === 'workspace');
+    t.ok('段を戻すとまた search に出て、最新の段が付く', (await svc.search({ query: '場所を渡した行', layer: BOT })).find((e) => e.id === explicit.id)?.tier === 'workspace');
     svc.stop();
 
     // ---- 起動時に 11/28 の移行だけを戻す
@@ -225,8 +225,8 @@ export default async function (t) {
     // ---- ops: memory.edit の承認・memory.write の既定・memory.list の出力
     const svc2 = createMemoryService({ dataDir: path.join(root, 'ops'), channels });
     await svc2.start();
-    const humanLine = (await svc2.write({ layer: 'user', text: '人が書いた行です' }, HUMAN, {})).id;
-    const botLine = (await svc2.write({ layer: 'user', text: 'bot が書いた行です', sources: grounds }, BOT_AUTHOR, botCtx(null, 8))).id;
+    const humanLine = (await svc2.write({ layer: BOT, text: '人が書いた行です' }, HUMAN, {})).id;
+    const botLine = (await svc2.write({ layer: BOT, text: 'bot が書いた行です', sources: grounds }, BOT_AUTHOR, botCtx(null, 8))).id;
     const asked = [];
     const deps = { locale: 'ja', memory: svc2, sessions, botOfSession, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }), audit: () => {},
       sessionCwd: async (id) => (id === 'sbot' ? sub : null),
@@ -250,16 +250,16 @@ export default async function (t) {
 
     const written = await registry.invoke(agentP('sbot'), 'memory.write', { layer: 'self', text: 'ops 経由で bot が書く行です', sources: grounds }, deps);
     t.ok('memory.write: bot の会話の cwd（ctx.sessionCwd）から standard + 本体の場所が既定になる', written.ok === true && written.result.tier === 'standard' && written.result.workspace === mainSlash, JSON.stringify(written));
-    const humanWrite = await registry.invoke(UI, 'memory.write', { layer: 'user', text: '画面から人が書く行です' }, deps);
+    const humanWrite = await registry.invoke(UI, 'memory.write', { layer: BOT, text: '画面から人が書く行です' }, deps);
     t.ok('memory.write: 人（画面）の既定は standard', humanWrite.ok === true && humanWrite.result.tier === 'standard');
     const placedOps = await registry.invoke(agentP('sbot'), 'memory.write', {
       layer: 'self', text: '段と場所を明示した ops の行です', sources: grounds, tier: 'workspace', workspace: mainSlash,
     }, deps);
     t.ok('memory.write: AI が明示した段と作業場所を保存できる',
       placedOps.ok && placedOps.result.tier === 'workspace' && placedOps.result.workspace === mainSlash);
-    const listedOps = await registry.invoke(UI, 'memory.list', { layer: 'user' }, deps);
+    const listedOps = await registry.invoke(UI, 'memory.list', { layer: BOT }, deps);
     t.ok('memory.list の行に tier / workspace が出る（出力の形に入っている）', listedOps.ok === true && listedOps.result.some((e) => e.tier === 'always') && listedOps.result.every((e) => e.tier === undefined || ['standard', 'always', 'workspace', 'archive'].includes(e.tier)));
-    const searchedOps = await registry.invoke(UI, 'memory.search', { query: '画面から人が書く', layer: 'user' }, deps);
+    const searchedOps = await registry.invoke(UI, 'memory.search', { query: '画面から人が書く', layer: BOT }, deps);
     t.ok('memory.search の行にも tier が出る', searchedOps.ok === true && searchedOps.result[0]?.tier === 'standard');
     svc2.stop();
 
@@ -276,11 +276,11 @@ export default async function (t) {
     const svc3 = createMemoryService({ dataDir: path.join(root, 'deliver'), channels, now: tick() });
     await svc3.start();
     const ask3 = (session, text = '', cwd = null) => svc3.turnContext({ bot: ownerBot, session, incomingText: text, cwd, now: 100_000, locale: 'ja' });
-    const wA = await svc3.write({ layer: 'user', text: 'ALWAYSRULE alpha-service の返事は丁寧語で書く', tier: 'always' }, HUMAN, {});
-    const wW = await svc3.write({ layer: 'user', text: 'MAINRULE beta-service は main ブランチへ直接 push しない', tier: 'workspace', workspace: mainSlash }, HUMAN, {});
-    const wO = await svc3.write({ layer: 'user', text: 'OTHERRULE gamma-service のテストは e2e を先に回す', tier: 'workspace', workspace: otherSlash }, HUMAN, {});
-    const wX = await svc3.write({ layer: 'user', text: 'ARCHIVERULE delta-service の古い手順は使わない', tier: 'archive' }, HUMAN, {});
-    const wU = (await svc3.store.add({ layer: 'user', text: 'LEGACYRULE epsilon-service の命名は snake_case にする', by: HUMAN })).entry;
+    const wA = await svc3.write({ layer: BOT, text: 'ALWAYSRULE alpha-service の返事は丁寧語で書く', tier: 'always' }, HUMAN, {});
+    const wW = await svc3.write({ layer: BOT, text: 'MAINRULE beta-service は main ブランチへ直接 push しない', tier: 'workspace', workspace: mainSlash }, HUMAN, {});
+    const wO = await svc3.write({ layer: BOT, text: 'OTHERRULE gamma-service のテストは e2e を先に回す', tier: 'workspace', workspace: otherSlash }, HUMAN, {});
+    const wX = await svc3.write({ layer: BOT, text: 'ARCHIVERULE delta-service の古い手順は使わない', tier: 'archive' }, HUMAN, {});
+    const wU = (await svc3.store.add({ layer: BOT, text: 'LEGACYRULE epsilon-service の命名は snake_case にする', by: HUMAN })).entry;
     t.ok('配送の準備: always・workspace（本体）・workspace（別の場所）・archive・段なしの 5 件', wA.tier === 'always' && wW.workspace === mainSlash && wO.workspace === otherSlash && wX.tier === 'archive' && wU.tier === undefined);
 
     const inMain = await ask3(START, '', sub);
@@ -311,8 +311,8 @@ export default async function (t) {
     t.ok('関係する記憶: 核の写しで渡し済みの記憶は繰り返さない', lacks(relDelivered, 'ALWAYSRULE', 'MAINRULE') && lacks(relDelivered, 'LEGACYRULE'));
 
     // 段の付いた記憶を先に（5 件の枠が段なしで埋まらない）・1 件 150 トークンまで・5 件まで
-    for (let i = 0; i < 6; i++) await svc3.store.add({ layer: 'user', text: `prefertok1 prefertok2 prefertok3 legacy-${i} ${String.fromCharCode(0x3042 + 2 * i)}${'あ'.repeat(280)}`, by: HUMAN });
-    await svc3.write({ layer: 'user', text: 'PREFERTIERED prefertok1 だけに触れる always の記憶' }, HUMAN, {});
+    for (let i = 0; i < 6; i++) await svc3.store.add({ layer: BOT, text: `prefertok1 prefertok2 prefertok3 legacy-${i} ${String.fromCharCode(0x3042 + 2 * i)}${'あ'.repeat(280)}`, by: HUMAN });
+    await svc3.write({ layer: BOT, text: 'PREFERTIERED prefertok1 だけに触れる always の記憶' }, HUMAN, {});
     const prefer = turnOf(await ask3(FRESH(svc3.rev()), 'prefertok1 prefertok2 prefertok3', sub));
     const preferLines = prefer.split('\n').filter((l) => l.startsWith('- ') && /PREFERTIERED|legacy-/.test(l));
     t.ok('関係する記憶: 強く一致する候補も自動配送しない', !prefer.includes('PREFERTIERED') && preferLines.length === 0, prefer);
@@ -326,10 +326,10 @@ export default async function (t) {
 
     // 末尾の差分: 渡さない記憶（別の作業場所・archive・cwd の無い会話の workspace）は出さない
     const base = await ask3(START, '', sub);
-    await svc3.write({ layer: 'user', text: 'MAINDELTA 本体の作業場所に足した記憶', tier: 'workspace', workspace: mainSlash }, HUMAN, {});
-    await svc3.write({ layer: 'user', text: 'OTHERDELTA 別の作業場所に足した記憶', tier: 'workspace', workspace: otherSlash }, HUMAN, {});
-    await svc3.write({ layer: 'user', text: 'ARCHDELTA 保存だけに足した記憶', tier: 'archive' }, HUMAN, {});
-    await svc3.write({ layer: 'user', text: 'ALWAYSDELTA いつもの記憶に足した記憶', tier: 'always' }, HUMAN, {});
+    await svc3.write({ layer: BOT, text: 'MAINDELTA 本体の作業場所に足した記憶', tier: 'workspace', workspace: mainSlash }, HUMAN, {});
+    await svc3.write({ layer: BOT, text: 'OTHERDELTA 別の作業場所に足した記憶', tier: 'workspace', workspace: otherSlash }, HUMAN, {});
+    await svc3.write({ layer: BOT, text: 'ARCHDELTA 保存だけに足した記憶', tier: 'archive' }, HUMAN, {});
+    await svc3.write({ layer: BOT, text: 'ALWAYSDELTA いつもの記憶に足した記憶', tier: 'always' }, HUMAN, {});
     await svc3.edit({ id: wO.id, text: 'OTHERRULE gamma-service のテストは unit を先に回す OTHEREDIT' }, HUMAN, {});
     const since = FRESH(base.memRev, base.delivered);
     const dMain = turnOf(await ask3(since, '', sub));
@@ -348,25 +348,25 @@ export default async function (t) {
     const svc4 = createMemoryService({ dataDir: path.join(root, 'overflow'), channels, now: tick() });
     await svc4.start();
     const big = (i) => `${String.fromCharCode(0x3042 + 2 * i)}${'い'.repeat(299)}`;   // 本文 300 トークンに行の書式が加わる。always は 19 件・workspace は 9 件まで
-    for (let i = 0; i < 25; i++) await svc4.write({ layer: 'user', text: big(i), tier: 'always' }, HUMAN, {});
-    for (let i = 0; i < 12; i++) await svc4.write({ layer: 'user', text: big(30 + i), tier: 'workspace', workspace: mainSlash }, HUMAN, {});
+    for (let i = 0; i < 25; i++) await svc4.write({ layer: BOT, text: big(i), tier: 'always' }, HUMAN, {});
+    for (let i = 0; i < 12; i++) await svc4.write({ layer: BOT, text: big(30 + i), tier: 'workspace', workspace: mainSlash }, HUMAN, {});
     const ov = await svc4.turnContext({ bot: ownerBot, session: START, cwd: sub, now: 100_000, locale: 'ja' });
     t.ok('入りきらない件数: always 25 件のうち 19 件・workspace 12 件のうち 9 件が入り、残りを段ごとに omitted で返す',
       JSON.stringify(ov.omitted) === JSON.stringify({ untiered: 0, always: 6, workspace: 3 }) && ov.delivered.length === 19 + 9, JSON.stringify({ omitted: ov.omitted, n: ov.delivered.length }));
     const ovNone = await svc4.turnContext({ bot: ownerBot, session: START, cwd: null, now: 100_000, locale: 'ja' });
     t.ok('cwd の無い会話は workspace を受けないので、入りきらない件数にも数えない', ovNone.omitted.workspace === 0 && ovNone.omitted.always === 6 && ovNone.delivered.length === 19);
     t.ok('始まり以外のターンは omitted を返さない', !('omitted' in await svc4.turnContext({ bot: ownerBot, session: FRESH(svc4.rev()), cwd: sub, now: 100_000, locale: 'ja' })));
-    const fitAll = await svc4.coreFit({ layer: 'user' });
-    t.ok('coreFit: 作業場所を省くと、作業場所ごとに見て入りきらなかった数の合計', fitAll.layer === 'user' && fitAll.workspace === null && JSON.stringify(fitAll.omitted) === JSON.stringify({ untiered: 0, always: 6, workspace: 3 }) && fitAll.total === 9 && fitAll.inactiveWorkspace === 0, JSON.stringify(fitAll));
-    const fitHere = await svc4.coreFit({ layer: 'user', workspace: `${mainSlash}/` });
-    const fitElsewhere = await svc4.coreFit({ layer: 'user', workspace: otherSlash });
+    const fitAll = await svc4.coreFit({ layer: BOT });
+    t.ok('coreFit: 作業場所を省くと、作業場所ごとに見て入りきらなかった数の合計', fitAll.layer === BOT && fitAll.workspace === null && JSON.stringify(fitAll.omitted) === JSON.stringify({ untiered: 0, always: 6, workspace: 3 }) && fitAll.total === 9 && fitAll.inactiveWorkspace === 0, JSON.stringify(fitAll));
+    const fitHere = await svc4.coreFit({ layer: BOT, workspace: `${mainSlash}/` });
+    const fitElsewhere = await svc4.coreFit({ layer: BOT, workspace: otherSlash });
     t.ok('coreFit: 作業場所を渡すとその場所で見る（場所は正規化。合わない場所の workspace は inactiveWorkspace に数える）',
       fitHere.workspace === mainSlash && fitHere.omitted.workspace === 3 && fitHere.inactiveWorkspace === 0 && fitElsewhere.omitted.workspace === 0 && fitElsewhere.inactiveWorkspace === 12 && fitElsewhere.total === 6, JSON.stringify({ fitHere, fitElsewhere }));
-    const fitBot = await svc4.coreFit({ layer: BOT });
-    t.ok('coreFit: bot の層は user 層と合わせて見る', fitBot.layer === BOT && fitBot.omitted.always === 6);
+    const fitOther = await svc4.coreFit({ layer: 'b_other12345' });
+    t.ok('coreFit: 別の bot の層は、その層の記憶だけで見る（この bot の記憶は数えない）', fitOther.layer === 'b_other12345' && fitOther.omitted.always === 0 && fitOther.total === 0, JSON.stringify(fitOther));
     t.ok('coreFit: 正しくない層は MEMORY_REJECTED', (await code(() => svc4.coreFit({ layer: 'nope!' }))) !== null);
     const depsFit = { ...deps, memory: svc4 };
-    const opsFit = await registry.invoke(UI, 'memory.coreFit', { layer: 'user' }, depsFit);
+    const opsFit = await registry.invoke(UI, 'memory.coreFit', { layer: BOT }, depsFit);
     t.ok('memory.coreFit（画面）: 入りきらない件数が返る', opsFit.ok === true && opsFit.result.omitted.always === 6 && opsFit.result.total === 9, JSON.stringify(opsFit));
     const opsFitBot = await registry.invoke(agentP('sbot'), 'memory.coreFit', {}, depsFit);
     t.ok('memory.coreFit（bot の会話）: 層を省くと自分の層', opsFitBot.ok === true && opsFitBot.result.layer === BOT, JSON.stringify(opsFitBot));
@@ -375,7 +375,7 @@ export default async function (t) {
     // memory.search の上限: 既定 5 件・最大 8 件・1 件 150 トークン・合計 1200 トークン
     const svc5 = createMemoryService({ dataDir: path.join(root, 'searchcap'), channels, now: tick() });
     await svc5.start();
-    for (let i = 0; i < 12; i++) await svc5.write({ layer: 'user', text: `SEARCHCAP 上限の検査 ${String.fromCharCode(0x3042 + 2 * i)}${'あ'.repeat(280)}` }, HUMAN, {});
+    for (let i = 0; i < 12; i++) await svc5.write({ layer: BOT, text: `SEARCHCAP 上限の検査 ${String.fromCharCode(0x3042 + 2 * i)}${'あ'.repeat(280)}` }, HUMAN, {});
     const capDefault = await svc5.search({ query: 'SEARCHCAP' });
     const capMany = await svc5.search({ query: 'SEARCHCAP', limit: 50 });
     const capTokens = capMany.reduce((sum, e) => sum + estimateTokens(e.text), 0);

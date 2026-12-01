@@ -3,7 +3,7 @@ title: Memory
 description: What bots remember, the three ways a memory is given to the AI (Every time, Only in this folder, Not given), and the nightly organizing settings (relearning from conversations, deciding when each memory is given) — where to set them, what the defaults are, and what turning them on does.
 ---
 
-Bots hold memories — short factual notes grounded in things you said — and receive them at the start of a conversation. You can see them on the bot page under "Memory": two layers, "About you" (shared across all bots) and "This bot only". Each line can be edited or forgotten.
+Bots hold memories — short factual notes grounded in things you said — and receive them at the start of a conversation. You can see them on the bot page under "Memory". Each bot keeps its own memories — there is no memory shared across all bots. Each line can be edited or forgotten.
 
 Memory settings live under "Memory" in Settings › "Bots".
 

@@ -4,11 +4,13 @@ import path from 'node:path';
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-compaction-contract-'));
 process.env.AGENT_HOST_DATA = scratch;
 try {
-  const { compactionContracts, hiddenDeleteContracts, botContextContracts, abandonedSessionContracts, missingTranscriptContracts, deleteContracts, windowShotForkContracts, nativeForkPresentContracts, legacyGitPresentContracts } = await import('../unit/conversations.mjs');
+  const { compactionContracts, hiddenDeleteContracts, botContextContracts, rebuildContracts, abandonedSessionContracts, missingTranscriptContracts, deleteContracts, windowShotForkContracts, nativeForkPresentContracts, legacyGitPresentContracts } = await import('../unit/conversations.mjs');
   await compactionContracts();
   console.log('compaction contracts passed');
   await botContextContracts();
   console.log('bot context contracts passed');
+  await rebuildContracts();
+  console.log('rebuild contracts passed');
   await hiddenDeleteContracts();
   console.log('hidden delete contracts passed');
   await abandonedSessionContracts();

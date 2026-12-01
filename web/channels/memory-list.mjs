@@ -26,21 +26,19 @@ const importanceOf = (entry) => ['always', 'workspace'].includes(entry.tier) ? '
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const message = (e) => (e && typeof e === 'object' && 'message' in e ? e.message : String(e));
 
-export function createMemoryList(host, { lookup, openSource, userOnly = false }) {
+export function createMemoryList(host, { lookup, openSource }) {
   const root = el('div', 'mem-wrap');
   const S = {
     bot: null,
-    // 層ごとの写し。entries: null = まだ読んでいない
-    user: { entries: null, error: '' },
+    // 見せている bot の記憶の写し。entries: null = まだ読んでいない
     own: { entries: null, error: '' },
     editing: null,   // 直している行の id
     draft: '',       // 直している途中の字（別の端末の変更で描き直しても消さない）
     draftTier: '',   // 直している途中の段（'' = 変えない）と作業場所
     draftWs: '',
     focusEdit: false,
-    seq: {},         // 層ごとの読み込みの番号
+    seq: 0,          // 読み込みの番号
   };
-  let scope = userOnly ? 'user' : 'own';
   let detail = null;
   let query = '';
   let opened = new Set(['open']);
@@ -48,20 +46,6 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
   const listId = ++nextListId;
   const core = el('div', 'memcore');
   const controls = el('div', 'mem-controls');
-  const select = el('select', 'mem-control');
-  select.setAttribute('aria-label', t('channels:memory.scopeLabel'));
-  for (const key of ['own', 'user']) {
-    const option = el('option', null, key === 'own' ? t('channels:memory.scopeOwn') : t('channels:memory.scopeUser'));
-    option.value = key;
-    select.append(option);
-  }
-  select.onchange = () => {
-    scope = select.value;
-    detail = null;
-    opened = new Set(['open']);
-    limits.clear();
-    stopEditing();
-  };
   const search = el('input', 'mem-control');
   search.type = 'search';
   search.placeholder = t('channels:memory.search');
@@ -75,7 +59,6 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
   };
   const results = el('p', 'mem-results');
   results.setAttribute('role', 'status');
-  if (!userOnly) controls.append(select);
   controls.append(search);
   const undo = el('div', 'mem-undo');
   undo.hidden = true;
@@ -85,9 +68,6 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
   note.setAttribute('role', 'alert');
   note.hidden = true;
   root.append(controls, results, core, note, undo);
-
-  const layerId = (key) => (key === 'user' ? 'user' : S.bot?.id);
-  const keyOf = (layer) => (layer === 'user' ? 'user' : layer === S.bot?.id ? 'own' : null);
 
   const showError = (text) => { note.textContent = text; note.hidden = !text; };
 
@@ -165,7 +145,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
     return box;
   }
 
-  function rowNode(key, entry) {
+  function rowNode(entry) {
     const row = el('div', 'mem');
     row.dataset.id = entry.id;
     const tx = el('span', 'tx');
@@ -184,10 +164,10 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       const save = el('button', 'btn link', t('channels:memory.save'));
       save.type = 'button';
       cancel.onclick = () => stopEditing();
-      save.onclick = () => saveEdit(key, entry, input.value);
+      save.onclick = () => saveEdit(entry, input.value);
       const onKey = (e) => {
         if (isComposingKey(e)) return;
-        if (e.key === 'Enter') { e.preventDefault(); saveEdit(key, entry, input.value); }
+        if (e.key === 'Enter') { e.preventDefault(); saveEdit(entry, input.value); }
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stopEditing(); }
       };
       input.addEventListener('keydown', onKey);
@@ -242,7 +222,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
               await host.invoke('brain.loopResolve', { botId: entry.layer, id, status: 'dropped' });
               if (S.bot?.id === entry.layer) {
                 opened.add('stop');
-                await load(key);
+                await load();
                 paint({ row: entry.id });
               }
             } catch (error) {
@@ -265,7 +245,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       gone.type = 'button';
       gone.dataset.act = 'forget';
       gone.setAttribute('aria-label', t('channels:memory.forgetAria', { text: entry.text }));
-      gone.onclick = () => forget(key, entry, row);
+      gone.onclick = () => forget(entry, row);
       if (entry.kind === 'promise' && entry.status === 'open') {
         const stop = el('button', 'btn', t('channels:memory.stopTracking'));
         stop.type = 'button';
@@ -274,7 +254,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
           try {
             await host.invoke('memory.edit', { id: entry.id, status: 'dropped' });
             opened.add('stop');
-            await load(key);
+            await load();
             paint({ row: entry.id });
           } catch (error) {
             stop.disabled = false;
@@ -295,7 +275,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       folder ??= focused.closest('.mem-folder-toggle')?.dataset.folder;
       row ??= focused.closest('.mem-record')?.closest('.mem')?.dataset.id;
     }
-    const state = S[scope];
+    const state = S.own;
     results.hidden = !query;
     if (state.entries == null || state.error) {
       results.hidden = true;
@@ -339,7 +319,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       };
       if (expanded) {
         const limit = limits.get(key) ?? PAGE_SIZE;
-        records.append(...entries.slice(0, limit).map((entry) => rowNode(scope, entry)));
+        records.append(...entries.slice(0, limit).map((entry) => rowNode(entry)));
         if (!entries.length) records.append(el('p', 'mem-empty', t('channels:memory.empty')));
         if (entries.length > limit) {
           const more = el('button', 'btn link mem-more', t('channels:memory.more', { n: entries.length - limit }));
@@ -360,29 +340,28 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
   }
 
   // ---------------------------------------------------------------- 読み込み
-  async function load(key) {
-    const layer = layerId(key);
+  async function load() {
+    const layer = S.bot?.id;
     if (!layer) return;
-    const seq = (S.seq[key] = (S.seq[key] ?? 0) + 1);
-    const mine = S.bot?.id;
+    const seq = ++S.seq;
     // 続けて呼ばれたときは最後の 1 回だけを当てる。別の bot に替わっていたら捨てる
-    const stale = () => S.bot?.id !== mine || S.seq[key] !== seq;
+    const stale = () => S.bot?.id !== layer || S.seq !== seq;
     try {
       const entries = await host.invoke('memory.list', { layer });
       if (stale()) return;
-      S[key] = { entries: Array.isArray(entries) ? entries : [], error: '' };
+      S.own = { entries: Array.isArray(entries) ? entries : [], error: '' };
     } catch (e) {
       if (stale()) return;
-      S[key] = { entries: S[key].entries, error: t('channels:memory.loadFailed', { error: message(e) }) };
+      S.own = { entries: S.own.entries, error: t('channels:memory.loadFailed', { error: message(e) }) };
     }
-    if (scope === key) paint();
+    paint();
   }
 
   // ---------------------------------------------------------------- 直す・忘れる
   function stopEditing() { const row = S.editing; S.editing = null; S.draft = ''; S.draftTier = ''; S.draftWs = ''; paint({ row }); }
 
   /** 本文・段・作業場所のうち、今の行から変わるものだけを memory.edit へ送る（無ければ何も送らず閉じる） */
-  async function saveEdit(key, entry, raw) {
+  async function saveEdit(entry, raw) {
     const text = String(raw ?? '').replace(/\s+/g, ' ').trim();
     const args = {};
     if (text && text !== entry.text) args.text = text;
@@ -399,7 +378,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       S.draft = '';
       S.draftTier = '';
       S.draftWs = '';
-      const s = S[key];
+      const s = S.own;
       if (s.entries) s.entries = s.entries.map((e) => (e.id === entry.id ? { ...e, ...done } : e));
       showError('');
       paint();
@@ -415,7 +394,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
     undo.replaceChildren();
   }
 
-  async function forget(key, entry, row) {
+  async function forget(entry, row) {
     showError('');
     row.classList.add('gone');
     row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
@@ -428,7 +407,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       return;
     }
     await new Promise((r) => setTimeout(r, reduced() ? 0 : FADE_MS));
-    const s = S[key];
+    const s = S.own;
     if (s.entries) s.entries = s.entries.filter((e) => e.id !== entry.id);
     paint();
     const clip = [...entry.text].length > 30 ? `${[...entry.text].slice(0, 29).join('')}…` : entry.text;
@@ -439,7 +418,7 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       try {
         const restored = await host.invoke('memory.unforget', { id: entry.id });
         clearUndo();
-        const t2 = S[key];
+        const t2 = S.own;
         if (t2.entries && !t2.entries.some((e) => e.id === restored.id)) t2.entries = [...t2.entries, restored];
         paint();
       } catch (e) {
@@ -453,22 +432,19 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
     undoTimer = setTimeout(clearUndo, UNDO_MS);
   }
 
-  if (userOnly) void load('user');
   return {
     el: root,
-    /** 見せる bot を替える（null で空に）。層の写しは読み直す */
+    /** 見せる bot を替える（null で空に）。記憶の写しは読み直す */
     setBot(bot) {
       if (S.bot?.id === bot?.id) {
         if (bot) { S.bot = bot; paint(); }
         return;
       }
       S.bot = bot ?? null;
-      scope = select.value = 'own';
       detail = null;
       search.value = query = '';
       opened = new Set(['open']);
       limits.clear();
-      S.user = { entries: null, error: '' };
       S.own = { entries: null, error: '' };
       S.editing = null;
       S.draft = '';
@@ -477,18 +453,14 @@ export function createMemoryList(host, { lookup, openSource, userOnly = false })
       clearUndo();
       showError('');
       paint();
-      if (bot) { load('user'); load('own'); }
+      if (bot) load();
     },
-    /** 層を読み直す（memoryChanged）。layer を省けば両方。直している間は本文を上書きしないよう、描き直しは直し終えてから */
+    /** 記憶を読み直す（memoryChanged）。layer を渡したときは、見せている bot の層のときだけ。直している間は本文を上書きしないよう、描き直しは直し終えてから */
     refresh(layer) {
-      if (userOnly) { if (layer == null || layer === 'user') load('user'); return; }
-      if (!S.bot) return;
-      const key = layer == null ? null : keyOf(layer);
-      if (layer != null && !key) return;
-      for (const k of key ? [key] : ['user', 'own']) load(k);
+      if (!S.bot || (layer != null && layer !== S.bot.id)) return;
+      load();
     },
     /** 出どころの字に使う外の写し（チャンネル・bot・会話）が変わった */
     repaint: paint,
-    layers: () => ({ user: S.user.entries, own: S.own.entries }),
   };
 }

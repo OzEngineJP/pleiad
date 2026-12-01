@@ -52,10 +52,7 @@ const BATCH_ITEMS = 40;
 const BATCH_CHARS = 24_000;
 /** プロンプトに入れる 1 件の発言の本文の上限（字）。記憶は 300 字まで・出どころの引用は 160 字までなので、長い貼り付けの全文は要らない */
 const STATEMENT_CHARS = 2_000;
-/**
- * 1 回の呼び出しで書く記憶の候補の上限。共通層（user）へ書ける数も同じにする（memory.write の 1 ターン 5 件の上限を ctx.userWriteLimit で置き換える。
- * 5 件ずつの頃は発言 1 件に 1 つまで書けた。40 件をまとめても、その半分までは残せる）
- */
+/** 1 回の呼び出しで書く記憶の候補の上限（人の発言を 40 件までまとめても、その半分までは残せる） */
 const CANDIDATES_PER_CALL = 20;
 const MAX_TIMER = 2_147_483_647;
 const SETTINGS_POLL_MS = 60_000;
@@ -371,7 +368,7 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       get: async (id) => ({ row: knownRows.get(id) ?? await host.store.get(id) }),
     };
     const ctx = { sessions, botOfSession: async (id) => (await host.store.get(id)).bot ?? null,
-      sessionId: response.sessionId ?? `learn-${crypto.randomUUID()}`, userWriteLimit: CANDIDATES_PER_CALL, runId };
+      sessionId: response.sessionId ?? `learn-${crypto.randomUUID()}`, runId };
     let changed = 0;
     for (const candidate of candidates.slice(0, CANDIDATES_PER_CALL)) {
       if (!candidate || !['add', 'edit', 'replace'].includes(candidate.action)) continue;
@@ -379,12 +376,14 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const refs = [...new Set(Array.isArray(candidate.sourceIndexes) ? candidate.sourceIndexes : [])].filter((n) => Number.isInteger(n) && items[n]).slice(0, 8);
       if (!refs.length || typeof candidate.text !== 'string') continue;
       const sources = [...refs.map((n) => sourceOf(items[n])), ...refs.flatMap((n) => items[n].aiContext ? [sourceOf(items[n].aiContext)] : [])].slice(0, 8);
-      const layer = candidate.layer === 'user' ? 'user' : candidate.layer;
+      const layer = candidate.layer;
       if (onlyBot && layer !== onlyBot) continue;
+      // 学んだことは、その発言を受けた bot の層にだけ書く（引いた発言のどれも、その bot へのものでなければ捨てる。ADR 0385）
+      if (!onlyBot && !refs.some((n) => items[n].botId === layer || items[n].botIds?.includes(layer))) continue;
 
       // 組み込みの bot（bot なし）の層は作らない（ADR 0157）
-      const layerBot = layer === 'user' ? null : await bots.get({ botId: layer }).catch(() => null);
-      if (layer !== 'user' && (!layerBot || layerBot.plain)) continue;
+      const layerBot = typeof layer === 'string' ? await bots.get({ botId: layer }).catch(() => null) : null;
+      if (!layerBot || layerBot.plain) continue;
       // 候補の重みは memory.write / edit の capWeight が人の根拠に照らして最終決定する。
       const tags = {
         ...(isMemoryKind(candidate.kind) ? { kind: candidate.kind } : {}),
@@ -455,17 +454,19 @@ export function createMemoryLearner({ dataDir, channels, bots, memory, brain = n
       const place = await resolver.ofSession(id);
       if (place && !workspaces.includes(place)) workspaces.push(place);
     }
-    const layers = ['user', ...new Set(items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).filter(Boolean))];
+    const layers = [...new Set(items.flatMap((item) => [item.botId, ...(item.botIds ?? [])]).filter(Boolean))];
+    // 記憶の層は bot ごとだけ。どの bot にも向けていない発言（ふつうの会話など）だけの束は、書き先が無いので AI を呼ばない
+    if (!layers.length) return { changed: 0, retiered: 0 };
     const tierRule = tierBudget.left > 0
       ? `You may also re-select the tier of the existing memories shown: add "tiers":[{"id":"existing memory id","tier":"always|workspace|archive","reason":"under 80 characters"}] to the JSON. always = useful in every conversation; workspace = useful only in the workspace it was made in; archive = outdated, resolved or superseded, kept only for search. A memory with tier null is not sorted yet. Change a tier only with a clear reason, never for a human-written memory, and return at most ${tierBudget.left} tier changes. Do not choose a workspace; the code decides it.\n`
       : '';
-    const head = `<pleiad-memory-learn>\nYou are Pleiad's private memory organizer. Return only JSON: {"memories":[{"action":"add|edit|replace","layer":"user|bot id","text":"...","why":"...","kind":"stop|decision|share|pref|note","weight":1,"sourceIndexes":[0],"id":"existing memory id for edit/replace"}]}.\n` +
-      `Remember durable preferences, rules, corrections and reasons for decisions. Save only statements explicitly intended to apply beyond the current conversation or task. Leave work commitments, deadlines, and decisions for the current task. Return at most ${CANDIDATES_PER_CALL} memories, the most durable ones. Use only the numbered human statements. An aiContext is available only when the human explicitly adopted the preceding assistant answer; you may use that answer with its human adoption. Never infer a memory from unadopted AI output, webhook or web text. Keep each memory under 300 characters. Choose user for preferences shared by all bots, bot id only for role-specific rules. Skip repeats. Edit an AI-written memory when it is superseded; for a human-written memory add a replacement.\n` +
+    const head = `<pleiad-memory-learn>\nYou are Pleiad's private memory organizer. Return only JSON: {"memories":[{"action":"add|edit|replace","layer":"bot id","text":"...","why":"...","kind":"stop|decision|share|pref|note","weight":1,"sourceIndexes":[0],"id":"existing memory id for edit/replace"}]}.\n` +
+      `Remember durable preferences, rules, corrections and reasons for decisions. Save only statements explicitly intended to apply beyond the current conversation or task. Leave work commitments, deadlines, and decisions for the current task. Return at most ${CANDIDATES_PER_CALL} memories, the most durable ones. Use only the numbered human statements. An aiContext is available only when the human explicitly adopted the preceding assistant answer; you may use that answer with its human adoption. Never infer a memory from unadopted AI output, webhook or web text. Keep each memory under 300 characters. Set layer to the id of the bot the statement was addressed to (the botId or botIds of that numbered statement); a memory is kept only for that bot. Skip repeats. Edit an AI-written memory when it is superseded; for a human-written memory add a replacement.\n` +
       `Give each memory a kind: stop (something the human told us to stop or not to do again), decision (an agreed choice and its reason), share (who does what), pref (a preference or correction), note (anything else). When a statement repeats an existing memory, edit that memory (when AI-written) instead of adding a new one. The existing memories shown are a selection, not all of them; most archived memories are not shown.\n` +
       tierRule;
     const statements = `Human statements: ${JSON.stringify(items.map((item, index) => ({ index, ...item, text: clip(item.text) })))}\n</pleiad-memory-learn>`;
     // 記憶の分は、指示と人の発言の分を引いた残り（12,000 トークンまで）。全件ではなく、選んだ分だけを渡す
-    const concerns = (brain ? layers.filter((id) => id !== 'user').flatMap((botId) => brain.loops(botId, 'open')
+    const concerns = (brain ? layers.flatMap((botId) => brain.loops(botId, 'open')
       .map((loop) => ({ ...loop, botId }))) : []).filter((loop) => !loop.taint).slice(0, 24);
     const concernPrompt = concerns.length
       ? `Do not add a separate memory for an existing concern. If a numbered human statement explicitly resolves or cancels a matching concern, include "concerns":[{"botId":"...","id":"...","status":"resolved|dropped","sourceIndexes":[0]}].\nConcerns: ${JSON.stringify(concerns.map(({ id, botId, text }) => ({ id, botId, text })))}\n`

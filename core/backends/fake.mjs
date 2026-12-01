@@ -698,7 +698,8 @@ export const backend = {
         out.text = JSON.stringify({ memories: statements.flatMap((item) => {
           const match = /^覚えて[:：]\s*(.{8,300})/u.exec(item.text.trim());
           const learned = match?.[1] ?? item.aiContext?.text;
-          return learned ? [{ action: 'add', layer: 'user', text: learned, sourceIndexes: [item.index] }] : [];
+          const layer = item.botId ?? item.botIds?.[0];   // 記憶の層は bot ごとだけ。発言を受けた bot の層へ
+          return learned && layer ? [{ action: 'add', layer, text: learned, sourceIndexes: [item.index] }] : [];
         }) });
         await say(emit, out.text, out.uuid);
       } else if (text.startsWith('ply:')) {
@@ -1203,7 +1204,8 @@ export const backend = {
       return { text: JSON.stringify({ memories: statements.flatMap((item) => {
         const match = /^覚えて[:：]\s*(.{8,300})/u.exec(item.text.trim());
         const learned = match?.[1] ?? item.aiContext?.text;
-        return learned ? [{ action: 'add', layer: 'user', text: learned, sourceIndexes: [item.index] }] : [];
+        const layer = item.botId ?? item.botIds?.[0];   // 記憶の層は bot ごとだけ。発言を受けた bot の層へ
+        return learned && layer ? [{ action: 'add', layer, text: learned, sourceIndexes: [item.index] }] : [];
       }) }), usage };
     }
     // 段の無い記憶の振り分け（<pleiad-memory-sort>）: 本文の言葉だけで決める固定の台本（保存だけ → 保存だけ / この作業場所 → 作業場所 / それ以外 → いつも）。
@@ -1223,9 +1225,10 @@ export const backend = {
       const line = p.split('\n').find((part) => part.startsWith('Posts: '));
       const posts = JSON.parse(line?.slice('Posts: '.length) ?? '[]');
       const human = posts.filter((post) => post.from === 'human');
+      const layer = p.match(/layer":"([^"]+)/)?.[1];
       const memories = human.flatMap((post) => {
         const match = /^覚えて[:：]\s*(.{8,300})/u.exec(String(post.text ?? '').trim());
-        return match ? [{ action: 'add', layer: p.match(/layer":"([^"]+)/)?.[1] ?? 'user', text: match[1], sourceIndexes: [post.humanIndex] }] : [];
+        return match && layer ? [{ action: 'add', layer, text: match[1], sourceIndexes: [post.humanIndex] }] : [];
       }).filter((m) => m.sourceIndexes[0] >= 0);
       const summary = String(human[0]?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
       return { text: JSON.stringify({ summary, memories }), usage };

@@ -11,12 +11,12 @@
 //
 // MemoryService（author は types.mjs の Author。ctx は { sessions, sessionId, locale }）:
 //   start(): Promise<void>・stop(): void
-//   list({ layer }): Promise<MemoryEntry[]>                       … layer は 'user' か botId。ファイルの順。各行に今の強さ strength と faded（核の写しに入らない）を付ける
+//   list({ layer }): Promise<MemoryEntry[]>                       … layer は botId（層は bot ごとだけ。ADR 0385）。ファイルの順。各行に今の強さ strength と faded（核の写しに入らない）を付ける
 //   get({ id }): Promise<MemoryEntry|null>
 //   search({ query, layer?, layers?, limit }): Promise<MemoryEntry[]>   … 8 件・各 150 トークン・合計 1200 トークンまで。layer 省略なら layers（無ければ全層）。保存だけ（tier = archive）は出さない（list には出る）。
 //       ほかの作業場所の記憶は引ける（会話へ自動で渡すものとは違う）
 //   coreFit({ layer?, workspace? }): Promise<{ layer, workspace, omitted: { untiered, always, workspace }, total, inactiveWorkspace }>
-//       … 会話の始まりに入りきらない記憶の件数（MCP・CLI 用。設定画面は出さない）。layer は user（既定。user だけ）か bot の id（その bot と user を合わせて）。
+//       … 会話の始まりに入りきらない記憶の件数（MCP・CLI 用。設定画面は出さない）。layer は bot の id。
 //         workspace を省くと、作業場所ごとに見て入りきらなかった数の合計
 //   write({ layer, text, why?, sources, kind?, weight?, status?, tier?, workspace? }, author, ctx): Promise<MemoryEntry>   … 出どころの検査（MEMORY_SOURCE・MEMORY_REJECTED）はここ。
 //       kind・weight・status は記憶の種類・重み・状態（strength.mjs。ADR 0118）。AI の重み 3 は guard.capWeight が根拠を見て 2 に抑える
@@ -37,7 +37,7 @@
 //   archiveLegacyPromises(): Promise<string[]>・placements(migration): Promise<{ id, from, to }[]>
 //       … 前者は上の約束の移行を今すぐもう一度行う（何度でも同じ。振り分けの最初に呼ぶ）。後者は一括移行が変えた段・作業場所の前後（取り消しの材料）
 //   rev(): number                                                 … log.jsonl の最後の rev
-//   turnContext({ bot, session, sessionId?, channelId?, cwd?, now?, locale? }):
+//   turnContext({ bot, session, sessionId?, channelId?, cwd?, now?, locale? }):   … bot の会話だけに渡す（ふつうの会話には記憶を渡さない）
 //       Promise<{ notes: string[], memRev: number, delivered: string[], snapshotDue: boolean, omitted?: { untiered, always, workspace } }>
 //       … bot は Bot（id）、session は sidecar の SessionBot（memRev・snapshotDue・delivered）。notes は memoryCoreEnvelope（snapshotDue のときだけ）と
 //         turnContextEnvelope（毎ターン）の並び。返りの memRev・delivered・snapshotDue を dispatch が sidecar に書き戻す。dispatch.turnExtras がこれを返す
@@ -47,7 +47,7 @@
 import path from 'node:path';
 import { agentT } from '../i18n.mjs';
 import { canonicalWorkspace, slashPath } from '../git-root.mjs';
-import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine, USER_LAYER } from './store.mjs';
+import { createMemoryStore, fingerprintOf, isLayer, isTier, isWorkspace, oneLine } from './store.mjs';
 import { createMemoryIndex } from './index.mjs';
 import { MemoryError, checkText, checkSources, sourceResolvers, capWeight } from './guard.mjs';
 import { strengthOf, FADED_BELOW } from './strength.mjs';
@@ -64,8 +64,6 @@ export const PROMISE_ARCHIVE_MIGRATION = 'promise-archive';
 const IMPORTANCE_REVERT_MIGRATION = 'memory-importance-revert';
 /** 保存だけの記憶か（会話・検索・夜の整理の AI へ渡さない。一覧には出る） */
 const archived = (entry) => entry?.tier === 'archive';
-/** bot が 1 ターンに user 層へ書ける件数（全 bot が読む層なので、暴走・汚染の幅を抑える。超えたら MEMORY_REJECTED:userWriteLimit） */
-export const USER_WRITES_PER_TURN = 5;
 
 /** 外へ出す行に今の強さを付ける（保存はしない。小数 2 桁） */
 const withStrength = (entry, at) => {
@@ -81,13 +79,12 @@ const visibleIn = (here) => (entry) => entry.kind !== 'promise' && (
 
 export function createMemoryService({ dataDir, channels = null, emit = () => {}, now = Date.now, localeOf = () => 'ja', loadSqlite, log = () => {}, withLayer = (_layer, fn) => fn(), workspaceOf = canonicalWorkspace } = {}) {
   const dir = path.join(dataDir, 'memory');
-  const titleOf = (layer) => (layer === USER_LAYER ? agentT(localeOf(), 'memory.title.user') : agentT(localeOf(), 'memory.title.bot'));
+  const titleOf = () => agentT(localeOf(), 'memory.title.bot');
   const store = createMemoryStore({ dir, now, titleOf });
   const index = createMemoryIndex({ file: path.join(dir, 'index.sqlite'), ...(loadSqlite ? { loadSqlite } : {}), log });
   let started = false;
   let starting = null;
   let indexed = null;   // 索引に渡した正本の印（store.hash）
-  const userWrites = new Map();   // bot の会話の sessionId（会話の外なら bot:<id>）→ このターンに user 層へ書いた件数。ターンの始まり（turnContext）で 0 に戻す
 
   const announce = (layer) => emit({ type: 'memoryChanged', layer, rev: store.rev() });
 
@@ -212,22 +209,9 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
     return { sources: out.sources, humanQuotes: out.humanQuotes };
   }
 
-  /** bot が user 層へ書く（本文を変える）ときの 1 ターンの上限。数えるのは書けたときだけ（ensure → bump の順） */
-  const budgetKey = (author, ctx) => (author?.kind === 'bot' && ctx?.sessionId ? ctx.sessionId : author?.kind === 'bot' ? `bot:${author.botId}` : null);
-  // ctx.userWriteLimit は夜の整理（core/memory/learn.mjs）だけが渡す。1 回の呼び出しに人の発言を 40 件までまとめるので、上限をその呼び出しの候補の数にする（ADR 0127）。
-  // ops の ctx は server が組み立て、AI の入力からは入らない
-  const ensureBudget = (layer, author, ctx) => {
-    const key = layer === USER_LAYER ? budgetKey(author, ctx) : null;
-    const limit = Number.isInteger(ctx?.userWriteLimit) && ctx.userWriteLimit > 0 ? ctx.userWriteLimit : USER_WRITES_PER_TURN;
-    if (key && (userWrites.get(key) ?? 0) >= limit) throw new MemoryError('MEMORY_REJECTED', 'userWriteLimit', String(limit));
-    return key;
-  };
-  const bump = (key) => { if (key) userWrites.set(key, (userWrites.get(key) ?? 0) + 1); };
-
   const service = {
     async purgeBot(botId) {
       needLayer(botId);
-      if (botId === USER_LAYER) throw new Error('cannot purge shared memory');
       await catchUp();
       await store.purgeLayer(botId);
       await index.reset();
@@ -263,15 +247,14 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
     },
 
     /**
-     * 会話の始まりに入りきらない記憶の件数（MCP・CLI 用。設定画面は出さない）。layer は bot の id（その bot と user を合わせて見る）か user（user だけ。既定）。
+     * 会話の始まりに入りきらない記憶の件数（MCP・CLI 用。設定画面は出さない）。layer は bot の id。
      * workspace を省くと、作業場所ごとに見て入りきらなかった数の合計。返りは tail.mjs の coreFitCounts の形に layer・workspace を足したもの
      */
-    async coreFit({ layer = USER_LAYER, workspace = null } = {}) {
+    async coreFit({ layer, workspace = null } = {}) {
       needLayer(layer);
       await catchUp();
       const place = placeOf(workspace);
-      const live = (name) => store.entries(name).filter((e) => !archived(e));
-      const fit = coreFitCounts(live(USER_LAYER), layer === USER_LAYER ? [] : live(layer), { workspace: place, now: now() });
+      const fit = coreFitCounts(store.entries(layer).filter((e) => !archived(e)), { workspace: place, now: now() });
       return { layer, workspace: place, ...fit };
     },
 
@@ -280,7 +263,6 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       await catchUp();
       const human = isHuman(author);
       if (!human && kind === 'promise') throw promiseRefusal();
-      const budget = ensureBudget(layer, author, ctx);
       const clean = checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf });
       const note = why == null || why === '' ? undefined : checkText(why, { human, isTombstoned: null }).slice(0, 300);
       const proven = await verified(sources, author, ctx);
@@ -293,7 +275,6 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const added = await store.add({ layer, text: clean, why: note, sources: proven.sources, by: author, via: ctx.sessionId, unique: true, runId: ctx.runId, reason: note, ...tags });
       if (added.duplicate) throw new MemoryError('MEMORY_REJECTED', 'duplicate');
       const { entry } = added;
-      bump(budget);
       announce(layer);
       return entry;
     },
@@ -310,8 +291,6 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const protectedPlacement = !human && ctx.runId && (store.lastPlacedBy(id) ?? old.by)?.kind === 'human';
       const placement = protectedPlacement ? {} : await editedPlacement({ tier, workspace }, old, ctx);
       const placing = tier != null || workspace !== undefined;
-      const changing = text !== undefined && oneLine(text) !== old.text;
-      const budget = changing ? ensureBudget(old.layer, author, ctx) : null;
       const clean = text === undefined ? undefined : checkText(text, { human, isTombstoned: store.isTombstoned, fingerprint: fingerprintOf });
       const note = why === undefined ? undefined : why === '' ? '' : checkText(why, { human, isTombstoned: null }).slice(0, 300);
       // AI が本文を変えるときは、新しく書くときと同じく人の発言の根拠が要る
@@ -328,7 +307,6 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       const done = await store.edit({ id, text: clean, why: note, sources: proven.sources.length ? proven.sources : undefined, by: author, via: ctx.sessionId,
         kind, weight: cappedWeight, status, runId: ctx.runId, reason: note, ...placement });
       if (!done) throw notFound(id);
-      bump(budget);
       announce(done.entry.layer);
       return done.entry;
     },
@@ -409,10 +387,9 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
     },
     rev: () => store.rev(),
 
-    async turnContext({ bot, session = {}, sessionId = null, channelId = null, cwd = null, now: at = now(), locale = localeOf(), includeClock = true } = {}) {
+    async turnContext({ bot, session = {}, sessionId = null, channelId = null, cwd = null, now: at = now(), locale = localeOf() } = {}) {
       await catchUp();
-      if (sessionId) userWrites.delete(sessionId);   // 新しいターンの始まり: user 層への書き込みの数え直し
-      const layers = bot?.id ? [USER_LAYER, bot.id] : [USER_LAYER];
+      const layers = bot?.id ? [bot.id] : [];
       const rev = store.rev();
       const due = session.snapshotDue === true;
       // この会話の作業場所（cwd の git の本体。git の外・cwd が無い会話は null = 「この作業場所で」の記憶は 1 件も渡さない）
@@ -428,7 +405,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
       if (due) {
         // 核の写しが今の全体を含むので、差分は要らない。保存だけ（archive）は入れない。入りきらなかった数は返りの omitted に（段ごと）
         const live = (layer) => store.entries(layer).filter((e) => !archived(e));
-        const core = pickTieredCore(live(USER_LAYER), bot?.id ? live(bot.id) : [], { workspace: here, locale });
+        const core = pickTieredCore(bot?.id ? live(bot.id) : [], { workspace: here, locale });
         const snapshot = coreSnapshot({ core, locale });
         if (snapshot) notes.push(snapshot);
         delivered = core.ids;
@@ -441,7 +418,7 @@ export function createMemoryService({ dataDir, channels = null, emit = () => {},
         delivered = [...delivered, ...folded.skipped, ...delta.filter((d) => d.kind !== 'forget').map((d) => d.id)];
       }
       delivered = [...new Set(delivered)].slice(-DELIVERED_MAX);
-      if (includeClock || delta.length) notes.push(turnContextText({ now: at, delta, locale }));
+      notes.push(turnContextText({ now: at, delta, locale }));
       return { notes, memRev: rev, delivered, snapshotDue: false, ...(omitted ? { omitted } : {}) };
     },
   };

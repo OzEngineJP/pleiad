@@ -4212,7 +4212,7 @@ function makeEmit(turn) {
       if (phase === 'complete' && !wasComplete) {
         const kept = turn.contextRecord?.delivered?.entries;
         if (kept) for (const key of Object.keys(kept)) delete kept[key];
-        // bot の会話なら核の記憶の写しを次のターンで取り直す（snapshotDue）
+        // bot の会話なら核の記憶の写しを次のターンで取り直す（snapshotDue）。bot でない会話は ToDo の配った版を忘れ、次のターンで出し直す
         if (turn.info.sessionId) {
           botHost?.onCompacted(turn.info.sessionId);
           const ctx = turnContexts.get(turn);
@@ -10174,21 +10174,13 @@ async function beginTurn(ctx) {
   if (turn.info.sessionId && !ctx.hooks?.internal && !ctx.hooks?.onAccepted) {
     const meta = await store.get(turn.info.sessionId);
     if (!meta?.bot && !isInternalConversationMeta(meta)) {
+      // bot でない会話へ渡すのは ToDo だけ（記憶は bot の会話にだけ渡す。ADR 0385）。以前の版が残した sessionNotes.memory は読まず、次の保存で落ちる
       const previous = meta?.sessionNotes;
-      const memory = botHost?.opsDeps().memory;
-      const memoryOptions = { session: previous?.memory ?? { snapshotDue: true }, sessionId: turn.info.sessionId, cwd, locale: agentLocale, includeClock: false };
-      const memoryNotes = await memory?.turnContext(memoryOptions).catch(e => {
-        console.error('Could not build the memory context:', e.message);
-        return null;
-      });
-      if (memoryNotes) notes.push(...memoryNotes.notes);
       const { items } = sessionTodos.list({ id: turn.info.sessionId });
       const { text, versions } = todoContext({ items, previous: previous?.todos,
         wrap: body => innerEnvelope({ kind: 'tail', at: new Date().toISOString() }, body) });
       if (text) notes.push(text);
-      const snapshot = memoryNotes ? { memRev: memoryNotes.memRev, delivered: memoryNotes.delivered } : previous?.memory;
-      if (text || Object.keys(previous?.todos ?? {}).length || snapshot?.memRev !== previous?.memory?.memRev)
-        ctx.sessionNotes = { todos: versions, memory: snapshot };
+      if (text || Object.keys(previous?.todos ?? {}).length) ctx.sessionNotes = { todos: versions };
     }
   }
   // 委譲の子の Claude だけ、CLI の自動圧縮の閾値を「固定の部分 + 空き」に下げる（親・bot は CLI の既定のまま。docs/design.md「自動圧縮」、ADR 0166）
@@ -11648,7 +11640,7 @@ async function withWritableSession(sessionId, fn) {
   // 確実な旧内部会話はもう書けない（Issue #180。送る・題を替える・圧縮する等の会話操作は全部ここを通る）。
   // ネイティブ id の直接指定も、その id を持つ Pleiad の会話の印まで辿って断る
   if (await isInternalSessionId(sessionId)) throw new OpError('SESSION_NOT_FOUND', t('session.notFound'));
-  // 夜の共通記憶整理だけは bot 定義を持たない内部会話。一般の不明な bot は許可しない。
+  // 夜の記憶整理（learner）だけは bot 定義を持たない内部会話。一般の不明な bot は許可しない。
   const internalLearner = meta.bot?.botId === 'b_learner' && meta.bot.kind === 'learner' && meta.bot.channelId === null && meta.bot.threadId === null;
   let release;
   try { release = meta.bot?.botId && !internalLearner ? botHost.acquireBot(meta.bot.botId) : () => {}; }

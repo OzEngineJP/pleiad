@@ -10,7 +10,8 @@ export const name = 'memory-index';
 export const title = '記憶の索引: FTS5 と走査が同じ結果・node:sqlite が無くても検索できる・壊れた索引の作り直し';
 
 const HUMAN = { kind: 'human' };
-const entry = (id, text, extra = {}) => ({ id, layer: 'user', text, sources: [], at: 1, updatedAt: 1, by: HUMAN, ...extra });
+const OTHER = 'b_cat12345';   // 層は bot ごとだけ（ADR 0385）
+const entry = (id, text, extra = {}) => ({ id, layer: OTHER, text, sources: [], at: 1, updatedAt: 1, by: HUMAN, ...extra });
 const CORPUS = [
   entry('m_a00001', 'PR は小さく、テストを先に書く', { updatedAt: 5 }),
   entry('m_a00002', 'acme-web の本番デプロイは金曜に出さない', { why: '週末に障害を持ち越さないため', updatedAt: 4 }),
@@ -66,7 +67,7 @@ export default async function (t) {
     t.ok('語は AND（全部を含むものだけ）', ids(await viaScan.search({ query: '日本語 レビュー' })).join() === 'm_a00004' && (await viaScan.search({ query: '存在しない言葉' })).length === 0);
     t.ok('3 文字未満の語（PR・Go）は部分一致の走査で引ける', ids(await viaScan.search({ query: 'PR' })).includes('m_a00001') && ids(await viaScan.search({ query: 'go' })).includes('m_a00005'));
     t.ok('理由（why）の語でも引け、本文の一致のほうが先に出る', ids(await viaScan.search({ query: '週末' })).join() === 'm_a00002');
-    t.ok('層で絞れる', ids(await viaScan.search({ query: '日本語', layers: ['b_owl12345'] })).join() === 'm_a00004' && ids(await viaScan.search({ query: '日本語', layers: ['user'] })).join() === 'm_a00006');
+    t.ok('層で絞れる', ids(await viaScan.search({ query: '日本語', layers: ['b_owl12345'] })).join() === 'm_a00004' && ids(await viaScan.search({ query: '日本語', layers: [OTHER] })).join() === 'm_a00006');
     t.ok('limit で切る', (await viaScan.search({ query: '日本語', limit: 1 })).length === 1);
     t.ok('同じ点なら新しい更新が先', rankSearch([entry('m_x00001', 'テスト', { updatedAt: 1 }), entry('m_x00002', 'テスト', { updatedAt: 9 })], ['テスト']).map((r) => r.entry.id).join() === 'm_x00002,m_x00001');
 
@@ -121,18 +122,18 @@ export default async function (t) {
         const svc = createMemoryService({ dataDir: data, emit: (e) => events.push(e), ...(loadSqlite ? { loadSqlite } : {}) });
         await svc.start();
         t.ok(`${label}: 起動しただけでは索引のファイルを作らない`, await fs.access(path.join(data, 'memory', 'index.sqlite')).then(() => false, () => true));
-        await svc.write({ layer: 'user', text: 'PR は小さく、テストを先に書く' }, HUMAN);
-        await svc.write({ layer: 'user', text: 'Prefers pnpm over npm' }, HUMAN);
+        await svc.write({ layer: OTHER, text: 'PR は小さく、テストを先に書く' }, HUMAN);
+        await svc.write({ layer: OTHER, text: 'Prefers pnpm over npm' }, HUMAN);
         const mine = await svc.write({ layer: 'b_owl12345', text: '朝のあいさつは短く' }, HUMAN);
         t.ok(`${label}: write の直後に search で引ける`, (await svc.search({ query: 'テスト' })).length === 1 && (await svc.search({ query: 'PNPM' })).length === 1);
-        t.ok(`${label}: 層を指定した search`, (await svc.search({ query: 'あいさつ', layer: 'user' })).length === 0 && (await svc.search({ query: 'あいさつ', layer: 'b_owl12345' })).length === 1);
-        t.ok(`${label}: layers で範囲を渡せる（bot は user と自分の層だけ）`, (await svc.search({ query: 'あいさつ', layers: ['user'] })).length === 0 && (await svc.search({ query: 'あいさつ', layers: ['user', 'b_owl12345'] })).length === 1);
+        t.ok(`${label}: 層を指定した search`, (await svc.search({ query: 'あいさつ', layer: OTHER })).length === 0 && (await svc.search({ query: 'あいさつ', layer: 'b_owl12345' })).length === 1);
+        t.ok(`${label}: layers で範囲を渡せる`, (await svc.search({ query: 'あいさつ', layers: [OTHER] })).length === 0 && (await svc.search({ query: 'あいさつ', layers: [OTHER, 'b_owl12345'] })).length === 1);
         await svc.forget({ id: mine.id }, HUMAN);
         t.ok(`${label}: 忘れた記憶は引けなくなる`, (await svc.search({ query: 'あいさつ' })).length === 0);
         t.ok(`${label}: 走る道が期待どおり`, loadSqlite ? svc.index.mode() === 'scan' : ['sqlite', 'scan'].includes(svc.index.mode()));
         t.ok(`${label}: 各件は 150 トークンまで`, (await svc.search({ query: 'テスト' })).every((e) => e.text.length <= 300));
         // 人が markdown を直接直したら、次の検索で索引に入る
-        const file = path.join(data, 'memory', 'user.md');
+        const file = path.join(data, 'memory', 'bots', `${OTHER}.md`);
         await fs.writeFile(file, `${(await fs.readFile(file, 'utf8')).trimEnd()}\n- 手で足した記憶 WezTerm\n`);
         t.ok(`${label}: 手書きの追加も次の検索で引け、memoryChanged が出る`, (await svc.search({ query: 'wezterm' })).length === 1 && events.some((e) => e.type === 'memoryChanged'));
         svc.stop();

@@ -36,7 +36,7 @@ export function createBotDelete(host) {
       if (current !== sequence || submitting || !dialog.open) return;
       const info = bot.deletion;
       title.textContent = t('channels:botDelete.title', { name: bot.name });
-      list.replaceChildren(el('li', t('channels:botDelete.remove')), el('li', t('channels:botDelete.shared')));
+      list.replaceChildren(el('li', t('channels:botDelete.remove')));
       if (info?.conversations) list.append(el('li', t('channels:botDelete.conversations', { count: info.conversations })));
       if (info?.routines) list.append(el('li', t('channels:botDelete.routines', { count: info.routines })));
       why.textContent = info?.blockedReason ?? '';
