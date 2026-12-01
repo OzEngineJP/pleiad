@@ -72,6 +72,7 @@ export function createWorktreeSweeper({ sweep, log = () => {}, onError = () => {
         watch = setWatch(() => {
           watch = null;
           if (ended) return;
+          // i18n-ignore: サーバーのログ
           fail(new Error(`worktree sweep が ${runLimitMs} ms で終わらない: ${what}`));
           end(`sweep timeout ${what}`);
         }, Math.min(runLimitMs, MAX_TIMER_MS));
