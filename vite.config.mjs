@@ -3,18 +3,12 @@ import { cp, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { copiedToStandalone } from './core/published-web.mjs';
+import { copiedToStandalone, SHARED_BROWSER_MODULES } from './core/published-web.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const source = path.join(root, 'web');
-const browserModules = new Set([
-  'chrome-control.mjs', 'file-actions.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
-  'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
-  'user-message.mjs', 'visualize-frame.mjs',
-  // Plus ホストの通信。ワーカー（new Worker）と実行時の URL（/shell/host-cache.mjs）を持つので束ねず、
-  // 普通のホストが配る web/ のファイルをそのまま読む（client.mjs が読むものと同じ実体）。
-  'plus-host-transport.mjs',
-]);
+// 束ねずに web/ のファイルをそのまま読むモジュール（理由は core/published-web.mjs）
+const browserModules = new Set(SHARED_BROWSER_MODULES);
 const hostEntries = {
   react: 'web/ui/entry.tsx',
   'client-conversation': 'web/ui/data/client-conversation.mjs',

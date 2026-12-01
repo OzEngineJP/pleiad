@@ -14,6 +14,23 @@ export const SERVED_UI_MODULES = [
   'ui/data/plus-workspace.mjs',
 ];
 
+/**
+ * vite が束ねず、web/ のファイルをそのまま読むモジュール（vite.config.mjs の resolveId が外に出す）。
+ * client.mjs と束（web/generated/）の両方が読み、モジュールの中に状態を持つものはここに書く。
+ * 束ねると束の中に別の写しができ、client.mjs が入れた状態が束の側から見えない。
+ */
+export const SHARED_BROWSER_MODULES = [
+  'chrome-control.mjs', 'file-actions.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
+  'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
+  'user-message.mjs', 'visualize-frame.mjs',
+  // Plus ホストの通信。ワーカー（new Worker）と実行時の URL（/shell/host-cache.mjs）を持つので束ねず、
+  // 普通のホストが配る web/ のファイルをそのまま読む（client.mjs が読むものと同じ実体）。
+  'plus-host-transport.mjs',
+  // エージェントのロゴと名前の表（client.mjs の loadBackends が setAgentBrands で入れる）と、mark 型ロゴの文書内シンボル。
+  // 束ねると React の画面（設定の委譲の候補・文脈の表・作業の一覧など）が空の表を引き、ロゴが全部 ◇、名前が「いずれかのエージェント」になる
+  'agent-brands.mjs', 'brand-marks.mjs',
+];
+
 const served = new Set(SERVED_UI_MODULES);
 const unpublished = /^(ui|generated\/\.vite)(\/|$)/;
 
