@@ -111,7 +111,7 @@ export function externalUrl(url, base) {
  * 組織・請求・ストレージの設定を開く要求（Pleiad Plus のページの行・アカウントのメニュー・容量の帯の「ストレージを管理」）に当たる
  * 契約の項目の ID。無ければ null（今までどおり別の画面へ移る）。
  *   請求（個人）→ plus-billing / 請求（組織）→ plus-organization-billing / 組織 → plus-organization / ストレージ → plus-storage
- * ストレージの項目は個人のワークスペース（項目の tenantId）のもの。ここでは種類を問わず、登録されていれば開く。
+ * ストレージの項目は、今開いているワークスペース（個人・組織。項目の tenantId）のもの。ここでは種類を問わず、登録されていれば開く。
  * @param {readonly string[]} ids 契約の項目の ID
  * @param {'organization' | 'billing' | 'storage'} section
  * @param {'personal' | 'organization'} [kind]
@@ -127,7 +127,7 @@ export function plusSectionEntryId(ids, section, kind) {
  * 起動の URL が /settings/organization・/settings/billing・/settings/storage（?tenant=<id>&return=…&theme=…）のとき、枠の中で開く契約の項目の ID と、
  * 開いたあとに置き換える URL（/ とそのときの hash）。該当しなければ null（URL もそのまま）。
  * 請求は、tenant の種類（個人・組織）で項目が分かれる。tenant が分からなければ見つけられないので null。
- * ストレージは plus-storage が登録されていれば開く（組織と同じく tenant の種類は問わない。項目は個人のワークスペースのもの）。
+ * ストレージは plus-storage が登録されていれば開く（組織と同じく tenant の種類は問わない。項目は今開いているワークスペースのもの）。
  * /settings/account は plus-account、/settings/operator/<節> は operator-<節>（アカウントの設定・運営者の画面。account.pleiad.dev/account・/admin の
  * 転送先）。組織の指定は要らない。項目が登録されていない（運営者でない人・古い固定版）ときは null で、いつもの最初の画面になる。
  * @param {readonly string[]} ids 契約の項目の ID
