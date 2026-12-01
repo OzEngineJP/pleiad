@@ -4,7 +4,7 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { agentBrand, agentName } from './agent-brands.mjs';
-import { ensureBrandMark } from './brand-marks.mjs';
+import { brandLogoUrl, ensureBrandMark } from './brand-marks.mjs';
 import { hideLockTip } from './lock-tip.mjs';
 
 export const CONTEXT_TABS = ['instruction', 'skill', 'mcp', 'hooks'];
@@ -64,7 +64,7 @@ export function brandMark(id) {
   }
   if (brand) {
     const img = el('img', 'mk');
-    img.src = `./brand/${brand.logo}`;
+    img.src = brandLogoUrl(brand.logo);
     img.alt = '';
     img.draggable = false;
     return img;

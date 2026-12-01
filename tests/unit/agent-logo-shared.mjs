@@ -33,7 +33,8 @@ export default async function (t) {
     const iconOf = (chip) => chip.children[0];
 
     const img = iconOf(chipOf({ backend: 'claude' }));
-    t.ok('画像のロゴ（Claude）: <img> で、.row-be-claude', img.classList.contains('row-be-claude') && img.querySelector('img')?.src === './brand/claude.svg' && !img.textContent.includes('◇'), img.outerHTML);
+    const claudeUrl = new URL('../../web/brand/claude.svg', import.meta.url).href;
+    t.ok('画像のロゴ（Claude）: <img> で、.row-be-claude', img.classList.contains('row-be-claude') && img.querySelector('img')?.src === claudeUrl && !img.textContent.includes('◇'), img.outerHTML);
     for (const [backend, logo] of [['codex', 'openai'], ['antigravity', 'gemini'], ['grok', 'grok']]) {
       const icon = iconOf(chipOf({ backend }));
       t.ok(`mark 型のロゴ（${backend}）: 文書内シンボル #brand-mark-${logo} を指す`, icon.classList.contains(`row-be-${backend}`)

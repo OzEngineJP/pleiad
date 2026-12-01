@@ -32,7 +32,7 @@ import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
 import { branchIcon } from "./icons.mjs";
 import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecentSearch, searchShortcutLabel, searchShortcutAria } from "./session-find.mjs";
 import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
-import { ensureBrandMark } from "./brand-marks.mjs";
+import { brandLogoUrl, ensureBrandMark } from "./brand-marks.mjs";
 
 /**
  * エージェントのロゴ（14px）。一覧の行とバックグラウンドのダイアログで使う。ロゴはエージェントの記述の brand（web/agent-brands.mjs）。
@@ -44,7 +44,7 @@ export function backendLogo(id, label) {
   const mark = el("span", "row-be");
   mark.title = label;
   const brand = agentBrand(id);
-  const src = brand ? `./brand/${brand.logo}` : null;
+  const src = brand ? brandLogoUrl(brand.logo) : null;
   if (src) {
     mark.classList.add(`row-be-${id}`);
     if (brand.mark) {

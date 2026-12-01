@@ -21,6 +21,9 @@ function symbols() {
   return holder;
 }
 
+/** web/brand/<logo> の URL（文書ではなくモジュールの位置を基準に解決する。vite の束から外れたこのファイルが 1 か所で持つ） */
+export const brandLogoUrl = (logo) => new URL(`./brand/${logo}`, import.meta.url).href;
+
 /**
  * web/brand/<logo> を 1 度だけ読み、中の #mark を文書内の <symbol> として登録する。
  * 読み込み中でも登録済みでも参照先の id を返す。<use> はシンボルが届くまで何も描かず、届いた時点で描かれる
@@ -29,7 +32,7 @@ export function ensureBrandMark(logo) {
   const id = symbolId(logo);
   if (!loads.has(logo)) {
     loads.set(logo, (async () => {
-      const res = await fetch(`./brand/${logo}`);
+      const res = await fetch(brandLogoUrl(logo));
       if (!res.ok) throw new Error(String(res.status));
       const doc = new DOMParser().parseFromString(await res.text(), "image/svg+xml");
       const mark = doc.getElementById("mark");
