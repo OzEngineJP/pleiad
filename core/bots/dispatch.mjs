@@ -22,6 +22,13 @@
 //   onTurnEnd(turn, { outcome, interrupted, requeued }): Promise<void>   … ターンの投稿を確定し、返事の @ で次の bot を起こし、たまった出来事をまとめて渡す
 //   onPermission(card, phase): void                                 … 承認待ちの開始・決着（phase: 'open' | 'settled'）
 //   onCompacted(sessionId): Promise<void>                           … 圧縮が終わった → snapshotDue = true・delivered = []
+//   currentSessionOf(sessionId): Promise<string>                    … 置き換えられた会話（sidecar `bot` の supersededBy）の、鎖の末尾（今の会話）。置き換えられていなければ自分（#261）
+//   supersededThread(sessionId): Promise<{ channelId, threadId, current } | null>   … 置き換えられた会話なら、置き換えられたスレッドとスレッドの今の会話。そうでなければ null。明示の channels.post が、そのスレッドへの書き込みを断るのに使う（#261。判定は turnExtras・restoreTurn と同じ supersededState）
+//
+// 置き換えられた会話（#261。supersede.mjs）: 候補の切り替えで sessionFor が新しい会話を作り、スレッドの参照先を書き換えたとき、古い会話の sidecar に supersededBy を残す。
+//   スレッドの会話は 1 つ。置き換えられた会話は消えない（履歴は読める）が、turnExtras はその会話のターンでスレッドへ投稿せず（ターンの投稿・失敗・上限の知らせ）、
+//   スレッドの sessions[bot] も書き換えない。sessions.send と子の完了の知らせは、宛先がこの会話なら今の会話へ転送する（core/ops/conversations.mjs・core/agent-tasks.mjs）。
+//   置き換えは動いていない会話だけ（sessionFor の choose が、動いている・始めかけの会話は残す）。動いているターンは終わるまで止めない。
 //
 // 起こす規則（承認済み。docs/channels.md「起こし方」）:
 //   - 投稿の本文の明示的な @ だけで起こす（自分自身への @ は、書いた会話のスレッドの中では数えない。別のスレッドへ書いたものは、そのスレッドの自分の会話を起こす）。
@@ -64,6 +71,7 @@ import { createInboxStore } from './inbox.mjs';
 import { strongerMode } from './approval.mjs';
 import { createResting } from './resting.mjs';
 import { botCandidates, botRoutingSettings } from './routing.mjs';
+import { currentSessionOf, supersededByOf } from './supersede.mjs';
 import { LIMITS as CHANNEL_LIMITS } from '../channels/service.mjs';
 import { isSilentReply, speakingParts, stripSilentMark } from './silence.mjs';
 import { answerOf, asksQuestion, excerpt } from './reactions.mjs';
@@ -764,6 +772,9 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       const rootText = threadId === post?.id ? post.text : (await channels.getPost({ channelId: channel.id, postId: threadId }).catch(() => null))?.text ?? '';
       const made = await bots.createSession({ botId: bot.id, channel, threadId, kind: 'thread', rootText, selection, ...(backend ? { backend } : {}), ...(cwd ? { cwd } : {}) });
       await channels.threads.update(channel.id, threadId, { sessions: { [bot.id]: made.sessionId } });
+      // 置き換えられた古い会話に印を残す（#261）。スレッドの参照先を先に書き換え、印は後（印だけが先に付いて参照先が古いままになると、bot が黙る）。
+      // 古い会話は動いていないときだけここへ来る（choose が、動いている会話は残す）。動いているターンは終わるまで止めない
+      if (existing) await updateSidecar(existing, (sb) => (supersededByOf(sb) === made.sessionId ? null : { ...sb, supersededBy: made.sessionId })).catch(() => {});
       return made.sessionId;
     })().finally(() => creating.delete(key));
     creating.set(key, work);
@@ -1044,6 +1055,22 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
 
   // ------------------------------------------------------------ ターン
 
+  /**
+   * 置き換えられた会話か（#261）。sidecar `bot` に supersededBy があり、スレッドの参照先（sessions[bot]）が別の会話なら superseded。
+   * スレッドがこの会話を指しているなら印は古い（スレッドが正）ので、印を外して superseded: false にする。
+   * ターンの始まり（turnExtras）・起動で付け直すターン（restoreTurn）・明示の channels.post（supersededThread）が、この同じ判定を使う。
+   * current は、今のスレッドの会話（スレッドの参照先。読めなければ supersededBy の鎖の末尾）
+   */
+  async function supersededState(sessionId, sb, botId) {
+    if (!sessionId || !supersededByOf(sb) || !sb.channelId || !sb.threadId) return { superseded: false, current: null };
+    const threadCurrent = (await channels.threads.get(sb.channelId, sb.threadId).catch(() => null))?.sessions?.[botId ?? sb.botId] ?? null;
+    if (threadCurrent === sessionId) {
+      await updateSidecar(sessionId, (cur) => { if (!supersededByOf(cur)) return null; const next = { ...cur }; delete next.supersededBy; return next; });
+      return { superseded: false, current: sessionId };
+    }
+    return { superseded: true, current: threadCurrent ?? await currentSessionOf(sessionId, readSidecar) };
+  }
+
   async function turnExtras(turn) {
     const none = { botInstructions: null, notes: [] };
     const sessionId = turn?.info?.sessionId;
@@ -1061,6 +1088,9 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         await updateSidecar(sessionId, (cur) => ({ ...cur, taint: 'webhook' }));
       }
     }
+    // 置き換えられた会話（#261。sessionFor が supersededBy を残した会話）: スレッドの参照先は別の会話にある。このターンはスレッドへ投稿せず、参照先も書き換えない
+    // （会話の中だけで動く。履歴は読める）。スレッドがこの会話を指しているなら印は古い（スレッドが正）ので、印を外してふつうに動く（supersededState）
+    const { superseded } = await supersededState(sessionId, sb, bot.id);
     const pre = starting.get(sessionId);
     if (pre) starting.delete(sessionId);
     startFailures.delete(sessionId);
@@ -1075,13 +1105,13 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       run: runShape(turn.info ?? {}),
       // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す。ADR 0126）
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
-      suggestionRequest: pre?.suggestionRequest ?? null,
+      suggestionRequest: pre?.suggestionRequest ?? null, superseded,
       itemIds: pre?.itemIds ?? [], cursor: pre?.cursor ?? null, tail: null, callers: new Map((pre?.callers ?? []).map((c) => [c.botId, c])),
       // 宛先の投稿で起きたのでないターンは、見せるもの（文・提示・承認待ち）ができるまでターンの投稿（「…」）を作らない。黙って終えたら何も残らない。
       // 聞こえた投稿だけ（ADR 0128）・リアクションだけ・心拍の引き継ぎや予約した起こし（inner）で起きたターンと、
       // Pleiad が内部で始めたターン（pre の無い userInitiated: false。子の完了の知らせ・上限でモデルを切り替えた続き・設定の切り替えの続き）。
       // 人が会話の画面から書いたターン（userInitiated）と、呼び出しの印の無い古い呼び方は、これまでどおり始まりに作る
-      deferPost: Boolean(channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || sb.threadId))
+      deferPost: !superseded && Boolean(channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || sb.threadId))
         && (sb.routingCandidate || (pre ? !pre.addressed : turn.userInitiated === false)),
       cur: '', last: '', parts: [], sawText: false, presents: [],
       // bot が channels.post で自分のスレッドへ書いた（spoke）・そのうち最初の 1 件がターンの投稿に入った（filled）・2 件目からの新しい投稿の最後（explicit）
@@ -1095,7 +1125,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     active.set(sessionId, rec);
     if (pre) updateDeferred.delete(sessionId);
     const key = threadKeyOf(channelId, rec.threadId);
-    if (key) failedKeys.delete(key);
+    if (key && !superseded) failedKeys.delete(key);
     // 止めたスレッドの、自分が始めたターンは始めない（canStart と turnExtras の間に止められたとき）
     if (pre && key && stoppedKeys.has(key)) { rec.stopped = true; host.abortSessions?.({ sessionId, reason: 'user' }).catch(() => {}); }
     let notes = [];
@@ -1142,14 +1172,14 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         }
       } catch (e) { log('could not build the channel memo note:', errText(e)); }
     }
-    if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !rec.deferPost) {
+    if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !rec.deferPost && !superseded) {
       try {
         const post = await channels.post({ channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: sb.taint, turn: { botId: bot.id, sessionId, ...rec.run }, new: true }, botAuthor(bot.id));
         rec.postId = post.id;
         rec.postReady = Promise.resolve(post.id);
       } catch (e) { log('could not create the turn post:', errText(e)); }
     }
-    if (rec.threadId) {
+    if (rec.threadId && !superseded) {
       await channels.threads.update(channelId, rec.threadId, { sessions: { [bot.id]: sessionId } }).catch(() => {});
     }
     await refreshThread(channelId, rec.threadId);
@@ -1171,6 +1201,9 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     const channelId = sb.channelId ?? (sb.kind === 'dm' ? bot.dmChannelId : null);
     if (!channelId && !['pulse', 'learner'].includes(sb.kind)) return false;
     const threadId = sb.threadId ?? null;
+    // 置き換えられた会話（#261）は、起動で付け直しても、スレッドへ新しく投稿しない・参照先を書き戻さない・候補を替えない・休憩を記録しない（rec.superseded が onTurnEnd まで効く）。
+    // 付け直す前から作業中の投稿があれば、それは今までどおり追って終わらせる（「…」のまま残さない）
+    const { superseded } = await supersededState(sessionId, sb, bot.id);
     const page = channelId ? await channels.read({ channelId, ...(threadId ? { threadId } : {}), limit: 100 }).catch(() => ({ posts: [] })) : { posts: [] };
     // 途中送信で投稿が分かれていれば、同じ会話の投稿が何件かある。書き続けているのは最後の投稿（ADR 0117 の追記）。
     // 付け直すのは書き途中のターンの投稿（作業中・あなた待ち）。同じ会話の前のターンの、書き終えた投稿を拾わない（拾うと黙って終えたときに消してしまう）
@@ -1181,9 +1214,9 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       startedAt: turn.startedAtMs ?? card?.startedAtMs ?? now(),
       postId: post?.id ?? null, postReady: Promise.resolve(post?.id ?? null),
       inner: null, pulseBot: Boolean(brain && bot.pulse?.on),
-      itemIds: [], cursor: sb.postCursor ?? null, tail: null, callers: new Map(),
-      // 投稿がまだ無かったターン（後で作るターンだった）は、付け直しても見せるものができるまで作らない
-      deferPost: !post && (['pulse', 'learner'].includes(sb.kind) || (POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || Boolean(threadId)))),
+      itemIds: [], cursor: sb.postCursor ?? null, tail: null, callers: new Map(), superseded,
+      // 投稿がまだ無かったターン（後で作るターンだった）は、付け直しても見せるものができるまで作らない。置き換えられた会話は作らない
+      deferPost: !superseded && !post && (['pulse', 'learner'].includes(sb.kind) || (POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || Boolean(threadId)))),
       cur: '', last: '', parts: [], sawText: false, presents: [],
       spoke: false, filled: false, explicit: null, explicitMentions: new Set(), waiting: new Set(card?.waits ?? []), priorReply: null,
       state: card?.waits?.length ? 'waiting' : 'working', postedState: post?.state ?? 'working',
@@ -1223,7 +1256,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     active.set(sessionId, rec);
     for (const [id, live] of restoredSteers) liveSteers.set(id, live);
     const key = threadKeyOf(channelId, threadId);
-    if (key) failedKeys.delete(key);
+    if (key && !superseded) failedKeys.delete(key);
     await refreshThread(channelId, threadId);
     return true;
   }
@@ -1538,7 +1571,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         if (rec.itemIds.length) await inbox.remove(rec.itemIds);
         return;
       }
-      if (limited && POST_KINDS.has(rec.kind) && rec.channelId && !rec.stopped && await allowed()) {
+      // 置き換えられた会話（#261）は、スレッドの会話ではないので、候補を替えない（替えると、スレッドの今の会話を「替えた先」として知らせてしまう）
+      if (limited && POST_KINDS.has(rec.kind) && rec.channelId && !rec.stopped && !rec.superseded && await allowed()) {
         await sidecarChains.get(sessionId);
         const bot = await getBot(rec.botId);
         const channel = bot && botCandidates(botRoutingSettings(bot)).length > 1
@@ -1575,7 +1609,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         rec.postId = post?.id ?? null;
       }
       if (rec.postId && !retry) ({ woke, reply, post } = await finalizePost(rec, state, ok, { limited }));
-      else if (state === 'failed' && rec.channelId && POST_KINDS.has(rec.kind)) {
+      else if (state === 'failed' && rec.channelId && POST_KINDS.has(rec.kind) && !rec.superseded) {
         await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.turn.failed', { error: rec.error ?? '' }), undefined, rec.taint);
       }
       if (ok && !interrupted && !rec.waiting.size && reply && rec.suggestionRequest) {
@@ -1584,7 +1618,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       // 途中送信で前の投稿を確定していて、最後の投稿に返事が無いとき（何も言わずに終えた・まだ投稿が無い）は、前の投稿の返事を呼んだ bot へ返す（ADR 0117 の追記）
       if (!reply && rec.priorReply && (ok || state === 'failed') && !rec.stopped && !limited) reply = rec.priorReply;
       const key = threadKeyOf(rec.channelId, rec.threadId);
-      if (key) { if (state === 'failed') failedKeys.add(key); else failedKeys.delete(key); }
+      if (key && !rec.superseded) { if (state === 'failed') failedKeys.add(key); else failedKeys.delete(key); }
     } catch (e) { log('could not finalize the turn post:', errText(e)); }
     finally {
       // 次のターンの記録が先にできていたら、それは消さない
@@ -1599,7 +1633,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     } : null);
     if (rec.pulseBot && (rec.kind === 'thread' || rec.kind === 'dm')) await noteResult(rec, { outcome, interrupted, reply }).catch((e) => log('could not write the stream line:', errText(e)));
     // 使用量の上限に当たった: 休憩中にして、Pleiad のお知らせを出す（bot の発言には上限の文を書かない）
-    if (limited && !nextSession && await allowed()) await limitReached(rec, Number(interrupted?.resetsAt)).catch((e) => log('could not record a usage limit:', errText(e)));
+    if (limited && !nextSession && !rec.superseded && await allowed()) await limitReached(rec, Number(interrupted?.resetsAt)).catch((e) => log('could not record a usage limit:', errText(e)));
     if (nextSession) {
       // 替わったことを 1 行残す（承認済み 2026-12-01）。書き出す前に黙ってやり直す（retry）ときも残す。
       // 途中まで書いて止めたとき（!retry）は、止まったエージェントと替えた先を知らせの文に入れる
@@ -1898,6 +1932,21 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       return { sessionId: pending.sessionId, channelId: pending.channelId, started: false };
     },
     start, stop, onPosted, onReacted, claimPost, wake, wakePost, handoff, wakeReserved, stopThread, turnExtras, restoreTurn, liveSteersFor, itemIdsFor, callersFor, threadOfSession, sessionsOfThread, onTurnEvent, onTurnReplayEnd, onTurnEnd, onPermission, onCompacted, branchThread, resendThread, pendingPosts, withdrawPending,
+    /**
+     * 会話の「今の会話」（#261）。置き換えられた会話（sidecar `bot` の supersededBy）は、鎖をたどった末尾の会話を返す。置き換えられていなければ sessionId 自身。
+     * sessions.send と子の完了の知らせが、宛先の会話が置き換えられていたときに今の会話へ届けるのに使う。輪・消えた引き継ぎ先は、転送せずその手前で止める
+     */
+    currentSessionOf: (sessionId) => currentSessionOf(sessionId, readSidecar),
+    /**
+     * 置き換えられた会話（#261）の、置き換えられたスレッドと、スレッドの今の会話。置き換えられていなければ null（スレッドがこの会話を指していれば印は古いので外して null）。
+     * 明示の channels.post が、その会話から、置き換えられたスレッドへ書くのを断るのに使う（turnExtras・restoreTurn と同じ判定。supersededState）
+     */
+    supersededThread: async (sessionId) => {
+      const sb = await sidecarOf(sessionId);
+      if (!sb?.botId) return null;
+      const state = await supersededState(sessionId, sb, sb.botId);
+      return state.superseded ? { channelId: sb.channelId, threadId: sb.threadId, current: state.current } : null;
+    },
     /** テスト・診断用: 走っている bot のターンの数 */
     activeCount: () => active.size,
     /** 使用量の上限で休んでいれば解除の時刻（ms）。bots.overview の restingUntil（ADR 0119） */

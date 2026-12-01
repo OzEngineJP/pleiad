@@ -9049,6 +9049,8 @@ agentTasks = await createAgentTasks({
   reportUnconfirmedStop: task => recordTaskStops([{ ...task, stopUnconfirmed: true }], 'restart'),
   recoverNotice: async task => isRemoteOwner(task.parentSessionId) ? 'unknown'
     : store.recoverTaskNotice(task, taskStop(task, { noticeUnconfirmed: true })),
+  // 依頼元の会話が bot のスレッドの会話で、候補の切り替えで置き換えられていたら、完了の通知は今の会話へ届ける（#261。core/bots/supersede.mjs）
+  ownerOf: sessionId => isRemoteOwner(sessionId) ? sessionId : (botHost?.currentSessionOf(sessionId) ?? sessionId),
   changed: () => { syncTodoTasks(); broadcastRunning(); completionNotices.changed(); remoteTasksChanged(); },
   // 人間の承認を待っているか。承認は core/server.mjs 側にしかないので判定を渡す。
   // 中継の複製も数える（孫が止まっていれば、その子も止まっている）

@@ -15,7 +15,9 @@
 //   各モジュールには deps をまとめた HostTools（下の host）を渡す。emit(event) は sessionId: null で全接続へ、emitSession(sessionId, event) は会話の出来事
 //
 //   BotHost（server.mjs のつなぎ目。どれも例外を外へ出さない。bot の会話でなければ何もしない）:
-//     opsDeps(): { channels, bots, memory, memoryLearner, brain, pulse, wakes, routines, botOfSession, wake }   … opsDeps() に足す。ops の handler が ctx.channels などで呼ぶ。
+//     currentSessionOf(sessionId): Promise<string>   … 置き換えられた会話（候補の切り替えで作り直された古い会話。#261）の、スレッドの今の会話。置き換えられていなければ自分。読めなければ自分（転送しない）
+//     supersededThread(sessionId): Promise<{ channelId, threadId, current } | null>   … 置き換えられた会話なら、置き換えられたスレッドとスレッドの今の会話（#261。明示の channels.post がそのスレッドへの書き込みを断る）。読めなければ null（書き込みを止めない）
+//     opsDeps(): { channels, bots, memory, memoryLearner, brain, pulse, wakes, routines, botOfSession, currentSessionOf, supersededThread, wake }   … opsDeps() に足す。ops の handler が ctx.channels などで呼ぶ。
 //                       brain は bot の頭の中の保存（思考の流れ・気がかり。core/brain/store.mjs）、pulse は心拍（core/brain/pulse.mjs。ADR 0126）、
 //                       wakes は bot が自分で決めた時刻に起きる予約（core/brain/wakes.mjs。ADR 0140）
 //                       memoryLearner は夜の整理（core/memory/learn.mjs）。memory.learnStatus が status() を呼ぶ
@@ -202,14 +204,25 @@ export function createBotHost(deps) {
     } catch (err) { return fail(err); }
   };
 
+  /** 置き換えられた会話の「今の会話」（#261）。読めなければ転送せず、宛先のまま（送信を止めない） */
+  const currentSessionOf = async (sessionId) => {
+    try { return await dispatch.currentSessionOf(sessionId); } catch { return sessionId; }
+  };
+
+  /** 置き換えられた会話の、置き換えられたスレッド（#261）。読めなければ null（書き込みを止めない） */
+  const supersededThread = async (sessionId) => {
+    try { return await dispatch.supersededThread(sessionId); } catch { return null; }
+  };
+
   return {
     enablement,
+    currentSessionOf,
     async withPost(args, author, fn) {
       await requirePost(args, author);
       return withPost(args, author, async () => { await requirePost(args, author); return fn(); });
     },
     acquireBot: (botId) => bots.acquire(botId),
-    opsDeps: () => ({ channels, bots, memory, memoryLearner: learner, brain, pulse, wakes, routines, botOfSession, botEnablement: enablement,
+    opsDeps: () => ({ channels, bots, memory, memoryLearner: learner, brain, pulse, wakes, routines, botOfSession, currentSessionOf, supersededThread, botEnablement: enablement,
       botNextActions: async (args) => await suggestionsEnabled()
         ? nextActions.read(args, args.consumeId) : { suggestions: [], consumed: false },
       wake: guard('wake', (args) => dispatch.wakePost(args), { woken: false, reason: 'failed' }),

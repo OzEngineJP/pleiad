@@ -159,8 +159,24 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   // 付け直すターン（無停止の更新 2b-7）の委譲の子のタスク id。起動の復元で interrupted にせず、adoptRun() が結果の確定を引き継ぐ（stage2-server-state.md S8）
   adopting = [], stopUnconfirmed = () => false, reportUnconfirmedStop = async () => {},
   recoverNotice = async () => 'unknown',
+  // 依頼元の会話が置き換えられているとき、通知を届ける今の会話の id（#261）。(sessionId) → 今の会話の id。置き換えられていなければ sessionId 自身。
+  // 候補の切り替えで依頼元の会話が作り直されると、子は不変の parentSessionId（古い会話）を指したままになる。通知はスレッドの今の会話へ届ける
+  // （古い会話を起こすと、スレッドの会話と並んで動く）。記録の parentSessionId は書き換えない（子の持ち主・ply_task_list の対象は今のまま。引き継ぎは別の仕事）
+  ownerOf = null,
   // 子の回が終わり、止まった状態（完了・失敗・取り消し）になった。子の会話の id を渡す。エージェントのブラウザーのデーモンを止める（core/agent-browser.mjs。ADR 0180）
   ended = () => {} }) {
+  if (ownerOf) {
+    // 通知の口（ready・steerable・deliver*・recoverNotice）へ渡す行だけ、parentSessionId を今の会話にする（ownerOf が読めなければ元のまま）
+    const forwarded = async (r) => {
+      const to = await Promise.resolve(ownerOf(r?.parentSessionId)).catch(() => null);
+      return typeof to === 'string' && to && to !== r.parentSessionId ? { ...r, parentSessionId: to } : r;
+    };
+    const one = (fn) => async (r, ...rest) => fn(await forwarded(r), ...rest);
+    const many = (fn) => async (rows, ...rest) => fn(await Promise.all(rows.map(forwarded)), ...rest);
+    ready = one(ready); steerable = one(steerable); recoverNotice = one(recoverNotice);
+    deliver = many(deliver); deliverSilence = one(deliverSilence); deliverCommand = one(deliverCommand);
+    deliverBackground = one(deliverBackground); deliverRetry = one(deliverRetry); deliverLimitSwitch = one(deliverLimitSwitch);
+  }
   const silenceMs = Number.isFinite(silenceMinutes) && silenceMinutes > 0 ? silenceMinutes * 60000 : 0;
   const commandMs = Number.isFinite(commandMinutes) && commandMinutes > 0 ? commandMinutes * 60000 : 0;
   const backgroundMs = Number.isFinite(backgroundMinutes) && backgroundMinutes > 0 ? backgroundMinutes * 60000 : 0;

@@ -41,6 +41,17 @@ export function createSendLimiter({ max = SEND_RATE.max, windowMs = SEND_RATE.wi
 }
 const sendLimiter = createSendLimiter();
 
+/**
+ * sessions.send の宛先が置き換えられた会話（候補の切り替えで作り直された古い bot のスレッドの会話。#261）なら、スレッドの今の会話の id を返す。
+ * 置き換えられていなければ（bot の会話でなければ・今の会話なら）宛先のまま。読めなければ転送せず宛先のまま（送信を止めない）。
+ * 古い会話を起こすと、スレッドの会話と並んで動くので、断らず今の会話へ届ける。返り値の forwardedFrom と note で、送った側が以後の宛先を直せる
+ */
+async function deliveryTarget(ctx, id) {
+  if (!ctx.currentSessionOf) return id;
+  const to = await Promise.resolve(ctx.currentSessionOf(id)).catch(() => id);
+  return typeof to === 'string' && to ? to : id;
+}
+
 /** Bot limits run after the shared guards and mode comparison, and again immediately before sending. */
 async function botSendGuard(ctx, targetId) {
   const binding = ctx.actor.sessionId ? await ctx.botOfSession?.(ctx.actor.sessionId) : null;
@@ -375,23 +386,26 @@ export const conversationOps = [
     summary: 'agent:ops.sessions.send.summary',
     risk: 'write',
     riskReason: 'The message runs under the target conversation\'s own approval mode, the same as when a person types it there; it is queued like the screen\'s send and the target\'s history marks it as sent on the user\'s behalf by the sender. When the target\'s approval mode is stronger than the caller\'s (scope or autonomy higher), riskOf raises it to guarded so an agent cannot borrow a stronger conversation. Sending to itself, across a delegation (parent and child), or over 20 sends in 10 minutes is refused',
-    riskOf: async (ctx, { sessionId: id }) => {
+    riskOf: async (ctx, { sessionId: given }) => {
+      const id = await deliveryTarget(ctx, given);
       await sendGuard(ctx, id);
       const risk = await sendRisk(ctx, id);
       await botSendGuard(ctx, id);
       return risk;
     },
     approvalWords: 'send',
-    confirm: (ctx, { sessionId: id, text }) => sendCard(ctx, id, 'ops.sessions.send.card', { text: clip(text, CARD_TEXT) }),
+    confirm: async (ctx, { sessionId: given, text }) => sendCard(ctx, await deliveryTarget(ctx, given), 'ops.sessions.send.card', { text: clip(text, CARD_TEXT) }),
     scope: 'session',
     input: z.object({
       sessionId: sessionId('send'),
       text: z.string().trim().min(1).max(SEND_TEXT_MAX).describe(D('send', 'text')),
       reason: z.string().trim().min(1).max(500).optional().describe(D('send', 'reason')),
     }),
-    output: z.object({ sessionId: z.string(), messageId: z.string(), status: z.string() }),
+    // 置き換えられた会話あてなら、sessionId は実際に届けた今の会話。forwardedFrom に送ろうとした会話、note に以後の宛先の案内が付く（#261）
+    output: z.object({ sessionId: z.string(), messageId: z.string(), status: z.string(), forwardedFrom: z.string().optional(), note: z.string().optional() }),
     surfaces: { ui: false, mcp: 'catalog', cli: { path: ['sessions', 'send'], positional: ['sessionId', 'text'] } },
-    handler: async (ctx, { sessionId: id, text, reason }) => {
+    handler: async (ctx, { sessionId: given, text, reason }) => {
+      const id = await deliveryTarget(ctx, given);
       await sendGuard(ctx, id);
       const bot = await botSendGuard(ctx, id);
       const own = ctx.actor.sessionId ? (await ctx.sessions.get(ctx.actor.sessionId))?.row : null;
@@ -400,7 +414,8 @@ export const conversationOps = [
         ...(own ? { sessionId: own.id, title: own.title ?? '', backend: own.backend ?? null } : {}), ...(bot ? { botId: bot.id, name: bot.name, icon: bot.icon } : {}) };
       sendLimiter.note(ctx.actor.sessionId ?? '');
       const item = await fromHost(() => ctx.conversations.send({ sessionId: id, text, sentBy, reason: reason ?? null, actor: ctx.actor }));
-      return { sessionId: id, messageId: item.id, status: item.status };
+      return { sessionId: id, messageId: item.id, status: item.status,
+        ...(id !== given ? { forwardedFrom: given, note: agentT(ctx.locale, 'ops.sessions.send.forwarded', { from: given, to: id }) } : {}) };
     },
   }),
 
