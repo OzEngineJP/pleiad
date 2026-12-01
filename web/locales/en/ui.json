@@ -5468,6 +5468,8 @@
       "delete": "Delete file",
       "trashed": "File moved to the trash",
       "trashedPurged": "File moved to the trash. The trash went over its size limit, so {{files}} older file(s) were permanently deleted",
+      "alsoRemoved_one": "The other block using the same file was removed too",
+      "alsoRemoved_other": "The other {{count}} blocks using the same file were removed too",
       "undo": "Undo",
       "restored": "File restored",
       "deleteFailed": "Could not move the file to the trash",

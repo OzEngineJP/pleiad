@@ -15,6 +15,8 @@ export function attachmentIdOf(block: Block | undefined): string | undefined {
 
 /**
  * 画像・ファイルのブロックを本文から消し、その添付を Plus のごみ箱へ移す（確認は出さない）。消したあと、短い通知に「元に戻す」を出す。
+ * 複製したブロックは同じ添付を指す。添付だけをごみ箱へ移すと、残ったブロックが「表示できないファイル」の行になるので、
+ * 同じページで同じ添付を指すブロックは、添付といっしょに全部外す（通知にその数を添える。「元に戻す」で全部が元の位置へ戻る）。
  * 戻す = 先に添付をごみ箱から戻し（容量が足りなければ 413。ブロックは戻さず、ファイルはごみ箱に残る）、次にブロックを元の位置へ戻す
  * （添付だけ戻してもページには出ない。ごみ箱の添付を指すブロックは Plus が受けないので、この順）。
  * 消す・戻すのどちらのあとも使用量が変わるので、refreshUsage で帯を読み直す。
@@ -26,21 +28,31 @@ export async function deleteAttachmentWithUndo({ store, pageId, blockId, notify,
   manage?: () => void;
 }) {
   const doc = store.getState().docs[pageId];
-  const index = doc?.blocks.findIndex(item => item.attrs?.blockId === blockId) ?? -1;
-  const block = doc?.blocks[index];
+  const block = doc?.blocks.find(item => item.attrs?.blockId === blockId);
   const attachmentId = attachmentIdOf(block);
   if (!doc || !block || !attachmentId) return;
-  // 戻す位置の目印 = 消した時の次のブロック（それが無くなっていたら元の番号、最後だったなら末尾）
-  const next = doc.blocks[index + 1]?.attrs?.blockId;
+  // 消すブロック = 押したブロックと、同じ添付を指す、このページのほかのブロック（上から）。戻す位置は、消す前の並びで覚える
+  const order = doc.blocks.map(item => item.attrs?.blockId);
+  const removed = doc.blocks.flatMap((item, at) => {
+    const id = item.attrs?.blockId;
+    return typeof id === 'string' && attachmentIdOf(item) === attachmentId ? [{ block: item, id, at }] : [];
+  });
+  // 戻す位置 = 消した時に後ろに続いていたブロックのうち、今あるもの（先に戻したものを含む）の手前。どれも無ければ末尾
   const bringBack = () => store.edit(pageId, current => {
-    if (current.blocks.some(item => item.attrs?.blockId === blockId)) return [];
-    const found = next === undefined ? -1 : current.blocks.findIndex(item => item.attrs?.blockId === next);
-    const at = found >= 0 ? found : next === undefined ? current.blocks.length : Math.min(index, current.blocks.length);
-    return [{ type: 'insert', block, at }];
+    const ids = current.blocks.map(item => item.attrs?.blockId);
+    return removed.flatMap(({ block: item, id, at }) => {
+      if (ids.includes(id)) return [];
+      const later = order.slice(at + 1).find(candidate => candidate !== undefined && ids.includes(candidate));
+      const place = later === undefined ? ids.length : ids.indexOf(later);
+      ids.splice(place, 0, id);
+      return [{ type: 'insert' as const, block: item, at: place }];
+    });
   });
 
-  await store.edit(pageId, current => current.blocks.some(item => item.attrs?.blockId === blockId)
-    ? [{ type: 'delete', blockId }] : []);
+  await store.edit(pageId, current => removed
+    .filter(({ id }) => current.blocks.some(item => item.attrs?.blockId === id))
+    .map(({ id }) => ({ type: 'delete' as const, blockId: id })));
+  const others = removed.length - 1;
   let purged = 0;
   try {
     // 204 は本文なし（{}）。ごみ箱が容量を超えて古いファイルが完全に消えたときだけ { trashPurged: { files } } が来る
@@ -55,7 +67,8 @@ export async function deleteAttachmentWithUndo({ store, pageId, blockId, notify,
     return;
   }
   refreshUsage?.();
-  notify?.(purged > 0 ? t('storage.attachment.trashedPurged', { files: purged }) : t('storage.attachment.trashed'), {
+  const trashed = purged > 0 ? t('storage.attachment.trashedPurged', { files: purged }) : t('storage.attachment.trashed');
+  notify?.(others > 0 ? `${trashed} ${t('storage.attachment.alsoRemoved', { count: others })}` : trashed, {
     label: t('storage.attachment.undo'),
     onClick: () => {
       void store.client.request('restoreAttachment', { ids: [attachmentId] }).then(() => {

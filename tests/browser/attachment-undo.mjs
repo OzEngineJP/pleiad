@@ -287,6 +287,56 @@ try {
       await page.locator('.file-toast-close').click();
       await toast.waitFor({ state: 'hidden' });
 
+      // 4c. 複製したブロックは同じ添付を指す。「ファイルを削除」は、同じページで同じ添付を指すブロックも外す（残すと、添付がごみ箱へ移って
+      // 「表示できないファイル」の行になる）。知らせに外した数を添え、「元に戻す」で全部が元の位置へ戻る
+      await openActions('image');
+      await actions().getByRole('button', { name: '複製', exact: true }).click();
+      await actions().waitFor({ state: 'hidden' });
+      // ファイルのブロックは 4 で消えている（4 つ）ので、複製で 5 つ
+      await page.waitForFunction(count => document.querySelectorAll('.wp-block').length === count, fixture.order.length);
+      const withCopy = await shownOrder();
+      const copy = withCopy.find(item => !fixture.order.includes(item));
+      assert.ok(copy, '複製したブロックが出ない');
+      assert.equal(withCopy.indexOf(copy), withCopy.indexOf(blockId.image) + 1, '複製は元の直後に入る');
+      assert.equal(await page.locator('img.wp-image').count(), 2, '複製の画像が出ていない');
+      await until(() => plusOrder().includes(copy));
+      const trashedBefore = sent('attachment.delete').length;
+      reads = usageReads();
+      await deleteFile('image');
+      await toast.waitFor();
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent?.includes('ほかの 1 件'));
+      assert.equal((await toastText.textContent()).replace(/\s+/g, ' ').trim(), 'ファイルをゴミ箱に移しました 同じファイルを使うほかの 1 件のブロックも外しました');
+      assert.equal(await undo.textContent(), '元に戻す');
+      assert.deepEqual(await shownOrder(), withCopy.filter(item => item !== blockId.image && item !== copy), '同じ添付を指すブロックが残っている');
+      assert.equal(await page.locator('.wp-hidden').count(), 0, '「表示できないファイル」の行が出ている');
+      await until(() => sent('attachment.delete').length === trashedBefore + 1);
+      assert.equal(sent('attachment.delete')[trashedBefore].id, fixture.imageAttachment);
+      assert.ok(plus.state.storage.trashed.has(fixture.imageAttachment));
+      await until(() => !plusOrder().includes(blockId.image) && !plusOrder().includes(copy));
+      // ごみ箱の添付を指すブロックが Plus の本文に残らない（残ると、再読み込みや別の端末で「表示できないファイル」の行になる）
+      assert.equal(plus.withStore(store => store.getPage({ id: fixture.memo }).blocks.filter(item => item.attrs?.attachmentId === fixture.imageAttachment).length), 0);
+      await waitUsageRead(reads);
+      await noOverflow('複製ごとファイルを削除した');
+      await toastInside('複製ごとファイルを削除した');
+      await shot('attachment-trashed-copy');
+      await undo.click();
+      await page.waitForFunction(() => document.querySelectorAll('img.wp-image').length === 2);
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルを元に戻しました');
+      assert.deepEqual(await shownOrder(), withCopy, '複製も含めて元の位置に戻っていない');
+      assert.equal(await page.locator('.wp-hidden').count(), 0);
+      await until(() => plusOrder().join() === withCopy.join());
+      assert.ok(!plus.state.storage.trashed.has(fixture.imageAttachment));
+      await page.locator('.file-toast-close').click();
+      await toast.waitFor({ state: 'hidden' });
+      // 複製は、ここでは用が済んだので、通常の「削除」で外す（添付はごみ箱へ移さない）
+      await page.evaluate(next => { document.querySelector(`[data-wp-block="${next}"]`)?.scrollIntoView(); }, copy);
+      if (width === 1280) await page.locator(`[data-wp-block="${copy}"]`).hover();
+      await page.locator(`[data-wp-block="${copy}"] .wp-block-handle`).click({ position: { x: 18, y: 12 } });
+      await actions().getByRole('button', { name: '削除', exact: true }).click();
+      await page.locator(`[data-wp-block="${copy}"]`).waitFor({ state: 'detached' });
+      await until(() => !plusOrder().includes(copy));
+      assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.file));
+
       // 5. 通常の「削除」は、ブロックだけを消す（添付はごみ箱へ移さない・知らせも出さない）
       const deletes = sent('attachment.delete').length;
       await openActions('image');
