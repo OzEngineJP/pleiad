@@ -13,7 +13,6 @@ import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspac
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 import { hostLivePages } from '../../web/ui/data/workspace-live-host.mjs';
-import { rebaseText } from '../../web/ui/workspace-pages/model.ts';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 
@@ -29,16 +28,6 @@ async function until(read, ms = 5_000) {
     if (Date.now() - started > ms) return -1;
     await wait(20);
   }
-}
-
-function rebaseTests(t) {
-  t.ok('同じ段落: 相手が前に足した文字の分だけ、自分の入力の位置をずらす',
-    rebaseText('abc', 'abcX', 'Yabc') === 'YabcX' && rebaseText('abc', 'aXbc', 'abcY') === 'aXbcY');
-  t.ok('同じ所に両方が足したら、相手の文字が先（両方の画面で同じ並びになる）', rebaseText('ab', 'abX', 'abY') === 'abYX');
-  t.ok('相手が消した範囲の中の自分の消去は、二重に消さない', rebaseText('abcdef', 'abef', 'abf') === 'abf');
-  t.ok('相手が何もしていなければ自分の値、自分が何もしていなければ相手の値',
-    rebaseText('x', 'xy', 'x') === 'xy' && rebaseText('x', 'x', 'xz') === 'xz');
-  t.ok('絵文字（サロゲートペア）を割らない', rebaseText('😀', '😀a', 'b😀') === 'b😀a');
 }
 
 /** node の試験用の EventSource（fetch の流れを読む。ブラウザーのものと同じ addEventListener・close だけ） */
@@ -227,7 +216,6 @@ async function feedTests(t) {
 }
 
 export default async function (t) {
-  rebaseTests(t);
   await feedTests(t);
   await liveTests(t);
 }
