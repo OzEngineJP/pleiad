@@ -1153,6 +1153,7 @@
       "NOT_YOUR_POST": "Post {{id}} is not yours, so it cannot be edited or deleted.",
       "READ_ONLY_CHANNEL": "This conversation is in a read-only or plan mode, so it cannot write outside its own thread or DM ({{id}}). It can reply only in the thread or DM of this conversation.",
       "HIDDEN_CONVERSATION": "This conversation (a hidden heartbeat or memory-organizer conversation) cannot write to channels.",
+      "THREAD_SUPERSEDED": "The conversation for this thread has changed to the current conversation ({{current}}). Statements to this thread are made by the current conversation, so this conversation cannot write to it. You can still write to other channels and threads.",
       "CHANNEL_NAME_TAKEN": "The channel name {{name}} is already in use (archived channels do not count).",
       "CHANNEL_ARCHIVED": "Channel {{id}} is archived, so nothing new can be posted. Bring it back with channels.archive.",
       "SETTING_NOT_FOUND": "No such setting: {{key}}. Find keys with settings.list.",

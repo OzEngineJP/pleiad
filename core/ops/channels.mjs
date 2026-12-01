@@ -13,6 +13,8 @@
 // post は、投稿の主体が AI（bot を含む）で、@ の宛先の bot の承認モードが主体の会話より強い（範囲・自律のどちらかが上）ときは、投稿は残すが起こさず、
 // channels.wake（guarded。「<bot> は <モード> で動きます。起こしますか」の承認カード）を出す。人の投稿・同じか弱い bot への @ は確認なし。呼び合いの回数の上限は置かない（ADR 0109）。
 // bot の会話に束縛された post は、threadId を省くとその会話のスレッド。チャンネルの流れへ書くのは threadId: null と new: true を一緒に渡したときだけ。
+// 置き換えられた会話（候補の切り替えで作り直された古い会話。#261）は、置き換えられたスレッド（threadId を省いて落ちる先を含む）へ書くと THREAD_SUPERSEDED で断る（今の会話の id を示す）。
+// ほかのチャンネル・スレッドへは書ける。判定は dispatch の supersededState（ターンの始まり・起動の付け直しと同じ。スレッドがこの会話を指していれば印は古いので外してふつうに書ける）。
 // bot が自分のスレッドへ書いた返事は、そのターンの最初の 1 件がターンの投稿に入り、2 件目からは新しい投稿（ADR 0117。決めるのは dispatch.claimPost）。
 import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
@@ -487,6 +489,13 @@ export const channelOps = [
         throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'threadId: null writes to the channel flow, which is not the thread of this conversation; pass new: true with it. Omit threadId to write to this thread' }));
       }
       const target = inThread && threadId === undefined ? sb.threadId : threadId;
+      // 置き換えられた会話からは、置き換えられたスレッドへ書けない（1 つのスレッドで bot が投稿する会話は常に 1 つ）。ほかのスレッド・チャンネルは通す
+      if (inThread && target === sb.threadId && sb.supersededBy) {
+        const gone = await ctx.supersededThread?.(ctx.actor.sessionId);
+        if (gone && gone.channelId === args.channelId && gone.threadId === target) {
+          throw new OpError('THREAD_SUPERSEDED', agentT(ctx.locale, 'ops.errors.THREAD_SUPERSEDED', { current: gone.current }));
+        }
+      }
       const origin = inThread && target === null ? { channelId: sb.channelId, threadId: sb.threadId } : undefined;
       await refuseReadOnlyElsewhere(ctx, { channelId: args.channelId, threadId: target });
       // 起こす宛先に強い bot がいれば、投稿は残して起こさず、承認（channels.wake）を出す。人の投稿は確認しない
