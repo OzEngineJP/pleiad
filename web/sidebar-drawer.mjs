@@ -72,7 +72,7 @@ export function createSidebarDrawer({
   // Pleiad Plus の状態（設定 › Pleiad Plus の status。web/plus-settings.mjs）を画面の枠へ渡す。
   //   アカウントの入口は、アイコンの列のいちばん下の丸（web/ui/frame/AccountMenu.tsx）だけ。枠が状態から丸とメニューを描く
   function paintSideFoot() {
-    frame.plus(getPlusStatus());
+    frame.hostPlus(getPlusStatus());
   }
   /** 設定 › Pleiad Plus のページを開く（接続状態の「ログイン」の行から）。引き出しは閉じておく */
   function openPlusPage() { setDrawer(false); openPlusSettings(); }

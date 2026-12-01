@@ -319,7 +319,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (started) void restore(readFrameRoute(location.hash)).catch(console.error);
   });
 
-  return {
+  const frameApi = {
     settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
     async openPlusBrowserSettings(section, kind, tenantId) {
       // 契約があり、その項目が開けるときは、別の画面へ移らず枠の中で開く。無い・開けないときは今までどおり
@@ -392,6 +392,14 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
         });
       }
     },
+    /**
+     * つないだホスト（PC）が報せる Plus の状態（sidebar-drawer の paintSideFoot）。デスクトップではそのまま plus() と同じ。
+     * ブラウザー版のログインはこの端末のセッション（GET /session）が正本で、PC の状態（別のアカウント・未ログイン・取れない）は
+     * 枠の状態にしない。入れると、会話・チャンネルでホストへつないだ瞬間にログインが外れ、左の列からページの入口が消える。
+     */
+    hostPlus(status) {
+      if (!plusBrowser) frameApi.plus(status);
+    },
     startLocal() {
       if (plusBrowser || !initial || nativeArea(initial.area)) return;
       if (settingsArea(initial.area)) {
@@ -417,6 +425,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       else commit(selectedNative, { replace: true });
     },
   };
+  return frameApi;
 }
 
 export function createFrameTheme({ onChange }) {

@@ -58,7 +58,7 @@ try {
   const openDrawer = (page, id = 'openSidebar') => page.locator(`#${id}`).click();
   const drawer = (page, open) => page.waitForFunction(value =>
     document.documentElement.classList.contains('side-open') === value && document.querySelector('main').inert === value, open);
-  // 起動のときにログインしていれば、画面の入口（paintSideFoot → frame.plus(status)）が状態を枠へ届けるので、ページの札が出る
+  // 起動のときにログインしていれば、画面の入口（paintSideFoot → frame.hostPlus(status)）が状態を枠へ届けるので、ページの札が出る
   const plusKnown = async page => {
     if (!server.signedIn) await server.signIn();
     await page.locator('#facePages').waitFor({ state: 'attached' });

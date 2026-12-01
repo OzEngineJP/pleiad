@@ -228,8 +228,9 @@ export default async function (t) {
       /openRoutines\(\)\s*\{\s*setRoutinesOpen\(true\)\s*;?\s*\}/.test(chSide)
         && /openRoutines\(\)\s*\{\s*each\('openRoutines'\)\s*;?\s*\}/.test(chIndex)
         && /focusKey\(key\)/.test(side) && /'c:routines'/.test(chSide));
-    t.ok('Plus の状態は接続状態から枠（丸とメニュー）へ渡す（paintSideFoot → frame.plus）',
-      /function paintSideFoot\(\)\s*\{\s*frame\.plus\(getPlusStatus\(\)\);?\s*\}/.test(drawer)
+    // ブラウザー版では、つないだ PC の状態を枠のログインにしない（frame.hostPlus が捨てる。tests/browser/frame-profile.test.ts）
+    t.ok('Plus の状態は接続状態から枠（丸とメニュー）へ渡す（paintSideFoot → frame.hostPlus）',
+      /function paintSideFoot\(\)\s*\{\s*frame\.hostPlus\(getPlusStatus\(\)\);?\s*\}/.test(drawer)
         && /paintSideFoot\(\);/.test(client) && !/sidePlus/.test(drawer));
     t.ok('「ログインが要る」ときは設定に点を付ける',
       /dependencies\.syncAuthDot\(\);/.test(await fs.readFile(new URL('../../web/agent-connections.mjs', import.meta.url), 'utf8'))   // 印を直す呼びは認証の描き直し（agent-connections.mjs）にある

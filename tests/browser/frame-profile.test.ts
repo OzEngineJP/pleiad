@@ -23,8 +23,8 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); document.body.replaceChildren(); });
 
-/** The browser's frame as client-wire/frame.mjs starts it: signed in with the account GET /session answered */
-function startFrame(plusBrowser: object = {}) {
+/** The browser's frame as client-wire/frame.mjs starts it: signed in with the account GET /session answered (null = the desktop) */
+function startFrame(plusBrowser: object | null = {}) {
   const store = createUiStore();
   const loadPlusNavigation = vi.fn(async () => undefined);
   const frame = setupFrame(store, { setSidebar: vi.fn(), getSettings: () => ({ isOpen: () => false, open: () => true, close() {} }),
@@ -45,6 +45,36 @@ test('the account the page starts with carries the display name Plus sent, trimm
     expect(plain.plus().connected).toBe(true);
     expect('displayName' in plain.plus()).toBe(false);
   }
+});
+
+// Reported after 0.46.0-beta.7: choosing anything but Pages (Chats, Channels) made Pages vanish from the rail. Choosing Chats connects to the
+// host, and every Plus status the host (or its absence: null) reported replaced the sign-in GET /session gave this browser.
+test('the PC the browser connects to cannot change the browser\'s own Plus sign-in, so Pages stays in the rail on every screen', async () => {
+  const { frame, plus, store } = startFrame();
+  frame.plus(account());
+  store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
+  const route = () => store.getState().frame.route;
+  expect(await frame.navigate({ area: 'pages', path: [] })).toBe(true);
+  expect(route().area).toBe('pages');
+
+  for (const host of [null, { signedIn: false }, { available: false }, { signedIn: true, account: { email: 'other@example.invalid', operator: true } }]) {
+    frame.hostPlus(host as never);
+    expect(plus()).toMatchObject({ available: true, connected: true, email: 'person@example.invalid', operator: false });
+    expect(route().area).toBe('pages'); // the open Pages screen is not sent back to the last conversation either
+  }
+  // the session is still the only way to sign out
+  frame.plus(null as never);
+  expect(plus().connected).toBe(false);
+});
+
+test('on the desktop the host is the one that knows the Plus sign-in, so what it reports reaches the frame', () => {
+  const { frame, plus } = startFrame(null);
+  frame.hostPlus(account());
+  expect(plus()).toMatchObject({ available: true, connected: true, email: 'person@example.invalid' });
+  frame.hostPlus({ signedIn: false } as never);
+  expect(plus()).toMatchObject({ available: true, connected: false, email: '' });
+  frame.hostPlus(null as never);
+  expect(plus().available).toBe(false);
 });
 
 test('profileChanged changes the frame\'s plus.displayName at once, without asking for the session again', () => {
