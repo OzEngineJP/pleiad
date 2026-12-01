@@ -2971,6 +2971,7 @@
       "viewCode": "View source",
       "searchSettings": "Search settings",
       "consumption": "Usage and billing",
+      "storage": "Storage",
       "organization": "Organization",
       "application": "App",
       "operator": "Operator administration",
@@ -5448,6 +5449,26 @@
         "echoHint": "A browser feature. It helps avoid picking up sounds other than your voice when you listen on speakers. Turn it off if your voice sounds muffled. With it off, \"Speak to stop the reading\" is unavailable.",
         "permission": "If the microphone is not allowed, allow it in the browser's site settings (the lock icon in the address bar) or the OS privacy settings. The desktop app allows microphone use from this screen automatically."
       }
+    }
+  },
+  "storage": {
+    "banner": {
+      "percent": "You are using {{percent}}% of your storage ({{used}} of {{limit}})",
+      "almostFull": "Your storage is almost full ({{remaining}} left)",
+      "full": "Your storage is full. Adding files and writing to cloud hosts are paused",
+      "manage": "Manage storage",
+      "addCapacity": "Add storage",
+      "dismiss": "Dismiss"
+    },
+    "attachFailed": {
+      "full": "Storage is full, so it could not be added",
+      "manage": "Manage storage"
+    },
+    "trash": {
+      "moved": "Moved to trash",
+      "undo": "Undo",
+      "restoreFailed": "Could not restore it. Try again in a moment",
+      "restoreFull": "Storage is full, so it could not be restored"
     }
   },
   "workspacePages": {

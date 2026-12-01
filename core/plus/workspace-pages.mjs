@@ -10,6 +10,7 @@
 import { WorkspaceError, requireValue } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
+import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
 import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
@@ -141,6 +142,11 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
       return post(`/v1/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}`
         + `/pages/${encodeURIComponent(pageId)}/sharing/attachments`, body, signal);
     },
+    // ストレージ（保存容量）。今の範囲の tenant の /storage/usage（読む）と /storage/restore（ごみ箱から戻す）だけ
+    async storageRequest(method, name, body, { signal } = {}) {
+      const { tenantId } = await loadScope();
+      return session.client.request(method, storagePath('/v1', tenantId, name), { body, signal });
+    },
   };
   const reader = createPlusWorkspaceReader(app);
   const read = (operation, input) => reader.requestWorkspace(operation, input);
@@ -149,6 +155,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     return status?.signedIn && status.uid && status.email ? { uid: status.uid, email: status.email } : undefined;
   };
   const writes = createPlusWorkspaceOperations({ app, read, identity });
+  const storage = createPlusStorageOperations({ app });
 
   // 共同編集: 画面が手元に持つページの複製（core/plus/live-page.mjs）の同期を、ホストのログインで Plus へ中継する
   /** @param {{ action?: unknown, body?: unknown }} input */
@@ -176,6 +183,8 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     parseFormula: input => read('parseFormula', input),
     // 書く（と、書く操作と同じ組み立ての読み。ブラウザー版と同じ組み立て）
     ...writes,
+    // ストレージの使用量と「元に戻す」（ブラウザー版と同じ組み立て）
+    ...storage,
   };
   for (const name of unsupportedOperations) {
     operations[name] = () => { throw new WorkspaceRelayError('UNSUPPORTED', name + ' is not available with Pleiad Plus pages yet'); };

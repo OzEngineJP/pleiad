@@ -27,7 +27,10 @@ export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase?: (location: Location) => void;
 };
-export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void };
+/** banner: ヘッダーの下に出す帯（保存容量の知らせ）。データベースの画面は、ページの画面と同じ位置に出す */
+export type DatabasePageProps = SharedProps & Location & {
+  onBack?: () => void; listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; banner?: ReactNode;
+};
 type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' | 'name' }
   | { kind: 'property'; property?: Property }
@@ -63,13 +66,13 @@ export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onO
     onDeleteRow={onDeleteRow} />;
 }
 
-export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, banner }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}</header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} display="full" onBack={onBack}
-    renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onDelete={onDelete} onDeleteRow={onDeleteRow} />;
+    renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onDelete={onDelete} onDeleteRow={onDeleteRow} banner={banner} />;
 }
 
 function NameEditor({ value, label, placeholder, button, onSave }: {
@@ -82,10 +85,10 @@ function NameEditor({ value, label, placeholder, button, onSave }: {
   </EditorForm>;
 }
 
-function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow }: SharedProps & {
+function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow, banner }: SharedProps & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
-  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void;
+  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; banner?: ReactNode;
 }) {
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
   // The menu of one row: opened from a row ("…" or right-click) or from the heading of the opened row
@@ -282,6 +285,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     {pageMenu && (onDelete || onShare) && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
       onDelete={onDelete && (() => { setPageMenu(null); onDelete(); })} />}
     {rowMenu && removeRow && <PageMenu state={rowMenu} onClose={() => setRowMenu(null)} onDelete={() => deleteRow(rowMenu.id)} />}
+    {display === 'full' && banner}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>
         <div className="workspace-db-content">

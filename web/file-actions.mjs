@@ -67,6 +67,8 @@ export function samePath(a, b) {
 }
 
 const TOAST_MS = 4000;
+// いま出している知らせが消えるまでの時間（notify の ms で変える。次の notify は既定の 4 秒に戻る）
+let toastMs = TOAST_MS;
 // toastHover はポインターが載っている間、toastFocus はフォーカスが中にある間。toastBack はフォーカスが入る前に居た所
 let toastTimer, toastHover = false, toastFocus = false, toastBack = null;
 function hideToast(box) {
@@ -77,7 +79,7 @@ function hideToast(box) {
 /** 消えるまでの時間を数え直す。ポインターが載っている・フォーカスが中にある間は数えない */
 function armToast(box) {
   clearTimeout(toastTimer);
-  if (!toastHover && !toastFocus) toastTimer = setTimeout(() => hideToast(box), TOAST_MS);
+  if (!toastHover && !toastFocus) toastTimer = setTimeout(() => hideToast(box), toastMs);
 }
 function createToast() {
   const box = el('div', 'file-toast');
@@ -105,8 +107,10 @@ function createToast() {
  * 拡大表示（モーダルの dialog）が開いていればその中に出す（外に出すと背景の幕の下に隠れる）
  * @param {string} text
  * @param {{ label: string, onClick: () => void } | null} [action] 文の横に出すボタン（「元に戻す」など）
+ * @param {{ ms?: number }} [options] ms: 消えるまでの時間（既定 4000。ゴミ箱の「元に戻す」は 6000）
  */
-export function notify(text, action = null) {
+export function notify(text, action = null, { ms = TOAST_MS } = {}) {
+  toastMs = Number.isFinite(ms) && ms > 0 ? ms : TOAST_MS;
   const host = document.querySelector('dialog[open]') ?? document.body;
   const box = document.querySelector('.file-toast') ?? createToast();
   // 置き場所を移すと「離れた」が届かないことがあるので、載っている扱いをやめる

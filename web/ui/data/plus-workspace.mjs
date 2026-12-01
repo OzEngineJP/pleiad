@@ -1,3 +1,4 @@
+import { createPlusStorageOperations, storageOperations, storagePath } from '../../../core/plus/storage.mjs';
 import { collabSubscriber, createLivePages } from '../../../core/plus/live-page.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
 import { WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
@@ -88,6 +89,24 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     return json;
   }
 
+  /**
+   * Storage usage (the saved-size meter): the same tenant and session as the attachment upload. A GET with no body, so no CSRF token is needed.
+   */
+  async function storageRequest(method, name, body, { signal } = {}) {
+    const { scope } = await app.loadScope();
+    signal?.throwIfAborted();
+    const response = await sendHttp(storagePath('/session', scope.tenantId, name), {
+      method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+    });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = json.error ?? json;
+      throw Object.assign(new Error(error.message ?? 'Plus request failed'), { code: error.code, status: response.status, quota: error.quota });
+    }
+    return json;
+  }
+  const storage = createPlusStorageOperations({ app: { storageRequest } });
+
   async function attachmentRequest(pageId, body, options) {
     const { scope } = await app.loadScope();
     return sharingRequest('POST', '/tenants/' + encodeURIComponent(scope.tenantId)
@@ -150,6 +169,11 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure.
       // Calculated columns (formula) are offered only when this Plus says it creates them.
       try { return await capabilitiesWithPlus((await loadAccount()).tenant, () => send('capabilities', {})); } catch { return pagesCapabilities; }
+    }
+    if (storageOperations.includes(operation)) {
+      // Reading usage is open to a read-only reader too (the meter is not a write); "restore" brings back what was deleted, so it is one
+      if (operation === 'restoreStorage' && !writable) throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace is read-only');
+      try { return await storage[operation](input, options); } catch (error) { throw failureOf(error); }
     }
     if (unsupportedOperations.includes(operation)) {
       throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet');

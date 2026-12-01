@@ -32,13 +32,15 @@ export const settingsGroups = [
 export const settingsPages = settingsGroups.flatMap(([, , rows]) => rows);
 
 /**
- * Pleiad Plus のページの中の入口（使用状況と請求・組織・運営者）を、今のアカウントの状態で出すか決める。
+ * Pleiad Plus のページの中の入口（使用状況と請求・ストレージ・組織・運営者）を、今のアカウントの状態で出すか決める。
  * 旧設定の「請求」「組織」「組織の請求」「運営者」を出す条件をそのまま持ち込んでいる。
- * @param {'billing' | 'organization' | 'organization-billing' | 'operator'} section
+ * ストレージはログインしていれば出す（開けるのは権限のあるワークスペースだけで、無ければ開いたときに「開けません」を出す）。
+ * @param {'billing' | 'storage' | 'organization' | 'organization-billing' | 'operator'} section
  * @param {import('./ui/frame/types').FrameState['plus']} plus
  */
 export function plusSectionVisible(section, plus) {
   if (!plus.connected) return false;
+  if (section === 'storage') return true;
   if (section === 'operator') return plus.operator;
   if (section === 'billing') return plus.settings?.personalBilling !== false;
   if (section === 'organization-billing') return plus.settings?.organizationBilling ?? true;

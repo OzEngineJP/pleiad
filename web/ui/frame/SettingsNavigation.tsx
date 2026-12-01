@@ -37,9 +37,10 @@ export function SettingsNavigation({ route, settings, plus, translate: t, onNavi
           ? Boolean(extension.loadBody && id === 'plus' && !plus.available) || extension.visible === false
             || Boolean(extension.requiresPlus && !plus.connected)
           : id === 'plus' ? !plus.connected : ['general', 'browser'].includes(id));
-        // 「請求」「組織」は Pleiad Plus のページの中にあるので、その名前でも見つかるようにする
+        // 「請求」「ストレージ」「組織」は Pleiad Plus のページの中にあるので、その名前でも見つかるようにする
+        // （契約があるときは、固定の行ごと隠れ、Plus が返した項目が自分の名前で並ぶ）
         const keywords = id === 'plus'
-          ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.organization')] : [label];
+          ? [label, t('settings.plus.account'), t('app.frame.consumption'), t('app.frame.storage'), t('app.frame.organization')] : [label];
         return <Button key={id} id={button} aria-controls={panel}
           aria-pressed={route.path[0] === id && route.area === 'settings'}
           hidden={hidden} className={matches(...keywords) ? undefined : 'setting-mismatch'}

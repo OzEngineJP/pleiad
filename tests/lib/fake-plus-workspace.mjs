@@ -173,6 +173,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     commentAuthor: 'user-1', // 投稿者の uid（plus-host の偽のアカウントの uid）
     commentAuthorName: 'Hanako Yamada', // Plus が読むときに付ける投稿者の今の表示名（メールの @ より前ではない名前にして、取り違えを見分ける）
     attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
+    // ストレージ（保存容量）。GET .../storage/usage は usage を返し、POST .../storage/restore は trash（id → byte 数）から戻す。
+    // 戻すと使用量が増え、上限を超えるなら 413 workspace_storage_limit。usageFail に { status, body } を入れると、使用量の次の 1 回がその誤り
+    storage: { usage: { usedBytes: 0, limitBytes: 1_000_000_000, filesBytes: 0, hostsBytes: null, hostsKnown: false, canAddCapacity: false },
+      trash: new Map(), usageFail: null, humanMessage: '保存容量がいっぱいのため、元に戻せません' },
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     formulas: true,       // false なら、数式の列（capabilities・parseFormula・kind formula）を持たない古い Plus を真似る
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
@@ -435,6 +439,44 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const saved = store.addAttachment({ requestId: body.requestId, pageId, name: body.name.trim().slice(0, 180), mediaType: type, bytes: body.content });
       return { attachment_id: saved.id, name: saved.name };
     }, 'sharing.addAttachment', 201, () => workspaces.get(tenant) ?? primary);
+  });
+  // ストレージの使用量（Plus の GET /v1/tenants/{tenantId}/storage/usage）。残りと警告の段階（80/95/100）は、使った byte 数から決める
+  const usageOf = () => {
+    const { usage } = state.storage;
+    const remainingBytes = Math.max(0, usage.limitBytes - usage.usedBytes);
+    const percent = (usage.usedBytes / usage.limitBytes) * 100;
+    return { ...usage, remainingBytes, warningPercent: percent >= 100 ? 100 : percent >= 95 ? 95 : percent >= 80 ? 80 : 0 };
+  };
+  const storageTenant = url => decodeURIComponent(url.pathname.split('/')[3]);
+  plus.route('GET', new RegExp('^/(?:v1|session)/tenants/[^/]+/storage/usage$'), (req, res, url) => {
+    const tenant = storageTenant(url);
+    state.operations.push({ operation: 'storage.usage', tenant, authorization: req.headers.authorization, ...via(req) });
+    // 読むだけの GET は、ブラウザー版ではクッキーだけで通る（CSRF のトークンは書く POST に付ける）
+    if (!(viaSession(req) ? hasCookie(req) : bearer(req))) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    if (!workspaces.has(tenant)) return send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
+    if (state.storage.usageFail) {
+      const { status, body } = state.storage.usageFail;
+      state.storage.usageFail = null;
+      return send(res, status, body);
+    }
+    return send(res, 200, usageOf());
+  });
+  plus.route('POST', new RegExp('^/(?:v1|session)/tenants/[^/]+/storage/restore$'), async (req, res, url) => {
+    const tenant = storageTenant(url);
+    const text = await readBody(req);
+    const body = text ? JSON.parse(text) : {};
+    state.operations.push({ operation: 'storage.restore', tenant, body, authorization: req.headers.authorization, ...via(req) });
+    if (!authorized(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    if (!workspaces.has(tenant)) return send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
+    const ids = Array.isArray(body.ids) ? body.ids.filter(id => state.storage.trash.has(id)) : [];
+    if (!ids.length) return send(res, 404, { error: { code: 'not_found', message: 'nothing to restore' } });
+    const restoredBytes = ids.reduce((sum, id) => sum + state.storage.trash.get(id), 0);
+    if (state.storage.usage.usedBytes + restoredBytes > state.storage.usage.limitBytes) {
+      return send(res, 413, { error: { code: 'workspace_storage_limit', message: state.storage.humanMessage } });
+    }
+    for (const id of ids) state.storage.trash.delete(id);
+    state.storage.usage.usedBytes += restoredBytes;
+    return send(res, 200, { restored: ids.length, restoredBytes, usage: usageOf() });
   });
   plus.route('POST', new RegExp('^/(?:v1|session)/workspace-page-sync/(authorize|exchange)$'), async (req, res, url) => {
     const operation = 'sync.' + url.pathname.split('/').at(-1);

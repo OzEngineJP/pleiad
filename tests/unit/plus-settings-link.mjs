@@ -3,7 +3,7 @@ import { plusSettingsLink, plusSettingsNavigation } from '../../core/plus/settin
 import { plusSettingsDestination, plusSettingsNavigation as browserNavigation } from '../../web/plus-settings-destination.mjs';
 
 export const name = 'plus-settings-link';
-export const title = 'デスクトップの Plus 設定から組織と請求を開く';
+export const title = 'デスクトップの Plus 設定から組織・請求・ストレージを開く';
 
 export default async function (t) {
   const team = 'aabbccdd-0000-4000-8000-0123456789ab';
@@ -73,4 +73,38 @@ export default async function (t) {
     url.searchParams.set('tenant', personal);
   }), { section: 'organization' }), /Invalid Plus settings link/);
   t.ok('選んだ組織と異なる応答を開かない', true);
+
+  // ストレージ: 請求と違い、画面が今開いているワークスペースのものを開く（種類は問わない）
+  const storage = new URL(await plusSettingsLink(client(tenants), { section: 'storage', tenantId: team, theme: 'dark' }));
+  t.ok('ストレージは指定したワークスペースの /settings/storage を開く', storage.pathname === '/settings/storage' &&
+    storage.searchParams.get('tenant') === team && storage.searchParams.get('theme') === 'dark' &&
+    storage.searchParams.get('return') === '/');
+  const storagePersonal = new URL(await plusSettingsLink(client(tenants), { section: 'storage', tenantId: personal }));
+  t.ok('個人のワークスペースのストレージも開ける', storagePersonal.searchParams.get('tenant') === personal);
+  const storageDefault = new URL(await plusSettingsLink(client(tenants), { section: 'storage' }));
+  t.ok('ワークスペースを渡さないときは、権限のある最初のもの', storageDefault.searchParams.get('tenant') === personal);
+  await assert.rejects(plusSettingsLink(client(tenants), { section: 'storage', tenantId: 'aabbccdd-0000-4000-8000-0123456789ad' }), /unavailable/);
+  await assert.rejects(plusSettingsLink(client(tenants), { section: 'storage', tenantId: 'not-a-workspace' }), /Invalid workspace/);
+  await assert.rejects(plusSettingsLink(client(tenants), { section: 'storage', tenantId: '../settings' }), /Invalid workspace/);
+  t.ok('権限の無い・形の違うワークスペースのストレージは開かない', true);
+
+  const storageSession = { ...session, account: { ...session.account, billingEnabled: false }, tenant: tenants[0] };
+  const browserStorage = async (options, current = storageSession) => plusSettingsDestination({ loadSession: async () => current }, 'storage', {
+    origin, ...options,
+    fetch: async request => {
+      const path = new URL(request, origin).searchParams.get('path');
+      const params = new URL(path, origin).searchParams;
+      return Response.json({ section: 'storage', tenantId: params.get('tenant'), returnTo: params.get('return'), theme: 'dark' });
+    },
+  });
+  const inBrowser = new URL(await browserStorage({ tenantId: team, pageId: 'current-page', theme: 'dark' }));
+  t.ok('ブラウザーでも請求の契約なしにストレージを開き、渡したワークスペースを選ぶ', inBrowser.pathname === '/settings/storage' &&
+    inBrowser.searchParams.get('tenant') === team && inBrowser.searchParams.get('theme') === 'dark' &&
+    inBrowser.searchParams.get('return') === '/?workspace=' + personal + '&page=current-page');
+  const inBrowserNow = new URL(await browserStorage({}));
+  t.ok('ワークスペースを渡さないときは今選んでいるもの', inBrowserNow.searchParams.get('tenant') === personal);
+  await assert.rejects(browserStorage({ tenantId: 'aabbccdd-0000-4000-8000-0123456789ad' }), /unavailable/);
+  await assert.rejects(browserStorage({}, { ...storageSession, account: { ...storageSession.account, appApi: {} } }), /Incompatible/);
+  await assert.rejects(plusSettingsDestination({ loadSession: async () => session }, 'other', { origin }), /Invalid Plus setting/);
+  t.ok('ブラウザーでは権限の無いワークスペース・古い契約・未知の設定を開かない', true);
 }

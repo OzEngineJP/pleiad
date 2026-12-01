@@ -2,7 +2,7 @@ import { t } from '../../i18n.mjs';
 import { pageName } from './model';
 import type { PagesStore } from './pages-store';
 
-export type Notice = (text: string, action?: { label: string; onClick: () => void }) => void;
+export type Notice = (text: string, action?: { label: string; onClick: () => void }, options?: { ms?: number }) => void;
 
 /**
  * Deletes a page (and what is under it) with no question asked, then offers "元に戻す" in the short notice.

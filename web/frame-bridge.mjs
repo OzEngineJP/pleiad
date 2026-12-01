@@ -321,13 +321,13 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
 
   return {
     settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
-    async openPlusBrowserSettings(section, kind) {
+    async openPlusBrowserSettings(section, kind, tenantId) {
       // 契約があり、その項目が開けるときは、別の画面へ移らず枠の中で開く。無い・開けないときは今までどおり
       const entry = plusSectionEntryId(contractIds(), section, kind);
       if (entry && await navigate({ area: 'settings', path: [entry] })) return;
       const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
       const url = await plusSettingsDestination(plusBrowser, section, {
-        origin: location.origin, pageId, viewId, kind,
+        origin: location.origin, pageId, viewId, kind, tenantId,
         theme: root.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       });
       location.assign(url);

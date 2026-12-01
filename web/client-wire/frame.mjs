@@ -8,7 +8,7 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { mountPlusEntrance, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
+import { mountPlusEntrance, mountStorageBanner, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
 import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings-contract.mjs';
@@ -67,10 +67,11 @@ export function wireFrame() {
     const { createPlusWorkspaceReader, deletionScheduled } = await import('../generated/workspace.mjs');
     return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser, { readOnly: await deletionScheduled(app.plusBrowser) }) });
   } : undefined);
+  mountStorageBanner(app.$('storageBannerHost'), app.uiStore);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
-    : desktopHost() ? registerPlusBrowserSettings(async (section, kind) => {
+    : desktopHost() ? registerPlusBrowserSettings(async (section, kind, tenantId) => {
       const theme = document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      const { url } = await app.requestHost('plusSettingsLink', { section, kind, theme });
+      const { url } = await app.requestHost('plusSettingsLink', { section, kind, tenantId, theme });
       if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),

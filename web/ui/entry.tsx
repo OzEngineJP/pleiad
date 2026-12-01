@@ -1,7 +1,7 @@
 import { createPortal, flushSync } from 'react-dom';
 import { ConversationTitle, type TitleActions, type TitleTranslations } from './history/ConversationTitle';
 import { createRoot } from 'react-dom/client';
-import { lazy, Suspense, useReducer, useEffect } from 'react';
+import { lazy, Suspense, useReducer, useEffect, useMemo, useState } from 'react';
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
@@ -69,6 +69,9 @@ import { SolidRailIcon } from './frame/icons';
 import { createWorkspaceDataTransport } from '../transport.mjs';
 import { notify } from '../file-actions.mjs';
 import type { WorkspaceTransport } from './data/workspace-http';
+import type { WorkspaceClient } from './workspace-pages/workspace-client';
+import { StorageBanner } from './storage/StorageBanner';
+import { createStorageOpener } from './storage/open-storage';
 
 export function mountVoiceControls(...args: Parameters<typeof presentVoiceControls> extends [unknown, ...infer Args] ? Args : never) {
   return presentVoiceControls(createRoot(document.createDocumentFragment()), ...args);
@@ -420,6 +423,9 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
     : { frame });
 }
 
+/** ページの画面とチャットの上の保存容量の帯が、同じ client（同じ使用量の入れ物）を使うための、画面で 1 つの読み込み口 */
+let loadWorkspaceClient: (() => Promise<WorkspaceClient>) | undefined;
+
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,
   loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = async () => {
     // デスクトップ版: 本文はホストの中継で同期し、collab の知らせはホストの SSE で受ける（共同編集）。
@@ -429,15 +435,23 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
     const live = hostLivePages(transport);
     return live ? { ...transport, live } : transport;
   }) {
+  // transport は 1 つだけ作る（client は (store, transport) ごとに 1 つ。帯とページで client を分けない）
+  let transport: Promise<WorkspaceTransport> | undefined;
+  let client: Promise<WorkspaceClient> | undefined;
+  const loadClient = () => client ??= Promise.all([
+    import('./workspace-pages/workspace-client'),
+    transport ??= Promise.resolve(loadTransport()),
+  ]).then(([pages, loaded]) => pages.createWorkspaceClient(store, loaded));
+  loadWorkspaceClient = loadClient;
+  const openStorage = createStorageOpener(store, notify);
   const loadArea = () => Promise.all([
     import('./workspace-pages'),
     import('./workspace-pages/database'),
-    loadTransport(),
-  ]).then(([pages, database, transport]) => {
-    const client = pages.createWorkspaceClient(store, transport);
+    loadClient(),
+  ]).then(([pages, database, client]) =>
     // notify: 削除のあとの「元に戻す」の知らせ（client.mjs と同じ、画面の下の知らせ）
-    return pages.createPagesArea({ client, translate, notify, ...database });
-  });
+    // storage: 保存容量の帯（80/95/100%）と、添付が容量で断られたときの「ストレージを管理」
+    pages.createPagesArea({ client, translate, notify, storage: { client, open: openStorage }, ...database }));
   let area: ReturnType<typeof loadArea> | undefined;
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
@@ -456,6 +470,26 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
   store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
   return remove;
+}
+
+function ChatStorageBanner({ store }: { store: Store }) {
+  // Plus にログインしていて、ページの画面（client の読み込み口）が登録されたときだけ読む。読めなければ帯は出ない
+  const connected = useStore(store, state => state.frame.plus.connected);
+  const ready = useStore(store, state => state.frame.pagesReady);
+  const [client, setClient] = useState<WorkspaceClient>();
+  useEffect(() => {
+    if (!connected || !ready || !loadWorkspaceClient) return;
+    let live = true;
+    void loadWorkspaceClient().then(loaded => { if (live) setClient(loaded); }, () => {});
+    return () => { live = false; };
+  }, [connected, ready]);
+  const open = useMemo(() => createStorageOpener(store, notify), [store]);
+  return <StorageBanner client={client} enabled={connected && Boolean(client)} openStorage={open} />;
+}
+
+/** チャットの画面の上（頭の行の下）の、保存容量の帯。ページの画面と同じ使用量を読む */
+export function mountStorageBanner(host: HTMLElement, store: Store) {
+  createRoot(host).render(<ChatStorageBanner store={store} />);
 }
 
 /**

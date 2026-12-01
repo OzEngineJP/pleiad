@@ -32,6 +32,8 @@ const SUITES = [
   // Pleiad Plus（core/plus/）: セッション（ログイン・保管・更新・状態。偽の Plus だけと話す）と ID トークンの検証
   './unit/plus-session.mjs',
   './unit/plus-settings-link.mjs',
+  // ストレージ（保存容量）: 使用量・「元に戻す」・容量で断られた誤りの名前（デスクトップの中継とブラウザー版が同じ組み立て）
+  './unit/plus-storage.mjs',
   './unit/plus-browser-signout.mjs',
   // Plus が配る画面の設定の契約（web/plus-settings-contract.mjs）: 項目の読み込み・検査・組織と請求の対応・起動の URL の解釈
   './unit/plus-settings-contract.mjs',

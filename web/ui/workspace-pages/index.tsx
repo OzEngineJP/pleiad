@@ -9,6 +9,7 @@ import { deleteWithUndo, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { createPagesStore, retryable, type PagesStore, type SyncState } from './pages-store';
+import { StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
 import type { Page } from './model';
@@ -53,6 +54,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   if (!row && !naming && doc.kind === 'database' && Database) {
     return <><Database onShare={onShare} client={store.client} databaseId={id} viewId={routeBlock}
       onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
+      banner={options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />{dialog}</>;
   }
   return <><PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
@@ -128,6 +130,7 @@ export function createPagesArea(options: PagesAreaOptions): {
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
       sharing={capabilities.sharing} onDelete={onDelete} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
+      {options.storage && <StorageBanner client={options.storage.client} openStorage={options.storage.open} />}
       <div className="wp-empty">
         {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>
           <Icon name="plus" />{t('workspacePages.pages.create')}

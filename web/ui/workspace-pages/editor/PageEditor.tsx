@@ -18,6 +18,9 @@ import { Attachment, uploadAttachment } from './Attachments';
 import { MarkdownTable } from './MarkdownTable';
 import { Popover } from './Popover';
 import { SharedMarkdown } from './SharedMarkdown';
+import { isStorageLimit } from '../../../../core/plus/storage.mjs';
+import { StorageBanner, StorageFullAttachment } from '../../storage/StorageBanner';
+import { refreshStorageUsage } from '../../storage/usage-store';
 
 export type RowPage = (props: { pageId: string }) => ReactNode;
 export type DatabaseTarget = { databaseId: string; viewId?: string };
@@ -30,11 +33,14 @@ export type DatabaseBlockProps = {
 };
 export type DatabasePageProps = {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
-  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void;
+  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void; banner?: ReactNode;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
+/** 保存容量の帯と、添付が容量で断られたときの「ストレージを管理」。client は帯が使用量を読む client（画面で 1 つ） */
+export type StorageHooks = { client: WorkspaceClient; open: (tenantId: string) => void };
 export type EditorOptions = {
   author?: string; workspaceName?: string; mentionNames?: string[];
+  storage?: StorageHooks;
   DatabaseBlock?: ComponentType<DatabaseBlockProps>; DatabasePage?: ComponentType<DatabasePageProps>;
   DatabaseLinkPicker?: ComponentType<DatabaseLinkPickerProps>;
   translate?: (key: string) => string;
@@ -124,6 +130,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const [source, setSource] = useState('');
   const [diagramEdit, setDiagramEdit] = useState<Record<string, boolean>>({});
   const [sendingAttachment, setSendingAttachment] = useState(false);
+  // 添付が保存容量で断られたときの、ファイル名（その添付の場所に「追加できませんでした」を出す）
+  const [fullAttachment, setFullAttachment] = useState<string>();
+  const storage = options.storage;
   const menuId = useId();
   const author = options.author ?? t('workspacePages.editor.you');
   const parent = pages.find(page => page.id === doc.parentId);
@@ -493,6 +502,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     </header>}
     {pageMenu && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
       onDelete={onDelete && (() => onDelete(id))} />}
+    {!row && storage && <StorageBanner client={storage.client} openStorage={storage.open} />}
     <div className="wp-scroll">
       <article className="wp-document">
         {!row && <>
@@ -562,16 +572,25 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           if (!file || !place) return;
           const attachmentId = newId();
           setSendingAttachment(true);
+          setFullAttachment(undefined);
           // A host that decides the attachment's id (Plus) answers with it; the block must point at that one.
           // The name is the one the host kept (Plus shortens a long name; the page format refuses a block name over its limit)
           void uploadAttachment(store.client, id, file, attachmentId).then(saved => {
             const name = saved?.name ?? file.name;
             addBlock({ type: place.choice, attrs: { attachmentId: saved?.id ?? attachmentId, name, alt: name } }, place.before, place.replace);
-          }).catch(() => {
-            store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.fileSaveFailed') } }));
-          }).finally(() => setSendingAttachment(false));
+          }).catch(error => {
+            // 保存容量がいっぱいで断られた（413）ときは、その添付の場所に理由と「ストレージを管理」を出す。ほかの失敗は今までどおり
+            if (storage && isStorageLimit(error)) setFullAttachment(file.name);
+            else store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.fileSaveFailed') } }));
+          }).finally(() => {
+            setSendingAttachment(false);
+            // 足した・断られた、どちらでも使用量が変わっている（帯の段が上がる）。読めなければ何も出さない
+            refreshStorageUsage(storage?.client);
+          });
         }} />
         {sendingAttachment && <p role="status">{t('workspacePages.editor.savingFile')}</p>}
+        {storage && fullAttachment !== undefined && <StorageFullAttachment name={fullAttachment}
+          openStorage={() => storage.open(storage.client.workspaces?.getState().current ?? '')} />}
       </article>
     </div>
     {panel && <CommentsPanel comments={comments} excerpts={commentExcerpts} close={() => {

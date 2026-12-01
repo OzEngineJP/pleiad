@@ -1,10 +1,12 @@
 /**
- * Select a workspace for a settings entry, preferring the currently selected one.
+ * Select a workspace for a settings entry, preferring the one asked for (the screen's own), then the currently selected one.
  * @param {Awaited<ReturnType<ReturnType<import('./transport.mjs').createPlusBrowserTransport>['loadSession']>>} session
  * @param {'personal' | 'organization'} [kind]
+ * @param {string} [tenantId]
  */
-function settingsWorkspace({ account, tenant }, kind) {
+function settingsWorkspace({ account, tenant }, kind, tenantId) {
   const canManage = item => ['owner', 'admin'].includes(item.role) && (!kind || item.kind === kind);
+  if (tenantId) return account.tenants.find(item => item.id === tenantId && canManage(item));
   return tenant && canManage(tenant) ? tenant : account.tenants.find(canManage);
 }
 
@@ -19,18 +21,19 @@ export function plusSettingsNavigation(session) {
 }
 
 /**
- * Resolve the two settings pages served by Plus and their permitted return URL.
+ * Resolve the settings pages served by Plus (organization, billing, storage) and their permitted return URL.
+ * Storage is not billing: it needs no billing contract, and it opens the workspace the screen is in (or the one named by tenantId).
  * @param {ReturnType<import('./transport.mjs').createPlusBrowserTransport>} app
- * @param {'organization' | 'billing'} section
- * @param {{ origin: string, kind?: 'personal' | 'organization', theme?: string, pageId?: string, viewId?: string, fetch?: typeof fetch }} options
+ * @param {'organization' | 'billing' | 'storage'} section
+ * @param {{ origin: string, kind?: 'personal' | 'organization', tenantId?: string, theme?: string, pageId?: string, viewId?: string, fetch?: typeof fetch }} options
  */
-export async function plusSettingsDestination(app, section, { origin, kind, theme, pageId, viewId, fetch: send = globalThis.fetch.bind(globalThis) }) {
-  if (section !== 'organization' && section !== 'billing') throw new TypeError('Invalid Plus setting');
+export async function plusSettingsDestination(app, section, { origin, kind, tenantId, theme, pageId, viewId, fetch: send = globalThis.fetch.bind(globalThis) }) {
+  if (section !== 'organization' && section !== 'billing' && section !== 'storage') throw new TypeError('Invalid Plus setting');
   const session = await app.loadSession();
   const { manifest, account, tenant } = session;
   if (manifest.api?.settings !== 1 || account.appApi?.settings !== 1) throw new Error('Incompatible Plus settings contract');
-  const target = (section === 'organization' || account.billingEnabled)
-    && settingsWorkspace(session, section === 'organization' ? 'organization' : kind);
+  const target = (section !== 'billing' || account.billingEnabled)
+    && settingsWorkspace(session, section === 'organization' ? 'organization' : kind, section === 'organization' ? undefined : tenantId);
   if (!target) throw Object.assign(new Error('Plus setting unavailable'), { code: 'FORBIDDEN' });
 
   const from = new URL('/', origin);

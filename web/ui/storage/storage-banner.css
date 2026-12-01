@@ -1,0 +1,33 @@
+/* 保存容量の帯（80 / 95 / 100%）と、添付が容量で断られたときの行。影は使わない。色・角・字は design-tokens の値だけ */
+.sb-wrap{container-type:inline-size;flex:none;min-width:0}
+.sb-banner,.sb-att{
+  box-sizing:border-box;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:10px 12px;border-radius:var(--r-m);background:var(--surface-1);
+  font:var(--fs-s)/var(--lh) var(--font);color:var(--ink)
+}
+.sb-banner{margin:0 16px 4px}
+.sb-att{margin:0 0 10px}
+.sb-banner :where(*,::before,::after),.sb-att :where(*,::before,::after){box-sizing:border-box}
+.sb-icon{flex:none;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;color:var(--ink-weak)}
+.sb-banner[data-hot] > .sb-icon,.sb-att[data-error] > .sb-icon{color:var(--ink-danger)}
+.sb-text{flex:1;min-width:220px;color:var(--ink);word-break:auto-phrase}
+.sb-att .sb-text{min-width:200px}
+.sb-text b{display:block;font-weight:400;color:var(--ink);font-size:var(--fs)}
+.sb-banner :where(button),.sb-att :where(button){
+  font:inherit;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2)
+}
+.sb-btn{
+  min-height:var(--hit);padding:var(--sp-1) var(--sp-3);border-radius:var(--r-pill);
+  background:var(--surface-2);color:var(--ink-strong);font-size:var(--fs-s);white-space:nowrap
+}
+.sb-btn:hover{background:var(--surface-3)}
+.sb-btn[data-primary]{background:var(--fill-primary);color:var(--on-fill)}
+.sb-btn[data-primary]:hover{background:var(--fill-primary-hover)}
+.sb-close{
+  flex:none;width:28px;height:28px;padding:0;border-radius:50%;background:transparent;color:var(--ink-weak)
+}
+.sb-close:hover{background:var(--surface-2)}
+.sb-banner :where(button):focus-visible,.sb-att :where(button):focus-visible{outline:var(--hair) solid var(--line-blue);outline-offset:calc(-1 * var(--hair))}
+@container (max-width:640px){
+  .sb-banner{margin:0 12px 4px}
+}

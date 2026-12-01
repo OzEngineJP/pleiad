@@ -8,6 +8,7 @@ export const operatorUrl = 'https://account.pleiad.dev/admin/tenant-billing';
 const sectionUrls = {
   organization: 'https://app.pleiad.dev/settings/organization',
   billing: 'https://app.pleiad.dev/settings/billing',
+  storage: 'https://app.pleiad.dev/settings/storage',
 };
 
 /**
@@ -68,6 +69,11 @@ function entries(page: PlusPageValue, t: Translate): Entry[] {
   if (plusSectionVisible('billing', plus)) rows.push({
     id: 'billing', label: t('app.frame.consumption'),
     open: plusSections ? () => plusSections('billing', 'personal') : () => onExternal(sectionUrls.billing),
+  });
+  // 「使用状況と請求」の次、「組織」の前。開く先はワークスペース（tenant）ごとの Plus のストレージの画面
+  if (plusSectionVisible('storage', plus)) rows.push({
+    id: 'storage', label: t('app.frame.storage'),
+    open: plusSections ? () => plusSections('storage', undefined) : () => onExternal(sectionUrls.storage),
   });
   if (plusSectionVisible('organization', plus)) rows.push({
     id: 'organization', label: t('app.frame.organization'), sub: organization,
