@@ -215,6 +215,9 @@ try {
   await page.locator('#notifBell').click();
   await page.waitForTimeout(800);
   ok('すべて済んだら通知の行も消える', !(await page.locator('#notifPanel').innerText()).includes('同期で届いた変更'));
+  // 通知の面は、利用者と同じようにベルをもう一度押して閉じてから設定へ行く（開いたままだと、設定の左上のタブの上に残って押せない）
+  await page.locator('#notifBell').click();
+  await page.waitForSelector('#notifPanel', { state: 'hidden', timeout: 5_000 });
 
   // ---- 文字でない中身: 差分の代わりに警告・大きさ・sha256。「取り込む」はもう一度確かめてから書く ----
   hold('skills/claude/release/logo.png', { kind: 'new', incoming: PNG, minutesAgo: 3 });
