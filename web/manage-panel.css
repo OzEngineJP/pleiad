@@ -322,6 +322,8 @@ button.rm-row.inx-h:disabled:hover { background:none; }
 .rm-sp { flex:1; }
 .rm-hide { visibility:hidden; }
 .rm-inst { display:flex; align-items:center; gap:24px; }
+.rm-pc-guide { display:flex; flex-direction:column; gap:12px; margin:4px 0 8px; padding:16px; border-radius:var(--r-m); background:var(--surface-1); }
+.rm-pc-guide .rm-weak { margin:0; }
 .rm-stack { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .rm-lead { font-size:var(--fs-l); font-weight:600; color:var(--ink-strong); overflow-wrap:anywhere; }
 .rm-big-ic { display:grid; place-items:center; flex:none; width:72px; height:72px; border-radius:var(--r-m); background:var(--surface-1); color:var(--ink-weak); }

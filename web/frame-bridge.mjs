@@ -11,6 +11,7 @@ import { externalUrl, plusSectionEntryId } from './plus-settings-contract.mjs';
 import { signOutPlus } from './plus-account.mjs';
 import { validDisplayName } from './plus-profile.mjs';
 import { settingsPages } from './frame-settings.mjs';
+import { createFirstScreen } from './plus-first-screen.mjs';
 
 const byId = id => document.getElementById(id);
 const settingsArea = area => area === 'settings';
@@ -25,7 +26,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const query = new URLSearchParams(location.search);
   const page = query.get('page');
   const view = query.get('view');
-  const browserRoute = { area: 'pages', path: page ? [page, ...(view ? [view] : [])] : [] };
+  // Plus のブラウザーの最初の画面: クラウドのホストの会話。前回 Pages のまま閉じた人と ?page= の指定だけ Pages（web/plus-first-screen.mjs）
+  const firstScreen = createFirstScreen();
+  const browserRoute = firstScreen.route({ page, view });
   const fromHash = readFrameRoute(location.hash);
   let initial = plusBrowser && !fromHash ? browserRoute : fromHash;
   const outlets = {
@@ -74,6 +77,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   function commit(route, { replace = false } = {}) {
+    if (plusBrowser) firstScreen.remember(route);
     if (frameHash(route) !== frameHash(frame().route)) update({ route });
     paintOutlets();
     record(route, replace);
@@ -412,6 +416,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       nativeReady = true;
       if (started) return;
       started = true;
+      // Pages・設定から始めても、土台のホストへはつなぐ（PC の窓を戻すには、接続の元のセッションが要る。Bot・Pages・設定もこのホストに働く）
+      if (plusBrowser && initial && !nativeArea(initial.area)) enterHost?.();
       if (getNativeNavigation?.()) {
         if (nativeAlreadyRestored && (!initial || nativeArea(initial.area))) {
           commit(selectedNative, { replace: true });

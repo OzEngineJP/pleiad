@@ -45,7 +45,7 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
     case 'host-offline': return { id: 'hostOffline', action: 'retry', poll: true };
     case 'error': return { id: 'error', action: 'retry' };
     case 'stopped': return { id: 'closed', action: 'retry' };
-    case 'access-denied': return reason === 'cloud_hosts_pending' ? { id: 'cloudPending' } : null;
+    case 'access-denied': return reason === 'cloud_hosts_pending' ? { id: 'cloudPending', action: 'retry' } : null;
     default: return null;
   }
 }

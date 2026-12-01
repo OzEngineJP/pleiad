@@ -3,7 +3,7 @@
 import { notify } from '../file-actions.mjs';
 import { watchHostOnlyLinks } from '../host-only-links.mjs';
 import { setupRemoteBadge } from '../remote-badge.mjs';
-import { setupPlusHostSwitch } from '../plus-host-switch.mjs';
+import { setupPlusHostWindows } from '../plus-host-windows.mjs';
 import { setupLongPress } from '../long-press.mjs';
 import { mountConversationPresence } from '../presence.mjs';
 import { watchRemoteReason } from '../connection-status.mjs';
@@ -30,9 +30,8 @@ export function wireStartup() {
   setupLongPress();
   // リモートの窓（端末のアプリが plyRemote を渡したとき）の帯のバッジ。帯の色を送るより先に置く
   setupRemoteBadge();
-  // Plus のブラウザー: いまつないでいるホストを見せ、選び直す入口（リモートの印と同じ置き場所）
-  app.plusSwitch = setupPlusHostSwitch({ plusHost: app.plusHost, showMenu: app.showMenu });
-  addEventListener('pagehide', event => { if (!event.persisted) app.plusSwitch?.dispose(); });   // 入口の無い窓は null
+  // Plus のブラウザー: PC のホストを窓として浮かべる（土台はクラウドのホスト。docs/design-system.md「PC の窓」）
+  if (app.plusHost) app.plusWindows = setupPlusHostWindows({ plusHost: app.plusHost, notify, openSettings: () => { void app.settingsConnection.openSettings('remote'); } });
   watchRemoteReason(window.plyRemote, app.connStatus.setRemoteState);
   app.watchTitleBar();
   app.watchShellTheme();

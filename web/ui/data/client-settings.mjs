@@ -50,7 +50,7 @@ export function createClientSettings(dependencies) {
     loadVocab, authListeners, rowAgent, askConnLists, connCounts, checkAuthNow, askLogout,
     toggleAgentConn, connPanel, parkConnPanels, restoreConnPanels, restoreConnFocus, closeAgentConns,
     revealAgentConns,
-    labelOf, plusBrowser
+    labelOf, plusBrowser, plusHosts
   } = dependencies;
   let settingsTransport, settingsConnection, deviceSettings, autoCompactionSettings, memorySettings,
     headerUsage, usageSettings, remoteSettings, plusSettings, browserSettings, inputSettings,
@@ -214,7 +214,7 @@ export function createClientSettings(dependencies) {
         : account && capsOf(backend).accounts === 'token' ? claudeAccounts.open({ focus: account }) : openAgentConns(backend),
       get current() { return { backend: state.shownBackend, model: state.model || state.models['']?.resolvesTo || '' }; },
     };
-    remoteSettings = createRemoteSettings({ request: requestHost, open: onboarding.open });
+    remoteSettings = createRemoteSettings({ request: requestHost, open: onboarding.open, plusHosts });
     // 設定 › Pleiad Plus（docs/plus.md「設定 › Pleiad Plus」）
     plusSettings = createPlusSettings({
       request: requestHost, getPrefs: () => state.prefs,

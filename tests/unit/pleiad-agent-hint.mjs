@@ -1,16 +1,23 @@
 // 担当の一覧に Pleiad Agent が無いときの案内（web/pleiad-agent-hint.mjs）。
 // PC のホストは Pleiad Agent を既定で載せない（AGENT_HOST_BACKENDS に書いたときだけ）。ブラウザーの人には直せないので、
-// 使える場所（クラウドのホスト）と、そこへ移るボタンを出す
-import { pleiadAgentHint } from '../../web/pleiad-agent-hint.mjs';
+// Plus のブラウザーの PC の窓の中では、土台のクラウドを前に出すボタン（読み込み直さない）を出す
+import { createCloudLink, pleiadAgentHint } from '../../web/pleiad-agent-hint.mjs';
 
 export const name = 'pleiad-agent-hint';
-export const title = '担当の一覧に Pleiad Agent が無いときの案内（デスクトップ・Plus の PC・クラウドへ移るボタン）';
+export const title = '担当の一覧に Pleiad Agent が無いときの案内（デスクトップ・Plus の土台・PC の窓の「クラウドで開く」）';
 
 const t = key => key;
 const backends = [{ id: 'claude', label: 'Claude Code' }];
-const pc = { id: 'pc-host', kind: 'pc', status: 'ready' };
-const cloud = { id: 'cloud:new', kind: 'cloud', status: 'offline' };
-const plusHost = (status, chosen = []) => ({ status, choose: id => { chosen.push(id); return true; } });
+
+/** 窓の中の画面（子）と窓を開いたページ（親）を、postMessage の最小の写しでつなぐ */
+function pair() {
+  const sent = [];
+  const listeners = [];
+  const parent = { postMessage: (data, origin) => sent.push({ data, origin }) };
+  const win = { parent, addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); } };
+  const deliver = (data, source = parent) => listeners.forEach(fn => fn({ data, source }));
+  return { win, sent, deliver };
+}
 
 export default async function (test) {
   test.ok('一覧に Pleiad Agent があれば案内しない',
@@ -21,24 +28,31 @@ export default async function (test) {
   test.ok('デスクトップ: 使えない行として、試験中であることと PC で試す方法を出す（ボタンは無い）',
     desktop?.id === 'pleiad-agent' && desktop.status === 'composer.pleiadAgent.desktop' && !desktop.action);
 
-  test.ok('Plus でクラウドのホストにつないでいる: 案内しない（クラウドには入っている）',
-    pleiadAgentHint({ backends, plusHost: plusHost({ host: { ...cloud, id: 'cloud-host' }, hosts: [pc, cloud] }), t }) === null);
+  test.ok('Plus の土台（クラウド）: 案内しない（Pleiad Agent は必ずある。無いのは版の食い違い）',
+    pleiadAgentHint({ backends, plusHost: { status: {} }, t }) === null);
 
-  const noCloud = pleiadAgentHint({ backends, plusHost: plusHost({ host: pc, hosts: [pc] }), t });
-  test.ok('Plus でクラウドを使えない: クラウドのホストで使えることだけ出す（ボタンは無い）',
-    noCloud?.status === 'composer.pleiadAgent.plusOnly' && !noCloud.action);
+  const { win, sent, deliver } = pair();
+  const link = createCloudLink({ win });
+  test.ok('窓の中の画面は、作ったときに親へ「クラウドを使えるか」を聞く（秘密は載せない）',
+    sent.length === 1 && sent[0].data.type === 'pleiad:cloud-ask' && Object.keys(sent[0].data).join() === 'type');
 
-  const chosen = [];
-  let reloaded = 0;
-  const toCloud = pleiadAgentHint({ backends, plusHost: plusHost({ host: pc, hosts: [pc, cloud] }, chosen),
-    reload: () => { reloaded++; }, t });
-  test.ok('Plus の PC でクラウドを使える: 「クラウドで使う」のボタンを出す',
+  test.ok('返事が来る前: 案内しない（使えるか分からない）', pleiadAgentHint({ backends, cloudLink: link, t }) === null);
+  test.ok('返事が来るまでは、見るたびに聞き直す', sent.length >= 2);
+
+  deliver({ type: 'pleiad:cloud', available: true }, { postMessage() {} });
+  test.ok('親以外からの返事は受けない', pleiadAgentHint({ backends, cloudLink: link, t }) === null);
+
+  deliver({ type: 'pleiad:cloud', available: true });
+  const toCloud = pleiadAgentHint({ backends, cloudLink: link, t });
+  test.ok('クラウドを使える: 「クラウドで開く」のボタンを出す',
     toCloud?.status === 'composer.pleiadAgent.useCloud' && toCloud.action?.label === 'composer.pleiadAgent.toCloud');
+  const before = sent.length;
   toCloud.action.run();
-  test.ok('ボタン: クラウドのホストを選び直して読み込み直す', chosen.join() === cloud.id && reloaded === 1);
+  test.ok('ボタン: 親に「土台を前に出して」と送る（読み込み直さない）',
+    sent.length === before + 1 && sent.at(-1).data.type === 'pleiad:open-cloud');
+  link.available();
+  test.ok('返事を受けたあとは聞き直さない', sent.length === before + 1);
 
-  let refused = 0;
-  pleiadAgentHint({ backends, plusHost: { status: { host: pc, hosts: [pc, cloud] }, choose: () => false },
-    reload: () => { refused++; }, t }).action.run();
-  test.ok('選び直せなかった（アカウントが決まっていない）ときは読み込み直さない', refused === 0);
+  deliver({ type: 'pleiad:cloud', available: false });
+  test.ok('クラウドを使えない（許可の外・使い切り）: 何も出さない', pleiadAgentHint({ backends, cloudLink: link, t }) === null);
 }

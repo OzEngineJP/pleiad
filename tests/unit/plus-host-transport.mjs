@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createClientTransport, createTransport } from '../../web/transport.mjs';
 import { createPlusHostTransport } from '../../web/plus-host-transport.mjs';
-import { createHostMemory } from '../../web/plus-host-choice.mjs';
+import { createHostMemory } from '../../web/plus-host-memory.mjs';
 
 export const name = 'plus-host-transport';
-export const title = 'Plus 固定版とホストの通信契約';
+export const title = 'Plus 固定版とホストの通信契約（土台はクラウドのホスト・PC は窓の接続）';
 
 const scenarios = [];
 const scenario = (label, run) => scenarios.push({ label, run });
@@ -53,7 +53,8 @@ function waitForStatus(transport, state) {
   });
 }
 
-function fixture(after, { account = basicAccount, hosts = [pc], send, canSend, hostMemory = createHostMemory({ storage: null }) } = {}) {
+// 土台はクラウドのホスト（既定は、一覧にクラウドが 1 つあり、起動している）。PC は openWindow で窓に開く
+function fixture(after, { account = basicAccount, hosts = [cloud], send, canSend, hostMemory = createHostMemory({ storage: null }) } = {}) {
   const requests = [];
   const mounts = [];
   const transport = createPlusHostTransport({ createTransport, protocolVersion: 4, message: key => key, canSend, hostMemory,
@@ -63,6 +64,7 @@ function fixture(after, { account = basicAccount, hosts = [pc], send, canSend, h
         body: options.body ? JSON.parse(options.body) : undefined, signal: options.signal };
       requests.push(request);
       return await send?.(request) ?? (path.startsWith('/session/hosts?') ? json({ hosts, updatesRequired: ['Old PC'] })
+        : /^\/session\/cloud-host\/[^/]+$/.test(path) ? json(cloudRunning)
         : path.endsWith('/challenge') ? json({ challengeId: 'challenge', nonce: 'nonce' })
         : path.endsWith('/ticket') ? json({ relay: 'relay-ticket', admission: 'admission-ticket' }) : json({}, 404));
     },
@@ -141,13 +143,15 @@ scenario('ready gates commands, correlates replies, forwards events and reads bu
   await transport.connect();
   assert.equal(transport.status.tenant, team);
   assert.deepEqual(transport.status.updatesRequired, ['Old PC']);
-  assert.deepEqual(transport.status.host, { id: pc.id, name: pc.name, kind: pc.kind, status: pc.status });
-  assert.equal(mounts[0].options.hostOrigin, pc.origin);
+  assert.deepEqual(transport.status.host, { id: cloud.id, name: cloud.name, kind: cloud.kind, status: cloud.status });
+  assert.equal(transport.status.accountId, basicAccount.accountId);
+  assert.equal(mounts[0].options.hostOrigin, cloud.origin);
   assert.equal(mounts[0].options.interactive, false);
+  assert.equal('iframe' in mounts[0].options, false, 'the base talks over the command port, not through a frame');
   await mounts[0].tickets();
-  assert.deepEqual(requests.slice(1).map(({ path, csrf, body }) => [path, csrf, body]), [
-    [ticketPath(team, pc) + '/challenge', 'old-token', { publicKey: 'device-key' }],
-    [ticketPath(team, pc), 'old-token', { challengeId: 'challenge', proof: 'proof' }],
+  assert.deepEqual(requests.slice(2).map(({ path, csrf, body }) => [path, csrf, body]), [
+    [ticketPath(team, cloud) + '/challenge', 'old-token', { publicKey: 'device-key' }],
+    [ticketPath(team, cloud), 'old-token', { challengeId: 'challenge', proof: 'proof' }],
   ]);
   const socket = await open(mounts[0]);
   await assert.rejects(transport.request('listSessions'), { commandRejected: true });
@@ -223,18 +227,11 @@ scenario('reconnect advances the generation and cancels pending requests and bul
   assert.equal(transport.generation, 2);
 });
 
-scenario('PC approval is explicit and a host with an incompatible protocol never becomes ready', async t => {
+scenario('a host with an incompatible protocol never becomes ready', async t => {
   const { transport, mounts, requests } = fixture(t);
-  await transport.connect({ tenantId: personal.id, hostId: pc.id });
+  await transport.connect({ tenantId: personal.id });
   assert.match(requests[0].path, /tenantId=personal$/);
-  mounts[0].report({ state: 'stopped', reason: 'approval' });
-  assert.equal(transport.status.state, 'approval-required');
-  transport.approve();
-  assert.equal(mounts[1].options.interactive, true);
-  mounts[1].report({ state: 'waiting', code: '123456' });
-  assert.equal(transport.status.state, 'approval-waiting');
-  assert.equal(transport.status.code, '123456');
-  const socket = await open(mounts[1]);
+  const socket = await open(mounts[0]);
   const frames = [];
   transport.subscribe(frame => frames.push(frame));
   socket.frame({ ...hostReady, protocolVersion: 5 });
@@ -244,7 +241,7 @@ scenario('PC approval is explicit and a host with an incompatible protocol never
   assert.equal(mismatch.build, 'host-build');
   assert.equal(transport.connected, false);
   assert.deepEqual(frames, []);
-  assert.equal(mounts[1].closed, true);
+  assert.equal(mounts[0].closed, true);
 });
 
 scenario('wake refreshes a stopped cloud and cloud approval requires browser sign-in', async t => {
@@ -268,7 +265,7 @@ scenario('wake refreshes a stopped cloud and cloud approval requires browser sig
       if (path.endsWith('/confirm-device')) return json({ redirect: 'https://account.example.test/login' });
     },
   });
-  await transport.connect({ hostId: cloud.id });
+  await transport.connect();
   assert.equal(transport.status.state, 'cloud-stopped');
   assert.equal(mounts.length, 0);
   const starting = waitForStatus(transport, 'cloud-starting');
@@ -319,72 +316,178 @@ scenario('a scope switch cancels catalog and ticket work and never selects a hos
   await transport.connect({ tenantId: personal.id });
   assert.equal(transport.status.tenant.id, personal.id);
   assert.equal(requests[0].signal.aborted, true);
+  // 個人のワークスペースには、クラウドのホストが無い（PC だけ）。古いワークスペースの一覧（クラウド）を選ばない
+  assert.equal(transport.status.state, 'access-denied');
+  assert.equal(transport.status.reason, 'cloud_hosts_pending');
   resolveCatalog(json({ hosts: [cloud] }));
   await previous;
-  assert.equal(mounts.length, 1);
-  await transport.connect({ tenantId: personal.id, hostId: cloud.id });
+  assert.equal(mounts.length, 0);
   assert.equal(transport.status.state, 'access-denied');
-  assert.equal(mounts[0].closed, true);
-  mounts[0].report({ state: 'waiting', code: '999999' });
-  assert.equal(transport.status.state, 'access-denied');
+  assert.equal(transport.status.tenant.id, personal.id);
 });
 
-// ---- どのホストにつなぐか（web/plus-host-choice.mjs）。クラウドが止まっていたとき、一覧の先頭の、このブラウザーを
-// 許可していない古い PC を選んでいた不具合の試験
+/// ---- 土台はクラウドのホスト。PC は窓の接続（openWindow）で、土台とは別の接続として iframe に開く
 const otherPc = { ...pc, id: 'other-pc', name: 'Other PC', publicKey: 'other-key', origin: 'https://other.example.test' };
 const stoppedCloud = { ...cloud, status: 'offline' };
 
-async function reachReady(transport, mount) {
-  const socket = await open(mount);
-  socket.frame(hostReady);
-  await waitForStatus(transport, 'ready');
+/** 窓を開き、窓に届く状態の列を集める */
+function openPcWindow(transport, hostId, extra = {}) {
+  const states = [];
+  const frame = { tag: 'iframe' };
+  const handle = transport.openWindow(hostId, { frame, sessionId: 'session-1', onState: event => states.push(event), ...extra });
+  return { handle, states, frame, last: () => states.at(-1) };
+}
+async function until(check) {
+  for (let i = 0; i < 50 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(check(), 'the condition was not reached');
 }
 
-scenario('an approved running PC wins over an unapproved PC listed first while the cloud is stopped', async t => {
+scenario('the base is the cloud host even when PCs are listed first or already approved', async t => {
   const hostMemory = createHostMemory({ storage: null });
   hostMemory.used(basicAccount.accountId, team.id, pc);
   const { transport, mounts } = fixture(t, { hostMemory, account: { ...basicAccount, cloudEnabled: true },
     hosts: [otherPc, pc, stoppedCloud] });
   await transport.connect();
   assert.equal(mounts.length, 1);
-  assert.equal(mounts[0].options.hostId, pc.id);
+  assert.equal(mounts[0].options.hostId, cloud.id);
   assert.deepEqual(transport.status.hosts.map(host => [host.id, host.approved]),
     [[otherPc.id, undefined], [pc.id, true], [cloud.id, undefined]]);
+  assert.deepEqual(transport.hosts, transport.status.hosts);
 });
 
-scenario('a PC that reaches ready is remembered and preferred next time; a PC that asks for approval is forgotten', async t => {
+scenario('a PC window fills its own iframe over its own connection, is remembered when ready and forgotten when it refuses', async t => {
   const hostMemory = createHostMemory({ storage: null });
-  const first = fixture(t, { hostMemory, hosts: [otherPc] });
-  await first.transport.connect();
-  await reachReady(first.transport, first.mounts[0]);
-  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: otherPc.id, approved: [otherPc.id], chosen: undefined });
-  assert.equal(first.transport.status.hosts[0].approved, true);
-  first.transport.close();
+  const { transport, mounts } = fixture(t, { hostMemory, hosts: [cloud, otherPc] });
+  await transport.connect();
+  const win = openPcWindow(transport, otherPc.id);
+  await until(() => mounts.length === 2);
+  const [, mount] = mounts;
+  assert.equal(mount.options.hostId, otherPc.id);
+  assert.equal(mount.options.hostOrigin, otherPc.origin);
+  assert.equal(mount.options.iframe, win.frame);
+  assert.equal(mount.options.sessionId, 'session-1');
+  assert.equal(mount.options.interactive, false);
+  assert.equal(win.last().state, 'connecting');
+  mount.report({ state: 'ready' });
+  assert.equal(win.last().state, 'ready');
+  assert.deepEqual(win.last().host, { id: otherPc.id, name: otherPc.name, kind: 'pc', status: 'ready' });
+  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: otherPc.id, approved: [otherPc.id], windows: undefined });
+  assert.equal(transport.hosts.find(host => host.id === otherPc.id).approved, true);
+  assert.equal(transport.status.state, 'connecting', 'the base keeps its own state');
 
-  const second = fixture(t, { hostMemory, hosts: [pc, otherPc, cloud] });
-  await second.transport.connect();
-  assert.equal(second.mounts[0].options.hostId, otherPc.id, 'the last used host comes before the running cloud');
   // PC の Pleiad を入れ直した・ブラウザーの許可を取り消した: 窓を出さない受け入れを断る
-  second.mounts[0].report({ state: 'stopped', reason: 'approval' });
-  assert.equal(second.transport.status.state, 'approval-required');
-  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: undefined, approved: [], chosen: undefined });
-  assert.equal(second.transport.status.hosts.find(host => host.id === otherPc.id).approved, undefined);
+  mount.report({ state: 'stopped', reason: 'approval' });
+  assert.equal(win.last().state, 'approval-required');
+  assert.equal(mount.closed, true);
+  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: undefined, approved: [], windows: undefined });
+  assert.equal(transport.hosts.find(host => host.id === otherPc.id).approved, undefined);
+  win.handle.approve();
+  assert.equal(mounts[2].options.interactive, true);
+  assert.equal(mounts[2].options.iframe, win.frame);
+  mounts[2].report({ state: 'waiting', code: '123456' });
+  assert.equal(win.last().state, 'approval-waiting');
+  assert.equal(win.last().code, '123456');
+  mounts[2].report({ state: 'ready' });
+  assert.equal(win.last().state, 'ready');
+  assert.equal(transport.status.state, 'connecting', 'the base is untouched by the window');
 });
 
-scenario('without an approved PC the cloud comes next and a stopped cloud is offered for waking', async t => {
-  const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [otherPc, stoppedCloud],
-    send({ path }) { if (path === '/session/cloud-host/team') return json({ state: 'stopped' }); } });
+scenario('a PC that is offline or too old never mounts; an offline PC is looked at again without flicker', async t => {
+  const offline = { ...otherPc, status: 'offline' };
+  const stale = { ...pc, updateRequired: true };
+  let online = false;
+  const { transport, mounts } = fixture(t, { hosts: [cloud, offline, stale],
+    send({ path }) { if (path.startsWith('/session/hosts?') && online) return json({ hosts: [cloud, otherPc, stale] }); } });
   await transport.connect();
-  assert.equal(transport.status.state, 'cloud-stopped');
-  assert.equal(transport.status.host.kind, 'cloud');
-  assert.equal(mounts.length, 0);
+  const win = openPcWindow(transport, offline.id);
+  await until(() => win.last()?.state === 'host-offline');
+  const old = openPcWindow(transport, stale.id);
+  await until(() => old.last()?.state === 'update-required');
+  assert.equal(old.last().name, stale.name);
+  assert.equal(old.last().host.updateRequired, true);
+  assert.equal(mounts.length, 1, 'only the base is mounted');
+
+  const before = win.states.length;
+  await win.handle.retry({ quiet: true });
+  assert.deepEqual(win.states.slice(before).map(event => event.state), ['host-offline']);
+  online = true;
+  await win.handle.retry();
+  assert.equal(mounts.length, 2);
+  assert.equal(mounts[1].options.hostId, otherPc.id);
+  assert.equal(win.last().state, 'connecting');
+});
+
+scenario('a window whose host left the list, or whose list cannot be read, reports the same stop states as the base', async t => {
+  let signedOut = false;
+  const { transport } = fixture(t, { hosts: [cloud, pc],
+    send({ path }) { if (path.startsWith('/session/hosts?') && signedOut) return json({ error: { code: 'unauthorized' } }, 401); } });
+  await transport.connect();
+  const gone = openPcWindow(transport, 'missing');
+  await until(() => gone.last()?.state === 'access-denied');
+  assert.equal(gone.last().reason, 'host_removed');
+  signedOut = true;
+  const out = openPcWindow(transport, pc.id);
+  await until(() => out.last()?.state === 'sign-in-required');
+  assert.equal(transport.status.state, 'connecting', 'the base is untouched');
+});
+
+scenario('windows keep their connection when the base retries, and close with the base only when the workspace changes or the transport closes', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [cloud, otherPc] });
+  assert.equal(transport.openWindow(otherPc.id, { frame: {}, onState() {} }), null, 'no window before the account and workspace are known');
+  await transport.connect();
+  const win = openPcWindow(transport, otherPc.id);
+  await until(() => mounts.length === 2);
+  mounts[1].report({ state: 'ready' });
+  await transport.retry();
+  assert.equal(mounts[1].closed, false, 'a base retry leaves the window connected');
+  assert.equal(win.handle.state, 'ready');
+
+  const count = win.states.length;
+  win.handle.close();
+  assert.equal(mounts[1].closed, true);
+  mounts[1].report({ state: 'disconnected' });
+  assert.equal(win.states.length, count, 'a closed window reports nothing');
+
+  const second = openPcWindow(transport, otherPc.id);
+  await until(() => mounts.length === 4);
+  mounts[3].report({ state: 'ready' });
+  await transport.connect({ tenantId: personal.id });
+  assert.equal(mounts[3].closed, true, 'a window of another workspace is closed');
+  assert.equal(second.handle.state, 'ready');
+  const third = openPcWindow(transport, otherPc.id);
+  await until(() => mounts.length === 6);
+  transport.close();
+  assert.equal(mounts[5].closed, true);
+  assert.equal(third.handle.state, 'connecting');
+});
+
+scenario('the host list can be read again and listened to; windows share it with the base', async t => {
+  let hosts = [cloud];
+  const { transport } = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts }); } });
+  await transport.refreshHosts();
+  assert.deepEqual(transport.hosts, [], 'nothing to read before the workspace is known');
+  await transport.connect();
+  const seen = [];
+  const stop = transport.subscribeHosts(list => seen.push(list.map(host => host.id)));
+  hosts = [cloud, otherPc];
+  await transport.refreshHosts();
+  assert.deepEqual(seen, [[cloud.id, otherPc.id]]);
+  assert.deepEqual(transport.hosts.map(host => host.id), [cloud.id, otherPc.id]);
+  hosts = [cloud, otherPc, pc];
+  const win = openPcWindow(transport, pc.id);
+  await until(() => seen.at(-1)?.length === 3);
+  assert.equal(win.last().state, 'connecting');
+  assert.deepEqual(seen.at(-1), [cloud.id, otherPc.id, pc.id], 'opening a window refreshes the shared list');
+  stop();
+  await transport.refreshHosts();
+  assert.equal(seen.length, 2);
 });
 
 // ---- 一度も起動していないクラウド（Plus の一覧に無い）。Pleiad Agent はクラウドのホストにしか入っていないので、
-// 起動できるアカウントには、止まっているクラウドとして見せる
+// 起動できるアカウントには、止まっているクラウドとして見せる（PC があっても、土台はクラウド）
 const freshCloud = 'cloud:new';
 
-scenario('a never-started cloud is offered as stopped when no other host exists, without asking Plus for it', async t => {
+scenario('a never-started cloud is offered as stopped, without asking Plus for it, and waking it creates the real host', async t => {
   let woke = false;
   const { transport, requests } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [],
     send({ path }) {
@@ -401,60 +504,45 @@ scenario('a never-started cloud is offered as stopped when no other host exists,
   assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
 });
 
-scenario('with a PC the never-started cloud is listed but the PC is chosen; choosing the cloud wakes it next time', async t => {
-  const hostMemory = createHostMemory({ storage: null });
-  const account = { ...basicAccount, cloudEnabled: true };
-  const first = fixture(t, { account, hostMemory });
-  await first.transport.connect();
-  assert.equal(first.mounts[0].options.hostId, pc.id);
-  assert.deepEqual(first.transport.status.hosts.map(host => host.id), [pc.id, freshCloud]);
-  assert.equal(first.transport.choose(freshCloud), true);
-  first.transport.close();
-
-  const second = fixture(t, { account, hostMemory });
-  await second.transport.connect();
-  assert.equal(second.transport.status.state, 'cloud-stopped');
-  assert.equal(second.mounts.length, 0);
-});
-
-scenario('a cloud chosen before it existed resolves to the real cloud once Plus lists it', async t => {
-  const hostMemory = createHostMemory({ storage: null });
-  hostMemory.choose(basicAccount.accountId, team.id, freshCloud);
-  const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hostMemory, hosts: [pc, cloud],
-    send({ path }) { if (path === '/session/cloud-host/team') return json(cloudRunning); } });
+scenario('with a PC the never-started cloud is still the base: stopped, and the PC is only listed', async t => {
+  const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [pc] });
   await transport.connect();
-  assert.equal(mounts[0].options.hostId, cloud.id);
-  assert.deepEqual(transport.status.hosts.map(host => host.id), [pc.id, cloud.id]);
+  assert.equal(transport.status.state, 'cloud-stopped');
+  assert.equal(transport.status.host.id, freshCloud);
+  assert.deepEqual(transport.status.hosts.map(host => host.id), [pc.id, freshCloud]);
+  assert.equal(mounts.length, 0);
 });
 
-scenario('an account that cannot start a cloud sees no never-started cloud', async t => {
+scenario('an account that cannot use the cloud keeps the screen shape: PCs are reachable through a notice state, no host is mounted', async t => {
   const empty = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [] }); } });
   await empty.transport.connect();
   assert.equal(empty.transport.status.state, 'no-host');
   empty.transport.close();
-  const withPc = fixture(t);
+
+  const withPc = fixture(t, { hosts: [pc] });
   await withPc.transport.connect();
-  assert.deepEqual(withPc.transport.status.hosts.map(host => host.id), [pc.id]);
+  assert.equal(withPc.transport.status.state, 'access-denied');
+  assert.equal(withPc.transport.status.reason, 'cloud_hosts_pending');
+  assert.equal(withPc.transport.status.httpStatus, 403);
+  assert.deepEqual(withPc.transport.status.hosts.map(host => host.id), [pc.id], 'the PC list is still there for the windows');
+  assert.equal(withPc.mounts.length, 0);
+  assert.equal(withPc.transport.status.cloudEnabled, false);
+  withPc.transport.close();
+
+  // 起動できないアカウントでも、止まっているクラウドが一覧にあれば、それが土台（止まっている案内）
+  const stopped = fixture(t, { hosts: [stoppedCloud, otherPc],
+    send({ path }) { if (/^\/session\/cloud-host\//.test(path)) return json({ state: 'stopped' }); } });
+  await stopped.transport.connect();
+  assert.equal(stopped.transport.status.state, 'cloud-stopped');
+  assert.equal(stopped.transport.status.host.kind, 'cloud');
+  assert.equal(stopped.mounts.length, 0);
+  const win = openPcWindow(stopped.transport, otherPc.id);
+  await until(() => stopped.mounts.length === 1);
+  stopped.mounts[0].report({ state: 'stopped', reason: 'approval' });
+  assert.equal(win.last().state, 'approval-required', 'the PC window still asks the PC for approval');
 });
 
-scenario('an account that cannot start its stopped cloud falls back to an unapproved PC and asks it for approval', async t => {
-  const { transport, mounts } = fixture(t, { hosts: [stoppedCloud, otherPc] });
-  await transport.connect();
-  assert.equal(mounts[0].options.hostId, otherPc.id);
-  assert.equal(mounts[0].options.interactive, false);
-  mounts[0].report({ state: 'stopped', reason: 'approval' });
-  assert.equal(transport.status.state, 'approval-required');
-});
-
-scenario('a PC whose Pleiad is too old asks for an update instead of attempting the old admission', async t => {
-  const stale = { ...otherPc, updateRequired: true };
-  const personalPc = fixture(t, { hosts: [stale] });
-  await personalPc.transport.connect();
-  assert.equal(personalPc.transport.status.state, 'update-required');
-  assert.equal(personalPc.transport.status.host.updateRequired, true);
-  assert.equal(personalPc.transport.status.name, stale.name);
-  assert.equal(personalPc.mounts.length, 0);
-  personalPc.transport.close();
+scenario('an organization whose only PC is too old for the browser gets an update notice', async t => {
   // 組織: Plus は古い版の PC を一覧から外し、名前だけを返す
   const organization = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [], updatesRequired: ['Team PC'] }); } });
   await organization.transport.connect();
@@ -463,22 +551,31 @@ scenario('a PC whose Pleiad is too old asks for an update instead of attempting 
   assert.equal(organization.mounts.length, 0);
 });
 
-scenario('choosing a host from the switcher connects to it once after the reload, even if it is not the first pick', async t => {
-  const hostMemory = createHostMemory({ storage: null });
-  const before = fixture(t, { hostMemory, hosts: [cloud, otherPc] });
-  assert.equal(before.transport.choose(otherPc.id), false, 'nothing to remember before the workspace is known');
-  await before.transport.connect();
-  assert.equal(before.transport.status.host.id, cloud.id);
-  assert.equal(before.transport.choose(otherPc.id), true);
-  before.transport.close();
-
-  const after = fixture(t, { hostMemory, hosts: [cloud, otherPc] });
-  await after.transport.connect();
-  assert.equal(after.mounts[0].options.hostId, otherPc.id);
-  await after.transport.retry();
-  assert.equal(after.mounts.at(-1).options.hostId, otherPc.id, 'a retry stays on the chosen host');
-  after.transport.close();
-  const later = fixture(t, { hostMemory, hosts: [cloud, otherPc] });
-  await later.transport.connect();
-  assert.equal(later.transport.status.host.id, cloud.id, 'the choice is used once; an unapproved PC is not remembered');
+scenario('host memory keeps approved PCs, the last PC and the open windows per account and workspace, and purges the old key', async () => {
+  const data = new Map([['pleiad.plusHosts.v1', '{"a":{}}']]);
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
+  const memory = createHostMemory({ storage });
+  const empty = { last: undefined, approved: [], windows: undefined };
+  assert.deepEqual(memory.read('a', 't'), empty);
+  assert.equal(data.has('pleiad.plusHosts.v1'), false, 'the old key is purged');
+  memory.used('a', 't', cloud);
+  assert.deepEqual(memory.read('a', 't'), empty, 'the cloud is the base and is not remembered');
+  memory.used('a', 't', pc);
+  memory.used('a', 't', otherPc);
+  assert.deepEqual(memory.read('a', 't'), { last: otherPc.id, approved: [pc.id, otherPc.id], windows: undefined });
+  const windows = { v: 1, windows: [{ id: pc.id, x: 1, y: 2, w: 500, h: 400, min: false, max: false }], front: pc.id };
+  memory.saveWindows('a', 't', windows);
+  assert.deepEqual(memory.read('a', 't').windows, windows);
+  assert.deepEqual(memory.read('b', 't'), empty, 'another account has its own');
+  assert.deepEqual(memory.read('a', 'u'), empty, 'another workspace has its own');
+  memory.forget('a', 't', otherPc.id);
+  assert.deepEqual(memory.read('a', 't').approved, [pc.id]);
+  assert.equal(memory.read('a', 't').last, undefined);
+  memory.saveWindows('a', 't', { v: 1, windows: [], front: null });
+  assert.equal(memory.read('a', 't').windows, undefined, 'no windows: nothing to restore');
+  memory.clear();
+  assert.equal(data.size, 0);
+  const unsaved = createHostMemory({ storage: null });
+  unsaved.used('a', 't', pc);
+  assert.deepEqual(unsaved.read('a', 't').approved, [pc.id], 'without storage it remembers while the page is open');
 });

@@ -57,6 +57,8 @@ export function wireSettings() {
     askConnLists: app.askConnLists, connCounts: app.connCounts, checkAuthNow: app.checkAuthNow, askLogout: app.askLogout, toggleAgentConn: app.toggleAgentConn, connPanel: app.connPanel, parkConnPanels: app.parkConnPanels,
     restoreConnPanels: app.restoreConnPanels, restoreConnFocus: app.restoreConnFocus, closeAgentConns: app.closeAgentConns, revealAgentConns: app.revealAgentConns,
     get authFocus() { return app.agentAuthentication.authFocus; }, set authFocus(value) { app.agentAuthentication.authFocus = value; }, labelOf: app.labelOf, plusBrowser: app.plusBrowser,
+    // Plus のブラウザーの 設定 › リモートは、PC の一覧だけ（web/remote-plus-hosts.mjs）。窓の管理は startup が後で作る
+    plusHosts: app.plusHost ? { plusHost: app.plusHost, windows: () => app.plusWindows } : null,
   });
   ({ onboarding: app.onboarding } = app.clientSettings);
   ({ settingsConnection: app.settingsConnection, deviceSettings: app.deviceSettings, autoCompactionSettings: app.autoCompactionSettings } = app.clientSettings.startSettings());

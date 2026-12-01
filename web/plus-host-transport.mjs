@@ -1,6 +1,6 @@
 import { clearBrowserHostCache, mountBrowserHost } from './remote/browser-shell.mjs';
 import { exactOrigin } from './remote/browser-wire.mjs';
-import { chooseHost, createHostMemory } from './plus-host-choice.mjs';
+import { createHostMemory } from './plus-host-memory.mjs';
 
 const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
@@ -76,10 +76,16 @@ async function loadHostCaches() {
   return createHostCaches({ clear: clearBrowserHostCache });
 }
 
-/** Connect a pinned Plus browser release to one host using the existing host command protocol. */
+/**
+ * Connect a pinned Plus browser release to its base host (the cloud host) using the existing host command protocol.
+ * Other hosts (PCs) open as windows: openWindow() runs an independent connection that fills one iframe.
+ */
 export function createPlusHostTransport({ createTransport, plusBrowser, protocolVersion, message, canSend = () => true,
   fetch: send = globalThis.fetch.bind(globalThis), mountHost = mountBrowserHost, wait = pause, hostMemory = createHostMemory() }) {
   const statusListeners = new Set();
+  const hostListeners = new Set();
+  /** 窓の接続（土台の接続とは別。土台のやり直しでは切れない） */
+  const windowConnections = new Set();
   let active;
   let ready = null;
   let hostCaches;
@@ -92,8 +98,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
 
   function publish(state, details = {}) {
     const host = active?.host;
-    status = Object.freeze({ state, generation: transport.generation, tenant: active?.tenant,
-      tenants: active?.tenants ?? [], hosts: active?.hosts ?? [],
+    status = Object.freeze({ state, generation: transport.generation, accountId: active?.account?.accountId,
+      tenant: active?.tenant, tenants: active?.tenants ?? [], hosts: active?.hosts ?? [],
       updatesRequired: active?.updatesRequired ?? [], cloudEnabled: Boolean(active?.cloudEnabled),
       host: host && hostSummary(host), ...details });
     for (const listener of statusListeners) listener(status);
@@ -117,9 +123,31 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     connection.unbind = null;
   }
 
-  function replace(tenantId, hostId) {
+  /** 窓の接続の emit。土台は publish、窓は openWindow が渡す listener */
+  const emit = (connection, state, details) => (connection.emit ?? publish)(state, details);
+
+  /** ホストの一覧を持つ側（土台の接続。窓の接続は、同じワークスペースの土台の一覧を更新する） */
+  function sharedOf(connection) {
+    if (!connection.window) return connection;
+    return active?.tenant?.id === connection.tenant.id ? active : null;
+  }
+  function notifyHosts(target) {
+    if (target === active) for (const listener of hostListeners) listener(target.hosts ?? []);
+  }
+  function markHost(connection, hostId, approved) {
+    const target = sharedOf(connection);
+    if (!target?.hosts) return;
+    target.hosts = target.hosts.map(host => {
+      if (host.id !== hostId) return host;
+      const { approved: _was, ...rest } = host;
+      return approved ? { ...rest, approved: true } : rest;
+    });
+    notifyHosts(target);
+  }
+
+  function replace(tenantId) {
     const old = active;
-    active = { tenantId, hostId, abort: new AbortController() };
+    active = { tenantId, abort: new AbortController() };
     active.signal = active.abort.signal;
     old?.abort.abort();
     if (old) closeRemote(old);
@@ -156,29 +184,39 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     const state = error.status === 401 || error.code === 'stale_session' ? 'sign-in-required'
       : error.status === 403 || error.status === 404 ? 'access-denied' : 'error';
     closeRemote(connection);
-    publish(state, { reason: error.code, httpStatus: error.status });
+    emit(connection, state, { reason: error.code, httpStatus: error.status });
   }
 
-  async function catalog(connection, hostId, preferredHostId) {
+  /**
+   * ホストの一覧を読み、持つ側（土台の接続）の hosts・updatesRequired に写す。PC には、このブラウザーを許可済みかの印を付ける。
+   * 窓の接続が呼んだときは、窓が見ている PC のものだけでなく、一覧全体を更新する（脇の PC の一覧が、同じ一覧を見る）
+   */
+  async function listHosts(connection) {
     const listed = await api(connection, '/session/hosts?' + new URLSearchParams({ tenantId: connection.tenant.id }));
-    const { updatesRequired = [] } = listed;
-    // Plus は、一度も起動していない（行の無い）クラウドのホストを一覧に載せない。起動できるアカウントには、
-    // 止まっているクラウドのホストとして見せる（選ぶと起動して作る。Pleiad Agent はクラウドのホストに入っている）。
-    // 黙って作らないよう、自分から選ぶのは、ほかにホストが 1 つも無いときだけ（PC があれば、ホストの切り替えから選ぶ）
-    const fresh = connection.cloudEnabled && !listed.hosts.some(host => host.kind === 'cloud') ? { ...NEW_CLOUD } : null;
-    const hosts = fresh ? [...listed.hosts, fresh] : listed.hosts;
-    // まだ作っていないクラウドを指していたのに、もう作られていれば、そのクラウドのホスト
-    const find = id => hosts.find(host => host.id === id) ?? (id === NEW_CLOUD.id ? hosts.find(host => host.kind === 'cloud') : undefined);
-    const memory = hostMemory.read(...remembered(connection));
-    const approved = new Set(memory.approved);
-    connection.hosts = hosts.map(host => ({ ...hostSummary(host),
-      ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
-    connection.updatesRequired = updatesRequired;
-    if (hostId) return find(hostId);
-    // 画面で選び直したホストは、使えなくても（オフライン・許可が要る・版が古い）そこへつなぎ、そのホストの案内を出す
-    const chosen = memory.chosen && hostMemory.take(...remembered(connection));
-    return (chosen && find(chosen)) ?? chooseHost(listed.hosts,
-      { preferred: preferredHostId, last: memory.last, approved, cloudEnabled: connection.cloudEnabled }) ?? fresh ?? undefined;
+    const approved = new Set(hostMemory.read(...remembered(connection)).approved);
+    const target = sharedOf(connection);
+    if (target) {
+      target.hosts = listed.hosts.map(host => ({ ...hostSummary(host),
+        ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
+      target.updatesRequired = listed.updatesRequired ?? [];
+      notifyHosts(target);
+    }
+    return listed;
+  }
+
+  /**
+   * 土台のホスト = クラウドのホスト。Plus は、一度も起動していない（行の無い）クラウドのホストを一覧に載せない。
+   * 起動できるアカウントには、止まっているクラウドのホストとして見せる（起動して作る。Pleiad Agent はクラウドのホストに入っている）。
+   * 起動できないアカウントで、一覧にも無ければ undefined（PC があれば PC の窓へ、無ければ「使えるホストがありません」）
+   */
+  async function catalog(connection) {
+    const listed = await listHosts(connection);
+    const cloud = listed.hosts.find(host => host.kind === 'cloud');
+    if (cloud) return cloud;
+    if (!connection.cloudEnabled) return undefined;
+    const fresh = { ...NEW_CLOUD };
+    connection.hosts = [...(connection.hosts ?? []), hostSummary(fresh)];
+    return fresh;
   }
 
   const cloudPath = connection => '/session/cloud-host/' + encodeURIComponent(connection.tenant.id);
@@ -238,11 +276,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
           clearTimeout(deadline);
           ready = frame;
           connection.wasReady = true;
-          if (connection.host) {
-            const { id, kind } = connection.host;
-            hostMemory.used(...remembered(connection), connection.host);
-            if (kind === 'pc') connection.hosts = connection.hosts?.map(host => host.id === id ? { ...host, approved: true } : host);
-          }
+          if (connection.host) hostMemory.used(...remembered(connection), connection.host);
           publish('ready', { ready: frame });
         }
         if (ready && frame && !lifetime.signal.aborted) socket.onmessage({ data });
@@ -262,7 +296,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   function mount(connection, target, interactive = false) {
     connection.signal.throwIfAborted();
     closeRemote(connection);
-    const { tenant, account, cloud } = connection;
+    const { tenant, account, cloud, frame } = connection;
     const path = `/v1/tenants/${encodeURIComponent(tenant.id)}/hosts/${encodeURIComponent(target.id)}/ticket`;
     const approval = account.cloudApproval;
     const approved = cloud && approval?.tenantId === tenant.id && approval.hostId === target.id &&
@@ -270,6 +304,8 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     let workspace;
     const remote = connection.remote = mountHost({ account: account.accountId, hostId: target.id,
       hostKey: target.publicKey, hostOrigin: target.origin, relayUrl: target.relayUrl ?? account.relayUrl,
+      // 窓の接続は、窓の中の iframe にホストの画面を出す（土台は、この画面が command の口でつなぐ）
+      ...(frame && { iframe: frame, sessionId: connection.sessionId }),
       name: 'Pleiad Plus ブラウザー', interactive, // i18n-ignore: ホストへ送って端末の一覧に残る固定の呼び名（画面の言語で変えない）
       async getTickets({ hostId, devicePub, prove }) {
         if (hostId !== target.id || connection.signal.aborted || connection.remote !== remote) return { error: 'host' };
@@ -299,22 +335,27 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
           workspace = event.workspace;
           clearTimeout(connection.reopen);
           connection.workerReady = true;
-          openSocket(connection);
+          if (frame) {
+            connection.wasReady = true;
+            hostMemory.used(account.accountId, tenant.id, target);
+            markHost(connection, target.id, true);
+            emit(connection, 'ready');
+          } else openSocket(connection);
         } else if (state === 'waiting') {
-          publish('approval-waiting', { code: event.code });
+          emit(connection, 'approval-waiting', { code: event.code });
         } else if (state === 'disconnected' || state === 'connecting') {
           clearTimeout(connection.reopen);
           connection.workerReady = false;
           connection.socket?.close();
-          publish(connection.wasReady || state === 'disconnected' ? 'reconnecting' : 'connecting',
+          emit(connection, connection.wasReady || state === 'disconnected' ? 'reconnecting' : 'connecting',
             { reason, retryInMs: event.retryInMs });
         } else if (state === 'stopped') {
           closeRemote(connection);
           const refused = reason === 'revoked' || (connection.ticketError?.status === 403 && connection.ticketError.code !== 'reauth_required');
-          // 断った PC は、次に開いたとき先に選ばない（許可済みの印と、最後に使ったホストから外す）
+          // 断った PC は、次に開いたとき許可済みとして扱わない（許可済みの印と、最後に使った PC から外す）
           if (refused || (reason === 'approval' && !cloud)) {
             hostMemory.forget(account.accountId, tenant.id, target.id);
-            connection.hosts = connection.hosts?.map(host => host.id === target.id ? hostSummary(host) : host);
+            markHost(connection, target.id, false);
           }
           if (refused) {
             const cacheTarget = { hostOrigin: target.origin, account: account.accountId, hostId: target.id };
@@ -324,21 +365,23 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
               return cache.revoke({ ...cacheTarget, tenantId });
             }).catch(() => { hostCaches = undefined; });
           }
-          if (reason === 'approval' && !cloud) publish('approval-required');
+          if (reason === 'approval' && !cloud) emit(connection, 'approval-required');
           else if (cloud && (reason === 'approval' || connection.ticketError?.code === 'reauth_required')) {
             connection.confirmed = true;
-            publish('cloud-confirmation-required');
+            emit(connection, 'cloud-confirmation-required');
           } else if (connection.ticketError) failure(connection, connection.ticketError);
-          else publish('stopped', { reason });
+          else emit(connection, 'stopped', { reason });
         }
       },
     });
     connection.ticketError = null;
-    const { port1, port2 } = new MessageChannel();
-    connection.bus = port1;
-    try { connection.unbind = remote.bindRequests(port2); }
-    catch (error) { port2.close(); throw error; }
-    publish('connecting');
+    if (!frame) {
+      const { port1, port2 } = new MessageChannel();
+      connection.bus = port1;
+      try { connection.unbind = remote.bindRequests(port2); }
+      catch (error) { port2.close(); throw error; }
+    }
+    emit(connection, 'connecting');
   }
 
   function mountCloud(connection, cloud) {
@@ -354,33 +397,88 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     mount(connection, connection.host);
   }
 
-  async function connect({ tenantId, hostId } = {}) {
-    const connection = replace(tenantId, hostId);
+  async function connect({ tenantId } = {}) {
+    const connection = replace(tenantId);
     publish('loading-hosts');
     try {
       const { tenant: initialTenant, account } = await plusBrowser.loadSession();
       connection.signal.throwIfAborted();
       const tenant = tenantId ? account.tenants.find(item => item.id === tenantId) : initialTenant;
       Object.assign(connection, { account, tenant, tenants: account.tenants, csrf: account.csrf });
+      // 別のアカウント・ワークスペースの窓は、ここで閉じる（同じなら、土台のやり直しでは窓を切らない）
+      for (const other of [...windowConnections]) {
+        if (other.account.accountId !== account.accountId || other.tenant.id !== tenant?.id) closeWindow(other);
+      }
       if (!tenant || tenant.role === 'guest') return publish('access-denied');
       connection.cloudEnabled = Boolean(account.cloudEnabled);
-      const approvedHost = account.cloudApproval?.tenantId === tenant.id ? account.cloudApproval.hostId : undefined;
-      const host = connection.host = await catalog(connection, hostId, approvedHost);
+      const host = connection.host = await catalog(connection);
       connection.signal.throwIfAborted();
       if (!host) {
-        if (hostId) return publish('access-denied');
+        // クラウドのホストを使えない（一覧に無く、起動もできない）アカウント。PC があれば、その窓で使える
+        if (connection.hosts.some(item => item.kind === 'pc')) return publish('access-denied', { reason: 'cloud_hosts_pending', httpStatus: 403 });
         // 組織の古い版の PC は一覧から外れて、名前だけが届く。ほかにホストが無ければ、その PC の更新を案内する
         const [stale] = connection.updatesRequired;
         return stale ? publish('update-required', { name: stale }) : publish('no-host');
       }
       // まだ作っていないクラウドのホストは、問い合わせると 404 になる。止まっているものとして扱い、起動で作る
       if (host.id === NEW_CLOUD.id) publish('cloud-stopped', { cloudState: 'stopped' });
-      else if (host.kind === 'cloud') {
-        mountCloud(connection, await awaitCloud(connection, await inspectCloud(connection)));
-      } else if (host.updateRequired) publish('update-required', { name: host.name });
-      else if (host.status === 'offline') publish('host-offline');
-      else mount(connection, host);
+      else mountCloud(connection, await awaitCloud(connection, await inspectCloud(connection)));
     } catch (error) { failure(connection, error); }
+  }
+
+  function closeWindow(connection) {
+    windowConnections.delete(connection);
+    connection.abort.abort();
+    closeRemote(connection);
+  }
+
+  /**
+   * PC のホストを窓の中（iframe）に開く。土台の接続とは別の接続で、閉じるまで保つ（土台のやり直しでは切れない）。
+   * @param {string} hostId
+   * @param {{ frame: HTMLIFrameElement, sessionId?: string, onState: (state: { state: string, host?: object, code?: string, reason?: string }) => void }} o
+   * @returns {null | { retry(): Promise<void>, approve(): void, close(): void, readonly state: string }}  接続がまだ決まっていなければ null
+   */
+  function openWindow(hostId, { frame, sessionId, onState }) {
+    const base = active;
+    if (!base?.account || !base.tenant) return null;
+    const abort = new AbortController();
+    let last = 'connecting';
+    const connection = { window: true, hostId, frame, sessionId, abort, signal: abort.signal,
+      account: base.account, tenant: base.tenant, csrf: base.csrf,
+      emit(state, details) {
+        if (abort.signal.aborted) return;
+        last = state;
+        onState(Object.freeze({ state, host: connection.host && hostSummary(connection.host), ...details }));
+      } };
+    windowConnections.add(connection);
+    let run = 0;
+    // quiet: 見に行くだけで、案内は替えない（PC が起きるのを待つ間、10 秒ごとに点滅させない）
+    async function start({ quiet = false } = {}) {
+      const mine = ++run;
+      closeRemote(connection);
+      connection.wasReady = false;
+      if (!quiet) connection.emit('connecting');
+      try {
+        const listed = await listHosts(connection);
+        abort.signal.throwIfAborted();
+        if (mine !== run) return;
+        const host = connection.host = listed.hosts.find(item => item.id === hostId && item.kind === 'pc');
+        if (!host) return connection.emit('access-denied', { reason: 'host_removed', httpStatus: 404 });
+        if (host.updateRequired) connection.emit('update-required', { name: host.name });
+        else if (host.status === 'offline') connection.emit('host-offline');
+        else mount(connection, host);
+      } catch (error) { if (mine === run) failure(connection, error); }
+    }
+    void start();
+    return {
+      retry: options => start(options),
+      approve() {
+        if (last !== 'approval-required' || !connection.host) return;
+        try { mount(connection, connection.host, true); } catch (error) { failure(connection, error); }
+      },
+      close: () => closeWindow(connection),
+      get state() { return last; },
+    };
   }
 
   function close() {
@@ -388,6 +486,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     active = undefined;
     connection?.abort.abort();
     if (connection) closeRemote(connection);
+    for (const other of [...windowConnections]) closeWindow(other);
     publish('idle');
   }
 
@@ -402,17 +501,22 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       return () => statusListeners.delete(listener);
     },
     connect,
-    retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId, hostId: active?.host?.id ?? active?.hostId }); },
-    /**
-     * 画面でホストを選び直した。次に開いたとき（呼び手が読み込み直す）に 1 回だけ、そのホストへつなぐ。
-     * 読み込み直すのは、前のホストの会話や画面の状態を、別のホストのものと混ぜないため（ワークスペースの切り替えと同じ）
-     * @returns {boolean} 覚えた（アカウントとワークスペースが決まっている）
-     */
-    choose(hostId) {
-      const [account, tenant] = active ? remembered(active) : [];
-      if (!account || !tenant || !hostId) return false;
-      hostMemory.choose(account, tenant, hostId);
-      return true;
+    retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId }); },
+    openWindow,
+    /** 覚えていること（許可済みの PC・最後に使った PC・開いていた窓）。窓の管理（web/plus-host-windows.mjs）が読み書きする */
+    memory: hostMemory,
+    /** 今のホストの一覧（クラウドの土台も含む。PC に許可済みの印が付く）と、古い版で開けない組織の PC の名前 */
+    get hosts() { return active?.hosts ?? []; },
+    get updatesRequired() { return active?.updatesRequired ?? []; },
+    /** 一覧を読み直す（脇の PC の一覧を開くとき）。つながっていなければ何もしない */
+    async refreshHosts() {
+      const connection = active;
+      if (!connection?.account || !connection.tenant) return;
+      try { await listHosts(connection); } catch (error) { if (!connection.signal.aborted) console.error(error); }
+    },
+    subscribeHosts(listener) {
+      hostListeners.add(listener);
+      return () => hostListeners.delete(listener);
     },
     approve() {
       if (status.state !== 'approval-required') return;
@@ -428,7 +532,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         const path = cloudPath(connection);
         const cloud = await awaitCloud(connection, await api(connection, path + '/wake', { post: true, cloud: true }), true);
         const inspected = cloud.state === 'running' && !cloud.reason ? await inspectCloud(connection) : cloud;
-        if (inspected.relayHostId) connection.host = await catalog(connection, inspected.relayHostId);
+        if (inspected.relayHostId) connection.host = await catalog(connection);
         mountCloud(connection, inspected);
       } catch (error) { failure(connection, error); }
     },

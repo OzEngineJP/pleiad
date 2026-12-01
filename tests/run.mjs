@@ -113,8 +113,14 @@ const SUITES = [
   './unit/refresh-batch.mjs',
   './unit/command-reply.mjs',
   './unit/plus-host-transport.mjs',
-  // Plus のブラウザーがつなぐホストの選び方と切り替えの入口（web/plus-host-choice.mjs・web/plus-host-switch.mjs）
-  './unit/plus-host-choice.mjs',
+  // 動かせるウィンドウの状態（web/window-model.mjs。Plus のブラウザーで PC のホストを窓のように浮かべる）
+  './unit/window-model.mjs',
+  // PC の窓の描画（帯・最小化・最大化・ドラッグ・膜・狭い画面のシート）・窓の案内・脇の行と PC の一覧（jsdom）
+  './unit/window-frame.mjs',
+  // PC の窓の管理（開く・最小化・上限 4・読み込み直しで戻す・クラウドを使えない人の自動で開く・クラウドで開く）と最初の画面
+  './unit/plus-host-windows.mjs',
+  './unit/plus-first-screen.mjs',
+  './unit/remote-plus-hosts.mjs',
   // Plus のブラウザー版をリモートと同じ動きに（起動で最後の会話を開く・確かめられない worktree の警告を出さない）
   './unit/plus-browser-parity.mjs',
   './unit/plus-browser-access.mjs',

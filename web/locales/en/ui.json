@@ -471,6 +471,9 @@
       "locked": "Can't connect to the relay because the saved secrets can't be read.",
       "addDevice": "Add device",
       "addHost": "Add PC",
+      "plusHosts": {
+        "addHint": "On the PC where Pleiad is installed, sign in with this account. A PC you sign in on appears in this list."
+      },
       "workspaces": {
         "title": "Workspaces that use this PC",
         "button": "Workspace settings for {{name}}",
@@ -3022,17 +3025,32 @@
       "stillStale": "Checked at {{time}}. You still need to reopen the page.",
       "unreachable": "Checked at {{time}}. Couldn't reach the server."
     },
-    "hostSwitch": {
-      "label": "Host:",
-      "open": "Switch host (now: {{host}})",
-      "menu": "Host to connect to",
-      "cloud": "Cloud",
-      "none": "Not chosen",
-      "ready": "Running",
-      "readyApproved": "Running, allowed",
+    "hostRows": {
+      "entry": "Remote",
+      "label": "PC hosts",
+      "heading": "PC",
+      "settings": "Remote settings",
+      "none": "No PC available. Add one from Settings › Remote.",
       "offline": "Offline",
-      "stopped": "Stopped",
-      "update": "Needs an update"
+      "update": "Needs an update",
+      "approve": "Needs approval"
+    },
+    "hostWindow": {
+      "back": "Minimize and go back to the cloud",
+      "minimize": "Minimize",
+      "maximize": "Maximize",
+      "restore": "Restore size",
+      "close": "Close (the PC keeps working)",
+      "reconnecting": "Reconnecting",
+      "offline": "Host is offline",
+      "connecting": "Connecting",
+      "limit": "You can open up to {{count}} PC windows. Close one you aren't using.",
+      "approvingBody": "If the code in the window on the PC matches the number above, press \"Allow\". It connects by itself once allowed.",
+      "signedOut": {
+        "title": "You've been signed out",
+        "body": "Sign in again to pick up where you left off.",
+        "action": "Sign in again"
+      }
     },
     "hostNotice": {
       "starting": { "title": "Starting the cloud host…" },
@@ -3043,7 +3061,7 @@
       "credit": { "title": "Can't start the cloud host", "body": "This organization is out of credits. Ask an organization admin to add more.", "action": "Start it again" },
       "hostLimit": { "title": "Can't start the cloud host", "body": "This organization is already using as many hosts as it can at once. Stop a host you no longer use, then start it again.", "action": "Start it again" },
       "cloudOff": { "title": "The cloud host is stopped", "body": "This account can't start a cloud host. Use a PC host instead." },
-      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "Use a PC host, or wait until cloud hosts are available to you." },
+      "cloudPending": { "title": "This account can't use cloud hosts yet", "body": "Use a PC host, or wait until cloud hosts are available to you.", "action": "Check again" },
       "unavailable": { "title": "Can't reach the cloud host", "body": "It isn't ready to start yet. Try connecting again in a little while.", "action": "Connect again" },
       "noHost": { "title": "No host is available", "body": "Sign in to this account in Pleiad on a PC and turn on \"Allow other devices to control this PC\" under Settings › Remote. Then you can use it from here.", "action": "Check again" },
       "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
@@ -3053,7 +3071,7 @@
       "confirmFailed": { "title": "Couldn't start the confirmation", "body": "Try again in a little while.", "action": "Confirm again" },
       "error": { "title": "Couldn't connect", "body": "Check your network and the state of Pleiad Plus, then connect again.", "action": "Connect again" },
       "closed": { "title": "The connection stopped", "body": "Connect again to pick up where you left off.", "action": "Connect again" },
-      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here. You can pick another host from \"Host:\" at the bottom of the sidebar.", "action": "Check again" },
+      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" },
       "confirmDialog": {
         "title": "Confirm the cloud host",
         "body": "Using the cloud host needs a confirmation on your Pleiad Plus account page. Press \"Go to the confirmation page\" to open it. When you finish, you'll come back to this screen.",
@@ -3526,8 +3544,7 @@
     "usage": "Usage",
     "pleiadAgent": {
       "useCloud": "Not available on this PC · available on the cloud host",
-      "toCloud": "Use in the cloud",
-      "plusOnly": "Available on the Pleiad Plus cloud host",
+      "toCloud": "Open in the cloud",
       "desktop": "In testing · available on the Pleiad Plus cloud host (to try it on this PC, add pleiad-agent to the AGENT_HOST_BACKENDS environment variable and restart)"
     },
     "account": {

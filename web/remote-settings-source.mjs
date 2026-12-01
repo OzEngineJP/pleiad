@@ -1,17 +1,25 @@
 import { createSettingsOperations } from './settings-operations.mjs';
 
-/** @param {Omit<Parameters<typeof import('./remote.mjs').createRemoteSettings>[0], 'watchHostOpen'>} options */
+/**
+ * @param {Omit<Parameters<typeof import('./remote.mjs').createRemoteSettings>[0], 'watchHostOpen'> & {
+ *   plusHosts?: Parameters<typeof import('./remote-plus-hosts.mjs').createRemotePlusHosts>[0] | null }} options
+ *   plusHosts: Plus のブラウザー（デスクトップの設定ではなく、PC の一覧だけを出す。web/remote-plus-hosts.mjs）
+ */
 export function createRemoteSettings(options) {
   const operations = createSettingsOperations(options.request);
   let controller, loading, disposed = false;
   let status, plusStatus, hostScreen = false, reviewMode = false, jump = false;
   let remoteVersion = 0, plusVersion = 0;
 
+  const importPage = () => options.plusHosts
+    ? import('./remote-plus-hosts.mjs').then(module => module.createRemotePlusHosts(options.plusHosts))
+    : import('./remote.mjs').then(module => module.createRemoteSettings({ ...options, watchHostOpen: false }));
+
   function load() {
     if (disposed) return Promise.resolve(null);
-    loading ??= import('./remote.mjs').then(module => {
+    loading ??= importPage().then(page => {
       if (disposed) return null;
-      controller = module.createRemoteSettings({ ...options, watchHostOpen: false });
+      controller = page;
       controller.setReviewMode(reviewMode);
       controller.setHostScreen(hostScreen);
       if (plusStatus) controller.event({ type: 'plusStatus', status: plusStatus });
@@ -50,6 +58,7 @@ export function createRemoteSettings(options) {
   async function refresh() {
     if (disposed) return;
     if (controller) return controller.refresh();
+    if (options.plusHosts) return; // ブラウザーのホスト（クラウド）には、デスクトップの状態を尋ねる相手が無い（Session not found. になる）
     const remoteAt = ++remoteVersion;
     const plusAt = ++plusVersion;
     const [remoteResult, plusResult] = await Promise.allSettled([operations.remoteStatus(), operations.plusStatus(true)]);
