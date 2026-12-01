@@ -103,11 +103,13 @@ export function createRepositoryStatus({ sessionStore, selection, embedded, gitC
 export function createConversationRepository(dependencies) {
   const {
     sessionStore, state, paintMoreEntry, paintSettingsNotice,
-    paintWorktreeLines
+    paintWorktreeLines, plusBrowser
   } = dependencies;
 
+  // Plus のブラウザーの接続には、ホストが git・worktree の確かめを返さない（core/remote/browser-workspace.mjs）。
+  // 確かめると毎回「確かめられませんでした」になるので、埋め込みの画面と同じく確かめない
   const repository = createRepositoryStatus({
-    sessionStore, embedded: browserEmbedded,
+    sessionStore, embedded: browserEmbedded || Boolean(plusBrowser),
     selection() {
       const sessionId = state.current;
       const session = state.sessions.find(row => row.id === sessionId);
