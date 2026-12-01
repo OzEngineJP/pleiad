@@ -232,6 +232,8 @@ const SUITES = [
   './unit/process-exit.mjs',
   // 裏の作業の子プロセス（ADR 0354）: 止めても終わらない子でも期限で戻る・数える・taskkill は非同期・ply_shell と `!` は変えない
   './unit/process-background.mjs',
+  // 子の起動を起動専用プロセスへ（core/spawn-pool.mjs・spawn-helper.mjs）: 遅い起動で主ループが止まらない・結果は今までと同じ・起動前の kill・期限・taskkill が遅い起動の後ろで待たない・鍵なしでパイプを受け継がない・死・killUnder が待つ
+  './unit/process-offload.mjs',
   // 場所ごとの見張り（ADR 0354）: 止めても終わらない子を数える・生きている間は新しく始めない・続く時間切れで休む・同じ種類は 1 本に合流
   './unit/place-guard.mjs',
   // git の裏の作業の見張り（ADR 0354。偽の git）: 止まらない git は BUSY・続く時間切れは REST・同じ種類は 1 本・隠し ref の片付けは 1 回・撮影の口が無い

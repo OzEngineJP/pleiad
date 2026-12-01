@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* ==================== 子を起こす API の lint ====================
    ADR 0270 の規則 ①: 長く生きる子プロセスは保持役でしか起こせない。
-   生の child_process API は口（core/process.mjs・desktop/process.cjs）と、固定例外の hook-adapter だけが読む。
+   生の child_process API は口（core/process.mjs・core/spawn-pool.mjs・core/spawn-helper.mjs・desktop/process.cjs）と、固定例外の hook-adapter だけが読む。
    core/process.mjs の spawnChild は固定例外一覧にあるファイルだけが読む。例外は「移行中の基準」ではなく、
    ファイルと理由をこの lint に固定した決定事項。未登録の import は必ず失敗する。
 
@@ -18,8 +18,11 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 const SCAN_DIRS = ['core', 'desktop', 'bin'];
 const JS_EXT = new Set(['.mjs', '.js', '.cjs']);
-/** 生の child_process API を使う口 */
-export const MOUTH = Object.freeze(['core/process.mjs', 'desktop/process.cjs']);
+/**
+ * 生の child_process API を使う口。core/spawn-pool.mjs と core/spawn-helper.mjs は、core/process.mjs の run が子を起こす呼び出しを預かる
+ * 起動専用の子プロセス（pool がホスト側で起動専用プロセスを起こして中継し、helper がその中で子を起こす。口の一部）
+ */
+export const MOUTH = Object.freeze(['core/process.mjs', 'core/spawn-pool.mjs', 'core/spawn-helper.mjs', 'desktop/process.cjs']);
 /** spawnChild の固定例外。各ファイルがこの起動を担当する理由を 1 行で書く */
 export const SPAWN_CHILD_EXCEPTIONS = Object.freeze({
   'core/holder/holder.mjs': '保持役の本体が、管理する子プロセスを起動する',
