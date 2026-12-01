@@ -3022,6 +3022,18 @@
       "stillStale": "Checked at {{time}}. You still need to reopen the page.",
       "unreachable": "Checked at {{time}}. Couldn't reach the server."
     },
+    "hostSwitch": {
+      "label": "Host:",
+      "open": "Switch host (now: {{host}})",
+      "menu": "Host to connect to",
+      "cloud": "Cloud",
+      "none": "Not chosen",
+      "ready": "Running",
+      "readyApproved": "Running, allowed",
+      "offline": "Offline",
+      "stopped": "Stopped",
+      "update": "Needs an update"
+    },
     "hostNotice": {
       "starting": { "title": "Starting the cloud host…" },
       "confirming": { "title": "Going to the confirmation page…" },
@@ -3041,6 +3053,7 @@
       "confirmFailed": { "title": "Couldn't start the confirmation", "body": "Try again in a little while.", "action": "Confirm again" },
       "error": { "title": "Couldn't connect", "body": "Check your network and the state of Pleiad Plus, then connect again.", "action": "Connect again" },
       "closed": { "title": "The connection stopped", "body": "Connect again to pick up where you left off.", "action": "Connect again" },
+      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here. You can pick another host from \"Host:\" at the bottom of the sidebar.", "action": "Check again" },
       "confirmDialog": {
         "title": "Confirm the cloud host",
         "body": "Using the cloud host needs a confirmation on your Pleiad Plus account page. Press \"Go to the confirmation page\" to open it. When you finish, you'll come back to this screen.",

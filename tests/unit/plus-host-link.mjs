@@ -77,6 +77,16 @@ export default async function (t) {
       noticeOf({ state: 'approval-waiting', host: pc, code: '123456' }).id === 'approving' && !noticeOf({ state: 'approval-waiting', host: pc, code: '123456' }).action
       && noticeOf({ state: 'approval-waiting', host: pc, code: '123456' }).params.code === '123456');
     t.ok('名前の無い PC は id で呼ぶ', noticeOf({ state: 'approval-required', host: { id: 'pc1' } }).params.host === 'pc1');
+    const stale = noticeOf({ state: 'update-required', host: { ...pc, updateRequired: true } });
+    t.ok('PC の Pleiad が古い → PC の名前つきで「この PC の Pleiad を更新してください」と「もう一度確かめる」',
+      stale.id === 'updatePc' && stale.action === 'retry' && stale.params.host === 'office-pc');
+    t.ok('組織の古い PC（一覧に無く名前だけ）も名前で呼ぶ', noticeOf({ state: 'update-required', name: 'team-pc' }).params.host === 'team-pc');
+    {
+      const s = setup();
+      s.host.publish({ state: 'update-required', host: { ...pc, updateRequired: true } });
+      s.link.enter();
+      t.ok('更新の案内のまま画面に入ると、やり直す（PC で更新したあとにつながる）', s.view.kind === 'host' && s.count('retry') === 1);
+    }
   }
 
   // ---- PC の許可（ブラウザーで「ホストでもう一度の許可が要ります」のまま、押せるものも無く会話が使えなかった不具合）

@@ -582,6 +582,22 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 .remote-pop dt{color:var(--ink-weak)}
 .remote-pop dd{margin:0;font-family:var(--font-mono);overflow-wrap:anywhere}
 .remote-pop .acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+/* Plus のブラウザーの「⇄ ホスト: 名前」（web/plus-host-switch.mjs）。置き場所と形はリモートの印と同じ:
+   脇のいちばん下の 1 行・畳んだレールの ⇄・700px 以下ではタイトルの下の行（.host-sub）。押すとホストの一覧のメニューが開く */
+.plus-host-badge{display:none}
+:root.plus-host #sidebar > .plus-host-badge{display:flex;align-items:center;gap:6px;flex:none;width:100%;height:32px;
+  padding:0 10px 0 8px;border:0;border-radius:0;background:transparent;color:var(--ink-blue);font:inherit;font-size:var(--fs-s);
+  font-weight:600;white-space:nowrap;text-align:left;cursor:pointer;position:relative}
+:root.plus-host #sidebar > .plus-host-badge::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;
+  background:linear-gradient(var(--line-faint),var(--line-faint));pointer-events:none}
+:root.plus-host #sidebar > .plus-host-badge:hover,:root.plus-host #sidebar > .plus-host-badge[aria-expanded="true"]{background:var(--surface-2)}
+:root.plus-host #sidebar > .plus-host-badge:focus-visible{background:var(--surface-2);outline:2px solid var(--line-blue);outline-offset:-2px}
+.plus-host-badge .i{width:15px;height:15px;flex:none}
+.plus-host-badge .host{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.plus-host-badge .state{font-weight:400;flex:none;color:var(--ink-weak)}
+.side-rail .plus-host-rail{color:var(--ink-blue)}
+/* ホストにつなぐ前（ページの画面だけを開いている間）は出さない。会話の画面がつなぎ始めると出る */
+:root.plus-host #sidebar > .plus-host-badge[data-state="idle"],:root.plus-host .side-rail .plus-host-rail[data-state="idle"]{display:none}
 /* ホストで済ませるログインの一文（設定 › エージェント設定・初期設定・外部 MCP） */
 .remote-login-note{color:var(--ink-weak);font-size:var(--fs-s);flex-basis:100%}
 /* カードの短い形（長い一文は title） */
@@ -2424,6 +2440,8 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .remote-badge .i.back{width:16px;height:16px}
 @media (max-width:700px){
   :root.remote .host-sub{display:inline-flex}
+  :root.plus-host .plus-host-sub{display:inline-flex}
+  :root.plus-host .plus-host-sub[data-state="idle"]{display:none}
   :root.remote-mobile main > .top{padding-top:6px}
   :root.remote-mobile main > .top input{padding-top:1px;padding-bottom:1px;line-height:1.35}
 }

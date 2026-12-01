@@ -1,5 +1,6 @@
 import { clearBrowserHostCache, mountBrowserHost } from './remote/browser-shell.mjs';
 import { exactOrigin } from './remote/browser-wire.mjs';
+import { chooseHost, createHostMemory } from './plus-host-choice.mjs';
 
 const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
@@ -75,7 +76,7 @@ async function loadHostCaches() {
 
 /** Connect a pinned Plus browser release to one host using the existing host command protocol. */
 export function createPlusHostTransport({ createTransport, plusBrowser, protocolVersion, message, canSend = () => true,
-  fetch: send = globalThis.fetch.bind(globalThis), mountHost = mountBrowserHost, wait = pause }) {
+  fetch: send = globalThis.fetch.bind(globalThis), mountHost = mountBrowserHost, wait = pause, hostMemory = createHostMemory() }) {
   const statusListeners = new Set();
   let active;
   let ready = null;
@@ -96,7 +97,11 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     for (const listener of statusListeners) listener(status);
   }
 
-  function hostSummary({ id, name, kind, status }) { return { id, name, kind, status }; }
+  // updateRequired: Plus が「このブラウザーで開けない古い版の PC」と印を付けたもの
+  function hostSummary({ id, name, kind, status, updateRequired }) {
+    return { id, name, kind, status, ...(updateRequired === true && { updateRequired: true }) };
+  }
+  const remembered = connection => [connection.account?.accountId, connection.tenant?.id];
 
   function closeRemote(connection) {
     connection.workerReady = false;
@@ -154,13 +159,16 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
 
   async function catalog(connection, hostId, preferredHostId) {
     const { hosts, updatesRequired = [] } = await api(connection, '/session/hosts?' + new URLSearchParams({ tenantId: connection.tenant.id }));
-    connection.hosts = hosts.map(hostSummary);
+    const memory = hostMemory.read(...remembered(connection));
+    const approved = new Set(memory.approved);
+    connection.hosts = hosts.map(host => ({ ...hostSummary(host),
+      ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
     connection.updatesRequired = updatesRequired;
     if (hostId) return hosts.find(host => host.id === hostId);
-    return hosts.find(host => host.id === preferredHostId)
-      ?? hosts.find(host => host.kind === 'cloud' && host.status !== 'offline')
-      ?? hosts.find(host => host.kind === 'pc' && host.status === 'ready')
-      ?? hosts.find(host => host.kind === 'cloud') ?? hosts[0];
+    // 画面で選び直したホストは、使えなくても（オフライン・許可が要る・版が古い）そこへつなぎ、そのホストの案内を出す
+    const chosen = memory.chosen && hostMemory.take(...remembered(connection));
+    return hosts.find(host => host.id === chosen) ?? chooseHost(hosts,
+      { preferred: preferredHostId, last: memory.last, approved, cloudEnabled: connection.cloudEnabled });
   }
 
   const cloudPath = connection => '/session/cloud-host/' + encodeURIComponent(connection.tenant.id);
@@ -220,6 +228,11 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
           clearTimeout(deadline);
           ready = frame;
           connection.wasReady = true;
+          if (connection.host) {
+            const { id, kind } = connection.host;
+            hostMemory.used(...remembered(connection), connection.host);
+            if (kind === 'pc') connection.hosts = connection.hosts?.map(host => host.id === id ? { ...host, approved: true } : host);
+          }
           publish('ready', { ready: frame });
         }
         if (ready && frame && !lifetime.signal.aborted) socket.onmessage({ data });
@@ -287,7 +300,13 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
             { reason, retryInMs: event.retryInMs });
         } else if (state === 'stopped') {
           closeRemote(connection);
-          if (reason === 'revoked' || (connection.ticketError?.status === 403 && connection.ticketError.code !== 'reauth_required')) {
+          const refused = reason === 'revoked' || (connection.ticketError?.status === 403 && connection.ticketError.code !== 'reauth_required');
+          // 断った PC は、次に開いたとき先に選ばない（許可済みの印と、最後に使ったホストから外す）
+          if (refused || (reason === 'approval' && !cloud)) {
+            hostMemory.forget(account.accountId, tenant.id, target.id);
+            connection.hosts = connection.hosts?.map(host => host.id === target.id ? hostSummary(host) : host);
+          }
+          if (refused) {
             const cacheTarget = { hostOrigin: target.origin, account: account.accountId, hostId: target.id };
             const tenantId = reason === 'revoked' ? undefined : tenant.id;
             void (hostCaches ??= loadHostCaches()).then(cache => {
@@ -338,10 +357,16 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
       const approvedHost = account.cloudApproval?.tenantId === tenant.id ? account.cloudApproval.hostId : undefined;
       const host = connection.host = await catalog(connection, hostId, approvedHost);
       connection.signal.throwIfAborted();
-      if (!host) return publish(hostId ? 'access-denied' : 'no-host');
+      if (!host) {
+        if (hostId) return publish('access-denied');
+        // 組織の古い版の PC は一覧から外れて、名前だけが届く。ほかにホストが無ければ、その PC の更新を案内する
+        const [stale] = connection.updatesRequired;
+        return stale ? publish('update-required', { name: stale }) : publish('no-host');
+      }
       if (host.kind === 'cloud') {
         mountCloud(connection, await awaitCloud(connection, await inspectCloud(connection)));
-      } else if (host.status === 'offline') publish('host-offline');
+      } else if (host.updateRequired) publish('update-required', { name: host.name });
+      else if (host.status === 'offline') publish('host-offline');
       else mount(connection, host);
     } catch (error) { failure(connection, error); }
   }
@@ -366,6 +391,17 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     },
     connect,
     retry() { return connect({ tenantId: active?.tenant?.id ?? active?.tenantId, hostId: active?.host?.id ?? active?.hostId }); },
+    /**
+     * 画面でホストを選び直した。次に開いたとき（呼び手が読み込み直す）に 1 回だけ、そのホストへつなぐ。
+     * 読み込み直すのは、前のホストの会話や画面の状態を、別のホストのものと混ぜないため（ワークスペースの切り替えと同じ）
+     * @returns {boolean} 覚えた（アカウントとワークスペースが決まっている）
+     */
+    choose(hostId) {
+      const [account, tenant] = active ? remembered(active) : [];
+      if (!account || !tenant || !hostId) return false;
+      hostMemory.choose(account, tenant, hostId);
+      return true;
+    },
     approve() {
       if (status.state !== 'approval-required') return;
       try { mount(active, active.host, true); } catch (error) { failure(active, error); }
@@ -406,6 +442,7 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     close,
     async clearHostCaches() {
       close();
+      hostMemory.clear();
       // This release mounts no host frame. Clear any bundles kept by the legacy shell on sign-out.
       return (await (hostCaches ??= loadHostCaches())).clearAll();
     },

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createClientTransport, createTransport } from '../../web/transport.mjs';
 import { createPlusHostTransport } from '../../web/plus-host-transport.mjs';
+import { createHostMemory } from '../../web/plus-host-choice.mjs';
 
 export const name = 'plus-host-transport';
 export const title = 'Plus 固定版とホストの通信契約';
@@ -52,10 +53,10 @@ function waitForStatus(transport, state) {
   });
 }
 
-function fixture(after, { account = basicAccount, hosts = [pc], send, canSend } = {}) {
+function fixture(after, { account = basicAccount, hosts = [pc], send, canSend, hostMemory = createHostMemory({ storage: null }) } = {}) {
   const requests = [];
   const mounts = [];
-  const transport = createPlusHostTransport({ createTransport, protocolVersion: 4, message: key => key, canSend,
+  const transport = createPlusHostTransport({ createTransport, protocolVersion: 4, message: key => key, canSend, hostMemory,
     plusBrowser: { loadSession: async () => ({ account, tenant: team }) },
     async fetch(path, options) {
       const request = { path, method: options.method ?? 'GET', csrf: options.headers?.['X-CSRF-Token'],
@@ -326,4 +327,101 @@ scenario('a scope switch cancels catalog and ticket work and never selects a hos
   assert.equal(mounts[0].closed, true);
   mounts[0].report({ state: 'waiting', code: '999999' });
   assert.equal(transport.status.state, 'access-denied');
+});
+
+// ---- どのホストにつなぐか（web/plus-host-choice.mjs）。クラウドが止まっていたとき、一覧の先頭の、このブラウザーを
+// 許可していない古い PC を選んでいた不具合の試験
+const otherPc = { ...pc, id: 'other-pc', name: 'Other PC', publicKey: 'other-key', origin: 'https://other.example.test' };
+const stoppedCloud = { ...cloud, status: 'offline' };
+
+async function reachReady(transport, mount) {
+  const socket = await open(mount);
+  socket.frame(hostReady);
+  await waitForStatus(transport, 'ready');
+}
+
+scenario('an approved running PC wins over an unapproved PC listed first while the cloud is stopped', async t => {
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.used(basicAccount.accountId, team.id, pc);
+  const { transport, mounts } = fixture(t, { hostMemory, account: { ...basicAccount, cloudEnabled: true },
+    hosts: [otherPc, pc, stoppedCloud] });
+  await transport.connect();
+  assert.equal(mounts.length, 1);
+  assert.equal(mounts[0].options.hostId, pc.id);
+  assert.deepEqual(transport.status.hosts.map(host => [host.id, host.approved]),
+    [[otherPc.id, undefined], [pc.id, true], [cloud.id, undefined]]);
+});
+
+scenario('a PC that reaches ready is remembered and preferred next time; a PC that asks for approval is forgotten', async t => {
+  const hostMemory = createHostMemory({ storage: null });
+  const first = fixture(t, { hostMemory, hosts: [otherPc] });
+  await first.transport.connect();
+  await reachReady(first.transport, first.mounts[0]);
+  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: otherPc.id, approved: [otherPc.id], chosen: undefined });
+  assert.equal(first.transport.status.hosts[0].approved, true);
+  first.transport.close();
+
+  const second = fixture(t, { hostMemory, hosts: [pc, otherPc, cloud] });
+  await second.transport.connect();
+  assert.equal(second.mounts[0].options.hostId, otherPc.id, 'the last used host comes before the running cloud');
+  // PC の Pleiad を入れ直した・ブラウザーの許可を取り消した: 窓を出さない受け入れを断る
+  second.mounts[0].report({ state: 'stopped', reason: 'approval' });
+  assert.equal(second.transport.status.state, 'approval-required');
+  assert.deepEqual(hostMemory.read(basicAccount.accountId, team.id), { last: undefined, approved: [], chosen: undefined });
+  assert.equal(second.transport.status.hosts.find(host => host.id === otherPc.id).approved, undefined);
+});
+
+scenario('without an approved PC the cloud comes next and a stopped cloud is offered for waking', async t => {
+  const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [otherPc, stoppedCloud],
+    send({ path }) { if (path === '/session/cloud-host/team') return json({ state: 'stopped' }); } });
+  await transport.connect();
+  assert.equal(transport.status.state, 'cloud-stopped');
+  assert.equal(transport.status.host.kind, 'cloud');
+  assert.equal(mounts.length, 0);
+});
+
+scenario('an account that cannot start its stopped cloud falls back to an unapproved PC and asks it for approval', async t => {
+  const { transport, mounts } = fixture(t, { hosts: [stoppedCloud, otherPc] });
+  await transport.connect();
+  assert.equal(mounts[0].options.hostId, otherPc.id);
+  assert.equal(mounts[0].options.interactive, false);
+  mounts[0].report({ state: 'stopped', reason: 'approval' });
+  assert.equal(transport.status.state, 'approval-required');
+});
+
+scenario('a PC whose Pleiad is too old asks for an update instead of attempting the old admission', async t => {
+  const stale = { ...otherPc, updateRequired: true };
+  const personalPc = fixture(t, { hosts: [stale] });
+  await personalPc.transport.connect();
+  assert.equal(personalPc.transport.status.state, 'update-required');
+  assert.equal(personalPc.transport.status.host.updateRequired, true);
+  assert.equal(personalPc.transport.status.name, stale.name);
+  assert.equal(personalPc.mounts.length, 0);
+  personalPc.transport.close();
+  // 組織: Plus は古い版の PC を一覧から外し、名前だけを返す
+  const organization = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [], updatesRequired: ['Team PC'] }); } });
+  await organization.transport.connect();
+  assert.equal(organization.transport.status.state, 'update-required');
+  assert.equal(organization.transport.status.name, 'Team PC');
+  assert.equal(organization.mounts.length, 0);
+});
+
+scenario('choosing a host from the switcher connects to it once after the reload, even if it is not the first pick', async t => {
+  const hostMemory = createHostMemory({ storage: null });
+  const before = fixture(t, { hostMemory, hosts: [cloud, otherPc] });
+  assert.equal(before.transport.choose(otherPc.id), false, 'nothing to remember before the workspace is known');
+  await before.transport.connect();
+  assert.equal(before.transport.status.host.id, cloud.id);
+  assert.equal(before.transport.choose(otherPc.id), true);
+  before.transport.close();
+
+  const after = fixture(t, { hostMemory, hosts: [cloud, otherPc] });
+  await after.transport.connect();
+  assert.equal(after.mounts[0].options.hostId, otherPc.id);
+  await after.transport.retry();
+  assert.equal(after.mounts.at(-1).options.hostId, otherPc.id, 'a retry stays on the chosen host');
+  after.transport.close();
+  const later = fixture(t, { hostMemory, hosts: [cloud, otherPc] });
+  await later.transport.connect();
+  assert.equal(later.transport.status.host.id, cloud.id, 'the choice is used once; an unapproved PC is not remembered');
 });

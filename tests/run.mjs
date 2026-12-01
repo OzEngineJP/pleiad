@@ -111,6 +111,8 @@ const SUITES = [
   './unit/refresh-batch.mjs',
   './unit/command-reply.mjs',
   './unit/plus-host-transport.mjs',
+  // Plus のブラウザーがつなぐホストの選び方と切り替えの入口（web/plus-host-choice.mjs・web/plus-host-switch.mjs）
+  './unit/plus-host-choice.mjs',
   // 遅い命令・イベントループ・送信待ちの診断記録
   './unit/slow-log.mjs',
   './unit/app-cpu-profile.mjs',

@@ -17,7 +17,7 @@ const HELD = { 'sign-in-required': 'signed-out', 'access-denied': 'blocked', 've
 /** つなぐ途中。まだ「切れた」とも「止まっている」とも言わない */
 const PENDING = new Set(['idle', 'loading-hosts', 'connecting']);
 /** 画面に入ったとき、つなげていないなら 1 回やり直す状態（待ちや確認は、押された操作・自動の起動だけが進める） */
-const RETRY_ON_ENTER = new Set(['error', 'stopped', 'host-offline', 'no-host', 'cloud-unavailable']);
+const RETRY_ON_ENTER = new Set(['error', 'stopped', 'host-offline', 'no-host', 'cloud-unavailable', 'update-required']);
 /** クラウドのホストが起動できない理由（Plus の cloud-hosts.mjs の reason）→ 案内の id（文言は app.hostNotice.<id>.*） */
 const COULD_NOT_START = { capacity: 'capacity', tenant_credit_exhausted: 'credit', tenant_host_limit: 'hostLimit' };
 
@@ -25,8 +25,10 @@ const COULD_NOT_START = { capacity: 'capacity', tenant_credit_exhausted: 'credit
  * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
  * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm'|'approve', dialog?: boolean, poll?: boolean, params?: object }}
  */
-export function noticeOf({ state, reason, cloudEnabled, host, code }) {
+export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
   switch (state) {
+    // 選んだ PC の Pleiad が古く、ブラウザーから開けない（PC で更新すれば、やり直しでつながる）
+    case 'update-required': return { id: 'updatePc', action: 'retry', params: { host: host?.name || name || host?.id || '' } };
     case 'approval-required': return { id: 'approve', action: 'approve', params: { host: host?.name || host?.id || '' } };
     case 'approval-waiting': return { id: 'approving', params: { host: host?.name || host?.id || '', code: code ?? '' } };
     case 'cloud-starting': return { id: 'starting', wait: true };
