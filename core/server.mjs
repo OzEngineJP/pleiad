@@ -40,6 +40,7 @@ import { createRepoRootMemo } from './repo-root-memo.mjs';
 import * as gitHistory from './git-history.mjs';
 import { worktreeList } from './git-worktree.mjs';
 import { createWorktreeHost, writesScope } from './worktree-host.mjs';
+import { createWorktreeSweeper, FULL_SWEEP_MIN_MS } from './worktree-sweeper.mjs';
 import { rememberableRepoTurn } from './repo-defaults.mjs';
 import { insideDir, sameDir } from './worktrees.mjs';
 import { killUnder, killHeldUnder } from './proc-track.mjs';
@@ -3876,27 +3877,20 @@ const worktreeHost = createWorktreeHost({
   },
 });
 /**
- * 片付けをまとめて 1 回（ターンの終わり・委譲の完了・パネルを開いたとき。重ならない）。
- * repoDir を渡すと、そのリポジトリの分だけを、throttleMs の間に 1 回までにする（パネルを開くたびに全部の台帳を調べない）。
- * 片付け中に届いた repoDir つきの呼び出しは捨てる（やり直しの印を立てるのは全部の片付けだけ。間隔は始めたときから数える）
+ * 片付けをまとめて 1 回（ターンの終わり・委譲の完了・パネルを開いたとき・起動の後）。いつ・どの範囲で走らせるかは core/worktree-sweeper.mjs
+ *   - ターンの終わり: そのターンが触った作業場所だけ（touched）。全部は見ない
+ *   - パネルを開いたとき: repoDir を渡すと、そのリポジトリの分だけを throttleMs の間に 1 回まで
+ *   - 起動の後・委譲の完了（引数なし）: 全部。ただし AGENT_HOST_WORKTREE_FULL_SWEEP_MS（既定 3 分）に 1 回まで（間に届いた分はまとめて 1 回）
  * 始めた・終えた・飛ばした（間隔の中 interval・別の片付けの最中 busy）は、AGENT_HOST_WORKTREE_LOG のときログの行に出す（試験が時計で推し量らずに待つため）
  */
 function worktreeLog(line) { if (process.env.AGENT_HOST_WORKTREE_LOG) console.log(`  worktree: ${line}`); }
-let worktreeSweeping = false, worktreeSweepAgain = false;
-const worktreeSweptAt = new Map();
-function worktreeSweepSoon({ repoDir = null, throttleMs = 0 } = {}) {
-  const what = repoDir ? `repo=${repoDir}` : 'all';
-  if (repoDir && throttleMs) {
-    const last = worktreeSweptAt.get(repoDir);
-    if (last !== undefined && Date.now() - last < throttleMs) { worktreeLog(`sweep skip interval ${what}`); return; }
-  }
-  if (worktreeSweeping) { if (!repoDir) worktreeSweepAgain = true; worktreeLog(`sweep skip busy ${what}`); return; }
-  worktreeSweeping = true;
-  if (repoDir) { worktreeSweptAt.set(repoDir, Date.now()); if (worktreeSweptAt.size > 100) worktreeSweptAt.delete(worktreeSweptAt.keys().next().value); }
-  worktreeLog(`sweep start ${what}`);
-  worktreeHost.sweep(repoDir ? { repoDir } : {}).catch(e => console.error('  worktree の片付けに失敗:', String(e?.message ?? e)))
-    .finally(() => { worktreeSweeping = false; worktreeLog(`sweep done ${what}`); if (worktreeSweepAgain) { worktreeSweepAgain = false; worktreeSweepSoon(); } });
-}
+const worktreeSweeper = createWorktreeSweeper({
+  sweep: args => worktreeHost.sweep(args),
+  log: worktreeLog,
+  onError: e => console.error('  worktree の片付けに失敗:', String(e?.message ?? e)),
+  fullMinMs: process.env.AGENT_HOST_WORKTREE_FULL_SWEEP_MS !== undefined ? Number(process.env.AGENT_HOST_WORKTREE_FULL_SWEEP_MS) || 0 : FULL_SWEEP_MIN_MS,
+});
+const worktreeSweepSoon = args => worktreeSweeper.sweepSoon(args);
 /** パネルを開いたときの片付けの間隔（リポジトリごと）。AGENT_HOST_WORKTREE_PANEL_SWEEP_MS で変える（試験は 0 で毎回） */
 const WORKTREE_PANEL_SWEEP_MS = process.env.AGENT_HOST_WORKTREE_PANEL_SWEEP_MS !== undefined ? Number(process.env.AGENT_HOST_WORKTREE_PANEL_SWEEP_MS) || 0 : 5 * 60_000;
 /** 人が決めた次のターンの予約から外れた worktree を、使っていなければ片付ける */
@@ -11195,8 +11189,8 @@ async function endTurn(turn, emit, { record = true } = {}) {
   // 片付けるのはこのセッションの承認待ちだけ。他のターンの分は残す
   settleAll('turnEnded', turn.info.sessionId);
   broadcastRunning();
-  // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける（ADR 0089）
-  worktreeSweepSoon();
+  // worktree: このターンで取り込まれたもの・使われなくなったものを片付ける（ADR 0089）。触った作業場所だけ（全部は起動・パネル・委譲の完了で見る）
+  worktreeSweepSoon({ touched: [{ sessionId: turn.info.sessionId, cwd: turn.info.cwd }] });
   // 空いている間の自動圧縮（idle）は利用者の作業ではないので、完了として知らせない
   // 夜の整理・心拍の隠れた会話（learner・pulse）は、完了も失敗も知らせない（失敗は memory.learnStatus・bot のページで見える。ADR 0127）
   const notifyCompletion = !delegated && !HIDDEN_BOT_KINDS.has(botKind) && turn.compactTrigger !== 'idle';

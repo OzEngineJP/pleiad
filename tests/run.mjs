@@ -259,10 +259,14 @@ const SUITES = [
   './unit/worktree-view.mjs',
   // worktree（ADR 0089）: 作成と失敗の巻き戻し・片付けの判定・使用中は消さない・ジャンクションを外してから消す（リンク先が残る）・退避の隠し ref・台帳と git の突き合わせ（一時リポジトリ）
   './unit/worktrees.mjs',
+  // worktree の自動の片付けが起こす git を減らした分: 束ねた判定が昔の判定（1 つずつ）と同じ・変わっていなければ 0 本（index の書き換えでも外れない）・取り込めば消える・カウンターと記録・only は指した場所だけ（一時リポジトリ）
+  './unit/worktree-sweep-lean.mjs',
   // worktree（サーバー越し）: ぶつかりの判定・明示的な作成（予約・取り消し・戻す）・委譲の isolate・完了通知と ply_task_status の作業場所の行・取り込み後の片付け・退避と作り直し
   './unit/server-worktree.mjs',
   // worktree を会話・委譲・画面につなぐ層: ぶつかりの判定・委譲で isolate が指定されたか・子の完了と片付け・準備中は消さない・残りの絞り込み・cwd を戻す・退避と作り直し
   './unit/worktree-host.mjs',
+  // worktree の自動の片付けの走らせ方: ターンの終わりは触った作業場所だけ・全部の間隔の下限と後追いの 1 回・パネルの間隔・重ならない・まとめて 1 回
+  './unit/worktree-sweeper.mjs',
   // 起こした子の追跡（worktree を消す前に cwd が中のものを子孫ごと止める）: cwd の絞り込み・プロセス表の子孫・pid 使い回し・保持役の子
   './unit/proc-track.mjs',
   // テストが本体の git に worktree を残さない守り（run.mjs の各テストの後の検査・AGENT_HOST_WORKTREES=off）: 増えた作業場所を見つける・他の worktree は数えない・off では作らない

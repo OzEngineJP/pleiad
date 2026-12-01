@@ -103,6 +103,25 @@ export async function countCommits(root, from, to = 'HEAD') {
   return r.ok ? Number(r.stdout.trim()) || 0 : null;
 }
 
+/** コミットの hash（40 桁か 64 桁の 16 進）か、refs/heads/ の完全なブランチ名。オプションに化けない形だけ（rev-list へ渡す前の確かめ） */
+const SAFE_REV = /^(?:[0-9a-f]{40}|[0-9a-f]{64}|refs\/heads\/[^\s\\~^:?*[\]-][^\s\\~^:?*[\]]*)$/;
+export const isSafeRev = (rev) => typeof rev === 'string' && SAFE_REV.test(rev) && !rev.includes('..') && !rev.includes('@{') && !rev.endsWith('/') && !rev.endsWith('.lock');
+
+/**
+ * tip から辿れて、from のどれからも辿れないコミットの数（`rev-list --count tip --not from...`）。0 なら tip は from のどれかの祖先（同じコミットを含む）。
+ * isAncestor を from ごとに呼ぶ代わりに 1 本で済ませる（Windows は git の起動が主スレッドを止める）。
+ * from に 'HEAD' を含めると、root（cwd）の HEAD を指す。解決できない名前・コミットが 1 つでもあれば git が失敗するので null（呼び出す側は個別の確かめに戻る）。
+ * 数が違う形（from が無い・hash でも refs/heads/ でも HEAD でもない）は起こさず null
+ */
+export async function countUnreachable(root, tip, from) {
+  const safe = (rev) => rev === 'HEAD' || isSafeRev(rev);
+  if (!safe(tip) || tip === 'HEAD' || !Array.isArray(from) || !from.length || !from.every(safe)) return null;
+  const r = await readGit(root, ['rev-list', '--count', tip, '--not', ...from]);
+  if (!r.ok) return null;
+  const n = Number(r.stdout.trim());
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
 /** 退避の隠し ref を作る（作業ツリー全体の撮影。親は worktree の HEAD なので、ブランチを消してもコミットは辿れる）。失敗は null */
 export async function archiveWorktree(worktreeDir, root, id, stamp, meta = {}) {
   const tree = await snapshotTree(worktreeDir);

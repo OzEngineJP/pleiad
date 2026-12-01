@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import * as git from '../../core/git-info.mjs';
 import { createWorktreeHost, writesScope } from '../../core/worktree-host.mjs';
 
 export const name = 'worktree-host';
@@ -190,6 +191,71 @@ export default async function (t) {
     t.ok('作り直し: 元の種類（子）・元のタスク・内容が戻る', back.ok && (await fs.readFile(`${back.cwd}/draft.txt`, 'utf8')).trim() === 'draft' && back.entry.purpose === 'task' && back.entry.taskId === 'task-4', JSON.stringify(back));
     t.ok('作り直しは退避の ref だけ（ほかの ref は断る）', (await host.restore({ cwd: repo, ref: 'refs/heads/main' })).ok === false);
     await host.archive(back.entry.id);
+
+    // ---- ターンの終わり（touched）: 触った作業場所だけを見る。台帳に当たらなければ会話の一覧も読まず、git も起こさない
+    {
+      const tx = await host.split({ cwd: repo, sessionId: 's-tx' });
+      const ty = await host.split({ cwd: repo, sessionId: 's-ty' });
+      const tz = await host.split({ cwd: repo, sessionId: 's-tz' });
+      const tracePath = `${scratch}/touched-git.log`;
+      const prevTrace = process.env.GIT_TRACE;
+      process.env.GIT_TRACE = tracePath;
+      const gitCount = async () => (await fs.readFile(tracePath, 'utf8')).split('\n').filter(line => line.includes('built-in: git ')).length;
+      try {
+        await fs.writeFile(tracePath, '');
+        allReads = 0;
+        const none = await host.sweep({ touched: [{ sessionId: 'nobody', cwd: plain }, { sessionId: 'nobody-2' }, null] });
+        t.ok('触った場所が台帳に無ければ、何も返さず・会話の一覧も読まず・git も起こさない', none.length === 0 && allReads === 0 && (await gitCount()) === 0
+          && (await exists(tx.entry.path)) && (await exists(ty.entry.path)) && (await exists(tz.entry.path)), JSON.stringify({ none, allReads, git: await gitCount() }));
+        const emptyList = await host.sweep({ touched: [] });
+        t.ok('触った場所の配列が空なら、何も見ない（全部の片付けにはならない）', emptyList.length === 0 && allReads === 0 && (await gitCount()) === 0 && (await exists(tz.entry.path)));
+        const byCwd = await host.sweep({ touched: [{ sessionId: 'someone', cwd: `${tx.entry.path}/src` }] });
+        t.ok('cwd が作業場所の中なら、その作業場所だけを片付ける（ほかの変更なしの場所は触らない）', byCwd.length === 1 && byCwd[0].id === tx.entry.id && byCwd[0].action === 'removed'
+          && !(await exists(tx.entry.path)) && (await exists(ty.entry.path)) && (await exists(tz.entry.path)), JSON.stringify(byCwd));
+        const bySession = await host.sweep({ touched: [{ sessionId: 's-ty', cwd: plain }] });
+        t.ok('その会話の作業場所（sessionId）だけを片付ける', bySession.length === 1 && bySession[0].id === ty.entry.id && bySession[0].action === 'removed' && !(await exists(ty.entry.path)) && (await exists(tz.entry.path)), JSON.stringify(bySession));
+        const child = await host.createForTask({ cwd: repo, owner: 'owner-x', taskId: 'task-p' });
+        taskRows = [{ taskId: 'task-p', status: 'completed', cwd: child.cwd, sessionId: 'child-p', pendingMessages: 0 }];
+        sessions.set('child-p', { cwd: child.cwd });
+        const byParent = await host.sweep({ touched: [{ sessionId: 'owner-x', cwd: repo }] });
+        t.ok('依頼元の会話（parentSessionId）が触ったターンで、その子の作業場所を片付ける（子の cwd は元へ）', byParent.length === 1 && byParent[0].id === child.entry.id && byParent[0].action === 'removed'
+          && !(await exists(child.entry.path)) && sessions.get('child-p').cwd === repo && (await exists(tz.entry.path)), JSON.stringify(byParent));
+        allReads = 0;
+        const plainTurn = await host.sweep({ touched: [{ sessionId: 's-tz', cwd: plain }] });
+        t.ok('触った場所の片付けも、会話の一覧は 1 回だけ読む', plainTurn.length === 1 && plainTurn[0].id === tz.entry.id && allReads === 1, JSON.stringify({ plainTurn, allReads }));
+      } finally {
+        if (prevTrace === undefined) delete process.env.GIT_TRACE;
+        else process.env.GIT_TRACE = prevTrace;
+      }
+      sessions.delete('child-p');
+      taskRows = [];
+    }
+
+    // ---- cwd の git ルートは覚える（check・writers が同じ場所を何度も尋ねても git rev-parse は 1 本）
+    {
+      let clock = 5_000_000;
+      const lookups = [];
+      const memoTurns = new Map([['m1', turn('m1', repo)], ['m2', turn('m2', repo, 'full')]]);
+      const memoHost = createWorktreeHost({ dataDir: `${scratch}/data-memo`, store, turns: () => memoTurns, now: () => clock,
+        repoInfo: async (cwd) => { lookups.push(cwd); return git.repoInfo(cwd); }, worktreeOptions: { graceMs: 0, retryMs: [1] } });
+      const first = await memoHost.check({ sessionId: 'new', cwd: repo });
+      await memoHost.check({ sessionId: 'new', cwd: repo });
+      await memoHost.check({ sessionId: 'another', cwd: repo });
+      await memoHost.repoOf(repo);
+      t.ok('同じ cwd を check・writers・repoOf で何度尋ねても、git のルートの問い合わせは 1 回', first.git && first.conflicts.length === 2 && lookups.length === 1, JSON.stringify({ lookups, first }));
+      clock += 4 * 60_000;
+      await memoHost.check({ sessionId: 'new', cwd: repo });
+      t.ok('見つかった答えは数分覚える（4 分後も問い合わせない）', lookups.length === 1, JSON.stringify(lookups));
+      clock += 2 * 60_000;
+      await memoHost.check({ sessionId: 'new', cwd: repo });
+      t.ok('覚える間（5 分）を過ぎたら、もう一度尋ねる', lookups.length === 2, JSON.stringify(lookups));
+      await memoHost.check({ sessionId: 'new', cwd: plain });
+      await memoHost.check({ sessionId: 'new', cwd: plain });
+      t.ok('git 管理外の答えも、短い間は覚える（3 秒の中では 1 回）', lookups.filter(cwd => cwd === plain).length === 1, JSON.stringify(lookups));
+      clock += 3_001;
+      await memoHost.check({ sessionId: 'new', cwd: plain });
+      t.ok('git 管理外の答えは 3 秒で捨てる（git init をすぐ拾う）', lookups.filter(cwd => cwd === plain).length === 2, JSON.stringify(lookups));
+    }
 
     // ---- 消せない子の作業場所: 失敗した直後のものを試し直さない
     let removeCalls = 0;

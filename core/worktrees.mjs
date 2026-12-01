@@ -42,6 +42,8 @@ const NEW_GRACE_MS = 60_000;
 const PROBE_SUFFIX = '.ply-removing';
 /** 片付けの出来事の記録（worktrees.log）の大きさの上限。超えたら新しい半分だけ残す */
 const LOG_MAX_BYTES = 64 * 1024;
+/** 自動の片付け 1 回ごとの集計（worktree-sweeps.log）の大きさの上限。超えたら新しい半分だけ残す（1 行 約 250 バイト） */
+const SWEEP_LOG_MAX_BYTES = 48 * 1024;
 /** 台帳に残す、消す呼び出し 1 回分のエラーの数 */
 const ATTEMPTS_KEEP = 5;
 /**
@@ -127,10 +129,18 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   remove = wt.worktreeRemove, removeForced = wt.worktreeRemoveForced, pruneArchives = wt.pruneArchiveRefs } = {}) {
   const file = path.join(dataDir, 'worktrees.json');
   const logFile = path.join(dataDir, 'worktrees.log');
+  const sweepLogFile = path.join(dataDir, 'worktree-sweeps.log');
   let entries = null;          // id -> entry
   let chain = Promise.resolve();
   const busyIds = new Set();   // 作成・片付けの途中の id（同じものを二重に動かさない）
   const retained = new Map();
+  /**
+   * 自動の片付け（settle の auto）が 1 つの作業場所をどう済ませたかの累計。本番で「点検を省けているか」を読むためのもの（stats() と worktree-sweeps.log）。
+   *   retainedHit: 前の回から何も動いていないので、git を起こさずに残した / leanKept: 1 本の rev-list で未取り込みと確かめて残した
+   *   inspected: 全部の点検（status など数本）に進んだ / noStamp: ファイルの印が取れない形（reftable など）で、省略が使えなかった
+   *   backoff: 消すのに失敗した後の待ちで飛ばした
+   */
+  const stats = { sweeps: 0, considered: 0, retainedHit: 0, leanKept: 0, inspected: 0, noStamp: 0, backoff: 0 };
   const archiveSweptAt = new Map();
   const archiveQueued = new Set();
   let archiveQueue = Promise.resolve();
@@ -171,6 +181,20 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
         const text = await io.readFile(logFile, 'utf8');
         const cut = text.indexOf('\n', Math.ceil(text.length / 2));
         await io.writeFile(logFile, cut >= 0 ? text.slice(cut + 1) : '');
+      }
+    } catch { /* 記録の失敗で片付けは止めない */ }
+  }
+
+  /** 自動の片付け 1 回分の集計を worktree-sweeps.log に 1 行（追記だけ。長くなったら新しい半分だけ残す。失敗しても止めない） */
+  async function writeSweepLog(summary) {
+    try {
+      await io.mkdir(dataDir, { recursive: true });
+      await io.appendFile(sweepLogFile, `${JSON.stringify({ at: new Date().toISOString(), ...summary })}\n`);
+      const st = await io.stat(sweepLogFile).catch(() => null);
+      if (st && st.size > SWEEP_LOG_MAX_BYTES) {
+        const text = await io.readFile(sweepLogFile, 'utf8');
+        const cut = text.indexOf('\n', Math.ceil(text.length / 2));
+        await io.writeFile(sweepLogFile, cut >= 0 ? text.slice(cut + 1) : '');
       }
     } catch { /* 記録の失敗で片付けは止めない */ }
   }
@@ -304,7 +328,12 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
 
   // ---------------------------------------------------------------- 状態
 
-  /** Git を起こさずに、先端と取り込み先を変えうるファイルの更新を調べる。通常の files 形式だけを扱う。 */
+  /**
+   * Git を起こさずに、先端と取り込み先を変えうるファイルの更新を調べる。通常の files 形式だけを扱う。
+   * 戻り: { key（変わったら点検し直す印）, tip（作業場所の HEAD が指すブランチの完全な名前か、切り離しならコミット。読めなければ null） } か null（印が取れない形）。
+   * 作業場所の index は印に入れない: 「未取り込みの印」が見るのはコミットと参照だけで（未取り込みのコミットがあれば、作業ファイルの変更は消す判断に関わらない）、
+   * index は作業中のエージェントが git add・git status のたびに書き換えるので、入れると印が毎回外れて点検が省けない
+   */
   async function retainedStamp(entry) {
     if (typeof entry.repoDir !== 'string' || !entry.repoDir) return null;
     if (process.env.GIT_DIR || process.env.GIT_COMMON_DIR || process.env.GIT_NAMESPACE || process.env.GIT_WORK_TREE) return null;
@@ -328,22 +357,36 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       const refs = new Set([...heads.map(head => /^ref: (.+)$/.exec(head.trim())?.[1]), entry.baseBranch && `refs/heads/${entry.baseBranch}`].filter(Boolean));
       const refFiles = [...refs];
       if (refFiles.some(ref => !ref.startsWith('refs/heads/') || ref.includes('..') || ref.includes('\\'))) return null;
-      const files = [path.join(child, 'index'), ...[child, root].map(dir => path.join(dir, 'config.worktree')),
+      const files = [...[child, root].map(dir => path.join(dir, 'config.worktree')),
         ...['packed-refs', 'config', 'shallow', 'info/grafts'].map(file => path.join(common, file))];
-      const [tips, stats, replacements] = await Promise.all([
+      const [tips, fileStats, replacements] = await Promise.all([
         Promise.all(refFiles.map(ref => optional(io.readFile(path.join(common, ref), 'utf8')))),
         Promise.all(files.map(stat)), optional(io.readdir(path.join(common, 'refs/replace'))),
       ]);
       // 別の参照に転送するブランチや置換コミットは、ここで追う範囲から外す。
       if (tips.some(tip => tip && !/^[0-9a-f]{40}(?:[0-9a-f]{24})?\s*$/.test(tip)) || replacements?.length) return null;
-      const stamps = stats.map(s => s ? `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : '-');
-      return JSON.stringify([child, root, ...heads, ...tips, ...stamps]);
+      const fileStamps = fileStats.map(s => s ? `${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}` : '-');
+      const head = heads[0].trim();
+      const tip = /^ref: (refs\/heads\/.+)$/.exec(head)?.[1] ?? (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(head) ? head : null);
+      // tip のコミット（ブランチの loose ref か、切り離しの hash）。packed-refs の中なら null（ここでは読まない）
+      const tipCommit = (tip?.startsWith('refs/heads/') ? tips[refFiles.indexOf(tip)] : tip)?.trim() ?? null;
+      return { key: JSON.stringify([child, root, ...heads, ...tips, ...fileStamps]), tip, commit: tipCommit && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(tipCommit) ? tipCommit : null };
     } catch { return null; }
   }
+
+  /** 未取り込みの確かめに使う、取り込み先のコミット・ブランチ（ベースのコミット・ベースのブランチの先頭・ルートの今の HEAD） */
+  const mergeSources = (entry) => [entry.base, entry.baseBranch ? `refs/heads/${entry.baseBranch}` : null, 'HEAD'].filter(Boolean);
 
   /**
    * 状態。{ exists, ok, dirty（未コミット・未追跡のファイル数）, ahead（ベースからの新しいコミット）, merged, tip, files（ベースとの差のファイル数。files: true のとき）, at }
    * ok: false は分からない（git が応答しない・壊れている）
+   *
+   * 起こす git は、取り込み済みの判定まで status 1・rev-list 1〜2 本（以前は 6〜9 本）。判定は同じ:
+   *   - tip（作業場所の HEAD のコミット）は status --branch の oid（rev-parse HEAD と同じコミット）。作業場所のルートは台帳の場所なので、ルートを調べる rev-parse も省く
+   *   - ahead = ベースから tip までのコミット数（0 なら tip はベースの祖先 = 取り込み済み・変更なし）
+   *   - ahead > 0 のときの merged は、tip がベース・ベースのブランチの先頭・ルートの HEAD のどれかの祖先か。`rev-list --count tip --not <3 つ>` が 0 ⇔ どれかの祖先
+   *     （isAncestor を 1 つずつ呼んで一つでも true、と同じ）。0 より大きければ、3 つとも解決できたうえで全部の祖先でない = unmergedVerified。
+   *     名前が解決できない（ブランチが消えた・ルートの HEAD が空など）ときは git が失敗するので、これまでどおり 1 つずつ確かめる
    */
   async function inspect(entry, { files = false, auto = false } = {}) {
     if (!await exists(entry.path)) return { exists: false, ok: true, dirty: 0, ahead: 0, merged: false, tip: null };
@@ -354,18 +397,25 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       for (const check of checks) results.push(await check());
       return results;
     };
-    const [status, tip] = await run([() => git.readStatus(entry.path), () => git.headCommit(entry.path)]);
+    const status = await git.readStatus(entry.path, { direct: true });
+    const tip = status?.oid ?? null;
     if (!status || !tip) return { exists: true, ok: false };
-    const [ahead, baseTip, rootHead] = await run([() => wt.countCommits(entry.root, entry.base, tip),
-      () => entry.baseBranch ? wt.branchTip(entry.root, entry.baseBranch) : null, () => git.headCommit(entry.root)]);
+    const ahead = await wt.countCommits(entry.root, entry.base, tip);
     if (ahead == null) return { exists: true, ok: false };
     let merged = ahead === 0;
     let unmergedVerified = false;
     if (!merged) {
-      const targets = [baseTip, rootHead].filter(Boolean);
-      const ancestors = await run(targets.map(target => () => wt.isAncestor(entry.root, tip, target)));
-      merged = ancestors.some(r => r === true);
-      unmergedVerified = Boolean(rootHead && (!entry.baseBranch || baseTip)) && ancestors.every(r => r === false);
+      const unreached = await wt.countUnreachable(entry.root, tip, mergeSources(entry));
+      if (unreached != null) {
+        merged = unreached === 0;
+        unmergedVerified = unreached > 0;
+      } else {
+        const [baseTip, rootHead] = await run([() => entry.baseBranch ? wt.branchTip(entry.root, entry.baseBranch) : null, () => git.headCommit(entry.root)]);
+        const targets = [baseTip, rootHead].filter(Boolean);
+        const ancestors = await run(targets.map(target => () => wt.isAncestor(entry.root, tip, target)));
+        merged = ancestors.some(r => r === true);
+        unmergedVerified = Boolean(rootHead && (!entry.baseBranch || baseTip)) && ancestors.every(r => r === false);
+      }
     }
     const out = { exists: true, ok: true, dirty: status.dirty, ahead, merged, tip, branch: status.branch, at: entry.createdAt };
     if (auto) out.unmergedVerified = unmergedVerified;
@@ -497,7 +547,7 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
     await load();
     const entry = entries[id];
     if (!entry || entry.state !== 'ready' || busyIds.has(id)) return { action: 'skip' };
-    if (auto && !due(entry)) return { action: 'skip', why: 'backoff' };
+    if (auto && !due(entry)) { stats.backoff++; return { action: 'skip', why: 'backoff' }; }
     busyIds.add(id);
     try {
       // フォルダーだけ残ったもの（登録は外れている）を消し直す
@@ -513,13 +563,27 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
       const g = await guard(entry, releasing, snapshot);
       if (g) return { action: 'kept', why: g };
       const stamp = auto ? await retainedStamp(entry) : null;
-      if (stamp && retained.get(id) === stamp) return { action: 'kept', kind: 'unmerged' };
+      if (auto && !stamp) stats.noStamp++;
+      // 1. 前の回から参照もファイルも動いていない（未取り込みと確かめた印のまま）→ git を起こさない
+      if (stamp && retained.get(id) === stamp.key) { stats.retainedHit++; return { action: 'kept', kind: 'unmerged' }; }
       retained.delete(id);
+      // 2. 動いた（取り込み先が進んだ・コミットが増えた）→ 1 本の rev-list で「どの取り込み先からも辿れないコミットがある」と確かめられれば、残す。
+      //    残す判断だけに使う（消す・分からないは下の全部の点検へ進む）ので、古い・食い違う結果になっても消すのが遅れるだけで、消し過ぎない。
+      //    tip がベースのコミットそのもの（変更なし・未コミットのファイルだけ）なら、辿れないコミットは無いので起こさない
+      if (stamp?.tip && stamp.commit !== entry.base) {
+        const unreached = await wt.countUnreachable(entry.root, stamp.tip, mergeSources(entry));
+        if (unreached != null && unreached > 0) {
+          stats.leanKept++;
+          if (stamp.key === (await retainedStamp(entry))?.key) retained.set(id, stamp.key);
+          return { action: 'kept', kind: 'unmerged' };
+        }
+      }
+      if (auto) stats.inspected++;
       const info = await inspect(entry, { auto });
       const kind = classify(info);
       // コミットが未取り込みなら、未ステージのファイルだけが変わっても削除対象にはならない。
       // 作業ファイルの差分だけで残したものや、判定できなかったものは次も点検する。
-      if (stamp && info.unmergedVerified && stamp === await retainedStamp(entry)) retained.set(id, stamp);
+      if (stamp && info.unmergedVerified && stamp.key === (await retainedStamp(entry))?.key) retained.set(id, stamp.key);
       if (kind === 'missing') {
         if (!owned(entry)) return { action: 'kept', why: 'unowned' };
         await finishRemoval(entry, await containerFor(entry)).catch(() => {});
@@ -609,17 +673,33 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
   }
 
   /**
-   * 全部の片付け（使っているものは残る）。起動の後・ターンの終わり・パネルを開いたときに呼ぶ。
-   * root はその作業場所から作ったものだけ、repoDir はそのリポジトリ（同じ .git）から作ったものだけ（パネルを開いたときは、開いたリポジトリだけ）
+   * 片付け（使っているものは残る）。起動の後・ターンの終わり・パネルを開いたときに呼ぶ。
+   * root はその作業場所から作ったものだけ、repoDir はそのリポジトリ（同じ .git）から作ったものだけ（パネルを開いたときは、開いたリポジトリだけ）。
+   * only（entry => boolean）はその述語が真のものだけ（ターンの終わり: そのターンが触った作業場所だけ）。only のときは退避の掃除（リポジトリ単位）は予約しない
+   * 1 回ごとに集計（何件見て、省けた・点検した・git を何本起こしたか）を worktree-sweeps.log に 1 行残す（見た件数が 0 のときは残さない）
    */
-  async function sweep({ root = null, repoDir = null, snapshot, releaseFor = () => [] } = {}) {
+  async function sweep({ root = null, repoDir = null, only = null, snapshot, releaseFor = () => [] } = {}) {
     await load();
     const out = [];
-    const inScope = (e) => (!root || sameDir(e.root, root)) && (!repoDir || sameDir(e.repoDir, repoDir));
+    const inScope = (e) => (!root || sameDir(e.root, root)) && (!repoDir || sameDir(e.repoDir, repoDir)) && (!only || only(e));
+    const before = { ...stats };
+    const spawnsBefore = git.gitSpawnCount();
+    const startedAt = Date.now();
     for (const entry of Object.values(entries)) {
       if (entry.state !== 'ready' || entry.kept || !inScope(entry) || now() - entry.createdAt < graceMs) continue;
+      stats.considered++;
       out.push({ id: entry.id, ...(await settle(entry.id, { release: releaseFor(entry), auto: true, snapshot })) });
     }
+    stats.sweeps++;
+    if (out.length) {
+      // git は、この間に起こされた分すべて（ほかの呼び出しを含む）。目安として読む
+      const summary = { scope: only ? 'touched' : repoDir ? 'repo' : 'all', ms: Date.now() - startedAt, git: git.gitSpawnCount() - spawnsBefore,
+        ...Object.fromEntries(Object.keys(stats).filter(k => k !== 'sweeps').map(k => [k, stats[k] - before[k]])),
+        removed: out.filter(r => r.action === 'removed').length };
+      log(`sweep summary ${JSON.stringify(summary)}`);
+      await writeSweepLog(summary);
+    }
+    if (only) return out;
     for (const entry of Object.values(entries)) {
       if (entry.state !== 'ready' || !inScope(entry)) continue;
       const key = fold(entry.repoDir ?? entry.root);
@@ -636,6 +716,8 @@ export function createWorktrees({ dataDir, users = async () => ({ busy: [], atta
 
   return {
     create, inspect, classify, settle, archive, reconcile, sweep, owned,
+    /** 自動の片付けの累計（省けた・点検した件数。本番では worktree-sweeps.log の 1 回ごとの行でも読める） */
+    stats: () => ({ ...stats }),
     async list() { await load(); return Object.values(entries).map((e) => ({ ...e })); },
     async get(id) { await load(); return entries[id] ? { ...entries[id] } : null; },
     /** パスが台帳の worktree の中なら、その入口。作成・片付けの途中のものも返す */

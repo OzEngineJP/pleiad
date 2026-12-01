@@ -6,9 +6,11 @@ import * as git from './git-info.mjs';
 import { createWorktrees, insideDir, sameDir, publicEntry } from './worktrees.mjs';
 import { archiveMeta } from './git-worktree.mjs';
 import { modePosition, scopeRank } from './modes.mjs';
+import { createRepoRootMemo } from './repo-root-memo.mjs';
 
 const ACTIVE = new Set(['queued', 'running', 'cancelling']);
-const ROOT_TTL_MS = 3_000;
+/** git 管理外だった答えを覚える間（git init をすぐ拾う）。見つかった答えは createRepoRootMemo の既定（5 分。ルートと git のフォルダーが無くなれば捨てる） */
+const ROOT_MISS_TTL_MS = 3_000;
 /** 子の作業場所を作ってから、委譲の台帳に子が載るまでの間（この間は片付けない） */
 const TASK_START_MS = 120_000;
 
@@ -18,20 +20,20 @@ export const writesScope = (entry) => scopeRank(modePosition(entry).scope) > sco
 export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => [], activeTasks = () => [], getTask = () => null, background = () => new Map(), emit = () => {},
   reason = () => ({}), now = Date.now, log = () => {}, worktreeOptions = {},
   // 消す直前に、その中を cwd に持つプロセス（外部 MCP など）を畳む（server.mjs が contextBridge・mcpLedger を結線。Issue #142）
-  unhold = async () => {} }) {
+  unhold = async () => {},
+  // cwd の git のルートを調べる関数（試験が差し込む）。既定は git rev-parse を 1 本起こす core/git-info.mjs の repoInfo
+  repoInfo = git.repoInfo }) {
   const exists = (p) => fs.stat(p).then((s) => s.isDirectory(), () => false);
 
-  // ---------------------------------------------------------------- Git ルート（短いキャッシュ）
-  const roots = new Map();
+  // ---------------------------------------------------------------- Git ルート（覚える）
+  // check（入力欄の注記）・writers（走っているターンごと）・decideIsolation・leftovers が同じ cwd を何度も尋ねる。以前は 3 秒で捨てて、そのたびに
+  // `git rev-parse` を起こしていた（Windows は子プロセスの起動が主スレッドを止める）。見つかった答え（どのリポジトリの中か）はほぼ変わらないので、
+  // core/repo-root-memo.mjs で 5 分覚える（リポジトリのルートか git のフォルダーが無くなったら捨てる）。git 管理外の答えは 3 秒だけ（git init を待たせない）
+  const roots = createRepoRootMemo({ lookup: repoInfo, now, missMs: ROOT_MISS_TTL_MS, maxEntries: 200 });
   const ignoring = new Set();   // 片付けの判定から外す委譲タスク（その子が今、終わったところ）
   async function repoOf(cwd) {
     if (!cwd) return null;
-    const hit = roots.get(cwd);
-    if (hit && now() - hit.at < ROOT_TTL_MS) return hit.value;
-    const value = await git.repoInfo(cwd).catch(() => null);
-    roots.set(cwd, { at: now(), value });
-    if (roots.size > 200) roots.delete(roots.keys().next().value);
-    return value;
+    return roots.get(cwd).catch(() => null);
   }
   const repoDirOf = (info) => (info.commonDir.endsWith('/.git') ? info.commonDir.slice(0, -5) : info.root);
 
@@ -192,8 +194,14 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
   /**
    * 全部の片付け。終わったタスク（取り消した・失敗したものを含む）の作業場所は、子の会話の cwd を元の場所へ戻して判定し、
    * 残りは使っているものがあれば残す（worktrees.sweep）
+   * touched [{ sessionId, cwd }] を渡すと、その会話が触った作業場所だけ（ターンの終わり）: cwd がその中にあるもの・その会話の作業場所（sessionId）・
+   * その会話が依頼元の子の作業場所（parentSessionId）。空の配列なら何も見ない。渡さなければ全部
    */
-  async function sweep({ root = null, repoDir = null } = {}) {
+  async function sweep({ root = null, repoDir = null, touched = null } = {}) {
+    const only = Array.isArray(touched) ? (entry) => touched.some(t => (t?.cwd && insideDir(t.cwd, entry.path))
+      || (t?.sessionId && (entry.sessionId === t.sessionId || entry.parentSessionId === t.sessionId))) : null;
+    // 触った作業場所が台帳に無ければ（worktree を使わない会話のほとんどのターン）、会話の一覧も読まずに戻る
+    if (only && !(await worktrees.list()).some(entry => entry.state === 'ready' && !entry.kept && only(entry))) return [];
     // 点検中に会話が新設されたり、予約が変わったりしても、削除前の確認に反映する。
     const changes = new Map();
     let snapshot;
@@ -207,7 +215,7 @@ export function createWorktreeHost({ dataDir, store, turns, shellCwds = () => []
       snapshot = Object.setPrototypeOf(await store.getAll() ?? {}, null);
       for (const [id, session] of changes) update(id, session);
       changes.clear();
-      return await worktrees.sweep({ root, repoDir, snapshot, releaseFor: (entry) => {
+      return await worktrees.sweep({ root, repoDir, only, snapshot, releaseFor: (entry) => {
         const task = entry.purpose === 'task' && entry.taskId ? getTask(entry.taskId) : null;
         return task?.sessionId && !ACTIVE.has(task.status) && !(task.pendingMessages > 0) ? [task.sessionId] : [];
       } });

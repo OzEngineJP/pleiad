@@ -62,6 +62,7 @@ async function exec(cwd, args, { env = {}, timeout = READ_TIMEOUT, maxBuffer = M
     const why = placeGuard.blocked(place, cls);
     if (why) return { ok: false, stdout: '', stderr: '', code: why };
   }
+  spawned++;
   const startedAt = Date.now();
   const result = await runBackground(gitBin, [...gitBinArgs, '-c', 'core.quotepath=false', '-c', 'commit.gpgsign=false', '-c', 'log.showSignature=false', ...args], {
     cwd, input, windowsHide: true, timeoutMs: timeout, maxOutputChars: maxBuffer, signal,
@@ -77,6 +78,10 @@ async function exec(cwd, args, { env = {}, timeout = READ_TIMEOUT, maxBuffer = M
   if (result.exitCode === 0) return { ok: true, stdout: result.stdout, stderr: result.stderr, code: 0, ...(result.truncated ? { truncated: true } : {}) };
   return { ok: false, stdout: result.stdout, stderr: result.stderr, code: result.timedOut ? 'TIMEOUT' : result.stopped ? 'ABORT' : result.exitCode ?? null, ...(result.truncated ? { truncated: true } : {}) };
 }
+
+/** このプロセスが git を起こした本数（BUSY・REST で起こさなかったものは数えない）。Windows は子プロセスの起動が主スレッドを止めるので、増え方を片付けなどの記録に添える */
+let spawned = 0;
+export const gitSpawnCount = () => spawned;
 
 /** 許可表を通さない git。core/git-worktree.mjs（worktree の作成・削除。ADR 0089）だけが使う。guarded: true を渡したものだけ、場所の見張りに従う */
 export const execGit = exec;
@@ -157,10 +162,13 @@ function fieldsAfter(line, n) {
 
 /**
  * 今のブランチ・変更の数（コミットしていない分）。git 管理外・失敗は null。
- * 未追跡の走査が時間切れになったら、未追跡を数えないでもう一度だけ試す
+ * 未追跡の走査が時間切れになったら、未追跡を数えないでもう一度だけ試す。
+ * oid は今の HEAD の完全なコミット（まだコミットが無ければ null）。
+ * direct: true は、cwd がすでに作業ツリーのルートと分かっているとき（worktree の台帳の場所）。ルートを調べる rev-parse を省き、cwd でそのまま status を呼ぶ
+ * （git はルートを自分で探すので、数える対象は同じ。root・linked は null）
  */
-export async function readStatus(cwd) {
-  const info = await repoInfo(cwd);
+export async function readStatus(cwd, { direct = false } = {}) {
+  const info = direct ? (cwd ? { root: cwd, linked: null } : null) : await repoInfo(cwd);
   if (!info) return null;
   let r = await readGit(info.root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']);
   if (!r.ok) r = await readGit(info.root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no']);
@@ -168,7 +176,7 @@ export async function readStatus(cwd) {
   const s = parseStatus(r.stdout);
   return {
     root: info.root, linked: info.linked,
-    branch: s.branch, detached: s.detached, head: s.oid ? s.oid.slice(0, 7) : null,
+    branch: s.branch, detached: s.detached, head: s.oid ? s.oid.slice(0, 7) : null, oid: s.oid,
     upstream: s.upstream, ahead: s.ahead, behind: s.behind,
     changed: s.changed, untracked: s.untracked, conflicts: s.conflicts, dirty: s.dirty,
   };
