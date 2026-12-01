@@ -41,7 +41,7 @@ const CLOSE_GRACE_MS = 3000;
 const AGENT_GRACE_MS = 2000;
 const OPEN_VISIBLE_COOLDOWN_MS = 30_000;
 /**
- * 最後の人の入力（キー・マウス）からこの時間以内の前面取りだけを、人が開こうとしたと見る（ADR 0384）。エージェントの操作（CDP・
+ * 最後の人の入力（キー・マウス）からこの時間以内の前面取りだけを、人が開こうとしたと見る（ADR 0386）。エージェントの操作（CDP・
  * `window.open` の popup・Chrome 自身の前面化）は人の入力を伴わない。人がプロフィールを選んでから前面が動くまでは 1 秒に満たない。
  * 人の入力が分からない層（GetLastInputInfo が取れない）は、今までどおり直前の前面だけで見る
  */
@@ -53,7 +53,7 @@ const ORPHAN_IDLE_MS = 24 * 60 * 60 * 1000;
 /** 記録の無い隠した窓を閉じる依頼（WM_CLOSE）は、見張りの 1 回につきこの数まで。31 枚を一度に閉じない */
 const ORPHAN_CLOSE_PER_TICK = 4;
 /**
- * 見える窓を開いた（chrome.exe --new-window）後、その新しい窓が画面に収まっているかを見張る間（ADR 0384）。Chrome は新しい窓を
+ * 見える窓を開いた（chrome.exe --new-window）後、その新しい窓が画面に収まっているかを見張る間（ADR 0386）。Chrome は新しい窓を
  * 「最後にアクティブだった窓」の位置から少しずらして置くので、最後の窓が隠した窓（画面の外）だと、見える窓もほぼ画面の外に出る
  * （実機: 2026-12-01、隠した窓の位置 x=2780 の近く、画面の右端から 30 画素だけ見える位置に開いた）。
  * 周期は新しい窓を見つけるまで。窓が出て PLACEMENT_SETTLE_MS を過ぎても画面に収まっていなければ、画面の中へ動かす
@@ -109,7 +109,7 @@ const isInt = v => Number.isInteger(v) && Math.abs(v) < 100000;
  * @param [deps.appHwnd] Pleiad 自身の窓（main の BrowserWindow）のハンドルを返す関数。引き継ぎで窓を戻す画面を、押した時の前面でなく Pleiad の窓のある画面にするのに使う
  * @param [deps.uia] Chrome 自身の画面を UI Automation で押す口（win32-uia.cjs の createUiaRunner。テストは偽物）
  * @param [deps.sleep] 待つ（既定は setTimeout。テストは偽物）
- * @param [deps.cleanOrphans] 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を閉じてよいか（ADR 0384）。既定は false（数えて見張るだけで、閉じない）。
+ * @param [deps.cleanOrphans] 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を閉じてよいか（ADR 0386）。既定は false（数えて見張るだけで、閉じない）。
  *   配布版の main だけが true にする（同じ Chrome を別の Pleiad が使っているかもしれない開発版は、ほかの Pleiad の窓を閉じない）
  * @param [deps.orphanIdleMs] 取り込んだ記録の無い窓を、使われないまま閉じるまでの時間（既定 24 時間。cleanOrphans のときだけ）
  */
@@ -236,7 +236,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     } catch { return false; }
   }
 
-  /** タスクバー（explorer.exe のシェルの窓）か。人がタスクバーの Chrome のアイコン・ジャンプリストから開いたとき、直前の前面はこれになる（ADR 0384） */
+  /** タスクバー（explorer.exe のシェルの窓）か。人がタスクバーの Chrome のアイコン・ジャンプリストから開いたとき、直前の前面はこれになる（ADR 0386） */
   function taskbarWindow(hwnd) {
     if (!hwnd) return false;
     try {
@@ -254,7 +254,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   }
 
   /**
-   * 最後の人の入力（キー・マウス）が基準の時間内か。true / false、層が入力の時刻を取れなければ null（ADR 0384）。
+   * 最後の人の入力（キー・マウス）が基準の時間内か。true / false、層が入力の時刻を取れなければ null（ADR 0386）。
    * エージェントの操作（CDP・window.open・Chrome 自身の前面化）は人の入力を伴わない。OS 上の合成入力（SendInput）も入力に数える（見分けられない）
    */
   function humanInputRecent() {
@@ -785,7 +785,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
       // 人が操作している窓（revealed）は隠さない・見張らない（戻すときの conceal が元のスタイルで隠す）
       entry.concealed = !revealed;
       entry.closeAt = 0;
-      // サーバーが印から取り込み直した窓は、サーバーの記録（24 時間の掃除・閉じる操作）の持ち物。層が記録の無い窓として閉じない（ADR 0384）
+      // サーバーが印から取り込み直した窓は、サーバーの記録（24 時間の掃除・閉じる操作）の持ち物。層が記録の無い窓として閉じない（ADR 0386）
       entry.orphan = false;
       entry.sweepClose = false;
       if (!revealed) {
@@ -815,7 +815,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     return Math.abs(rect.left - spot.x) <= 64 && Math.abs(rect.top - spot.y) <= 64;
   }
 
-  // ---- 記録の無い隠した窓（ADR 0384） -------------------------------------------------------------
+  // ---- 記録の無い隠した窓（ADR 0386） -------------------------------------------------------------
   // 更新の再起動などで、Pleiad が隠した窓の記録（refs）が落ちることがある（印の引き継ぎに入らなかった窓）。窓は隠した形のまま残り、
   // 利用者がそのプロフィールを開くと Chrome はその窓を前に出す。記録が無いと見張りは何もせず、利用者には何も起きないように見える。
   // 隠した形そのものを証拠にして、記録の無い窓も同じ扱いにする（記録に取り込み、24 時間の掃除の対象に戻す）。
@@ -870,7 +870,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
   }
 
   /**
-   * 起動・更新の後の掃除（サーバーが記録から窓を取り込み直した後に 1 回。ADR 0384）。記録の無い隠した窓を数えて取り込み、
+   * 起動・更新の後の掃除（サーバーが記録から窓を取り込み直した後に 1 回。ADR 0386）。記録の無い隠した窓を数えて取り込み、
    * 数と処置を 1 行で記録する。cleanOrphans のときは閉じる（見張りが 1 回に 4 枚ずつ WM_CLOSE を出す。閉じ終わらない窓は隠したまま残す）。
    * そうでなければ取り込んで見張るだけ（閉じない・戻さない）。利用者の見える窓には触らない（隠した形の判定は hiddenShaped）
    */
@@ -921,7 +921,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     return false;
   }
 
-  // ---- 開いた見える窓の置き場所（ADR 0384） ------------------------------------------------------
+  // ---- 開いた見える窓の置き場所（ADR 0386） ------------------------------------------------------
   // Chrome は新しい窓を「最後にアクティブだった窓」の位置から少しずらして置く。その窓が隠した窓（画面の外）だと、
   // 見える窓も隠した窓の位置に引きずられて、画面の端からほんの少ししか見えない所に出る（利用者には窓が出ないように見える）。
   // 見える窓を開いたあと、その新しい窓だけを見張り、画面に収まっていなければ、画面の中へ動かす。
@@ -1061,7 +1061,7 @@ function createWin32ChromeOs({ win32, log = () => {}, spawn = spawnDetached, env
     if (origin !== 'chrome' && origin !== 'taskbar') { logVisibleReason('not-from-visible-chrome'); return false; }
     if (now() - (entry.agentAt ?? 0) < agentGraceMs) { logVisibleReason('agent-grace'); return false; }
     if (previous && hidden.has(previous)) { logVisibleReason('from-hidden'); return false; }
-    // 人の入力の直後か（ADR 0384）。エージェントの操作は人の入力を伴わない。入力の時刻が取れない層は、Chrome の窓から移ったときだけ
+    // 人の入力の直後か（ADR 0386）。エージェントの操作は人の入力を伴わない。入力の時刻が取れない層は、Chrome の窓から移ったときだけ
     // 今までどおり開く（タスクバーは、前面の取り違えが多いので入力の時刻が分かるときだけ）
     const recent = humanInputRecent();
     if (origin === 'taskbar' ? recent !== true : recent === false) { logVisibleReason('no-human-input'); return false; }

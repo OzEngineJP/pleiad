@@ -544,14 +544,14 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
           else { entry.windows.delete(windowId); lost.push({ entryId, windowId, revealed: entry.revealed === true }); }
         }
       }
-      // 記録が 1 件でもあれば、引き継ぎの結果を毎回残す（落ちた窓が 0 のときも「引き継げた」と分かる。ADR 0384。以前は落ちたときだけ残していたので、0 件の起動と記録が無い起動を見分けられなかった）
+      // 記録が 1 件でもあれば、引き継ぎの結果を毎回残す（落ちた窓が 0 のときも「引き継げた」と分かる。ADR 0386。以前は落ちたときだけ残していたので、0 件の起動と記録が無い起動を見分けられなかった）
       if (records) log(`chrome-windows: readopt records=${records} adopted=${adopted} lost=${lost.length}${lost.interrupted ? ' interrupted' : ''}`);
       if (lost.length) { log(`chrome-windows: ${lost.length} window(s) could not be taken over`); changed(); }
       return lost;
     },
 
     /**
-     * 起動・更新の後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を層に数えさせて取り込ませる（ADR 0384）。readopt の後に呼ぶ（印のある窓は取り込み済みなので数に入らない）。
+     * 起動・更新の後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を層に数えさせて取り込ませる（ADR 0386）。readopt の後に呼ぶ（印のある窓は取り込み済みなので数に入らない）。
      * 層が閉じてよい設定なら、層の見張りが 1 回に数枚ずつ閉じていく。層が使えない・この操作を持たないなら null
      */
     async sweepUntracked() {

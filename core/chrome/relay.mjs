@@ -361,7 +361,7 @@ export function createChromeRelay({ connection, os, locate, log = () => {}, prof
     const state = connection.state?.().state;
     // 層が入れ替わっている途中（interrupted）は、閉じる側へ倒さない。層が戻ったときの readopt がもう一度判断する
     if (!lost.interrupted && !up && state !== 'connected' && state !== 'permission') { await scope.closeHidden?.(); carryChanged(); }
-    // 印から取り込み直した後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓。ADR 0384）を層に数えさせて取り込ませる。取り込み直しが終わった後なので、取り込んだ窓とは取り違えない。
+    // 印から取り込み直した後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓。ADR 0386）を層に数えさせて取り込ませる。取り込み直しが終わった後なので、取り込んだ窓とは取り違えない。
     // 層が入れ替わっている途中（interrupted）は、層が戻ったときの readopt がもう一度やる
     if (!lost.interrupted) {
       const swept = await scope.sweepUntracked?.().catch(() => null);

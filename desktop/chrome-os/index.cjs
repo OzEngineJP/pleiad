@@ -77,7 +77,7 @@ function attachChromeOs(worker, { chromeOs, openVisible = null, log = () => {} }
         case 'launchWindow': result = chromeOs.launchWindow(a); break;
         case 'findWindowByNonce': result = chromeOs.findWindowByNonce(a.nonce); break;
         case 'findWindowByBounds': result = chromeOs.findWindowByBounds({ bounds: a.bounds, port: a.port, since: a.since, tolerance: a.tolerance }); break;
-        // profile・userDataDir を落とすと、main の入れ替わりの後に隠した窓のプロフィールが分からず、見える窓を開けない（ADR 0384）
+        // profile・userDataDir を落とすと、main の入れ替わりの後に隠した窓のプロフィールが分からず、見える窓を開けない（ADR 0386）
         case 'conceal': result = chromeOs.conceal(a.ref, { profile: a.profile ?? null, userDataDir: a.userDataDir ?? null }); break;
         case 'reveal': result = chromeOs.reveal(a.ref, { near: a.near }); break;
         case 'release': result = chromeOs.release(a.ref); break;
@@ -104,7 +104,7 @@ function attachChromeOs(worker, { chromeOs, openVisible = null, log = () => {} }
     }
   });
   ready();
-  // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）の見張りを始める（ADR 0384）。無い層・macOS は何もしない
+  // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）の見張りを始める（ADR 0386）。無い層・macOS は何もしない
   try { chromeOs.watchUntracked?.(); } catch (error) { log(`watchUntracked failed: ${error.message}`); }
 }
 

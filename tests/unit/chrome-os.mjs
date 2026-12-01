@@ -1137,7 +1137,7 @@ export default async function (t) {
       r.os.stopGuard();
     }
 
-    // ===== 人の入力の直後か（ADR 0384）: エージェントの操作を人と取り違えて、頼まれない見える窓を開かない =====
+    // ===== 人の入力の直後か（ADR 0386）: エージェントの操作を人と取り違えて、頼まれない見える窓を開かない =====
     const run = (label, fn) => { try { fn(); } catch (error) { t.ok(`${label}（例外で止まった）`, false, String(error?.stack ?? error).split('\n').slice(0, 3).join(' | ')); } };
     const SHELL_TRAY = { hwnd: 800, title: '', className: 'Shell_TrayWnd', pid: 50, aumid: null };
     for (const [label, inputAgeMs, expectOpen] of [
@@ -1158,7 +1158,7 @@ export default async function (t) {
         r.os.stopGuard();
       });
     }
-    // ===== 追跡していない隠した窓（ADR 0384）: 更新の再起動で記録が落ちた窓が前面を取ったときも、救済する =====
+    // ===== 追跡していない隠した窓（ADR 0386）: 更新の再起動で記録が落ちた窓が前面を取ったときも、救済する =====
     const HIDDEN_EX = (WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT) >>> 0;
     const hiddenWin = (hwnd, extra = {}) => ({ hwnd, title: '前の起動で残った隠した窓', aumid: 'Chrome', exStyle: HIDDEN_EX, alpha: 0, rect: { left: 5480, top: 0, right: 6520, bottom: 531 }, ...extra });
     const LOCAL_STATE = JSON.stringify({ profile: { info_cache: { Default: {}, 'Profile 1': {}, 'Profile 2': {} } } });
@@ -1344,7 +1344,7 @@ export default async function (t) {
       quitClean.os.closeAllAgents();
       t.ok('終了のとき、掃除する設定では取り込んだ窓も閉じる（見えない窓を誰にも戻せないまま残さない）', quitClean.closes().length === 1, JSON.stringify(quitClean.closes()));
     });
-    // ===== 開いた見える窓の置き場所（ADR 0384）: Chrome は新しい窓を最後にアクティブだった窓（隠した窓）の位置からずらして置く =====
+    // ===== 開いた見える窓の置き場所（ADR 0386）: Chrome は新しい窓を最後にアクティブだった窓（隠した窓）の位置からずらして置く =====
     // 実機（2026-12-01）: 隠した窓は x=2780,y=-1440。--new-window で開いた見える窓は x=2084,y=-1420 に出て、上のモニターの右の端から 29 画素しか見えなかった
     const NEW_WIN = { hwnd: 900, title: '新しい Chrome の窓', aumid: 'Chrome', rect: { left: 4380, top: 100, right: 5420, bottom: 631 } };   // 隠した窓の位置（5480）からずれて、2 枚目のモニター（右端 4480）に 100 画素だけかかる
     const within = (rect, d) => rect.left >= d.x && rect.top >= d.y && rect.right <= d.x + d.width && rect.bottom <= d.y + d.height;

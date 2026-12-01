@@ -649,7 +649,7 @@ export default async function (t) {
     } finally { await r.stop(); }
   }
 
-  // ===== 11b. 引き継ぎの結果は、落ちた窓が 0 のときも毎回残す（更新を越えて落ちた窓の数を後から数えられる。ADR 0384）=====
+  // ===== 11b. 引き継ぎの結果は、落ちた窓が 0 のときも毎回残す（更新を越えて落ちた窓の数を後から数えられる。ADR 0386）=====
   {
     const r = await rig();
     try {
@@ -668,7 +668,7 @@ export default async function (t) {
     } finally { await r.stop(); }
   }
 
-  // ===== 11c. 記録の無い隠した窓の取り込み（sweepUntracked。ADR 0384）: 隠した姿の窓だけを数えて取り込む。利用者の見える窓は数えない =====
+  // ===== 11c. 記録の無い隠した窓の取り込み（sweepUntracked。ADR 0386）: 隠した姿の窓だけを数えて取り込む。利用者の見える窓は数えない =====
   {
     const r = await rig();
     try {

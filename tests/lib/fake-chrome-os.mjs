@@ -194,7 +194,7 @@ export function fakeChromeOs({ chrome = null, supported = true, reason = 'platfo
       return { id: h.id };
     },
     /**
-     * 記録の無い隠した窓（前の起動・更新で記録が落ちた窓。ADR 0384）を数えて取り込む。隠した姿（スタイル）の窓だけが対象で、利用者の見える窓は数えない。
+     * 記録の無い隠した窓（前の起動・更新で記録が落ちた窓。ADR 0386）を数えて取り込む。隠した姿（スタイル）の窓だけが対象で、利用者の見える窓は数えない。
      * opts.cleanOrphans（層が閉じてよい設定）なら取り込んだ窓をそのまま閉じる。opts.noSweep ならこの操作を持たない層（null）
      */
     async sweepUntracked() {

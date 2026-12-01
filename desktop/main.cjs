@@ -525,7 +525,7 @@ async function boot() {
     escape: computerEscape });
   chromeOs = createChromeOs({ platform: process.platform, win32: win32 ? withPerMonitorDpi(win32) : null, mac: macBackend, reason: process.platform === 'darwin' ? computerReason : win32Reason, log: line => { console.warn('[chrome-os]', line); desktopLog?.warn('[chrome-os]', line); },
     pointToDip: point => screen.screenToDipPoint(point),
-    // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）は、配布版だけ閉じて片付ける（ADR 0384）。開発版は数えて見張るだけ（ほかの Pleiad が同じ Chrome に作った窓を閉じない）。
+    // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）は、配布版だけ閉じて片付ける（ADR 0386）。開発版は数えて見張るだけ（ほかの Pleiad が同じ Chrome に作った窓を閉じない）。
     // PLEIAD_CHROME_ORPHANS=keep で配布版も閉じない
     cleanOrphans: app.isPackaged && process.env.PLEIAD_CHROME_ORPHANS !== 'keep',
     appHwnd: () => { const w = window; return w && !w.isDestroyed() ? Number(w.getNativeWindowHandle().readBigUInt64LE()) : 0; } });

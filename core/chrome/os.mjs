@@ -54,7 +54,7 @@
 //                                          main は Pleiad の終了でも、隠している窓を全部これと同じに片付ける（closeAllAgents。main の中だけの口で、core からは呼ばない）
 // exportAgent(ref)                      → Promise<string | null>  隠している窓を main の入れ替わりを越えて渡す印にする（窓は閉じない・戻さない。ADR 0167）。隠していない窓には null
 // adoptAgent(token, { revealed, profile })        → Promise<WindowRef | null>  印から窓の記録を作り直す（新しい main の層）。窓がもう無い・ブラウザーの窓でなければ null。作った窓は隠しているものとして見張る（revealed: true は人が操作中の見せている窓。隠さず見張らない）
-// sweepUntracked()                       → Promise<{ found, adopted, closing } | null>  起動・更新の後、窓を印から取り込み直した後に 1 回（ADR 0384）。記録の無い隠した窓
+// sweepUntracked()                       → Promise<{ found, adopted, closing } | null>  起動・更新の後、窓を印から取り込み直した後に 1 回（ADR 0386）。記録の無い隠した窓
 //                                          （前の起動・更新で記録が落ちた窓）を数えて層の記録に取り込む。層が閉じてよい設定（配布版の main）なら、見張りが 1 回に数枚ずつ閉じる。
 //                                          窓を数えた結果（found: 隠した形の窓・adopted: 取り込めた窓・closing: 閉じにかかったか）。使えない層・返事が無いときは null
 // 画面の構成が変わったときの置き直し（reconceal）は main が Electron の screen のイベントで呼ぶので、core から呼ぶ口は無い
