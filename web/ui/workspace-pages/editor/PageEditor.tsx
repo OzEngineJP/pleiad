@@ -493,11 +493,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
   return <div className="wp-editor">
-    {row && onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+    {row && onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName({ ...doc, title })}</strong>
-      {onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+      {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
       {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}

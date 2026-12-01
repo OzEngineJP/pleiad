@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { t } from '../../../i18n.mjs';
-import { Button, Input, Select as SelectControl } from '../../components/Controls';
-import { Dialog } from '../../components/Dialog';
+import { Button, Input, Select } from '../../components/Controls';
+import { Dialog, DialogClose } from '../../components/Dialog';
 import type { Database } from '../database/model';
 import { pageName, type Page } from '../model';
 import type { WorkspaceClient } from '../workspace-client';
@@ -19,26 +19,47 @@ type Settings = { policy: Policy; publicDelivery?: boolean; publications: Public
 type Grants = { restricted: boolean; grants: { principal_kind: string; principal: string; access: number }[] };
 type Invitation = { invite_id: string; mailto: string; link: string };
 
-function Select({ name, choices, value, onChange }: {
+/** A named field: the visible name above, the shared control below (the control carries the same name for reading aloud). */
+function Field({ text, children }: { text: string; children: ReactNode }) {
+  return <div className="wp-sharing-field"><span aria-hidden="true">{text}</span>{children}</div>;
+}
+
+function Choice({ name, choices, value, onChange }: {
   name: string; choices: string[]; value?: string; onChange?: (value: string) => void;
 }) {
-  return <label>{label(name)}<SelectControl name={name} defaultValue={value} onChange={event => onChange?.(event.target.value)}>
-    {choices.map(key => <option value={key} key={key}>{label(key)}</option>)}
-  </SelectControl></label>;
+  return <Field text={label(name)}>
+    <Select name={name} aria-label={label(name)} defaultValue={value} onChange={event => onChange?.(event.currentTarget.value)}>
+      {choices.map(key => <option key={key} value={key}>{label(key)}</option>)}
+    </Select>
+  </Field>;
+}
+
+function Text({ name, text, ...props }: { name: string; text: string; type?: string; required?: boolean; maxLength?: number }) {
+  return <Field text={text}><Input name={name} aria-label={text} {...props} /></Field>;
+}
+
+/** A link that was made here, shown whole so it can be copied, with the way to open it beside it. */
+function Link({ text, href, open, newTab }: { text: string; href: string; open: { href: string; text: string }; newTab?: boolean }) {
+  return <Field text={text}><div className="wp-sharing-link">
+    <Input aria-label={text} readOnly value={href} onFocus={event => event.currentTarget.select()} />
+    <a className="btn" href={open.href} {...newTab ? { target: '_blank', rel: 'noreferrer' } : {}}>{open.text}</a>
+  </div></Field>;
 }
 
 function Check({ name, value }: { name: string; value?: boolean }) {
   return <label className="wp-sharing-check"><Input type="checkbox" name={name} defaultChecked={value} />{label(name)}</label>;
 }
 
-function Form({ action, submit, children }: {
-  action: string; submit: (data: FormData) => void; children: ReactNode;
+function Form({ action, submit, children, line = false }: {
+  action: string; submit: (data: FormData) => void; children: ReactNode; line?: boolean;
 }) {
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     submit(new FormData(event.currentTarget));
   }
-  return <form onSubmit={onSubmit}>{children}<Button type="submit">{label(action)}</Button></form>;
+  return <form className={line ? 'wp-sharing-line' : 'wp-sharing-form'} onSubmit={onSubmit}>
+    {children}<Button className="btn btn-quiet" type="submit">{label(action)}</Button>
+  </form>;
 }
 
 const guestScope = (data: FormData) => ({ access: data.get('access'), includeChildren: data.has('children') });
@@ -104,26 +125,28 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
 
   const selected = settings?.publications.find(item => (item.view_id ?? '') === view && (!item.expires_at || Date.parse(item.expires_at) > Date.now()));
   return <Dialog label={label('title')} onClose={onClose} className="wp-sharing">
-    <header><h2>{label('title')}</h2><Button onClick={onClose}>{label('close')}</Button></header>
-    <p>{pageName(page)}</p>
-    {error && <p role="alert">{label(error)}</p>}
-    {busy && <p role="status">{label('loading')}</p>}
+    <header className="wp-sharing-head">
+      <div><h2>{label('title')}</h2><p className="wp-sharing-sub">{pageName(page)}</p></div>
+      <DialogClose onClose={onClose} />
+    </header>
+    {error && <p className="wp-sharing-alert" role="alert">{label(error)}</p>}
+    {busy && <p className="wp-sharing-status" role="status">{label('loading')}</p>}
     {settings && grants && <fieldset disabled={busy}>
       <section>
         <h3>{label('permissions')}</h3>
-        <Form key={'inherit' + revision} action="save" submit={data => void run(() => send('inherit', { restricted: data.has('restricted') }))}>
+        <Form key={'inherit' + revision} line action="save" submit={data => void run(() => send('inherit', { restricted: data.has('restricted') }))}>
           <Check name="restricted" value={grants.restricted} />
         </Form>
         {grants.grants.map(grant => <div className="wp-sharing-row" key={grant.principal_kind + ':' + grant.principal}>
           <span>{grant.principal_kind === 'role' ? label(grant.principal) : grant.principal} · {label(grantLevels[grant.access])}</span>
-          <Button onClick={() => void run(() => send('grant', { kind: grant.principal_kind, principal: grant.principal, access: null }))}>{label('remove')}</Button>
+          <Button className="btn" onClick={() => void run(() => send('grant', { kind: grant.principal_kind, principal: grant.principal, access: null }))}>{label('remove')}</Button>
         </div>)}
         <Form action="saveAccess" submit={data => void run(() => send('grant', {
           kind: principalKind, principal: String(data.get('principal') ?? data.get('role')).trim(), access: data.get('access'),
         }))}>
-          <Select name="subject" choices={['role', 'uid']} onChange={setPrincipalKind} />
-          {principalKind === 'role' ? <Select name="role" choices={roles} /> : <label>{label('uid')}<Input name="principal" required /></label>}
-          <Select name="access" choices={grantLevels} value="read" />
+          <Choice name="subject" choices={['role', 'uid']} onChange={setPrincipalKind} />
+          {principalKind === 'role' ? <Choice name="role" choices={roles} /> : <Text name="principal" text={label('uid')} required />}
+          <Choice name="access" choices={grantLevels} value="read" />
         </Form>
       </section>
       <section>
@@ -131,18 +154,17 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
         {settings.policy.guestInvites ? <Form key={'invite' + (invite?.invite_id ?? '')} action="invite" submit={data => void run(async () => {
           setInvite(await send<Invitation>('invite', { email: data.get('email'), ...guestScope(data) }));
         })}>
-          <label>{label('email')}<Input name="email" type="email" required maxLength={254} /></label>
-          <Select name="access" choices={levels} />
+          <Text name="email" text={label('email')} type="email" required maxLength={254} />
+          <Choice name="access" choices={levels} />
           <Check name="children" />
-        </Form> : <p>{label('invitesOff')}</p>}
-        {invite && <div className="wp-sharing-row"><label>{label('inviteLink')}<Input readOnly value={invite.link} onFocus={event => event.currentTarget.select()} /></label>
-          <a href={invite.mailto}>{label('openMail')}</a></div>}
-        {settings.guests.map(item => <div key={item.invite_id + ':' + revision}>
+        </Form> : <p className="wp-sharing-note">{label('invitesOff')}</p>}
+        {invite && <Link text={label('inviteLink')} href={invite.link} open={{ href: invite.mailto, text: label('openMail') }} />}
+        {settings.guests.map(item => <div className="wp-sharing-item" key={item.invite_id + ':' + revision}>
           <strong>{item.used_by ?? (Date.parse(item.expires_at) <= Date.now() ? label('expired') : label('pending') + ' · ' + date(item.expires_at))}</strong>
-          <Form action="saveAccess" submit={data => void run(() => send('guest', guestScope(data), item.invite_id))}>
-            <Select name="access" choices={levels} value={item.access} /><Check name="children" value={item.include_children} />
+          <Form line action="saveAccess" submit={data => void run(() => send('guest', guestScope(data), item.invite_id))}>
+            <Choice name="access" choices={levels} value={item.access} /><Check name="children" value={item.include_children} />
           </Form>
-          <Button onClick={() => void run(async () => {
+          <Button className="btn" onClick={() => void run(async () => {
             await send('revoke', undefined, item.invite_id);
             if (invite?.invite_id === item.invite_id) setInvite(undefined);
           })}>{label('revoke')}</Button>
@@ -150,21 +172,23 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
       </section>
       {page.kind !== 'row' && <section>
         <h3>{label('public')}</h3>
-        {settings.publications.map(item => <div key={item.publication_id}>
+        {settings.publications.map(item => <div className="wp-sharing-item" key={item.publication_id}>
           <strong>{item.view_id ? views.find(candidate => candidate.id === item.view_id)?.name ?? label('view')
             : label(item.include_children ? 'withChildren' : 'pageOnly')}</strong>
-          <p>{item.expires_at ? date(item.expires_at) : label('never')} · {label(item.indexable ? 'indexable' : 'unlisted')}</p>
-          {urls[item.publication_id] ? <div className="wp-sharing-row">
-            <label>{label('link')}<Input value={urls[item.publication_id]} readOnly onFocus={event => event.currentTarget.select()} /></label>
-            <a href={urls[item.publication_id]} target="_blank" rel="noreferrer">{label('open')}</a>
-          </div> : <p>{label('reissueHint')}</p>}
-          <Button onClick={() => void run(() => send('stop', undefined, item.publication_id))}>{label('stop')}</Button>
+          <p className="wp-sharing-note">{item.expires_at ? date(item.expires_at) : label('never')} · {label(item.indexable ? 'indexable' : 'unlisted')}</p>
+          {urls[item.publication_id]
+            ? <Link text={label('link')} href={urls[item.publication_id]} open={{ href: urls[item.publication_id], text: label('open') }} newTab />
+            : <p className="wp-sharing-note">{label('reissueHint')}</p>}
+          <Button className="btn" onClick={() => void run(() => send('stop', undefined, item.publication_id))}>{label('stop')}</Button>
         </div>)}
-        {settings.publicDelivery === false ? <p>{label('unavailable')}</p> : !settings.policy.webPublishing ? <p>{label('publishingOff')}</p>
+        {settings.publicDelivery === false ? <p className="wp-sharing-note">{label('unavailable')}</p>
+          : !settings.policy.webPublishing ? <p className="wp-sharing-note">{label('publishingOff')}</p>
           : (page.kind !== 'database' || views.length > 0) && <>
-            {page.kind === 'database' && <label>{label('view')}<SelectControl value={view} onChange={event => setView(event.target.value)}>
-              {views.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </SelectControl></label>}
+            {page.kind === 'database' && <Field text={label('view')}>
+              <Select aria-label={label('view')} value={view} onChange={event => setView(event.currentTarget.value)}>
+                {views.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </Select>
+            </Field>}
             <Form key={view + ':' + revision} action={selected ? 'reissue' : 'publish'} submit={data => void run(async () => {
               const expiry = data.get('expires');
               const expiresIn = expiry === 'keepExpiry' && selected?.expires_at
@@ -175,15 +199,15 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
               });
               setUrls(current => ({ ...current, [result.publication_id]: result.url }));
             })}>
+              <Choice name="expires" choices={[...(selected?.expires_at ? ['keepExpiry'] : []), 'never', '86400', '604800', '2592000']} />
               {page.kind !== 'database' && <Check name="children" value={selected?.include_children} />}
               <Check name="indexable" value={selected?.indexable} />
-              <Select name="expires" choices={[...(selected?.expires_at ? ['keepExpiry'] : []), 'never', '86400', '604800', '2592000']} />
             </Form>
           </>}
       </section>}
       {policy && <section>
         <h3>{label('policy')}</h3>
-        <Form action="save" submit={data => void run(async () => setPolicy(await send<Policy>('setPolicy', {
+        <Form line action="save" submit={data => void run(async () => setPolicy(await send<Policy>('setPolicy', {
           webPublishing: data.has('webPublishing'), guestInvites: data.has('guestInvites'),
         })))}>
           <Check name="webPublishing" value={policy.webPublishing} />

@@ -5487,7 +5487,6 @@
       "604800": "7 days",
       "2592000": "30 days",
       "title": "Share",
-      "close": "Close",
       "permissions": "Page permissions",
       "restricted": "Set permissions on this page",
       "save": "Save",

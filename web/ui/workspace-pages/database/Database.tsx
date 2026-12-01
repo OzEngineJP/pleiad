@@ -281,7 +281,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
       {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{name}</strong>
-      {onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+      {onShare && <Button type="button" className="btn" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
       {(onDelete || onShare) && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })} />}
     </header>}

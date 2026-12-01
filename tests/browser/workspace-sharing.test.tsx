@@ -49,8 +49,11 @@ test('shows the permission, guest, public link and policy sections of the page w
   await screen.findByText(label('permissions'));
   for (const section of ['guests', 'public', 'policy']) expect(screen.getByText(label(section))).toBeTruthy();
   expect(screen.getByRole('dialog', { name: label('title'), hidden: true })).toBeTruthy();
-  // the choices are real selects and checkboxes (the shared Select / Input), not look-alikes
-  expect(screen.getByLabelText(label('subject')).tagName).toBe('SELECT');
+  // the choices are the shared Select (its list drawn like the combo) and real checkboxes, not look-alikes
+  const subject = screen.getByLabelText(label('subject'));
+  expect(subject.tagName).toBe('SELECT');
+  expect(subject.classList.contains('ui-select')).toBe(true);
+  expect(screen.getByRole('button', { name: 'dialog.close', hidden: true })).toBeTruthy();
   expect((screen.getByLabelText(label('restricted')) as HTMLInputElement).type).toBe('checkbox');
 });
 

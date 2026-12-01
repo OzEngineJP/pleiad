@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { createPortal } from 'react-dom';
 import { OverlayContainer, useOverlay, type OverlayOpener } from './useOverlay';
 import { dismissPopup } from '../../dismiss-popup.mjs';
+import { t } from '../../i18n.mjs';
+import { Button } from './Button';
 import './overlays.css';
 
 type Props = {
@@ -35,6 +37,13 @@ export function Dialog({ id, label, onClose, opener, initialFocus, dismissOutsid
       <OverlayContainer.Provider value={container}>{children}</OverlayContainer.Provider>
     </div>
   </dialog>, document.body);
+}
+
+/** The × at a dialog's top right: named 「閉じる」 with the Esc hint as its tooltip. */
+export function DialogClose({ onClose }: { onClose: () => void }) {
+  return <Button className="btn btn-icon dialog-close" aria-label={t('dialog.close')} title={t('dialog.closeEsc')} onClick={onClose}>
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+  </Button>;
 }
 
 /** Opens a mounted native dialog whose descendants remain available to injected panels. */

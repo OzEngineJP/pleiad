@@ -11,6 +11,10 @@
   max-inline-size: 100vw;
   max-block-size: 100dvh;
 }
+/* Every dialog sinks what is behind it with the same veil (docs/design-system.md, approved 2026-11-28) */
+.shared-dialog::backdrop {
+  background: var(--surface-veil);
+}
 .shared-dialog-content {
   min-inline-size: 0;
   min-block-size: 0;
@@ -26,4 +30,14 @@
 }
 .support-host {
   display: contents;
+}
+/* The × at the top right of a dialog (docs/design-system.md, approved 2026-11-28): 30px, 44px on narrow screens */
+.dialog-close.btn-icon {
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  color: var(--ink-weak);
+}
+.dialog-close.btn-icon:hover {
+  color: var(--ink);
 }
