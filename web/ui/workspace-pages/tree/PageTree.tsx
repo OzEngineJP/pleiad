@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { moveTarget, pageName, type Page, type SearchResult } from '../model';
-import type { PagesStore } from '../pages-store';
+import { retryable, type PagesStore } from '../pages-store';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
@@ -21,6 +21,7 @@ export function PageTree({ store, path, open, onDelete }: {
   const drafts = useStore(store, state => state.titles);
   const ready = useStore(store, state => state.treeReady);
   const error = useStore(store, state => state.treeError ?? state.errors.tree);
+  const canRetry = useStore(store, state => state.treeError !== undefined || retryable(state, 'tree'));
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [focus, setFocus] = useState('');
   const [query, setQuery] = useState('');
@@ -190,7 +191,7 @@ export function PageTree({ store, path, open, onDelete }: {
         <Button autoFocus type="button" onClick={() => add(null, true)}><Icon name="table" />{t('workspacePages.database.create')}</Button>
       </div>}
     </div>}
-    {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry('tree')}>{t('workspacePages.actions.retry')}</Button></p>}
+    {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry('tree')}>{t('workspacePages.actions.retry')}</Button>}</p>}
     {query.trim() ? <div className="wp-search-results" aria-live="polite">
       {searchError ? <p>{t('workspacePages.pages.searchFailed')}</p> : results === null ? <p>{t('workspacePages.actions.searching')}</p> : results.length ? results.map((result, index) =>
         <Button type="button" key={`${result.pageId}-${result.blockId}-${index}`}

@@ -10,6 +10,8 @@ export type WorkspaceItem = {
   group: WorkspaceGroup;
   /** false for a workspace the person can only work inside (a guest): no page or database is created, deleted or moved there. */
   writable: boolean;
+  /** When the organization is deleted (ISO). Present only for one scheduled for deletion, which stays readable and refuses every write. */
+  deleteAt?: string;
 };
 export type WorkspaceSwitcherState = {
   /** loading: not answered yet. unavailable: there is nothing to choose from (the local store) or the host could not be asked. */

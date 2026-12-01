@@ -166,8 +166,8 @@ const STEPS = [[60, 'second', 1], [3600, 'minute', 60], [86400, 'hour', 3600], [
 export const fmt = {
   /** 数。桁区切りは言語に従う */
   number: (n, options) => formatter(Intl.NumberFormat, options).format(Number(n)),
-  /** 日時。既定は年月日と時分秒。日時として読めなければ空 */
-  dateTime(when, options = DATE_TIME) {
+  /** 日時。既定は年月日と時分秒（年月日だけなど、Intl.DateTimeFormat の指定を渡せる）。日時として読めなければ空 */
+  dateTime(when, options = /** @type {Intl.DateTimeFormatOptions} */ (DATE_TIME)) {
     const d = toDate(when);
     return d ? formatter(Intl.DateTimeFormat, options).format(d) : '';
   },

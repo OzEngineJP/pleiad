@@ -8,7 +8,7 @@ import type { FrameSectionProps } from '../frame/types';
 import { deleteWithUndo, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
-import { createPagesStore, type PagesStore, type SyncState } from './pages-store';
+import { createPagesStore, retryable, type PagesStore, type SyncState } from './pages-store';
 import { PageTree } from './tree/PageTree';
 import type { WorkspaceClient } from './workspace-client';
 import './pages.css';
@@ -30,6 +30,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
 }) {
   const doc = useStore(store, state => state.docs[id]);
   const error = useStore(store, state => state.errors[id]);
+  const canRetry = useStore(store, state => retryable(state, id));
   const naming = useStore(store, state => state.focusTitle === id);
   useEffect(() => {
     if (!active) return;
@@ -37,7 +38,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
     return options.subscribeSync?.(id, state => store.setSyncState(id, state));
   }, [active, id, options, store]);
   if (!doc) return <>{listOpener && <header className="wp-top">{listOpener}</header>}{error
-    ? <div className="wp-empty" role="alert">{error} <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button></div>
+    ? <div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div>
     : <div className="wp-empty" role="status">{t('workspacePages.pages.loading')}</div>}</>;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {

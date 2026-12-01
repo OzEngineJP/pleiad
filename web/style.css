@@ -370,7 +370,7 @@ html[data-remote-embedded] body>main{grid-column:1}
 button.conn-lost{cursor:pointer}
 button.conn-lost:hover{color:var(--ink)}
 /* トークンが古い（操作が要る）ときの脇の下の一行。自動で戻る「切れた」と差を付けて強い字にする（web/connection-status.mjs） */
-.conn-lost[data-kind=stale],.conn-lost[data-kind=stop]{color:var(--ink-strong);font-weight:600}
+.conn-lost[data-kind=stale],.conn-lost[data-kind=stop],.conn-lost[data-kind=host]{color:var(--ink-strong);font-weight:600}
 /* 画面には出さず、読み上げにだけ渡す（接続の状態の role=status） */
 .visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* 会話一覧はひとつのツリー（フォーカスは #groups 1 つ、web/side.mjs）。指している項目はキーボードのときだけ 2px の輪（§8）。
@@ -857,11 +857,18 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
   .att-list-handle{display:block;width:32px;height:4px;margin:0 auto 14px;background:var(--surface-3);border-radius:var(--r-pill)}
 }
 /* 変更の記録の面（web/change-log.mjs）。作りは添付の一覧と同じ（白い面・角丸・影・背後は覆い）。700px 以下は下からのシート */
-.cl-dialog{position:fixed;margin:auto;padding:0;border:0;background:var(--surface-paper);color:var(--ink);border-radius:var(--r-m);
+.cl-dialog,.conn-dialog{position:fixed;margin:auto;padding:0;border:0;background:var(--surface-paper);color:var(--ink);border-radius:var(--r-m);
   width:min(560px,calc(100vw - 24px));max-height:min(70vh,640px);overflow:auto;box-shadow:0 8px 32px var(--shadow)}
-.cl-dialog::backdrop{background:var(--surface-veil)}
+.cl-dialog::backdrop,.conn-dialog::backdrop{background:var(--surface-veil)}
 .cl-in{padding:16px}
 .cl-handle{display:none}
+/* クラウドのホストの確認（web/ui/conversation-support/ConnectionNotice.tsx）。面は変更の記録と同じ、中身は見出し・説明・押す 2 つ */
+.conn-dialog{width:min(440px,calc(100vw - 24px))}
+.conn-dialog-in{padding:16px}
+.conn-dialog-in h3{margin:0 0 8px;font-size:var(--fs-l);font-weight:600}
+.conn-dialog-in p{margin:0;font-size:var(--fs-s);color:var(--ink);overflow-wrap:anywhere}
+.conn-dialog-in .conn-dialog-error{margin-top:10px;color:var(--ink-strong);font-weight:600}
+.conn-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .cl-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
 .cl-titles{min-width:0}
 .cl-head h3{margin:0;font-size:var(--fs-l);font-weight:600}
@@ -879,7 +886,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .cl-arrow{color:var(--ink-weak);flex:none}
 .cl-reason{margin-top:2px;font-size:var(--fs-xs);color:var(--ink-weak)}
 @media (max-width:700px){
-  .cl-dialog{left:0;right:0;top:auto;bottom:0;width:100%;max-width:none;max-height:85dvh;border-radius:var(--r-l) var(--r-l) 0 0}
+  .cl-dialog,.conn-dialog{left:0;right:0;top:auto;bottom:0;width:100%;max-width:none;max-height:85dvh;border-radius:var(--r-l) var(--r-l) 0 0}
   .cl-handle{display:block;width:32px;height:4px;margin:0 auto 14px;background:var(--surface-3);border-radius:var(--r-pill)}
 }
 /* 送り直すと消える範囲は薄く見せ、畳むときは高さと不透明度を 240ms で（ADR 0102） */
@@ -1542,10 +1549,12 @@ md-mermaid>.code-block{margin:0}
 .conn-note[hidden]{display:none}
 .conn-note[data-kind=lost]{display:none}
 :root.side-closed .conn-note[data-kind=lost]:not([hidden]){display:flex}
-.conn-note[data-kind=stale],.conn-note[data-kind=stop]{gap:12px;background:var(--surface-2);border-radius:var(--r-m);padding:10px 16px;margin-bottom:10px;overflow-wrap:anywhere}
-.conn-note[data-kind=stale] b,.conn-note[data-kind=stop] b{display:block;font-weight:600;color:var(--ink-strong)}
+.conn-note[data-kind=stale],.conn-note[data-kind=stop],.conn-note[data-kind=host]{gap:12px;background:var(--surface-2);border-radius:var(--r-m);padding:10px 16px;margin-bottom:10px;overflow-wrap:anywhere}
+.conn-note[data-kind=stale] b,.conn-note[data-kind=stop] b,.conn-note[data-kind=host] b{display:block;font-weight:600;color:var(--ink-strong)}
 .conn-note .conn-result{margin-top:4px;color:var(--ink-weak)}
-.conn-note[data-kind=stale] .btn,.conn-note[data-kind=stop] .btn{margin-left:auto;flex:none;font-size:var(--fs-s);color:var(--ink-blue)}
+.conn-note[data-kind=stale] .btn,.conn-note[data-kind=stop] .btn,.conn-note[data-kind=host] .btn{margin-left:auto;flex:none;font-size:var(--fs-s);color:var(--ink-blue)}
+/* ホストにつなぐ前の待ち（起動中・確認中）。切れた一行と違い、脇の幅によらず入力欄の上に 1 か所だけ出す */
+.conn-note[data-kind=wait]{color:var(--ink-weak)}
 .conn-note .btn[aria-disabled=true]{cursor:progress}
 /* チップと送信の行。折り返さない。送信は常に右端 */
 .crow{display:flex;align-items:center;gap:2px;min-width:0;flex-wrap:nowrap}
@@ -2143,7 +2152,7 @@ main.dropping #log{background:var(--surface-1)}
 
   .next-settings{flex-wrap:wrap;padding:10px}
   .conn-note[data-kind=lost]:not([hidden]){display:flex}
-  .conn-note[data-kind=stale],.conn-note[data-kind=stop]{flex-wrap:wrap;padding:10px}
+  .conn-note[data-kind=stale],.conn-note[data-kind=stop],.conn-note[data-kind=host]{flex-wrap:wrap;padding:10px}
   .row-meta{flex-wrap:wrap}
   .row-meta > span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .row-cwd{text-align:left}

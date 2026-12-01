@@ -1,6 +1,16 @@
 import { blocksOf } from '../../../core/workspace-data/document.mjs';
 import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pagesCapabilities,
-  unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
+  scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
+
+/**
+ * Whether the workspace this page loaded in is scheduled for deletion. Plus refuses every write there, so the reader is made
+ * read-only (the screen then shows no entry that could only fail). The page reloads to change workspace, so asking once is enough.
+ * A session that cannot be read answers false: the entries stay, and Plus's own refusal still names the reason (READ_ONLY).
+ * @param {{ loadSession: () => Promise<{ tenant?: { deleteAt?: string } }> }} app
+ */
+export async function deletionScheduled(app) {
+  try { return scheduledForDeletion((await app.loadSession()).tenant); } catch { return false; }
+}
 
 function rowValues({ cells, ...row }) {
   return { ...row, values: Object.fromEntries(Object.entries(cells).map(([id, value]) => [id, { value }])) };
@@ -30,11 +40,12 @@ function projectDatabaseView(database, view, rows) {
  * Reads are assembled here; writes come from core/plus/workspace-operations.mjs, the same code the desktop host relay uses.
  * @param {ReturnType<import('../../transport.mjs').createPlusBrowserTransport>} app
  *   `writable: true` on the transport opens the writes. Without it the reader is read-only (the screen hides every write entry).
- * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch }} [options]
- *   location: where the address is changed to switch workspace; fetch: sends the attachment upload (the same origin, with the session)
+ * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch, readOnly?: boolean }} [options]
+ *   location: where the address is changed to switch workspace; fetch: sends the attachment upload (the same origin, with the session);
+ *   readOnly: true opens no write even on a writable transport (a workspace scheduled for deletion, which refuses every write)
  */
-export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args) } = {}) {
-  const writable = app.writable === true;
+export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args), readOnly = false } = {}) {
+  const writable = app.writable === true && !readOnly;
 
   /** The same list as /session: what the browser already knows about the account, so no extra request. */
   async function loadAccount() {

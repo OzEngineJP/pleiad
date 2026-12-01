@@ -19,7 +19,7 @@ const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(body));
 };
-const statusOf = { INVALID: 400, NOT_FOUND: 404, CONFLICT: 409, GENERATION: 409, FORBIDDEN: 403, QUOTA_EXCEEDED: 413 };
+const statusOf = { INVALID: 400, NOT_FOUND: 404, CONFLICT: 409, GENERATION: 409, READ_ONLY: 409, FORBIDDEN: 403, QUOTA_EXCEEDED: 413 };
 // Plus の getView / resolveView は、読み手（web/ui/data/plus-workspace.mjs）が組み立てる前の「生の行」（cells つき）と nextOffset を返す
 const rawView = (data, offset) => ({
   view: data.view, databaseId: data.database.id, nextOffset: data.nextOffset,
@@ -173,9 +173,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   };
   const open = (workspace = primary) => openWorkspaceData(workspace.dataDir);
   const withStore = (fn, workspace = primary) => { const store = open(workspace); try { return fn(store); } finally { store.close(); } };
-  /** 組織・ゲストのワークスペースを足す。role: owner|admin|member|guest（guest はページ・データベースを作る・消す・動かすと 403） */
-  function addWorkspace({ name, kind = 'organization', role = 'owner', stage = 'write', dir } = {}) {
-    const workspace = { tenantId: crypto.randomUUID(), workspaceId: crypto.randomUUID(), name, kind, role, stage,
+  /**
+   * 組織・ゲストのワークスペースを足す。role: owner|admin|member|guest（guest はページ・データベースを作る・消す・動かすと 403）。
+   * deleteAt（ISO 文字列）を渡すと「削除予定」の組織: /session の所属に deleteAt が載り、書く呼び出しは 409 READ_ONLY（読むだけ）
+   */
+  function addWorkspace({ name, kind = 'organization', role = 'owner', stage = 'write', dir, deleteAt } = {}) {
+    const workspace = { tenantId: crypto.randomUUID(), workspaceId: crypto.randomUUID(), name, kind, role, stage, deleteAt,
       dataDir: dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fake-plus-workspace-extra-')) };
     fs.mkdirSync(workspace.dataDir, { recursive: true });
     if (!dir) extraDirs.push(workspace.dataDir);
@@ -375,6 +378,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     return handle(req, res, (store, body, workspace) => {
       state.operations.push({ operation, body, authorization: req.headers.authorization, ...via(req) });
       if (body.scope?.tenantId !== workspace.tenantId || body.scope?.workspaceId !== workspace.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
+      if (writes.has(operation) && workspace.deleteAt) throw new WorkspaceError('READ_ONLY', 'workspace_read_only');
       if (writes.has(operation) && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (structural.has(operation) && workspace.role === 'guest') throw new WorkspaceError('FORBIDDEN', 'role');
       if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
@@ -428,7 +432,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     if (!hasCookie(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
     const { uid, email, csrf, pagesEnabled, preferredTenant } = state.session;
     return send(res, 200, { accountId: uid, uid, email, csrf, pagesEnabled, appApi: { browser: 1 },
-      tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role })),
+      tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role,
+        ...(item.deleteAt && { deleteAt: item.deleteAt }) })),
       ...(preferredTenant && { preferredTenant }) });
   });
 

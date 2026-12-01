@@ -62,8 +62,8 @@ export function wireFrame() {
     getNativeNavigation: () => app.nativeNavigation,
     loadPlusNavigation: desktopHost() ? () => app.requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
   registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {
-    const { createPlusWorkspaceReader } = await import('../generated/workspace.mjs');
-    return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser) });
+    const { createPlusWorkspaceReader, deletionScheduled } = await import('../generated/workspace.mjs');
+    return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser, { readOnly: await deletionScheduled(app.plusBrowser) }) });
   } : undefined);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
     : desktopHost() ? registerPlusBrowserSettings(async (section, kind) => {
@@ -72,5 +72,5 @@ export function wireFrame() {
       if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),
-    recheck: app.connStatus.recheck, leave: app.connStatus.leave });
+    recheck: app.connStatus.recheck, leave: app.connStatus.leave, act: app.connStatus.hostAction });
 }

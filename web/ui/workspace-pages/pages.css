@@ -28,6 +28,8 @@
 }
 .wp-ws-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wp-workspace>.wp-icon{color:var(--ink-weak)}
+/* 削除予定の組織: 名前の行の下に、読み取り専用の理由を一行（名前と同じ左の位置）。警告の色にはせず、補足として弱く出す */
+.wp-ws-note{margin:0 0 var(--sp-2);padding:0 var(--sp-3);color:var(--ink-weak);font-size:var(--fs-meta)}
 /* ワークスペースの行が名前を出しているときは、その下の「ワークスペース」の見出しは目では要らない（読み上げには残す） */
 .wp-list>.wp-workspace~h3{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .wp-search{

@@ -12,11 +12,13 @@ import { isObject, requireValue, WorkspaceError } from '../workspace-data/valida
 import { creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
-  ['GENERATION', 409], ['SCOPE', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
+  ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
 const statusCode = new Map([[400, 'INVALID'], [401, 'UNAUTHORIZED'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND'], [409, 'CONFLICT'],
   [413, 'QUOTA_EXCEEDED'], [429, 'UNAVAILABLE']]);
-// 画面が読み取る名前（pages-store.ts の errorFor）にそろえて返す Plus の誤りの名前
-export const passthrough = new Set(['CONFLICT', 'NOT_FOUND', 'FORBIDDEN', 'GENERATION', 'SCOPE', 'QUOTA_EXCEEDED', 'INVALID']);
+// 画面が読み取る名前（pages-store.ts の errorFor）にそろえて返す Plus の誤りの名前。
+// READ_ONLY は、削除予定の組織が書き込みを全部断るときの名前（編集の重なりの CONFLICT とは別。再試行では通らない）。
+// 名前を持たない古い Plus は同じ 409 を conflict で返すので、そちらは今までどおり CONFLICT になる
+export const passthrough = new Set(['CONFLICT', 'NOT_FOUND', 'FORBIDDEN', 'GENERATION', 'SCOPE', 'READ_ONLY', 'QUOTA_EXCEEDED', 'INVALID']);
 const legacyId = /^legacy-(\d+)$/;
 
 /** 画面へ返す誤り。status は HTTP の状態、quota は QUOTA_EXCEEDED の上限の情報 */
@@ -85,7 +87,7 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
  * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
- * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース）。
+ * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース。削除予定の組織）。
  *   capabilitiesFor が足すのはこの 1 つだけで、pagesCapabilities には無い（出さない = 全部出す）
  * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format。Plus の docs/ops/workspace-page-sync.md の取り決め）が
  *   本文に持てるもの。画像・ファイル（addAttachment で上げた添付の id）・Mermaid・表（Markdown）・子ページ・リンクしたビュー（'linked'。
@@ -103,15 +105,24 @@ export const pagesCapabilities = Object.freeze({
     'mermaid', 'markdownTable', 'databaseView', 'linked'],
 });
 
-/** 選んでいるワークスペース（tenant）の capabilities。ゲストは、ページ・データベースを作る・消す・動かす入口を出さない */
-export const capabilitiesFor = tenant => tenant?.role === 'guest' ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
+/**
+ * 削除予定の組織（Plus が /session の tenants に deleteAt を付ける）。Plus は書き込みを全部断るので、画面は書く入口を出さない。
+ * deleteAt を知らない古い Plus は付けないので、その間は今までどおり（入口は出て、書くと READ_ONLY ではなく conflict で断られる）
+ */
+export const scheduledForDeletion = tenant => typeof tenant?.deleteAt === 'string' && tenant.deleteAt !== '';
+
+/** 選んでいるワークスペース（tenant）の capabilities。ゲスト・削除予定の組織は、ページ・データベースを作る・消す・動かす入口を出さない */
+export const capabilitiesFor = tenant => tenant?.role === 'guest' || scheduledForDeletion(tenant)
+  ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
 const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
 /** 画面が「今の所が変わった」と知る印。ログインした人と tenant の組 */
 export const workspaceKey = (uid, tenantId) => `${uid}:${tenantId}`;
 export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.name ?? ''), kind: tenant.kind === 'personal' ? 'personal' : 'organization',
-  role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' });
+  role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' && !scheduledForDeletion(tenant),
+  // 削除予定の組織だけ、その日時（ISO 8601）を付ける。切り替えの一覧が「削除予定」と出す
+  ...(scheduledForDeletion(tenant) && { deleteAt: tenant.deleteAt }) });
 /** 切り替えの一覧（POST /workspace-data/workspaces の答え） */
 export const workspaceList = ({ uid, email, tenants, current }) => ({
   key: workspaceKey(uid, current), current, ...(email && { email }), items: tenants.map(workspaceItem),

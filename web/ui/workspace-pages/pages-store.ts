@@ -16,6 +16,11 @@ type State = {
   creatingUnder: Record<string, string | undefined>;
   titles: Record<string, string | undefined>; sync: Record<string, SyncState>;
   focusTitle?: string;
+  /**
+   * Ids whose error retrying cannot fix: Plus answered READ_ONLY (the workspace is scheduled for deletion, so every write is refused),
+   * or the id is a page Plus refused to create (it was taken off the screen again; only the reason stays). Those errors offer no "retry".
+   */
+  final: Record<string, true | undefined>;
 };
 /** What a deletion leaves behind: enough to undo it and to move the screen off the deleted page. */
 export type Deletion = {
@@ -24,11 +29,18 @@ export type Deletion = {
 };
 type Job = { run: () => Promise<void>; key?: string; started?: boolean; resolve: () => void };
 const treeKey = 'tree';
+/** Answers to creating a page that retrying cannot turn into a yes: read-only workspace, no right to write, no room, or the workspace is gone. */
+const refusing = new Set(['READ_ONLY', 'FORBIDDEN', 'UNAUTHORIZED', 'QUOTA_EXCEEDED', 'CAPACITY', 'NOT_FOUND', 'GENERATION', 'SCOPE']);
+const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? '';
+/** Whether the error shown for `id` can offer "retry": not after READ_ONLY, and not for a page Plus refused to create. */
+export const retryable = (state: Pick<State, 'final'>, ...ids: (string | undefined)[]) => ids.every(id => !state.final[id ?? '']);
 
 export function createPagesStore(client: WorkspaceClient) {
   const store = createWorkspaceUiStore<State>({
-    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {},
+    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {},
   });
+  /** Why Plus refused to create the page, by page id: whoever waited for the page to exist gets the same answer. */
+  const whyRefused = new Map<string, unknown>();
   const queues = new Map<string, Job[]>();
   const running = new Set<string>();
   const reads = new Map<string, Promise<unknown>>();
@@ -70,8 +82,14 @@ export function createPagesStore(client: WorkspaceClient) {
     set(state => ({ comments: { ...state.comments, [id]: comments } }));
   }
 
-  async function loadPage(id: string) {
+  /** Waits until a page that is still being created exists on the server. Throws the answer when Plus refused it (the page was taken off the screen). */
+  async function exists(id: string) {
     await creating.get(id)?.saved;
+    if (whyRefused.has(id)) throw whyRefused.get(id);
+  }
+
+  async function loadPage(id: string) {
+    await exists(id);
     return readOnce(id, async () => {
       const input = { id, includeEmptyText: true };
       let doc = await client.request<PageDocument>('getPage', input);
@@ -86,7 +104,9 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   function errorFor(error: unknown) {
-    const code = (error as { code?: string })?.code;
+    const code = codeOf(error);
+    // The workspace is scheduled for deletion: Plus reads it and refuses every write. Not an overlap with someone else's change.
+    if (code === 'READ_ONLY') return t('workspacePages.pages.readOnly');
     if (code === 'CONFLICT') return t('workspacePages.pages.conflict');
     if (code === 'QUOTA_EXCEEDED' || code === 'CAPACITY') return t('workspacePages.pages.quotaExceeded');
     // Plus が、本文に足したリンク先（ページ・ファイル・データベース）を見つけられない・読めないと断った
@@ -98,7 +118,13 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   function clearError(id: string) {
-    set(state => ({ errors: { ...state.errors, [id]: undefined } }));
+    set(state => ({ errors: { ...state.errors, [id]: undefined }, final: { ...state.final, [id]: undefined } }));
+  }
+
+  /** Shows why `id` could not be read or saved. After READ_ONLY (or for a page Plus refused to create) asking again gets the same answer, so no "retry". */
+  function fail(id: string, error: unknown) {
+    const final = codeOf(error) === 'READ_ONLY' || whyRefused.has(id) || undefined;
+    set(state => ({ errors: { ...state.errors, [id]: errorFor(error) }, final: { ...state.final, [id]: final } }));
   }
 
   async function openPage(id: string) {
@@ -106,7 +132,7 @@ export function createPagesStore(client: WorkspaceClient) {
       await loadPage(id);
       await loadComments(id);
     } catch (error) {
-      set(state => ({ errors: { ...state.errors, [id]: errorFor(error) } }));
+      fail(id, error);
     }
   }
 
@@ -137,7 +163,7 @@ export function createPagesStore(client: WorkspaceClient) {
             return { docs, comments };
           });
         }
-        set(state => ({ errors: { ...state.errors, [id]: errorFor(error) } }));
+        fail(id, error);
       } finally {
         running.delete(id);
       }
@@ -161,7 +187,7 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   async function updateBlocks(id: string, build: (doc: PageDocument) => Edit[]) {
-    await creating.get(id)?.saved;
+    await exists(id);
     const current = store.getState().docs[id] ?? await loadPage(id);
     const edits = build(current);
     if (!edits.length) return;
@@ -215,7 +241,7 @@ export function createPagesStore(client: WorkspaceClient) {
   function rename(id: string, title: string) {
     set(state => ({ titles: { ...state.titles, [id]: title } }));
     return enqueue(id, async () => {
-      await creating.get(id)?.saved;
+      await exists(id);
       const page = await client.request<Page>('updatePage', { id, title });
       receivePage(page);
       set(state => state.titles[id] === title ? { titles: { ...state.titles, [id]: undefined } } : state);
@@ -244,13 +270,22 @@ export function createPagesStore(client: WorkspaceClient) {
           position = index < 0 ? doc.blocks.length : index;
         }
         const input = { id, parentId, requestId, title: '' };
-        const page = database
-          ? (await client.request<{ page: Page }>('createDatabase', {
-            ...input, inline, blockAt: position, blockId: placeId,
-            views: [{ id: placeId, name: t('workspacePages.views.defaultTable'), kind: 'table' }],
-          })).page
-          : await client.request<Page>('createPage', input);
-        receivePage(page);
+        let made: Page;
+        try {
+          made = database
+            ? (await client.request<{ page: Page }>('createDatabase', {
+              ...input, inline, blockAt: position, blockId: placeId,
+              views: [{ id: placeId, name: t('workspacePages.views.defaultTable'), kind: 'table' }],
+            })).page
+            : await client.request<Page>('createPage', input);
+        } catch (error) {
+          // Plus said no, and asking again will not change it: the page that was added to the screen never existed. Take it off again
+          // (leaving it would show a row that saves nowhere) and let the screen it was opened on say why.
+          if (!refusing.has(codeOf(error))) throw error;
+          refuse(id, error);
+          return;
+        }
+        receivePage(made);
         created = true;
       }
       if (parentId && !database) {
@@ -271,6 +306,14 @@ export function createPagesStore(client: WorkspaceClient) {
       set(state => ({ creatingUnder: { ...state.creatingUnder, [id]: undefined } }));
     });
     return { id, saved };
+  }
+
+  /** A page added to the screen before Plus answered turned out not to be allowed: it is gone again, and `id` keeps only the reason. */
+  function refuse(id: string, error: unknown) {
+    whyRefused.set(id, error);
+    creating.delete(id);
+    forget([id]);
+    fail(id, error);
   }
 
   // The page that takes over the screen when the open page is deleted: the parent, else the next page in the list
@@ -298,7 +341,7 @@ export function createPagesStore(client: WorkspaceClient) {
 
   /** Deletes the page and everything under it. The server keeps a copy, so restorePage can bring it back. */
   async function deletePage(id: string): Promise<Deletion> {
-    await creating.get(id)?.saved;
+    await exists(id);
     if (!store.getState().pages.some(page => page.id === id)) await loadTree();
     const origin = store.getState().pages.find(page => page.id === id);
     if (!origin) throw Object.assign(new Error('Page does not exist'), { code: 'NOT_FOUND' });

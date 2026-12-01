@@ -669,6 +669,8 @@ const SUITES = [
   './unit/computer-use-ui.mjs',
   // 接続の状態（web/connection-status.mjs）: 切れた一行・読み上げ・古いトークンの案内と再確認、開くボタンの印、/auth-check
   './unit/connection-status.mjs',
+  // Plus のブラウザーのホストの接続 → 入口の案内（web/plus-host-link.mjs）: 状態ごとの文言と操作・自動の起動は 1 回・確認は押されたときだけ・切れた一行は本当に切れたときだけ
+  './unit/plus-host-link.mjs',
   // 作業のダイアログの一覧の開け閉め（web/work-side.mjs）: 自動で畳む範囲・会話の最小幅・開き直す条件・◆・フォーカス
   './unit/work-side.mjs',
   './unit/modal-title-bar.mjs',

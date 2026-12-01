@@ -12,6 +12,10 @@ import { versionReload } from './interrupt.mjs';
 //     回る印も「再接続しています」も出さず、開き直さない。入力欄の上に強い字の見出しと次の一手（モバイルの殻なら「ホストの一覧へ」）。
 //     Plus が止まっている（paused）は待つ状態: 「一時的に止まっています（再開を待っています）」の一行。どちらも脇の幅によらず出し、送信は押せない。
 //     線が戻ったら（接続中・接続済み・中継やホストを待つ）、すぐ開き直して上の「切れた」に戻る
+//   Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている（クラウドのホストが止まっている・起動中・確認が要る・使える PC が無い…）:
+//     「切れた」ではない（つながっていたものが切れたのではない）。回る印も「再接続しています」も出さず、理由と次の一手を出す。
+//     待っている間（起動中など）は回る印の一行、操作が要るときは入力欄の上の案内に押せるボタン（setHostNotice。文言は app.hostNotice.*）。
+//     確認が要るときは、確認のダイアログを添える。どちらも脇の幅によらず出し、送信は押せない
 //
 // 読み上げは画面外の role=status（live）1 か所だけ。切れたとき・戻ったとき・案内に替えたとき・確かめた結果を 1 回ずつ読む。
 // 表示する状態は present へ、読み上げる文は announce へ渡す。
@@ -39,7 +43,8 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
   let checking = false;
   let reason = null;        // リモートの窓で、中継・ホストにつながらない理由（relay | host）
   let held = null;          // リモートの窓で線が止まっている状態（STOP_STATES の 1 つ | paused）。この間は開き直さない
-  let result = null;        // 案内の中の確認の結果 { kind: checking | stale | unreachable, at }
+  let hostNotice = null;    // Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている理由 { id, wait, action, dialog, hint, run }（web/plus-host-link.mjs が決める）
+  let result = null;       // 案内の中の確認の結果 { kind: checking | stale | unreachable, at }
   let manual = false;       // 「再確認」から戻ろうとしている
   let done = null;          // 「再確認」から戻った時刻（しばらく出して消す）
   let showTimer = null, retryTimer = null, doneTimer = null;
@@ -49,6 +54,23 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
   // i18n-dynamic: app.remoteStop.
   const heldHead = () => (held === 'paused' ? t('app.remotePaused') : t(`app.remoteStop.${held}.title`));
   const heldText = () => (held === 'paused' ? heldHead() : `${heldHead()} ${t(`app.remoteStop.${held}.body`)}`);
+  // i18n-dynamic: app.hostNotice.
+  const hostTitle = () => t(`app.hostNotice.${hostNotice.id}.title`);
+  // i18n-dynamic: app.hostNotice.
+  const hostBody = () => (hostNotice.wait ? '' : t(`app.hostNotice.${hostNotice.id}.body`));
+  const hostText = () => (hostNotice.wait ? hostTitle() : `${hostTitle()} ${hostBody()}`);
+  function hostView() {
+    const { id, wait, action, dialog } = hostNotice;
+    const title = hostTitle();
+    // 待っている間は入力欄の上に 1 か所だけ（切れた一行のように、脇と入力欄の上に二重に出さない）
+    if (wait) return { kind: 'wait', text: title };
+    return { kind: 'host', id, side: title, title, text: hostBody(), action: action ?? '',
+      // i18n-dynamic: app.hostNotice.
+      actionLabel: action ? t(`app.hostNotice.${id}.action`) : '',
+      ...(dialog && { dialog: { title: t('app.hostNotice.confirmDialog.title'), text: t('app.hostNotice.confirmDialog.body'),
+        yes: t('app.hostNotice.confirmDialog.yes'), no: t('app.hostNotice.confirmDialog.no'),
+        ...(id === 'confirmFailed' && { error: hostBody() }) } }) };
+  }
   function resultText() {
     if (!result) return '';
     if (result.kind === 'checking') return t('app.authStale.checking');
@@ -56,6 +78,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     return result.kind === 'stale' ? t('app.authStale.stillStale', at) : t('app.authStale.unreachable', at);
   }
   function render() {
+    if (hostNotice) return present(hostView());
     if (held) {
       const kind = held === 'paused' ? 'paused' : 'stop';
       const title = heldHead();
@@ -77,7 +100,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
 
   function scheduleReconnect(ms = retryMs) {
     clearTimer(retryTimer);
-    retryTimer = setTimer(() => { retryTimer = null; if (phase !== 'stale' && !held) reconnect(); }, ms);
+    retryTimer = setTimer(() => { retryTimer = null; if (phase !== 'stale' && !held && !hostNotice) reconnect(); }, ms);
   }
 
   function goStale() {
@@ -138,6 +161,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
     ready() {
       const wasVisible = shown || phase === 'stale';
       const byHand = manual;
+      hostNotice = null;
       phase = 'online';
       shown = false; manual = false; result = null; failedOpens = 0;
       clearTimer(showTimer); showTimer = null;
@@ -208,10 +232,36 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
       }
       render();
     },
+    /**
+     * Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている理由（null で消す）。web/plus-host-link.mjs が決める。
+     * 切れた扱いにはしない: 1.5 秒の待ちも「再接続しています」も出さず、開き直しの時計も止める（押された操作・ホストの状態の変化だけが次へ進める）
+     * @param {null | { id: string, wait?: boolean, action?: string, dialog?: boolean, run?: (action: string) => void }} next
+     */
+    setHostNotice(next) {
+      const was = hostNotice;
+      hostNotice = next ?? null;
+      if (!was && !hostNotice) return;
+      if (hostNotice) {
+        clearTimer(showTimer); showTimer = null;
+        clearTimer(retryTimer); retryTimer = null;
+        clearTimer(doneTimer); doneTimer = null;
+        done = null; manual = false;
+        if (phase === 'down') shown = true;
+        render();
+        if (hostNotice.id !== was?.id) announce(hostText());
+        onChange();
+        return;
+      }
+      failedOpens = 0;
+      render();
+      onChange();
+    },
+    /** 案内のボタン・確認のダイアログが押された（action は setHostNotice で渡したもの） */
+    hostAction(action) { try { Promise.resolve(hostNotice?.run?.(action)).catch(() => {}); } catch {} },
     recheck,
     leave() { try { Promise.resolve(leave?.()).catch(() => {}); } catch {} },
-    /** トークンが古いと分かった間・線が止まっている間は送信を押せない（押しても届かない口を残さない） */
-    blocksSend: () => phase === 'stale' || held != null,
+    /** トークンが古いと分かった間・線が止まっている間・ホストにつなげない間は送信を押せない（押しても届かない口を残さない） */
+    blocksSend: () => phase === 'stale' || held != null || hostNotice != null,
     get phase() { return phase; },
   };
 }

@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { type Block, type Comment, type PageDocument, type Selection,
   hiddenReference, isKnownBlock, newId, pageName, paragraph, segments } from '../model';
-import type { PagesStore } from '../pages-store';
+import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
@@ -106,6 +106,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
   const sync = useStore(store, state => state.sync[id]);
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
+  const canRetry = useStore(store, state => retryable(state, id, state.creatingUnder[id]));
   const titleFocus = useStore(store, state => state.focusTitle === id);
   const comments = useStore(store, state => state.comments[id] ?? noComments);
   const editor = useRef<HTMLDivElement>(null);
@@ -491,7 +492,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
               <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span></div>}
         </>}
-        {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button></p>}
+        {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
         <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')}>
           {doc.blocks.map(block => {
             const blockId = block.attrs?.blockId;
