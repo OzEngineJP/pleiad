@@ -1,7 +1,8 @@
 // Plus につないだページの本文の操作を、実ホスト＋ビルドした画面＋偽の Plus で確かめる（段 2）。
 // 選んだ文字へのコメント（相対位置で Plus に届き、開き直しても同じ文字に印が付く）、
 // 「/」のメニューに Plus のページ形式（取り決め）が持てる全部のブロック（画像・ファイル・Mermaid・表・リンクしたビュー・子ページ）が出て、選ぶと Plus に保存されること、
-// データベースの操作に取り込み・書き出しが出ないこと。
+// データベースの操作に取り込み・書き出しが出ないこと、
+// 読めない参照（Plus の references で null: 読めない・無い・ごみ箱）を指すブロックが、名前も中身も出さない伏せた形で残り、押しても開かず、消せること。
 // PLY_PLUS_EDITOR_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
@@ -233,6 +234,41 @@ try {
       assert.equal(ofType('databaseView')[0].attrs.display, 'linked');
       await page.locator('.workspace-db').first().waitFor();
       await shot('plus-new-blocks');
+
+      // 読めない参照: references が null の先を指す子ページ・リンクしたビュー・画像・ファイルは、名前も中身も出さない 1 行の伏せた形で本文に残る
+      // （押しても開かない・添付も取りに行かない）。ブロックとしては残るので、操作の入口から消せる
+      const secret = plus.withStore(store => {
+        const hidden = store.createPage({ title: '非公開の下書き' });
+        store.editBlocks({ id: fixture.memo, ifRevision: store.getPage({ id: fixture.memo }).revision,
+          edits: [{ type: 'insert', block: { type: 'childPage', attrs: { blockId: id(), pageId: hidden.id }, content: [] } }] });
+        return hidden.id;
+      });
+      for (const block of [...ofType('image'), ...ofType('file')]) plus.state.hiddenReferences.add(block.attrs.attachmentId);
+      plus.state.hiddenReferences.add(secret).add(fixture.projects);
+      const attachmentReads = sent('getAttachment').length;
+      await page.reload();
+      await titleIs('公開準備');
+      await hideList();
+      await page.waitForFunction(() => document.querySelectorAll('.wp-blocks [data-hidden-reference]').length === 4);
+      const cards = page.locator('.wp-blocks [data-hidden-reference]');
+      assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => [node.dataset.hiddenReference, node.textContent]).sort()), [
+        ['database', 'アクセスできないデータベース'], ['file', '表示できないファイル'], ['file', '表示できないファイル'], ['page', 'アクセスできないページ']]);
+      const bodyText = await page.locator('.wp-blocks').innerText();
+      for (const leaked of ['図.png', '非公開の下書き', '案件', 'あああ']) assert.ok(!bodyText.includes(leaked), leaked + ' が伏せた形から漏れている');
+      assert.equal(await page.locator('.wp-blocks img, .wp-blocks a[download], .wp-blocks .workspace-db').count(), 0);
+      const before = await page.evaluate(() => location.hash);
+      for (let index = 0; index < 4; index += 1) await cards.nth(index).click();
+      assert.equal(await page.evaluate(() => location.hash), before);
+      assert.equal(sent('getAttachment').length, attachmentReads);
+      const hiddenPage = page.locator('.wp-block', { has: page.locator('[data-hidden-reference="page"]') });
+      assert.equal(await hiddenPage.locator('.wp-block-handle').count(), 1);
+      await cards.first().scrollIntoViewIfNeeded();
+      await shot('plus-hidden-references');
+      await hiddenPage.locator('.wp-block-handle').click();
+      await page.getByRole('dialog', { name: 'ブロックの操作' }).getByRole('button', { name: '削除', exact: true }).click();
+      await until(() => ofType('childPage').length === 0);
+      assert.equal(ofType('image').length + ofType('file').length + ofType('databaseView').length, 3);
+      await page.waitForFunction(() => document.querySelectorAll('.wp-blocks [data-hidden-reference]').length === 3);
 
       // 4. データベースの操作に、取り込み・書き出しは出ない（中継が持たない）
       await goto(`#pleiad/pages/${fixture.projects}`);

@@ -110,6 +110,32 @@ function requirePlusPageFormat(store, scope, update) {
   };
   doc.getXmlFragment('default').toArray().forEach(child => visit(child, undefined));
 }
+// 本物の Plus の sharedPage.references を真似る。本文のブロックが指す先のうち、書く人が読める分だけ名前・大きさを返す。
+// 読めない・無い・ごみ箱は null（区別しない）。ゲストの database は読めない扱い。hidden は「在るが読めない」ことにする id の集まり
+function plusSnapshotReferences(store, snapshot, workspace, hidden) {
+  const references = { attachments: {}, pages: {}, databases: {} };
+  const read = fn => { try { return fn() ?? null; } catch { return null; } };
+  const visit = node => {
+    if (!(node instanceof Y.XmlElement)) return;
+    const { attachmentId, pageId, databaseId } = node.getAttributes();
+    if ((node.nodeName === 'image' || node.nodeName === 'file') && attachmentId) {
+      references.attachments[attachmentId] = hidden.has(attachmentId) ? null : read(() => {
+        const { bytes, ...item } = store.getAttachment({ id: attachmentId });
+        return { name: item.name, mediaType: item.mediaType, size: item.size ?? Buffer.from(bytes, 'base64').length };
+      });
+    } else if (node.nodeName === 'childPage' && pageId) {
+      references.pages[pageId] = hidden.has(pageId) ? null : read(() => ({ title: store.getPage({ id: pageId }).title }));
+    } else if (node.nodeName === 'databaseView' && databaseId) {
+      references.databases[databaseId] = hidden.has(databaseId) || workspace?.role === 'guest' ? null : read(() => ({
+        title: store.getPage({ id: databaseId }).title,
+        views: Object.fromEntries(store.getDatabase({ id: databaseId }).views.map(view => [view.id, view.name])),
+      }));
+    }
+    node.toArray().forEach(visit);
+  };
+  createPageDocument(fromBase64(snapshot)).getXmlFragment('default').toArray().forEach(visit);
+  return references;
+}
 
 /**
  * @param {{ route: Function }} plus startFakePlus の結果
@@ -139,6 +165,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     commentRequests: new Map(), // requestId → 返した行（同じ requestId の再送は同じ行を返す）
     commentAuthor: 'user-1', // 投稿者の uid（plus-host の偽のアカウントの uid）
     attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
+    hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     newerDocs: new Map(), // pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
@@ -184,10 +211,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   };
 
   const operations = {
-    listPages: store => store.listPages({ all: true, showInternal: true }).map(meta),
-    getPage: (store, body) => {
+    // 書く人が読めないページ（hiddenReferences）は、本物の Plus と同じく一覧にも出ない
+    listPages: store => store.listPages({ all: true, showInternal: true }).filter(page => !state.hiddenReferences.has(page.id)).map(meta),
+    getPage: (store, body, workspace) => {
       const page = store.getPage({ id: body.id });
-      return { ...meta(page), snapshot: page.snapshot, databaseViews: [] };
+      return { ...meta(page), snapshot: page.snapshot, databaseViews: [],
+        references: plusSnapshotReferences(store, page.snapshot, workspace, state.hiddenReferences) };
     },
     createPage: (store, body) => meta(store.createPage({ ...(state.honorIds && body.id && { id: body.id }), parentId: body.parentId,
       title: body.title, position: body.position, requestId: body.requestId })),
@@ -349,7 +378,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       if (writes.has(operation) && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (structural.has(operation) && workspace.role === 'guest') throw new WorkspaceError('FORBIDDEN', 'role');
       if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
-      return operations[operation](store, body);
+      return operations[operation](store, body, workspace);
     }, operation);
   });
   // 共有の添付の口（Plus の page-sharing-routes の POST .../pages/{pageId}/sharing/attachments）。画面の添付はこれで上げる。

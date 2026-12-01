@@ -630,10 +630,27 @@ export default async function (t) {
     await refused('無いデータベースを指すリンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId: randomUUID(), viewId: randomUUID(), display: 'linked' }, content: [] }, true);
     await refused('無いビューを指すリンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId, viewId: randomUUID(), display: 'linked' }, content: [] }, true);
     await refused('無いページを指す子ページ', { type: 'childPage', attrs: { blockId: randomUUID(), pageId: randomUUID() }, content: [] }, true);
+    // sharedPage.references: 本文のブロックが指す先の名前・大きさを、中継は落とさず画面へ渡す（中身のバイトは付かない）。読めない先は null
+    const withReferences = await ok('getPage', { id });
+    const entries = withReferences.references;
+    t.ok('getPage は Plus の references（添付の名前・種類・大きさ、ページとデータベースの名前、ビューの名前）を画面へそのまま渡す。本文の snapshot は渡さない',
+      entries?.attachments[uploaded.id]?.name === uploaded.name && entries.attachments[uploaded.id].mediaType === 'image/png'
+      && Number.isInteger(entries.attachments[uploaded.id].size) && !('bytes' in entries.attachments[uploaded.id]) && !('content' in entries.attachments[uploaded.id])
+      && typeof entries.pages[grandchild.id]?.title === 'string'
+      && typeof entries.databases[databaseId]?.title === 'string' && typeof entries.databases[databaseId].views[view.id] === 'string'
+      && !('snapshot' in withReferences));
+    fake.state.hiddenReferences.add(uploaded.id).add(databaseId);
+    const hiddenEntries = (await ok('getPage', { id })).references;
+    fake.state.hiddenReferences.clear();
+    t.ok('在るが読めない添付とデータベースは、references で null になる（名前も大きさも渡らない）。読める先はそのまま',
+      hiddenEntries.attachments[uploaded.id] === null && hiddenEntries.databases[databaseId] === null && typeof hiddenEntries.pages[grandchild.id]?.title === 'string');
     // 参照は新しく書くときだけ確かめる: 指す先のページを消したあとも、そのページ（本文）は書き続けられる
     await ok('deletePage', { id: grandchild.id, ifRevision: (await ok('getPage', { id: grandchild.id })).revision });
     const afterDelete = await insertBlock(paragraph('消したあとも書ける'));
     t.ok('子ページのブロックが指す先を消しても、そのページの本文は書き続けられる', afterDelete.status === 200);
+    t.ok('消したページは references で null になる（ごみ箱の先も読めない先と区別しない）。ブロックは本文に残る',
+      (await ok('getPage', { id })).references.pages[grandchild.id] === null
+      && (await ok('getPage', { id })).blocks.some(item => item.type === 'childPage' && item.attrs.pageId === grandchild.id));
 
     // 誤り: 上限・読み取り専用・つながらない・ログアウト・まだ無い機能
     fake.state.failNext = { status: 413, body: { version: 1, code: 'QUOTA_EXCEEDED', quota: { kind: 'pages', limit: 50, used: 50, requested: 1 } } };

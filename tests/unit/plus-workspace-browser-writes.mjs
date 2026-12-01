@@ -391,6 +391,16 @@ async function browserTests(t) {
       && linked.type === 'databaseView' && linked.attrs.display === 'linked' && childPage.type === 'childPage' && childPage.attrs.pageId === grandchild.id);
     const longName = await personal.run('addAttachment', { id: randomUUID(), pageId: id, name: 'あ'.repeat(300) + '.txt', mediaType: 'text/plain', bytes: Buffer.from('x').toString('base64') });
     t.ok('長い名前（300 字）の添付は 180 字に縮んだ名前で返る（画面はその名前をブロックに書く）', longName.name.length === 180);
+    // 読めない参照の見せ方に要る references が、ブラウザーの読み口でも画面へ届く（読める先は名前つき、読めない先は null、本文の snapshot は渡さない）
+    const withReferences = await personal.run('getPage', { id });
+    fake.state.hiddenReferences.add(uploaded.id).add(grandchild.id);
+    const hiddenEntries = (await personal.run('getPage', { id })).references;
+    fake.state.hiddenReferences.clear();
+    t.ok('ブラウザーの getPage に references が付く。読める先は名前つき、読めない先（添付・ページ）は null',
+      withReferences.references?.attachments[uploaded.id]?.name === uploaded.name && withReferences.references.pages[grandchild.id] !== null
+      && typeof withReferences.references.databases[withReferences.blocks.find(item => item.type === 'databaseView').attrs.databaseId]?.title === 'string'
+      && !('snapshot' in withReferences)
+      && hiddenEntries.attachments[uploaded.id] === null && hiddenEntries.pages[grandchild.id] === null);
     const revisionBefore = (await personal.run('getPage', { id })).revision;
     const refusals = [];
     for (const block of [

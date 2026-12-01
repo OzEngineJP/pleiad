@@ -4,7 +4,7 @@ import { Fragment, useEffect, useId, useRef, useState, type ComponentType, type 
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { type Block, type Comment, type PageDocument, type Selection,
-  isKnownBlock, newId, pageName, paragraph, segments } from '../model';
+  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments } from '../model';
 import type { PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
@@ -333,6 +333,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const { type, attrs = {} } = block;
     const children = () => (block.content ?? []).map((item, index) =>
       <Fragment key={index}>{renderBlock(item, blockId, [...path, index], cursor)}</Fragment>);
+    // 参照先が読めない・無い・ごみ箱のとき（references が null）は、名前も中身も出さず、押しても開かない 1 行にする。ブロックは残り、選ぶ・動かす・消すはできる
+    const hidden = hiddenReference(doc.references, block);
+    if (hidden) {
+      const label = hidden === 'page' ? t('workspacePages.editor.hiddenPage')
+        : hidden === 'database' ? t('workspacePages.editor.hiddenDatabase') : t('workspacePages.editor.hiddenFile');
+      return <p className="wp-hidden" data-hidden-reference={hidden}><Icon name="lock" />{label}</p>;
+    }
     function field(placeholder?: string) {
       return segments(block).map((parts, segment) => {
         const leaf = cursor.leaf;
