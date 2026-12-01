@@ -90,7 +90,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     return json;
   }
 
-  /** The comment author the screen shows as "me": the account's email address (the comment rows carry the uid). */
+  /** The account whose comments the screen calls "me": the comment rows carry the uid, and an older Plus without `authorName` falls back to the email address. */
   async function identity() {
     const { account, uid } = await loadAccount();
     return uid && account.email ? { uid, email: account.email } : undefined;

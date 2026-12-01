@@ -531,16 +531,24 @@ export default async function (t) {
     t.ok('無いブロックを指す範囲は 404 NOT_FOUND', noBlock.status === 404 && noBlock.body.code === 'NOT_FOUND');
     const comments = await ok('listComments', { pageId: id });
     const rangedRow = comments.find(comment => comment.id === ranged.id);
-    t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分の uid は自分のメールアドレスにする',
-      comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === 'user-1@example.com')
+    t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分のコメントも Plus が付ける今の表示名で出す（メールアドレスにしない）',
+      comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === fake.state.commentAuthorName)
       && comments.find(comment => comment.id === whole.id).selection === null && comments.find(comment => comment.id === reply.id).threadId === ranged.id);
-    // ほかの人のコメントは Plus の authorName で出る（uid もメールアドレスも出さない）。authorName の無い前の版の Plus の行だけ uid のまま
+    // ほかの人のコメントは Plus の authorName で出る（uid もメールアドレスも出さない）。authorName の無い前の版の Plus の行は、
+    // 自分の uid ならメールアドレス、ほかの人は uid のまま
     const { authorName: _own, ...withoutName } = fake.state.comments[0];
     fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', authorName: 'hanako.yamada', createdAt: new Date(Date.now() + 1000).toISOString() },
-      { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() });
+      { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() },
+      { ...withoutName, id: randomUUID(), createdAt: new Date(Date.now() + 3000).toISOString() });
     const withOther = await ok('listComments', { pageId: id });
-    t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-2).author === 'hanako.yamada' && withOther.at(-1).author === 'older-plus-member'
-      && !JSON.stringify(withOther.slice(-2)).includes('someone-else'));
+    t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-3).author === 'hanako.yamada' && withOther.at(-2).author === 'older-plus-member'
+      && !JSON.stringify(withOther.slice(-3, -1)).includes('someone-else'));
+    t.ok('authorName の無い前の版の Plus の行は、自分のものだけメールアドレスで出る', withOther.at(-1).author === 'user-1@example.com');
+    // 名前を変えた後の読み出しは、過去のコメントも新しい名前で出る（書いたときの名前を固めない）
+    fake.state.commentAuthorName = 'Hana';
+    for (const row of fake.state.comments.filter(comment => comment.authorName === 'Hanako Yamada')) row.authorName = 'Hana';
+    t.ok('名前を変えると過去の自分のコメントも新しい名前で出る',
+      (await ok('listComments', { pageId: id })).filter(comment => comment.author === 'Hana').length === 3);
     const resolved = await ok('resolveComment', { pageId: id, id: ranged.id, resolved: true });
     t.ok('コメントの解決が Plus に届く', typeof resolved.resolvedAt === 'string' && (await ok('listComments', { pageId: id }))
       .find(comment => comment.id === ranged.id).resolvedAt === resolved.resolvedAt);

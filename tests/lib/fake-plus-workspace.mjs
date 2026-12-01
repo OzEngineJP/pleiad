@@ -164,6 +164,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     comments: [],        // Plus のコメントの行（投稿者は uid、範囲は文書の相対位置）。ローカルのストアは使わない
     commentRequests: new Map(), // requestId → 返した行（同じ requestId の再送は同じ行を返す）
     commentAuthor: 'user-1', // 投稿者の uid（plus-host の偽のアカウントの uid）
+    commentAuthorName: 'Hanako Yamada', // Plus が読むときに付ける投稿者の今の表示名（メールの @ より前ではない名前にして、取り違えを見分ける）
     attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     newerDocs: new Map(), // pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
@@ -298,7 +299,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
           blockId = body.range.start.blockId;
         } finally { doc.destroy(); }
       }
-      const comment = { id: crypto.randomUUID(), pageId: body.pageId, threadId: parentId, parentId, blockId, author: state.commentAuthor, authorName: 'メンバー',
+      const comment = { id: crypto.randomUUID(), pageId: body.pageId, threadId: parentId, parentId, blockId, author: state.commentAuthor, authorName: state.commentAuthorName,
         body: body.body, range: body.range ?? null, createdAt: new Date().toISOString(), resolvedAt: null };
       state.comments.push(comment);
       if (body.requestId) state.commentRequests.set(body.requestId, comment);

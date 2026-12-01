@@ -290,8 +290,9 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
 
   // Plus のコメントの行は、投稿者が uid・範囲が文書の相対位置。画面が読む形（ローカルのストアと同じ）にそろえる:
   // - selection: 範囲を今の本文の {blockId, leaf, offset} に直したもの（消えた文字は null）
-  // - author: 自分の uid は、画面が自分の名前に使うメールアドレスにする。ほかの人は Plus が付けた authorName（メールの @ より前、
-  //   無ければ「メンバー」。メールアドレスそのものは出ない）。authorName の無い（前の版の）Plus の行は uid のまま
+  // - author: Plus が読むときに付ける authorName（その人の今の表示名。無ければメールの @ より前、退会した人は「退会したユーザー」。
+  //   自分のコメントも他の人と同じ名前で出る。メールアドレスそのものは出ない）。authorName の無い（前の版の）Plus の行は、
+  //   自分の uid ならメールアドレス、ほかの人は uid のまま
   async function listComments(input, { options, send }) {
     const [comments, mine] = await Promise.all([send('listComments', input), identity()]);
     let doc;
@@ -302,7 +303,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
         ({ doc, close } = opened);
       }
       return comments.map(comment => ({ ...comment,
-        author: mine && comment.author === mine.uid ? mine.email : comment.authorName || comment.author,
+        author: comment.authorName || (mine && comment.author === mine.uid ? mine.email : comment.author),
         selection: doc && comment.range ? resolveRange(doc, comment.range) : null }));
     } finally { close(); }
   }

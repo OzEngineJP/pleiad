@@ -133,7 +133,7 @@ try {
       await thread.getByRole('textbox', { name: '返信', exact: true }).fill('了解です。');
       await thread.getByRole('button', { name: '返信', exact: true }).click();
       await thread.getByText('了解です。').waitFor();
-      await thread.getByText('user-1@example.com').first().waitFor();
+      await thread.getByText('Hanako Yamada').first().waitFor();
       await until(() => plus.state.comments.length === 2);
       assert.equal(plus.state.comments[1].threadId, plus.state.comments[0].id);
       await shot('plus-comment-thread');
@@ -155,7 +155,8 @@ try {
       const reopened = page.getByRole('dialog', { name: 'コメントのスレッド' });
       await reopened.getByText('公開日の確認をお願いします。').waitFor();
       await reopened.getByText('了解です。').waitFor();
-      assert.equal(await reopened.getByText('user-1@example.com').count(), 2);   // 自分の uid は自分のメールアドレスで出る
+      assert.equal(await reopened.getByText('Hanako Yamada').count(), 2);   // 自分のコメントも、Plus が付ける今の表示名（メールアドレスではない）で出る
+      assert.equal(await reopened.getByText('user-1@example.com').count(), 0);
       await page.keyboard.press('Escape');
       await reopened.waitFor({ state: 'hidden' });
       await panel.getByRole('button', { name: 'コメントを閉じる' }).click();
