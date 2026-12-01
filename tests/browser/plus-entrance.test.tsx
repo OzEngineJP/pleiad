@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
 import ja from '../../web/locales/ja/ui.json';
 import { mountPlusEntrance, PlusEntrance, type EntranceScreen } from '../../web/ui/frame/PlusEntrance';
@@ -48,7 +49,7 @@ test('the login button is disabled while starting, and a failed start shows the 
 });
 
 test('mountPlusEntrance overlays the body, hides the rest while open, and a new screen replaces the old one', () => {
-  const show = mountPlusEntrance({ translate });
+  const show = mountPlusEntrance({ translate, createRoot });
   const host = document.body.querySelector('.plus-entrance') as HTMLElement;
   expect(host.hidden).toBe(true);
   show({ kind: 'loading' });

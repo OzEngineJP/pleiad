@@ -61,7 +61,8 @@ import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
-import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
+import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
+import { mountPlusEntrance as mountEntrance } from './frame/PlusEntrance';
 import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
 import { frameId } from '../frame-routes.mjs';
 import { SolidRailIcon } from './frame/icons';
@@ -398,7 +399,8 @@ export { createUpdateSettings } from './data/update-settings.mjs';
 export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
 export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
 export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
-export { mountPlusEntrance } from './frame/PlusEntrance';
+/** 入口の画面（Plus のブラウザー版でログインしていない人に出す）を body の上に重ねる。根はここで作る（frame/PlusEntrance.tsx） */
+export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
 
 export function registerDesktopSettings(sources: DesktopSettingsSources) {
   for (const entry of desktopSettingsEntries(sources, t)) {

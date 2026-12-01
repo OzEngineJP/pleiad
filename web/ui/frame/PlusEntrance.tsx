@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 import { Button } from '../components/Button';
 import type { Translate } from './types';
 import './plus-entrance.css';
@@ -42,8 +41,12 @@ export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen;
 /**
  * 入口の画面を body の上に重ねる。返す関数に画面を渡すと出し、null を渡すと外す（外したあとの通常の画面は、呼んだ側が始める）。
  * 出している間は html に plus-entrance-open が付き、後ろの画面を隠す（plus-entrance.css）。
+ * React の根を作る関数（react-dom/client の createRoot）は呼ぶ側（ui/entry.tsx）が渡す。部品のファイルは、
+ * 通信の窓口と同じ名前（client）の import を持たない決まり（tests/unit/react-ui-lint.mjs）。
  */
-export function mountPlusEntrance({ translate }: { translate: Translate }) {
+export function mountPlusEntrance({ translate, createRoot }: {
+  translate: Translate; createRoot: (host: HTMLElement) => { render: (node: ReactNode) => void };
+}) {
   const host = document.body.appendChild(document.createElement('div'));
   host.className = 'plus-entrance';
   host.hidden = true;

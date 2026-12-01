@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { t } from '../../../i18n.mjs';
-import { Button, Input } from '../../components/Controls';
+import { Button, Input, Select as SelectControl } from '../../components/Controls';
 import { Dialog } from '../../components/Dialog';
 import type { Database } from '../database/model';
 import { pageName, type Page } from '../model';
@@ -22,13 +22,13 @@ type Invitation = { invite_id: string; mailto: string; link: string };
 function Select({ name, choices, value, onChange }: {
   name: string; choices: string[]; value?: string; onChange?: (value: string) => void;
 }) {
-  return <label>{label(name)}<select name={name} defaultValue={value} onChange={event => onChange?.(event.target.value)}>
+  return <label>{label(name)}<SelectControl name={name} defaultValue={value} onChange={event => onChange?.(event.target.value)}>
     {choices.map(key => <option value={key} key={key}>{label(key)}</option>)}
-  </select></label>;
+  </SelectControl></label>;
 }
 
 function Check({ name, value }: { name: string; value?: boolean }) {
-  return <label className="wp-sharing-check"><input type="checkbox" name={name} defaultChecked={value} />{label(name)}</label>;
+  return <label className="wp-sharing-check"><Input type="checkbox" name={name} defaultChecked={value} />{label(name)}</label>;
 }
 
 function Form({ action, submit, children }: {
@@ -162,9 +162,9 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
         </div>)}
         {settings.publicDelivery === false ? <p>{label('unavailable')}</p> : !settings.policy.webPublishing ? <p>{label('publishingOff')}</p>
           : (page.kind !== 'database' || views.length > 0) && <>
-            {page.kind === 'database' && <label>{label('view')}<select value={view} onChange={event => setView(event.target.value)}>
+            {page.kind === 'database' && <label>{label('view')}<SelectControl value={view} onChange={event => setView(event.target.value)}>
               {views.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select></label>}
+            </SelectControl></label>}
             <Form key={view + ':' + revision} action={selected ? 'reissue' : 'publish'} submit={data => void run(async () => {
               const expiry = data.get('expires');
               const expiresIn = expiry === 'keepExpiry' && selected?.expires_at
