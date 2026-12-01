@@ -29,19 +29,86 @@ const rawView = (data, offset) => ({
 });
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
-// 本物の Plus の collab のページ形式（services/collab/page-format.mjs）が本文に持てるブロック。
-// これ以外（image・file・mermaid・markdownTable・databaseView・childPage）を書くと 400（unsupported_block）になる
-const plusPageBlocks = new Set(['paragraph', 'heading', 'codeBlock', 'checklistItem', 'toggleTitle', 'blockquote', 'bulletList', 'orderedList',
-  'listItem', 'pageToggle', 'pageCallout', 'horizontalRule', 'hardBreak']);
+// 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus の docs/ops/workspace-page-sync.md の取り決め）が本文に持てるブロック。
+// 画像・ファイル・Mermaid・Markdown の表・リンクしたビュー（databaseView）・子ページを含む。それ以外は 400（unsupported_block）、
+// 持たない属性は unsupported_attr、形の誤りは invalid_attr、新しく書いた参照が読めない所を指すと invalid_reference
+// （本物はどれも 400 bad_request で、理由は線に出ない。この偽は理由を WorkspaceError の message に残す）
+const plusTextBlocks = new Set(['paragraph', 'heading', 'codeBlock', 'checklistItem', 'toggleTitle', 'mermaid']);
+const plusContainers = new Set(['blockquote', 'bulletList', 'orderedList', 'listItem', 'pageToggle', 'pageCallout']);
+const plusLeaves = new Set(['horizontalRule', 'hardBreak', 'image', 'file', 'markdownTable', 'databaseView', 'childPage']);
+const plusLeafAttributes = {
+  image: ['blockId', 'attachmentId', 'url', 'name', 'alt'], file: ['blockId', 'attachmentId', 'url', 'name', 'alt'],
+  markdownTable: ['blockId', 'header', 'rows', 'align'], databaseView: ['blockId', 'databaseId', 'viewId', 'display'], childPage: ['blockId', 'pageId'],
+};
+const plusId = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value);
+const plusText = value => typeof value === 'string' && !value.includes('\0');
+const invalidAttr = () => new WorkspaceError('INVALID', 'invalid_attr');
+function plusLeafShape(name, node) {
+  const attrs = Object.fromEntries(Object.entries(node.getAttributes()).filter(([, value]) => value !== null && value !== undefined));
+  if (Object.keys(attrs).some(key => !plusLeafAttributes[name].includes(key))) throw new WorkspaceError('INVALID', 'unsupported_attr');
+  if (name === 'image' || name === 'file') {
+    const { attachmentId, url, name: label, alt } = attrs;
+    if (attachmentId !== undefined && !plusId(attachmentId)) throw invalidAttr();
+    if (url !== undefined && (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\/\S+$/i.test(url))) throw invalidAttr();
+    if (attachmentId === undefined && url === undefined) throw invalidAttr();
+    if (label !== undefined && (!plusText(label) || label.length > 256)) throw invalidAttr();
+    if (alt !== undefined && (!plusText(alt) || alt.length > 1024)) throw invalidAttr();
+  } else if (name === 'markdownTable') {
+    const { header, rows, align } = attrs;
+    const row = cells => Array.isArray(cells) && cells.length === header?.length && cells.every(plusText);
+    if (!Array.isArray(header) || !header.length || !header.every(plusText) || !Array.isArray(rows) || !rows.every(row)
+      || !Array.isArray(align) || align.length !== header.length || !align.every(value => value === null || ['left', 'center', 'right'].includes(value))) throw invalidAttr();
+  } else if (name === 'databaseView') {
+    if (!plusId(attrs.databaseId) || !plusId(attrs.viewId) || (attrs.display !== undefined && !['inline', 'full', 'linked'].includes(attrs.display))) throw invalidAttr();
+  } else if (!plusId(attrs.pageId)) throw invalidAttr();
+  return attrs;
+}
+// 参照が指す所の確かめ（本物の Plus は同じワークスペースにあり、ごみ箱に無く、書く人が読めるものだけ。偽の store は消したページを持たない）
+function plusReferenceKeys(name, attrs) {
+  if (name === 'image' || name === 'file') return attrs.attachmentId ? [`attachment:${attrs.attachmentId}`] : [];
+  if (name === 'databaseView') return [`database:${attrs.databaseId}:${attrs.viewId}`];
+  if (name === 'childPage') return [`page:${attrs.pageId}`];
+  return [];
+}
+function plusReferenceReadable(store, key) {
+  const [kind, id, viewId] = key.split(':');
+  try {
+    if (kind === 'attachment') return Boolean(store.getAttachment({ id }));
+    if (kind === 'page') return Boolean(store.getPage({ id }));
+    return store.getDatabase({ id }).views.some(view => view.id === viewId);
+  } catch { return false; }
+}
 function requirePlusPageFormat(store, scope, update) {
   const doc = createPageDocument(fromBase64(store.exchange({ id: scope.pageId, generation: scope.generation }).update));
-  Y.applyUpdate(doc, fromBase64(update));
-  const visit = node => {
+  const known = new Set();
+  const collect = node => {
     if (!(node instanceof Y.XmlElement)) return;
-    if (!plusPageBlocks.has(node.nodeName)) throw new WorkspaceError('INVALID', 'unsupported_block');
-    node.toArray().forEach(visit);
+    if (plusLeafAttributes[node.nodeName]) for (const key of plusReferenceKeys(node.nodeName, node.getAttributes())) known.add(key);
+    node.toArray().forEach(collect);
   };
-  doc.getXmlFragment('default').toArray().forEach(visit);
+  doc.getXmlFragment('default').toArray().forEach(collect);
+  Y.applyUpdate(doc, fromBase64(update));
+  const unsupported = () => new WorkspaceError('INVALID', 'unsupported_block');
+  const visit = (node, parent) => {
+    if (node instanceof Y.XmlText) {
+      if (!plusTextBlocks.has(parent)) throw unsupported();
+      // Mermaid の元の文章は印を持てない
+      if (parent === 'mermaid' && node.toDelta().some(part => Object.keys(part.attributes ?? {}).length)) throw new WorkspaceError('INVALID', 'unsupported_mark');
+      return;
+    }
+    if (!(node instanceof Y.XmlElement)) throw unsupported();
+    const name = node.nodeName;
+    if (!plusTextBlocks.has(name) && !plusContainers.has(name) && !plusLeaves.has(name)) throw unsupported();
+    if (plusLeaves.has(name) && name !== 'horizontalRule' && name !== 'hardBreak' && node.length) throw unsupported();
+    if (plusLeafAttributes[name]) {
+      const attrs = plusLeafShape(name, node);
+      for (const key of plusReferenceKeys(name, attrs)) {
+        if (!known.has(key) && !plusReferenceReadable(store, key)) throw new WorkspaceError('INVALID', 'invalid_reference');
+      }
+    }
+    node.toArray().forEach(child => visit(child, name));
+  };
+  doc.getXmlFragment('default').toArray().forEach(child => visit(child, undefined));
 }
 
 /**
@@ -199,7 +266,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
           blockId = body.range.start.blockId;
         } finally { doc.destroy(); }
       }
-      const comment = { id: crypto.randomUUID(), pageId: body.pageId, threadId: parentId, parentId, blockId, author: state.commentAuthor,
+      const comment = { id: crypto.randomUUID(), pageId: body.pageId, threadId: parentId, parentId, blockId, author: state.commentAuthor, authorName: 'メンバー',
         body: body.body, range: body.range ?? null, createdAt: new Date().toISOString(), resolvedAt: null };
       state.comments.push(comment);
       if (body.requestId) state.commentRequests.set(body.requestId, comment);
@@ -255,6 +322,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     catch (error) {
       if (error instanceof WorkspaceError) {
         const code = error.code === 'CAPACITY' ? 'QUOTA_EXCEEDED' : error.code;
+        // ページ同期（exchange）の形・参照の断りは、本物の Plus と同じく code が bad_request で、理由は message にだけ入る
+        if (operation?.startsWith('sync.') && code === 'INVALID') return send(res, 400, { error: { code: 'bad_request', message: error.message } });
         const fileSize = error.message === 'file-size';
         return reject(res, statusOf[code] ?? 400, code, code === 'QUOTA_EXCEEDED'
           ? { quota: fileSize ? { kind: 'file-size', limit: state.attachmentLimit } : { kind: 'pages', limit: 1000 } } : {});
@@ -292,7 +361,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       if (tenant !== found.tenantId || workspace !== found.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
       if (found.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (body.version !== 1 || typeof body.requestId !== 'string' || typeof body.name !== 'string' || !body.name.trim()
-        || body.name.length > 180 || /[\\/\p{Cc}\p{Cs}]/u.test(body.name) || typeof body.content !== 'string' || !body.content) {
+        || /[\\/\p{Cc}\p{Cs}]/u.test(body.name) || typeof body.content !== 'string' || !body.content) {
         throw new WorkspaceError('INVALID', 'attachment');
       }
       const bytes = Buffer.from(body.content, 'base64');
@@ -300,7 +369,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png'
         : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) ? 'image/jpeg'
           : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' ? 'image/webp' : 'application/octet-stream';
-      const saved = store.addAttachment({ requestId: body.requestId, pageId, name: body.name.trim(), mediaType: type, bytes: body.content });
+      const saved = store.addAttachment({ requestId: body.requestId, pageId, name: body.name.trim().slice(0, 180), mediaType: type, bytes: body.content });
       return { attachment_id: saved.id, name: saved.name };
     }, 'sharing.addAttachment', 201, () => workspaces.get(tenant) ?? primary);
   });

@@ -111,3 +111,28 @@ test('the screen and the relay agree on which block types are known (a type know
   expect(isKnownBlock('fancyChart')).toBe(false);
   expect(isKnownBlock('')).toBe(false);
 });
+
+// Plus refuses an edit that adds a link (page / file / database view) it cannot find or the writer cannot read, with `invalid_reference`;
+// the screen says the link target is missing, and keeps the plain "could not save" for every other refusal
+test('a refusal for a link that cannot be read is told apart from other refusals on the screen', async () => {
+  const refusal = (message: string) => Object.assign(new Error(message), { code: 'INVALID' });
+  const failures: Error[] = [refusal('invalid_reference'), refusal('invalid_attr')];
+  const results: (string | undefined)[] = [];
+  for (const failure of failures) {
+    const doc = { ...page, blocks: [paragraph('a', 'first')] } as unknown as PageDocument;
+    const request = vi.fn(async (operation: string) => {
+      if (operation === 'capabilities') return {};
+      if (operation === 'getPage') return doc;
+      if (operation === 'listComments') return [];
+      if (operation === 'editBlocks') throw failure;
+      throw new Error('unexpected ' + operation);
+    });
+    const store = createPagesStore({ readOnly: false, request } as unknown as WorkspaceClient);
+    await store.openPage('p1');
+    // a refused write stays queued (it is retried), so its promise does not settle; the screen reads the error the store keeps
+    void store.writeText('p1', { blockId: 'a', path: [], segment: 0, leaf: 0 } as never, 'first!');
+    await waitFor(() => expect(store.getState().errors.p1).toBeTruthy());
+    results.push(store.getState().errors.p1);
+  }
+  expect(results).toEqual(['workspacePages.pages.referenceUnavailable', 'workspacePages.pages.saveFailed']);
+});

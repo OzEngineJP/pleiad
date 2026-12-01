@@ -88,6 +88,8 @@ export function createPagesStore(client: WorkspaceClient) {
     const code = (error as { code?: string })?.code;
     if (code === 'CONFLICT') return t('workspacePages.pages.conflict');
     if (code === 'QUOTA_EXCEEDED' || code === 'CAPACITY') return t('workspacePages.pages.quotaExceeded');
+    // Plus が、本文に足したリンク先（ページ・ファイル・データベース）を見つけられない・読めないと断った
+    if (code === 'INVALID' && (error as { message?: string })?.message === 'invalid_reference') return t('workspacePages.pages.referenceUnavailable');
     if (['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'GENERATION', 'SCOPE'].includes(code ?? '')) {
       return t('workspacePages.pages.unavailable');
     }

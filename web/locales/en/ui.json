@@ -5674,6 +5674,7 @@
       "quotaExceeded": "Limit exceeded. Changes are pending.",
       "unavailable": "Could not open this page. Check your access.",
       "saveFailed": "Could not save changes",
+      "referenceUnavailable": "Could not save: a page, file or database it links to is missing or cannot be read",
       "collapseChildren": "Close child pages of {{page}}",
       "expandChildren": "Open child pages of {{page}}",
       "addChild": "Add a child page to {{page}}",

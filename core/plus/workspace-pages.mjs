@@ -11,8 +11,8 @@ import { WorkspaceError, requireValue } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
-import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, pagesCapabilities, passthrough, codeForStatus,
-  unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isInvalidReference, pagesCapabilities,
+  passthrough, codeForStatus, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -22,6 +22,7 @@ export function relayErrorOf(error) {
   if (error instanceof PlusError) {
     if (error.code === 'network') return new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus cannot be reached');
     if (error.code === 'unauthenticated') return new WorkspaceRelayError('UNAUTHORIZED', 'Sign in to Pleiad Plus');
+    if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
     const named = error.body?.code;
     if (typeof named === 'string' && passthrough.has(named)) {
       return new WorkspaceRelayError(named, named, { quota: named === 'QUOTA_EXCEEDED' ? error.body.quota : undefined });

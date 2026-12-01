@@ -6,7 +6,7 @@ import type { WorkspaceClient } from '../workspace-client';
 import { fromBase64, toBase64 } from '../../../../core/workspace-data/validation.mjs';
 
 export async function uploadAttachment(client: WorkspaceClient, pageId: string, file: File, id: string) {
-  return client.request<{ id: string }>('addAttachment', {
+  return client.request<{ id: string; name?: string }>('addAttachment', {
     id, requestId: id, pageId, name: file.name, mediaType: file.type || 'application/octet-stream',
     bytes: toBase64(new Uint8Array(await file.arrayBuffer())),
   });

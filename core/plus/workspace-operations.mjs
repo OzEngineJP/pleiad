@@ -28,6 +28,15 @@ export class WorkspaceRelayError extends WorkspaceError {
   }
 }
 
+/**
+ * Plus は、本文に新しく足した参照（添付・ページ・データベースのビュー）が、同じワークスペースに無い・ごみ箱にある・書き手が読めないとき、
+ * 400 の invalid_reference で断る。ページ同期の口では理由が message にだけ入る（code は bad_request のまま）ので、どちらも見る。
+ * 画面は、ほかの INVALID（形の誤り）と分けて、「リンク先が見つからない・読めない」と伝える
+ */
+export const INVALID_REFERENCE = 'invalid_reference';
+export const isInvalidReference = error => error?.status === 400
+  && (error.code === INVALID_REFERENCE || /\binvalid_reference\b/.test(String(error.message ?? '')));
+
 /** HTTP の状態から、画面が読む誤りの名前を決める（Plus が名前を返さなかったとき） */
 export function codeForStatus(status) {
   return status >= 500 ? 'UNAVAILABLE' : statusCode.get(status) ?? 'INVALID';
@@ -39,6 +48,7 @@ export function codeForStatus(status) {
  */
 export function failureOf(error) {
   if (error instanceof WorkspaceError || error?.name === 'AbortError') return error;
+  if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
   const code = error?.code;
   if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
   if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
@@ -77,9 +87,10 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
  * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース）。
  *   capabilitiesFor が足すのはこの 1 つだけで、pagesCapabilities には無い（出さない = 全部出す）
- * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format）が本文に持てるものだけ。
- *   画像・ファイル・Mermaid・表（Markdown）・リンクしたビューは、本文に書くと 400（unsupported_block）になる。
- *   子ページとデータベース（ページとして作る）は本文のブロックを書かないので残す
+ * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format。Plus の docs/ops/workspace-page-sync.md の取り決め）が
+ *   本文に持てるもの。画像・ファイル（addAttachment で上げた添付の id）・Mermaid・表（Markdown）・子ページ・リンクしたビュー（'linked'。
+ *   本文の databaseView ブロック、display が linked）を含む。それより古い Plus は新しい種類を 400（unsupported_block）で断るので、
+ *   この表は Plus がその取り決めを配ってから出す。データベース（'databaseView'）はページとして作るので、本文のブロックを書かない
  */
 export const pagesCapabilities = Object.freeze({
   propertyKinds: [...creatableKinds],
@@ -88,7 +99,8 @@ export const pagesCapabilities = Object.freeze({
   groupBy: false,
   filterContains: ['text', 'multi_select'],
   transfer: false,
-  blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
+  blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'image', 'file', 'codeBlock',
+    'mermaid', 'markdownTable', 'databaseView', 'linked'],
 });
 
 /** 選んでいるワークスペース（tenant）の capabilities。ゲストは、ページ・データベースを作る・消す・動かす入口を出さない */
@@ -267,7 +279,8 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
 
   // Plus のコメントの行は、投稿者が uid・範囲が文書の相対位置。画面が読む形（ローカルのストアと同じ）にそろえる:
   // - selection: 範囲を今の本文の {blockId, leaf, offset} に直したもの（消えた文字は null）
-  // - author: 自分の uid は、画面が自分の名前に使うメールアドレスにする（ほかの人は uid のまま。Plus に人の一覧の口が無い）
+  // - author: 自分の uid は、画面が自分の名前に使うメールアドレスにする。ほかの人は Plus が付けた authorName（メールの @ より前、
+  //   無ければ「メンバー」。メールアドレスそのものは出ない）。authorName の無い（前の版の）Plus の行は uid のまま
   async function listComments(input, { options, send }) {
     const [comments, mine] = await Promise.all([send('listComments', input), identity()]);
     let doc;
@@ -278,7 +291,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
         ({ doc, close } = opened);
       }
       return comments.map(comment => ({ ...comment,
-        author: mine && comment.author === mine.uid ? mine.email : comment.author,
+        author: mine && comment.author === mine.uid ? mine.email : comment.authorName || comment.author,
         selection: doc && comment.range ? resolveRange(doc, comment.range) : null }));
     } finally { close(); }
   }

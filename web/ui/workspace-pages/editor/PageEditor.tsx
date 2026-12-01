@@ -527,9 +527,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           if (!file || !place) return;
           const attachmentId = newId();
           setSendingAttachment(true);
-          // A host that decides the attachment's id (Plus) answers with it; the block must point at that one
+          // A host that decides the attachment's id (Plus) answers with it; the block must point at that one.
+          // The name is the one the host kept (Plus shortens a long name; the page format refuses a block name over its limit)
           void uploadAttachment(store.client, id, file, attachmentId).then(saved => {
-            addBlock({ type: place.choice, attrs: { attachmentId: saved?.id ?? attachmentId, name: file.name, alt: file.name } }, place.before, place.replace);
+            const name = saved?.name ?? file.name;
+            addBlock({ type: place.choice, attrs: { attachmentId: saved?.id ?? attachmentId, name, alt: name } }, place.before, place.replace);
           }).catch(() => {
             store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.fileSaveFailed') } }));
           }).finally(() => setSendingAttachment(false));
