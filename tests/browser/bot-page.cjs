@@ -31,7 +31,9 @@ async page => {
     };
     ws.onerror = () => reject(new Error('ws'));
   }), { op, args });
-  const open = detail => page.evaluate(d => document.dispatchEvent(new CustomEvent('channels:show', { detail: d })), detail);
+  // 画面は URL の hash（#pleiad/channels/<bot|channel|routine>/<id>[/<threadId>]）で開く。旧 channels:show の DOM イベントは受けなくなった（web/channels/index.mjs の legacyEvents: false）
+  const hashOf = ({ kind, id, threadId }) => '#pleiad/channels/' + [kind, id, ...(threadId ? [threadId] : [])].map(encodeURIComponent).join('/');
+  const open = detail => page.evaluate(h => { location.hash = h; }, hashOf(detail));
   const candidateChip = '#botView .rt-cand-row .rt-picker-chip';
   const candidatePop = '#botView .rt-picker:not([hidden])';
   const botPage = async id => { await open({ kind: 'bot', id }); await page.waitForSelector('#botView:not([hidden])'); await page.waitForSelector('#channelsView .top.bot-top #botName'); await page.waitForSelector(candidateChip); };
@@ -55,7 +57,15 @@ async page => {
 
   // ---- 作る 3 段: 名前が空なら次へ進めない。名前 → 色 → 人格で作ると、その bot の DM に替わる
   await page.setViewportSize({ width: 1280, height: 800 });
-  await open({ kind: 'channel', id: 'none' });   // 先に別の面（チャンネル）を開いていても、bot のページに替わる
+  // 先に別の面（本物のチャンネル）を開いていても、bot のページに替わる。無いチャンネルを開くと、読めなかった後の戻り（chats）が
+  // 続けて開いた bot のページの URL を上書きするので、チャンネルを作り、その URL を読み込み直して開き、見出しに出るまで待ってから bot のページを開く
+  // （ページを開いた後に作ったチャンネルは、同じページの中の URL の移動では開けない。tests/browser/channels-navigation.mjs も URL を読み込み直して開く）
+  await call('settings.set', { key: 'botEnabled', value: true });   // bot の機能は、使うと決めるまでオフ（Channels の入口の確認）。使う前提で始める
+  const otherChannel = await call('channels.create', { name: 'Other' });
+  await open({ kind: 'channel', id: otherChannel.id });
+  await page.reload();
+  if (await later.isVisible().catch(() => false)) await later.click();
+  await page.waitForFunction(() => document.getElementById('botView')?.hidden && document.getElementById('channelsPageTitle')?.textContent.includes('Other'));
   await openNew();
   check(await page.locator('#botView.is-new').count() === 1 && await page.locator('#botView .bp-ob').isVisible(), '作る画面は 3 段の形');
   check(await page.locator('#botView .bp-grid').isHidden() && await page.locator('#botView .bp-head').isHidden(), '作る画面にモデル・フォルダー・畳んだ行・記憶は無い');
@@ -99,7 +109,8 @@ async page => {
   await waitBot('Owl', b => b.sendToOthers === true, '入れ直すと戻る');
   await page.waitForFunction(() => document.querySelector('#botSendSwitch')?.getAttribute('aria-checked') === 'true');
   const folders = page.locator('#botView .mem-folder-toggle');
-  check(await folders.count() === 7 && await folders.first().getAttribute('aria-expanded') === 'true', '記憶は 7 フォルダーで、やりかけが初めから開いている');
+  // フォルダーは web/channels/memory-list.mjs の FOLDERS（やりかけ・決めたこと・好み・共有・メモ・できた・期限切れ・やめた）の 8 つ（期限切れは 88ac60846 で足された）
+  check(await folders.count() === 8 && await folders.first().getAttribute('aria-expanded') === 'true', '記憶は 8 フォルダーで、やりかけが初めから開いている');
   await folders.nth(1).press('Space');
   check(await folders.nth(1).getAttribute('aria-expanded') === 'true', 'Space で決めたことを開く');
   await shot('02-created');
@@ -186,9 +197,10 @@ async page => {
   check((await own.locator('.mem-origin').innerText()).includes('ベンチマーク'), '記憶の行に元のスレッド名が出る');
   await own.locator('.mem-record').click();
   await shot('04-memory');
-  await page.evaluate(() => { window.__shown = null; document.addEventListener('channels:show', e => { window.__shown = e.detail; }); });
   await own.locator('.src-link').click();
-  check(await page.evaluate(() => window.__shown?.id) === dm, '出どころを押すとその投稿へ移動する');
+  // 移動先は DM のチャンネルの、その投稿のスレッド（#pleiad/channels/channel/<dm>/<投稿の id>）。以前の確認（detail.id が DM）と同じく、まず DM のチャンネルへ着くことを見て、続けて投稿の id も見る
+  const sourceHash = hashOf({ kind: 'channel', id: dm, threadId: post.id });
+  check(await page.waitForFunction(h => location.hash === h, sourceHash).then(() => true, () => false), '出どころを押すとその投稿へ移動する');
   await botPage(botId);
   await openNote();
   await own.locator('.mem-record').click();

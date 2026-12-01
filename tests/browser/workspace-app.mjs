@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
+import { createPageDocument, makeRange } from '../../core/workspace-data/document.mjs';
+import { fromBase64 } from '../../core/workspace-data/validation.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -44,9 +46,14 @@ function seed(store) {
       diagram,
     ];
     store.editBlocks({ id: page.id, ifRevision: page.revision, edits: blocks.map(block => ({ type: 'insert', block })) });
+    // ページのコメントは Plus のもの（投稿者は uid、範囲は文書の相対位置）。ローカルのストアには置けないので、偽の Plus のコメントの行として返す
     const blockId = intro.attrs.blockId;
-    store.addComment({ pageId: page.id, author: '田中 翔', body: '公開日の表記を案内ページと揃えました。',
-      range: { start: { blockId, leaf: 0, offset: 0 }, end: { blockId, leaf: 0, offset: 8 } } });
+    const current = store.getPage({ id: page.id });
+    const doc = createPageDocument(fromBase64(store.exchange({ id: page.id, generation: current.generation }).update));
+    let range;
+    try { range = makeRange(doc, { start: { blockId, leaf: 0, offset: 0 }, end: { blockId, leaf: 0, offset: 8 } }); } finally { doc.destroy(); }
+    const comment = { id: id(), pageId: page.id, threadId: null, parentId: null, blockId, author: 'user-2', authorName: '田中 翔',
+      body: '公開日の表記を案内ページと揃えました。', range, createdAt: new Date().toISOString(), resolvedAt: null };
     const amount = id();
     const estimates = store.createDatabase({ title: '見積もり', properties: [{ id: amount, name: '金額', kind: 'number' }] }).database;
     const references = [['設計', 240000], ['実装', 420000], ['運用', 80000]].map(([title, value]) =>
@@ -88,7 +95,7 @@ function seed(store) {
         { type: 'insert', block: text(body) },
       ] });
     }
-    return { doc: page.id, review: review.id, database: database.id, databaseBlock, views };
+    return { doc: page.id, review: review.id, database: database.id, databaseBlock, views, comment };
   }
 }
 
@@ -115,6 +122,7 @@ try {
   server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
   const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, 'plus') });
   const fixture = plus.withStore(seed);
+  plus.state.comments.push(fixture.comment);
   const client = await open(server);
   let bot;
   try {
@@ -154,7 +162,7 @@ try {
       if (width === 360 && await page.locator('html').evaluate(el => el.classList.contains('side-open'))) {
         await page.keyboard.press('Escape');
       }
-      await page.evaluate(id => document.dispatchEvent(new CustomEvent('channels:show', { detail: { kind: 'bot', id } })), bot.id);
+      await page.evaluate(hash => { location.hash = hash; }, `#pleiad/channels/bot/${encodeURIComponent(bot.id)}`);
       await page.locator('#botView:not([hidden]) #botPersona').waitFor();
       await shot('bot', 'layout-bot');
       await page.evaluate(hash => { location.hash = hash; }, appRoute);
