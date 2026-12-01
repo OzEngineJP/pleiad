@@ -154,24 +154,13 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     const left = path.resolve(a), right = path.resolve(b);
     return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
   };
-  /** 保持役の子を木ごと止めて、記録を捨てる（止まったのを待ってから release する） */
-  function stopHeldChild({ client, id }, { timeoutMs = 3000 } = {}) {
-    return new Promise(resolve => {
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        client.off('exit', onExit);
-        try { client.release(id); } catch { /* 生きている・記録が無い */ }
-        resolve();
-      };
-      const onExit = frame => { if (frame?.id === id) finish(); };
-      const timer = setTimeout(finish, timeoutMs);
-      timer.unref?.();
-      client.on('exit', onExit);
-      try { client.kill(id, { tree: true }); } catch { finish(); }
-    });
+  /**
+   * 保持役の子を木ごと止めて、記録を捨てる（止まったのを待ってから release する）。
+   * 起動で拾った子にはこの接続の sub が無く、付けずに kill しても保持役は捨てる。HolderClient.stopChild が先に attach する
+   */
+  async function stopHeldChild({ client, id, child }, { timeoutMs = 3000 } = {}) {
+    const from = Number.isInteger(child?.seq) ? child.seq + 1 : undefined;
+    try { return await client.stopChild(id, { waitMs: timeoutMs, from }); } catch { return false; }
   }
   function forgetHeld(key) {
     clearTimeout(heldTimers.get(key));
@@ -206,12 +195,12 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
     for (const child of children) {
       const key = child.label?.key;
       const init = initOfLabel(child.label);
-      if (!key || !init || child.alive === false || held.has(key)) { void stopHeldChild({ client, id: child.id }); continue; }
+      if (!key || !init || child.alive === false || held.has(key)) { void stopHeldChild({ client, id: child.id, child }); continue; }
       held.set(key, { id: child.id, client, child, init, label: child.label });
       const timer = setTimeout(() => {
         if (!forgetHeld(key)) return;
         log(`  external MCP: ${child.label?.name || key} was not used after the restart; stopping it`);
-        void stopHeldChild({ client, id: child.id });
+        void stopHeldChild({ client, id: child.id, child });
       }, WARM_IDLE_MS);
       timer.unref?.();
       heldTimers.set(key, timer);
@@ -527,13 +516,15 @@ export function createContextBridge({ plyMcp, oauth, warmIdleMs, ledger = null, 
   };
   /**
    * 口を閉じる。keepHeld: true はサーバーの終わり（更新・落ちたとき）で、保持役の子を止めずに手を離す
-   * （止めるのはアプリの終了と、会話の後片付け＝ warm の idle・worktree を消す前だけ。ADR 0270）
+   * （止めるのはアプリの終了と、会話の後片付け＝ warm の idle・worktree を消す前だけ。ADR 0270）。
+   * アプリの終了（keepHeld: false）では、起動で拾ってまだ使っていない子も止める（忘れるだけだと保持役に残る）
    */
   function dispose({ keepHeld = false } = {}) {
     disposed = true;
+    const unused = [...held.values()];
     for (const key of [...held.keys()]) forgetHeld(key);
     const closed = [...new Set([...bindings.values(), ...opening])].map(b => { b.discard = true; return b.close(); });
-    return Promise.allSettled([connections.dispose({ keepHeld }), ...closed]);
+    return Promise.allSettled([connections.dispose({ keepHeld }), ...closed, ...(keepHeld ? [] : unused.map(entry => stopHeldChild(entry)))]);
   }
   return { open, handle, reserve, closeUnder, dispose, adoptHeld };
 }
