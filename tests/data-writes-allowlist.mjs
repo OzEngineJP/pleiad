@@ -344,7 +344,7 @@ export const DATA_WRITES = [
     { name: '(置き場の外) Electron の userData の logs/desktop.log と、1 世代前の desktop.log.old', limit: 'MAX_BYTES=1MB を超えたら .old へ回し、rename 失敗時は先頭から書き直して約 2MB までに収める', reason: 'renderer の終了・読み込み失敗・無応答・子プロセスの終了の記録。1 行ずつ同期追記し、回すときは名前を替える（失敗時のみ先頭書き換え）', appendOnly: true },
   ] },
   { file: 'desktop/remote-windows.cjs', sites: 1, targets: [
-    { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use } }）', reason: '端末のリモート設定（公式の中継を使うか）。変更時に丸ごと書く' },
+    { name: '(置き場の外) Electron の userData の remote-hosts[-dev]/settings.json', limit: '固定の小ささ（{ plus: { use }, cloudHostId? }）', reason: '端末のリモート設定（公式の中継を使うか、開いたクラウドのホストの id）。変更時に丸ごと書く' },
   ] },
   { file: 'core/bots/store.mjs', sites: 1, targets: [
     { name: 'bots.json', limit: 'bot の定義。人が 1 件ずつ作る（1 件の大きさは NAME_MAX=32 字・PERSONA_MAX_CHARS=6000 字・FOLDERS_MAX=20・SEND_TARGETS_MAX=100。件数の上限はコードに無いが、通常は数個から数十）', reason: '設定の台帳。増え方は利用量ではなく利用者の操作に比例する' },

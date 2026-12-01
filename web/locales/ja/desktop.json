@@ -119,6 +119,9 @@
       "jumpTask": "ほかの PC へ",
       "jumpTaskDescription": "ペアリングした PC の Pleiad を、この PC のウィンドウで開きます",
       "unknown": "このホストはペアリングされていません"
+    },
+    "cloud": {
+      "short": "クラウド"
     }
   },
   "chromePill": { "resume": "あなたが操作中 · AI に戻す" },

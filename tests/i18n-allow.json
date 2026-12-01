@@ -54,6 +54,8 @@
     "ui:sessionContext.hooks.ms",
     "ui:settings.remote.platform.android",
     "ui:settings.remote.groups.plus",
+    "ui:settings.remote.cloud.group",
+    "ui:settings.remote.cloud.agentName",
     "ui:settings.nav.plus",
     "ui:settings.remote.wizard.pc",
     "channels:routines.kind.cron",

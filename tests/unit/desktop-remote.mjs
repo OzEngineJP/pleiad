@@ -353,11 +353,11 @@ ${emitSource}`, context);
   {
     const hostId1 = HOST_ID;
     const hostId2 = 'bcdefghijklmnopqrstuvwxyza';
-    const setupHarness = ({ platform = 'win32', plusUse = true, workerRequest = null } = {}) => {
+    const setupHarness = ({ platform = 'win32', plusUse = true, workerRequest = null, cloudHostId = null } = {}) => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ply-desktop-remote-overlay-'));
       const remoteDir = path.join(dir, 'remote-hosts-dev');
       fs.mkdirSync(remoteDir, { recursive: true });
-      fs.writeFileSync(path.join(remoteDir, 'settings.json'), JSON.stringify({ plus: { use: plusUse } }));
+      fs.writeFileSync(path.join(remoteDir, 'settings.json'), JSON.stringify({ plus: { use: plusUse }, ...(cloudHostId ? { cloudHostId } : {}) }));
 
       const timeline = [];
       const createdWindows = [];
@@ -494,6 +494,21 @@ ${emitSource}`, context);
         t.ok('ペアリング前の PC は Plus 台帳から見つかる',
           hosts.length === 3 && unpaired.hostId === unpairedId && unpaired.state === 'unpaired'
           && unpaired.plusOnline === true && hostLine(unpaired).needsApproval, JSON.stringify(hosts));
+      } finally { h.cleanup(); }
+    }
+
+    {
+      const h = setupHarness({ cloudHostId: hostId1, workerRequest: async kind => kind === 'plus-hosts' ? { ok: true, hosts: [
+        { hostId: hostId1, online: true },
+      ] } : kind === 'plus-cloud' ? { ok: true, cloud: { visible: false, pending: true } } : null });
+      try {
+        const { hosts } = await h.invokeIpc('ply:hosts-list', h.localWin);
+        t.ok('クラウドのホストは Plus の PC の一覧に出さない', hosts.every(row => row.hostId !== hostId1) && hosts.some(row => row.hostId === hostId2), JSON.stringify(hosts));
+        const denied = await h.invokeIpc('ply:hosts-open-cloud', h.localWin);
+        t.ok('名簿の外のアカウントで開くと cloud_hosts_pending で失敗する', denied?.ok === false && denied?.code === 'cloud_hosts_pending', JSON.stringify(denied));
+        await h.invokeIpc('ply:hosts-set-plus-use', h.localWin, false);
+        const saved = JSON.parse(fs.readFileSync(path.join(h.dir, 'remote-hosts-dev', 'settings.json'), 'utf8'));
+        t.ok('公式の中継のスイッチを変えてもクラウドのホストの id は残る', saved.cloudHostId === hostId1 && saved.plus.use === false, JSON.stringify(saved));
       } finally { h.cleanup(); }
     }
 

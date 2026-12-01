@@ -145,6 +145,7 @@ import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.m
 import { createIdTokenVerifier } from './plus/verify.mjs';
 import { createTicketIssuer, createTicketVerifier } from './plus/tickets.mjs';
 import { createPlusHost } from './plus/hosts.mjs';
+import { cloudFromApi, personalTenantId } from './plus/cloud-desktop.mjs';
 import { createPlusSync } from './plus/sync/index.mjs';
 import { createSyncSettings } from './plus/sync/settings.mjs';
 import { createPlusLink } from './remote/plus-link.mjs';
@@ -868,6 +869,63 @@ async function setPlusEntrance(on) {
 let plusHostsCache = null;
 let plusHostsCacheAt = 0;
 const PLUS_HOSTS_CACHE_TTL_MS = 30_000;
+// デスクトップの「ほかの PC」が開くクラウドのホスト。見るだけ（inspect）は 30 秒覚え、起こす（wake）は毎回取り直す。
+// 中継の URL とホストの鍵は worker の返事に残り、画面へは remote-windows が cloudForScreen で落としてから渡す。
+let cloudCache = null;
+let cloudCacheAt = 0;
+let cloudTenantId = null;
+// 名簿の外（403 cloud_hosts_pending）は、セッションが変わるまで隠したまま。見るためだけに起こさない
+let cloudHidePending = false;
+
+function clearCloudCache() {
+  cloudCache = null;
+  cloudCacheAt = 0;
+  cloudTenantId = null;
+  cloudHidePending = false;
+}
+
+/** 個人のワークスペース。取れなければ null（隠す。名簿の外とは別） */
+async function cloudPersonalTenant() {
+  if (cloudTenantId) return cloudTenantId;
+  const res = await plusSession.client.request('GET', '/v1/tenants');
+  const id = personalTenantId(res);
+  if (id) cloudTenantId = id;
+  return id;
+}
+
+/**
+ * デスクトップがクラウドのホストを見る・起こす。画面には出さない欄（中継）も含む。
+ * wake は POST …/wake（202 の起動中も成功）。名簿の外は pending を覚えて、次の inspect でも隠す。
+ */
+async function getCloudDesktop({ fresh = false, wake = false } = {}) {
+  const snap = plusSession.snapshot();
+  const accountStatus = snap.account?.status ?? null;
+  const base = { signedIn: Boolean(snap.signedIn), accountStatus };
+  if (!base.signedIn || accountStatus !== 'plus') return cloudFromApi(base);
+  if (cloudHidePending) return cloudFromApi({ ...base, status: 403, code: 'cloud_hosts_pending' });
+  const now = Date.now();
+  if (!wake && !fresh && cloudCache && now - cloudCacheAt < PLUS_HOSTS_CACHE_TTL_MS) return cloudCache;
+  let tenantId = null;
+  try { tenantId = await cloudPersonalTenant(); }
+  catch (e) {
+    return cloudFromApi({ ...base, status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null });
+  }
+  if (!tenantId) return cloudFromApi(base);
+  const path = `/v1/tenants/${tenantId}/cloud-host${wake ? '/wake' : ''}`;
+  try {
+    const body = await plusSession.client.request(wake ? 'POST' : 'GET', path, wake ? { body: {} } : {});
+    const cloud = cloudFromApi({ ...base, status: 200, body });
+    if (cloud.pending) cloudHidePending = true;
+    cloudCache = cloud;
+    cloudCacheAt = now;
+    return cloud;
+  } catch (e) {
+    const cloud = cloudFromApi({ ...base, status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null });
+    if (cloud.pending) cloudHidePending = true;
+    if (!wake) { cloudCache = cloud; cloudCacheAt = now; }
+    return cloud;
+  }
+}
 
 async function getPlusHosts({ fresh = false } = {}) {
   const now = Date.now();
@@ -910,6 +968,7 @@ async function getPlusHosts({ fresh = false } = {}) {
 const reviewPlusLogin = startReviewPlusLogin({ session: plusSession, log: line => console.log(`  ${line}`) });
 plusSession.onChange(({ type, status }) => {
   plusHostsCache = null;
+  clearCloudCache();
   emitGlobal({ type: 'plusStatus', status, change: type, sessionId: null });
   // キー無しの機能（docs/plus.md）: ログインしたら、自動選択と通話のどちらも「使わない」のときだけ仮想のキー plus を両方に選ぶ（{ autoPlus }）
   if (type === 'signedIn') apiKeys.plusSignedIn().catch(() => {});
@@ -13254,6 +13313,16 @@ mainPort.on("message", async ({ data }) => {
       mainPort.postMessage({ type: 'plus-hosts', id: data.id, ok: !res.error, ...res });
     } catch (e) {
       mainPort.postMessage({ type: 'plus-hosts', id: data.id, ok: false, error: String(e?.message ?? e), hosts: [] });
+    }
+  }
+  // デスクトップのクラウドのホスト（設定 › リモート › ほかの PC）。券の口（plus-ticket）は広げない
+  if (data?.type === 'plus-cloud') {
+    try {
+      const cloud = await getCloudDesktop({ fresh: data.fresh === true, wake: data.op === 'wake' });
+      mainPort.postMessage({ type: 'plus-cloud', id: data.id, ok: true, cloud });
+    } catch (e) {
+      const cloud = cloudFromApi({ signedIn: true, accountStatus: 'plus', status: e?.status ?? null, code: e?.code ?? 'unavailable', body: e?.body ?? null });
+      mainPort.postMessage({ type: 'plus-cloud', id: data.id, ok: false, cloud });
     }
   }
   if (data?.type === 'wake') await schedule.check();

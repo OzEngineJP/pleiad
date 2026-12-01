@@ -500,6 +500,14 @@
         "reapprove": "Devices that need approval again",
         "revoked": "Revoked devices"
       },
+      "cloud": {
+        "group": "Pleiad Agent",
+        "name": "Cloud (Pleiad Agent)",
+        "stopped": "Stopped",
+        "starting": "Starting…",
+        "agent": "Agent",
+        "agentName": "Pleiad Agent"
+      },
       "state": {
         "connected": "Connected · {{where}}",
         "connectedPlain": "Connected",

@@ -194,6 +194,65 @@ export default async function (t) {
     }
   }
 
+  // ---- クラウドのホスト（Pleiad Agent）。見える人だけ一番上。行は詳しい画面へ。開くは openCloud
+  {
+    const savedWindow = globalThis.window, savedBody = document.body;
+    const calls = [];
+    const find = (ns, pred) => { for (const n of ns ?? []) { if (pred(n)) return n; const hit = find(n?.children, pred); if (hit) return hit; } return null; };
+    // 行のボタンは空文字を textContent に置いてから子を足す。試験の DOM は先に置いた文字を優先するので、子があれば子を読む
+    const textOf = n => {
+      if (Array.isArray(n)) return n.map(textOf).join('');
+      if (!n) return '';
+      if (n.children?.length) return n.children.map(textOf).join('');
+      return n.textContent ?? '';
+    };
+    const plusState = { status: 'plus', use: true, available: true, state: 'on', hosts: [], cloud: { visible: true, state: 'stopped', reason: null } };
+    globalThis.window = { plyDesktop: { hosts: {
+      onChange: () => {}, onCode: () => {},
+      init: async () => ({ ok: true, hosts: [], encrypted: true, plus: plusState }),
+      list: async () => ({ ok: true, hosts: [], plus: plusState }),
+      openCloud: async () => { calls.push('openCloud'); return { ok: false, code: 'unavailable' }; },
+    } } };
+    document.body = new N('body');
+    try {
+      const panel = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: () => {} });
+      await panel.refresh();
+      const built = panel.build();
+      const row = find(built, n => n?.dataset?.fk === 'cloud');
+      const cloudAt = built.findIndex(sec => find([sec], n => n?.dataset?.fk === 'cloud'));
+      const plusAt = built.findIndex(sec => find([sec], n => n?.dataset?.fk === 'plusConnect'));
+      t.ok('見える人には、Plus の上に「クラウド（Pleiad Agent）」と「止まっています」',
+        Boolean(row) && cloudAt >= 0 && plusAt > cloudAt
+        && textOf(row).includes('クラウド（Pleiad Agent）') && textOf(row).includes('止まっています')
+        && textOf(built).includes('Pleiad Agent'));
+      row.onclick();
+      const open = find(panel.build(), n => n?.dataset?.fk === 'cloud-open');
+      t.ok('行を押すと詳しい画面（開く。名前の変更は無い）',
+        Boolean(open) && textOf(panel.build()).includes('Pleiad Plus') && textOf(panel.build()).includes('Pleiad Agent') && !find(panel.build(), n => n?.dataset?.fk === 'rename'));
+      open.onclick();
+      await new Promise(r => setTimeout(r, 5));
+      t.ok('開くはクラウドの窓で、失敗は案内の題', calls.join() === 'openCloud' && textOf(panel.build()).includes('クラウドのホストにつながりません'));
+    } finally {
+      globalThis.window = savedWindow;
+      document.body = savedBody;
+    }
+    globalThis.window = { plyDesktop: { hosts: {
+      onChange: () => {}, onCode: () => {},
+      init: async () => ({ ok: true, hosts: [], encrypted: true, plus: { status: 'plus', use: true, available: true, cloud: { visible: false } } }),
+      list: async () => ({ ok: true, hosts: [], plus: { status: 'plus', use: true, available: true, cloud: { visible: false } } }),
+    } } };
+    document.body = new N('body');
+    try {
+      const hidden = setupRemoteHosts({ onChange: () => {}, cmd: async () => {}, page: () => {} });
+      await hidden.refresh();
+      const find2 = (ns, pred) => { for (const n of ns ?? []) { if (pred(n)) return n; const hit = find2(n?.children, pred); if (hit) return hit; } return null; };
+      t.ok('見えない人にはクラウドのまとまりを出さない', !find2(hidden.build(), n => n?.dataset?.fk === 'cloud'));
+    } finally {
+      globalThis.window = savedWindow;
+      document.body = savedBody;
+    }
+  }
+
   // ---- 常駐の設定
   t.ok('既定は「窓を閉じても続ける」「作業中だけ防ぐ」', DEFAULT_RESIDENT.keepRunning === true && DEFAULT_RESIDENT.sleep === 'working');
   t.ok('知らない値は既定に丸める', JSON.stringify(normalizeResident({ keepRunning: 'yes', sleep: 'never' })) === JSON.stringify(DEFAULT_RESIDENT)

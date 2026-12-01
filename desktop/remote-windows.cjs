@@ -166,7 +166,8 @@ function createRemoteWindows(deps) {
       const p = path.join(dir, 'settings.json');
       const raw = fs.readFileSync(p, 'utf8');
       const j = JSON.parse(raw);
-      return { plus: { use: j?.plus?.use !== false } };
+      const cloudHostId = HOST_ID.test(j?.cloudHostId ?? '') ? j.cloudHostId : null;
+      return { plus: { use: j?.plus?.use !== false }, ...(cloudHostId ? { cloudHostId } : {}) };
     } catch {
       return { plus: { use: true } };
     }
@@ -204,6 +205,12 @@ function createRemoteWindows(deps) {
     await agentBridge?.refresh();
     pushHosts();
   }
+  let cloudDesktopPromise = null;
+  function cloudDesktop() {
+    cloudDesktopPromise ??= import(pathToFileURL(path.join(__dirname, '..', 'core', 'plus', 'cloud-desktop.mjs')).href);
+    return cloudDesktopPromise;
+  }
+
   const opening = new Map();       // hostId -> Promise（2 度押しで 2 枚開かない）
   const connectedAt = new Map();   // hostId -> 最後につながった時刻（ms）
   let devicePromise = null, pairing = null, pushTimer = null, agentBridge = null;
@@ -335,7 +342,27 @@ function createRemoteWindows(deps) {
       available: plusRes?.available !== false,
       needsUpdate: plusRes?.needsUpdate === true,
       hosts: plusRes?.hosts || [],
+      cloud: await cloudScreen(plusRes, { fresh }),
     };
+  }
+
+  /** 画面へ渡すクラウドのホスト。中継の URL と鍵は落とす。最後の接続は、この PC が覚えた窓の記録 */
+  async function cloudScreen(plusRes, { fresh = false } = {}) {
+    if (!workerRequest || plusRes?.status !== 'plus') return { visible: false };
+    let screen = { visible: false };
+    try {
+      const r = await workerRequest('plus-cloud', { op: 'inspect', fresh });
+      screen = (await cloudDesktop()).cloudForScreen(r?.cloud);
+    } catch {
+      screen = { visible: true, state: 'unknown', reason: 'unavailable', stopped: false };
+    }
+    const cloudHostId = readRemoteSettings(remoteDir).cloudHostId;
+    if (!screen.visible || !cloudHostId) return screen;
+    try {
+      const rec = (await (await device()).list()).find(h => h.hostId === cloudHostId);
+      if (rec?.lastConnectedAt) screen = { ...screen, lastConnectedAt: rec.lastConnectedAt };
+    } catch { /* 最後の接続が読めなくても、行は出す */ }
+    return screen;
   }
 
   async function listHosts({ fresh = false } = {}) {
@@ -343,6 +370,7 @@ function createRemoteWindows(deps) {
     const localHosts = await d.list();
     const s = readRemoteSettings(remoteDir);
     const plusUse = s.plus?.use !== false;
+    const cloudHostId = s.cloudHostId ?? null;
 
     let plusRes = null;
     if (plusUse && workerRequest) {
@@ -353,6 +381,7 @@ function createRemoteWindows(deps) {
     const seenHostIds = new Set();
 
     for (const rec of localHosts) {
+      if (cloudHostId && rec.hostId === cloudHostId) continue;
       const isPlus = rec.via === 'plus';
       if (isPlus && !plusUse) continue;
       seenHostIds.add(`${rec.hostId}:${rec.via ?? 'own'}`);
@@ -362,6 +391,7 @@ function createRemoteWindows(deps) {
     if (plusUse && plusRes?.hosts) {
       for (const ph of plusRes.hosts) {
         if (plusRes.ownHostId && ph.hostId === plusRes.ownHostId) continue;
+        if (cloudHostId && ph.hostId === cloudHostId) continue;
         const key = `${ph.hostId}:plus`;
         if (seenHostIds.has(key)) continue;
         result.push(hostRow({
@@ -529,6 +559,108 @@ function createRemoteWindows(deps) {
     }
   }
 
+  const CLOUD_OPEN_MS = 120_000;
+  const CLOUD_FAIL = new Set(['capacity', 'tenant_credit_exhausted', 'tenant_host_limit', 'cloud_hosts_pending', 'stopped', 'unavailable', 'unknown']);
+
+  function delay(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(Object.assign(new Error('aborted'), { code: 'unavailable' })); return; }
+      const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+      const onAbort = () => { clearTimeout(timer); reject(Object.assign(new Error('aborted'), { code: 'unavailable' })); };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  /** 画面へ返す失敗。券の文言や中継の URL は載せない（既知の理由だけ） */
+  function cloudFail(e) {
+    let code = typeof e?.code === 'string' ? e.code : 'unavailable';
+    if (code === 'unknown-host' || code === 'not_found' || code === 'approval' || code === 'offline' || e?.name === 'AbortError') code = 'unavailable';
+    if (!CLOUD_FAIL.has(code)) code = 'unavailable';
+    return { ok: false, code };
+  }
+
+  function rememberCloudHost(hostId) {
+    const s = readRemoteSettings(remoteDir);
+    if (s.cloudHostId === hostId) return;
+    s.cloudHostId = hostId;
+    writeRemoteSettings(remoteDir, s);
+  }
+
+  let openingCloud = null;
+
+  /**
+   * クラウドのホストを、ほかの PC と同じ別の窓で開く。すでに窓が開いていれば前に出し、
+   * 2 度押しで起動ループを二重に走らせない。止まっていれば起こして待つ（1 回の worker 呼び出しでは待たない）。
+   * 初めての鍵は mode admit。ホスト側の自動許可（AGENT_HOST_KIND=cloud）が、承認の窓の前に受ける。
+   * 今の Plus はクラウドの中継ホストへの端末の券を出さないことがあり、そのときはここで失敗を返す。
+   */
+  function openCloud() {
+    const cloudHostId = readRemoteSettings(remoteDir).cloudHostId;
+    const existing = cloudHostId ? windows.get(cloudHostId) : null;
+    if (existing && !existing.win.isDestroyed()) {
+      focus(existing.win);
+      return Promise.resolve();
+    }
+    if (openingCloud) return openingCloud;
+    openingCloud = openCloudOnce().finally(() => { openingCloud = null; });
+    return openingCloud;
+  }
+
+  async function openCloudOnce() {
+    if (!workerRequest) throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+    const { nextCloudAction } = await cloudDesktop();
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), CLOUD_OPEN_MS);
+    let wakes = 0;
+    try {
+      while (!ctl.signal.aborted) {
+        const inspected = await workerRequest('plus-cloud', { op: 'inspect', fresh: true });
+        let cloud = inspected?.cloud;
+        if (!cloud || typeof cloud !== 'object') throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+        let action = nextCloudAction(cloud, { wakes, now: Date.now() });
+        if (action.action === 'wake') {
+          wakes += 1;
+          const woke = await workerRequest('plus-cloud', { op: 'wake' });
+          cloud = woke?.cloud;
+          if (!cloud || typeof cloud !== 'object') throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+          action = nextCloudAction(cloud, { wakes, now: Date.now() });
+          if (action.action === 'wake') continue;
+        }
+        if (action.action === 'hide') throw Object.assign(new Error('cloud_hosts_pending'), { code: 'cloud_hosts_pending' });
+        if (action.action === 'fail') throw Object.assign(new Error(action.reason || 'unavailable'), { code: action.reason || 'unavailable' });
+        if (action.action === 'wait') { await delay(action.waitMs, ctl.signal); continue; }
+        if (action.action === 'open') { await admitCloud(action, ctl.signal); return; }
+        throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+      }
+      throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function admitCloud({ hostId, hostPublicKey, relayUrl }, signal) {
+    const tokRes = await workerRequest('plus-token');
+    if (!tokRes?.ok) throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+    const d = await device();
+    let rec;
+    try {
+      rec = await d.admit({
+        hostId, hostPublicKey, relayUrl,
+        idToken: tokRes.idToken, ticketFor: kp => deviceTicket(hostId, kp), uid: tokRes.uid,
+        mode: 'admit', signal,
+      });
+    } catch (e) {
+      if (e?.code === 'unknown-host' || e?.status === 404 || e?.code === 'not_found' || e?.code === 'approval') {
+        throw Object.assign(new Error('unavailable'), { code: 'unavailable' });
+      }
+      throw e;
+    }
+    rememberCloudHost(hostId);
+    try { await d.rename(hostId, t('remote.cloud.short'), 'plus'); } catch { /* 名前が残っても窓は開く */ }
+    if (rec) pushHosts();
+    await openHost(hostId);
+  }
+
   const fail = e => ({ ok: false, code: e?.code ?? 'error', message: String(e?.message ?? e) });
 
   function attach() {
@@ -636,6 +768,10 @@ function createRemoteWindows(deps) {
     ipcMain.handle('ply:hosts-open', async (event, hostId, opts) => {
       trust.check(event, ['local']);
       try { await openHost(hostId, opts || {}); return { ok: true }; } catch (e) { return fail(e); }
+    });
+    ipcMain.handle('ply:hosts-open-cloud', async event => {
+      trust.check(event, ['local']);
+      try { await openCloud(); pushHosts(); return { ok: true }; } catch (e) { pushHosts(); return cloudFail(e); }
     });
     ipcMain.handle('ply:hosts-rename', async (event, hostId, label, via = 'own') => {
       trust.check(event, ['local']);

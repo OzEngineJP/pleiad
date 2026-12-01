@@ -498,6 +498,14 @@
         "reapprove": "もう一度の許可が要る端末",
         "revoked": "取り消した端末"
       },
+      "cloud": {
+        "group": "Pleiad Agent",
+        "name": "クラウド（Pleiad Agent）",
+        "stopped": "止まっています",
+        "starting": "起動しています…",
+        "agent": "エージェント",
+        "agentName": "Pleiad Agent"
+      },
       "state": {
         "connected": "つながっています · {{where}}",
         "connectedPlain": "つながっています",

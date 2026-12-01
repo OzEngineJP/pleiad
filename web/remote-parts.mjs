@@ -11,6 +11,7 @@ const ICONS = {
   tablet: [['rect', { x: 2.5, y: 1.5, width: 11, height: 13, rx: 1.6 }], ['path', { d: 'M7 12.4h2' }]],
   laptop: [['path', { d: 'M3.5 10V4.6c0-.6.4-1 1-1h7c.6 0 1 .4 1 1V10M1.5 12.5h13' }]],
   monitor: [['rect', { x: 1.75, y: 2.5, width: 12.5, height: 8.5, rx: 1.2 }], ['path', { d: 'M6 14h4M8 11v3' }]],
+  cloud: [['path', { d: 'M4.2 11.6h7.3a2 2 0 0 0 .3-4 2.8 2.8 0 0 0-5.4-.7 1.9 1.9 0 0 0-2.2 4.7z' }]],
   chevron: [['path', { d: 'm6.5 4 4 4-4 4' }]],
   back: [['path', { d: 'm9.5 4-4 4 4 4' }]],
   plus: [['path', { d: 'M8 3v10M3 8h10' }]],

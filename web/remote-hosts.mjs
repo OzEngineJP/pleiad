@@ -1,6 +1,6 @@
 // 設定 › リモート › ほかの PC へ（docs/remote.md §4、ADR 0239）。デスクトップ版のローカルの窓だけに出す（plyDesktop.hosts。desktop/remote-windows.cjs）。
 //
-// - 一覧: Pleiad Plus のホスト（上）とペアリングしたホスト（下・自分の中継サーバー）。
+// - 一覧: クラウドのホスト（Pleiad Agent。Plus にログインしていて見える人だけ。一番上）、Pleiad Plus のホスト、ペアリングしたホスト（自分の中継サーバー）。
 //   - Plus の行を押すとその PC の窓を開く。同じ hostId の窓は 1 枚で前面化。まだ許可されていない（もう一度の許可が要る）PC は、
 //     確認コードを出して相手の PC の画面の承認を待つ（QR のときと同じ待ちの画面。やめるで中断）
 //   - 取り消された PC の行を押すと詳しい画面（「もう一度許可を依頼する」・削除）。許可は相手の PC の画面の確認で、ここでは省かない
@@ -90,6 +90,7 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
     available: true,
     needsUpdate: false,
     hosts: [],
+    cloud: { visible: false },
   };
   /** 詳しい画面のホスト・名前を変えている・削除の確かめ中・操作中（開く）・失敗 */
   let detailId = '', renaming = false, removing = false, message = '';
@@ -167,14 +168,42 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   // ---- 描く
   function build() {
     if (!inited) init();
+    if (detailId === 'cloud') {
+      if (!plus.cloud?.visible) { detailId = ''; message = ''; return list(); }
+      return cloudDetail();
+    }
     const host = detailId && hosts.find(h => h.hostId === detailId);
     if (detailId && !host) { detailId = ''; renaming = false; removing = false; }
     return host ? detail(host) : list();
   }
 
+  /** 既知の理由は、ブラウザー版のクラウドの案内と同じ題。券の文言はそのまま出さない */
+  function cloudNotice(code) {
+    if (code === 'capacity') return t('app.hostNotice.capacity.title');
+    if (code === 'tenant_credit_exhausted') return t('app.hostNotice.credit.title');
+    if (code === 'tenant_host_limit') return t('app.hostNotice.hostLimit.title');
+    if (code === 'cloud_hosts_pending') return t('app.hostNotice.cloudPending.title');
+    if (code === 'stopped') return t('app.hostNotice.stopped.title');
+    return t('app.hostNotice.unavailable.title');
+  }
+
   function list() {
     const out = [];
     if (loadError) out.push(errorLine(loadError));
+
+    // ---- まとまり: クラウドのホスト（Pleiad Agent）。Plus にログインしていて、見える人だけ
+    if (plus.status === 'plus' && plus.cloud?.visible) {
+      const cloudSec = el('section', 'rm-group');
+      cloudSec.append(groupHead(t('settings.remote.cloud.group')));
+      cloudSec.append(listRow({
+        icon: 'cloud',
+        name: t('settings.remote.cloud.name'),
+        sub: plus.cloud.state === 'stopped' ? t('settings.remote.cloud.stopped') : '',
+        key: 'cloud',
+        onclick: () => openDetail('cloud'),
+      }));
+      out.push(cloudSec);
+    }
 
     // ---- まとまり 1: Pleiad Plus（この面はデスクトップのローカルの窓だけ。リモートの窓・モバイルの殻には出ない）
     if (plus.needsUpdate) {
@@ -283,6 +312,40 @@ export function setupRemoteHosts({ onChange, cmd, request = cmd, page, pcWorkspa
   /** 詳しい画面を開く（自分の中継の行と、取り消された Plus の行で共通） */
   function openDetail(hostId) {
     detailId = hostId; renaming = false; removing = false; message = ''; onChange();
+  }
+
+  function cloudDetail() {
+    const cloud = plus.cloud ?? {};
+    const out = detailHead({
+      icon: 'cloud',
+      name: t('settings.remote.cloud.name'),
+      onBack: () => { detailId = ''; message = ''; onChange(); },
+    });
+    out.push(keyValues([
+      [t('settings.remote.detail.method'), t('settings.remote.groups.plus')],
+      [t('settings.remote.cloud.agent'), t('settings.remote.cloud.agentName')],
+      [t('settings.remote.detail.lastSeen'), cloud.lastConnectedAt ? fmt.relative(cloud.lastConnectedAt) : t('settings.remote.detail.never')],
+    ]));
+    const acts = el('div', 'rm-acts');
+    const opening = busy.has('cloud');
+    const label = opening
+      ? (cloud.state === 'running' ? t('settings.remote.hosts.opening') : t('settings.remote.cloud.starting'))
+      : t('settings.remote.hosts.open');
+    const open = button(label, () => openCloud(), 'btn btn-primary');
+    open.dataset.fk = 'cloud-open';
+    open.disabled = opening;
+    acts.append(open);
+    out.push(acts);
+    if (message) out.push(errorLine(message));
+    return out;
+  }
+
+  async function openCloud() {
+    busy.add('cloud'); message = ''; onChange();
+    const r = await bridge.openCloud();
+    busy.delete('cloud');
+    message = r?.ok ? '' : cloudNotice(r?.code);
+    await refresh({ fresh: true });
   }
 
   function detail(host) {

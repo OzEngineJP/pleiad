@@ -1300,7 +1300,7 @@
     },
     "device": {
       "revoked": "This device was revoked on the host",
-      "hostOffline": "Can't reach the host",
+      "hostOffline": "Pleiad isn't running on that PC",
       "stopped": "Connection stopped",
       "offline": "Can't reach the relay",
       "lost": "Lost the connection to the host",
@@ -1313,7 +1313,7 @@
       "removed": "This PC was removed from the Plus account",
       "page": {
         "revoked": "Pair this device again.",
-        "hostOffline": "Make sure Pleiad is running on the host. This page opens automatically once connected.",
+        "hostOffline": "It connects by itself once you open Pleiad on the PC.",
         "offline": "Can't reach the relay. Check your network. This page opens automatically once connected.",
         "reapprove": "Select this PC in the \"Other PCs\" list and get it allowed on the host's screen.",
         "removed": "On that PC, select \"Register this PC again\" under Settings › Pleiad Plus to connect again."

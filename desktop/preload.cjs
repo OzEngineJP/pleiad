@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('plyDesktop', {
     pair: payload => ipcRenderer.invoke('ply:hosts-pair', payload),
     cancelPair: () => ipcRenderer.invoke('ply:hosts-pair-cancel'),
     open: (hostId, opts) => ipcRenderer.invoke('ply:hosts-open', hostId, opts),
+    openCloud: () => ipcRenderer.invoke('ply:hosts-open-cloud'),
     rename: (hostId, label, via) => ipcRenderer.invoke('ply:hosts-rename', hostId, label, via),
     remove: (hostId, via) => ipcRenderer.invoke('ply:hosts-remove', hostId, via),
     onCode: listener => {

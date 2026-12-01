@@ -135,6 +135,15 @@ function parseJson(buf) {
 }
 
 /**
+ * クラウドのホスト（AGENT_HOST_KIND=cloud）なら、初めてのデスクトップ端末を承認の窓なしで受けてよいか。
+ * クラウドのホストには承認の窓を見る人がいない。自分の PC でこの環境変数を立てた人は、その PC の持ち主なので、
+ * Plus のほかのホストまでは自動で許可しない。この判定は、イメージを作り直したクラウドのホストだけで効く。
+ */
+export function cloudDesktopAutoApprove(uid, env = process.env) {
+  return env.AGENT_HOST_KIND === 'cloud' && typeof uid === 'string' && uid !== '';
+}
+
+/**
  * @param dataDir     store.dataDir
  * @param cipher      秘密の暗号器（server の secretCipher）
  * @param target      () => ({ host, port })。ホストの既存サーバー（listen 後に呼ぶ）
@@ -468,10 +477,10 @@ export function createRemoteHost({
         startChannel(link, ws, device, transport, scope);
       },
       /**
-       * 審査用ホスト（AGENT_HOST_REVIEW=1）で、審査用アカウントの端末なら承認の窓を出さずに許可してよいか。
+       * 審査用ホストの審査用アカウント、またはクラウドのホストなら、承認の窓を出さずに許可してよいか。
        * 普段のホストは常に false（初めての端末は今までどおり承認待ち）
        */
-      autoApprove: uid => reviewMode() && typeof uid === 'string' && uid !== '' && reviewPlusUid() === uid,
+      autoApprove: uid => (reviewMode() && typeof uid === 'string' && uid !== '' && reviewPlusUid() === uid) || cloudDesktopAutoApprove(uid, env),
       /** この鍵の端末の記録（無ければ null）。この link のもの（plus）を先に、無ければ own を返す。 */
       deviceFor(publicKey) {
         const key = keyText(publicKey);

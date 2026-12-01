@@ -297,7 +297,7 @@ export default async function (t) {
     const hostOff = await waitState(device, hostId, s => s === 'host-offline', 10_000, 'ホストが居ない').catch(e => e);
     t.ok('ホストがリモートを止めると host-offline（GOAWAY shutdown・4404）', hostOff?.state === 'host-offline', hostOff?.message ?? JSON.stringify(proxy2.status));
     const hostOffPage = await request(port, `/?token=${proxy2.token}`, { headers: html });
-    t.ok('ホストが居ないときの案内は「ホストの Pleiad が起動しているか」', hostOffPage.status === 503 && hostOffPage.body.toString().includes('ホストの Pleiad が起動しているか'));
+    t.ok('ホストが居ないときの案内は「この PC の Pleiad が起動していません」', hostOffPage.status === 503 && hostOffPage.body.toString().includes('この PC の Pleiad が起動していません') && hostOffPage.body.toString().includes('PC で Pleiad を開くと、自動でつながります。'));
     from = c.mark();
     await cmd('setRemoteSettings', { enabled: true });
     await c.waitFor(e => e.type === 'remoteStatus' && e.status.connection.state === 'connected', { from, ms: 10_000 });
