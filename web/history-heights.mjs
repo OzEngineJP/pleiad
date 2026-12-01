@@ -118,10 +118,10 @@ export function createHeightSettler({
   function frameWork() {
     frameQueued = false;
     let extra = batch;
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < 16; pass++) {
       const near = unsettledWithin(nearReach);
       const box = log.getBoundingClientRect();
-      const reach = urgentReach * box.height;
+      const reach = Math.max(urgentReach * box.height, 1200);
       const urgent = [], rest = [];
       for (const row of near) {
         const r = row.getBoundingClientRect();
@@ -168,7 +168,7 @@ export function createHeightSettler({
 
   return {
     /** 履歴を描き終えたとき。末尾の近くを確定し、あとは近づいた分から確定する */
-    prepare() {
+    prepare({ sync = false } = {}) {
       cancel();
       carry = 0;
       active = true;
@@ -176,7 +176,8 @@ export function createHeightSettler({
       const rows = [...thread.querySelectorAll(UNSETTLED)];
       if (!rows.length) return;
       settleTail(rows);
-      scheduleFrame();
+      if (sync) frameWork();
+      else scheduleFrame();
     },
     /** 会話を切り替える・描き直すとき */
     cancel,

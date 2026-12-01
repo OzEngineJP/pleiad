@@ -1,3 +1,5 @@
+import { WINDOW_MESSAGES, WINDOW_BYTES } from '../../history-sync.mjs';
+
 /** The host operations used by conversation navigation and the work dialog. */
 export function createConversationSupportOperations(request) {
   const invoke = (op, args = {}) => request('invoke', { op, args });
@@ -15,7 +17,13 @@ export function createConversationSupportOperations(request) {
     hostTaskView: (args, cursor) => invoke('delegation.hostView', cursor ? { ...args, cursor } : args),
     taskStatus: taskId => invoke('delegation.status', { taskId }),
     instructions: taskId => request('agentTaskInstructions', { taskId }),
-    childTimeline: sessionId => request('loadSession', { sessionId, live: true }),
+    childTimeline: (sessionId, options) => {
+      if (!options?.window && !options?.older) return request('loadSession', { sessionId, live: true });
+      const args = options.older
+        ? { sessionId, lazy: true, lazyInput: true, older: options.older }
+        : { sessionId, live: true, lazy: true, lazyInput: true, tail: options.tail ?? WINDOW_MESSAGES, tailBytes: options.tailBytes ?? WINDOW_BYTES };
+      return options.bulk ? request('loadSession', args, { bulk: true }) : request('loadSession', args);
+    },
     messageAction: (sessionId, messageId, action) => request('messageAction', { sessionId, messageId, action }),
     loadBackground: (sessionId, taskId) => request('loadBackground', { sessionId, taskId }),
     stopBackground: (sessionId, taskId) => request('stopBackground', { sessionId, taskId }),

@@ -262,4 +262,167 @@ export default async function (t) {
     const done = await o.ctx.loadAllOlder();
     t.ok("手前がつながらなければ、窓を読み直す（select の reload。子では syncModalChildHistory の強制の読み直し）", done === false && o.log.reload === 1 && o.log.painted === 0);
   }
+
+  // ---- React 側の作業詳細（createWorkDetail / conversationSupport.childTimeline）も末尾の 1 窓だけを読み、遡りの口（loadOlder）を渡す
+  {
+    const { createConversationSupportOperations } = await import("../../web/ui/data/conversation-support.mjs");
+    const { createWorkDetail } = await import("../../web/work-detail.mjs");
+    const { WINDOW_MESSAGES, WINDOW_BYTES } = await import("../../web/history-sync.mjs");
+    const calls = [];
+    const ops = createConversationSupportOperations((cmd, args, opts) => {
+      calls.push([cmd, args, opts ?? null]);
+      return Promise.resolve({ messages: [], base: 0, total: 0 });
+    });
+    await ops.childTimeline("c-tail", { window: true, bulk: true });
+    await ops.childTimeline("c-tail", { older: { before: 250, count: 50, bytes: 262144 }, bulk: true });
+    await ops.childTimeline("c-plain");
+    t.ok("conversationSupport.childTimeline({ window: true, bulk: true }) は末尾 1 窓（tail・tailBytes・lazy・bulk）を頼む",
+      calls[0][0] === "loadSession" && calls[0][1].sessionId === "c-tail" && calls[0][1].live === true
+      && calls[0][1].lazy === true && calls[0][1].lazyInput === true
+      && calls[0][1].tail === WINDOW_MESSAGES && calls[0][1].tailBytes === WINDOW_BYTES
+      && calls[0][2]?.bulk === true);
+    t.ok("conversationSupport.childTimeline({ older, bulk: true }) は上への遡り（older）を頼む",
+      calls[1][0] === "loadSession" && calls[1][1].sessionId === "c-tail" && calls[1][1].lazy === true && calls[1][1].older?.before === 250
+      && calls[1][2]?.bulk === true);
+    t.ok("引数なしの childTimeline は従来の live 読み互換を保つ",
+      calls[2][0] === "loadSession" && calls[2][1].sessionId === "c-plain" && calls[2][1].live === true && calls[2][1].tail === undefined);
+
+    const readCalls = [];
+    let mountedTarget = null;
+    const detailOps = {
+      childTimeline: (id, opt) => { readCalls.push([id, opt ?? null]); return Promise.resolve({ messages: [{ text: "tail" }], base: 250, total: 300 }); },
+      instructions: async () => ({ instructions: [] }),
+      watchModal: async () => {},
+    };
+    const wd = createWorkDetail({
+      operations: detailOps,
+      mountHistory: (_host, target) => {
+        mountedTarget = target;
+        return { setSnapshot() {}, update() {}, onEvent() {}, dispose() {} };
+      },
+      mountComposer: () => ({ update() {}, onEvent() {}, dispose() {} }),
+      mountRightPanel: () => ({ dispose() {} }),
+      mountCommand: () => ({ dispose() {} }),
+      currentSession: () => "parent",
+      onHostTree: () => {},
+      onStatus: () => {},
+      hold: () => {},
+    });
+    wd.select({ key: "t:1", source: "task", group: "agent", taskId: "t1", childId: "c1", live: true }, { history: {}, frame: {}, composer: {}, rightPanel: {} });
+    await wd.waitForDetail("t:1");
+    t.ok("createWorkDetail は子の読み込みに { window: true, bulk: true } を渡し、全文を読まない",
+      readCalls[0]?.[0] === "c1" && readCalls[0]?.[1]?.window === true && readCalls[0]?.[1]?.bulk === true, JSON.stringify(readCalls));
+    await mountedTarget?.loadOlder?.({ before: 250, count: 50, bytes: 262144 }, { bulk: true });
+    t.ok("createWorkDetail は mountHistory に上へ遡る loadOlder の口を渡す",
+      readCalls[1]?.[0] === "c1" && readCalls[1]?.[1]?.older?.before === 250 && readCalls[1]?.[1]?.bulk === true, JSON.stringify(readCalls));
+    wd.dispose();
+  }
+
+  // ---- 上へ遡る paintOlder で、oldBase より前へ移る追加の指示行を正しい時系列位置へ描き直す
+  {
+    const { createConversationView } = await import("../../web/conversation-view.mjs");
+    const { N } = await import("../lib/dom-stub.mjs");
+    class Row extends N {
+      matches(sel) {
+        const tokens = sel.trim().match(/:not\([^)]*\)|\.[\w-]+|\[[\w-]+(?:="[^"]*")?\]|[a-z]+/gi) ?? [];
+        return tokens.every(tok => {
+          if (tok.startsWith(":not(")) return !this.matches(tok.slice(5, -1));
+          if (tok.startsWith(".")) return this._classes().includes(tok.slice(1));
+          if (tok.startsWith("[")) {
+            const m = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(tok);
+            return m ? (m[2] !== undefined ? this.attrs[m[1]] === m[2] : m[1] in this.attrs) : false;
+          }
+          return this.tagName === tok.toUpperCase();
+        });
+      }
+      querySelectorAll(sel) {
+        const parts = sel.replace(/^:scope\s*>?\s*/, "").trim().split(/\s*>\s*|\s+/);
+        const direct = /^:scope\s*>/.test(sel);
+        const out = [];
+        const walk = (n, depth) => {
+          for (const c of n.children) {
+            if (this.matches.call(c, parts.at(-1))) out.push(c);
+            if (!direct || depth > 0) walk(c, depth + 1);
+          }
+        };
+        walk(this, 0);
+        return out;
+      }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+      get nextElementSibling() {
+        if (!this.parent) return null;
+        const sibs = this.parent.children;
+        return sibs[sibs.indexOf(this) + 1] ?? null;
+      }
+      getBoundingClientRect() { return { top: 0, bottom: 20, height: 20, left: 0, right: 100, width: 100 }; }
+    }
+    const mk = (tag, cls) => { const n = new Row(tag); if (cls) n.className = cls; return n; };
+    const thread = mk("div", "thread");
+    const spine = mk("svg", "spine");
+    thread.append(spine);
+    const log = mk("div", "log");
+    const frame = mk("div", "frame");
+    log.scrollHeight = 1000; log.clientHeight = 500; log.scrollTop = 0;
+    const allMsgs = Array.from({ length: 12 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      text: i === 2 ? "途中の指示" : `本文 ${i}`,
+      uuid: `m${i}`,
+      at: new Date(Date.UTC(2026, 8, 29, 0, i)).toISOString(),
+    }));
+    const inst = { id: "early-1", text: "途中の指示", at: Date.parse(allMsgs[2].at), state: "delivered", nativeId: "m2" };
+    const { joinOlder, serveOlder } = await import("../../web/history-sync.mjs");
+    const loadOlderHistory = async (_id, req) => serveOlder({ messages: allMsgs, presents: [] }, req, true);
+    const hookMap = {
+      userMsg: (text) => { const m = mk("div", "m user"); const w = mk("div", "who"); w.append(mk("span")); const b = mk("div", "body"); b.textContent = text; m.append(w, b); return m; },
+      aiMsg: (m) => { const r = mk("div", "m ai"); r.textContent = m?.text ?? ""; return r; },
+      historyRow: (m) => { const r = mk("div", "m"); r.textContent = m?.text ?? ""; return r; },
+      renderPresent: () => mk("div", "m"),
+      spine: () => mk("svg", "spine"),
+      mountHistoryBodies: undefined, historyBodies: undefined,
+      isBusy: () => false, isLoadingSession: () => false, isEditing: () => false,
+      currentSession: () => "c-inst", backendVocab: () => null,
+      loadOlderHistory, joinOlder,
+      settle: (fn) => fn?.(), schedule: (fn) => fn(), cancelFrame: () => {},
+      onViewport: () => () => {}, resizeComposer: () => () => {},
+      clearRunningTools: () => {}, updateRunningCount: () => {}, syncToolExpandAll: () => {}, updateBranches: () => {}, syncEdit: () => {},
+    };
+    const cv = createConversationView({
+      sessionId: "c-inst", role: "child", log, thread, frame,
+      hooks: new Proxy(hookMap, { get: (t, k) => (k in t ? t[k] : () => undefined) }),
+    });
+    cv.setInstructions([inst]);
+    const tailData = { messages: allMsgs.slice(8), presents: [], base: 8, total: 12, presentBase: 0 };
+    cv.adopt(tailData);
+    await cv.paint(tailData, { id: "c-inst" });
+    const rowProto = Object.getPrototypeOf(thread.children.find(c => c.dataset?.key));
+    const hadRect = Object.hasOwn(rowProto, "getBoundingClientRect");
+    const prevRect = rowProto.getBoundingClientRect;
+    const hadNext = Object.hasOwn(rowProto, "nextElementSibling");
+    const prevNext = Object.getOwnPropertyDescriptor(rowProto, "nextElementSibling");
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
+    rowProto.getBoundingClientRect = () => ({ top: 0, bottom: 20, height: 20, left: 0, right: 100, width: 100 });
+    Object.defineProperty(rowProto, "nextElementSibling", {
+      configurable: true,
+      get() {
+        const sibs = this.parent?.children;
+        return sibs ? sibs[sibs.indexOf(this) + 1] ?? null : null;
+      },
+    });
+    try {
+      await cv.historyPane.loadOlder();
+      const keys = [...thread.children].map(c => c.dataset?.key).filter(Boolean);
+      const expected = ["m:0", "m:1", "instruction:early-1", "m:3", "m:4", "m:5", "m:6", "m:7", "m:8", "m:9", "m:10", "m:11"];
+      t.ok("遡り後の追加の指示行は古い範囲（m:1 と m:3 の間）に並び、oldBase（m:8）に留まらない",
+        JSON.stringify(keys) === JSON.stringify(expected), JSON.stringify(keys));
+    } finally {
+      if (hadRect) rowProto.getBoundingClientRect = prevRect; else delete rowProto.getBoundingClientRect;
+      if (hadNext && prevNext) Object.defineProperty(rowProto, "nextElementSibling", prevNext); else delete rowProto.nextElementSibling;
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCaf;
+      cv.dispose();
+    }
+  }
 }
