@@ -144,6 +144,71 @@ test('nothing is shown when the host has no workspaces to offer', async () => {
   expect(container.innerHTML).toBe('');
 });
 
+/** jsdom's document is always visible; a test that needs it hidden says so, and the afterEach puts it back. */
+const visibility = (state: DocumentVisibilityState) => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+afterEach(() => { delete (document as { visibilityState?: unknown }).visibilityState; });
+
+test('an organization made while the screen stays open shows up when the person comes back to the window', async () => {
+  const items = [personal];
+  const { transport, request } = host(items);
+  const store = createWorkspaceSwitcher(transport);
+  render(<WorkspaceSwitcher switcher={store} />);
+  await screen.findByText(t('workspacePages.pages.personalWorkspace'));
+  expect(screen.queryByRole('button')).toBeNull();                // one workspace: a plain name
+  items.push(acme);                                               // the organization is made elsewhere (the browser, another device)
+  await act(async () => { fireEvent.focus(window); });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(await screen.findByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button'));
+  expect(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'Acme' })).toBeTruthy();
+});
+
+test('a screen that could not be listed at first (the host was not signed in yet) fills in when the window is focused again', async () => {
+  let signedIn = false;
+  const transport = { requestWorkspace: vi.fn(async () => {
+    if (!signedIn) throw Object.assign(new Error('not signed in'), { code: 'UNAUTHENTICATED' });
+    return { key: 'user-1:me', current: 'me', items: [personal, acme] };
+  }) };
+  const store = createWorkspaceSwitcher(transport);
+  const { container } = render(<WorkspaceSwitcher switcher={store} />);
+  await act(async () => { await store.ready(); });
+  expect(store.getState().status).toBe('unavailable');
+  expect(container.innerHTML).toBe('');
+  signedIn = true;
+  await act(async () => { fireEvent.focus(window); });
+  expect(store.getState()).toMatchObject({ status: 'ready', current: 'me' });
+  expect(await screen.findByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) })).toBeTruthy();
+});
+
+test('coming back to a hidden tab asks again, but a tab that is still hidden does not, and a list that was read stays when the host stops answering', async () => {
+  const { transport, request } = host([personal, acme]);
+  const store = createWorkspaceSwitcher(transport);
+  render(<WorkspaceSwitcher switcher={store} />);
+  await screen.findByRole('button');
+  expect(request).toHaveBeenCalledTimes(1);
+  visibility('hidden');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+  expect(request).toHaveBeenCalledTimes(1);
+  visibility('visible');
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(request).toHaveBeenCalledTimes(2);
+  request.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { fireEvent.focus(window); });
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(store.getState()).toMatchObject({ status: 'ready', current: 'me' });
+  expect(screen.getByRole('button', { name: new RegExp(t('workspacePages.pages.personalWorkspace')) })).toBeTruthy();
+});
+
+test('the screen stops listening to the window when it closes', async () => {
+  const { transport, request } = host([personal, acme]);
+  const store = createWorkspaceSwitcher(transport);
+  const view = render(<WorkspaceSwitcher switcher={store} />);
+  await screen.findByRole('button');
+  view.unmount();
+  await act(async () => { fireEvent.focus(window); document.dispatchEvent(new Event('visibilitychange')); });
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 test('several workspaces open a menu with personal, organizations and shared pages, the current one checked', async () => {
   const { transport } = host([personal, acme, shared]);
   const store = createWorkspaceSwitcher(transport);

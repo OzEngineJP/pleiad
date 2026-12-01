@@ -29,7 +29,19 @@ export function WorkspaceSwitcher({ switcher }: { switcher: Switcher }) {
   const state = useSyncExternalStore(switcher.subscribe, switcher.getState);
   const button = useRef<HTMLButtonElement>(null);
   const [anchor, setAnchor] = useState<ReturnType<typeof below> | null>(null);
-  useEffect(() => { void switcher.refresh(); }, [switcher]);
+  useEffect(() => {
+    void switcher.refresh();
+    // The list is read when the page list opens. A person who stays on this screen while an organization is made (or they join one)
+    // would keep the old list, and a host that could not answer at first (not signed in yet, Plus unreachable) would keep the row hidden.
+    // Ask again whenever they come back to the window.
+    const again = () => { if (document.visibilityState !== 'hidden') void switcher.refresh(); };
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => {
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', again);
+    };
+  }, [switcher]);
   const current = state.items.find(item => item.id === state.current);
   if (!current) return null;
   const markOf = (item: WorkspaceItem) => <span className="wp-ws-mark" aria-hidden="true">{initialOf(item, state.displayName || state.email)}</span>;
