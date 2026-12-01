@@ -5,7 +5,10 @@ import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
 
 type Post = { id: string; at: number };
-type SystemPost = { text: string; time?: string };
+// parts: 使用量の上限の知らせの文（地の文と、ロゴつきの値）。logo はエージェントのロゴの要素を作る関数（web/side.mjs の agentLogo）。
+// trace: チャットの設定の跡と同じ小さい行（時刻は右端）
+type SystemPart = string | { logo?: string; value: string };
+type SystemPost = { text: string; time?: string; parts?: SystemPart[]; logo?: (id: string) => HTMLElement; trace?: boolean };
 type Rows<P extends Post> = {
   posts?: P[];
   older?: string;
@@ -15,6 +18,17 @@ type Rows<P extends Post> = {
   error?: { message: string; retryLabel: string; retry: () => void };
   activity?: (node: HTMLDivElement) => void;
 };
+
+/** 既存の DOM のロゴ（agentLogo が返す要素）をそのまま入れる。React は中身を触らない */
+function Logo({ id, make }: { id: string; make: (id: string) => HTMLElement }) {
+  return <span className="th-sys-logo" ref={(node) => { if (node && !node.firstChild) node.append(make(id)); }} />;
+}
+
+function SystemText({ system }: { system: SystemPost }) {
+  if (!system.parts) return <span className={system.trace ? 'th-sys-text' : undefined}>{system.text}</span>;
+  return <span className="th-sys-text">{system.parts.map((part, i) => typeof part === 'string' ? part
+    : <b key={`${i}:${part.logo ?? ''}`} className="st-v">{part.logo && system.logo && <Logo id={part.logo} make={system.logo} />}{part.value}</b>)}</span>;
+}
 
 function PostBody<P extends Post>({ post, nodes, paint, system }: {
   post: P; nodes: Map<string, HTMLDivElement>;
@@ -29,9 +43,13 @@ function PostBody<P extends Post>({ post, nodes, paint, system }: {
   useLayoutEffect(() => {
     if (!system) paint(ref.current!, post);
   }, [post, paint, system]);
+  if (system?.trace) return <div ref={ref} className="th-sys th-sys-trace" data-post-id={post.id}>
+    <SystemText system={system} />
+    {system.time && <span className="th-sys-when">{system.time}</span>}
+  </div>;
   if (system) return <div ref={ref} className="th-sys" data-post-id={post.id}>
     {system.time ? <span className="th-sys-sq" /> : <span className="th-sys-mark">–</span>}
-    <span>{system.text}</span>
+    <SystemText system={system} />
     {system.time && <span className="th-sys-when">· {system.time}</span>}
   </div>;
   // Plus B owns the contents of this row, including the inline message controls.

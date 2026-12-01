@@ -35,6 +35,8 @@ import { retrySource, retryFailed } from './retry.mjs';
 import { createThreadStream } from './thread-stream.mjs';
 import { shownReadPosition } from './read-position.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
+import { liveRun, usageArg, runVocab, backendLabelOf, paintRunChip, openBotRun, postNoticeParts } from './agent-run.mjs';
+import { agentLogo } from '../side.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -126,7 +128,7 @@ export function createThread(host) {
       try { return (await host.suggestTitle(sessionId))?.title ?? null; }
       catch (err) { composer.say(t('session.titleSuggestFailed', { error: err?.message ?? String(err) }), true); return null; }
     } });
-  const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip } = composer.work;
+  const { strip: subs, entry: subsButton, wrap: subsWrap, usageChip, runChip } = composer.work;
   const subsChip = createBackgroundChip(subsButton);
   subsWrap.hidden = true;
   const syncComposerStrip = () => { subs.hidden = subsWrap.hidden && usageChip.hidden; };
@@ -394,8 +396,30 @@ export function createThread(host) {
     composer.refresh();
   }
 
+  /**
+   * その bot が、このスレッドでいま実際に動いている先。使用量の札と入力欄の「ロゴ + モデル」の札はこれを読む
+   * （チャットと同じく、会話の行 → 最後の返答の記録 → bot の定義。bot の定義は会話がまだ無いときの頼り。web/channels/agent-run.mjs）
+   */
+  function runOf(bot) {
+    const sessionId = bot ? S.thread?.sessions?.[bot.id] : null;
+    const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) ?? null : null;
+    return liveRun({ bot, row, posts: S.posts });
+  }
+  // 実際に動いているエージェントのモデルの一覧が届いたら、札・使用量・返答の頭を描き直す
+  const vocab = runVocab(host);
+  vocab.onChange(() => {
+    if (!S.ready || !S.threadId) return;
+    syncUsage();
+    if (S.posts.some((p) => p.notice)) paintAll(); else repaintTurns();
+  });
+  runChip.addEventListener('click', () => { const bot = receiver(); if (bot) openBotRun(host, bot.id); });
   function syncUsage(bot = receiver()) {
-    usage?.show(S.ready && S.threadId && document.body.classList.contains('channels') && deck.state !== 'feed' ? bot ?? {} : {});
+    const shown = Boolean(S.ready && S.threadId && document.body.classList.contains('channels') && deck.state !== 'feed');
+    const run = shown ? runOf(bot) : null;
+    if (run) vocab.want(run);
+    const models = run ? vocab.models(run) : null;
+    usage?.show(usageArg(run, models));
+    paintRunChip(runChip, { bot, run, models, backendLabel: run ? backendLabelOf(host, run.backend) : '' });
   }
 
   /**
@@ -573,8 +597,16 @@ export function createThread(host) {
     }
   }
 
-  const describeSystem = (p) => p.author?.kind === 'system'
-    ? { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined } : undefined;
+  // システムの行。使用量の上限の知らせ（Post.notice）は、値（エージェント・モデル）をロゴつきの太字にする。
+  // 切り替えた知らせはチャットの設定の跡と同じ形（小さい字・時刻は右端）。止めた知らせは今までどおりの行
+  const describeSystem = (p) => {
+    if (p.author?.kind !== 'system') return undefined;
+    const row = { text: p.text ?? '', time: p.state === 'stopped' ? whenText(p.at) : undefined };
+    const notice = postNoticeParts(p, ctx);
+    if (!notice) return row;
+    const trace = notice.kind === 'limitSwitched';
+    return { ...row, parts: notice.parts, logo: agentLogo, trace, time: trace ? whenText(p.at) : row.time };
+  };
   const paintPost = (node, p) => {
     const flashing = node.classList.contains('flash');
     fillPost(node, p, ctx);
@@ -1112,6 +1144,9 @@ export function createThread(host) {
       syncSubs();
       paintPendingPerms();
     },
+    // 会話の行（エージェント・モデル・次のターンの予約）が動いた: 札と使用量を読み直す。行の更新はこの後なので 1 拍置く
+    sessionsChanged: () => queueMicrotask(() => { if (S.ready && S.threadId) syncUsage(); }),
+    nextSettings: () => queueMicrotask(() => { if (S.ready && S.threadId) syncUsage(); }),
     todosChanged: (ev) => todo?.onEvent(ev),
     todoListChanged: (ev) => todo?.onEvent(ev),
     plusStatus: (ev) => todo?.onEvent(ev),

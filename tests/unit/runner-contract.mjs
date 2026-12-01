@@ -58,7 +58,11 @@ export default async function (t) {
       const a = parseArgs(["--jobs=3", "--shard=2/2", "x"]);
       t.ok("--jobs=N・--shard=k/N の形", a.jobs === 3 && same(a.shard, { index: 2, total: 2 }) && same(a.names, ["x"]), JSON.stringify(a));
       t.ok("-jN・-j N の形", parseArgs(["-j4"]).jobs === 4 && parseArgs(["-j", "5"]).jobs === 5);
-      t.ok("既定は利用可能な CPU 数（最大 12）・shard なし・絞り込みなし", DEFAULT_JOBS === Math.min(12, Math.max(1, os.availableParallelism())) && same(parseArgs([]), { names: [], jobs: DEFAULT_JOBS, shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, help: false }));
+      // 手元の既定は 4（CPU が少なければそれ）・CI（環境変数 CI）は利用可能な CPU 数（最大 12）。環境は引数で渡して、この試験を動かす環境の CI に左右されない
+      t.ok("既定は手元 4（CPU が少なければそれ）・CI は利用可能な CPU 数（最大 12）・shard なし・絞り込みなし・鍵は取る", DEFAULT_JOBS === Math.min(12, Math.max(1, os.availableParallelism()))
+        && same(parseArgs([], {}), { names: [], jobs: Math.min(4, DEFAULT_JOBS), shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false })
+        && same(parseArgs([], { CI: "true" }), { names: [], jobs: DEFAULT_JOBS, shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false })
+        && parseArgs(["--jobs", "7"], {}).jobs === 7 && parseArgs(["--jobs", "7"], { CI: "true" }).jobs === 7);
       t.ok("--retry-failed n・--retry-failed=n（0 か 1）。値は suite 名にならない。既定は 0", parseArgs(["--retry-failed", "1", "x"]).retryFailed === 1 && same(parseArgs(["--retry-failed", "1", "x"]).names, ["x"]) && parseArgs(["--retry-failed=0"]).retryFailed === 0 && parseArgs([]).retryFailed === 0);
       t.ok("-- の後ろは全部 suite 名（npm test -- … の形）", same(parseArgs(["--", "--jobs", "2"]).names, ["--jobs", "2"]));
       const bad = [

@@ -53,6 +53,8 @@
 .post-name{font-weight:600;color:var(--ink)}
 .post-head .row-be{margin-left:-2px}
 .post-kind,.post-edited{font-size:var(--fs-xs);color:var(--ink-weak)}
+/* bot の返事の頭: ロゴの後ろに、既定と違うモデルだけ（チャットの返答の頭の .who-model と同じ決まり。承認済み 2026-12-01） */
+.post-model{font-size:var(--fs-xs);color:var(--ink-weak);white-space:nowrap}
 .post-when{font:var(--fs-xs) var(--font);color:var(--ink-weak);opacity:0;transition:opacity var(--dur-fast) var(--ease-out);font-variant-numeric:tabular-nums}
 .post:hover .post-when,.post:focus-within .post-when{opacity:1}
 @media (hover:none){.post-when{opacity:1}}
@@ -123,6 +125,14 @@
 .post.sys .post-av,.post.sys .post-head .post-name{visibility:hidden}
 .post.sys .post-body{color:var(--ink-weak);font-size:var(--fs-s)}
 .post.sys .post-tools{display:none}
+/* 使用量の上限の知らせ（Post.notice。承認済み 2026-12-01）: 値（エージェント・モデル）はロゴつきの太字（チャットの設定の跡 web/settings-trace.css と同じ）。
+   切り替えた知らせ（.trace）は設定の跡と同じ小さい行で、頭を隠して時刻を右端に置く */
+.post.sys .st-v{font-weight:600;color:var(--ink)}
+.post.sys .st-v .row-be{display:inline-flex;vertical-align:-2px;margin-right:3px}
+.post.sys.trace .post-head{display:none}
+.post.sys.trace .post-body{display:flex;align-items:baseline;gap:8px;font-size:var(--fs-xs)}
+.post.sys.trace .sys-trace-text{flex:1;min-width:0}
+.post.sys.trace .sys-trace-when{flex:none;font-variant-numeric:tabular-nums}
 /* あなたの投稿の添付の行（📎 N ▾。Chats の .msg-tools） */
 .post-main > .msg-tools{margin-top:4px}
 /* 送り直すと消える投稿（Chats の .mw.doomed と同じ薄さ）。編集中の投稿には名前の横に「編集中」の札（.editing-tag。web/style.css） */
@@ -286,7 +296,7 @@ body.channels #cbox .recall-open{display:none}
   .post-av,.post-av.you{width:20px;height:20px;font-size:11px;align-self:start;margin-top:2px}
   .post-head{grid-column:2;min-height:24px;font-size:var(--fs-meta);color:var(--ink-weak);margin-bottom:2px;padding-right:24px}
   .post-when{font-size:var(--fs-s)}
-  .post-kind,.post-edited{font-size:var(--fs-meta)}
+  .post-kind,.post-edited,.post-model{font-size:var(--fs-meta)}
   .post.sys{grid-template-columns:minmax(0,1fr);padding:2px 0;margin-bottom:6px}
   .post.sys .post-av{display:none}
   .post.sys .post-head{grid-column:1;min-height:0}

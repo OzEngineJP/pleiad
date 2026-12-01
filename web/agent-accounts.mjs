@@ -261,44 +261,6 @@ export function setupAgentAccounts({ cmd, request = cmd, openSettings, requests,
   };
   const close = () => { panel.hidden = true; view = null; $('aaForm').hidden = true; resetForm(); void cancelFlow(); };
   const openForm = () => { resetForm(); confirming = ''; $('aaForm').hidden = false; draw(); $('aaName').focus(); };
-  /**
-   * 足す前の注意のモーダル（エージェントの記述の accountAddNotice の鍵。<鍵>.title・.body・.ok）。［理解して追加する］で true、［やめる］・Esc で false。
-   * 面の中に置く（試験が見つけやすく、閉じれば消える）。showModal が無い環境でも open で出す
-   */
-  // i18n-dynamic: agentAccounts.addNotice.
-  function confirmNotice(key) {
-    return new Promise((resolve) => {
-      const dialog = el('dialog', 'rm-dialog aa-notice');
-      dialog.setAttribute('aria-labelledby', 'aaNoticeTitle');
-      const title = el('h2', null, t(`${key}.title`)); title.id = 'aaNoticeTitle';
-      let decided = false;
-      const done = (yes) => {
-        if (decided) return;
-        decided = true;
-        const finish = () => { dialog.remove(); resolve(yes); };
-        if (!dialog.matches?.(':modal')) { finish(); return; }
-        dialog.addEventListener('close', finish, { once: true });
-        dialog.close();
-      };
-      const no = button(t('agentAccounts.cancel'), () => done(false));
-      const yes = button(t(`${key}.ok`), () => done(true), 'btn btn-primary');
-      yes.dataset.act = 'notice-ok'; no.dataset.act = 'notice-cancel';
-      const actions = el('div', 'mp-actions'); actions.append(no, yes);
-      dialog.append(title, el('p', 'rm-dialog-hint', t(`${key}.body`)), actions);
-      dialog.addEventListener('cancel', (e) => { e.preventDefault?.(); done(false); });
-      // Esc は 1 層だけ閉じる（設定の画面まで閉じない。追加の欄の Esc と同じ）
-      dialog.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || e.isComposing) return; e.preventDefault(); e.stopPropagation(); done(false); });
-      panel.append(dialog);
-      if (typeof dialog.showModal === 'function') dialog.showModal(); else dialog.setAttribute('open', '');
-      yes.focus?.();
-    });
-  }
-  /** 追加の欄を開く。notice（記述の accountAddNotice）があるときは、先に注意のモーダルを出し、［理解して追加する］のときだけ名前の欄へ進む */
-  const add = async ({ notice = null } = {}) => {
-    if (notice && !(await confirmNotice(notice))) { onAddEnd(); return false; }
-    openForm();
-    return true;
-  };
   $('aaCancel').onclick = () => {
     const was = editingId, adding = !was;
     $('aaForm').hidden = true; resetForm();
@@ -323,7 +285,7 @@ export function setupAgentAccounts({ cmd, request = cmd, openSettings, requests,
   return {
     open, load, authEvent, close,
     /** 追加の欄（名前 →［足してログインする］）を開く（一覧の［＋ 接続先を追加］→ 公式） */
-    add,
+    add: openForm,
     /** 追加の欄が開いている・追加のログインが走っている */
     get adding() { return !panel.hidden && ((!$('aaForm').hidden && !editingId) || Boolean(flow && !flow.settled)); },
     /** 既定の印・［既定にする］を描き直す */

@@ -13,6 +13,7 @@ import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
 import { copyGlyphs, copyToClipboard } from '../message-actions.mjs';
 import { REPLY_PATH } from '../icons.mjs';
+import { postRun, runVocab, runModelLabel, postModelLabel, backendLabelOf, postNoticeParts, noticeNodes } from './agent-run.mjs';
 
 export function paintChecklist(body, working) {
   paintMarkdownChecklist(body, working ? () => runMark(t('channels:feed.state.working')) : undefined);
@@ -311,6 +312,12 @@ export function renderSummary(post, ctx) {
   return b;
 }
 
+/** bot の返事を書いた先（実際に動いたエージェント・モデル）。その返答の記録 → 会話の行 → bot の定義 */
+function botPostRun(post, ctx) {
+  const row = post.turn?.sessionId ? ctx.host.state?.sessions?.find((s) => s.id === post.turn.sessionId) ?? null : null;
+  return postRun(post, { row, bot: ctx.bots.get(post.author?.botId) });
+}
+
 /**
  * React が用意した行に投稿の中身を（再）描画する。
  * @param {HTMLElement} root
@@ -319,8 +326,11 @@ export function renderSummary(post, ctx) {
  */
 export function fillPost(root, post, ctx) {
   const info = authorInfo(post.author, ctx);
-  // システム側の投稿（Pleiad の知らせ）は、Chats のシステム側の行と同じく小さく中立に出す（道具・リアクションは無い）
-  root.className = `post${post.deletedAt ? ' deleted' : ''}${info.you ? ' mine' : ''}${info.kind === 'system' ? ' sys' : ''}`;
+  // 使用量の上限の知らせ（Post.notice）: 値（エージェント・モデル）をロゴつきの太字にする。記録の無い・読めない知らせは今までの本文
+  const notice = info.kind === 'system' && !post.deletedAt ? postNoticeParts(post, ctx) : null;
+  // システム側の投稿（Pleiad の知らせ）は、Chats のシステム側の行と同じく小さく中立に出す（道具・リアクションは無い）。
+  // 切り替えた知らせ（trace）はチャットの設定の跡と同じ小さい行で、時刻は右端
+  root.className = `post${post.deletedAt ? ' deleted' : ''}${info.you ? ' mine' : ''}${info.kind === 'system' ? ' sys' : ''}${notice?.kind === 'limitSwitched' ? ' trace' : ''}`;
   root.dataset.postId = post.id;
   root.dataset.author = info.kind;
   const av = info.kind === 'bot' ? botIcon(ctx.bots.get(post.author.botId), 'post-av') : el('span', `post-av${info.you ? ' you' : ''}`, info.avatar);
@@ -329,9 +339,23 @@ export function fillPost(root, post, ctx) {
 
   const head = el('div', 'post-head');
   head.append(el('b', 'post-name', info.name));
-  if (info.backend) {
-    const label = ctx.host.state?.backends?.find((b) => b.id === info.backend)?.label ?? info.backend;
-    head.append(backendLogo(info.backend, label));
+  // bot の返事の頭: ロゴ・モデルはその返答の記録（Post.turn）から。記録の無い古い投稿は会話の行 → bot の定義（web/channels/agent-run.mjs）
+  const run = info.kind === 'bot' ? botPostRun(post, ctx) : null;
+  const backend = run?.backend ?? info.backend;
+  if (backend) {
+    const label = backendLabelOf(ctx.host, backend);
+    let title = label;
+    let modelText = '';
+    if (run) {
+      const vocab = runVocab(ctx.host);
+      if (run.model) vocab.want(run);
+      const models = vocab.models(run);
+      const full = runModelLabel(run, models, label);
+      if (full) title = t('channels:agentRun.post', { backend: label, model: full });
+      modelText = postModelLabel(run, models);
+    }
+    head.append(backendLogo(backend, title));
+    if (modelText) head.append(el('span', 'post-model', `· ${modelText}`));
   }
   if (post.routine) head.append(el('span', 'post-kind', t('channels:feed.routine')));
   // 分けたスレッドの根（channels.branchThread）。元のスレッドと同じ本文が並ぶので、枝だと分かる札
@@ -349,6 +373,16 @@ export function fillPost(root, post, ctx) {
   } else if (isTurnFailure(post) || (post.turn && !hasText(post))) {
     // 本文は出さない（失敗は「✕ 失敗 · 理由」、待つ間は「考えている」の行が返事の場所を占める。「…」は待ちの印で、読ませない）
     body.hidden = true;
+  } else if (notice) {
+    if (notice.kind === 'limitSwitched') {
+      // 設定の跡と同じ行: 文の右端に時刻（頭は隠す。web/channels-feed.css の .post.sys.trace）
+      const text = el('span', 'sys-trace-text');
+      text.append(...noticeNodes(notice.parts));
+      const at = el('time', 'sys-trace-when', whenText(post.at));
+      at.dateTime = new Date(post.at).toISOString();
+      at.title = fmt.dateTime(post.at);
+      body.append(text, at);
+    } else body.append(...noticeNodes(notice.parts));
   } else if (info.kind === 'human') {
     // あなたの投稿は Chats の自分の発言と同じ描き方（添付をその位置に・長ければ畳む。原文は dataset.raw。web/user-message.mjs）
     body.classList.add('body');

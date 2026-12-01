@@ -278,8 +278,7 @@ export function createAgentConnections({
     const official = () => {
       connAddOpen = '';
       if (kind === 'token') claudeAccounts.add().then(() => renderAuth());
-      // 記述に注意（accountAddNotice）があるエージェントは、モーダルで［理解して追加する］を押してから名前の欄が開く
-      else if (kind === 'agent') agentAccounts.add({ notice: b.accountAddNotice ?? null }).then(() => renderAuth());
+      else if (kind === 'agent') { agentAccounts.add(); renderAuth(); }
     };
     const closeKinds = () => { connAddOpen = ''; renderAuth(); byId("authSec").querySelector(`[data-agent="${b.id}"] [data-add]`)?.focus(); };
     if (connAddOpen !== b.id) {

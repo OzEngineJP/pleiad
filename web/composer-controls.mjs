@@ -18,7 +18,7 @@ import { t } from "./i18n.mjs";
 import { splitChipLabel } from "./composer-layout.mjs";
 import { runMark } from "./arc.mjs";
 import { botIcon } from "./channels/bot-icon.mjs";
-import { backendLogo } from "./side.mjs";
+import { agentLogo } from "./side.mjs";
 import { percentText } from "./header-usage.mjs";
 
 /** 一覧の「既定」の札 */
@@ -376,17 +376,8 @@ export function folderBrowser({ listFolders, box, err, onChoose, onAt = () => {}
 }
 
 // ---- エージェント・モデル・エフォート・アカウント・承認モード（モデルの面）
-/** エージェントのロゴ（読み上げない。名前は横の字で読む） */
-function logo(id) {
-  const mark = backendLogo(id, '');
-  mark.removeAttribute('title');
-  mark.setAttribute('aria-hidden', 'true');
-  for (const node of mark.querySelectorAll('[aria-label],[alt]')) {
-    node.removeAttribute('aria-label');
-    if (node.tagName === 'IMG') node.alt = '';
-  }
-  return mark;
-}
+/** エージェントのロゴ（読み上げない。名前は横の字で読む。web/side.mjs の agentLogo） */
+const logo = agentLogo;
 
 /** Chats とスレッドで同じ「宛先とモデル」のチップを描く。 */
 export function paintWhoChip(chip, { bot = null, backend, backendLabel = backend, model, effort = '', changed = false, sent = false, endpoint = false, oneM = false, title = null, pending = false }) {

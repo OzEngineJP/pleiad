@@ -90,7 +90,7 @@ export default async function (t) {
           dir: path.join(tmp, `stub-${steerKind}-${++worlds}`),
           get: async () => channel, getPost: async ({ postId }) => structuredClone(posts.find((x) => x.id === postId) ?? null),
           read: async () => ({ posts: structuredClone(posts) }),
-          post: async (a, by) => { const post = { id: `p_t${++postSeq}`, channelId: a.channelId, threadId: a.threadId, author: by?.kind === 'system' ? { kind: 'system' } : { kind: 'bot', botId: 'b_1' }, text: a.text, state: a.state, turn: a.turn, ...(typeof a.failure === 'string' ? { failure: a.failure } : {}), mentions: [], at: 4000, reactions: {} }; posts.push(post); return post; },
+          post: async (a, by) => { const post = { id: `p_t${++postSeq}`, channelId: a.channelId, threadId: a.threadId, author: by?.kind === 'system' ? { kind: 'system' } : { kind: 'bot', botId: 'b_1' }, text: a.text, state: a.state, turn: a.turn, ...(typeof a.failure === 'string' ? { failure: a.failure } : {}), ...(a.notice ? { notice: a.notice } : {}), mentions: [], at: 4000, reactions: {} }; posts.push(post); return post; },
           edit: async (a) => { const post = posts.find((x) => x.id === a.postId); Object.assign(post, ...[a.text !== undefined && { text: a.text }, a.state && { state: a.state }, a.presents && { presents: a.presents }, a.failedWithBody && { failedWithBody: true }, typeof a.failure === 'string' && { failure: a.failure }].filter(Boolean)); return structuredClone(post); },
           remove: async () => {},
           // 取り下げた投稿は流れから外れる（本物の store の snapshot と同じ）
@@ -111,7 +111,7 @@ export default async function (t) {
           agentLocaleFor: async () => 'ja', currentLocale: () => 'ja', emitSession: (id, e) => emitted.push({ id, ...e }),
           abortSessions: async (a) => { aborted.push(a); },
           // realStart: 本物の runTurn と同じく、始まったら turnExtras を呼ぶ（始まったターンは starting を受け取る）
-          runTurn: async (args, _onStarted, hooks) => { started.push({ args, hooks }); if (realStart) await dRef.turnExtras({ info: { sessionId: args.sessionId }, agentLocale: 'ja', stream: {} }); return 'ok'; },
+          runTurn: async (args, _onStarted, hooks) => { started.push({ args, hooks }); if (realStart) await dRef.turnExtras({ info: { sessionId: args.sessionId, backend: sessions[args.sessionId]?.backend, model: sessions[args.sessionId]?.model, account: sessions[args.sessionId]?.claudeAccount, endpoint: sessions[args.sessionId]?.compatEndpoint }, agentLocale: 'ja', stream: {} }); return 'ok'; },
           lastReply: async () => '終わり',
         };
         const BOT_LIST = (more ? [{ id: 'b_1', name: 'Owl', icon: '🦉' }, { id: 'b_2', name: 'Lynx', icon: '🐺' }, { id: 'b_3', name: 'Fox', icon: '🦊' }] : [{ id: 'b_1', name: 'Owl', icon: '🦉' }])
@@ -1033,14 +1033,30 @@ export default async function (t) {
         t.ok('上限: bot が書いた分は残し、解除の時刻が分からなければ時刻なしで知らせる（休憩中にはしない）', kept.text === '途中まで書いた返事です。' && kept.state === 'stopped'
           && k.posts.some((p) => String(p.text).includes('しばらく答えられません')) && k.d.restingUntil(await k.d.bots.get({ botId: 'b_1' })) === null, JSON.stringify(k.posts.map((p) => [p.text, p.state])));
       }
+      // 承認済み（2026-12-01）: 返答の投稿の turn に、その返答を書いた会話の backend・model・account を書く（互換の接続先の会話は account を持たない）
+      for (const endpoint of ['', 'ep_1']) {
+        const w = world('none', { realStart: true });
+        Object.assign(w.sessions.s1, { backend: 'claude', model: 'opus-4.8', claudeAccount: 'acct_a', ...(endpoint ? { compatEndpoint: endpoint } : {}) });
+        w.turns.delete('s1');
+        await w.d.onPosted(w.posts[0], w.channel);
+        await until(() => w.d.activeCount() === 1, { label: '返答の記録の試験で bot が応答を始める' });
+        w.d.onTurnEvent(w.turn, { type: 'text.delta', text: '書きました' });
+        await w.d.onTurnEnd(w.turn, { outcome: 'ok' });
+        const written = w.posts.find((p) => p.turn?.sessionId === 's1');
+        t.ok(endpoint ? 'bot: 互換の接続先の会話の返答は、turn に account を書かない' : 'bot: 返答の投稿の turn に、書いた会話の backend・model・account を残す',
+          written?.turn.backend === 'claude' && written.turn.model === 'opus-4.8' && ('account' in written.turn) === !endpoint, JSON.stringify(written));
+      }
       // 上限で別候補に替える際、未着手の依頼だけ新しい会話に渡し直す。
       for (const startedTool of [false, true]) {
         const w = world('none', { realStart: true });
         const bot = await w.d.bots.get({ botId: 'b_1' });
         bot.routing = { levels: [{ id: 'level_1' }], tiers: { level_1: ['fake:', 'fake:other'] } };
         w.d.bots.routeSession = async ({ limited }) => limited ? { candidate: 'fake:other' } : { keep: true };
+        // 会話の実際の動かし方（返答の投稿の turn・切り替えの知らせに写る）。s1 は Claude の Opus、替わった先 s2 は Antigravity の Flash
+        w.sessions.s1.backend = 'claude'; w.sessions.s1.model = 'opus-4.8'; w.sessions.s1.claudeAccount = 'acct_a';
+        w.host.getBackend = (id) => ({ claude: { label: 'Claude Code' }, antigravity: { label: 'Antigravity' } })[id];
         w.d.bots.createSession = async () => {
-          w.sessions.s2 = { bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } };
+          w.sessions.s2 = { backend: 'antigravity', model: 'gemini-3.8-flash', bot: { ...w.sessions.s1.bot, postCursor: null, delivered: [] } };
           return { sessionId: 's2' };
         };
         w.turns.delete('s1');
@@ -1049,10 +1065,28 @@ export default async function (t) {
         w.d.onTurnEvent(w.turn, startedTool ? { type: 'tool.start', name: 'shell' } : { type: 'thinking.delta', text: '考え中' });
         await w.d.onTurnEnd(w.turn, { outcome: 'limited', interrupted: { reason: 'limit' } });
         const item = (await w.d.inbox.list({})).find(i => i.postId === 'p_root');
+        const line = w.posts.find(p => p.author.kind === 'system' && p.notice);
         t.ok(startedTool ? 'bot: 操作を始めていれば依頼は再試行せず、切り替えを知らせる' : 'bot: 思考だけなら依頼を次の候補へ移す',
           w.threads['c_1/p_root'].sessions.b_1 === 's2' && item?.sessionId === (startedTool ? 's1' : 's2')
           && w.started.filter(({ args }) => args.sessionId === 's2').length === (startedTool ? 0 : 1)
-          && w.posts.some(p => p.author.kind === 'system' && p.text.includes('候補')) === startedTool, JSON.stringify({ item, posts: w.posts }));
+          && Boolean(line) === true, JSON.stringify({ item, posts: w.posts }));
+        // 承認済み（2026-12-01）: 切り替わりは 1 行残る。黙ってやり直す（retry）場面でも残り、止まったものと替えた先が写る
+        t.ok(startedTool ? 'bot: 途中で止めたときの知らせに、止まったエージェントと替えた先を入れる（notice: limitStopped）' : 'bot: 黙ってやり直すときも、切り替わりの 1 行を残す（notice: limitSwitched）',
+          line.notice.kind === (startedTool ? 'limitStopped' : 'limitSwitched') && line.notice.botId === 'b_1'
+          && line.notice.from.backend === 'claude' && line.notice.from.model === 'opus-4.8' && line.notice.from.account === 'acct_a'
+          && line.notice.to.backend === 'antigravity' && line.notice.to.model === 'gemini-3.8-flash'
+          && (startedTool
+            ? line.text.includes('Claude Code') && line.text.includes('gemini-3.8-flash') && line.text.includes('止めました')
+            : line.text === '使用量の上限のため opus-4.8 から gemini-3.8-flash に切り替えました'), JSON.stringify(line));
+        if (!startedTool) {
+          // やり直した返答（新しい会話 s2）の投稿には、その返答を書いた会話の backend・model が turn に残る
+          const next = { ...w.turn, info: { sessionId: 's2' } };
+          w.d.onTurnEvent(next, { type: 'text.delta', text: '替えた先の返事です。' });
+          await until(() => w.posts.some(p => p.turn?.sessionId === 's2'), { label: '替えた先の返事の投稿ができる' });
+          await w.d.onTurnEnd(next, { outcome: 'ok' });
+          const redo = w.posts.find(p => p.turn?.sessionId === 's2');
+          t.ok('bot: やり直した返答の投稿の turn に、替わった先の backend・model を書く', redo?.turn.backend === 'antigravity' && redo.turn.model === 'gemini-3.8-flash' && !('account' in redo.turn), JSON.stringify(redo));
+        }
       }
       // E1-2（Antigravity）: 会話を続けるときに人格（エージェント定義）を渡し直しても最初の指示のまま動くので、人格を直した後の最初のターンに、新しい人格を末尾の文脈として渡す
       {

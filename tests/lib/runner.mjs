@@ -1,13 +1,16 @@
 // tests/run.mjs の実行部。計画（tests/lib/runner-plan.mjs）に従って suite を走らせ、結果を集めて終了コードを返す。
 //
 //   --jobs 1          従来どおり、このプロセスで suite を登録の順に 1 本ずつ。
-//   --jobs N > 1      既定は利用可能な CPU 数（最大 12）。子プロセスの worker（tests/lib/run-worker.mjs）を N 本。重い suite から順に、空いた worker へ 1 本ずつ渡す。
+//   --jobs N > 1      既定は手元 4・CI は利用可能な CPU 数（最大 12）。子プロセスの worker（tests/lib/run-worker.mjs）を N 本。重い suite から順に、空いた worker へ 1 本ずつ渡す。
 //                     worker は suite 1 本ごとに終わるまで次を受けない（同じプロセスの中で suite を並行させない）。
 //                     出力は suite ごとにまとめて、終わった順に出す（行が混ざらない）。
 //
 // --retry-failed 1 のとき: 全体を走らせた後、落ちた suite だけを新しい worker で 1 回だけ流し直す（tests/lib/runner-retry.mjs）。
 //                     通れば緑として扱い、流し直したことは端末・timings・GitHub Actions の注釈とまとめに必ず残す。2 回目も落ちれば失敗。
 //                     ランナーの整合の失敗（worker の異常終了・登録の不一致・worktree の漏れ）は流し直さない。
+//
+// 重い処理の鍵（手元の PC だけ。tests/lib/heavy-lock-gate.mjs・scripts/heavy-lock.mjs）: 全部・--shard・重みの合計が一定以上のときだけ、走らせる前に取る
+//                     （--list の後。待つ間も表示を出す）。CI・--no-lock・鍵を持つ道具から起こされたとき・小さな流し方では取らない。終わりに外す。
 //
 // suite ごとの時間の上限（--jobs N > 1 のとき。tests/lib/runner-plan.mjs の suiteLimitMs。重みの 5 倍と 180 秒の大きい方。PLEIAD_TEST_SUITE_TIMEOUT_MS で固定の値・0 で無し）:
 //                     結果を返さない suite（接続の待ち・子プロセスの待ちが終わらないなど）で CI が黙って止まらないよう、過ぎたら親が、その suite の名前・そこまでの出力・上限を出し、
@@ -33,6 +36,7 @@ import { GLOBALS_ENV, createGlobalGuard, globalsModeFromEnv } from "./global-res
 import { reapOwned, killTagged, WORKER_TAG_ENV } from "./process-reap.mjs";
 import { isRetryable, buildRetryEntry, retryLines, reportRetriesToCi } from "./runner-retry.mjs";
 import { ArgError, USAGE, parseArgs, loadRegistry, loadWeights, weightOf, isWeighted, heaviestFirst, assignShards, planHash, readTimeoutEnv, suiteLimitMs } from "./runner-plan.mjs";
+import { lockForRun } from "./heavy-lock-gate.mjs";
 
 const WORKER_PATH = fileURLToPath(new URL("./run-worker.mjs", import.meta.url));
 const WORKER_EXIT_GRACE_MS = 30_000;
@@ -467,8 +471,21 @@ function buildTimings({ args, weights, selected, totalCount, records, workers, e
 /**
  * tests/run.mjs の本体。終了コードを返す（呼び出し側が process.exit する）。
  * 0 全部通った / 1 失敗・走らなかった・該当なし / 2 引数か登録が不正（何も走らせていない）
+ * 重い処理の鍵（手元で全部などを流すとき）は、--list の後・走らせる前に取り、返る前に外す（異常終了のときは process の exit で外れる）。
  */
-export async function main({ suites: files, baseDir, unitDir = null, argv, root, weightsFile, testEnv }) {
+export async function main(opts) {
+  let release = () => {};
+  try {
+    return await runMain(opts, async (plan) => {
+      const inherited = opts.testEnv?.inheritedLockEnv ?? { held: process.env.PLEIAD_HEAVY_LOCK_HELD, dir: process.env.PLEIAD_LOCK_DIR, slots: process.env.PLEIAD_LOCK_SLOTS };
+      ({ release } = await lockForRun({ ...plan, argv: opts.argv, root: opts.root, inherited }));
+    });
+  } finally {
+    release();
+  }
+}
+
+async function runMain({ suites: files, baseDir, unitDir = null, argv, root, weightsFile, testEnv }, beforeRun) {
   let args;
   try { args = parseArgs(argv); } catch (e) {
     if (!(e instanceof ArgError)) throw e;
@@ -524,6 +541,9 @@ export async function main({ suites: files, baseDir, unitDir = null, argv, root,
     else for (const r of rows) console.log(`${r.name}\t${r.weightMs}${r.weighted ? "" : "\t(重み無し)"}\t${r.file}`);
     return 0;
   }
+
+  // 手元で全部（など重い流し方）を流すときは、重い処理の鍵が空くまで待つ。バナーの前に取り、待つ間は 60 秒ごとに誰が持っているかを出す
+  await beforeRun?.({ args, filtered, sumMs: selected.reduce((n, e) => n + weightOf(weights, e.name), 0) });
 
   if (testEnv.scrubbedEnv.length) console.log(`  実行元の制御用の環境変数を外した: ${testEnv.scrubbedEnv.join(", ")}`);
   if (globalsMode !== "on") console.log(`  ${GLOBALS_ENV}=${globalsMode}: ${globalsMode === "off" ? "suite の後に global を戻さない" : "suite ごとに global の変化を全部出す"}`);

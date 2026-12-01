@@ -1,4 +1,11 @@
 {
+  "agentRun": {
+    "chip": "{{name}} is now running on {{backend}} · {{model}}. Click to open “How it runs” on the bot page",
+    "chipLoading": "{{name}} is now running on {{backend}}. Click to open “How it runs” on the bot page",
+    "post": "{{backend}} · {{model}}",
+    "limitSwitched": "Switched from {{from}} to {{to}} because of the usage limit",
+    "limitStopped": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}."
+  },
   "nextActions": {
     "action": "Ask {{name}} to {{action}}",
     "more": "{{count}} more",

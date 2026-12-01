@@ -1,7 +1,7 @@
 // ply_browser（エージェントのブラウザー操作の口。core/browser-bridge.mjs、ADR 0148）の骨組みと、内蔵ブラウザーのプロフィール（ADR 0078）を削除した後の形。
 //   - 口: 会話ごとの Bearer の鍵・origin の検査・initialize / tools/list / tools/call（載せるツールは無いので呼び出しは断る）
 //   - サーバー越し（fake + parentPort の身代わり）: 設定・中継の準備・新しい会話にプロフィールが無い。ply_browser は渡るが、エージェントへの指示にプロフィールの段落が無い
-//   - agy: 2 つ以上のサーバーは 1 本の中継に束ねる（agy は agent.md の mcpServers の先頭 1 本しか起こさない。1.2.14 で実測）
+//   - agy: 2 つ以上のサーバーは 1 本の中継に束ねる（agy は mcpServers の先頭 1 本しか起こさない。1.2.14 で実測）
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import http from 'node:http';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createBrowserBridge, browserTools, BROWSER_SERVER, BROWSER_WAIT_SLICE_MS } from '../../core/browser-bridge.mjs';
-import { agentDefinition } from '../../core/backends/antigravity-context.mjs';
+import { relayMcpServers } from '../../core/backends/antigravity-context.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
 import { readSessions } from '../lib/data-store.mjs';
@@ -137,14 +137,14 @@ export default async function (t) {
 
   // ---- agy: 2 つ以上のサーバーは 1 本の中継に束ねる
   {
-    const servers = opts => JSON.parse(/\nmcpServers: (\[[^\n]*\])\n/.exec(agentDefinition({ owners: {}, prompt: 'P', cwd: 'C:/w', home: 'C:/h', ...opts }))[1]);
+    const servers = opts => relayMcpServers(opts);
     const one = servers({ contextEnabled: false, browserEnabled: true });
-    t.ok('agy: 1 つだけなら従来どおりのサーバー名と旗', one.length === 1 && one[0].serverName === 'ply_browser' && one[0].args.at(-1) === '--browser'
-      && servers({ contextEnabled: true })[0].args.length === 1 && servers({ contextEnabled: false, computerEnabled: true })[0].args.at(-1) === '--computer', JSON.stringify(one));
+    t.ok('agy: 1 つだけなら従来どおりのサーバー名と旗', one.length === 1 && one[0].name === 'ply_browser' && one[0].args.at(-1) === '--browser'
+      && servers({ contextEnabled: true })[0].args.slice(1).join() === '--context' && servers({ contextEnabled: false, computerEnabled: true })[0].args.at(-1) === '--computer', JSON.stringify(one));
     const bundled = servers({ contextEnabled: false, computerEnabled: true, browserEnabled: true });
-    t.ok('agy: ply_computer と ply_browser は 1 本の中継に旗を並べる', bundled.length === 1 && bundled[0].serverName === 'ply_computer' && bundled[0].args.slice(-2).join() === '--computer,--browser', JSON.stringify(bundled));
+    t.ok('agy: ply_computer と ply_browser は 1 本の中継に旗を並べる', bundled.length === 1 && bundled[0].name === 'ply_computer' && bundled[0].args.slice(-2).join() === '--computer,--browser', JSON.stringify(bundled));
     const all = servers({ contextEnabled: true, computerEnabled: true, browserEnabled: true });
-    t.ok('agy: 3 つとも渡しても 1 本（先頭の名前）', all.length === 1 && all[0].serverName === 'ply_context' && all[0].args.slice(-3).join() === '--context,--computer,--browser', JSON.stringify(all));
+    t.ok('agy: 3 つとも渡しても 1 本（先頭の名前）', all.length === 1 && all[0].name === 'ply_context' && all[0].args.slice(-3).join() === '--context,--computer,--browser', JSON.stringify(all));
 
     const seen = [];
     const upstream = http.createServer((req, res) => {

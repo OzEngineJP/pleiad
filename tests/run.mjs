@@ -1,7 +1,8 @@
 // LLM もサーバも要らないテスト。CI で常時回す。
 //
-//   npm test                          全部（利用可能な CPU 数、最大 12 worker で並列）
-//   npm test -- markdown              名前で絞る（部分一致）
+//   npm test                          全部（worker は手元 4 本・CI は利用可能な CPU 数で最大 12 本。手元では重い処理の鍵を取って、空くまで待つ）
+//   npm test -- markdown              名前で絞る（部分一致。小さな流し方は鍵を取らない）
+//   npm test -- --no-lock             鍵を取らない（逃げ道。--list・--help・CI でも取らない。PLEIAD_HEAVY_LOCK_HELD があるときも取らない）
 //   npm test -- --jobs 1              同じプロセスで登録順に 1 本ずつ
 //   npm test -- --jobs 2              子プロセスの worker 2 本で並列に（重い suite から配る）
 //   npm test -- --shard 2/3           3 分割の 2 番目だけ（時間の重み tests/suite-weights.<win32|linux>.json で決定的に分ける。CI のジョブ分けに）
@@ -1294,6 +1295,8 @@ const SUITES = [
   './unit/channels-feed-ui.mjs',
   // 入力欄を Chats に揃えた分 (ADR 0116): 送る本文と添付の印・書きかけの保存と上限・添付つきの投稿の描き方・配線。画面の打鍵は tests/browser/channels-composer.cjs
   './unit/channels-composer-ui.mjs',
+  // bot の画面の「どのエージェント・モデルで動いているか」（承認済み 2026-12-01）: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・入力欄の読むだけの札・配線。画面は tests/browser/channels-agent-run.cjs
+  './unit/channels-agent-run.mjs',
   // bot のページの決まりごと（フォルダーを限れないモードは範囲 full だけ・承認モードの選び直し・使用量・記憶の出どころの行き先）。画面の打鍵は tests/browser/bot-page.cjs
   './unit/bot-page-model.mjs',
   // 作業場所の判定（web/work-place.mjs）: 中か外かのパス比較（Windows・UNC・`..`）・理由・core の pickCwd と web の「各 bot の動く場所」が同じ答え・既定のモードの選び方が core と同じ
@@ -1325,6 +1328,8 @@ const SUITES = [
   './unit/memory-learn-schedule.mjs',
   // テストランナー自身（tests/lib/runner*.mjs）: 引数・登録の検査・--shard の分け方・--jobs の worker・異常系・環境の隔離。試験用の小さな suite を子プロセスで走らせる（実際の suite は走らせない）
   './unit/runner-contract.mjs',
+  // 重い処理の鍵（scripts/heavy-lock.mjs と tests/lib/heavy-lock-gate.mjs）: 古い道具との共存・二重に取らない・小さな流し方・CI・worktree をまたぐ置き場
+  './unit/heavy-lock.mjs',
   // リリースで使う同一 commit の main CI の照合と公開前の検証条件
   './unit/release-ci-gate.mjs',
   './unit/prepare-electron.mjs',

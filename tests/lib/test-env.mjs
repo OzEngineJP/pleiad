@@ -17,6 +17,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { scrubInheritedEnv } from './inherited-env.mjs';
 
+/** 重い処理の鍵（scripts/heavy-lock.mjs）の環境変数。下の scrub が PLEIAD_ で始まる変数を外すので、その前に控える（値は tests/lib/heavy-lock-gate.mjs が使う） */
+export const inheritedLockEnv = Object.freeze({
+  held: process.env.PLEIAD_HEAVY_LOCK_HELD,
+  dir: process.env.PLEIAD_LOCK_DIR,
+  slots: process.env.PLEIAD_LOCK_SLOTS,
+});
+
 /** 実際に外したもの（名前だけ。値は持たない） */
 export const scrubbedEnv = scrubInheritedEnv(process.env);
 

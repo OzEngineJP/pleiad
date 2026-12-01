@@ -425,7 +425,7 @@ async function probeCodex({ scratch, caps }) {
   };
 }
 
-/** Antigravity: 起動の環境変数・--add-dir の agent.md（mcpServers・指示）・hooks.json・発言に足した指示に届いたか */
+/** Antigravity: 起動の環境変数・ACP の session/new の mcpServers（中継）・--add-dir の agent.md（指示）・hooks.json・発言に足した指示に届いたか */
 async function probeAntigravity({ scratch, caps }) {
   const envFile = path.join(scratch, 'agy-env.json');
   const promptLog = path.join(scratch, 'agy-prompts.log');
@@ -449,15 +449,17 @@ async function probeAntigravity({ scratch, caps }) {
   const siblingSessionId = events.sibling.find((event) => event.type === 'session')?.sessionId ?? null;
   const siblingMessages = siblingSessionId ? await antigravity.getMessages(siblingSessionId).catch(() => []) : [];
   const agentMd = String(seenEntry.agentMd ?? '');
+  // 中継は agent.md ではなく ACP の mcpServers で渡る（issue #256）
+  const relay = JSON.stringify(seenEntry.acpMcpServers ?? []);
   const env = seenEntry.env ?? {};
-  const seen = { env: Object.keys(env).sort(), agent: seenEntry.agent, agentMd: agentMd.slice(0, 400), hooks: String(seenEntry.hooksJson ?? '').slice(0, 200), wire: wires.first.slice(0, 200), history: firstMessages.map((message) => `${message.role}: ${String(message.text ?? '').slice(0, 120)}`) };
+  const seen = { env: Object.keys(env).sort(), agent: seenEntry.agent, agentMd: agentMd.slice(0, 400), relay: relay.slice(0, 400), hooks: String(seenEntry.hooksJson ?? '').slice(0, 200), wire: wires.first.slice(0, 200), history: firstMessages.map((message) => `${message.role}: ${String(message.text ?? '').slice(0, 120)}`) };
   return {
     seen,
     evidence: {
       plyInstructions: has(wires.first, MARK.instructions),
-      plyAgents: has(wires.first, MARK.agents) && has(agentMd, '--agents'),
-      browser: envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(agentMd, '--browser') && has(agentMd, MARK.browserInstructions),
-      plyControl: envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(agentMd, '--control') && has(agentMd, instr('control')),
+      plyAgents: has(wires.first, MARK.agents) && has(relay, '--agents'),
+      browser: envOf(env, 'AGENT_BROWSER_CONFIG', MARK.browserEnv.AGENT_BROWSER_CONFIG) && has(relay, '--browser') && has(agentMd, MARK.browserInstructions),
+      plyControl: envOf(env, 'PLEIAD_CONTROL_TOKEN', 'control-token') && has(relay, '--control') && has(agentMd, instr('control')),
       secrets: envOf(env, MARK.secretName, MARK.secretValue) && has(agentMd, instr('secrets')),
       visualize: has(wires.first, MARK.visualize) && has(wires.resumed, `${MARK.visualize}-RESUMED`),
       shell: has(wires.first, 'PLY-DELIVERY-SHELL-RESULT') && has(wires.resumed, 'PLY-DELIVERY-SHELL-RESUMED'),
@@ -467,8 +469,8 @@ async function probeAntigravity({ scratch, caps }) {
       instructionsStayOutOfHistory: firstMessages.some((message) => message.role === 'user')
         && !firstMessages.some((message) => message.role === 'user' && /PLY-DELIVERY-(?:INSTRUCTIONS|AGENTS|VISUALIZE)/.test(message.text ?? '')),
       hooks: has(String(seenEntry.hooksJson ?? ''), 'pleiad-delivery-hook'),
-      plyContext: envOf(env, 'PLY_CONTEXT_URL', runtime('context').url) && has(agentMd, '--context') && has(agentMd, instr('context')),
-      computerUse: envOf(env, 'PLY_COMPUTER_URL', runtime('computer').url) && has(agentMd, '--computer') && has(agentMd, instr('computer')),
+      plyContext: envOf(env, 'PLY_CONTEXT_URL', runtime('context').url) && has(relay, '--context') && has(agentMd, instr('context')),
+      computerUse: envOf(env, 'PLY_COMPUTER_URL', runtime('computer').url) && has(relay, '--computer') && has(agentMd, instr('computer')),
     },
   };
 }

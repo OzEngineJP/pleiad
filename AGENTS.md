@@ -25,6 +25,7 @@ core/（サーバー。backends/ はエージェント 1 種類 1 ファイル�
 ## 試験
 
 - コード変更後は worktree の中で `npm test`（LLM を呼ばない）。1 本は `node tests/run.mjs <名前>`、ほかの引数は `tests/run.mjs` の冒頭。全件は 10 分を超えることがあるので、ログに書いて最後まで待ち、打ち切った結果を通過としない。
+- 手元の PC で全部（`npm test`）・`--shard` を流すと、重い処理の鍵（`scripts/heavy-lock.mjs`。共有の枠 3 つ）を自動で取り、空くまで待つ（待つ間は `[with-lock] waiting (shared): slot1: pid=… <コマンド> (waited N min)`）。並列の既定は手元 4・CI は従来どおり。1〜数本の絞り込み・`--list`・CI は取らない。逃げ道は `--no-lock`。`with-lock.mjs -- npm test` のように巻いて流しても二重には取らない。決まりは `docs/dev-verification.md`「並列と分割」。
 - `npm run test:e2e` は本物の LLM を呼ぶので、実サービスとの接続を確かめる変更でだけ流す。文書だけの変更は内容と `git diff --check` の確認でよい。
 - 試験・画面の確かめでつまずいたら、先に `docs/dev-verification.md`。
 
