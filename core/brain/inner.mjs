@@ -86,13 +86,19 @@ export function streamLines(stream, { locale, now, maxTokens = TAIL_TOKENS }) {
   return lines.reverse();
 }
 
+/**
+ * 会話の末尾に足す ToDo の要約（変わった項目だけ、3 行・約 300 トークンまで）と、届けた版（versions。次の回の previous）。
+ * 完了を届け終えた項目は versions から外す（完了の項目は届けた版が無ければ読まないので、二度と出ない）。
+ * こうして末尾の文も versions も、終わった項目の数に比例して伸びない
+ */
 export function todoContext({ items, previous, wrap = text => text }) {
   const delivered = previous ?? {};
-  const active = items.filter(item => item.followUp?.status !== 'expired' && (item.status !== 'done' || delivered[item.id]));
+  const versionOf = item => createHash('sha256').update(JSON.stringify([item.updatedAt, item.status, item.waiting, item.humanWaiting, item.text, item.followUp])).digest('base64url');
+  const active = items.filter(item => item.followUp?.status !== 'expired' && (item.status !== 'done' || (delivered[item.id] && delivered[item.id] !== versionOf(item))));
   const versions = Object.fromEntries(active.map(item => [item.id, delivered[item.id]]).filter(([, version]) => version));
   const lines = [];
   for (const item of active) {
-    const version = createHash('sha256').update(JSON.stringify([item.updatedAt, item.status, item.waiting, item.humanWaiting, item.text, item.followUp])).digest('base64url');
+    const version = versionOf(item);
     if (version === versions[item.id]) continue;
     const state = item.status === 'done' ? 'done' : item.humanWaiting ? 'waiting for human' : item.status;
     const label = `- (${item.id}) [${state}]`;

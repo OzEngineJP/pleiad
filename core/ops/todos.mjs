@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { agentT } from '../i18n.mjs';
 import { defineOp, OpError } from './registry.mjs';
 import { byAgent } from './redact.mjs';
-import { TODO_ITEMS_MAX, TODO_LINKS_MAX, TODO_PATH_MAX, TODO_STATUSES, TODO_TITLE_MAX, TODO_URL_MAX, LINK_KINDS } from '../todos.mjs';
+import { TODO_LINKS_MAX, TODO_PATH_MAX, TODO_STATUSES, TODO_TITLE_MAX, TODO_URL_MAX, LINK_KINDS, todoCounts } from '../todos.mjs';
 
 const D = (id, key) => `agent:ops.todos.${id}.${key}`;
 const RISK_REASON = "A to-do item is a note inside one conversation. Writing it sends nothing, deletes no work and widens no permission; it is removed together with the conversation. A human can edit another conversation's to-dos too, so an agent is treated the same (ADR 0082)";
@@ -23,7 +23,8 @@ const linkInput = id => z.object({
   title: z.string().max(TODO_TITLE_MAX).optional(),
 }).describe(D(id, 'link'));
 const status = id => z.enum(TODO_STATUSES).optional().describe(D(id, 'status'));
-const after = id => z.array(z.string().min(1).max(80)).max(TODO_ITEMS_MAX).optional().describe(D(id, 'after'));
+const after = id => z.array(z.string().min(1).max(80)).optional().describe(D(id, 'after'));
+const resultMode = id => z.enum(['changed', 'all']).optional().describe(D(id, 'result'));
 const links = id => z.array(linkInput(id)).max(TODO_LINKS_MAX).optional().describe(D(id, 'links'));
 
 const details = id => ({
@@ -40,7 +41,16 @@ const itemOut = z.object({
   taskIssue: z.enum(['failed', 'cancelled', 'interrupted']).nullable(),
   order: z.number(), by: byOut, updatedBy: byOut, createdAt: z.number().nullable(), updatedAt: z.number().nullable(),
 });
-const listOut = z.object({ sessionId: z.string(), rev: z.number().int(), items: z.array(itemOut) });
+const countsOut = z.object({ total: z.number().int(), todo: z.number().int(), doing: z.number().int(), done: z.number().int(), waiting: z.number().int() });
+const listOut = z.object({
+  sessionId: z.string(), rev: z.number().int(), items: z.array(itemOut),
+  counts: countsOut.optional(), matched: z.number().int().optional(), nextOffset: z.number().int().optional(),
+});
+/** 書く操作の返り値。result: 'changed' は変わった・増えた項目だけ（items）と消えた ID（removed）、'all' は全件 */
+const writeOut = z.object({
+  sessionId: z.string(), rev: z.number().int(), result: z.enum(['changed', 'all']), items: z.array(itemOut),
+  removed: z.array(z.string()).optional(), counts: countsOut,
+});
 
 /** AI は sessionId を省けば自分の会話。画面は省けない */
 function target(ctx, given) {
@@ -64,26 +74,49 @@ function opError(ctx, e) {
   if (e.code === 'CONFLICT') return new OpError('TODO_CONFLICT', agentT(ctx.locale, 'ops.errors.TODO_CONFLICT', { rev: e.detail?.rev ?? '' }));
   return new OpError('TODO_CYCLE', agentT(ctx.locale, 'ops.errors.TODO_CYCLE', { id: e.detail?.id ?? '' }));
 }
+/**
+ * 書いた結果を返す形にする。既定は AI へは 'changed'（変わった項目・消えた ID・数だけ。並びが長くても文脈が膨らまない）、
+ * 画面（人）へは 'all'（パネルが返り値の全件で描き直す）
+ */
+export function writeResult(ctx, mode, { touched = [], removed = [], ...out }) {
+  const result = mode ?? (byAgent(ctx) ? 'changed' : 'all');
+  const counts = todoCounts(out.items);
+  if (result === 'all') return { ...out, result, counts };
+  const keep = new Set(touched);
+  const { items, ...rest } = out;
+  return { ...rest, result, items: items.filter(t => keep.has(t.id)), removed, counts };
+}
 /** 書く前に会話があるか確かめ、書いて、決まった形で返す */
-async function write(ctx, given, fn) {
+async function write(ctx, given, mode, fn) {
   const id = target(ctx, given);
   if (!(await ctx.sessions.get(id))) throw missing(ctx, id);
   const by = await byOf(ctx);
-  try { return { sessionId: id, ...fn({ kind: 'session', id }, by) }; }
+  try { return writeResult(ctx, mode, { sessionId: id, ...fn({ kind: 'session', id }, by) }); }
   catch (e) { throw opError(ctx, e); }
 }
+/** list の絞り込み（何も渡さなければ undefined = 今までどおり全件） */
+function filtersOf({ includeDone, countsOnly, offset, limit }) {
+  if (includeDone === undefined && countsOnly === undefined && offset === undefined && limit === undefined) return undefined;
+  return { includeDone, countsOnly, offset, limit };
+}
+const listFilters = id => ({
+  includeDone: z.boolean().optional().describe(D(id, 'includeDone')),
+  countsOnly: z.boolean().optional().describe(D(id, 'countsOnly')),
+  offset: z.number().int().min(0).optional().describe(D(id, 'offset')),
+  limit: z.number().int().min(1).max(1000).optional().describe(D(id, 'limit')),
+});
 
 export const todoOps = [
   defineOp({
     id: 'todos.list', summary: D('list', 'summary'), risk: 'read', scope: 'session',
-    input: z.object({ sessionId: sessionId('list') }),
+    input: z.object({ sessionId: sessionId('list'), ...listFilters('list') }),
     output: listOut,
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['todos', 'list'], positional: ['sessionId'] } },
-    handler: async (ctx, { sessionId: given }) => {
+    handler: async (ctx, { sessionId: given, ...filters }) => {
       const id = target(ctx, given);
       // 画面は開いている会話を読むだけ（会話の確かめは一覧ごとに重いので、AI のときだけ）
       if (byAgent(ctx) && !(await ctx.sessions.get(id))) throw missing(ctx, id);
-      try { return { sessionId: id, ...ctx.todos.list({ kind: 'session', id }) }; }
+      try { return { sessionId: id, ...ctx.todos.list({ kind: 'session', id }, filtersOf(filters)) }; }
       catch (e) { throw opError(ctx, e); }
     },
   }),
@@ -96,14 +129,15 @@ export const todoOps = [
         ...details('add'),
         status: status('add'), after: after('add'), links: links('add'),
         ref: z.string().min(1).max(40).optional().describe(D('add', 'ref')),
-      })).min(1).max(TODO_ITEMS_MAX).describe(D('add', 'items')),
+      })).min(1).describe(D('add', 'items')),
       before: z.string().min(1).max(80).optional().describe(D('add', 'before')),
       ifRev: ifRev('add'),
+      result: resultMode('add'),
     }),
-    output: listOut,
+    output: writeOut,
     surfaces: { ui: true, mcp: 'catalog', cli: true },
-    handler: (ctx, { sessionId: given, items, before, ifRev: rev }) =>
-      write(ctx, given, (scope, by) => ctx.todos.add(scope, { entries: items, before, ifRev: rev, by })),
+    handler: (ctx, { sessionId: given, items, before, ifRev: rev, result }) =>
+      write(ctx, given, result, (scope, by) => ctx.todos.add(scope, { entries: items, before, ifRev: rev, by })),
   }),
   defineOp({
     id: 'todos.update', summary: D('update', 'summary'), risk: 'write', riskReason: RISK_REASON, scope: 'session',
@@ -117,30 +151,32 @@ export const todoOps = [
         addLinks: z.array(linkInput('update')).max(TODO_LINKS_MAX).optional().describe(D('update', 'addLinks')),
         removeLinks: z.array(z.string().max(TODO_URL_MAX)).max(TODO_LINKS_MAX).optional().describe(D('update', 'removeLinks')),
         before: z.string().min(1).max(80).nullable().optional().describe(D('update', 'before')),
-      })).min(1).max(TODO_ITEMS_MAX).describe(D('update', 'items')),
+      })).min(1).describe(D('update', 'items')),
       ifRev: ifRev('update'),
+      result: resultMode('update'),
     }),
-    output: listOut,
+    output: writeOut,
     surfaces: { ui: true, mcp: 'catalog', cli: true },
-    handler: (ctx, { sessionId: given, items, ifRev: rev }) =>
-      write(ctx, given, (scope, by) => ctx.todos.update(scope, { changes: items, ifRev: rev, by })),
+    handler: (ctx, { sessionId: given, items, ifRev: rev, result }) =>
+      write(ctx, given, result, (scope, by) => ctx.todos.update(scope, { changes: items, ifRev: rev, by })),
   }),
   defineOp({
     id: 'todos.remove', summary: D('remove', 'summary'), risk: 'write', riskReason: RISK_REASON, scope: 'session',
     input: z.object({
       sessionId: sessionId('remove'),
-      ids: z.array(z.string().min(1).max(80)).min(1).max(TODO_ITEMS_MAX).describe(D('remove', 'ids')),
+      ids: z.array(z.string().min(1).max(80)).min(1).describe(D('remove', 'ids')),
       items: z.array(z.object({
         id: z.string().min(1).max(80).describe(D('update', 'id')),
         after: after('update'),
         before: z.string().min(1).max(80).nullable().optional().describe(D('update', 'before')),
-      })).max(TODO_ITEMS_MAX).optional().describe(D('remove', 'items')),
+      })).optional().describe(D('remove', 'items')),
       ifRev: ifRev('remove'),
+      result: resultMode('remove'),
     }),
-    output: listOut,
+    output: writeOut,
     surfaces: { ui: true, mcp: 'catalog', cli: true },
-    handler: (ctx, { sessionId: given, ids, items, ifRev: rev }) =>
-      write(ctx, given, (scope, by) => ctx.todos.remove(scope, { ids, changes: items ?? [], ifRev: rev, by })),
+    handler: (ctx, { sessionId: given, ids, items, ifRev: rev, result }) =>
+      write(ctx, given, result, (scope, by) => ctx.todos.remove(scope, { ids, changes: items ?? [], ifRev: rev, by })),
   }),
   defineOp({
     id: 'todos.checkLinks', summary: D('checkLinks', 'summary'), risk: 'read', scope: 'session',
@@ -175,15 +211,17 @@ export const todoListOps = [
     const verb = id.split('.')[1];
     const opId = `todoLists.${verb}`;
     const description = key => `agent:ops.${opId}.${key}`;
-    const args = input.omit({ sessionId: true }).extend({
+    // 単独の一覧は画面だけが使う（返り値はいつも全件。result は持たない）
+    const args = input.omit({ sessionId: true, ...('result' in input.shape && { result: true }) }).extend({
       listId: listId.describe(description('listId')),
       ...('ifRev' in input.shape && { ifRev: input.shape.ifRev.describe('agent:ops.todoLists.ifRev') }),
     });
-    const response = verb === 'checkLinks' ? output : listOut.omit({ sessionId: true }).extend({ name: z.string() });
+    const response = verb === 'checkLinks' ? output
+      : (verb === 'list' ? listOut : writeOut).omit({ sessionId: true }).extend({ name: z.string() });
     return defineOp({
       id: opId, summary: description('summary'), risk, riskReason: listWriteReason,
       input: ['add', 'update'].includes(verb) ? args.extend({
-        items: z.array(input.shape.items.element.omit({ taskId: true })).min(1).max(TODO_ITEMS_MAX).describe(description('items')),
+        items: z.array(input.shape.items.element.omit({ taskId: true })).min(1).describe(description('items')),
       }) : args,
       output: response, surfaces: uiOnly,
       handler: (ctx, { listId: id, items, ifRev, ...rest }) => {
@@ -191,12 +229,13 @@ export const todoListOps = [
         if (name === undefined) throw new OpError('TODO_LIST_NOT_FOUND', 'ToDo list not found');
         const scope = { kind: 'list', id };
         const by = { kind: 'user' };
+        const all = out => ({ name, ...writeResult(ctx, 'all', out) });
         try {
           switch (verb) {
-            case 'list': return { name, ...ctx.todos.list(scope) };
-            case 'add': return { name, ...ctx.todos.add(scope, { ...rest, entries: items, ifRev, by }) };
-            case 'update': return { name, ...ctx.todos.update(scope, { changes: items, ifRev, by }) };
-            case 'remove': return { name, ...ctx.todos.remove(scope, { ...rest, changes: items ?? [], ifRev, by }) };
+            case 'list': return { name, ...ctx.todos.list(scope, filtersOf(rest)) };
+            case 'add': return all(ctx.todos.add(scope, { before: rest.before, entries: items, ifRev, by }));
+            case 'update': return all(ctx.todos.update(scope, { changes: items, ifRev, by }));
+            case 'remove': return all(ctx.todos.remove(scope, { ids: rest.ids, changes: items ?? [], ifRev, by }));
             case 'checkLinks': return ctx.todos.checkLinks(scope, rest);
           }
         } catch (error) { throw opError(ctx, error); }

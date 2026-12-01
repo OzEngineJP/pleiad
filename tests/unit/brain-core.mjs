@@ -113,6 +113,25 @@ export default async function (t) {
     t.ok('会話の補足に次の一手と番号が入る', tail.text.includes('(todo_1) [todo] 返事待ち'));
     t.ok('長い既存項目は本文を切らず番号だけを渡す', tail.text.includes('(todo_2) [todo]') && !tail.text.includes('長') && estimateTokens(tail.text) <= 300);
     t.ok('同じ項目を続けて渡すと空になる', todoContext({ items, previous: tail.versions }).text === null);
+    {
+      // 項目の数に上限は無い。完了が数百件あっても、末尾の文も届けた版（versions）も件数に比例して伸びない
+      const many = Array.from({ length: 500 }, (_, i) => ({ id: `todo_${i}`, text: `手順 ${i} の作業を進める`, status: i < 480 ? 'done' : 'todo', updatedAt: now }));
+      let previous;
+      let longest = 0;
+      for (let turn = 0; turn < 20; turn++) {
+        const out = todoContext({ items: many, previous });
+        longest = Math.max(longest, out.text ? estimateTokens(out.text) : 0);
+        previous = out.versions;
+      }
+      t.ok('末尾の ToDo: 500 件でも 1 回の文は約 300 トークンまで', longest > 0 && longest <= 300, String(longest));
+      t.ok('末尾の ToDo: 完了の項目は届けた版に溜めない（未完了の 20 件だけ）', Object.keys(previous).length === 20, String(Object.keys(previous).length));
+      const doneNow = many.map(item => (item.id === 'todo_490' ? { ...item, status: 'done', updatedAt: now + 1 } : item));
+      const told = todoContext({ items: doneNow, previous });
+      t.ok('末尾の ToDo: 未完了の項目が完了したら 1 回だけ done と伝え、次の回で版から外す',
+        told.text.includes('(todo_490) [done]') && Object.hasOwn(told.versions, 'todo_490')
+        && todoContext({ items: doneNow, previous: told.versions }).text === null
+        && !Object.hasOwn(todoContext({ items: doneNow, previous: told.versions }).versions, 'todo_490'));
+    }
     const long = Array.from({ length: 400 }, (_, i) => ({ seq: i, at: now - i * 1000, kind: 'think', text: `行 ${i} の独り言です。` }));
     t.ok('末尾: 新しい行から約 1.2k トークンまで（古い行は捨てる）', estimateTokens(streamLines(long.reverse(), { locale: 'ja', now }).join('\n')) <= 1300 && streamLines(long, { locale: 'ja', now }).at(-1).includes('行 0 '));
     const hand = handoffText({ locale: 'ja', now, why: '朝の件を確かめる', stream, loops, taintOnly: true });

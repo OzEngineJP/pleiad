@@ -124,7 +124,7 @@ export default async function (t) {
     // ---- 操作（todos.*）
     let task;
     const ops = createTodos({ dataDir: dir, taskOf: () => task });
-    const sessionsDep = { get: async id => (id === 'me' || id === 'other' ? { row: { id, backend: 'codex' }, children: [], history: [] } : null) };
+    const sessionsDep = { get: async id => (['me', 'other', 'big'].includes(id) ? { row: { id, backend: 'codex' }, children: [], history: [] } : null) };
     const deps = { locale: 'ja', sessions: sessionsDep, todos: ops, modeOf: async () => ({ scope: 'workspace', autonomy: 'ask' }), audit: () => {} };
     const agent = sessionId => ({ by: 'agent', via: 'mcp', sessionId });
     const human = { by: 'human', via: 'ui', local: true };
@@ -160,6 +160,45 @@ export default async function (t) {
     const ro = await registry.invoke(agent('me'), 'todos.add', { items: [{ text: 'x' }] }, { ...deps, modeOf: async () => ({ scope: 'readonly', autonomy: 'ask' }) });
     t.ok('読むだけの AI は書けない', !ro.ok);
     t.ok('checkLinks は画面だけ（AI の目録に載らない）', registry.get('todos.checkLinks').surfaces.mcp === false && registry.get('todos.add').surfaces.mcp === 'catalog');
+    {
+      // ---- 項目の数に上限は無い（終わった項目を残す長い会話で 200 件を超えても足せる）。AI への書く操作の返り値は変わった項目だけ
+      const big = { sessionId: 'big' };
+      const bulk = await registry.invoke(human, 'todos.add', { ...big, items: Array.from({ length: 250 }, (_, i) => ({ text: `終えた手順 ${i}`, status: 'done' })) }, deps);
+      t.ok('1 回で 250 件足せる（画面は全件を受け取る）', bulk.ok && bulk.result.items.length === 250 && bulk.result.result === 'all' && bulk.result.counts.total === 250, JSON.stringify(bulk).slice(0, 200));
+      const more = await registry.invoke(agent('big'), 'todos.add', { items: [{ text: '次の手順 A', ref: 'a' }, { text: '次の手順 B', after: ['a'] }] }, deps);
+      t.ok('200 件を超えた会話にも AI が足せる。返り値は足した 2 件・rev・数だけ', more.ok && more.result.result === 'changed' && more.result.items.length === 2 && more.result.items[1].waiting
+        && more.result.counts.total === 252 && more.result.counts.done === 250 && more.result.counts.waiting === 1 && JSON.stringify(more.result.removed) === '[]', JSON.stringify(more).slice(0, 300));
+      const [na, nb] = more.result.items;
+      const fullSize = JSON.stringify((await registry.invoke(agent('big'), 'todos.list', {}, deps)).result).length;
+      const step = await registry.invoke(agent('big'), 'todos.update', { items: [{ id: na.id, status: 'done' }] }, deps);
+      t.ok('AI が 1 件を完了にすると、返り値はその項目と待ちが解けた項目だけ', step.ok && step.result.items.map(x => x.id).join() === `${na.id},${nb.id}` && !step.result.items[1].waiting && step.result.counts.waiting === 0);
+      const stepSize = JSON.stringify(step.result).length;
+      t.ok('AI への返り値の大きさは件数に比例しない（252 件の一覧の 1/50 未満・2,000 字未満）', stepSize < 2000 && stepSize * 50 < fullSize, `${stepSize} / ${fullSize}`);
+      const all = await registry.invoke(agent('big'), 'todos.update', { items: [{ id: nb.id, status: 'doing' }], result: 'all' }, deps);
+      t.ok("result: 'all' なら AI も全件を受け取れる", all.ok && all.result.result === 'all' && all.result.items.length === 252);
+      const same = await registry.invoke(agent('big'), 'todos.update', { items: [{ id: nb.id, status: 'doing' }] }, deps);
+      t.ok('何も変わらない書き込みは項目を返さず、rev は上がらない', same.ok && same.result.items.length === 0 && same.result.rev === all.result.rev);
+      const gone = await registry.invoke(agent('big'), 'todos.remove', { ids: [na.id] }, deps);
+      t.ok('消すと removed に id、after から外れた項目だけを返す', gone.ok && JSON.stringify(gone.result.removed) === JSON.stringify([na.id])
+        && gone.result.items.map(x => x.id).join() === nb.id && gone.result.items[0].after.length === 0 && gone.result.counts.total === 251);
+      const humanStep = await registry.invoke(human, 'todos.update', { ...big, items: [{ id: nb.id, text: '次の手順 B2' }] }, deps);
+      t.ok('画面（人）の書き込みは今までどおり全件を返す', humanStep.ok && humanStep.result.items.length === 251);
+
+      // ---- todos.list の絞り込み（既定は今までどおり全件で、counts も付けない）
+      const plain = await registry.invoke(agent('big'), 'todos.list', {}, deps);
+      t.ok('list の既定は全件（counts は付けない）', plain.ok && plain.result.items.length === 251 && !('counts' in plain.result));
+      const open = await registry.invoke(agent('big'), 'todos.list', { includeDone: false }, deps);
+      t.ok('includeDone: false で完了を省く（counts は全体の数）', open.ok && open.result.items.map(x => x.id).join() === nb.id && open.result.matched === 1
+        && JSON.stringify(open.result.counts) === JSON.stringify({ total: 251, todo: 0, doing: 1, done: 250, waiting: 0 }));
+      const counts = await registry.invoke(agent('big'), 'todos.list', { countsOnly: true }, deps);
+      t.ok('countsOnly で数だけ', counts.ok && counts.result.items.length === 0 && counts.result.counts.total === 251 && counts.result.matched === 251 && typeof counts.result.rev === 'number');
+      const page1 = await registry.invoke(agent('big'), 'todos.list', { limit: 100 }, deps);
+      const page3 = await registry.invoke(agent('big'), 'todos.list', { offset: 200, limit: 100 }, deps);
+      t.ok('offset・limit でページに分ける（残りがあれば nextOffset）', page1.ok && page1.result.items.length === 100 && page1.result.nextOffset === 100
+        && page3.ok && page3.result.items.length === 51 && !('nextOffset' in page3.result) && page3.result.items.at(-1).id === nb.id);
+      const human1 = await registry.invoke(human, 'todos.list', { ...big, includeDone: false }, deps);
+      t.ok('画面からも同じ絞り込みで読める', human1.ok && human1.result.items.length === 1);
+    }
     const taskId = 'ply-task-00000000-0000-4000-8000-000000000000';
     const long = '検証項目'.repeat(50);
     const tooLong = await registry.invoke(agent('me'), 'todos.add', { items: [{ text: long + '超' }] }, deps);

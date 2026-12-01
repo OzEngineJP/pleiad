@@ -5552,7 +5552,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "ccba235dffe9"
+      "input": "51f82a21f0c3"
     },
     {
       "id": "todoLists.catalog",
@@ -5612,7 +5612,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "d8792e5a8712"
+      "input": "f66d4e915ff9"
     },
     {
       "id": "todoLists.remove",
@@ -5627,7 +5627,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "708afdbb44b0"
+      "input": "682c87890a06"
     },
     {
       "id": "todoLists.update",
@@ -5642,7 +5642,7 @@
         "cli": false
       },
       "legacyCommand": null,
-      "input": "457d63c9a2a3"
+      "input": "abe6fb441ad5"
     },
     {
       "id": "todos.add",
@@ -5657,7 +5657,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "99ff76d48103"
+      "input": "5b11c1b2ef23"
     },
     {
       "id": "todos.checkLinks",
@@ -5695,7 +5695,7 @@
         }
       },
       "legacyCommand": null,
-      "input": "25a73a24147c"
+      "input": "94698248ac92"
     },
     {
       "id": "todos.remove",
@@ -5710,7 +5710,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "52db5d8ad7b1"
+      "input": "736826e753e3"
     },
     {
       "id": "todos.update",
@@ -5725,7 +5725,7 @@
         "cli": true
       },
       "legacyCommand": null,
-      "input": "857835dce25b"
+      "input": "5d81c9f62b42"
     },
     {
       "id": "voice.status",

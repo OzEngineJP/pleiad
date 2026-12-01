@@ -12,7 +12,8 @@ import { todoTable } from './db.mjs';
 
 export const TODO_STATUSES = Object.freeze(['todo', 'doing', 'done']);
 export const LINK_KINDS = Object.freeze(['file', 'dir', 'url']);
-export const TODO_ITEMS_MAX = 200;
+// 項目の数に上限は置かない（終わった項目は消さずに残すので、長い会話では数百件になる）。
+// 大きな並びでも AI の文脈が膨らまないよう、書く操作は変わった項目だけ返せ（touched）、list は絞り込める（listView）
 export const TODO_LINKS_MAX = 20;
 export const TODO_PATH_MAX = 4096;
 export const TODO_URL_MAX = 2048;
@@ -128,6 +129,40 @@ function view(items) {
     links: t.links, order: t.order, by: t.by ?? null, updatedBy: t.updatedBy ?? null, createdAt: t.createdAt ?? null, updatedAt: t.updatedAt ?? null }));
 }
 
+/** 状態ごとの数（出す形の並びから。waiting は未着手のうち待っているもの） */
+export function todoCounts(items) {
+  const counts = { total: items.length, todo: 0, doing: 0, done: 0, waiting: 0 };
+  for (const t of items) { counts[t.status] += 1; if (t.waiting) counts.waiting += 1; }
+  return counts;
+}
+
+/**
+ * list の絞り込み（出す形の並びに当てる。waiting は全体から決めたものをそのまま使う）。
+ * includeDone: false で完了を省く、countsOnly で数だけ、offset・limit でページ。counts はいつも全体の数
+ */
+export function listView(items, { includeDone = true, countsOnly = false, offset = 0, limit } = {}) {
+  const counts = todoCounts(items);
+  const filtered = includeDone ? items : items.filter(t => t.status !== 'done');
+  if (countsOnly) return { items: [], counts, matched: filtered.length };
+  const start = Math.max(0, Math.floor(offset) || 0);
+  const end = limit === undefined || limit === null ? filtered.length : Math.min(filtered.length, start + Math.max(0, Math.floor(limit)));
+  const out = { items: filtered.slice(start, end), counts, matched: filtered.length };
+  if (end < filtered.length) out.nextOffset = end;
+  return out;
+}
+
+/**
+ * 前と後の出す形を比べ、変わった・増えた項目の ID（待ちの切り替わり・after の掃除も拾う）と消えた ID。
+ * order だけの違いは数えない（途中に 1 件足すと後ろの全部の order がずれる。動かした項目は別の欄も変わるので拾える）
+ */
+function touchedOf(before, after) {
+  const prev = new Map(before.map(t => [t.id, t]));
+  const same = (a, b) => isDeepStrictEqual({ ...a, order: 0 }, { ...b, order: 0 });
+  const touched = after.filter(t => !prev.has(t.id) || !same(prev.get(t.id), t)).map(t => t.id);
+  const kept = new Set(after.map(t => t.id));
+  return { touched, removed: before.filter(t => !kept.has(t.id)).map(t => t.id) };
+}
+
 export function createTodos({ dataDir, now = Date.now, onChange = () => {}, taskOf = () => null, exists = p => fs.existsSync(p) } = {}) {
   let table = null, handle = null;
   const open = () => { if (!table) { handle = openData(dataDir); table = todoTable(handle.db); } return table; };
@@ -143,13 +178,17 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
   };
   /** 並びを 1, 2, 3 … に振り直す（並べ替え・追加の後） */
   const renumber = items => items.forEach((t, i) => { t.order = i + 1; });
-  const commit = (scope, items, removed, changed, by) => {
+  /**
+   * 保存して { rev, items（全件）, touched, removed } を返す。touched・removed は前の並び（previous）からの差
+   * （ops が AI へ変わった項目だけ返すのに使う。画面へ配る onChange は全件のまま）
+   */
+  const commit = (scope, previous, items, removed, changed, by) => {
     const cycle = cycleIn(items);
     if (cycle) throw new TodoError('CYCLE', `"after" would make a loop (at ${cycle})`, { id: cycle });
     const rev = open().replace(scope.kind, scope.id, items, removed);
     const out = { rev, items: view(items) };
     try { onChange({ scope, rev, items: out.items, changed, by }); } catch { /* 配るのに失敗しても保存は済んでいる */ }
-    return out;
+    return { ...out, ...touchedOf(view(previous), out.items) };
   };
   const afterIds = (list, known, self) => {
     if (!Array.isArray(list)) throw invalid('after must be an array of ids');
@@ -215,6 +254,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       for (const id of open().linkedSessions()) {
         const scope = { kind: 'session', id };
         const { items } = read(scope);
+        const previous = items.map(t => ({ ...t }));
         const changed = [];
         const at = now();
         for (const item of items) {
@@ -223,11 +263,16 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
           item.updatedAt = at;
           changed.push({ id: item.id, action: before === item.status ? 'updated' : item.status === 'done' ? 'done' : 'started' });
         }
-        if (changed.length) commit(scope, items, [], changed, null);
+        if (changed.length) commit(scope, previous, items, [], changed, null);
       }
     },
 
-    list(scope) { const s = scopeOf(scope); const { rev, items } = read(s); return { rev, items: view(items) }; },
+    /** 全件（filters を渡すと listView の絞り込み。counts・matched・nextOffset が付く） */
+    list(scope, filters) {
+      const s = scopeOf(scope);
+      const { rev, items } = read(s);
+      return filters ? { rev, ...listView(view(items), filters) } : { rev, items: view(items) };
+    },
 
     /**
      * 足す。entries: [{ text, status?, after?, links?, ref? }]。ref は同じ呼び出しの中で after から指す仮の名前。
@@ -237,7 +282,6 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       const s = scopeOf(scope);
       if (!Array.isArray(entries) || !entries.length) throw invalid('items is empty');
       const { items } = guard(s, ifRev);
-      if (items.length + entries.length > TODO_ITEMS_MAX) throw invalid(`at most ${TODO_ITEMS_MAX} items per conversation`);
       const at = now();
       const known = new Map(items.map(t => [t.id, t.id]));
       const fresh = entries.map((e, i) => {
@@ -257,7 +301,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       if (before && index < 0) throw new TodoError('NOT_FOUND', `no item ${before}`, { id: before });
       next.splice(index < 0 ? next.length : index, 0, ...added);
       renumber(next);
-      return commit(s, next, [], added.map(t => ({ id: t.id, action: 'added' })), by);
+      return commit(s, items, next, [], added.map(t => ({ id: t.id, action: 'added' })), by);
     },
 
     /**
@@ -269,9 +313,9 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       if (!Array.isArray(changes) || !changes.length) throw invalid('items is empty');
       const { rev, items } = guard(s, ifRev);
       const { next, changed } = applyChanges(s, items.map(t => ({ ...t })), changes, by);
-      if (!changed.length) return { rev, items: view(items) };
+      if (!changed.length) return { rev, items: view(items), touched: [], removed: [] };
       renumber(next);
-      return commit(s, next, [], changed, by);
+      return commit(s, items, next, [], changed, by);
     },
 
     /**
@@ -290,7 +334,7 @@ export function createTodos({ dataDir, now = Date.now, onChange = () => {}, task
       const rest = items.filter(t => !gone.has(t.id)).map(t => (t.after.some(id => gone.has(id)) ? { ...t, after: t.after.filter(id => !gone.has(id)), updatedAt: at } : { ...t }));
       const { next, changed } = applyChanges(s, rest, changes, by);
       renumber(next);
-      return commit(s, next, [...gone], [...[...gone].map(id => ({ id, action: 'removed' })), ...changed], by);
+      return commit(s, items, next, [...gone], [...[...gone].map(id => ({ id, action: 'removed' })), ...changed], by);
     },
 
     /** 成果物のリンクのうち、ファイル・フォルダーが今あるか（url は見ない） */
