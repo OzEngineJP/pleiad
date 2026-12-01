@@ -364,6 +364,8 @@ const SUITES = [
   './unit/agent-tasks-auth-switch.mjs',
   './unit/task-command-notice.mjs',
   './unit/agent-tasks-command-settle.mjs',
+  // 記録の索引: kick・running()・busy・list(owner)・descendants が、完了済みの数千件をなめず動きのある行と親の会話ごとの表だけを引く（全件をなめた版と同じ答え・順番。載せ漏れは監査が直す）
+  './unit/agent-tasks-index.mjs',
   // 委譲の保存障害: rename のやり直し・閉じない・障害中の読み取り・requeue を書かない・再起動後の pending の送り直し（失敗は注入）
   './unit/agent-tasks-storage.mjs',
   './unit/agent-tasks-command-storage.mjs',
