@@ -129,7 +129,7 @@ export const browserOps = [
     surfaces: { ui:true, mcp:false, cli:false },
     legacyCommand: 'chromeNavigate',
     handler: (ctx, args) => {
-      if (ctx.principal.by !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if (ctx.principal.by !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'browser' }));
       if (!ctx.chromeNavigate) unavailable(ctx);
       return ctx.chromeNavigate(args);
     },

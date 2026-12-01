@@ -134,9 +134,10 @@
 }
 #groups .side-chat-row.fam-branch{margin-left:var(--branch-indent)}
 #groups .side-chat-row .row-title{font-size:var(--side-text);font-weight:400;line-height:1.25}
-#groups .side-chat-row .row-meta{font-size:var(--side-detail);color:var(--ink-weak);line-height:1.25;padding-right:42px}
+#groups .side-chat-row .row-meta{font-size:var(--side-detail);color:var(--ink-weak);line-height:1.25;flex-wrap:nowrap}
 #groups .side-chat-row .row-cwd{text-align:left}
-#groups .side-chat-row .row-meta > .sidebar-mark-mount > .row-when{position:absolute;right:calc(10px + var(--side-action));font:inherit}
+/* 時刻は行の右端。決め打ちの幅で場所を空けず、並びの最後に回して字の幅だけ取る（英語の「just now」・「Unsent」と重ねない） */
+#groups .side-chat-row .row-meta > .sidebar-mark-mount > .row-when{order:1;flex:none;white-space:nowrap;font:inherit}
 #groups .side-chat-row .row-meta > .sidebar-mark-mount > .unread-mark{position:absolute;left:11px;top:calc((var(--side-chat-height) - 26px) / 2)}
 #groups .side-chat-row .row-more{position:absolute;right:4px;top:0;width:var(--side-action);height:100%;margin:0}
 #groups.kbd:focus .fam-root.is-active .row-more{visibility:inherit}

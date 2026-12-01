@@ -7,7 +7,7 @@ import { DRAFT_KEY_MAX, DRAFT_TEXT_MAX } from '../drafts.mjs';
 
 const D = (id, key) => `agent:ops.drafts.${id}.${key}`;
 const key = (id) => z.string().min(1).max(DRAFT_KEY_MAX).describe(D(id, 'key'));
-const needUi = (ctx) => { if (ctx.principal?.by !== 'human' || !ctx.drafts) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI')); };
+const needUi = (ctx) => { if (ctx.principal?.by !== 'human' || !ctx.drafts) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'drafts' })); };
 
 export const draftOps = [
   defineOp({

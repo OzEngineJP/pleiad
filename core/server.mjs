@@ -7348,7 +7348,7 @@ async function mainFolderOf(cwd) {
 async function requestSecret(ctx, args) {
   const lng = ctx.locale;
   const sessionId = ctx.actor?.sessionId;
-  if (!sessionId) throw new OpError('NEEDS_UI', agentT(lng, 'ops.errors.NEEDS_UI'));
+  if (!sessionId) throw new OpError('NEEDS_UI', agentT(lng, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'secrets.request' }));
   const name = String(args.name ?? '').trim();
   const sites = (args.sites ?? []).map(normalizeSite).filter(Boolean);
   if (args.kind !== 'login' || name) {

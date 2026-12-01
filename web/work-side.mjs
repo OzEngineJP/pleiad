@@ -11,6 +11,7 @@ import { backendLogo } from "./side.mjs";
 import { subagentCalls } from "./history-sync.mjs";
 import { motionDuration } from "./branch-view.mjs";
 import { t } from "./i18n.mjs";
+import { shortcutLabel } from "./keyboard.mjs";
 import { workStop } from "./work-stop.mjs";
 import { paintOpenList } from "./open-sidebar-mark.mjs";
 import { createSessionTodo } from "./session-todo.mjs";
@@ -146,7 +147,7 @@ export function createClientWorkSupport(dependencies) {
 
   function mountDialog() {
     showWorkDialog = dependencies.mountWorkDialog(dependencies.$('workDialog'), {
-      openListTitle: t('dialog.work.openListTitle'), closeListTitle: t('dialog.work.closeListTitle'),
+      openListTitle: t('dialog.work.openListTitle', { key: shortcutLabel('B') }), closeListTitle: t('dialog.work.closeListTitle', { key: shortcutLabel('B') }),
       closeList: t('dialog.work.closeList'), list: t('dialog.work.listLabel'),
     });
   }

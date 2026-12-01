@@ -84,7 +84,8 @@ export function scanJs(text, lineOffset = 0, { jsx = false } = {}) {
     for (const [ln, body] of rec.lines) literals.push({ line: ln, startLine: rec.startLine, text: body, console: rec.console, kind: rec.kind });
     if (!rec.lines.size) literals.push({ line: rec.startLine, startLine: rec.startLine, text: '', console: rec.console, kind: rec.kind });
     if (pendingCall && pendingCall.first) {
-      if (!(rec.kind === 'template' && rec.hasExpr)) calls.push({ line: rec.startLine, callee: pendingCall.callee, arg: rec.raw });
+      // bare = キーのすぐ後で閉じる（差し込みの値を渡していない）
+      if (!(rec.kind === 'template' && rec.hasExpr)) calls.push({ line: rec.startLine, callee: pendingCall.callee, arg: rec.raw, bare: /^\s*\)/.test(text.slice(i, i + 40)) });
     }
     pendingCall = null;
     push('lit');
@@ -257,11 +258,12 @@ export function scanHtml(text) {
     if (gt === -1) break;
     const tag = text.slice(lt, gt + 1);
     const name = /^<\/?\s*([\w-]+)/.exec(tag)?.[1]?.toLowerCase() ?? '';
+    const shortcut = /\sdata-shortcut\s*=/.test(tag);
     for (const a of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
       const attr = a[1].toLowerCase(), value = a[2] ?? a[3];
       const ln = lineAt(lt + a.index);
       if (HTML_ATTRS.has(attr)) literals.push({ line: ln, startLine: ln, text: value, console: false, kind: 'attr' });
-      if (/^data-i18n(-[\w-]+)?$/.test(attr)) keys.push({ line: ln, key: value });
+      if (/^data-i18n(-[\w-]+)?$/.test(attr)) keys.push({ line: ln, key: value, ...(shortcut ? { shortcut } : {}) });
     }
     i = gt + 1;
     if ((name === 'script' || name === 'style') && !tag.startsWith('</')) {
@@ -307,20 +309,38 @@ export function scanFile(name, text) {
   // 使っているキー
   const ns = DEFAULT_NS.find(([re]) => re.test(name))?.[1] ?? 'ui';
   const used = [];
-  for (const c of r.calls) if (c.callee !== 'text' || ns === 'pages') used.push({ file: name, line: c.line, ...splitKey(c.arg, c.callee === 'agentT' ? 'agent' : ns) });
+  // args: 差し込みの値をどう渡すか。'none' = 何も渡さない（t('キー') と、data-shortcut の無い data-i18n*）、
+  // 'key' = applyDom が data-shortcut から {{key}} だけを埋める、'some' = 呼ぶ側が渡す（中身は読まない）
+  for (const c of r.calls) if (c.callee !== 'text' || ns === 'pages') used.push({ file: name, line: c.line, ...splitKey(c.arg, c.callee === 'agentT' ? 'agent' : ns), args: c.bare ? 'none' : 'some' });
   const attrKeys = r.keys ?? [];
   // JS の中の data-i18n*="…"（innerHTML で組む塊）と dataset.i18n* = '…'
-  if (ext !== '.html') for (const l of r.literals) for (const m of l.text.matchAll(/data-i18n(?:-[\w-]+)?=\\?["']([\w.:-]+)\\?["']/g)) attrKeys.push({ line: l.line, key: m[1] });
+  if (ext !== '.html') for (const l of r.literals) for (const m of l.text.matchAll(/data-i18n(?:-[\w-]+)?=\\?["']([\w.:-]+)\\?["']/g)) attrKeys.push({ line: l.line, key: m[1], shortcut: /data-shortcut=/.test(l.text) });
   if (jsx) {
     for (const m of text.matchAll(/\sdata-i18n(?:-[\w-]+)?\s*=\s*(['"])([\w.:-]+)\1/g)) {
-      attrKeys.push({ line: 1 + (text.slice(0, m.index + 1).match(/\n/g)?.length ?? 0), key: m[2] });
+      attrKeys.push({ line: 1 + (text.slice(0, m.index + 1).match(/\n/g)?.length ?? 0), key: m[2], shortcut: /\sdata-shortcut\s*=/.test(jsxTagAround(text, m.index)) });
     }
   }
-  for (const m of text.matchAll(/\bdataset\.i18n\w*\s*=\s*(['"])([\w.:-]+)\1/g)) attrKeys.push({ line: 1 + (text.slice(0, m.index).match(/\n/g)?.length ?? 0), key: m[2] });
-  for (const k of attrKeys) used.push({ file: name, line: k.line, ...splitKey(k.key, 'ui') });
+  for (const m of text.matchAll(/\bdataset\.i18n\w*\s*=\s*(['"])([\w.:-]+)\1/g)) {
+    attrKeys.push({ line: 1 + (text.slice(0, m.index).match(/\n/g)?.length ?? 0), key: m[2], shortcut: /dataset\.shortcut\s*=/.test(text.slice(Math.max(0, m.index - 300), m.index + 300)) });
+  }
+  for (const k of attrKeys) used.push({ file: name, line: k.line, ...splitKey(k.key, 'ui'), args: k.shortcut ? 'key' : 'none' });
   const dynamic = [];
   for (const c of r.comments) for (const m of c.text.matchAll(DYNAMIC_MARK)) dynamic.push(splitKey(m[1], ns));
   return { items, problems, used, dynamic };
+}
+
+/** JSX の at を含む開きタグ（< から、{ } の外の > まで）。見つからなければ空 */
+function jsxTagAround(text, at) {
+  let start = at;
+  while (start > 0 && !(text[start] === '<' && /[A-Za-z]/.test(text[start + 1] ?? ''))) start--;
+  let depth = 0;
+  for (let i = start + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') depth--;
+    else if (ch === '>' && depth === 0) return text.slice(start, i + 1);
+  }
+  return '';
 }
 
 /** 'ns:key' を分ける。名前空間が書かれていなければ既定 */
@@ -448,14 +468,25 @@ export function checkDicts(dicts, allow = {}) {
 }
 
 /** 使っているキーと辞書を突き合わせる。used は [{ file, line, ns, key }]、dynamic は [{ ns, key: 接頭辞 }] */
-export function checkUsage(dicts, used, dynamic) {
+export function checkUsage(dicts, used, dynamic, defaults = new Set()) {
   const problems = [];
   const ja = dicts.ja ?? {};
   const known = new Set();
-  for (const [ns, tree] of Object.entries(ja)) for (const k of Object.keys(flatten(tree))) known.add(`${ns}:${k.replace(PLURAL, '')}`);
+  const varsOf = new Map();   // 'ns:key'（複数形は基）→ ja の値の差し込みの名前
+  for (const [ns, tree] of Object.entries(ja)) for (const [k, v] of Object.entries(flatten(tree))) {
+    const id = `${ns}:${k.replace(PLURAL, '')}`;
+    known.add(id);
+    varsOf.set(id, new Set([...(varsOf.get(id) ?? []), ...vars(v)]));
+  }
   for (const u of used) {
     const id = `${u.ns}:${u.key}`;
-    if (!known.has(id)) problems.push({ rule: 'missing-key', file: u.file, line: u.line, message: `${id} が ja の辞書に無い` });
+    if (!known.has(id)) { problems.push({ rule: 'missing-key', file: u.file, line: u.line, message: `${id} が ja の辞書に無い` }); continue; }
+    // 値を渡さずに引くと {{名前}} がそのまま画面に出る（既定の差し込み = web/i18n.mjs の KEY_LABELS は埋まる）
+    if (!u.args || u.args === 'some') continue;
+    const given = new Set([...defaults, ...(u.args === 'key' ? ['key'] : [])]);
+    const left = [...varsOf.get(id)].filter((name) => !given.has(name));
+    if (left.length) problems.push({ rule: 'missing-interpolation', file: u.file, line: u.line,
+      message: `${id} の {{${left.join('}}・{{')}}} に値を渡していない（t('キー', { 名前: 値 }) で渡す。data-i18n* なら JS で t() を呼んで入れる）` });
   }
   const usedIds = new Set(used.map((u) => `${u.ns}:${u.key}`));
   for (const id of [...known].sort()) {
@@ -522,6 +553,13 @@ function gitAdded(root) {
   };
 }
 
+/** 値を渡さなくても埋まる差し込みの名前（web/i18n.mjs の `KEY_LABELS = { … }` の鍵。i18next の defaultVariables） */
+function defaultVariables(root) {
+  const file = path.join(root, 'web', 'i18n.mjs');
+  const body = existsSync(file) ? /\bKEY_LABELS\s*=\s*\{([^}]*)\}/.exec(readFileSync(file, 'utf8'))?.[1] ?? '' : '';
+  return new Set([...body.matchAll(/(?:^|,)\s*([\w$]+)\s*:/g)].map((m) => m[1]));
+}
+
 /** 全部の検査。problems が空なら合格 */
 export function lintRepo({ root = ROOT, baselineFile = BASELINE_FILE, allowFile = ALLOW_FILE, localesDir = path.join(root, 'web', 'locales') } = {}) {
   const problems = [], items = [], used = [], dynamic = [];
@@ -540,7 +578,7 @@ export function lintRepo({ root = ROOT, baselineFile = BASELINE_FILE, allowFile 
   else problems.push(...checkBaseline(counts, baseline.files ?? {}, items, gitAdded(root)));
   const dicts = readDicts(localesDir);
   problems.push(...checkDicts(dicts, readJson(allowFile, {})));
-  problems.push(...checkUsage(dicts, used, dynamic));
+  problems.push(...checkUsage(dicts, used, dynamic, defaultVariables(root)));
   return { problems, counts, items, total: Object.values(counts).reduce((a, b) => a + b, 0) };
 }
 
@@ -623,6 +661,15 @@ export function selftest(log = console.log) {
       const dicts = { ja: { ui: { a: 'あ', b: 'い', dyn: { x: 'う' } } } };
       const p = checkUsage(dicts, [{ file: 'web/a.mjs', line: 1, ns: 'ui', key: 'a' }, { file: 'web/a.mjs', line: 2, ns: 'ui', key: 'zz' }], [{ ns: 'ui', key: 'dyn.' }]);
       return p.some((x) => x.rule === 'missing-key' && /ui:zz/.test(x.message)) && p.some((x) => x.rule === 'unused-key' && /ui:b/.test(x.message)) && p.length === 2;
+    }],
+    ['差し込みのあるキーを値なしで引くと落ち、値を渡す・既定の差し込み・data-shortcut の {{key}} は通る', () => {
+      const dicts = { ja: { ui: { a: '検索（{{key}}）', b: '{{sendKeys}} で送る', c: '{{name}} さん', d: '閉じる' } } };
+      const js = scanFile('web/a.mjs', "t('a'); t('a', { key }); t('b'); t('d');").used;
+      const tsx = scanFile('web/ui/a.tsx', '<><Button data-shortcut="F" onClick={() => go()} data-i18n-title="a" /><i data-i18n="c" /></>').used;
+      const html = scanFile('web/a.html', '<b data-i18n-title="c" data-shortcut="B"></b>').used;
+      const p = checkUsage(dicts, [...js, ...tsx, ...html], [], new Set(['sendKeys']));
+      const lines = p.filter((x) => x.rule === 'missing-interpolation').map((x) => `${x.file}:${x.message.slice(0, 4)}`);
+      return JSON.stringify(lines) === JSON.stringify(['web/a.mjs:ui:a', 'web/ui/a.tsx:ui:c', 'web/a.html:ui:c']);
     }],
   ];
   let ok = true;

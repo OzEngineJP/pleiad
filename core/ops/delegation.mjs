@@ -137,7 +137,7 @@ export const delegationOps = [
     input, surfaces: { ui: Boolean(ui), mcp: 'catalog', cli: true },
     ...(legacyCommand ? { legacyCommand } : {}), ...(ui ? { uiHandler: ui } : {}),
     handler: (ctx, args) => {
-      if (!ctx.actor.sessionId) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if (!ctx.actor.sessionId) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'delegation' }));
       return ctx.delegation.call(ctx.actor.sessionId, tool, args, ctx.locale);
     },
   })),

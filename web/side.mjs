@@ -31,7 +31,7 @@ import { timeText } from "./schedule-times.mjs";
 import { warnMark, interruptLabel, showsReasonInMeta } from "./interrupt.mjs";
 import { branchIcon } from "./icons.mjs";
 import { parseTerms, matchLocal, findRanges, localOrder, periodSince, pushRecentSearch, searchShortcutLabel, searchShortcutAria } from "./session-find.mjs";
-import { agentBrand } from "./agent-brands.mjs";
+import { agentBrand, agentLabel, agentName } from "./agent-brands.mjs";
 import { ensureBrandMark } from "./brand-marks.mjs";
 
 /**
@@ -326,6 +326,8 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   const decided = new Set();                    // 人が開閉を決めた家族。決めるまで、今いる会話の器は開いたまま
   const made = new Set();                       // この画面で作った（まだ誰も付いていない）仮の状態
   let last = { sessions: [], statuses: [], currentId: null, runningIds: new Set(), waitingIds: new Set(), chromeWaitIds: new Set(), answerWaitIds: new Set(), unreadIds: new Set(), interrupted: new Map(), schedules: new Map(), draft: null, backendLabels: null, pendingRows: new Map(), pendingStatuses: new Map(), threads: [] };
+  // エージェントの表示名。backendLabels は 2 つ以上あるときだけ届くので、無ければエージェントの記述の名前（内部の id は出さない）
+  const agentTitle = (id) => last.backendLabels?.[id] ?? agentLabel(id) ?? agentName(id);
   // Channels（web/channels/sidebar.mjs）から借りるもの。bot の会話の行の印（アイコン・#チャンネル）と、検索の横断
   let directory = { channels: new Map(), bots: new Map(), stateOf: () => 'idle', botMenu: null };   // id → Channel / Bot。bot の今の状態とメニュー
   let face = 'chats';                           // 脇の面（'chats' = チャット、'channels' = bot。web/channels/side-tabs.mjs）
@@ -1409,7 +1411,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const when = !pendingRow?.visible && !sendAt && !missed
       ? el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified)) : null;
     if (when && !disclosure) meta.push(when);
-    if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, last.backendLabels[s.backend] ?? s.backend));
+    if (last.backendLabels && s.backend) meta.push(backendLogo(s.backend, agentTitle(s.backend)));
     const cwd = el("span", "row-cwd");
     // worktree の中の会話は、元の場所の名前に枝分かれの印（ADR 0089）
     if (s.worktree) { const mark = el("span", "wt-ic"); mark.innerHTML = branchIcon; mark.setAttribute("aria-hidden", "true"); cwd.append(mark); }
@@ -1477,7 +1479,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       c.append(x);
       box.append(c);
     };
-    for (const id of filter.backends) chip(t("sidebar.filter.agent"), last.backendLabels?.[id] ?? id, () => { filter.backends = filter.backends.filter(x => x !== id); });
+    for (const id of filter.backends) chip(t("sidebar.filter.agent"), agentTitle(id), () => { filter.backends = filter.backends.filter(x => x !== id); });
     const current = last.sessions.find(s => s.id === last.currentId);
     $("filterOutside").hidden = !current || matchesFilter(current);
     if (filter.dir != null) chip(t("sidebar.filter.place"), shortDir(filter.dir) || filter.dir, () => { filter.dir = null; });
@@ -1667,7 +1669,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     }
     if (sources) meta.push({ className: "row-src", text: t("channels:side.home") });
     meta.push({ className: "row-when", text: when });
-    if (last.backendLabels && r.backend) meta.push({ className: "row-be-slot", text: "", logo: backendLogo(r.backend, last.backendLabels[r.backend] ?? r.backend) });
+    if (last.backendLabels && r.backend) meta.push({ className: "row-be-slot", text: "", logo: backendLogo(r.backend, agentTitle(r.backend)) });
     if (r.status) meta.push({ className: "row-st", text: r.status });
     if (r.parent) meta.push({ className: "row-from", text: r.parent.title ? t("sidebar.search.delegated", { parent: r.parent.title }) : t("sidebar.search.delegatedNoParent") });
     else meta.push({ className: "row-cwd", text: shortDir(r.session?.worktree?.origin ?? r.cwd), title: r.cwd || undefined });
@@ -1891,9 +1893,10 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     onSettings();
   };
 
-  function li(label, hint, on, onClick) {
+  function li(label, hint, on, onClick, logo) {
     const b = el("button", "li" + (on ? " on" : ""));
     b.type = "button";
+    if (logo) b.append(logo);
     b.append(el("span", "lbl", label));
     if (hint != null) b.append(el("span", "hint", hint));
     b.onclick = onClick;
@@ -1927,7 +1930,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       body.replaceChildren();
       body.append(el("div", "head", t("sidebar.filter.agents")));
       const agents = new Map(Object.entries(last.backendLabels ?? {}));
-      for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, s.backend);
+      for (const s of last.sessions) if (s.backend && !agents.has(s.backend)) agents.set(s.backend, agentTitle(s.backend));
       if (!needle) body.append(li(t("sidebar.filter.all"), null, !filter.backends.length, () => { filter.backends = []; save(); render(); paint(); }));
       for (const [id, label] of agents) {
         if (!hit(label) && !hit(id)) continue;
@@ -1935,7 +1938,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         const b = li(label, String(last.sessions.filter(s => s.backend === id).length), on, () => {
           filter.backends = on ? filter.backends.filter(x => x !== id) : [...filter.backends, id]; save(); render(); paint();
           [...body.querySelectorAll('[data-backend]')].find(x => x.dataset.backend === id)?.focus();
-        });
+        }, agentLogo(id));
         b.dataset.backend = id; b.setAttribute("aria-pressed", String(on)); body.append(b);
       }
       body.append(el("div", "head", t("chat.composer.cwd")));

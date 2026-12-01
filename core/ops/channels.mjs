@@ -231,7 +231,7 @@ export const channelOps = [
     }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, args) => {
-      if (ctx.principal?.by !== 'human' || !ctx.botNextActions) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if (ctx.principal?.by !== 'human' || !ctx.botNextActions) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
       return ctx.botNextActions(args);
     },
   }),
@@ -251,7 +251,7 @@ export const channelOps = [
     output: z.object({ withdrawn: z.boolean() }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, args) => {
-      if (ctx.principal?.by !== 'human' || !ctx.withdrawPending) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if (ctx.principal?.by !== 'human' || !ctx.withdrawPending) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
       await ownPost(ctx, args);
       try { return await ctx.withdrawPending(args); }
       catch (e) { if (e?.code === 'INVALID') throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: e.message })); throw e; }
@@ -272,7 +272,7 @@ export const channelOps = [
     output: z.unknown(),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, args) => {
-      if (ctx.principal?.by !== 'human' || !ctx.resendThread) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if (ctx.principal?.by !== 'human' || !ctx.resendThread) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
       await ownPost(ctx, args);
       const post = await run(ctx, () => ctx.channels.getPost({ channelId: args.channelId, postId: args.postId }));
       if (!post.threadId) throw new OpError('INVALID', agentT(ctx.locale, 'ops.errors.INVALID', { detail: 'the root of a thread cannot be resent; branch instead' }));
@@ -294,8 +294,8 @@ export const channelOps = [
     output: z.object({ channelId: z.string(), threadId: z.string() }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, args) => run(ctx, async () => {
-      if (ctx.principal?.by !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
-      if (!ctx.branchThread) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if (ctx.principal?.by !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
+      if (!ctx.branchThread) throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
       return ctx.branchThread(args);
     }),
   }),
@@ -307,7 +307,7 @@ export const channelOps = [
     output: z.object({ deliveries: z.array(z.object({ botId: z.string(), sessionId: z.string(), at: z.string().nullable(), heard: z.boolean(), text: z.string() })) }),
     surfaces: { ui: true, mcp: false, cli: false },
     handler: async (ctx, args) => run(ctx, async () => {
-      if (ctx.principal?.by !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if (ctx.principal?.by !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
       const post = await ctx.channels.getPost(args);
       if (!post) throw new OpError('POST_NOT_FOUND', agentT(ctx.locale, 'ops.errors.POST_NOT_FOUND', { id: args.postId }));
       const channel = await ctx.channels.get({ channelId: args.channelId });
@@ -348,7 +348,7 @@ export const channelOps = [
     output: z.object({ id: z.string(), at: z.number() }),
     surfaces: { ui: true, mcp: false, cli: { path: ['channels', 'schedule-post'], positional: ['channelId', 'threadId', 'text'] } },
     handler: async (ctx, args) => run(ctx, async () => {
-      if ((await authorOf(ctx)).kind !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI'));
+      if ((await authorOf(ctx)).kind !== 'human') throw new OpError('NEEDS_UI', agentT(ctx.locale, 'ops.errors.NEEDS_UI', { id: ctx.op?.id ?? 'channels' }));
       const files = args.attachments?.length ? await describeFiles(ctx, args.attachments) : undefined;
       return ctx.schedulePost({ ...args, ...(files ? { attachments: files } : {}) });
     }),

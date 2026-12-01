@@ -1,6 +1,7 @@
 import { createSideToolOperations, createThreadPresentation, mountConversation } from './generated/react.mjs';
 import { createConversationView } from './conversation-view.mjs';
 import { t, onLanguageChange } from './i18n.mjs';
+import { shortcutLabel } from './keyboard.mjs';
 import { setupMessagePeek } from './message-peek.mjs';
 import { createHistoryApprovals } from './history-approvals.mjs';
 import { createHistoryActions } from './history-actions.mjs';
@@ -54,7 +55,7 @@ export function startConversationPresentation(store, { thread, title, wait, head
     titleLabel: () => t('session.titleLabel'),
     suggestLabel: () => t('session.titleWand'),
     todoLabel: () => t('todo.entry'),
-    tocLabel: () => t('nav.toc.entry'),
+    tocLabel: () => t('nav.toc.entry', { key: shortcutLabel('F') }),
     moreLabel: () => t('session.more'),
     changedLabel: () => t('session.context.changed'),
     forkLabel: () => t('pending.creatingBranch'),
