@@ -18,6 +18,11 @@ export type Block = {
   marks?: Mark[];
 };
 export type PageDocument = Page & { blocks: Block[] };
+/** The block types this version draws (the same list as core/workspace-data/document.mjs). Anything else comes from a newer version. */
+export const knownBlockTypes = new Set(['paragraph', 'heading', 'checklistItem', 'codeBlock', 'mermaid', 'toggleTitle',
+  'bulletList', 'orderedList', 'listItem', 'blockquote', 'pageToggle', 'pageCallout',
+  'horizontalRule', 'hardBreak', 'childPage', 'markdownTable', 'databaseView', 'image', 'file']);
+export const isKnownBlock = (type: string) => knownBlockTypes.has(type);
 export type Point = { blockId: string; leaf: number; offset: number };
 export type Selection = { start: Point; end: Point };
 export type Comment = {

@@ -7,7 +7,7 @@ import * as Y from 'yjs';
 import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
-import { createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
+import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
@@ -179,9 +179,92 @@ async function workspaceSwitchTests(t) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// この版の知らない種類のブロック（段 4）: Plus が先に新しい種類を持ったとき、読んでも書いても壊さない
+async function newerBlockTests(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-newer-'));
+  const plus = await startFakePlus();
+  const fake = installFakePlusWorkspace(plus, { dir: path.join(root, 'personal') });
+  const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  const pages = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }), client: real } });
+  const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
+  try {
+    const id = randomUUID();
+    await pages.run('createPage', { id, parentId: null, requestId: randomUUID(), title: '' });
+    const element = (name, attrs, children = []) => {
+      const node = new Y.XmlElement(name);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+      if (children.length) node.insert(0, children);
+      return node;
+    };
+    const text = value => { const node = new Y.XmlText(); node.insert(0, value); return node; };
+    const chartId = randomUUID();
+    const secondId = randomUUID();
+    const raw = createPageDocument();
+    // 段落（blockId なし）・新しい種類（入れ子つき）・段落・新しい種類（blockId なし）。種類の名前はこの版が知らないもの
+    raw.getXmlFragment('default').insert(0, [
+      element('paragraph', {}, [text('first')]),
+      element('fancyChart', { blockId: chartId, title: 'Sales', series: '[1,2,3]' }, [element('fancyLegend', { position: 'right' }, [text('legend')])]),
+      element('paragraph', { blockId: secondId }, [text('second')]),
+      element('fancyNote', { tone: 'warm' }),
+    ]);
+    fake.state.newerDocs.set(id, raw);
+    const newerOf = () => blocksOf(raw).filter(block => block.type.startsWith('fancy'));
+    const original = JSON.stringify(newerOf());
+    const edit = async (edits, revision) => pages.run('editBlocks', { id, ifRevision: revision ?? (await pages.run('getPage', { id })).revision, edits });
+
+    const opened = await pages.run('getPage', { id, includeEmptyText: true });
+    t.ok('新しい種類のブロックも、種類・属性・入れ子の中身のまま、本文の同じ位置に読める（落とさない）',
+      opened.blocks.map(block => block.type).join() === 'paragraph,fancyChart,paragraph,fancyNote'
+      && opened.blocks[1].attrs.title === 'Sales' && opened.blocks[1].content[0].type === 'fancyLegend'
+      && opened.blocks[1].content[0].content[0].text === 'legend');
+    t.ok('blockId の無いブロックは、新しい種類でも legacy-<番号> で呼ばれる',
+      opened.blocks[0].attrs.blockId === 'legacy-0' && opened.blocks[1].attrs.blockId === chartId && opened.blocks[3].attrs.blockId === 'legacy-3');
+
+    // ほかのブロックの編集は通り、新しい種類のブロックには触れない（blockId も足さない）
+    await edit([{ type: 'text', blockId: 'legacy-0', path: [], segment: 0, at: 5, remove: 0, insert: '!' }], opened.revision);
+    const afterText = blocksOf(raw);
+    t.ok('legacy-N で指した段落の編集が通り、その段落にだけ blockId が付く（新しい種類のブロックには付けない）',
+      afterText[0].content[0].text === 'first!' && Boolean(afterText[0].attrs.blockId)
+      && JSON.stringify(newerOf()) === original && newerOf()[1].attrs.blockId === undefined);
+    await edit([{ type: 'move', blockId: secondId, at: 0 }]);
+    t.ok('ほかのブロックを動かしても、新しい種類のブロックは中身そのまま（位置は相対で残る）',
+      blocksOf(raw).map(block => block.type).join() === 'paragraph,paragraph,fancyChart,fancyNote' && JSON.stringify(newerOf()) === original);
+    await edit([{ type: 'insert', at: 3, block: paragraph('inserted') }]);
+    await edit([{ type: 'delete', blockId: secondId }]);
+    t.ok('間に足す・隣を消すあとも、新しい種類のブロックは中身そのまま',
+      blocksOf(raw).map(block => block.type).join() === 'paragraph,fancyChart,paragraph,fancyNote' && JSON.stringify(newerOf()) === original);
+
+    // 新しい種類のブロックを指す編集は断る（書き換えない・消さない・複製しない）。同じ要求のほかの編集も通さない
+    const before = JSON.stringify(blocksOf(raw));
+    const refusals = [
+      ['新しい種類のブロックを消す', { type: 'delete', blockId: chartId }],
+      ['新しい種類のブロックを動かす', { type: 'move', blockId: chartId, at: 0 }],
+      ['新しい種類のブロックを複製する', { type: 'duplicate', blockId: chartId, at: 0 }],
+      ['新しい種類のブロックの属性を変える', { type: 'attributes', blockId: chartId, attributes: { title: 'x' } }],
+      ['新しい種類のブロックの文字を書き換える', { type: 'text', blockId: chartId, path: [0], segment: 0, at: 0, remove: 0, insert: 'x' }],
+      ['blockId の無い新しい種類のブロックを、番号（legacy-N）で消す', { type: 'delete', blockId: 'legacy-3' }],
+      ['blockId の無い新しい種類のブロックの属性を、番号（legacy-N）で変える', { type: 'attributes', blockId: 'legacy-3', attributes: { tone: 'cold' } }],
+    ];
+    for (const [label, refused] of refusals) {
+      t.ok(`${label}編集は 400 INVALID で断り、本文は変わらない`,
+        await code(edit([refused])) === 'INVALID' && JSON.stringify(blocksOf(raw)) === before);
+    }
+    const mixed = await code(edit([{ type: 'text', blockId: 'legacy-2', path: [], segment: 0, at: 0, remove: 0, insert: 'X' }, { type: 'delete', blockId: chartId }]));
+    t.ok('同じ要求に新しい種類のブロックを指す編集が混ざると、要求ぜんたいを断る（途中までは書かない）',
+      mixed === 'INVALID' && JSON.stringify(blocksOf(raw)) === before);
+    await edit([{ type: 'ensureBlockIds' }]);
+    t.ok('「blockId を付ける」の編集も、新しい種類のブロックには付けない', JSON.stringify(newerOf()) === original);
+  } finally {
+    fake.close();
+    await plus.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 export default async function (t) {
   await clientErrorTests(t);
   await workspaceSwitchTests(t);
+  await newerBlockTests(t);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-pages-'));
   const dataDir = path.join(root, 'host');

@@ -137,8 +137,11 @@ try {
       await button.click();
       const menu = page.getByRole('menu', { name: 'ワークスペース' });
       await menu.waitFor();
-      assert.deepEqual(await menu.locator('.head, [role=menuitemradio]').allTextContents(),
+      assert.deepEqual(await menu.locator('.head, [role=menuitemradio] .lbl').allTextContents(),
         ['個人', '自分のページ', '組織', 'Acme', '共有されたページ', 'Partner']);
+      // どの項目も、行と同じ頭文字の四角を持つ（個人はアカウントの頭文字、組織は組織名の頭文字）。四角は読み上げない
+      assert.deepEqual(await menu.locator('[role=menuitemradio] .wp-ws-mark').allTextContents(), ['U', 'A', 'P']);
+      assert.equal(await menu.locator('[role=menuitemradio] .wp-ws-mark:not([aria-hidden=true])').count(), 0);
       assert.equal(await choice(menu, '自分のページ').getAttribute('aria-checked'), 'true');
       assert.equal(await choice(menu, 'Acme').getAttribute('aria-checked'), 'false');
       await shot('switch-menu');

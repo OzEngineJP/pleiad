@@ -26,7 +26,8 @@ export function WorkspaceSwitcher({ switcher }: { switcher: Switcher }) {
   useEffect(() => { void switcher.refresh(); }, [switcher]);
   const current = state.items.find(item => item.id === state.current);
   if (!current) return null;
-  const mark = <span className="wp-ws-mark" aria-hidden="true">{initialOf(current, state.email)}</span>;
+  const markOf = (item: WorkspaceItem) => <span className="wp-ws-mark" aria-hidden="true">{initialOf(item, state.email)}</span>;
+  const mark = markOf(current);
   if (state.items.length < 2) {
     return <div className="wp-workspace" data-static="true">{mark}<span className="wp-ws-name">{nameOf(current)}</span></div>;
   }
@@ -36,7 +37,7 @@ export function WorkspaceSwitcher({ switcher }: { switcher: Switcher }) {
     if (!members.length) continue;
     items.push({ head: heading(group) });
     for (const item of members) {
-      items.push({ key: item.id, label: nameOf(item), checked: item.id === current.id, onClick: () => { void switcher.select(item.id); } });
+      items.push({ key: item.id, icon: markOf(item), label: nameOf(item), checked: item.id === current.id, onClick: () => { void switcher.select(item.id); } });
     }
   }
   return <>

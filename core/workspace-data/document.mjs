@@ -5,6 +5,9 @@ const textBlocks = new Set(['paragraph', 'heading', 'checklistItem', 'codeBlock'
 const containers = new Set(['bulletList', 'orderedList', 'listItem', 'blockquote', 'pageToggle', 'pageCallout']);
 const atoms = new Set(['horizontalRule', 'hardBreak', 'childPage', 'markdownTable', 'databaseView', 'image', 'file']);
 const inline = node => ['text', 'hardBreak'].includes(node?.type);
+/** The block types this version reads and writes. Plus can hold newer ones; those are carried through untouched (never edited here). */
+export const knownBlockTypes = new Set([...textBlocks, ...containers, ...atoms]);
+export const isKnownBlock = type => knownBlockTypes.has(type);
 const topLevel = node => !['listItem', 'toggleTitle'].includes(node?.type) && !inline(node);
 
 export function safeLink(value) {
@@ -192,7 +195,8 @@ export function setBlockAttributes(doc, id, changes) {
 
 export function ensureBlockIds(doc) {
   for (const element of doc.getXmlFragment('default').toArray()) {
-    if (!element.getAttribute('blockId')) element.setAttribute('blockId', globalThis.crypto.randomUUID());
+    // a block from a newer version is left exactly as it is (it keeps whatever it has, ID or not)
+    if (isKnownBlock(element.nodeName) && !element.getAttribute('blockId')) element.setAttribute('blockId', globalThis.crypto.randomUUID());
   }
 }
 

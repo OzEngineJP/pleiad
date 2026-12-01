@@ -5590,6 +5590,7 @@
       "headingHint": "節の題を付ける",
       "childPage": "子ページ",
       "removedPage": "削除されたページ",
+      "unknownBlock": "このブロックは新しい版の Pleiad で表示できます",
       "childPageHint": "このページの下にページを作る",
       "quote": "引用",
       "quoteHint": "引用した文章を示す",

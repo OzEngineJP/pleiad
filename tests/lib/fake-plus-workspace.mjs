@@ -10,7 +10,7 @@ import path from 'node:path';
 import * as Y from 'yjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
-import { fromBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
+import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
 
 const readBody = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString('utf8'); };
 const send = (res, status, body, headers = {}) => {
@@ -70,6 +70,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
     commentRequests: new Map(), // requestId → 返した行（同じ requestId の再送は同じ行を返す）
     commentAuthor: 'user-1', // 投稿者の uid（plus-host の偽のアカウントの uid）
     attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
+    newerDocs: new Map(), // pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
   };
   const open = (workspace = primary) => openWorkspaceData(workspace.dataDir);
   const withStore = (fn, workspace = primary) => { const store = open(workspace); try { return fn(store); } finally { store.close(); } };
@@ -301,6 +302,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       const page = store.getPage({ id: scope.pageId });
       if (page.generation !== scope.generation) throw new WorkspaceError('GENERATION', 'generation');
       if (operation === 'sync.authorize') return { version: 1, scope, access: workspace.stage === 'write' ? 'edit' : 'read', ticket: 'fake-ticket' };
+      const newer = state.newerDocs.get(scope.pageId);
+      if (newer) {
+        if (body.update !== undefined) Y.applyUpdate(newer, fromBase64(body.update));
+        const update = body.vector === undefined ? Y.encodeStateAsUpdate(newer) : Y.encodeStateAsUpdate(newer, fromBase64(body.vector));
+        return { version: 1, scope, ack: { requestId: body.requestId, durable: true }, update: toBase64(update) };
+      }
       if (body.update !== undefined) requirePlusPageFormat(store, scope, body.update);
       const result = store.exchange({ id: scope.pageId, generation: scope.generation, vector: body.vector, update: body.update });
       return { version: 1, scope, ack: { requestId: body.requestId, durable: true }, update: result.update };

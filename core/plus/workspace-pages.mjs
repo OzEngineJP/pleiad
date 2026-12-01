@@ -6,7 +6,7 @@
 // 本文の編集（editBlocks）は、ブラウザー版と同じページ同期（Yjs の exchange）で書く。
 // ローカルの SQLite のページはここを通らない（画面から見えない）。ファイルは消さず動かさない。
 import { createHash } from 'node:crypto';
-import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, makeRange, resolveRange } from '../workspace-data/document.mjs';
+import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
@@ -280,10 +280,15 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
         const index = legacyId.exec(edit.blockId ?? '')?.[1];
         return index === undefined ? edit : { ...edit, blockId: blocks[Number(index)]?.attrs?.blockId ?? edit.blockId };
       };
+      // Plus が先に新しい種類のブロックを持つことがある。この版はそれを読めないだけで、壊さない:
+      // 中身は読み手がそのまま画面へ渡し、書くときも触らない（blockId も足さない）。そのブロックを指す編集だけを断り、ほかのブロックの編集は通す
+      const newer = new Set(blocks.flatMap((block, index) => isKnownBlock(block.type) ? [] : [block.attrs?.blockId ?? 'legacy-' + index]));
       doc.transact(() => {
         for (const edit of edits) {
           requireValue(isObject(edit), 'Invalid block edit');
-          results.push(applyBlockEdit(doc, resolve(edit)) ?? null);
+          const target = resolve(edit);
+          requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
+          results.push(applyBlockEdit(doc, target) ?? null);
         }
       });
       await sync.sync();

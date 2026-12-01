@@ -142,6 +142,7 @@
 .wp-page-link{color:var(--ink-blue);text-decoration:none}
 .wp-image{display:block;max-width:100%;height:auto}
 .wp-callout,.wp-code{border-radius:var(--r-m);background:var(--surface-2);padding:var(--sp-2)}
+.wp-unknown{margin:0;border-radius:var(--r-m);padding:var(--sp-2) var(--sp-3);color:var(--ink-weak);font-size:var(--fs-ui);box-shadow:inset 0 0 0 var(--hair) var(--line)}
 .wp-code pre{overflow:auto;padding:var(--sp-2);font-size:var(--fs-ui);line-height:var(--lh)}
 .wp-code:not([data-diagram]){display:flex;align-items:center}
 .wp-code:not([data-diagram]) pre{order:-1;flex:1}

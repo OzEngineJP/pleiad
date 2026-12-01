@@ -5709,6 +5709,7 @@
       "headingHint": "Add a section heading",
       "childPage": "Child page",
       "removedPage": "Deleted page",
+      "unknownBlock": "This block can be shown in a newer version of Pleiad",
       "childPageHint": "Create a page under this one",
       "quote": "Quote",
       "quoteHint": "Show quoted text",

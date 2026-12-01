@@ -4,7 +4,7 @@ import { Fragment, useEffect, useId, useRef, useState, type ComponentType, type 
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { type Block, type Comment, type PageDocument, type Selection,
-  newId, pageName, paragraph, segments } from '../model';
+  isKnownBlock, newId, pageName, paragraph, segments } from '../model';
 import type { PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
@@ -413,7 +413,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             <Icon name="table" />{database ? pageName(database) : t('workspacePages.database.title')}<Icon name="right" />
           </Button>;
       }
-      default: return children();
+      // 新しい版の Pleiad が持つブロック。この版は読めないので、場所だけ示す（編集・削除・並べ替えの入口は出さない）
+      default: return <p className="wp-unknown" data-block-type={type}>{t('workspacePages.editor.unknownBlock')}</p>;
     }
   }
 
@@ -490,7 +491,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             return <Fragment key={blockId}>{!readOnly && insertGap(blockId)}
               <div ref={node => { if (node) blockNodes.current.set(blockId, node); else blockNodes.current.delete(blockId); }}
                 className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}>
-                {!readOnly && <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
+                {!readOnly && isKnownBlock(block.type) && <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
                   onDragStart={event => {
                     drag.current = blockId;
                     setSource(blockId);

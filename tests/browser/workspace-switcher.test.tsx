@@ -140,12 +140,16 @@ test('several workspaces open a menu with personal, organizations and shared pag
   fireEvent.click(button);
   expect(button.getAttribute('aria-expanded')).toBe('true');
   const menu = screen.getByRole('menu', { name: t('workspacePages.pages.workspace') });
-  const labels = [...menu.querySelectorAll('[role="menuitemradio"], .head')].map(node => node.textContent);
+  const labels = [...menu.querySelectorAll('[role="menuitemradio"] .lbl, .head')].map(node => node.textContent);
   expect(labels).toEqual([
     t('workspacePages.pages.workspaceGroup.personal'), t('workspacePages.pages.personalWorkspace'),
     t('workspacePages.pages.workspaceGroup.organization'), 'Acme',
     t('workspacePages.pages.workspaceGroup.shared'), 'Partner',
   ]);
+  // every item carries the same initial square as the row: the account's letter for the personal one, the organization's for the others
+  const marks = [...menu.querySelectorAll('[role="menuitemradio"] .wp-ws-mark')];
+  expect(marks.map(node => node.textContent)).toEqual(['U', 'A', 'P']);
+  expect(marks.every(node => node.getAttribute('aria-hidden') === 'true')).toBe(true);
   expect(within(menu).getByRole('menuitemradio', { name: t('workspacePages.pages.personalWorkspace') }).getAttribute('aria-checked')).toBe('true');
   expect(within(menu).getByRole('menuitemradio', { name: 'Acme' }).getAttribute('aria-checked')).toBe('false');
   await act(async () => { fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Acme' })); });
