@@ -1,4 +1,6 @@
 // 偽の Plus にページ・データベースの口（/v1/tenants・/v1/workspace-data/<op>・/v1/workspace-page-sync/*）を足す。
+// Plus が配るブラウザー版の口（GET /session・/session/workspace-data/<op>・/session/workspace-page-sync/*・添付・起動の manifest）も同じ中身で足す。
+// こちらはログイン（Bearer）ではなく、クッキー + X-CSRF-Token の両方が合うときだけ通す（state.session）。
 // 本物の Plus の代わりに、この端末のローカルのストア（core/workspace-data）を中身に使い、Plus の応答の形に直して返す。
 // デスクトップ版の中継（core/plus/workspace-pages.mjs）と、ページの画面の試験が使う。
 // 中継が Plus へ出した呼び出しは state.operations に残る（{ operation, body, authorization }）。
@@ -47,11 +49,11 @@ function requirePlusPageFormat(store, scope, update) {
  * @param {object} [o]
  * @param {string} [o.dir] 中身のストアの置き場（既定は一時のフォルダー）
  * @param {boolean} [o.honorIds] 画面が決めた id を使うか（既定 true。使わない古い Plus を真似るなら false）
+ * @param {string} [o.tenantId] 個人のワークスペースの tenant id（既定は乱数。本物の Plus の API が /session で返す所属に合わせるときに渡す）
  */
-export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
+export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId = crypto.randomUUID() } = {}) {
   const dataDir = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fake-plus-workspace-'));
   fs.mkdirSync(dataDir, { recursive: true });
-  const tenantId = crypto.randomUUID();
   const workspaceId = crypto.randomUUID();
   // ワークスペースの一覧（入れた順に GET /v1/tenants が返す）。個人は state.stage をそのまま使う（今までの試験が触る口）
   const primary = { tenantId, workspaceId, dataDir, name: 'Personal', kind: 'personal', role: 'owner',
@@ -71,6 +73,9 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
     commentAuthor: 'user-1', // 投稿者の uid（plus-host の偽のアカウントの uid）
     attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
     newerDocs: new Map(), // pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
+    // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
+    session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
+      email: 'person@example.test', pagesEnabled: true, preferredTenant: null, release: crypto.randomBytes(32).toString('hex') },
   };
   const open = (workspace = primary) => openWorkspaceData(workspace.dataDir);
   const withStore = (fn, workspace = primary) => { const store = open(workspace); try { return fn(store); } finally { store.close(); } };
@@ -87,6 +92,11 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
   const removeWorkspace = id => workspaces.delete(id);
   const structural = new Set(['createPage', 'createDatabase', 'deletePage', 'movePage', 'restorePage']);
   const bearer = req => /^Bearer .+/.test(req.headers.authorization ?? '');
+  // /session/… はブラウザー版（クッキー + CSRF）、/v1/… はデスクトップのホスト（Bearer）。取り違えは通さない
+  const viaSession = req => (req.url ?? '').startsWith('/session');
+  const hasCookie = req => state.session.enabled && (req.headers.cookie ?? '').split(/;\s*/).includes(state.session.cookie);
+  const authorized = req => viaSession(req) ? hasCookie(req) && req.headers['x-csrf-token'] === state.session.csrf : bearer(req);
+  const via = req => viaSession(req) ? { session: true } : {};
   const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
   const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
     'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView']);
@@ -226,11 +236,11 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
   async function handle(req, res, run, operation, okStatus = 200, locate = body => workspaces.get(body.scope?.tenantId) ?? primary) {
     const text = await readBody(req);
     const body = text ? JSON.parse(text) : {};
-    if (!bearer(req)) return reject(res, 401, 'FORBIDDEN');
+    if (!authorized(req)) return reject(res, 401, 'FORBIDDEN');
     if (state.failOn && state.failOn.operation === operation) {
       const { status, body: failure } = state.failOn;
       state.failOn = null;
-      state.operations.push({ operation, body, authorization: req.headers.authorization, failed: true });
+      state.operations.push({ operation, body, authorization: req.headers.authorization, failed: true, ...via(req) });
       return send(res, status, failure);
     }
     if (state.failNext) {
@@ -257,15 +267,15 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
     ? send(res, 200, { tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, plan: 'plus',
       role: item.role, generation: 1 })) })
     : send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } }));
-  plus.route('POST', new RegExp('^/v1/tenants/[^/]+/workspace$'), (req, res, url) => {
-    if (!bearer(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+  plus.route('POST', new RegExp('^/(?:v1|session)/tenants/[^/]+/workspace$'), (req, res, url) => {
+    if (!authorized(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
     const found = workspaces.get(decodeURIComponent(url.pathname.split('/')[3]));
     return found ? send(res, 200, { workspace_id: found.workspaceId }) : send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
   });
-  plus.route('POST', new RegExp('^/v1/workspace-data/[A-Za-z]+$'), async (req, res, url) => {
+  plus.route('POST', new RegExp('^/(?:v1|session)/workspace-data/[A-Za-z]+$'), async (req, res, url) => {
     const operation = url.pathname.split('/').at(-1);
     return handle(req, res, (store, body, workspace) => {
-      state.operations.push({ operation, body, authorization: req.headers.authorization });
+      state.operations.push({ operation, body, authorization: req.headers.authorization, ...via(req) });
       if (body.scope?.tenantId !== workspace.tenantId || body.scope?.workspaceId !== workspace.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
       if (writes.has(operation) && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (structural.has(operation) && workspace.role === 'guest') throw new WorkspaceError('FORBIDDEN', 'role');
@@ -275,10 +285,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
   });
   // 共有の添付の口（Plus の page-sharing-routes の POST .../pages/{pageId}/sharing/attachments）。画面の添付はこれで上げる。
   // 種類は中身から決める（png・jpeg・webp 以外は octet-stream）。同じ requestId の再送は、前と同じ添付を返す
-  plus.route('POST', new RegExp('^/v1/tenants/[^/]+/workspaces/[^/]+/pages/[^/]+/sharing/attachments$'), async (req, res, url) => {
+  plus.route('POST', new RegExp('^/(?:v1|session)/tenants/[^/]+/workspaces/[^/]+/pages/[^/]+/sharing/attachments$'), async (req, res, url) => {
     const [, , , tenant, , workspace, , pageId] = url.pathname.split('/');
     return handle(req, res, (store, body, found) => {
-      state.operations.push({ operation: 'sharing.addAttachment', body, authorization: req.headers.authorization, pageId, tenant, workspace });
+      state.operations.push({ operation: 'sharing.addAttachment', body, authorization: req.headers.authorization, pageId, tenant, workspace, ...via(req) });
       if (tenant !== found.tenantId || workspace !== found.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
       if (found.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (body.version !== 1 || typeof body.requestId !== 'string' || typeof body.name !== 'string' || !body.name.trim()
@@ -294,10 +304,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       return { attachment_id: saved.id, name: saved.name };
     }, 'sharing.addAttachment', 201, () => workspaces.get(tenant) ?? primary);
   });
-  plus.route('POST', new RegExp('^/v1/workspace-page-sync/(authorize|exchange)$'), async (req, res, url) => {
+  plus.route('POST', new RegExp('^/(?:v1|session)/workspace-page-sync/(authorize|exchange)$'), async (req, res, url) => {
     const operation = 'sync.' + url.pathname.split('/').at(-1);
     return handle(req, res, (store, body, workspace) => {
-      state.operations.push({ operation, body, authorization: req.headers.authorization });
+      state.operations.push({ operation, body, authorization: req.headers.authorization, ...via(req) });
       const { scope } = body;
       const page = store.getPage({ id: scope.pageId });
       if (page.generation !== scope.generation) throw new WorkspaceError('GENERATION', 'generation');
@@ -312,6 +322,16 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       const result = store.exchange({ id: scope.pageId, generation: scope.generation, vector: body.vector, update: body.update });
       return { version: 1, scope, ack: { requestId: body.requestId, durable: true }, update: result.update };
     }, operation);
+  });
+  // ブラウザー版が起動で読む 2 つ: 配布の manifest（api.browser）と GET /session（アカウント・csrf・所属・ページが使えるか）
+  plus.route('GET', new RegExp('^/_app/releases/[a-f0-9]{64}/startup\\.json$'), (req, res, url) =>
+    send(res, 200, { release: url.pathname.split('/')[3], api: { browser: 1 } }));
+  plus.route('GET', '/session', (req, res) => {
+    if (!hasCookie(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    const { uid, email, csrf, pagesEnabled, preferredTenant } = state.session;
+    return send(res, 200, { accountId: uid, uid, email, csrf, pagesEnabled, appApi: { browser: 1 },
+      tenants: [...workspaces.values()].map(item => ({ id: item.tenantId, kind: item.kind, name: item.name, role: item.role })),
+      ...(preferredTenant && { preferredTenant }) });
   });
 
   return { state, open, withStore, addWorkspace, removeWorkspace,

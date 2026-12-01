@@ -1,0 +1,369 @@
+// Plus のページ・データベースを「書く」操作の組み立て。デスクトップ版の中継（core/plus/workspace-pages.mjs）と、
+// Plus が配るブラウザー版（web/ui/data/plus-workspace.mjs）が、このファイルを同じように使う（コピーは無い）。
+// node の機能は使わない（ブラウザーでも読める）。2 つの版の違いは、Plus へ出す口（app）だけ:
+//   app.loadScope()                              -> Promise<{ scope: { tenantId, workspaceId } }>
+//   app.workspaceRequest(operation, input, opts) -> Plus の workspace-data/<operation>（scope と version は口が足す）
+//   app.syncRequest(operation, body, opts)       -> Plus の workspace-page-sync/<authorize|exchange>
+//   app.attachmentRequest(pageId, body, opts)    -> 今の範囲の、ページごとの共有の添付の口へ POST
+// デスクトップ版の口は Plus のログイン（Bearer）、ブラウザー版の口は同じオリジンの /session/…（セッション + CSRF）。
+import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
+import { pageSync } from '../workspace-data/sync.mjs';
+import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
+import { creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
+
+const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
+  ['GENERATION', 409], ['SCOPE', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
+const statusCode = new Map([[400, 'INVALID'], [401, 'UNAUTHORIZED'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND'], [409, 'CONFLICT'],
+  [413, 'QUOTA_EXCEEDED'], [429, 'UNAVAILABLE']]);
+// 画面が読み取る名前（pages-store.ts の errorFor）にそろえて返す Plus の誤りの名前
+export const passthrough = new Set(['CONFLICT', 'NOT_FOUND', 'FORBIDDEN', 'GENERATION', 'SCOPE', 'QUOTA_EXCEEDED', 'INVALID']);
+const legacyId = /^legacy-(\d+)$/;
+
+/** 画面へ返す誤り。status は HTTP の状態、quota は QUOTA_EXCEEDED の上限の情報 */
+export class WorkspaceRelayError extends WorkspaceError {
+  constructor(code, message, { quota } = {}) {
+    super(code, message);
+    this.status = statusOf.get(code) ?? 400;
+    if (quota) this.quota = quota;
+  }
+}
+
+/** HTTP の状態から、画面が読む誤りの名前を決める（Plus が名前を返さなかったとき） */
+export function codeForStatus(status) {
+  return status >= 500 ? 'UNAVAILABLE' : statusCode.get(status) ?? 'INVALID';
+}
+
+/**
+ * 口から来た誤りを、画面が扱う {code, status, quota} にそろえる（Plus の誤りの名前は残す）。
+ * 取り消し（AbortError）と、すでに画面の名前を持つ誤りはそのまま返す。名前の無い HTTP の誤りは状態から、つながらない誤りは UNAVAILABLE にする
+ */
+export function failureOf(error) {
+  if (error instanceof WorkspaceError || error?.name === 'AbortError') return error;
+  const code = error?.code;
+  if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
+  if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
+    { quota: error.quota });
+  if (error instanceof TypeError) return new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus cannot be reached');
+  return error;
+}
+
+/** requestId から決まる別の requestId（同じ元なら同じ値。再送を Plus に「同じ要求」と見せる）。WebCrypto なので node でもブラウザーでも同じ値になる */
+export async function derivedRequestId(requestId, label) {
+  if (!requestId) return undefined;
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(label + ':' + requestId));
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+// Plus の添付の名前は、スラッシュ・円記号・制御文字・サロゲートの片割れを持てず、180 文字まで。画面の file.name をそこに合わせる
+export function attachmentName(name) {
+  let clean = name.replace(/[\\/\p{Cc}\p{Cs}]/gu, '_').trim();
+  while (clean.length > 180) clean = Array.from(clean).slice(0, -1).join('');
+  return clean;
+}
+
+const publicPage = ({ snapshot: _snapshot, databaseViews: _views, ...page }) => page;
+const fail = (code, message) => { throw new WorkspaceRelayError(code, message); };
+
+/**
+ * 画面が「この版の Plus のページでは、この入口を出さない」を決める印（POST /workspace-data/capabilities の答え）。
+ * 画面が知らない（古い画面・ローカルのストア）ときは印が無い = 全部出す。中継・ブラウザー版が持たない操作の入口を出さないための表で、
+ * 読み取り専用（readOnly）の見分けとは別。
+ * - propertyKinds: 列を足すときに選べる種類
+ * - propertyEdit: 今ある列の名前・選択肢・並び・幅の編集（Plus に列の改名・選択肢の編集の操作が無い）
+ * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
+ * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
+ * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
+ * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
+ * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース）。
+ *   capabilitiesFor が足すのはこの 1 つだけで、pagesCapabilities には無い（出さない = 全部出す）
+ * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format）が本文に持てるものだけ。
+ *   画像・ファイル・Mermaid・表（Markdown）・リンクしたビューは、本文に書くと 400（unsupported_block）になる。
+ *   子ページとデータベース（ページとして作る）は本文のブロックを書かないので残す
+ */
+export const pagesCapabilities = Object.freeze({
+  propertyKinds: [...creatableKinds],
+  propertyEdit: false,
+  columnWidths: false,
+  groupBy: false,
+  filterContains: ['text', 'multi_select'],
+  transfer: false,
+  blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
+});
+
+/** 選んでいるワークスペース（tenant）の capabilities。ゲストは、ページ・データベースを作る・消す・動かす入口を出さない */
+export const capabilitiesFor = tenant => tenant?.role === 'guest' ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
+
+/** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
+const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
+/** 画面が「今の所が変わった」と知る印。ログインした人と tenant の組 */
+export const workspaceKey = (uid, tenantId) => `${uid}:${tenantId}`;
+export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.name ?? ''), kind: tenant.kind === 'personal' ? 'personal' : 'organization',
+  role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' });
+/** 切り替えの一覧（POST /workspace-data/workspaces の答え） */
+export const workspaceList = ({ uid, email, tenants, current }) => ({
+  key: workspaceKey(uid, current), current, ...(email && { email }), items: tenants.map(workspaceItem),
+});
+
+/**
+ * ページ同期でページの本文（Yjs）を手元に開く。閉じるのは呼んだ側（close は同期の接続と文書を捨てる）。
+ * 本文が 'default' のほかの部分を持つ文書は、この版が読めないので FORBIDDEN
+ * @param {object} app 口（上を参照。loadScope と syncRequest を使う）
+ * @param {{ id: string, generation: unknown }} meta getPage の答え
+ * @param {{ signal?: AbortSignal }} [options]
+ */
+export async function openPageDocument(app, meta, options) {
+  const { scope } = await app.loadScope();
+  const doc = createPageDocument();
+  const sync = pageSync({ doc, scope: { ...scope, pageId: meta.id, generation: meta.generation }, transport: {
+    authorize: body => app.syncRequest('authorize', body, options),
+    exchange: body => app.syncRequest('exchange', body, options),
+  } });
+  const close = () => { sync.close({ discard: true }); doc.destroy(); };
+  try {
+    await sync.sync();
+    if ([...doc.share.keys()].some(name => name !== 'default')) throw new WorkspaceRelayError('FORBIDDEN', 'Unsupported page document');
+  } catch (error) { close(); throw error; }
+  return { doc, sync, close };
+}
+
+/**
+ * 書く操作（と、書く操作が使う読み）の組み立て。画面の POST /workspace-data/<operation> の入力を受けて、Plus の個別の操作に分けて出す。
+ * 返す操作は (input, { signal }) の形で、誤りは Plus の誤りのまま（failureOf を通すのは呼び出し側）。
+ * @param {object} o
+ * @param {object} o.app 口（上を参照）
+ * @param {(operation: string, input: object, options?: object) => Promise<any>} o.read 画面が読む形で返す読み手（getRow に使う）
+ * @param {() => Promise<{ uid: string, email: string } | undefined>} [o.identity] 自分の uid とメールアドレス（コメントの投稿者名に使う）
+ */
+export function createPlusWorkspaceOperations({ app, read, identity = async () => undefined }) {
+  // 同じ requestId の作り直し（つながらなかったときの再送）は、同じ入力でないと Plus が「別の入力」と断る。
+  // 末尾の位置は最初に決めた値を覚えて、再送でも変えない。
+  const positions = new Map();
+
+  const contextOf = (options = {}) => {
+    const send = (operation, input) => app.workspaceRequest(operation, input, options);
+    return { options, send, pageOf: async id => publicPage(await send('getPage', { id })) };
+  };
+  const bound = run => (input, options) => run(input ?? {}, contextOf(options));
+
+  async function removeQuietly({ send }, id) {
+    try { const page = await send('getPage', { id }); await send('deletePage', { id, ifRevision: page.revision }); } catch { /* 片付けられなくても元の誤りを返す */ }
+  }
+  /** Plus は画面が決めた id を使う。使わない古い Plus なら、作ったものを片付けて「まだ使えない」と返す */
+  async function sameId(context, created, id) {
+    if (!id || created.id === id) return created;
+    await removeQuietly(context, created.id);
+    throw new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus does not accept page ids yet');
+  }
+
+  async function positionFor({ send }, parentId, requestId) {
+    if (requestId && positions.has(requestId)) return positions.get(requestId);
+    const tree = await send('listPages', {});
+    const siblings = tree.filter(page => (page.parentId ?? null) === parentId);
+    const position = siblings.length ? Math.max(...siblings.map(page => page.position)) + 1 : 0;
+    if (requestId) {
+      positions.set(requestId, position);
+      if (positions.size > 200) positions.delete(positions.keys().next().value);
+    }
+    return position;
+  }
+
+  async function createPage({ id, parentId = null, title = '', requestId }, context) {
+    const position = await positionFor(context, parentId, requestId);
+    const created = await context.send('createPage', { id, parentId, title, position, requestId });
+    return publicPage(await sameId(context, created, id));
+  }
+
+  async function updatePage({ id, title, parentId, position, ifRevision }, { send, pageOf }) {
+    let revision = ifRevision;
+    const current = async () => revision ?? (await pageOf(id)).revision;
+    if (title !== undefined) {
+      await send('renamePage', { id, title, ifRevision: await current() });
+      revision = undefined;
+    }
+    if (parentId !== undefined || position !== undefined) {
+      const page = await pageOf(id);
+      await send('movePage', { id, parentId: parentId === undefined ? page.parentId : parentId, position: position ?? page.position,
+        ifRevision: revision ?? page.revision });
+    }
+    return pageOf(id);
+  }
+
+  async function createDatabase({ id, parentId = null, title = '', inline = false, views, requestId }, context) {
+    const created = await context.send('createDatabase', { id, parentId, title, inline: Boolean(inline),
+      initialView: views?.[0]?.kind === 'board' ? 'board' : 'table', requestId });
+    await sameId(context, created, id);
+    return { page: { ...await context.pageOf(created.id), inline: Boolean(inline) } };
+  }
+
+  async function editBlocks({ id, ifRevision, edits }, { options, send, pageOf }) {
+    requireValue(Array.isArray(edits), 'Block edits must be a list');
+    const meta = await send('getPage', { id });
+    if (ifRevision !== undefined && meta.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Page changed');
+    const { doc, sync, close } = await openPageDocument(app, meta, options);
+    try {
+      const results = [];
+      // blockId の無いブロックは、読み手が「legacy-<番号>」と呼んでいる。書くときに本物の id を付けて、同じ番号のブロックへ寄せる
+      if (edits.some(edit => legacyId.test(edit?.blockId ?? ''))) doc.transact(() => ensureBlockIds(doc));
+      const blocks = blocksOf(doc, { includeEmptyText: true });
+      const resolve = edit => {
+        const index = legacyId.exec(edit.blockId ?? '')?.[1];
+        return index === undefined ? edit : { ...edit, blockId: blocks[Number(index)]?.attrs?.blockId ?? edit.blockId };
+      };
+      // Plus が先に新しい種類のブロックを持つことがある。この版はそれを読めないだけで、壊さない:
+      // 中身は読み手がそのまま画面へ渡し、書くときも触らない（blockId も足さない）。そのブロックを指す編集だけを断り、ほかのブロックの編集は通す
+      const newer = new Set(blocks.flatMap((block, index) => isKnownBlock(block.type) ? [] : [block.attrs?.blockId ?? 'legacy-' + index]));
+      doc.transact(() => {
+        for (const edit of edits) {
+          requireValue(isObject(edit), 'Invalid block edit');
+          const target = resolve(edit);
+          requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
+          results.push(applyBlockEdit(doc, target) ?? null);
+        }
+      });
+      await sync.sync();
+      return { page: await pageOf(id), results };
+    } finally { close(); }
+  }
+
+  // Plus の createRow は末尾にしか足せない。「この行の前に」と言われたら、足したあとで updateRow の beforeId で動かす
+  // （動かせなくても行は足してある。並びだけ末尾のまま）。動かす要求は元の requestId から決めて、再送でも二重にならない。
+  async function createRow({ databaseId, title = '', cells, beforeRowId, requestId }, { send }) {
+    const created = await send('createRow', { databaseId, title, cells, requestId });
+    let version = created.version;
+    if (beforeRowId) {
+      try {
+        const moved = await send('updateRow', { id: created.id, databaseId, beforeId: beforeRowId, ifVersion: created.version,
+          requestId: await derivedRequestId(requestId, 'move-row') });
+        version = moved.version ?? version;
+      } catch { /* 並びは末尾のまま */ }
+    }
+    return { ...created, version, databaseId, title };
+  }
+
+  async function updateRow({ id, databaseId, title, cells, beforeRowId, ifVersion, requestId }, { options, send }) {
+    const target = databaseId ?? (await send('getRow', { id })).databaseId;
+    await send('updateRow', { id, databaseId: target, title, cells, ifVersion, requestId,
+      ...(beforeRowId === undefined ? {} : { beforeId: beforeRowId }) });
+    return read('getRow', { id, databaseId: target }, options);
+  }
+
+  // 選んだ文字へのコメント。画面は {start:{blockId, leaf, offset}, end} で送る。Plus は文書の相対位置（Yjs）で受けるので、
+  // 同期した本文でその位置を作ってから渡す（ローカルのストアの addComment と同じ作り方）。再送は同じ requestId のまま。
+  // 返信（threadId）の位置は元のコメントが決める。Plus は返信に range・blockId が付くと 400 にするので、画面が付けてきても外す
+  // （画面の返信は、開いたスレッドの範囲と blockId をそのまま持ってくる）
+  async function addComment(input, { options, send }) {
+    if (input.threadId) {
+      const { range, blockId, ...reply } = input;
+      return send('addComment', reply);
+    }
+    if (!input.range) return send('addComment', input);
+    const meta = await send('getPage', { id: input.pageId });
+    const { doc, close } = await openPageDocument(app, meta, options);
+    let range;
+    try { range = makeRange(doc, input.range); } finally { close(); }
+    return send('addComment', { ...input, range, blockId: input.blockId ?? range.start.blockId });
+  }
+
+  // Plus のコメントの行は、投稿者が uid・範囲が文書の相対位置。画面が読む形（ローカルのストアと同じ）にそろえる:
+  // - selection: 範囲を今の本文の {blockId, leaf, offset} に直したもの（消えた文字は null）
+  // - author: 自分の uid は、画面が自分の名前に使うメールアドレスにする（ほかの人は uid のまま。Plus に人の一覧の口が無い）
+  async function listComments(input, { options, send }) {
+    const [comments, mine] = await Promise.all([send('listComments', input), identity()]);
+    let doc;
+    let close = () => {};
+    try {
+      if (comments.some(comment => comment.range)) {
+        const opened = await openPageDocument(app, await send('getPage', { id: input.pageId }), options);
+        ({ doc, close } = opened);
+      }
+      return comments.map(comment => ({ ...comment,
+        author: mine && comment.author === mine.uid ? mine.email : comment.author,
+        selection: doc && comment.range ? resolveRange(doc, comment.range) : null }));
+    } finally { close(); }
+  }
+
+  // データベースの一覧（「データベースへのリンク」の候補）。ページの木の kind が database のもの
+  async function listDatabases(_input, { send }) {
+    const pages = await send('listPages', {});
+    return pages.filter(page => page.kind === 'database').map(publicPage);
+  }
+
+  // 添付ファイル。Plus の添付は共有の添付の口（ページごと・100 MB まで・1 ファイルの上限は使用量の枠）。
+  // 画面は {id, pageId, name, mediaType, bytes(base64)} で送る。Plus が決める id を返す（画面は本文の中の参照に使う）。
+  async function addAttachment({ id, pageId, name, mediaType, bytes, requestId }, { options }) {
+    requireValue(typeof pageId === 'string' && pageId && typeof name === 'string' && name.trim() && typeof bytes === 'string' && bytes,
+      'Invalid attachment');
+    const created = await app.attachmentRequest(pageId, { version: 1,
+      requestId: requestId ?? id ?? await derivedRequestId(pageId + name, 'attachment'), name: attachmentName(name), content: bytes }, options);
+    const attachmentId = created.attachment_id ?? created.id;
+    if (!attachmentId) throw new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus did not return an attachment id');
+    return { id: attachmentId, pageId, name: created.name ?? name, mediaType: mediaType ?? null };
+  }
+
+  // 定義の保存。画面は定義まるごとを送るので、今の定義との差を Plus の個別の操作に分けて順に出す。
+  // 順は 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）。
+  // Plus の操作は 1 回ごとに ifRevision を要り、1 回ごとに revision が進むので、毎回読み直して次へ渡す。
+  // Plus が決める新しい列・ビューの id は、画面の id との対応 ids にして返す（画面が開き直すのに使う）。
+  async function saveDatabase({ id, properties, views, ifRevision }, { send }) {
+    requireValue(typeof id === 'string' && id && Array.isArray(properties) && Array.isArray(views)
+      && Number.isSafeInteger(ifRevision) && ifRevision >= 1, 'Invalid database definition');
+    const current = await send('getDatabase', { id });
+    if (current.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Database definition changed');
+    const plan = planDefinition(current, { properties, views }, fail);
+    if (!plan.adds.length && !plan.kinds.length && !plan.views.length) return { ...current, ids: {} };
+    const ids = {};
+    let revision = ifRevision;
+    let latest = current;
+    let applied = 0;
+    const write = async (operation, body) => {
+      const result = await send(operation, { ...body, databaseId: id, ifRevision: revision });
+      applied += 1;
+      latest = await send('getDatabase', { id });
+      revision = latest.revision;
+      return result;
+    };
+    try {
+      for (const add of plan.adds) {
+        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }) });
+        ids[add.id] = created.id;
+      }
+      for (const change of plan.kinds) {
+        await write('changeProperty', { propertyId: change.id, kind: change.kind, ...(change.labels.length && { options: change.labels }) });
+      }
+      for (const view of plan.views) {
+        const saved = await write('saveView', { ...(view.id && { viewId: view.id }), name: view.name, kind: view.kind,
+          settings: settingsWithIds(view.settings, ids) });
+        ids[view.screenId] = saved.id;
+      }
+      return { ...latest, ids };
+    } catch (error) {
+      if (!applied) throw error;
+      // 1 つ以上は保存済み。残りは保存されていない。画面は読み直して今の定義を見せる（「別の変更が保存されました」）
+      throw new WorkspaceRelayError('CONFLICT', 'Database definition partly saved');
+    }
+  }
+
+  return {
+    // 書く
+    createPage: bound(createPage), updatePage: bound(updatePage), editBlocks: bound(editBlocks), createDatabase: bound(createDatabase),
+    saveDatabase: bound(saveDatabase), createRow: bound(createRow), updateRow: bound(updateRow), addComment: bound(addComment),
+    addAttachment: bound(addAttachment),
+    deletePage: bound(({ id, ifRevision }, { send }) => send('deletePage', { id, ifRevision })),
+    restorePage: bound(({ deletionId }, { send }) => send('restorePage', { deletionId })),
+    resolveComment: bound((input, { send }) => send('resolveComment', input)),
+    // 読む（書く操作と同じ組み立ての中で、コメントの本文の位置・自分の名前を直す／データベースの候補を絞る）
+    listComments: bound(listComments), listDatabases: bound(listDatabases),
+  };
+}
+
+/**
+ * Plus のページにまだ無い操作（取り込み・書き出し・被リンク・数式の確認）。どちらの版も 501 UNSUPPORTED で断る。
+ * 画面は capabilities（transfer: false）で入口を出さないので、ふつうは呼ばれない
+ */
+export const unsupportedOperations = Object.freeze(['exchange', 'parseFormula', 'backlinks',
+  'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'importCsv', 'exportCsv']);
+
+/** 書く操作の名前（読み取り専用のブラウザー版は、これを受けない） */
+export const writeOperations = Object.freeze(['createPage', 'updatePage', 'editBlocks', 'createDatabase', 'saveDatabase', 'createRow',
+  'updateRow', 'addComment', 'addAttachment', 'deletePage', 'restorePage', 'resolveComment']);
