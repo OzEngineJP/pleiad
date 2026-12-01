@@ -30,6 +30,7 @@ import {
 } from './review-invite.mjs';
 import { parseNotifyKey } from '../notify/crypto.mjs';
 import { normalizeDeviceSettings } from '../notify/policy.mjs';
+import { bootEnv } from '../boot-env.mjs';
 
 /** ホストが閉じるときの close code。中継は 3000–4999 をそのまま端末へ渡す（§5.1）。 */
 export const HOST_CLOSE = Object.freeze({ BAD_REQUEST: 4400, UNAUTHORIZED: 4401, TIMEOUT: 4408, SHUTDOWN: 1001 });
@@ -136,11 +137,12 @@ function parseJson(buf) {
 
 /**
  * クラウドのホスト（AGENT_HOST_KIND=cloud）なら、初めてのデスクトップ端末を承認の窓なしで受けてよいか。
+ * 起動時に takeBootEnv() が AGENT_HOST_KIND を process.env から外すので、bootEnv から読む。
  * クラウドのホストには承認の窓を見る人がいない。自分の PC でこの環境変数を立てた人は、その PC の持ち主なので、
  * Plus のほかのホストまでは自動で許可しない。この判定は、イメージを作り直したクラウドのホストだけで効く。
  */
-export function cloudDesktopAutoApprove(uid, env = process.env) {
-  return env.AGENT_HOST_KIND === 'cloud' && typeof uid === 'string' && uid !== '';
+export function cloudDesktopAutoApprove(uid, kind = bootEnv('AGENT_HOST_KIND')) {
+  return kind === 'cloud' && typeof uid === 'string' && uid !== '';
 }
 
 /**
@@ -480,7 +482,7 @@ export function createRemoteHost({
        * 審査用ホストの審査用アカウント、またはクラウドのホストなら、承認の窓を出さずに許可してよいか。
        * 普段のホストは常に false（初めての端末は今までどおり承認待ち）
        */
-      autoApprove: uid => (reviewMode() && typeof uid === 'string' && uid !== '' && reviewPlusUid() === uid) || cloudDesktopAutoApprove(uid, env),
+      autoApprove: uid => (reviewMode() && typeof uid === 'string' && uid !== '' && reviewPlusUid() === uid) || cloudDesktopAutoApprove(uid),
       /** この鍵の端末の記録（無ければ null）。この link のもの（plus）を先に、無ければ own を返す。 */
       deviceFor(publicKey) {
         const key = keyText(publicKey);

@@ -1,6 +1,7 @@
 // デスクトップのクラウドのホスト（core/plus/cloud-desktop.mjs）と、クラウドホストの自動承認。
 // 名簿の外は隠す。404 は「まだ起こしていない」で行を出す。中継の URL と鍵は画面へ渡さない。unknown は起こさない。
 import { cloudDelay, cloudForScreen, cloudFromApi, nextCloudAction, personalTenantId } from '../../core/plus/cloud-desktop.mjs';
+import { BOOT_ENV_NAMES, bootEnv, takeBootEnv } from '../../core/boot-env.mjs';
 import { cloudDesktopAutoApprove } from '../../core/remote/connector.mjs';
 
 export const name = 'cloud-desktop';
@@ -63,8 +64,26 @@ export default async function (tAssert) {
   ok('見えないホストは隠す', nextCloudAction(pending, { now }).action === 'hide');
 
   ok('クラウドのホストだけ、利用者の端末を自動で受ける',
-    cloudDesktopAutoApprove('uid-1', { AGENT_HOST_KIND: 'cloud' }) === true
-    && cloudDesktopAutoApprove('', { AGENT_HOST_KIND: 'cloud' }) === false
-    && cloudDesktopAutoApprove('uid-1', { AGENT_HOST_KIND: 'desktop' }) === false
-    && cloudDesktopAutoApprove('uid-1', {}) === false);
+    cloudDesktopAutoApprove('uid-1', 'cloud') === true
+    && cloudDesktopAutoApprove('', 'cloud') === false
+    && cloudDesktopAutoApprove('uid-1', 'desktop') === false
+    && cloudDesktopAutoApprove('uid-1', undefined) === false);
+
+  const prevBoot = Object.fromEntries(BOOT_ENV_NAMES.map(k => [k, { taken: bootEnv(k), env: process.env[k] }]));
+  try {
+    process.env.AGENT_HOST_KIND = 'cloud';
+    takeBootEnv();
+    ok('takeBootEnv で process.env から消えたあとも、クラウドのホストは自動で受ける',
+      process.env.AGENT_HOST_KIND === undefined && cloudDesktopAutoApprove('uid-1') === true && cloudDesktopAutoApprove('') === false);
+  } finally {
+    for (const k of BOOT_ENV_NAMES) {
+      if (prevBoot[k].taken !== undefined) process.env[k] = prevBoot[k].taken;
+      else delete process.env[k];
+    }
+    takeBootEnv();
+    for (const k of BOOT_ENV_NAMES) {
+      if (prevBoot[k].env !== undefined) process.env[k] = prevBoot[k].env;
+      else delete process.env[k];
+    }
+  }
 }
