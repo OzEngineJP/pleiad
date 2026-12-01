@@ -399,34 +399,16 @@ export default async function test(t) {
       check('account auth-expired action opens account settings without pretending to start a login or resend');
     }
     {
-      // 追加の前の注意のモーダル（エージェントの記述の accountAddNotice）。鍵が無いエージェントは今までどおり名前の欄が先に開く
-      const notice = 'agentAccounts.addNotice.antigravity';
+      // 追加は、どのエージェントも注意の画面を挟まず、すぐ名前の欄を開く（Antigravity も。ADR 0387）
       const dialogOf = ui => ui.panel.children.find(n => n.tagName === 'DIALOG');
-      const press = (dialog, act) => dialog.querySelectorAll('button').find(b => b.dataset.act === act).onclick();
-      const ui = fresh(); await ui.open('codex');
-      const plain = ui.add(); assert.equal($('aaForm').hidden, false, 'no notice: the name form opens at once'); assert.equal(dialogOf(ui), undefined); await plain;
-      $('aaForm').hidden = true;
-
-      let adding = ui.add({ notice }); await tick();
-      let dialog = dialogOf(ui);
-      assert.ok(dialog, 'the notice modal is shown');
-      assert.equal($('aaForm').hidden, true, 'the name form waits for the confirmation');
-      assert.ok(dialog.textContent.includes(tr(`${notice}.title`)) && dialog.textContent.includes(tr(`${notice}.body`)));
-      assert.deepEqual(dialog.querySelectorAll('button').map(b => b.textContent), [tr('agentAccounts.cancel'), tr(`${notice}.ok`)]);
-      press(dialog, 'notice-cancel');
-      assert.equal(await adding, false); assert.equal(dialogOf(ui), undefined, 'cancel removes the modal');
-      assert.equal($('aaForm').hidden, true, 'cancel never opens the name form');
+      for (const id of ['codex', 'antigravity']) {
+        const ui = fresh(); await ui.open(id);
+        ui.add();
+        assert.equal($('aaForm').hidden, false, `${id}: the name form opens at once`);
+        assert.equal(dialogOf(ui), undefined, `${id}: no modal in between`);
+      }
       assert.equal(calls.filter(c => c.verb === 'create').length, 0);
-
-      adding = ui.add({ notice }); await tick(); dialog = dialogOf(ui);
-      dialog.dispatchEvent({ type: 'cancel' });
-      assert.equal(await adding, false); assert.equal($('aaForm').hidden, true, 'Esc is the same as cancel');
-
-      adding = ui.add({ notice }); await tick();
-      press(dialogOf(ui), 'notice-ok');
-      assert.equal(await adding, true); assert.equal(dialogOf(ui), undefined);
-      assert.equal($('aaForm').hidden, false, 'confirming opens the name form');
-      check('the add notice modal shows before the name form, cancel/Esc stop there, confirm opens the form; no notice key keeps the old flow');
+      check('adding an account opens the name form at once for every agent, Antigravity included (no notice modal)');
     }
     {
       // メッセージだけの段（URL もコマンドも無い auth イベント）。どのエージェントにも効く

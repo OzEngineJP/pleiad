@@ -19,9 +19,8 @@
 
 You can keep accounts with different purposes apart, such as work and personal. The account you signed in with above is the first one and keeps working as is.
 
-1. Open "Connections" and press "+ Add connection" → "Official account".
-2. A notice appears. Google's FAQ says that rotating accounts automatically to get around usage limits is not supported on individual plans. Read it and press "I understand, add it" ("Cancel" stops).
-3. Enter a name (for example "Work") and press "Add and sign in". Sign in to Google in the browser that opens.
+1. Open "Connections" and press "+ Add connection".
+2. Enter a name (for example "Work") and press "Add and sign in". Sign in to Google in the browser that opens.
 
 - Sign-in data for the second and later accounts is saved as a file in a folder dedicated to that account under Pleiad's data location (readable only by your Windows user). The first account's OS credential store is not touched.
 - If you see "this version of agy cannot keep second and later accounts apart", run `agy update` and try again.

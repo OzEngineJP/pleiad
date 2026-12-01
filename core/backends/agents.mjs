@@ -29,7 +29,6 @@ import path from 'node:path';
  *             エージェント任せの会話の「指示の量」の見積もりと、エージェントの設定に登録された MCP の一覧に使う。null は読み方を知らない
  * contextAt   エージェントが自分で読む指示・Skills・MCP の設定を読み込む時点。'turn' は始まっている会話にも次のターンから届く、
  *             'conversation' は会話を始めるときだけ読む（始まっている会話には届かない）。画面の保存の知らせ（ADR 0337 §7）が引く
- * accountAddNotice  2 つ目以降のアカウントを足す前に画面が出す注意のモーダルの文言の鍵（web の ui の辞書。<鍵>.title・.body・.ok）。null なら出さない
  * logoutConfirm     CLI のログインの［ログアウト］を押したとき、画面が外す前にカードの中で確かめる文の鍵（web の ui の辞書）。null なら確かめずに外す
  * shellDefault  エージェントのシェルのツールの既定（設定 shellTool。ADR 0227 §3）。'native' はエージェントのもの、'ply' は Pleiad の ply_shell だけ
  *             （能力の印 nativeShellOff が無いエージェントは 'native' のまま）
@@ -64,7 +63,6 @@ export const AGENTS = {
     shellTools: ['Bash', 'PowerShell'],
     shellDefault: 'native',
     contextAt: 'turn',
-    accountAddNotice: null,
     logoutConfirm: null,
   },
   codex: {
@@ -81,7 +79,6 @@ export const AGENTS = {
     shellTools: ['commandExecution'],
     shellDefault: 'native',
     contextAt: 'turn',
-    accountAddNotice: null,
     logoutConfirm: null,
   },
   antigravity: {
@@ -105,7 +102,6 @@ export const AGENTS = {
     shellTools: ['run_command'],
     shellDefault: 'native',
     contextAt: 'conversation',
-    accountAddNotice: 'agentAccounts.addNotice.antigravity',
     logoutConfirm: 'conn.logoutConfirm.antigravity',
   },
   opencode: {
@@ -130,7 +126,6 @@ export const AGENTS = {
     shellTools: ['bash', 'shell'],
     shellDefault: 'ply',
     contextAt: 'turn',
-    accountAddNotice: null,
     logoutConfirm: null,
   },
   devin: {
@@ -154,7 +149,6 @@ export const AGENTS = {
     shellTools: [],
     shellDefault: 'native',
     contextAt: 'turn',
-    accountAddNotice: null,
     logoutConfirm: null,
   },
   grok: {
@@ -179,7 +173,6 @@ export const AGENTS = {
     shellTools: [],
     shellDefault: 'native',
     contextAt: 'conversation',
-    accountAddNotice: null,
     logoutConfirm: null,
   },
   'pleiad-agent': {
@@ -196,7 +189,6 @@ export const AGENTS = {
     shellTools: [],
     shellDefault: 'native',
     contextAt: 'turn',
-    accountAddNotice: null,
     logoutConfirm: null,
   },
   fake: {
@@ -213,12 +205,11 @@ export const AGENTS = {
     shellTools: ['fake_shell'],
     shellDefault: 'native',
     contextAt: 'turn',
-    accountAddNotice: null,
     logoutConfirm: null,
   },
 };
 
-export const DESCRIPTOR_KEYS = Object.freeze(['module', 'shortLabel', 'brand', 'cli', 'idleCompaction', 'rebuildIdleMinutes', 'contextSources', 'hooksAs', 'hooksVia', 'hookEvents', 'shellTools', 'shellDefault', 'contextAt', 'accountAddNotice', 'logoutConfirm']);
+export const DESCRIPTOR_KEYS = Object.freeze(['module', 'shortLabel', 'brand', 'cli', 'idleCompaction', 'rebuildIdleMinutes', 'contextSources', 'hooksAs', 'hooksVia', 'hookEvents', 'shellTools', 'shellDefault', 'contextAt', 'logoutConfirm']);
 
 /** 能力や契約を定義するエージェント。試験専用の fake は除く。 */
 export const REGISTERABLE_AGENT_IDS = Object.freeze(Object.keys(AGENTS).filter((id) => id !== 'fake'));
@@ -273,5 +264,5 @@ export const agentShortNames = (ids) => Object.fromEntries([...ids].map((id) => 
 /** 画面に渡す記述（describeBackends に載せる分） */
 export function agentPresentation(id) {
   const a = agentOf(id);
-  return { shortLabel: a?.shortLabel ?? null, brand: a?.brand ? { ...a.brand } : null, idleCompaction: idleCompactionKey(id), contextAt: a?.contextAt ?? null, accountAddNotice: a?.accountAddNotice ?? null, logoutConfirm: a?.logoutConfirm ?? null };
+  return { shortLabel: a?.shortLabel ?? null, brand: a?.brand ? { ...a.brand } : null, idleCompaction: idleCompactionKey(id), contextAt: a?.contextAt ?? null, logoutConfirm: a?.logoutConfirm ?? null };
 }

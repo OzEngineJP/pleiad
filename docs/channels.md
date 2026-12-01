@@ -199,7 +199,7 @@ id は `<領域>.<動詞>`（ドットは 1 つ）。human-only は承認モー�
   - 互換を選んでいる間は、会話は `compatEndpoint` で動く（server の `prepareTurn` が会話の `compatEndpoint` を引く。アカウントの解決は飛ばし、送るのは接続先のキー）。公式（CLI のログインかアカウント）へ戻すと `compatEndpoint` を外し、アカウントを bot の値に揃える。
   - 送った `'agent'` の会話（Codex など）は、ネイティブの会話がアカウントごとなので `host.reserveAccount`（`reserveTurnSettings` の `account`）で次のターンに替える。Claude の会話とまだ送っていない会話は `claudeAccount` を直に書く。
   - モデル・エフォートの確かめ（`bots.update`）と、会話への追従（`sync` のモデルの引き直し）は、互換なら接続先の一覧（`resolveModel` の `endpoint`）、そうでなければ bot のアカウントの一覧で行う（[ADR 0329](adr/0329-claude-per-account-model-catalog.md)）。接続先を変える `bots.setAccount` は `bot.model`・`bot.effort` を既定へ戻す（互換のモデルは公式では通らない）。アカウントだけを変えるときは `bot.model` を保ち、追従している会話のモデルだけ、新しいアカウントの一覧に無ければ既定へ戻す。
-  - bot のエージェントを替えると `account`・`endpoint` とも `''` に戻る（id はエージェントごと）。接続先を持てないエージェント（Antigravity）の bot は `''` だけ。
+  - bot のエージェントを替えると `account`・`endpoint` とも `''` に戻る（id はエージェントごと）。接続先を持てないエージェント（Devin など）の bot は `''` だけ。Antigravity は 2 つ目以降の登録アカウントを持てるので、Claude・Codex と同じに選べる（[ADR 0366](adr/0366-antigravity-multiple-accounts.md)）。
   - 心拍は bot 自身の backend で走るときだけ、互換なら `endpoint`（`internalCall` へ接続先を渡す。解決できなければ止める）、そうでなければ `claudeAccount` を入れる。休憩の key（`restKey`）は、互換の bot は `@${endpoint}`、アカウントを使える bot は `:${account}` を足す（枠が接続先・アカウントごとのため）。
   - ルーティンの実行・試し実行・`ply_delegate` で bot が起こした子は、bot の接続先で動く（子は同じエージェントなら持ち主の互換の接続先を継ぐ。違うエージェントなら公式。agent-delegation.md）。
   - 消えた・使えない接続先（アカウントを消した・ログインが無い・互換の接続先を消した）は、ターンの始めの解決が止める（CLI のログインや公式へ黙って落とさない）。会話は理由を会話に残して送らず、ルーティンは動かさない。ターンの外の操作（モデルの変更の確かめ・題の生成・設定 › 委譲の一覧・bot の会話の作成と同期・心拍）も、別の接続先の一覧・資格情報へ落とさず、引けなかった理由で断る。画面でその接続先を選び直せば戻る。
