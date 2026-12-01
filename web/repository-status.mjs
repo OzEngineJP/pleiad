@@ -11,7 +11,8 @@ function insideDir(dir, parent) {
   return Boolean(child && root) && (child === root || child.startsWith(root + '/'));
 }
 
-export function createRepositoryStatus({ sessionStore, selection, embedded, gitChanged, worktreeChanged }) {
+export function createRepositoryStatus({ sessionStore, selection, embedded: embeddedOption, gitChanged, worktreeChanged }) {
+  const embeddedNow = typeof embeddedOption === 'function' ? embeddedOption : () => Boolean(embeddedOption);
   const git = createAuxSlot();
   const worktree = createAuxSlot();
   let gitKey = null;
@@ -19,7 +20,7 @@ export function createRepositoryStatus({ sessionStore, selection, embedded, gitC
 
   async function refreshGit({ force = false } = {}) {
     const { sessionId, cwd, session } = selection();
-    if (embedded || !cwd) return;
+    if (embeddedNow() || !cwd) return;
     const reserved = Boolean(session?.cwd && cwd !== session.cwd);
     const key = JSON.stringify([sessionId, cwd, reserved]);
     if (!force && gitKey === key) return;
@@ -40,7 +41,7 @@ export function createRepositoryStatus({ sessionStore, selection, embedded, gitC
   async function refreshWorktree() {
     const { sessionId, cwd, backend, mode } = selection();
     const owner = sessionId ?? '';
-    if (!cwd || embedded) {
+    if (!cwd || embeddedNow()) {
       clearAux(worktree, owner);
       worktreeChanged();
       return;
@@ -103,13 +104,14 @@ export function createRepositoryStatus({ sessionStore, selection, embedded, gitC
 export function createConversationRepository(dependencies) {
   const {
     sessionStore, state, paintMoreEntry, paintSettingsNotice,
-    paintWorktreeLines, plusBrowser
+    paintWorktreeLines, plusBrowser, browserAccess = () => null
   } = dependencies;
 
-  // Plus のブラウザーの接続には、ホストが git・worktree の確かめを返さない（core/remote/browser-workspace.mjs）。
-  // 確かめると毎回「確かめられませんでした」になるので、埋め込みの画面と同じく確かめない
+  // Plus のブラウザーの接続のうち、会話だけを許された接続（組織のワークスペースなど）には、ホストが git・worktree の
+  // 確かめを返さない（core/remote/browser-workspace.mjs）。確かめると毎回「確かめられませんでした」になるので、
+  // 埋め込みの画面と同じく確かめない。リモートと同じ接続（'remote'）は端末と同じく確かめる
   const repository = createRepositoryStatus({
-    sessionStore, embedded: browserEmbedded || Boolean(plusBrowser),
+    sessionStore, embedded: () => browserEmbedded || (Boolean(plusBrowser) && browserAccess() !== 'remote'),
     selection() {
       const sessionId = state.current;
       const session = state.sessions.find(row => row.id === sessionId);

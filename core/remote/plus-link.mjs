@@ -48,6 +48,7 @@ import WebSocket from 'ws';
 import { Handshake, prologueFor, confirmationCode } from './noise.mjs';
 import { relayWsUrl, cleanLabel } from './pairing.mjs';
 import { createJtiStore, TicketError } from '../plus/tickets.mjs';
+import { browserTicketExtras } from './browser-workspace.mjs';
 import { t } from '../i18n.mjs';
 
 const HOST_CLOSE = { BAD_REQUEST: 4400, UNAUTHORIZED: 4401 };
@@ -147,6 +148,7 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
           !Number.isInteger(p.iat) || !Number.isInteger(p.exp) || p.exp <= p.iat || p.exp - p.iat > 60 ||
           typeof p.tenantId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(p.tenantId) ||
           !['personal', 'organization'].includes(p.workspaceKind) ||
+          !browserTicketExtras(p) ||
           p.exp <= Math.floor(now() / 1000)))) {
         throw new AdmissionError('account');
       }
@@ -156,6 +158,8 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
       return { uid: p.uid, scope: browser ? Object.freeze({
         deviceKind: 'browser', origin: p.origin, hostId, uid: p.uid, devicePub: p.devicePub,
         tenantId: p.tenantId, workspaceKind: p.workspaceKind,
+        // The host widens the access only after checking its own cloud identity (browserAccess in browser-workspace.mjs).
+        ...browserTicketExtras(p),
       }) : null };
     }
     if (cleanLabel(hello.platform, 32) === 'browser') throw new AdmissionError('account');

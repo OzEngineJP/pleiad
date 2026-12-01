@@ -13,6 +13,7 @@ export function createClientRuntime({ isConnected }) {
   let osActions = false;
   let hostTimeZone = null;
   let voice;
+  let browserAccess = null;
   const onlineWaiters = new Set();
   function whenOnline(err) {
     if (isConnected()) return Promise.reject(err);   // 切れたのではない失敗
@@ -30,10 +31,14 @@ export function createClientRuntime({ isConnected }) {
     get osActions() { return osActions; },
     get hostTimeZone() { return hostTimeZone; },
     get voice() { return voice; },
+    /** Plus のブラウザーの接続で、ホストが許す範囲（'remote' | 'conversation'）。古いホスト・ほかの接続は null */
+    get browserAccess() { return browserAccess; },
 
     receiveVoice(ready) { voice = ready.voice === 1; },
     receiveClock(ready) {
       if (ready.homeDir) homeDir = ready.homeDir;
+      // 接続ごとの READY の値なので、ここで一緒に受ける（client.mjs の行を増やさない）
+      browserAccess = ready.browserAccess === 'remote' || ready.browserAccess === 'conversation' ? ready.browserAccess : null;
       serverStartedAt = Number.isFinite(ready.startedAt) ? ready.startedAt : null;
       syncServerClock(ready.now);
     },

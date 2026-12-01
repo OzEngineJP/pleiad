@@ -112,7 +112,7 @@ export function wireConversation() {
   app.conversationRepository = createConversationRepository({
     sessionStore: app.sessionStore, state: app.state, get panels() { return app.panels; }, paintMoreEntry: app.paintMoreEntry,
     get controls() { return app.controls; }, paintSettingsNotice: app.paintSettingsNotice, paintWorktreeLines: app.paintWorktreeLines,
-    plusBrowser: app.plusBrowser,
+    plusBrowser: app.plusBrowser, browserAccess: () => app.runtime.browserAccess,
   });
   ({ repository: app.repository, refreshGit: app.refreshGit, refreshWorktree: app.refreshWorktree, worktreeTurnsChanged: app.worktreeTurnsChanged, worktreeLineMode: app.worktreeLineMode,
     worktreeBusyPlan: app.worktreeBusyPlan, worktreeCheckState: app.worktreeCheckState,

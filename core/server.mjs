@@ -66,7 +66,7 @@ import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
-  browserCommandTarget, browserHttpResource } from './remote/browser-workspace.mjs';
+  browserCommandTarget, browserHttpResource, browserAccess } from './remote/browser-workspace.mjs';
 import { isLocalRequest, defaultOpener, createRateLimit, OPENABLE, defaultAppAllowed } from './os-open.mjs';
 import { readPreview, listTreeFolder, resolveReference, cwdAt, inspectFile, previewFailure, PreviewError } from './file-preview.mjs';
 import { windowShotGuard } from './chrome/window-shots.mjs';
@@ -3028,6 +3028,11 @@ const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
 });
 const browserConnections = new WeakMap();
 
+// 'remote' or 'conversation' (core/remote/browser-workspace.mjs). The organization of a cloud host is the one the runner started it for
+const browserLevel = scope => browserAccess(scope, {
+  cloudTenantId: BOOT_ENV.AGENT_HOST_KIND === 'cloud' ? cloudRuntime.tenantId ?? null : null,
+});
+
 async function browserCanUseSession(scope, id) {
   return (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
 }
@@ -3047,7 +3052,8 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const browserHandle = req.headers[BROWSER_SCOPE_HEADER];
   const browserScope = browserHandle === undefined ? null : takeBrowserScope(browserHandle);
-  const browserResource = browserScope && browserHttpResource(url.pathname);
+  const browserRemote = browserLevel(browserScope) === 'remote';
+  const browserResource = browserScope && browserHttpResource(url.pathname, browserRemote ? 'remote' : 'conversation');
   if (browserHandle !== undefined && !browserResource) return sendStatus(req, res, 404, 'not found');
   // 審査モード（ADR 0172）: エージェントの MCP・CLI の口・webhook は閉じる（fake の台本は ply_* のツールを使えないが、口そのものも無い）
   if (isReviewMode() && REVIEW_CLOSED_PATHS.some((p) => url.pathname === p || url.pathname.startsWith(`${p}/`))) { res.writeHead(404); return res.end(); }
@@ -3100,7 +3106,7 @@ const server = http.createServer(async (req, res) => {
 
   // コンピューターの操作のスクリーンショット（core/computer-use/shots.mjs）。id は 32 桁の hex だけ。トークンの認証は上で済んでいる（/local-file は使わない。ADR 0075）
   const computerShot = /^\/computer-shot\/([0-9a-f]{32})\.jpg$/.exec(url.pathname)?.[1];
-  if (computerShot && !browserScope) {
+  if (computerShot && (!browserScope || browserRemote)) {
     const body = await computerShots.read(computerShot);
     if (!body) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'private, no-store' }); return res.end('not found'); }
     res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-length': body.length });
@@ -3131,7 +3137,8 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const requested = url.searchParams.get('path');
-      const file = browserScope ? await browserAttachment(url.searchParams.get('sessionId'), requested) : requested;
+      // 会話だけの接続は会話の添付だけ。リモートと同じ接続は、端末と同じく会話のフォルダーのファイルを開ける（会話がワークスペースの中か、は上で確かめた）
+      const file = browserScope && !browserRemote ? await browserAttachment(url.searchParams.get('sessionId'), requested) : requested;
       if (!file && browserScope) return sendStatus(req, res, 404, 'not found');
       const { body, headers } = await readLocalFile(file, access, { download: Boolean(browserScope) || url.searchParams.get('download') === '1' });
       res.writeHead(200, headers);
@@ -11883,6 +11890,8 @@ wss.on("connection", (ws, req) => {
   const browserScope = takeBrowserScope(browserHandle);
   if (browserHandle !== undefined && !browserScope) return ws.close(1008);
   if (browserScope) browserConnections.set(ws, browserScope);
+  // Plus のブラウザーの接続が、端末のリモートと同じ命令を使えるか（'remote'）、そのワークスペースの会話だけか（'conversation'）
+  const browserRemote = browserLevel(browserScope) === 'remote';
   // OS の操作（revealPath / openPath）を許すのは、サーバーのある PC の画面からの接続だけ（core/os-open.mjs）
   const local = !browserScope && isLocalRequest(req);
   // 中継越しの端末の画面（接続口が付ける x-pleiad-device）。見ている印と通知鍵の登録はこの端末のものとして扱う
@@ -11904,7 +11913,9 @@ wss.on("connection", (ws, req) => {
     build: BUILD,
     hostInstance,
     homeDir: os.homedir(),
-    resumedTurn: !browserScope && resumed,
+    resumedTurn: (!browserScope || browserRemote) && resumed,
+    // Plus のブラウザーの接続だけ。画面は 'conversation' のとき、ホストが答えない確かめ（git・worktree）をしない
+    ...(browserScope ? { browserAccess: browserRemote ? 'remote' : 'conversation' } : {}),
     startedAt: SERVER_STARTED_AT,
     // この PC の今の時刻（ms）。画面は端末の時計とのずれを覚え、出来事の時刻（tool.start の at など）から経過を数えるときに補う（web/server-clock.mjs）
     now: Date.now(),
@@ -12017,7 +12028,7 @@ wss.on("connection", (ws, req) => {
     let releaseUpdateGate;
     try {
       if (browserScope) {
-        let target = browserCommandTarget(msg.command, args);
+        let target = browserCommandTarget(msg.command, args, browserRemote ? 'remote' : 'conversation');
         if (msg.command === 'resolvePermission' && !args?.always && args?.scope !== 'always') {
           target = null;   // resolvePermission checks both the displayed conversation and the target.
         }
@@ -12031,7 +12042,7 @@ wss.on("connection", (ws, req) => {
         if (['attachFile', 'attachStart'].includes(msg.command) && !await resolveBackendForSession(target)) {
           return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
         }
-        if (msg.command === 'sendMessage' && Array.isArray(args?.attachments) &&
+        if (!browserRemote && msg.command === 'sendMessage' && Array.isArray(args?.attachments) &&
             (await Promise.all(args.attachments.map(file => browserAttachment(target, file?.path)))).some(file => !file)) {
           return reply(false, t('send.invalidAttachments'));
         }
@@ -12546,7 +12557,7 @@ wss.on("connection", (ws, req) => {
           // 片付いた承認への答え。画面は失敗にせず、そのカードを「別の場所で処理されました」に畳む（code で見分ける）
           if (!w) {
             deliverWaiting(ws);
-            if (browserScope) return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
+            if (browserScope && !browserRemote) return reply(false, t('session.notFound'), 'SESSION_NOT_FOUND');
             return reply(false, t('approval.alreadyResolved'), 'ALREADY_RESOLVED');
           }
           if (browserScope) {
@@ -12602,7 +12613,7 @@ wss.on("connection", (ws, req) => {
             return reply(true, { threadStream: threadStreamFor(channelId, threadId) });
           }
           setWatch(ws, slot, sessionId);
-          if (!browserScope) browserUnifyWs.snapshot(ws, sessionId);
+          if (!browserScope || browserRemote) browserUnifyWs.snapshot(ws, sessionId);
           if (checkEmpty === true && sessionId) {
             const meta = await store.get(sessionId);
             const empty = meta.unsent === true && !meta.outbox?.length && !sessionBusy(sessionId);
@@ -12637,7 +12648,7 @@ wss.on("connection", (ws, req) => {
           // 以後の流れはこの会話の分だけが届き、読み出しの間に来た分は streamCursor で重複を除く
           if (msg.args?.watch) {
             if (sessionId) watching.set(ws, sessionId); else watching.delete(ws);
-            if (!browserScope) browserUnifyWs.snapshot(ws, sessionId);
+            if (!browserScope || browserRemote) browserUnifyWs.snapshot(ws, sessionId);
           }
           if (!sessionId) return reply(true, { messages: [], presents: [] });
           // Hold the reference even if the turn ends during the asynchronous reads.

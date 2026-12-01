@@ -1,7 +1,8 @@
 // Plus のブラウザー版を、モバイル版・PC のリモートと同じ動きにそろえる（オーナーの指摘: ブラウザー版で動かない機能がある）。
 //   - 会話の指定が無いまま会話の一覧を開いたとき、毎回「新しい会話（未送信）」を作らず、ホストの最後に動いた会話を開く（モバイル版の殻と同じ）
-//   - ホストはブラウザーの接続に git・worktree の確かめを返さない（core/remote/browser-workspace.mjs）。
-//     確かめに行って毎回「ほかの会話がここに書いているか確かめられませんでした」を出さない（埋め込みの画面と同じく確かめない）
+//   - ホストは会話だけを許したブラウザーの接続に git・worktree の確かめを返さない（core/remote/browser-workspace.mjs）。
+//     確かめに行って毎回「ほかの会話がここに書いているか確かめられませんでした」を出さない（埋め込みの画面と同じく確かめない）。
+//     リモートと同じ接続（個人のワークスペースなど）は確かめる（tests/unit/plus-browser-access.mjs）
 import fs from 'node:fs';
 import { restoreConversationAtStartup } from '../../web/conversation-startup.mjs';
 import { createConversationRepository } from '../../web/repository-status.mjs';
