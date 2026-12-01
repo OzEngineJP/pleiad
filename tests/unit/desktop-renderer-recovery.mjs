@@ -263,6 +263,7 @@ function runMainForRecovery({
       resolveDataDir: () => 'D:\\data',
       readLogTail: () => '',
     },
+    './boot-wait.cjs': require('../../desktop/boot-wait.cjs'),
     './switch.cjs': {
       startSwitch: opts => { switchReload = opts.reload; return { replacing: false, cancel() {} }; },
       incompatibleDialog: () => async () => 'later',

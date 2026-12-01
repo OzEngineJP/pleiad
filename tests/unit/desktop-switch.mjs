@@ -30,6 +30,16 @@ function machine({ lock = { ok: true }, stop = { ok: true }, startNew, startPrev
 }
 
 export default async function (t) {
+  {
+    // S2 の ready の上限は、起動の待ち（server-boot.cjs の START_TIMEOUT_MS。10 分）とは別の 60 秒のまま（過ぎたら前の版へ戻す）
+    const seen = [];
+    const boot = { START_TIMEOUT_MS: 600_000, serverEnv: () => ({}), serverLogFile: () => 'server.log', launchServer: async () => ({ pid: 1 }),
+      startAndConnect: async (options) => { seen.push(options.timeoutMs); throw new Error('stop here'); } };
+    const effects = sw.createSwitchEffects({ link: { on() {}, off() {}, leave() {} }, ready: { port: 1, token: 't' }, boot, alive: () => false,
+      runtimeLib: () => ({ stableCliEnv: () => ({}) }) });
+    const failed = await effects.startNew({ root: 'r', key: 'k', appDir: 'a', nodeExe: 'n' }, 'detached').then(() => null, (error) => error);
+    t.ok('切り替え: S2 を待つ上限は READY_TIMEOUT_MS（60 秒）で、起動の上限（10 分）を使わない', sw.READY_TIMEOUT_MS === 60_000 && seen[0] === 60_000 && failed?.message === 'stop here', JSON.stringify(seen));
+  }
   t.ok('ビルドが異なれば更新する', sw.needsSwitch(OLD, NEW));
   t.ok('同じ版とビルドなら更新しない', !sw.needsSwitch(OLD, { ...OLD }));
   t.ok('互換性検査が通る', sw.judgeCheck({ check: 1, ipc: [1, 1], dataSchema: 2, dataSchemaFound: 2 }).ok);

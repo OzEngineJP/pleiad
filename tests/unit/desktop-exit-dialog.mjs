@@ -17,6 +17,7 @@ const loginItem = createRequire(import.meta.url)('../../desktop/login-item.cjs')
 const plusLink = createRequire(import.meta.url)('../../desktop/plus-link.cjs');
 const devIdentity = createRequire(import.meta.url)('../../desktop/dev-identity.cjs');
 const rendererRecovery = createRequire(import.meta.url)('../../desktop/renderer-recovery.cjs');
+const bootWait = createRequire(import.meta.url)('../../desktop/boot-wait.cjs');
 const desktopLogMock = { createDesktopLog: () => ({ info() {}, warn() {}, error() {} }) };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -112,6 +113,7 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     './plus-link.cjs': plusLink,
     // 起動の失敗の理由は、サーバーが書いた logs\server.log の末尾（core/server-log.mjs）
     './server-boot.cjs': { readLogTail: () => 'tail of the log', resolveDataDir: () => 'D:\\data' },
+    './boot-wait.cjs': bootWait,
     './process.cjs': { forkUtility: (file, args, options) => electron.utilityProcess.fork(file, args, options) },
     'electron-updater': { autoUpdater: {} },
   };
@@ -124,7 +126,7 @@ async function start({ ready = true, work = { count: 0 }, argv = [], tray = fals
     throw new Error(`unexpected require ${id}`);
   };
   vm.runInNewContext(source, { require, __dirname: desktop, process: { platform: 'linux', argv, env: {}, resourcesPath: '' },
-    console: { error: () => {} }, setTimeout, clearTimeout, setInterval, queueMicrotask, URL });
+    console: { error: () => {}, warn: () => {} }, setTimeout, clearTimeout, setInterval, queueMicrotask, URL });
   await tick();
   await tick();
   return { app, worker, calls, resolveDialog: () => resolveDialog?.({ response: 0 }) };

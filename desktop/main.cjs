@@ -76,6 +76,25 @@ function showFatalError(title, message) {
   const options = { type: 'error', title, message };
   return window && !window.isDestroyed() ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
 }
+// 起動でサーバーの ready を待っている間の待ち（desktop/boot-wait.cjs）。二重起動で、知らせを前に出すのに使う
+let bootWait = null;
+/** サーバーの起動が遅いときの知らせ。待つ・ログを開く・やめる。ready が届いたら signal で閉じる（戻り値は boot-wait.cjs の notice） */
+async function showSlowBootNotice({ elapsedMs, signal, logFile }) {
+  for (;;) {
+    const { response } = await dialog.showMessageBox({ type: 'info', title: 'Pleiad', message: t('server.slowTitle'),
+      detail: t('server.slowDetail', { seconds: Math.round(elapsedMs / 1000) }),
+      buttons: [t('server.slowWait'), t('server.slowOpenLog'), t('server.slowQuit')], defaultId: 0, cancelId: 0, noLink: true, signal });
+    if (signal.aborted) return null;
+    if (response === 1) { if (logFile) void shell.openPath(logFile).catch?.(() => {}); continue; }
+    return response === 2 ? 'quit' : 'wait';
+  }
+}
+/** 起動の失敗。やり直す（アプリを起こし直す。起動中のサーバーが居れば付け直す）か終える。やり直すなら true */
+async function showBootFailure(message) {
+  const { response } = await dialog.showMessageBox({ type: 'error', title: t('boot.failedTitle'), message,
+    buttons: [t('boot.retry'), t('boot.quit')], defaultId: 0, cancelId: 1, noLink: true });
+  return response === 0;
+}
 // pleiad://plus/enable|disable を受けたときの動き。配布版はプロトコルを OS に登録している（electron-builder.yml の protocols）。
 // サーバー（worker）が居る前に届いたリンクは起動後に流す
 let pendingPlusLink = null;
@@ -537,16 +556,19 @@ async function boot() {
   resident = attachResident({ app, worker: messages, icon: path.join(__dirname, 'icon.png'), getWindow: () => window, quit: () => closeSafely() });
   let startupError = '';
   worker.stderr?.on('data', data => { startupError = (startupError + data.toString()).replace(/token=\S+/g, 'token=[redacted]').slice(-2000); });
-  const ready = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(t('server.startTimeout'))), 60_000);
-    let started = false;
-    const onReady = message => { if (message.type === 'ready') { started = true; clearTimeout(timer); messages.off('message', onReady); resolve(message); } };
-    messages.on('message', onReady);
-    // 起動の後の終了は onServerExit が扱う（起動の失敗のときだけ、記録の末尾を読む）
-    worker.once('exit', () => { if (started) return; clearTimeout(timer); reject(new Error(t('server.startFailed', { detail: startupError || serverBoot().readLogTail(linked?.logFile ?? utilityLogFile) }))); });
-    // パイプの経路は、ここで付け直す・起こす（message の登録は済んでいる。つながった直後に最新の ready が届く）
-    linked?.connect().then(result => log(`server ${result.attached ? 'attached' : 'started'} (pid ${result.pid})`), error => { clearTimeout(timer); reject(new Error(serverBoot().describeBootError(error, t))); });
+  const serverLog = linked?.logFile ?? utilityLogFile;
+  // サーバーが生きている間は待ち続け、60 秒を過ぎたら「まだ起動中」を知らせる（desktop/boot-wait.cjs。固定の 60 秒で落としていた）。
+  // 起動の後の終了は onServerExit が扱う（起動の失敗のときだけ、記録の末尾を読む）
+  bootWait = require('./boot-wait.cjs').waitForServerReady({ messages, worker,
+    connect: linked ? signal => linked.connect({ signal }) : null,
+    onConnected: result => log(`server ${result.attached ? 'attached' : 'started'} (pid ${result.pid})`),
+    describeError: error => serverBoot().describeBootError(error, t),
+    exitMessage: () => t('server.startFailed', { detail: startupError || serverBoot().readLogTail(serverLog) }),
+    timeoutMessage: () => { const tail = serverBoot().readLogTail(serverLog); return `${t('server.startTimeout')}${tail ? `\n${tail}` : ''}`; },
+    notice: ({ elapsedMs, signal }) => showSlowBootNotice({ elapsedMs, signal, logFile: serverLog }),
   });
+  const { message: ready, elapsedMs: readyMs } = await bootWait.promise.finally(() => { bootWait = null; });
+  log(`server ready after ${readyMs} ms`);
   if (ready.locale) setLocale(ready.locale);
   if (linked) worker.postMessage({ type: 'chrome-pill-snapshot' });
   // 画面で言語を変えたら、サーバーが解決し直した言語が届く（core/server.mjs の savePref）
@@ -858,7 +880,7 @@ else {
     if (isAppReturnLink(url) || handlePlusLink(url)) frontMainWindow();
   });
   // 自動起動（--hidden）が、すでに動いている Pleiad に重なっただけなら、窓を前に出さない
-  app.on('second-instance', (_event, argv) => { const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (remoteWindows?.handleArgv(argv)) return; if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } });
+  app.on('second-instance', (_event, argv) => { const action = plusLinkArgv(argv); if (action) { worker?.postMessage({ type: 'plus-entrance', action }); frontMainWindow(); return; } if (remoteWindows?.handleArgv(argv)) return; if (launchedHidden(argv)) return; if (window) { window.restore(); window.show(); window.focus(); } else bootWait?.nudge(); });
   app.on('before-quit', event => {
     if (!quitting && (crashRestarting || lifecycle?.stopping)) {
       event.preventDefault();
@@ -871,10 +893,16 @@ else {
   app.on('will-quit', () => { exitInProgress = true; });
   app.whenReady().then(boot).catch(e => {
     console.error(e.message);
+    // updater.log は窓を作った後に出来るので、起動の失敗ではまだ無い。溜めたサーバーの起こし方の記録と失敗の理由を desktop.log に残す（後から原因を追えるように）
+    for (const line of pendingServerLog.splice(0)) desktopLog?.info(`[server] ${line}`);
+    desktopLog?.error(`[boot] failed${e.code ? ` (${e.code})` : ''}: ${e.message}`);
     if (quitting || exitInProgress) return;
     quitting = true;
     // パイプの経路のサーバーは main の子でなく、付け直した先は前の main が起こしたもの。止めずに切るだけにする（居続けるのは core/orphan-guard.mjs が終わらせる）
     if (worker?.leave) worker.leave('boot-failed'); else worker?.kill();
-    void showFatalError(t('boot.failedTitle'), e.message).catch(error => console.error(error)).finally(() => app.quit());
+    // 利用者が「まだ起動中」の知らせで待つのをやめた: ダイアログは出さずに終わる（パイプのサーバーは起動を続け、次に開くと付け直す）
+    if (e.code === 'cancelled') { app.quit(); return; }
+    // やり直すなら、アプリを起こし直す（パイプのサーバーが起動を終えていれば付け直し、まだなら待ち直す）
+    void showBootFailure(e.message).then(retry => { if (retry) app.relaunch(); }).catch(error => console.error(error)).finally(() => app.quit());
   });
 }

@@ -4,6 +4,11 @@
   },
   "server": {
     "startTimeout": "The server took too long to start.",
+    "slowTitle": "The server is taking a while to start",
+    "slowDetail": "It has been {{seconds}} seconds since startup began. The server is running and picking up earlier work (conversations and jobs). This can take a few minutes on a busy PC. When startup finishes, this message closes and Pleiad opens.",
+    "slowWait": "Wait",
+    "slowOpenLog": "Open log",
+    "slowQuit": "Stop waiting",
     "startFailed": "Could not start the server.\n{{detail}}",
     "launchFailed": "Could not start the server process.\n{{detail}}",
     "unresponsive": "Could not connect to the running server. Restart Pleiad in a moment.\n{{detail}}",
@@ -12,7 +17,9 @@
     "restartFailed": "The server stopped unexpectedly and could not be restarted automatically. Restart Pleiad. Your saved conversations are kept."
   },
   "boot": {
-    "failedTitle": "Pleiad failed to start"
+    "failedTitle": "Pleiad failed to start",
+    "retry": "Try again",
+    "quit": "Quit"
   },
   "switch": {
     "incompatibleTitle": "This update cannot be applied automatically",

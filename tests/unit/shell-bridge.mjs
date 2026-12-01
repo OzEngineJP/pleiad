@@ -274,6 +274,43 @@ export default async function (t) {
     t.ok('復元したジョブが終わると、終わりを知らせる（kind: start）', await until(() => ended.some((x) => x.job.jobId === 'sh-restored1' && x.job.kind === 'start')));
     t.ok('ここまでで走っているジョブは残っていない', !bridge.running('s1') && !bridge.running('s2'));
 
+    // 起動で引き取る、保持役の終わったジョブの数（以前は全部を読み直し、7000 件を超えて起動が 60 秒を越えた）
+    {
+      const NOW = 1_000_000_000_000, H = 60 * 60_000;
+      const restoreBridge = createShellBridge({ askPermission: async () => ({ allow: true }), now: () => NOW });
+      const items = [];
+      const heldOf = (alive, jobId) => {
+        const h = { alive, driven: false, released: 0, finished() {}, label() {}, release() { h.released++; },
+          drive: ({ signal }) => {
+            h.driven = true;
+            if (!alive) return Promise.resolve({ exitCode: 0, endedAt: NOW - H, already: true });
+            return new Promise((resolve) => signal.addEventListener('abort', () => resolve({ exitCode: null, stopped: true, endedAt: NOW }), { once: true }));
+          } };
+        items.push({ card: { sessionId: jobId.startsWith('sh-a') ? 'ra' : 'rb', jobId, command: 'x', cwd: dir, shell: 'default', startedAt: 0, endReceived: true }, held: h });
+        return h;
+      };
+      const add = (alive, jobId, startedAt) => { const h = heldOf(alive, jobId); items.at(-1).card.startedAt = startedAt; return h; };
+      // 会話 ra: 終わった新しいもの 25 件（1〜25 分前）・終わった古いもの（2 日前）・走っている古いもの（2 日前）
+      const fresh = Array.from({ length: 25 }, (_, i) => add(false, `sh-a${String(i).padStart(3, '0')}`, NOW - (i + 1) * 60_000));
+      const stale = add(false, 'sh-astale', NOW - 48 * H);
+      const runningOld = add(true, 'sh-arun', NOW - 48 * H);
+      // 会話 rb: 終わった新しいもの 1 件
+      const other = add(false, 'sh-b001', NOW - 5 * 60_000);
+      const restored = restoreBridge.restore(items);
+      t.ok('復元: 24 時間より古い終わったジョブは読み直さず、保持役の記録を捨てる', stale.released === 1 && !stale.driven);
+      t.ok('復元: 会話ごとに、終わったジョブは新しい 20 件だけ読み直し、残りの記録を捨てる',
+        fresh.slice(0, 20).every((h) => h.driven && h.released === 0) && fresh.slice(20).every((h) => !h.driven && h.released === 1),
+        JSON.stringify(fresh.map((h) => [h.driven, h.released])));
+      t.ok('復元: 走っているジョブは古くても引き取る・ほかの会話の分は別に数える', runningOld.driven && runningOld.released === 0 && other.driven && other.released === 0);
+      t.ok('復元: 戻り値は引き取った件数', restored === 22, String(restored));
+      // 会話のジョブを止めたら（会話を消した・委譲を取り消した）、保持役の記録も捨てる（次の起動で引き取られないように）
+      for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+      await restoreBridge.stopSession('ra');
+      t.ok('stopSession: 会話のジョブを止め、保持役の記録を捨てる', fresh.slice(0, 20).every((h) => h.released === 1) && runningOld.released === 1 && restoreBridge.jobs('ra').length === 0,
+        JSON.stringify({ fresh: fresh.slice(0, 20).map((h) => h.released), running: runningOld.released }));
+      t.ok('stopSession: ほかの会話の記録は残す', other.released === 0 && restoreBridge.jobs('rb').length === 1);
+    }
+
     // ---- start / output / stop
     r = await call('start', { command: `${node} -e "let i = 0; const h = setInterval(() => { console.log('tick ' + (++i)); if (i === 3) clearInterval(h); }, 150); setTimeout(() => {}, 30000)"` });
     const jobId = /ジョブ (sh-[a-f0-9]+)/.exec(r.text)?.[1];

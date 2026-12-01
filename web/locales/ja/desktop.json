@@ -4,6 +4,11 @@
   },
   "server": {
     "startTimeout": "サーバーの起動が時間切れになりました",
+    "slowTitle": "サーバーの起動に時間が掛かっています",
+    "slowDetail": "起動を始めてから {{seconds}} 秒たちました。サーバーは動いていて、前の作業（会話・ジョブ）を引き継いでいます。PC が混んでいると数分掛かることがあります。起動が終わると、このお知らせは閉じて Pleiad が開きます。",
+    "slowWait": "待つ",
+    "slowOpenLog": "ログを開く",
+    "slowQuit": "待つのをやめる",
     "startFailed": "サーバーを起動できませんでした\n{{detail}}",
     "launchFailed": "サーバーのプロセスを起こせませんでした\n{{detail}}",
     "unresponsive": "動いているサーバーにつなげませんでした。しばらくしてから Pleiad を起動し直してください。\n{{detail}}",
@@ -12,7 +17,9 @@
     "restartFailed": "サーバーが予期せず終了し、自動で起動し直せませんでした。Pleiad を起動し直してください。保存済みの会話は残っています。"
   },
   "boot": {
-    "failedTitle": "Pleiad の起動に失敗しました"
+    "failedTitle": "Pleiad の起動に失敗しました",
+    "retry": "やり直す",
+    "quit": "終了"
   },
   "switch": {
     "incompatibleTitle": "この更新は自動では適用できません",

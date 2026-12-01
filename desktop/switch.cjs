@@ -28,6 +28,8 @@ const { run } = require('./process.cjs');
 
 /** S1 が shutdown を受けてから終わるまでの上限（plan.md 1-6 の 3） */
 const STOP_TIMEOUT_MS = 30_000;
+/** S2 の ready を待つ上限（plan.md 1-6）。過ぎたら前の版へ戻す。起動の待ち（server-boot.cjs の START_TIMEOUT_MS。2026-12-01 に 10 分へ延ばした）とは分け、今までの 60 秒のまま */
+const READY_TIMEOUT_MS = 60_000;
 const CHECK_TIMEOUT_MS = 30_000;
 /** Claude Agent SDK の先取り（npm から 1.5 MB ほど）の上限。遅い回線とプロキシを見込む */
 const CLAUDE_SDK_FETCH_TIMEOUT_MS = 5 * 60_000;
@@ -280,7 +282,7 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
   request, ask, reload, restart, fallback, failed, rearm = () => {}, log = () => {},
   boot = require('./server-boot.cjs'), job = () => require('./job.cjs'), runtimeLib = () => require('./runtime.cjs'), check = runCompatCheck, fetchClaudeSdk = runClaudeSdkFetch,
   alive = pid => boot.isAlive(pid), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => Date.now(),
-  stopTimeoutMs = STOP_TIMEOUT_MS, readyTimeoutMs = boot.START_TIMEOUT_MS,
+  stopTimeoutMs = STOP_TIMEOUT_MS, readyTimeoutMs = READY_TIMEOUT_MS,
   exists = file => require('node:fs').existsSync(file) }) {
   const oldPid = () => link.pid ?? ready.pid ?? null;
 
@@ -290,7 +292,7 @@ function createSwitchEffects({ link, ready, prepared, dataDir, resourcesPath, ex
     let launched = null;
     const next = waitForReady(link, readyTimeoutMs);
     try {
-      await boot.startAndConnect({ link, dataDir, logFile: boot.serverLogFile(runtime.root), log,
+      await boot.startAndConnect({ link, dataDir, logFile: boot.serverLogFile(runtime.root), log, timeoutMs: readyTimeoutMs,
         launch: async () => (launched = await boot.launchServer({ mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: env2 })) });
       rearm();
       const started = await next.promise;
@@ -404,6 +406,6 @@ function startSwitch({ linked, ready, resourcesPath, log = () => {}, readManifes
 }
 
 module.exports = {
-  STOP_TIMEOUT_MS, INCOMPATIBLE_REASONS, RESTART_REASONS, MAIN_IPC,
+  STOP_TIMEOUT_MS, READY_TIMEOUT_MS, INCOMPATIBLE_REASONS, RESTART_REASONS, MAIN_IPC,
   needsSwitch, judgeCheck, createSwitch, runCompatCheck, runClaudeSdkFetch, waitForReady, createSwitchEffects, incompatibleDialog, startSwitch,
 };

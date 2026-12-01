@@ -286,11 +286,17 @@ const STARTED_BY_MAIN = Boolean(handoverEnabled(BOOT_ENV) || process.parentPort)
 if (BOOT_ENV.AGENT_HOST_RUNTIME_ROOT && BOOT_ENV.AGENT_HOST_RUNTIME_KEY) markRuntimeInUse({ root: BOOT_ENV.AGENT_HOST_RUNTIME_ROOT, key: BOOT_ENV.AGENT_HOST_RUNTIME_KEY });
 // 審査モード（AGENT_HOST_REVIEW=1。ADR 0172）: fake だけ・審査用の置き場でなければ、データ置き場に触れる前に起動を止める（core/review-mode.mjs）
 if (isReviewMode()) prepareReviewHost({ dataDir: store.dataDir, backendIds: listBackends().map((b) => b.id) });
+// 起動の段ごとの時刻（プロセスの始まりからの ms）。announce で 1 行にして server.log に残す。
+// 起動が遅いとき（main は 60 秒で「まだ起動中」を出す。desktop/boot-wait.cjs）、どの段に掛かったかを後から読めるように
+const bootStages = [];
+const bootStage = name => { bootStages.push(`${name}=${Math.round(performance.now())}`); };
 const lockFrom = Date.now();
 const releaseDataLock = await acquireDataLockWait(store.dataDir, { timeoutMs: STARTED_BY_MAIN ? LOCK_WAIT_MS : 0 });
 const lockWaitedMs = Date.now() - lockFrom;
 if (STARTED_BY_MAIN && lockWaitedMs > 0) console.log(`  [start] got the data lock after ${lockWaitedMs} ms at=${Date.now()}`);
+bootStage('lock');
 const migrated = await retryTransient(() => ensureDataSchema(store.dataDir));
+bootStage('schema');
 if (migrated) console.log(`  ${t('data.migrated', { backup: migrated.backup })}`);
 // 委譲の段の Devin の候補を 1 回だけ外す（prefs.json の印で 1 回きり。core/prefs-migrations.mjs、ADR 0356）。store が prefs.json を読む前に済ませる
 // （store の設定の書き込みの口 migratePrefs を通る）。画面には出さず、起動のログに 1 行だけ残す。失敗しても起動は止めない（印が立たないので、次の起動でやり直す）
@@ -8571,9 +8577,11 @@ const restoredCards = waitingCards.load();
 if (restoredCards.size) console.log(`  前の起動が残した承認・質問のカード ${restoredCards.size} 件を読んだ`);
 const startupHeldChildren = new Map();
 let startupHolder = null, startupHolderUnreadable = false;
+bootStage('setup');
 botHost = makeBotHost();
 await botHost.loadBots();
 const adopting = await restoreAdoptedTurns();
+bootStage('turns');
 const restoringAgentDecisions = await readRestorableAgentDecisions();
 await botHost.recoverRoutines();
 
@@ -8630,6 +8638,7 @@ sweepClaudeEnvFiles(store.dataDir, { olderThanMs: 24 * 60 * 60_000, except: adop
 sweepClaudeMcpFiles(store.dataDir, { olderThanMs: 24 * 60 * 60_000, except: adopting.map(a => a.ctx.card.backendCard?.mcpFile).filter(Boolean) }).catch(() => {});
 sweepOpencodeEnvFiles(store.dataDir, { olderThanMs: 24 * 60 * 60_000, except: adopting.map(a => a.ctx.card.backendCard?.envFile).filter(Boolean) }).catch(() => {});
 await outbox.recover({ adopted: new Map(adopting.map(a => [a.ctx.sessionId, new Set(Object.keys(a.ctx.card.steers))])) });
+bootStage('adopt');
 // 前の起動で走っていたのに終わりが記録されていないターン（落ちた・強制終了）を、会話の中断（reason: restart）として残す
 {
   const recovered = await store.recoverInterruptedTurns(Date.now(), { except: new Set([...adopting.map(a => a.ctx.sessionId), ...restoringAgentDecisions.keys()]) })
@@ -9525,6 +9534,7 @@ sessionCommands = createSessionCommands({
 // 裏の作業と承認待ちは保存していないので分からない（docs/design.md「中断と再開」）
 syncTodoTasks();
 await recordTaskStops(agentTasks.restored, 'restart', { restart: true });
+bootStage('tasks');
 // ホストに任せたタスクの写し: 動いていたものはホストで続いている。ホストの便りを聞き、つながり次第追いつく（remote-delegation.mjs）
 remoteDelegation.start();
 // 持ち主の居ないエージェントのブラウザーのデーモンと置き場の掃除（起動の 1 分後と 1 時間ごと。ADR 0180）。
@@ -9574,6 +9584,7 @@ if (settingApprovals.restored) console.log(`  前の起動で承認を待って�
 await worktreeHost.worktrees.reconcile()
   .then(r => { const n = Object.values(r).reduce((a, l) => a + l.length, 0); if (n) console.log(`  worktree を ${n} 件整理した`); })
   .catch(e => console.error('  worktree の整理に失敗:', String(e?.message ?? e)));
+bootStage('worktrees');
 worktreeSweepSoon();
 
 // bot・Channels・ルーティン。保持役からターンを付け直す前に組み立てる
@@ -11757,8 +11768,10 @@ const schedule = createSchedule({ file: path.join(store.dataDir, 'schedule.json'
 // 規則 ③: 起動の処理が復元の処理。ジョブのプロセスと出力（output・list で読む分）は保持役の子の記録にある。
 // onJobStart が running の配り（schedule を使う）と見張り（sessionCommands）を使うので、どちらも作った後に呼ぶ
 {
-  const restoredJobs = shellBridge.restore(await shellJobHolder.adoptable().catch(err => { console.error('  ply_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; }));
-  if (restoredJobs) console.log(`  ply_shell のジョブ ${restoredJobs} 件を復元した`);
+  const heldJobs = await shellJobHolder.adoptable().catch(err => { console.error('  ply_shell のジョブを復元できませんでした:', String(err?.message ?? err)); return []; });
+  const restoredJobs = shellBridge.restore(heldJobs);
+  if (heldJobs.length) console.log(`  ply_shell のジョブ ${restoredJobs} 件を復元した（保持役の記録 ${heldJobs.length} 件のうち、古い ${heldJobs.length - restoredJobs} 件は捨てた）`);
+  bootStage('shell');
 }
 
 /**
@@ -13424,6 +13437,8 @@ async function announce() {
   await writeControlFile({ dataDir: store.dataDir, origin: localOrigin(), cliToken: CLI_TOKEN, startedAt: SERVER_STARTED_AT, appVersion: APP_VERSION, kind: mainPort.hosted ? 'desktop' : 'server',
     ...(link ? { mainLink: link } : {}) })
     .catch((err) => console.error('  control.json を書けませんでした:', String(err?.message ?? err)));
+  bootStage('announce');
+  console.log(`  [start] boot stages ms ${bootStages.join(' ')} at=${Date.now()}`);
   // パイプの口は、main がつながるのが ready より後になりうる。つながるたびに最新の ready を送る
   // appVersion・build・runtimeKey は、付け直した新しい main が版を比べて切り替える・前の版へ戻すのに使う（desktop/switch.cjs）
   readyMessage = { type: "ready", port, token: TOKEN, locale: locale.lang, pid: process.pid, startedAt: SERVER_STARTED_AT, appVersion: APP_VERSION, build: BUILD, runtimeKey: BOOT_ENV.AGENT_HOST_RUNTIME_KEY || null,
@@ -13505,6 +13520,7 @@ await restoreCompactionSchedule().catch(err => console.error('  自動圧縮の�
 // Restored sends can start a turn and use localOrigin(), which needs a bound port.
 const listening = new Promise(resolve => server.once('listening', resolve));
 portDeadline = Date.now() + PORT_WAIT_MS;
+bootStage('listen');
 server.listen(PORT, HOST, announce);
 await listening;
 slowLog.startLoopMonitor({ getInFlight: () => wsInFlight });

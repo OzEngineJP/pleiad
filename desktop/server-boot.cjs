@@ -14,7 +14,10 @@ const path = require('node:path');
 const { spawnDetached } = require('./process.cjs');
 const { createServerLink, readLinkInfo } = require('./server-link.cjs');
 
-const START_TIMEOUT_MS = 60_000;
+// 起こしたサーバーを待つ上限。起動の速さは PC の混み具合と、拾うもの（付け直すターン・外部 MCP・ply_shell のジョブ）の数で大きく変わる
+// （更新の直後、重い PC で 63 秒掛かり、以前の 60 秒の上限を越えて開かなかった）。起こしたプロセスが生きている間はこの上限まで待ち、
+// 遅いことは main が画面で知らせる（desktop/boot-wait.cjs）。プロセスが終われば上限を待たずに exited
+const START_TIMEOUT_MS = 10 * 60_000;
 const POLL_MS = 100;
 /** 起こしたサーバーが、起動の途中で終わった後に、先に居たサーバーへ付け直せるかを待つ間（データ置き場のロックを取れなかった場合） */
 const LATE_ATTACH_MS = 5_000;
@@ -121,21 +124,24 @@ const serverLogFile = root => path.join(root, 'logs', 'server.log');
 
 /**
  * サーバーを起こして、パイプにつなぐまで待つ。起こしたプロセス（pid）が書いた main-link.json だけを見る（前のサーバーの古いものを掴まない）。
- * 待つ間に起こしたプロセスが終わったら、ログの末尾を持つ ServerBootError('exited')。上限を超えたら 'timeout'
+ * 待つ間に起こしたプロセスが終わったら、ログの末尾を持つ ServerBootError('exited')。上限を超えたら 'timeout'。
+ * signal が中断されたら（利用者が待つのをやめた）'cancelled'。起こしたサーバーは止めない（起動を終えれば、次の main が付け直す）
  */
 async function startAndConnect({ link, dataDir, launch, logFile, readLink = readLinkInfo, log = () => {}, timeoutMs = START_TIMEOUT_MS, lateAttachMs = LATE_ATTACH_MS, pollMs = POLL_MS,
-  alive = isAlive, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => Date.now() }) {
+  alive = isAlive, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => Date.now(), signal = null }) {
   let started;
   try { started = await launch(); }
   catch (error) { throw new ServerBootError('launch', `could not start the server: ${error.message}`, { cause: error, detail: error.message }); }
   log(`started the server (pid ${started.pid})`);
-  const deadline = now() + timeoutMs;
+  const from = now();
+  const deadline = from + timeoutMs;
   for (;;) {
+    if (signal?.aborted) throw new ServerBootError('cancelled', 'stopped waiting for the server', { pid: started.pid });
     const info = readLink(dataDir);
     if (info?.pid === started.pid) {
       try {
         const welcome = await link.connect({ pipe: info.pipe, secret: info.secret });
-        log(`connected to the new server (pid ${welcome.pid}, ipc ${welcome.ipc})`);
+        log(`connected to the new server (pid ${welcome.pid}, ipc ${welcome.ipc}) after ${now() - from} ms`);
         return { attached: false, pid: started.pid, welcome };
       } catch (error) {
         if (error.code === 'LINK_REJECTED') throw new ServerBootError('ipc', error.message, { server: error.server ?? null });
@@ -153,7 +159,7 @@ async function startAndConnect({ link, dataDir, launch, logFile, readLink = read
       }
       throw new ServerBootError('exited', 'the server exited during startup', { detail: readLogTail(logFile) });
     }
-    if (now() >= deadline) throw new ServerBootError('timeout', 'the server did not come up in time', { detail: readLogTail(logFile) });
+    if (now() >= deadline) throw new ServerBootError('timeout', 'the server did not come up in time', { pid: started.pid, detail: readLogTail(logFile) });
     await sleep(pollMs);
   }
 }
@@ -225,7 +231,7 @@ async function chooseServer({ resourcesPath, execPath, dataDir = resolveDataDir(
   const serverLink = link ?? createLink({ appVersion, log: line => log(`link: ${line}`) });
   return {
     link: serverLink, logFile, root, prepared,
-    async connect() {
+    async connect({ signal = null } = {}) {
       const attached = await attachRunning({ link: serverLink, dataDir, readLink, log });
       if (attached.attached) return attached;
       if (!plan) throw new ServerBootError('gone', `the running server went away (${attached.reason})`);
@@ -233,7 +239,7 @@ async function chooseServer({ resourcesPath, execPath, dataDir = resolveDataDir(
       const { runtime, mode } = plan;
       const startEnv = serverEnv({ baseEnv: env, agentBrowserDir: runtime.agentBrowserDir, root: runtime.root, key: runtime.key, logFile: serverLogFile(runtime.root), port, token, systemLocale, execPath, resourcesPath,
         stableCliEnv: stableCliEnv({ execPath, resourcesPath, runtimeRoot: runtime.root }), queuedResumeVersion });
-      const started = await startAndConnect({ link: serverLink, dataDir, logFile: serverLogFile(runtime.root), readLink, log, timeoutMs: startTimeoutMs,
+      const started = await startAndConnect({ link: serverLink, dataDir, logFile: serverLogFile(runtime.root), readLink, log, timeoutMs: startTimeoutMs, signal,
         launch: () => launch({ mode, nodeExe: runtime.nodeExe, args: [path.join(runtime.appDir, 'core', 'server.mjs')], cwd, env: startEnv }) });
       if (!started.attached) await require('./runtime.cjs').activateCli({ root: runtime.root, key: runtime.key });
       return started;

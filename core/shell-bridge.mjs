@@ -11,7 +11,8 @@
 //   カードで「常に許可」が選ばれたらその会話の印を覚え、以後は確認を出さない（読むだけのモードへ変わったら印があっても断る）
 // - ジョブの出力はメモリだけ（OUTPUT_KEEP。古い方から捨て、どこまで捨てたかを数える）。データ置き場に書かない。
 //   保持役に載せたジョブ（ADR 0270 段 2a）は、保持役の子の記録にも残る（サーバーを入れ替えても output・list で読める）
-// - 終わったジョブは JOBS_KEPT まで覚える（output で読み直せる）
+// - 終わったジョブは JOBS_KEPT まで覚える（output で読み直せる）。起動で引き取るのも、会話ごとに新しい JOBS_KEPT 件と、
+//   RESTORE_ENDED_MAX_AGE_MS より新しいものだけ。会話のジョブを止めたとき（stopSession）は、保持役の記録も捨てる
 //
 //   createShellBridge({ askPermission, isAlwaysAllowed?, rememberAlwaysAllow?, onJobStart, onJobChange, onJobEnd, now?, holder?, listedAfterMs? })
 //     askPermission(request)            server の askPermission（{ toolName, input, title, sessionId, signal, kind, canAlways, locale }）
@@ -49,6 +50,10 @@ export const OUTPUT_KEEP = 256 * 1024;
 /** 1 回の output・run で返す出力の上限（文字） */
 export const OUTPUT_RETURN = 30_000;
 const JOBS_KEPT = 20;
+/** 起動で引き取る、終わったジョブの古さの上限（始めた時刻から）。これより古い終わったジョブの記録は、読み直さずに保持役から捨てる。
+ *  以前は会話ごとの JOBS_KEPT だけで、消した会話・使わなくなった会話の記録が保持役に溜まり続け、起動のたびに全部（7000 件を超えた）を
+ *  読み直していた（更新の直後、起動が 60 秒を越えて開かなかった一因） */
+export const RESTORE_ENDED_MAX_AGE_MS = 24 * 60 * 60_000;
 const SHELLS = ['default', 'bash', 'powershell', 'cmd'];
 
 /** ツールの定義（会話の言語で）。agentT で説明を引く */
@@ -307,7 +312,27 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
    */
   function restore(items) {
     let n = 0;
-    for (const { card, held } of items) {
+    const cutoff = now() - RESTORE_ENDED_MAX_AGE_MS;
+    // 終わったジョブは、会話ごとに新しい JOBS_KEPT 件だけ引き取る（読み直してから trim で捨てるのでは、起動で全部を読み直してしまう）
+    const endedBySession = new Map();
+    for (const item of items) {
+      if (item.held.alive) continue;
+      const list = endedBySession.get(item.card.sessionId) ?? [];
+      list.push(item);
+      endedBySession.set(item.card.sessionId, list);
+    }
+    const surplus = new Set();
+    for (const list of endedBySession.values()) {
+      list.sort((a, b) => (b.card.startedAt ?? 0) - (a.card.startedAt ?? 0));
+      for (const item of list.slice(JOBS_KEPT)) surplus.add(item);
+    }
+    for (const item of items) {
+      const { card, held } = item;
+      // 終わって RESTORE_ENDED_MAX_AGE_MS を過ぎたジョブ・会話ごとの JOBS_KEPT を越えるジョブは引き取らない（記録を捨てる。終わりの知らせも今さら出さない）
+      if (surplus.has(item) || (!held.alive && !(card.startedAt >= cutoff))) {
+        try { held.release(); } catch { /* 保持役が切れていれば、記録は保持役と一緒に消える */ }
+        continue;
+      }
       const map = jobsOf(card.sessionId);
       if (map.has(card.jobId)) continue;
       // run の呼び出し（待っていたエージェントの接続）は、サーバーを入れ替えると無くなる。戻り先が無いので、終わりを会話へ知らせる start として扱う
@@ -349,6 +374,8 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
       const map = sessions.get(sessionId);
       if (!map) return;
       await Promise.all([...map.values()].filter((j) => j.endedAt == null).map((j) => { stopJob(j, 'session'); return j.done; }));
+      // 保持役の記録も捨てる（残すと、消した会話のジョブが起動のたびに引き取られ、溜まり続ける）
+      for (const j of map.values()) { try { j.held?.finished(); j.held?.release(); } catch { /* 保持役が切れていれば、記録は保持役と一緒に消える */ } }
       sessions.delete(sessionId);
     },
     running: (sessionId) => [...(sessions.get(sessionId)?.values() ?? [])].some((j) => j.endedAt == null),

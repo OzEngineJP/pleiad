@@ -153,6 +153,13 @@ export default async function (t) {
     const timeout = await settled(boot.startAndConnect({ ...base, link: createServerLink({ appVersion: '1' }), dataDir: dir, logFile, timeoutMs: 1000, launch: async () => ({ pid: 4_000_004 }), alive: () => true,
       now: () => clock, sleep: async ms => { clock += ms * 50; } }));
     t.ok('起こす: 上限までに main-link.json が現れなければ timeout（居続けるサーバーはそのまま）', timeout.error?.code === 'timeout' && timeout.error.detail.includes('データ置き場'), String(timeout.error));
+    // 既定の上限は、重い PC の起動（更新の直後に 63 秒）より十分長い。待つのをやめる（signal）と cancelled
+    t.ok('起こす: 既定の上限は 5 分以上（前の 60 秒では、更新の直後の重い PC で時間切れになった）', boot.START_TIMEOUT_MS >= 5 * 60_000, String(boot.START_TIMEOUT_MS));
+    const ac = new AbortController();
+    let waits = 0;
+    const cancelled = await settled(boot.startAndConnect({ ...base, link: createServerLink({ appVersion: '1' }), dataDir: dir, logFile, launch: async () => ({ pid: 4_000_005 }), alive: () => true,
+      signal: ac.signal, sleep: async () => { if (++waits === 2) ac.abort(); await sleep(1); } }));
+    t.ok('起こす: signal で待つのをやめたら cancelled（起こしたサーバーは止めない）', cancelled.error?.code === 'cancelled' && waits === 2, String(cancelled.error));
     const launchFailed = await settled(boot.startAndConnect({ ...base, link: createServerLink({ appVersion: '1' }), dataDir: dir, logFile, launch: async () => { throw Object.assign(new Error('spawn pleiad-node.exe ENOENT'), { code: 'ENOENT' }); } }));
     t.ok('起こす: 起動口が失敗したら launch（理由つき）', launchFailed.error?.code === 'launch' && /ENOENT/.test(launchFailed.error.detail) && boot.describeBootError(launchFailed.error, (key, p) => `${key}:${p.detail}`).startsWith('server.launchFailed:spawn'));
     rm(dir);

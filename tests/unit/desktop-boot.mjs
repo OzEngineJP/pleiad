@@ -26,6 +26,7 @@ const loginItem = createRequire(import.meta.url)('../../desktop/login-item.cjs')
 const plusLink = createRequire(import.meta.url)('../../desktop/plus-link.cjs');
 const devIdentity = createRequire(import.meta.url)('../../desktop/dev-identity.cjs');
 const rendererRecovery = createRequire(import.meta.url)('../../desktop/renderer-recovery.cjs');
+const bootWait = createRequire(import.meta.url)('../../desktop/boot-wait.cjs');
 const desktopLogMock = { createDesktopLog: () => ({ info() {}, warn() {}, error() {} }) };
 // 本物の橋と同じに message の受け手を 1 つ付ける偽物（受け手が worker の listener を増やさないことを見る）
 const listens = (calls, key) => worker => { worker.on('message', () => {}); if (key) calls[key] = worker; return { keepOnClose: () => false, close: () => {} }; };
@@ -56,7 +57,7 @@ class FakeLink extends EventEmitter {
   }
 }
 
-async function start({ env = {}, packaged = false, choice = 'link', connectError = null, reattach = false, resourcesPath = 'C:\\inst\\resources', quitFails = false, hangInstall = false, restart = { ok: false, reason: 'failed' }, shellEnv = async () => false, onLoadURL = null } = {}) {
+async function start({ env = {}, packaged = false, choice = 'link', connectError = null, reattach = false, resourcesPath = 'C:\\inst\\resources', quitFails = false, hangInstall = false, restart = { ok: false, reason: 'failed' }, shellEnv = async () => false, onLoadURL = null, dialogResponse = null } = {}) {
   const calls = { dialogs: [], messages: [], quits: 0, forks: 0, connects: 0, loads: [], left: null, killed: false, chosen: null, reattaches: 0, logs: [], order: [], bootSteps: [], switches: [], updates: null, restarts: 0, restarterOptions: null, crashStarts: [], relaunches: [] };
   const link = new FakeLink(calls);
   link.connectError = connectError;
@@ -88,7 +89,7 @@ async function start({ env = {}, packaged = false, choice = 'link', connectError
     loadURL(url) { calls.loads.push(url); return onLoadURL ? onLoadURL(url, calls) : Promise.resolve(); }
     show() { calls.shown = (calls.shown ?? 0) + 1; }
   }
-  const dialog = { showMessageBox: (...args) => { calls.dialogs.push(args); return new Promise(() => {}); } };
+  const dialog = { showMessageBox: (...args) => { calls.dialogs.push(args); return dialogResponse == null ? new Promise(() => {}) : Promise.resolve({ response: dialogResponse }); } };
   const electron = {
     app, BrowserWindow, WebContentsView: class {}, dialog,
     utilityProcess: { fork: (_file, _args, options) => { calls.forks++; calls.forkOptions = options; calls.bootSteps.push('fork'); queueMicrotask(() => utility.emit('message', { type: 'ready', port: 7499, token: 'utility-token' })); return utility; } },
@@ -137,6 +138,7 @@ async function start({ env = {}, packaged = false, choice = 'link', connectError
     './shell-env.cjs': { applyLoginShellEnv: options => { calls.bootSteps.push('shell-env:start'); return shellEnv({ env, options }).then(result => { calls.bootSteps.push('shell-env:done'); return result; }); } },
     './notifications.cjs': { createDesktopNotifications: () => notice => { calls.notification = notice; } },
     './server-boot.cjs': serverBoot,
+    './boot-wait.cjs': bootWait,
     './process.cjs': { forkUtility: (file, args, options) => electron.utilityProcess.fork(file, args, options) },
     './server-restart.cjs': { createServerRestarter: options => { calls.restarterOptions = options; return { restart: async () => { calls.restarts++; calls.order.push('restart'); return typeof restart === 'function' ? restart(calls) : restart; } }; } },
     './worker-messages.cjs': workerMessages,
@@ -276,6 +278,26 @@ export default async function (t) {
     const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error });
     t.ok('起動の失敗: 文は describeBootError で作り、起動の失敗のダイアログを出す', calls.dialogs.length === 1 && calls.dialogs[0][0].title === 'boot.failedTitle' && calls.dialogs[0][0].message === 'described:timeout:server.startTimeout', JSON.stringify(calls.dialogs[0]));
     t.ok('起動の失敗: パイプのサーバーは shutdown（kill）せず、つながりだけ切る（居続けるのは孤児の見張りが終わらせる）', calls.left === 'boot-failed' && calls.killed === false);
+    t.ok('起動の失敗: ダイアログは「やり直す」「終了」を出し、選ぶまで終わらない',
+      JSON.stringify(calls.dialogs[0][0].buttons) === JSON.stringify(['boot.retry', 'boot.quit']) && calls.dialogs[0][0].cancelId === 1 && calls.quits === 0, JSON.stringify(calls.dialogs[0]));
+  }
+  {
+    const error = Object.assign(new Error('x'), { code: 'timeout' });
+    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error, dialogResponse: 0 });
+    for (let i = 0; i < 4; i++) await tick();
+    t.ok('起動の失敗で「やり直す」: アプリを起こし直してから終わる（パイプのサーバーは止めない）', calls.relaunches.length === 1 && calls.quits === 1 && calls.left === 'boot-failed' && calls.killed === false);
+  }
+  {
+    const error = Object.assign(new Error('x'), { code: 'timeout' });
+    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error, dialogResponse: 1 });
+    for (let i = 0; i < 4; i++) await tick();
+    t.ok('起動の失敗で「終了」: 起こし直さずに終わる', calls.relaunches.length === 0 && calls.quits === 1);
+  }
+  {
+    const error = Object.assign(new Error('stopped waiting'), { code: 'cancelled' });
+    const { calls } = await start({ env: { AGENT_HOST_HANDOVER: 'on' }, packaged: true, connectError: error });
+    t.ok('「まだ起動中」で待つのをやめた（cancelled）: 失敗のダイアログを出さずに終わり、パイプのサーバーは止めない',
+      calls.dialogs.length === 0 && calls.quits === 1 && calls.relaunches.length === 0 && calls.left === 'boot-failed' && calls.killed === false);
   }
   // 最初の loadURL の間に renderer が落ちると、復帰の読み直し（desktop/renderer-recovery.cjs）が最初の読み込みを中断する（ERR_ABORTED・-3。ADR 0324）。
   // その中断だけは起動の失敗にしない。ほかの失敗（つながらない等）と、復帰が読み直していない中断は今までどおり起動の失敗
