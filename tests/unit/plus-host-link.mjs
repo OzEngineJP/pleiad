@@ -69,6 +69,49 @@ export default async function (t) {
       n('access-denied', 'cloud_hosts_pending').id === 'cloudPending' && n('access-denied', 'forbidden') === null);
     t.ok('つなぐ途中・つながった・切れた（reconnecting）は案内にしない', ['idle', 'loading-hosts', 'connecting', 'ready', 'reconnecting', 'sign-in-required', 'version-mismatch']
       .every((s) => n(s) === null));
+    const pc = { id: 'pc1', name: 'office-pc', kind: 'pc', status: 'ready' };
+    t.ok('PC の許可が要る → PC の名前つきで「PC に許可を頼む」（止まった案内にしない）',
+      noticeOf({ state: 'approval-required', host: pc }).id === 'approve' && noticeOf({ state: 'approval-required', host: pc }).action === 'approve'
+      && noticeOf({ state: 'approval-required', host: pc }).params.host === 'office-pc');
+    t.ok('PC の許可を待っている → PC の名前と確認コード（押すものは無い）',
+      noticeOf({ state: 'approval-waiting', host: pc, code: '123456' }).id === 'approving' && !noticeOf({ state: 'approval-waiting', host: pc, code: '123456' }).action
+      && noticeOf({ state: 'approval-waiting', host: pc, code: '123456' }).params.code === '123456');
+    t.ok('名前の無い PC は id で呼ぶ', noticeOf({ state: 'approval-required', host: { id: 'pc1' } }).params.host === 'pc1');
+  }
+
+  // ---- PC の許可（ブラウザーで「ホストでもう一度の許可が要ります」のまま、押せるものも無く会話が使えなかった不具合）
+  {
+    const s = setup();
+    s.host.approve = () => { s.calls.push('approve'); s.host.publish({ state: 'connecting', host: { id: 'pc1', name: 'office-pc' } }); };
+    s.host.publish({ state: 'approval-required', host: { id: 'pc1', name: 'office-pc' } });
+    t.ok('許可の無い PC に断られた: 止まった案内（ホストの一覧に戻って…）ではなく、PC の名前と「PC に許可を頼む」',
+      s.view.kind === 'host' && s.view.id === 'approve' && s.view.action === 'approve'
+      && s.view.title === '[app.hostNotice.approve.title|office-pc]' && s.view.actionLabel === '[app.hostNotice.approve.action]');
+    t.ok('止まった案内（remoteStop.reapprove）は読み上げない・送信は押せない',
+      s.said.join() === '[app.hostNotice.approve.title|office-pc] [app.hostNotice.approve.body|office-pc]' && s.connStatus.blocksSend());
+    t.ok('勝手に PC へ窓を出さない', s.count('approve') === 0);
+    s.link.enter();
+    t.ok('画面に入り直しても、勝手にやり直さない（PC の窓は押されたときだけ）', s.count('retry') === 0 && s.count('approve') === 0);
+    s.connStatus.hostAction('approve');
+    await tick();
+    t.ok('「PC に許可を頼む」で plusHost.approve() を呼び、つないでいる間は待ちの案内', s.count('approve') === 1 && s.view.kind === 'wait'
+      && s.view.text === '[app.hostNotice.connecting.title]');
+    s.host.publish({ state: 'approval-waiting', code: '123456', host: { id: 'pc1', name: 'office-pc' } });
+    t.ok('PC の画面で許可を待つ間は、PC の名前と確認コードを出す（ホストに出る数字と見比べられる）',
+      s.view.kind === 'host' && s.view.id === 'approving' && s.view.action === ''
+      && s.view.title === '[app.hostNotice.approving.title|office-pc,123456]' && s.view.text === '[app.hostNotice.approving.body|office-pc,123456]');
+    t.ok('待つ間も送信は押せない', s.connStatus.blocksSend());
+    s.host.publish({ state: 'connecting' });
+    s.host.publish({ state: 'ready' });
+    t.ok('PC で許可されてつながれば、案内は消える', s.view.kind === 'hidden' && !s.connStatus.blocksSend() && s.events.at(-1) === 'online');
+  }
+  {
+    const s = setup();
+    s.host.approve = () => { s.calls.push('approve'); };
+    s.host.publish({ state: 'approval-required', host: { id: 'pc1', name: 'office-pc' } });
+    s.connStatus.hostAction('approve');
+    await tick(); await tick();
+    t.ok('approve が状態を変えずに返ったら、待ちのまま残さず「PC に許可を頼む」に戻る', s.view.kind === 'host' && s.view.id === 'approve');
   }
 
   // ---- 止まっているクラウド: 自動で起こす（1 回）→ 起動中 → 接続

@@ -4,15 +4,16 @@
 //
 // 状態は 4 つに分けて見せる（「接続が切れました」は、つながっていたものが本当に切れたときだけ）:
 //   つなぐ途中（idle・loading-hosts・connecting）: 何も変えない
-//   待っている・止まっている（クラウドのホストが止まっている・起動中・確認が要る・使える PC が無い…）: 理由と次の一手の案内（notice）
-//   待っても戻らない（ログアウト・権限・承認・版）: 止まった案内（HELD）
+//   待っている・止まっている（クラウドのホストが止まっている・起動中・確認が要る・使える PC が無い・PC の許可が要る…）: 理由と次の一手の案内（notice）
+//   待っても戻らない（ログアウト・権限・版）: 止まった案内（HELD）
 //   本当に切れた（reconnecting）: 「接続が切れました。再接続しています…」
+//
+// PC の許可（ADR 0248）: このブラウザーの鍵をまだ許可していない PC は、窓を出さない受け入れ（admit）を断る（approval-required）。
+// ブラウザーにはホストの一覧が無いので、止まった案内にせず「許可を頼む」を出す。押すと plusHost.approve() が PC の画面に
+// 許可の窓と確認コードを出し（approval-waiting）、ここでは同じ確認コードと PC の名前を見せて、PC で許可されるのを待つ。
 
 /** 待っても戻らない状態（connection-status の STOP_STATES の語に写す。文言は app.remoteStop.*） */
-const HELD = {
-  'sign-in-required': 'signed-out', 'access-denied': 'blocked',
-  'approval-required': 'reapprove', 'approval-waiting': 'reapprove', 'version-mismatch': 'update',
-};
+const HELD = { 'sign-in-required': 'signed-out', 'access-denied': 'blocked', 'version-mismatch': 'update' };
 /** つなぐ途中。まだ「切れた」とも「止まっている」とも言わない */
 const PENDING = new Set(['idle', 'loading-hosts', 'connecting']);
 /** 画面に入ったとき、つなげていないなら 1 回やり直す状態（待ちや確認は、押された操作・自動の起動だけが進める） */
@@ -22,10 +23,12 @@ const COULD_NOT_START = { capacity: 'capacity', tenant_credit_exhausted: 'credit
 
 /**
  * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
- * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm', dialog?: boolean, poll?: boolean }}
+ * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm'|'approve', dialog?: boolean, poll?: boolean, params?: object }}
  */
-export function noticeOf({ state, reason, cloudEnabled }) {
+export function noticeOf({ state, reason, cloudEnabled, host, code }) {
   switch (state) {
+    case 'approval-required': return { id: 'approve', action: 'approve', params: { host: host?.name || host?.id || '' } };
+    case 'approval-waiting': return { id: 'approving', params: { host: host?.name || host?.id || '', code: code ?? '' } };
     case 'cloud-starting': return { id: 'starting', wait: true };
     case 'cloud-confirming': return { id: 'confirming', wait: true };
     case 'cloud-stopped':
@@ -135,6 +138,8 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
     if (action === 'retry') return run(() => { wait('connecting'); return plusHost.retry(); });
     // 確認は、押されたときだけ。確認のページ（アカウント）へ移る。戻るとこの画面から開き直す
     if (action === 'confirm') return run(async () => { const url = await plusHost.confirmCloud(); if (url) navigate(url); });
+    // PC の画面に許可の窓を出す（押されたときだけ。窓を出さない受け入れを断った PC にだけ出る）
+    if (action === 'approve') return run(() => { wait('connecting'); return plusHost.approve(); });
   }
 
   const stopStatus = plusHost.subscribeStatus(apply);

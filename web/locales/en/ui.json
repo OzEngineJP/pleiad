@@ -3035,6 +3035,8 @@
       "unavailable": { "title": "Can't reach the cloud host", "body": "It isn't ready to start yet. Try connecting again in a little while.", "action": "Connect again" },
       "noHost": { "title": "No host is available", "body": "Sign in to this account in Pleiad on a PC and turn on \"Allow other devices to control this PC\" under Settings › Remote. Then you can use it from here.", "action": "Check again" },
       "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
+      "approve": { "title": "The PC \"{{host}}\" needs to allow this browser", "body": "Press \"Ask the PC to allow\" and a window with a confirmation code opens on that PC. Press \"Allow\" there.", "action": "Ask the PC to allow" },
+      "approving": { "title": "Waiting for you to allow it on the PC \"{{host}}\"", "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed." },
       "confirm": { "title": "The cloud host needs your confirmation", "body": "Confirm on the confirmation page (your Pleiad Plus account), and you'll come back to this screen.", "action": "Confirm" },
       "confirmFailed": { "title": "Couldn't start the confirmation", "body": "Try again in a little while.", "action": "Confirm again" },
       "error": { "title": "Couldn't connect", "body": "Check your network and the state of Pleiad Plus, then connect again.", "action": "Connect again" },

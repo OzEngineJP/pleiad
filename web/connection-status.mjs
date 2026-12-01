@@ -43,7 +43,7 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
   let checking = false;
   let reason = null;        // リモートの窓で、中継・ホストにつながらない理由（relay | host）
   let held = null;          // リモートの窓で線が止まっている状態（STOP_STATES の 1 つ | paused）。この間は開き直さない
-  let hostNotice = null;    // Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている理由 { id, wait, action, dialog, hint, run }（web/plus-host-link.mjs が決める）
+  let hostNotice = null;    // Plus のブラウザーで、ホストにつなぐ前に止まっている・待っている理由 { id, wait, action, dialog, hint, params, run }（web/plus-host-link.mjs が決める。params は文言に差し込む値）
   let result = null;       // 案内の中の確認の結果 { kind: checking | stale | unreachable, at }
   let manual = false;       // 「再確認」から戻ろうとしている
   let done = null;          // 「再確認」から戻った時刻（しばらく出して消す）
@@ -55,9 +55,9 @@ export function createConnectionStatus({ present, announce, t, time, check, reco
   const heldHead = () => (held === 'paused' ? t('app.remotePaused') : t(`app.remoteStop.${held}.title`));
   const heldText = () => (held === 'paused' ? heldHead() : `${heldHead()} ${t(`app.remoteStop.${held}.body`)}`);
   // i18n-dynamic: app.hostNotice.
-  const hostTitle = () => t(`app.hostNotice.${hostNotice.id}.title`);
+  const hostTitle = () => t(`app.hostNotice.${hostNotice.id}.title`, hostNotice.params);
   // i18n-dynamic: app.hostNotice.
-  const hostBody = () => (hostNotice.wait ? '' : t(`app.hostNotice.${hostNotice.id}.body`));
+  const hostBody = () => (hostNotice.wait ? '' : t(`app.hostNotice.${hostNotice.id}.body`, hostNotice.params));
   const hostText = () => (hostNotice.wait ? hostTitle() : `${hostTitle()} ${hostBody()}`);
   function hostView() {
     const { id, wait, action, dialog } = hostNotice;
