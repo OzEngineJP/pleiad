@@ -23,10 +23,12 @@ export type DatabaseBlockProps = {
   client: WorkspaceClient; pageId: string; blockId: string;
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase: (target: DatabaseTarget) => void; renderRowPage: RowPage;
+  /** Deletes a row (the page list's delete with the "元に戻す" notice). Absent where the person cannot delete. */
+  onDeleteRow?: (rowId: string) => void;
 };
 export type DatabasePageProps = {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
-  listOpener?: ReactNode; onDelete?: () => void;
+  listOpener?: ReactNode; onDelete?: () => void; onDeleteRow?: (rowId: string) => void;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
 export type EditorOptions = {
@@ -414,7 +416,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         return Database
           ? <Database client={store.client} pageId={id} blockId={blockId} display={attrs.display}
             onOpenDatabase={({ databaseId, viewId }) => open(viewId ? [databaseId, viewId] : [databaseId])}
-            renderRowPage={renderRowPage} />
+            renderRowPage={renderRowPage} onDeleteRow={onDelete} />
           : <Button type="button" className="wp-page-link" disabled={!attrs.databaseId}
             onClick={() => attrs.databaseId && open(attrs.viewId ? [attrs.databaseId, attrs.viewId] : [attrs.databaseId])}>
             <Icon name="table" />{database ? pageName(database) : t('workspacePages.database.title')}<Icon name="right" />

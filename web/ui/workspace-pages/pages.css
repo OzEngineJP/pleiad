@@ -125,7 +125,7 @@
 .wp-markdown-table.table-wrap :is(th,td){padding:0}
 .wp-markdown-table input{
   width:100%;min-width:8ch;border:0;border-radius:var(--r-s);background:transparent;
-  padding:7px 14px;font:inherit;color:inherit;text-align:inherit;outline-offset:-2px
+  padding:7px var(--table-pad-x);font:inherit;color:inherit;text-align:inherit;outline-offset:-2px
 }
 .wp-markdown-table [data-align="right"]{text-align:right}
 .wp-markdown-table [data-align="center"]{text-align:center}

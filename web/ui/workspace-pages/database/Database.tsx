@@ -8,7 +8,7 @@ import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { CapabilitiesContext, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
-import { ViewLayout, type TitleEnd } from './Layouts';
+import { ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
 import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
@@ -20,7 +20,8 @@ import { useDatabaseQuery, writeDatabase, type DatabaseClient } from './queries'
 import './database.css';
 
 type RenderRowPage = (input: { pageId: string }) => ReactNode;
-type SharedProps = { client: DatabaseClient; renderRowPage?: RenderRowPage };
+// Deleting a row is the page list's delete (with its "元に戻す" notice). The host passes it only where the person may delete.
+type SharedProps = { client: DatabaseClient; renderRowPage?: RenderRowPage; onDeleteRow?: (rowId: string) => void };
 export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase?: (location: Location) => void;
@@ -50,23 +51,24 @@ function LoadState({ error, retry }: { error: unknown; retry: () => void }) {
       <DatabaseButton onClick={retry}>{t('workspacePages.actions.reload')}</DatabaseButton></div>;
 }
 
-export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onOpenDatabase, renderRowPage }: DatabaseBlockProps) {
+export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onOpenDatabase, renderRowPage, onDeleteRow }: DatabaseBlockProps) {
   const resolved = useDatabaseQuery<ViewData | null>(client, 'resolveView', { pageId, blockId });
   if (resolved.data === null) return <p className="workspace-db-muted" role="status">{t('workspacePages.views.linkUnavailable')}</p>;
   if (!resolved.data) return <LoadState error={resolved.error} retry={resolved.retry} />;
   const data = resolved.data;
   return <DatabaseSurface key={JSON.stringify([pageId, blockId, data.database.id, data.view.id])}
     client={client} definition={data.database} preferred={data.view.id}
-    block={{ pageId, blockId }} resolved={data} display={display} onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage} />;
+    block={{ pageId, blockId }} resolved={data} display={display} onOpenDatabase={onOpenDatabase} renderRowPage={renderRowPage}
+    onDeleteRow={onDeleteRow} />;
 }
 
-export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onDelete }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onDelete, onDeleteRow }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}</header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} display="full" onBack={onBack}
-    renderRowPage={renderRowPage} listOpener={listOpener} onDelete={onDelete} />;
+    renderRowPage={renderRowPage} listOpener={listOpener} onDelete={onDelete} onDeleteRow={onDeleteRow} />;
 }
 
 function NameEditor({ value, label, placeholder, button, onSave }: {
@@ -79,12 +81,15 @@ function NameEditor({ value, label, placeholder, button, onSave }: {
   </EditorForm>;
 }
 
-function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onDelete }: SharedProps & {
+function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onDelete, onDeleteRow }: SharedProps & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
   listOpener?: ReactNode; onDelete?: () => void;
 }) {
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
+  // The menu of one row: opened from a row ("…" or right-click) or from the heading of the opened row
+  const [rowMenu, setRowMenu] = useState<(PageMenuState & { id: string }) | null>(null);
+  const removeRow = client.readOnly ? undefined : onDeleteRow;
   const [selection, setActive] = useState(preferred);
   const active = selection ?? definition.views[0]?.id;
   const [editor, setEditor] = useState<Editor>();
@@ -136,9 +141,22 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   }
   function openRow(pageId: string, trigger: HTMLButtonElement) {
     focusReturn.current = trigger;
+    setRowMenu(null);
     setExpanded(false);
     setRowId(pageId);
   }
+  // Pressing the "…" that opened the menu closes it again
+  function openRowMenu(id: string, anchor: PageMenuState['anchor'], opener: HTMLElement | null) {
+    setRowMenu(current => opener && current?.opener === opener ? null : { id, anchor, opener });
+  }
+  function deleteRow(target: string) {
+    setRowMenu(null);
+    if (target === rowId) { setRowId(undefined); setExpanded(false); }
+    // The row leaves the list a moment later: the focus waits on the toolbar, not on a button about to go
+    requestAnimationFrame(() => toolbarAdd.current?.focus({ preventScroll: true }));
+    removeRow?.(target);
+  }
+  const rowMenuOf: RowMenu | undefined = removeRow ? { open: (row, anchor, opener) => openRowMenu(row.id, anchor, opener), current: rowMenu?.id } : undefined;
   function closeRow() {
     setRowId(undefined);
     setExpanded(false);
@@ -198,6 +216,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     catch (error) { setFailure(errorMessage(error)); }
   }
   function beginCell(target: ViewRow, property: Property, anchor: HTMLButtonElement) {
+    setRowMenu(null);
     setEditor({ kind: 'cell', row: target, property, anchor });
   }
   const launchEditor = (kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu') =>
@@ -260,6 +279,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     </header>}
     {pageMenu && onDelete && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
       onDelete={() => { setPageMenu(null); onDelete(); }} />}
+    {rowMenu && removeRow && <PageMenu state={rowMenu} onClose={() => setRowMenu(null)} onDelete={() => deleteRow(rowMenu.id)} />}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>
         <div className="workspace-db-content">
@@ -298,7 +318,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
           <div role="status" className="workspace-db-visually-hidden">{notice}</div>
           {failure && <p role="alert">{failure}</p>}
           {active && <TabPanel id={`${id}-view`} aria-labelledby={`${id}-tab-${active}`}>
-            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId} readOnly={client.readOnly} titleEdit={titleEdit} finishTitle={finishTitle}
+            {data ? <ViewLayout key={data.view.id} data={data} selected={rowId} readOnly={client.readOnly} rowMenu={rowMenuOf} titleEdit={titleEdit} finishTitle={finishTitle}
               openRow={(target, event) => openRow(target.id, event.currentTarget)} openCell={beginCell} createRow={(...input) => void addRow(...input)}
               openProperty={(property, anchor) => setEditor({ kind: 'property', property, anchor })}
               updateRow={async (target, patch) => {
@@ -320,6 +340,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       {rowId && <RowDetail key={rowId} client={client} pageId={rowId} database={database} name={name}
         row={row.data} error={row.error} retry={row.retry} overlay={Boolean(overlay)} mobile={mobile} expanded={expanded}
         onExpand={() => setExpanded(!expanded)} onClose={closeRow} onCell={beginCell}
+        onMenu={removeRow ? button => openRowMenu(rowId, below(button), button) : undefined} menuOpen={rowMenu?.id === rowId}
         renderRowPage={renderRowPage} updateTitle={(target, title) => updateRow(target, { title })} />}
     </div>
     {editor && <DatabasePopover key={editor.kind} anchor={editor.anchor} label={editorNames[editor.kind]}
@@ -330,29 +351,36 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
 }
 
 function RowDetail({ client, pageId, database, name, row, error, retry, overlay, mobile, expanded, onExpand,
-  onClose, onCell, updateTitle, renderRowPage }: SharedProps & {
+  onClose, onCell, onMenu, menuOpen, updateTitle, renderRowPage }: SharedProps & {
     pageId: string; database: Database; name: string; row?: RowData; error: unknown; retry: () => void;
     overlay: boolean; mobile: boolean; expanded: boolean; onExpand: () => void; onClose: () => void;
     onCell: (row: ViewRow, property: Property, trigger: HTMLButtonElement) => void;
+    /** The "…" of the opened row's heading (delete). Absent where the person cannot delete. */
+    onMenu?: (button: HTMLButtonElement) => void; menuOpen: boolean;
     updateTitle: (row: ViewRow, title: string) => Promise<unknown>;
   }) {
   const titleId = useId();
   const close = useRef<HTMLButtonElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
+  // The first control of the bar (the back button on a phone, otherwise "…" / expand): Tab wraps around it inside the overlay
+  const first = () => mobile ? close.current : more.current ?? expand.current ?? close.current;
   useEffect(() => { close.current?.focus({ preventScroll: true }); }, []);
   return <aside className="workspace-db-detail" data-overlay={overlay || undefined}
     role={overlay ? 'dialog' : undefined} aria-modal={overlay || undefined} aria-labelledby={titleId}
     onKeyDown={event => {
       if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
-      if (event.key === 'Tab' && overlay && event.shiftKey && event.target === (expand.current ?? close.current)) {
+      if (event.key === 'Tab' && overlay && event.shiftKey && event.target === first()) {
         event.preventDefault(); end.current?.focus({ preventScroll: true });
       }
     }} tabIndex={-1}>
     <header className="workspace-db-detail-bar">
       {mobile && <Action icon="back" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
       <span>{mobile && row ? rowTitle(row.title) : name}</span>
+      {onMenu && <Action icon="more" ref={more} label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={menuOpen}
+        onClick={event => onMenu(event.currentTarget)} />}
       {!mobile && <Action icon="expand" ref={expand} label={expanded ? t('workspacePages.database.moveRowToSide') : t('workspacePages.database.openRowFull')} onClick={onExpand} />}
       {!mobile && <Action icon="close" label={t('workspacePages.database.closeRow')} ref={close} onClick={onClose} />}
     </header>
@@ -378,7 +406,7 @@ function RowDetail({ client, pageId, database, name, row, error, retry, overlay,
       </> : <LoadState error={error} retry={retry} />}
     </div>
     {overlay && <div className="workspace-db-visually-hidden" tabIndex={0} ref={end} onKeyDown={event => {
-      if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); (expand.current ?? close.current)?.focus({ preventScroll: true }); }
+      if (event.key === 'Tab' && !event.shiftKey) { event.preventDefault(); first()?.focus({ preventScroll: true }); }
     }} />}
   </aside>;
 }

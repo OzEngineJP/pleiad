@@ -5421,6 +5421,7 @@
       "row": "行",
       "addRowTo": "{{group}}に行を追加",
       "moveRowToGroup": "{{row}}を別のグループへ移動",
+      "rowMore": "{{row}}の操作",
       "moveToGroup": "{{group}}へ移動",
       "moveToUnset": "未設定へ移動",
       "rowsByDate": "日付別の行",

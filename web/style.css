@@ -1070,9 +1070,9 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* フォーカスの輪は ✕ の内側に引く（外に引くと、ピルの右端からはみ出す） */
 .file-toast-close{flex:none}
 .file-toast-close:focus-visible{outline-offset:-2px}
-.table-wrap{min-width:0;max-width:100%;overflow-x:auto;margin:0 0 .9em;background:var(--surface-1);border-radius:var(--r-m)}
+.table-wrap{--table-pad-x:14px;min-width:0;max-width:100%;overflow-x:auto;margin:0 0 .9em;background:var(--surface-1);border-radius:var(--r-m)}
 .table-wrap table{border-collapse:collapse;width:100%;font-size:.94em}
-.table-wrap :is(th,td){padding:7px 14px;text-align:left;vertical-align:top}
+.table-wrap :is(th,td){padding:7px var(--table-pad-x);text-align:left;vertical-align:top}
 .table-wrap th{background:var(--surface-3);color:var(--ink-weak);font-weight:600;white-space:nowrap}
 .table-wrap tbody tr:nth-child(even) td{background:var(--surface-2)}
 .table-wrap:focus-visible{outline:2px solid var(--line-blue);outline-offset:2px}

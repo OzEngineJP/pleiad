@@ -5540,6 +5540,7 @@
       "row": "Rows",
       "addRowTo": "Add row to {{group}}",
       "moveRowToGroup": "Move {{row}} to another group",
+      "rowMore": "Actions for {{row}}",
       "moveToGroup": "Move to {{group}}",
       "moveToUnset": "Move to unset",
       "rowsByDate": "Rows by date",

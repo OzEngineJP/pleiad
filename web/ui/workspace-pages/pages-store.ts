@@ -1,5 +1,6 @@
 import { t } from '../../i18n.mjs';
 import { createWorkspaceUiStore } from '../data/ui-store.mjs';
+import { refreshDatabaseQueries } from './database/queries';
 import type { WorkspaceClient } from './workspace-client';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
   moveTarget, newId, segments, textSplice } from './model';
@@ -314,12 +315,15 @@ export function createPagesStore(client: WorkspaceClient) {
     const title = store.getState().titles[id] ?? origin.title;
     forget(result.pageIds);
     void loadTree();
+    // A row is shown by the database screen, which reads on its own: tell it the row is gone.
+    if (origin.kind === 'row') refreshDatabaseQueries(client);
     return { id, title, kind: origin.kind, parentId: origin.parentId, next, deletionId: result.deletionId, pageIds: result.pageIds };
   }
 
   async function restorePage(deletion: Deletion) {
     const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage', { deletionId: deletion.deletionId });
     await loadTree();
+    if (deletion.kind === 'row') refreshDatabaseQueries(client);
     return restored.page;
   }
 

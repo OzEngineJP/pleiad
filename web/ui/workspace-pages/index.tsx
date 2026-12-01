@@ -43,7 +43,7 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
   if (!row && !naming && doc.kind === 'database' && Database) {
     return <Database client={store.client} databaseId={id} viewId={routeBlock}
       onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
-      onDelete={row || !onDelete ? undefined : () => onDelete(id)} />;
+      onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />;
   }
   return <PageEditor doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
     routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete} />;
@@ -104,11 +104,13 @@ export function createPagesArea(options: PagesAreaOptions): {
     useFollow(path);
     useCloseOnSwitch(version, path, navigate);
     const [id, block] = path;
+    const onDelete = remove(store, navigate, structure);
+    // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
-      store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} row />;
+      store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} row />;
     if (id) return <Document key={version + ':' + id} id={id} store={store} options={options}
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
-      onDelete={remove(store, navigate, structure)} />;
+      onDelete={onDelete} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <div className="wp-empty">
         {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>

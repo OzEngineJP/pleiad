@@ -1,6 +1,7 @@
 import { t } from '../../../i18n.mjs';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { DatabaseButton, DatabaseInput } from '../../components/WorkspaceDatabaseControls';
+import { below, type PageMenuState } from '../tree/PageMenu';
 import { useCapabilities } from './capabilities';
 import { Action, Icon } from './controls';
 import { CellValue, propertyIcon, SelectLabel } from './Properties';
@@ -12,10 +13,17 @@ import {
 type RowAction = (row: ViewRow, event: MouseEvent<HTMLButtonElement>) => void;
 // 'enter' / 'escape' hand the focus back to the toolbar; 'blur' leaves it where the user clicked.
 export type TitleEnd = 'enter' | 'escape' | 'blur';
+/** Opens the menu of one row ("…" button and right-click). Absent where the person cannot delete rows. */
+export type RowMenu = {
+  open: (row: ViewRow, anchor: PageMenuState['anchor'], opener: HTMLElement | null) => void;
+  /** The row whose menu is open now */
+  current?: string;
+};
 type LayoutProps = {
   data: ViewData;
   selected?: string;
   readOnly?: boolean;
+  rowMenu?: RowMenu;
   // The row that was just added: its title is edited in place instead of asking for a name first.
   titleEdit?: string;
   finishTitle: (row: ViewRow, title: string | null, end: TitleEnd) => void;
@@ -57,6 +65,27 @@ function RowLink({ row, open, selected, children, draggable, onDragStart, onDrag
     draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <Icon name="file" /><span>{rowTitle(row.title)}</span>{children}
   </DatabaseButton>;
+}
+
+/** Right-click on a row (or the menu key on it): the same menu as its "…" button, at the pointer. */
+function contextMenuOf(row: ViewRow, menu?: RowMenu) {
+  if (!menu) return undefined;
+  return (event: MouseEvent<HTMLElement>) => {
+    const target = event.target instanceof Element ? event.target : null;
+    // Inside the name being typed, the browser's own menu (copy / paste) stays
+    if (target?.closest('input, textarea')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // The button that was pressed gets the focus back when the menu closes
+    menu.open(row, { x: event.clientX, y: event.clientY }, target?.closest<HTMLElement>('button') ?? null);
+  };
+}
+
+function RowMore({ row, menu }: { row: ViewRow; menu?: RowMenu }) {
+  if (!menu) return null;
+  return <Action icon="more" className="workspace-db-row-more" label={t('workspacePages.database.rowMore', { row: rowTitle(row.title) })}
+    aria-haspopup="menu" aria-expanded={menu.current === row.id}
+    onClick={event => menu.open(row, below(event.currentTarget), event.currentTarget)} />;
 }
 
 function TitleInput({ row, finish }: { row: ViewRow; finish: LayoutProps['finishTitle'] }) {
@@ -110,7 +139,7 @@ function WidthHandle({ property, width, onPreview, onSave }: {
     }}><span aria-hidden="true" /></DatabaseButton>;
 }
 
-function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, resizeColumn }: LayoutProps) {
+function Table({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, openProperty, createRow, resizeColumn }: LayoutProps) {
   const capabilities = useCapabilities();
   const properties = visibleFields(data);
   const hasTitle = properties.some(property => property.id === 'title');
@@ -130,13 +159,14 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
         {!hasTitle && <th scope="col"><span className="workspace-db-sr">{t('workspacePages.pages.title')}</span></th>}
         {properties.map(property => {
           const width = columnWidth(property.id, data.view);
+          // The heading is always the same box as a cell (icon, then the name, from the left edge); only whether it can be pressed differs.
           return <th key={property.id} scope="col" style={{ width: preview?.id === property.id ? preview.width : width }}>
-            {readOnly ? property.name : <>
-              {capabilities.propertyEdit === false ? property.name : <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
+            {readOnly || capabilities.propertyEdit === false
+              ? <span className="workspace-db-column"><Icon name={propertyIcon(property)} />{property.name}</span>
+              : <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
                 onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>}
-              {capabilities.columnWidths !== false && <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
-                onSave={value => resizeColumn(property.id, value)} />}
-            </>}
+            {!readOnly && capabilities.columnWidths !== false && <WidthHandle property={property} width={width} onPreview={value => setPreview(value === undefined ? undefined : { id: property.id, width: value })}
+              onSave={value => resizeColumn(property.id, value)} />}
           </th>;
         })}
         {!readOnly && <th scope="col" className="workspace-db-add-column"><Action icon="plus" label={t('workspacePages.properties.add')}
@@ -145,7 +175,7 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
       {sections(data).map(section => <tbody key={JSON.stringify(section.group?.value ?? null)}>
         {section.label && <tr className="workspace-db-group-heading"><th scope="rowgroup" colSpan={count}>{section.label}</th></tr>}
         {section.rows.map((row, index) => <TableRow key={row.id} row={row} count={count} insert={insert && index > 0} stripe={index % 2 === 1}
-          properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly}
+          properties={properties} hasTitle={hasTitle} selected={selected} titles={data.relatedTitles} readOnly={readOnly} rowMenu={rowMenu}
           titleEdit={titleEdit} finishTitle={finishTitle} openRow={openRow} openCell={openCell} createRow={createRow} />)}
       </tbody>)}
       {!readOnly && <tfoot><tr><td colSpan={count}><Action icon="plus" label={t('workspacePages.database.appendRow')}
@@ -154,15 +184,16 @@ function Table({ data, selected, readOnly, titleEdit, finishTitle, openRow, open
   </div>;
 }
 
-function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, titles, readOnly, titleEdit, finishTitle, openRow, openCell, createRow }: {
+function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, titles, readOnly, rowMenu, titleEdit, finishTitle, openRow, openCell, createRow }: {
   row: ViewRow; count: number; insert: boolean; stripe: boolean; properties: Property[]; hasTitle: boolean;
   selected?: string; titles: Record<string, string>;
-} & Pick<LayoutProps, 'readOnly' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow'>) {
+} & Pick<LayoutProps, 'readOnly' | 'rowMenu' | 'titleEdit' | 'finishTitle' | 'openRow' | 'openCell' | 'createRow'>) {
   return <>
     {insert && <tr className="workspace-db-insert"><td colSpan={count}>
       <Action icon="plus" label={t('workspacePages.database.insertBefore', { row: rowTitle(row.title) })} onClick={() => createRow(row.id)} />
     </td></tr>}
-    <tr className="workspace-db-table-row" data-stripe={stripe || undefined} data-selected={selected === row.id || undefined}>
+    <tr className="workspace-db-table-row" data-stripe={stripe || undefined} data-selected={selected === row.id || undefined}
+      data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
       {!hasTitle && <td><Action icon="file" label={t('workspacePages.actions.openNamed', { name: rowTitle(row.title) })} onClick={event => openRow(row, event)} /></td>}
       {properties.map(property => <td key={property.id}>
         {property.id === 'title' ? <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} /> :
@@ -174,7 +205,7 @@ function TableRow({ row, count, insert, stripe, properties, hasTitle, selected, 
             <CellValue property={property} cell={row.values[property.id]} titles={titles} compact />
           </DatabaseButton>}
       </td>)}
-      {!readOnly && <td className="workspace-db-empty-cell" />}
+      {!readOnly && <td className="workspace-db-empty-cell"><RowMore row={row} menu={rowMenu} /></td>}
     </tr>
   </>;
 }
@@ -189,7 +220,7 @@ function Summary({ row, data, skip }: { row: ViewRow; data: ViewData; skip?: str
   })}</span>;
 }
 
-function Board({ data, selected, readOnly, titleEdit, finishTitle, openRow, createRow, updateRow }: LayoutProps) {
+function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow, updateRow }: LayoutProps) {
   const property = groupingField(data);
   const canMove = !readOnly && property?.kind === 'select';
   const [dragging, setDragging] = useState<ViewRow>();
@@ -217,7 +248,8 @@ function Board({ data, selected, readOnly, titleEdit, finishTitle, openRow, crea
           <h3><SelectLabel label={section.label ?? t('workspacePages.database.row')} /> <span>{section.rows.length}</span></h3>
           {!readOnly && <Action icon="plus" label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })} onClick={() => createRow(undefined, canMove ? { [property.id]: value } : undefined)} />}
         </header>
-        {section.rows.map(row => <div key={row.id} className="workspace-db-card"
+        {section.rows.map(row => <div key={row.id} className="workspace-db-card" data-menu={rowMenu?.current === row.id || undefined}
+          onContextMenu={contextMenuOf(row, rowMenu)}
           onDrop={event => {
             if (!dragging || !canMove) return;
             event.preventDefault();
@@ -228,8 +260,11 @@ function Board({ data, selected, readOnly, titleEdit, finishTitle, openRow, crea
             onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setDragging(row); }}
             onDragEnd={() => { setDragging(undefined); setOver(undefined); }} />
           <Summary row={row} data={data} skip={property?.id} />
-          {canMove && <Action icon="forward" label={t('workspacePages.database.moveRowToGroup', { row: rowTitle(row.title) })}
-            aria-expanded={moving === row.id} onClick={() => setMoving(moving === row.id ? undefined : row.id)} />}
+          {(canMove || rowMenu) && <span className="workspace-db-card-tools">
+            {canMove && <Action icon="forward" label={t('workspacePages.database.moveRowToGroup', { row: rowTitle(row.title) })}
+              aria-expanded={moving === row.id} onClick={() => setMoving(moving === row.id ? undefined : row.id)} />}
+            <RowMore row={row} menu={rowMenu} />
+          </span>}
           {moving === row.id && <div className="workspace-db-board-destinations">
             {groups.filter(item => item.group?.value !== value).map(item => (
               <DatabaseButton key={JSON.stringify(item.group?.value)} onClick={() => drop(row, item.group?.value ?? null)}>
@@ -245,19 +280,20 @@ function Board({ data, selected, readOnly, titleEdit, finishTitle, openRow, crea
   </div>;
 }
 
-function List({ data, selected, readOnly, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
+function List({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, openRow, createRow }: LayoutProps) {
   return <div className="workspace-db-list">
     {sections(data).map(section => <section key={JSON.stringify(section.group?.value ?? null)}>
       {section.label && <h3>{section.label}</h3>}
-      <ul>{section.rows.map(row => <li key={row.id}>
+      <ul>{section.rows.map(row => <li key={row.id} data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
         <RowTitle row={row} open={openRow} selected={selected} edit={titleEdit} finish={finishTitle} /><Summary row={row} data={data} />
+        <RowMore row={row} menu={rowMenu} />
       </li>)}</ul>
     </section>)}
     {!readOnly && <Action icon="plus" label={t('workspacePages.database.appendRow')} onClick={() => createRow()}>{t('workspacePages.pages.newPage')}</Action>}
   </div>;
 }
 
-function Calendar({ data, selected, openRow }: LayoutProps) {
+function Calendar({ data, selected, rowMenu, openRow }: LayoutProps) {
   return <div className="workspace-db-calendar">
     {sections(data).map(section => {
       const entries = section.rows.map(row => ({ row, day: dayOf(row.date) }));
@@ -266,10 +302,12 @@ function Calendar({ data, selected, openRow }: LayoutProps) {
       }
       return <section key={JSON.stringify(section.group?.value ?? null)}>
         {section.label && <h3>{section.label}</h3>}
-        <ul aria-label={t('workspacePages.database.rowsByDate')}>{entries.map(({ row, day }) => <li key={row.id}>
+        <ul aria-label={t('workspacePages.database.rowsByDate')}>{entries.map(({ row, day }) => <li key={row.id}
+          data-menu={rowMenu?.current === row.id || undefined} onContextMenu={contextMenuOf(row, rowMenu)}>
           {day ? <time dateTime={day} title={day} aria-label={day}>{day.slice(5).replace('-', '/')}</time> : <span>{t('workspacePages.database.noDate')}</span>}
           <RowLink row={row} open={openRow} selected={selected} />
           <Summary row={row} data={data} skip={data.view.settings.propertyId} />
+          <RowMore row={row} menu={rowMenu} />
         </li>)}</ul>
       </section>;
     })}
