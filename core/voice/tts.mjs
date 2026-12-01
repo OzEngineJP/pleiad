@@ -3,12 +3,12 @@
 //
 // レートは先に決める（既定 24000。クライアントが再生のレートに使う）。応答のヘッダが違うレート・PCM でない形式（mp3 など）を示したら、1 バイトも流さずに失敗させる
 // （違うレートで鳴らすと声の高さと速さが変わったまま最後まで流れる）。最初のバイトは 0.25〜0.45 秒（Aura-2・Grok・Qwen の実測）。
-// 既定の Gemini（google/gemini-3.8-flash-tts）は逐次でなく、文の全体を作ってから返すので最初のバイトまで約 2.6 秒（2026-12-02 の実測）。
+// 既定の Qwen3 TTS（qwen/qwen3-tts-1.7b）は Plus 経由で最初のバイトまで約 1.3 秒・7.8 秒の音声が 1.4 秒でそろう（2026-12-02 の本番の 1 回の実測）。
 import { postOpenRouter, VoiceHttpError } from './openrouter.mjs';
 import { createEvenChunker, createLeadingSilenceTrimmer } from './pcm.mjs';
 
 export const TTS_SAMPLE_RATE = 24000;
-const HEADERS_TIMEOUT_MS = 6000;   // 最初の音を待つ上限。逐次で返らないモデル（Gemini）は 2.6 秒かかる
+const HEADERS_TIMEOUT_MS = 6000;   // 最初の音を待つ上限。既定の Qwen3 TTS は Plus 経由で約 1.3 秒
 const IDLE_TIMEOUT_MS = 10000;     // 流れている途中で次のチャンクがこれだけ来なければ止める
 
 /** content-type が PCM でない・レートが違うなら理由の文を返す。問題なければ null（ヘッダが無いときは通す） */

@@ -39,7 +39,7 @@ export default async function (t) {
     // ---- ホストが対応していることと、キー
     t.ok('ready: この PC の画面には voice: 1（通話に対応）を伝える', c.ready.voice === 1);
     const s0 = await c.cmd('invoke', { op: 'voice.status' });
-    t.ok('voice.status: キーは未登録・今日の使用は 0・設定は既定（キーそのものの欄は無い）', s0.hasKey === false && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'Kore' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
+    t.ok('voice.status: キーは未登録・今日の使用は 0・設定は既定（キーそのものの欄は無い）', s0.hasKey === false && s0.today.callSeconds === 0 && s0.settings.ttsVoice === 'ono_anna' && s0.active === 0 && !JSON.stringify(s0).includes('key"'));
 
     const bad = await c.cmd('setVoiceKey', { key: 'bad key' }).catch((e) => e);
     t.ok('setVoiceKey: 形が正しくないキー（空白を含む）は断る', bad instanceof Error && /キー/.test(bad.message), bad.message);
@@ -50,13 +50,13 @@ export default async function (t) {
     t.ok('voice.status: 登録済みになる。キーは返さない', (await c.cmd('invoke', { op: 'voice.status' })).hasKey === true && !JSON.stringify(await c.cmd('invoke', { op: 'voice.status' })).includes(KEY));
 
     // ---- 設定（settings.set の voice）
-    const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'Puck', maxCallMinutes: 20 } } });
-    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'Puck' && set1.value.maxCallMinutes === 20 && set1.value.sttModel === 'microsoft/mai-transcribe-2');
+    const set1 = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: 'vivian', maxCallMinutes: 20 } } });
+    t.ok('settings.set voice: 渡した欄だけ重ねて保存する（人は承認なし）', set1.changed === true && set1.value.ttsVoice === 'vivian' && set1.value.maxCallMinutes === 20 && set1.value.sttModel === 'microsoft/mai-transcribe-2');
     const invalid = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { maxCallMinutes: 0 } } }).catch((e) => e);
     t.ok('settings.set voice: 範囲外・形の違う値・知らない欄は INVALID', invalid.code === 'INVALID' && (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { surprise: 1 } } }).catch((e) => e)).code === 'INVALID');
     t.ok('settings.set voice: key を含めようとしても受けない（キーは human-only の別の口）', (await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { apiKey: KEY } } }).catch((e) => e)).code === 'INVALID');
     const reset = await c.cmd('invoke', { op: 'settings.set', args: { key: 'voice', value: { ttsVoice: null, maxCallMinutes: null } } });
-    t.ok('settings.set voice: null の欄は既定に戻す', reset.value.ttsVoice === 'Kore' && reset.value.maxCallMinutes === 30);
+    t.ok('settings.set voice: null の欄は既定に戻す', reset.value.ttsVoice === 'ono_anna' && reset.value.maxCallMinutes === 30);
 
     // ---- /voice-ws の認可
     const noToken = await voiceSocket({ port: server.port, token: 'wrong' }).catch((e) => e);
@@ -69,7 +69,7 @@ export default async function (t) {
     voice.send({ t: 'hello', target: { kind: 'chat', sessionId: null } });
     await waitFor(() => voice.json.some((m) => m.t === 'ready'));
     const ready = voice.json.find((m) => m.t === 'ready');
-    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'microsoft/mai-transcribe-2' && ready.ttsModel === 'google/gemini-3.8-flash-tts' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
+    t.ok('ready: 既定のモデルと再生レート 24000 を返す（キーは返さない）', ready?.sttModel === 'microsoft/mai-transcribe-2' && ready.ttsModel === 'qwen/qwen3-tts-1.7b' && ready.rate === 24000 && !JSON.stringify(ready).includes(KEY));
     t.ok('voice.status: 通話中は active が 1', (await c.cmd('invoke', { op: 'voice.status' })).active === 1);
 
     voice.frames(false, 3); voice.frames(true, 8); voice.frames(false, 8);
@@ -87,7 +87,7 @@ export default async function (t) {
     t.ok('返事: 本文の文だけを読み、コードは読まずに言い添えの文（skip: code）', segs.map((s) => s.text).join('|') === '署名の鍵は、リポジトリの Secrets にあります。|コードは画面に出しました' && segs.at(-1).skip === 'code', JSON.stringify(segs.map((s) => s.text)));
     const audio = voice.audio.filter((b) => b[0] === BINARY_AUDIO);
     t.ok('音: [1][文の id][PCM] のバイナリ。どの文にも届く。受け側で奇数バイトに割れていない', audio.length >= 2 && audio.every((b) => (b.length - 5) % 2 === 0) && new Set(audio.map((b) => b.readUInt32LE(1))).size === 2);
-    t.ok('偽の OpenRouter への読み上げの要求: PCM・声（Kore）・モデル・文の中身にコードが無い・キーはヘッダ', api.records.tts.length === 2 && api.records.tts.every((r) => r.format === 'pcm' && r.voice === 'Kore' && r.model === 'google/gemini-3.8-flash-tts' && r.auth === `Bearer ${KEY}`)
+    t.ok('偽の OpenRouter への読み上げの要求: PCM・声（ono_anna）・モデル・文の中身にコードが無い・キーはヘッダ', api.records.tts.length === 2 && api.records.tts.every((r) => r.format === 'pcm' && r.voice === 'ono_anna' && r.model === 'qwen/qwen3-tts-1.7b' && r.auth === `Bearer ${KEY}`)
       && !api.records.tts.some((r) => /gh secret/.test(r.input)));
     await waitFor(() => voice.json.some((m) => m.t === 'turn.end'));
     t.ok('ターンの終わり: turn.end（読んだ文があった）', voice.json.find((m) => m.t === 'turn.end')?.spoke === true);

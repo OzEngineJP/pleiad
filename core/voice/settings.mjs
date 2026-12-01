@@ -4,8 +4,8 @@
 export const DEFAULTS = Object.freeze({
   sttModel: 'microsoft/mai-transcribe-2',               // 聞き取り。日本語の文字誤り 0.5%・往復 0.4〜0.5 秒。混む時間帯は 429 が出るので予備を持つ
   sttFallbackModel: 'assemblyai/universal-3-5-pro',     // 429 のときの予備（空にすると予備なし）
-  ttsModel: 'google/gemini-3.8-flash-tts',              // 読み上げ。日本語が読める。PCM 24kHz だが逐次ではなく、最初の音まで約 2.6 秒
-  ttsVoice: 'Kore',
+  ttsModel: 'qwen/qwen3-tts-1.7b',                      // 読み上げ。日本語の声（ono_anna）があり ZDR の提供元（Together）がある。PCM 24kHz、最初の音まで約 1.3 秒
+  ttsVoice: 'ono_anna',
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
   maxCallMinutes: 30,                                   // 1 回の通話の長さの上限（分）。超えたら終える
   dailyLimitMinutes: 120,                               // 1 日（この PC の日付）の通話の長さの上限（分）。超えたら始められない
@@ -29,15 +29,14 @@ export class VoiceSettingsError extends Error {
 
 /**
  * 使えなくなった読み上げのモデル。保存された値（設定を 1 度でも変えると全部の欄が保存される）にあれば既定へ移す。
- * grok-voice-tts-1.0 は ZDR（保存しない提供元だけ）の提供元が無く、ZDR を強制した OpenRouter（Plus を含む）で 404 になる（2026-12-02）
+ * grok-voice-tts-1.0 は ZDR（保存しない提供元だけ）の提供元が無く、ZDR を強制した OpenRouter（Plus を含む）で 404 になる。
+ * gemini-3.8-flash-tts も Plus の本番（ワークスペースの ZDR のガードレール）で 404 になった（どちらも 2026-12-02）
  */
-export const RETIRED_TTS_MODELS = Object.freeze(['x-ai/grok-voice-tts-1.0']);
+export const RETIRED_TTS_MODELS = Object.freeze(['x-ai/grok-voice-tts-1.0', 'google/gemini-3.8-flash-tts']);
 
-/** 声の名前が決まっているモデルの声（OpenRouter の supported_voices）。ほかのモデルの声（grok の eve など）が残っていたら既定の声にする */
+/** 声の名前が決まっているモデルの声（OpenRouter の supported_voices）。ほかのモデルの声（grok の eve・Gemini の Kore など）が残っていたら既定の声にする。日本語の声は ono_anna */
 export const TTS_VOICES = Object.freeze({
-  'google/gemini-3.8-flash-tts': Object.freeze(['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe',
-    'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam',
-    'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat']),
+  'qwen/qwen3-tts-1.7b': Object.freeze(['vivian', 'serena', 'uncle_fu', 'dylan', 'eric', 'ryan', 'aiden', 'ono_anna', 'sohee']),
 });
 
 const MODEL = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9._:-]{1,80}$/;
