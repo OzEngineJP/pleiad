@@ -276,6 +276,8 @@ const SUITES = [
   './unit/worktree-view.mjs',
   // worktree（ADR 0089）: 作成と失敗の巻き戻し・片付けの判定・使用中は消さない・ジャンクションを外してから消す（リンク先が残る）・退避の隠し ref・台帳と git の突き合わせ（一時リポジトリ）
   './unit/worktrees.mjs',
+  // worktree の片付け（後半。上の worktrees の続き・同じ準備 tests/lib/worktrees-env.mjs）: 掴まれて消せない・半分消えた・フォルダーだけ残った・登録だけ外れた形・消す直前に畳む・台帳の形が違えば触らない・退避の隠し ref・片付けの範囲・退避の掃除の起こし方・やり直しの間隔（一時リポジトリ。git を直列に起こす数が多いので前半と分けて別の worker に並べる）
+  './unit/worktrees-remove.mjs',
   // worktree の自動の片付けが起こす git を減らした分: 束ねた判定が昔の判定（1 つずつ）と同じ・変わっていなければ 0 本（index の書き換えでも外れない）・取り込めば消える・カウンターと記録・only は指した場所だけ（一時リポジトリ）
   './unit/worktree-sweep-lean.mjs',
   // worktree（サーバー越し）: ぶつかりの判定・明示的な作成（予約・取り消し・戻す）・委譲の isolate・完了通知と ply_task_status の作業場所の行・取り込み後の片付け・退避と作り直し

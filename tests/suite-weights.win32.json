@@ -767,7 +767,8 @@
     "worktree-mcp": 2442,
     "worktree-sweep-lean": 250000,
     "worktree-view": 159,
-    "worktrees": 25634,
+    "worktrees": 14100,
+    "worktrees-remove": 11534,
     "ws-client-run-turn": 2218,
     "zdtest-isolation": 7
   }

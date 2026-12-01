@@ -766,7 +766,8 @@
     "worktree-leak-guard": 286,
     "worktree-mcp": 539,
     "worktree-view": 20,
-    "worktrees": 1685,
+    "worktrees": 930,
+    "worktrees-remove": 755,
     "ws-client-run-turn": 1276,
     "zdtest-isolation": 3
   }
