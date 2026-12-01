@@ -22,6 +22,9 @@ export default async function (t) {
   const holds = new Map();   // `${command}:${sessionId}` → 手で終わらせる保存
   const notes = [], undos = [];
   const state = { sessions: [], drafts: new Map() };
+  // 実際の通信は一覧本体を書き換えない（一覧を直すのは、選んだ会話の status の知らせか、取り直した一覧）。
+  // 既定は書き換える形のまま、書き換えない形を試す所だけ false にする
+  let applyLocally = true;
   const list = createSessionListSync();
   const context = vm.createContext({
     settleAll,
@@ -29,7 +32,7 @@ export default async function (t) {
       calls.push(`${command}:${args.sessionId}${args.status !== undefined ? `=${args.status}` : ''}`);
       const hold = holds.get(`${command}:${args.sessionId}`);
       const value = hold ? await hold.promise : {};
-      if (command === 'setStatus' || command === 'setGrouped') {
+      if (applyLocally && (command === 'setStatus' || command === 'setGrouped')) {
         const patch = command === 'setStatus' ? { status: args.status } : { ungrouped: args.ungrouped };
         state.sessions = overlaySessions(state.sessions, new Map([[args.sessionId, patch]]));
       }
@@ -162,5 +165,58 @@ export default async function (t) {
   holds.delete('setStatus:a');
   await Promise.all([grp, after]);
   t.ok('グループの一部が保存できた後の成功には、戻し先が確かでないので「元に戻す」を出さない', !undos.some((u) => u.text === 'moved'), JSON.stringify(undos.map((u) => u.text)));
+
+  // ---- 保存が済んだら、重ねて見せていた値を一覧本体へ移す。移さないと、印が外れた瞬間に行が元のグループへ戻って見える ----
+  // （選んでいない会話は status の知らせでも一覧本体が直らず、400 ms 後の取り直しまで戻って見えていた）
+  reset();
+  applyLocally = false;
+  context.rowsS = [state.sessions[0]];
+  await run("sidebarChange({ rows: rowsS, patches: new Map([['a', { status: '完了' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: '完了' }), retry: () => {}, coalesceKey: '' })");
+  t.ok('保存が済んだ値は、重ねる印が外れた後も見える行に残る（元のグループへ戻らない）',
+    !writes.pendingRows.has('a') && run("visibleSessionRows().find(row => row.id === 'a').status") === '完了',
+    run("visibleSessionRows().find(row => row.id === 'a').status"));
+  t.ok('保存が済んだ値は一覧本体へ移る', state.sessions.find(row => row.id === 'a').status === '完了' && state.sessions.find(row => row.id === 'b').status === '進行中');
+  // 失敗した値は一覧本体へ移さない
+  reset();
+  applyLocally = false;
+  const refused = gate();
+  holds.set('setStatus:a', refused);
+  context.rowsF = [state.sessions[0]];
+  const failing = run("sidebarChange({ rows: rowsF, patches: new Map([['a', { status: '完了' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: '完了' }), retry: () => {}, coalesceKey: '' })");
+  refused.reject(Object.assign(new Error('保存できない'), { commandRejected: true }));
+  await failing;
+  t.ok('保存に失敗した値は一覧本体へ移さない', state.sessions.find(row => row.id === 'a').status === '進行中'
+    && run("visibleSessionRows().find(row => row.id === 'a').status") === '進行中');
+  // 受理した後に一覧本体が動いた（別のクライアントの新しい値が届いた）項目は、返事が遅れて届いても古い値で上書きしない
+  reset();
+  applyLocally = false;
+  const slow = gate();
+  holds.set('setStatus:a', slow);
+  context.rowsO = [state.sessions[0]];
+  const older = run("sidebarChange({ rows: rowsO, patches: new Map([['a', { status: '完了' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: '完了' }), retry: () => {}, coalesceKey: '' })");
+  await tick();
+  run("receiveSessionMove('a', { status: '保留' })");
+  slow.resolve({});
+  await older;
+  t.ok('受理した後に一覧本体が動いた値は、古い返事で上書きしない', state.sessions.find(row => row.id === 'a').status === '保留'
+    && run("visibleSessionRows().find(row => row.id === 'a').status") === '保留',
+    run("visibleSessionRows().find(row => row.id === 'a').status"));
+  // 続けて受けた移動は、前の移動で自分が移した値を「動いた」と取らず、最後の値まで運ぶ
+  reset();
+  applyLocally = false;
+  const chainGate = gate();
+  holds.set('setStatus:a', chainGate);
+  context.rowsC = [state.sessions[0]];
+  const chainA = run("sidebarChange({ rows: rowsC, patches: new Map([['a', { status: '完了' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: '完了' }), retry: () => {}, coalesceKey: '' })");
+  await tick();
+  context.rowsD = [run("visibleSessionRows().find(row => row.id === 'a')")];
+  const chainB = run("sidebarChange({ rows: rowsD, patches: new Map([['a', { status: '保留' }]]), run: () => cmd('setStatus', { sessionId: 'a', status: '保留' }), retry: () => {}, coalesceKey: '' })");
+  await tick();
+  chainGate.resolve({});
+  await Promise.all([chainA, chainB]);
+  t.ok('続けた移動の最後の値が、重ねる印が外れた後も一覧本体に残る', state.sessions.find(row => row.id === 'a').status === '保留'
+    && run("visibleSessionRows().find(row => row.id === 'a').status") === '保留' && !writes.pendingRows.has('a'),
+    run("visibleSessionRows().find(row => row.id === 'a').status") + ' / ' + state.sessions.find(row => row.id === 'a').status);
+  applyLocally = true;
   writes.dispose();
 }

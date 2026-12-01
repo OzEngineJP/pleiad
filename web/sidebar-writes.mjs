@@ -115,17 +115,43 @@ export function createSidebarWrites({
     if (pending.visible) paint();
   }
 
+  // 一覧本体へ移した値（行 → 項目 → 値）。続けて受けた移動の保存が済んだとき、前の移動で自分が書いた値を「動いていない」と見分ける
+  const carried = new Map();
+  /**
+   * 保存が済んだ値を一覧本体へ移す。重ねて見せていた値は、保存が済んだ時点で外れる。移さないと、選んでいない会話は
+   * 一覧本体が古いまま（status の知らせは選んだ会話にしか直接届かない）で、行が元のグループへ戻って見え、取り直しの後で直る。
+   * 受理した後に一覧本体が動いた項目（別のクライアントの新しい値）は、古い値で上書きしない
+   */
+  function carryConfirmed(rows, patches, baseBefore) {
+    for (const row of rows) {
+      const base = sessions().find(item => item.id === row.id);
+      const first = baseBefore.get(row.id);
+      const own = carried.get(row.id) ?? {};
+      const fields = {};
+      for (const [key, value] of Object.entries(patches?.get(row.id) ?? {})) {
+        if (base && (base[key] === first?.[key] || (key in own && base[key] === own[key]))) fields[key] = value;
+      }
+      if (Object.keys(fields).length) {
+        receiveSessionMove(row.id, fields);
+        carried.set(row.id, { ...own, ...fields });
+      }
+      if (!moveLanes.isActive(row.id)) carried.delete(row.id);
+    }
+  }
+
   async function sidebarChange({ rows, patches, run, success, retry, coalesceKey }) {
     if (disposed) return;
     rows = [...new Map(currentRows(rows, visibleSessionRows()).map(row => [row.id, row])).values()];
     if (rows.some(row => pendingDeletedRows.has(row.id))) return;
     showUndo(null);
     const before = snapOf(rows);
+    const baseBefore = new Map(rows.map(row => [row.id, { ...sessions().find(base => base.id === row.id) }]));
     const result = await moveLanes.accept({
       rows, patches, before: new Map(before.map(b => [b.sessionId, b])), coalesceKey,
       run: () => disposed ? undefined : run(),
     });
     if (disposed || result.status === 'superseded') return;
+    if (result.status === 'done') carryConfirmed(rows, result.patches, baseBefore);
     const settledRows = !rows.some(row => moveLanes.isActive(row.id));
     // 全対象の意図が後続の移動に覆われていれば、失敗は札にしない（最新の意図がこの後に保存される）。一部の行だけ覆われるなら、覆われない行の失敗は知らせる
     const covered = rows.every(row => moveLanes.isActive(row.id));
