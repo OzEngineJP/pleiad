@@ -496,16 +496,22 @@ export default async function (t) {
         'image', 'file', 'mermaid', 'markdownTable', 'linked'].every(type => capabilities.blocks.includes(type)));
 
     // 数式の列: Plus が作れると答えたときだけ入口を出す。式の確認・保存・計算は Plus がする（手元のストアと同じ計算の部品）
-    t.ok('数式を持つ Plus なら、capabilities の propertyKinds に formula が加わる',
-      (await ok('capabilities', {})).propertyKinds.join() === 'text,number,boolean,select,multi_select,date,formula'
-      && sent('capabilities').at(-1)?.body.propertyKinds === 2);
+    t.ok('ローカルのストアの種類をみな作れる Plus なら、capabilities の propertyKinds に数式・URL・メール・電話・ファイル・関係・集計・作成と最終更新が加わる（人は出さない）',
+      (await ok('capabilities', {})).propertyKinds.join() === 'text,number,boolean,select,multi_select,date,formula,url,email,phone,file,relation,rollup,'
+        + 'created_time,updated_time,created_by,updated_by'
+      && sent('capabilities').at(-1)?.body.propertyKinds === 3);
+    fake.state.allKinds = false;
+    const formulaPlus = await ok('capabilities', {});
+    fake.state.allKinds = true;
+    t.ok('数式までしか持たない Plus なら、formula だけが加わる',
+      formulaPlus.propertyKinds.join() === 'text,number,boolean,select,multi_select,date,formula');
     fake.state.formulas = false;
     const oldPlus = await ok('capabilities', {});
     fake.state.formulas = true;
     t.ok('数式を持たない古い Plus（capabilities が無い）なら、formula は出さない（ほかの印は同じ）',
       oldPlus.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && oldPlus.propertyEdit === false);
-    t.ok('中継は Plus への要求に propertyKinds: 2（計算の列を見せる画面）を付ける',
-      sent('getDatabase').at(-1)?.body.propertyKinds === 2);
+    t.ok('中継は Plus への要求に propertyKinds: 3（ローカルのストアの種類をみな知る画面）を付ける',
+      sent('getDatabase').at(-1)?.body.propertyKinds === 3);
     const parsed = await ok('parseFormula', { databaseId, source: 'prop("担当") * 2' });
     t.ok('式の確認（parseFormula）は Plus が列の名前で解く（列の id の参照になる）',
       parsed?.ast && JSON.stringify(parsed).includes(addedText.id) && sent('parseFormula').at(-1).body.source === 'prop("担当") * 2');
@@ -605,6 +611,88 @@ export default async function (t) {
     const databases = await ok('listDatabases', {});
     t.ok('データベースの一覧は、Plus のページの木の kind が database のもの', databases.length === 1 && databases[0].id === databaseId
       && databases[0].kind === 'database');
+
+    // propertyKinds 3 の列: 関係（ほかのデータベースへ・双方向）・集計・URL・ファイル・作成日時。画面の列の形を Plus の入力の名前にして送る
+    const clientsId = randomUUID();
+    await ok('createDatabase', { id: clientsId, parentId: null, requestId: randomUUID(), title: '顧客', inline: false,
+      views: [{ id: randomUUID(), name: '表', kind: 'table' }] });
+    const client = await ok('createRow', { databaseId: clientsId, title: '山田商事', requestId: randomUUID() });
+    const kindsBefore = await ok('getDatabase', { id: databaseId });
+    const relScreen = randomUUID(), pairScreen = randomUUID(), rollScreen = randomUUID(), urlScreen = randomUUID();
+    const fileScreen = randomUUID(), createdScreen = randomUUID();
+    const kindsMark = marker();
+    const withKinds = await ok('saveDatabase', { id: databaseId, ifRevision: kindsBefore.revision, views: kindsBefore.views,
+      properties: [...kindsBefore.properties,
+        { id: relScreen, name: '顧客', kind: 'relation', databaseId: clientsId, multiple: true, pairedPropertyId: pairScreen, pairedName: '案件' },
+        { id: rollScreen, name: '顧客数', kind: 'rollup', relationId: relScreen, operation: 'count' },
+        { id: urlScreen, name: 'リンク', kind: 'url' }, { id: fileScreen, name: '資料', kind: 'file' },
+        { id: createdScreen, name: '作成日時', kind: 'created_time' }] });
+    const [addRelation, addRollup, addUrl, addFile, addCreated] = writesSince(kindsMark);
+    const relId = withKinds.ids[relScreen], rollId = withKinds.ids[rollScreen], fileId = withKinds.ids[fileScreen];
+    t.ok('関係の列は、先を targetDatabaseId（databaseId は変えるデータベース）・multiple・もう片方（pairedPropertyId・pairedName）で送る',
+      writesSince(kindsMark).length === 5 && addRelation.operation === 'addProperty' && addRelation.body.kind === 'relation'
+      && addRelation.body.targetDatabaseId === clientsId && addRelation.body.databaseId === databaseId && addRelation.body.multiple === true
+      && addRelation.body.pairedPropertyId === pairScreen && addRelation.body.pairedName === '案件');
+    t.ok('同じ保存で足した関係を読む集計は、Plus が付けた関係の列の id（relationId）と operation で送る（count は propertyId なし）',
+      addRollup.body.kind === 'rollup' && addRollup.body.relationId === relId && relId !== relScreen && addRollup.body.operation === 'count'
+      && !('propertyId' in addRollup.body));
+    t.ok('URL・ファイル・作成日時の列は、種類だけの addProperty で足せる',
+      [addUrl, addFile, addCreated].map(item => item.body.kind).join() === 'url,file,created_time'
+      && [addUrl, addFile, addCreated].every(item => Object.keys(item.body).filter(key => !['version', 'scope', 'propertyKinds'].includes(key))
+        .sort().join() === 'databaseId,ifRevision,kind,name'));
+    const clientsDefinition = () => fake.withStore(store => store.getDatabase({ id: clientsId }));
+    t.ok('双方向の関係は、関係の先のデータベースにもう片方（pairedName の名前）ができる',
+      clientsDefinition().properties.some(property => property.kind === 'relation' && property.name === '案件' && property.databaseId === databaseId));
+    const rowVersionKinds = fake.withStore(store => store.getRow({ id: row.id }).version);
+    const fileBytes = Buffer.from('memo').toString('base64');
+    // 添付の上げ方は後の添付の試験で見る。ここでは Plus に置いた添付をファイルの列が指す
+    const memo = fake.withStore(store => store.addAttachment({ requestId: randomUUID(), pageId: row.id, name: 'memo.txt', mediaType: 'text/plain',
+      bytes: fileBytes }));
+    await ok('updateRow', { id: row.id, ifVersion: rowVersionKinds, cells: { [relId]: [client.id], [fileId]: [memo.id] }, requestId: randomUUID() });
+    const kindsTable = (await ok('getDatabase', { id: databaseId })).views.find(view => view.kind === 'table');
+    const kindsView = await ok('getView', { databaseId, viewId: kindsTable.id });
+    const kindsRow = kindsView.rows.find(item => item.id === row.id);
+    t.ok('ほかのデータベースの関係の先の名前（relatedTitles）とファイルの列の添付（files）が、Plus の答えから画面に届く',
+      kindsRow?.values[relId]?.value?.join() === client.id && kindsView.relatedTitles[client.id] === '山田商事'
+      && kindsView.relatedTitles[row.id] === kindsRow.title && kindsView.files[memo.id]?.name === 'memo.txt');
+    t.ok('集計の値は Plus が計算する', kindsRow.values[rollId]?.value === 1);
+    const kindsRowRead = await ok('getRow', { id: row.id });
+    t.ok('行を開いたとき（getRow）も、関係の先の名前とファイルの添付が届く',
+      kindsRowRead.relatedTitles?.[client.id] === '山田商事' && kindsRowRead.files?.[memo.id]?.name === 'memo.txt');
+
+    // 今ある関係・集計の設定の変更は、同じ種類のまま changeProperty。画面が知らない pairedPropertyId を落としても、もう片方は保つ
+    const kindsNow = await ok('getDatabase', { id: databaseId });
+    const keepMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: kindsNow.revision, views: kindsNow.views,
+      properties: kindsNow.properties.map(({ pairedPropertyId, ...property }) => property) });
+    t.ok('pairedPropertyId を持たない（知らない）画面の保存は、何も変えない', !writesSince(keepMark).length);
+    const rollupMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: kindsNow.revision, views: kindsNow.views,
+      properties: kindsNow.properties.map(property => property.id === rollId ? { ...property, operation: 'count_values', propertyId: 'title' } : property) });
+    const [changeRollup] = writesSince(rollupMark);
+    t.ok('集計の計算を変えると、changeProperty（relationId・operation・propertyId つき）1 回で届く',
+      writesSince(rollupMark).length === 1 && changeRollup.operation === 'changeProperty' && changeRollup.body.kind === 'rollup'
+      && changeRollup.body.propertyId === rollId && changeRollup.body.relationId === relId && changeRollup.body.operation === 'count_values'
+      && changeRollup.body.targetPropertyId === 'title'
+      && fake.withStore(store => store.getDatabase({ id: databaseId })).properties.find(property => property.id === rollId)?.propertyId === 'title');
+    const unpairBase = await ok('getDatabase', { id: databaseId });
+    const unpairMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: unpairBase.revision, views: unpairBase.views,
+      properties: unpairBase.properties.map(property => property.id === relId ? { ...property, pairedPropertyId: null } : property) });
+    const [unpair] = writesSince(unpairMark);
+    t.ok('pairedPropertyId: null は、もう片方を外す changeProperty（先と multiple はそのまま）になり、関係の先のもう片方が消える',
+      writesSince(unpairMark).length === 1 && unpair.body.kind === 'relation' && unpair.body.targetDatabaseId === clientsId
+      && unpair.body.multiple === true && !('pairedPropertyId' in unpair.body)
+      && !clientsDefinition().properties.some(property => property.name === '案件'));
+    const badKinds = await ok('getDatabase', { id: databaseId });
+    const badMark = marker();
+    const noTarget = await call('saveDatabase', { id: databaseId, ifRevision: badKinds.revision, views: badKinds.views,
+      properties: [...badKinds.properties, { id: randomUUID(), name: '先なし', kind: 'relation', multiple: true }] });
+    const noField = await call('saveDatabase', { id: databaseId, ifRevision: badKinds.revision, views: badKinds.views,
+      properties: [...badKinds.properties, { id: randomUUID(), name: '列なし', kind: 'rollup', relationId: relId, operation: 'sum' }] });
+    t.ok('先の無い関係・集める列の無い集計は、何も書かずに 400 INVALID',
+      noTarget.status === 400 && noTarget.body.code === 'INVALID' && noField.status === 400 && noField.body.code === 'INVALID'
+      && !writesSince(badMark).length);
     const bytes = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('png body')]).toString('base64');
     const attachmentRequest = randomUUID();
     const uploaded = await ok('addAttachment', { id: attachmentRequest, requestId: attachmentRequest, pageId: id, name: '図.png',

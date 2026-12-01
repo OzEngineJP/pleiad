@@ -132,8 +132,9 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
     const { scope, csrf } = await loadScope();
     signal?.throwIfAborted();
-    // propertyKinds: 2 = this screen shows calculated columns (formula). Without it Plus hides them (and an older Plus ignores it)
-    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope, propertyKinds: 2 } });
+    // propertyKinds: 3 = this screen knows every kind of the local store (formula, relation to any database, rollup, url, email,
+    // phone, file, created/updated time and person). Plus hides the kinds a request does not name
+    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope, propertyKinds: 3 } });
   }
 
   async function syncRequest(operation, body, { signal } = {}) {

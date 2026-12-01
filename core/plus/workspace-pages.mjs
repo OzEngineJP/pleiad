@@ -128,8 +128,9 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     loadScope: async () => ({ scope: await loadScope() }),
     async workspaceRequest(operation, input, { signal } = {}) {
       const scope = await loadScope();
-      // propertyKinds: 2 = this screen shows calculated columns (formula). Without it Plus hides them (and an older Plus ignores it)
-      return post('/v1/workspace-data/' + operation, { ...input, version: 1, scope, propertyKinds: 2 }, signal);
+      // propertyKinds: 3 = this screen knows every kind of the local store (formula, relation to any database, rollup, url, email,
+      // phone, file, created/updated time and person). Plus hides the kinds a request does not name (and an older Plus ignores it)
+      return post('/v1/workspace-data/' + operation, { ...input, version: 1, scope, propertyKinds: 3 }, signal);
     },
     async syncRequest(operation, body, { signal } = {}) {
       await signedInUid();

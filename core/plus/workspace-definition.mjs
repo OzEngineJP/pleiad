@@ -7,11 +7,14 @@
 /** Plus で新しく足せる列の種類（画面の選べる種類 = 中継の capabilities.propertyKinds と同じ） */
 export const creatableKinds = Object.freeze(['text', 'number', 'boolean', 'select', 'multi_select', 'date']);
 /**
- * Plus が計算する列の種類。Plus の capabilities（workspace-data/capabilities）が持つと答えたときだけ画面に出す
- * （それより古い Plus は capabilities を持たず、この種類を作れない）。値は Plus がサーバーで計算する（手元のストアと同じ計算の部品）
+ * Plus の capabilities（workspace-data/capabilities）が作れると答えたときだけ画面に出す種類。それより古い Plus は capabilities を
+ * 持たない（どれも作れない）か、formula だけを答える。計算の列（数式・集計・作成と最終更新）の値は Plus がサーバーで計算する
+ * （手元のストアと同じ計算の部品）。関係は、書き手が読めるデータベースならどこへでも（片方向・双方向）。ファイルは行のページの添付。
+ * 人（person）は、Plus に人を選ぶ口がまだ無いので出さない
  */
-export const calculatedKinds = Object.freeze(['formula']);
-const addableKinds = new Set([...creatableKinds, ...calculatedKinds]);
+export const offeredKinds = Object.freeze(['formula', 'url', 'email', 'phone', 'file', 'relation', 'rollup',
+  'created_time', 'updated_time', 'created_by', 'updated_by']);
+const addableKinds = new Set([...creatableKinds, ...offeredKinds]);
 const choiceKinds = new Set(['select', 'multi_select']);
 const viewKinds = new Set(['table', 'board', 'list', 'calendar']);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -25,6 +28,40 @@ const settingsOf = ({ filters = [], sorts = [], propertyId, columns, conversatio
     ...(conversation !== undefined && { conversation }) });
 const dropped = ['columnWidths', 'titleName', 'groupBy'];
 
+const isId = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
+
+/**
+ * 列の種類ごとの設定を、Plus の addProperty・changeProperty の入力の名前にする（形だけ確かめる。中身の確かめは Plus がする）。
+ * - formula: parseFormula（Plus）が返した式（formula）をそのまま。型・循環は Plus が確かめる
+ * - relation: 画面の databaseId（関係の先）は Plus では targetDatabaseId（共有の口の databaseId は変えるデータベースの名前）。
+ *   multiple、双方向なら pairedPropertyId（もう片方の列の id）と pairedName（その名前。省くと関係の元のデータベースの名前）
+ * - rollup: relationId（どの関係の列か）、operation、画面の propertyId（count のほかで、関係の先のどの列を集めるか）は
+ *   Plus では targetPropertyId（共有の口の changeProperty の propertyId は、変える列の名前）
+ */
+function fieldsOf(property, fail) {
+  const { kind } = property;
+  if (kind === 'formula') {
+    if (!isObject(property.formula)) fail('INVALID', 'Invalid formula');
+    return { formula: property.formula };
+  }
+  if (kind === 'relation') {
+    const { databaseId, multiple, pairedPropertyId, pairedName } = property;
+    if (!isId(databaseId) || typeof multiple !== 'boolean') fail('INVALID', 'Invalid relation');
+    if (pairedPropertyId != null && !isId(pairedPropertyId)) fail('INVALID', 'Invalid relation');
+    if (pairedName !== undefined && (pairedPropertyId == null || typeof pairedName !== 'string')) fail('INVALID', 'Invalid relation');
+    return { targetDatabaseId: databaseId, multiple, ...(pairedPropertyId != null && { pairedPropertyId }),
+      ...(pairedName !== undefined && { pairedName }) };
+  }
+  if (kind === 'rollup') {
+    const { relationId, operation, propertyId } = property;
+    if (!isId(relationId) || typeof operation !== 'string' || !operation) fail('INVALID', 'Invalid rollup');
+    if (operation !== 'count' && !isId(propertyId)) fail('INVALID', 'Invalid rollup');
+    // 集める列は targetPropertyId（共有の口の changeProperty の propertyId は、変える列の名前）
+    return { relationId, operation, ...(operation !== 'count' && { targetPropertyId: propertyId }) };
+  }
+  return {};
+}
+
 /** 新しい列の入力を確かめる（Plus の propertyInput・label と同じ決まり。書く前に断るため） */
 function checkNewProperty(property, fail) {
   const { name, kind } = property;
@@ -35,9 +72,27 @@ function checkNewProperty(property, fail) {
   if (labels.length > 100 || labels.some(label => !label || label.length > 256) || new Set(labels).size !== labels.length) {
     fail('INVALID', 'Invalid select options');
   }
-  // 数式は parseFormula（Plus）が返した式をそのまま渡す。型・循環の確かめは Plus がする
-  if (kind === 'formula' && !isObject(property.formula)) fail('INVALID', 'Invalid formula');
-  return { name: name.trim(), kind, labels, ...(kind === 'formula' && { formula: property.formula }) };
+  return { name: name.trim(), kind, labels, fields: fieldsOf(property, fail) };
+}
+
+/**
+ * 同じ種類のままの設定の変更（数式の式、関係の先・複数・もう片方、集計の元・計算・列）。変わっていなければ null。
+ * 画面が pairedPropertyId を持たない（知らない）ときは今のもう片方を保つ。もう片方を外すのは pairedPropertyId: null
+ */
+function sameKindChange(property, old, fail) {
+  if (old.kind === 'formula') return same(property.formula, old.formula) ? null : fieldsOf(property, fail);
+  if (old.kind === 'relation') {
+    const wanted = { ...property, pairedPropertyId: property.pairedPropertyId === undefined ? old.pairedPropertyId : property.pairedPropertyId };
+    if (wanted.databaseId === old.databaseId && wanted.multiple === old.multiple && (wanted.pairedPropertyId ?? null) === (old.pairedPropertyId ?? null)
+      && wanted.pairedName === undefined) return null;
+    return fieldsOf(wanted, fail);
+  }
+  if (old.kind === 'rollup') {
+    if (property.relationId === old.relationId && property.operation === old.operation
+      && (property.operation === 'count' || property.propertyId === old.propertyId)) return null;
+    return fieldsOf(property, fail);
+  }
+  return null;
 }
 
 /**
@@ -45,10 +100,11 @@ function checkNewProperty(property, fail) {
  * @param {{ properties: object[], views: object[] }} current
  * @param {{ properties: object[], views: object[] }} next
  * @param {(code: string, message: string) => never} fail 誤りを投げる（中継の WorkspaceRelayError）
- * @returns {{ adds: {id: string, name: string, kind: string, labels: string[], formula?: object}[],
- *   kinds: {id: string, kind: string, labels: string[], formula?: object}[],
+ * @returns {{ adds: {id: string, name: string, kind: string, labels: string[], fields: object}[],
+ *   kinds: {id: string, kind: string, labels: string[], fields: object}[],
  *   views: {id?: string, screenId: string, name: string, kind: string, settings: object}[] }}
- *   adds・kinds の id は画面が決めた id（kinds は Plus の id）。views の settings は新しい列の id がまだ画面の id のまま
+ *   adds・kinds の id は画面が決めた id（kinds は Plus の id）。fields は種類ごとの設定（Plus の入力の名前。fieldsOf）。
+ *   views の settings は新しい列の id がまだ画面の id のまま
  */
 export function planDefinition(current, next, fail) {
   const ids = new Set();
@@ -79,18 +135,13 @@ export function planDefinition(current, next, fail) {
       if (!same(property.options ?? [], old.options ?? [])) {
         fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
       }
-      if (old.kind === 'relation' && (property.databaseId !== old.databaseId || property.multiple !== old.multiple)) {
-        fail('UNSUPPORTED', 'Changing a relation is not available with Pleiad Plus pages yet');
-      }
-      // 式だけを直した数式は、同じ種類のまま changeProperty で式を置き換える
-      if (old.kind === 'formula' && !same(property.formula, old.formula)) {
-        const { kind, labels, formula } = checkNewProperty(property, fail);
-        plan.kinds.push({ id: property.id, kind, labels, formula });
-      }
+      // 式だけを直した数式・先を変えた関係・元を変えた集計は、同じ種類のまま changeProperty で設定を置き換える
+      const fields = sameKindChange(property, old, fail);
+      if (fields) plan.kinds.push({ id: property.id, kind: old.kind, labels: [], fields });
       continue;
     }
-    const { kind, labels, formula } = checkNewProperty(property, fail);
-    plan.kinds.push({ id: property.id, kind, labels, ...(formula && { formula }) });
+    const { kind, labels, fields } = checkNewProperty(property, fail);
+    plan.kinds.push({ id: property.id, kind, labels, fields });
   }
 
   const known = new Set(['title', ...ids]);

@@ -9,6 +9,7 @@ import { WorkspaceError } from '../../core/workspace-data/validation.mjs';
 import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { WorkspaceRelayError, attachmentName, capabilitiesFor, derivedRequestId, failureOf, pagesCapabilities, scheduledForDeletion,
   unsupportedOperations, workspaceItem, writeOperations } from '../../core/plus/workspace-operations.mjs';
+import { offeredKinds } from '../../core/plus/workspace-definition.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 
@@ -126,11 +127,11 @@ async function browserTests(t) {
     const guest = fake.addWorkspace({ name: 'Shared by Cho', role: 'guest' });
     const acme = fake.addWorkspace({ name: 'Acme', role: 'member' });
     const caps = await personal.run('capabilities');
-    t.ok('capabilities はデスクトップの中継と同じ答え（Plus のページ形式で書けるブロックだけ・transfer false・structure の印なし。数式を持つ Plus なら formula を足す）',
-      JSON.stringify(caps) === JSON.stringify({ ...pagesCapabilities, propertyKinds: [...pagesCapabilities.propertyKinds, 'formula'] })
+    t.ok('capabilities はデスクトップの中継と同じ答え（Plus のページ形式で書けるブロックだけ・transfer false・structure の印なし。Plus が作れる新しい種類を足す）',
+      JSON.stringify(caps) === JSON.stringify({ ...pagesCapabilities, propertyKinds: [...pagesCapabilities.propertyKinds, ...offeredKinds] })
       && !('structure' in caps));
     const capsRequest = fake.state.operations.filter(item => item.operation === 'capabilities' && item.session).at(-1);
-    t.ok('ブラウザー版の要求は propertyKinds: 2（計算の列を見せる画面）を付ける', capsRequest?.body.propertyKinds === 2);
+    t.ok('ブラウザー版の要求は propertyKinds: 3（ローカルのストアの種類をみな知る画面）を付ける', capsRequest?.body.propertyKinds === 3);
     const guestApp = open('?workspace=' + guest.tenantId);
     const guestCaps = await guestApp.run('capabilities');
     t.ok('ゲストとして入っている所の capabilities は structure: false（残りの印はほかと同じ）',

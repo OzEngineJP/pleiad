@@ -12,6 +12,7 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { collabDocumentName, encodeAwarenessFrame, encodeFrame, frameReader, readAwareness } from '../../core/plus/collab-feed.mjs';
+import { propertyKinds } from '../../core/workspace-data/database.mjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
@@ -33,6 +34,8 @@ const rawView = (data, offset) => ({
       ...(Object.keys(errors).length && { errors }) };
   }),
   offset,
+  // propertyKinds 3 の Plus は、読める関係の先の行の名前（relatedTitles）とファイルの列の添付（files）も返す
+  relatedTitles: data.relatedTitles ?? {}, files: data.files ?? {},
 });
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
@@ -181,6 +184,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       usageFail: null, trashed: new Map(), restoreFail: null, trashPurged: null },
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     formulas: true,       // false なら、数式の列（capabilities・parseFormula・kind formula）を持たない古い Plus を真似る
+    allKinds: true,       // false なら、数式までしか持たない（propertyKinds 2 の）Plus を真似る（関係・集計・URL・ファイルなどを作れない）
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
@@ -220,12 +224,30 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   };
   const choices = labels => labels.map(label => ({ id: crypto.randomUUID(), label }));
   const creatable = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
-  const kinds = () => state.formulas ? [...creatable, 'formula'] : creatable;
-  const formulaOf = body => {
-    if (body.kind !== 'formula') return {};
-    if (body.formula === null || typeof body.formula !== 'object') throw new WorkspaceError('INVALID', 'formula');
-    return { formula: body.formula };
+  // propertyKinds 3 の Plus はローカルのストアの種類をみな作れる（本物は sharedPropertyKinds(3) = 同じ部品の propertyKinds）
+  const kinds = () => !state.formulas ? creatable : state.allKinds ? [...propertyKinds] : [...creatable, 'formula'];
+  // 種類ごとの設定を、本物の Plus の addProperty・changeProperty の入力（targetDatabaseId など）から、ストアの列の形にする
+  const configOf = body => {
+    if (body.kind === 'formula') {
+      if (body.formula === null || typeof body.formula !== 'object') throw new WorkspaceError('INVALID', 'formula');
+      return { formula: body.formula };
+    }
+    if (body.kind === 'relation') {
+      if (typeof body.targetDatabaseId !== 'string' || typeof body.multiple !== 'boolean') throw new WorkspaceError('INVALID', 'relation');
+      if (body.pairedName !== undefined && body.pairedPropertyId == null) throw new WorkspaceError('INVALID', 'pairedName');
+      return { databaseId: body.targetDatabaseId, multiple: body.multiple, ...(body.pairedPropertyId != null && { pairedPropertyId: body.pairedPropertyId }) };
+    }
+    if (body.kind === 'rollup') {
+      // 集める列は targetPropertyId（addProperty では propertyId でもよい。changeProperty の propertyId は変える列）
+      const source = body.targetPropertyId ?? body.propertyId;
+      if (body.operation !== 'count' && typeof source !== 'string') throw new WorkspaceError('INVALID', 'targetPropertyId');
+      return { relationId: body.relationId, operation: body.operation, ...(body.operation !== 'count' && { propertyId: source }) };
+    }
+    return {};
   };
+  const formulaOf = body => body.kind === 'formula' ? configOf(body) : {};
+  // ストアの saveDatabase は、双方向の関係のもう片方の名前を入力の列の pairedName から読む（保存はしない）
+  const pairedOf = body => body.pairedName === undefined ? {} : { pairedName: body.pairedName };
   // getDatabase が足す計算の結果（resultType・dependencies）は保存の入力には入れない
   const stored = properties => properties.map(({ resultType, dependencies, ...property }) => property);
   // 本物の Plus は、選択肢 1 つごとに revision を 1 進める（行ごとの引き金）。足す・変えるの後に、選択肢の数だけ余分に進める
@@ -264,30 +286,39 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const row = store.createRow({ databaseId: body.databaseId, title: body.title, cells: body.cells, requestId: body.requestId });
       return { id: row.id, version: row.version };
     },
-    getRow: (store, body) => store.getRow({ id: body.id }),
+    // propertyKinds 3 の Plus は、行と一緒に関係の先の名前（relatedTitles）とファイルの列の添付（files）も返す
+    getRow: (store, body) => {
+      const { relatedTitles, files } = store.getRow({ id: body.id, includeValues: true });
+      return { ...store.getRow({ id: body.id }), relatedTitles, files };
+    },
     addProperty: (store, body) => {
       const current = atRevision(store, body);
       if (!kinds().includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
       const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
       if (!['select', 'multi_select'].includes(body.kind) && body.options?.length) throw new WorkspaceError('INVALID', 'options');
       const property = { id: crypto.randomUUID(), name: body.name, kind: body.kind, ...(options.length || body.kind.endsWith('select') ? { options } : {}),
-        ...formulaOf(body) };
-      store.saveDatabase({ id: body.databaseId, properties: [...stored(current.properties), property], views: current.views, ifRevision: current.revision });
+        ...configOf(body) };
+      store.saveDatabase({ id: body.databaseId, properties: [...stored(current.properties), { ...property, ...pairedOf(body) }], views: current.views,
+        ifRevision: current.revision });
       bump(store, body.databaseId, options.length);
-      return { id: property.id, name: property.name, kind: property.kind, options, ...formulaOf(body) };
+      return { ...property, options, ...formulaOf(body) };
     },
     changeProperty: (store, body) => {
       const current = atRevision(store, body);
       const old = current.properties.find(property => property.id === body.propertyId);
       if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
-      // 同じ種類の変更は、数式の式の置き換えだけ
-      if ((old.kind === body.kind && body.kind !== 'formula') || !kinds().includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
+      // 同じ種類の変更は、数式の式・関係の先ともう片方・集計の元の置き換えだけ（本物の Plus と同じ）
+      if ((old.kind === body.kind && !['formula', 'relation', 'rollup'].includes(body.kind)) || !kinds().includes(body.kind)) {
+        throw new WorkspaceError('INVALID', 'kind');
+      }
       const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
-      const next = { id: old.id, name: old.name, kind: body.kind, ...(body.kind.endsWith('select') ? { options } : {}), ...formulaOf(body) };
-      store.saveDatabase({ id: body.databaseId, properties: stored(current.properties).map(property => property.id === old.id ? next : property),
+      const next = { id: old.id, name: old.name, kind: body.kind, ...(body.kind.endsWith('select') ? { options } : {}),
+        ...configOf({ ...body, propertyId: undefined }) };
+      store.saveDatabase({ id: body.databaseId,
+        properties: stored(current.properties).map(property => property.id === old.id ? { ...next, ...pairedOf(body) } : property),
         views: current.views, ifRevision: current.revision });
       bump(store, body.databaseId, options.length);
-      return { id: next.id, name: next.name, kind: next.kind, options, ...formulaOf(body) };
+      return { ...next, options, ...formulaOf(body) };
     },
     saveView: (store, body) => {
       const current = atRevision(store, body);
@@ -339,10 +370,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       store.getPage({ id: body.pageId });
       return state.comments.filter(comment => comment.pageId === body.pageId).map(comment => ({ ...comment }));
     },
-    // 数式の列を持つ Plus（state.formulas）は、作れる種類に formula を足して答える。古い Plus はこの操作を持たない
+    // 数式の列を持つ Plus（state.formulas）は、作れる種類を答える（allKinds ならストアの種類をみな）。古い Plus はこの操作を持たない
     capabilities: () => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
-      return { propertyKinds: [...creatable, 'formula'] };
+      return { propertyKinds: kinds() };
     },
     parseFormula: (store, body) => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');

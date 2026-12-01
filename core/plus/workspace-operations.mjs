@@ -10,7 +10,7 @@
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
-import { calculatedKinds, creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
+import { creatableKinds, offeredKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
   ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
@@ -135,15 +135,15 @@ export const capabilitiesFor = tenant => tenant?.role === 'guest' || scheduledFo
   ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
 
 /**
- * capabilitiesFor に、Plus が作れると答えた計算の列（数式など）を足す。ask は Plus の workspace-data/capabilities。
- * 答えない（それより古い）Plus・つながらないときは capabilitiesFor のまま（計算の列を出さない）
+ * capabilitiesFor に、Plus が作れると答えた種類（数式・関係・集計・URL・ファイル・作成と最終更新など。offeredKinds）を足す。
+ * ask は Plus の workspace-data/capabilities。答えない（それより古い）Plus・つながらないときは capabilitiesFor のまま
  */
 export async function capabilitiesWithPlus(tenant, ask) {
   const base = capabilitiesFor(tenant);
   let offered;
   try { offered = (await ask())?.propertyKinds; } catch { return base; }
   if (!Array.isArray(offered)) return base;
-  return { ...base, propertyKinds: [...base.propertyKinds, ...calculatedKinds.filter(kind => offered.includes(kind))] };
+  return { ...base, propertyKinds: [...base.propertyKinds, ...offeredKinds.filter(kind => offered.includes(kind))] };
 }
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
@@ -461,15 +461,18 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
       revision = latest.revision;
       return result;
     };
+    // 同じ保存で足した関係の列（と、自分のデータベースへの関係で集める列）を読む集計は、Plus が付けた列の id で送る
+    const withIds = fields => fields.relationId === undefined ? fields : { ...fields, relationId: ids[fields.relationId] ?? fields.relationId,
+      ...(fields.targetPropertyId !== undefined && { targetPropertyId: ids[fields.targetPropertyId] ?? fields.targetPropertyId }) };
     try {
       for (const add of plan.adds) {
         const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }),
-          ...(add.formula && { formula: add.formula }) });
+          ...withIds(add.fields) });
         ids[add.id] = created.id;
       }
       for (const change of plan.kinds) {
-        await write('changeProperty', { propertyId: change.id, kind: change.kind, ...(change.labels.length && { options: change.labels }),
-          ...(change.formula && { formula: change.formula }) });
+        await write('changeProperty', { kind: change.kind, ...(change.labels.length && { options: change.labels }),
+          ...withIds(change.fields), propertyId: change.id });
       }
       for (const view of plan.views) {
         const saved = await write('saveView', { ...(view.id && { viewId: view.id }), name: view.name, kind: view.kind,

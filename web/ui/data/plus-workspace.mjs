@@ -22,11 +22,15 @@ function rowValues({ cells, errors = {}, ...row }) {
   return { ...row, values };
 }
 
-function projectDatabaseView(database, view, rows) {
+/**
+ * relatedTitles: the titles Plus returns for the related rows the reader can read (rows of other databases too), with the rows'
+ * own titles (a relation to the same database). files: the file cells' attachments, {id: {id, name, mediaType, size}}
+ */
+function projectDatabaseView(database, view, rows, { relatedTitles: titles = {}, files = {} } = {}) {
   const columns = view.settings.columns ?? ['title', ...database.properties.map(({ id }) => id)];
   const groupBy = view.settings.groupBy ?? (view.kind === 'board' ? view.settings.propertyId : undefined);
   const groups = new Map();
-  const relatedTitles = Object.fromEntries(rows.map(row => [row.id, row.title]));
+  const relatedTitles = { ...titles, ...Object.fromEntries(rows.map(row => [row.id, row.title])) };
   const projected = rows.map(raw => {
     const row = rowValues(raw);
     if (groupBy) {
@@ -38,7 +42,7 @@ function projectDatabaseView(database, view, rows) {
     if (view.kind === 'calendar') row.date = row.values[view.settings.propertyId]?.value ?? null;
     return row;
   });
-  return { database, view, columns, rows: projected, groups: [...groups.values()], relatedTitles, nextOffset: null };
+  return { database, view, columns, rows: projected, groups: [...groups.values()], relatedTitles, files, nextOffset: null };
 }
 
 /**
@@ -167,7 +171,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     }
     if (operation === 'capabilities') {
       // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure.
-      // Calculated columns (formula) are offered only when this Plus says it creates them.
+      // The newer kinds (formula, relation, rollup, url, file, created/updated…) are offered only when this Plus says it creates them.
       try { return await capabilitiesWithPlus((await loadAccount()).tenant, () => send('capabilities', {})); } catch { return pagesCapabilities; }
     }
     if (storageOperations.includes(operation)) {
@@ -194,17 +198,23 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       const first = await send(operation, input);
       const { view, rows, nextOffset } = first;
       const database = await send('getDatabase', { id: input.databaseId ?? rows[0]?.databaseId ?? first.databaseId });
+      const extras = { relatedTitles: { ...first.relatedTitles }, files: { ...first.files } };
       let offset = nextOffset;
       while (offset !== null && offset !== undefined) {
         const next = await send(operation, { ...input, offset });
         rows.push(...next.rows);
+        Object.assign(extras.relatedTitles, next.relatedTitles);
+        Object.assign(extras.files, next.files);
         offset = next.nextOffset;
       }
-      return projectDatabaseView(database, view, rows);
+      return projectDatabaseView(database, view, rows, extras);
     }
     const result = await send(operation, input);
     if (operation === 'getPage') return pageDocument(result, options);
-    if (operation === 'getRow') return { ...rowValues(result), relatedTitles: {} };
+    if (operation === 'getRow') {
+      const { relatedTitles = {}, files = {}, ...row } = result;
+      return { ...rowValues(row), relatedTitles, files };
+    }
     if (operation === 'getAttachment') return { ...result, bytes: result.content };
     return result;
   }
