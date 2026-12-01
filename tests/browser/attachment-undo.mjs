@@ -252,6 +252,13 @@ try {
       await page.locator('#appAreaBodies .sb-banner[data-level="100"]').waitFor();
       await noOverflow('戻せなかった');
       await toastInside('戻せなかった');
+      if (width === 360) {
+        // 狭い画面: 文は上の段で左いっぱい、「ストレージを管理」は下の段（文の横に並べると、文が 6 行に折れる）
+        const [box, textBox, actBox] = await Promise.all([toast.boundingBox(), toastText.boundingBox(), undo.boundingBox()]);
+        assert.ok(textBox.width >= box.width * 0.7, `文が狭い（${Math.round(textBox.width)}px / ${Math.round(box.width)}px）`);
+        assert.ok(actBox.y >= textBox.y + textBox.height - 1, '操作が文の下に出ていない');
+        assert.ok(box.height <= 200, `知らせが高い（${Math.round(box.height)}px）`);
+      }
       await shot('attachment-restore-full');
       // 6 秒たつと消える。ごみ箱に残ったファイルは、7 日の間は設定のストレージから戻せる
       await toast.waitFor({ state: 'hidden', timeout: 9000 });

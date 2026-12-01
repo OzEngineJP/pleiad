@@ -1079,6 +1079,14 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 /* フォーカスの輪は ✕ の内側に引く（外に引くと、ピルの右端からはみ出す） */
 .file-toast-close{flex:none}
 .file-toast-close:focus-visible{outline-offset:-2px}
+/* 狭い画面で操作つきの知らせが、文と並ぶ「元に戻す」・✕ に幅を取られて 5〜6 行に折れるのを避ける。
+   文は上の段の左いっぱい（✕ は右上）、操作は下の段の右。 */
+@media (max-width:600px){
+  .file-toast.has-action{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"text close" "act act";align-items:center;column-gap:4px;row-gap:0}
+  .file-toast.has-action .file-toast-text{grid-area:text}
+  .file-toast.has-action .file-toast-close{grid-area:close}
+  .file-toast.has-action .file-toast-action{grid-area:act;justify-self:end;min-height:var(--hit)}
+}
 .table-wrap{--table-pad-x:14px;min-width:0;max-width:100%;overflow-x:auto;margin:0 0 .9em;background:var(--surface-1);border-radius:var(--r-m)}
 .table-wrap table{border-collapse:collapse;width:100%;font-size:.94em}
 .table-wrap :is(th,td){padding:7px var(--table-pad-x);text-align:left;vertical-align:top}
