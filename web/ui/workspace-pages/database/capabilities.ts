@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { PropertyKind } from './model';
+import { useDatabaseQuery, type DatabaseClient } from './queries';
 
 /**
  * The entries a workspace host cannot honour, so the screen does not show them
@@ -11,6 +12,8 @@ import type { PropertyKind } from './model';
  * - columnWidths: resizing a column
  * - groupBy: the "group by" setting of a view
  * - filterContains: the kinds of column that can use the "contains" filter
+ * - transfer: the import / export entries of the database menu
+ * - blocks: the entries of the block menu (the "/" menu) a page body can save
  */
 export type PagesCapabilities = {
   propertyKinds?: PropertyKind[];
@@ -18,14 +21,29 @@ export type PagesCapabilities = {
   columnWidths?: boolean;
   groupBy?: boolean;
   filterContains?: string[];
+  transfer?: boolean;
+  blocks?: string[];
 };
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
 export const restricted: PagesCapabilities = {
-  propertyKinds: ['text'], propertyEdit: false, columnWidths: false, groupBy: false, filterContains: [],
+  propertyKinds: ['text'], propertyEdit: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
+  blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 };
 
 export const CapabilitiesContext = createContext<PagesCapabilities>({});
 export const useCapabilities = () => useContext(CapabilitiesContext);
 export const kindAllowed = (capabilities: PagesCapabilities, kind: PropertyKind) =>
   !capabilities.propertyKinds || capabilities.propertyKinds.includes(kind);
+export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
+  !capabilities.blocks || capabilities.blocks.includes(block);
+
+/**
+ * Asks the host which entries it can save. A host without the operation (NOT_FOUND) has them all;
+ * until the host answers, or when it cannot be asked, only what every host saves is shown.
+ */
+export function usePagesCapabilities(client: DatabaseClient): PagesCapabilities {
+  const query = useDatabaseQuery<PagesCapabilities>(client, 'capabilities', client.readOnly ? null : {});
+  if (client.readOnly) return {};
+  return query.data ?? ((query.error as { code?: unknown } | undefined)?.code === 'NOT_FOUND' ? {} : restricted);
+}

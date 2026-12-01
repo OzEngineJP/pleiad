@@ -73,6 +73,9 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
  * - transfer: データベースの「インポート」「エクスポート」の入口（中継が取り込み・書き出しの操作を持たない）
+ * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format）が本文に持てるものだけ。
+ *   画像・ファイル・Mermaid・表（Markdown）・リンクしたビューは、本文に書くと 400（unsupported_block）になる。
+ *   子ページとデータベース（ページとして作る）は本文のブロックを書かないので残す
  */
 export const pagesCapabilities = Object.freeze({
   propertyKinds: [...creatableKinds],
@@ -81,6 +84,7 @@ export const pagesCapabilities = Object.freeze({
   groupBy: false,
   filterContains: ['text', 'multi_select'],
   transfer: false,
+  blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 });
 
 /**
@@ -249,7 +253,13 @@ export function createPlusWorkspacePages({ session }) {
 
   // 選んだ文字へのコメント。画面は {start:{blockId, leaf, offset}, end} で送る。Plus は文書の相対位置（Yjs）で受けるので、
   // 同期した本文でその位置を作ってから渡す（ローカルのストアの addComment と同じ作り方）。再送は同じ requestId のまま。
+  // 返信（threadId）の位置は元のコメントが決める。Plus は返信に range・blockId が付くと 400 にするので、画面が付けてきても外す
+  // （画面の返信は、開いたスレッドの範囲と blockId をそのまま持ってくる）
   async function addComment(input) {
+    if (input.threadId) {
+      const { range, blockId, ...reply } = input;
+      return send('addComment', reply);
+    }
     if (!input.range) return send('addComment', input);
     const meta = await send('getPage', { id: input.pageId });
     const { doc, close } = await openDocument(input.pageId, meta);

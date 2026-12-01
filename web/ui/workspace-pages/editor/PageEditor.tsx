@@ -9,6 +9,7 @@ import type { PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
+import { usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
 import { EditableText, offsets, restore, type TextField, type Highlight } from './EditableText';
 import { Attachment, uploadAttachment } from './Attachments';
@@ -95,6 +96,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
 }) {
   const { id } = doc;
   const readOnly = store.client.readOnly;
+  const capabilities = usePagesCapabilities(store.client);
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
@@ -524,8 +526,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           if (!file || !place) return;
           const attachmentId = newId();
           setSendingAttachment(true);
-          void uploadAttachment(store.client, id, file, attachmentId).then(() => {
-            addBlock({ type: place.choice, attrs: { attachmentId, name: file.name, alt: file.name } }, place.before, place.replace);
+          // A host that decides the attachment's id (Plus) answers with it; the block must point at that one
+          void uploadAttachment(store.client, id, file, attachmentId).then(saved => {
+            addBlock({ type: place.choice, attrs: { attachmentId: saved?.id ?? attachmentId, name: file.name, alt: file.name } }, place.before, place.replace);
           }).catch(() => {
             store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.fileSaveFailed') } }));
           }).finally(() => setSendingAttachment(false));
@@ -539,7 +542,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     }}
       open={openThread} add={readOnly ? undefined : anchor => setComment({ anchor })} />}
     {menu && <BlockMenu key={menu.field ? menu.trigger + (menu.query ?? '') : 'insert'} id={menuId}
-      anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu}
+      anchor={menu.anchor} query={menu.query ?? ''} choose={choose} close={closeMenu} allowed={capabilities.blocks}
       manual={!menu.field} mention={mention} mentionNames={menu.trigger === '@' ? options.mentionNames : undefined} />}
     {selected && !menu && !comment && <Popover anchor={selected.anchor} role="toolbar" label={t('workspacePages.editor.formatting')} above
       className="wp-format" close={() => setSelected(undefined)}>

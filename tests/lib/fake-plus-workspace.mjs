@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as Y from 'yjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { fromBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
@@ -25,6 +26,20 @@ const rawView = (data, offset) => ({
 });
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
+// 本物の Plus の collab のページ形式（services/collab/page-format.mjs）が本文に持てるブロック。
+// これ以外（image・file・mermaid・markdownTable・databaseView・childPage）を書くと 400（unsupported_block）になる
+const plusPageBlocks = new Set(['paragraph', 'heading', 'codeBlock', 'checklistItem', 'toggleTitle', 'blockquote', 'bulletList', 'orderedList',
+  'listItem', 'pageToggle', 'pageCallout', 'horizontalRule', 'hardBreak']);
+function requirePlusPageFormat(store, scope, update) {
+  const doc = createPageDocument(fromBase64(store.exchange({ id: scope.pageId, generation: scope.generation }).update));
+  Y.applyUpdate(doc, fromBase64(update));
+  const visit = node => {
+    if (!(node instanceof Y.XmlElement)) return;
+    if (!plusPageBlocks.has(node.nodeName)) throw new WorkspaceError('INVALID', 'unsupported_block');
+    node.toArray().forEach(visit);
+  };
+  doc.getXmlFragment('default').toArray().forEach(visit);
+}
 
 /**
  * @param {{ route: Function }} plus startFakePlus の結果
@@ -260,6 +275,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       const page = store.getPage({ id: scope.pageId });
       if (page.generation !== scope.generation) throw new WorkspaceError('GENERATION', 'generation');
       if (operation === 'sync.authorize') return { version: 1, scope, access: state.stage === 'write' ? 'edit' : 'read', ticket: 'fake-ticket' };
+      if (body.update !== undefined) requirePlusPageFormat(store, scope, body.update);
       const result = store.exchange({ id: scope.pageId, generation: scope.generation, vector: body.vector, update: body.update });
       return { version: 1, scope, ack: { requestId: body.requestId, durable: true }, update: result.update };
     }, operation);

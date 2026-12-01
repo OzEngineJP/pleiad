@@ -327,7 +327,7 @@ try {
 
   // Plus につないだページ: 中継が持たない操作の入口は出さない（ホストの capabilities の印）。読み取り専用とは別
   const plusCapabilities = { propertyKinds: ['text', 'number', 'boolean', 'select', 'multi_select', 'date'],
-    propertyEdit: false, columnWidths: false, groupBy: false, filterContains: ['text', 'multi_select'] };
+    propertyEdit: false, columnWidths: false, groupBy: false, filterContains: ['text', 'multi_select'], transfer: false };
   const plusUrl = (theme, extra = {}) => url(theme) + '&' + new URLSearchParams({ capabilities: JSON.stringify(plusCapabilities), ...extra });
   const plusErrors = [];
   for (const viewport of sizes) for (const theme of ['light', 'dark']) {
@@ -365,6 +365,14 @@ try {
       assert.ok(!(await conditions()).includes('含む'));
       assert.ok((await conditions()).length > 0);
       await saveShot(plusPage, `database-plus-filter-${viewport.width}-${theme}`);
+      await plusPage.keyboard.press('Escape');
+      // データベースの操作: 取り込み・書き出しは中継が持たないので出さない。名前の変更・プロパティの追加は残る
+      await button(plusPage, 'データベースの操作').click();
+      const menu = dialog(plusPage, 'データベースの操作');
+      await button(menu, 'プロパティを追加').waitFor();
+      assert.equal(await button(menu, '取り込み').count(), 0);
+      assert.equal(await button(menu, '書き出し').count(), 0);
+      await saveShot(plusPage, `database-plus-menu-${viewport.width}-${theme}`);
     } finally { await plusPage.close(); }
   }
   // ホストが capabilities を持たない（古いホスト: NOT_FOUND）なら、入口は全部出る。読み取り専用の版は印を問い合わせない

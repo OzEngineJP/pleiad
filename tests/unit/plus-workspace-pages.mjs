@@ -261,6 +261,15 @@ export default async function (t) {
       capabilities.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false
       && capabilities.columnWidths === false && capabilities.groupBy === false && capabilities.filterContains.join() === 'text,multi_select'
       && capabilities.transfer === false);
+    t.ok('capabilities の blocks は、Plus のページ形式が本文に持てるブロックだけ（画像・ファイル・Mermaid・表・リンクしたビューは含まない）',
+      ['paragraph', 'heading', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'childPage', 'databaseView']
+        .every(type => capabilities.blocks.includes(type))
+      && !['image', 'file', 'mermaid', 'markdownTable', 'linked'].some(type => capabilities.blocks.includes(type)));
+    const beforeImage = await ok('getPage', { id });
+    const imageBlock = { type: 'image', attrs: { blockId: randomUUID(), attachmentId: randomUUID(), name: 'x.png', alt: 'x.png' }, content: [] };
+    const withImage = await call('editBlocks', { id, ifRevision: beforeImage.revision, edits: [{ type: 'insert', at: 0, block: imageBlock }] });
+    t.ok('Plus のページ形式が持てないブロック（画像）を本文に書くと 400 INVALID で断られ、本文は変わらない（画面は入口を出さない）',
+      withImage.status === 400 && withImage.body.code === 'INVALID' && (await ok('getPage', { id })).revision === beforeImage.revision);
 
     // コメント: 選んだ文字への範囲つきコメントは、中継が同期した本文で相対位置を作って Plus に渡す。一覧は選択範囲と自分の名前をつける
     const commentBlock = block.attrs.blockId;
@@ -283,8 +292,12 @@ export default async function (t) {
     const sameRequest = await ok('addComment', { pageId: id, author: 'user@example.com', body: '選んだ所へ', range: selection, requestId: commentRequest });
     t.ok('同じ requestId の再送は、同じコメントを返す（二重にならない）',
       sameRequest.id === ranged.id && fake.state.comments.filter(comment => comment.range).length === 1);
-    const reply = await ok('addComment', { pageId: id, author: 'user@example.com', body: '返信', threadId: ranged.id, requestId: randomUUID() });
-    t.ok('返信は threadId で Plus に届く', reply.parentId === ranged.id && reply.blockId === commentBlock && reply.range === null);
+    const reply = await ok('addComment', { pageId: id, author: 'user@example.com', body: '返信', threadId: ranged.id, requestId: randomUUID(),
+      range: selection, blockId: commentBlock });
+    const replySent = sent('addComment').at(-1);
+    t.ok('返信は threadId で Plus に届く（画面が付けてくる range・blockId は外す。Plus は返信のそれを断る）',
+      reply.parentId === ranged.id && reply.blockId === commentBlock && reply.range === null
+      && replySent.body.threadId === ranged.id && !('range' in replySent.body) && !('blockId' in replySent.body));
     const outOfRange = await call('addComment', { pageId: id, author: 'user@example.com', body: '外', requestId: randomUUID(),
       range: { start: { blockId: commentBlock, leaf: 0, offset: 0 }, end: { blockId: commentBlock, leaf: 0, offset: 99 } } });
     t.ok('本文の外を指す範囲は 400 INVALID（Plus へは届かない）',

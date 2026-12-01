@@ -6,7 +6,7 @@ import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
-import { CapabilitiesContext, restricted, type PagesCapabilities } from './capabilities';
+import { CapabilitiesContext, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import { ViewLayout, type TitleEnd } from './Layouts';
 import { CellEditor, CellValue, PropertyEditor, propertyIcon } from './Properties';
@@ -104,11 +104,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     { ...(linked ?? { databaseId: definition.id }), viewId: active });
   const page = useDatabaseQuery<Page>(client, 'getPage', { id: definition.id });
   const row = useDatabaseQuery<RowData>(client, 'getRow', rowId ? { id: rowId, includeValues: true } : null);
-  // The entries the host cannot save are not shown. A host without the operation (NOT_FOUND) has them all;
-  // until the host answers, or when it cannot be asked, only what every host saves is shown.
-  const capabilityQuery = useDatabaseQuery<PagesCapabilities>(client, 'capabilities', client.readOnly ? null : {});
-  const capabilities: PagesCapabilities = client.readOnly ? {} : capabilityQuery.data
-    ?? ((capabilityQuery.error as { code?: unknown } | undefined)?.code === 'NOT_FOUND' ? {} : restricted);
+  // The entries the host cannot save are not shown
+  const capabilities = usePagesCapabilities(client);
   const data = canReuse ? resolved : query.data;
   const database = data?.database ?? definition;
   const view = data?.view ?? database.views.find(item => item.id === active);
@@ -238,7 +235,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       <Action icon="plus" label={t('workspacePages.properties.add')} onClick={() => setEditor({ kind: 'property', anchor: open.anchor })}>
         {t('workspacePages.properties.add')}
       </Action>
-      {data && <>
+      {data && capabilities.transfer !== false && <>
         <Action icon="upload" label={t('workspacePages.transfer.importTitle')} onClick={() => setEditor({ kind: 'import', anchor: open.anchor })}>{t('workspacePages.transfer.importTitle')}</Action>
         <Action icon="download" label={t('workspacePages.transfer.exportTitle')} onClick={() => setEditor({ kind: 'export', anchor: open.anchor })}>{t('workspacePages.transfer.exportTitle')}</Action>
       </>}
