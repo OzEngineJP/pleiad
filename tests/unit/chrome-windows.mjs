@@ -649,6 +649,59 @@ export default async function (t) {
     } finally { await r.stop(); }
   }
 
+  // ===== 11b. 引き継ぎの結果は、落ちた窓が 0 のときも毎回残す（更新を越えて落ちた窓の数を後から数えられる。ADR 0384）=====
+  {
+    const r = await rig();
+    try {
+      const a = await r.agent('one');
+      await a.cmd('Target.createTarget', { url: 'about:blank' });
+      r.logs.length = 0;
+      await r.scope.readopt();
+      t.ok('引き継ぎが全部成功しても、記録の数・引き継げた数・落ちた数（0）を 1 行で残す', r.logs.includes('chrome-windows: readopt records=1 adopted=1 lost=0'), JSON.stringify(r.logs));
+      r.os.opts.adoptFails = true;
+      r.logs.length = 0;
+      await r.scope.readopt();
+      t.ok('引き継げない窓があれば、落ちた数（1）も同じ行に残る', r.logs.includes('chrome-windows: readopt records=1 adopted=0 lost=1'), JSON.stringify(r.logs));
+      r.logs.length = 0;
+      await r.scope.readopt();
+      t.ok('記録が無い起動では行を足さない（記録が 0 件のたびに騒がない）', !r.logs.some(line => line.includes('readopt records=')), JSON.stringify(r.logs));
+    } finally { await r.stop(); }
+  }
+
+  // ===== 11c. 記録の無い隠した窓の取り込み（sweepUntracked。ADR 0384）: 隠した姿の窓だけを数えて取り込む。利用者の見える窓は数えない =====
+  {
+    const r = await rig();
+    try {
+      const a = await r.agent('one');
+      await a.cmd('Target.createTarget', { url: 'about:blank' });
+      const tracked = agentWindows(r).length;
+      const orphan = r.os.addWindow({ rect: { left: 6000, top: 0, width: 800, height: 600 }, hiddenForm: true });
+      const visible = r.os.addWindow({ rect: { left: 100, top: 100, width: 800, height: 600 }, title: 'user window' });
+      r.logs.length = 0;
+      const swept = await r.scope.sweepUntracked();
+      const hws = r.os.hwnds();
+      t.ok('記録の無い隠した窓を 1 つ数えて取り込む（記録のある窓は数えない）', swept?.found === 1 && swept.adopted === 1 && swept.closing === false && tracked === 1, JSON.stringify(swept));
+      t.ok('取り込んだ窓は層の記録に入る（隠したまま・閉じない）', hws.find(h => h.id === orphan.id)?.agent === true && hws.find(h => h.id === orphan.id)?.closed === false);
+      t.ok('利用者の見える窓には何もしない（取り込まない・閉じない・隠さない）', hws.find(h => h.id === visible.id)?.agent === false && hws.find(h => h.id === visible.id)?.closed === false && hws.find(h => h.id === visible.id)?.alpha === 255);
+      t.ok('結果をサーバーのログに 1 行で残す', r.logs.includes('chrome-windows: sweep untracked hidden windows found=1 adopted=1 action=keep'), JSON.stringify(r.logs));
+      r.os.opts.cleanOrphans = true;
+      r.os.addWindow({ rect: { left: 6000, top: 0, width: 800, height: 600 }, hiddenForm: true });
+      r.logs.length = 0;
+      const closing = await r.scope.sweepUntracked();
+      t.ok('層が閉じてよい設定なら、取り込んだ窓を閉じにかかる（action=close）', closing?.found === 1 && closing.closing === true && r.logs.includes('chrome-windows: sweep untracked hidden windows found=1 adopted=1 action=close'), JSON.stringify({ closing, logs: r.logs }));
+      t.ok('それでも利用者の見える窓は閉じない', r.os.hwnds().find(h => h.id === visible.id)?.closed === false);
+      r.os.opts.noSweep = true;
+      t.ok('この操作を持たない層（古い main）では null（何もしない）', await r.scope.sweepUntracked() === null);
+    } finally { await r.stop(); }
+  }
+  {
+    const r = await rig();
+    try {
+      r.os.setPending(true);
+      t.ok('層が使えない間は何もせず null', await r.scope.sweepUntracked() === null && r.os.calls('sweepUntracked').length === 0);
+    } finally { await r.stop(); }
+  }
+
   // 窓を開いている最中に層が入れ替わって、窓を隠せなかった: 見える窓を残さず、閉じて「更新中」で失敗する
   {
     const r = await rig();

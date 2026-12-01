@@ -14,14 +14,20 @@ const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const EDGE = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 const CODE = 'C:\\Users\\x\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe';
 const NOTEPAD = 'C:\\Windows\\System32\\notepad.exe';
+const EXPLORER = 'C:\\Windows\\explorer.exe';
 
-/** 状態を持つ偽の Win32 の表。物理画素 = 150%（dpi 144）の画面 */
+/**
+ * 状態を持つ偽の Win32 の表。物理画素 = 150%（dpi 144）の画面。
+ * inputAgeMs: 最後の人の入力からの経過（GetLastInputInfo の代役）。null は「分からない」（既定。古い層・取れないとき）
+ */
 function fakeWin32({ directForeground = true } = {}) {
   const calls = [];
   const windows = new Map();
-  const exes = new Map([[10, CHROME], [11, CHROME], [20, CODE], [30, NOTEPAD], [40, EDGE]]);
+  const exes = new Map([[10, CHROME], [11, CHROME], [20, CODE], [30, NOTEPAD], [40, EDGE], [50, EXPLORER]]);
   const w = {
     calls, windows,
+    inputAgeMs: null,
+    lastInputAgeMs: () => w.inputAgeMs,
     fg: 0,
     attached: false,
     directForeground,
@@ -50,6 +56,8 @@ function fakeWin32({ directForeground = true } = {}) {
       return true;
     },
     setLayeredAlpha(hwnd, alpha) { calls.push(['setLayeredAlpha', hwnd, alpha]); windows.get(hwnd).alpha = alpha; return true; },
+    /** GetLayeredWindowAttributes の代役（透明度。layered でない・取れない窓は null） */
+    layeredAlpha: hwnd => { const alpha = windows.get(hwnd)?.alpha; return typeof alpha === 'number' ? alpha : null; },
     displays: [{ handle: 1, x: 0, y: 0, width: 2560, height: 1440, primary: true, dpi: 144 }, { handle: 2, x: 2560, y: 0, width: 1920, height: 1080, primary: false, dpi: 96 }],
     monitors: () => w.displays.map(d => ({ ...d })),
     listenerPid: port => (port === 9222 ? 10 : null),   // つないだ Chrome（pid 10）がポート 9222 を待ち受けている
@@ -1128,6 +1136,377 @@ export default async function (t) {
       t.ok('直前の前面が Chrome の見える窓でなければ（ほかのアプリから移った）、見分けられないので開かない', r.spawned.length === 0);
       r.os.stopGuard();
     }
+
+    // ===== 人の入力の直後か（ADR 0384）: エージェントの操作を人と取り違えて、頼まれない見える窓を開かない =====
+    const run = (label, fn) => { try { fn(); } catch (error) { t.ok(`${label}（例外で止まった）`, false, String(error?.stack ?? error).split('\n').slice(0, 3).join(' | ')); } };
+    const SHELL_TRAY = { hwnd: 800, title: '', className: 'Shell_TrayWnd', pid: 50, aumid: null };
+    for (const [label, inputAgeMs, expectOpen] of [
+      ['入力の 0.4 秒後（人がプロフィールを選んだ）', 400, true],
+      ['入力がちょうど基準の内（2.9 秒後）', 2900, true],
+      ['入力が分からない（取れない層）は、今までどおり開く', null, true],
+      ['最後の入力から 20 秒（人は操作していない。エージェントの操作）', 20_000, false],
+      ['最後の入力から 3.5 秒（基準の外）', 3500, false],
+    ]) {
+      run(label, () => {
+        const r = setup({ others: [USER_WINDOW, OTHER_PROFILE] });
+        r.advance(5000);
+        r.w.inputAgeMs = inputAgeMs;
+        r.w.fg = 701; r.os.guardTick(); r.w.fg = 500; r.os.guardTick();
+        t.ok(`隠した窓が前面を取っても、${label}: ${expectOpen ? '見える窓を開く' : '開かず、前面を返す'}`,
+          expectOpen ? r.spawned.length === 1 : (r.spawned.length === 0 && r.w.fg === 701 && r.logs.some(line => line.endsWith('reason=no-human-input'))),
+          JSON.stringify({ spawned: r.spawned, fg: r.w.fg, logs: r.logs }));
+        r.os.stopGuard();
+      });
+    }
+    // ===== 追跡していない隠した窓（ADR 0384）: 更新の再起動で記録が落ちた窓が前面を取ったときも、救済する =====
+    const HIDDEN_EX = (WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT) >>> 0;
+    const hiddenWin = (hwnd, extra = {}) => ({ hwnd, title: '前の起動で残った隠した窓', aumid: 'Chrome', exStyle: HIDDEN_EX, alpha: 0, rect: { left: 5480, top: 0, right: 6520, bottom: 531 }, ...extra });
+    const LOCAL_STATE = JSON.stringify({ profile: { info_cache: { Default: {}, 'Profile 1': {}, 'Profile 2': {} } } });
+    const fakeTimers = { setInterval: () => ({ unref() {} }), clearInterval() {} };
+    const DAY = 24 * 60 * 60 * 1000;
+    const setupU = ({ hidden = [hiddenWin(600)], others = [USER_WINDOW, OTHER_PROFILE], watch = true, ...deps } = {}) => {
+      let clock = 1_000_000_000;
+      const w = fakeWin32();
+      for (const other of others) w.add(other.hwnd, { pid: 10, ...other });
+      for (const win of hidden) w.add(win.hwnd, { pid: 10, ...win });
+      w.fg = 700;
+      const spawned = [], logs = [];
+      const spawn = (exe, args) => { spawned.push({ exe, args }); return { on() {}, unref() {} }; };
+      const make = () => createWin32ChromeOs({ win32: w, env: ENV, exists: p => p === EXE, spawn, now: () => clock, log: line => logs.push(line), timers: fakeTimers, readFile: () => LOCAL_STATE, ...deps });
+      const os = make();
+      if (watch) os.watchUntracked();
+      const touchNames = new Set(['setWindowPos', 'setExStyle', 'setLayeredAlpha', 'showWindow', 'setForeground', 'bringToTop', 'postMessage']);
+      const touched = hwnd => w.calls.filter(call => touchNames.has(call[0]) && call[1] === hwnd);
+      const closes = () => w.calls.filter(call => call[0] === 'postMessage' && call[2] === WM_CLOSE).map(call => call[1]);
+      return { w, os, make, spawned, logs, touched, closes, advance: ms => { clock += ms; }, tick: (fg, target = os) => { w.fg = fg; target.guardTick(); } };
+    };
+    /** 層に記録のある（隠した）エージェントの窓を 1 枚足す */
+    const track = (r, hwnd = 500) => {
+      r.w.add(hwnd, { title: `PLY-${NONCE} - Google Chrome`, aumid: 'Chrome', rect: { left: 100, top: 100, right: 1700, bottom: 1180 } });
+      const ref = r.os.findWindowByNonce(NONCE);
+      r.os.conceal(ref, { profile: 'Default' });
+      return ref;
+    };
+    run('追跡していない隠した窓が前面を取る', () => {
+      const r = setupU();
+      r.advance(5000); r.w.inputAgeMs = 400;
+      r.tick(701); r.tick(600);
+      t.ok('記録に無い隠した窓が前面を取っても、そのプロフィールの見える窓を開く（Chrome がプロフィールの選択で前に出した）',
+        r.spawned.length === 1 && r.spawned[0].exe === EXE && JSON.stringify(r.spawned[0].args) === JSON.stringify(['--profile-directory=Default', '--new-window']), JSON.stringify({ spawned: r.spawned, logs: r.logs }));
+      t.ok('隠した窓にも利用者の窓にも触らない（動かさない・見える形に戻さない・閉じない）、理由コードは untracked → opened',
+        r.touched(600).length === 0 && r.touched(700).length === 0 && r.touched(701).length === 0
+        && r.logs.some(line => line.endsWith('reason=untracked')) && r.logs.some(line => line.endsWith('reason=opened')), JSON.stringify({ calls: r.w.calls, logs: r.logs }));
+      t.ok('その窓は記録に取り込む（印を出せる。元のスタイルは 0 とみなす）', r.os.exportAgent({ id: '600' }) === '600:0:10');
+      r.tick(701); r.tick(600);
+      t.ok('取り込んだ後は、同じプロフィールの続けての前面取りで窓を重ねて開かない', r.spawned.length === 1);
+    });
+    run('追跡していない隠した窓で、見える窓が既にある', () => {
+      const r = setupU({ others: [USER_WINDOW, OTHER_PROFILE, { hwnd: 702, title: 'Default の見える窓', aumid: 'Chrome' }] });
+      r.advance(5000); r.w.inputAgeMs = 400;
+      r.tick(701); r.tick(600);
+      t.ok('そのプロフィールの見える窓が既にあれば開かず、前面を直前の窓へ返す（今までの見張りと同じ）', r.spawned.length === 0 && r.w.fg === 701 && r.logs.some(line => line.endsWith('reason=has-visible')), JSON.stringify({ spawned: r.spawned, fg: r.w.fg, logs: r.logs }));
+    });
+    run('更新の再起動で記録が落ちた窓', () => {
+      const r = setupU({ hidden: [], watch: false });
+      track(r);
+      r.w.add(700, { title: 'メモ帳', className: 'Notepad', pid: 30, aumid: null });
+      const second = r.make();   // 新しい main（記録は空。印の引き継ぎ adoptAgent は通らなかった）
+      second.watchUntracked();
+      r.advance(5000); r.w.inputAgeMs = 400;
+      r.tick(701, second); r.tick(500, second);
+      t.ok('旧 main が隠した窓を新しい main が引き継げなくても、前面を取ったら見える窓を開く（31 枚の窓が残った 11-30 の更新の再現）',
+        r.spawned.length === 1 && JSON.stringify(r.spawned[0].args) === JSON.stringify(['--profile-directory=Default', '--new-window']), JSON.stringify({ spawned: r.spawned, logs: r.logs }));
+    });
+    run('タスクバーから開く', () => {
+      for (const [label, age, pid, expectOpen] of [
+        ['入力の直後', 300, 50, true], ['入力が分からない', null, 50, false], ['入力から 10 秒', 10_000, 50, false], ['エクスプローラーでないプロセスの同名の窓', 300, 30, false]]) {
+        const r = setupU({ others: [USER_WINDOW, OTHER_PROFILE, { ...SHELL_TRAY, pid }] });
+        r.advance(5000); r.w.inputAgeMs = age;
+        r.tick(800); r.tick(600);
+        t.ok(`タスクバー（Shell_TrayWnd）から隠した窓へ移ったとき、${label}: ${expectOpen ? '見える窓を開く' : '開かない'}`,
+          r.spawned.length === (expectOpen ? 1 : 0), JSON.stringify({ spawned: r.spawned, logs: r.logs }));
+      }
+      const r = setup({ others: [USER_WINDOW, OTHER_PROFILE, SHELL_TRAY] });
+      r.advance(5000); r.w.inputAgeMs = 300;
+      r.w.fg = 800; r.os.guardTick(); r.w.fg = 500; r.os.guardTick();
+      t.ok('記録のある隠した窓でも、タスクバーから入力の直後に前面を取れば見える窓を開く', r.spawned.length === 1, JSON.stringify({ spawned: r.spawned, logs: r.logs }));
+      r.os.stopGuard();
+    });
+    run('エージェントの操作の取り違え（追跡していない窓）', () => {
+      const r = setupU();
+      r.advance(5000); r.w.inputAgeMs = 20_000;
+      r.tick(701); r.tick(600);
+      t.ok('人が操作していない間に前面を取った追跡していない窓は、開かず前面を返す', r.spawned.length === 0 && r.w.fg === 701 && r.logs.some(line => line.endsWith('reason=no-human-input')), JSON.stringify({ spawned: r.spawned, fg: r.w.fg, logs: r.logs }));
+    });
+    run('利用者の見える窓・隠した窓に似た窓は救済しない', () => {
+      for (const [label, extra] of [
+        ['画面の中にある（スタイルだけ同じ）', { rect: { left: 100, top: 100, right: 1140, bottom: 631 } }],
+        ['TOOLWINDOW だけ（プロフィールの吹き出し）', { exStyle: WS_EX_TOOLWINDOW, alpha: undefined }],
+        ['透明でない（透明度 255）', { alpha: 255 }],
+        ['APPWINDOW が付いている', { exStyle: (HIDDEN_EX | WS_EX_APPWINDOW) >>> 0 }],
+        ['持ち主のある窓（吹き出し）', { owner: 701 }],
+        ['最小化している', { iconic: true }],
+        ['Chrome でないアプリ（メモ帳）', { className: 'Notepad', pid: 30 }],
+        ['同じクラスの Electron のアプリ', { pid: 20 }],
+        ['プロセスの実行ファイルが分からない', { pid: 99 }],
+      ]) {
+        const r = setupU({ hidden: [hiddenWin(600, extra)] });
+        r.advance(5000); r.w.inputAgeMs = 400;
+        r.tick(701); r.tick(600);
+        t.ok(`${label}窓は、前面を取っても記録に取り込まず・窓を開かず・触らない`,
+          r.os.exportAgent({ id: '600' }) === null && r.spawned.length === 0 && r.touched(600).length === 0 && !r.logs.some(line => line.endsWith('reason=untracked')), JSON.stringify({ spawned: r.spawned, calls: r.w.calls, logs: r.logs }));
+      }
+      const r = setupU({ hidden: [] });
+      r.advance(5000); r.w.inputAgeMs = 400;
+      r.tick(701); r.tick(700); r.tick(701);
+      t.ok('利用者の見える窓（Chrome）・ほかのアプリが前面になっても、何も取り込まず・開かず・触らない', r.os.exportAgent({ id: '701' }) === null && r.spawned.length === 0 && r.w.calls.length === 0, JSON.stringify(r.w.calls));
+      const unknownAlpha = setupU({ hidden: [hiddenWin(600, { alpha: undefined })] });
+      unknownAlpha.advance(5000); unknownAlpha.w.inputAgeMs = 400;
+      unknownAlpha.tick(701); unknownAlpha.tick(600);
+      t.ok('透明度が取れない窓（layered の値が無い）は、スタイル・位置・持ち主だけで隠した窓と判断する', unknownAlpha.spawned.length === 1);
+      const plain = setupU({ hidden: [hiddenWin(600)], watch: false });
+      plain.advance(5000); plain.w.inputAgeMs = 400;
+      plain.tick(701); plain.tick(600);
+      t.ok('watchUntracked を呼ばない層（追跡のない従来の動き）は、追跡していない窓に何もしない', plain.spawned.length === 0 && plain.touched(600).length === 0);
+    });
+    run('起動時の掃除（sweepUntracked）', () => {
+      const orphans = [600, 601, 602].map(hwnd => hiddenWin(hwnd));
+      const keep = setupU({ hidden: orphans, watch: false, cleanOrphans: false });
+      const tracked = track(keep);
+      const outKeep = keep.os.sweepUntracked();
+      keep.tick(700); keep.tick(700);
+      t.ok('掃除しない設定（開発版・cleanOrphans 無し）は、数えて取り込むだけ。窓は閉じない・戻さない',
+        outKeep?.found === 3 && outKeep.adopted === 3 && outKeep.closing === false && keep.closes().length === 0
+        && [600, 601, 602].every(hwnd => keep.touched(hwnd).length === 0) && keep.logs.some(line => /sweep untracked found=3 adopted=3 action=keep/.test(line)), JSON.stringify({ outKeep, logs: keep.logs }));
+      t.ok('記録のある窓・利用者の窓は数えない（追跡している窓 1 枚と利用者の窓 2 枚は対象外）', tracked && keep.touched(700).length === 0 && keep.touched(701).length === 0);
+      const second = keep.os.sweepUntracked();
+      t.ok('もう一度掃除しても、取り込み済みの窓は数えない', second?.found === 0);
+
+      const many = [600, 601, 602, 603, 604, 605].map(hwnd => hiddenWin(hwnd));
+      const clean = setupU({ hidden: many, watch: false, cleanOrphans: true });
+      track(clean);
+      const out = clean.os.sweepUntracked();
+      t.ok('掃除する設定（配布版）は、数えて閉じる対象にする。数と処置を 1 行で記録する', out?.found === 6 && out.closing === true && clean.logs.some(line => /sweep untracked found=6 adopted=6 action=close/.test(line)), JSON.stringify({ out, logs: clean.logs }));
+      clean.tick(700);
+      t.ok('閉じる依頼（WM_CLOSE）は 1 回の見張りで 4 枚まで（31 枚を一度に閉じない）', clean.closes().length === 4 && clean.closes().every(hwnd => hwnd >= 600), JSON.stringify(clean.closes()));
+      clean.tick(700);
+      t.ok('次の見張りで残りを閉じる。追跡している窓・利用者の窓には依頼しない', JSON.stringify([...clean.closes()].sort()) === JSON.stringify([600, 601, 602, 603, 604, 605]) && !clean.closes().includes(500) && !clean.closes().includes(700) && !clean.closes().includes(701), JSON.stringify(clean.closes()));
+      for (const hwnd of [600, 601, 602, 603, 604, 605]) clean.w.windows.delete(hwnd);
+      clean.tick(700);
+      t.ok('閉じた窓の記録は見張りが捨てる', clean.os.exportAgent({ id: '600' }) === null);
+
+      const stuck = setupU({ hidden: [hiddenWin(600)], watch: false, cleanOrphans: true });
+      stuck.os.sweepUntracked();
+      stuck.tick(700);
+      stuck.advance(3500);
+      stuck.tick(700);
+      t.ok('閉じる依頼を出しても残った掃除の窓は、見える形に戻さず（人の前に出さず）隠したまま記録を捨てる',
+        stuck.w.windows.get(600).alpha === 0 && !stuck.touched(600).some(call => call[0] === 'setLayeredAlpha') && stuck.os.exportAgent({ id: '600' }) === null
+        && stuck.logs.some(line => line.includes('left hidden')), JSON.stringify({ calls: stuck.touched(600), logs: stuck.logs }));
+
+      const none = setupU({ hidden: [], watch: false, cleanOrphans: true });
+      t.ok('隠した窓が 1 枚も無ければ何もしない（数は 0・窓にも触らない）', none.os.sweepUntracked()?.found === 0 && none.w.calls.length === 0);
+    });
+    run('取り込んだ窓の 24 時間の掃除', () => {
+      const clean = setupU({ cleanOrphans: true });
+      clean.advance(5000); clean.w.inputAgeMs = 400;
+      clean.tick(701); clean.tick(600);
+      clean.advance(DAY - 10_000);
+      clean.tick(700);
+      t.ok('24 時間に届かない間は閉じない', clean.closes().length === 0);
+      clean.advance(20_000);
+      clean.tick(700);
+      t.ok('24 時間使われていない取り込んだ窓（サーバーが知らない窓）は、層が自分で閉じる（配布版）', clean.closes().length === 1 && clean.closes()[0] === 600, JSON.stringify(clean.closes()));
+
+      const keep = setupU({ cleanOrphans: false });
+      keep.advance(5000); keep.w.inputAgeMs = 400;
+      keep.tick(701); keep.tick(600);
+      keep.advance(2 * DAY);
+      keep.tick(700);
+      t.ok('掃除しない設定では、2 日経っても閉じない', keep.closes().length === 0);
+
+      const claimed = setupU({ cleanOrphans: true });
+      claimed.advance(5000); claimed.w.inputAgeMs = 400;
+      claimed.tick(701); claimed.tick(600);
+      const adopted = claimed.os.adoptAgent('600:0:10');
+      claimed.advance(2 * DAY);
+      claimed.tick(700);
+      t.ok('サーバーが印から取り込み直した窓（adoptAgent）は、サーバーの 24 時間の掃除に任せ、層は閉じない', adopted?.id === '600' && claimed.closes().length === 0, JSON.stringify(claimed.closes()));
+
+      const quitKeep = setupU({ cleanOrphans: false });
+      quitKeep.advance(5000); quitKeep.w.inputAgeMs = 400;
+      quitKeep.tick(701); quitKeep.tick(600);
+      quitKeep.os.closeAllAgents();
+      t.ok('終了のときも、掃除しない設定では取り込んだ窓を閉じない', quitKeep.closes().length === 0);
+      const quitClean = setupU({ cleanOrphans: true });
+      quitClean.advance(5000); quitClean.w.inputAgeMs = 400;
+      quitClean.tick(701); quitClean.tick(600);
+      quitClean.os.closeAllAgents();
+      t.ok('終了のとき、掃除する設定では取り込んだ窓も閉じる（見えない窓を誰にも戻せないまま残さない）', quitClean.closes().length === 1, JSON.stringify(quitClean.closes()));
+    });
+    // ===== 開いた見える窓の置き場所（ADR 0384）: Chrome は新しい窓を最後にアクティブだった窓（隠した窓）の位置からずらして置く =====
+    // 実機（2026-12-01）: 隠した窓は x=2780,y=-1440。--new-window で開いた見える窓は x=2084,y=-1420 に出て、上のモニターの右の端から 29 画素しか見えなかった
+    const NEW_WIN = { hwnd: 900, title: '新しい Chrome の窓', aumid: 'Chrome', rect: { left: 4380, top: 100, right: 5420, bottom: 631 } };   // 隠した窓の位置（5480）からずれて、2 枚目のモニター（右端 4480）に 100 画素だけかかる
+    const within = (rect, d) => rect.left >= d.x && rect.top >= d.y && rect.right <= d.x + d.width && rect.bottom <= d.y + d.height;
+    const placedCalls = (r, hwnd = 900) => r.w.calls.filter(call => call[0] === 'setWindowPos' && call[1] === hwnd);
+    /** 人がプロフィールを開こうとして、記録に無い隠した窓が前面を取り、見える窓を 1 枚開いたところまで（spawn は偽。窓は足さない） */
+    const rescued = (deps = {}) => {
+      const r = setupU(deps);
+      r.advance(5000); r.w.inputAgeMs = 400;
+      r.tick(701); r.tick(600);
+      return r;
+    };
+    run('開いた見える窓が画面の外に出たら、画面の中へ動かす', () => {
+      const r = rescued();
+      t.ok('（前提）隠した窓が前面を取り、見える窓を開いた', r.spawned.length === 1, JSON.stringify({ spawned: r.spawned, logs: r.logs }));
+      r.w.add(900, { pid: 10, ...NEW_WIN });
+      r.advance(300); r.tick(900);
+      t.ok('出て間もない窓は動かさない（Chrome が置き直すかもしれない）', placedCalls(r).length === 0, JSON.stringify(r.w.calls));
+      r.advance(800); r.tick(900);
+      const moved = placedCalls(r), rect = r.w.windows.get(900).rect;
+      t.ok('少し経っても画面の外（100 画素しか見えない）なら、主のモニターの中へ動かす（大きさは変えない・前面は取らない・順序は動かさない）',
+        moved.length === 1 && within(rect, r.w.displays[0]) && rect.right - rect.left === 1040 && rect.bottom - rect.top === 531
+        && (moved[0][6] & 0x10) !== 0 && (moved[0][6] & 0x4) !== 0 && (moved[0][6] & 0x2) === 0, JSON.stringify({ moved, rect }));
+      t.ok('動かしたのは新しい窓だけ（隠した窓・利用者の窓には触らない）、結果をログに残す',
+        r.touched(600).length === 0 && r.touched(700).length === 0 && r.touched(701).length === 0 && r.logs.some(line => /placement .* moved onto a screen/.test(line)), JSON.stringify(r.logs));
+      r.advance(1000); r.tick(900);
+      t.ok('動かしたら見張りを終える（もう触らない）', placedCalls(r).length === 1);
+    });
+    run('実機の配置（上のモニターの右の端）', () => {
+      const r = rescued();
+      r.w.displays = [{ handle: 1, x: 0, y: 0, width: 1920, height: 1080, primary: true, dpi: 96 }, { handle: 2, x: -447, y: -1440, width: 2560, height: 1440, primary: false, dpi: 96 }];
+      r.w.add(900, { pid: 10, ...NEW_WIN, rect: { left: 2084, top: -1420, right: 3124, bottom: -889 } });   // 上のモニターの右の端から 29 画素だけかかる
+      r.advance(300); r.tick(900); r.advance(800); r.tick(900);
+      t.ok('上のモニターの端に 29 画素だけかかった窓も、主のモニターの中へ動かす', placedCalls(r).length === 1 && within(r.w.windows.get(900).rect, r.w.displays[0]), JSON.stringify(r.w.windows.get(900).rect));
+    });
+    run('置き先はマウスのあるモニター', () => {
+      const r = rescued();
+      r.w.cursor = () => ({ x: 3000, y: 500 });   // 2 枚目のモニター（2560〜4480）
+      r.w.add(900, { pid: 10, ...NEW_WIN });
+      r.advance(300); r.tick(900); r.advance(800); r.tick(900);
+      t.ok('マウスが 2 枚目のモニターにあれば、そこへ動かす（人が今見ているところ）', placedCalls(r).length === 1 && within(r.w.windows.get(900).rect, r.w.displays[1]), JSON.stringify(r.w.windows.get(900).rect));
+      const bad = rescued();
+      bad.w.cursor = () => { throw new Error('GetCursorPos'); };
+      bad.w.add(900, { pid: 10, ...NEW_WIN });
+      bad.advance(300); bad.tick(900); bad.advance(800); bad.tick(900);
+      t.ok('マウスの位置が取れなくても投げず、主のモニターへ動かす', placedCalls(bad).length === 1 && within(bad.w.windows.get(900).rect, bad.w.displays[0]));
+    });
+    run('画面に収まっている窓・触ってはいけない窓には何もしない', () => {
+      const cases = [
+        ['画面に収まっている新しい窓', { rect: { left: 100, top: 100, right: 1140, bottom: 631 } }, 'on a screen'],
+        ['面積の半分以上が画面に入っている窓（端に寄っている）', { rect: { left: 1900, top: 100, right: 2940, bottom: 631 } }, 'on a screen'],
+        ['別のプロフィールの窓', { aumid: 'Chrome.UserData.Profile1' }, null],
+        ['隠した形の窓（エージェントの popup）', { exStyle: HIDDEN_EX, alpha: 0 }, null],
+        ['持ち主のある窓（吹き出し・ダイアログ）', { owner: 701 }, null],
+        ['TOOLWINDOW の窓', { exStyle: WS_EX_TOOLWINDOW }, null],
+        ['小さな窓（popup・ツールチップ）', { rect: { left: 4380, top: 100, right: 4580, bottom: 200 } }, null],
+        ['最小化している窓', { iconic: true }, null],
+        ['Chrome でないアプリの窓', { className: 'Notepad', pid: 30 }, null],
+        ['Pleiad（Electron）の窓', { pid: 20 }, null],
+      ];
+      for (const [label, extra, logged] of cases) {
+        const r = rescued();
+        r.w.add(900, { pid: 10, ...NEW_WIN, ...extra });
+        r.advance(300); r.tick(900); r.advance(800); r.tick(900);
+        t.ok(`${label}は動かさない`, placedCalls(r).length === 0 && (!logged || r.logs.some(line => line.includes(logged))), JSON.stringify({ calls: r.w.calls, logs: r.logs }));
+      }
+      const r = rescued();
+      r.w.add(900, { pid: 10, ...NEW_WIN, title: 'PLY-fedcba9876543210 - Google Chrome' });
+      r.os.findWindowByNonce('fedcba9876543210');   // エージェントが開いた窓（まだ隠していない。画面の外に置かれている）
+      r.advance(300); r.tick(900); r.advance(800); r.tick(900);
+      t.ok('層が記録しているエージェントの窓は動かさない', placedCalls(r).length === 0 && r.touched(900).length === 0, JSON.stringify(r.w.calls));
+    });
+    run('見張りの前からあった窓・Chrome が自分で置き直した窓・開く前の窓', () => {
+      const r = rescued({ others: [USER_WINDOW, OTHER_PROFILE, { hwnd: 702, title: '前からある画面の外の窓', aumid: 'Chrome', rect: { left: 4380, top: 100, right: 5420, bottom: 631 } }] });
+      r.advance(300); r.tick(702); r.advance(800); r.tick(702);
+      t.ok('見える窓を開く前からあった窓は、画面の外でも動かさない（利用者の窓・隠し損ねた窓。新しい窓だけを見る）', placedCalls(r, 702).length === 0, JSON.stringify(r.w.calls));
+
+      const self = rescued();
+      self.w.add(900, { pid: 10, ...NEW_WIN });
+      self.advance(300); self.tick(900);
+      self.w.windows.get(900).rect = { left: 300, top: 200, right: 1340, bottom: 731 };   // Chrome が自分で画面の中へ置き直した
+      self.advance(800); self.tick(900);
+      t.ok('出てから間に Chrome が画面の中へ置き直した窓は動かさない', placedCalls(self).length === 0 && self.logs.some(line => /placement .* on a screen/.test(line)), JSON.stringify(self.logs));
+
+      const late = rescued();
+      late.advance(13_000); late.tick(700);
+      late.w.add(900, { pid: 10, ...NEW_WIN });
+      late.advance(300); late.tick(900); late.advance(800); late.tick(900);
+      t.ok('見張りの時間（12 秒）が過ぎたあとに出た窓は動かさず、窓が出なかったことをログに残す', placedCalls(late).length === 0 && late.logs.some(line => /placement no new window appeared/.test(line)), JSON.stringify(late.logs));
+
+      const plain = setupU();
+      plain.w.add(900, { pid: 10, ...NEW_WIN });
+      plain.advance(300); plain.tick(900); plain.advance(800); plain.tick(900);
+      t.ok('層が見える窓を開いていないとき（利用者や Pleiad のほかの操作で出た窓）は、画面の外でも動かさない', placedCalls(plain).length === 0 && plain.w.calls.length === 0, JSON.stringify(plain.w.calls));
+
+      const stopped = rescued();
+      stopped.os.stopGuard();
+      stopped.w.add(900, { pid: 10, ...NEW_WIN });
+      stopped.advance(300); stopped.os.guardTick(); stopped.advance(800); stopped.os.guardTick();
+      t.ok('見張りを止めたら、見張りの状態も捨てる（止めたあとに出た窓は動かさない）', placedCalls(stopped).length === 0);
+    });
+    run('モニターより大きい窓は、モニターの 9 割までに収めて動かす・モニターの一覧が取れないとき', () => {
+      const big = rescued();
+      big.w.add(900, { pid: 10, ...NEW_WIN, rect: { left: 4000, top: 0, right: 7000, bottom: 1700 } });
+      big.advance(300); big.tick(900); big.advance(800); big.tick(900);
+      const rect = big.w.windows.get(900).rect;
+      t.ok('3000×1700 の窓は、主のモニター（2560×1440）の 9 割（2304×1296）に収めて中へ置く', placedCalls(big).length === 1 && rect.right - rect.left === 2304 && rect.bottom - rect.top === 1296 && within(rect, big.w.displays[0]), JSON.stringify(rect));
+
+      const blind = rescued();
+      blind.w.monitors = () => { throw new Error('EnumDisplayMonitors'); };
+      blind.w.add(900, { pid: 10, ...NEW_WIN, rect: { left: 20_000, top: 0, right: 21_040, bottom: 531 } });   // モニターが分からないときの隠す位置（x=20000）
+      blind.advance(300); blind.tick(900); blind.advance(800); blind.tick(900);
+      t.ok('モニターの一覧が取れないときは、投げず動かさない（置き先が分からない）', placedCalls(blind).length === 0 && blind.logs.some(line => /placement .* could not be moved/.test(line)), JSON.stringify(blind.logs));
+
+      const failed = rescued();
+      failed.w.setWindowPos = (hwnd, ...rest) => { failed.w.calls.push(['setWindowPos', hwnd, ...rest]); return false; };
+      failed.w.add(900, { pid: 10, ...NEW_WIN });
+      failed.advance(300); failed.tick(900); failed.advance(800); failed.tick(900);
+      t.ok('SetWindowPos が失敗しても投げず、動かせなかったことをログに残す', failed.logs.some(line => /placement .* could not be moved/.test(line)), JSON.stringify(failed.logs));
+    });
+    run('タスクバーから開いたとき・URL を新しい窓で開いたときも同じ補正を行う', () => {
+      const bar = setupU({ others: [USER_WINDOW, OTHER_PROFILE, SHELL_TRAY] });
+      bar.advance(5000); bar.w.inputAgeMs = 300;
+      bar.tick(800); bar.tick(600);
+      bar.w.add(900, { pid: 10, ...NEW_WIN });
+      bar.advance(300); bar.tick(900); bar.advance(800); bar.tick(900);
+      t.ok('タスクバーから開いて隠した窓が前面を取ったときの見える窓も、画面の外なら中へ動かす', bar.spawned.length === 1 && placedCalls(bar).length === 1 && within(bar.w.windows.get(900).rect, bar.w.displays[0]), JSON.stringify({ spawned: bar.spawned, logs: bar.logs }));
+
+      const url = setupU({ hidden: [], watch: false, others: [USER_WINDOW] });
+      track(url);
+      url.w.registry['HKCU|Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice|ProgId'] = 'ChromeHTML';
+      const out = url.os.raiseVisibleBrowser({ url: 'https://example.com/' });
+      t.ok('（前提）見える窓が無く URL があれば、新しい見える窓を開く', out.opened === true && url.spawned.length === 1, JSON.stringify({ out, spawned: url.spawned }));
+      url.w.add(900, { pid: 10, ...NEW_WIN });
+      url.advance(300); url.tick(900); url.advance(800); url.tick(900);
+      t.ok('URL を開いた新しい見える窓も、画面の外なら中へ動かす', placedCalls(url).length === 1 && within(url.w.windows.get(900).rect, url.w.displays[0]), JSON.stringify(url.logs));
+    });
+    run('index.cjs が conceal・adoptAgent にプロフィールと User Data を渡す・起動時に追跡を始める', () => {
+      const calls = [];
+      const fake = {
+        capabilities: () => ({ supported: true, features: {} }),
+        conceal: (ref, options) => { calls.push(['conceal', ref, options]); return true; },
+        adoptAgent: (token, options) => { calls.push(['adoptAgent', token, options]); return { id: '9' }; },
+        watchUntracked: () => { calls.push(['watchUntracked']); },
+        sweepUntracked: () => { calls.push(['sweepUntracked']); return { found: 2, adopted: 2, closing: false }; },
+      };
+      const sent = [], handlers = [];
+      attachChromeOs({ on: (type, fn) => handlers.push(fn), postMessage: message => sent.push(message) }, { chromeOs: fake, log: () => {} });
+      const ask = (action, args) => { handlers.forEach(fn => fn({ type: 'chrome-os', id: `q-${sent.length}`, action, args })); return sent.at(-1); };
+      t.ok('main の層が付いたら、追跡していない隠した窓の見張りを始める（watchUntracked を 1 回呼ぶ）', calls.filter(call => call[0] === 'watchUntracked').length === 1);
+      ask('conceal', { ref: { id: '5' }, profile: 'Profile 2', userDataDir: 'C:\\temp\\ud' });
+      ask('adoptAgent', { token: '5:0:10', revealed: true, profile: 'Profile 1', userDataDir: 'C:\\temp\\ud2' });
+      ask('adoptAgent', { token: '6:0:10' });
+      t.ok('conceal の依頼のプロフィールと userDataDir を層へ渡す（落とすと、再起動の後に見える窓を開けない）',
+        JSON.stringify(calls.find(call => call[0] === 'conceal')?.[2]) === JSON.stringify({ profile: 'Profile 2', userDataDir: 'C:\\temp\\ud' }), JSON.stringify(calls));
+      const adoptCalls = calls.filter(call => call[0] === 'adoptAgent');
+      t.ok('adoptAgent の依頼のプロフィールと userDataDir も層へ渡す（無ければ null）', JSON.stringify(adoptCalls[0][2]) === JSON.stringify({ revealed: true, profile: 'Profile 1', userDataDir: 'C:\\temp\\ud2' })
+        && JSON.stringify(adoptCalls[1][2]) === JSON.stringify({ revealed: false, profile: null, userDataDir: null }), JSON.stringify(adoptCalls));
+      const reply = ask('sweepUntracked', {});
+      t.ok('sweepUntracked の依頼を層へ届けて結果を返す', reply.type === 'chrome-os-result' && reply.ok === true && reply.result?.found === 2, JSON.stringify(reply));
+      const none = createChromeOs({ platform: 'linux' });
+      t.ok('使えない層は sweepUntracked に null、watchUntracked は何もしない', none.sweepUntracked() === null && none.watchUntracked() === undefined);
+    });
   }
 
   // ===== macOS の層（mac.cjs）と index.cjs の darwin 選択・非同期の往復 =====

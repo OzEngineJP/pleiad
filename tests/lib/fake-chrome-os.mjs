@@ -193,6 +193,24 @@ export function fakeChromeOs({ chrome = null, supported = true, reason = 'platfo
       if (!revealed && h.rect.left !== OFFSCREEN.x) { note({ op: 'concealOnAdopt', ref: h.id }); h.rect = { ...h.rect, left: OFFSCREEN.x, top: OFFSCREEN.y }; h.alpha = 0; }
       return { id: h.id };
     },
+    /**
+     * 記録の無い隠した窓（前の起動・更新で記録が落ちた窓。ADR 0384）を数えて取り込む。隠した姿（スタイル）の窓だけが対象で、利用者の見える窓は数えない。
+     * opts.cleanOrphans（層が閉じてよい設定）なら取り込んだ窓をそのまま閉じる。opts.noSweep ならこの操作を持たない層（null）
+     */
+    async sweepUntracked() {
+      note({ op: 'sweepUntracked' });
+      if (!caps.supported || opts.noSweep) return null;
+      let found = 0, adopted = 0, closing = false;
+      for (const h of hw.values()) {
+        if (h.agent || h.closed || h.gone) continue;
+        const styled = h.ex.toolwindow && h.ex.layered && h.ex.transparent && !h.ex.appwindow;
+        if (!styled) continue;
+        found += 1; adopted += 1;
+        h.agent = true; h.released = false; h.concealed = true;
+        if (opts.cleanOrphans) { h.closed = true; h.released = true; closing = true; }
+      }
+      return { found, adopted, closing };
+    },
     async release(ref) { note({ op: 'release', ref: ref?.id }); const h = knownAgent(ref); if (!h) return false; h.released = true; return true; },
     async closeAgent(ref) {
       note({ op: 'closeAgent', ref: ref?.id });
@@ -217,9 +235,11 @@ export function fakeChromeOs({ chrome = null, supported = true, reason = 'platfo
     hideDialogs(on) { hideDialogs = on; },
     /** 偽の HWND の今の姿（題・外形 DIP・隠しているか・スタイル・透明度）。窓の題は偽の Chrome の窓の最後のタブの題 */
     /** 利用者の窓・Edge の窓・別のプロセスの窓などを足す（偽の Chrome の窓ではない HWND。rect は DIP） */
-    addWindow({ pid = CHROME_PID, rect, title = '', hidden = false } = {}) {
+    // hiddenForm: true は Pleiad の隠した窓と同じ姿（画面の外・透明・タスクバー無し）で、記録の無い窓（前の起動で記録が落ちた窓）を作る
+    addWindow({ pid = CHROME_PID, rect, title = '', hidden = false, hiddenForm = false } = {}) {
       const id = `hw${++hwSeq}`;
-      hw.set(id, { id, windowId: null, pid, rect: { ...rect }, concealed: false, agent: false, released: false, closed: false, gone: false, hidden, alpha: 255, ex: { toolwindow: false, layered: false, transparent: false, appwindow: true }, prevFg: null, title });
+      const form = hiddenForm ? { alpha: 0, ex: { toolwindow: true, layered: true, transparent: true, appwindow: false } } : { alpha: 255, ex: { toolwindow: false, layered: false, transparent: false, appwindow: true } };
+      hw.set(id, { id, windowId: null, pid, rect: { ...rect }, concealed: false, agent: false, released: false, closed: false, gone: false, hidden, ...form, prevFg: null, title });
       return { id };
     },
     /** 窓が（Chrome ごと）無くなった */
@@ -258,6 +278,7 @@ export function fakeMainPort(os, { delayMs = 20, epoch = 'main-1' } = {}) {
       case 'closeAgent': return os.closeAgent(a.ref);
       case 'exportAgent': return os.exportAgent(a.ref);
       case 'adoptAgent': return os.adoptAgent(a.token, { revealed: a.revealed === true, profile: a.profile ?? null, userDataDir: a.userDataDir ?? null });
+      case 'sweepUntracked': return os.sweepUntracked();
       case 'openVisible': return os.openVisible(a.url);
       default: return os[action]();
     }

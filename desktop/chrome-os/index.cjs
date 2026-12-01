@@ -9,7 +9,7 @@ const { createMacChromeOs } = require('./mac.cjs');
 
 const FEATURES_NONE = Object.freeze({ dialog: false, raise: false, launch: false, conceal: false, watch: false, bounds: false, allow: false, enable: false });
 const ACTIONS = new Set(['snapshotWindows', 'findPermissionDialog', 'raise', 'yieldForeground', 'foreground', 'appWindow', 'close', 'allowPermission', 'enableRemoteDebugging',
-  'locateBrowser', 'launchWindow', 'findWindowByNonce', 'findWindowByBounds', 'hiddenSpot', 'conceal', 'reveal', 'release', 'closeAgent', 'exportAgent', 'adoptAgent', 'openVisible']);
+  'locateBrowser', 'launchWindow', 'findWindowByNonce', 'findWindowByBounds', 'hiddenSpot', 'conceal', 'reveal', 'release', 'closeAgent', 'exportAgent', 'adoptAgent', 'sweepUntracked', 'openVisible']);
 
 /**
  * @param {{ platform?: string, win32?: object|null, mac?: object|null, helper?: object|null, reason?: string, log?: (line: string) => void }} options
@@ -43,6 +43,8 @@ function createChromeOs({ platform = process.platform, win32 = null, mac = null,
     closeAgent: () => false,
     exportAgent: () => null,
     adoptAgent: () => null,
+    watchUntracked: () => {},
+    sweepUntracked: () => null,
     reconceal: () => 0,
     closeAllAgents: () => 0,
     raiseVisibleBrowser: () => ({ ok: false, reason: 'unsupported' }),
@@ -75,12 +77,15 @@ function attachChromeOs(worker, { chromeOs, openVisible = null, log = () => {} }
         case 'launchWindow': result = chromeOs.launchWindow(a); break;
         case 'findWindowByNonce': result = chromeOs.findWindowByNonce(a.nonce); break;
         case 'findWindowByBounds': result = chromeOs.findWindowByBounds({ bounds: a.bounds, port: a.port, since: a.since, tolerance: a.tolerance }); break;
-        case 'conceal': result = chromeOs.conceal(a.ref); break;
+        // profile・userDataDir を落とすと、main の入れ替わりの後に隠した窓のプロフィールが分からず、見える窓を開けない（ADR 0384）
+        case 'conceal': result = chromeOs.conceal(a.ref, { profile: a.profile ?? null, userDataDir: a.userDataDir ?? null }); break;
         case 'reveal': result = chromeOs.reveal(a.ref, { near: a.near }); break;
         case 'release': result = chromeOs.release(a.ref); break;
         case 'closeAgent': result = chromeOs.closeAgent(a.ref); break;
         case 'exportAgent': result = chromeOs.exportAgent(a.ref); break;
-        case 'adoptAgent': result = chromeOs.adoptAgent(a.token, { revealed: a.revealed === true }); break;
+        case 'adoptAgent': result = chromeOs.adoptAgent(a.token, { revealed: a.revealed === true, profile: a.profile ?? null, userDataDir: a.userDataDir ?? null }); break;
+        // 起動・更新の後、サーバーが窓を取り込み直した後の掃除（記録の無い隠した窓を数えて取り込む。無い層は null）
+        case 'sweepUntracked': result = chromeOs.sweepUntracked?.() ?? null; break;
         // 外から渡った URL が入った隠した窓のタブを見える窓で開き直す（main の口。無ければ false）
         case 'openVisible': result = openVisible ? await openVisible(a.url) : false; break;
         default: result = chromeOs[action](); break;
@@ -99,6 +104,8 @@ function attachChromeOs(worker, { chromeOs, openVisible = null, log = () => {} }
     }
   });
   ready();
+  // 記録の無い隠した窓（前の起動・更新で記録が落ちた窓）の見張りを始める（ADR 0384）。無い層・macOS は何もしない
+  try { chromeOs.watchUntracked?.(); } catch (error) { log(`watchUntracked failed: ${error.message}`); }
 }
 
 module.exports = { createChromeOs, attachChromeOs };

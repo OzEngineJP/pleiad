@@ -644,4 +644,43 @@ export default async function (t) {
       t.ok('引き継いでも、窓のタブは会話の範囲のまま', (await a.cmd('Target.getTargets')).result.targetInfos.length === 1);
     } finally { a?.close(); await r.stop(); }
   }
+
+  // ===== 起動・更新の後の引き継ぎで、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を数えて取り込む（ADR 0384）=====
+  {
+    const r = await rig();
+    let a;
+    try {
+      a = await agent(await r.relay.endpoint('one'));
+      await a.cmd('Target.setDiscoverTargets', { discover: true });
+      await a.cmd('Target.createTarget', { url: 'about:blank' });
+      // 前の起動で記録が落ちた窓（隠した姿のまま残っている）と、利用者の見える窓
+      const orphan = r.os.addWindow({ rect: { left: 6000, top: 0, width: 800, height: 600 }, hiddenForm: true });
+      const visible = r.os.addWindow({ rect: { left: 100, top: 100, width: 800, height: 600 }, title: 'user window' });
+      const lines = [];
+      const original = r.os.sweepUntracked;
+      r.os.sweepUntracked = async (...args) => { const result = await original(...args); lines.push(result); return result; };
+      const lost = await r.relay.readopt();
+      const hws = r.os.hwnds();
+      t.ok('引き継ぎの後に 1 回、記録の無い隠した窓を数えて取り込む（印のある窓は数えない）', lost === 0 && r.os.calls('sweepUntracked').length === 1 && lines[0]?.found === 1 && lines[0]?.adopted === 1, JSON.stringify({ lost, lines }));
+      t.ok('取り込んだのは記録の無い隠した窓だけ。利用者の見える窓には触れない', hws.find(h => h.id === orphan.id)?.agent === true && hws.find(h => h.id === visible.id)?.agent === false && hws.find(h => h.id === visible.id)?.closed === false && hws.find(h => h.id === visible.id)?.alpha === 255);
+      t.ok('結果を中継のログにも残す（サーバーの server.log に載る）', r.logs.some(line => line.startsWith('chrome-relay: sweep untracked found=1 adopted=1')), JSON.stringify(r.logs));
+      r.os.opts.noSweep = true;
+      t.ok('この操作を持たない層（古い main）でも、引き継ぎは止まらない', await r.relay.readopt() === 0);
+    } finally { a?.close(); await r.stop(); }
+  }
+  // 引き継ぎの途中で層が入れ替わったら（interrupted）、数えない（層が戻ったときの引き継ぎがやり直す）
+  {
+    const r = await rig();
+    let a;
+    try {
+      a = await agent(await r.relay.endpoint('one'));
+      await a.cmd('Target.setDiscoverTargets', { discover: true });
+      await a.cmd('Target.createTarget', { url: 'about:blank' });
+      const original = r.os.adoptAgent;
+      r.os.adoptAgent = async (...args) => { r.os.setPending(true); return original(...args); };
+      await r.relay.readopt();
+      r.os.adoptAgent = original;
+      t.ok('層が入れ替わっている途中は、記録の無い窓を数えない', r.os.calls('sweepUntracked').length === 0, JSON.stringify(r.os.calls('sweepUntracked')));
+    } finally { a?.close(); await r.stop(); }
+  }
 }
