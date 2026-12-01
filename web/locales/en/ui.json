@@ -5512,6 +5512,7 @@
       "admin": "Admin",
       "member": "Member",
       "guest": "Guest",
+      "formerUser": "Former user",
       "access": "Access",
       "none": "No access",
       "read": "Can view",

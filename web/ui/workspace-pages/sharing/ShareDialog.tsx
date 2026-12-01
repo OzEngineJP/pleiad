@@ -14,9 +14,10 @@ const grantLevels = ['none', ...levels];
 const date = (value: string) => new Date(value).toLocaleString();
 type Policy = { webPublishing: boolean; guestInvites: boolean };
 type Publication = { publication_id: string; view_id: string | null; expires_at: string | null; include_children: boolean; indexable: boolean };
-type Guest = { invite_id: string; used_by: string | null; expires_at: string; access: string; include_children: boolean };
+// Plus names the people it lists (member name, else the part of the email before @; null once they left); the raw user ID is never shown
+type Guest = { invite_id: string; used_by: string | null; used_by_name?: string | null; expires_at: string; access: string; include_children: boolean };
 type Settings = { policy: Policy; publicDelivery?: boolean; publications: Publication[]; guests: Guest[] };
-type Grants = { restricted: boolean; grants: { principal_kind: string; principal: string; access: number }[] };
+type Grants = { restricted: boolean; grants: { principal_kind: string; principal: string; name?: string | null; access: number }[] };
 type Invitation = { invite_id: string; mailto: string; link: string };
 
 /** A named field: the visible name above, the shared control below (the control carries the same name for reading aloud). */
@@ -138,7 +139,7 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
           <Check name="restricted" value={grants.restricted} />
         </Form>
         {grants.grants.map(grant => <div className="wp-sharing-row" key={grant.principal_kind + ':' + grant.principal}>
-          <span>{grant.principal_kind === 'role' ? label(grant.principal) : grant.principal} · {label(grantLevels[grant.access])}</span>
+          <span>{grant.principal_kind === 'role' ? label(grant.principal) : grant.name ?? label('formerUser')} · {label(grantLevels[grant.access])}</span>
           <Button className="btn" onClick={() => void run(() => send('grant', { kind: grant.principal_kind, principal: grant.principal, access: null }))}>{label('remove')}</Button>
         </div>)}
         <Form action="saveAccess" submit={data => void run(() => send('grant', {
@@ -160,7 +161,7 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
         </Form> : <p className="wp-sharing-note">{label('invitesOff')}</p>}
         {invite && <Link text={label('inviteLink')} href={invite.link} open={{ href: invite.mailto, text: label('openMail') }} />}
         {settings.guests.map(item => <div className="wp-sharing-item" key={item.invite_id + ':' + revision}>
-          <strong>{item.used_by ?? (Date.parse(item.expires_at) <= Date.now() ? label('expired') : label('pending') + ' · ' + date(item.expires_at))}</strong>
+          <strong>{item.used_by ? item.used_by_name ?? label('formerUser') : (Date.parse(item.expires_at) <= Date.now() ? label('expired') : label('pending') + ' · ' + date(item.expires_at))}</strong>
           <Form line action="saveAccess" submit={data => void run(() => send('guest', guestScope(data), item.invite_id))}>
             <Choice name="access" choices={levels} value={item.access} /><Check name="children" value={item.include_children} />
           </Form>
