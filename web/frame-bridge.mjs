@@ -7,6 +7,7 @@ import { shortcutLabel } from './keyboard.mjs';
 import { currentFrameRoute, frameHash, nativeViewForRoute, readFrameRoute, routeForNativeView } from './frame-routes.mjs';
 import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
+import { externalUrl, plusSectionEntryId } from './plus-settings-contract.mjs';
 import { signOutPlus } from './plus-account.mjs';
 import { settingsPages } from './frame-settings.mjs';
 
@@ -25,7 +26,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const view = query.get('view');
   const browserRoute = { area: 'pages', path: page ? [page, ...(view ? [view] : [])] : [] };
   const fromHash = readFrameRoute(location.hash);
-  const initial = plusBrowser && !fromHash ? browserRoute : fromHash;
+  let initial = plusBrowser && !fromHash ? browserRoute : fromHash;
   const outlets = {
     rail: byId('appFrameRailMount'), header: byId('appFrameHeaderMount'), list: byId('appFrameListMount'),
     body: byId('appFrameBodyMount'), settingsNav: byId('appFrameSettingsNavMount'),
@@ -37,7 +38,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   const update = changes => store.setState(({ frame }) => ({ frame: { ...frame, ...changes } }));
   const listOpen = () => root.classList.contains(narrow.matches ? 'side-open' : 'side-closed') === narrow.matches;
   let lastTab = 'chats', started = false, nativeReady = false, restoring = false, changing = false, changingNative = false;
-  let selectedNative = emptyRoute(lastTab), settingsParent = plusBrowser ? browserRoute : selectedNative;
+  let selectedNative = emptyRoute(lastTab), settingsParent = plusBrowser ? browserRoute : selectedNative, keepSettingsParent = false;
   const nativeRoutes = { chats: selectedNative, channels: emptyRoute('channels') };
   let routeRevision = 0;
   let counts = {};
@@ -49,10 +50,16 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   let plusAccount = null;
   let pendingPlusNavigation = null;
   const nativeTab = () => byId('sideFace').dataset.on ?? 'chats';
+  // Plus の設定の契約（web/plus-settings-contract.mjs）が登録した項目。ブラウザー版で契約があるときだけ空でない
+  const contractEntries = () => plusBrowser ? frame().settings.filter(entry => entry.contract && entry.loadBody) : [];
+  const contractIds = () => contractEntries().map(entry => entry.id);
+  // 左の列の「Pleiad Plus」の固定の行（id=plus）の代わりに開く、契約の Plus の先頭の項目
+  const contractHome = () => contractEntries().find(entry => entry.group === 'plus' && visibleSettings(entry.id))?.id;
   const visibleSettings = id => {
     const row = settingsPages.find(([key]) => key === id);
     const entry = frame().settings.find(item => item.id === id);
     if (entry?.requiresPlus && !frame().plus.connected) return false;
+    if (id === 'plus' && plusBrowser && contractEntries().length) return false;
     if (entry?.loadBody) return entry.visible !== false && (id !== 'plus' || frame().plus.available);
     // ブラウザー版の Plus のページは、ログインしていれば出す（旧画面の plusTab は使わない）
     if (plusBrowser && id === 'plus') return frame().plus.connected;
@@ -129,7 +136,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     if (route.area === 'pages' && pagesClosed()) { commit(selectedNative, { replace: true }); return; }
     if (same) return;
     if (settingsArea(route.area) && !visibleSettings(route.path[0])) {
-      showSettings({ area: 'settings', path: [visibleSettings('plus') ? 'plus' : 'setup'] });
+      showSettings({ area: 'settings', path: [contractHome() ?? (visibleSettings('plus') ? 'plus' : 'setup')] });
     }
   }
 
@@ -138,7 +145,9 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const id = route.path[0] ?? 'setup';
     if (!visibleSettings(id)) return false;
     const row = settingsPages.find(([key]) => key === id);
-    if (!settingsArea(frame().route.area) && !(plusBrowser && !started && nativeArea(frame().route.area))) settingsParent = frame().route;
+    // 起動の URL から設定へ直接入ったとき、「会話に戻る」の行き先は、設定の前の既定の画面（最初に開くはずだったもの）のまま
+    if (keepSettingsParent) keepSettingsParent = false;
+    else if (!settingsArea(frame().route.area) && !(plusBrowser && !started && nativeArea(frame().route.area))) settingsParent = frame().route;
     const lazyBody = ownsSettingBody(id);
     changing = true;
     try {
@@ -161,7 +170,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
     const revision = ++routeRevision;
     const navigation = getNativeNavigation?.();
     if (!nativeArea(route.area)) navigation?.invalidate();
-    if (settingsArea(route.area)) return showSettings(route);
+    if (settingsArea(route.area)) {
+      // 契約があるとき、固定の「Pleiad Plus」の行（plus）は無い。アカウントのメニューの「設定」・古い住所は、契約の Plus の先頭の項目へ読み替える
+      const home = route.path[0] === 'plus' ? contractHome() : undefined;
+      return showSettings(home ? { ...route, path: [home] } : route);
+    }
     if (!nativeArea(route.area)) {
       if (route.area !== 'pages' && !frame().areas.some(area => area.id === route.area)) return false;
       if (route.area === 'pages' && pagesClosed()) return false;
@@ -223,29 +236,27 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   }
 
   update({ narrow: narrow.matches, listOpen: listOpen() });
-  if (plusBrowser) {
-    // ブラウザー版のログアウト。ログインは入口の画面が受け持つので、ここには出さない（デスクトップ版は registerDesktopSettings が登録）
-    let leaving = false;
-    update({
-      accountActions: {
-        signOut() {
-          if (leaving) return;
-          leaving = true;
-          void signOutPlus(plusBrowser, { leave: url => location.assign(url), beforeLogout: beforeSignOut }).catch(error => {
-            leaving = false;
-            console.error(error);
-          });
-        },
-      },
+  // ブラウザー版のログアウト。ログインは入口の画面が受け持つので、ここには出さない（デスクトップ版は registerDesktopSettings が登録）
+  // アカウントのメニューと、Plus の設定の契約の ctx.signOut が同じ口を使う（二重に送らない）
+  let leaving = false;
+  const signOut = () => {
+    if (!plusBrowser || leaving) return;
+    leaving = true;
+    void signOutPlus(plusBrowser, { leave: url => location.assign(url), beforeLogout: beforeSignOut }).catch(error => {
+      leaving = false;
+      console.error(error);
     });
-  }
+  };
+  if (plusBrowser) update({ accountActions: { signOut } });
+  // 本当に外へ出る行（運営者の画面・請求の戻り先・退会など）。デスクトップ版・埋め込みは既定のブラウザーへ、ブラウザー版はこの窓で移る
+  const openLink = url => {
+    if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
+    else location.assign(url);
+  };
   mountAppFrame(byId('appFrameMount'), store, {
     outlets, translate: t, subscribeLanguage: onLanguageChange, nativeRailTabs: true, onListChange: setSidebar,
     onNavigate: route => { void navigate(route).catch(console.error); },
-    onExternal(url) {
-      if (desktopHost() || window.plyRemote?.shell === 'desktop' || window.top !== window) openExternalLink(url);
-      else location.assign(url);
-    },
+    onExternal: openLink,
   });
   applyDom(outlets.header);
   applyDom(outlets.settingsHeader);
@@ -310,12 +321,33 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   return {
     settingsChanged, ownsSettingBody, noteNative, listOpen, navigate,
     async openPlusBrowserSettings(section, kind) {
+      // 契約があり、その項目が開けるときは、別の画面へ移らず枠の中で開く。無い・開けないときは今までどおり
+      const entry = plusSectionEntryId(contractIds(), section, kind);
+      if (entry && await navigate({ area: 'settings', path: [entry] })) return;
       const [pageId, viewId] = settingsParent.area === 'pages' ? settingsParent.path : [];
       const url = await plusSettingsDestination(plusBrowser, section, {
         origin: location.origin, pageId, viewId, kind,
         theme: root.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       });
       location.assign(url);
+    },
+    // Plus の設定の契約の ctx（web/ui/frame/PlusSettingsEntry.tsx）に渡す口
+    close() { byId('backToChat')?.click(); },
+    /** http(s) だけを開く。ユーザー名・パスワード付きや別の形（javascript: など）は黙って捨てる */
+    openExternal(url) {
+      const href = externalUrl(url, location.href);
+      if (href) openLink(href);
+      else console.error('Refused to open a non-http(s) link from Plus settings');
+    },
+    signOut,
+    /** 契約の項目のうち、枠に登録されているもの（読み込みのあと・開始の前に、起動の URL の解釈へ渡す） */
+    settingsEntryIds: contractIds,
+    /** 起動の URL が指す契約の項目を、最初の画面として開く（start の前だけ）。開けなければ false で、今までどおりの最初の画面 */
+    startAtSettings(id) {
+      if (started || !contractIds().includes(id) || !visibleSettings(id)) return false;
+      initial = { area: 'settings', path: [id] };
+      keepSettingsParent = true;
+      return true;
     },
     syncList() {
       const open = listOpen();

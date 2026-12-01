@@ -33,6 +33,8 @@ const SUITES = [
   './unit/plus-session.mjs',
   './unit/plus-settings-link.mjs',
   './unit/plus-browser-signout.mjs',
+  // Plus が配る画面の設定の契約（web/plus-settings-contract.mjs）: 項目の読み込み・検査・組織と請求の対応・起動の URL の解釈
+  './unit/plus-settings-contract.mjs',
   './unit/plus-verify.mjs',
   './unit/review-plus-login.mjs',
   // 券（core/plus/tickets.mjs）: 取り方・確かめ方・公開鍵の覚え・jti の一度きり

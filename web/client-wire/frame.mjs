@@ -8,9 +8,10 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { registerPlusBrowserSettings, registerWorkspacePages } from '../generated/react.mjs';
+import { registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
-import { t, fmt } from '../i18n.mjs';
+import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings-contract.mjs';
+import { t, fmt, lang } from '../i18n.mjs';
 import { createClientConnectionStatus } from '../connection-status.mjs';
 import { desktopHost, openExternalLink } from '../link-open.mjs';
 import { app } from '../client-app.mjs';
@@ -73,4 +74,33 @@ export function wireFrame() {
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),
     recheck: app.connStatus.recheck, leave: app.connStatus.leave, act: app.connStatus.hostAction });
+}
+
+/**
+ * Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）を読み、返った項目を設定の左の列に登録する。
+ * 契約が無い・合わない・読めないときは何もしない（設定は今までどおり、組織・請求は別の画面へ移る）。
+ * 枠の開始（app.frame.start）の前に呼ぶ。起動の URL が /settings/organization|billing のとき、その項目を最初の画面にして URL を / に置き換える。
+ * @param {{ manifest: any, account: any, tenant?: any }} session  app.plusBrowser.loadSession() の結果
+ */
+export async function wirePlusSettingsContract(session) {
+  const contract = await loadPlusSettingsContract(session, { origin: location.origin, locale: lang });
+  if (!contract) return;
+  const { frame } = app;
+  try {
+    const unregister = registerPlusSettingsContract(contract, {
+      session: session.account, tenantId: session.tenant?.id,
+      theme: () => document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
+      // ワークスペースや名前が変わった通知。Pleiad は今は何もしない（次に開いたときに session を読み直す）
+      changed: () => {},
+    });
+    // bfcache に入るだけのとき（persisted）は残す。web/client.mjs の pagehide が、ほかの登録を外すのと同じ
+    addEventListener('pagehide', event => { if (!event.persisted) unregister(); });
+  } catch (error) {
+    console.error('Plus settings contract could not be registered', error);
+    return;
+  }
+  const tenants = [session.tenant, ...(session.account.tenants ?? [])].filter(Boolean);
+  const start = startupSettingsEntry(frame.settingsEntryIds(), location, tenants);
+  if (start && frame.startAtSettings(start.id)) history.replaceState(history.state, '', start.replace);
 }

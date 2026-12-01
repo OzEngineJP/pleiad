@@ -14,7 +14,7 @@ import { reloadForVersion } from './connection-status.mjs';
 import { escText, html } from './client-format.mjs';
 import { wireComposer } from './client-wire/composer.mjs';
 import { wireRuntime } from './client-wire/runtime.mjs';
-import { wireFrame } from './client-wire/frame.mjs';
+import { wireFrame, wirePlusSettingsContract } from './client-wire/frame.mjs';
 import { wireConversation } from './client-wire/conversation.mjs';
 import { wireHistory } from './client-wire/history.mjs';
 import { wireSession } from './client-wire/session.mjs';
@@ -80,9 +80,9 @@ if (app.plusBrowser) {
   // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
   const nativeStart = app.initialNativeRoute?.area === 'chats' || app.initialNativeRoute?.area === 'channels';
   void app.plusBrowser.loadSession().then(session => {
-    const { account } = session;
-    app.frame.plus({ signedIn: true, account: { email: account.email, operator: Boolean(account.billingAdminUrl) } },
+    app.frame.plus({ signedIn: true, account: { email: session.account.email, operator: Boolean(session.account.billingAdminUrl) } },
       plusSettingsNavigation(session));
+    return wirePlusSettingsContract(session); // 設定の契約。枠の開始の前に読む（起動の URL が設定を指すとき最初の画面にするため）
   }).catch(console.error).finally(() => (nativeStart ? connect() : app.frame.start()));
 } else {
   connect();

@@ -10,6 +10,8 @@ interface Props {
   translate: Translate;
   onNavigate: (route: AppRoute) => void;
   onExternal: (url: string) => void;
+  /** Plus の設定の契約（ブラウザー版）が運営者の項目を返しているとき、その先頭の ID。あれば運営者の行は外へ出ず、枠の中の設定で開く。 */
+  operatorEntry?: string;
   /** ログインはデスクトップ版だけ、ログアウトはデスクトップ版とブラウザー版（Plus が配る画面）に渡る。渡らなければ、その行は出さない。 */
   signIn?: () => void;
   signOut?: () => void;
@@ -20,13 +22,14 @@ interface Props {
  * 押すとアカウントのメニュー（メール・運営者の画面・設定・ログアウト、未ログインなら Pleiad Plus にログイン）が開く。
  * 設定の「Pleiad Plus」ページと、この入口のほかに、アカウントの置き場は無い。
  */
-export function AccountMenu({ plus, translate: t, onNavigate, onExternal, signIn, signOut }: Props) {
+export function AccountMenu({ plus, translate: t, onNavigate, onExternal, operatorEntry, signIn, signOut }: Props) {
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
   // 操作の行にはすべてアイコンを付ける（メールの見出しはメニューの title で、行ではない）。共通の Menu の icon に React の svg を渡す
   const items: MenuItem[] = [];
   const openSettings = { label: t('app.settings'), icon: <GearIcon />, onClick: () => onNavigate({ area: 'settings', path: ['plus'] }) };
   if (plus.connected) {
-    if (plus.operator) items.push({ label: t('app.frame.operator'), icon: <OperatorIcon />, onClick: () => onExternal(operatorUrl) });
+    if (plus.operator) items.push({ label: t('app.frame.operator'), icon: <OperatorIcon />,
+      onClick: () => operatorEntry ? onNavigate({ area: 'settings', path: [operatorEntry] }) : onExternal(operatorUrl) });
     items.push(openSettings);
     if (signOut) items.push({ sep: true }, { label: t('settings.plus.signOut'), icon: <LogoutIcon />, onClick: signOut });
   } else if (signIn) {

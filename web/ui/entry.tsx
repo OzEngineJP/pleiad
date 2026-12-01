@@ -62,6 +62,7 @@ import { createSidebarViewport as configureSidebarViewport } from './SidebarView
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
 import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
+import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
 import { frameId } from '../frame-routes.mjs';
 import { SolidRailIcon } from './frame/icons';
 import { createWorkspaceDataTransport } from '../transport.mjs';
@@ -452,6 +453,21 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
   store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
   return remove;
+}
+
+/**
+ * Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）が返した項目を、設定の左の列に登録する。
+ * 戻り値で外せる（アカウントが変わったときは外して登録し直す）。途中で登録に失敗したら、そこまでの分を外して投げる。
+ */
+export function registerPlusSettingsContract(contract: PlusSettingsContract, handlers: PlusSettingsHandlers) {
+  const removers: Array<() => void> = [];
+  try {
+    for (const entry of plusSettingsEntries(contract, handlers, t)) removers.push(registerAppSetting(entry));
+  } catch (error) {
+    for (const remove of removers) remove();
+    throw error;
+  }
+  return () => { for (const remove of removers) remove(); };
 }
 
 /**

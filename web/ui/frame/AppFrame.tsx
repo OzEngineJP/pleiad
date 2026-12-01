@@ -30,7 +30,7 @@ const nativeTabs = {
   channels: { id: 'faceChannels', wrap: 'faceChannelsWrap', panel: 'channelsView' },
 };
 
-function Rail({ areas, route, plus, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs }: AppFrameProps) {
+function Rail({ areas, route, plus, settings, accountActions, translate: t, onNavigate, onExternal, listOpen, onListChange, nativeRailTabs }: AppFrameProps) {
   const tablist = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLSpanElement>(null);
   const tabs = useRef(new Map<string, HTMLButtonElement>());
@@ -96,6 +96,7 @@ function Rail({ areas, route, plus, accountActions, translate: t, onNavigate, on
         { id: 'settings', 'aria-controls': 'settingsView', title: t('app.settings') })}
     </TabList>
     <AccountMenu plus={plus} translate={t} onNavigate={onNavigate} onExternal={onExternal}
+      operatorEntry={settings.find(entry => entry.contract && entry.loadBody && entry.group === 'operator')?.id}
       signIn={accountActions?.signIn} signOut={accountActions?.signOut} />
     <div className="rail-tools" id="railTools">
       <Button className="btn btn-icon" id="railSearch" title={t('app.searchTitle', { key: shortcutLabel('F', { shift: true }) })}
@@ -135,8 +136,10 @@ function SettingsPanels({ route, settings, plus, plusSections, translate: t, onN
     navigate: (path: readonly string[]) => onNavigate({ area: route.area, path: [active, ...path] }),
     closeList: () => { if (narrow) onListChange(false); } };
   const body = loadBody ? <LazySettingBody key={active} load={loadBody} section={details} translate={t} /> : Body && <Body {...details} />;
-  // Pleiad Plus のページ。デスクトップ版は PlusSettings（loadBody）、ブラウザー版（Plus が配る画面）は枠が組み立てる同じ並びのページ
-  const browserPlus = active === 'plus' && !body;
+  // Pleiad Plus のページ。デスクトップ版は PlusSettings（loadBody）、ブラウザー版（Plus が配る画面）は枠が組み立てる同じ並びのページ。
+  // Plus の設定の契約（web/plus-settings-contract.mjs）の項目があるときは、その項目が左の列に並ぶので、この入口のページは出さない
+  const contract = settings.some(setting => setting.contract && setting.loadBody);
+  const browserPlus = active === 'plus' && !body && !contract;
   const desktopRow = (body || browserPlus) && settingsPages.find(([rowId]) => rowId === active);
   const page = useMemo(() => ({ plus, plusSections, onExternal, openSettings: (setting: string) => onNavigate({ area: 'settings', path: [setting] }) }),
     [plus, plusSections, onExternal, onNavigate]);

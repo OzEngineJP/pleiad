@@ -2977,6 +2977,7 @@
       "organization": "Organization",
       "application": "App",
       "operator": "Operator administration",
+      "operatorGroup": "Operator",
       "plusSettingUnavailable": "This Plus setting could not be opened. Check your workspace access and try again."
     },
     "listSeparator": ", ",

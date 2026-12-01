@@ -2911,6 +2911,7 @@
       "organization": "組織",
       "application": "アプリ",
       "operator": "運営者の管理",
+      "operatorGroup": "運営者",
       "plusSettingUnavailable": "Plus の設定を開けませんでした。ワークスペースの権限を確認して、もう一度お試しください。"
     },
     "listSeparator": "・",

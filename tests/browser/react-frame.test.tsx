@@ -9,6 +9,8 @@ import { createPlusSettings } from '../../web/plus-settings-source.mjs';
 import { createUsageSource } from '../../web/usage-source.mjs';
 import { createRemoteSettings } from '../../web/remote-settings-source.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
+import { plusSettingsEntries, type PlusSettingsContext, type PlusSettingsContract, type PlusSettingsHandlers } from '../../web/ui/frame/PlusSettingsEntry';
+import type { SettingsEntry } from '../../web/ui/frame/types';
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -430,6 +432,154 @@ test('settings have one Pleiad Plus item above the application items and no sepa
   fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'app.frame.consumption' } });
   expect(within(menu).getByRole('button', { name: 'settings.nav.plus' }).className).not.toContain('setting-mismatch');
   expect(within(menu).getByRole('button', { name: 'settings.nav.usage' }).className).toContain('setting-mismatch');
+});
+
+// Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）の項目。本文は Plus のモジュール（mount）が描くので、ここでは偽の mount を渡す
+function contractSettings(overrides: Partial<PlusSettingsHandlers> = {}, operator = true) {
+  const handlers: PlusSettingsHandlers = {
+    session: { id: 'account-1' }, tenantId: 'tenant-1', theme: () => 'dark',
+    close: vi.fn(), openExternal: vi.fn(), signOut: vi.fn(), changed: vi.fn(), ...overrides,
+  };
+  const disposed: string[] = [];
+  const mount = vi.fn((id: string, root: HTMLElement, _context: PlusSettingsContext) => {
+    root.textContent = `body:${id}`;
+    return () => { disposed.push(id); };
+  });
+  const contract: PlusSettingsContract = {
+    mount,
+    entries: [
+      { id: 'plus-account', group: 'plus', label: 'Account' },
+      { id: 'plus-billing', group: 'plus', label: 'Billing' },
+      { id: 'plus-organization', group: 'plus', label: 'Organization', sub: 'Production team', tenantId: 'tenant-org' },
+      ...(operator ? [
+        { id: 'operator-accounts', group: 'operator', label: 'Accounts' },
+        { id: 'operator-audit', group: 'operator', label: 'Audit log' },
+      ] as const : []),
+    ],
+  };
+  const settings: SettingsEntry[] = [
+    { id: 'general', label: 'General', group: 'application' },
+    ...plusSettingsEntries(contract, handlers, key => key),
+  ];
+  return { handlers, disposed, mount, settings };
+}
+
+test('settings with a Plus contract list Plus, operator and application groups and drop the fixed Plus row and page', () => {
+  const { settings } = contractSettings();
+  const route = { area: 'settings' as const, path: ['plus-account'] };
+  const { props, update } = renderFrame({ route, settings, plus: { ...signedIn, operator: true } });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  // まとまりは 3 つ。Plus のまとまりも、契約があるときは見出しを持つ
+  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent))
+    .toEqual(['settings.nav.plus', 'app.frame.operatorGroup', 'app.frame.application']);
+  const [plusGroup, operatorGroup, appGroup] = [...menu.querySelectorAll('.settings-group')].map(group => within(group as HTMLElement));
+  const visible = (group: ReturnType<typeof within>) => group.getAllByRole('button').filter(button => !button.hidden).map(button => button.id);
+  expect(visible(plusGroup)).toEqual(['frame-setting-plus-account', 'frame-setting-plus-billing', 'frame-setting-plus-organization']);
+  expect(visible(operatorGroup)).toEqual(['frame-setting-operator-accounts', 'frame-setting-operator-audit']);
+  expect(appGroup.getByRole('button', { name: 'General' })).toBeDefined();
+  // 固定の「Pleiad Plus」の行は隠れる。本文は枠の 1 か所（#frameSettingBody）で、Plus の入口のページ（#plusPanel）は出ない
+  expect((menu.querySelector('#plusTab') as HTMLElement).hidden).toBe(true);
+  expect(props.outlets.settingsBody.querySelector('#plusPanel')).toBeNull();
+  // 補足は行の中に出る。押すと、その項目へ移る
+  const organization = within(menu).getByRole('button', { name: /Organization/ });
+  expect(organization.textContent).toContain('Production team');
+  fireEvent.click(organization);
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['plus-organization'] });
+  fireEvent.click(within(menu).getByRole('button', { name: 'Audit log' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['operator-audit'] });
+  expect(within(menu).getByRole('button', { name: 'Account', pressed: true }).id).toBe('frame-setting-plus-account');
+
+  // 検索は名前と補足に当たる
+  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'production' } });
+  expect(visible(plusGroup)).toEqual(['frame-setting-plus-organization']);
+  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: 'audit' } });
+  expect(visible(operatorGroup)).toEqual(['frame-setting-operator-audit']);
+
+  // ログインしていなければ、Plus の項目も運営者の項目も出さない（それぞれの見出しも）
+  fireEvent.change(within(menu).getByRole('searchbox'), { target: { value: '' } });
+  update({ route, settings, plus: { available: true, connected: false, email: '', operator: false } });
+  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['app.frame.application']);
+  expect(within(menu).queryByRole('button', { name: 'Audit log' })).toBeNull();
+  expect(within(menu).queryByRole('button', { name: 'Billing' })).toBeNull();
+});
+
+test('the operator group has no heading when the contract returns no operator entries', () => {
+  const { settings } = contractSettings({}, false);
+  renderFrame({ route: { area: 'settings', path: ['plus-account'] }, settings, plus: signedIn });
+  const menu = screen.getByRole('navigation', { name: 'app.settings' });
+  expect(within(menu).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['settings.nav.plus', 'app.frame.application']);
+  expect(menu.querySelector('[id^="frame-setting-operator-"]')).toBeNull();
+});
+
+test('a contract entry mounts Plus\'s body with the context, switches between entries and releases it when leaving', async () => {
+  const { handlers, disposed, mount, settings } = contractSettings();
+  const plus = { ...signedIn, operator: true };
+  const { props, update } = renderFrame({ route: { area: 'settings', path: ['plus-organization'] }, settings, plus });
+  await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+  const [id, root, context] = mount.mock.calls[0];
+  expect(id).toBe('plus-organization');
+  expect(props.outlets.settingsBody.querySelector('#frameSettingBody')!.contains(root)).toBe(true);
+  expect(root.textContent).toBe('body:plus-organization');
+  // 項目が持つ tenantId を使う。session・theme・各操作はそのまま渡る
+  expect(context).toMatchObject({ session: handlers.session, tenantId: 'tenant-org', theme: 'dark',
+    close: handlers.close, openExternal: handlers.openExternal, signOut: handlers.signOut, changed: handlers.changed });
+  expect(context.signal.aborted).toBe(false);
+  expect(screen.getByRole('heading', { level: 2, name: 'Organization' })).toBeDefined();
+
+  // 別の項目へ移ると、前の項目の signal が abort され、後始末が呼ばれる。tenantId を持たない項目は開いているワークスペース
+  update({ route: { area: 'settings', path: ['plus-billing'] } });
+  await waitFor(() => expect(mount).toHaveBeenCalledTimes(2));
+  expect(context.signal.aborted).toBe(true);
+  expect(disposed).toEqual(['plus-organization']);
+  expect(mount.mock.calls[1][2].tenantId).toBe('tenant-1');
+  expect(mount.mock.calls[1][2].signal.aborted).toBe(false);
+
+  // 設定を離れると、その項目も後始末される
+  update({ route: { area: 'chats', path: [] } });
+  expect(mount.mock.calls[1][2].signal.aborted).toBe(true);
+  expect(disposed).toEqual(['plus-organization', 'plus-billing']);
+  expect(props.outlets.settingsBody.querySelector('#frameSettingBody')!.textContent).toBe('');
+});
+
+test('a contract entry that cannot mount shows the unavailable notice instead of an empty page', async () => {
+  const { mount, settings } = contractSettings();
+  mount.mockImplementation(() => { throw new Error('mount failed'); });
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  renderFrame({ route: { area: 'settings', path: ['plus-account'] }, settings, plus: signedIn });
+  expect((await screen.findByRole('alert')).textContent).toBe('app.frame.plusSettingUnavailable');
+  expect(error).toHaveBeenCalled();
+  error.mockRestore();
+});
+
+test('a late cleanup from an async mount is called when the entry was left before it finished', async () => {
+  const { mount, settings } = contractSettings();
+  const cleanup = vi.fn();
+  let finish!: (dispose: () => void) => void;
+  mount.mockImplementationOnce(() => new Promise<() => void>(resolve => { finish = resolve; }) as never);
+  const route = { area: 'settings' as const, path: ['plus-account'] };
+  const { update } = renderFrame({ route, settings, plus: signedIn });
+  await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+  update({ route: { area: 'chats', path: [] } });
+  await act(async () => finish(cleanup));
+  expect(cleanup).toHaveBeenCalledOnce();
+});
+
+test('the account menu operator row opens the first operator entry in the frame when the contract has one', async () => {
+  const { settings } = contractSettings();
+  const { props } = renderFrame({ settings, plus: { ...signedIn, operator: true } });
+  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.frame.operator' }));
+  expect(props.onNavigate).toHaveBeenLastCalledWith({ area: 'settings', path: ['operator-accounts'] });
+  expect(props.onExternal).not.toHaveBeenCalled();
+});
+
+test('the account menu operator row still leaves for the operator page without an operator entry', async () => {
+  const { settings } = contractSettings({}, false);
+  const { props } = renderFrame({ settings, plus: { ...signedIn, operator: true } });
+  fireEvent.click(within(props.outlets.rail).getByRole('button', { name: 'test@example.invalid' }));
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'app.frame.operator' }));
+  expect(props.onExternal).toHaveBeenLastCalledWith('https://account.pleiad.dev/admin/tenant-billing');
+  expect(props.onNavigate).not.toHaveBeenCalled();
 });
 
 test('the current settings body survives frame updates and unmounts when leaving the page', async () => {

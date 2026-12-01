@@ -26,6 +26,23 @@ const unregister = registerAppArea({
 
 `registerAppSetting({ id, label, group, Body, requiresPlus })` で設定本文を登録する。`group` は `profile`、`account`、`consumption`、`organization`、`connections`、`application`、`operator` のいずれか。`organization` と `billing` の本文を登録すると、既定の Plus へのリンクが担当の本文に切り替わる。独自の Plus 専用項目は `requiresPlus: true` を指定する。
 
+### Plus が配る画面の設定の契約
+
+ブラウザー版では、Plus が配る固定版の目録 `manifest.settings = { contract: 1, components, body }` の `body`（`/_app/releases/<release>/<body>`）が、設定の項目と本文を持つ。`body` は組織・請求の `mountOrganization` / `mountBilling` に加えて次の 2 つを公開する。`web/plus-settings-contract.mjs` が読み込んで検査し（同じオリジンの `/_app/releases/<64 桁の 16 進>/` の下だけ。ID・重複・グループが合わない項目は捨てる）、`web/client-wire/frame.mjs` が枠の開始前に項目を `registerAppSetting` で登録する。
+
+```js
+// 左の列に出す項目。session は GET /session の応答（account）、tenant は開いているワークスペース（無ければ null）。
+export function settingsEntries({ session, tenant, locale }) // -> [{ id, group: 'plus' | 'operator', label, sub?, tenantId? }]
+// 1 項目の本文を root に描く。戻り値は後始末の関数（任意）。
+export function mountSettingsEntry(id, root, ctx)
+// ctx = { session, tenantId, signal, theme, close(), openExternal(url), signOut(), changed() }
+```
+
+- `id` は `^(plus|operator)-[a-z0-9-]+$`。`group` と頭が合うこと。左の列は「Pleiad Plus」「運営者」「アプリ」の 3 つのまとまりで、運営者のまとまりは項目が無ければ見出しごと出さない。運営者の画面の中身は Pleiad のリポジトリに置かず、Plus の `body` が描く。
+- `signal` は項目を離れるとき abort される。`close` は「会話に戻る」。`openExternal` は本当に外へ出る行（Google アカウント管理・退会・請求の戻り先など）に使い、http(s) だけを開く。`signOut` は `POST /session/logout` から戻り先へ移る。`changed` は今は何もしない。
+- 契約が無い・合わない（`api.settings` / `appApi.settings` が 1 でない、上の 2 つが無い古い固定版、読み込みの失敗）ときは、今までどおり固定の「Pleiad Plus」のページを出し、組織・請求は別の画面へ移る。
+- 契約があるとき、`/settings/organization|billing`（`?tenant=<id>`）で起動すると、対応する項目を枠の中で開いて URL を `/` に置き換える。請求は ID（個人は `plus-billing`、組織は `plus-organization-billing`）をワークスペースの種類で選ぶ。
+
 ## URL と履歴
 
 画面枠は `#pleiad/<area>/<path…>` を使い、区切りごとに URL エンコードする。既存のパスとクエリは保持する。対象の例は `#pleiad/pages/doc-123`、`#pleiad/chats/session-id`、`#pleiad/channels/channel/channel-id/thread-id`、`#pleiad/account/organization/members`。初回表示は現在の履歴項目を使う。操作による移動を追加し、ブラウザーの戻る・進むから対応する区画を復元する。

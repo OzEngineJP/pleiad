@@ -112,9 +112,16 @@ const settingsPaths = new Map([
   ['voice', 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zm-6 9a6 6 0 0 0 12 0m-6 6v3'],
   ['updates', 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0zm-9-1v5m0-9v.1'],
 ]);
-const settingsIconAliases = new Map([['integrations', 'remote'], ['delegation', 'organization']]);
+const settingsIconAliases = new Map([
+  ['integrations', 'remote'], ['delegation', 'organization'],
+  // Plus の設定の契約の項目（web/plus-settings-contract.mjs）。知らない ID は歯車
+  ['plus-account', 'plus'], ['plus-billing', 'usage'], ['plus-organization', 'organization'], ['plus-organization-billing', 'usage'],
+  ['operator-accounts', 'organization'], ['operator-usage', 'usage'], ['operator-tenant-billing', 'usage'],
+  ['operator-audit', 'apiKeys'], ['operator-admins', 'apiKeys'],
+]);
 
-export function SettingsIcon({ name }: { name: string }) {
+export function SettingsIcon({ name: id }: { name: string }) {
+  const name = id.startsWith('plus-') || id.startsWith('operator-') ? settingsIconAliases.get(id) ?? id : id;
   if (name === 'plus') return <AccountIcon />;
   if (name === 'notify') return <BellIcon />;
   if (name === 'memory') return <PagesIcon />;
