@@ -44,7 +44,10 @@ export default async function (t) {
   const calls = async () => { try { return JSON.parse(await fs.readFile(argsFile, 'utf8')); } catch { return []; } };
   const envCalls = async () => { try { return JSON.parse(await fs.readFile(envFile, 'utf8')); } catch { return []; } };
   try {
-    const { backend } = await import('../../core/backends/antigravity.mjs');
+    // モジュールのキャッシュを別にして、同じ worker で先に走った試験（backend-common など）が残した見通し（authGuess）・一覧 cache の影響を受けない
+    let reSeq = 0;
+    const freshBackend = async () => (await import(`../../core/backends/antigravity.mjs?re=passive-${Date.now()}-${++reSeq}`)).backend;
+    const backend = await freshBackend();
 
     // ---- 受動の認証状態の確認（probe 無し）は、見通しがどこにあっても `agy` を起こさない
     await backend.auth.status();
@@ -116,7 +119,7 @@ export default async function (t) {
     const modelsFile = path.join(dir, 'antigravity', 'models.json');
     const written = JSON.parse(await fs.readFile(modelsFile, 'utf8'));
     assert.ok(Array.isArray(written.rows) && written.rows.length > 0 && written.rows.length <= 64, '一覧の写しを上限付きで残す');
-    const fresh = (await import(`../../core/backends/antigravity.mjs?re=${Date.now()}`)).backend;
+    const fresh = await freshBackend();
     const { effortOptions, validateEffort } = await import('../../core/effort.mjs');
     const beforeRe = (await calls()).length;
     // 起動直後に models・validModel・effortOptions が並んでも、全員が同じ写しの読み込みを待つ
@@ -133,7 +136,7 @@ export default async function (t) {
 
     // ---- 写しが無い・壊れている新しいプロセスでも、保存済みの明示モデルは通す
     await fs.writeFile(modelsFile, 'not json');
-    const corrupt = (await import(`../../core/backends/antigravity.mjs?re=${Date.now() + 1}`)).backend;
+    const corrupt = await freshBackend();
     assert.equal(await corrupt.validModel('saved-gemini-3-pro-high'), true, '写しが壊れていても指定 id を保つ');
     assert.equal(await corrupt.validModel('bogus id!'), false);
     t.ok('写しが無い・壊れている新規でも指定 id を保つ', true);
@@ -181,8 +184,6 @@ export default async function (t) {
     //      ログイン中なら取れ、「確かめる→取る」の全体は 1 本に束ねる（並ぶ呼び出しは同じ結果を受け取る）
     delete process.env.FAKE_AGY_VERSION;
     await fs.rm(modelsFile, { force: true });
-    let reSeq = 0;
-    const freshBackend = async () => (await import(`../../core/backends/antigravity.mjs?re=${Date.now()}-${++reSeq}`)).backend;
     const catalogCalls = () => calls().then((a) => a.filter((x) => x.at(-1) === 'models'));
     const usageCalls = () => calls().then((a) => a.filter((x) => x.includes('/usage')));
     const gate = await freshBackend();

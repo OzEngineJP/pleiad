@@ -82,8 +82,8 @@ export default async function (t) {
 
   // ---- テストのサーバーの起動（tests/lib/server.mjs）は、実行元のシェルの起動用の変数と、会話のシェルへ渡す PLEIAD_CLI_*・PLEIAD_CONTROL_* を継がない
   const base = serverBaseEnv({ ...bootValues(scratch), PLEIAD_CLI_EXEC: 'Ply.exe', PLEIAD_CLI_SCRIPT: 's', PLEIAD_CLI_ELECTRON: '1', PLEIAD_CONTROL_URL: 'u',
-    PLY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', PLEIAD_TEST_GUARD_HOME: 'g', AGENT_HOST_DATA: 'd', AGENT_HOST_CODEX_BIN: 'codex', Path: 'p' });
-  t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLY_*・AGENT_BROWSER_* を除き、PLEIAD_TEST_*・テストが入れる AGENT_HOST_* は残す',
+    PLY_CONTEXT_URL: 'c', AGENT_BROWSER_SESSION: 'b', AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', ANTIGRAVITY_AGENT: '1', PLEIAD_TEST_GUARD_HOME: 'g', AGENT_HOST_DATA: 'd', AGENT_HOST_CODEX_BIN: 'codex', Path: 'p' });
+  t.ok('serverBaseEnv: 起動用の変数・PLEIAD_CLI_*・PLEIAD_CONTROL_*・PLY_*・AGENT_BROWSER_*・AGY_CLI_*・ANTIGRAVITY_* を除き、PLEIAD_TEST_*・テストが入れる AGENT_HOST_* は残す',
     JSON.stringify(Object.keys(base).sort()) === JSON.stringify(['AGENT_HOST_CODEX_BIN', 'AGENT_HOST_DATA', 'PLEIAD_TEST_GUARD_HOME', 'Path']), JSON.stringify(Object.keys(base)));
 
   // ---- env を組む所ごと（サーバーと同じく process.env から外した後に組む）

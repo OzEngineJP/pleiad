@@ -1648,7 +1648,7 @@ function listModels(account = null) {
     proc.stderr.setEncoding("utf8");
     proc.stderr.on("data", (c) => { err = cap(err, c); });
     proc.on("error", (e) => settle(reject, e));
-    proc.on("exit", () => {
+    proc.on("close", () => {
       const text = out + err;
       const defaultLabel = readDefault();
       if (/sign in/i.test(text)) return settle(reject, new Error(text.trim()));

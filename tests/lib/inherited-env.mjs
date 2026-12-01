@@ -11,8 +11,8 @@
 
 import { isBootEnvName } from '../../core/boot-env.mjs';
 
-/** Pleiad・agent-browser・Pleiad の制御の口の変数は、この接頭辞で外す */
-export const SCRUBBED_PREFIXES = ['AGENT_HOST_', 'PLEIAD_', 'PLY_', 'AGENT_BROWSER_'];
+/** Pleiad・agent-browser・Pleiad の制御の口・Antigravity の親会話（2 つ目以降のアカウントのファイル保存 env 含む）の変数は、この接頭辞で外す */
+export const SCRUBBED_PREFIXES = ['AGENT_HOST_', 'PLEIAD_', 'PLY_', 'AGENT_BROWSER_', 'AGY_CLI_', 'ANTIGRAVITY_'];
 
 /**
  * 接頭辞に当たっても残す変数（テストの実行に要り、利用者が意図して付けるもの）。インストール版 Pleiad は、どれも会話のシェルへ渡さない。
