@@ -858,6 +858,8 @@ const SUITES = [
   // Claude のモデル一覧: { refresh } は TTL・再試行待ちを無視して取り直して待つ
   './unit/claude-model-refresh.mjs',
   './unit/claude-model-match.mjs',
+  // Claude の会話一覧（10 秒ごとの引き直し）: 置き場（projects の uuid.jsonl）が変わっていなければ SDK を呼ばず、変わったら呼び直す
+  './unit/claude-native-list.mjs',
   // Claude のモデル一覧: アカウントごとの分離・無効化・秘匿・心拍と bot のアカウント解決（ADR 0329）
   './unit/claude-catalog-accounts.mjs',
   './unit/codex-background.mjs',
