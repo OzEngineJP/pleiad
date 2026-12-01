@@ -45,8 +45,6 @@ export function createWorkspaceDataTransport({ plus, ...hostOptions } = {}) {
 }
 
 const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;
-const workspaceReads = new Set(['listPages', 'getPage', 'listComments', 'getAttachment',
-  'getDatabase', 'getView', 'resolveView', 'getRow']);
 
 /**
  * The release server injects the startup URL only into the pinned browser app.
@@ -108,7 +106,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
   }
 
   async function workspaceRequest(operation, input, { signal } = {}) {
-    if (!workspaceReads.has(operation)) throw Object.assign(new Error('Plus workspace is read-only'), { code: 'FORBIDDEN' });
+    if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
     const { scope, csrf } = await loadScope();
     signal?.throwIfAborted();
     return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope } });
@@ -120,7 +118,8 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     return request('/session/workspace-page-sync/' + operation, { csrf, body, signal });
   }
 
-  return { loadSession, loadScope, workspaceRequest, syncRequest };
+  // writable: ページ・データベースの書き込みも同じ口（クッキー + CSRF）で送る。読み手（plus-workspace.mjs）が見て、書く操作を開く
+  return { loadSession, loadScope, workspaceRequest, syncRequest, writable: true };
 }
 
 /** Read the host's capabilities for the connection that requested them. */
