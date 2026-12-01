@@ -806,7 +806,8 @@ export const backend = {
       controlRuntime?.instructions && agentT(agentLocale, 'antigravity.controlDelivery'), secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n');
     const useAgent = Boolean(contextRuntime || browserInstructions || agentRuntime || computerRuntime || controlRuntime || secretsRuntime?.instructions || botInstructions);
     const owners = antigravityAgentOwners(contextRuntime);
-    // Skills・MCP を止める会話だけ agent 定義（--agent ply-context）で動かす。それ以外は session/new の MCP と systemPrompt で渡す
+    // Skills・MCP を止める会話だけ agent 定義（--agent ply-context）で動かす。それ以外は systemPrompt で渡す。
+    // Pleiad の中継はどちらも session/new・resume・load の mcpServers で渡す（応答の前に preload される。issue #256）
     const restricted = useAgent && agyRestricted(owners);
     const keys = keysOf({ contextKey, contextShape, browserEnv, hooksShape, computerKey, agentsKey, browserKey, controlKey, botKey, secretsKey, useAgent: restricted, profileKey: profile.key, yolo });
 
@@ -1039,7 +1040,7 @@ export const backend = {
             control: controlRuntime ? { url: controlRuntime.url, authorization: controlRuntime.headers?.Authorization, env: controlRuntime.env } : null, held: Boolean(plan) }) : null;
           const held = plan ? createHeldAcp({ client: plan.client, lifetime: 'conversation', childPrefix: ACP_CHILD_PREFIX }) : null;
           entry = newEntry(conversationId, { keys, profile, home: plan && agent ? agent.home : null, hookRuns: agent?.runs ? { file: agent.runs, offset: 0 } : null,
-            cleanup: agent?.cleanup ?? (() => {}), held, catalog, mcpServers: restricted ? [] : agent?.mcpServers ?? [],
+            cleanup: agent?.cleanup ?? (() => {}), held, catalog, mcpServers: agent?.mcpServers ?? [],
             mcpTokens: useAgent && agent ? relayTokens(agent.env) : [], cwd });
           entry.client = client = new AgyAcp({ cwd, home: agent?.home, extraDirs: botDirs, restricted, skipPermissions: yolo, profile,
             env: { ...process.env, ...secretsEnv, ...(agent?.env ?? {}), ...(browserEnv ?? {}) }, held, timeoutMs: START_TIMEOUT_MS, ...entryHandlers(entry) });

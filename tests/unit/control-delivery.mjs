@@ -1,7 +1,7 @@
 // ply_control（Pleiad の操作の一覧。ADR 0081）を 3 つのエージェントへ渡す形。LLM も本物の CLI も呼ばない（tests/unit/computer-delivery.mjs と同じ作り）:
 //   - Claude: SDK の query を身代わりにして、--mcp-config のファイル（ADR 0284）・env（会話のシェルへ渡す PLEIAD_CONTROL_*）・指示文・ツールごとの承認を見る
 //   - Codex: app-server の rpc を身代わりにして、thread/start の config（mcp_servers.ply_control・shell_environment_policy.set・developerInstructions）を見る
-//   - Antigravity: エージェント定義と環境変数（prepareAgent）と、4 本目の接続先として束ねる中継（agy は mcpServers の先頭の 1 本しか起こさない）を別プロセスで見る
+//   - Antigravity: ACP の mcpServers と環境変数（prepareAgent）と、4 本目の接続先として束ねる中継（agy は mcpServers の先頭の 1 本しか起こさない）を別プロセスで見る
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { ROOT } from '../lib/server.mjs';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
 import { backend as codex } from '../../core/backends/codex.mjs';
 import { rpc } from '../../core/backends/codex-rpc.mjs';
-import { agentDefinition, prepareAgent } from '../../core/backends/antigravity-context.mjs';
+import { relayMcpServers, prepareAgent } from '../../core/backends/antigravity-context.mjs';
 import { plyParts, PLY_PARTS } from '../../core/instruction-amount.mjs';
 import { createPlyMcp } from '../../core/ply-mcp.mjs';
 
@@ -141,25 +141,25 @@ export default async function (t) {
   } finally { Object.assign(rpc, originals); }
 
   // ---- Antigravity: エージェント定義と環境
-  const frontOf = (text) => Object.fromEntries(text.split('---')[1].trim().split('\n').map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
-  const serversOf = (def) => JSON.parse(frontOf(def).mcpServers);
-  const base = { owners: { instruction: 'native', skill: 'native', mcp: 'native' }, prompt: 'P', cwd: '/w', home: '/h', locale: 'ja', execPath: 'node', electron: false };
-  const aloneControl = serversOf(agentDefinition({ ...base, contextEnabled: false, controlEnabled: true }));
-  t.ok('agy: control だけなら ply_control の中継を 1 本（--control）', aloneControl.length === 1 && aloneControl[0].serverName === 'ply_control' && aloneControl[0].args.at(-1) === '--control', JSON.stringify(aloneControl));
-  const bundled = serversOf(agentDefinition({ ...base, contextEnabled: true, computerEnabled: true, browserEnabled: true, controlEnabled: true }));
+  const owners = { instruction: 'native', skill: 'native', mcp: 'native' };
+  const base = { execPath: 'node', electron: false };
+  const aloneControl = relayMcpServers({ ...base, contextEnabled: false, controlEnabled: true });
+  t.ok('agy: control だけなら ply_control の中継を 1 本（--control）', aloneControl.length === 1 && aloneControl[0].name === 'ply_control' && aloneControl[0].args.at(-1) === '--control', JSON.stringify(aloneControl));
+  const bundled = relayMcpServers({ ...base, contextEnabled: true, computerEnabled: true, browserEnabled: true, controlEnabled: true });
   t.ok('agy: mcpServers の先頭の 1 本しか起こさないので、context・computer・browser・control は 1 本の中継に束ねる', bundled.length === 1
-    && bundled[0].args.slice(1).join() === '--context,--computer,--browser,--control' && bundled[0].serverName === 'ply_context', JSON.stringify(bundled));
-  t.ok('agy: control を渡さなければ今までどおり（旗に --control が出ない）', !serversOf(agentDefinition({ ...base, contextEnabled: true, browserEnabled: true })).some((s) => s.args.includes('--control')));
-  const withContext = serversOf(agentDefinition({ ...base, contextEnabled: true, controlEnabled: true }));
+    && bundled[0].args.slice(1).join() === '--context,--computer,--browser,--control' && bundled[0].name === 'ply_context', JSON.stringify(bundled));
+  t.ok('agy: control を渡さなければ今までどおり（旗に --control が出ない）', !relayMcpServers({ ...base, contextEnabled: true, browserEnabled: true }).some((s) => s.args.includes('--control')));
+  const withContext = relayMcpServers({ ...base, contextEnabled: true, controlEnabled: true });
   t.ok('agy: context と control の 2 つも束ねる', withContext.length === 1 && withContext[0].args.slice(1).join() === '--context,--control');
 
-  const prepared = await prepareAgent({ owners: base.owners, prompt: 'P', cwd: process.cwd(), locale: 'ja', context: true, restricted: true, control: { url: runtime.url, authorization: runtime.headers.Authorization, env: runtime.env } });
+  const prepared = await prepareAgent({ owners, prompt: 'P', cwd: process.cwd(), locale: 'ja', context: true, restricted: true, control: { url: runtime.url, authorization: runtime.headers.Authorization, env: runtime.env } });
   try {
-    t.ok('agy: 置き場の agent.md に --control の中継が書かれる', /--control/.test(fs.readFileSync(path.join(prepared.home, '.agents', 'agents', 'ply-context', 'agent.md'), 'utf8')));
+    t.ok('agy: ACP の mcpServers に --control の中継が載る（agent.md には書かない）', prepared.mcpServers.some((s) => s.args.includes('--control'))
+      && /\nmcpServers: \[\]\n/.test(fs.readFileSync(path.join(prepared.home, '.agents', 'agents', 'ply-context', 'agent.md'), 'utf8')), JSON.stringify(prepared.mcpServers));
     t.ok('agy: env に中継の接続先（PLY_CONTROL_*）と、会話のシェルの CLI の接続情報（PLEIAD_CONTROL_*）', prepared.env.PLY_CONTROL_URL === runtime.url && prepared.env.PLY_CONTROL_AUTHORIZATION === runtime.headers.Authorization
       && prepared.env.PLEIAD_CONTROL_URL === runtime.env.PLEIAD_CONTROL_URL && prepared.env.PLEIAD_CONTROL_TOKEN === TOKEN, JSON.stringify(Object.keys(prepared.env)));
   } finally { prepared.cleanup(); }
-  const without = await prepareAgent({ owners: base.owners, prompt: 'P', cwd: process.cwd(), locale: 'ja', context: true });
+  const without = await prepareAgent({ owners, prompt: 'P', cwd: process.cwd(), locale: 'ja', context: true });
   try { t.ok('agy: control を渡さなければ env にも足さない', !Object.keys(without.env).some((k) => k.includes('CONTROL'))); } finally { without.cleanup(); }
 
   // ---- Antigravity: 中継（別プロセス）

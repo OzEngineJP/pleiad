@@ -55,10 +55,10 @@ try {
   ok("capabilities.computerUse は images: path・150 秒ごとに分ける", backend.capabilities.computerUse?.images === "path" && backend.capabilities.computerUse?.waitSliceMs === 150_000,
     JSON.stringify(backend.capabilities.computerUse));
 
-  // ---- 1. agent.md に 2 本目の中継、env に接続先。指示文に共通の文と agy での呼び方
+  // ---- 1. ACP の mcpServers に 2 本目の中継、env に接続先。指示文に共通の文と agy での呼び方
   const first = await turn({ prompt: "mcp-tools" });
   const recorded = JSON.parse(await fs.readFile(agentFile, "utf8").catch(() => "null"));
-  const servers = recorded?.front?.mcpServers ?? [];
+  const servers = recorded?.mcpServers ?? [];
   const computer = servers.find((s) => s.serverName === "ply_computer");
   ok("computerRuntime があれば中継を渡す（Skills・MCP を Pleiad が持たない会話は session/new の mcpServers。ACP）", Boolean(recorded) && servers.length > 0, JSON.stringify(recorded?.agent));
   ok("渡す mcpServers に ply_computer の中継（--computer）を足す", computer && computer.args?.at(-1) === "--computer" && /agy-context-relay\.mjs$/.test(computer.args?.[0] ?? ""), JSON.stringify(servers));
@@ -95,8 +95,8 @@ try {
   // ---- 4. computerRuntime を外した次のターンは agy を起こし直し、ply_computer を渡さない
   const plain = await turn({ prompt: "mcp-tools", sessionId: sid, runtime: null });
   const again = JSON.parse(await fs.readFile(agentFile, "utf8").catch(() => "null"));
-  ok("渡さなくなったら起こし直し、中継も env も無い", !plain.error && !(again?.front?.mcpServers ?? []).some((s) => s.serverName === "ply_computer") && again?.computerUrl === null,
-    JSON.stringify({ agent: again?.agent, servers: again?.front?.mcpServers, url: again?.computerUrl }));
+  ok("渡さなくなったら起こし直し、中継も env も無い", !plain.error && !(again?.mcpServers ?? []).some((s) => s.serverName === "ply_computer") && again?.computerUrl === null,
+    JSON.stringify({ agent: again?.agent, servers: again?.mcpServers, url: again?.computerUrl }));
 } catch (error) {
   ok("worker が最後まで走る", false, String(error?.stack ?? error));
 } finally {
