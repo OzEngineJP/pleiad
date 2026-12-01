@@ -6,7 +6,7 @@
 // 本文の編集（editBlocks）は、ブラウザー版と同じページ同期（Yjs の exchange）で書く。
 // ローカルの SQLite のページはここを通らない（画面から見えない）。ファイルは消さず動かさない。
 import { createHash } from 'node:crypto';
-import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds } from '../workspace-data/document.mjs';
+import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
@@ -54,6 +54,12 @@ function derivedRequestId(requestId, label) {
   const hex = createHash('sha256').update(label + ':' + requestId).digest('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+// Plus の添付の名前は、スラッシュ・円記号・制御文字・サロゲートの片割れを持てず、180 文字まで。画面の file.name をそこに合わせる
+function attachmentName(name) {
+  let clean = name.replace(/[\\/\p{Cc}\p{Cs}]/gu, '_').trim();
+  while (clean.length > 180) clean = Array.from(clean).slice(0, -1).join('');
+  return clean;
+}
 const unsupported = operation => () => { throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet'); };
 const fail = (code, message) => { throw new WorkspaceRelayError(code, message); };
 
@@ -66,6 +72,7 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
  * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
+ * - transfer: データベースの「インポート」「エクスポート」の入口（中継が取り込み・書き出しの操作を持たない）
  */
 export const pagesCapabilities = Object.freeze({
   propertyKinds: [...creatableKinds],
@@ -73,6 +80,7 @@ export const pagesCapabilities = Object.freeze({
   columnWidths: false,
   groupBy: false,
   filterContains: ['text', 'multi_select'],
+  transfer: false,
 });
 
 /**
@@ -176,19 +184,28 @@ export function createPlusWorkspacePages({ session }) {
     return { page: { ...await pageOf(created.id), inline: Boolean(inline) } };
   }
 
-  async function editBlocks({ id, ifRevision, edits }) {
-    requireValue(Array.isArray(edits), 'Block edits must be a list');
-    const meta = await send('getPage', { id });
-    if (ifRevision !== undefined && meta.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Page changed');
+  /** ページ同期でページの本文（Yjs）を手元に開く。閉じるのは呼んだ側（close は同期の接続と文書を捨てる） */
+  async function openDocument(id, meta) {
     const { scope } = await app.loadScope();
     const doc = createPageDocument();
     const sync = pageSync({ doc, scope: { ...scope, pageId: id, generation: meta.generation }, transport: {
       authorize: body => app.syncRequest('authorize', body),
       exchange: body => app.syncRequest('exchange', body),
     } });
+    const close = () => { sync.close({ discard: true }); doc.destroy(); };
     try {
       await sync.sync();
       if ([...doc.share.keys()].some(name => name !== 'default')) throw new WorkspaceRelayError('FORBIDDEN', 'Unsupported page document');
+    } catch (error) { close(); throw error; }
+    return { doc, sync, close };
+  }
+
+  async function editBlocks({ id, ifRevision, edits }) {
+    requireValue(Array.isArray(edits), 'Block edits must be a list');
+    const meta = await send('getPage', { id });
+    if (ifRevision !== undefined && meta.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Page changed');
+    const { doc, sync, close } = await openDocument(id, meta);
+    try {
       const results = [];
       // blockId の無いブロックは、読み手が「legacy-<番号>」と呼んでいる。書くときに本物の id を付けて、同じ番号のブロックへ寄せる
       if (edits.some(edit => legacyId.test(edit?.blockId ?? ''))) doc.transact(() => ensureBlockIds(doc));
@@ -205,10 +222,7 @@ export function createPlusWorkspacePages({ session }) {
       });
       await sync.sync();
       return { page: await pageOf(id), results };
-    } finally {
-      sync.close({ discard: true });
-      doc.destroy();
-    }
+    } finally { close(); }
   }
 
   // Plus の createRow は末尾にしか足せない。「この行の前に」と言われたら、足したあとで updateRow の beforeId で動かす
@@ -233,9 +247,55 @@ export function createPlusWorkspacePages({ session }) {
     return read('getRow', { id, databaseId: target });
   }
 
+  // 選んだ文字へのコメント。画面は {start:{blockId, leaf, offset}, end} で送る。Plus は文書の相対位置（Yjs）で受けるので、
+  // 同期した本文でその位置を作ってから渡す（ローカルのストアの addComment と同じ作り方）。再送は同じ requestId のまま。
   async function addComment(input) {
-    if (input.range) throw new WorkspaceRelayError('UNSUPPORTED', 'Comments on selected text are not available with Pleiad Plus pages yet');
-    return send('addComment', input);
+    if (!input.range) return send('addComment', input);
+    const meta = await send('getPage', { id: input.pageId });
+    const { doc, close } = await openDocument(input.pageId, meta);
+    let range;
+    try { range = makeRange(doc, input.range); } finally { close(); }
+    return send('addComment', { ...input, range, blockId: input.blockId ?? range.start.blockId });
+  }
+
+  // Plus のコメントの行は、投稿者が uid・範囲が文書の相対位置。画面が読む形（ローカルのストアと同じ）にそろえる:
+  // - selection: 範囲を今の本文の {blockId, leaf, offset} に直したもの（消えた文字は null）
+  // - author: 自分の uid は、画面が自分の名前に使うメールアドレスにする（ほかの人は uid のまま。Plus に人の一覧の口が無い）
+  async function listComments(input) {
+    const [comments, status] = await Promise.all([send('listComments', input), session.status({ refresh: false })]);
+    const mine = status?.signedIn && status.uid && status.email ? { uid: status.uid, email: status.email } : undefined;
+    let doc;
+    let close = () => {};
+    try {
+      if (comments.some(comment => comment.range)) {
+        const opened = await openDocument(input.pageId, await send('getPage', { id: input.pageId }));
+        ({ doc, close } = opened);
+      }
+      return comments.map(comment => ({ ...comment,
+        author: mine && comment.author === mine.uid ? mine.email : comment.author,
+        selection: doc && comment.range ? resolveRange(doc, comment.range) : null }));
+    } finally { close(); }
+  }
+
+  // データベースの一覧（「データベースへのリンク」の候補）。ページの木の kind が database のもの
+  async function listDatabases() {
+    const pages = await send('listPages', {});
+    return pages.filter(page => page.kind === 'database').map(publicPage);
+  }
+
+  // 添付ファイル。Plus の添付は共有の添付の口（ページごと・100 MB まで・1 ファイルの上限は使用量の枠）。
+  // 画面は {id, pageId, name, mediaType, bytes(base64)} で送る。Plus が決める id を返す（画面は本文の中の参照に使う）。
+  async function addAttachment({ id, pageId, name, mediaType, bytes, requestId }) {
+    requireValue(typeof pageId === 'string' && pageId && typeof name === 'string' && name.trim() && typeof bytes === 'string' && bytes,
+      'Invalid attachment');
+    const { tenantId, workspaceId } = await loadScope();
+    const path = `/v1/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}`
+      + `/pages/${encodeURIComponent(pageId)}/sharing/attachments`;
+    const created = await post(path, { version: 1, requestId: requestId ?? id ?? derivedRequestId(pageId + name, 'attachment'),
+      name: attachmentName(name), content: bytes });
+    const attachmentId = created.attachment_id ?? created.id;
+    if (!attachmentId) throw new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus did not return an attachment id');
+    return { id: attachmentId, pageId, name: created.name ?? name, mediaType: mediaType ?? null };
   }
 
   // 定義の保存。画面は定義まるごとを送るので、今の定義との差を Plus の個別の操作に分けて順に出す。
@@ -284,17 +344,17 @@ export function createPlusWorkspacePages({ session }) {
   const operations = {
     capabilities: () => pagesCapabilities,
     // 読む（ブラウザー版と同じ読み手）
-    listPages: input => read('listPages', input), getPage: input => read('getPage', input), listComments: input => read('listComments', input),
+    listPages: input => read('listPages', input), getPage: input => read('getPage', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
     getDatabase: input => read('getDatabase', input), getView: input => read('getView', input),
     resolveView: input => read('resolveView', input), getRow: input => read('getRow', input),
     // 書く
-    createPage, updatePage, editBlocks, createDatabase, saveDatabase, createRow, updateRow, addComment,
+    createPage, updatePage, editBlocks, createDatabase, saveDatabase, createRow, updateRow, addComment, listComments, listDatabases, addAttachment,
     deletePage: ({ id, ifRevision }) => send('deletePage', { id, ifRevision }),
     restorePage: ({ deletionId }) => send('restorePage', { deletionId }),
     resolveComment: input => send('resolveComment', input),
   };
-  for (const name of ['exchange', 'parseFormula', 'listDatabases', 'backlinks', 'addAttachment',
+  for (const name of ['exchange', 'parseFormula', 'backlinks',
     'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'importCsv', 'exportCsv']) {
     operations[name] = unsupported(name);
   }

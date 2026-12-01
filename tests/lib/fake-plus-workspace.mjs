@@ -6,8 +6,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
-import { WorkspaceError } from '../../core/workspace-data/validation.mjs';
+import { fromBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
 
 const readBody = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString('utf8'); };
 const send = (res, status, body, headers = {}) => {
@@ -43,6 +44,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
     failOn: null,        // { operation, status, body } を入れると、その操作の次の 1 回だけがその誤りになる（ほかの操作は通る）
     stage: 'write',      // 'read' なら書く呼び出しは FORBIDDEN
     honorIds,            // false なら、画面が決めた id を使わない古い Plus を真似る
+    comments: [],        // Plus のコメントの行（投稿者は uid、範囲は文書の相対位置）。ローカルのストアは使わない
+    commentRequests: new Map(), // requestId → 返した行（同じ requestId の再送は同じ行を返す）
+    commentAuthor: 'user-1', // 投稿者の uid（plus-host の偽のアカウントの uid）
+    attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
   };
   const open = () => openWorkspaceData(dataDir);
   const withStore = fn => { const store = open(); try { return fn(store); } finally { store.close(); } };
@@ -129,7 +134,42 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
         ...(body.beforeId === undefined ? {} : { beforeRowId: body.beforeId }) });
       return { id: row.id, version: row.version };
     },
-    listComments: (store, body) => store.listComments({ pageId: body.pageId }),
+    // Plus のコメント。範囲は文書の相対位置 {start:{blockId, relative}, end} で受け、ページの今の本文で検査する
+    addComment: (store, body) => {
+      const prior = state.commentRequests.get(body.requestId);
+      if (prior) return prior;
+      if (typeof body.body !== 'string' || !body.body.trim()) throw new WorkspaceError('INVALID', 'body');
+      const page = store.getPage({ id: body.pageId });
+      const parentId = body.threadId ?? null;
+      let blockId = body.blockId ?? null;
+      if (parentId) {
+        const parent = state.comments.find(comment => comment.id === parentId && !comment.parentId);
+        if (!parent) throw new WorkspaceError('NOT_FOUND', 'thread');
+        if (body.range || body.blockId) throw new WorkspaceError('INVALID', 'threadId');
+        blockId = parent.blockId;
+      } else if (body.range) {
+        const doc = createPageDocument(fromBase64(store.exchange({ id: body.pageId, generation: page.generation }).update));
+        try {
+          if (!resolveRange(doc, body.range) || (blockId && blockId !== body.range.start.blockId)) throw new WorkspaceError('INVALID', 'range');
+          blockId = body.range.start.blockId;
+        } finally { doc.destroy(); }
+      }
+      const comment = { id: crypto.randomUUID(), pageId: body.pageId, threadId: parentId, parentId, blockId, author: state.commentAuthor,
+        body: body.body, range: body.range ?? null, createdAt: new Date().toISOString(), resolvedAt: null };
+      state.comments.push(comment);
+      if (body.requestId) state.commentRequests.set(body.requestId, comment);
+      return comment;
+    },
+    resolveComment: (store, body) => {
+      const comment = state.comments.find(item => item.id === body.id && item.pageId === body.pageId);
+      if (!comment) throw new WorkspaceError('NOT_FOUND', 'comment');
+      comment.resolvedAt = body.resolved ? comment.resolvedAt ?? new Date().toISOString() : null;
+      return comment;
+    },
+    listComments: (store, body) => {
+      store.getPage({ id: body.pageId });
+      return state.comments.filter(comment => comment.pageId === body.pageId).map(comment => ({ ...comment }));
+    },
     getDatabase: (store, body) => store.getDatabase({ id: body.id }),
     getView: (store, body) => rawView(store.getView({ databaseId: body.databaseId, viewId: body.viewId, offset: body.offset ?? 0,
       limit: body.limit }), body.offset ?? 0),
@@ -139,10 +179,16 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       if (!data) throw new WorkspaceError('NOT_FOUND', 'view');
       return rawView(data, body.offset ?? 0);
     },
-    getAttachment: (store, body) => { const { bytes, ...attachment } = store.getAttachment({ id: body.id }); return { ...attachment, content: bytes }; },
+    // Plus の getAttachment はページの id（pageId）も要る
+    getAttachment: (store, body) => {
+      if (typeof body.pageId !== 'string') throw new WorkspaceError('INVALID', 'pageId');
+      const { bytes, ...attachment } = store.getAttachment({ id: body.id });
+      if (attachment.pageId !== body.pageId) throw new WorkspaceError('NOT_FOUND', 'attachment');
+      return { id: attachment.id, name: attachment.name, mediaType: attachment.mediaType, size: attachment.size, content: bytes };
+    },
   };
 
-  async function handle(req, res, run, operation) {
+  async function handle(req, res, run, operation, okStatus = 200) {
     const text = await readBody(req);
     const body = text ? JSON.parse(text) : {};
     if (!bearer(req)) return reject(res, 401, 'FORBIDDEN');
@@ -157,11 +203,13 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       state.failNext = null;
       return send(res, status, failure, headers);
     }
-    try { return send(res, 200, withStore(store => run(store, body))); }
+    try { return send(res, okStatus, withStore(store => run(store, body))); }
     catch (error) {
       if (error instanceof WorkspaceError) {
         const code = error.code === 'CAPACITY' ? 'QUOTA_EXCEEDED' : error.code;
-        return reject(res, statusOf[code] ?? 400, code, code === 'QUOTA_EXCEEDED' ? { quota: { kind: 'pages', limit: 1000 } } : {});
+        const fileSize = error.message === 'file-size';
+        return reject(res, statusOf[code] ?? 400, code, code === 'QUOTA_EXCEEDED'
+          ? { quota: fileSize ? { kind: 'file-size', limit: state.attachmentLimit } : { kind: 'pages', limit: 1000 } } : {});
       }
       throw error;
     }
@@ -182,6 +230,27 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true } = {}) {
       if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
       return operations[operation](store, body);
     }, operation);
+  });
+  // 共有の添付の口（Plus の page-sharing-routes の POST .../pages/{pageId}/sharing/attachments）。画面の添付はこれで上げる。
+  // 種類は中身から決める（png・jpeg・webp 以外は octet-stream）。同じ requestId の再送は、前と同じ添付を返す
+  plus.route('POST', new RegExp('^/v1/tenants/[^/]+/workspaces/[^/]+/pages/[^/]+/sharing/attachments$'), async (req, res, url) => {
+    const [, , , tenant, , workspace, , pageId] = url.pathname.split('/');
+    return handle(req, res, (store, body) => {
+      state.operations.push({ operation: 'sharing.addAttachment', body, authorization: req.headers.authorization, pageId, tenant, workspace });
+      if (tenant !== tenantId || workspace !== workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
+      if (state.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
+      if (body.version !== 1 || typeof body.requestId !== 'string' || typeof body.name !== 'string' || !body.name.trim()
+        || body.name.length > 180 || /[\\/\p{Cc}\p{Cs}]/u.test(body.name) || typeof body.content !== 'string' || !body.content) {
+        throw new WorkspaceError('INVALID', 'attachment');
+      }
+      const bytes = Buffer.from(body.content, 'base64');
+      if (state.attachmentLimit && bytes.length > state.attachmentLimit) throw new WorkspaceError('CAPACITY', 'file-size');
+      const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png'
+        : bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) ? 'image/jpeg'
+          : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' ? 'image/webp' : 'application/octet-stream';
+      const saved = store.addAttachment({ requestId: body.requestId, pageId, name: body.name.trim(), mediaType: type, bytes: body.content });
+      return { attachment_id: saved.id, name: saved.name };
+    }, 'sharing.addAttachment', 201);
   });
   plus.route('POST', new RegExp('^/v1/workspace-page-sync/(authorize|exchange)$'), async (req, res, url) => {
     const operation = 'sync.' + url.pathname.split('/').at(-1);

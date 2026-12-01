@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as Y from 'yjs';
 import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
-import { createPageDocument, snapshotOf } from '../../core/workspace-data/document.mjs';
+import { createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
@@ -259,7 +259,91 @@ export default async function (t) {
     const capabilities = await ok('capabilities', {});
     t.ok('capabilities は、この版の Plus のページで出す入口の印を返す（列の種類・列の編集・幅・グループ分け・「含む」）',
       capabilities.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false
-      && capabilities.columnWidths === false && capabilities.groupBy === false && capabilities.filterContains.join() === 'text,multi_select');
+      && capabilities.columnWidths === false && capabilities.groupBy === false && capabilities.filterContains.join() === 'text,multi_select'
+      && capabilities.transfer === false);
+
+    // コメント: 選んだ文字への範囲つきコメントは、中継が同期した本文で相対位置を作って Plus に渡す。一覧は選択範囲と自分の名前をつける
+    const commentBlock = block.attrs.blockId;
+    const selection = { start: { blockId: commentBlock, leaf: 0, offset: 0 }, end: { blockId: commentBlock, leaf: 0, offset: 2 } };
+    const commentRequest = randomUUID();
+    const whole = await ok('addComment', { pageId: id, author: 'user@example.com', body: 'ページへ', requestId: randomUUID() });
+    t.ok('範囲の無いコメントはそのまま Plus に届く（投稿者は Plus がログインから決める）',
+      whole.range === null && whole.blockId === null && whole.author === 'user-1' && whole.parentId === null);
+    const ranged = await ok('addComment', { pageId: id, author: 'user@example.com', body: '選んだ所へ', range: selection, requestId: commentRequest });
+    const rangedSent = sent('addComment').find(item => item.body.requestId === commentRequest);
+    const syncedDoc = createPageDocument(Buffer.from(fake.withStore(store => store.exchange({ id, generation: store.getPage({ id }).generation }).update), 'base64'));
+    t.ok('選んだ文字へのコメントは、文書の相対位置（blockId と relative）にして Plus に届く（offset のままは送らない）',
+      typeof rangedSent.body.range.start.relative === 'string' && rangedSent.body.range.start.offset === undefined
+      && rangedSent.body.range.start.blockId === commentBlock && rangedSent.body.blockId === commentBlock
+      && ranged.blockId === commentBlock && ranged.range.end.blockId === commentBlock);
+    t.ok('Plus が受けた相対位置は、本文の今の文字（0〜2 文字目）を指す',
+      JSON.stringify(resolveRange(syncedDoc, ranged.range)) === JSON.stringify({ start: { blockId: commentBlock, leaf: 0, offset: 0 },
+        end: { blockId: commentBlock, leaf: 0, offset: 2 } }));
+    syncedDoc.destroy();
+    const sameRequest = await ok('addComment', { pageId: id, author: 'user@example.com', body: '選んだ所へ', range: selection, requestId: commentRequest });
+    t.ok('同じ requestId の再送は、同じコメントを返す（二重にならない）',
+      sameRequest.id === ranged.id && fake.state.comments.filter(comment => comment.range).length === 1);
+    const reply = await ok('addComment', { pageId: id, author: 'user@example.com', body: '返信', threadId: ranged.id, requestId: randomUUID() });
+    t.ok('返信は threadId で Plus に届く', reply.parentId === ranged.id && reply.blockId === commentBlock && reply.range === null);
+    const outOfRange = await call('addComment', { pageId: id, author: 'user@example.com', body: '外', requestId: randomUUID(),
+      range: { start: { blockId: commentBlock, leaf: 0, offset: 0 }, end: { blockId: commentBlock, leaf: 0, offset: 99 } } });
+    t.ok('本文の外を指す範囲は 400 INVALID（Plus へは届かない）',
+      outOfRange.status === 400 && outOfRange.body.code === 'INVALID' && fake.state.comments.length === 3);
+    const noBlock = await call('addComment', { pageId: id, author: 'user@example.com', body: '無い', requestId: randomUUID(),
+      range: { start: { blockId: randomUUID(), offset: 0 }, end: { blockId: randomUUID(), offset: 1 } } });
+    t.ok('無いブロックを指す範囲は 404 NOT_FOUND', noBlock.status === 404 && noBlock.body.code === 'NOT_FOUND');
+    const comments = await ok('listComments', { pageId: id });
+    const rangedRow = comments.find(comment => comment.id === ranged.id);
+    t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分の uid は自分のメールアドレスにする',
+      comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === 'user-1@example.com')
+      && comments.find(comment => comment.id === whole.id).selection === null && comments.find(comment => comment.id === reply.id).threadId === ranged.id);
+    fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', createdAt: new Date(Date.now() + 1000).toISOString() });
+    const withOther = await ok('listComments', { pageId: id });
+    t.ok('ほかの人のコメントの投稿者は uid のまま（Plus に人の一覧の口が無い）', withOther.at(-1).author === 'someone-else');
+    const resolved = await ok('resolveComment', { pageId: id, id: ranged.id, resolved: true });
+    t.ok('コメントの解決が Plus に届く', typeof resolved.resolvedAt === 'string' && (await ok('listComments', { pageId: id }))
+      .find(comment => comment.id === ranged.id).resolvedAt === resolved.resolvedAt);
+
+    // データベースの一覧と添付ファイル
+    const databases = await ok('listDatabases', {});
+    t.ok('データベースの一覧は、Plus のページの木の kind が database のもの', databases.length === 1 && databases[0].id === databaseId
+      && databases[0].kind === 'database');
+    const bytes = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('png body')]).toString('base64');
+    const attachmentRequest = randomUUID();
+    const uploaded = await ok('addAttachment', { id: attachmentRequest, requestId: attachmentRequest, pageId: id, name: '図.png',
+      mediaType: 'image/png', bytes });
+    const uploadSent = sent('sharing.addAttachment')[0];
+    t.ok('添付は Plus の共有の添付の口（個人の範囲・ページ別）へ requestId・名前・中身で届く',
+      uploadSent.tenant === fake.state.tenantId && uploadSent.workspace === fake.state.workspaceId && uploadSent.pageId === id
+      && uploadSent.body.requestId === attachmentRequest && uploadSent.body.name === '図.png' && uploadSent.body.content === bytes
+      && uploadSent.body.version === 1 && /^Bearer /.test(uploadSent.authorization));
+    t.ok('返す id は Plus が決めた添付の id（画面は本文の参照にそれを使う）', typeof uploaded.id === 'string' && uploaded.pageId === id
+      && uploaded.name === '図.png');
+    const downloaded = await ok('getAttachment', { id: uploaded.id, pageId: id });
+    t.ok('上げた添付を、同じ id と pageId で読み戻せる（種類は中身から Plus が決める）',
+      downloaded.bytes === bytes && downloaded.mediaType === 'image/png' && downloaded.name === '図.png');
+    const noPage = await call('getAttachment', { id: uploaded.id });
+    t.ok('pageId の無い添付の読み出しは Plus が断る（400 INVALID）', noPage.status === 400 && noPage.body.code === 'INVALID');
+    const again2 = await ok('addAttachment', { id: attachmentRequest, requestId: attachmentRequest, pageId: id, name: '図.png', mediaType: 'image/png', bytes });
+    t.ok('同じ requestId の再送は同じ添付を返す', again2.id === uploaded.id);
+    const sanitized = await ok('addAttachment', { id: randomUUID(), pageId: id, name: 'a/b\\c.txt', mediaType: 'text/plain',
+      bytes: Buffer.from('plain').toString('base64') });
+    t.ok('Plus が受けない文字（スラッシュ・円記号）の入った名前は _ に直して送る',
+      sent('sharing.addAttachment').at(-1).body.name === 'a_b_c.txt' && sanitized.name === 'a_b_c.txt'
+      && (await ok('getAttachment', { id: sanitized.id, pageId: id })).mediaType === 'application/octet-stream');
+    fake.state.attachmentLimit = 4;
+    const tooBig = await call('addAttachment', { id: randomUUID(), pageId: id, name: '大.bin', mediaType: 'application/octet-stream',
+      bytes: Buffer.from('12345678').toString('base64') });
+    fake.state.attachmentLimit = null;
+    t.ok('1 ファイルの上限を超えた添付は 413 QUOTA_EXCEEDED（kind: file-size）と上限を画面へ返す',
+      tooBig.status === 413 && tooBig.body.code === 'QUOTA_EXCEEDED' && tooBig.body.quota.kind === 'file-size' && tooBig.body.quota.limit === 4);
+    const emptyFile = await call('addAttachment', { id: randomUUID(), pageId: id, name: '空', bytes: '' });
+    t.ok('空の添付は Plus へ送らず 400 INVALID', emptyFile.status === 400 && emptyFile.body.code === 'INVALID'
+      && sent('sharing.addAttachment').length === 4);
+    fake.state.stage = 'read';
+    const readOnlyUpload = await call('addAttachment', { id: randomUUID(), pageId: id, name: 'r.bin', bytes: Buffer.from('r').toString('base64') });
+    fake.state.stage = 'write';
+    t.ok('書けない状態の Plus への添付は 403 FORBIDDEN', readOnlyUpload.status === 403 && readOnlyUpload.body.code === 'FORBIDDEN');
 
     // 誤り: 上限・読み取り専用・つながらない・ログアウト・まだ無い機能
     fake.state.failNext = { status: 413, body: { version: 1, code: 'QUOTA_EXCEEDED', quota: { kind: 'pages', limit: 50, used: 50, requested: 1 } } };
@@ -275,6 +359,10 @@ export default async function (t) {
     t.ok('Plus が一時的に使えないときは 503 UNAVAILABLE', unavailable.status === 503 && unavailable.body.code === 'UNAVAILABLE');
     const unsupported = await call('exportWorkspace', {});
     t.ok('中継がまだ持たない操作は 501 UNSUPPORTED', unsupported.status === 501 && unsupported.body.code === 'UNSUPPORTED');
+    const unsupportedKinds = await Promise.all(['exportCsv', 'importCsv', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'previewWorkspace',
+      'importWorkspace', 'backlinks', 'parseFormula'].map(operation => call(operation, {})));
+    t.ok('取り込み・書き出し・被リンク・数式の確認は 501 UNSUPPORTED（画面は capabilities で入口を出さない・呼ばない）',
+      unsupportedKinds.every(result => result.status === 501 && result.body.code === 'UNSUPPORTED'));
 
     // 古い Plus（画面の id を使わない）: 作ったものを片付けて、使えないと返す
     const count = () => fake.withStore(store => store.listPages({ all: true }).length);
