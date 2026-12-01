@@ -159,6 +159,22 @@ export default async function (t) {
     t.ok('モデルの認証キーをリクエスト本文や会話に出さない',
       !JSON.stringify([fixture.model.calls, history, events]).includes('fixture-key-only'));
 
+    // クラウドのホストは全部許可から始まる。選べるのは 3 つ（人がモードを選ぶと次からはそれを覚えるので、選ぶ前に確かめる）
+    const vocab = await client.cmd('modes', { backend: 'pleiad-agent' });
+    const cloudModes = vocab?.modes ?? vocab ?? {};
+    t.ok('クラウドのホストの Pleiad Agent は全部許可が既定で、選べるのは 3 つ',
+      Object.keys(cloudModes).join() === 'default,plan,bypass' && cloudModes.bypass.isDefault === true && !cloudModes.default.isDefault,
+      JSON.stringify(cloudModes));
+    const { sessionId: bypassSession } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
+    await client.cmd('setTurnSettings', { sessionId: bypassSession, model: 'fixture' });
+    const bypassMark = client.mark();
+    const bypassTurn = await client.runTurn({ sessionId: bypassSession, prompt: 'host shell fixture' }, { ms: 20_000 });
+    t.ok('モードを選ばずに送ると、承認を聞かずに Pleiad のシェルを実行する', bypassTurn.outcome === 'ok' &&
+      !client.since(bypassMark).some(e => e.type === 'permission' && e.sessionId === bypassSession) &&
+      fixture.model.calls.at(-1).messages.some(m => m.role === 'tool' && m.content.includes('PLEIAD_SHELL_FIXTURE')) &&
+      client.since(bypassMark).some(e => e.type === 'running' && e.turns?.some(turn => turn.sessionId === bypassSession && turn.mode === 'bypass')),
+      JSON.stringify(client.since(bypassMark).filter(e => e.type === 'running' || e.type === 'permission').slice(0, 3)));
+
     const { sessionId: steerSession } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
     const steerMark = client.mark();
     fixture.model.hold();
@@ -227,6 +243,35 @@ export default async function (t) {
     t.ok('常に許可した道具を同じ会話で使うと、再起動後も承認を聞かない',
       always.outcome === 'ok' && !client.since(alwaysMark).some(event => event.type === 'permission' && event.sessionId === alwaysSession) &&
       await fs.readFile(filePath, 'utf8') === 'proposed text');
+
+    // 承認を待っている間に全部許可へ替えると、待っていた呼び出しを通す（前は CLI が待ちを取り消し、拒否になっていた）
+    async function switchToBypass(prompt, messageId) {
+      const { sessionId: id } = await client.cmd('newSession', { backend: 'pleiad-agent', cwd });
+      await client.cmd('setTurnSettings', { sessionId: id, model: 'fixture' });
+      const from = client.mark();
+      await client.cmd('sendMessage', { sessionId: id, messageId, prompt, mode: 'default' });
+      const card = await waitForCard(id, 'tool', from);
+      await client.cmd('setTurnSettings', { sessionId: id, mode: 'bypass' });
+      const applied = await client.cmd('applyTurnSettingsNow', { sessionId: id });
+      const settledCard = await client.waitFor(e => e.type === 'permissionSettled' && e.id === card.id, { from });
+      await client.waitFor(e => e.type === 'turnEnd' && e.sessionId === id, { from, ms: 20_000 });
+      const result = client.since(from).find(e => e.type === 'tool.result' && e.sessionId === id);
+      return { id, card, applied, settledCard, result, from };
+    }
+    const liveShell = await switchToBypass('host shell fixture', 'ply-agent-live-bypass-shell');
+    t.ok('シェルの承認を待っている間に全部許可へ替えると、そのシェルを実行する',
+      liveShell.applied.applied === 'live' && liveShell.settledCard.allow === true && liveShell.result?.isError === false &&
+      fixture.model.calls.at(-1).messages.some(m => m.role === 'tool' && m.content.includes('PLEIAD_SHELL_FIXTURE')) &&
+      client.since(liveShell.from).some(e => e.type === 'mode' && e.sessionId === liveShell.id && e.mode === 'bypass' && e.live === true),
+      JSON.stringify([liveShell.applied, liveShell.settledCard, liveShell.result]));
+    await fs.rm(filePath);
+    const liveWrite = await switchToBypass('[fixture:write]', 'ply-agent-live-bypass-write');
+    t.ok('書き込みの承認を待っている間に全部許可へ替えると、その書き込みを実行する',
+      liveWrite.settledCard.allow === true && await exists() && await fs.readFile(filePath, 'utf8') === 'proposed text',
+      JSON.stringify([liveWrite.applied, liveWrite.settledCard, liveWrite.result]));
+    const nextWrite = await client.runTurn({ sessionId: liveWrite.id, prompt: '[fixture:write]' }, { ms: 20_000 });
+    t.ok('替えた後のターンも承認を聞かない', nextWrite.outcome === 'ok' &&
+      !client.since(liveWrite.from).some(e => e.type === 'permission' && e.sessionId === liveWrite.id && e.id !== liveWrite.card.id));
 
     const surveyMark = client.mark();
     await client.cmd('sendMessage', { sessionId, messageId: 'ply-agent-survey-001', prompt: '[fixture:survey]' });

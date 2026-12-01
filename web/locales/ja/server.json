@@ -526,6 +526,19 @@
     "locked": "暗号化して保存した秘密情報を、この起動では復号できません。Pleiad デスクトップから開いてください",
     "unknownFormat": "秘密情報の形式が不明です"
   },
+  "pleiadAgent": {
+    "modes": {
+      "allowAll": "全部許可",
+      "allowAllShort": "全部",
+      "allowAllNote": "確認なし。ファイルの編集もコマンドもそのまま通す",
+      "ask": "毎回確認",
+      "askShort": "確認",
+      "askNote": "ファイルの編集やコマンドのたびに聞く",
+      "readOnly": "読むだけ",
+      "readOnlyShort": "読む",
+      "readOnlyNote": "読んで調べるだけ。書き込みやコマンドは断る"
+    }
+  },
   "claude": {
     "description": "公式サブスク認証 · スキル・MCP 連携に対応",
     "listSeparator": "、",

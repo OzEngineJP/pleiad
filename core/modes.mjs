@@ -30,6 +30,12 @@ export function modePosition(entry) {
   };
 }
 
+// 保存されたモード名を今のモードに直す（knownMode。一覧から外したモードは、近いモードの aliases に載せておけばそちらへ寄る。
+// Pleiad Agent の auto・acceptEdits → default、readonly → plan）と、何も選んでいない会話が始まるモード（startingMode。
+// isDefault の印 → default → 先頭）。画面と同じ規則なので web/mode-defaults.mjs の 1 つを使う。
+// 始まりのモードは強いもの（クラウドの Pleiad Agent の bypass）でありうるので、知らない値の受け皿（server の firstMode）とは分ける。
+export { knownModeOf as knownMode, defaultModeOf as startingMode } from '../web/mode-defaults.mjs';
+
 /**
  * 強さの比較。範囲を先に見て、同じなら自律で比べる。
  *

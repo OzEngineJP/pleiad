@@ -33,7 +33,7 @@ import { DIFFICULTIES, SIGNALS, kindOrder, levelOrder, kindAt, normalizeSettings
 import { botCandidates, botRoutingDefaults, botRoutingSettings, resolveBotRoutingMode } from './bots/routing.mjs';
 import { judgeDifficulty, normalizeKey, JUDGE_USE, JUDGE_SERVICE, JUDGE_TIMEOUT_MS } from './delegation-judges.mjs';
 import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
-import { canDelegate, resolveDelegatedMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES } from './modes.mjs';
+import { canDelegate, resolveDelegatedMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES, knownMode, startingMode } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
 import * as gitInfo from './git-info.mjs';
 import { createRepoRootMemo } from './repo-root-memo.mjs';
@@ -3646,8 +3646,10 @@ async function resolveMode(sessionId, given, backend) {
   // 新しいセッションは「前に選んだもの」から始める。毎回選び直させない
   const prefs = await store.getPrefs();
   const fallback = (prefs.backends ? prefs.backends[backend.id] : prefs)?.mode;
-  const mode = asked ?? saved ?? fallback ?? firstMode(modes);
-  return modes[mode] ? mode : firstMode(modes);
+  const mode = asked ?? saved ?? fallback;
+  // 何も選んでいなければ始まりのモード（クラウドの Pleiad Agent は bypass）。外したモードは近いものへ、知らないものは弱い既定へ
+  if (mode == null) return startingMode(modes);
+  return knownMode(modes, mode) ?? firstMode(modes);
 }
 
 /**
@@ -8259,7 +8261,8 @@ const askPermission = async ({ toolName, input, sessionId, toolUseID, title, sig
       remoteRelay?.update(chromeWaitOf(cards[0].payload.browserHandoff));
       return true;
     };
-    const onAbort = () => settle({ allow: false, messageKey: 'aborted' });
+    // 待っている間に確認なしのモードへ替えたら、エージェントが通したことを示して閉じる（core/backends/pleiad-agent.mjs）
+    const onAbort = () => settle(signal?.reason?.allowedByMode === true ? { allow: true } : { allow: false, messageKey: 'aborted' });
     const settle = (answer) => {
       if (groupKey) chromeLoginGroups.forget(sessionId);
       const nextLogin = loginGroup ? chromeLoginGroups.finish(groupKey, loginGroup, sessionId, answer) : null;

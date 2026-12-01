@@ -496,6 +496,15 @@ sidecar 側の `setMode` / `setModel` は `exclusive()` を通す（既存の re
 | Antigravity | `auto` | full | judge | – |
 | Antigravity | `plan` | readonly | ask | – |
 | Antigravity | `yolo` | full | never | – |
+| Pleiad Agent | `default`（毎回確認。前の `auto`・`acceptEdits` もここへ寄せる） | workspace | ask | – |
+| Pleiad Agent | `plan`（読むだけ。前の `readonly` もここへ寄せる） | readonly | ask | ✓ |
+| Pleiad Agent | `bypass`（全部許可。クラウドのホストの既定） | full | never | – |
+
+Pleiad Agent は選べるモードを 3 つに絞った（2026-12-01）。外したモードで保存された会話・bot・ルーティンは
+`aliases` で近いものへ寄せる（`knownMode`）。始まりのモードは `isDefault` の印の付いたもの（`startingMode`）で、
+クラウドのホスト（`AGENT_HOST_KIND=cloud`）では全部許可、PC のホストでは毎回確認のまま。
+承認を待っている間に全部許可へ替えると、ホストが待っていた呼び出しを許可で答え、その呼び出しが終わってから CLI のモードを替える
+（CLI はモードが替わると待ちを取り消して拒否にするため）。
 
 強制できるのは sandbox を持つ Codex だけ。Claude・Antigravity の範囲は宣言であり、
 超えたことを機械的に止める手段が無い。委譲の規則はこの違いを見て「聞くかどうか」を変える。

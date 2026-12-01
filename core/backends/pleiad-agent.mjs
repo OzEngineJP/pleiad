@@ -283,8 +283,17 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
   const requests = new Map();
   const decisions = new Map();
   const modes = new Map();
-  const handle = { setMode(next) {
-    if (!turnSent || signal?.aborted || !supportsTools) return false;
+  // The agent denies a call whose approval is answered after its mode changed,
+  // so switching to bypass while a card waits used to skip the very call the
+  // user wanted to let through. The host answers those cards itself and tells
+  // the agent about bypass only once the calls it allowed have finished.
+  const approvals = new Map();
+  const allowed = new Map();
+  let hostMode = mode ?? 'default';
+  let agentMode = hostMode;
+  let deferredMode = null;
+  const sendMode = next => {
+    agentMode = next;
     const request = randomUUID();
     return new Promise(resolve => {
       const timer = setTimeout(() => settle(false), 3000);
@@ -292,6 +301,33 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
       modes.set(request, settle);
       void send({ type: 'mode.set', id: request, turnId: id, mode: next });
     });
+  };
+  const allowNow = frame => {
+    allowed.set(frame.id, frame.toolCallId);
+    void send({ type: 'approval.resolve', id: randomUUID(), requestId: frame.id, turnId: id, allow: true });
+  };
+  const releaseMode = () => {
+    if (allowed.size || deferredMode === null) return;
+    const next = deferredMode;
+    deferredMode = null;
+    if (next !== agentMode) void sendMode(next);
+  };
+  const handle = { setMode(next) {
+    if (!turnSent || signal?.aborted || !supportsTools) return false;
+    hostMode = next;
+    if (next === 'bypass') {
+      for (const [requestId, { frame, decision }] of approvals) {
+        approvals.delete(requestId);
+        decision.abort({ allowedByMode: true });
+        allowNow(frame);
+      }
+    }
+    if (allowed.size) {
+      deferredMode = next;
+      return true;
+    }
+    deferredMode = null;
+    return next === agentMode ? true : sendMode(next);
   } };
   let send, supportsTools = false;
   let child, closed, exit, timer, stopTimer, abort, protocolError;
@@ -407,6 +443,10 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         else if (pendingSteers.delete(frame.id)) emit({ type: 'userMessage.delivered', messageId: frame.id, nativeId: frame.messageId });
       } else if (frame.type === 'event' && frame.turnId === id) {
         normalize(frame.event);
+        if (frame.event?.type === 'tool.call.completed') {
+          for (const [requestId, toolCallId] of allowed) if (toolCallId === frame.event.toolCallId) allowed.delete(requestId);
+          releaseMode();
+        }
       } else if (frame.type === 'context' && frame.turnId === id && Number.isFinite(frame.estimatedTokens)) {
         const windowTokens = config.windowTokens ?? frame.estimatedTokensThreshold;
         if (Number.isFinite(windowTokens) && windowTokens > 0) {
@@ -420,14 +460,19 @@ async function runTurn({ prompt, sessionId, hostSessionId, messageId, cwd, model
         modes.get(frame.id)(frame.type === 'accepted');
       } else if (frame.type === 'decision.cancel' && frame.turnId === id) {
         decisions.get(frame.id)?.abort();
+        if (allowed.delete(frame.id)) releaseMode();
+      } else if (frame.type === 'approval.request' && frame.turnId === id && hostMode === 'bypass' && !decisions.has(frame.id)) {
+        allowNow(frame);
       } else if ((frame.type === 'approval.request' || frame.type === 'interaction.request') && frame.turnId === id && !decisions.has(frame.id)) {
         const decision = new AbortController();
         decisions.set(frame.id, decision);
+        if (frame.type === 'approval.request') approvals.set(frame.id, { frame, decision });
         const decisionSignal = signal ? AbortSignal.any([signal, decision.signal]) : decision.signal;
         void resolveDecision(frame, { sessionId: hostSessionId ?? nativeId, askPermission, signal: decisionSignal,
           restoring: pendingDecision?.id === frame.id })
           .catch(() => ({ allow: false }))
           .then(answer => {
+            approvals.delete(frame.id);
             if (!decisionSignal.aborted) return send({ type: frame.type.replace('.request', '.resolve'), id: randomUUID(),
               requestId: frame.id, turnId: id, ...answer });
           }).finally(() => decisions.delete(frame.id));
@@ -527,13 +572,15 @@ export const backend = {
     const result = await backend.internalTurn(args);
     return result.aborted ? null : result.text;
   },
+  // 選べるのは 3 つ。キーは CLI のモード名のまま。外した auto・acceptEdits・readonly の会話は aliases で近いものへ寄せる（core/modes.mjs の knownMode）。
+  // クラウドのホスト（Pleiad が管理するホスト）では全部許可から始める。PC のホストは毎回確認のまま（ホストの設定を緩めない）
   modes: () => ({
-    default: { label: t('modes.ask'), scope: 'workspace', autonomy: 'ask', enforced: false },
-    auto: { label: 'auto', scope: 'workspace', autonomy: 'ask', enforced: false },
-    acceptEdits: { label: t('modes.acceptEdits'), scope: 'workspace', autonomy: 'judge', enforced: false },
-    plan: { label: t('modes.plan'), scope: 'readonly', autonomy: 'ask', enforced: true },
-    readonly: { label: 'Read-only', scope: 'readonly', autonomy: 'never', enforced: true },
-    bypass: { label: 'Bypass', scope: 'full', autonomy: 'never', enforced: false },
+    default: { label: t('pleiadAgent.modes.ask'), short: t('pleiadAgent.modes.askShort'), note: t('pleiadAgent.modes.askNote'),
+      scope: 'workspace', autonomy: 'ask', enforced: false, aliases: ['auto', 'acceptEdits'], ...(managedBackendIds ? {} : { isDefault: true }) },
+    plan: { label: t('pleiadAgent.modes.readOnly'), short: t('pleiadAgent.modes.readOnlyShort'), note: t('pleiadAgent.modes.readOnlyNote'),
+      scope: 'readonly', autonomy: 'ask', enforced: true, aliases: ['readonly'] },
+    bypass: { label: t('pleiadAgent.modes.allowAll'), short: t('pleiadAgent.modes.allowAllShort'), note: t('pleiadAgent.modes.allowAllNote'),
+      scope: 'full', autonomy: 'never', enforced: false, ...(managedBackendIds ? { isDefault: true } : {}) },
   }),
   async setModeLive(handle, mode) { return await handle?.setMode?.(mode) === true; },
   models: async () => {

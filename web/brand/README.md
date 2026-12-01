@@ -28,4 +28,8 @@ their respective owners and are stored locally to avoid runtime third-party requ
   (https://github.com/lobehub/lobe-icons, MIT). Added a path ID for SVG `use`; the path
   geometry is unchanged. Rendered in the text color (retrieved 2026-10-18).
 
+- `pleiad-icon.svg`: Pleiad's own mark (the same file as `site/assets/pleiad-icon.svg`), also used for
+  Pleiad Agent. Its `mark` group takes its colors from `--ink`, `--ink-blue` and `--fill-primary`,
+  so it follows light and dark mode.
+
 Retrieved 2026-09-12 (`antigravity.svg`: 2026-09-16). Original colors and aspect ratios are preserved.

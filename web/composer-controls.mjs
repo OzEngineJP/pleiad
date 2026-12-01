@@ -18,6 +18,7 @@ import { t } from "./i18n.mjs";
 import { splitChipLabel } from "./composer-layout.mjs";
 import { runMark } from "./arc.mjs";
 import { botIcon } from "./channels/bot-icon.mjs";
+import { defaultModeOf } from "./mode-defaults.mjs";
 import { agentLogo } from "./side.mjs";
 import { percentText } from "./header-usage.mjs";
 
@@ -135,8 +136,8 @@ export function baseName(p) {
 /** 承認モードが「確認なし・制限なし」か（core/modes.mjs の軸: 範囲 full・自律 never） */
 export const isDanger = (m) => m?.scope === "full" && m?.autonomy === "never";
 
-/** 既定の承認モード。client.mjs の selectedMode と同じ規則（default が無ければ先頭） */
-export const defaultModeOf = (modes) => ("default" in (modes ?? {}) ? "default" : Object.keys(modes ?? {})[0] ?? "");
+/** 既定の承認モード（web/mode-defaults.mjs。isDefault の印 → default → 先頭） */
+export { defaultModeOf };
 
 // 字を決める関数は DOM を触らない別の口（web/composer-labels.mjs。テストから直接呼ぶ）
 export { resolvedModel, effortStops, modelChipLabel } from "./composer-labels.mjs";

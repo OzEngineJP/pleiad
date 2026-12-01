@@ -27,7 +27,7 @@
 //   作業場所に限るので scope が workspace のまま、選択は有効
 import os from 'node:os';
 import { agentT } from '../i18n.mjs';
-import { modePosition, scopeRank } from '../modes.mjs';
+import { modePosition, scopeRank, knownMode } from '../modes.mjs';
 import { workPlace } from '../../web/work-place.mjs';
 import { folderKey } from './store.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode } from './routing.mjs';
@@ -136,7 +136,7 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       ? await host.accountBackend(base, bot.account)
       : base;
     const modes = backend.modes();
-    const mode = modes[bot.mode] ? bot.mode : defaultMode(modes);
+    const mode = knownMode(modes, bot.mode) ?? defaultMode(modes);
     const cwd = cwdHint ?? pickCwd(bot, channel, modes[mode]);
     const model = await host.resolveModel(null, bot.model || undefined, backend, cwd, endpoint);
     const effort = await host.resolveEffort(null, bot.effort || undefined, backend, model, cwd, row);
@@ -205,7 +205,8 @@ export function createBotSessions({ host, now = Date.now } = {}) {
       // ルーティンの会話の承認モードはルーティンの mode（core/routines/runner.mjs）。人が bot のモードを変えても、実行中・過去の実行の強さは変えない
       // 心拍の会話は読み取りのモードで作る（ADR 0126）。人が bot のモードを変えても替えない
       // スレッドごとの上書き（以前の sidecar の overrides）は読まない。どのスレッドの会話も bot の設定に揃える（ADR 0362）
-      if (modes[bot.mode] && meta.mode !== bot.mode && meta.bot?.kind !== 'routine' && meta.bot?.kind !== 'pulse') await host.store.setMode(sessionId, bot.mode);
+      const botMode = knownMode(modes, bot.mode);
+      if (botMode && meta.mode !== botMode && meta.bot?.kind !== 'routine' && meta.bot?.kind !== 'pulse') await host.store.setMode(sessionId, botMode);
       const cwd = meta.cwd ?? bot.folders?.[0]?.path ?? os.homedir();
       const model = await host.resolveModel(null, bot.model || undefined, backend, cwd, endpoint);
       if (meta.model !== model) await host.store.setModel(sessionId, model);

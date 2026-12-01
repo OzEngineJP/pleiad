@@ -43,6 +43,7 @@
 | 計画のみ | Plan only |
 | 読むだけ | Read only |
 | Bypass（確認なし・制限なしの承認モードの表示名。内部の値は yolo・bypass のまま。「YOLO」と書かない） | Bypass |
+| 全部許可 / 毎回確認 / 読むだけ（Pleiad Agent の承認モード 3 つ。内部の値は bypass・default・plan） | Allow everything / Ask each time / Read only |
 | 広げる / 元の幅に戻す（会話の中の可視化を本文の領域の幅まで） | Widen / Back to normal width |
 | あなたを待っている | Waiting for you |
 | 承認を待っている | waiting for approval |

@@ -178,7 +178,8 @@ export const AGENTS = {
   'pleiad-agent': {
     module: './pleiad-agent.mjs',
     shortLabel: null,
-    brand: null,
+    // Pleiad のロゴ（web/brand/pleiad-icon.svg の #mark）。色は文書の --ink・--ink-blue・--fill-primary なので、ダークでも沈まない
+    brand: { logo: 'pleiad-icon.svg', mark: true },
     cli: null,
     idleCompaction: { enabled: false, delayMinutes: 25 },
     rebuildIdleMinutes: null,

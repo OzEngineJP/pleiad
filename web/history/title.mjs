@@ -1,6 +1,7 @@
 import { createConversationTitleSaves } from '../generated/react.mjs';
 import { t } from '../i18n.mjs';
 import { compactTime } from '../context-strip.mjs';
+import { pickMode } from '../mode-defaults.mjs';
 
 export function createHistoryTitle(dependencies) {
   const {
@@ -39,7 +40,7 @@ export function createHistoryTitle(dependencies) {
   function selectedMode(s, bid, modes, chosen = null) {
     const prefs = (state.prefs.backends ? state.prefs.backends[bid] : state.prefs) ?? {};
     const mode = chosen?.mode ?? (chosen?.reset ? undefined : s?.nextSettings?.mode) ?? (s?.backend === bid ? s.mode : prefs.mode);
-    return mode in modes ? mode : "default" in modes ? "default" : Object.keys(modes)[0] ?? "";
+    return pickMode(modes, mode);
   }
 
   async function commitTitle(sessionId, title, reason = 'manual') {

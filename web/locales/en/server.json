@@ -529,6 +529,19 @@
     "locked": "Secrets saved with encryption can't be decrypted in this launch. Open them from Pleiad desktop.",
     "unknownFormat": "Unknown secret format."
   },
+  "pleiadAgent": {
+    "modes": {
+      "allowAll": "Allow everything",
+      "allowAllShort": "All",
+      "allowAllNote": "No prompts. File edits and commands go through as they are.",
+      "ask": "Ask each time",
+      "askShort": "Ask",
+      "askNote": "Asks before each file edit or command.",
+      "readOnly": "Read only",
+      "readOnlyShort": "Read",
+      "readOnlyNote": "Only reads and looks things up. Refuses writes and commands."
+    }
+  },
   "claude": {
     "description": "Official subscription sign-in · Supports skills and MCP",
     "listSeparator": ", ",

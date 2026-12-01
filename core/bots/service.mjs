@@ -43,7 +43,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { inspectFile } from '../file-preview.mjs';
 import { newId } from '../channels/types.mjs';
-import { modePosition, scopeRank, autonomyRank } from '../modes.mjs';
+import { modePosition, scopeRank, autonomyRank, knownMode } from '../modes.mjs';
 import { parseCandidate } from '../delegation-routing.mjs';
 import { botCandidates, botRoutingSettings, resolveBotRoutingMode, updateBotRouting, validateBotRouting } from './routing.mjs';
 import { createBotStore, BotStoreError, nameProblem, iconProblem, colorProblem, colorValue, personaProblem, normalizeFolders, folderKey, normalizePulse, FOLDERS_MAX, PULSE_MIN_MINUTES, PULSE_MAX_MINUTES, BOT_COLOR_COUNT } from './store.mjs';
@@ -276,7 +276,7 @@ export function createBotService({ dataDir, channels, host = null, emit = () => 
       const bot = store.get(botId);
       if (!bot) return null;
       const modes = modesOf(bot.backend);
-      const mode = modes ? (modes[bot.mode] ? bot.mode : defaultMode(modes)) : bot.mode;
+      const mode = modes ? knownMode(modes, bot.mode) ?? defaultMode(modes) : bot.mode;
       const entry = modes?.[mode];
       return { id: bot.id, name: bot.name, icon: bot.icon, mode, label: entry?.label ?? mode, entry };
     },

@@ -1,7 +1,9 @@
 // 承認モードの軸（core/modes.mjs）の解決規則を表で固定する。
 // ここが崩れると、委譲した子が親より強い権限で黙って動く。
 import assert from 'node:assert/strict';
-import { canDelegate, modePosition, narrowestMode, resolveDelegatedMode } from '../../core/modes.mjs';
+import { canDelegate, modePosition, narrowestMode, resolveDelegatedMode, knownMode, startingMode } from '../../core/modes.mjs';
+import { defaultModeOf, pickMode } from '../../web/mode-defaults.mjs';
+import { backend as pleiadAgent } from '../../core/backends/pleiad-agent.mjs';
 import { backend as claude } from '../../core/backends/claude.mjs';
 import { backend as codex } from '../../core/backends/codex.mjs';
 import { backend as antigravity } from '../../core/backends/antigravity.mjs';
@@ -55,4 +57,23 @@ export default async function (t) {
     narrowestMode({ r: { scope: 'readonly', autonomy: 'judge' }, n: { scope: 'none', autonomy: 'judge' } }) === 'n'
       && narrowestMode({ j: { scope: 'readonly', autonomy: 'judge' }, a: { scope: 'readonly', autonomy: 'ask' } }) === 'a'
       && narrowestMode({ w: { label: '軸なし' } }) === null && narrowestMode(undefined) === null);
+
+  // Pleiad Agent の選べるモードは 3 つ。外したモードの会話は近いものへ寄せ、知らない値は強い始まりのモードへ落とさない
+  const agentModes = pleiadAgent.modes();
+  t.ok('Pleiad Agent のモードは毎回確認・読むだけ・全部許可の 3 つ', Object.keys(agentModes).join() === 'default,plan,bypass', Object.keys(agentModes).join());
+  t.ok('Pleiad Agent のモードの名前は訳した文言（英語の固定の文字を出さない）',
+    Object.values(agentModes).every(m => m.label && !['auto', 'Read-only', 'Bypass'].includes(m.label) && m.note && m.short),
+    JSON.stringify(Object.values(agentModes).map(m => m.label)));
+  const remap = [['auto', 'default'], ['acceptEdits', 'default'], ['readonly', 'plan'], ['default', 'default'], ['plan', 'plan'], ['bypass', 'bypass']];
+  for (const [old, now] of remap) t.ok(`Pleiad Agent の ${old} の会話は ${now}`, knownMode(agentModes, old) === now, String(knownMode(agentModes, old)));
+  t.ok('知らないモード名・原型のキーは寄せ先が無い', knownMode(agentModes, 'yolo') === null && knownMode(agentModes, 'constructor') === null && knownMode(agentModes, undefined) === null);
+  t.ok('PC のホストの Pleiad Agent は毎回確認から始まる（ホストの既定を緩めない）', startingMode(agentModes) === 'default' && defaultModeOf(agentModes) === 'default');
+  const cloudModes = { default: { scope: 'workspace', autonomy: 'ask' }, plan: { scope: 'readonly', autonomy: 'ask', aliases: ['readonly'] }, bypass: { scope: 'full', autonomy: 'never', isDefault: true } };
+  t.ok('isDefault の印の付いたモードから始まる（クラウドの全部許可）', startingMode(cloudModes) === 'bypass' && pickMode(cloudModes, undefined) === 'bypass' && pickMode(cloudModes, '') === 'bypass');
+  t.ok('画面: 選んだもの・外したモードはそのまま寄せ、知らない値は default へ落とす（全部許可へ広げない）',
+    pickMode(cloudModes, 'plan') === 'plan' && pickMode(cloudModes, 'readonly') === 'plan' && pickMode(cloudModes, 'yolo') === 'default');
+  t.ok('印が無ければ default、それも無ければ先頭', startingMode(claude.modes()) === 'default' && startingMode(codex.modes()) === 'ask');
+  t.ok('Claude の会話から委譲した Pleiad Agent の子は、親の強さを超えない',
+    resolveDelegatedMode({ parentMode: 'default', parentModes: claude.modes(), childModes: agentModes }).mode === 'default'
+      && resolveDelegatedMode({ parentMode: 'bypass', parentModes: claude.modes(), childModes: agentModes }).mode === 'bypass');
 }
