@@ -137,7 +137,7 @@ async function checkBacklog(page, { ids }, width, theme) {
     if (size === 'max') await panel(page).locator('.td-max').click();
     const stack = panel(page).getByRole('button', { name: /完了 110/ });
     assert.equal(await stack.getAttribute('aria-expanded'), 'false');
-    assert.equal(await card(page, done[0]).evaluate(el => el.inert), true);
+    assert.equal(await card(page, done[0]).count(), 0, '畳んだ完了には要素を作らない');
     assert.equal(await view(page).then(v => v.zoom), 1);
     assert.equal(await edges(page).count(), 3);
     const grid = await rects(page, independent);

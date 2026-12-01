@@ -224,7 +224,9 @@ export function createSessionTodo(o) {
   const layout = (W, flow) => {
     const height = (it, width) => itemHeight(it, width, flow);
     if (flow) return layoutFlow(S.items, afterMap(S.items), W, K(), height, S.expand);
-    return layoutList(S.items, W, height, gapNow(), S.hasDependencies ? deps() : undefined);
+    // 編集の間は畳まない（並べ替えのつかむ位置と、メニューの上へ・下へが全件の並びを前提にしている）
+    const k = K();
+    return layoutList(S.items, W, height, gapNow(), S.hasDependencies ? deps() : undefined, { fold: !edit, expand: S.expand, SW: k.SW, SH: k.SH });
   };
   function setRect(node, r) {
     node._r = r;
@@ -474,8 +476,11 @@ export function createSessionTodo(o) {
     S.L = L;
     const moves = [];
     for (const it of S.items) {
-      const node = els.get(it.id), to = L.R.get(it.id);
-      if (!node || !to) continue;
+      const to = L.R.get(it.id);
+      if (!to) continue;
+      // 畳んだ項目には要素を作らない（完了が数百件でも、要素と描き直しは見える行の数で済む）
+      let node = els.get(it.id);
+      if (!node) { if (to.o === 0) continue; node = addNode(it); }
       node.classList.toggle('gone', to.o === 0);
       node.inert = to.o === 0;
       node.classList.toggle('td-reading', !edit && it.id === expandedText);
@@ -501,7 +506,7 @@ export function createSessionTodo(o) {
       node._dead = true;
       moves.push([node, node._r, { ...node._r, o: 0 }]);
     }
-    foldBtn.hidden = !(fv && S.expand && L.canFold);
+    foldBtn.hidden = !(S.expand && L.canFold);
     syncEdges(L.E); highlightIncoming(); buildMap();
     const h0 = canvas._h == null ? L.H : canvas._h, w0 = canvas._w == null ? L.CW : canvas._w;
     if (tw) tweens.delete(tw);
@@ -519,6 +524,8 @@ export function createSessionTodo(o) {
     }, () => {
       tw = null;
       for (const [id, node] of stackEls) if (node._dead) { removeStack(node); stackEls.delete(id); }
+      // 畳み終えた項目の要素は外す（開くときに作り直す）
+      for (const [id, node] of els) if (node.inert && !node._drag && node.classList.contains('gone')) { els.delete(id); node._unmount(); node.remove(); }
       for (const node of els.values()) updateTextControl(node);
     });
   }
@@ -577,12 +584,16 @@ export function createSessionTodo(o) {
     // 点だけでは読み上げに伝わらない。閉じている間の AI の変更は名前にも足す
     return entryUnseen() && !isOpen ? `${base} · ${t('todo.unseen')}` : base;
   }
+  function addNode(it) {
+    const node = itemEl('td-item'); node.setAttribute('role', 'listitem'); node.dataset.id = it.id; canvas.append(node); els.set(it.id, node);
+    paint(it);
+    return node;
+  }
   function refresh(anim, how) {
-    for (const it of S.items) {
-      if (!els.has(it.id)) { const node = itemEl('td-item'); node.setAttribute('role', 'listitem'); node.dataset.id = it.id; canvas.append(node); els.set(it.id, node); }
-      paint(it);
-    }
-    for (const [id, node] of els) if (!byId(id)) { els.delete(id); node.style.transition = 'opacity 120ms'; node.style.opacity = '0'; node.style.pointerEvents = 'none'; setTimeout(() => { node._unmount(); node.remove(); }, 130); }
+    // 要素は描くとき（apply）に、見える項目の分だけ作る。ここでは今ある要素を塗り直すだけ
+    const ids = new Set();
+    for (const it of S.items) { ids.add(it.id); if (els.has(it.id)) paint(it); }
+    for (const [id, node] of els) if (!ids.has(id)) { els.delete(id); node.style.transition = 'opacity 120ms'; node.style.opacity = '0'; node.style.pointerEvents = 'none'; setTimeout(() => { node._unmount(); node.remove(); }, 130); }
     const st = stats();
     const unavailable = listScope(S.session) && S.rev < 0;
     countEl.textContent = !boardActive && st.n ? `${st.done}/${st.n}` : '';
@@ -596,9 +607,10 @@ export function createSessionTodo(o) {
     paintDot();
   }
   function flash(id) {
-    const node = els.get(id);
-    if (!node) return;
+    if (!byId(id)) return;
     if (!isOpen || boardActive || root.offsetWidth === 0) { unseen.add(id); return; }
+    const node = els.get(id);
+    if (!node) return; // 畳まれている
     node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash');
     setTimeout(() => node.classList.remove('flash'), 1250);
   }
@@ -613,8 +625,9 @@ export function createSessionTodo(o) {
     if (!S.items.length) S.view = 'auto';
     S.hasDependencies = hasFlowDependencies(S.items);
     S.autoFlow = isFlowGraph(S.items);
-    for (const id of [...badges.keys()]) if (!byId(id)) badges.delete(id);
-    for (const id of [...unseen]) if (!byId(id)) unseen.delete(id);
+    const ids = new Set(S.items.map(it => it.id));
+    for (const id of [...badges.keys()]) if (!ids.has(id)) badges.delete(id);
+    for (const id of [...unseen]) if (!ids.has(id)) unseen.delete(id);
   }
   async function send(op, args, touched = []) {
     const sid = S.session, rev = S.rev;

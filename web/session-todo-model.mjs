@@ -121,8 +121,25 @@ export function changesFor(items, order, after) {
   return list;
 }
 
-/** リストの配置（幅は 640px まで、真ん中に寄せる） */
-export function layoutList(items, W, rowH, gap, deps = new Map()) {
+/** 並びの中で続いた完了（min 件以上）の塊 */
+function doneRuns(items, min = 3) {
+  const runs = [];
+  let run = [];
+  for (const it of items) {
+    if (it.status === 'done') { run.push(it); continue; }
+    if (run.length >= min) runs.push(run);
+    run = [];
+  }
+  if (run.length >= min) runs.push(run);
+  return runs;
+}
+
+/**
+ * リストの配置（幅は 640px まで、真ん中に寄せる）。
+ * fold なら、9 件以上の並びで 3 件以上続いた完了を「完了 N」の 1 行に畳む（流れ図と同じ）。
+ * 畳んだ項目は測らない（rowH を呼ばない）。完了が数百件あっても、描き直しが見える行の数で済む
+ */
+export function layoutList(items, W, rowH, gap, deps = new Map(), { fold = false, expand = false, SW = 112, SH = 28 } = {}) {
   const children = new Map();
   for (const parents of deps.values()) for (const id of parents) children.set(id, (children.get(id) ?? 0) + 1);
   const branches = new Map();
@@ -136,16 +153,32 @@ export function layoutList(items, W, rowH, gap, deps = new Map()) {
     if (parents.length > 1) shared.pop();
     branches.set(id, shared);
   }
+  const runs = fold && items.length > 8 ? doneRuns(items) : [];
+  const stacks = new Map(), folded = new Map();
+  if (!expand) for (const run of runs) {
+    const key = `#done:${run[0].id}`;
+    stacks.set(key, run.length);
+    for (const it of run) folded.set(it.id, key);
+  }
   const R = new Map(), lw = Math.min(W, 640), ox = (W - lw) / 2;
   let y = 0;
   for (const it of items) {
     const indent = Math.min(branches.get(it.id)?.length ?? 0, 4) * 16;
+    const key = folded.get(it.id);
+    if (key) {
+      if (!R.has(key)) {
+        R.set(key, { x: ox + indent, y, w: Math.min(SW, lw - indent), h: SH, o: 1 });
+        y += SH + gap;
+      }
+      R.set(it.id, { ...R.get(key), o: 0 });
+      continue;
+    }
     const h = rowH(it, lw - indent);
     R.set(it.id, { x: ox + indent, y, w: lw - indent, h, o: 1 });
     y += h + gap;
   }
   const H = Math.max(0, y - gap);
-  return { R, E: [], H, CW: W, stacks: new Map(), B: { x0: ox, x1: ox + lw, y0: 0, y1: H } };
+  return { R, E: [], H, CW: W, stacks, canFold: runs.length > 0, B: { x0: ox, x1: ox + lw, y0: 0, y1: H } };
 }
 
 function completedStacks(order, deps) {

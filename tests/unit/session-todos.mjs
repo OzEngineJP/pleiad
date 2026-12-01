@@ -164,9 +164,9 @@ export default async function (t) {
       // ---- 項目の数に上限は無い（終わった項目を残す長い会話で 200 件を超えても足せる）。AI への書く操作の返り値は変わった項目だけ
       const big = { sessionId: 'big' };
       const bulk = await registry.invoke(human, 'todos.add', { ...big, items: Array.from({ length: 250 }, (_, i) => ({ text: `終えた手順 ${i}`, status: 'done' })) }, deps);
-      t.ok('1 回で 250 件足せる（画面は全件を受け取る）', bulk.ok && bulk.result.items.length === 250 && bulk.result.result === 'all' && bulk.result.counts.total === 250, JSON.stringify(bulk).slice(0, 200));
+      t.ok('1 回で 250 件足せる（画面は全件を受け取る）', bulk.ok && bulk.result.items.length === 250 && bulk.result.returned === 'all' && bulk.result.counts.total === 250, JSON.stringify(bulk).slice(0, 200));
       const more = await registry.invoke(agent('big'), 'todos.add', { items: [{ text: '次の手順 A', ref: 'a' }, { text: '次の手順 B', after: ['a'] }] }, deps);
-      t.ok('200 件を超えた会話にも AI が足せる。返り値は足した 2 件・rev・数だけ', more.ok && more.result.result === 'changed' && more.result.items.length === 2 && more.result.items[1].waiting
+      t.ok('200 件を超えた会話にも AI が足せる。返り値は足した 2 件・rev・数だけ', more.ok && more.result.returned === 'changed' && more.result.items.length === 2 && more.result.items[1].waiting
         && more.result.counts.total === 252 && more.result.counts.done === 250 && more.result.counts.waiting === 1 && JSON.stringify(more.result.removed) === '[]', JSON.stringify(more).slice(0, 300));
       const [na, nb] = more.result.items;
       const fullSize = JSON.stringify((await registry.invoke(agent('big'), 'todos.list', {}, deps)).result).length;
@@ -175,7 +175,7 @@ export default async function (t) {
       const stepSize = JSON.stringify(step.result).length;
       t.ok('AI への返り値の大きさは件数に比例しない（252 件の一覧の 1/50 未満・2,000 字未満）', stepSize < 2000 && stepSize * 50 < fullSize, `${stepSize} / ${fullSize}`);
       const all = await registry.invoke(agent('big'), 'todos.update', { items: [{ id: nb.id, status: 'doing' }], result: 'all' }, deps);
-      t.ok("result: 'all' なら AI も全件を受け取れる", all.ok && all.result.result === 'all' && all.result.items.length === 252);
+      t.ok("result: 'all' なら AI も全件を受け取れる", all.ok && all.result.returned === 'all' && all.result.items.length === 252);
       const same = await registry.invoke(agent('big'), 'todos.update', { items: [{ id: nb.id, status: 'doing' }] }, deps);
       t.ok('何も変わらない書き込みは項目を返さず、rev は上がらない', same.ok && same.result.items.length === 0 && same.result.rev === all.result.rev);
       const gone = await registry.invoke(agent('big'), 'todos.remove', { ids: [na.id] }, deps);

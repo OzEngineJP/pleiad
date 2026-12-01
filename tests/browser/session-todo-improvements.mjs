@@ -79,7 +79,8 @@ try {
       await page.locator('#sessionMore').click();
       await page.getByRole('menuitem', { name: /ToDo/ }).click();
     } else await page.locator('#todoEntry').click();
-    await row(page, d).waitFor({ state: 'attached' });
+    // d は後半で完了になり畳まれる（畳んだ項目には要素を作らない）。読み込めたことは行か束で見る
+    await panel(page).locator('.td-item[data-id], .td-stack').first().waitFor({ state: 'attached' });
   }
   const panel = page => page.locator('body > main > .todo-pop');
   const row = (page, id) => panel(page).locator(`.td-item[data-id="${id}"]`);
@@ -198,13 +199,14 @@ try {
       await panel(page).waitFor({ state: 'hidden' });
       await showPanel(page, size);
       assert.equal(await panel(page).evaluate(el => el.scrollWidth <= el.clientWidth), true);
-      await page.waitForFunction(n => document.querySelectorAll('.todo-pop .td-item[data-id]').length === n, count);
+      // 畳んだ完了 6 件には要素を作らない（見える行の分だけ）
+      await page.waitForFunction(n => document.querySelectorAll('body > main > .todo-pop .td-item[data-id]').length === n, count - 6);
       const stack = panel(page).locator('.td-stack');
       await stack.filter({ hasText: '完了 6' }).waitFor();
       assert.equal(await stack.count(), 1);
       assert.equal(await stack.evaluate(el => el.offsetWidth), 112);
       assert.equal(await stack.evaluate(el => el.offsetHeight), size === 360 ? 36 : 28);
-      assert.equal(await panel(page).locator('.td-item.gone').count(), 6);
+      assert.equal(await panel(page).locator('.td-item.gone').count(), 0);
       assert.equal(await panel(page).locator('.td-edge.pend').count() > 0, true);
       if (target === 10) {
         await stack.click();
@@ -212,9 +214,18 @@ try {
         assert.equal(await panel(page).locator('.td-item[data-id]:not(.gone)').count(), count);
         await panel(page).locator('.td-fold').click();
         await stack.waitFor();
+        await page.waitForFunction(n => document.querySelectorAll('body > main > .todo-pop .td-item[data-id]').length === n, count - 6);
+        // リストも同じ完了 6 件を 1 行に畳み、開く・畳むができる
         await mode(page, 'list');
-        assert.equal(await panel(page).locator('.td-item[data-id]:not(.gone)').count(), count);
+        await stack.filter({ hasText: '完了 6' }).waitFor();
+        assert.equal(await panel(page).locator('.td-item[data-id]:not(.gone)').count(), count - 6);
         assert.equal(await panel(page).locator('.td-fold').isVisible(), false);
+        await capture(page, `dark-${size}-list-folded`);
+        await stack.click();
+        await stack.waitFor({ state: 'hidden' });
+        assert.equal(await panel(page).locator('.td-item[data-id]:not(.gone)').count(), count);
+        await panel(page).locator('.td-fold').click();
+        await stack.waitFor();
         await mode(page, 'flow');
         await stack.waitFor();
       }

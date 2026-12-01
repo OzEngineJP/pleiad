@@ -46,9 +46,12 @@ const listOut = z.object({
   sessionId: z.string(), rev: z.number().int(), items: z.array(itemOut),
   counts: countsOut.optional(), matched: z.number().int().optional(), nextOffset: z.number().int().optional(),
 });
-/** 書く操作の返り値。result: 'changed' は変わった・増えた項目だけ（items）と消えた ID（removed）、'all' は全件 */
+/**
+ * 書く操作の返り値。returned: 'changed' は変わった・増えた項目だけ（items）と消えた ID（removed）、'all' は全件。
+ * 名前を result にしないのは、invoke の包み（{ result }）を剥がす使い手（response.result ?? response）と取り違えないため
+ */
 const writeOut = z.object({
-  sessionId: z.string(), rev: z.number().int(), result: z.enum(['changed', 'all']), items: z.array(itemOut),
+  sessionId: z.string(), rev: z.number().int(), returned: z.enum(['changed', 'all']), items: z.array(itemOut),
   removed: z.array(z.string()).optional(), counts: countsOut,
 });
 
@@ -79,12 +82,12 @@ function opError(ctx, e) {
  * 画面（人）へは 'all'（パネルが返り値の全件で描き直す）
  */
 export function writeResult(ctx, mode, { touched = [], removed = [], ...out }) {
-  const result = mode ?? (byAgent(ctx) ? 'changed' : 'all');
+  const returned = mode ?? (byAgent(ctx) ? 'changed' : 'all');
   const counts = todoCounts(out.items);
-  if (result === 'all') return { ...out, result, counts };
+  if (returned === 'all') return { ...out, returned, counts };
   const keep = new Set(touched);
   const { items, ...rest } = out;
-  return { ...rest, result, items: items.filter(t => keep.has(t.id)), removed, counts };
+  return { ...rest, returned, items: items.filter(t => keep.has(t.id)), removed, counts };
 }
 /** 書く前に会話があるか確かめ、書いて、決まった形で返す */
 async function write(ctx, given, mode, fn) {

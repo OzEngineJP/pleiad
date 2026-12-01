@@ -177,6 +177,29 @@ export default async function (t) {
   assert.ok(foldedLater.E.some(e => e.key === '#done:later1>join'));
   assert.equal(new Set(foldedLater.E.filter(e => e.b === 'join').map(e => e.inlet)).size, 2);
   t.ok('8 件の一本道の完了 4 件と、先頭のまとまりとは別に分岐の後ろの完了 3 件を畳む', true);
+
+  // リストも完了の続きを畳む。畳んだ項目は測らない（完了が数百件でも、測るのは見える行だけ）
+  const pile = [...Array.from({ length: 500 }, (_, i) => it(`d${i}`, [], 'done')), it('open1'), it('x1', [], 'done'), it('x2', [], 'done'), it('open2'),
+    ...Array.from({ length: 3 }, (_, i) => it(`y${i}`, [], 'done'))];
+  const measured = [];
+  const rowH = ({ id }) => { measured.push(id); return 34; };
+  const LF = layoutList(pile, 400, rowH, 2, undefined, { fold: true, SW: K.SW, SH: K.SH });
+  assert.deepEqual([...LF.stacks], [['#done:d0', 500], ['#done:y0', 3]], '3 件以上続いた完了だけを畳む（2 件の続きはそのまま）');
+  assert.deepEqual(measured, ['open1', 'x1', 'x2', 'open2'], '畳んだ 503 件は測らない');
+  assert.equal(LF.canFold, true);
+  assert.deepEqual(LF.R.get('#done:d0'), { x: 0, y: 0, w: K.SW, h: K.SH, o: 1 });
+  assert.equal(LF.R.get('open1').y, K.SH + 2);
+  assert.equal(LF.R.get('d250').o, 0);
+  assert.equal(LF.R.get('d250').y, 0, '畳んだ項目は束の位置に寄せる');
+  assert.equal(LF.H, K.SH * 2 + 34 * 4 + 2 * 5);
+  measured.length = 0;
+  const LE = layoutList(pile, 400, rowH, 2, undefined, { fold: true, expand: true, SW: K.SW, SH: K.SH });
+  assert.equal(LE.stacks.size, 0);
+  assert.equal(LE.canFold, true, '開いた後も畳むボタンを出す');
+  assert.equal(measured.length, pile.length);
+  assert.equal(layoutList(pile, 400, () => 34, 2).stacks.size, 0, 'fold を渡さなければ畳まない（編集の間）');
+  assert.equal(layoutList(pile.slice(0, 8), 400, () => 34, 2, undefined, { fold: true }).canFold, false, '8 件までは畳まない');
+  t.ok('リストは 9 件以上で 3 件以上続いた完了を畳み、畳んだ項目は測らない。編集の間と 8 件までは畳まない', true);
   t.ok('リストは 640px まで・フローは最長路で段に分け、跨ぐ線は点を通し、完了が 3 件続くと束ねる', true);
 
   // 成果物のリンク
