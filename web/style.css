@@ -52,7 +52,7 @@ html{overflow:hidden}
 html{-webkit-tap-highlight-color:transparent}
 /* 脇の列の幅。--side-w は脇そのものの幅で、閉じても変えない（脇の中身が開閉の途中で折り返し直さないため）。
    --rail-w は閉じている間に残る細いレールの幅 */
-body{--side-w:292px;--side-col:var(--side-w);--rail-w:52px}
+body{--side-w:320px;--side-col:var(--side-w);--rail-w:52px}
 /* 開閉・設定で値が変わる変数は、使う要素（--side-col は body、--paper-* は main）の外へ受け継がない。
    受け継ぐ変数が変わると子孫すべてのスタイルを計算し直すので、長い会話を開いたまま脇を開閉すると止まっていた */
 @property --side-col{syntax:'*';inherits:false}

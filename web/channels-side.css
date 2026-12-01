@@ -138,7 +138,8 @@
 #groups .side-chat-row .row-cwd{text-align:left}
 /* 時刻は行の右端。決め打ちの幅で場所を空けず、並びの最後に回して字の幅だけ取る（英語の「just now」・「Unsent」と重ねない） */
 #groups .side-chat-row .row-meta > .sidebar-mark-mount > .row-when{order:1;flex:none;white-space:nowrap;font:inherit}
-#groups .side-chat-row .row-meta > .sidebar-mark-mount > .unread-mark{position:absolute;left:11px;top:calc((var(--side-chat-height) - 26px) / 2)}
+/* 会話の状態の印（走っている・止まった・未読。同時に 1 つ）は行の左端の決まった場所。2 行目の先頭に置かず、印の有無でロゴと名前がずれないようにする */
+#groups .side-chat-row .row-meta > .sidebar-mark-mount > :is(.unread-mark,.run,.warn-mark){position:absolute;left:11px;top:calc((var(--side-chat-height) - 26px) / 2)}
 #groups .side-chat-row .row-more{position:absolute;right:4px;top:0;width:var(--side-action);height:100%;margin:0}
 #groups.kbd:focus .fam-root.is-active .row-more{visibility:inherit}
 /* 親の題から枝の題へ。選択・ホバーの面の上に曲線を重ねる。 */
@@ -162,7 +163,7 @@
   border:solid var(--line-strong);border-width:0 0 var(--branch-stroke) var(--branch-stroke); /* allow-border: 枝を題につなぐ曲線 */
   border-bottom-left-radius:var(--branch-corner);
 }
-#groups .fam-branch .row-meta > .sidebar-mark-mount > .unread-mark{position:static}
+#groups .fam-branch .row-meta > .sidebar-mark-mount > :is(.unread-mark,.run,.warn-mark){position:static}
 #groups .side-chat-row.fam-root{padding-right:calc(10px + 2 * var(--side-action))}
 #groups .fam-root .row-meta{flex-wrap:nowrap;gap:4px;padding-right:0}
 #groups .fam-root .row-meta > .sidebar-mark-mount > .row-when{position:static;flex:none;white-space:nowrap}
