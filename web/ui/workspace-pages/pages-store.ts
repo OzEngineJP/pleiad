@@ -524,14 +524,15 @@ export function createPagesStore(client: WorkspaceClient) {
     forget(result.pageIds);
     void loadTree();
     // A row is shown by the database screen, which reads on its own: tell it the row is gone.
-    if (origin.kind === 'row') refreshDatabaseQueries(client);
+    // The screens read through the store's own client (viewClient), so that is the one to tell.
+    if (origin.kind === 'row') refreshDatabaseQueries(viewClient);
     return { id, title, kind: origin.kind, parentId: origin.parentId, next, deletionId: result.deletionId, pageIds: result.pageIds };
   }
 
   async function restorePage(deletion: Deletion) {
     const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage', { deletionId: deletion.deletionId });
     await loadTree();
-    if (deletion.kind === 'row') refreshDatabaseQueries(client);
+    if (deletion.kind === 'row') refreshDatabaseQueries(viewClient);
     return restored.page;
   }
 

@@ -36,7 +36,7 @@ function databaseServer() {
     throw new Error(`unexpected ${operation}`);
   });
   const client = { request } as unknown as WorkspaceClient;
-  return { request, store: createPagesStore(client), client };
+  return { request, store: createPagesStore(client) };
 }
 
 function Rows({ client }: { client: WorkspaceClient }) {
@@ -45,9 +45,9 @@ function Rows({ client }: { client: WorkspaceClient }) {
 }
 
 test('deletes a database row like a page: the open row goes back to its database, the undo brings it back, and the database reads its rows again', async () => {
-  const { request, store, client } = databaseServer();
+  const { request, store } = databaseServer();
   await store.loadTree();
-  render(<Rows client={client} />);
+  render(<Rows client={store.client} />);   // the database screens get the store's own client, not the one the store was built on
   await screen.findByText('r1,r2');
 
   let path: string[] = ['r1'];       // the row is open as a page of its own
