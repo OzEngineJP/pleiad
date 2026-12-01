@@ -10,9 +10,10 @@
 import { WorkspaceError, requireValue } from '../workspace-data/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
+import { collabSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
-import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isInvalidReference, pagesCapabilities,
-  passthrough, codeForStatus, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
+  pagesCapabilities, passthrough, codeForStatus, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -24,6 +25,7 @@ export function relayErrorOf(error) {
     if (error.code === 'unauthenticated') return new WorkspaceRelayError('UNAUTHORIZED', 'Sign in to Pleiad Plus');
     if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
     const named = error.body?.code;
+    if (isFormulaError(named)) return new WorkspaceRelayError(named, String(error.body.message || named));
     if (typeof named === 'string' && passthrough.has(named)) {
       return new WorkspaceRelayError(named, named, { quota: named === 'QUOTA_EXCEEDED' ? error.body.quota : undefined });
     }
@@ -40,7 +42,7 @@ export function relayErrorOf(error) {
  * @param {{ get: (uid: string) => string | undefined, set: (uid: string, tenantId: string | undefined) => void }} [o.selection]
  *   選んでいるワークスペース（tenant の id）の保管（core/plus/workspace-selection.mjs）。無ければ、この起動の間だけ覚える
  */
-export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}) }) {
+export function createPlusWorkspacePages({ session, selection = createWorkspaceSelection({}), connectCollab }) {
   let scoped; // { uid, wanted, promise }: ログインした人・選んだワークスペースごとの範囲
 
   async function signedInUid() {
@@ -106,11 +108,14 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     return { key: workspaceKey(uid, id), current: id };
   }
 
-  /** 画面の入口の出し分けの印。読むだけのワークスペース（ゲスト）は、ページ・データベースを作る・消す・動かす入口を出さない */
+  /**
+   * 画面の入口の出し分けの印。読むだけのワークスペース（ゲスト）は、ページ・データベースを作る・消す・動かす入口を出さない。
+   * 計算の列（数式）は、Plus が作れると答えたときだけ出す
+   */
   async function capabilities() {
     try {
       const { tenant } = await loadWorkspace();
-      return capabilitiesFor(tenant);
+      return await capabilitiesWithPlus(tenant, () => app.workspaceRequest('capabilities', {}));
     } catch { return pagesCapabilities; }
   }
 
@@ -120,13 +125,17 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     loadScope: async () => ({ scope: await loadScope() }),
     async workspaceRequest(operation, input, { signal } = {}) {
       const scope = await loadScope();
-      return post('/v1/workspace-data/' + operation, { ...input, version: 1, scope }, signal);
+      // propertyKinds: 2 = this screen shows calculated columns (formula). Without it Plus hides them (and an older Plus ignores it)
+      return post('/v1/workspace-data/' + operation, { ...input, version: 1, scope, propertyKinds: 2 }, signal);
     },
     async syncRequest(operation, body, { signal } = {}) {
       await signedInUid();
       return post('/v1/workspace-page-sync/' + operation, body, signal);
     },
     // 添付ファイル。Plus の添付は共有の添付の口（ページごと・100 MB まで・1 ファイルの上限は使用量の枠）
+    sharingRequest(method, path, body, { signal } = {}) {
+      return session.client.request(method, '/v1' + path, { body, signal });
+    },
     async attachmentRequest(pageId, body, { signal } = {}) {
       const { tenantId, workspaceId } = await loadScope();
       return post(`/v1/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}`
@@ -141,13 +150,30 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   };
   const writes = createPlusWorkspaceOperations({ app, read, identity });
 
+  // 共同編集: 画面が手元に持つページの複製（core/plus/live-page.mjs）の同期を、ホストのログインで Plus へ中継する
+  /** @param {{ action?: unknown, body?: unknown }} input */
+  async function pageSync({ action, body }) {
+    requireValue((action === 'authorize' || action === 'exchange') && body && typeof body === 'object' && !Array.isArray(body),
+      'Invalid page sync request');
+    try { return await app.syncRequest(action, body); }
+    catch (error) {
+      // 券の期限切れは、画面の同期が券を取り直して送り直す（ログインの切れとは分ける）
+      if (error instanceof PlusError && error.code === 'TICKET_EXPIRED') throw new WorkspaceRelayError('TICKET_EXPIRED', 'Page sync ticket expired');
+      throw error;
+    }
+  }
+  const pageSyncScope = async () => ({ scope: await loadScope() });
+  const subscribeCollab = connectCollab ? collabSubscriber({ request: (action, body) => app.syncRequest(action, body), connect: connectCollab }) : undefined;
+
   const operations = {
-    capabilities, workspaces, selectWorkspace,
+    capabilities, workspaces, selectWorkspace, pageSync, pageSyncScope,
     // 読む（ブラウザー版と同じ読み手）
     listPages: input => read('listPages', input), getPage: input => read('getPage', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
     getDatabase: input => read('getDatabase', input), getView: input => read('getView', input),
     resolveView: input => read('resolveView', input), getRow: input => read('getRow', input),
+    // 数式の確認（式の文字列を Plus が列の名前で解析する。手元のストアの parseFormula と同じ答え）
+    parseFormula: input => read('parseFormula', input),
     // 書く（と、書く操作と同じ組み立ての読み。ブラウザー版と同じ組み立て）
     ...writes,
   };
@@ -161,5 +187,15 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
       try { return await operations[operation](input); }
       catch (error) { throw relayErrorOf(error); }
     },
+    /**
+     * GET /workspace-data/pageEvents の本体: 今のワークスペースのページの、collab の知らせを聞く。止める関数を返す。
+     * connectCollab が無い（試験の器など）ときは無い
+     */
+    ...(subscribeCollab ? {
+      async subscribe({ pageId, generation }, handlers) {
+        const scope = await loadScope();
+        return subscribeCollab({ ...scope, pageId, generation }, handlers);
+      },
+    } : {}),
   };
 }

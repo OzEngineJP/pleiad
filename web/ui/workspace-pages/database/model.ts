@@ -155,6 +155,8 @@ export function viewGroups(data: ViewData, property?: Property): Group[] {
 
 export function errorMessage(error: unknown) {
   if (error instanceof Error && 'code' in error) {
+    // A workspace scheduled for deletion refuses every write; it is not an overlap with someone else's change
+    if (error.code === 'READ_ONLY') return t('workspacePages.pages.readOnly');
     if (error.code === 'CONFLICT') return t('workspacePages.database.conflict');
     if (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN' || error.code === 'UNAUTHORIZED') {
       return t('workspacePages.database.unavailable');

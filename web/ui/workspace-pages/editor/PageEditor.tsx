@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { type Block, type Comment, type PageDocument, type Selection,
   hiddenReference, isKnownBlock, newId, pageName, paragraph, segments } from '../model';
-import type { PagesStore } from '../pages-store';
+import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
@@ -23,10 +23,12 @@ export type DatabaseBlockProps = {
   client: WorkspaceClient; pageId: string; blockId: string;
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase: (target: DatabaseTarget) => void; renderRowPage: RowPage;
+  /** Deletes a row (the page list's delete with the "元に戻す" notice). Absent where the person cannot delete. */
+  onDeleteRow?: (rowId: string) => void;
 };
 export type DatabasePageProps = {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
-  listOpener?: ReactNode; onDelete?: () => void;
+  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
 export type EditorOptions = {
@@ -90,12 +92,14 @@ function selectedText(root: HTMLElement): TextSelection | undefined {
   } };
 }
 
-export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onDelete, row = false }: {
+export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onShare, onDelete, row = false }: {
   store: PagesStore; doc: PageDocument; options: EditorOptions; open: (path: string[]) => void;
-  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void;
+  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onShare?: () => void; onDelete?: (id: string) => void;
 }) {
   const { id } = doc;
-  const readOnly = store.client.readOnly;
+  // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
+  const access = useStore(store, state => state.live[id]);
+  const readOnly = store.client.readOnly || access === 'read';
   const capabilities = usePagesCapabilities(store.client);
   const pages = useStore(store, state => state.pages);
   const treeReady = useStore(store, state => state.treeReady);
@@ -104,6 +108,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const pending = useStore(store, state => Boolean(state.pending[id] || state.creatingUnder[id]));
   const sync = useStore(store, state => state.sync[id]);
   const error = useStore(store, state => state.errors[id] ?? state.errors[state.creatingUnder[id] ?? '']);
+  const canRetry = useStore(store, state => retryable(state, id, state.creatingUnder[id]));
   const titleFocus = useStore(store, state => state.focusTitle === id);
   const comments = useStore(store, state => state.comments[id] ?? noComments);
   const editor = useRef<HTMLDivElement>(null);
@@ -175,8 +180,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
   }
 
-  function onText(field: TextField, value: string) {
-    void store.writeText(id, field, value);
+  function onText(field: TextField, value: string, base?: string) {
+    // co-editing: the typing is merged with edits that arrived meanwhile, and the field shows the result
+    const merged = store.typeText(id, field, value, base);
+    if (merged === undefined) void store.writeText(id, field, value);
+    followCommand(field, value);
+    return merged;
+  }
+
+  function followCommand(field: TextField, value: string) {
     const caret = window.getSelection();
     if (field.element.closest('pre') || !caret?.rangeCount || !field.element.contains(caret.focusNode) || !caret.isCollapsed) {
       setMenu(undefined);
@@ -348,7 +360,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         cursor.focused = true;
         return <Fragment key={segment}>{segment > 0 && <br />}
           <EditableText target={{ blockId, path, segment }} leaf={leaf} parts={parts} focus={focus}
-            label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly}
+            label={blockLabel(type)} placeholder={placeholder} multiline={type === 'codeBlock' || type === 'mermaid'} readOnly={readOnly} live={Boolean(access)}
             highlights={highlights(blockId, leaf, parts.reduce((length, part) => length + (part.text?.length ?? 0), 0))}
             menuId={menu?.field?.blockId === blockId && menu.field.segment === segment && menu.field.path.join('.') === path.join('.') ? menuId : undefined}
             onValue={onText} onKey={textKey} onThread={openThread} />
@@ -414,7 +426,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
         return Database
           ? <Database client={store.client} pageId={id} blockId={blockId} display={attrs.display}
             onOpenDatabase={({ databaseId, viewId }) => open(viewId ? [databaseId, viewId] : [databaseId])}
-            renderRowPage={renderRowPage} />
+            renderRowPage={renderRowPage} onDeleteRow={onDelete} />
           : <Button type="button" className="wp-page-link" disabled={!attrs.databaseId}
             onClick={() => attrs.databaseId && open(attrs.viewId ? [attrs.databaseId, attrs.viewId] : [attrs.databaseId])}>
             <Icon name="table" />{database ? pageName(database) : t('workspacePages.database.title')}<Icon name="right" />
@@ -455,17 +467,19 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
   return <div className="wp-editor">
+    {row && onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName({ ...doc, title })}</strong>
-      {onDelete && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+      {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
       <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>
     </header>}
-    {pageMenu && onDelete && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
-      onDelete={() => { setPageMenu(null); onDelete(id); }} />}
+    {pageMenu && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
+      onDelete={onDelete && (() => onDelete(id))} />}
     <div className="wp-scroll">
       <article className="wp-document">
         {!row && <>
@@ -489,7 +503,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
               <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span></div>}
         </>}
-        {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button></p>}
+        {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
         <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')}>
           {doc.blocks.map(block => {
             const blockId = block.attrs?.blockId;

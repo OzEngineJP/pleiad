@@ -7,3 +7,7 @@ export function Input(props: ComponentPropsWithRef<'input'>) {
 export function Textarea(props: ComponentPropsWithRef<'textarea'>) {
   return <textarea {...props} />;
 }
+
+export function Select(props: ComponentPropsWithRef<'select'>) {
+  return <select {...props} />;
+}

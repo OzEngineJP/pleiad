@@ -61,7 +61,9 @@ import { FileTreeRow, type FileTreeRowProps } from './side-tools/FileTreeRow';
 import { createSidebarViewport as configureSidebarViewport } from './SidebarViewport';
 import { AppFrame, type AppFrameProps } from './frame/AppFrame';
 import { desktopSettingsEntries, type DesktopSettingsSources } from './frame/desktopSettings';
-import type { FrameArea, FrameState, SettingsEntry } from './frame/types';
+import type { FrameArea, FrameState, SettingsEntry, Translate } from './frame/types';
+import { mountPlusEntrance as mountEntrance } from './frame/PlusEntrance';
+import { plusSettingsEntries, type PlusSettingsContract, type PlusSettingsHandlers } from './frame/PlusSettingsEntry';
 import { frameId } from '../frame-routes.mjs';
 import { SolidRailIcon } from './frame/icons';
 import { createWorkspaceDataTransport } from '../transport.mjs';
@@ -397,6 +399,8 @@ export { createUpdateSettings } from './data/update-settings.mjs';
 export { createAutoCompactionSettings } from './data/auto-compaction-settings.mjs';
 export { createMemoryPageOperations } from './data/memory-page-settings.mjs';
 export { createDelegationPageOperations } from './data/delegation-page-settings.mjs';
+/** 入口の画面（Plus のブラウザー版でログインしていない人に出す）を body の上に重ねる。根はここで作る（frame/PlusEntrance.tsx） */
+export const mountPlusEntrance = ({ translate }: { translate: Translate }) => mountEntrance({ translate, createRoot });
 
 export function registerDesktopSettings(sources: DesktopSettingsSources) {
   for (const entry of desktopSettingsEntries(sources, t)) {
@@ -417,7 +421,14 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
 }
 
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,
-  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = () => createWorkspaceDataTransport()) {
+  loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = async () => {
+    // デスクトップ版: 本文はホストの中継で同期し、collab の知らせはホストの SSE で受ける（共同編集）。
+    // 複製（Yjs）は最初の画面の束に入れず、ページの領域を開くときに読む（Plus の画面の generated/workspace.mjs と同じ遅さ）
+    const transport = createWorkspaceDataTransport();
+    const { hostLivePages } = await import('./data/workspace-live-host.mjs');
+    const live = hostLivePages(transport);
+    return live ? { ...transport, live } : transport;
+  }) {
   const loadArea = () => Promise.all([
     import('./workspace-pages'),
     import('./workspace-pages/database'),
@@ -445,6 +456,21 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
   store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));
   return remove;
+}
+
+/**
+ * Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）が返した項目を、設定の左の列に登録する。
+ * 戻り値で外せる（アカウントが変わったときは外して登録し直す）。途中で登録に失敗したら、そこまでの分を外して投げる。
+ */
+export function registerPlusSettingsContract(contract: PlusSettingsContract, handlers: PlusSettingsHandlers) {
+  const removers: Array<() => void> = [];
+  try {
+    for (const entry of plusSettingsEntries(contract, handlers, t)) removers.push(registerAppSetting(entry));
+  } catch (error) {
+    for (const remove of removers) remove();
+    throw error;
+  }
+  return () => { for (const remove of removers) remove(); };
 }
 
 /**

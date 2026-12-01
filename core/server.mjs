@@ -137,6 +137,7 @@ import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createPlusConfig } from './plus/config.mjs';
 import { createWorkspaceOperations } from './plus/workspace.mjs';
 import { createPlusWorkspacePages } from './plus/workspace-pages.mjs';
+import { WebSocket as CollabSocket } from 'ws';
 import { createWorkspaceSelection } from './plus/workspace-selection.mjs';
 import { createPlusSession } from './plus/session.mjs';
 import { plusSettingsLink, plusSettingsNavigation } from './plus/settings-link.mjs';
@@ -3013,7 +3014,10 @@ const workspaceDataHttp = makeWorkspaceDataHttp(store.dataDir, {
   authorize: req => mainCookieOk(req.headers.cookie, TOKEN),
   log: message => console.warn('[workspace-data] ' + message),
   backend: createPlusWorkspacePages({ session: plusSession,
-    selection: createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') }) }),
+    selection: createWorkspaceSelection({ file: path.join(store.dataDir, 'plus-workspace.json') }),
+    // 共同編集の知らせ: ホストが Plus の collab を聞き、画面へ SSE で流す。Origin はブラウザー版と同じ（collab が許す所）
+    connectCollab: () => new CollabSocket(process.env.AGENT_HOST_PLUS_COLLAB_URL || 'wss://app.pleiad.dev/collab',
+      { headers: { origin: BOOT_ENV.PLEIAD_REMOTE_BROWSER_ORIGIN || 'https://app.pleiad.dev' }, perMessageDeflate: false }) }),
 });
 const browserConnections = new WeakMap();
 

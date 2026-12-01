@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { Page } from '../../web/ui/workspace-pages/model';
+import { ShareDialog } from '../../web/ui/workspace-pages/sharing/ShareDialog';
+import type { WorkspaceClient } from '../../web/ui/workspace-pages/workspace-client';
+
+// The dictionaries are read from disk by the browser build; here the key stands for its text
+vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
+
+const label = (name: string) => `workspacePages.sharing.${name}`;
+const page: Page = { id: 'p1', parentId: null, position: 0, title: 'Spec', kind: 'page', inline: false, generation: 1, revision: 0, createdAt: '', updatedAt: '' };
+
+beforeEach(() => {
+  // jsdom has no modal dialog; the shared Dialog only needs it to open and close
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value() { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value() { this.open = false; } });
+});
+afterEach(cleanup);
+
+/** What Plus answers to the pageSharing actions this dialog sends (the same shapes core/plus/workspace-operations.mjs hands back). */
+function plus(options: { failGrant?: number } = {}) {
+  const publications: object[] = [];
+  const request = vi.fn(async (operation: string, input: { action: string }) => {
+    if (operation !== 'pageSharing') throw new Error(`unexpected ${operation}`);
+    switch (input.action) {
+      case 'settings': return { policy: { webPublishing: true, guestInvites: true }, publications, guests: [] };
+      case 'grants': return { restricted: false, grants: [] };
+      case 'policy': return { webPublishing: true, guestInvites: true };
+      case 'grant':
+        if (options.failGrant) throw Object.assign(new Error('refused'), { status: options.failGrant });
+        return {};
+      case 'publish':
+        publications.push({ publication_id: 'pub1', view_id: null, expires_at: null, include_children: false, indexable: false });
+        return { publication_id: 'pub1', url: 'https://example.invalid/p/abc' };
+      default: throw new Error(`unexpected action ${input.action}`);
+    }
+  });
+  const workspaces = { getState: () => ({ items: [{ id: 'w1', role: 'owner' }], current: 'w1' }) };
+  const client = { request, workspaces } as unknown as WorkspaceClient;
+  const sent = (action: string) => request.mock.calls.map(([, input]) => input as { action: string; body?: unknown })
+    .filter(input => input.action === action);
+  return { client, sent };
+}
+
+test('shows the permission, guest, public link and policy sections of the page with the shared controls', async () => {
+  const { client } = plus();
+  render(<ShareDialog page={page} client={client} onClose={() => {}} />);
+  await screen.findByText(label('permissions'));
+  for (const section of ['guests', 'public', 'policy']) expect(screen.getByText(label(section))).toBeTruthy();
+  expect(screen.getByRole('dialog', { name: label('title'), hidden: true })).toBeTruthy();
+  // the choices are real selects and checkboxes (the shared Select / Input), not look-alikes
+  expect(screen.getByLabelText(label('subject')).tagName).toBe('SELECT');
+  expect((screen.getByLabelText(label('restricted')) as HTMLInputElement).type).toBe('checkbox');
+});
+
+test('saves the access of a person by their user ID, and publishes a link whose address stays on screen', async () => {
+  const { client, sent } = plus();
+  render(<ShareDialog page={page} client={client} onClose={() => {}} />);
+  await screen.findByText(label('permissions'));
+
+  fireEvent.change(screen.getByLabelText(label('subject')), { target: { value: 'uid' } });
+  fireEvent.change(screen.getByLabelText(label('uid')), { target: { value: ' u-9 ' } });
+  fireEvent.change(screen.getAllByLabelText(label('access'))[0], { target: { value: 'edit' } });
+  fireEvent.click(screen.getAllByRole('button', { name: label('saveAccess'), hidden: true })[0]);
+  await waitFor(() => expect(sent('grant')).toHaveLength(1));
+  expect(sent('grant')[0].body).toEqual({ kind: 'uid', principal: 'u-9', access: 'edit' });
+
+  fireEvent.click(await screen.findByRole('button', { name: label('publish'), hidden: true }));
+  await waitFor(() => expect(sent('publish')).toHaveLength(1));
+  expect(sent('publish')[0].body).toEqual({ viewId: null, includeChildren: false, indexable: false, expiresIn: null });
+  expect(await screen.findByDisplayValue('https://example.invalid/p/abc')).toBeTruthy();
+});
+
+test('names the refusal when Plus does not let the person change the sharing', async () => {
+  const { client } = plus({ failGrant: 403 });
+  render(<ShareDialog page={page} client={client} onClose={() => {}} />);
+  await screen.findByText(label('permissions'));
+  fireEvent.click(screen.getAllByRole('button', { name: label('saveAccess'), hidden: true })[0]);
+  const alert = await screen.findByRole('alert', { hidden: true });
+  expect(alert.textContent).toBe(label('forbidden'));
+});

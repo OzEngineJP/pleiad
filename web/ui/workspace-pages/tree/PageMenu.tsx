@@ -12,9 +12,12 @@ export function below(button: HTMLElement): OverlayAnchor {
 }
 
 /** The menu of one page: shared by the page list ("…" and right-click) and the page heading. */
-export function PageMenu({ state, onDelete, onClose }: {
-  state: PageMenuState; onDelete: () => void; onClose: () => void;
+export function PageMenu({ state, onDelete, onShare, onClose }: {
+  state: PageMenuState; onDelete?: () => void; onShare?: () => void; onClose: () => void;
 }) {
   return <Menu label={t('workspacePages.pages.pageActions')} anchor={state.anchor} opener={state.opener} onClose={onClose}
-    items={[{ label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, onClick: onDelete }]} />;
+    items={[
+      ...(onShare ? [{ label: t('workspacePages.sharing.title'), onClick: onShare }] : []),
+      ...(onDelete ? [{ label: t('workspacePages.actions.delete'), icon: <Icon name="trash" />, danger: true, onClick: onDelete }] : []),
+    ]} />;
 }

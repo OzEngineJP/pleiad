@@ -25,7 +25,8 @@ export async function startPlusHost({ dataDir, env = {}, signedIn = true, accoun
   const capture = path.join(dataDir, 'plus-external.log');
   const server = await startServer({
     ...options, dataDir, entry: path.join(ROOT, 'tests', 'lib', 'plus-main-port.mjs'),
-    env: { AGENT_HOST_PLUS_API: plus.url, PLUS_EXTERNAL_CAPTURE: capture, AGENT_HOST_OS_OPEN: 'dry', ...env },
+    env: { AGENT_HOST_PLUS_API: plus.url, AGENT_HOST_PLUS_COLLAB_URL: plus.url.replace(/^http/, 'ws') + '/collab',
+      PLUS_EXTERNAL_CAPTURE: capture, AGENT_HOST_OS_OPEN: 'dry', ...env },
   });
   let seen = 0;
   const nextExternal = async () => {

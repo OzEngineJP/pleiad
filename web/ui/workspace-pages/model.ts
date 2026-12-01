@@ -3,7 +3,7 @@ import { isKnownBlock as sharedIsKnownBlock, knownBlockTypes as sharedKnownBlock
 export type Page = {
   id: string; parentId: string | null; position: number; title: string;
   kind: 'page' | 'database' | 'row'; inline: boolean;
-  generation: number; revision: number; createdAt: string; updatedAt: string;
+  access?: number; generation: number; revision: number; createdAt: string; updatedAt: string;
 };
 export type Mark = { type: string; attrs?: Record<string, string> };
 export type Block = {
@@ -77,6 +77,31 @@ export function textSplice(before: string, after: string) {
     remove: source.slice(start, source.length - end).join('').length,
     insert: target.slice(start, target.length - end).join(''),
   };
+}
+
+/**
+ * Co-editing: the field showed `base`, the person turned it into `mine`, and meanwhile someone else's edit turned it into `theirs`.
+ * Re-applies the person's change on top of theirs, moving its position across their change, so neither side's characters are lost.
+ * Where both inserted at the same place, theirs comes first; text they deleted that the person was replacing stays deleted.
+ */
+export function rebaseText(base: string, mine: string, theirs: string) {
+  if (theirs === base) return mine;
+  if (mine === base) return theirs;
+  const own = textSplice(base, mine);
+  const other = textSplice(base, theirs);
+  const delta = other.insert.length - other.remove;
+  const map = (position: number, end: boolean) => {
+    if (position < other.at) return position;
+    if (position > other.at + other.remove) return position + delta;
+    if (other.remove === 0) return end && own.remove > 0 ? position : position + other.insert.length;
+    // inside the range they replaced: a start goes after their text, an end before it
+    if (position === other.at && !end) return other.at + other.insert.length;
+    if (position === other.at + other.remove && end) return other.at + other.insert.length;
+    return end ? other.at : other.at + other.insert.length;
+  };
+  const from = map(own.at, false);
+  const to = Math.max(from, map(own.at + own.remove, true));
+  return theirs.slice(0, from) + own.insert + theirs.slice(to);
 }
 
 export function segments(block: Block) {

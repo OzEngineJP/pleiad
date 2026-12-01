@@ -28,6 +28,8 @@
 }
 .wp-ws-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wp-workspace>.wp-icon{color:var(--ink-weak)}
+/* 削除予定の組織: 名前の行の下に、読み取り専用の理由を一行（名前と同じ左の位置）。警告の色にはせず、補足として弱く出す */
+.wp-ws-note{margin:0 0 var(--sp-2);padding:0 var(--sp-3);color:var(--ink-weak);font-size:var(--fs-meta)}
 /* ワークスペースの行が名前を出しているときは、その下の「ワークスペース」の見出しは目では要らない（読み上げには残す） */
 .wp-list>.wp-workspace~h3{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .wp-search{
@@ -68,6 +70,19 @@
 .wp-editor{height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--surface-paper)}
 .wp-top{min-height:48px;display:flex;align-items:center;gap:var(--sp-2);padding-inline:var(--sp-3)}
 .wp-top strong{min-width:0;margin-inline-end:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-title);font-weight:600;color:var(--ink-strong)}
+.wp-sharing{width:min(36rem,calc(100vw - 2 * var(--sp-3)));padding:0;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow)}
+.wp-sharing>.shared-dialog-content{max-height:calc(100dvh - 2 * var(--sp-3));padding:var(--sp-4)}
+.wp-sharing header,.wp-sharing-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--sp-2)}
+.wp-sharing h2,.wp-sharing h3{margin:0}
+.wp-sharing fieldset{display:grid;gap:var(--sp-4);border:0;margin:0;padding:0;min-width:0}
+.wp-sharing section,.wp-sharing form,.wp-sharing label{display:grid;gap:var(--sp-2);min-width:0}
+.wp-sharing section{padding:var(--sp-3);border-radius:var(--r-m);background:var(--surface-1);overflow-wrap:anywhere}
+.wp-sharing form>*{justify-self:start}
+.wp-sharing .wp-sharing-check{display:flex;align-items:center}
+.wp-sharing :is(button,input,select){max-width:100%}
+.wp-sharing :is(select,input:not([type=checkbox])){font:inherit;color:inherit;background:var(--surface-2);border:0;border-radius:var(--r-s);min-block-size:var(--hit);padding:var(--sp-1) var(--sp-2)}
+.wp-sharing input[type=checkbox]{accent-color:var(--fill-primary)}
+.wp-sharing :is(button,input,select):focus-visible{outline:var(--hair) solid var(--line-blue)}
 .wp-scroll{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
 .wp-document{max-width:760px;margin-inline:auto;padding:var(--sp-5) var(--sp-5) var(--sp-6);min-width:0}
 .wp-document h1{margin:0 0 var(--sp-3);color:var(--ink-strong);font-size:calc(var(--fs-xl) + var(--sp-3));letter-spacing:-.03em;line-height:1.24}
@@ -125,7 +140,7 @@
 .wp-markdown-table.table-wrap :is(th,td){padding:0}
 .wp-markdown-table input{
   width:100%;min-width:8ch;border:0;border-radius:var(--r-s);background:transparent;
-  padding:7px 14px;font:inherit;color:inherit;text-align:inherit;outline-offset:-2px
+  padding:7px var(--table-pad-x);font:inherit;color:inherit;text-align:inherit;outline-offset:-2px
 }
 .wp-markdown-table [data-align="right"]{text-align:right}
 .wp-markdown-table [data-align="center"]{text-align:center}

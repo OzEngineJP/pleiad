@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict';
+import {
+  externalUrl, isSettingsEntryId, loadPlusSettingsContract, plusSectionEntryId, settingsBodyUrl, startupSettingsEntry, validSettingsEntries,
+} from '../../web/plus-settings-contract.mjs';
+
+export const name = 'plus-settings-contract';
+export const title = 'Plus が配る画面の設定の契約: 項目の読み込み・検査・組織と請求の対応・起動の URL の解釈';
+
+export default async function (t) {
+  const origin = 'https://app.pleiad.dev';
+  const release = 'a1'.repeat(32);
+  const settings = { contract: 1, components: 'plus-settings/components.mjs', body: 'plus-settings/app-settings.mjs' };
+  const session = (overrides = {}) => ({
+    manifest: { release, api: { settings: 1 }, settings, ...overrides.manifest },
+    account: { email: 'person@example.com', appApi: { settings: 1 }, tenants: [], ...overrides.account },
+    tenant: overrides.tenant ?? null,
+  });
+  const quiet = async run => {
+    const original = console.error;
+    const logged = [];
+    console.error = (...args) => logged.push(args.map(String).join(' '));
+    try { return { value: await run(), logged }; } finally { console.error = original; }
+  };
+  const entry = (id, extra = {}) => ({ id, group: id.split('-')[0], label: id, ...extra });
+  const module = (entries, mount = () => {}) => ({ settingsEntries: () => entries, mountSettingsEntry: mount });
+  const load = (sessionValue, imported, options = {}) => {
+    const urls = [];
+    const promise = loadPlusSettingsContract(sessionValue, {
+      origin, ...options, importModule: async url => { urls.push(url); return typeof imported === 'function' ? imported(url) : imported; },
+    });
+    return promise.then(value => ({ value, urls }));
+  };
+
+  // 契約が無い・合わない: 読み込みもしない（今までどおり）
+  for (const [label, value] of [
+    ['manifest.settings が無い', session({ manifest: { settings: undefined } })],
+    ['contract の版が違う', session({ manifest: { settings: { ...settings, contract: 2 } } })],
+    ['本文の指定が無い', session({ manifest: { settings: { contract: 1, components: 'c.mjs' } } })],
+    ['manifest.api.settings が違う', session({ manifest: { api: { settings: 2 } } })],
+    ['account.appApi.settings が違う', session({ account: { appApi: { settings: 0 } } })],
+    ['session が無い', null],
+  ]) {
+    const result = await load(value, module([entry('plus-account')]));
+    assert.equal(result.value, null, label);
+    assert.deepEqual(result.urls, [], label);
+  }
+  t.ok('契約が無い・版や互換が合わないときは、本文を読み込まず null（今までどおり）', true);
+
+  // 本文の URL: 同じオリジンの /_app/releases/<64 桁>/ の下だけ
+  assert.equal(settingsBodyUrl({ release, settings }, origin), `${origin}/_app/releases/${release}/plus-settings/app-settings.mjs`);
+  for (const body of ['../app-settings.mjs', 'a/../b.mjs', '/etc/x.mjs', '//evil.example/x.mjs', 'https://evil.example/x.mjs',
+    'a.js', 'a b.mjs', 'a//b.mjs', './a.mjs', 'a.mjs?x=1', 'a.mjs#x', 'a\\b.mjs', '%2e%2e/a.mjs', '']) {
+    assert.equal(settingsBodyUrl({ release, settings: { contract: 1, body } }, origin), null, `body: ${body}`);
+  }
+  for (const bad of ['', 'abc', 'A1'.repeat(32), 'a1'.repeat(31), 'a1'.repeat(33), '../x', `${'a1'.repeat(32)}/..`]) {
+    assert.equal(settingsBodyUrl({ release: bad, settings }, origin), null, `release: ${bad}`);
+  }
+  assert.equal(settingsBodyUrl({ release: 7, settings }, origin), null);
+  assert.equal(settingsBodyUrl({ release, settings }, 'not an origin'), null);
+  t.ok('本文の URL は、同じオリジンの /_app/releases/<64 桁>/ の下の .mjs だけ（.. ・絶対 URL・別のオリジンは null）', true);
+  const rejected = await load(session({ manifest: { settings: { ...settings, body: '../x.mjs' } } }), module([entry('plus-account')]));
+  assert.equal(rejected.value, null);
+  assert.deepEqual(rejected.urls, []);
+  t.ok('本文の指定が不正なら、import を呼ばない', true);
+
+  // 項目の検査: ID の形・グループと ID の頭・重複・ラベル
+  assert.ok(['plus-account', 'plus-organization-billing', 'operator-tenant-billing', 'operator-audit'].every(isSettingsEntryId));
+  assert.ok(['plus', 'operator', 'operator-', 'plus_account', 'Plus-account', 'other-x', 'plus-Account', 'plus account', '', 1, null, undefined]
+    .every(id => !isSettingsEntryId(id)));
+  const checked = validSettingsEntries([
+    entry('plus-account', { label: ' アカウント ', sub: ' me ' }),
+    entry('plus-account', { label: '重複' }),
+    entry('plus-organization', { tenantId: 'tenant-1', sub: '  ' }),
+    { id: 'operator-usage', group: 'plus', label: 'グループが食い違う' },
+    { id: 'plus-billing', group: 'operator', label: 'グループが食い違う' },
+    { id: 'billing', group: 'plus', label: '形が違う' },
+    { id: 'plus-ok', group: 'admin', label: 'グループが違う' },
+    { id: 'plus-empty', group: 'plus', label: '  ' },
+    { id: 'plus-number', group: 'plus', label: 5 },
+    null, 'text', 7,
+    entry('operator-accounts'),
+  ]);
+  assert.deepEqual(checked, [
+    { id: 'plus-account', group: 'plus', label: 'アカウント', sub: 'me' },
+    { id: 'plus-organization', group: 'plus', label: 'plus-organization', tenantId: 'tenant-1' },
+    { id: 'operator-accounts', group: 'operator', label: 'operator-accounts' },
+  ]);
+  assert.deepEqual(validSettingsEntries(undefined), []);
+  assert.deepEqual(validSettingsEntries({ id: 'plus-account' }), []);
+  assert.equal(validSettingsEntries(Array.from({ length: 100 }, (_, index) => entry(`plus-item-${index}`))).length, 32);
+  t.ok('ID の形・グループと ID の頭・ラベル・重複（先のものを残す）を検査し、不正な項目だけ捨てる', true);
+
+  // 正常: 項目と mount
+  const mounted = [];
+  const calls = [];
+  const fake = {
+    settingsEntries(args) {
+      calls.push(args);
+      return [
+        entry('plus-account', { label: 'アカウント' }),
+        entry('plus-billing', { label: '請求', sub: '個人' }),
+        entry('plus-organization', { label: '組織', tenantId: 'tenant-org' }),
+        entry('operator-accounts', { label: 'アカウント管理' }),
+      ];
+    },
+    mountSettingsEntry(id, root, ctx) { mounted.push({ id, root, ctx }); return () => mounted.push({ id, disposed: true }); },
+  };
+  const workspace = { id: 'tenant-org', kind: 'organization' };
+  const sessionValue = session({ tenant: workspace });
+  const normal = await load(sessionValue, fake, { locale: 'en' });
+  assert.deepEqual(normal.urls, [`${origin}/_app/releases/${release}/plus-settings/app-settings.mjs`]);
+  assert.equal(normal.value.release, release);
+  assert.deepEqual(normal.value.entries.map(item => item.id), ['plus-account', 'plus-billing', 'plus-organization', 'operator-accounts']);
+  assert.deepEqual(normal.value.entries.map(item => item.group), ['plus', 'plus', 'plus', 'operator']);
+  assert.deepEqual(calls, [{ session: sessionValue.account, tenant: workspace, locale: 'en' }]);
+  const root = { nodeName: 'DIV' };
+  const context = { signal: new AbortController().signal, close() {} };
+  const dispose = normal.value.mount('plus-billing', root, context);
+  assert.equal(mounted[0].id, 'plus-billing');
+  assert.equal(mounted[0].root, root);
+  assert.equal(mounted[0].ctx, context);
+  dispose();
+  assert.deepEqual(mounted[1], { id: 'plus-billing', disposed: true });
+  t.ok('項目（並びと名前は Plus のもの）を読み、session・tenant・locale を渡し、mount は ctx をそのまま本文へ渡して後始末を返す', true);
+  calls.length = 0;
+  const noTenant = await load(session(), fake);
+  assert.equal(noTenant.value.entries.length, 4);
+  assert.deepEqual(calls, [{ session: session().account, tenant: null, locale: 'ja' }]);
+  t.ok('ワークスペースが無いとき tenant は null、locale の既定は ja', true);
+
+  // 読み込めない・形が合わない
+  const failed = await quiet(() => load(session(), () => { throw new Error('network down'); }));
+  assert.equal(failed.value.value, null);
+  assert.ok(failed.logged.some(line => line.includes('network down') || line.includes('Plus settings contract unavailable')));
+  const rejectedImport = await quiet(() => load(session(), () => Promise.reject(new Error('404'))));
+  assert.equal(rejectedImport.value.value, null);
+  assert.equal(rejectedImport.logged.length, 1);
+  const broken = await quiet(() => load(session(), { settingsEntries: () => { throw new Error('boom'); }, mountSettingsEntry() {} }));
+  assert.equal(broken.value.value, null);
+  assert.equal(broken.logged.length, 1);
+  t.ok('import の失敗・settingsEntries の例外は console に出して null（契約が無いのと同じ。画面は壊さない）', true);
+  const old = await load(session(), { mountOrganization() {}, mountBilling() {} });
+  assert.equal(old.value, null);
+  const half = await load(session(), { settingsEntries: () => [entry('plus-account')] });
+  assert.equal(half.value, null);
+  const notFunction = await load(session(), { settingsEntries: () => [entry('plus-account')], mountSettingsEntry: 'x' });
+  assert.equal(notFunction.value, null);
+  t.ok('組織・請求の mount だけの固定版（新しい 2 つの口が無い）は、今までどおり', true);
+  const empty = await load(session(), module([]));
+  assert.equal(empty.value, null);
+  const allInvalid = await load(session(), module([{ id: 'x', group: 'plus', label: 'x' }, entry('plus-account', { label: '' })]));
+  assert.equal(allInvalid.value, null);
+  const notArray = await load(session(), module('plus-account'));
+  assert.equal(notArray.value, null);
+  t.ok('項目が 1 つも残らないときは null（契約が無いのと同じ）', true);
+  const invalid = await load(session(), module([entry('plus-account'), entry('plus-account'), { id: '../x', group: 'plus', label: 'x' }, entry('operator-audit')]));
+  assert.deepEqual(invalid.value.entries.map(item => item.id), ['plus-account', 'operator-audit']);
+  t.ok('不正な ID と重複だけを捨て、残りは使う', true);
+  const asynchronous = await load(session(), { settingsEntries: async () => [entry('plus-account')], mountSettingsEntry() {} });
+  assert.deepEqual(asynchronous.value.entries.map(item => item.id), ['plus-account']);
+  t.ok('settingsEntries は Promise を返してもよい', true);
+
+  // 組織・請求を開く要求の対応
+  const ids = ['plus-account', 'plus-billing', 'plus-organization', 'plus-organization-billing'];
+  assert.equal(plusSectionEntryId(ids, 'billing', 'personal'), 'plus-billing');
+  assert.equal(plusSectionEntryId(ids, 'billing', 'organization'), 'plus-organization-billing');
+  assert.equal(plusSectionEntryId(ids, 'organization', 'organization'), 'plus-organization');
+  assert.equal(plusSectionEntryId(ids, 'organization'), 'plus-organization');
+  assert.equal(plusSectionEntryId(ids, 'organization', 'personal'), 'plus-organization');
+  t.ok('請求（個人）→ plus-billing・請求（組織）→ plus-organization-billing・組織 → plus-organization', true);
+  assert.equal(plusSectionEntryId(ids, 'billing'), null);
+  assert.equal(plusSectionEntryId(['plus-account', 'plus-organization'], 'billing', 'personal'), null);
+  assert.equal(plusSectionEntryId(['plus-account', 'plus-billing'], 'billing', 'organization'), null);
+  assert.equal(plusSectionEntryId([], 'organization', 'organization'), null);
+  assert.equal(plusSectionEntryId(ids, 'operator'), null);
+  assert.equal(plusSectionEntryId(ids, undefined), null);
+  t.ok('該当する項目が無い・種類が分からない請求は null（今までどおり別の画面へ移る）', true);
+
+  // 起動の URL の解釈
+  const tenants = [{ id: 'tenant-personal', kind: 'personal' }, { id: 'tenant-org', kind: 'organization' }];
+  const at = (pathname, search = '', hash = '', list = tenants, entries = ids) => startupSettingsEntry(entries, { pathname, search, hash }, list);
+  assert.deepEqual(at('/settings/organization', '?tenant=tenant-org&return=%2F&theme=dark'), { id: 'plus-organization', replace: '/' });
+  assert.deepEqual(at('/settings/billing', '?tenant=tenant-personal&return=%2F'), { id: 'plus-billing', replace: '/' });
+  assert.deepEqual(at('/settings/billing', '?tenant=tenant-org'), { id: 'plus-organization-billing', replace: '/' });
+  assert.deepEqual(at('/settings/billing/', '?tenant=TENANT-ORG'), { id: 'plus-organization-billing', replace: '/' });
+  assert.deepEqual(at('/settings/organization', '?tenant=tenant-org', '#pleiad/pages/p1'), { id: 'plus-organization', replace: '/#pleiad/pages/p1' });
+  assert.deepEqual(at('/settings/organization'), { id: 'plus-organization', replace: '/' });
+  t.ok('/settings/organization|billing は対応する項目を開き、URL は / と今の hash に置き換える', true);
+  for (const [label, result] of [
+    ['請求で tenant が分からない', at('/settings/billing', '?tenant=unknown')],
+    ['請求で tenant が無い', at('/settings/billing')],
+    ['項目が無い', at('/settings/billing', '?tenant=tenant-personal', '', tenants, ['plus-account'])],
+    ['別の設定のパス', at('/settings/operator', '?tenant=tenant-org')],
+    ['奥のパス', at('/settings/organization/members', '?tenant=tenant-org')],
+    ['別の前置き', at('/app/settings/organization', '?tenant=tenant-org')],
+    ['ルート', at('/', '?tenant=tenant-org')],
+    ['空', at('')],
+  ]) assert.equal(result, null, label);
+  assert.equal(startupSettingsEntry(ids, { pathname: '/settings/organization' }, []).id, 'plus-organization');
+  t.ok('該当しない URL・項目が無い・請求の種類が分からない場合は null（URL もそのまま）', true);
+
+  // アカウント・運営者の入口（account.pleiad.dev の /account・/admin の転送先）。組織の指定は要らない
+  const operatorIds = [...ids, 'operator-accounts', 'operator-invites', 'operator-usage', 'operator-tenant-billing', 'operator-deletions', 'operator-audit', 'operator-admins'];
+  assert.deepEqual(at('/settings/account', '', '', [], operatorIds), { id: 'plus-account', replace: '/' });
+  assert.deepEqual(at('/settings/account/', '?theme=dark', '#pleiad/pages/p1', tenants), { id: 'plus-account', replace: '/#pleiad/pages/p1' });
+  for (const section of ['accounts', 'invites', 'usage', 'tenant-billing', 'deletions', 'audit', 'admins']) {
+    assert.deepEqual(at(`/settings/operator/${section}`, '?theme=light', '', [], operatorIds), { id: `operator-${section}`, replace: '/' }, section);
+  }
+  t.ok('/settings/account は plus-account、/settings/operator/<節> は operator-<節> を開く（組織は要らない。theme だけ受ける）', true);
+  for (const [label, result] of [
+    ['運営者の項目が無い（運営者でない人・古い固定版）', at('/settings/operator/accounts', '', '', tenants, ids)],
+    ['アカウントの項目が無い', at('/settings/account', '', '', tenants, ['plus-billing'])],
+    ['知らない節', at('/settings/operator/secrets', '', '', tenants, operatorIds)],
+    ['節が無い', at('/settings/operator', '', '', tenants, operatorIds)],
+    ['奥のパス', at('/settings/account/delete', '', '', tenants, operatorIds)],
+    ['別の前置き', at('/app/settings/account', '', '', tenants, operatorIds)],
+    ['theme 以外の問い合わせ', at('/settings/account', '?tenant=tenant-org', '', tenants, operatorIds)],
+    ['theme と別の問い合わせ', at('/settings/operator/audit', '?theme=dark&return=%2F', '', tenants, operatorIds)],
+  ]) assert.equal(result, null, label);
+  t.ok('項目が無い・知らない節・奥のパス・theme 以外の問い合わせは null（URL もそのまま。運営者でない人はいつもの最初の画面）', true);
+
+  // ctx.openExternal の URL の検査
+  assert.equal(externalUrl('https://billing.example.com/portal?x=1', origin), 'https://billing.example.com/portal?x=1');
+  assert.equal(externalUrl('http://localhost:8080/a', origin), 'http://localhost:8080/a');
+  assert.equal(externalUrl('/account', origin), `${origin}/account`);
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'mailto:a@b.c', 'https://user:pw@example.com/',
+    'https://user@example.com/', '', '   ', 'http://', null, undefined, 5, {}]) {
+    assert.equal(externalUrl(bad, origin), null, `url: ${String(bad)}`);
+  }
+  t.ok('openExternal は http(s) だけを通す（javascript:・data:・資格情報付き・空は拒む）', true);
+}

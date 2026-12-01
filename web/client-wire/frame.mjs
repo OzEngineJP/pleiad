@@ -8,9 +8,11 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { registerPlusBrowserSettings, registerWorkspacePages } from '../generated/react.mjs';
+import { mountPlusEntrance, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
+import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
-import { t, fmt } from '../i18n.mjs';
+import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings-contract.mjs';
+import { t, fmt, lang } from '../i18n.mjs';
 import { createClientConnectionStatus } from '../connection-status.mjs';
 import { desktopHost, openExternalLink } from '../link-open.mjs';
 import { app } from '../client-app.mjs';
@@ -62,8 +64,8 @@ export function wireFrame() {
     getNativeNavigation: () => app.nativeNavigation,
     loadPlusNavigation: desktopHost() ? () => app.requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
   registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {
-    const { createPlusWorkspaceReader } = await import('../generated/workspace.mjs');
-    return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser) });
+    const { createPlusWorkspaceReader, deletionScheduled } = await import('../generated/workspace.mjs');
+    return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser, { readOnly: await deletionScheduled(app.plusBrowser) }) });
   } : undefined);
   app.unregisterPlusBrowserSettings = app.plusBrowser ? registerPlusBrowserSettings(app.frame.openPlusBrowserSettings)
     : desktopHost() ? registerPlusBrowserSettings(async (section, kind) => {
@@ -72,5 +74,51 @@ export function wireFrame() {
       if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
     }) : null;
   mountConnectionNotice({ store: app.uiStore, noteHost: app.$('connNoteHost'), sideHost: app.$('connLostHost'), liveHost: app.$('connLiveHost'),
-    recheck: app.connStatus.recheck, leave: app.connStatus.leave });
+    recheck: app.connStatus.recheck, leave: app.connStatus.leave, act: app.connStatus.hostAction });
+}
+
+/**
+ * Plus のブラウザー版のログインの入口（web/plus-entrance.mjs）。ログイン済みなら session で終わる。
+ * ログインの画面を出した・ほかのページへ移るときは終わらない（通常の画面は始めない）。
+ */
+export function enterPlus() {
+  let show;
+  return createPlusEntrance({ plusBrowser: app.plusBrowser, location, history, fetch: globalThis.fetch.bind(globalThis),
+    present: screen => { if (screen || show) (show ??= mountPlusEntrance({ translate: t }))(screen); } }).enter();
+}
+
+/**
+ * Plus が配る画面（ブラウザー版）の設定の契約（web/plus-settings-contract.mjs）を読み、返った項目を設定の左の列に登録する。
+ * 契約が無い・合わない・読めないときは何もしない（設定は今までどおり、組織・請求は別の画面へ移る）。
+ * 枠の開始（app.frame.start）の前に呼ぶ。起動の URL が /settings/organization|billing・/settings/account・/settings/operator/<節> のとき、
+ * その項目を最初の画面にして URL を / に置き換える。
+ * @param {{ manifest: any, account: any, tenant?: any }} session  app.plusBrowser.loadSession() の結果
+ */
+export async function wirePlusSettingsContract(session) {
+  const contract = await loadPlusSettingsContract(session, { origin: location.origin, locale: lang });
+  if (!contract) return;
+  const { frame } = app;
+  try {
+    const unregister = registerPlusSettingsContract(contract, {
+      session: session.account, tenantId: session.tenant?.id,
+      theme: () => document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
+      close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
+      // ワークスペースが変わった通知。Pleiad は今は何もしない（次に開いたときに session を読み直す）
+      changed: () => {},
+      // 表示名を保存できた通知（検査済みの値）。枠の表示を GET /session の読み直しなしで変える。session.account は loadSession() の
+      // 結果と同じ物なので、ここを書き換えるとコメントの作者名（web/ui/data/plus-workspace.mjs の identity）も次から新しい名前になる
+      profileChanged: displayName => {
+        session.account.displayName = displayName;
+        frame.profileChanged(displayName);
+      },
+    });
+    // bfcache に入るだけのとき（persisted）は残す。web/client.mjs の pagehide が、ほかの登録を外すのと同じ
+    addEventListener('pagehide', event => { if (!event.persisted) unregister(); });
+  } catch (error) {
+    console.error('Plus settings contract could not be registered', error);
+    return;
+  }
+  const tenants = [session.tenant, ...(session.account.tenants ?? [])].filter(Boolean);
+  const start = startupSettingsEntry(frame.settingsEntryIds(), location, tenants);
+  if (start && frame.startAtSettings(start.id)) history.replaceState(history.state, '', start.replace);
 }

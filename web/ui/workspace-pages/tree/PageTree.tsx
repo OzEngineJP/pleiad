@@ -5,14 +5,14 @@ import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { moveTarget, pageName, type Page, type SearchResult } from '../model';
-import type { PagesStore } from '../pages-store';
+import { retryable, type PagesStore } from '../pages-store';
 import { PageMenu, below, type PageMenuState } from './PageMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 
 type Drop = { id: string; relation: 'before' | 'inside' | 'after' };
 
-export function PageTree({ store, path, open, onDelete }: {
-  store: PagesStore; path: readonly string[]; open: (path: string[]) => void; onDelete?: (id: string) => void;
+export function PageTree({ store, path, open, onDelete, onShare }: {
+  store: PagesStore; path: readonly string[]; open: (path: string[]) => void; onDelete?: (id: string) => void; onShare?: (page: Page) => void;
 }) {
   // 作る・消す・動かすの入口は、読むだけの所と、中を編集するだけの所（共有されたページのゲスト）では出さない
   const structure = structureAllowed(usePagesCapabilities(store.client));
@@ -21,6 +21,7 @@ export function PageTree({ store, path, open, onDelete }: {
   const drafts = useStore(store, state => state.titles);
   const ready = useStore(store, state => state.treeReady);
   const error = useStore(store, state => state.treeError ?? state.errors.tree);
+  const canRetry = useStore(store, state => state.treeError !== undefined || retryable(state, 'tree'));
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [focus, setFocus] = useState('');
   const [query, setQuery] = useState('');
@@ -31,7 +32,9 @@ export function PageTree({ store, path, open, onDelete }: {
   const nodes = useRef(new Map<string, HTMLLIElement>());
   const [createMenu, setCreateMenu] = useState(false);
   const newPageButton = useRef<HTMLButtonElement>(null);
-  const [menu, setMenu] = useState<(PageMenuState & { id: string }) | null>(null);
+  const canShare = (page: Page) => Boolean(onShare && (page.access ?? 0) >= 4);
+  const [menu, setMenu] = useState<(PageMenuState & { id: string; page: Page }) | null>(null);
+  const menuPage = menu?.page;
 
   useEffect(() => { void store.loadTree(); }, [store]);
   useEffect(() => {
@@ -141,10 +144,10 @@ export function PageTree({ store, path, open, onDelete }: {
         onFocus={event => { if (event.target === event.currentTarget) setFocus(page.id); }}
         onKeyDown={event => keys(event, page, children)}
         onContextMenu={event => {
-          if (!onDelete) return;
+          if (!onDelete && !canShare(page)) return;
           event.preventDefault();
           event.stopPropagation();
-          setMenu({ id: page.id, anchor: { x: event.clientX, y: event.clientY }, opener: nodes.current.get(page.id) ?? null });
+          setMenu({ id: page.id, page, anchor: { x: event.clientX, y: event.clientY }, opener: nodes.current.get(page.id) ?? null });
         }}>
         <div className="wp-tree-row" data-current={current === page.id || undefined}
           data-drop={drop && drop.id === page.id ? drop.relation : undefined}
@@ -166,9 +169,9 @@ export function PageTree({ store, path, open, onDelete }: {
             <span className="wp-tree-glyph">{glyph}</span><span className="wp-tree-chevron"><Icon name={isOpen(page.id) ? 'down' : 'right'} /></span>
           </Button> : <span className="wp-tree-leaf">{glyph}</span>}
           <Button type="button" tabIndex={-1} className="wp-tree-open" onClick={() => open([page.id])}>{label}</Button>
-          {onDelete && !readOnly && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
+          {(onDelete || canShare(page)) && !readOnly && <Button type="button" className="wp-tree-more" aria-haspopup="menu" aria-expanded={menu?.id === page.id}
             aria-label={t('workspacePages.pages.pageMore', { page: label })}
-            onClick={event => setMenu({ id: page.id, anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
+            onClick={event => setMenu({ id: page.id, page, anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
           {!readOnly && <Button type="button" className="wp-tree-add" aria-label={t('workspacePages.pages.addChild', { page: label })} onClick={() => add(page.id, false)}><Icon name="plus" /></Button>}
         </div>
         {children.length > 0 && isOpen(page.id) && <ul role="group">{renderNodes(page.id, depth + 1)}</ul>}
@@ -190,7 +193,7 @@ export function PageTree({ store, path, open, onDelete }: {
         <Button autoFocus type="button" onClick={() => add(null, true)}><Icon name="table" />{t('workspacePages.database.create')}</Button>
       </div>}
     </div>}
-    {error && <p role="alert" className="wp-error">{error} <Button type="button" onClick={() => store.retry('tree')}>{t('workspacePages.actions.retry')}</Button></p>}
+    {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry('tree')}>{t('workspacePages.actions.retry')}</Button>}</p>}
     {query.trim() ? <div className="wp-search-results" aria-live="polite">
       {searchError ? <p>{t('workspacePages.pages.searchFailed')}</p> : results === null ? <p>{t('workspacePages.actions.searching')}</p> : results.length ? results.map((result, index) =>
         <Button type="button" key={`${result.pageId}-${result.blockId}-${index}`}
@@ -202,7 +205,8 @@ export function PageTree({ store, path, open, onDelete }: {
       <h3>{t('workspacePages.pages.workspace')}</h3>
       <ul role="tree" aria-label={t('workspacePages.pages.workspacePages')} aria-busy={!ready}>{renderNodes(null)}</ul>
     </>}
-    {menu && onDelete && <PageMenu state={menu} onClose={() => setMenu(null)}
-      onDelete={() => { const { id } = menu; setMenu(null); onDelete(id); }} />}
+    {menu && <PageMenu state={menu} onClose={() => setMenu(null)}
+      onShare={menuPage && canShare(menuPage) ? () => onShare?.(menuPage) : undefined}
+      onDelete={onDelete && (() => onDelete(menu.id))} />}
   </section>;
 }

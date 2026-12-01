@@ -9,14 +9,18 @@
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
-import { creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
+import { calculatedKinds, creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
-  ['GENERATION', 409], ['SCOPE', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
+  ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
 const statusCode = new Map([[400, 'INVALID'], [401, 'UNAUTHORIZED'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND'], [409, 'CONFLICT'],
   [413, 'QUOTA_EXCEEDED'], [429, 'UNAVAILABLE']]);
-// 画面が読み取る名前（pages-store.ts の errorFor）にそろえて返す Plus の誤りの名前
-export const passthrough = new Set(['CONFLICT', 'NOT_FOUND', 'FORBIDDEN', 'GENERATION', 'SCOPE', 'QUOTA_EXCEEDED', 'INVALID']);
+// 画面が読み取る名前（pages-store.ts の errorFor）にそろえて返す Plus の誤りの名前。
+// READ_ONLY は、削除予定の組織が書き込みを全部断るときの名前（編集の重なりの CONFLICT とは別。再試行では通らない）。
+// 名前を持たない古い Plus は同じ 409 を conflict で返すので、そちらは今までどおり CONFLICT になる
+export const passthrough = new Set(['CONFLICT', 'NOT_FOUND', 'FORBIDDEN', 'GENERATION', 'SCOPE', 'READ_ONLY', 'QUOTA_EXCEEDED', 'INVALID']);
+/** 数式の誤り（FORMULA_SYNTAX など）。手元のストアと同じ名前で、Plus の message（式のどこが違うか）を画面へそのまま渡す */
+export const isFormulaError = code => typeof code === 'string' && /^FORMULA_[A-Z_]+$/.test(code);
 const legacyId = /^legacy-(\d+)$/;
 
 /** 画面へ返す誤り。status は HTTP の状態、quota は QUOTA_EXCEEDED の上限の情報 */
@@ -50,6 +54,7 @@ export function failureOf(error) {
   if (error instanceof WorkspaceError || error?.name === 'AbortError') return error;
   if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
   const code = error?.code;
+  if (isFormulaError(code)) return new WorkspaceRelayError(code, String(error.message || code));
   if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
   if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
     { quota: error.quota });
@@ -85,7 +90,7 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
  * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
- * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース）。
+ * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース。削除予定の組織）。
  *   capabilitiesFor が足すのはこの 1 つだけで、pagesCapabilities には無い（出さない = 全部出す）
  * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format。Plus の docs/ops/workspace-page-sync.md の取り決め）が
  *   本文に持てるもの。画像・ファイル（addAttachment で上げた添付の id）・Mermaid・表（Markdown）・子ページ・リンクしたビュー（'linked'。
@@ -99,22 +104,44 @@ export const pagesCapabilities = Object.freeze({
   groupBy: false,
   filterContains: ['text', 'multi_select'],
   transfer: false,
+  sharing: true,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'image', 'file', 'codeBlock',
     'mermaid', 'markdownTable', 'databaseView', 'linked'],
 });
 
-/** 選んでいるワークスペース（tenant）の capabilities。ゲストは、ページ・データベースを作る・消す・動かす入口を出さない */
-export const capabilitiesFor = tenant => tenant?.role === 'guest' ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
+/**
+ * 削除予定の組織（Plus が /session の tenants に deleteAt を付ける）。Plus は書き込みを全部断るので、画面は書く入口を出さない。
+ * deleteAt を知らない古い Plus は付けないので、その間は今までどおり（入口は出て、書くと READ_ONLY ではなく conflict で断られる）
+ */
+export const scheduledForDeletion = tenant => typeof tenant?.deleteAt === 'string' && tenant.deleteAt !== '';
+
+/** 選んでいるワークスペース（tenant）の capabilities。ゲスト・削除予定の組織は、ページ・データベースを作る・消す・動かす入口を出さない */
+export const capabilitiesFor = tenant => tenant?.role === 'guest' || scheduledForDeletion(tenant)
+  ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
+
+/**
+ * capabilitiesFor に、Plus が作れると答えた計算の列（数式など）を足す。ask は Plus の workspace-data/capabilities。
+ * 答えない（それより古い）Plus・つながらないときは capabilitiesFor のまま（計算の列を出さない）
+ */
+export async function capabilitiesWithPlus(tenant, ask) {
+  const base = capabilitiesFor(tenant);
+  let offered;
+  try { offered = (await ask())?.propertyKinds; } catch { return base; }
+  if (!Array.isArray(offered)) return base;
+  return { ...base, propertyKinds: [...base.propertyKinds, ...calculatedKinds.filter(kind => offered.includes(kind))] };
+}
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
 const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
 /** 画面が「今の所が変わった」と知る印。ログインした人と tenant の組 */
 export const workspaceKey = (uid, tenantId) => `${uid}:${tenantId}`;
 export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.name ?? ''), kind: tenant.kind === 'personal' ? 'personal' : 'organization',
-  role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' });
+  role: tenant.role ?? 'member', group: workspaceGroup(tenant), writable: tenant.role !== 'guest' && !scheduledForDeletion(tenant),
+  // 削除予定の組織だけ、その日時（ISO 8601）を付ける。切り替えの一覧が「削除予定」と出す
+  ...(scheduledForDeletion(tenant) && { deleteAt: tenant.deleteAt }) });
 /** 切り替えの一覧（POST /workspace-data/workspaces の答え） */
-export const workspaceList = ({ uid, email, tenants, current }) => ({
-  key: workspaceKey(uid, current), current, ...(email && { email }), items: tenants.map(workspaceItem),
+export const workspaceList = ({ uid, email, displayName, tenants, current }) => ({
+  key: workspaceKey(uid, current), current, ...(email && { email }), ...(displayName && { displayName }), items: tenants.map(workspaceItem),
 });
 
 /**
@@ -140,17 +167,93 @@ export async function openPageDocument(app, meta, options) {
 }
 
 /**
+ * 画面が読む本文のブロック。blockId の無いブロックは「legacy-<番号>」と呼び、本文に無いデータベースのビューは決まった位置に差し込む
+ * @param {import('yjs').Doc} doc
+ * @param {Array<{ blockId: string, databaseId: string, viewId: string, position: number, inline?: boolean, fullPage?: boolean }>} [databaseViews]
+ */
+export function pageBlocks(doc, databaseViews) {
+  const blocks = blocksOf(doc, { includeEmptyText: true }).map((block, index) => ({
+    ...block, attrs: { ...block.attrs, blockId: block.attrs?.blockId ?? 'legacy-' + index },
+  }));
+  for (const { blockId, databaseId, viewId, position, inline, fullPage } of databaseViews ?? []) {
+    if (fullPage || blocks.some(block => block.attrs.blockId === blockId)) continue;
+    blocks.splice(position, 0, { type: 'databaseView', attrs: {
+      blockId, databaseId, viewId, display: inline ? 'inline' : 'linked',
+    }, content: [] });
+  }
+  return blocks;
+}
+
+/**
+ * 画面の編集を、開いている本文（Yjs）へ 1 つの変更として入れる。返すのは編集ごとの結果。
+ * skipMissing: 指すブロックがもう無い編集（ほかの人が先に消した）を飛ばす（共同編集の本文。消した方が勝つ）
+ * @param {import('yjs').Doc} doc
+ * @param {object[]} edits
+ * @param {{ skipMissing?: boolean, origin?: unknown }} [options]
+ */
+export function applyPageEdits(doc, edits, { skipMissing = false, origin } = {}) {
+  requireValue(Array.isArray(edits), 'Block edits must be a list');
+  const results = [];
+  // blockId の無いブロックは、読み手が「legacy-<番号>」と呼んでいる。書くときに本物の id を付けて、同じ番号のブロックへ寄せる
+  if (edits.some(edit => legacyId.test(edit?.blockId ?? ''))) doc.transact(() => ensureBlockIds(doc), origin);
+  const blocks = blocksOf(doc, { includeEmptyText: true });
+  const resolve = edit => {
+    const index = legacyId.exec(edit.blockId ?? '')?.[1];
+    return index === undefined ? edit : { ...edit, blockId: blocks[Number(index)]?.attrs?.blockId ?? edit.blockId };
+  };
+  // Plus が先に新しい種類のブロックを持つことがある。この版はそれを読めないだけで、壊さない:
+  // 中身は読み手がそのまま画面へ渡し、書くときも触らない（blockId も足さない）。そのブロックを指す編集だけを断り、ほかのブロックの編集は通す
+  const newer = new Set(blocks.flatMap((block, index) => isKnownBlock(block.type) ? [] : [block.attrs?.blockId ?? 'legacy-' + index]));
+  doc.transact(() => {
+    for (const edit of edits) {
+      requireValue(isObject(edit), 'Invalid block edit');
+      const target = resolve(edit);
+      requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
+      try {
+        results.push(applyBlockEdit(doc, target) ?? null);
+      } catch (error) {
+        if (!skipMissing || error?.code !== 'NOT_FOUND') throw error;
+        results.push(null);
+      }
+    }
+  }, origin);
+  return results;
+}
+
+/**
  * 書く操作（と、書く操作が使う読み）の組み立て。画面の POST /workspace-data/<operation> の入力を受けて、Plus の個別の操作に分けて出す。
  * 返す操作は (input, { signal }) の形で、誤りは Plus の誤りのまま（failureOf を通すのは呼び出し側）。
  * @param {object} o
  * @param {object} o.app 口（上を参照）
  * @param {(operation: string, input: object, options?: object) => Promise<any>} o.read 画面が読む形で返す読み手（getRow に使う）
- * @param {() => Promise<{ uid: string, email: string } | undefined>} [o.identity] 自分の uid とメールアドレス（コメントの投稿者名に使う）
+ * @param {() => Promise<{ uid: string, email: string, displayName?: string } | undefined>} [o.identity]
+ *   自分の uid とメールアドレス、あれば本人が決めた表示名（コメントの投稿者名に使う。表示名が無ければメールアドレス）
  */
 export function createPlusWorkspaceOperations({ app, read, identity = async () => undefined }) {
   // 同じ requestId の作り直し（つながらなかったときの再送）は、同じ入力でないと Plus が「別の入力」と断る。
   // 末尾の位置は最初に決めた値を覚えて、再送でも変えない。
   const positions = new Map();
+  async function pageSharing({ pageId, action, id, body }, options) {
+    const routes = {
+      settings: ['GET', '/sharing'], publish: ['POST', '/sharing/publications'],
+      stop: ['DELETE', '/sharing/publications/:id'], invite: ['POST', '/sharing/guests'],
+      guest: ['PATCH', '/sharing/guests/:id'], revoke: ['DELETE', '/sharing/guests/:id'],
+      grants: ['GET', '/grants'], grant: ['PUT', '/grants'], inherit: ['PATCH', '/grants'],
+      policy: ['GET', null], setPolicy: ['PATCH', null],
+    };
+    requireValue(Object.hasOwn(routes, action), 'Invalid sharing operation');
+    const [method, route] = routes[action];
+    const { scope } = await app.loadScope();
+    let path = '/tenants/' + encodeURIComponent(scope.tenantId);
+    if (route === null) path += '/page-sharing-policy';
+    else {
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      requireValue(typeof pageId === 'string' && uuid.test(pageId), 'Invalid page');
+      if (route.includes(':id')) requireValue(typeof id === 'string' && uuid.test(id), 'Invalid sharing id');
+      path += '/workspaces/' + encodeURIComponent(scope.workspaceId) + '/pages/' + pageId + route.replace(':id', () => id);
+    }
+    return await app.sharingRequest(method, path, body, options) ?? {};
+  }
 
   const contextOf = (options = {}) => {
     const send = (operation, input) => app.workspaceRequest(operation, input, options);
@@ -214,25 +317,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     if (ifRevision !== undefined && meta.revision !== ifRevision) throw new WorkspaceRelayError('CONFLICT', 'Page changed');
     const { doc, sync, close } = await openPageDocument(app, meta, options);
     try {
-      const results = [];
-      // blockId の無いブロックは、読み手が「legacy-<番号>」と呼んでいる。書くときに本物の id を付けて、同じ番号のブロックへ寄せる
-      if (edits.some(edit => legacyId.test(edit?.blockId ?? ''))) doc.transact(() => ensureBlockIds(doc));
-      const blocks = blocksOf(doc, { includeEmptyText: true });
-      const resolve = edit => {
-        const index = legacyId.exec(edit.blockId ?? '')?.[1];
-        return index === undefined ? edit : { ...edit, blockId: blocks[Number(index)]?.attrs?.blockId ?? edit.blockId };
-      };
-      // Plus が先に新しい種類のブロックを持つことがある。この版はそれを読めないだけで、壊さない:
-      // 中身は読み手がそのまま画面へ渡し、書くときも触らない（blockId も足さない）。そのブロックを指す編集だけを断り、ほかのブロックの編集は通す
-      const newer = new Set(blocks.flatMap((block, index) => isKnownBlock(block.type) ? [] : [block.attrs?.blockId ?? 'legacy-' + index]));
-      doc.transact(() => {
-        for (const edit of edits) {
-          requireValue(isObject(edit), 'Invalid block edit');
-          const target = resolve(edit);
-          requireValue(!newer.has(target.blockId), 'This block comes from a newer version and cannot be edited here');
-          results.push(applyBlockEdit(doc, target) ?? null);
-        }
-      });
+      const results = applyPageEdits(doc, edits);
       await sync.sync();
       return { page: await pageOf(id), results };
     } finally { close(); }
@@ -279,8 +364,11 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
 
   // Plus のコメントの行は、投稿者が uid・範囲が文書の相対位置。画面が読む形（ローカルのストアと同じ）にそろえる:
   // - selection: 範囲を今の本文の {blockId, leaf, offset} に直したもの（消えた文字は null）
-  // - author: 自分の uid は、画面が自分の名前に使うメールアドレスにする。ほかの人は Plus が付けた authorName（メールの @ より前、
-  //   無ければ「メンバー」。メールアドレスそのものは出ない）。authorName の無い（前の版の）Plus の行は uid のまま
+  // - author: 自分の uid は、画面が自分の名前に使う表示名（本人が決めた名前。ctx.profileChanged が session に書くので、名前を変えた直後の
+  //   読み出しから新しい名前）。決めていなければ Plus が読むときに付ける authorName（その人の今の表示名。無ければメールの @ より前）。
+  //   authorName の無い（前の版の）Plus の行は、自分のものだけメールアドレス。ほかの人は authorName（退会した人は「退会したユーザー」）、
+  //   無ければ uid のまま。メールアドレスそのものは、前の版の Plus の自分の行のほか出さない。自分の行は読むたびに今の名前で出すだけで、
+  //   保存された行（Plus 側の authorName）は書き換えない
   async function listComments(input, { options, send }) {
     const [comments, mine] = await Promise.all([send('listComments', input), identity()]);
     let doc;
@@ -291,7 +379,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
         ({ doc, close } = opened);
       }
       return comments.map(comment => ({ ...comment,
-        author: mine && comment.author === mine.uid ? mine.email : comment.authorName || comment.author,
+        author: mine && comment.author === mine.uid ? mine.displayName || comment.authorName || mine.email : comment.authorName || comment.author,
         selection: doc && comment.range ? resolveRange(doc, comment.range) : null }));
     } finally { close(); }
   }
@@ -338,11 +426,13 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     };
     try {
       for (const add of plan.adds) {
-        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }) });
+        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }),
+          ...(add.formula && { formula: add.formula }) });
         ids[add.id] = created.id;
       }
       for (const change of plan.kinds) {
-        await write('changeProperty', { propertyId: change.id, kind: change.kind, ...(change.labels.length && { options: change.labels }) });
+        await write('changeProperty', { propertyId: change.id, kind: change.kind, ...(change.labels.length && { options: change.labels }),
+          ...(change.formula && { formula: change.formula }) });
       }
       for (const view of plan.views) {
         const saved = await write('saveView', { ...(view.id && { viewId: view.id }), name: view.name, kind: view.kind,
@@ -362,6 +452,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     createPage: bound(createPage), updatePage: bound(updatePage), editBlocks: bound(editBlocks), createDatabase: bound(createDatabase),
     saveDatabase: bound(saveDatabase), createRow: bound(createRow), updateRow: bound(updateRow), addComment: bound(addComment),
     addAttachment: bound(addAttachment),
+    pageSharing: bound((input, { options }) => pageSharing(input, options)),
     deletePage: bound(({ id, ifRevision }, { send }) => send('deletePage', { id, ifRevision })),
     restorePage: bound(({ deletionId }, { send }) => send('restorePage', { deletionId })),
     resolveComment: bound((input, { send }) => send('resolveComment', input)),
@@ -371,12 +462,13 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
 }
 
 /**
- * Plus のページにまだ無い操作（取り込み・書き出し・被リンク・数式の確認）。どちらの版も 501 UNSUPPORTED で断る。
- * 画面は capabilities（transfer: false）で入口を出さないので、ふつうは呼ばれない
+ * Plus のページにまだ無い操作（取り込み・書き出し・被リンク）。どちらの版も 501 UNSUPPORTED で断る。
+ * 画面は capabilities（transfer: false）で入口を出さないので、ふつうは呼ばれない。
+ * 数式の確認（parseFormula）は Plus の同じ名前の操作へそのまま出す（古い Plus は持たないが、そのときは画面が数式の列を出さない）
  */
-export const unsupportedOperations = Object.freeze(['exchange', 'parseFormula', 'backlinks',
+export const unsupportedOperations = Object.freeze(['exchange', 'backlinks',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'importCsv', 'exportCsv']);
 
 /** 書く操作の名前（読み取り専用のブラウザー版は、これを受けない） */
 export const writeOperations = Object.freeze(['createPage', 'updatePage', 'editBlocks', 'createDatabase', 'saveDatabase', 'createRow',
-  'updateRow', 'addComment', 'addAttachment', 'deletePage', 'restorePage', 'resolveComment']);
+  'updateRow', 'addComment', 'addAttachment', 'deletePage', 'restorePage', 'resolveComment', 'pageSharing']);

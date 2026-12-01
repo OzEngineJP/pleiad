@@ -26,6 +26,7 @@ export type PagesCapabilities = {
   transfer?: boolean;
   blocks?: string[];
   structure?: boolean;
+  sharing?: boolean;
 };
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */

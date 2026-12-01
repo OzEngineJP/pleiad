@@ -1,10 +1,14 @@
 // i18n-dynamic: app.frame.application
+// i18n-dynamic: app.frame.operatorGroup
 /** @type {readonly (readonly [import('./ui/frame/types').SettingsGroup, string, readonly (readonly [string, string, string, string])[]])[]} */
 export const settingsGroups = [
-  // Plus には入口を 1 つだけ置く。アカウント・使用状況と請求・組織・運営者の入口はこのページの中に並べる
+  // Plus には入口を 1 つだけ置く。アカウント・使用状況と請求・組織・運営者の入口はこのページの中に並べる。
+  // Plus の設定の契約（web/plus-settings-contract.mjs）があるときは、この入口の代わりに Plus が返した項目を左の列に並べる
   ['plus', 'settings.nav.plus', [
     ['plus', 'plusTab', 'plusPanel', 'settings.nav.plus'],
   ]],
+  // 運営者のまとまりは、契約が運営者の項目を返したときだけ出る（行は固定では持たない）
+  ['operator', 'app.frame.operatorGroup', []],
   ['application', 'app.frame.application', [
     ['general', 'generalTab', 'generalPanel', 'settings.nav.general'],
     ['appearance', 'appearanceTab', 'appearancePanel', 'settings.nav.appearance'],

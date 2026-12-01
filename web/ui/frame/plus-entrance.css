@@ -1,0 +1,8 @@
+/* Plus のブラウザー版のログインの入口（PlusEntrance.tsx）。通常の画面を組み終えたあとも、入口が出ている間は覆って隠す */
+html.plus-entrance-open body > :not(.plus-entrance){visibility:hidden}
+.plus-entrance{position:fixed;inset:0;z-index:1000;overflow:auto;background:var(--surface-0)}
+.plus-entrance-panel{display:grid;gap:var(--sp-4);justify-items:start;max-width:360px;margin:18vh auto 0;padding:var(--sp-6);border-radius:var(--r-l);background:var(--surface-paper)}
+.plus-entrance-panel h1{margin:0;font-size:var(--fs-xl)}
+.plus-entrance-panel p{margin:0;color:var(--ink)}
+.plus-entrance-panel .btn{min-height:var(--hit,36px)}
+@media (max-width:480px){.plus-entrance-panel{margin-inline:var(--sp-3)}}

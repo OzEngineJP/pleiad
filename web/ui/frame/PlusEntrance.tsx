@@ -1,0 +1,59 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { Button } from '../components/Button';
+import type { Translate } from './types';
+import './plus-entrance.css';
+
+/** web/plus-entrance.mjs が決める、いま出す画面。login が無い画面（読み込み中・招待制）はボタンを出さない。 */
+export interface EntranceScreen {
+  kind: 'loading' | 'login' | 'expired' | 'join' | 'inviteOnly' | 'seatLimit' | 'failed' | 'mismatch' | 'sso' | 'denied';
+  /** 設定のリンクが開けなかったとき、「アプリに戻る」を出す */
+  back?: boolean;
+  login?: () => Promise<void>;
+}
+
+// i18n-dynamic: plusEntrance.
+/**
+ * Plus のブラウザー版の、ログインの入口の画面（旧画面の「Pleiad」の見出し・メッセージ・ログインのボタン・アプリに戻るリンクと同じ並び）。
+ * メッセージは kind が決める。ログインの開始に失敗したら、その場で「ログインを開始できませんでした。」にしてボタンを戻す。
+ */
+export function PlusEntrance({ screen, translate: t }: { screen: EntranceScreen; translate: Translate }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  useEffect(() => setState('idle'), [screen]);
+  const start = async () => {
+    setState('busy');
+    try {
+      await screen.login?.();
+    } catch {
+      setState('failed');
+    }
+  };
+  return <section className="plus-entrance-panel" aria-label={t('plusEntrance.label')}>
+    <h1>Pleiad</h1>
+    <p role="status">{state === 'failed' ? t('plusEntrance.loginFailed') : t(`plusEntrance.${screen.kind}`)}</p>
+    {screen.login && <Button className="btn btn-primary" disabled={state === 'busy'} onClick={() => void start()}>
+      {t('plusEntrance.loginButton')}
+    </Button>}
+    {screen.back && <a href="/">{t('plusEntrance.back')}</a>}
+  </section>;
+}
+
+/**
+ * 入口の画面を body の上に重ねる。返す関数に画面を渡すと出し、null を渡すと外す（外したあとの通常の画面は、呼んだ側が始める）。
+ * 出している間は html に plus-entrance-open が付き、後ろの画面を隠す（plus-entrance.css）。
+ * React の根を作る関数（react-dom/client の createRoot）は呼ぶ側（ui/entry.tsx）が渡す。部品のファイルは、
+ * 通信の窓口と同じ名前（client）の import を持たない決まり（tests/unit/react-ui-lint.mjs）。
+ */
+export function mountPlusEntrance({ translate, createRoot }: {
+  translate: Translate; createRoot: (host: HTMLElement) => { render: (node: ReactNode) => void };
+}) {
+  const host = document.body.appendChild(document.createElement('div'));
+  host.className = 'plus-entrance';
+  host.hidden = true;
+  const root = createRoot(host);
+  return (screen: EntranceScreen | null) => {
+    document.documentElement.classList.toggle('plus-entrance-open', screen !== null);
+    host.hidden = screen === null;
+    flushSync(() => root.render(screen && <PlusEntrance screen={screen} translate={translate} />));
+  };
+}

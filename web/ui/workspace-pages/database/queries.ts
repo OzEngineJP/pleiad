@@ -24,6 +24,10 @@ function stateFor(client: DatabaseClient) {
   }
   return state;
 }
+/** Makes every database screen of this client read again (a row was deleted or brought back from outside the database screen). */
+export function refreshDatabaseQueries(client: DatabaseClient) {
+  stateFor(client).invalidate();
+}
 const noSubscription = () => () => {};
 const defaultScope = () => 0;
 type Query<T> = { client: DatabaseClient; key: string; data?: T; error?: unknown };

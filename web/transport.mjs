@@ -45,6 +45,8 @@ export function createWorkspaceDataTransport({ plus, ...hostOptions } = {}) {
 }
 
 const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;
+const reloginKey = 'pleiad.plus.relogin';
+const reloginIntervalMs = 60_000;
 
 /**
  * The release server injects the startup URL only into the pinned browser app.
@@ -52,34 +54,55 @@ const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;
  * @param {Location} location
  * @param {typeof fetch} send
  */
-export function createPlusBrowserTransport(startup, location, send = globalThis.fetch.bind(globalThis)) {
+export function createPlusBrowserTransport(startup, location, send = globalThis.fetch.bind(globalThis), {
+  reload = () => location.reload?.(),
+  // sessionStorage は、使えない設定では触るだけで例外になる。使うときに取る（取れなければ読み直さない）。
+  storage = () => globalThis.window?.sessionStorage,
+} = {}) {
   const query = new URLSearchParams(location.search);
   let session;
   let workspace;
 
-  async function request(path, { body, csrf, signal } = {}) {
+  // ログインの期限が切れた（401）とき、同じ画面を 1 回だけ読み直す。入口（web/plus-entrance.mjs）が Google のログインを黙って確かめて
+  // （アカウントのログインが残っていれば）このページへ戻してくれるので、画面の中でログインを持ち直す必要は無い。
+  // 戻ってもまた 401 のとき（ログアウト直後・アカウント側のログインも切れている）に読み直しを繰り返さないよう、直前の 1 分は見送る。
+  function reloadForLogin() {
+    try {
+      const memory = storage();
+      if (!memory) return;
+      const last = Number(memory.getItem(reloginKey));
+      if (Date.now() - last < reloginIntervalMs) return;
+      memory.setItem(reloginKey, String(Date.now()));
+      reload();
+    } catch {
+      // 記録できなければ読み直さない（繰り返しになりうるため）。呼び出し元は今までどおり 401 の失敗を受け取る。
+    }
+  }
+
+  async function request(path, { body, csrf, signal, quiet } = {}) {
     const response = await send(path, {
       credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
       ...(csrf && { method: 'POST', headers: { 'X-CSRF-Token': csrf,
         ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body) }),
     });
+    if (response.status === 401 && !quiet) reloadForLogin(); // quiet: 入口（起動時）が 401 を受ける。読み直さない
     if (!response.ok) {
       const json = await response.json().catch(() => ({}));
       const error = json.error ?? json;
       const codes = { 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_FOUND' };
       throw Object.assign(new Error(error.message ?? 'Plus request failed'), {
         code: /^[A-Z_]+$/.test(error.code) ? error.code : codes[response.status] ?? error.code,
-        status: response.status, quota: error.quota,
+        status: response.status, reason: error.code, quota: error.quota,
       });
     }
     return response.json();
   }
 
-  function loadSession() {
+  function loadSession({ quiet } = {}) {
     session ??= (async () => {
       const release = releaseStartup.exec(startup)?.[1];
       if (!release) throw new Error('Invalid Plus startup URL');
-      const [manifest, account] = await Promise.all([request(startup), request('/session')]);
+      const [manifest, account] = await Promise.all([request(startup, { quiet }), request('/session', { quiet })]);
       if (manifest.release !== release || !account.csrf || manifest.api?.browser !== 1 || account.appApi?.browser !== 1) {
         throw new Error('Incompatible Plus startup contract');
       }
@@ -109,7 +132,8 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
     const { scope, csrf } = await loadScope();
     signal?.throwIfAborted();
-    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope } });
+    // propertyKinds: 2 = this screen shows calculated columns (formula). Without it Plus hides them (and an older Plus ignores it)
+    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope, propertyKinds: 2 } });
   }
 
   async function syncRequest(operation, body, { signal } = {}) {

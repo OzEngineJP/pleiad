@@ -25,11 +25,12 @@ export interface FrameArea {
 }
 
 /**
- * 設定の左のまとまりは「Pleiad Plus」と「アプリ」の 2 つだけ。Plus 側が古い名前（profile・account・organization・operator）で
- * 登録した項目は、型は受け付け、実行時に Plus のまとまりへ寄せて出す（SettingsNavigation）。
+ * 設定の左のまとまりは「Pleiad Plus」「運営者」「アプリ」の 3 つ。運営者は、Plus の設定の契約（web/plus-settings-contract.mjs）が
+ * 運営者の項目を返したときだけ出る。Plus 側が古い名前（profile・account・organization）で登録した項目は、型は受け付け、
+ * 実行時に Plus のまとまりへ寄せて出す（SettingsNavigation）。
  */
-export type LegacySettingsGroup = 'profile' | 'account' | 'organization' | 'operator';
-export type SettingsGroup = 'plus' | 'application' | LegacySettingsGroup;
+export type LegacySettingsGroup = 'profile' | 'account' | 'organization';
+export type SettingsGroup = 'plus' | 'operator' | 'application' | LegacySettingsGroup;
 export type Translate = (key: string, values?: Record<string, string>) => string;
 
 export interface SettingsEntry {
@@ -40,6 +41,10 @@ export interface SettingsEntry {
   loadBody?: () => Promise<ComponentType<FrameSectionProps>>;
   visible?: boolean;
   requiresPlus?: boolean;
+  /** Plus の設定の契約（settingsEntries）が返した項目。これがあるとき、左の列は固定の「Pleiad Plus」の行の代わりにこの項目を並べる。 */
+  contract?: boolean;
+  /** 行の補足（組織名など。契約の項目の sub） */
+  sub?: string;
 }
 
 export type NativeLists = Record<'chats' | 'channels', ComponentType<FrameSectionProps>>;
@@ -64,7 +69,8 @@ export interface FrameState {
   route: AppRoute;
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];
-  plus: { available: boolean; connected: boolean; email: string; operator: boolean; settings?: PlusSettingsNavigation };
+  /** displayName: the name the person chose (or Plus's default). Absent for an older Plus; then the email is what the frame shows. */
+  plus: { available: boolean; connected: boolean; email: string; displayName?: string; operator: boolean; settings?: PlusSettingsNavigation };
   /** True once this screen has a way to reach the Plus pages. Until then Pages stay out of the rail, even when signed in. */
   pagesReady: boolean;
   /** 登録されていれば、Pleiad Plus のページの「使用状況と請求」「組織」がこれで開く。無ければ既定の外部リンクを開く。 */

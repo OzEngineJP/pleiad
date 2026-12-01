@@ -1,6 +1,7 @@
 // ページの削除（確認なし・すぐ「元に戻す」の知らせ）を、実ホスト＋ビルドした画面で確かめる。
 // 一覧の「…」・右クリック・見出しの「…」、開いているページを消したときの行き先（親→次のページ→空の画面）、
 // 元に戻す、親の本文に残る子ページのリンク、データベースのページ、スマホ幅。
+// データベースの行も同じ（表の行の右クリック・「…」・開いた行の「…」→ 削除 → 元に戻す）。ゲスト（作る・消す権限なし）には出さない。
 // PLY_DELETE_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
@@ -34,6 +35,8 @@ function seed(store) {
     const { database } = store.createDatabase({ title: '案件', properties: [{ id: status, name: '状態', kind: 'select', options }],
       views: [{ id: id(), kind: 'table', name: '表', settings: { titleName: '案件名' } }] });
     store.createRow({ databaseId: database.id, title: 'ヘルプの更新', cells: { [status]: options[1].id } });
+    store.createRow({ databaseId: database.id, title: 'オンボーディング改善', cells: { [status]: options[0].id } });
+    store.createRow({ databaseId: database.id, title: '公開チェック', cells: { [status]: options[2].id } });
     return { top: top.id, child: child.id, weekly: weekly.id, database: database.id };
   }
 }
@@ -65,7 +68,7 @@ try {
 
   for (const width of [1280, 360]) for (const theme of shots ? ['light', 'dark'] : ['light']) {
     const started = await start(`${width}-${theme}`);
-    const { fixture } = started;
+    const { fixture, plus } = started;
     server = started.server;
     const base = `http://127.0.0.1:${server.port}/?token=${server.token}`;
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 700 }, colorScheme: theme,
@@ -159,9 +162,10 @@ try {
       }
       await where(`#pleiad/pages/${fixture.top}`);
       await titleIs('公開準備');
-      const removed = page.locator('.wp-page-link', { hasText: '削除されたページ' });
+      // ごみ箱に入った子ページは、親の本文では名前も中身も出さない 1 行のカード（押しても開かない）として残る
+      const removed = page.locator('.wp-hidden[data-hidden-reference=page]', { hasText: 'アクセスできないページ' });
       await removed.waitFor();
-      assert.equal(await removed.isDisabled(), true);
+      assert.equal(await page.locator('.wp-page-link').count(), 0);
       await toast.waitFor();
       await undo.click();
       await where(`#pleiad/pages/${fixture.child}`);           // まだ親にいるので、元に戻したページを開き直す
@@ -185,8 +189,81 @@ try {
       await goto(`#pleiad/pages/${fixture.weekly}`);
       await titleIs('週次の振り返り');
 
+      // 3b. データベースの行を消す（表の行の右クリック・「…」・開いた行の「…」）。確認は出ず、知らせに「元に戻す」が付く。
+      //     画面（データベースのページ）は動かない。開いている行を消すと、行の画面が閉じてデータベースに戻る
+      await goto(`#pleiad/pages/${fixture.database}`);
+      await page.locator('.workspace-db[data-display=full]').waitFor();
+      await hideList();
+      const db = page.locator('.workspace-db');
+      const dbRow = name => db.getByRole('button', { name: `${name}を開く`, exact: true });
+      const rowMore = name => db.getByRole('button', { name: `${name}の操作`, exact: true });
+      const rowMenu = () => page.getByRole('menu', { name: 'ページの操作' });
+      const noticeIs = expected => page.waitForFunction(value => document.querySelector('.file-toast-text')?.textContent === value, expected);
+      const detail = page.locator('.workspace-db-detail');
+      const database = `#pleiad/pages/${fixture.database}`;
+      for (const name of ['ヘルプの更新', 'オンボーディング改善', '公開チェック']) await dbRow(name).waitFor();
+      // 表の見出しは、列の名前が行の文字と同じ左端・同じ余白に並ぶ（崩れの直し）
+      const headingLeft = await db.getByRole('columnheader', { name: '案件名', exact: true }).locator('.workspace-db-column').evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
+      const cellLeft = await dbRow('ヘルプの更新').evaluate(element => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));
+      assert.ok(Math.abs(headingLeft - cellLeft) < 1.5, `heading text starts at ${headingLeft}, row text at ${cellLeft}`);
+
+      // 右クリック（広い画面）か「…」（狭い画面）→ 削除 → 知らせ → 元に戻す
+      if (width === 1280) await dbRow('ヘルプの更新').click({ button: 'right' });
+      else await rowMore('ヘルプの更新').click();
+      await rowMenu().waitFor();
+      assert.deepEqual(await rowMenu().getByRole('menuitem').allTextContents(), ['削除']);
+      await shot('delete-row-menu', width === 1280);
+      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await dbRow('ヘルプの更新').waitFor({ state: 'detached' });
+      await toast.waitFor();
+      assert.equal(await toastText.textContent(), '「ヘルプの更新」を削除しました');
+      assert.equal(await undo.textContent(), '元に戻す');
+      assert.equal(await page.evaluate(() => location.hash), database);
+      assert.deepEqual(dialogs, []);
+      await shot('delete-row-toast');
+      await undo.click();
+      await dbRow('ヘルプの更新').waitFor();
+      await noticeIs('「ヘルプの更新」を元に戻しました');
+      assert.equal(await undo.count(), 0);
+      await shot('delete-row-undone');
+
+      // 行の「…」（広い画面では行に乗せると出る）
+      if (width === 1280) await dbRow('オンボーディング改善').hover();
+      assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-haspopup'), 'menu');
+      await rowMore('オンボーディング改善').click();
+      await rowMenu().waitFor();
+      assert.equal(await rowMore('オンボーディング改善').getAttribute('aria-expanded'), 'true');
+      await shot('delete-row-more-menu', width === 1280);
+      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await dbRow('オンボーディング改善').waitFor({ state: 'detached' });
+      await noticeIs('「オンボーディング改善」を削除しました');
+      await undo.click();
+      await dbRow('オンボーディング改善').waitFor();
+
+      // 開いた行（横の画面。狭い画面では全面）の「…」から消す: 行の画面が閉じ、データベースに戻る
+      await dbRow('公開チェック').click();
+      await detail.waitFor();
+      await detail.getByRole('button', { name: 'ページの操作', exact: true }).click();
+      await rowMenu().waitFor();
+      await shot('delete-row-detail-menu');
+      await rowMenu().getByRole('menuitem', { name: '削除' }).click();
+      await detail.waitFor({ state: 'detached' });
+      await dbRow('公開チェック').waitFor({ state: 'detached' });
+      await noticeIs('「公開チェック」を削除しました');
+      assert.equal(await page.evaluate(() => location.hash), database);
+      await undo.click();
+      await dbRow('公開チェック').waitFor();
+      await noticeIs('「公開チェック」を元に戻しました');
+      assert.equal(await detail.count(), 0);          // 元に戻しても、閉じた行の画面は開き直さない
+      assert.equal(await page.evaluate(() => location.hash), database);
+      assert.deepEqual(await db.getByRole('table').locator('tbody .workspace-db-row-link').allTextContents().then(names => names.sort()),
+        ['オンボーディング改善', '公開チェック', 'ヘルプの更新'].sort());
+      assert.deepEqual(errors, []);
+
       // 4. 一番上の階層のページを消すと、次のページへ（最後なら一つ前へ）。データベースのページも同じ
       await hideList();
+      await goto(`#pleiad/pages/${fixture.weekly}`);
+      await titleIs('週次の振り返り');
       await heading().click();
       await page.getByRole('menu', { name: 'ページの操作' }).getByRole('menuitem', { name: '削除' }).click();
       await where(`#pleiad/pages/${fixture.database}`);
@@ -206,9 +283,32 @@ try {
       await page.getByRole('button', { name: '新規ページを追加' }).last().waitFor();
       assert.equal(await page.evaluate(() => location.hash), '#pleiad/pages');
       await shot('delete-empty');
+
+      // 6. ゲスト（消す権限なし）の所: データベースの行に「…」も右クリックのメニューも出さない。開いた行の見出しにも「…」は無い
+      const partner = plus.addWorkspace({ name: 'Partner', role: 'guest' });
+      plus.withStore(seed, partner);
+      await page.reload();
+      await showList();
+      await list().locator('button.wp-workspace').filter({ hasText: /自分のページ/ }).click();
+      await page.getByRole('menu', { name: 'ワークスペース' }).getByRole('menuitemradio', { name: /Partner/ }).click();
+      await page.getByRole('menu', { name: 'ワークスペース' }).waitFor({ state: 'hidden' });
+      await list().getByRole('treeitem', { name: '案件', exact: true }).locator('> .wp-tree-row .wp-tree-open').click();
+      await page.locator('.workspace-db[data-display=full]').waitFor();
+      await hideList();
+      await dbRow('ヘルプの更新').waitFor();
+      assert.equal(await db.locator('.workspace-db-row-more').count(), 0);
+      assert.equal(await db.getByRole('button', { name: /^(ヘルプの更新|オンボーディング改善|公開チェック)の操作$/ }).count(), 0);
+      if (width === 1280) {
+        await dbRow('ヘルプの更新').click({ button: 'right' });
+        assert.equal(await page.getByRole('menu').count(), 0);
+      }
+      await dbRow('ヘルプの更新').click();
+      await detail.waitFor();
+      assert.equal(await detail.getByRole('button', { name: 'ページの操作', exact: true }).count(), 0);
+      await shot('delete-row-guest');
       assert.deepEqual(dialogs, []);
       assert.deepEqual(errors, []);
-      console.log('OK delete a page with undo: row menu, right-click, heading menu, navigation, database page', width, theme);
+      console.log('OK delete a page and a database row with undo: row menu, right-click, heading menu, navigation, database page, guest', width, theme);
     } catch (error) {
       if (shots) await page.screenshot({ path: path.join(shots, `failed-${width}-${theme}.png`) }).catch(() => {});
       throw error;

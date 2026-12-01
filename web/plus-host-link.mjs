@@ -1,14 +1,49 @@
 // Plus のブラウザーが張るホストの接続（web/plus-host-transport.mjs の plusHost）を、入口の「接続の状態」と開始・片付けにつなぐ。
-// 再接続・ホストの選び方・承認・版の確かめは plusHost が持つ。ここは、その状態を入口の一行（web/connection-status.mjs）に写し、
-// 会話や Channels の画面に入るときに 1 回だけ接続を始め、画面を閉じるときに接続を片付けるだけ。
+// 再接続・ホストの選び方・承認・版の確かめは plusHost が持つ。ここは、その状態を入口（web/connection-status.mjs）に写し、
+// 会話や Channels の画面に入るときに接続を始め・つなげていなければ 1 回やり直し、画面を閉じるときに接続を片付ける。
+//
+// 状態は 4 つに分けて見せる（「接続が切れました」は、つながっていたものが本当に切れたときだけ）:
+//   つなぐ途中（idle・loading-hosts・connecting）: 何も変えない
+//   待っている・止まっている（クラウドのホストが止まっている・起動中・確認が要る・使える PC が無い…）: 理由と次の一手の案内（notice）
+//   待っても戻らない（ログアウト・権限・承認・版）: 止まった案内（HELD）
+//   本当に切れた（reconnecting）: 「接続が切れました。再接続しています…」
 
 /** 待っても戻らない状態（connection-status の STOP_STATES の語に写す。文言は app.remoteStop.*） */
 const HELD = {
   'sign-in-required': 'signed-out', 'access-denied': 'blocked',
   'approval-required': 'reapprove', 'approval-waiting': 'reapprove', 'version-mismatch': 'update',
 };
-/** つなぐ途中。まだ「切れた」とは言わない */
+/** つなぐ途中。まだ「切れた」とも「止まっている」とも言わない */
 const PENDING = new Set(['idle', 'loading-hosts', 'connecting']);
+/** 画面に入ったとき、つなげていないなら 1 回やり直す状態（待ちや確認は、押された操作・自動の起動だけが進める） */
+const RETRY_ON_ENTER = new Set(['error', 'stopped', 'host-offline', 'no-host', 'cloud-unavailable']);
+/** クラウドのホストが起動できない理由（Plus の cloud-hosts.mjs の reason）→ 案内の id（文言は app.hostNotice.<id>.*） */
+const COULD_NOT_START = { capacity: 'capacity', tenant_credit_exhausted: 'credit', tenant_host_limit: 'hostLimit' };
+
+/**
+ * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
+ * @returns {null | { id: string, wait?: boolean, action?: 'start'|'retry'|'confirm', dialog?: boolean, poll?: boolean }}
+ */
+export function noticeOf({ state, reason, cloudEnabled }) {
+  switch (state) {
+    case 'cloud-starting': return { id: 'starting', wait: true };
+    case 'cloud-confirming': return { id: 'confirming', wait: true };
+    case 'cloud-stopped':
+    case 'cloud-unavailable': {
+      if (COULD_NOT_START[reason]) return { id: COULD_NOT_START[reason], action: 'start' };
+      if (state === 'cloud-unavailable' || reason) return { id: 'unavailable', action: 'retry' };
+      return cloudEnabled ? { id: 'stopped', action: 'start' } : { id: 'cloudOff' };
+    }
+    case 'cloud-confirmation-required':
+      return { id: reason ? 'confirmFailed' : 'confirm', action: 'confirm', dialog: true };
+    case 'no-host': return { id: 'noHost', action: 'retry' };
+    case 'host-offline': return { id: 'hostOffline', action: 'retry', poll: true };
+    case 'error': return { id: 'error', action: 'retry' };
+    case 'stopped': return { id: 'closed', action: 'retry' };
+    case 'access-denied': return reason === 'cloud_hosts_pending' ? { id: 'cloudPending' } : null;
+    default: return null;
+  }
+}
 
 /**
  * @param {object} o
@@ -17,42 +52,109 @@ const PENDING = new Set(['idle', 'loading-hosts', 'connecting']);
  * @param {() => void} o.offline  つながっていない状態に入った（画面の「切れている」の印と、承認の待ちの片付け）
  * @param {() => void} o.online   つながった
  * @param {(status: any) => void} o.versionMismatch  ホストの protocolVersion が合わない（1 回の不一致につき 1 回）
+ * @param {(url: string) => void} [o.navigate]  確認のページへ移る（アカウントのページ。戻りは同じ画面）
+ * @param {number} [o.pollMs]      PC が起きていない間、見に行く間隔
+ * @param {number} [o.retryGapMs]  画面に入るたびのやり直しの最短の間隔
  */
-export function createPlusHostLink({ plusHost, connStatus, offline, online, versionMismatch }) {
-  let down = false;
+export function createPlusHostLink({ plusHost, connStatus, offline, online, versionMismatch,
+  navigate = (url) => location.assign(url), setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(),
+  pollMs = 10_000, retryGapMs = 3000 }) {
+  let phase = 'up';         // up（つながっている・まだ失敗していない）| notice（待っている・止まっている）| lost（切れた・止まった）
   let mismatched = false;
+  let autoWoken = false;    // 開いてから、止まっているクラウドを自動で起こしたか（起こすのは 1 回だけ。続きは「起動する」の操作）
+  let pending = false;      // 状態の変化を待たずに出した待ちの案内が出ている
+  let lastRetry = -Infinity;
+  let pollTimer = null;
+
+  function enterPhase(next) {
+    if (phase === next) return;
+    const was = phase;
+    phase = next;
+    // 一度も開かなかった接続として数えない（数えると、Plus の入口に無い HTTP の確かめが走る）
+    if (was === 'up') offline();
+    if (next === 'lost') { connStatus.opened(); connStatus.closed(); }
+  }
+
+  function show(notice) {
+    connStatus.setHostNotice({ ...notice, run: act });
+  }
+  function wait(id) {
+    pending = true;
+    enterPhase('notice');
+    show({ id, wait: true });
+  }
 
   function apply(status) {
     const { state } = status;
     if (state === 'ready') {
-      down = false; mismatched = false;
+      phase = 'up'; mismatched = false; autoWoken = false; pending = false;
+      clearTimer(pollTimer); pollTimer = null;
+      connStatus.setHostNotice(null);
       connStatus.setRemoteState(null);
       connStatus.opened();
       online();
       return;
     }
     if (PENDING.has(state)) return;
-    connStatus.setRemoteState(HELD[state] ?? (state === 'host-offline' ? 'host-offline' : null));
+    pending = false;
+    clearTimer(pollTimer); pollTimer = null;
+    const notice = noticeOf(status);
+    if (notice) {
+      connStatus.setRemoteState(null);
+      // 使える PC が無く、クラウドのホストが止まっている: 押されるのを待たずに起こす。「止まっています」を読み上げずに、最初から待ちの案内を出す
+      if (state === 'cloud-stopped' && notice.action === 'start' && !status.reason && !autoWoken) {
+        autoWoken = true;
+        wait('starting');
+        // publish の途中で次の状態を publish しない
+        queueMicrotask(() => void run(() => plusHost.wakeCloud()));
+        return;
+      }
+      enterPhase('notice');
+      show(notice);
+      // 案内は替えずに見に行く（待ちの案内に替えると、10 秒ごとに点滅する）
+      if (notice.poll) pollTimer = setTimer(() => { pollTimer = null; void plusHost.retry().catch(console.error); }, pollMs);
+      return;
+    }
+    connStatus.setHostNotice(null);
+    connStatus.setRemoteState(HELD[state] ?? null);
     if (state === 'version-mismatch' && !mismatched) {
       mismatched = true;
       versionMismatch(status);
     }
-    if (down) return;
-    // 一度も開かなかった接続として数えない（数えると、Plus の入口に無い HTTP の確かめが走る）
-    down = true;
-    offline();
-    connStatus.opened();
-    connStatus.closed();
+    enterPhase('lost');
+  }
+
+  /** 操作が状態を変えずに返ったとき、待ちの案内のまま残さない（今の状態から出し直す） */
+  async function run(task) {
+    try { await task(); } catch (error) { console.error(error); }
+    if (pending) { pending = false; apply(plusHost.status); }
+  }
+
+  function act(action) {
+    if (action === 'start') return run(() => { wait('starting'); return plusHost.wakeCloud(); });
+    if (action === 'retry') return run(() => { wait('connecting'); return plusHost.retry(); });
+    // 確認は、押されたときだけ。確認のページ（アカウント）へ移る。戻るとこの画面から開き直す
+    if (action === 'confirm') return run(async () => { const url = await plusHost.confirmCloud(); if (url) navigate(url); });
   }
 
   const stopStatus = plusHost.subscribeStatus(apply);
 
   return {
-    /** 会話・Channels の画面に入ったとき。つなぐのは未接続のときだけ（connect() は今の接続を作り直すため、つながっている間に呼ばない） */
+    /**
+     * 会話・Channels の画面に入ったとき。未接続なら始め、つなげていない状態（エラー・PC が起きていない…）なら 1 回やり直す。
+     * つながっている・つなぐ途中・待ち・確認の間は何もしない（connect() は今の接続を作り直すため）
+     */
     enter() {
-      if (plusHost.status.state === 'idle') void plusHost.connect().catch(console.error);
+      const { state } = plusHost.status;
+      if (state === 'idle') { void plusHost.connect().catch(console.error); return; }
+      if (!RETRY_ON_ENTER.has(state) || now() - lastRetry < retryGapMs) return;
+      lastRetry = now();
+      void plusHost.retry().catch(console.error);
     },
+    /** 案内のボタン（connection-status の hostAction と同じ） */
+    act,
     dispose() {
+      clearTimer(pollTimer); pollTimer = null;
       stopStatus();
       plusHost.close();
     },

@@ -488,12 +488,60 @@ export default async function (t) {
     t.ok('書けない状態の Plus への定義の保存は 403 FORBIDDEN', readOnly.status === 403 && readOnly.body.code === 'FORBIDDEN');
     const capabilities = await ok('capabilities', {});
     t.ok('capabilities は、この版の Plus のページで出す入口の印を返す（列の種類・列の編集・幅・グループ分け・「含む」）',
-      capabilities.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false
+      capabilities.propertyKinds.slice(0, 6).join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false
       && capabilities.columnWidths === false && capabilities.groupBy === false && capabilities.filterContains.join() === 'text,multi_select'
       && capabilities.transfer === false);
     t.ok('capabilities の blocks は、Plus のページ形式（取り決め）が本文に持てるブロック全部（画像・ファイル・Mermaid・表・リンクしたビュー・子ページ・データベースを含む）',
       ['paragraph', 'heading', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'childPage', 'databaseView',
         'image', 'file', 'mermaid', 'markdownTable', 'linked'].every(type => capabilities.blocks.includes(type)));
+
+    // 数式の列: Plus が作れると答えたときだけ入口を出す。式の確認・保存・計算は Plus がする（手元のストアと同じ計算の部品）
+    t.ok('数式を持つ Plus なら、capabilities の propertyKinds に formula が加わる',
+      (await ok('capabilities', {})).propertyKinds.join() === 'text,number,boolean,select,multi_select,date,formula'
+      && sent('capabilities').at(-1)?.body.propertyKinds === 2);
+    fake.state.formulas = false;
+    const oldPlus = await ok('capabilities', {});
+    fake.state.formulas = true;
+    t.ok('数式を持たない古い Plus（capabilities が無い）なら、formula は出さない（ほかの印は同じ）',
+      oldPlus.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && oldPlus.propertyEdit === false);
+    t.ok('中継は Plus への要求に propertyKinds: 2（計算の列を見せる画面）を付ける',
+      sent('getDatabase').at(-1)?.body.propertyKinds === 2);
+    const parsed = await ok('parseFormula', { databaseId, source: 'prop("担当") * 2' });
+    t.ok('式の確認（parseFormula）は Plus が列の名前で解く（列の id の参照になる）',
+      parsed?.ast && JSON.stringify(parsed).includes(addedText.id) && sent('parseFormula').at(-1).body.source === 'prop("担当") * 2');
+    const broken = await call('parseFormula', { databaseId, source: 'prop("無い列")' });
+    t.ok('解けない式は Plus の FORMULA_* の誤りと理由（message）がそのまま画面に届く',
+      broken.status === 400 && /^FORMULA_/.test(broken.body.code) && typeof broken.body.message === 'string' && broken.body.message !== broken.body.code);
+    const formulaScreenId = randomUUID();
+    const beforeFormula = await ok('getDatabase', { id: databaseId });
+    const formulaMark = marker();
+    const withFormula = await ok('saveDatabase', { id: databaseId, ifRevision: beforeFormula.revision, views: beforeFormula.views,
+      properties: [...beforeFormula.properties, { id: formulaScreenId, name: '倍', kind: 'formula', formula: parsed }] });
+    const formulaId = withFormula.ids[formulaScreenId];
+    const addFormula = writesSince(formulaMark)[0];
+    const formulaColumn = (await ok('getDatabase', { id: databaseId })).properties.find(property => property.id === formulaId);
+    t.ok('数式の列の追加は、式（formula）つきの addProperty 1 回で届き、型（resultType）と参照する列（dependencies）が読める',
+      writesSince(formulaMark).length === 1 && addFormula.operation === 'addProperty' && addFormula.body.kind === 'formula'
+      && JSON.stringify(addFormula.body.formula) === JSON.stringify(parsed)
+      && formulaColumn?.resultType === 'number' && formulaColumn.dependencies.join() === addedText.id);
+    const rowVersionNow = fake.withStore(store => store.getRow({ id: row.id }).version);
+    await ok('updateRow', { id: row.id, ifVersion: rowVersionNow, cells: { [addedText.id]: 21 }, requestId: randomUUID() });
+    const tableView = (await ok('getDatabase', { id: databaseId })).views.find(view => view.kind === 'table');
+    const calculated = await ok('getView', { databaseId, viewId: tableView.id });
+    t.ok('数式の値は Plus が計算し、画面には {value} のセルで届く',
+      calculated.rows.find(item => item.id === row.id)?.values[formulaId]?.value === 42);
+    const divide = await ok('parseFormula', { databaseId, source: '1 / 0' });
+    const beforeEdit = await ok('getDatabase', { id: databaseId });
+    const editMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: beforeEdit.revision, views: beforeEdit.views,
+      properties: beforeEdit.properties.map(property => property.id === formulaId ? { ...property, formula: divide } : property) });
+    const [editFormula] = writesSince(editMark);
+    t.ok('式だけを直した数式は、同じ種類のまま changeProperty（式つき）1 回で置き換わる',
+      writesSince(editMark).length === 1 && editFormula.operation === 'changeProperty' && editFormula.body.kind === 'formula'
+      && editFormula.body.propertyId === formulaId && JSON.stringify(editFormula.body.formula) === JSON.stringify(divide));
+    const failedCell = (await ok('getView', { databaseId, viewId: tableView.id })).rows.find(item => item.id === row.id)?.values[formulaId];
+    t.ok('計算の失敗（errors[列]）は、手元のストアと同じ {value: null, error: {code, message}} のセルになる',
+      failedCell?.value === null && failedCell.error?.code === 'FORMULA_VALUE' && typeof failedCell.error.message === 'string');
 
     // コメント: 選んだ文字への範囲つきコメントは、中継が同期した本文で相対位置を作って Plus に渡す。一覧は選択範囲と自分の名前をつける
     const commentBlock = block.attrs.blockId;
@@ -531,16 +579,24 @@ export default async function (t) {
     t.ok('無いブロックを指す範囲は 404 NOT_FOUND', noBlock.status === 404 && noBlock.body.code === 'NOT_FOUND');
     const comments = await ok('listComments', { pageId: id });
     const rangedRow = comments.find(comment => comment.id === ranged.id);
-    t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分の uid は自分のメールアドレスにする',
-      comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === 'user-1@example.com')
+    t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分のコメントも Plus が付ける今の表示名で出す（メールアドレスにしない）',
+      comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === fake.state.commentAuthorName)
       && comments.find(comment => comment.id === whole.id).selection === null && comments.find(comment => comment.id === reply.id).threadId === ranged.id);
-    // ほかの人のコメントは Plus の authorName で出る（uid もメールアドレスも出さない）。authorName の無い前の版の Plus の行だけ uid のまま
+    // ほかの人のコメントは Plus の authorName で出る（uid もメールアドレスも出さない）。authorName の無い前の版の Plus の行は、
+    // 自分の uid ならメールアドレス、ほかの人は uid のまま
     const { authorName: _own, ...withoutName } = fake.state.comments[0];
     fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', authorName: 'hanako.yamada', createdAt: new Date(Date.now() + 1000).toISOString() },
-      { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() });
+      { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() },
+      { ...withoutName, id: randomUUID(), createdAt: new Date(Date.now() + 3000).toISOString() });
     const withOther = await ok('listComments', { pageId: id });
-    t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-2).author === 'hanako.yamada' && withOther.at(-1).author === 'older-plus-member'
-      && !JSON.stringify(withOther.slice(-2)).includes('someone-else'));
+    t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-3).author === 'hanako.yamada' && withOther.at(-2).author === 'older-plus-member'
+      && !JSON.stringify(withOther.slice(-3, -1)).includes('someone-else'));
+    t.ok('authorName の無い前の版の Plus の行は、自分のものだけメールアドレスで出る', withOther.at(-1).author === 'user-1@example.com');
+    // 名前を変えた後の読み出しは、過去のコメントも新しい名前で出る（書いたときの名前を固めない）
+    fake.state.commentAuthorName = 'Hana';
+    for (const row of fake.state.comments.filter(comment => comment.authorName === 'Hanako Yamada')) row.authorName = 'Hana';
+    t.ok('名前を変えると過去の自分のコメントも新しい名前で出る',
+      (await ok('listComments', { pageId: id })).filter(comment => comment.author === 'Hana').length === 3);
     const resolved = await ok('resolveComment', { pageId: id, id: ranged.id, resolved: true });
     t.ok('コメントの解決が Plus に届く', typeof resolved.resolvedAt === 'string' && (await ok('listComments', { pageId: id }))
       .find(comment => comment.id === ranged.id).resolvedAt === resolved.resolvedAt);
@@ -667,8 +723,8 @@ export default async function (t) {
     const unsupported = await call('exportWorkspace', {});
     t.ok('中継がまだ持たない操作は 501 UNSUPPORTED', unsupported.status === 501 && unsupported.body.code === 'UNSUPPORTED');
     const unsupportedKinds = await Promise.all(['exportCsv', 'importCsv', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'previewWorkspace',
-      'importWorkspace', 'backlinks', 'parseFormula'].map(operation => call(operation, {})));
-    t.ok('取り込み・書き出し・被リンク・数式の確認は 501 UNSUPPORTED（画面は capabilities で入口を出さない・呼ばない）',
+      'importWorkspace', 'backlinks'].map(operation => call(operation, {})));
+    t.ok('取り込み・書き出し・被リンクは 501 UNSUPPORTED（画面は capabilities で入口を出さない・呼ばない）',
       unsupportedKinds.every(result => result.status === 501 && result.body.code === 'UNSUPPORTED'));
 
     // 古い Plus（画面の id を使わない）: 作ったものを片付けて、使えないと返す

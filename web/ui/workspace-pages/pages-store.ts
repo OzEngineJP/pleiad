@@ -1,8 +1,10 @@
 import { t } from '../../i18n.mjs';
 import { createWorkspaceUiStore } from '../data/ui-store.mjs';
+import { refreshDatabaseQueries } from './database/queries';
+import type { LivePage } from '../data/workspace-http';
 import type { WorkspaceClient } from './workspace-client';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
-  moveTarget, newId, segments, textSplice } from './model';
+  moveTarget, newId, rebaseText, segments, textSplice } from './model';
 
 export type SyncState = {
   status: string; dirty: boolean; code?: string;
@@ -15,7 +17,17 @@ type State = {
   creatingUnder: Record<string, string | undefined>;
   titles: Record<string, string | undefined>; sync: Record<string, SyncState>;
   focusTitle?: string;
+  /**
+   * Ids whose error retrying cannot fix: Plus answered READ_ONLY (the workspace is scheduled for deletion, so every write is refused),
+   * or the id is a page Plus refused to create (it was taken off the screen again; only the reason stays). Those errors offer no "retry".
+   */
+  final: Record<string, true | undefined>;
+  /** Pages held as a live copy (co-editing): what this person may do with the body. Absent: edits go out one operation at a time. */
+  live: Record<string, 'read' | 'edit' | undefined>;
 };
+/** One page's live copy: how many views have it open, and the copy once it has caught up with what was saved before it. */
+type Live = { refs: number; page?: LivePage; ready: boolean; closeTimer?: ReturnType<typeof setTimeout>;
+  commentTimer?: ReturnType<typeof setTimeout> };
 /** What a deletion leaves behind: enough to undo it and to move the screen off the deleted page. */
 export type Deletion = {
   id: string; title: string; kind: Page['kind']; parentId: string | null; next: string | null;
@@ -23,11 +35,24 @@ export type Deletion = {
 };
 type Job = { run: () => Promise<void>; key?: string; started?: boolean; resolve: () => void };
 const treeKey = 'tree';
+/** Answers to creating a page that retrying cannot turn into a yes: read-only workspace, no right to write, no room, or the workspace is gone. */
+const refusing = new Set(['READ_ONLY', 'FORBIDDEN', 'UNAUTHORIZED', 'QUOTA_EXCEEDED', 'CAPACITY', 'NOT_FOUND', 'GENERATION', 'SCOPE']);
+const codeOf = (error: unknown) => (error as { code?: string } | null)?.code ?? '';
+/** Whether the error shown for `id` can offer "retry": not after READ_ONLY, and not for a page Plus refused to create. */
+export const retryable = (state: Pick<State, 'final'>, ...ids: (string | undefined)[]) => ids.every(id => !state.final[id ?? '']);
 
 export function createPagesStore(client: WorkspaceClient) {
   const store = createWorkspaceUiStore<State>({
-    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {},
+    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {},
   });
+  /** Why Plus refused to create the page, by page id: whoever waited for the page to exist gets the same answer. */
+  const whyRefused = new Map<string, unknown>();
+  const lives = new Map<string, Live>();
+  /** The live copy that edits of this page go to (once it has caught up), else undefined: the operation path. */
+  const liveOf = (id: string) => {
+    const entry = lives.get(id);
+    return entry?.ready ? entry.page : undefined;
+  };
   const queues = new Map<string, Job[]>();
   const running = new Set<string>();
   const reads = new Map<string, Promise<unknown>>();
@@ -69,8 +94,14 @@ export function createPagesStore(client: WorkspaceClient) {
     set(state => ({ comments: { ...state.comments, [id]: comments } }));
   }
 
-  async function loadPage(id: string) {
+  /** Waits until a page that is still being created exists on the server. Throws the answer when Plus refused it (the page was taken off the screen). */
+  async function exists(id: string) {
     await creating.get(id)?.saved;
+    if (whyRefused.has(id)) throw whyRefused.get(id);
+  }
+
+  async function loadPage(id: string) {
+    await exists(id);
     return readOnce(id, async () => {
       const input = { id, includeEmptyText: true };
       let doc = await client.request<PageDocument>('getPage', input);
@@ -78,6 +109,9 @@ export function createPagesStore(client: WorkspaceClient) {
         await client.request('editBlocks', { id, ifRevision: doc.revision, edits: [{ type: 'ensureBlockIds' }] });
         doc = await client.request<PageDocument>('getPage', input);
       }
+      // A live copy is the newer body: the operation's answer only refreshes the page's details
+      const page = liveOf(id);
+      if (page) doc = { ...doc, blocks: page.blocks() as Block[] };
       set(state => ({ docs: { ...state.docs, [id]: doc } }));
       receivePage(doc);
       return doc;
@@ -85,7 +119,9 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   function errorFor(error: unknown) {
-    const code = (error as { code?: string })?.code;
+    const code = codeOf(error);
+    // The workspace is scheduled for deletion: Plus reads it and refuses every write. Not an overlap with someone else's change.
+    if (code === 'READ_ONLY') return t('workspacePages.pages.readOnly');
     if (code === 'CONFLICT') return t('workspacePages.pages.conflict');
     if (code === 'QUOTA_EXCEEDED' || code === 'CAPACITY') return t('workspacePages.pages.quotaExceeded');
     // Plus が、本文に足したリンク先（ページ・ファイル・データベース）を見つけられない・読めないと断った
@@ -97,15 +133,124 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   function clearError(id: string) {
-    set(state => ({ errors: { ...state.errors, [id]: undefined } }));
+    set(state => ({ errors: { ...state.errors, [id]: undefined }, final: { ...state.final, [id]: undefined } }));
   }
 
-  async function openPage(id: string) {
+  /** Shows why `id` could not be read or saved. After READ_ONLY (or for a page Plus refused to create) asking again gets the same answer, so no "retry". */
+  function fail(id: string, error: unknown) {
+    const final = codeOf(error) === 'READ_ONLY' || whyRefused.has(id) || undefined;
+    set(state => ({ errors: { ...state.errors, [id]: errorFor(error) }, final: { ...state.final, [id]: final } }));
+  }
+
+  async function showPage(id: string) {
     try {
       await loadPage(id);
       await loadComments(id);
     } catch (error) {
-      set(state => ({ errors: { ...state.errors, [id]: errorFor(error) } }));
+      fail(id, error);
+      return;
+    }
+    const entry = lives.get(id);
+    if (entry && !entry.page) void startLive(id, entry);
+  }
+
+  /** A view opened the page. With client.live, the body is held as a live copy while any view has it open. */
+  function openPage(id: string) {
+    if (client.live) {
+      let entry = lives.get(id);
+      if (!entry) lives.set(id, entry = { refs: 0, ready: false });
+      entry.refs += 1;
+      clearTimeout(entry.closeTimer);
+      entry.closeTimer = undefined;
+    }
+    return showPage(id);
+  }
+
+  /** The view closed the page. The copy is kept a moment (the same page often opens again), then sends what is left and closes. */
+  function closePage(id: string) {
+    const entry = lives.get(id);
+    if (!entry || --entry.refs > 0) return;
+    entry.closeTimer = setTimeout(() => {
+      if (entry.refs > 0 || lives.get(id) !== entry) return;
+      lives.delete(id);
+      endLive(id, entry);
+    }, 1_000);
+  }
+
+  function endLive(id: string, entry: Live) {
+    clearTimeout(entry.commentTimer);
+    const page = entry.page;
+    entry.page = undefined;
+    entry.ready = false;
+    set(state => state.live[id] ? { live: { ...state.live, [id]: undefined } } : state);
+    if (page) void page.flush().catch(() => {}).finally(() => page.close());
+  }
+
+  /** The body on screen follows the live copy. */
+  function publish(id: string, page: LivePage) {
+    set(state => state.docs[id] ? { docs: { ...state.docs, [id]: { ...state.docs[id], blocks: page.blocks() as Block[] } } } : state);
+  }
+
+  async function startLive(id: string, entry: Live) {
+    const doc = store.getState().docs[id];
+    if (!client.live || !doc || doc.kind === 'database' || !(doc.generation > 0)) return;
+    const current = () => lives.get(id) === entry && entry.page === page;
+    const page: LivePage = client.live.open({ id, generation: doc.generation, databaseViews: (doc as { databaseViews?: unknown[] }).databaseViews }, {
+      onChange: () => {
+        if (!entry.ready || !current()) return;
+        publish(id, page);
+        // Comment ranges move with the text: read them again now and then while it changes
+        if (store.getState().comments[id]?.length && !entry.commentTimer) {
+          entry.commentTimer = setTimeout(() => {
+            entry.commentTimer = undefined;
+            if (current()) void loadComments(id).catch(() => {});
+          }, 1_500);
+        }
+      },
+      onState: state => {
+        if (!current()) return;
+        setSyncState(id, state);
+        if (state.status === 'blocked') {
+          // The access was taken away or the page was made again: stop writing, and say so
+          fail(id, state);
+          if (entry.ready) set(previous => ({ live: { ...previous.live, [id]: 'read' } }));
+          return;
+        }
+        const access = page.access();
+        if (entry.ready && access && store.getState().live[id] !== access) set(previous => ({ live: { ...previous.live, [id]: access } }));
+      },
+      onStructure: structure => {
+        if (!current()) return;
+        if (structure.type === 'comments') void loadComments(id).catch(() => {});
+        else void loadTree().then(() => {
+          const latest = store.getState().pages.find(item => item.id === id);
+          if (latest && current()) receivePage(latest);
+        });
+      },
+    });
+    entry.page = page;
+    try {
+      await page.ready;
+      // Edits made before the copy was ready went out as operations: let them finish, then take what they saved
+      while (current() && queues.has(id) && running.has(id)) await new Promise(resolve => setTimeout(resolve, 50));
+      if (!current()) return;
+      await page.refresh();
+      if (!current()) return;
+      entry.ready = true;
+      const access = page.access();
+      // Blocks without an id are named by their place ("legacy-<n>"), which moves as others edit: give them ids first
+      if (access === 'edit' && page.blocks().some(block => /^legacy-/.test(String((block as Block).attrs?.blockId ?? '')))) {
+        try { page.edit([{ type: 'ensureBlockIds' }]); } catch { /* the place names still work */ }
+      }
+      publish(id, page);
+      set(state => ({ live: { ...state.live, [id]: access } }));
+      setSyncState(id, page.status());
+    } catch {
+      if (entry.page === page) {
+        entry.page = undefined;
+        entry.ready = false;
+      }
+      page.close();
     }
   }
 
@@ -136,7 +281,7 @@ export function createPagesStore(client: WorkspaceClient) {
             return { docs, comments };
           });
         }
-        set(state => ({ errors: { ...state.errors, [id]: errorFor(error) } }));
+        fail(id, error);
       } finally {
         running.delete(id);
       }
@@ -160,10 +305,17 @@ export function createPagesStore(client: WorkspaceClient) {
   }
 
   async function updateBlocks(id: string, build: (doc: PageDocument) => Edit[]) {
-    await creating.get(id)?.saved;
+    await exists(id);
     const current = store.getState().docs[id] ?? await loadPage(id);
     const edits = build(current);
     if (!edits.length) return;
+    const page = liveOf(id);
+    if (page) {
+      // The page is open as a live copy: the edit goes into it, and this waits until Plus has it
+      page.edit(edits);
+      await page.flush();
+      return;
+    }
     try {
       const result = await client.request<{ page: Page }>('editBlocks', { id, ifRevision: current.revision, edits });
       receivePage(result.page);
@@ -173,7 +325,20 @@ export function createPagesStore(client: WorkspaceClient) {
     }
   }
 
-  function edit(id: string, build: (doc: PageDocument) => Edit[], key?: string, refreshComments = true) {
+  function edit(id: string, build: (doc: PageDocument) => Edit[], key?: string, refreshComments = true): Promise<void> {
+    const page = liveOf(id);
+    if (page) {
+      // Co-editing: the edit goes into the live copy at once (the screen follows it) and is sent shortly after with others' edits merged
+      try {
+        const edits = build(store.getState().docs[id]);
+        if (edits.length) page.edit(edits);
+        return Promise.resolve();
+      } catch (error) {
+        fail(id, error);
+        // like a queued edit that failed: it does not settle (the error is on screen)
+        return new Promise(() => {});
+      }
+    }
     let committed = false;
     return enqueue(id, async () => {
       if (!committed) {
@@ -200,7 +365,25 @@ export function createPagesStore(client: WorkspaceClient) {
     };
   }
 
+  /**
+   * Co-editing: writes what the person typed into the live copy, and returns the field's text after it. `base` is the text the field
+   * showed before the typing; when others' edits arrived since, the typing is moved across them (rebaseText) so neither is lost.
+   * Undefined when the page is not live (use writeText).
+   */
+  function typeText(id: string, target: Segment, value: string, base?: string) {
+    if (!liveOf(id)) return undefined;
+    const { blockId, path, segment } = target;
+    let block = store.getState().docs[id]?.blocks.find(candidate => candidate.attrs?.blockId === blockId);
+    for (const index of path) block = block?.content?.[index];
+    if (!block) return value;
+    const current = segments(block)[segment]?.map(part => part.text ?? '').join('') ?? '';
+    const merged = base !== undefined && base !== current ? rebaseText(base, value, current) : value;
+    if (merged !== current) void edit(id, () => [{ type: 'text', blockId, path, segment, ...textSplice(current, merged) }]);
+    return merged;
+  }
+
   function writeText(id: string, target: Segment, value: string) {
+    if (typeText(id, target, value) !== undefined) return Promise.resolve();
     const { blockId, path, segment } = target;
     return edit(id, doc => {
       let block = doc.blocks.find(candidate => candidate.attrs?.blockId === blockId);
@@ -214,7 +397,7 @@ export function createPagesStore(client: WorkspaceClient) {
   function rename(id: string, title: string) {
     set(state => ({ titles: { ...state.titles, [id]: title } }));
     return enqueue(id, async () => {
-      await creating.get(id)?.saved;
+      await exists(id);
       const page = await client.request<Page>('updatePage', { id, title });
       receivePage(page);
       set(state => state.titles[id] === title ? { titles: { ...state.titles, [id]: undefined } } : state);
@@ -243,13 +426,22 @@ export function createPagesStore(client: WorkspaceClient) {
           position = index < 0 ? doc.blocks.length : index;
         }
         const input = { id, parentId, requestId, title: '' };
-        const page = database
-          ? (await client.request<{ page: Page }>('createDatabase', {
-            ...input, inline, blockAt: position, blockId: placeId,
-            views: [{ id: placeId, name: t('workspacePages.views.defaultTable'), kind: 'table' }],
-          })).page
-          : await client.request<Page>('createPage', input);
-        receivePage(page);
+        let made: Page;
+        try {
+          made = database
+            ? (await client.request<{ page: Page }>('createDatabase', {
+              ...input, inline, blockAt: position, blockId: placeId,
+              views: [{ id: placeId, name: t('workspacePages.views.defaultTable'), kind: 'table' }],
+            })).page
+            : await client.request<Page>('createPage', input);
+        } catch (error) {
+          // Plus said no, and asking again will not change it: the page that was added to the screen never existed. Take it off again
+          // (leaving it would show a row that saves nowhere) and let the screen it was opened on say why.
+          if (!refusing.has(codeOf(error))) throw error;
+          refuse(id, error);
+          return;
+        }
+        receivePage(made);
         created = true;
       }
       if (parentId && !database) {
@@ -272,6 +464,14 @@ export function createPagesStore(client: WorkspaceClient) {
     return { id, saved };
   }
 
+  /** A page added to the screen before Plus answered turned out not to be allowed: it is gone again, and `id` keeps only the reason. */
+  function refuse(id: string, error: unknown) {
+    whyRefused.set(id, error);
+    creating.delete(id);
+    forget([id]);
+    fail(id, error);
+  }
+
   // The page that takes over the screen when the open page is deleted: the parent, else the next page in the list
   // (the next sibling, or the previous one when it was the last).
   function neighbour(page: Page) {
@@ -287,17 +487,26 @@ export function createPagesStore(client: WorkspaceClient) {
     const gone = new Set(ids);
     const keep = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([key]) => !gone.has(key)));
     for (const id of ids) if (!running.has(id)) queues.delete(id);
+    for (const id of ids) {
+      const entry = lives.get(id);
+      if (!entry) continue;
+      lives.delete(id);
+      clearTimeout(entry.closeTimer);
+      clearTimeout(entry.commentTimer);
+      entry.page?.close();
+      entry.page = undefined;
+    }
     set(state => ({
       pages: state.pages.filter(page => !gone.has(page.id)),
       docs: keep(state.docs), comments: keep(state.comments), errors: keep(state.errors), pending: keep(state.pending),
-      creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync),
+      creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync), live: keep(state.live),
       focusTitle: state.focusTitle && gone.has(state.focusTitle) ? undefined : state.focusTitle,
     }));
   }
 
   /** Deletes the page and everything under it. The server keeps a copy, so restorePage can bring it back. */
   async function deletePage(id: string): Promise<Deletion> {
-    await creating.get(id)?.saved;
+    await exists(id);
     if (!store.getState().pages.some(page => page.id === id)) await loadTree();
     const origin = store.getState().pages.find(page => page.id === id);
     if (!origin) throw Object.assign(new Error('Page does not exist'), { code: 'NOT_FOUND' });
@@ -314,12 +523,16 @@ export function createPagesStore(client: WorkspaceClient) {
     const title = store.getState().titles[id] ?? origin.title;
     forget(result.pageIds);
     void loadTree();
+    // A row is shown by the database screen, which reads on its own: tell it the row is gone.
+    // The screens read through the store's own client (viewClient), so that is the one to tell.
+    if (origin.kind === 'row') refreshDatabaseQueries(viewClient);
     return { id, title, kind: origin.kind, parentId: origin.parentId, next, deletionId: result.deletionId, pageIds: result.pageIds };
   }
 
   async function restorePage(deletion: Deletion) {
     const restored = await client.request<{ pageIds: string[]; page: Page }>('restorePage', { deletionId: deletion.deletionId });
     await loadTree();
+    if (deletion.kind === 'row') refreshDatabaseQueries(viewClient);
     return restored.page;
   }
 
@@ -338,13 +551,28 @@ export function createPagesStore(client: WorkspaceClient) {
     const requestId = newId();
     let comment: Comment;
     return enqueue(pageId, async () => {
+      // The range may point at text that is still only in the live copy: send it first
+      await liveOf(pageId)?.flush();
       comment = await client.request<Comment>('addComment', { pageId, author, body, ...anchor, requestId });
       await loadComments(pageId);
     }).then(() => comment.id);
   }
 
+  function setSyncState(id: string, sync: SyncState) {
+    set(state => ({ sync: { ...state.sync, [id]: sync } }));
+  }
+
+  // A database block reads its view through the saved page (resolveView). A block just added to a live copy is drawn at once,
+  // before the copy is sent: send it first, or Plus answers that the block is not there.
+  const viewClient: WorkspaceClient = Object.assign(Object.create(client) as WorkspaceClient, {
+    async request<T>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }) {
+      if (operation === 'resolveView' && typeof input?.pageId === 'string') await liveOf(input.pageId)?.flush().catch(() => {});
+      return client.request<T>(operation, input, options);
+    },
+  });
+
   return Object.assign(store, {
-    client, loadTree, openPage, edit, insert, writeText, rename, create, movePage, deletePage, restorePage, postComment,
+    client: viewClient, loadTree, openPage, closePage, edit, insert, writeText, typeText, rename, create, movePage, deletePage, restorePage, postComment,
     resolveComment: (pageId: string, id: string, resolved: boolean) => enqueue(pageId, async () => {
       await client.request('resolveComment', { pageId, id, resolved });
       await loadComments(pageId);
@@ -353,11 +581,9 @@ export function createPagesStore(client: WorkspaceClient) {
       const queuedCreate = creating.get(id);
       if (queuedCreate && queues.has(queuedCreate.queueId)) flush(queuedCreate.queueId);
       else if (queues.has(id)) flush(id);
-      else { clearError(id); if (id === treeKey) void loadTree(); else void openPage(id); }
+      else { clearError(id); if (id === treeKey) void loadTree(); else void showPage(id); }
     },
-    setSyncState(id: string, sync: SyncState) {
-      set(state => ({ sync: { ...state.sync, [id]: sync } }));
-    },
+    setSyncState,
   });
 }
 

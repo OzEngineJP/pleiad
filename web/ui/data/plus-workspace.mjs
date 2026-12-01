@@ -1,9 +1,24 @@
-import { blocksOf } from '../../../core/workspace-data/document.mjs';
-import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pagesCapabilities,
-  unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
+import { collabSubscriber, createLivePages } from '../../../core/plus/live-page.mjs';
+import { validDisplayName } from '../../plus-profile.mjs';
+import { WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
+  scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
 
-function rowValues({ cells, ...row }) {
-  return { ...row, values: Object.fromEntries(Object.entries(cells).map(([id, value]) => [id, { value }])) };
+/**
+ * Whether the workspace this page loaded in is scheduled for deletion. Plus refuses every write there, so the reader is made
+ * read-only (the screen then shows no entry that could only fail). The page reloads to change workspace, so asking once is enough.
+ * A session that cannot be read answers false: the entries stay, and Plus's own refusal still names the reason (READ_ONLY).
+ * @param {{ loadSession: () => Promise<{ tenant?: { deleteAt?: string } }> }} app
+ */
+export async function deletionScheduled(app) {
+  try { return scheduledForDeletion((await app.loadSession()).tenant); } catch { return false; }
+}
+
+// Plus returns a calculated column's failure (a formula dividing by zero) in errors[propertyId] = {code, message};
+// the screen reads it as the local store gives it, {value: null, error} in that cell.
+function rowValues({ cells, errors = {}, ...row }) {
+  const values = Object.fromEntries(Object.entries(cells).map(([id, value]) => [id, { value }]));
+  for (const [id, error] of Object.entries(errors)) values[id] = { value: null, error };
+  return { ...row, values };
 }
 
 function projectDatabaseView(database, view, rows) {
@@ -30,11 +45,14 @@ function projectDatabaseView(database, view, rows) {
  * Reads are assembled here; writes come from core/plus/workspace-operations.mjs, the same code the desktop host relay uses.
  * @param {ReturnType<import('../../transport.mjs').createPlusBrowserTransport>} app
  *   `writable: true` on the transport opens the writes. Without it the reader is read-only (the screen hides every write entry).
- * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch }} [options]
- *   location: where the address is changed to switch workspace; fetch: sends the attachment upload (the same origin, with the session)
+ * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch, readOnly?: boolean, WebSocket?: typeof WebSocket | null }} [options]
+ *   location: where the address is changed to switch workspace; fetch: sends the attachment upload (the same origin, with the session);
+ *   readOnly: true opens no write even on a writable transport (a workspace scheduled for deletion, which refuses every write);
+ *   WebSocket: listens to collab for the changes other screens save (null turns the live pages off)
  */
-export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args) } = {}) {
-  const writable = app.writable === true;
+export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args),
+  readOnly = false, WebSocket: Socket = globalThis.WebSocket } = {}) {
+  const writable = app.writable === true && !readOnly;
 
   /** The same list as /session: what the browser already knows about the account, so no extra request. */
   async function loadAccount() {
@@ -47,28 +65,19 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     const { snapshot, databaseViews, ...page } = metadata;
     const { doc, close } = await openPageDocument(app, page, options);
     try {
-      const blocks = blocksOf(doc, { includeEmptyText: true }).map((block, index) => ({
-        ...block, attrs: { ...block.attrs, blockId: block.attrs?.blockId ?? 'legacy-' + index },
-      }));
-      for (const { blockId, databaseId, viewId, position, inline, fullPage } of databaseViews ?? []) {
-        if (fullPage || blocks.some(block => block.attrs.blockId === blockId)) continue;
-        blocks.splice(position, 0, { type: 'databaseView', attrs: {
-          blockId, databaseId, viewId, display: inline ? 'inline' : 'linked',
-        }, content: [] });
-      }
-      return { ...page, blocks };
+      // databaseViews は、共同編集の複製（live）が同じ位置にビューを差し込むために残す
+      return { ...page, ...(databaseViews ? { databaseViews } : {}), blocks: pageBlocks(doc, databaseViews) };
     } finally {
       close();
     }
   }
 
-  /** The upload route of one page's shared attachments: the same handler as the desktop's, with the browser session and its CSRF token. */
-  async function attachmentRequest(pageId, body, { signal } = {}) {
-    const { scope, csrf } = await app.loadScope();
+  /** A page-sharing / attachment route of Plus: the same handler as the desktop's, sent with the browser session and its CSRF token. */
+  async function sharingRequest(method, path, body, { signal } = {}) {
+    const { csrf } = await app.loadScope();
     signal?.throwIfAborted();
-    const response = await sendHttp(`/session/tenants/${encodeURIComponent(scope.tenantId)}/workspaces/${encodeURIComponent(scope.workspaceId)}`
-      + `/pages/${encodeURIComponent(pageId)}/sharing/attachments`, {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+    const response = await sendHttp('/session' + path, {
+      method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
       headers: { 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     const json = await response.json().catch(() => ({}));
@@ -79,10 +88,24 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     return json;
   }
 
-  /** The comment author the screen shows as "me": the account's email address (the comment rows carry the uid). */
+  async function attachmentRequest(pageId, body, options) {
+    const { scope } = await app.loadScope();
+    return sharingRequest('POST', '/tenants/' + encodeURIComponent(scope.tenantId)
+      + '/workspaces/' + encodeURIComponent(scope.workspaceId) + '/pages/' + encodeURIComponent(pageId)
+      + '/sharing/attachments', body, options);
+  }
+
+  /**
+   * The comment author the screen shows as "me": the name the person chose (account.displayName), else Plus's own `authorName` on the row,
+   * else (an older Plus sends neither; the comment rows carry the uid) the account's email address. loadAccount() hands back the session
+   * object each time, so a name saved in the settings (ctx.profileChanged writes it there) is picked up by the next read without asking
+   * /session again.
+   */
   async function identity() {
     const { account, uid } = await loadAccount();
-    return uid && account.email ? { uid, email: account.email } : undefined;
+    if (!uid || !account.email) return undefined;
+    const displayName = validDisplayName(account.displayName);
+    return { uid, email: account.email, ...(displayName && { displayName }) };
   }
 
   const writes = writable ? createPlusWorkspaceOperations({
@@ -90,7 +113,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       loadScope: () => app.loadScope(),
       workspaceRequest: (operation, input, options) => app.workspaceRequest(operation, input, options),
       syncRequest: (operation, body, options) => app.syncRequest(operation, body, options),
-      attachmentRequest,
+      attachmentRequest, sharingRequest,
     },
     read: (operation, input, options) => requestWorkspace(operation, input, options),
     identity,
@@ -107,7 +130,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     const send = (name, data) => app.workspaceRequest(name, data, options);
     if (operation === 'workspaces') {
       const { account, tenant, uid } = await loadAccount();
-      return workspaceList({ uid, email: account.email, tenants: account.tenants, current: tenant.id });
+      return workspaceList({ uid, email: account.email, displayName: validDisplayName(account.displayName), tenants: account.tenants, current: tenant.id });
     }
     if (operation === 'selectWorkspace') {
       // The scope of this page is fixed when it loads (transport.mjs), so another workspace means loading the page again
@@ -124,8 +147,9 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       return { key: workspaceKey(uid, id), current: id, reload: true };
     }
     if (operation === 'capabilities') {
-      // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure
-      try { return capabilitiesFor((await loadAccount()).tenant); } catch { return pagesCapabilities; }
+      // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure.
+      // Calculated columns (formula) are offered only when this Plus says it creates them.
+      try { return await capabilitiesWithPlus((await loadAccount()).tenant, () => send('capabilities', {})); } catch { return pagesCapabilities; }
     }
     if (unsupportedOperations.includes(operation)) {
       throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet');
@@ -162,5 +186,21 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     return result;
   }
 
-  return { readOnly: !writable, requestWorkspace };
+  // 共同編集: 開いたページの本文を手元の複製で持ち、collab の知らせで他の画面の変更を受け取る（core/plus/live-page.mjs）。
+  // 購読は同じオリジンの /collab（app.pleiad.dev の Traefik が collab へ渡す）。読むだけの人も受け取る（書く入口は出ない）
+  // 削除予定の組織（readOnly）は全部の書き込みを Plus が断るので、複製（collab 経由の書き込み口）も開かず、読む口だけにする
+  const live = Socket && location?.href && !readOnly ? createLivePages({
+    loadScope: () => app.loadScope(),
+    request: (action, body) => app.syncRequest(action, body),
+    subscribe: collabSubscriber({
+      request: (action, body) => app.syncRequest(action, body),
+      connect: () => {
+        const url = new URL('/collab', location.href);
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        return new Socket(url.href);
+      },
+    }),
+  }) : undefined;
+
+  return { readOnly: !writable, requestWorkspace, ...(live ? { live } : {}) };
 }

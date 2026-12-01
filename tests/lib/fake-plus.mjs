@@ -1029,6 +1029,8 @@ export async function startFakePlus({ relayUrl = 'wss://relay.example.invalid', 
     /** 券の署名の鍵を替える（生きている券が ticket_invalid になる） */
     rotateTicketKey,
     route,
+    /** the HTTP server (for WebSocket upgrades such as the fake collab) */
+    server,
     close: () => new Promise(r => { try { server.closeAllConnections?.(); } catch {} server.close(() => r()); }),
   };
 }

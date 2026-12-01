@@ -33,6 +33,12 @@ const SUITES = [
   './unit/plus-session.mjs',
   './unit/plus-settings-link.mjs',
   './unit/plus-browser-signout.mjs',
+  // Plus が配る画面の設定の契約（web/plus-settings-contract.mjs）: 項目の読み込み・検査・組織と請求の対応・起動の URL の解釈
+  './unit/plus-settings-contract.mjs',
+  // Plus が配る画面のログインの入口（web/plus-entrance.mjs）: code の引き換え・黙ってのログイン・ログインの画面・失敗ごとの表示・returnTo
+  './unit/plus-entrance.mjs',
+  // 表示名（ctx.profileChanged）: 値の検査・ワークスペースの一覧・コメントの自分の作者名（名前が無い古い Plus ではメール）
+  './unit/plus-profile.mjs',
   './unit/plus-verify.mjs',
   './unit/review-plus-login.mjs',
   // 券（core/plus/tickets.mjs）: 取り方・確かめ方・公開鍵の覚え・jti の一度きり
@@ -669,6 +675,8 @@ const SUITES = [
   './unit/computer-use-ui.mjs',
   // 接続の状態（web/connection-status.mjs）: 切れた一行・読み上げ・古いトークンの案内と再確認、開くボタンの印、/auth-check
   './unit/connection-status.mjs',
+  // Plus のブラウザーのホストの接続 → 入口の案内（web/plus-host-link.mjs）: 状態ごとの文言と操作・自動の起動は 1 回・確認は押されたときだけ・切れた一行は本当に切れたときだけ
+  './unit/plus-host-link.mjs',
   // 作業のダイアログの一覧の開け閉め（web/work-side.mjs）: 自動で畳む範囲・会話の最小幅・開き直す条件・◆・フォーカス
   './unit/work-side.mjs',
   './unit/modal-title-bar.mjs',
@@ -1273,6 +1281,8 @@ const SUITES = [
   './unit/plus-workspace-pages.mjs',
   // ブラウザー版のページ・データベース: Plus のセッション + CSRF で読み書きする（組み立てはデスクトップの中継と共有）
   './unit/plus-workspace-browser-writes.mjs',
+  // Plus のページの共同編集: collab の知らせ → ホストの SSE → 画面の Yjs の複製（2 画面・同時入力・読むだけ・つなぎ直し）
+  './unit/plus-workspace-live.mjs',
   // 会話の ToDo の面の計算（リスト ⇄ フロー・依存の正規化・配置）
   './unit/session-todo-model.mjs',
   './unit/notification-inbox.mjs',

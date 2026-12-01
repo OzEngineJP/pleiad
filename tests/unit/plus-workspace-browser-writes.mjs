@@ -4,11 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import * as Y from 'yjs';
 import { createPlusBrowserTransport } from '../../web/transport.mjs';
-import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
+import { createPlusWorkspaceReader, deletionScheduled } from '../../web/ui/data/plus-workspace.mjs';
 import { WorkspaceError } from '../../core/workspace-data/validation.mjs';
 import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
-import { WorkspaceRelayError, attachmentName, derivedRequestId, failureOf, pagesCapabilities, unsupportedOperations,
-  writeOperations } from '../../core/plus/workspace-operations.mjs';
+import { WorkspaceRelayError, attachmentName, capabilitiesFor, derivedRequestId, failureOf, pagesCapabilities, scheduledForDeletion,
+  unsupportedOperations, workspaceItem, writeOperations } from '../../core/plus/workspace-operations.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 
@@ -41,6 +41,21 @@ async function sharedTests(t) {
   t.ok('名前の無い HTTP の誤りは状態から決める（401 UNAUTHORIZED・404 NOT_FOUND・500 以上 UNAVAILABLE）',
     [[401, 'UNAUTHORIZED'], [404, 'NOT_FOUND'], [409, 'CONFLICT'], [500, 'UNAVAILABLE'], [503, 'UNAVAILABLE']]
       .every(([status, code]) => failureOf(Object.assign(new Error('x'), { status })).code === code));
+  // 削除予定の組織への書き込みは、重なり（CONFLICT）ではなく READ_ONLY として残す（同じ 409 でも画面が出す文が違う）
+  const readOnlyError = Object.assign(new Error('workspace_read_only'), { code: 'READ_ONLY', status: 409 });
+  t.ok('Plus の READ_ONLY（409）は CONFLICT にせず、そのまま返す（画面は「読み取り専用」と出す）', failureOf(readOnlyError) === readOnlyError);
+  t.ok('名前を持たない古い形の 409（小文字の conflict）は、今までどおり CONFLICT',
+    failureOf(Object.assign(new Error('x'), { code: 'conflict', status: 409 })).code === 'CONFLICT');
+  t.ok('削除予定の印は deleteAt の文字列だけで決める（空・無し・日付以外は削除予定ではない）',
+    scheduledForDeletion({ deleteAt: '2026-12-29T00:00:00.000Z' }) && !scheduledForDeletion({ deleteAt: '' })
+    && !scheduledForDeletion({}) && !scheduledForDeletion(undefined) && !scheduledForDeletion({ deleteAt: 1 }));
+  t.ok('capabilitiesFor: 削除予定の組織もゲストと同じく structure: false（作る・消す・動かすの入口を出さない）。通常の組織は印なし',
+    capabilitiesFor({ role: 'owner', deleteAt: '2026-12-29T00:00:00.000Z' }).structure === false
+    && capabilitiesFor({ role: 'guest' }).structure === false && !('structure' in capabilitiesFor({ role: 'owner' })));
+  const doomed = workspaceItem({ id: 'a', name: 'Doomed', kind: 'organization', role: 'owner', deleteAt: '2026-12-29T00:00:00.000Z' });
+  const healthy = workspaceItem({ id: 'b', name: 'Fine', kind: 'organization', role: 'owner' });
+  t.ok('切り替えの一覧の項目: 削除予定は writable: false で deleteAt を持ち、通常の組織は deleteAt を持たない',
+    doomed.writable === false && doomed.deleteAt === '2026-12-29T00:00:00.000Z' && healthy.writable === true && !('deleteAt' in healthy));
   const network = failureOf(new TypeError('fetch failed'));
   t.ok('つながらない誤り（TypeError）は 503 UNAVAILABLE', network.code === 'UNAVAILABLE' && network.status === 503);
   const plain = new Error('boom');
@@ -111,8 +126,11 @@ async function browserTests(t) {
     const guest = fake.addWorkspace({ name: 'Shared by Cho', role: 'guest' });
     const acme = fake.addWorkspace({ name: 'Acme', role: 'member' });
     const caps = await personal.run('capabilities');
-    t.ok('capabilities はデスクトップの中継と同じ答え（Plus のページ形式で書けるブロックだけ・transfer false・structure の印なし）',
-      JSON.stringify(caps) === JSON.stringify(pagesCapabilities) && !('structure' in caps));
+    t.ok('capabilities はデスクトップの中継と同じ答え（Plus のページ形式で書けるブロックだけ・transfer false・structure の印なし。数式を持つ Plus なら formula を足す）',
+      JSON.stringify(caps) === JSON.stringify({ ...pagesCapabilities, propertyKinds: [...pagesCapabilities.propertyKinds, 'formula'] })
+      && !('structure' in caps));
+    const capsRequest = fake.state.operations.filter(item => item.operation === 'capabilities' && item.session).at(-1);
+    t.ok('ブラウザー版の要求は propertyKinds: 2（計算の列を見せる画面）を付ける', capsRequest?.body.propertyKinds === 2);
     const guestApp = open('?workspace=' + guest.tenantId);
     const guestCaps = await guestApp.run('capabilities');
     t.ok('ゲストとして入っている所の capabilities は structure: false（残りの印はほかと同じ）',
@@ -324,15 +342,18 @@ async function browserTests(t) {
     t.ok('無いブロックを指す範囲は 404 NOT_FOUND', noBlock?.code === 'NOT_FOUND');
     const comments = await personal.run('listComments', { pageId: id });
     const rangedRow = comments.find(comment => comment.id === ranged.id);
-    t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分の uid はセッションのメールアドレスにする',
-      comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === session.email)
+    t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分のコメントも Plus が付ける今の表示名で出す（メールアドレスにしない）',
+      comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === fake.state.commentAuthorName)
       && comments.find(comment => comment.id === whole.id).selection === null && comments.find(comment => comment.id === reply.id).threadId === ranged.id);
-    // ほかの人のコメントは Plus の authorName で出る（デスクトップの中継と同じ共有の部品）。authorName の無い前の版の Plus の行だけ uid のまま
+    // ほかの人のコメントは Plus の authorName で出る（デスクトップの中継と同じ共有の部品）。authorName の無い前の版の Plus の行は、
+    // 自分の uid ならセッションのメールアドレス、ほかの人は uid のまま
     const { authorName: _own, ...withoutName } = fake.state.comments[0];
     fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', authorName: 'hanako.yamada', createdAt: new Date(Date.now() + 1000).toISOString() },
-      { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() });
+      { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() },
+      { ...withoutName, id: randomUUID(), createdAt: new Date(Date.now() + 3000).toISOString() });
     const withOther = await personal.run('listComments', { pageId: id });
-    t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-2).author === 'hanako.yamada' && withOther.at(-1).author === 'older-plus-member');
+    t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-3).author === 'hanako.yamada' && withOther.at(-2).author === 'older-plus-member');
+    t.ok('authorName の無い前の版の Plus の行は、自分のものだけセッションのメールアドレスで出る', withOther.at(-1).author === session.email);
     const resolved = await personal.run('resolveComment', { pageId: id, id: ranged.id, resolved: true });
     t.ok('コメントの解決が Plus に届く', typeof resolved.resolvedAt === 'string' && (await personal.run('listComments', { pageId: id }))
       .find(comment => comment.id === ranged.id).resolvedAt === resolved.resolvedAt);
@@ -474,7 +495,62 @@ async function browserTests(t) {
   }
 }
 
+/** 削除予定の組織: /session が deleteAt を持ち、画面は読むだけにする。それでも Plus へ書いたときの断り（READ_ONLY）は重なりと取り違えない */
+async function deletionTests(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-deletion-'));
+  const plus = await startFakePlus();
+  const fake = installFakePlusWorkspace(plus, { dir: path.join(root, 'personal') });
+  const { session } = fake.state;
+  const send = (url, init = {}) => fetch(plus.url + url, { ...init, headers: { ...init.headers, cookie: session.cookie } });
+  const startup = `/_app/releases/${session.release}/startup.json`;
+  const deleteAt = '2026-12-29T00:00:00.000Z';
+  const doomed = fake.addWorkspace({ name: 'Doomed', role: 'owner', deleteAt });
+  const fine = fake.addWorkspace({ name: 'Fine', role: 'owner' });
+  const open = tenantId => {
+    const transport = createPlusBrowserTransport(startup, { search: '?workspace=' + tenantId }, send);
+    return transport.writable === true ? transport : withSessionWrites(transport, send);
+  };
+  const failure = async promise => promise.then(() => undefined, error => error);
+  const sent = operation => fake.state.operations.filter(item => item.operation === operation);
+  try {
+    t.ok('deletionScheduled: 削除予定の組織は true、通常の組織は false', await deletionScheduled(open(doomed.tenantId)) === true
+      && await deletionScheduled(open(fine.tenantId)) === false);
+    t.ok('deletionScheduled: 所属を読めないとき（ログイン切れなど）は false（ここで落とさず、あとの読み込みの誤りに任せる）',
+      await deletionScheduled({ loadSession: async () => { throw new Error('offline'); } }) === false);
+
+    // 画面のつなぎ（frame.mjs）と同じ: 削除予定なら readOnly で読み手を作る
+    const app = open(doomed.tenantId);
+    const reader = createPlusWorkspaceReader(app, { fetch: send, readOnly: await deletionScheduled(app) });
+    t.ok('削除予定の組織の読み手は readOnly: true（writable な口でも、画面は書く入口を出さない）', app.writable === true && reader.readOnly === true);
+    const refused = await failure(reader.requestWorkspace('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' }));
+    t.ok('readOnly の読み手は、書く操作を Plus へ出さずに 403 FORBIDDEN で断る', refused?.code === 'FORBIDDEN' && !sent('createPage').length);
+    const caps = await reader.requestWorkspace('capabilities');
+    t.ok('削除予定の組織の capabilities は structure: false', caps.structure === false);
+    const list = await reader.requestWorkspace('workspaces');
+    const doomedItem = list.items.find(item => item.id === doomed.tenantId);
+    const fineItem = list.items.find(item => item.id === fine.tenantId);
+    t.ok('切り替えの一覧: 削除予定の組織は deleteAt を持ち writable: false、通常の組織は deleteAt を持たない',
+      doomedItem.deleteAt === deleteAt && doomedItem.writable === false && !('deleteAt' in fineItem) && fineItem.writable === true);
+
+    // 入口を出さない画面の手前で書いてしまっても（古い画面・別のタブ）、Plus の断りは READ_ONLY のまま届く
+    const open2 = createPlusWorkspaceReader(app, { fetch: send });
+    const created = await failure(open2.requestWorkspace('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: '' }));
+    t.ok('readOnly にしていない読み手が削除予定の組織へ書くと、Plus は 409 READ_ONLY で断る（CONFLICT ではない）',
+      created?.code === 'READ_ONLY' && created.status === 409 && sent('createPage').length === 1);
+    t.ok('断られた書き込みは、ストアに何も残さない',
+      fake.withStore(store => store.listPages({ all: true }).length, doomed) === 0);
+    t.ok('通常の組織への書き込みは通る（READ_ONLY の判定は削除予定の組織だけ）',
+      !(await failure(createPlusWorkspaceReader(open(fine.tenantId), { fetch: send })
+        .requestWorkspace('createPage', { id: randomUUID(), parentId: null, requestId: randomUUID(), title: 'ok' }))));
+  } finally {
+    fake.close();
+    await plus.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 export default async function (t) {
   await sharedTests(t);
   await browserTests(t);
+  await deletionTests(t);
 }
