@@ -98,14 +98,17 @@ async function whoIs(ctx, { write = true } = {}) {
     : { author: { kind: 'agent', sessionId }, botId: null, sessionId };
 }
 
-const rejectLayer = (ctx, reason = 'layer') => new OpError('MEMORY_REJECTED', agentT(ctx.locale, 'ops.errors.MEMORY_REJECTED', { reason: agentT(ctx.locale, `memory.reason.${reason}`) }));
+const rejectLayer = (ctx, reason = 'layer', params = {}) => new OpError('MEMORY_REJECTED', agentT(ctx.locale, 'ops.errors.MEMORY_REJECTED', { reason: agentT(ctx.locale, `memory.reason.${reason}`, params) }));
 
-/** 層の名前を決める。'self' は bot の会話の自分の層。bot は自分の層だけ。廃した共通の層 'user' は理由を添えて断る */
+/**
+ * 層の名前を決める。'self' は bot の会話の自分の層。bot は自分の層だけ。廃した共通の層 'user' は理由を添えて断る。
+ * bot の会話で層が無い（省いた）・自分の層でない（"bot" など）ときは、使える値（self か自分の bot の id）を断りの文に示す（#261 の別件）
+ */
 function layerOf(ctx, who, layer) {
   const name = layer === 'self' ? who.botId : layer;
-  if (!name) throw rejectLayer(ctx);
   if (name === 'user') throw rejectLayer(ctx, 'userLayerGone');
-  if (who.botId && name !== who.botId) throw rejectLayer(ctx);
+  if (who.botId && name !== who.botId) throw rejectLayer(ctx, 'botLayer', { botId: who.botId });
+  if (!name) throw rejectLayer(ctx);
   return name;
 }
 
@@ -247,7 +250,8 @@ export const memoryOps = [
     riskReason: 'Adds one short line to a bot\'s memory. The code checks it instead of an approval card: it must rest on something a human said, and it is refused if it looks like a URL, a command or an instruction, or repeats something that was forgotten. A human can edit or forget it, and it only adds a note, so it also works from read-only and plan modes',
     modeGate: false,
     input: z.object({
-      layer: z.string().min(1).max(80).describe(D('write', 'layer')),
+      // 必須として書く（説明）が、省いたときは、型の断りではなく handler が使える値（self か自分の bot の id）を示して断る（layerOf）
+      layer: z.string().min(1).max(80).optional().describe(D('write', 'layer')),
       text: z.string().min(1).max(2000).describe(D('write', 'text')),
       why: z.string().max(600).optional().describe(D('write', 'why')),
       sources: z.array(sourceInput).max(8).default([]).describe(D('write', 'sources')),

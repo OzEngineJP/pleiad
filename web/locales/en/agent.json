@@ -1040,11 +1040,12 @@
         "cursor": "The next of the previous result. Continues from there."
       },
       "send": {
-        "summary": "Send a message to another conversation. It is queued like a message sent from the screen and runs under the target conversation's approval mode (if it is running, it waits its turn). The target's history shows that your conversation sent it on the user's behalf. If the target's approval mode is stronger than this conversation's, an approval card is shown in this conversation. Sending to itself, across a delegation (use ply_task_send for a child), past a chain of 3 conversations or over 20 sends in 10 minutes is refused.",
+        "summary": "Send a message to another conversation. It is queued like a message sent from the screen and runs under the target conversation's approval mode (if it is running, it waits its turn). The target's history shows that your conversation sent it on the user's behalf. If the target's approval mode is stronger than this conversation's, an approval card is shown in this conversation. Sending to itself, across a delegation (use ply_task_send for a child), past a chain of 3 conversations or over 20 sends in 10 minutes is refused. If the target is an old conversation of a bot's thread that was replaced when a routing candidate switched, it is not refused: the message goes to the thread's current conversation, and in the result sessionId is where it actually went, forwardedFrom is the conversation you named and note tells you where to send next.",
         "sessionId": "Id of the conversation to send to.",
         "text": "The message text.",
         "reason": "Why you send it (up to 500 characters). Kept in the target conversation's change log.",
-        "card": "Send a message to the conversation \"{{title}}\". Its approval mode ({{mode}}) is stronger than this conversation's, so more will run there without asking.\nMessage: {{text}}"
+        "card": "Send a message to the conversation \"{{title}}\". Its approval mode ({{mode}}) is stronger than this conversation's, so more will run there without asking.\nMessage: {{text}}",
+        "forwarded": "The conversation \"{{from}}\" is out of date: the thread's conversation was replaced by a new one. Your message was sent to the current conversation \"{{to}}\". Address later messages to {{to}}."
       },
       "messageAction": {
         "summary": "Cancel a queued message (cancel), or re-send one that failed or is held (retry). A cancelled message never reaches the agent. A retry runs under the target conversation's approval mode; if that is stronger than this conversation's, an approval card is shown.",
@@ -2024,7 +2025,7 @@
       },
       "write": {
         "summary": "Write one line to memory (300 characters max). Quote a human's words as the grounds (sources). URLs, commands, instruction-like text and anything a human had forgotten are refused. Promises (kind: promise) and work progress are not written to memory; they are put in the conversation's to-do list (or the bot's concerns when it has none).",
-        "layer": "Layer: your own layer (self or a bot id).",
+        "layer": "Layer (required): your own layer (self or your own bot id). In a bot's conversation anything else is refused.",
         "text": "What to remember: one line, a factual note (300 characters max).",
         "why": "Why it is worth remembering (optional).",
         "kind": "Kind (optional): stop (something we stopped doing), promise, decision, share (who does what), pref (a preference or correction), note (anything else). It sets the order of the memory given at the start of a conversation and how fast the line fades.",
@@ -2171,6 +2172,7 @@
       "promiseTodoAdded": "Promises and work progress are not written to memory. It was added to this conversation's to-do list instead (no need to add it again).",
       "promiseLoopAdded": "Promises and work progress are not written to memory. It was put in this bot's concerns instead (no need to add it again).",
       "layer": "You cannot use this layer (memory is kept per bot; in a bot's conversation, only its own layer).",
+      "botLayer": "You cannot use this layer (the layer was omitted or is not your own). In a bot's conversation the usable layers are self or the bot's own id ({{botId}}).",
       "userLayerGone": "Memory shared by every bot (the user layer) no longer exists. Give a bot's own layer (a bot id, or self).",
       "notFound": "That memory, post or message was not found.",
       "quote": "The quote does not appear in the actual words.",
