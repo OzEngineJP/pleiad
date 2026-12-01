@@ -554,8 +554,12 @@ export function createMainConversationSelection(ports) {
     html = formatted,
   } = ports;
 
-  /** 新しいセッション。絞り込みの条件（一意に定まるもの）を引き継ぐ */
-  async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false, retryRequest } = {}) {
+  /**
+   * 新しいセッション。絞り込みの条件（一意に定まるもの）を引き継ぐ。
+   * lazy: 起動で自動で開く新しい会話の欄（開くだけでは、サーバーに「未送信」の会話を作らない）。欄を整えるだけで作らず、
+   * 最初の送信（chat-delivery の resolveSession が creatingSession ?? startNew() で作る）まで待つ。何も入れずに閉じれば何も残らない
+   */
+  async function startNew({ status = null, cwd = "", backend, changes, keepDrawer = false, retryRequest, lazy = false } = {}) {
     if (state.busy || ports.creatingSession) return ports.creatingSession;
     if (!keepDrawer) ports.setDrawer(false);   // keepDrawer: 起動で自動で作るとき（利用者が開いた脇のパネルを閉じない）
     ports.bootHold = null; uiStore.setState({ historyWait: null });
@@ -582,10 +586,11 @@ export function createMainConversationSelection(ports) {
     const creationRequest = retryRequest ?? previousRequest ?? { requestId: randomId(), includeSession: true, sourceSessionId: source,
       backend: backend ?? chosen.backend, cwd: requestedCwd, status,
       ...Object.fromEntries(['model', 'effort', 'mode', 'endpoint'].filter(k => chosen[k] !== undefined).map(k => [k, chosen[k]])) };
-    const draft = { status, cwd: requestedCwd, changes: [...carried], base, created: null, creationRequest };
+    // lazy の欄は作成の約束（requestId）をまだ持たない。送信の時に startNew が作り、その約束で受け取りと作成が揃う
+    const draft = { status, cwd: requestedCwd, changes: [...carried], base, created: null, ...(lazy ? {} : { creationRequest }) };
     state.draft = draft;
     const firstSend = !source && receipts.get('');
-    if (firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
+    if (!lazy && firstSend && !firstSend.sessionId && !firstSend.creationRequest) {
       firstSend.creationRequest = creationRequest;
       saveReceipts();
     }
@@ -608,6 +613,7 @@ export function createMainConversationSelection(ports) {
     ports.syncTopbar({ list: false });
     ports.settleDrawer();   // 閉じた脇の背後の inert を、入力欄へ置く前に外す（setDrawer は後ろへ回している）
     $('prompt').focus();
+    if (lazy) return null;
     ports.creatingSession = (async () => {
       try {
         const result = await conversationWrites.create(creationRequest);

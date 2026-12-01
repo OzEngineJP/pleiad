@@ -154,7 +154,7 @@ export default async function (t) {
   const writes = fs.readFileSync(new URL("../../web/ui/data/conversation-writes.mjs", import.meta.url), "utf8");   // select・startNew は入口の分割で client.mjs から移った
   t.ok("起動・つなぎ直しの select / startNew は脇のパネルを閉じない（keepDrawer）。行を押す道は今まで通り閉じる",
     /if \(keepUpTo === undefined && !quiet && !fresh && !keepDrawer\) ports\.setDrawer\(false\)/.test(writes) && /if \(!keepDrawer\) ports\.setDrawer\(false\)/.test(writes)
-      && /select\(restored, \{[^}]*\bkeepDrawer: true\b[^}]*\}\)/.test(startup) && /startNew\(\{ keepDrawer: true \}\)/.test(startup));
+      && /select\(restored, \{[^}]*\bkeepDrawer: true\b[^}]*\}\)/.test(startup) && /startNew\(\{ keepDrawer: true, lazy: true \}\)/.test(startup));
   const rows = fs.readFileSync(new URL("../../web/sidebar-rows.mjs", import.meta.url), "utf8");
   t.ok("脇の会話一覧は、スレッドの索引を待たずに使える",
     /if \(!sessionsLoaded && route !== 'channels'\) \{[\s\S]*?side\.skeleton\(\)/.test(rows) && rows.includes('threadsPending: !threadsLoaded'));

@@ -45,7 +45,8 @@ export function restoreConversationAtStartup({
   async function openFallback() {
     const recent = mobile() ? newest() : null;
     if (recent) await select(recent.id, { keepDrawer: true });
-    else await startNew({ keepDrawer: true });
+    // 開くだけでは「未送信」の会話をサーバーに作らない。新しい会話の欄を整えるだけで、最初の送信で作る（lazy）
+    else await startNew({ keepDrawer: true, lazy: true });
   }
 
   return listing.then(async () => {

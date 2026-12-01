@@ -747,4 +747,28 @@ export default async function (t) {
   node('cancelSettings').onclick();
   await settle();
   t.ok('× はこの会話の worktree 予定だけを外す', ui.patch?.worktreePending === false && !ui.state.sessions[0].worktreePending);
+
+  // ---------------------------------------------------------------- 起動で開く新しい会話の欄（lazy）: 開くだけでは会話を作らない
+  await switchTo(a.id);
+  calls.length = 0;
+  prompt.value = '';
+  await run("startNew({ keepDrawer: true, lazy: true })");
+  await settle();
+  t.ok('起動で開く新しい会話の欄は会話を作らない（newSession を呼ばず、作成中にもならない）',
+    !calls.some(c => c.command === 'newSession') && !waiting.some(w => w.command === 'newSession')
+    && state.current === null && context.creatingSession === null, JSON.stringify({ calls: calls.map(c => c.command), current: state.current }));
+  t.ok('作らなくても欄は書ける。作成の約束（requestId）はまだ持たない',
+    !prompt.disabled && !prompt.readOnly && !state.draft.creationRequest);
+  type('最初の字');
+  await settle();
+  t.ok('字を書いただけでも会話は作らない', !calls.some(c => c.command === 'newSession') && prompt.value === '最初の字');
+  const lazyCount = sends().length;
+  const lazySend = run('submit()');
+  await reply('newSession', { sessionId: 's_lazy_first' });
+  await reply('watchSession', { empty: true });
+  await lazySend;
+  t.ok('最初の送信で初めて会話を作り、その会話へ一度だけ送る',
+    calls.filter(c => c.command === 'newSession').length === 1 && sends().length === lazyCount + 1
+    && sends().at(-1)?.args.sessionId === 's_lazy_first' && sends().at(-1)?.args.prompt === '最初の字',
+    JSON.stringify(calls.map(c => c.command)));
 }
