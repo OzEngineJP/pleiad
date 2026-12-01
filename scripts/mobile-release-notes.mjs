@@ -27,6 +27,7 @@ export const RELEASE_PATHS = {
     'mobile/package.json',
     'mobile/package-lock.json',
     '.github/workflows/android-release.yml',
+    '.github/workflows/android-play.yml',
     '!mobile/android/**/src/test/**',
     '!mobile/android/**/src/androidTest/**',
   ],

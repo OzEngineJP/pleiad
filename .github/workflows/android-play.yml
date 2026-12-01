@@ -147,6 +147,9 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm ci
+      # core のサーバーは index.html を Vite のビルド（web/generated/）から組むので、無いと InteropTest の / が 404 になる
+      - name: Build web
+        run: npm run build:web
       - name: Install and sync
         working-directory: mobile
         run: |
