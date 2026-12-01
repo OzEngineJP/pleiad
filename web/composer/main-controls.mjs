@@ -4,12 +4,37 @@ import { t } from '../i18n.mjs';
 import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
-import { createCloudLink, pleiadAgentHint } from '../pleiad-agent-hint.mjs';
+import { createCloudLink, pleiadAgentHint, pleiadAgentRow } from '../pleiad-agent-hint.mjs';
 
 export function createMainControls(ports) {
   let controls;
   // Plus のブラウザーの PC の窓の中の画面だけ、窓を開いたページ（土台のクラウド）への口を持つ（「クラウドで開く」）
   const cloudLink = browserEmbedded && window.parent !== window ? createCloudLink() : null;
+  let cloudVisible = false;
+  let cloudBound = false;
+
+  /** デスクトップのローカルの窓だけ。クラウドが見えるかは一覧の更新で覚え、描くたびに取りに行かない */
+  function bindDesktopCloud() {
+    if (cloudBound) return;
+    const hosts = globalThis.window?.plyDesktop?.hosts;
+    if (!hosts?.openCloud || globalThis.window?.plyRemote) return;
+    cloudBound = true;
+    const apply = (data) => {
+      if (!data || typeof data !== "object" || !data.plus || !("cloud" in data.plus)) return;
+      const next = data.plus.cloud?.visible === true;
+      if (next === cloudVisible) return;
+      cloudVisible = next;
+      controls?.paint();
+    };
+    hosts.onChange(apply);
+    hosts.list().then(r => apply({ plus: r?.plus ?? {} })).catch(() => {});
+  }
+
+  function desktopCloudPort() {
+    const hosts = globalThis.window?.plyDesktop?.hosts;
+    if (!hosts?.openCloud || globalThis.window?.plyRemote) return null;
+    return { visible: cloudVisible, open: () => { void hosts.openCloud(); } };
+  }
 
   function chooseModel(v) {
     ports.switched = null;
@@ -235,6 +260,7 @@ export function createMainControls(ports) {
   }
 
   function mountControls() {
+    bindDesktopCloud();
     controls = ports.chatComposer.useControls({
       listFolders: ports.sessionStore.listFolders,
       get: () => {
@@ -254,8 +280,9 @@ export function createMainControls(ports) {
           // エージェントが 1 つしか無ければ選ぶ口を出さない
           backendSwitchable: ports.backends.length > 1,
           agentView: (id) => { const b = ports.backends.find((x) => x.id === id); return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null; },
-          // このホストで選べない Pleiad Agent の行（訳と、クラウドの土台を前に出す口）
-          agentHint: pleiadAgentHint({ backends: ports.backends, plusHost: ports.plusHost, cloudLink }),
+          // このホストで選べない Pleiad Agent の案内と、この PC で試験提供中の行の「試験中」「クラウドで開く」
+          agentHint: pleiadAgentHint({ backends: ports.backends, plusHost: ports.plusHost, cloudLink, desktopCloud: desktopCloudPort() }),
+          agentTrial: pleiadAgentRow({ backends: ports.backends, plusHost: ports.plusHost, cloudLink, desktopCloud: desktopCloudPort() }),
           models: modelsReady ? ports.models : {}, modelsPending: !modelsReady, model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,

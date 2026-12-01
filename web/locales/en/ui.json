@@ -3551,9 +3551,9 @@
     "agent": "Agent",
     "usage": "Usage",
     "pleiadAgent": {
+      "trial": "In testing",
       "useCloud": "Not available on this PC · available on the cloud host",
-      "toCloud": "Open in the cloud",
-      "desktop": "In testing · available on the Pleiad Plus cloud host (to try it on this PC, add pleiad-agent to the AGENT_HOST_BACKENDS environment variable and restart)"
+      "toCloud": "Open in the cloud"
     },
     "account": {
       "connectors": {

@@ -1,10 +1,10 @@
-// 担当の一覧に Pleiad Agent が無いときの案内（web/pleiad-agent-hint.mjs）。
-// PC のホストは Pleiad Agent を既定で載せない（AGENT_HOST_BACKENDS に書いたときだけ）。ブラウザーの人には直せないので、
-// Plus のブラウザーの PC の窓の中では、土台のクラウドを前に出すボタン（読み込み直さない）を出す
-import { createCloudLink, pleiadAgentHint } from '../../web/pleiad-agent-hint.mjs';
+// 担当の一覧の Pleiad Agent の案内と、この PC で試験提供中の行（web/pleiad-agent-hint.mjs）。
+// PC のホストは Pleiad Agent を既定で載せない（AGENT_HOST_BACKENDS に書いたときだけ）。
+// Plus のブラウザーの PC の窓とデスクトップのローカルの窓では、クラウドが見える人だけに「クラウドで開く」を出す
+import { createCloudLink, pleiadAgentHint, pleiadAgentRow } from '../../web/pleiad-agent-hint.mjs';
 
 export const name = 'pleiad-agent-hint';
-export const title = '担当の一覧に Pleiad Agent が無いときの案内（デスクトップ・Plus の土台・PC の窓の「クラウドで開く」）';
+export const title = '担当の一覧の Pleiad Agent（デスクトップ・Plus の土台・PC の窓の「試験中」と「クラウドで開く」）';
 
 const t = key => key;
 const backends = [{ id: 'claude', label: 'Claude Code' }];
@@ -24,9 +24,31 @@ export default async function (test) {
     pleiadAgentHint({ backends: [...backends, { id: 'pleiad-agent' }], t }) === null);
   test.ok('担当がまだ届いていなければ案内しない', pleiadAgentHint({ backends: [], t }) === null);
 
-  const desktop = pleiadAgentHint({ backends, t });
-  test.ok('デスクトップ: 使えない行として、試験中であることと PC で試す方法を出す（ボタンは無い）',
-    desktop?.id === 'pleiad-agent' && desktop.status === 'composer.pleiadAgent.desktop' && !desktop.action);
+  test.ok('デスクトップでクラウドが見えない（未ログイン・名簿の外・口が無い）ときは案内行を出さない',
+    pleiadAgentHint({ backends, t }) === null
+    && pleiadAgentHint({ backends, desktopCloud: { visible: false, open: () => {} }, t }) === null);
+
+  const opened = [];
+  const desktopCloud = { visible: true, open: () => opened.push('desktop') };
+  const desktopHint = pleiadAgentHint({ backends, desktopCloud, t });
+  test.ok('デスクトップでクラウドが見えるときは「試験中」と「クラウドで開く」の案内行を出す',
+    desktopHint?.id === 'pleiad-agent' && desktopHint.status === 'composer.pleiadAgent.trial'
+    && desktopHint.action?.label === 'composer.pleiadAgent.toCloud');
+  desktopHint.action.run();
+  test.ok('デスクトップの案内行のボタンはクラウドを開く口を呼ぶ', opened.join() === 'desktop');
+
+  const opted = [...backends, { id: 'pleiad-agent', label: 'Pleiad Agent' }];
+  const optedRow = pleiadAgentRow({ backends: opted, desktopCloud, t });
+  test.ok('この PC で試験提供に入っていてクラウドが見えると、選べる行に「試験中」と「クラウドで開く」',
+    optedRow?.id === 'pleiad-agent' && optedRow.trial === 'composer.pleiadAgent.trial'
+    && optedRow.open?.label === 'composer.pleiadAgent.toCloud');
+  optedRow.open.run();
+  test.ok('選べる行の「クラウドで開く」もクラウドを開く口を呼ぶ', opened.length === 2);
+  const optedNoCloud = pleiadAgentRow({ backends: opted, desktopCloud: { visible: false, open: () => {} }, t });
+  test.ok('試験提供に入っていてクラウドが見えなければ、「試験中」だけでボタンは付けない',
+    optedNoCloud?.trial === 'composer.pleiadAgent.trial' && optedNoCloud.open === null);
+  test.ok('Plus の土台（クラウド）では選べる行にも「試験中」を付けない',
+    pleiadAgentRow({ backends: opted, plusHost: { status: {} }, t }) === null);
 
   test.ok('Plus の土台（クラウド）: 案内しない（Pleiad Agent は必ずある。無いのは版の食い違い）',
     pleiadAgentHint({ backends, plusHost: { status: {} }, t }) === null);

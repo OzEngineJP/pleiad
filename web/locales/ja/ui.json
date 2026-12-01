@@ -3464,9 +3464,9 @@
     "agent": "エージェント",
     "usage": "使用量",
     "pleiadAgent": {
+      "trial": "試験中",
       "useCloud": "この PC では使えません · クラウドのホストで使えます",
-      "toCloud": "クラウドで開く",
-      "desktop": "試験中 · Pleiad Plus のクラウドのホストで使えます（この PC で試すには、環境変数 AGENT_HOST_BACKENDS に pleiad-agent を加えて起動し直します）"
+      "toCloud": "クラウドで開く"
     },
     "account": {
       "connectors": {
