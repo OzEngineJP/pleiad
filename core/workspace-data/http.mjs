@@ -27,7 +27,7 @@ const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION
  * backend を渡すと、ローカルの SQLite を開かずにそこへ回す（デスクトップ版は core/plus/workspace-pages.mjs の中継）。
  * backend の誤りは WorkspaceError（status・quota を持てる）で返す。
  */
-export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend }) {
+export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, backend, actor }) {
   function send(res, status, value) {
     const body = JSON.stringify(value);
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store',
@@ -122,7 +122,8 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
         || operation === 'deleteAttachment' || operation === 'restoreAttachment') {
         return send(res, 404, { code: 'NOT_FOUND' });
       }
-      data = openWorkspaceData(dataDir);
+      // actor は作成者・更新者の列に入る名前（無ければその列は空のまま）
+      data = openWorkspaceData(dataDir, actor && { actor });
       return send(res, 200, data[operation](input));
     } catch (error) {
       if (error instanceof WorkspaceError) {

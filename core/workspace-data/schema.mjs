@@ -71,6 +71,16 @@ CREATE TABLE IF NOT EXISTS workspace_trash (
 ) WITHOUT ROWID;
 `;
 
+// Who made and who last changed a page (the created_by and updated_by columns), created the first time a write names
+// its person, for the same reason as the trash: older data directories open without a data-format change.
+export const WORKSPACE_PEOPLE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS workspace_page_people (
+  page_id TEXT PRIMARY KEY REFERENCES workspace_pages(id) ON DELETE CASCADE,
+  created_by TEXT,
+  updated_by TEXT
+) WITHOUT ROWID;
+`;
+
 export function checkWorkspaceSchema(db) {
   const required = ['pages', 'comments', 'databases', 'rows', 'relations', 'attachments', 'requests', 'search'];
   const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name));

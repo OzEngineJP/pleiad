@@ -2,7 +2,19 @@ import { compileFormula, dateNumber, evaluateFormula, FORMULA_LIMITS, readDate }
 import { isId, isObject, isText, requireValue, unique, WorkspaceError } from './validation.mjs';
 
 export const propertyKinds = ['text', 'number', 'select', 'multi_select', 'date', 'person', 'boolean', 'url',
-  'relation', 'rollup', 'formula', 'created_time', 'updated_time'];
+  'email', 'phone', 'file', 'relation', 'rollup', 'formula', 'created_time', 'updated_time', 'created_by', 'updated_by'];
+// What a rollup does with the related rows' values, as Notion's "Calculate" menu (without show original, show unique
+// and date range). The count family reads any column; the rest need a number, a date or a checkbox.
+export const rollupOperations = Object.freeze({
+  count: null, count_values: 'any', count_unique: 'any', count_empty: 'any', count_not_empty: 'any',
+  percent_empty: 'any', percent_not_empty: 'any',
+  sum: 'number', average: 'number', median: 'number', min: 'number', max: 'number', range: 'number',
+  earliest: 'date', latest: 'date',
+  checked: 'boolean', unchecked: 'boolean', percent_checked: 'boolean', percent_unchecked: 'boolean',
+});
+export const rollupType = operation => rollupOperations[operation] === 'date' ? 'date' : 'number';
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE = /^[0-9+()\-.\s#*,;/pwxPWX]+$/;
 const viewKinds = ['table', 'board', 'list', 'calendar'];
 const empty = value => value == null || (Array.isArray(value) && !value.length);
 const title = Object.freeze({ id: 'title', name: 'Title', kind: 'text' });
@@ -29,10 +41,15 @@ export function normalizeProperty(input) {
     requireValue(isId(input.databaseId) && typeof input.multiple === 'boolean'
       && [undefined, true].includes(input.unavailable), 'Invalid relation target');
     Object.assign(property, { databaseId: input.databaseId, multiple: input.multiple });
+    // A two-way relation names its other side, a relation of the target database that points back here.
+    if (input.pairedPropertyId !== undefined) {
+      requireValue(isId(input.pairedPropertyId) && input.pairedPropertyId !== id, 'Invalid paired relation');
+      property.pairedPropertyId = input.pairedPropertyId;
+    }
     if (input.unavailable) property.unavailable = true;
   }
   if (kind === 'rollup') {
-    requireValue(isId(input.relationId) && ['count', 'sum', 'average', 'min', 'max'].includes(input.operation)
+    requireValue(isId(input.relationId) && Object.hasOwn(rollupOperations, input.operation)
       && (input.operation === 'count' || (input.propertyId === 'title' || isId(input.propertyId))), 'Invalid rollup');
     Object.assign(property, { relationId: input.relationId, operation: input.operation,
       ...(input.operation === 'count' ? {} : { propertyId: input.propertyId }) });
@@ -46,7 +63,8 @@ export function normalizeProperty(input) {
 
 const simpleTypes = new Map(Object.entries({
   text: 'text', number: 'number', select: 'text', multi_select: 'list', date: 'date', person: 'text',
-  boolean: 'boolean', url: 'text', relation: 'list', created_time: 'date', updated_time: 'date',
+  boolean: 'boolean', url: 'text', email: 'text', phone: 'text', file: 'list', relation: 'list',
+  created_time: 'date', updated_time: 'date', created_by: 'text', updated_by: 'text',
 }));
 
 export function typeEnvironment(getDatabase, limits = FORMULA_LIMITS) {
@@ -68,12 +86,21 @@ export function typeEnvironment(getDatabase, limits = FORMULA_LIMITS) {
         requireValue(relation.kind === 'relation', 'Rollup needs a relation property');
         const target = getDatabase(relation.databaseId);
         requireValue(target || relation.unavailable, 'Unknown relation target');
-        if (!relation.unavailable && property.operation !== 'count') {
-          requireValue(describe(target, property.propertyId, depth + 1).type === 'number', 'Rollup needs a numeric target');
+        const needs = rollupOperations[property.operation];
+        if (!relation.unavailable && needs) {
+          const { type } = describe(target, property.propertyId, depth + 1);
+          requireValue(needs === 'any' || type === needs, 'Rollup ' + property.operation + ' needs a ' + needs + ' column');
         }
-        result = { type: 'number', dependencies: [relation.id] };
+        result = { type: rollupType(property.operation), dependencies: [relation.id] };
       } else {
-        if (property.kind === 'relation') requireValue(property.unavailable || getDatabase(property.databaseId), 'Unknown relation target');
+        if (property.kind === 'relation') {
+          requireValue(property.unavailable || getDatabase(property.databaseId), 'Unknown relation target');
+          if (property.pairedPropertyId && !property.unavailable) {
+            const pair = field(getDatabase(property.databaseId), property.pairedPropertyId);
+            requireValue(pair?.kind === 'relation' && pair.databaseId === database.id && pair.pairedPropertyId === property.id,
+              'Paired relation does not point back');
+          }
+        }
         result = { type: simpleTypes.get(property.kind), dependencies: [] };
       }
       compiled.set(key, result);
@@ -96,6 +123,9 @@ export function cellValue(property, value) {
     case 'multi_select': valid = Array.isArray(value) && unique(value) && value.every(id => options.some(o => o.id === id)); break;
     case 'boolean': valid = typeof value === 'boolean'; break;
     case 'url': valid = isText(value) && /^https?:\/\/[^\s]+$/i.test(value) && URL.canParse(value); break;
+    case 'email': valid = isText(value) && value.length <= 320 && EMAIL.test(value); break;
+    case 'phone': valid = isText(value) && value.length <= 40 && PHONE.test(value) && /\d/.test(value); break;
+    case 'file': valid = Array.isArray(value) && value.length <= 100 && unique(value) && value.every(isId); break;
     case 'relation': valid = Array.isArray(value) && (property.multiple || value.length <= 1) && unique(value) && value.every(isId); break;
   }
   requireValue(valid, 'Invalid cell for ' + property.id + ' (' + kind + ')');
@@ -103,7 +133,7 @@ export function cellValue(property, value) {
   return value;
 }
 
-const calculated = kind => ['formula', 'rollup', 'created_time', 'updated_time'].includes(kind);
+export const calculated = kind => ['formula', 'rollup', 'created_time', 'updated_time', 'created_by', 'updated_by'].includes(kind);
 function filterValue(property, type, op, value) {
   requireValue(value != null, 'Filter value is required');
   if (type === 'text' && op === 'contains') return cellValue({ ...property, kind: 'text' }, value);
@@ -174,7 +204,8 @@ export function normalizeView(database, view, describe) {
   return { id, name, kind, settings: result };
 }
 
-export function validateCells(database, cells, getRow) {
+// A file cell lists attachments of the row's own page; getAttachment checks that when the caller knows the row.
+export function validateCells(database, cells, getRow, { rowId, getAttachment } = {}) {
   requireValue(isObject(cells), 'Invalid row cells');
   return Object.fromEntries(Object.entries(cells).flatMap(([id, raw]) => {
     const property = known(database, id);
@@ -184,8 +215,50 @@ export function validateCells(database, cells, getRow) {
       requireValue(!property.unavailable || !value.length, 'Relation target is unavailable');
       requireValue(value.every(rowId => getRow(rowId)?.databaseId === property.databaseId), 'Invalid related row');
     }
+    if (property.kind === 'file' && value !== null && getAttachment) {
+      requireValue(value.every(attachmentId => getAttachment(attachmentId)?.pageId === rowId), 'Invalid file for this row');
+    }
     return value === null ? [] : [[id, value]];
   }));
+}
+
+/**
+ * One rollup over the values the related rows hold in the target column (null for an empty cell). A sum of nothing is
+ * 0; an average, median, minimum, maximum, range, earliest or latest of nothing, and a percentage of no rows, is null.
+ * Percentages are fractions (0.25 for a quarter), as a formula's numbers are.
+ */
+export function rollup(operation, values) {
+  const filled = values.filter(value => !empty(value));
+  const fraction = count => values.length ? count / values.length : null;
+  const numbers = filled.filter(value => typeof value === 'number').sort((a, b) => a - b);
+  const dates = filled.filter(value => value?.instant || value?.date).sort((a, b) => dateNumber(a) - dateNumber(b));
+  switch (operation) {
+    case 'count': return values.length;
+    case 'count_values': return filled.reduce((total, value) => total + (Array.isArray(value) ? value.length : 1), 0);
+    case 'count_unique': return new Set(filled.flatMap(value => Array.isArray(value) ? value.map(item => JSON.stringify(item))
+      : [JSON.stringify(value?.instant || value?.date ? dateNumber(value) : value)])).size;
+    case 'count_empty': return values.length - filled.length;
+    case 'count_not_empty': return filled.length;
+    case 'percent_empty': return fraction(values.length - filled.length);
+    case 'percent_not_empty': return fraction(filled.length);
+    case 'sum': return numbers.reduce((total, value) => total + value, 0);
+    case 'average': return numbers.length ? numbers.reduce((total, value) => total + value, 0) / numbers.length : null;
+    case 'median': {
+      if (!numbers.length) return null;
+      const middle = numbers.length >> 1;
+      return numbers.length % 2 ? numbers[middle] : (numbers[middle - 1] + numbers[middle]) / 2;
+    }
+    case 'min': return numbers.length ? numbers[0] : null;
+    case 'max': return numbers.length ? numbers.at(-1) : null;
+    case 'range': return numbers.length ? numbers.at(-1) - numbers[0] : null;
+    case 'earliest': return dates[0] ?? null;
+    case 'latest': return dates.at(-1) ?? null;
+    case 'checked': return values.filter(value => value === true).length;
+    case 'unchecked': return values.filter(value => value !== true).length;
+    case 'percent_checked': return fraction(values.filter(value => value === true).length);
+    case 'percent_unchecked': return fraction(values.filter(value => value !== true).length);
+  }
+  throw new WorkspaceError('INVALID', 'Unknown rollup operation');
 }
 
 const hidden = Symbol('hidden relation');
@@ -205,6 +278,9 @@ export function rowCalculator({ getRow, getDatabase, now, canReadDatabase = () =
     if (id === 'title') return row.title;
     if (property.kind === 'created_time' || property.kind === 'updated_time') {
       return { instant: property.kind === 'created_time' ? row.createdAt : row.updatedAt, timeZone: 'UTC' };
+    }
+    if (property.kind === 'created_by' || property.kind === 'updated_by') {
+      return (property.kind === 'created_by' ? row.createdBy : row.updatedBy) ?? null;
     }
     if (property.kind === 'relation') {
       if (property.unavailable || !canReadDatabase(property.databaseId)) return hidden;
@@ -237,21 +313,17 @@ export function rowCalculator({ getRow, getDatabase, now, canReadDatabase = () =
       if (related === hidden) value = hidden;
       else if (property.operation === 'count') value = related?.length ?? 0;
       else {
-        let count = 0, total = 0, low = Infinity, high = -Infinity;
         const targetDatabase = getDatabase(relation.databaseId);
+        const values = [];
         for (const targetId of related ?? []) {
           spend();
-          const number = read(targetDatabase, getRow(targetId), property.propertyId, depth + 1);
-          if (number === hidden) { value = hidden; break; }
-          if (number === null) continue;
-          count++;
-          total += number;
-          low = Math.min(low, number);
-          high = Math.max(high, number);
+          const item = read(targetDatabase, getRow(targetId), property.propertyId, depth + 1);
+          if (item === hidden) { value = hidden; break; }
+          values.push(item);
         }
         if (value !== hidden) {
-          value = { sum: total, average: count ? total / count : null, min: count ? low : null, max: count ? high : null }[property.operation];
-          requireValue(value === null || Number.isFinite(value), 'Rollup did not yield a finite number', 'FORMULA_VALUE');
+          value = rollup(property.operation, values);
+          requireValue(value === null || typeof value === 'object' || Number.isFinite(value), 'Rollup did not yield a finite number', 'FORMULA_VALUE');
         }
       }
     }

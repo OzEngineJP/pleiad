@@ -507,6 +507,116 @@ async function httpTests(t, dir) {
   }
 }
 
+function newKindTests(t, dir) {
+  let person = '梅';
+  let now = '2026-12-01T00:00:00.000Z';
+  const s = openWorkspaceData(dir, { clock: () => new Date(now), actor: () => person });
+  try {
+    const mail = uuid(), phone = uuid(), files = uuid(), author = uuid(), editor = uuid(), amount = uuid(), done = uuid(), due = uuid(), tags = uuid();
+    const tag = uuid();
+    const tasks = s.createDatabase({ title: 'タスク', properties: [
+      { id: amount, name: 'Hours', kind: 'number' }, { id: done, name: 'Done', kind: 'boolean' }, { id: due, name: 'Due', kind: 'date' },
+      { id: mail, name: 'Mail', kind: 'email' }, { id: phone, name: 'Phone', kind: 'phone' }, { id: files, name: 'Files', kind: 'file' },
+      { id: author, name: 'Author', kind: 'created_by' }, { id: editor, name: 'Editor', kind: 'updated_by' },
+      { id: tags, name: 'Tags', kind: 'multi_select', options: [{ id: tag, label: 'x' }] },
+    ] }).database;
+    const t1 = s.createRow({ databaseId: tasks.id, title: 'T1', cells: { [amount]: 3, [done]: true, [due]: { date: '2026-12-05' },
+      [mail]: 'a@example.com', [phone]: '+81 (3) 1234-5678', [tags]: [tag] } });
+    const t2 = s.createRow({ databaseId: tasks.id, title: 'T2', cells: { [amount]: 5, [due]: { date: '2026-12-02' } } });
+    const t3 = s.createRow({ databaseId: tasks.id, title: 'T3', cells: { [amount]: 10, [done]: false } });
+    assert.throws(() => s.updateRow({ id: t2.id, ifVersion: t2.version, cells: { [mail]: 'no-at-sign' } }), code('INVALID'));
+    assert.throws(() => s.updateRow({ id: t2.id, ifVersion: t2.version, cells: { [phone]: 'call me' } }), code('INVALID'));
+    assert.throws(() => s.updateRow({ id: t2.id, ifVersion: t2.version, cells: { [author]: 'x' } }), code('INVALID'));
+    const own = s.addAttachment({ pageId: t2.id, name: 'spec.pdf', mediaType: 'application/pdf', bytes: 'AAE=' });
+    const other = s.addAttachment({ pageId: t1.id, name: 'other.txt', mediaType: 'text/plain', bytes: 'AAE=' });
+    assert.throws(() => s.updateRow({ id: t2.id, ifVersion: t2.version, cells: { [files]: [other.id] } }), code('INVALID'));
+    person = '輝';
+    now = '2026-12-01T01:00:00.000Z';
+    const edited = s.updateRow({ id: t2.id, ifVersion: t2.version, cells: { [files]: [own.id] } });
+    assert.deepEqual([edited.createdBy, edited.updatedBy, edited.updatedAt], ['梅', '輝', now]);
+    const table = tasks.views[0].id;
+    let view = s.getView({ databaseId: tasks.id, viewId: table });
+    const cell = (id, rowId) => view.rows.find(row => row.id === rowId).values[id].value;
+    assert.equal(cell(author, t2.id), '梅');
+    assert.equal(cell(editor, t2.id), '輝');
+    assert.deepEqual(cell(files, t2.id), [own.id]);
+    assert.deepEqual(view.files[own.id], { id: own.id, name: 'spec.pdf', mediaType: 'application/pdf', size: 2 });
+    const sorted = (propertyId, op, value) => s.saveDatabase({ id: tasks.id, properties: s.getDatabase({ id: tasks.id }).properties,
+      views: [{ id: table, kind: 'table', name: 'All', settings: { filters: op ? [{ propertyId, op, value }] : [], sorts: [{ propertyId, direction: 'asc' }] } }],
+      ifRevision: s.getDatabase({ id: tasks.id }).revision });
+    sorted(mail, 'contains', 'example');
+    assert.deepEqual(values(s, tasks, table).map(row => row.title), ['T1']);
+    sorted(editor, 'eq', '輝');
+    assert.deepEqual(values(s, tasks, table).map(row => row.title), ['T2']);
+    sorted(files, 'contains', own.id);
+    assert.deepEqual(values(s, tasks, table).map(row => row.title), ['T2']);
+    sorted(phone, 'not_empty');
+    assert.deepEqual(values(s, tasks, table).map(row => row.title), ['T1']);
+    sorted(phone);
+    person = '本文の人';
+    now = '2026-12-01T02:00:00.000Z';
+    const t3page = s.getPage({ id: t3.id });
+    s.editBlocks({ id: t3.id, ifRevision: t3page.revision, edits: [{ type: 'insert', block: paragraph('memo') }] });
+    view = s.getView({ databaseId: tasks.id, viewId: table });
+    assert.deepEqual([cell(author, t3.id), cell(editor, t3.id)], ['梅', '本文の人']);
+    const gone = s.deletePage({ id: t3.id, ifRevision: s.getPage({ id: t3.id }).revision });
+    s.restorePage({ deletionId: gone.deletionId });
+    assert.deepEqual([s.getRow({ id: t3.id }).createdBy, s.getRow({ id: t3.id }).updatedBy], ['梅', '本文の人']);
+    t.ok('メール・電話・ファイル・作成者・更新者の列を作り、入力を確かめ、絞り込みと並べ替えに使える（ファイルはその行の添付だけ）', true);
+
+    // A two-way relation: Projects.Tasks ↔ Tasks.Project (made on the other side by naming pairedPropertyId).
+    const link = uuid(), back = uuid();
+    const rollups = Object.fromEntries(['count', 'count_values', 'count_unique', 'count_empty', 'count_not_empty', 'percent_empty',
+      'percent_not_empty', 'sum', 'average', 'median', 'min', 'max', 'range', 'earliest', 'latest', 'checked', 'unchecked',
+      'percent_checked', 'percent_unchecked'].map(operation => [operation, uuid()]));
+    const target = { sum: amount, average: amount, median: amount, min: amount, max: amount, range: amount, earliest: due, latest: due,
+      checked: done, unchecked: done, percent_checked: done, percent_unchecked: done, count_values: tags, count_unique: amount };
+    const projects = s.createDatabase({ title: 'プロジェクト', properties: [
+      { id: link, name: 'Tasks', kind: 'relation', databaseId: tasks.id, multiple: true, pairedPropertyId: back, pairedName: 'Project' },
+      ...Object.entries(rollups).map(([operation, id]) => ({ id, name: operation, kind: 'rollup', relationId: link, operation,
+        ...(operation === 'count' ? {} : { propertyId: target[operation] ?? due }) })),
+    ] }).database;
+    const pair = s.getDatabase({ id: tasks.id }).properties.find(p => p.id === back);
+    assert.deepEqual(pair, { id: back, name: 'Project', kind: 'relation', databaseId: projects.id, multiple: true, pairedPropertyId: link });
+    assert.throws(() => s.saveDatabase({ id: projects.id, properties: [...projects.properties,
+      { id: uuid(), name: 'Bad', kind: 'rollup', relationId: link, operation: 'sum', propertyId: mail }], views: projects.views,
+      ifRevision: projects.revision }), code('INVALID'));
+    const p1 = s.createRow({ databaseId: projects.id, title: 'P1', cells: { [link]: [t1.id, t2.id, t3.id] } });
+    assert.deepEqual(s.getRow({ id: t3.id }).cells[back], [p1.id]);
+    const results = s.getRow({ id: p1.id, includeValues: true }).values;
+    const result = operation => results[rollups[operation]].value;
+    assert.deepEqual(Object.fromEntries(Object.keys(rollups).filter(op => !['earliest', 'latest'].includes(op)).map(op => [op, result(op)])), {
+      count: 3, count_values: 1, count_unique: 3, count_empty: 1, count_not_empty: 2, percent_empty: 1 / 3, percent_not_empty: 2 / 3,
+      sum: 18, average: 6, median: 5, min: 3, max: 10, range: 7, checked: 1, unchecked: 2, percent_checked: 1 / 3, percent_unchecked: 2 / 3 });
+    assert.deepEqual([result('earliest'), result('latest')], [{ date: '2026-12-02' }, { date: '2026-12-05' }]);
+    t.ok('集計は Notion と同じ種類（件数・値・一意・空・割合・合計・平均・中央値・最小・最大・範囲・最早・最遅・チェック）を返す', true);
+
+    const p2 = s.createRow({ databaseId: projects.id, title: 'P2' });
+    const t3now = s.getRow({ id: t3.id });
+    s.updateRow({ id: t3.id, ifVersion: t3now.version, cells: { [back]: [p2.id] } });
+    assert.deepEqual(s.getRow({ id: p1.id }).cells[link], [t1.id, t2.id]);
+    assert.deepEqual(s.getRow({ id: p2.id }).cells[link], [t3.id]);
+    // The task side holds one project: linking T1 from P2 moves it off P1.
+    let tasksDb = s.getDatabase({ id: tasks.id });
+    s.saveDatabase({ id: tasks.id, properties: tasksDb.properties.map(p => p.id === back ? { ...p, multiple: false } : p),
+      views: tasksDb.views, ifRevision: tasksDb.revision });
+    const p2now = s.getRow({ id: p2.id });
+    s.updateRow({ id: p2.id, ifVersion: p2now.version, cells: { [link]: [t3.id, t1.id] } });
+    assert.deepEqual(s.getRow({ id: t1.id }).cells[back], [p2.id]);
+    assert.deepEqual(s.getRow({ id: p1.id }).cells[link], [t2.id]);
+    t.ok('両方向の関係は片方の書き込みでもう片方が揃い、相手が 1 件だけの側は前の行から付け替わる', true);
+
+    const projectsNow = s.getDatabase({ id: projects.id });
+    s.saveDatabase({ id: projects.id, properties: projectsNow.properties.map(p => p.id === link ? { ...p, pairedPropertyId: undefined } : p),
+      views: projectsNow.views, ifRevision: projectsNow.revision });
+    tasksDb = s.getDatabase({ id: tasks.id });
+    assert.ok(!tasksDb.properties.some(p => p.id === back));
+    assert.ok(!(back in s.getRow({ id: t1.id }).cells));
+    assert.deepEqual(s.getRow({ id: p2.id }).cells[link], [t3.id, t1.id]);
+    t.ok('両方向をやめると相手の列とその値が消え、こちらの関係は残る', true);
+  } finally { s.close(); }
+}
+
 export default async function (t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-data-'));
   const dir = path.join(root, 'original'), copyDir = path.join(root, 'copy'), restoreDir = path.join(root, 'restore');
@@ -521,6 +631,8 @@ export default async function (t) {
     databaseViewEditingTests(t, s, page);
     fs.mkdirSync(path.join(root, 'trash'));
     trashTests(t, path.join(root, 'trash'));
+    fs.mkdirSync(path.join(root, 'kinds'));
+    newKindTests(t, path.join(root, 'kinds'));
     await syncTests(t, s);
     s.close();
     s = openWorkspaceData(dir);

@@ -10,7 +10,7 @@ import {
 import { field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from './database.mjs';
 import { FORMULA_LIMITS, parseFormula } from './formula.mjs';
 import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from './validation.mjs';
-import { WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
+import { WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');
 const pageFields = 'id, parent_id AS parentId, position, title, kind, inline, generation, revision, created_at AS createdAt, updated_at AS updatedAt';
@@ -27,8 +27,9 @@ export function openWorkspaceData(dataDir, options) {
   catch (error) { handle.release(); throw error; }
 }
 
+// actor() names the person making the current write (the created_by and updated_by columns); null leaves them as they were.
 export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapacity = () => {},
-  formulaLimits: formulaLimitOverrides } = {}) {
+  formulaLimits: formulaLimitOverrides, actor = () => null } = {}) {
   const formulaLimits = { ...FORMULA_LIMITS, ...formulaLimitOverrides };
   const timestamp = () => clock().toISOString();
   const statements = new Map();
@@ -36,6 +37,25 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     if (!statements.has(sql)) statements.set(sql, db.prepare(sql));
     return statements.get(sql);
   }
+  let peopleReady = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workspace_page_people'").get());
+  function ensurePeople() {
+    if (peopleReady) return;
+    db.exec(WORKSPACE_PEOPLE_SCHEMA);
+    peopleReady = true;
+  }
+  function peopleOf(id) {
+    const row = peopleReady && query('SELECT created_by AS createdBy, updated_by AS updatedBy FROM workspace_page_people WHERE page_id = ?').get(id);
+    return { createdBy: row?.createdBy ?? null, updatedBy: row?.updatedBy ?? null };
+  }
+  function touchPerson(id, created = false) {
+    const person = actor();
+    if (!isText(person) || !person.trim()) return;
+    ensurePeople();
+    query('INSERT INTO workspace_page_people (page_id, created_by, updated_by) VALUES (?, ?, ?)'
+      + ' ON CONFLICT(page_id) DO UPDATE SET updated_by = excluded.updated_by').run(id, created ? person : null, person);
+  }
+  const attachmentOwner = id => query('SELECT page_id AS pageId FROM workspace_attachments WHERE id = ?').get(id);
+  const checkCells = (definition, cells, rowId) => validateCells(definition, cells, getRow, { rowId, getAttachment: attachmentOwner });
   function page(id) {
     requireValue(isId(id), 'Invalid page ID');
     const row = query('SELECT ' + pageFields + ', snapshot FROM workspace_pages WHERE id = ?').get(id);
@@ -52,7 +72,20 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     return result;
   }
   function unpackRow(row) {
-    return { ...publicPage(row), cells: decode(row.cells) };
+    return { ...publicPage(row), cells: decode(row.cells), ...peopleOf(row.id) };
+  }
+  function fileDetails(definition, visibleRows) {
+    const files = {};
+    for (const property of definition.properties) {
+      if (property.kind !== 'file') continue;
+      for (const row of visibleRows) {
+        for (const id of row.values[property.id]?.value ?? []) {
+          const media = files[id] ? null : query('SELECT id, name, media_type AS mediaType, size FROM workspace_attachments WHERE id = ?').get(id);
+          if (media) files[id] = { ...media };
+        }
+      }
+    }
+    return files;
   }
   function getRow(id) {
     const row = query('SELECT ' + pageFields + ', ' + rowFields + ' FROM workspace_rows r JOIN workspace_pages p USING(id) WHERE p.id = ?').get(id);
@@ -124,6 +157,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     checkCapacity({ operation: 'writeDocument', pageId: entry.id, bytes: snapshot.byteLength });
     query('UPDATE workspace_pages SET snapshot = ?, revision = revision + 1, updated_at = ? WHERE id = ?')
       .run(snapshot, timestamp(), entry.id);
+    touchPerson(entry.id);
     indexPage(entry.id, doc);
     return publicPage(page(entry.id));
   }
@@ -140,6 +174,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       if (snapshot) checkCapacity({ operation: 'writeDocument', pageId: id, bytes: bytes.byteLength });
       query('INSERT INTO workspace_pages (id, parent_id, position, title, kind, inline, created_at, updated_at, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, parentId, 0, title, kind, Number(inline), now, now, bytes);
+      touchPerson(id, true);
       place(id, parentId, position);
       indexPage(id, doc);
       return publicPage(page(id));
@@ -164,6 +199,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     requireValue(isText(title), 'Invalid page title');
     if (entry.title === title) return;
     query('UPDATE workspace_pages SET title = ?, revision = revision + 1, updated_at = ? WHERE id = ?').run(title, timestamp(), entry.id);
+    touchPerson(entry.id);
     if (entry.kind === 'row') query('UPDATE workspace_rows SET version = version + 1 WHERE id = ?').run(entry.id);
     withDocument(entry.id, doc => indexPage(entry.id, doc));
   }
@@ -192,7 +228,10 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
   }
   function writeRow(row, cells, { bump = true, reindex = true } = {}) {
     query('UPDATE workspace_rows SET cells = ?, version = version + ? WHERE id = ?').run(encode(cells), Number(bump), row.id);
-    if (bump) query('UPDATE workspace_pages SET updated_at = ? WHERE id = ?').run(timestamp(), row.id);
+    if (bump) {
+      query('UPDATE workspace_pages SET updated_at = ? WHERE id = ?').run(timestamp(), row.id);
+      touchPerson(row.id);
+    }
     updateRelations({ ...row, cells }, needDatabase(row.databaseId));
     if (reindex) withDocument(row.id, doc => indexPage(row.id, doc));
   }
@@ -269,6 +308,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       rows: each('SELECT id, database_id AS databaseId, version, cells FROM workspace_rows WHERE id = ?'),
       attachments: each('SELECT id, page_id AS pageId, name, media_type AS mediaType, digest, size FROM workspace_attachments WHERE page_id = ?'),
       links,
+      ...(peopleReady && { people: each('SELECT page_id AS pageId, created_by AS createdBy, updated_by AS updatedBy FROM workspace_page_people WHERE page_id = ?') }),
     };
   }
   function restorePage(deletionId) {
@@ -299,6 +339,10 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     }
     for (const entry of trash.attachments) {
       query('INSERT INTO workspace_attachments VALUES (?, ?, ?, ?, ?, ?)').run(entry.id, entry.pageId, entry.name, entry.mediaType, entry.digest, entry.size);
+    }
+    for (const entry of trash.people ?? []) {
+      ensurePeople();
+      query('INSERT INTO workspace_page_people (page_id, created_by, updated_by) VALUES (?, ?, ?)').run(entry.pageId, entry.createdBy, entry.updatedBy);
     }
     const exists = id => Boolean(getRow(id));
     for (const entry of trash.rows) {
@@ -335,49 +379,156 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     return query('SELECT data FROM workspace_comments WHERE page_id = ?').all(pageId)
       .map(({ data }) => decode(data)).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
+  /**
+   * A two-way relation's other side comes and goes with it, as Notion's "Show on <database>": naming a pairedPropertyId
+   * that the target does not have yet makes it there (several links each, named pairedName or after this database), and
+   * dropping the pair, or the relation, removes the other side together with its cells and its places in views.
+   */
+  function pairDrafts(id, input, current, draft) {
+    const drafts = new Map([[id, draft]]);
+    const draftOf = target => {
+      if (!drafts.has(target)) {
+        const stored = database(target);
+        if (!stored) return undefined;
+        drafts.set(target, { ...stored, properties: [...stored.properties], views: [...stored.views] });
+      }
+      return drafts.get(target);
+    };
+    const pairing = { added: [], removed: [] };
+    for (const old of current.properties) {
+      if (old.kind !== 'relation' || !old.pairedPropertyId || old.unavailable) continue;
+      const now = draft.properties.find(p => p.id === old.id);
+      if (now?.kind === 'relation' && now.pairedPropertyId === old.pairedPropertyId && now.databaseId === old.databaseId) continue;
+      const other = draftOf(old.databaseId);
+      if (!other?.properties.some(p => p.id === old.pairedPropertyId)) continue;
+      other.properties = other.properties.filter(p => p.id !== old.pairedPropertyId);
+      other.views = other.views.map(view => withoutColumn(view, old.pairedPropertyId));
+      pairing.removed.push({ databaseId: old.databaseId, propertyId: old.pairedPropertyId });
+    }
+    for (const property of [...draft.properties]) {
+      if (property.kind !== 'relation' || !property.pairedPropertyId || property.unavailable) continue;
+      const other = draftOf(property.databaseId);
+      requireValue(other, 'Unknown relation target');
+      if (other.properties.some(p => p.id === property.pairedPropertyId)) continue;
+      const { pairedName } = input.find(p => p.id === property.id);
+      requireValue(pairedName === undefined || (isText(pairedName) && pairedName.trim()), 'Invalid paired relation name');
+      const base = pairedName?.trim() || page(id).title.trim() || 'Related';
+      let name = base;
+      for (let n = 2; other.properties.some(p => p.name === name); n++) name = base + ' ' + n;
+      other.properties.push({ id: property.pairedPropertyId, name, kind: 'relation', databaseId: id, multiple: true, pairedPropertyId: property.id });
+      pairing.added.push({ databaseId: id, propertyId: property.id, targetDatabaseId: property.databaseId, targetPropertyId: property.pairedPropertyId });
+    }
+    return { drafts, pairing };
+  }
+  function withoutColumn(view, propertyId) {
+    const { columns, columnWidths, filters = [], sorts = [], groupBy } = view.settings ?? {};
+    const settings = { ...view.settings, filters: filters.filter(f => f.propertyId !== propertyId), sorts: sorts.filter(s => s.propertyId !== propertyId) };
+    if (columns) settings.columns = columns.filter(c => c !== propertyId);
+    if (columnWidths) settings.columnWidths = Object.fromEntries(Object.entries(columnWidths).filter(([c]) => c !== propertyId));
+    if (groupBy === propertyId) delete settings.groupBy;
+    return { ...view, settings };
+  }
   function withDatabaseDraft(id, properties, views) {
     const current = needDatabase(id);
     requireValue(Array.isArray(properties) && Array.isArray(views), 'Invalid database definition');
     const raw = properties.map(normalizeProperty);
     requireValue(unique(raw.map(p => p.id)) && unique(raw.map(p => p.name)), 'Duplicate property ID or name');
-    const draft = { ...current, properties: raw };
-    const load = target => target === id ? draft : database(target);
+    const draft = { ...current, properties: raw, views };
+    const { drafts, pairing } = pairDrafts(id, properties, current, draft);
+    requireValue(unique(draft.properties.map(p => p.id)) && unique(draft.properties.map(p => p.name)), 'Duplicate property ID or name');
+    const load = target => drafts.get(target) ?? database(target);
     const describe = typeEnvironment(load, formulaLimits);
-    draft.properties = raw.map(property => {
+    draft.properties = draft.properties.map(property => {
       const result = describe(draft, property.id);
       return property.kind === 'formula' ? { ...property, resultType: result.type, dependencies: result.dependencies } : property;
     });
-    draft.views = views.map(view => normalizeView(draft, view, describe));
+    draft.views = draft.views.map(view => normalizeView(draft, view, describe));
     requireValue(unique(draft.views.map(view => view.id)), 'Duplicate view ID');
 
     // Other databases can calculate from this database, including via several relations.
     const dependents = [];
     for (const row of query('SELECT id FROM workspace_databases WHERE id <> ?').all(id)) {
-      const related = needDatabase(row.id);
+      const related = load(row.id);
+      const stored = needDatabase(row.id);
       const properties = related.properties.map(property => {
         const result = describe(related, property.id);
         return property.kind === 'formula' ? { ...property, resultType: result.type, dependencies: result.dependencies } : property;
       });
       const views = related.views.map(view => normalizeView(related, view, describe));
-      if (encode(properties) !== encode(related.properties) || encode(views) !== encode(related.views)) {
+      if (encode(properties) !== encode(stored.properties) || encode(views) !== encode(stored.views)) {
         dependents.push({ ...related, properties, views });
       }
     }
-    return { draft, dependents };
+    return { draft, dependents, pairing };
   }
   function saveDefinition(id, properties, views, ifRevision) {
     const current = needDatabase(id);
     conflict(current.revision === ifRevision, 'Database definition changed');
-    const { draft, dependents } = withDatabaseDraft(id, properties, views);
+    const { draft, dependents, pairing } = withDatabaseDraft(id, properties, views);
     const inputs = new Set(draft.properties.map(p => p.id));
     const changes = rows(id).map(row => {
       const cells = Object.fromEntries(Object.entries(row.cells).filter(([propertyId]) => inputs.has(propertyId)));
-      return [row, validateCells(draft, cells, getRow)];
+      return [row, checkCells(draft, cells, row.id)];
     });
     const save = query('UPDATE workspace_databases SET properties = ?, views = ?, revision = revision + 1 WHERE id = ?');
     for (const next of [draft, ...dependents]) save.run(encode(next.properties), encode(next.views), next.id);
     for (const [row, cells] of changes) writeRow(row, cells, { bump: encode(cells) !== encode(row.cells) });
+    // The other side of a removed pair loses its cells; a new pair's other side starts with the links already made here.
+    for (const { databaseId, propertyId } of pairing.removed) {
+      for (const row of rows(databaseId)) {
+        if (!(propertyId in row.cells)) continue;
+        const { [propertyId]: _dropped, ...cells } = row.cells;
+        writeRow(row, cells);
+      }
+    }
+    for (const { databaseId, propertyId, targetPropertyId } of pairing.added) {
+      const pending = new Map();
+      for (const source of rows(databaseId)) {
+        for (const targetId of source.cells[propertyId] ?? []) {
+          if (!pending.has(targetId)) pending.set(targetId, needRow(targetId));
+          const target = pending.get(targetId);
+          target.cells[targetPropertyId] = [...(target.cells[targetPropertyId] ?? []), source.id];
+        }
+      }
+      for (const target of pending.values()) writeRow(target, target.cells);
+    }
     return needDatabase(id);
+  }
+  /**
+   * Writes a row's cells and keeps the other side of each two-way relation in step: a link added here appears on the
+   * related row, a removed one disappears there, and a related row whose side holds one link moves it here (its
+   * previous row loses that link in turn).
+   */
+  function writeLinked(row, cells, options) {
+    const definition = needDatabase(row.databaseId);
+    const pending = new Map([[row.id, { row, cells: { ...cells } }]]);
+    const load = id => {
+      if (!pending.has(id)) { const other = needRow(id); pending.set(id, { row: other, cells: { ...other.cells } }); }
+      return pending.get(id);
+    };
+    const without = (entry, propertyId, id) => {
+      const rest = (entry.cells[propertyId] ?? []).filter(other => other !== id);
+      if (rest.length) entry.cells[propertyId] = rest; else delete entry.cells[propertyId];
+    };
+    for (const property of definition.properties) {
+      if (property.kind !== 'relation' || !property.pairedPropertyId || property.unavailable) continue;
+      const before = row.cells[property.id] ?? [];
+      const after = cells[property.id] ?? [];
+      const pair = field(needDatabase(property.databaseId), property.pairedPropertyId);
+      if (!pair) continue;
+      for (const targetId of before.filter(id => !after.includes(id))) without(load(targetId), pair.id, row.id);
+      for (const targetId of after.filter(id => !before.includes(id))) {
+        const target = load(targetId);
+        const current = target.cells[pair.id] ?? [];
+        if (current.includes(row.id)) continue;
+        if (!pair.multiple) for (const previous of current) if (previous !== row.id) without(load(previous), property.id, targetId);
+        target.cells[pair.id] = pair.multiple ? [...current, row.id] : [row.id];
+      }
+    }
+    for (const [id, entry] of pending) {
+      if (id === row.id) writeRow(entry.row, entry.cells, options);
+      else if (encode(entry.cells) !== encode(entry.row.cells)) writeRow(entry.row, entry.cells);
+    }
   }
   function viewData(id, viewId, { offset = 0, limit = Infinity, allRows = false } = {}, includedRows, includedDatabases) {
     requireValue(isIndex(offset) && (limit === Infinity || (isIndex(limit) && limit > 0)), 'Invalid view pagination');
@@ -391,7 +542,8 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const projection = allRows ? { ...view, settings: { ...view.settings, filters: [], sorts: [] } } : view;
     const projected = projectView(definition, candidates, projection, read, { offset, limit });
     return { database: definition, view, ...projected,
-      relatedTitles: relationTitles(definition, projected.rows, projected.groups, view.settings.groupBy) };
+      relatedTitles: relationTitles(definition, projected.rows, projected.groups, view.settings.groupBy),
+      files: fileDetails(definition, projected.rows) };
   }
   function createRow({ databaseId, id, title, beforeRowId, position, cells = {} }) {
     const definition = needDatabase(databaseId);
@@ -400,7 +552,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const entry = createPage({ id, title, position: at, parentId: databaseId }, 'row');
     query('INSERT INTO workspace_rows (id, database_id, cells) VALUES (?, ?, ?)').run(entry.id, databaseId, '{}');
     const row = needRow(entry.id);
-    writeRow(row, validateCells(definition, cells, getRow), { bump: false });
+    writeLinked(row, checkCells(definition, cells, row.id), { bump: false });
     return needRow(entry.id);
   }
   function readAttachment(id) {
@@ -589,7 +741,7 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
       const definition = needDatabase(row.databaseId);
       const read = rowCalculator({ getRow, getDatabase: database, now: timestamp(), limits: formulaLimits });
       const values = Object.fromEntries(definition.properties.map(property => [property.id, read(definition, row, property.id)]));
-      return { ...row, values, relatedTitles: relationTitles(definition, [{ values }]) };
+      return { ...row, values, relatedTitles: relationTitles(definition, [{ values }]), files: fileDetails(definition, [{ values }]) };
     },
     updateRow({ requestId, ...input }) {
       return once(requestId, 'updateRow', input, () => {
@@ -597,14 +749,14 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
         const row = needRow(id);
         conflict(row.version === ifVersion, 'Row changed');
         requireValue(isObject(cells), 'Invalid row patch');
-        const next = validateCells(needDatabase(row.databaseId), { ...row.cells, ...cells }, getRow);
+        const next = checkCells(needDatabase(row.databaseId), { ...row.cells, ...cells }, id);
         if (title !== undefined) {
           requireValue(isText(title), 'Invalid row title');
           query('UPDATE workspace_pages SET title = ?, revision = revision + 1 WHERE id = ?').run(title, id);
         }
         const at = beforeRowId === undefined ? position : rowPosition(row.databaseId, beforeRowId, id);
         if (at !== undefined) place(id, row.databaseId, at);
-        writeRow(row, next);
+        writeLinked(row, next);
         return needRow(id);
       });
     },
