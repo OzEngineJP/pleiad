@@ -35,6 +35,8 @@ files:
   - web/ui/side-tools/conversation-panels.mjs
   - web/ui/data/frame-presentation.mjs
   - web/ui/data/client-settings.mjs
+  # core/plus/workspace-pages.mjs が直接 import する（SERVED_UI_MODULES の最後の行と同じ）
+  - web/ui/data/plus-workspace.mjs
   - "!web/generated/.vite/**"
   - skills/visualize/**
   - package.json

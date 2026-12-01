@@ -10,6 +10,8 @@ export const SERVED_UI_MODULES = [
   'ui/side-tools/conversation-panels.mjs',
   'ui/data/frame-presentation.mjs',
   'ui/data/client-settings.mjs',
+  // core/plus/workspace-pages.mjs（デスクトップのページ）が、ブラウザー版と同じ読み手として直接 import する。配布物に無いとサーバーが起動前に落ちる
+  'ui/data/plus-workspace.mjs',
 ];
 
 const served = new Set(SERVED_UI_MODULES);

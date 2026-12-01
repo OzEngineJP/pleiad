@@ -65,6 +65,28 @@ export default async function (t) {
   }
   t.ok('web/ の生の .mjs が ui/ から読むものは、全部配る範囲の中', reads.length >= SERVED_UI_MODULES.length && unlisted.length === 0, unlisted.join('\n') || String(reads.length));
 
+  // サーバー側（core・desktop・bin）が web/ui/ の生のファイルを直接 import するなら、それも例外の中（無ければ、配布物でサーバーが起動前に落ちる）
+  const serverReads = [];
+  const serverUnlisted = [];
+  const walkServer = dir => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) { if (entry.name !== 'node_modules') walkServer(file); continue; }
+      if (!/\.(mjs|cjs|js)$/.test(entry.name)) continue;
+      const fromRoot = path.relative(ROOT, file).split(path.sep).join('/');
+      // 行頭のコメントだけを外す（文字列の中の /* で、後ろのコードまで消さない）
+      const source = fs.readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/^\s*\/\*[\s\S]*?\*\//gm, '');
+      for (const m of source.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]*)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)|\brequire\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*\)/g)) {
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(fromRoot), m[1] ?? m[2] ?? m[3]));
+        if (!target.startsWith('web/ui/')) continue;
+        serverReads.push(`${fromRoot} → ${target}`);
+        if (!publishedWebFile(target.slice('web/'.length))) serverUnlisted.push(`${fromRoot} → ${target}`);
+      }
+    }
+  };
+  for (const top of ['core', 'desktop', 'bin']) walkServer(path.join(ROOT, top));
+  t.ok('サーバー側（core・desktop・bin）が直接 import する web/ui のファイルは、全部配る範囲の中', serverReads.length >= 1 && serverUnlisted.length === 0, serverUnlisted.join('\n') || String(serverReads.length));
+
   // 例外のファイル自身が読むものも、配る範囲の中（../../generated/react.mjs や web/ の兄弟のモジュール。ui/ の中の別ファイルは読まない）
   const bad = [];
   for (const rel of SERVED_UI_MODULES) {
