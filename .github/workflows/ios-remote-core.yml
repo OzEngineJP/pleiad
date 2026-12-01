@@ -53,6 +53,9 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         run: npm ci
+      # core のサーバーは index.html を Vite のビルド（web/generated/）から組むので、無いと InteropTests の / が 404 になる
+      - name: Build web
+        run: npm run build:web
       - name: swift test (macOS, CryptoKit)
         working-directory: mobile/ios/remote-core
         # PLEIAD_INTEROP=on: node は入れてあるので、往復の試験を飛ばさせない（見つからなければ落とす）
