@@ -35,11 +35,12 @@ const unregister = registerAppArea({
 export function settingsEntries({ session, tenant, locale }) // -> [{ id, group: 'plus' | 'operator', label, sub?, tenantId? }]
 // 1 項目の本文を root に描く。戻り値は後始末の関数（任意）。
 export function mountSettingsEntry(id, root, ctx)
-// ctx = { session, tenantId, signal, theme, close(), openExternal(url), signOut(), changed() }
+// ctx = { session, tenantId, signal, theme, close(), openExternal(url), signOut(), changed(), profileChanged({ displayName }) }
 ```
 
 - `id` は `^(plus|operator)-[a-z0-9-]+$`。`group` と頭が合うこと。左の列は「Pleiad Plus」「運営者」「アプリ」の 3 つのまとまりで、運営者のまとまりは項目が無ければ見出しごと出さない。運営者の画面の中身は Pleiad のリポジトリに置かず、Plus の `body` が描く。
 - `signal` は項目を離れるとき abort される。`close` は「会話に戻る」。`openExternal` は本当に外へ出る行（Google アカウント管理・退会・請求の戻り先など）に使い、http(s) だけを開く。`signOut` は `POST /session/logout` から戻り先へ移る。`changed` は今は何もしない。
+- `profileChanged({ displayName })` は、利用者が自分の表示名を変えて保存できた（`PATCH /session/profile` が成功した）あとに本文が呼ぶ。古い Pleiad には無いので、本文は `ctx.profileChanged?.(…)` で呼ぶ。`displayName` は文字列を trim して 1〜40 文字（サロゲートペアは 1 文字）のものだけ受け取り、それ以外は捨てる（`web/plus-profile.mjs`）。受け取ると `GET /session` を読み直さずに、枠の `plus.displayName` を変え、アイコン列のアカウントの丸（頭文字）と名前（`aria-label`・`title`）がすぐ新しい名前になる。名前が無い（古い Plus の応答に `displayName` が無い・捨てた）ときは今までどおりメール。メニューの見出しはメールのまま。`ctx.session`（`session.account`）の `displayName` も書き換えるので、ページのコメントの自分の作者名（`web/ui/data/plus-workspace.mjs` の `identity`）とワークスペース切り替えの個人の頭文字は、次に読むときから新しい名前になる。ほかの人の行（Plus の `authorName`）と保存済みの行は書き換えない。
 - 契約が無い・合わない（`api.settings` / `appApi.settings` が 1 でない、上の 2 つが無い古い固定版、読み込みの失敗）ときは、今までどおり固定の「Pleiad Plus」のページを出し、組織・請求は別の画面へ移る。
 - 契約があるとき、`/settings/organization|billing`（`?tenant=<id>`）で起動すると、対応する項目を枠の中で開いて URL を `/` に置き換える。請求は ID（個人は `plus-billing`、組織は `plus-organization-billing`）をワークスペースの種類で選ぶ。
 

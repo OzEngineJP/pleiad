@@ -80,7 +80,7 @@ if (app.plusBrowser) {
   // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
   const nativeStart = app.initialNativeRoute?.area === 'chats' || app.initialNativeRoute?.area === 'channels';
   void enterPlus().then(session => { // ログインしていなければ入口の画面で止まる（終わらない）。web/plus-entrance.mjs
-    app.frame.plus({ signedIn: true, account: { email: session.account.email, operator: Boolean(session.account.billingAdminUrl) } },
+    app.frame.plus({ signedIn: true, account: { email: session.account.email, displayName: session.account.displayName, operator: Boolean(session.account.billingAdminUrl) } },
       plusSettingsNavigation(session));
     return wirePlusSettingsContract(session); // 設定の契約。枠の開始の前に読む（起動の URL が設定を指すとき最初の画面にするため）
   }).catch(console.error).finally(() => (nativeStart ? connect() : app.frame.start()));

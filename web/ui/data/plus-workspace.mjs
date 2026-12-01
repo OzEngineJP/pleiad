@@ -1,4 +1,5 @@
 import { collabSubscriber, createLivePages } from '../../../core/plus/live-page.mjs';
+import { validDisplayName } from '../../plus-profile.mjs';
 import { WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
   scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
 
@@ -88,10 +89,17 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     return json;
   }
 
-  /** The account whose comments the screen calls "me": the comment rows carry the uid, and an older Plus without `authorName` falls back to the email address. */
+  /**
+   * The comment author the screen shows as "me": the name the person chose (account.displayName), else Plus's own `authorName` on the row,
+   * else (an older Plus sends neither; the comment rows carry the uid) the account's email address. loadAccount() hands back the session
+   * object each time, so a name saved in the settings (ctx.profileChanged writes it there) is picked up by the next read without asking
+   * /session again.
+   */
   async function identity() {
     const { account, uid } = await loadAccount();
-    return uid && account.email ? { uid, email: account.email } : undefined;
+    if (!uid || !account.email) return undefined;
+    const displayName = validDisplayName(account.displayName);
+    return { uid, email: account.email, ...(displayName && { displayName }) };
   }
 
   const writes = writable ? createPlusWorkspaceOperations({
@@ -116,7 +124,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     const send = (name, data) => app.workspaceRequest(name, data, options);
     if (operation === 'workspaces') {
       const { account, tenant, uid } = await loadAccount();
-      return workspaceList({ uid, email: account.email, tenants: account.tenants, current: tenant.id });
+      return workspaceList({ uid, email: account.email, displayName: validDisplayName(account.displayName), tenants: account.tenants, current: tenant.id });
     }
     if (operation === 'selectWorkspace') {
       // The scope of this page is fixed when it loads (transport.mjs), so another workspace means loading the page again

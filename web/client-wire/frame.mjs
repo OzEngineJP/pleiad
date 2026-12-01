@@ -102,8 +102,14 @@ export async function wirePlusSettingsContract(session) {
       session: session.account, tenantId: session.tenant?.id,
       theme: () => document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
       close: frame.close, openExternal: frame.openExternal, signOut: frame.signOut,
-      // ワークスペースや名前が変わった通知。Pleiad は今は何もしない（次に開いたときに session を読み直す）
+      // ワークスペースが変わった通知。Pleiad は今は何もしない（次に開いたときに session を読み直す）
       changed: () => {},
+      // 表示名を保存できた通知（検査済みの値）。枠の表示を GET /session の読み直しなしで変える。session.account は loadSession() の
+      // 結果と同じ物なので、ここを書き換えるとコメントの作者名（web/ui/data/plus-workspace.mjs の identity）も次から新しい名前になる
+      profileChanged: displayName => {
+        session.account.displayName = displayName;
+        frame.profileChanged(displayName);
+      },
     });
     // bfcache に入るだけのとき（persisted）は残す。web/client.mjs の pagehide が、ほかの登録を外すのと同じ
     addEventListener('pagehide', event => { if (!event.persisted) unregister(); });

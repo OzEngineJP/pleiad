@@ -37,6 +37,8 @@ const SUITES = [
   './unit/plus-settings-contract.mjs',
   // Plus が配る画面のログインの入口（web/plus-entrance.mjs）: code の引き換え・黙ってのログイン・ログインの画面・失敗ごとの表示・returnTo
   './unit/plus-entrance.mjs',
+  // 表示名（ctx.profileChanged）: 値の検査・ワークスペースの一覧・コメントの自分の作者名（名前が無い古い Plus ではメール）
+  './unit/plus-profile.mjs',
   './unit/plus-verify.mjs',
   './unit/review-plus-login.mjs',
   // 券（core/plus/tickets.mjs）: 取り方・確かめ方・公開鍵の覚え・jti の一度きり

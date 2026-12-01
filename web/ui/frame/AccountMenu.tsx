@@ -37,12 +37,14 @@ export function AccountMenu({ plus, translate: t, onNavigate, onExternal, operat
   }
   // Plus が使えない・メニューに入れるものが無いときは、入口ごと出さない（脇の下の行を出さなかったときと同じ）
   if (!plus.available || items.length === 0) return null;
-  const name = plus.connected ? plus.email : t('app.frame.account');
+  // 名前を出す所（丸の頭文字と名前）は、本人が決めた表示名があればそれ、無ければ（古い Plus）メール。メールそのものを見せるメニューの見出しは、そのまま
+  const shown = plus.connected ? (plus.displayName || plus.email) : '';
+  const name = plus.connected ? shown : t('app.frame.account');
   return <>
     <Button className="side-account" id="sideAvatar" aria-haspopup="menu" aria-expanded={trigger !== null}
       aria-label={name} title={name} onClick={event => setTrigger(event.currentTarget)}>
       {plus.connected
-        ? <span className="side-av" aria-hidden="true">{plus.email.trim().charAt(0).toUpperCase() || '?'}</span>
+        ? <span className="side-av" aria-hidden="true">{Array.from(shown.trim())[0]?.toUpperCase() || '?'}</span>
         : <SolidRailIcon name="account" />}
     </Button>
     {trigger && <Menu label={t('app.frame.account')} title={plus.connected ? { text: plus.email, wrap: true } : undefined}

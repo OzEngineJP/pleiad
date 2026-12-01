@@ -9,6 +9,7 @@ import { readLegacyFrameRoute } from './view-address.mjs';
 import { plusSettingsDestination } from './plus-settings-destination.mjs';
 import { externalUrl, plusSectionEntryId } from './plus-settings-contract.mjs';
 import { signOutPlus } from './plus-account.mjs';
+import { validDisplayName } from './plus-profile.mjs';
 import { settingsPages } from './frame-settings.mjs';
 
 const byId = id => document.getElementById(id);
@@ -128,7 +129,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
   function syncPlus(plus, learned = false) {
     const before = frame().plus;
     const same = plus.available === before.available && plus.connected === before.connected && plus.email === before.email &&
-      plus.operator === before.operator && plus.settings === before.settings;
+      plus.displayName === before.displayName && plus.operator === before.operator && plus.settings === before.settings;
     if (same && !learned) return;
     if (!same) update({ plus });
     const route = frame().route;
@@ -340,6 +341,11 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       else console.error('Refused to open a non-http(s) link from Plus settings');
     },
     signOut,
+    /** 表示名を保存できた通知（ctx.profileChanged）。GET /session は読み直さず、アカウントの表示をすぐ変える。ログインしていなければ何もしない */
+    profileChanged(displayName) {
+      const name = validDisplayName(displayName);
+      if (name && frame().plus.connected) syncPlus({ ...frame().plus, displayName: name });
+    },
     /** 契約の項目のうち、枠に登録されているもの（読み込みのあと・開始の前に、起動の URL の解釈へ渡す） */
     settingsEntryIds: contractIds,
     /** 起動の URL が指す契約の項目を、最初の画面として開く（start の前だけ）。開けなければ false で、今までどおりの最初の画面 */
@@ -366,6 +372,8 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       const available = Boolean(status && status.available !== false);
       const connected = available && Boolean(status.signedIn);
       const email = connected ? status.account?.email ?? status.email ?? '' : '';
+      // 表示名（GET /session の displayName）。無い・不正な値（古い Plus の応答）は持たず、表示はメールのまま
+      const displayName = connected ? validDisplayName(status.account?.displayName) : undefined;
       const operator = connected && (status.account?.operator === true || status.operator === true);
       const account = connected ? status.uid ?? email : null;
       if (account !== plusAccount) pendingPlusNavigation = null;
@@ -374,7 +382,7 @@ export function setupFrame(store, { setSidebar, getSettings, getNativeView, getN
       // 状態が最初に届いたときだけ、同じ値でも「ページを閉じるか」を見直す
       const learned = status != null && !plusKnown;
       if (status != null) plusKnown = true;
-      syncPlus({ available, connected, email, operator, settings }, learned);
+      syncPlus({ available, connected, email, ...(displayName && { displayName }), operator, settings }, learned);
       if (connected && loadPlusNavigation && !settings && !pendingPlusNavigation) {
         const pending = pendingPlusNavigation = loadPlusNavigation();
         void pending.then(settings => {

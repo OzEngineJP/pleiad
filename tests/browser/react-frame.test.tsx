@@ -573,6 +573,57 @@ test('the account menu operator row opens the first operator entry in the frame 
   expect(props.onExternal).not.toHaveBeenCalled();
 });
 
+test('the context\'s profileChanged hands a valid display name on trimmed, and drops everything else', async () => {
+  const profileChanged = vi.fn();
+  const { mount, settings } = contractSettings({ profileChanged });
+  renderFrame({ route: { area: 'settings', path: ['plus-account'] }, settings, plus: signedIn });
+  await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+  const { profileChanged: report } = mount.mock.calls[0][2];
+  report({ displayName: '  花子  ' });
+  expect(profileChanged).toHaveBeenLastCalledWith('花子');
+  report({ displayName: 'a'.repeat(40) });
+  expect(profileChanged).toHaveBeenLastCalledWith('a'.repeat(40));
+  report({ displayName: '😀'.repeat(40) });
+  expect(profileChanged).toHaveBeenLastCalledWith('😀'.repeat(40));
+  expect(profileChanged).toHaveBeenCalledTimes(3);
+  // 空・空白だけ・41 文字（絵文字も 1 文字）・文字列でない値・形の違う引数は、ハンドラーへ届かない
+  const bad: unknown[] = [{ displayName: '' }, { displayName: '   ' }, { displayName: 'a'.repeat(41) }, { displayName: '😀'.repeat(41) },
+    { displayName: 42 }, { displayName: null }, { displayName: ['a'] }, {}, null, undefined, 'hanako'];
+  for (const value of bad) report(value as { displayName: string });
+  expect(profileChanged).toHaveBeenCalledTimes(3);
+});
+
+test('a host that does not take profileChanged ignores the call instead of failing', async () => {
+  const { mount, settings } = contractSettings();
+  renderFrame({ route: { area: 'settings', path: ['plus-account'] }, settings, plus: signedIn });
+  await waitFor(() => expect(mount).toHaveBeenCalledTimes(1));
+  expect(() => mount.mock.calls[0][2].profileChanged({ displayName: '花子' })).not.toThrow();
+  // 表示名が変わっても本文は作り直さない（保存した直後に入力が消えない）
+  expect(mount).toHaveBeenCalledTimes(1);
+});
+
+test('the account circle and its name use the chosen display name, and the email when there is none', async () => {
+  // ログインの操作があるとき、ログアウト後も丸（人のアイコン）は残る
+  const { props, update } = renderFrame({ plus: signedIn, accountActions: { signIn: vi.fn(), signOut: vi.fn() } });
+  const avatar = () => props.outlets.rail.querySelector('#sideAvatar') as HTMLElement;
+  // 名前の無い（古い Plus の）応答: 今までどおりメール
+  expect(avatar().getAttribute('aria-label')).toBe('test@example.invalid');
+  expect(avatar().getAttribute('title')).toBe('test@example.invalid');
+  expect(avatar().textContent).toBe('T');
+  update({ plus: { ...signedIn, displayName: 'hanako' } });
+  expect(avatar().getAttribute('aria-label')).toBe('hanako');
+  expect(avatar().getAttribute('title')).toBe('hanako');
+  expect(avatar().textContent).toBe('H');
+  update({ plus: { ...signedIn, displayName: '花子' } });
+  expect(avatar().textContent).toBe('花');
+  // メニューの見出しは、名前を持っていてもメールのまま
+  fireEvent.click(avatar());
+  expect(within(await screen.findByRole('menu')).getByText('test@example.invalid').className).toContain('head');
+  // ログアウトしたら名前は出さない
+  update({ plus: { available: true, connected: false, email: '', operator: false, displayName: '花子' } });
+  expect(avatar().getAttribute('aria-label')).toBe('app.frame.account');
+});
+
 test('the account menu operator row still leaves for the operator page without an operator entry', async () => {
   const { settings } = contractSettings({}, false);
   const { props } = renderFrame({ settings, plus: { ...signedIn, operator: true } });

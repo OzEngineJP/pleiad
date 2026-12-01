@@ -123,6 +123,20 @@ test('one workspace to choose from is a plain name with nothing to press; the pe
   expect(document.querySelector('.wp-ws-mark')?.textContent).toBe('U'); // the account's first letter
 });
 
+test('the personal mark uses the chosen display name, and the email\'s letter when the host sends none or an invalid one', async () => {
+  const markFor = async (displayName?: unknown) => {
+    cleanup();
+    const store = createWorkspaceSwitcher({ requestWorkspace: async () => ({ key: 'user-1:me', current: 'me', email: 'user@example.com',
+      ...(displayName !== undefined && { displayName }), items: [personal] }) });
+    render(<WorkspaceSwitcher switcher={store} />);
+    await screen.findByText(t('workspacePages.pages.personalWorkspace'));
+    return { mark: document.querySelector('.wp-ws-mark')?.textContent, name: store.getState().displayName };
+  };
+  expect(await markFor('hanako')).toEqual({ mark: 'H', name: 'hanako' });
+  expect(await markFor('  花子 ')).toEqual({ mark: '花', name: '花子' });
+  for (const bad of [undefined, '   ', 'a'.repeat(41), 42, null]) expect(await markFor(bad)).toEqual({ mark: 'U', name: undefined });
+});
+
 test('nothing is shown when the host has no workspaces to offer', async () => {
   const store = createWorkspaceSwitcher({ requestWorkspace: async () => ({ key: 'local', current: '', items: [] }) });
   const { container } = render(<WorkspaceSwitcher switcher={store} />);

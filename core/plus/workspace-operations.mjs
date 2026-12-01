@@ -139,8 +139,8 @@ export const workspaceItem = tenant => ({ id: tenant.id, name: String(tenant.nam
   // 削除予定の組織だけ、その日時（ISO 8601）を付ける。切り替えの一覧が「削除予定」と出す
   ...(scheduledForDeletion(tenant) && { deleteAt: tenant.deleteAt }) });
 /** 切り替えの一覧（POST /workspace-data/workspaces の答え） */
-export const workspaceList = ({ uid, email, tenants, current }) => ({
-  key: workspaceKey(uid, current), current, ...(email && { email }), items: tenants.map(workspaceItem),
+export const workspaceList = ({ uid, email, displayName, tenants, current }) => ({
+  key: workspaceKey(uid, current), current, ...(email && { email }), ...(displayName && { displayName }), items: tenants.map(workspaceItem),
 });
 
 /**
@@ -225,7 +225,8 @@ export function applyPageEdits(doc, edits, { skipMissing = false, origin } = {})
  * @param {object} o
  * @param {object} o.app 口（上を参照）
  * @param {(operation: string, input: object, options?: object) => Promise<any>} o.read 画面が読む形で返す読み手（getRow に使う）
- * @param {() => Promise<{ uid: string, email: string } | undefined>} [o.identity] 自分の uid とメールアドレス（コメントの投稿者名に使う）
+ * @param {() => Promise<{ uid: string, email: string, displayName?: string } | undefined>} [o.identity]
+ *   自分の uid とメールアドレス、あれば本人が決めた表示名（コメントの投稿者名に使う。表示名が無ければメールアドレス）
  */
 export function createPlusWorkspaceOperations({ app, read, identity = async () => undefined }) {
   // 同じ requestId の作り直し（つながらなかったときの再送）は、同じ入力でないと Plus が「別の入力」と断る。
@@ -341,9 +342,11 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
 
   // Plus のコメントの行は、投稿者が uid・範囲が文書の相対位置。画面が読む形（ローカルのストアと同じ）にそろえる:
   // - selection: 範囲を今の本文の {blockId, leaf, offset} に直したもの（消えた文字は null）
-  // - author: Plus が読むときに付ける authorName（その人の今の表示名。無ければメールの @ より前、退会した人は「退会したユーザー」。
-  //   自分のコメントも他の人と同じ名前で出る。メールアドレスそのものは出ない）。authorName の無い（前の版の）Plus の行は、
-  //   自分の uid ならメールアドレス、ほかの人は uid のまま
+  // - author: 自分の uid は、画面が自分の名前に使う表示名（本人が決めた名前。ctx.profileChanged が session に書くので、名前を変えた直後の
+  //   読み出しから新しい名前）。決めていなければ Plus が読むときに付ける authorName（その人の今の表示名。無ければメールの @ より前）。
+  //   authorName の無い（前の版の）Plus の行は、自分のものだけメールアドレス。ほかの人は authorName（退会した人は「退会したユーザー」）、
+  //   無ければ uid のまま。メールアドレスそのものは、前の版の Plus の自分の行のほか出さない。自分の行は読むたびに今の名前で出すだけで、
+  //   保存された行（Plus 側の authorName）は書き換えない
   async function listComments(input, { options, send }) {
     const [comments, mine] = await Promise.all([send('listComments', input), identity()]);
     let doc;
@@ -354,7 +357,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
         ({ doc, close } = opened);
       }
       return comments.map(comment => ({ ...comment,
-        author: comment.authorName || (mine && comment.author === mine.uid ? mine.email : comment.author),
+        author: mine && comment.author === mine.uid ? mine.displayName || comment.authorName || mine.email : comment.authorName || comment.author,
         selection: doc && comment.range ? resolveRange(doc, comment.range) : null }));
     } finally { close(); }
   }

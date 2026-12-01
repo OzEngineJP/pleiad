@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { validDisplayName } from '../../plus-profile.mjs';
 import type { FrameSectionProps, SettingsEntry, Translate } from './types';
 
 /**
@@ -26,12 +27,16 @@ export interface PlusSettingsContext {
   signOut: () => void;
   /** ワークスペースや名前が変わった通知（今は何もしない） */
   changed: () => void;
+  /** 表示名を保存できたあとの通知。枠のアカウントの表示・コメントの作者名がすぐ変わる（GET /session は読み直さない）。1〜40 文字の文字列以外は捨てる */
+  profileChanged: (profile: { displayName: string }) => void;
 }
 
 export interface PlusSettingsHandlers extends Pick<PlusSettingsContext, 'session' | 'close' | 'openExternal' | 'signOut' | 'changed'> {
   /** 今開いているワークスペース（無ければ未指定）。項目が tenantId を持たないときの既定 */
   tenantId?: string;
   theme: () => 'light' | 'dark';
+  /** 検査を通った表示名（trim 済み）だけが届く。省くと profileChanged は何もしない */
+  profileChanged?: (displayName: string) => void;
 }
 
 function PlusSettingsEntryBody({ contract, handlers, id, tenantId, translate: t }: {
@@ -54,6 +59,10 @@ function PlusSettingsEntryBody({ contract, handlers, id, tenantId, translate: t 
       const result = contract.mount(id, element, {
         session: handlers.session, tenantId, signal: controller.signal, theme: handlers.theme(),
         close: handlers.close, openExternal: handlers.openExternal, signOut: handlers.signOut, changed: handlers.changed,
+        profileChanged: profile => {
+          const displayName = validDisplayName((profile as { displayName?: unknown } | null | undefined)?.displayName);
+          if (displayName !== undefined) handlers.profileChanged?.(displayName);
+        },
       });
       if (typeof result === 'function') dispose = result as () => void;
       else if (typeof (result as PromiseLike<unknown> | undefined)?.then === 'function') {

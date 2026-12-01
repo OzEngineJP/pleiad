@@ -69,7 +69,8 @@ export interface FrameState {
   route: AppRoute;
   areas: readonly FrameArea[];
   settings: readonly SettingsEntry[];
-  plus: { available: boolean; connected: boolean; email: string; operator: boolean; settings?: PlusSettingsNavigation };
+  /** displayName: the name the person chose (or Plus's default). Absent for an older Plus; then the email is what the frame shows. */
+  plus: { available: boolean; connected: boolean; email: string; displayName?: string; operator: boolean; settings?: PlusSettingsNavigation };
   /** True once this screen has a way to reach the Plus pages. Until then Pages stay out of the rail, even when signed in. */
   pagesReady: boolean;
   /** 登録されていれば、Pleiad Plus のページの「使用状況と請求」「組織」がこれで開く。無ければ既定の外部リンクを開く。 */

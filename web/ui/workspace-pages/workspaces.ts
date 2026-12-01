@@ -1,3 +1,4 @@
+import { validDisplayName } from '../../plus-profile.mjs';
 import type { WorkspaceTransport } from '../data/workspace-http';
 
 export type WorkspaceGroup = 'personal' | 'organization' | 'shared';
@@ -18,6 +19,8 @@ export type WorkspaceSwitcherState = {
   status: 'loading' | 'ready' | 'unavailable';
   current?: string;
   email?: string;
+  /** The name the person chose for the account, when the host knows it. The mark of the personal workspace uses it before the email. */
+  displayName?: string;
   items: WorkspaceItem[];
   /** The last switch did not go through. */
   failed: boolean;
@@ -37,16 +40,17 @@ export interface WorkspaceSwitcher {
   select(id: string): Promise<void>;
 }
 
-type Answer = { key: string; current: string; email?: string; items: WorkspaceItem[] };
+type Answer = { key: string; current: string; email?: string; displayName?: string; items: WorkspaceItem[] };
 const groups = new Set<unknown>(['personal', 'organization', 'shared']);
 
 function parse(value: unknown): Answer | undefined {
-  const answer = value as { key?: unknown; current?: unknown; email?: unknown; items?: unknown } | null;
+  const answer = value as { key?: unknown; current?: unknown; email?: unknown; displayName?: unknown; items?: unknown } | null;
   if (!answer || typeof answer.key !== 'string' || !Array.isArray(answer.items)) return undefined;
   const items = answer.items.filter((item): item is WorkspaceItem =>
     typeof item?.id === 'string' && item.id !== '' && groups.has(item.group));
   if (typeof answer.current !== 'string' || !items.some(item => item.id === answer.current)) return undefined;
-  return { key: answer.key, current: answer.current, email: typeof answer.email === 'string' ? answer.email : undefined, items };
+  return { key: answer.key, current: answer.current, email: typeof answer.email === 'string' ? answer.email : undefined,
+    displayName: validDisplayName(answer.displayName), items };
 }
 
 /**
@@ -80,7 +84,7 @@ export function createWorkspaceSwitcher(transport: Pick<WorkspaceTransport, 'req
         if (!answer) { set({ status: 'unavailable', items: [], current: undefined }); return; }
         const changed = key !== undefined && key !== answer.key;
         key = answer.key;
-        set({ status: 'ready', current: answer.current, email: answer.email, items: answer.items });
+        set({ status: 'ready', current: answer.current, email: answer.email, displayName: answer.displayName, items: answer.items });
         if (changed) advance();
       } catch {
         if (before === chosen && state.status !== 'ready') set({ status: 'unavailable', items: [], current: undefined });
