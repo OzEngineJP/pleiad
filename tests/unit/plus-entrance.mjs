@@ -210,13 +210,19 @@ export default async function (t) {
   assert.equal(entryContext(place('/settings/operator/audit')).entryRoute, true);
   assert.equal(entryContext(place(`/settings/account?tenant=${tenant}`)).returnTo, '/');
   assert.equal(entryContext(place(`/settings/account?tenant=${tenant}`)).joinTenant, null);
-  assert.equal(entryContext(place('/settings/operator/secrets')).returnTo, '/');
+  // 節の名前は Pleiad に持たない: 形（[a-z0-9-]+）が合えば通す。開くかどうかは契約に登録された項目で決まる（plus-settings-contract の試験）
+  assert.equal(entryContext(place('/settings/operator/some-future-section')).returnTo, '/settings/operator/some-future-section');
+  assert.equal(entryContext(place('/settings/operator/some-future-section')).entryRoute, true);
+  for (const shape of ['/settings/operator/Audit', '/settings/operator/a_b', '/settings/operator/audit/x', '/settings/operator/', '/settings/operator/%61udit']) {
+    assert.equal(entryContext(place(shape)).returnTo, '/', shape);
+    assert.equal(entryContext(place(shape)).entryRoute, false, shape);
+  }
   assert.equal(entryContext(place('/settings/operator')).entryRoute, false);
   assert.equal(entryContext(place('/')).entryRoute, false);
   assert.equal(appReturn('/settings/account?theme=dark&x=1'), null);
   assert.equal(appReturn('/settings/operator/audit', { settings: false }), null);
   assert.equal(appReturn('/settings/account/'), '/settings/account/');
-  t.ok('/settings/account・/settings/operator/<節> は returnTo にできる（theme だけ。組織の招待のリンクには使わない）。知らない節・別の問い合わせは / に落とす', true);
+  t.ok('/settings/account・/settings/operator/<節> は returnTo にできる（theme だけ。組織の招待のリンクには使わない）。節は形だけ見て名前は持たない。形が合わない節・別の問い合わせは / に落とす', true);
   const entryUrl = '/settings/account?theme=dark';
   const entered = await run({ url: entryUrl });
   assert.equal(entered.result.session, signedIn);

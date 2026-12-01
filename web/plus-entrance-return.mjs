@@ -6,9 +6,10 @@ export const settingsPath = /^\/settings\/(organization|billing)\/?$/;
 /**
  * Plus の固定版だけが返す、設定の中の入口（アカウントと運営者の画面。account.pleiad.dev/account・/admin の転送先）。
  * 組織・請求と違って組織の指定が要らず、問い合わせは theme だけ。Plus の app-navigation.mjs の entryPath と同じ形。
- * 運営者の節の名前は、契約の項目の ID（operator-<節>）の後ろと同じ。
+ * 運営者の節の名前はここに持たない。Plus の契約（settingsEntries）が返す項目の ID（operator-<節>）の後ろが節で、ここは形（[a-z0-9-]+）だけを見る。
+ * どの節が実在するかは、契約に登録された項目で決まる（startupSettingsEntry）。登録が無い節は、URL が通っても何も開かず、いつもの最初の画面になる。
  */
-export const entryRoutePath = /^\/settings\/(?:account|operator\/(accounts|invites|usage|tenant-billing|deletions|audit|admins))\/?$/;
+export const entryRoutePath = /^\/settings\/(?:account|operator\/([a-z0-9-]+))\/?$/;
 const navigationId = /^[A-Za-z0-9_-]{43}$/;
 const locator = /^[\w./:-]{1,256}$/;
 
