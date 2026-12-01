@@ -50,7 +50,7 @@ export default async function (t) {
     const ok = harness({ today: 30 });
     await ok.hello({ kind: 'thread', channelId: 'c_1', threadId: 'p_1' });
     const ready = ok.sent[0];
-    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'microsoft/mai-transcribe-2' && ready.ttsModel === 'x-ai/grok-voice-tts-1.0'
+    t.ok('hello: 準備ができたら ready（モデル・再生のレート 24000・上限・今日の使用）を返す。見る先を覚える', ready?.t === 'ready' && ready.rate === 24000 && ready.sttModel === 'microsoft/mai-transcribe-2' && ready.ttsModel === 'google/gemini-3.8-flash-tts'
       && ready.limits.callMinutes === 30 && ready.limits.dailyMinutes === 120 && ready.limits.usedTodaySeconds === 30 && ok.session.target?.kind === 'thread' && ok.session.active);
     const before = ok.sent.length;
     ok.frames(true, 3);

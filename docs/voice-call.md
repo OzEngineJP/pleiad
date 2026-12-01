@@ -125,6 +125,7 @@ OpenRouter の `POST /audio/transcriptions` は**同期のみ**（ストリー�
 ## 読み上げ
 
 - **逐次の PCM。** `POST /audio/speech` に `response_format: "pcm"`（24kHz mono s16le）。応答が PCM でない・レートが違うなら 1 バイトも流さずに失敗させる。奇数バイトは持ち越し、先頭の無音（0〜320ms）は声の 80ms 前まで詰める。
+- **既定のモデルは `google/gemini-3.8-flash-tts`・声 `Kore`（2026-12-02）。** 前の既定 `x-ai/grok-voice-tts-1.0` は ZDR（保存しない提供元だけ）の提供元が無く、ZDR を強制した OpenRouter（Plus を含む）で 404 になったので替えた。選んだ順は ZDR で使える → 日本語の声 → 値段 → 速さ（Microsoft の MAI は日本語の声が無い・Mistral の Voxtral も無い）。Gemini は PCM 24kHz を返すが逐次ではなく、最初の音まで約 2.6 秒（Grok は 0.35 秒）。値段は 1,000 字で約 $0.034（Grok の約 2 倍）。保存された設定に grok が残っていれば、読むときも書くときも Gemini・Kore へ移す（`RETIRED_TTS_MODELS`）。声の名前が決まったモデル（`TTS_VOICES`）は、合わない声（grok の `eve` など）を既定の声にする。読み上げに失敗した文は、返事の下に「読み上げられませんでした。画面の文字で見てください」と出す（文字はそのまま読める）。
 - **1 文目が閉じた時点で出す。** エージェントの `text.delta` を `reply-reader.mjs` が文に割る（。！？・ASCII の `.!?` のあと空白・改行）。各ブロックの 1 文目だけは、読点が 8 字を超えていればそこで切る。2 文目以降も閉じたらすぐ合成を始め（同時に 3 本まで）、音は文の番号つきで流す。並べるのはクライアントの再生キュー（前の文が終わるまで後の文の音は持つ。文の間に 120ms）。
 - **読むのは返事の本文だけ。** コードのブロック・表・長い作業ログは読まず、ブロックの終わりに「コードは画面に出しました」（表・ログも同じ形）と短く言う。種類ごとに 1 ターンに 1 回。1 ターンに読む量には上限（1500 字）。記法（`**`・`` ` ``・リンク・URL・絵文字）は外して読む。
 - **止める。** スピーカーのミュート（読み上げを止め、ミュート中の文は合成を頼まない。解除すると次の文から）と、返事の下の［止める］（止めた場所から「続きを読む」まで、このターンの残りは読まない）。どちらも進行中の合成を `AbortController` で中断し、鳴っている音は 25ms で絞って止める。話して止める（割り込み）は「話して止める」の節。
@@ -147,7 +148,7 @@ OpenRouter の `POST /audio/transcriptions` は**同期のみ**（ストリー�
 - **ホストのログ**（標準出力）。`voice.final`（`speechEndToFinalMs` = 最後の声のフレームを受けてから確定を出すまで・STT の往復・モデル・route・投機か）、`voice.latency`（確定ごとに 1 行。`speechEndToFinalMs`・`finalToFirstTextMs`・`firstTextToSentenceMs`・`sentenceToFirstAudioMs`・`finalToFirstAudioMs`）、`voice.latency_client`（クライアントが測った確定 → 最初の音が鳴るまで）、`voice.stt.request`・`voice.tts.request`（`firstChunkMs`・`tookMs`・`audioMs`・費用）。本文とキーは出さない。
 - **画面の開発用の表示。** `localStorage.setItem('ply-voice-debug', '1')` のあと通話すると、画面の左下に直近の「声の終わり→確定 / 確定→最初の文 / 文→音（ホスト）/ 確定→音」が出る。
 - **声の終わり → 最初の音** = `speechEndToFinalMs` + `finalToSoundMs`（クライアント）。偽の OpenRouter では 651ms + 238ms ほど（STT 220ms・TTS 最初のバイト 150ms の模擬を含む。**本物の値ではない**）。
-- **本物のキーでの測り方**（ユーザーがキーを入れてから）: (1) 設定 › 通話にキーを登録する。(2) 開発用の表示を有効にする。(3) ヘッドホンで（スピーカーだとエコーで測りが乱れる）、同じ短い質問を 10 回話して、ホストのログの `voice.latency` と `voice.final` を集める（中央値と最大）。(4) 混む時間帯の 429 の率は `voice.stt.request` の `model` が予備だった割合と、`voice.stt.cooldown` の回数。(5) エージェントの最初の文までの時間（`finalToFirstTextMs` + `firstTextToSentenceMs`）はバックエンドの速さなので、通話の遅延と分けて見る。(6) 日本語の TTS は聞き比べる（`ttsModel`・`ttsVoice` は設定で替えられる。vtc の実測では `x-ai/grok-voice-tts-1.0` が最初のバイト 344ms・誤読が少ない。`deepgram/aura-2` は速いが日本語の誤読が多い）。
+- **本物のキーでの測り方**（ユーザーがキーを入れてから）: (1) 設定 › 通話にキーを登録する。(2) 開発用の表示を有効にする。(3) ヘッドホンで（スピーカーだとエコーで測りが乱れる）、同じ短い質問を 10 回話して、ホストのログの `voice.latency` と `voice.final` を集める（中央値と最大）。(4) 混む時間帯の 429 の率は `voice.stt.request` の `model` が予備だった割合と、`voice.stt.cooldown` の回数。(5) エージェントの最初の文までの時間（`finalToFirstTextMs` + `firstTextToSentenceMs`）はバックエンドの速さなので、通話の遅延と分けて見る。(6) 日本語の TTS は聞き比べる（`ttsModel`・`ttsVoice` は設定で替えられる。vtc の実測では `x-ai/grok-voice-tts-1.0` が最初のバイト 344ms・誤読が少ないが、ZDR の提供元が無く使えなくなった。`deepgram/aura-2` は速いが日本語の誤読が多い。ZDR の一覧 `GET /api/v1/endpoints/zdr` に載るモデルから選ぶ）。
 
 ## 費用の安全弁
 

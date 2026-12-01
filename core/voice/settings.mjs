@@ -4,8 +4,8 @@
 export const DEFAULTS = Object.freeze({
   sttModel: 'microsoft/mai-transcribe-2',               // 聞き取り。日本語の文字誤り 0.5%・往復 0.4〜0.5 秒。混む時間帯は 429 が出るので予備を持つ
   sttFallbackModel: 'assemblyai/universal-3-5-pro',     // 429 のときの予備（空にすると予備なし）
-  ttsModel: 'x-ai/grok-voice-tts-1.0',                  // 読み上げ。逐次の PCM で最初のバイトまで約 0.35 秒
-  ttsVoice: 'eve',
+  ttsModel: 'google/gemini-3.8-flash-tts',              // 読み上げ。日本語が読める。PCM 24kHz だが逐次ではなく、最初の音まで約 2.6 秒
+  ttsVoice: 'Kore',
   language: 'auto',                                     // auto は画面の言語（ja・en）。聞き取りの言語の指定
   maxCallMinutes: 30,                                   // 1 回の通話の長さの上限（分）。超えたら終える
   dailyLimitMinutes: 120,                               // 1 日（この PC の日付）の通話の長さの上限（分）。超えたら始められない
@@ -26,6 +26,19 @@ export const LIMITS = Object.freeze({ maxCallMinutes: [1, 480], dailyLimitMinute
 export class VoiceSettingsError extends Error {
   constructor(code, detail) { super(`${code}${detail ? `: ${detail}` : ''}`); this.name = 'VoiceSettingsError'; this.code = code; this.detail = detail; }
 }
+
+/**
+ * 使えなくなった読み上げのモデル。保存された値（設定を 1 度でも変えると全部の欄が保存される）にあれば既定へ移す。
+ * grok-voice-tts-1.0 は ZDR（保存しない提供元だけ）の提供元が無く、ZDR を強制した OpenRouter（Plus を含む）で 404 になる（2026-12-02）
+ */
+export const RETIRED_TTS_MODELS = Object.freeze(['x-ai/grok-voice-tts-1.0']);
+
+/** 声の名前が決まっているモデルの声（OpenRouter の supported_voices）。ほかのモデルの声（grok の eve など）が残っていたら既定の声にする */
+export const TTS_VOICES = Object.freeze({
+  'google/gemini-3.8-flash-tts': Object.freeze(['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirrhoe', 'Autonoe',
+    'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina', 'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar', 'Alnilam',
+    'Schedar', 'Gacrux', 'Pulcherrima', 'Achird', 'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat']),
+});
 
 const MODEL = /^[a-z0-9][a-z0-9._-]*\/[A-Za-z0-9._:-]{1,80}$/;
 const VOICE = /^[A-Za-z0-9._ -]{1,40}$/;
@@ -50,6 +63,13 @@ export function normalizeVoiceSettings(raw, { strict = false } = {}) {
   text('sttFallbackModel', MODEL, true);
   text('ttsModel', MODEL);
   text('ttsVoice', VOICE);
+  // 使えなくなったモデルは既定へ移す（書くときも断らない。保存済みの全部の欄を重ねて書くので、断ると通話の設定が変えられなくなる）
+  if (RETIRED_TTS_MODELS.includes(out.ttsModel)) out.ttsModel = DEFAULTS.ttsModel;
+  const voices = TTS_VOICES[out.ttsModel];
+  if (voices) {
+    const known = voices.find((v) => v.toLowerCase() === out.ttsVoice.toLowerCase());
+    out.ttsVoice = known ?? (out.ttsModel === DEFAULTS.ttsModel ? DEFAULTS.ttsVoice : voices[0]);
+  }
   if (Object.hasOwn(src, 'language') && src.language !== undefined) {
     if (src.language === 'auto' || (typeof src.language === 'string' && LANG.test(src.language))) out.language = src.language; else bad('language', 'format');
   }

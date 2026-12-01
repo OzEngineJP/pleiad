@@ -248,7 +248,7 @@ export const settings = [
     riskExamples: [
       { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, dailyLimitMinutes: VOICE_DEFAULTS.dailyLimitMinutes + 60 }, risk: 'guarded' },
       { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, maxCallMinutes: VOICE_DEFAULTS.maxCallMinutes - 10 }, risk: 'write' },
-      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsVoice: 'ara' }, risk: 'write' },
+      { before: { ...VOICE_DEFAULTS }, after: { ...VOICE_DEFAULTS, ttsVoice: 'Puck' }, risk: 'write' },
     ],
     schema: loose, writeSchema: z.record(z.string(), z.unknown()), default: VOICE_DEFAULTS, read: async (ctx) => normalizeVoiceSettings((await prefs(ctx)).voice),
     normalize: async (ctx, patch, { before }) => {

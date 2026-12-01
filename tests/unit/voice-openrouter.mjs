@@ -231,13 +231,13 @@ export default async function (t) {
   // ---- TTS
   {
     const api = await startFakeOpenRouter({ ttsMsPerChar: 60 });
-    const tts = (overrides = {}) => createTtsClient({ config: { baseUrl: api.url, apiKey: KEY }, model: 'x-ai/grok-voice-tts-1.0', voice: 'eve', ...overrides });
+    const tts = (overrides = {}) => createTtsClient({ config: { baseUrl: api.url, apiKey: KEY }, model: 'google/gemini-3.8-flash-tts', voice: 'Kore', ...overrides });
     try {
       const chunks = [];
       const r = await tts().synthesize('こんにちは、元気ですか。', { onChunk: (c) => chunks.push(c) });
       const total = chunks.reduce((n, c) => n + c.length, 0);
       t.ok('TTS: PCM を逐次で受け、チャンクは常に偶数バイト（奇数の境で割れても持ち越す）。PCM・声・モデルを指定して頼む', chunks.length > 1 && chunks.every((c) => c.length % 2 === 0) && total === r.bytes
-        && api.records.tts[0].format === 'pcm' && api.records.tts[0].voice === 'eve' && api.records.tts[0].model === 'x-ai/grok-voice-tts-1.0' && api.records.tts[0].auth === `Bearer ${KEY}`);
+        && api.records.tts[0].format === 'pcm' && api.records.tts[0].voice === 'Kore' && api.records.tts[0].model === 'google/gemini-3.8-flash-tts' && api.records.tts[0].auth === `Bearer ${KEY}`);
       t.ok('TTS: 最初のバイトまでの時間と音の長さを返す（遅延の計測）', Number.isFinite(r.firstChunkMs) && r.audioMs > 500 && r.chars === 12, JSON.stringify(r));
     } finally { await api.close(); }
 
@@ -309,4 +309,4 @@ export default async function (t) {
   }
 }
 
-function tts2(api, key) { return createTtsClient({ config: { baseUrl: api.url, apiKey: key }, model: 'x-ai/grok-voice-tts-1.0', voice: 'eve' }); }
+function tts2(api, key) { return createTtsClient({ config: { baseUrl: api.url, apiKey: key }, model: 'google/gemini-3.8-flash-tts', voice: 'Kore' }); }

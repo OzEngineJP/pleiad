@@ -136,14 +136,21 @@ export default async function (t) {
 
   // ---- 設定
   {
-    t.ok('設定: 既定は全部の欄がそろう', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && DEFAULTS.sttModel === 'microsoft/mai-transcribe-2' && DEFAULTS.ttsModel === 'x-ai/grok-voice-tts-1.0');
-    t.ok('設定: 読むときは不正な欄を既定に戻し、正しい欄は残す', (() => { const s = normalizeVoiceSettings({ sttModel: 'bad model', ttsVoice: 'ara', maxCallMinutes: -3 }); return s.sttModel === DEFAULTS.sttModel && s.ttsVoice === 'ara' && s.maxCallMinutes === DEFAULTS.maxCallMinutes; })());
+    t.ok('設定: 既定は全部の欄がそろう', JSON.stringify(normalizeVoiceSettings(undefined)) === JSON.stringify(DEFAULTS) && DEFAULTS.sttModel === 'microsoft/mai-transcribe-2' && DEFAULTS.ttsModel === 'google/gemini-3.8-flash-tts' && DEFAULTS.ttsVoice === 'Kore');
+    t.ok('設定: 読むときは不正な欄を既定に戻し、正しい欄は残す', (() => { const s = normalizeVoiceSettings({ sttModel: 'bad model', ttsVoice: 'Puck', maxCallMinutes: -3 }); return s.sttModel === DEFAULTS.sttModel && s.ttsVoice === 'Puck' && s.maxCallMinutes === DEFAULTS.maxCallMinutes; })());
+    t.ok('設定: 保存された grok-voice-tts-1.0（ZDR で使えない）は、読むときも書くときも既定のモデルと声へ移す', (() => {
+      const saved = { ...DEFAULTS, ttsModel: 'x-ai/grok-voice-tts-1.0', ttsVoice: 'eve', maxCallMinutes: 20 };
+      const r = normalizeVoiceSettings(saved), w = normalizeVoiceSettings({ ...saved, bargeIn: false }, { strict: true });
+      return r.ttsModel === 'google/gemini-3.8-flash-tts' && r.ttsVoice === 'Kore' && r.maxCallMinutes === 20 && w.ttsModel === r.ttsModel && w.ttsVoice === 'Kore' && w.bargeIn === false;
+    })());
+    t.ok('設定: 声の名前が決まったモデルは、合わない声を既定の声にし、大文字小文字は直す。知らないモデルの声はそのまま', normalizeVoiceSettings({ ttsVoice: 'ara' }).ttsVoice === 'Kore'
+      && normalizeVoiceSettings({ ttsVoice: 'puck' }).ttsVoice === 'Puck' && normalizeVoiceSettings({ ttsModel: 'other/tts', ttsVoice: 'ara' }).ttsVoice === 'ara');
     const bad = (value) => { try { normalizeVoiceSettings(value, { strict: true }); return null; } catch (e) { return e instanceof VoiceSettingsError ? e.message : String(e); } };
     t.ok('設定: 書くときは不正な欄・知らない欄を断る', bad({ sttModel: 'x' }) && bad({ maxCallMinutes: 0 }) && bad({ maxCallMinutes: 9999 }) && bad({ surprise: 1 }) && bad({ language: 'Japanese' }) && bad({ echoCancellation: 'yes' }), `${bad({ maxCallMinutes: 0 })}`);
     t.ok('設定: 予備のモデルは空にできる（予備なし）', normalizeVoiceSettings({ sttFallbackModel: '' }, { strict: true }).sttFallbackModel === '');
     t.ok('設定: 言語は auto なら画面の言語・指定すればその言語（地域は落とす）', languageOf({ language: 'auto' }, 'en') === 'en' && languageOf({ language: 'auto' }, 'ja') === 'ja' && languageOf({ language: 'ja' }, 'en') === 'ja' && languageOf({ language: 'en-US' }, 'ja') === 'en');
     t.ok('設定: 上限を上げる向きだけ「緩める」', loosensLimits(DEFAULTS, { ...DEFAULTS, dailyLimitMinutes: 999 }) && loosensLimits(DEFAULTS, { ...DEFAULTS, maxCallMinutes: 99 })
-      && !loosensLimits(DEFAULTS, { ...DEFAULTS, maxCallMinutes: 5 }) && !loosensLimits(DEFAULTS, { ...DEFAULTS, ttsVoice: 'ara' }));
+      && !loosensLimits(DEFAULTS, { ...DEFAULTS, maxCallMinutes: 5 }) && !loosensLimits(DEFAULTS, { ...DEFAULTS, ttsVoice: 'Puck' }));
     t.ok('設定: キーの欄は無い（秘密の置き場だけ）', !Object.keys(DEFAULTS).some((k) => /key|secret|token/i.test(k)));
   }
 
