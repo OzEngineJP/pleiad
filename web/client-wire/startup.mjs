@@ -32,7 +32,7 @@ export function wireStartup() {
   setupRemoteBadge();
   // Plus のブラウザー: いまつないでいるホストを見せ、選び直す入口（リモートの印と同じ置き場所）
   app.plusSwitch = setupPlusHostSwitch({ plusHost: app.plusHost, showMenu: app.showMenu });
-  addEventListener('pagehide', event => { if (!event.persisted) app.plusSwitch.dispose(); });
+  addEventListener('pagehide', event => { if (!event.persisted) app.plusSwitch?.dispose(); });   // 入口の無い窓は null
   watchRemoteReason(window.plyRemote, app.connStatus.setRemoteState);
   app.watchTitleBar();
   app.watchShellTheme();

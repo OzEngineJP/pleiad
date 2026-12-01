@@ -3,6 +3,7 @@
 //   - 選ぶ順: 最後に使ったホスト → 許可済みの起動中の PC → クラウド（止まっていても起動できるなら）→ 許可していない PC → 版が古い PC
 //   - つながった PC を覚え、断られた PC を忘れる。選び直しは 1 回だけ。ログアウトで忘れる。保存できなくても開いている間は覚える
 //   - 入口: いまのホストの名前（PC の名前かクラウド）と、つながっていない間だけ状態。メニューはクラウド → PC、組織の古い版の PC は選べない行
+import fs from 'node:fs';
 import { chooseHost, createHostMemory } from '../../web/plus-host-choice.mjs';
 import { hostNote, hostSwitchView } from '../../web/plus-host-switch.mjs';
 
@@ -103,5 +104,12 @@ export default async function (t) {
     t.ok('つなぐ途中は状態を添えない', connecting.suffix === '');
     const none = hostSwitchView({ state: 'no-host', hosts: [] }, tt);
     t.ok('ホストが無い → 「未選択」、行は無い', none.name === 'app.hostSwitch.none' && none.rows.length === 0);
+  }
+
+  // 入口の無い窓（埋め込みの会話画面など）では setupPlusHostSwitch が null。ページを離れるときに落ちない（e2e で pageerror になった）
+  {
+    const startup = fs.readFileSync(new URL('../../web/client-wire/startup.mjs', import.meta.url), 'utf8');
+    t.ok('入口の片付けは、入口の無い窓では何もしない',
+      /app\.plusSwitch\?\.dispose\(\)/.test(startup) && !/app\.plusSwitch\.dispose\(\)/.test(startup));
   }
 }
