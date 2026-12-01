@@ -5,7 +5,7 @@ import { channelNoticeAddress } from './view-address.mjs';
 /** Restore the requested conversation without waiting for the sidebar when its root is known. */
 export function restoreConversationAtStartup({
   wanted, initialRoute, initialAddress, currentId, sessions, listReady, openGate, isDelegated,
-  onFirstList, refreshList, loadThreadIndex, mobile, chatsVisible, newest, select, startNew,
+  onFirstList, refreshList, loadThreadIndex, mobile, lazyNew = () => false, chatsVisible, newest, select, startNew,
   openNotification, historyFailed, disconnected, startFrame,
 }) {
   if (!wanted && initialRoute?.area === 'channels') startFrame();
@@ -45,8 +45,8 @@ export function restoreConversationAtStartup({
   async function openFallback() {
     const recent = mobile() ? newest() : null;
     if (recent) await select(recent.id, { keepDrawer: true });
-    // 開くだけでは「未送信」の会話をサーバーに作らない。新しい会話の欄を整えるだけで、最初の送信で作る（lazy）
-    else await startNew({ keepDrawer: true, lazy: true });
+    // ブラウザー版（lazyNew）は、開くだけでは「未送信」の会話をサーバーに作らない。新しい会話の欄を整えるだけで、最初の送信で作る。デスクトップ版は今まで通り作る
+    else await startNew({ keepDrawer: true, lazy: lazyNew() });
   }
 
   return listing.then(async () => {
