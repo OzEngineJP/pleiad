@@ -1,17 +1,26 @@
 import { execFileSync } from 'node:child_process';
 import { cpus } from 'node:os';
 import { setTimeout } from 'node:timers/promises';
+import { waitingPids } from './heavy-lock.mjs';
 
 const checkInterval = 15_000;
 const waitLimit = 30 * 60_000;
 const testProcess = /^(node(?:\.exe)?|playwright(?:-cli)?(?:\.exe)?|vitest(?:\.exe)?)$/i;
 const browserProcess = /^(chrome[-_]headless(?:[-_]shell)?|headless_shell)(?:\.exe)?$/i;
 // The worker has its own process. A wrapper may only be waiting for this run.
-const lockWrapper = /(?:^|[ /\\"])with-lock\.mjs(?=$|[\s"])/i;
+const lockWrapper = /(?:^|[ /\\"])(?:with-lock|heavy-lock)\.mjs(?=$|[\s"])/i;
 const testScript = /(?:^|[ /\\"])(tests[/\\](?:(?:run|e2e)\.mjs|(?:browser|desktop)[/\\][\w.-]+\.[cm]?js)|playwright(?:-core|-cli)?|vitest(?:\.mjs)?|compare-react-perf\.mjs)(?=$|[ /\\"])/i;
 const viteBuild = /[/\\]vite[/\\]bin[/\\]vite\.js"?\s+build(?:\s|$)/i;
 
 function heavyProcesses() {
+  // tests/run.mjs waiting for a heavy-work lock slot (the roster in the lock dir) runs nothing yet. It must not count as load,
+  // or a measurement holding every slot and a run waiting behind it would wait on each other.
+  let queued = new Set();
+  try { queued = waitingPids(); } catch { /* no roster: count everything */ }
+  return heavyProcessesNow().filter(item => !queued.has(item.pid));
+}
+
+function heavyProcessesNow() {
   if (process.platform === 'win32') {
     // Filter in PowerShell so diagnostics never contain unrelated command lines.
     const script = `

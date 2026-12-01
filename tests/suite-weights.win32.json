@@ -348,6 +348,7 @@
     "header-entries": 19,
     "header-usage": 8,
     "header-usage-ui": 86,
+    "heavy-lock": 50000,
     "history-heights": 325,
     "history-retain": 136,
     "history-retry": 105,

@@ -13,21 +13,56 @@ export class ArgError extends Error {}
 export const MAX_JOBS = 32;
 // 32 コアでは 16 worker が最速だったが、繰り返すと負荷で suite が揺れた。全件が安定して 3 分以内に収まる 12 を上限にする。
 export const DEFAULT_JOBS = Math.min(12, Math.max(1, os.availableParallelism()));
+// 手元の PC では、子が何人も同時に流しても重くなりすぎないよう、既定を 4 にする（CI は共有しない 1 台なので、今のまま CPU の数）。--jobs で明示すれば従う
+export const LOCAL_JOBS = 4;
 export const MAX_SHARDS = 256;
 export const MAX_RETRY = 1;
+// 重い処理の鍵（scripts/heavy-lock.mjs）を取る重さ。選んだ suite の重みの合計がこれ以上なら、絞り込んでいても取る（全部・--shard は常に取る）
+export const LOCK_WEIGHT_MS = 300_000;
+
+/** CI か（環境変数 CI が空・0・false 以外）。GitHub Actions は CI=true を渡す */
+export function isCi(env = process.env) {
+  const v = env?.CI;
+  return v !== undefined && v !== null && String(v).trim() !== "" && String(v).trim() !== "0" && String(v).trim().toLowerCase() !== "false";
+}
+
+/** --jobs を付けないときの worker の数。CI は利用可能な CPU 数（最大 12）、手元は 4（CPU が少なければそれ） */
+export function defaultJobs(env = process.env) {
+  return isCi(env) ? DEFAULT_JOBS : Math.min(LOCAL_JOBS, DEFAULT_JOBS);
+}
+
+/**
+ * 重い処理の鍵を取るか。{ lock, why }。
+ * 取らない: CI（why "ci"）・--no-lock（"no-lock"）・鍵を持つ道具から起こされた（"held"。二重に取って、独占の計測と止まり合わないため）・小さな流し方（"small"）。
+ * 取る: 全部（"full"）・--shard（"shard"）・選んだ suite の重みの合計が LOCK_WEIGHT_MS 以上（"weight"）。
+ * filtered は、絞り込みで suite が減ったか。sumMs は、選んだ suite の重みの合計（ミリ秒）。--list・--help は、ここへ来る前に終わる。
+ */
+export function lockPlan({ args, filtered, sumMs = 0, env = process.env, held = false }) {
+  if (isCi(env)) return { lock: false, why: "ci" };
+  if (args.noLock) return { lock: false, why: "no-lock" };
+  if (held && String(held) !== "0") return { lock: false, why: "held" };
+  if (args.shard) return { lock: true, why: "shard" };
+  if (!filtered) return { lock: true, why: "full" };
+  if (sumMs >= LOCK_WEIGHT_MS) return { lock: true, why: "weight" };
+  return { lock: false, why: "small" };
+}
 
 export const USAGE = `使い方: node tests/run.mjs [絞り込み…] [オプション]
 
   絞り込み           suite 名の部分一致（複数なら OR）。無ければ全部
-  --jobs N, -j N     子プロセスの worker を N 本使う（1〜${MAX_JOBS}。既定は利用可能な CPU 数（最大 12）。1 は同じプロセスで順に）
+  --jobs N, -j N     子プロセスの worker を N 本使う（1〜${MAX_JOBS}。既定は手元 ${LOCAL_JOBS}・CI は利用可能な CPU 数（最大 12）。1 は同じプロセスで順に）
   --shard k/N        N 分割したうちの k 番目だけ走らせる（時間の重みで決定的に分ける。k は 1〜N）
   --timings <path>   suite ごとの時間・判定数・skip・worker を JSON で書く
   --weights <path>   時間の重みの JSON（既定 tests/suite-weights.<win32|linux>.json。OS で選ぶ）
   --retry-failed n   落ちた suite だけを n 回（0 か 1。既定 0 = 流し直さない）新しい worker で流し直す。通ったら緑として扱い、流し直したことを必ず出す（CI 用）
   --list [--json]    走らせずに、選ばれた suite と重みを出す
+  --no-lock          重い処理の鍵を取らない（逃げ道。手元で全部・--shard・重みの合計が ${LOCK_WEIGHT_MS / 1000} 秒以上を流すときは、既定で鍵を取って、空くまで待つ。CI・--list・--help・小さな流し方では取らない）
   --help, -h         これ
 
 環境変数:
+  PLEIAD_HEAVY_LOCK_HELD  あれば鍵を取らない。scripts/heavy-lock.mjs（と、これを呼ぶ道具）が起こした子には、自動で 1 が渡る（二重に取らない）
+  PLEIAD_LOCK_DIR       鍵の置き場の上書き（既定は主の作業場所の temporary/locks。worktree をまたいで 1 つ）
+  PLEIAD_LOCK_SLOTS     共有の枠の数（既定 3）
   PLEIAD_TEST_SUITE_TIMEOUT_MS  suite ごとの上限を固定の値（ミリ秒）にする。0 で上限なし（既定は重みの 5 倍と 180 秒の大きい方。--jobs 2 以上）
   PLEIAD_TEST_PROGRESS_MS       長い suite の「実行中: <名前>」の間隔（ミリ秒。既定 120000）
   PLEIAD_TEST_GLOBALS           suite の後に global（globalThis・試験用の document・process.env）を suite の前の状態へ戻す動き。ライブラリが 1 回だけ足す項目（tests/lib/global-restore.mjs の KEEP_GLOBALS・KEEP_ENV）は戻さない。
@@ -42,8 +77,8 @@ const intIn = (name, text, min, max) => {
 };
 
 /** argv（node tests/run.mjs の後ろ）を解釈する。おかしければ ArgError */
-export function parseArgs(argv) {
-  const o = { names: [], jobs: DEFAULT_JOBS, shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, help: false };
+export function parseArgs(argv, env = process.env) {
+  const o = { names: [], jobs: defaultJobs(env), shard: null, timings: null, weights: null, retryFailed: 0, list: false, json: false, noLock: false, help: false };
   const seen = new Set();
   const once = (key) => {
     if (seen.has(key)) throw new ArgError(`${key} が 2 回指定されている`);
@@ -89,6 +124,7 @@ export function parseArgs(argv) {
       case "--weights": { once(key); const p = need(); if (!p) throw new ArgError("--weights のパスが空"); o.weights = p; break; }
       case "--list": flag(); once(key); o.list = true; break;
       case "--json": flag(); once(key); o.json = true; break;
+      case "--no-lock": flag(); once(key); o.noLock = true; break;
       case "--help": case "-h": flag(); o.help = true; break;
       default: throw new ArgError(`知らないオプション: ${a}`);
     }
