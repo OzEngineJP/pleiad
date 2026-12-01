@@ -68,7 +68,19 @@ export default defineConfig(({ mode }) => {
           if (entry.isFile() && copiedToStandalone(path.relative(source, file))) this.addWatchFile(file);
         }
       },
-      async writeBundle() {
+      async writeBundle(_options, bundle) {
+        // 束ねた web/ の元ファイルの一覧。Plus へ配る束（core/static-bundle-omit.mjs）が、画面が元のファイルとして読まないものを外す根拠にする。
+        // web/generated/ の直下に置く（web/generated/.vite は配布物に入らない）。ui/ の元ソースも含む（配らないので外す対象にならないだけ）
+        const bundled = new Set();
+        for (const chunk of Object.values(bundle)) {
+          if (chunk.type !== 'chunk') continue;
+          for (const id of Object.keys(chunk.modules)) {
+            if (id.startsWith('\0')) continue;
+            const relative = path.relative(source, id.split('?')[0]).split(path.sep).join('/');
+            if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) bundled.add(relative);
+          }
+        }
+        await writeFile(path.join(outDir, 'bundled-sources.json'), JSON.stringify([...bundled].sort(), null, 1) + '\n');
         const manifest = JSON.parse(await readFile(path.join(outDir, '.vite/manifest.json'), 'utf8'));
         const css = new Set();
         const seen = new Set();

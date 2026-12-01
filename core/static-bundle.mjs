@@ -31,8 +31,10 @@ async function walk(root, rel = '') {
  *   webDir: web/ の場所、mime: 拡張子 → content-type（server.mjs の MIME）
  *   extra: () => [{ path, file, type }]（web/ の外から配るもの）
  *   transform: (urlPath, body) => body（index.html の pleiad-build の置き換え）
+ *   omit: (files: [{ path, body }]) => 束から外す URL パスの集まり（読み込んだ後・組む前。静的ファイルの口は変えない。core/static-bundle-omit.mjs）。
+ *         更新の判定（sig）は外す前の全ファイルで取るので、外すかどうかを決める材料（束ねた元ファイルの一覧）が変わっても作り直す
  */
-export function createStaticBundle({ webDir, mime, include = () => true, extra = () => [], transform = (_p, b) => b }) {
+export function createStaticBundle({ webDir, mime, include = () => true, extra = () => [], transform = (_p, b) => b, omit = () => [] }) {
   let cached = null;      // { sig, key, body, gzipped: Promise<Buffer> | null }
   let building = null;
 
@@ -48,7 +50,9 @@ export function createStaticBundle({ webDir, mime, include = () => true, extra =
   async function build() {
     const { list, sig } = await sources();
     if (cached?.sig === sig) return cached;
-    const files = await Promise.all(list.map(async l => ({ path: l.path, type: l.type, body: await transform(l.path, await fs.readFile(l.file)) })));
+    const all = await Promise.all(list.map(async l => ({ path: l.path, type: l.type, body: await transform(l.path, await fs.readFile(l.file)) })));
+    const omitted = new Set(await omit(all));
+    const files = omitted.size ? all.filter(f => !omitted.has(f.path)) : all;
     const { key, body } = encodeBundle(files);
     if (body.length > BUNDLE_MAX_BYTES) throw new Error('static bundle too large');
     cached = { sig, key, body, gzipped: null };

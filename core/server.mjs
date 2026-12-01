@@ -61,6 +61,7 @@ import { writeAtomic } from './atomic-file.mjs';
 import os from "node:os";
 import { readLocalFile } from "./local-files.mjs";
 import { createStaticBundle } from './static-bundle.mjs';
+import { omitFromBundle } from './static-bundle-omit.mjs';
 import { publishedWebFile } from './published-web.mjs';
 import { BUNDLE_PATH } from './remote/static-bundle.mjs';
 import { BROWSER_SCOPE_HEADER, takeBrowserScope, browserWorkspaceKey, browserPartition,
@@ -2783,6 +2784,8 @@ const staticBundle = createStaticBundle({
   webDir: WEB, mime: MIME, include: publishedWebFile,
   extra: () => [{ path: '/vendor/i18next.mjs', file: fileURLToPath(import.meta.resolve('i18next')), type: MIME['.mjs'] }],
   transform: (p, body) => (p === '/index.html' ? stampBuild(body) : body),
+  // Vite が束ねた元ファイルのうち画面が読まないもの・画面が読まない辞書は束に入れない（静的ファイルの口は publishedWebFile のまま）
+  omit: omitFromBundle,
 });
 
 function tokenOk(given) {

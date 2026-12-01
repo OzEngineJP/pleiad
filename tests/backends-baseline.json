@@ -29,7 +29,6 @@
     "site/main.js": 3,
     "site/tools/check-i18n.mjs": 2,
     "web/agent-connections.mjs": 5,
-    "web/cli-setup.mjs": 1,
     "web/compat-endpoints.mjs": 3,
     "web/composer-controls.mjs": 1,
     "web/delegation-routing-view.mjs": 1,

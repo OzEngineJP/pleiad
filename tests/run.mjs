@@ -1096,6 +1096,8 @@ const SUITES = [
   './unit/remote-device-plus.mjs',
   // 画面の殻を端末に持つ（ADR 0181）: 束の形と検証・ホストの /static-bundle・端末の保存と配り・ポートが変わったとき・古いホストと古いアプリ
   './unit/remote-static-bundle.mjs',
+  // 静的な束（Plus へ配る画面の殻）の大きさ: Vite が束ねた元ファイル・画面が読まない辞書を外す規則と、読まれないファイルが増えないこと
+  './unit/static-bundle-omit.mjs',
   // 手元のフォルダーを送る口（core/folder-uploads.mjs）: パスの検査・送り先・続きから・中断・上書きの確認・掃除、WS での往復
   './unit/folder-uploads.mjs',
   // 同じ口を端末内プロキシ → 中継 → ホストで。50 MiB・2000 件が流量の制御の下で届くこと、中継が落ちても続きから送れること

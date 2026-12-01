@@ -156,9 +156,6 @@
         "after": "After · {{text}}",
         "reasonLabel": "Reason · {{text}}",
         "undo": "Undo this change",
-        "restored": "The change was undone.",
-        "stoppedOff": "Organization stopped when automatic organization was turned off.",
-        "unavailable": "The change could not be loaded or has already been updated.",
         "more": "Show more",
         "empty": "No changes to show.",
         "reason": {
@@ -5374,11 +5371,7 @@
       },
       "models": {
         "title": "Models and voice",
-        "stt": "Speech-to-text (STT) model",
-        "fallback": "Fallback STT model",
         "fallbackHint": "Used when the main model is busy and turns a request down. Leave empty for no fallback",
-        "tts": "Text-to-speech (TTS) model",
-        "voice": "Voice",
         "language": "Speech language",
         "auto": "Auto (the display language)",
         "ja": "Japanese",
@@ -5386,8 +5379,6 @@
       },
       "limits": {
         "title": "Cost safeguards",
-        "call": "Longest single call (minutes)",
-        "daily": "Longest total call time per day (minutes)",
         "today": "Today: calls {{minutes}} min · transcribed {{stt}} min · read aloud {{chars}} characters",
         "note": "A call ends when it reaches a limit (and cannot start once the day's limit is reached). A call that hears nobody for 10 minutes also ends."
       },

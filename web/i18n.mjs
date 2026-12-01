@@ -11,12 +11,11 @@
 // Node（テスト）では fetch の代わりにファイルを読む。i18next は index.html の import map で /vendor/i18next.mjs に向く。
 import i18next from 'i18next';
 import { isMac, parseShortcut, shortcutLabel, shortcutAria } from './keyboard.mjs';
+import { NAMESPACES } from './i18n-namespaces.mjs';
 
 export const LOCALES = ['ja', 'en'];
 export const FALLBACK = 'en';
 export const STORE_KEY = 'agent-host-lang';
-// pages・tabs・control はブラウザーの一本化（ADR 0294〜0297）の文言
-const NAMESPACES = ['ui', 'channels', 'pages', 'tabs', 'control'];
 const isNode = Boolean(globalThis.process?.versions?.node);
 
 const pickLang = (v) => (LOCALES.includes(v) ? v : null);
