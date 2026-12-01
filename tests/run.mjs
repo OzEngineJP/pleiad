@@ -364,6 +364,8 @@ const SUITES = [
   './unit/agent-tasks-auth-switch.mjs',
   './unit/task-command-notice.mjs',
   './unit/agent-tasks-command-settle.mjs',
+  // 記録の索引: kick・running()・busy・list(owner)・descendants が、完了済みの数千件をなめず動きのある行と親の会話ごとの表だけを引く（全件をなめた版と同じ答え・順番。載せ漏れは監査が直す）
+  './unit/agent-tasks-index.mjs',
   // 委譲の保存障害: rename のやり直し・閉じない・障害中の読み取り・requeue を書かない・再起動後の pending の送り直し（失敗は注入）
   './unit/agent-tasks-storage.mjs',
   './unit/agent-tasks-command-storage.mjs',
@@ -479,6 +481,8 @@ const SUITES = [
   './unit/delegation-settings-plus.mjs',
   // 秘密情報と変数（ADR 0217）: 置き場（値を出さない・使えない名前・渡す場所の勝ち負け・worktree・.env・origin の照合・伏せる・Claude のシェルへ渡すファイル）
   './unit/secrets-store.mjs',
+  // 渡す場所の判定が引く git の本体のフォルダーの覚え: 覚えた間は git を起こさない・期限と消失で捨てる・答えは覚えない場合と同じ
+  './unit/repo-root-memo.mjs',
   // 秘密情報と変数をサーバー越しに: 操作と権限・ターンのシェルへ渡す・画面へ出る前に伏せる・`!` の行・入力のカード・サイトでの入力
   './unit/server-secrets.mjs',
   // リモート接続の暗号・フレーム・チャネル（core/remote/）。Noise の公式ベクトルと、メモリの管でつないだ往復
@@ -860,6 +864,8 @@ const SUITES = [
   // Claude のモデル一覧: { refresh } は TTL・再試行待ちを無視して取り直して待つ
   './unit/claude-model-refresh.mjs',
   './unit/claude-model-match.mjs',
+  // Claude の会話一覧（10 秒ごとの引き直し）: 置き場（projects の uuid.jsonl）が変わっていなければ SDK を呼ばず、変わったら呼び直す
+  './unit/claude-native-list.mjs',
   // Claude のモデル一覧: アカウントごとの分離・無効化・秘匿・心拍と bot のアカウント解決（ADR 0329）
   './unit/claude-catalog-accounts.mjs',
   './unit/codex-background.mjs',

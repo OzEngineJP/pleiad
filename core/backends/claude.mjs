@@ -49,6 +49,7 @@ import { stripAnsi } from "../claude-login.mjs";
 import { CAPABILITY_STATES, AGENT_TRAITS } from './agent-marks.mjs';
 import { claudeOwnDirEnv } from "../claude-connectors-auth.mjs";
 import { OWN_DIR } from "../claude-own-dir.mjs";
+import { createNativeListMemo, projectsStamp } from "../claude-native-list.mjs";
 
 const NL = String.fromCharCode(10);
 
@@ -57,8 +58,8 @@ const NL = String.fromCharCode(10);
 // 入力を閉じて SDK の abort に落とす。受領の後も stopExitMs のうちに終わらなければ同じく落とす。
 // resumeGraceMs は裏の作業を見たターンで入力を閉じる前に置く猶予（claude-background.mjs の RESUME_GRACE_MS）
 // probe / cliSigThrottleMs はモデル一覧の引き直し（下の CATALOG_TTL のあたり）だけがテストで差し替える
-// query が null のときは読み込んだ SDK の query（loadClaudeSdk）
-const sdk = { query: null, resolveSettings: null, executable: claudeExecutable, probe: null, cliSigThrottleMs: 5_000, stopAckMs: 2500, stopExitMs: 3000, resumeGraceMs: RESUME_GRACE_MS };
+// query が null のときは読み込んだ SDK の query（loadClaudeSdk）。listSessions も同じで、会話の一覧の試験だけが差し替える
+const sdk = { query: null, resolveSettings: null, listSessions: null, executable: claudeExecutable, probe: null, cliSigThrottleMs: 5_000, stopAckMs: 2500, stopExitMs: 3000, resumeGraceMs: RESUME_GRACE_MS };
 export function setClaudeSdkForTest(over = {}) {
   const prev = { ...sdk };
   Object.assign(sdk, over);
@@ -682,6 +683,11 @@ function toRow(s) {
     tag: s.tag ?? null,
   };
 }
+
+// 会話の一覧の使い回し。SDK が読む置き場は process.env.CLAUDE_CONFIG_DIR（なければ ~/.claude）の projects なので、印も同じ所を呼ぶたびに引く
+const nativeListMemo = createNativeListMemo({
+  stamp: () => projectsStamp(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects')),
+});
 
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
 const subagentFiles = new Map();   // "sessionId/agentId" -> transcript のパス。置き場は変わらない
@@ -1649,11 +1655,17 @@ export const backend = {
 
   // SDK を取っていないうちは空（読めないことで起動・一覧を止めない。取った後の一覧で出る）
   // SDK は読めないディレクトリや会話を一覧から黙って落とすため、欠落を削除の根拠にできない。
+  // strict（ホストが 10 秒ごとに引き直す経路）は、置き場（projects の uuid.jsonl）が前回と同じなら SDK を呼ばず前回の結果を返す
+  // （SDK は呼ぶたびに上位 limit 件の jsonl を読み直し、500 件で主スレッドが約 0.3 秒止まる。core/claude-native-list.mjs）
   async listSessions({ limit = 100, strict = false } = {}) {
-    const api = await loadClaudeSdk().catch((err) => { if (!strict && isClaudeSdkMissing(err)) return null; throw err; });
+    const api = sdk.listSessions ? sdk : await loadClaudeSdk().catch((err) => { if (!strict && isClaudeSdkMissing(err)) return null; throw err; });
     if (!api) return [];
-    const rows = await api.listSessions({ limit });
-    if (strict && (!Array.isArray(rows) || rows.some(row => !row?.sessionId))) throw new Error('Incomplete Claude session list');
+    const fromSdk = async () => {
+      const rows = await api.listSessions({ limit });
+      if (strict && (!Array.isArray(rows) || rows.some(row => !row?.sessionId))) throw new Error('Incomplete Claude session list');
+      return rows;
+    };
+    const rows = strict ? await nativeListMemo.get(limit, api, fromSdk) : await fromSdk();
     return rows.map(toRow).filter(Boolean);
   },
 

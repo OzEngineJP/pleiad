@@ -8,10 +8,13 @@ import { openData } from './data-schema.mjs';
 import { taskTable } from './db.mjs';
 import { REMOTE_TASK_FIELDS } from './remote/agent-protocol.mjs';
 import { redactForPeer } from './redact.mjs';
+import { createTaskIndex } from './agent-tasks-index.mjs';
 
 const ACTIVE = new Set(['queued', 'running', 'cancelling']);
 // 完了通知がまだ依頼元に届いていない（終わった直後・送る前・送っている最中）。running にはこの間だけ終わったタスクも載せる
 const UNDELIVERED = new Set(['none', 'pending', 'delivering']);
+// 記録の索引（core/agent-tasks-index.mjs）を全件と照らして載せ漏れを直す間隔（kick の回数。500ms ごと）。既定は 20 回 = 10 秒
+const INDEX_AUDIT_EVERY = 20;
 // ホストの便りから写しの行へ写す項目（agent-tasks の mirror）。便りの項目との対応は core/remote/agent-protocol.mjs の
 // REMOTE_TASK_FIELDS が正本（cancelPending・hostLost は便りに無く、端末側が付ける印）
 const MIRROR_FIELDS = [...REMOTE_TASK_FIELDS.flatMap(f => f.mirror ? [f.mirror].flat() : f.plain ? [f.wire] : []), 'cancelPending', 'hostLost'];
@@ -152,7 +155,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   now = Date.now, silenceMinutes = Number(process.env.AGENT_HOST_TASK_SILENCE_MINUTES ?? 5),
   commandMinutes = Number(process.env.AGENT_HOST_TASK_COMMAND_MINUTES ?? 5),
   backgroundMinutes = Number(process.env.AGENT_HOST_TASK_BACKGROUND_MINUTES ?? 30),
-  io = fs, log = line => console.error(line), retryMax = RETRY_MAX, taskStorage = null,
+  io = fs, log = line => console.error(line), retryMax = RETRY_MAX, taskStorage = null, indexAuditEvery = INDEX_AUDIT_EVERY,
   // 付け直すターン（無停止の更新 2b-7）の委譲の子のタスク id。起動の復元で interrupted にせず、adoptRun() が結果の確定を引き継ぐ（stage2-server-state.md S8）
   adopting = [], stopUnconfirmed = () => false, reportUnconfirmedStop = async () => {},
   recoverNotice = async () => 'unknown',
@@ -174,6 +177,11 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   const saved = new Map();
   let records = Object.create(null);   // 鍵はホストの便りの taskId も入る。Object.prototype の名前（__proto__ など）で引かれないようにする
   for (const [taskId, json] of rowStore.loadRows()) { records[taskId] = JSON.parse(json); saved.set(taskId, json); }
+  // 動きのある行だけ・親の会話ごとに引く索引（記録の数千件のほぼ全部が完了済みで、500ms ごとの kick・running()・busy が全件をなめていた）。
+  // 動きのある行 = kick が手を出す行 = running() の行 + 残っているコマンドのある行。行を書き換えたら（write・restore・observe）track し直す
+  const isHot = r => ACTIVE.has(r.status) || r.status === 'stopUnconfirmed' || UNDELIVERED.has(r.notification) || r.activeCommands?.length > 0;
+  const index = createTaskIndex({ get: id => records[id], isHot });
+  for (const r of Object.values(records)) index.add(r);
   // ホストに任せたタスクの写し（host）は、この PC の会話を持たない（sessionId なし）。会話の ID で引く表には入れない
   const bySession = new Map(Object.values(records).filter(r => r.sessionId).map(r => [r.sessionId, r]));
   // Older files kept only prompt strings in queue. Preserve their order and make
@@ -354,6 +362,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     const rows = [];
     for (const id of targets) {
       updateWorktreeUser(id);
+      index.track(id);   // 行を書き換えたら、かならずここを通る（保存に失敗しても、メモリの状態で索引を合わせる）
       if (!records[id]) continue;
       const json = JSON.stringify(records[id]);
       if (saved.get(id) !== json) rows.push([id, json]);
@@ -476,7 +485,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     return { workspace: state ? { branch: state.branch ?? r.worktree.branch, path: state.path ?? r.worktree.path, origin: r.worktree.origin, state: state.state, files: state.files ?? 0 } : undefined,
       workspaceSummary: workspaceLine(locale, r.worktree, state) };
   }
-  const restore = (r, before) => { for (const key of Object.keys(r)) delete r[key]; Object.assign(r, before); updateWorktreeUser(r.taskId); };
+  const restore = (r, before) => { for (const key of Object.keys(r)) delete r[key]; Object.assign(r, before); updateWorktreeUser(r.taskId); index.track(r.taskId); };
   /**
    * ホストの子を止める。届かなければ（オフライン・許可切れ・応答なし）止める予定（cancelPending）として行に残し、つながり直したとき送り直す
    * （ホストの便りで running に戻さない。mirror）。待つのは CANCEL_HOST_MS まで
@@ -1050,13 +1059,24 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
     spawn(serial(async () => { try { await write([]); touched(); } catch (e) { failed(e, dirty ? 'flush' : 'retry'); } })
       .finally(() => { probing = false; }));
   }
+  // 索引を全件と照らす。載せ漏れ（動きのある行なのに索引に無かった行）は足し、記録に残す。漏れても遅れるのはこの間隔だけ
+  const auditIndex = () => {
+    const missing = index.audit(Object.values(records));
+    if (missing.length) report({ event: 'attentionIndex', count: missing.length, taskId: missing[0] });
+    return missing;
+  };
+  let kicks = 0;
   function kick() {
     if (closed || mutating || !canStart()) return;
     if (fault) { probe(); return; }
+    if (indexAuditEvery > 0 && kicks++ % indexAuditEvery === 0) auditIndex();
     const groups = new Map();
     const notificationDue = r => r.notification === 'pending' && !limitSwitchNotices.has(r.taskId) && !notices.has(r.taskId) && !waited.has(r.taskId) && !waking.has(r.taskId) && deliverable(r)
       && (noticeRetryAt.get(r) ?? -Infinity) <= now() && !heldNotice(r);
-    for (const r of Object.values(records)) {
+    // 完了して通知も済み、残ったコマンドも無い行は、ここで何もしない（コマンドの片付け・通知・steer・実行の開始のどれにも当たらない）ので、索引で除く。
+    // ただしメモリの印（無音・再試行・上限切り替え）が残った行は、印を外す・知らせるために見る
+    const scanned = index.rows([...silenceWaiting.keys(), ...retryNoticed.keys(), ...limitSwitchNotices.keys()]);
+    for (const r of scanned) {
       const switches = limitSwitchNotices.get(r.taskId);
       if (switches?.length && !deliveringLimitSwitch.has(r.taskId)) {
         deliveringLimitSwitch.add(r.taskId);
@@ -1136,6 +1156,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
         groups.get(r.parentSessionId).push(r);
       }
     }
+    for (const r of scanned) index.track(r.taskId);   // 片付いた裏のコマンドなど、この回で動きがなくなった行を外す
     // 同じ親へ届ける完了通知は 1 つにまとめる（ADR 0057）
     for (const [owner, rows] of groups) {
       if (noticeOwners.has(owner)) continue;
@@ -1146,30 +1167,45 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
   return {
     // ホストに任せたタスクの写しは、ホストで動いている（この PC の更新・終了を止めない）。完了通知がまだ届いていないものだけ数える
     // 完了通知を渡している最中か（引き継ぎの前に終わるのを待つ。無停止の更新 2d。動いている子そのもの（busy）は、保持役に載った子は新しいサーバーが引き継ぐので数えない）
-    get settling() { return notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || Object.values(records).some(r => r.notification === 'delivering'); },
+    // 以下の settling・blocksRestart・settlingSessions・busy・running は、動きのある行（索引）だけを見る。見る条件はどれも動きのある行の一部（ACTIVE・delivering・pending）
+    get settling() { return notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || index.some(r => r.notification === 'delivering'); },
     blocksRestart(preservedTasks) {
-      return this.settling || Object.values(records).some(r => !r.host && !preservedTasks.has(r.taskId) &&
-        (live.has(r.taskId) || r.status === 'running' || r.status === 'cancelling'));
+      const blocking = r => !r.host && !preservedTasks.has(r.taskId) && (live.has(r.taskId) || r.status === 'running' || r.status === 'cancelling');
+      return this.settling || [...live.keys()].some(id => records[id] && blocking(records[id])) || index.some(blocking);
     },
     /** 引き継ぎを待たせている通知の依頼元の会話（画面に「どの会話を待っているか」を出す） */
     settlingSessions() {
-      const taskIds = [...notices, ...silenceNotices, ...backgroundNotices, ...commandNotices.values(), ...Object.values(records).filter(r => r.notification === 'delivering').map(r => r.taskId)];
+      const taskIds = [...notices, ...silenceNotices, ...backgroundNotices, ...commandNotices.values(), ...index.rows().filter(r => r.notification === 'delivering').map(r => r.taskId)];
       return [...new Set(taskIds.map(id => records[id]?.parentSessionId).filter(Boolean))];
     },
-    get busy() { return live.size > 0 || notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || Object.values(records).some(r => (ACTIVE.has(r.status) && !r.host) || r.notification === 'pending'); },
-    list(owner) { return Object.values(records).filter(r => !owner || r.parentSessionId === owner).map(r => view(r)); },
+    get busy() { return live.size > 0 || notices.size > 0 || silenceNotices.size > 0 || commandNotices.size > 0 || backgroundNotices.size > 0 || index.some(r => (ACTIVE.has(r.status) && !r.host) || r.notification === 'pending'); },
+    list(owner) { return (owner ? index.childrenOf(owner) : Object.values(records)).map(r => view(r)); },
+    /** 索引を全件と照らして載せ漏れを直し、漏れた行の taskId を返す（定期の監査と同じもの。テストと診断用） */
+    checkIndex() { return auditIndex(); },
     worktreeUsers() { return [...worktreeUsers].map(taskId => ({ taskId, cwd: records[taskId].cwd })); },
     /** sessionIds の会話が作った行と、その子孫の行の view（ホストに任された子の下の孫を数える・止める。docs/remote.md §4.5） */
     descendants(sessionIds) {
-      const roots = new Set(sessionIds.filter(Boolean));
+      // 全件を記録に入った順に、増えなくなるまで何度もなめる手順と同じ順で返す。行を拾うたびに、その行の子の会話が親に加わる:
+      // 同じ回で後ろにある行は同じ回で、前にある行は次の回で拾う。全件をなめる代わりに、親の会話ごとの表（索引）で子の行だけを引く
+      const rank = r => index.rankOf(r.taskId), byRank = (a, b) => rank(a) - rank(b);
       const seen = new Set(), out = [];
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const r of Object.values(records)) {
-          if (seen.has(r.taskId) || !roots.has(r.parentSessionId)) continue;
-          seen.add(r.taskId); out.push(view(r)); grew = true;
-          if (r.sessionId) roots.add(r.sessionId);
+      let pass = [...new Set(sessionIds.filter(Boolean))].flatMap(id => index.childrenOf(id)).sort(byRank);
+      while (pass.length) {
+        const later = [];
+        for (let i = 0; i < pass.length; i++) {
+          const r = pass[i];
+          if (seen.has(r.taskId)) continue;
+          seen.add(r.taskId); out.push(view(r));
+          if (!r.sessionId) continue;
+          for (const child of index.childrenOf(r.sessionId)) {
+            if (seen.has(child.taskId)) continue;
+            if (rank(child) < rank(r)) { later.push(child); continue; }
+            let at = pass.length;
+            while (at > i + 1 && rank(pass[at - 1]) > rank(child)) at--;
+            pass.splice(at, 0, child);
+          }
         }
+        pass = later.sort(byRank);
       }
       return out;
     },
@@ -1182,7 +1218,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
      * 届いていないものだけ。依頼文・振り分けの記録・結果は載せない（過去のタスクは画面が会話ごとに delegation.tasks で読む）
      */
     running() {
-      return Object.values(records).filter(r => ACTIVE.has(r.status) || r.status === 'stopUnconfirmed' || UNDELIVERED.has(r.notification)).map(r => ({
+      return index.rows().filter(r => ACTIVE.has(r.status) || r.status === 'stopUnconfirmed' || UNDELIVERED.has(r.notification)).map(r => ({
         taskId: r.taskId, title: taskTitle(r.title, r.task), status: r.status, parentSessionId: r.parentSessionId, sessionId: r.sessionId,
         backend: r.backend ?? null, model: r.model ?? null, effort: r.effort ?? null, createdAt: r.createdAt ?? null, updatedAt: r.updatedAt ?? null,
         // 走っている間の最終活動。これが変わると running の配信が抑止を破り、開いているバックグラウンドの詳細が読み直される
@@ -1215,6 +1251,7 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
       this.activity(sessionId);
       if (!['tool.start', 'tool.result', 'task.command'].includes(event.type)) return;
       observeCommand(r, event, now(), waiting(sessionId));
+      index.track(r.taskId);   // コマンドの出入りは保存を通らない（残っているコマンドのある行は、止まっていても動きのある行）
       // These observations are live state. A restart marks saved commands as
       // unknown, so saving the whole task file for each command adds no value.
     },
@@ -1517,8 +1554,8 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
           result: '', error: null, instructions: [], instructionRevision: 0, queue: [], sessionId: null, ...row };
         // 最初から終わっている（すぐ終わった・すぐ失敗した）依頼は、結果を ply_delegate の戻りで渡すので、完了通知は送らない
         if (!ACTIVE.has(full.status) && full.status !== 'stopUnconfirmed') full.notification = 'read';
-        records[full.taskId] = full;
-        try { await write([full.taskId]); } catch (e) { delete records[full.taskId]; updateWorktreeUser(full.taskId); failed(e, 'adopt', full.taskId); throw refused(locale); }
+        records[full.taskId] = full; index.add(full);
+        try { await write([full.taskId]); } catch (e) { delete records[full.taskId]; index.remove(full.taskId, full.parentSessionId); updateWorktreeUser(full.taskId); failed(e, 'adopt', full.taskId); throw refused(locale); }
         for (const target of full.routing?.limitSwitches ?? []) queueLimitSwitch(full.taskId, target);
         touched();
         return view(full);
@@ -1590,10 +1627,10 @@ export async function createAgentTasks({ dataDir, prepare, rollback = async () =
             result: '', error: null, instructions: [], instructionRevision: 0,
             queue: [(args.context ? agentT(locale, 'tasks.withContext', { task: args.task, context: args.context }) : args.task)
               + (prepared.worktree ? agentT(locale, 'tasks.worktreeInstruction', { path: prepared.worktree.path, branch: prepared.worktree.branch, origin: prepared.worktree.origin }) : '')] };
-          records[taskId] = row; bySession.set(row.sessionId, row);
+          records[taskId] = row; bySession.set(row.sessionId, row); index.add(row);
           try { await write([taskId]); } catch (e) { failed(e, 'delegate', taskId); throw refused(locale); }
           touched(); return view(row);
-          } catch (e) { delete records[taskId]; updateWorktreeUser(taskId); bySession.delete(prepared.sessionId); await rollback(prepared); throw e; }
+          } catch (e) { delete records[taskId]; index.remove(taskId, owner); updateWorktreeUser(taskId); bySession.delete(prepared.sessionId); await rollback(prepared); throw e; }
         });
         kick(); return row;
       }
