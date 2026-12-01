@@ -45,6 +45,8 @@ export function createWorkspaceDataTransport({ plus, ...hostOptions } = {}) {
 }
 
 const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;
+const reloginKey = 'pleiad.plus.relogin';
+const reloginIntervalMs = 60_000;
 
 /**
  * The release server injects the startup URL only into the pinned browser app.
@@ -52,10 +54,30 @@ const releaseStartup = /^\/_app\/releases\/([a-f0-9]{64})\/startup\.json$/;
  * @param {Location} location
  * @param {typeof fetch} send
  */
-export function createPlusBrowserTransport(startup, location, send = globalThis.fetch.bind(globalThis)) {
+export function createPlusBrowserTransport(startup, location, send = globalThis.fetch.bind(globalThis), {
+  reload = () => location.reload?.(),
+  // sessionStorage は、使えない設定では触るだけで例外になる。使うときに取る（取れなければ読み直さない）。
+  storage = () => globalThis.window?.sessionStorage,
+} = {}) {
   const query = new URLSearchParams(location.search);
   let session;
   let workspace;
+
+  // ログインの期限が切れた（401）とき、同じ画面を 1 回だけ読み直す。入口（旧画面）が Google のログインを黙って確かめて
+  // （アカウントのログインが残っていれば）このページへ戻してくれるので、画面の中でログインを持ち直す必要は無い。
+  // 戻ってもまた 401 のとき（ログアウト直後・アカウント側のログインも切れている）に読み直しを繰り返さないよう、直前の 1 分は見送る。
+  function reloadForLogin() {
+    try {
+      const memory = storage();
+      if (!memory) return;
+      const last = Number(memory.getItem(reloginKey));
+      if (Date.now() - last < reloginIntervalMs) return;
+      memory.setItem(reloginKey, String(Date.now()));
+      reload();
+    } catch {
+      // 記録できなければ読み直さない（繰り返しになりうるため）。呼び出し元は今までどおり 401 の失敗を受け取る。
+    }
+  }
 
   async function request(path, { body, csrf, signal } = {}) {
     const response = await send(path, {
@@ -63,6 +85,7 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
       ...(csrf && { method: 'POST', headers: { 'X-CSRF-Token': csrf,
         ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: JSON.stringify(body) }),
     });
+    if (response.status === 401) reloadForLogin();
     if (!response.ok) {
       const json = await response.json().catch(() => ({}));
       const error = json.error ?? json;
