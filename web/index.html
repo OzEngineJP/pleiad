@@ -44,13 +44,21 @@
 <script>
 {
   const root = document.documentElement, desk = window.plyDesktop;
+  const known = (value) => value === 'ja' || value === 'en';
+  let saved = false;
   try {
     const lang = localStorage.getItem('agent-host-lang');
-    if (lang === 'ja' || lang === 'en') root.lang = lang;
+    if (known(lang)) { root.lang = lang; saved = true; }
     const theme = localStorage.getItem('agent-host-theme');
     if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
     if (localStorage.getItem('agent-host-sidebar') === 'closed') root.classList.add('side-closed');
   } catch {}
+  // Plus が配るブラウザー版（<meta name="pleiad-plus-startup"> がある配信）で、写しがまだ無いときは、Plus のほかの画面と同じ決め方にする
+  // （?lang=ja|en、無ければ navigator.language が ja で始まれば日本語、ほかは英語）。ホストにつながって言語が届けば、client.mjs が写しを直す
+  if (!saved && document.querySelector('meta[name="pleiad-plus-startup"]')) {
+    const asked = new URLSearchParams(location.search).get('lang');
+    root.lang = known(asked) ? asked : String(navigator.language ?? '').toLowerCase().startsWith('ja') ? 'ja' : 'en';
+  }
   if (desk) root.classList.add('desktop', desk.platform === 'darwin' ? 'mac' : 'overlay');
   // リモートの窓（desktop/remote-preload.cjs の plyRemote）。印は脇のいちばん下の行（web/remote-badge.mjs）
   if (window.plyRemote) root.classList.add('remote');
