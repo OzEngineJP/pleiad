@@ -3,8 +3,8 @@ import { t } from '../../../i18n.mjs';
 import type { CursorPoint, CursorSelection, PagePeer } from '../../data/workspace-http';
 import { fieldFor, locate } from './EditableText';
 
-/** 他の人の表示は、色を CSS の変数 --peer に渡す（枠・字・選択の色はそこから） */
-const tint = (color: string) => ({ '--peer': color }) as CSSProperties;
+/** 他の人の表示は、色を CSS の変数 --fill-peer に渡す（枠・字・選択の色はそこから） */
+const tint = (color: string) => ({ '--fill-peer': color }) as CSSProperties;
 const AVATARS = 4;
 
 /** 見出しの近くに並べる、このページを開いている人（自分以外・1 人 1 つ）。丸の中は表示名の頭の 1 文字、名前は重ねたときの title と読み上げに出す */
@@ -42,12 +42,22 @@ type Place = { node: Node; offset: number; field: HTMLElement };
 type Box = { left: number; top: number; width: number; height: number };
 export type PeerMark = { uid: string; name: string; color: string; caret: { left: number; top: number; height: number }; edge: boolean; selection: Box[] };
 
+/** root の中で、属性 attribute を持つ要素を文書順に集める（画面の部品は DOM を問い合わせず、木を歩くだけにする） */
+function elementsWith(root: HTMLElement, attribute: string) {
+  const found: HTMLElement[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if ((node as HTMLElement).hasAttribute(attribute)) found.push(node as HTMLElement);
+  }
+  return found;
+}
+
 /** collab から届いた位置（ブロック id・path・segment・offset）が、いま画面のどこの字か。ブロックが無い・消えた所は undefined */
 function placeOf(root: HTMLElement, point: CursorPoint): Place | undefined {
   const path = point.path.join('.');
-  for (const block of root.querySelectorAll<HTMLElement>('[data-wp-block]')) {
+  for (const block of elementsWith(root, 'data-wp-block')) {
     if (block.dataset.wpBlock !== point.blockId) continue;
-    const field = [...block.querySelectorAll<HTMLElement>('[data-wp-leaf]')]
+    const field = elementsWith(block, 'data-wp-leaf')
       .find(element => (element.dataset.wpPath ?? '') === path && element.dataset.wpSegment === String(point.segment));
     if (!field) return undefined;
     const [node, offset] = locate(field, point.offset);
@@ -62,7 +72,7 @@ function lineBoxes(root: HTMLElement, from: Place, to: Place, origin: DOMRect) {
   range.setStart(from.node, from.offset);
   range.setEnd(to.node, to.offset);
   const boxes: Box[] = [];
-  for (const field of root.querySelectorAll<HTMLElement>('[data-wp-leaf]')) {
+  for (const field of elementsWith(root, 'data-wp-leaf')) {
     if (!range.intersectsNode(field)) continue;
     const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
