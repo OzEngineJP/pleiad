@@ -44,8 +44,17 @@ function oracle(entry) {
   return { dirty, ahead, merged, verified, kind };
 }
 
+/**
+ * この試験が git に許す時間（読みの上限）。本体は 4 秒（READ_TIMEOUT）だが、試験は一時リポジトリの小さな git しか起こさないので、
+ * 4 秒を超えるのは PC が重いとき（4 本並列の試験・ほかの作業）の起動の遅れだけ。注入の手順（node の中継を挟むので 1 回の git が 2 回の起動）は特に遅く、
+ * 注入していない呼び出しまで本物の時間切れになると、確かめたい失敗（degraded・rev-list の失敗…）とは別の「分からない」になって判定が崩れる。
+ * 本物の時間切れを確かめる手順（status が止まる場面）だけ、上限を本体の値に戻す
+ */
+const LOAD_PROOF_READ_TIMEOUT_MS = 30_000;
+
 export default async function (t) {
   const scratch = slash(await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'pleiad-lean-'))));
+  git.setReadTimeout(LOAD_PROOF_READ_TIMEOUT_MS);
   try {
     const repo = `${scratch}/repo`;
     await fs.mkdir(repo, { recursive: true });
@@ -265,7 +274,9 @@ export default async function (t) {
       // status が本物の時間切れ（READ_TIMEOUT 4 秒）。止めた後に未追跡なしの status が走れても、BUSY で起こされなくても、どちらも消さない
       const f3 = await mergedEntry('lean-fail-status-hang', { untracked: true });
       const wip3 = `${f3.path}/wip-lean-fail-status-hang.txt`;
-      const r3 = await settleUnder([{ sub: 'status', has: ['--untracked-files=normal'], hang: true }], f3);
+      git.setReadTimeout(null);   // 本体の上限（4 秒）に戻す。止まった status がこの上限で止められることを確かめる手順なので、ここだけ
+      let r3;
+      try { r3 = await settleUnder([{ sub: 'status', has: ['--untracked-files=normal'], hang: true }], f3); } finally { git.setReadTimeout(LOAD_PROOF_READ_TIMEOUT_MS); }
       t.ok('status が時間切れ（本物の上限）でも消さない（未追跡のファイルも残る）', r3.action === 'kept' && r3.kind === 'unknown' && await intact(f3) && await exists(wip3), JSON.stringify(r3));
       await waitFor(() => git.placeGuard.alive(git.placeGuard.placeOf(f3.path)) === 0);
       git.placeGuard.reset();
@@ -416,6 +427,7 @@ export default async function (t) {
     // 後始末: 残した場所はテストの一時フォルダーごと消える（worktree の登録は一時リポジトリの中）
     for (const entry of [a, b, c, d, m]) { sh(entry.path, 'add', '-A'); if (sh(entry.path, 'status', '--porcelain').trim()) sh(entry.path, 'commit', '-q', '-m', 'tidy'); }
   } finally {
+    git.setReadTimeout(null);   // 同じワーカーの次の試験へ持ち越さない
     await fs.rm(`${scratch}/repo.pleiad`, { recursive: true, force: true }).catch(() => {});
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   }

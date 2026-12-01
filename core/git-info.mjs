@@ -24,6 +24,9 @@ export const REF_PREFIX = 'refs/pleiad/turn/';
 /** worktree を退避して消すときの隠し ref（refs/pleiad/archive/<id>/<時刻>。ADR 0089） */
 export const ARCHIVE_PREFIX = 'refs/pleiad/archive/';
 const READ_TIMEOUT = 4_000;
+/** 読みの上限（既定は READ_TIMEOUT）。試験が、PC が重いときに本物の git が上限に届かないよう上げ下げする（setReadTimeout）。本体は呼ばない */
+let readTimeout = READ_TIMEOUT;
+export const setReadTimeout = (ms) => { readTimeout = Number.isFinite(ms) && ms > 0 ? ms : READ_TIMEOUT; };
 const SNAPSHOT_TIMEOUT = 8_000;
 /**
  * 隠し ref の片付け（dropTurnRefs）用。読みの上限（4 秒）には、数千本の削除が収まらない（Pleiad 自身の開発用リポジトリに 2,182 本あった）。
@@ -56,7 +59,7 @@ export const placeBlocked = (cwd, cls = 'light') => placeGuard.blocked(placeGuar
  * counts: false なら、時間切れ・終了を場所の数えに載せない（休みに入る数えにも、数えの戻しにも）。片付けが使う。BUSY・REST のときは起こさない・止めても終われない子は数える、は変わらない
  * @returns {Promise<{ ok: boolean, stdout: string, stderr: string, code: number|string|null, truncated?: boolean }>}
  */
-async function exec(cwd, args, { env = {}, timeout = READ_TIMEOUT, maxBuffer = MAX_BUFFER, input = null, guarded = false, cls = 'light', signal = null, counts = true } = {}) {
+async function exec(cwd, args, { env = {}, timeout = readTimeout, maxBuffer = MAX_BUFFER, input = null, guarded = false, cls = 'light', signal = null, counts = true } = {}) {
   const place = placeGuard.placeOf(cwd);
   if (guarded) {
     const why = placeGuard.blocked(place, cls);
