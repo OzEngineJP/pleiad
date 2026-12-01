@@ -9,6 +9,7 @@ import { normalizeSdkMessage } from '../../core/backends/claude-normalize.mjs';
 import { quotaText, heldTexts } from '../../web/usage.mjs';
 import { startServer } from '../lib/server.mjs';
 import { open } from '../lib/ws-client.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 export const name = 'usage';
 export const title = '使用枠・残量・欠損・重複通知・記録の永続化';
 export default async function(t) {
@@ -28,9 +29,9 @@ export default async function(t) {
 async function japaneseCases(t) {
   // 画面の起動: 入力欄の controls は作る時点で get() を呼び（承認モードのチップの when）、get() は usageSource を読む。
   // usageSource をそれより後で作ると、起動で ReferenceError になり画面が会話の一覧を出さずに止まる（0.27.0〜0.28.1）
-  const clientSource = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-  const sourceAt = clientSource.indexOf('const usageSource = sessionStore.usage;');
-  const controlsAt = clientSource.indexOf('mainControls.mountControls(');   // 入力欄の controls は web/composer/main-controls.mjs の mountControls で作る
+  const clientSource = readClient();
+  const sourceAt = clientSource.indexOf('app.usageSource = app.sessionStore.usage;');
+  const controlsAt = clientSource.indexOf('app.mainControls.mountControls(');   // 入力欄の controls は web/composer/main-controls.mjs の mountControls で作る
   assert.ok(sourceAt >= 0 && controlsAt >= 0 && sourceAt < controlsAt, 'usageSource は入力欄の controls より前に作る');
   t.ok('usageSource を入力欄の controls より前に作る', true);
   assert.equal(usageWindow('5h', null, null, 300).remainingPercent, null);

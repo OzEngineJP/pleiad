@@ -13,6 +13,7 @@ import { streamMessages } from '../../web/stream-messages.mjs';
 import { localTime, syncServerClock, toolStartedAt } from '../../web/server-clock.mjs';
 import { startServer, ROOT } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'tool-elapsed';
 export const title = '走っているツールの経過: サーバーが受けた時刻から数え、開き直し・再接続でも 0 に戻らない';
@@ -96,7 +97,7 @@ export default withReactHistory(async function (t) {
 
   // ---- 配線（client.mjs・thread-tools.mjs は文字列で）
   {
-    const client = await read('web/client.mjs');
+    const client = readClient();
     const liveTurn = await read('web/live-turn.mjs');   // 進行中のターン（ADR 0319 段 6-3）
     const view = await read('web/conversation-view.mjs');   // 出来事を本文へ描く仕事（ADR 0319 段 6-5）
     const workStatus = await read('web/work-status.mjs');   // 作業の状況（入口の分割で client.mjs から移った）

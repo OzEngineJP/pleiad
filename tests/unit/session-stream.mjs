@@ -140,6 +140,8 @@ export default async function (t) {
     // createHistoryPane が主の会話から受ける値（clearThread が使う）
     toolCardMap: () => state.toolCards,
   });
+  // 入口（web/client.mjs）の最上位の名前は、共有の表 app の項目（`app.名前`）として書いてある。この vm では、上の名前の一式がそのまま global にあるので、app は global を指す
+  vm.runInContext('var app = globalThis;', context);
   const approvals = context.approvals = createHistoryApprovals({
     canPrune: () => !loads.isPending(state.displayLoad),
     onChange: ev => {

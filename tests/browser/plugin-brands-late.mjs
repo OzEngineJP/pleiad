@@ -50,7 +50,7 @@ try {
     await page.route('**/client.mjs', async route => {
       const response = await route.fetch();
       const body = await response.text();
-      await route.fulfill({ response, body: body + '\nwindow.__repeatBrands = change => { const list = structuredClone(state.backends); if (change) list.find(b => b.id === "claude").shortLabel = "Claude " + change; state.backends = []; return loadBackends(list); };' });
+      await route.fulfill({ response, body: body + '\nwindow.__repeatBrands = change => { const list = structuredClone(app.state.backends); if (change) list.find(b => b.id === "claude").shortLabel = "Claude " + change; app.state.backends = []; return app.loadBackends(list); };' });
     });
     await page.addInitScript(id => {
       localStorage.setItem('agent-host-current', id);

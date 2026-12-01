@@ -1,942 +1,130 @@
+// 画面の入口。部品の生成と配線は client-wire/*.mjs に分け、ここは「順序」を決める所だけを持つ:
+//   - 起動の順（各部品を呼ぶ順。元の最上位の文の順のまま）・ホストの接続と受信・イベントの配送順・ページ離脱・最初の画面
+//   - 最上位の名前は共有の表 app（client-app.mjs）の項目。
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
-// ── 第1組（H）の import ──
-import { createHistoryElements, createMountedApprovals, createHistoryRequests, createHistoryHeader, createMainHistory, createReadonlyHistory } from './conversation-presentation.mjs';
-import { createHistoryBoundaries } from './history/boundaries.mjs';
-import { createHistoryNavigation, createHistoryToc } from './history/navigation.mjs';
-import { createHistoryMessageActions } from './message-actions.mjs';
-import { createMessageRows } from './history/message-rows.mjs';
-import { createHistoryEvents, createHistoryLocation } from './conversation-view.mjs';
-import { createModelSwitchPresentation } from './history/model-switch.mjs';
-import { createApprovalPresentation } from './history/approvals.mjs';
-import { createTurnPresentation } from './history/turn.mjs';
-import { createDelegateCards } from './history/delegate-cards.mjs';
-import { createHistoryTitle } from './history/title.mjs';
-import { createHistoryBranches } from './history/branches.mjs';
 import { notify } from './file-actions.mjs';
-import { browserEmbedded, createHostSocket, installHostDownloads } from './remote/browser-view.mjs';
-import { watchHostOnlyLinks } from './host-only-links.mjs';
+import { createHostSocket } from './remote/browser-view.mjs';
 import { setupCodeCopy } from './code-copy.mjs';
-import { createNotificationInbox, createSidebarActions, createSidebarViewport, createTocRowsPresentation, createTodoMenu, mountWorkCommand, createWorkDetailHeadPresentation, createWorkListPresentation, mountConnectionNotice, mountContextMeterMenu, mountNotificationInbox, mountRecentSearch, mountResumeStrip, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, mountWorkDialog, openChangeLog, openTocSheet } from './generated/react.mjs';
+import { createClientTransport } from './transport.mjs';
+import { createPlusHostLink } from './plus-host-link.mjs';
+import { plusSettingsNavigation } from './plus-settings-destination.mjs';
+import { t } from './i18n.mjs';
+import { savedEvent } from './saved-text.mjs';
+import { reloadForVersion } from './connection-status.mjs';
+import { escText, html } from './client-format.mjs';
+import { wireComposer } from './client-wire/composer.mjs';
+import { wireRuntime } from './client-wire/runtime.mjs';
+import { wireFrame } from './client-wire/frame.mjs';
+import { wireConversation } from './client-wire/conversation.mjs';
+import { wireHistory } from './client-wire/history.mjs';
+import { wireSession } from './client-wire/session.mjs';
+import { wireWork } from './client-wire/work.mjs';
+import { wirePanels } from './client-wire/panels.mjs';
+import { wireLists } from './client-wire/lists.mjs';
+import { wireSettings } from './client-wire/settings.mjs';
+import { wireStartup } from './client-wire/startup.mjs';
+import { app } from './client-app.mjs';
 
 setupCodeCopy();
-import { setupRemoteBadge } from './remote-badge.mjs';
-import { createSettingsOperations } from './settings-operations.mjs';
-// ── 第2組（C）の import ──
-import { createChatOutbox } from './outbox.mjs';
-import { createMainComposer } from './composer/main-composer.mjs';
-import { createMessageEditing } from './composer/message-editing.mjs';
-import { createChatDelivery } from './composer/chat-delivery.mjs';
-import { createChatVoice } from './composer/chat-voice.mjs';
-import { createChatShell } from './composer/chat-shell.mjs';
-import { createMainControls } from './composer/main-controls.mjs';
-import { createChatAttachments } from './composer/chat-attachments.mjs';
-import { createChildComposer } from './composer/child-composer.mjs';
-import { createPresenceReporter } from './presence.mjs';
-// host の UI。core とは WebSocket + protocolVersion で話す。
-// 人間の操作と AI のツールは、経路が違っても同じ store・同じイベントを通る（設計メモ 2.2）。
-// 見た目の規則は docs/design-system.md。
-import { setupLongPress } from "./long-press.mjs";
-import { readLegacyBotView, toShowDetail } from "./view-address.mjs";
-// ── 第3組（W）の import ──
-import { createClientWorkStatus } from './work-status.mjs';
-import { createClientInterrupt } from './interrupt.mjs';
-import { createClientTaskCards } from './task-cards.mjs';
-import { createClientWorkDetail } from './work-detail.mjs';
-import { createClientWorkSupport } from './work-side.mjs';
-import { createEffortsView } from './composer-vocab.mjs';
-
-
-// ── 第4組（N・C・W）の import ──
-import { createConversationReadState, watchDisplayedCompletions } from './unread.mjs';
-import { initializeSidebarButtons, mountClientSidebarDrawer } from './sidebar-drawer.mjs';
-import { createClientCompletionNotifications, createNotificationEvents, mountNotificationNavigation } from './notifications.mjs';
-import { createMainSessionRouting } from './session-stream.mjs';
-import { mountSessionSidebar, createClientSessionList } from './session-list-sync.mjs';
-import { createMainConversationSelection, mountMainConversationDrafts, mountMainSessionSettings, mountUpdateDraftFlush } from './generated/client-conversation.mjs';
-import { createClientNativeRoutes } from './view-address.mjs';
-import { mountClientChannels } from './channels/index.mjs';
-import { mountClientNotificationInbox } from './notification-inbox.mjs';
-import { mountSidebarWrites } from './sidebar-writes.mjs';
-import { createRowConnectionMenu } from './sidebar-menus.mjs';
-import { createConversationBootTitle } from './conversation-startup.mjs';
-import { mountConversationPresence } from './presence.mjs';
-
-import { createSessionAccess, createSessionStore } from './session-store.mjs';
-import { createConversationDelivery, createConversationRequests, createConversationSchedules, createConversationWrites, createRoot } from './generated/react.mjs';
-import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelActions, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from './generated/react.mjs';
-import { createHostStartupOperations, createClientTransport, createWorkspaceDataTransport } from './transport.mjs';
-import { createPlusHostLink } from './plus-host-link.mjs';
-import { createConversationSupportOperations } from './generated/react.mjs';
-import { createUiStore, createSaveOperation } from './generated/store.mjs';
-import { mountHistoryView } from './conversation-presentation.mjs';
-import { registerPlusBrowserSettings, registerWorkspacePages } from './generated/react.mjs';
-import { setupFrame } from './frame-bridge.mjs';
-import { plusSettingsNavigation } from './plus-settings-destination.mjs';
-import { randomId } from "./dom.mjs";
-import { t, fmt, applyDom } from "./i18n.mjs";
-import { savedEvent } from "./saved-text.mjs";
-
-import { createClientConnectionStatus, reloadForVersion, watchRemoteReason } from './connection-status.mjs';
-import { createClientAgents } from './client-agents.mjs';
-import { escText, html } from './client-format.mjs';
-import { watchConversationSearch, watchShellBack } from './client-keyboard.mjs';
-import { createClientOverlays, createOperationNotices } from './client-overlays.mjs';
-import { createClientRuntime, readLocalStorage } from './client-runtime.mjs';
-import { desktopHost, openExternalLink } from './link-open.mjs';
-
-// ── 第5組（R・A）の import ──
-import { createConversationRepository } from './repository-status.mjs';
-import { createConversationCompaction } from './ui/side-tools/conversation-context.mjs';
-import { createConnectorLogin } from './ui/data/connector-login.mjs';
-import { createAgentAuthentication, createConnectionChoices, endpointOf } from './agent-connections.mjs';
-import { createConversationBrowserWindows } from './ui/side-tools/browser-windows.mjs';
-import { createClientFramePresentation } from './ui/data/frame-presentation.mjs';
-import { createConversationPanels } from './ui/side-tools/conversation-panels.mjs';
-import { bindAuthenticationSettingsButton, createClientSettings, createComposerUsage } from './ui/data/client-settings.mjs';
-import { createWorkComposer } from './composer/work-composer.mjs';
-import { createWorkControls } from './composer/work-controls.mjs';
-let workComposer = null;   // 子の会話のモーダルの入力欄（web/composer/work-composer.mjs。下の操作の節で作る）
 // protocolVersion は必ず gate する。Plus のブラウザーの接続（plusHost）も同じ値で確かめる
 const PROTOCOL = 4;
-const { transport, requestHost, slowClient, readyDiagnostics, plusBrowser, plusHost } = createClientTransport({
+({ transport: app.transport, requestHost: app.requestHost, slowClient: app.slowClient, readyDiagnostics: app.readyDiagnostics, plusBrowser: app.plusBrowser, plusHost: app.plusHost } = createClientTransport({
   message: key => t(`app.${key}`), protocolVersion: PROTOCOL,
-  canSend: (command, args) => approvals.ready || command !== 'resolvePermission'
+  canSend: (command, args) => app.approvals.ready || command !== 'resolvePermission'
     && (command !== 'invoke' || args.op !== 'secrets.answerRequest'),
+}));
+Object.assign(app, { onEvent, connect, onHostMessage });  // 下の関数宣言（巻き上がる）を、部品が app 経由で使う
+wireComposer();
+wireRuntime();
+wireFrame();
+wireConversation();
+wireHistory();
+wireSession();
+wireWork();
+wirePanels();
+addEventListener('pagehide', event => {
+  void app.saveDraft().catch(() => {});
+  if (event.persisted) return;
+  app.resumeStrip.dispose();
+  app.resume.dispose();
+  app.childSubagents.dispose();
+  app.hostTree.dispose();
+  app.notificationNavigation.dispose();
+  app.unregisterPlusBrowserSettings?.();
+  unsubscribeHost();
+  plusLink?.dispose();
 });
-// 第2組の配線。後で初期化・更新される値は、操作が呼ばれた時点で読む。
-const composerPorts = {
-  get $() { return $; },
-  get accountList() { return accountList; },
-  get accountOptionsOf() { return accountOptionsOf; },
-  get activeBackendId() { return activeBackendId; },
-  get activity() { return activity; },
-  get adoptAttachment() { return adoptAttachment; },
-  get adoptEfforts() { return adoptEfforts; },
-  get agentRows() { return agentRows; },
-  get answeredByChosen() { return answeredByChosen; },
-  get append() { return append; },
-  get applyCwd() { return applyCwd; },
-  get applySessionListDelta() { return applySessionListDelta; },
-  get atBottom() { return atBottom; },
-  get attachMenu() { return attachMenu; }, set attachMenu(value) { attachMenu = value; },
-  get attachedByPath() { return attachedByPath; },
-  get attachedKey() { return attachedKey; },
-  get backFromWorktree() { return backFromWorktree; },
-  get backgroundCounts() { return backgroundCounts; },
-  get behindHere() { return behindHere; },
-  get canCompactHere() { return canCompactHere; },
-  get cancelReceipt() { return cancelReceipt; },
-  get capsOf() { return capsOf; },
-  get captureSendSettings() { return captureSendSettings; },
-  get channelActions() { return channelActions; },
-  get channelsUi() { return channelsUi; },
-  get acceptChatMessage() { return chatDelivery.acceptChatMessage; },
-  get chatAttach() { return chatAttach; },
-  get chatComposer() { return chatComposer; },
-  get chatEdit() { return chatEdit; },
-  get chatRecall() { return chatRecall; },
-  get chatSuggestion() { return chatSuggestion; },
-  get chooseSettings() { return chooseSettings; },
-  get closeMenu() { return closeMenu; },
-  get closeTurnEl() { return closeTurnEl; },
-  get commandMsg() { return commandMsg; },
-  get compactFromDialog() { return compactFromDialog; },
-  get compatEndpoints() { return compatEndpoints; },
-  get completionNotifications() { return completionNotifications; },
-  get composerAgentLang() { return composerAgentLang; },
-  get composerEditor() { return composerEditor; },
-  get composerError() { return composerError; },
-  get composerSelection() { return composerSelection; },
-  get composerShellMode() { return mainComposer.shellMode(); },
-  setShellMode(active, mode) { mainComposer.setShellMode(active, mode); },
-  get composerWait() { return composerWait; },
-  get connChoices() { return connChoices; },
-  get connStatus() { return connStatus; },
-  get connectorsFailure() { return connectorsFailure; },
-  get controls() { return controls; },
-  get conversationRequests() { return conversationRequests; },
-  get conversationSupport() { return conversationSupport; },
-  get conversationWrites() { return conversationWrites; },
-  get copyShellToComposer() { return copyShellToComposer; },
-  get createConversationDelivery() { return createConversationDelivery; },
-  get createConversationSchedules() { return createConversationSchedules; },
-  get createConversationWrites() { return createConversationWrites; },
-  get creatingSession() { return creatingSession; },
-  get cwdOptions() { return cwdOptions; },
-  get draftRevision() { return draftRevision; }, set draftRevision(value) { draftRevision = value; },
-  get draftView() { return draftView; },
-  get drafts() { return drafts; },
-  get dropBlankDraft() { return dropBlankDraft; },
-  get dropSuggestion() { return dropSuggestion; },
-  get editBranch() { return editBranch; },
-  get editDecorate() { return editDecorate; },
-  get editLocate() { return editLocate; },
-  get editPutExtra() { return editPutExtra; },
-  get editRead() { return editRead; },
-  get editSend() { return editSend; },
-  get editTakeExtra() { return editTakeExtra; },
-  get editWrite() { return editWrite; },
-  get effortsLoader() { return effortsLoader; },
-  get effortsView() { return effortsView; },
-  get endpointOf() { return endpointOf; },
-  get endpointViewOf() { return endpointViewOf; },
-  get ensureMessageRow() { return ensureMessageRow; },
-  get filePreview() { return filePreview; },
-  get fitPrompt() { return fitPrompt; },
-  get flashAttachEntry() { return flashAttachEntry; },
-  get flashMessage() { return flashMessage; },
-  get flushDraft() { return flushDraft; },
-  get forkAtReplyEnd() { return forkAtReplyEnd; },
-  get forkFrom() { return forkFrom; },
-  get freshSessionId() { return freshSessionId; },
-  get headerUsage() { return headerUsage; },
-  get historyActions() { return historyActions; },
-  get isRunningHere() { return isRunningHere; },
-  get justCreated() { return justCreated; },
-  get labelOf() { return labelOf; },
-  get limitOp() { return limitOp; },
-  get listLoaded() { return listLoaded; },
-  get loadAccounts() { return loadAccounts; },
-  get loadVocab() { return loadVocab; },
-  get log() { return log; },
-  get mainView() { return mainView; },
-  get markDelivery() { return markDelivery; },
-  get messageAttachments() { return messageAttachments; },
-  get messageCopyText() { return messageCopyText; },
-  get messageOverlays() { return messageOverlays; },
-  get messageRow() { return messageRow; },
-  get modalChild() { return modalChild; },
-  get modeWrites() { return modeWrites; },
-  get mountContextMeterMenu() { return mountContextMeterMenu; },
-  get narrowView() { return narrowView; },
-  get nav() { return nav; },
-  get noAgent() { return noAgent; },
-  get noEfforts() { return noEfforts; },
-  get noteDraftChange() { return noteDraftChange; },
-  get noteSent() { return noteSent; },
-  notify,
-  get openAutoCompactionSettings() { return openAutoCompactionSettings; },
-  get openLightbox() { return openLightbox; },
-  get orderedAttachments() { return orderedAttachments; },
-  get outboxes() { return outboxes; },
-  get paintArmed() { return paintArmed; },
-  get paintContextStrip() { return paintContextStrip; },
-  get paintOutbox() { return paintOutbox; },
-  get paintReceiptRow() { return paintReceiptRow; },
-  get paintSettingsNotice() { return paintSettingsNotice; },
-  get peekVocab() { return peekVocab; },
-  get pendingChoice() { return pendingChoice; },
-  get persistDraft() { return persistDraft; },
-  get place() { return place; },
-  get provisionalByMessage() { return provisionalByMessage; },
-  get provisionalPresent() { return provisionalPresent; },
-  get readStorage() { return readStorage; },
-  get receiptFor() { return receiptFor; },
-  get receipts() { return receipts; },
-  get refreshAuth() { return refreshAuth; },
-  get refreshGit() { return refreshGit; },
-  get refreshOutbox() { return refreshOutbox; },
-  get refreshWorktree() { return refreshWorktree; },
-  get rememberTitle() { return rememberTitle; },
-  get renderAttached() { return renderAttached; },
-  get renderSessions() { return renderSessions; },
-  get replyHead() { return replyHead; },
-  get repository() { return repository; },
-  get resendFrom() { return resendFrom; },
-  get reserveSettings() { return reserveSettings; },
-  get resumeSession() { return resumeSession; },
-  get retiredHere() { return retiredHere; },
-  get revalidateVocab() { return revalidateVocab; },
-  get rewindingNow() { return rewindingNow; }, set rewindingNow(value) { rewindingNow = value; },
-  get rowAgent() { return rowAgent; },
-  get runShellFromComposer() { return runShellFromComposer; },
-  get runtime() { return runtime; },
-  get saveDraft() { return saveDraft; },
-  get saveDraftSoon() { return saveDraftSoon; },
-  get saveReceipts() { return saveReceipts; },
-  get schedules() { return schedules; },
-  get select() { return select; },
-  get selectedBackend() { return selectedBackend; },
-  get selectedMode() { return selectedMode; },
-  get sendMenu() { return sendMenu; },
-  get sendingIds() { return sendingIds; },
-  get sessionStore() { return sessionStore; },
-  get setRemoteOrigin() { return setRemoteOrigin; },
-  get settingsConnection() { return settingsConnection; },
-  get settingsWrites() { return settingsWrites; },
-  get settleReceipt() { return settleReceipt; },
-  get shellComposer() { return shellComposer; },
-  get showMenu() { return showMenu; },
-  get slashSkills() { return slashSkills; },
-  get slowClient() { return slowClient; },
-  get startNew() { return startNew; },
-  get startWorktree() { return startWorktree; },
-  get stopFromDialog() { return stopFromDialog; },
-  get submit() { return submit; },
-  get submittingMessages() { return submittingMessages; },
-  get syncEditTail() { return syncEditTail; },
-  get syncOutboxRows() { return syncOutboxRows; },
-  get syncResume() { return syncResume; },
-  get syncRunState() { return syncRunState; },
-  get syncStopAndResume() { return syncStopAndResume; },
-  get syncTitleControls() { return syncTitleControls; },
-  get syncWorkContext() { return syncWorkContext; },
-  get syncWorkResume() { return syncWorkResume; },
-  get syncWorkUsage() { return syncWorkUsage; },
-  get sys() { return sys; },
-  get thread() { return thread; },
-  get token() { return token; },
-  get transport() { return transport; },
-  get turnSettings() { return turnSettings; },
-  get unsentLocal() { return unsentLocal; },
-  get uploadBlockReason() { return uploadBlockReason; },
-  get usableNow() { return usableNow; },
-  get usageSource() { return usageSource; },
-  get userRaw() { return userRaw; },
-  get vocabCwd() { return vocabCwd; },
-  get voiceUi() { return voiceUi; },
-  get whenOnline() { return whenOnline; },
-  get whoLine() { return whoLine; },
-  get workComposer() { return workComposer; },
-  get worktreeBusyPlan() { return worktreeBusyPlan; },
-  get worktreeCheckState() { return worktreeCheckState; },
-  get wrap() { return wrap; },
-  get writeMode() { return writeMode; },
-  get account() { return state.account; }, set account(value) { state.account = value; },
-  get accountShown() { return state.accountShown; }, set accountShown(value) { state.accountShown = value; },
-  get attached() { return state.attached; }, set attached(value) { state.attached = value; },
-  get auth() { return state.auth; },
-  get backendId() { return state.backendId; },
-  get backends() { return state.backends; },
-  get base() { return state.base; },
-  get busy() { return state.busy; },
-  get current() { return sessionAccess.currentId(); },
-  get cwd() { return state.cwd; }, set cwd(value) { state.cwd = value; },
-  get draft() { return state.draft; },
-  get effort() { return state.effort; }, set effort(value) { state.effort = value; },
-  get effortDisabled() { return state.effortDisabled; }, set effortDisabled(value) { state.effortDisabled = value; },
-  get efforts() { return state.efforts; }, set efforts(value) { state.efforts = value; },
-  get endpoint() { return state.endpoint; }, set endpoint(value) { state.endpoint = value; },
-  get endpointShown() { return state.endpointShown; }, set endpointShown(value) { state.endpointShown = value; },
-  get loadingSession() { return sessionAccess.loadingId(); },
-  get messages() { return state.messages; },
-  get mode() { return state.mode; }, set mode(value) { state.mode = value; },
-  get model() { return state.model; }, set model(value) { state.model = value; },
-  get models() { return state.models; }, set models(value) { state.models = value; },
-  get modes() { return state.modes; }, set modes(value) { state.modes = value; },
-  get prefs() { return state.prefs; },
-  get runningIds() { return state.runningIds; },
-  get sessions() { return sessionAccess.sessions(); },
-  get shownBackend() { return state.shownBackend; }, set shownBackend(value) { state.shownBackend = value; },
-  get switched() { return state.switched; }, set switched(value) { state.switched = value; },
-  get vocabKey() { return state.vocabKey; }, set vocabKey(value) { state.vocabKey = value; },
-};
-const chatOutbox = createChatOutbox(composerPorts);
-const { paintOutbox, paintReceiptRow, paintArmed, syncSendMore } = chatOutbox;
-const mainComposer = createMainComposer(composerPorts);
-const { noteSent, suggestions, dropSuggestion, syncRunState } = mainComposer;
-const messageEditing = createMessageEditing(composerPorts);
-const { resendFrom, openMessageMenu, resendPayload, rewindSend, editTarget, editWrite, editTakeExtra, editPutExtra, editDecorate, editLocate, editSend, editBranch, syncEdit, syncEditTail, setUuid } = messageEditing;
-const chatDelivery = createChatDelivery(composerPorts);
-const { repaintSendFailures, markFailedMessage, hasFailedOutbox, syncOutboxRows, captureSendSettings, submit } = chatDelivery;
-const chatVoice = createChatVoice(composerPorts);
-const chatShell = createChatShell(composerPorts);
-const { copyShellToComposer, changeShellSkip, runShellFromComposer } = chatShell;
-const mainControls = createMainControls(composerPorts);
-const { chooseModel, retryWithModel, pendingChoice, composerSelection, selectedBackend, vocabCwd, adoptEfforts, syncTopbar } = mainControls;
-const chatAttachments = createChatAttachments(composerPorts);
-const { applyCwd, syncAttachButton, attachHostFiles, uploadsHere, adoptUploads, uploadBlockReason, orderedAttachments, renderAttached, flashAttachEntry, adoptAttachment, fitPrompt, wireDropZone, useGitText } = chatAttachments;
-const { submittingMessages } = chatOutbox.initSubmissions();
-const readStorage = readLocalStorage();
-const runtime = createClientRuntime({ isConnected: () => transport.connected });
-const { whenOnline } = runtime;
-const { readCompletions, displayed, acknowledgeDisplayed, noteShown } = createConversationReadState({
-  readStorage,
-  get conversationSupport() { return conversationSupport; }, get renderSessions() { return renderSessions; },
-});
-// 更新の知らせ（web/updates.mjs）。実行中の件数が変わったら脇の知らせの一行を描き直す。setupUpdates が下で入れる
-let updatesUi = null;
+wireLists();
 
-const token = new URL(location.href).searchParams.get("token") ?? "";
-const $ = (id) => document.getElementById(id);
-if (browserEmbedded) {
-  document.documentElement.dataset.remoteEmbedded = '';
-  installHostDownloads(notify);
+// ---------------------------------------------------------------- 接続
+
+// Plus のブラウザーは、ホストへの接続を plusHost が張る（web/plus-host-link.mjs）。ここで張るのはデスクトップ・リモートの WebSocket
+const plusLink = app.plusHost ? createPlusHostLink({ plusHost: app.plusHost, connStatus: app.connStatus,
+  offline() { app.approvals.disconnect(); app.thread.classList.add("activity-offline"); app.frame.start({ nativeAlreadyRestored: true }); },
+  online() { app.thread.classList.remove("activity-offline"); },
+  versionMismatch: status => app.sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
+
+const unsubscribeHost = app.transport.subscribe(onHostMessage);
+wireSettings();
+wireStartup();
+// 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる
+app.composerWait.busy("connect");
+app.bootHold = app.inMobileShell() ? app.readBootTitle() : null;
+if (app.bootHold) {
+  app.syncTitleControls();
+  app.beginHistoryWait({ id: ++app.historyWaitId, sessionId: null, startedAt: performance.now() });
 }
-const {
-  log, thread,
-} = createHistoryElements({
-  $,
-});
-// 静的な HTML の文言（data-i18n*）を今の言語で埋める。以降の処理が書き換える文言より先に済ませる
-const work = createClientWorkSupport({
-  get $() { return $; },
-  get TASK_LIVE() { return TASK_LIVE; },
-  get TASK_STATUS() { return TASK_STATUS; },
-  get activeBackendId() { return activeBackendId; },
-  adoptAttachment,
-  get allTasks() { return allTasks; },
-  get attachedKey() { return attachedKey; },
-  get belongsHere() { return belongsHere; },
-  get cachedVocabFor() { return cachedVocabFor; },
-  get cancelReceipt() { return cancelReceipt; },
-  get capsOf() { return capsOf; },
-  get cardCtx() { return cardCtx; },
-  get cardNote() { return cardNote; },
-  get channelActions() { return channelActions; },
-  get clockOf() { return clockOf; },
-  closeModalPane,
-  get compactFromDialog() { return compactFromDialog; },
-  get completionNotifications() { return completionNotifications; },
-  get connChoices() { return connChoices; },
-  get conversationRequests() { return conversationRequests; },
-  get conversationSupport() { return conversationSupport; },
-  createTodoMenu,
-  createWorkComposer,
-  createWorkControls,
-  createWorkDetailHeadPresentation,
-  createWorkListPresentation,
-  get cwdOptions() { return cwdOptions; },
-  get disposeModalChild() { return disposeModalChild; },
-  get drafts() { return drafts; },
-  get effortsLoader() { return effortsLoader; },
-  get filePreview() { return filePreview; },
-  get flushDetailSettled() { return flushDetailSettled; },
-  get hostMark() { return hostMark; },
-  get hostOnlineNow() { return hostOnlineNow; },
-  get hostTree() { return hostTree; },
-  get hostUntil() { return hostUntil; },
-  get isRunningHere() { return isRunningHere; },
-  get labelOf() { return labelOf; },
-  get limitOp() { return limitOp; },
-  get loadTaskCards() { return loadTaskCards; },
-  get loadVocab() { return loadVocab; },
-  get modalChild() { return modalChild; },
-  set modalChild(value) { modalChild = value; },
-  get modalToc() { return modalToc; },
-  get modeWrites() { return modeWrites; },
-  mountContextMeterMenu,
-  mountTodoCanvas,
-  mountTodoControls,
-  mountTodoEdges,
-  mountTodoMap,
-  mountTodoRename,
-  mountTodoRow,
-  mountTodoStack,
-  mountTodoTabs,
-  mountWorkDialog,
-  get navNarrow() { return navNarrow; },
-  get noEfforts() { return noEfforts; },
-  get notifyWatchers() { return notifyWatchers; },
-  openAutoCompactionSettings,
-  get openDetail() { return openDetail; },
-  openLightbox,
-  get openOnHost() { return openOnHost; },
-  paintMoreEntry,
-  paintReceiptRow,
-  get peekVocab() { return peekVocab; },
-  pendingChoice,
-  persistDraft,
-  get receipts() { return receipts; },
-  get refreshDetail() { return refreshDetail; },
-  get refreshOutbox() { return refreshOutbox; },
-  refreshTaskChromeWindows,
-  get resumeSession() { return resumeSession; },
-  get revalidateVocab() { return revalidateVocab; },
-  get runtime() { return runtime; },
-  get saveReceipts() { return saveReceipts; },
-  get schedules() { return schedules; },
-  get sendingIds() { return sendingIds; },
-  get settingsWrites() { return settingsWrites; },
-  get settleReceipt() { return settleReceipt; },
-  get state() { return state; },
-  get stateMark() { return stateMark; },
-  get stopBackground() { return stopBackground; },
-  get stopFromDialog() { return stopFromDialog; },
-  get subagentLive() { return subagentLive; },
-  get subagentToolsOf() { return subagentToolsOf; },
-  get subagentsHere() { return subagentsHere; },
-  get submittingMessages() { return submittingMessages; },
-  get syncModalChildItem() { return syncModalChildItem; },
-  get syncModalWatch() { return syncModalWatch; },
-  get syncStripVisible() { return syncStripVisible; },
-  get syncWorkContext() { return syncWorkContext; },
-  get syncWorkResume() { return syncWorkResume; },
-  get syncWorkUsage() { return syncWorkUsage; },
-  get taskById() { return taskById; },
-  get taskWaiting() { return taskWaiting; },
-  get uiStore() { return uiStore; },
-  get unsentLocal() { return unsentLocal; },
-  get updateHeaderEntry() { return updateHeaderEntry; },
-  get watchSessions() { return watchSessions; },
-  get whenOnline() { return whenOnline; },
-  get workComposer() { return workComposer; },
-  set workComposer(value) { workComposer = value; },
-});
-const {
-  backgroundHere, timeOf, restorePastSubagents, restoreChildSubagents, backgroundItems,
-  backgroundCounts, syncWorkEntry, itemAccount, modelText, clockText, elapsedText, markOf,
-  renderBackground, openWork, paintDetailHead, syncWorkStop, openFromCard,
-} = work;
-work.mountDialog();
-applyDom(document);
-mainComposer.captureTemplate();
-// 「サイドバーを開く」の名前は件数を入れて書く（web/open-sidebar-mark.mjs）ので、HTML の data-i18n には置かない。一覧が届くまでは件数なし
-initializeSidebarButtons();
-const { workSide } = work.mountListSide();
-// CSS の content: に出す文言。style.css・file-preview.css が var(--i18n-…) で読む（CSS に言語ごとの文言を持たない）
-for (const [name, text] of [["untitled", t("session.untitled")], ["default", t("chat.model.default")], ["showing", ` ${t("app.previewShowing")}`]]) {
-  document.documentElement.style.setProperty(`--i18n-${name}`, JSON.stringify(text));
+app.side.skeleton();
+if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
+if (app.plusBrowser) {
+  // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
+  const nativeStart = app.initialNativeRoute?.area === 'chats' || app.initialNativeRoute?.area === 'channels';
+  void app.plusBrowser.loadSession().then(session => {
+    const { account } = session;
+    app.frame.plus({ signedIn: true, account: { email: account.email, operator: Boolean(account.billingAdminUrl) } },
+      plusSettingsNavigation(session));
+  }).catch(console.error).finally(() => (nativeStart ? connect() : app.frame.start()));
+} else {
+  connect();
 }
-
-// 入力欄（web/md-editor.mjs、ADR 0060）。Markdown をその場で整える編集欄。textarea と同じ窓口（value・selectionStart・placeholder…）を持つので、
-// 以降のコードは今までどおり $("prompt").value などで触る。添付は字の間の 1 行の印（[添付] パス）が原子になり、実体の情報は state.attached、
-// 送っている途中のものは uploads（仮の ID）が持つ。シェルの形の間は整形も文中の添付もしない（composerPlain）
-// 入力欄の部品（web/composer/composer.mjs）。字の欄・添付・書けない待ち・高さ・キー・送信の口を持つ。チップ・送信の日時・/・! は下で use〜 で差し込む。
-// 添付の実体は state.attached に置き、持ち主は今の会話（作っている間は null）。書けない待ちの間は積まない（開いた会話の下書きで消されるか、
-// 予約した送信に紛れる）。札の出入りだけでは下書きを保存しない（字の入力で保存される）。
-// 書けない待ちは disabled ではなく readonly + aria-busy。初めて接続して会話を開くまでは「接続しています…」（その間に書いた字は、開いた会話の下書きで上書きされるため）
-const conversationRequests = createConversationRequests(requestHost);
-const { chatComposer, chatAttach, composerEditor, composerWait, chatEdit, chatRecall, chatSuggestion } = mainComposer.mountInput();
-// 接続の状態（web/connection-status.mjs）。切れた一行は 1.5 秒続いてから、トークンが古いと分かったら案内に替えて再接続をやめる
-const connStatus = createClientConnectionStatus({ token, remote: window.plyRemote, t,
-  present: connectionNotice => uiStore.setState({ connectionNotice }),
-  announce: connectionAnnouncement => uiStore.setState({ connectionAnnouncement }),
-  time: fmt.time, reconnect: () => connect(), onChange: () => syncRunState() });
-// 作ったばかりで、いま select している会話の id。開き直しと違い入力欄が正本（saveDraft・送信の予約・送信ボタンが見る）
-let freshSessionId = null;
-
-// この画面を配ったサーバーの版（サーバーが index.html に埋める。web/interrupt.mjs の versionReload）
-const SERVED_BUILD = document.querySelector('meta[name="pleiad-build"]')?.content ?? "";
-let notifyPc = { done: true, reply: true, failed: true };
-let shellStopped = false;
-const { watchingNow, openNotificationTarget, completionNotifications } = createClientCompletionNotifications({
-  get shellStopped() { return shellStopped; }, set shellStopped(value) { shellStopped = value; }, get notificationNavigation() { return notificationNavigation; },
-  get openNotificationSettings() { return openNotificationSettings; }, get notifyPc() { return notifyPc; },
-  get state() { return state; }, get modalWatchId() { return modalWatchId; },
-  get channelsUi() { return channelsUi; },
-});
-const notificationEvents = createNotificationEvents({
-  get state() { return state; }, completionNotifications, inbox: () => notificationInbox,
-  mobile: () => mobileNotify, settings: () => notifySettings,
-});
-const {
-  approvals,
-} = createMountedApprovals({
-  get paintWaitingCards() { return paintWaitingCards; }, get sessionLoads() { return sessionLoads; },
-  get state() { return state; },
-});
-const settingsOperations = createSettingsOperations(requestHost);
-const hostStartup = createHostStartupOperations({ request: requestHost, transport });
-const conversationSupport = createConversationSupportOperations(requestHost);
-const uiStore = createUiStore();
-const frame = setupFrame(uiStore, { setSidebar: open => setSidebar(open), getSettings: () => onboarding,
-  plusBrowser, enterHost: () => connect(), beforeSignOut: plusHost ? () => plusHost.clearHostCaches() : undefined,
-  getNativeNavigation: () => nativeNavigation,
-  loadPlusNavigation: desktopHost() ? () => requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
-registerWorkspacePages(uiStore, t, plusBrowser ? async () => {
-  const { createPlusWorkspaceReader } = await import('./generated/workspace.mjs');
-  return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(plusBrowser) });
-} : undefined);
-const unregisterPlusBrowserSettings = plusBrowser ? registerPlusBrowserSettings(frame.openPlusBrowserSettings)
-  : desktopHost() ? registerPlusBrowserSettings(async (section, kind) => {
-    const theme = document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    const { url } = await requestHost('plusSettingsLink', { section, kind, theme });
-    if (!openExternalLink(url)) throw new Error('Invalid Plus settings link');
-  }) : null;
-mountConnectionNotice({ store: uiStore, noteHost: $('connNoteHost'), sideHost: $('connLostHost'), liveHost: $('connLiveHost'),
-  recheck: connStatus.recheck, leave: connStatus.leave });
-const {
-  historyActions, handoffActions, historyBrowser,
-} = createHistoryRequests({
-  approvals, requestHost,
-});
-const {
-  historyBodies, updateHeaderEntry, setRemoteOrigin, startForkPending,
-} = createHistoryHeader({
-  $, get browserEntry() { return browserEntry; }, get commitTitle() { return commitTitle; },
-  get openMainConversationMenu() { return openMainConversationMenu; },
-  get sessionTodo() { return sessionTodo; }, get suggestTitle() { return suggestTitle; }, thread,
-  get toc() { return toc; }, uiStore,
-});
-const sessionStore = createSessionStore({ cmd: requestHost, browserEmbedded });
-const { outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites } = chatDelivery.initDelivery();
-const sessionAccess = createSessionAccess(uiStore, sessionStore);
-const agents = createClientAgents({
-  sessions: sessionAccess.sessions, currentId: sessionAccess.currentId, getDefaultBackend: () => state.backendId,
-  fetchBackends: () => conversationRequests.backends(), beforeBrands: () => renameHandoffCards(),
-  onBackends(backends) {
-    state.backendId = backends.some(b => b.id === state.prefs.backend)
-      ? state.prefs.backend : state.backendId ?? backends[0]?.id ?? null;
-    state.shownBackend ??= state.backendId;
-    controls.paint();
-    inputSettings.receiveBackends(backends);
-    autoCompactionSettings.receiveBackends(backends);
-    refreshAuth().catch(() => {});
-  },
-  getComposerBackend: () => composerSelection().backend, syncTopbar, sessionStore,
-});
-const { retiredHere, activeBackendId, capsOf, subagentToolsOf, labelOf, backendLabels, loadBackends,
-  cachedVocabFor, peekVocab, loadVocab, revalidateVocab, forgetVocab, subscribeBrands, cwdOptions } = agents;
-const state = {
-  // 安全装置で別のモデルに切り替わった印（承認済み 2026-11-13。docs/design-system.md「モデルの切り替え」）。{ sessionId, model, from, turnLive }。
-  // 入力欄のモデルの札の「⇄ X」と使用量の行き先に使い、切り替わらずに終わったターンの後か、人がモデルを替えたときに消える
-  switched: null,
-  threadIndex: { threads: [], totals: {} },   // bot のスレッドの索引（channels.threads。脇の置き場所の木）
-  get current() { return sessionAccess.currentId(); },
-  set current(id) { sessionAccess.select(id); },
-  get loadingSession() { return sessionAccess.loadingId(); },
-  set loadingSession(id) { uiStore.setState({ loadingSession: id }); },
-  draft: { status: null, cwd: "" },   // 新規セッションの予約（引き継いだ状態と作業ディレクトリ）。current が null のときだけ意味を持つ
-  get sessions() { return sessionAccess.sessions(); },
-  set sessions(sessions) { uiStore.setState({ sessions }); },
-  statuses: [],
-  get backends() { return agents.backends(); },
-  backendId: null,    // 新しいセッションを始めるときに使うエージェント
-  modes: {},
-  mode: "default",     // 次のターンに使う承認モード
-  models: {},
-  vocabKey: null,   // models・modes がどの選択（エージェント・アカウント・作業場所）の一覧か（web/composer-vocab.mjs）
-  model: "",           // 次のターンに使うモデル（空 = 既定に従う）
-  // 入力欄のチップ（web/composer-controls.mjs）が出す値。予約があれば予約の値
-  cwd: "",             // 次のターンの作業ディレクトリ
-  shownBackend: null,  // 次のターンのエージェント
-  efforts: {},         // 選べるエフォートの段（core/effort.mjs の形。'' の resolvesTo が既定の段）
-  effort: "",          // 次のターンのエフォート（空 = 既定に従う）
-  effortDisabled: false,
-  account: "",         // 次のターンの Claude のアカウント（空 = ログイン中のアカウント）
-  accountShown: false, // アカウントの選択を出すか（登録が無く、選んでもいない会話には出さない）
-  endpoint: "",        // 次のターンの互換の接続先（空 = 公式）。Claude Code・Codex だけ
-  endpointShown: false, // 接続先の節を出すか（接続先を選べるエージェントのとき）
-  prefs: {},           // 新しいセッションを始めるときの既定
-  awaitingSession: false,  // 新規セッションの id 待ち（自分が送った直後だけ真）
-  attached: [],        // 次の送信で渡す添付（{name, path, kind}）
-  askedFor: new Set(), // 一覧に無いセッションのために取り直した記録（取り直しの繰り返しを防ぐ）
-  work: { count: 0, turns: [], subagents: [], background: [] },
-  runningIds: new Set(),   // いま走っているセッション（サーバの running が正）
-  stopping: new Set(),     // 中断を頼んだが、まだ止まり終えていないセッション（押した瞬間と、サーバの running の stopping）
-  bgWaiting: new Map(),    // 裏を待っているセッション -> 待っている本数（running のターン行の phase と background が正）
-  waitingIds: new Set(),   // 承認・回答を待っているセッション
-  chromeWaitIds: new Set(),
-  answerWaitIds: new Set(),   // waitingIds のうち、待っているものが質問への回答だけのセッション（一覧は「回答待ち」と言う。Issue #231）   // waitingIds のうち、待っているものが Chrome の操作だけのセッション（一覧は「Chrome の操作待ち」と言う）
-  // 未解決の承認: id -> permission イベントの中身。会話を開き直すたびに描き直す材料。
-  // running が載せるのは id と道具名だけなので、カードを組み立てられるのはこちらだけ
-  get waitingCards() { return approvals.cards; },
-  // 会話ごとのコンピューター操作の状態（computer.state。running / waiting のものだけ。idle は消す）。waiting の行の表示に使う
-  submitting: false,       // 新規セッションを送った直後（id が決まるまで）
-  contextInfo: null,   // 今のセッションの読み込み記録（sessionContext の戻り）。右パネル「この会話のコンテキスト」と「…」の変更ありの点に使う
-  contextInfoId: null, // 上の記録がどのセッションのものか
-  auth: new Map(),         // backendId -> authStatus の戻り（{ supported, loggedIn, account?, detail?, pending?, unconfirmed? }。unconfirmed は受動では分からない = 未ログインと断定しない）
-  authUrl: new Map(),      // backendId -> { url, message } ログインの途中で出た URL
-  authNote: new Map(),     // backendId -> 直前のログインの時間切れ・失敗の一文（カードの中に出す。次のログインで消える。ADR 0243）
-  logoutNote: new Map(),   // backendId -> 直前のログアウトの失敗の一文（押したカードの中に出す。次のログアウト・ログインで消える）
-  busy: false,             // 枝の動きの最中。重ねて動かさない
-  compactions: [],
-  rebuilds: [],            // 記録からの組み立て直しの区切り（contextRebuild イベント・loadSession の rebuilds。ADR 0287）
-  contextWindow: null,
-  compactionAt: null,
-  compactionPhase: null,
-  rebuildPhase: null,      // 組み立て中（contextRebuild phase start）の帯の印
-};
-const conversationRepository = createConversationRepository({
-  sessionStore, state, get panels() { return panels; }, paintMoreEntry,
-  get controls() { return controls; }, paintSettingsNotice, paintWorktreeLines,
-});
-const { repository, refreshGit, refreshWorktree, worktreeTurnsChanged, worktreeLineMode,
-  worktreeBusyPlan, worktreeCheckState,
-  worktreeNextText } = conversationRepository;
-
-// 中断と再開・作業の状態（web/interrupt.mjs・web/work-status.mjs）。下の履歴・承認の部品が値で受けるので、その前に作る
-const interrupt = createClientInterrupt({
-  get $() { return $; },
-  accountLabel,
-  get activity() { return activity; },
-  get append() { return append; },
-  authFailureRow,
-  get belongsHere() { return belongsHere; },
-  get capsOf() { return capsOf; },
-  get completionNotifications() { return completionNotifications; },
-  get controls() { return controls; },
-  get conversationRequests() { return conversationRequests; },
-  get conversationSupport() { return conversationSupport; },
-  get freshSessionId() { return freshSessionId; },
-  mountResumeStrip,
-  get outboxes() { return outboxes; },
-  get promptPlaceholder() { return promptPlaceholder; },
-  renderSessions,
-  get retiredHere() { return retiredHere; },
-  get runtime() { return runtime; },
-  get state() { return state; },
-  get submittingMessages() { return submittingMessages; },
-  syncRunState,
-  syncSendMore,
-  get syncWorkStop() { return syncWorkStop; },
-  get thread() { return thread; },
-  get uiStore() { return uiStore; },
-  get updatesUi() { return updatesUi; },
-  uploadsHere,
-  get workComposer() { return workComposer; },
-});
-const {
-  interruptHistoryLine, paintInterruptLine, syncResume, resumeSession, syncWorkResume,
-  syncResumeStrip, isRunningHere, stoppingHere, syncStopAndResume,
-} = interrupt;
-const status = createClientWorkStatus({
-  get $() { return $; },
-  get activity() { return activity; },
-  get belongsHere() { return belongsHere; },
-  get paintDelegateCards() { return paintDelegateCards; },
-  paintSettingsNotice,
-  get refresh() { return refresh; },
-  get renderBackground() { return renderBackground; },
-  renderSessions,
-  get restoreChildSubagents() { return restoreChildSubagents; },
-  get restorePastSubagents() { return restorePastSubagents; },
-  get resumeSettled() { return resumeSettled; },
-  get scheduleRefresh() { return scheduleRefresh; },
-  get state() { return state; },
-  syncRunState,
-  get syncWorkEntry() { return syncWorkEntry; },
-  get taskIndex() { return taskIndex; },
-  get worktreeTurnsChanged() { return worktreeTurnsChanged; },
-});
-const {
-  behindHere, turnStartHere, syncWaitingStatus, applyRunning,
-} = status;
-
-const { voiceDelivery } = chatVoice.initVoiceDelivery();
-// 送った直後の仮の添付（messageId -> 添付）。本物の添付が届くまで、吹き出しにその場で出す
-const {
-  provisionalByMessage, mainView, sessionLoads, activity, closeTurnEl, clearThread, historyRow, paintedFloor,
-  loadAllOlder,
-} = createMainHistory({
-  $, activeBackendId, get aiMsg() { return aiMsg; }, backgroundCounts, behindHere,
-  get branches() { return branches; }, cachedVocabFor, chatEdit, conversationWrites, historyBodies,
-  get historyPresent() { return historyPresent; }, get isBoundaryTool() { return isBoundaryTool; },
-  isRunningHere, get linkDelegateCard() { return linkDelegateCard; }, log, markFailedMessage,
-  get markSentBy() { return markSentBy; }, get markSentLate() { return markSentLate; },
-  get nav() { return nav; }, noteEndpointFailure, onEvent, get onReplyArrived() { return onReplyArrived; },
-  get onStopping() { return onStopping; }, get onTurnOk() { return onTurnOk; },
-  get onTurnSettled() { return onTurnSettled; }, outboxes, get paintable() { return paintable; },
-  get paintCompactions() { return paintCompactions; },
-  get paintDelegateStates() { return paintDelegateStates; }, paintInterruptLine, paintOutbox,
-  get paintUser() { return paintUser; }, get paintUserTools() { return paintUserTools; },
-  get placeJunctions() { return placeJunctions; }, select, sessionStore, setUuid,
-  get spine() { return spine; }, state, get stopComputer() { return stopComputer; }, stoppingHere,
-  get stripActions() { return stripActions; }, subagentToolsOf, syncEdit, syncHistory, syncWorkEntry,
-  get systemHistoryNode() { return systemHistoryNode; }, get taskNoticeNode() { return taskNoticeNode; },
-  thread, get turnFailedRow() { return turnFailedRow; }, get turnStartHere() { return turnStartHere; },
-  get userMsg() { return userMsg; }, get userRaw() { return userRaw; }, voiceDelivery,
-});
-
-const conversationCompaction = createConversationCompaction({
-  state, capsOf, selectedBackend, retiredHere,
-  get narrowView() { return narrowView; }, paintMoreEntry, historyActions, select, sys: (...args) => sys(...args),
-  get onboarding() { return onboarding; },
-});
-const { paintContextStrip, syncStripVisible,
-  phoneView } = conversationCompaction;
-function canCompactHere(...args) { return conversationCompaction.canCompactHere(...args); }
-function cancelScheduledCompaction(...args) { return conversationCompaction.cancelScheduledCompaction(...args); }
-function showRowCompactionError(...args) { return conversationCompaction.showRowCompactionError(...args); }
-function requestCompaction(...args) { return conversationCompaction.requestCompaction(...args); }
-function openAutoCompactionSettings(...args) { return conversationCompaction.openAutoCompactionSettings(...args); }
-const {
-  paintable, paintCompactions, closedQuestions, acceptCompaction, acceptRebuild,
-} = createHistoryBoundaries({
-  $, get append() { return append; }, canCompactHere, get filePreview() { return filePreview; }, fitPrompt,
-  historyBodies, paintContextStrip, paintedFloor, requestCompaction, state, submit, thread,
-});
-const {
-  wrap, atBottom, scrollToEnd, navNarrow, nav, place, append, sys,
-} = createHistoryNavigation({
-  $, isRunningHere, log, mainView, thread,
-});
-
-// 会話の移動（最新へ。docs/design-system.md「会話の移動」）。末尾へ送るのは上の scrollToEnd（実寸の確定を待つ）
-let navSession = null;   // 最新へのボタンの新着を数えている会話。替わったら数え直す（paintSession）
-
-/**
- * 操作の失敗・知らせは会話の流れに入れない（ADR 0067）。会話の中の出来事の行（sys）は、その会話のターンの失敗・履歴を読めない・
- * 圧縮と接続の問題のように、会話そのものの出来事だけにする。
- * 脇の行・メニューからの操作は脇の帯（side.showUndo。失敗は再試行の無い形）へ、入力欄・メッセージ・タイトルからの操作は入力欄の上のエラー行（#settingsError）へ、
- * ログインの時間切れ・失敗はそのエージェントのカードの中（state.authNote）へ出す
- */
-const { sideNote, composerError } = createOperationNotices({
-  showUndo: (...args) => side.showUndo(...args),
-  showComposerError: text => { $("settingsError").textContent = text; },
-});
-const {
-  spine, wireActions, stripActions, replyHead, messageCopyText, forkAtReplyEnd, messageAttachments,
-} = createHistoryMessageActions({
-  openMessageMenu, get userRaw() { return userRaw; },
-});
-
-/**
- * 発言の「編集して再送信」「再送信」。基本は同じ会話の中で送り直す（後ろの発言は消える。ADR 0102）。
- * 編集は、いつもの入力欄に元の本文と添付を入れて「編集中」にする（chatEdit。送り直すと消えるものは入力欄の上の帯に出る）。
- * 後ろに消えるものがある再送信も同じ形で、［送り直す］へフォーカスを置く。何も消えない再送信はすぐ送り直す
- */
-
-
-const { editRead } = messageEditing.mountMessageMenus();
-// 同じ会話で送り直している間の会話（サーバーの rewind イベントで自分の画面を二重に読み直さない）
-let rewindingNow = null;
-
-
-
-
-// ---- 入力欄の「編集中」の持ち分（chatEdit の host。web/composer/edit-mode.mjs）
-
-const {
-  whoLine, userMsg, markSentBy, markSentLate, userRaw, paintUser, paintUserTools, provisionalPresent,
-  taskNoticeNode, systemHistoryNode, commandMsg, paintHeaderUsage, aiMsg, isBoundaryTool,
-} = createMessageRows({
-  activeBackendId, cachedVocabFor, capsOf, changeShellSkip, get controls() { return controls; },
-  get filePreview() { return filePreview; }, get goButton() { return goButton; }, historyActions,
-  historyBodies, interruptHistoryLine, get isDelegateTool() { return isDelegateTool; }, labelOf,
-  openConversation, openLightbox, openWork, retiredHere, get routingLogo() { return routingLogo; }, setUuid,
-  get shellHistory() { return shellHistory; }, state, get switchRow() { return switchRow; }, syncTopbar,
-  get TASK_STATUS() { return TASK_STATUS; }, get taskById() { return taskById; },
-  get turnFailedRow() { return turnFailedRow; }, get watchValueWidth() { return watchValueWidth; },
-  wireActions,
-});
-/** 送ってから吹き出しができるまでの仮の添付（messageId で引く。行を作るときに 1 度だけ使う） */
-
-/**
- * Pleiad の完了通知の 1 行。「✓（失敗は ✕）・委譲先のロゴ・依頼の題 …… 届いた時刻」の並びで、字は出さない（委譲のカードと同じ並び。ADR 0067）。
- * 「委譲の結果（完了）」は読み上げ名と title、委譲先の名前はロゴの title が持つ。時刻は触れたときだけ。子の会話へは矢印のアイコン。
- * 開くと結果の本文だけで、エージェントに渡した全文は奥の折りたたみ。読めない形（まとめ通知・古い形）や本文が無いときは、従来の「再開しました」の 1 行
- */
-
-/**
- * `!` の行の「入力欄に写す」（走らせない）。空の欄で走らせられる会話なら、シェルの形でコマンドを入れる（web/shell-composer.mjs）。
- * 書きかけがある・使えない会話では、`! コマンド` の文として後ろに足す
- */
-
-const { shellHistory } = chatShell.initHistory();
-
-
-
-
-
-const {
-  switchRow, trackSwitch, restoreSwitched, answeredByChosen,
-} = createModelSwitchPresentation({
-  chooseModel, get controls() { return controls; }, paintHeaderUsage, retryWithModel, state,
-});
-
-/** モデルを人が選んだ（入力欄・「次のターンから使う」）。切り替わった印は人の選択で消える */
-
-
-const switchedHere = () => (state.switched && state.switched.sessionId === state.current ? state.switched.model : null);
-
-/** 会話の下端に付いていく（本体は web/conversation-view.mjs） */
-function followBottom(ms = 320) { mainView.followBottom(ms); }
-const {
-  applyWaitingCards, clearSettingCards, enableWaitingTrace, onComputerState, paintComputerWait,
-  paintPendingPerms, permissionCard, questionCard, renameHandoffCards, renderDetailApproval, rowApprovalCard,
-  settleSettingCards, stopComputer, traceWaitingDraw, paintWaitingCards,
-} = createApprovalPresentation({
-  $, activeBackendId, activity, append, approvals, get bg() { return bg; },
-  get browserEntry() { return browserEntry; }, get browserSettings() { return browserSettings; }, capsOf,
-  get channelsUi() { return channelsUi; }, chromeAgentName, closeTurnEl, get controls() { return controls; },
-  handoffActions, historyActions, historyBodies, historyBrowser, isRunningHere,
-  get modalChild() { return modalChild; }, modalChildPermission: (...args) => modalChildPermission(...args), openConversation, openWork,
-  get paintDelegateCards() { return paintDelegateCards; }, paintDetailWaitingCards: (...args) => paintDetailWaitingCards(...args),
-  get panels() { return panels; }, renderBackground, renderSessions,
-  get reportPanelError() { return reportPanelError; }, sessionLoads, slowClient, state, syncStopAndResume,
-  syncWaitingStatus, syncWorkEntry, thread, transport, wrap,
-});
-
-// ---------------------------------------------------------------- イベント
-
-const sessionRouting = createMainSessionRouting({
-  state,
-  get syncWorkEntry() { return syncWorkEntry; }, get syncTopbar() { return syncTopbar; },
-  get mainView() { return mainView; }, displayed, get headerUsage() { return headerUsage; },
-  renderSessions, get scheduleRefresh() { return scheduleRefresh; },
-  get rewindingNow() { return rewindingNow; }, select,
-});
-const { isMine } = sessionRouting;
-
-// ---- 途中送信の配達（server の userMessage.pending / userMessage.delivered）
-//
-const {
-  turnFailedRow, onStopping, onTurnOk, onReplyArrived, onTurnSettled, messageRow, markDelivery,
-  ensureMessageRow,
-} = createTurnPresentation({
-  authFailureRow, connectorsFailure, isRunningHere, mainView, nav, refreshAuth,
-  get resumeSettled() { return resumeSettled; }, state, syncRunState, sys, get toc() { return toc; },
-});
-
-const { receiveHistorySettings, receiveHistoryLineage, applyHistoryEvent } = createHistoryEvents({
-  state, paintContextStrip, settleSettingCards, sessionStore, onComputerState, acceptCompaction, acceptRebuild,
-  closedQuestions, trackSwitch, mainView,
-  onChatGptError: () => {
-    compatEndpoints.invalidate();
-    sessionStore.invalidateHeader();
-    agentConnections.invalidateChatGpt();
-    syncTopbar().catch(() => {}); renderAuth();
-  },
-});
-
-/**
- * 送れなかった原因が「エージェントがまだ使えない」ことなら、原因の一文と、設定と同じ形の行をその場に出す（web/send-fail.mjs）。
- * 状態が変わるたびに描き直し（renderAuth → repaintSendFailures）、直ったら「再送する」が塗りになる。
- */
-
-
-/**
- * 登録した Claude アカウントの claude.ai のコネクターで止まった発言・ターンの、直す入口（web/connectors-fail.mjs。ADR 0340 段 3）。
- * outbox: 発言は渡っていない（送信待ちの「送れませんでした」）。送り直しは送信待ちの再送（messageAction の retry）。
- * そうでなければ（ターンの途中で切れた）、ログインの期限切れの行と同じ巻き戻しの送り直し（resendFailedTurn）
- */
-// claude.ai のログイン（使用量の認可）を待っている失敗の行（アカウントの id → 済んだ・失敗・取り消しを渡す口）
-const connectorLogin = createConnectorLogin({
-  get claudeAccounts() { return claudeAccounts; }, state, conversationRequests, resendFailedTurn,
-  composerError,
-});
-function connectorsLoginEvent(...args) { return connectorLogin.connectorsLoginEvent(...args); }
-function connectorsFailure(...args) { return connectorLogin.connectorsFailure(...args); }
 /** 送れなかった発言が会話に残っている（発言のある会話には一覧を出さず、送れなかった行で知らせる） */
 
 function onEvent(ev, replay = false) {
-  if (conversationPanels.browserEvent(ev)) return;
-  if (sessionSidebar.onChannelEvent(ev, replay)) return;
-  if (notificationEvents.inboxChanged(ev)) return;
-  if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { sessionTodo.onEvent(ev); return; }
-  if (ev.type?.startsWith('shell.')) return chatShell.receiveShell(ev);
-  if (notificationEvents.completion(ev, replay)) return;
-  if (ev.type === 'outbox') return chatDelivery.receiveOutbox(ev);
-  sessionRouting.turnEnd(ev, replay);
-  if (notificationEvents.permission(ev, replay)) return;
+  if (app.conversationPanels.browserEvent(ev)) return;
+  if (app.sessionSidebar.onChannelEvent(ev, replay)) return;
+  if (app.notificationEvents.inboxChanged(ev)) return;
+  if (ev.type === 'todosChanged' || ev.type === 'todoListChanged') { app.sessionTodo.onEvent(ev); return; }
+  if (ev.type?.startsWith('shell.')) return app.chatShell.receiveShell(ev);
+  if (app.notificationEvents.completion(ev, replay)) return;
+  if (ev.type === 'outbox') return app.chatDelivery.receiveOutbox(ev);
+  app.sessionRouting.turnEnd(ev, replay);
+  if (app.notificationEvents.permission(ev, replay)) return;
   // 子の会話のモーダルが見ている会話の出来事なら、詳細を読み直す（間引いて。ADR 0315 の段 2）
-  if (!replay) followDetail(ev);
-  if (!replay && sessionLoads.capture(ev, state.current)) return;
+  if (!replay) app.followDetail(ev);
+  if (!replay && app.sessionLoads.capture(ev, app.state.current)) return;
   // 作業のダイアログが子の会話の実例で開いているなら、その会話の出来事は実例が描く（主が同じ会話を開いているときは主が描く）
-  if (!replay && modalChild && routeModalChild(ev)) return;
-  if (clientSettings.preferencesEvent(ev)) return;
-  if (ev.type === 'schedules') return chatOutbox.receiveSchedules(ev);
-  if (clientSettings.settingsChangeEvent(ev)) return;
-  if (receiveHistorySettings(ev)) return;
+  if (!replay && app.modalChild && app.routeModalChild(ev)) return;
+  if (app.clientSettings.preferencesEvent(ev)) return;
+  if (ev.type === 'schedules') return app.chatOutbox.receiveSchedules(ev);
+  if (app.clientSettings.settingsChangeEvent(ev)) return;
+  if (app.receiveHistorySettings(ev)) return;
   // 別の窓・別の端末（この窓も含む）で完了を確認した。一覧の青い丸だけが変わる
-  if (displayed.onEvent(ev)) return;
-  if (clientSettings.accountSettingsEvent(ev)) return;
-  if (conversationPanels.worktreeEvent(ev)) return;
-  if (clientSettings.usageEvent(ev)) return;
-  if (cards.receiveTaskSettings(ev)) return;
-  if (receiveHistoryLineage(ev, replay)) return;
-  if (conversationPanels.chromeConnectionEvent(ev)) return;
-  if (ev.type === 'promptSuggestion' && ev.sessionId) return mainComposer.receiveSuggestion(ev);
-  if (ev.type === 'userMessage' && ev.sessionId && !replay) dropSuggestion(ev.sessionId);
+  if (app.displayed.onEvent(ev)) return;
+  if (app.clientSettings.accountSettingsEvent(ev)) return;
+  if (app.conversationPanels.worktreeEvent(ev)) return;
+  if (app.clientSettings.usageEvent(ev)) return;
+  if (app.cards.receiveTaskSettings(ev)) return;
+  if (app.receiveHistoryLineage(ev, replay)) return;
+  if (app.conversationPanels.chromeConnectionEvent(ev)) return;
+  if (ev.type === 'promptSuggestion' && ev.sessionId) return app.mainComposer.receiveSuggestion(ev);
+  if (ev.type === 'userMessage' && ev.sessionId && !replay) app.dropSuggestion(ev.sessionId);
   // 渡った発言の受け取りは、開いていない会話と子の会話の分も片付ける。
-  if ((ev.type === 'userMessage' || ev.type === 'userMessage.delivered') && ev.messageId) settleReceipt(ev.messageId);
-  if (ev.type === 'nextSettings' && typeof ev.worktreePending === 'boolean') mainComposer.receiveWorktreePending(ev);
-  detail.receiveChildContext(ev);
-  if (ev.type === 'title') titleSaves.receive(ev.sessionId, ev.title);
-  if (clientSessionList.receiveNewSession(ev)) return;
-  if (!isMine(ev)) return clientSessionList.receiveOtherSessionEvent(ev);
+  if ((ev.type === 'userMessage' || ev.type === 'userMessage.delivered') && ev.messageId) app.settleReceipt(ev.messageId);
+  if (ev.type === 'nextSettings' && typeof ev.worktreePending === 'boolean') app.mainComposer.receiveWorktreePending(ev);
+  app.detail.receiveChildContext(ev);
+  if (ev.type === 'title') app.titleSaves.receive(ev.sessionId, ev.title);
+  if (app.clientSessionList.receiveNewSession(ev)) return;
+  if (!app.isMine(ev)) return app.clientSessionList.receiveOtherSessionEvent(ev);
   switch (ev.type) {
     case 'contextWindow':
     case 'compaction':
@@ -959,24 +147,24 @@ function onEvent(ev, replay = false) {
     case "present":
     case 'modelSwitch':
     case "turnResult":
-      return applyHistoryEvent(ev, replay);
+      return app.applyHistoryEvent(ev, replay);
     case "sessionsChanged":
-      return clientSessionList.receiveSessionsChanged(ev);
+      return app.clientSessionList.receiveSessionsChanged(ev);
     case 'claudeSdk':
     case 'claudeAccountsChanged':
     case 'agentAccountsChanged':
     case 'compatEndpointsChanged':
-      agentAuthentication.connectionEvent(ev);
+      app.agentAuthentication.connectionEvent(ev);
       break;
     case "nextSettings":
-      return receiveNextSettings(ev);
+      return app.receiveNextSettings(ev);
     // エージェントの変更は会話に行を出さない（入力欄の「次のターンから」の行と引き継ぎの案内が持つ。ADR 0067）
     case "backend":
-      return mainSessionSettings.receiveBackendChange();
+      return app.mainSessionSettings.receiveBackendChange();
     case "auth":
-      return agentAuthentication.authEvent(ev);
+      return app.agentAuthentication.authEvent(ev);
     case "session":
-      return sessionRouting.adoptSession(ev);
+      return app.sessionRouting.adoptSession(ev);
 
     // 設定の変化（状態・タイトル・承認モード・モデル・作業ディレクトリ・AI の分岐・指示の読み直し）は会話に行を出さない。
     // 結果は別の場所（脇の行・見出し・入力欄のチップと「次のターンから」・分岐の節）に出ている。誰がいつ変えたかは脇の行の「変更の記録」（ADR 0067）
@@ -985,832 +173,116 @@ function onEvent(ev, replay = false) {
     case "statusIcon":
     case "group":
     case "title":
-      return clientSessionList.receiveSelectedSessionEvent(ev);
+      return app.clientSessionList.receiveSelectedSessionEvent(ev);
 
     case "fork":
-      return receiveHistoryFork(ev);
+      return app.receiveHistoryFork(ev);
 
     case "rewind":
-      return sessionRouting.rewind(ev);
+      return app.sessionRouting.rewind(ev);
 
     case "mode":
     case "model":
     case "cwd":
-      return mainSessionSettings.receiveSelectionChange();
+      return app.mainSessionSettings.receiveSelectionChange();
 
     case 'contextRefreshed':
     case 'contextUsage':
-      return conversationPanels.contextEvent(ev);
+      return app.conversationPanels.contextEvent(ev);
     case "running":
       // 走っている本数はサーバが持っている。こちらはそれに合わせるだけ
-      applyRunning(ev);
+      app.applyRunning(ev);
       return;
 
     case "turnEnd":
-      mainView.apply(ev, replay);
+      app.mainView.apply(ev, replay);
       // git の状態（ブランチ・変更の数）はターンの終わりに取り直す。開いている git パネルも（ADR 0085）
-      if (ev.sessionId && ev.sessionId === state.current) {
-        repository.invalidateGit();
-        refreshGit({ force: panels.isGitOpen() }).catch(() => {});
-        panels.gitChanged();
+      if (ev.sessionId && ev.sessionId === app.state.current) {
+        app.repository.invalidateGit();
+        app.refreshGit({ force: app.panels.isGitOpen() }).catch(() => {});
+        app.panels.gitChanged();
       }
       // 右パネルの Hooks の「発火の記録」はターンの終わりに会話へ残る。開いていれば取り直す
-      if (ev.sessionId && ev.sessionId === state.current && panels.isContextOpen()) panels.refreshContext();
-      return refresh();
+      if (ev.sessionId && ev.sessionId === app.state.current && app.panels.isContextOpen()) app.panels.refreshContext();
+      return app.refresh();
   }
 }
 
-
-const { efforts: effortsLoader, loadHistory } = sessionStore;
-const effortsView = createEffortsView({ loader: effortsLoader });
-const noEfforts = () => ({ '': { label: t('chat.next.useDefault') } });
-
-// ---------------------------------------------------------------- エージェントの認証
-// ログインの持ち方はエージェントごとに違う（Claude は Claude Code のログインをそのまま、
-// codex は app-server 越しに ChatGPT）。カードは全エージェントに出す（login に対応しない
-// エージェントにもインストール・CLI の情報がある。サインインなどの操作は capabilities ごとに畳む）。
-// 置き場は設定メニューの中。常設しない。ログインが要るときだけ脇の下に一行で知らせる。
-// 設定モーダル内にURLを出し、コールバックを取れないときは手貼りの欄を出す。
-
-let noAgent = null;
-const agentAuthentication = createAgentAuthentication({
-  openSettings,
-  get claudeAccounts() { return claudeAccounts; }, forgetVocab,
-  get channelsUi() { return channelsUi; },
-  get agentAccounts() { return agentAccounts; },
-  get compatEndpoints() { return compatEndpoints; }, effortsLoader, sessionStore, syncTopbar, state,
-  settingsOperations,
-  get onboarding() { return onboarding; }, get noAgent() { return noAgent; }, capsOf, accountList,
-  loadAccounts,
-  get openPlusPage() { return openPlusPage; },
-  get plusSettings() { return plusSettings; }, $,
-  get settingsConnection() { return settingsConnection; },
-  get syncAuthDot() { return syncAuthDot; }, repaintSendFailures, sys, historyActions, historyBodies,
-  messageRow, syncHistory, composerError, resendFrom, conversationRequests, rewindSend,
-  messageAttachments, thread, wrap, relayoutBranches: (...args) => relayoutBranches(...args), append,
-});
-const { agentConnections, connIsDefault, setConnDefault, askConnLists, connCounts, connPanel,
-  askLogout, connAddEnd, revealAgentConns, mountPanel, closeAgentConns, toggleAgentConn,
-  parkConnPanels, restoreConnPanels, restoreConnFocus, authCancelling, rowAgent, usableNow,
-  agentRows,
-  authListeners } = agentAuthentication;
-function refreshAuth(...args) { return agentAuthentication.refreshAuth(...args); }
-function openAgentConns(...args) { return agentAuthentication.openAgentConns(...args); }
-function loadConfirmedEndpoints(...args) { return agentAuthentication.loadConfirmedEndpoints(...args); }
-function renderAuth(...args) { return agentAuthentication.renderAuth(...args); }
-function authUrlBox(...args) { return agentAuthentication.authUrlBox(...args); }
-function authLogin(...args) { return agentAuthentication.authLogin(...args); }
-function checkAuthNow(...args) { return agentAuthentication.checkAuthNow(...args); }
-function authFailureRow(...args) { return agentAuthentication.authFailureRow(...args); }
-function resendFailedTurn(...args) { return agentAuthentication.resendFailedTurn(...args); }
-function noteEndpointFailure(...args) { return agentAuthentication.noteEndpointFailure(...args); }
-// ---------------------------------------------------------------- 入力欄の combo
-// 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
-
-const mainSessionSettings = mountMainSessionSettings({
-  transport, state, composerWait, $, labelOf,
-  worktreeNextText, capsOf, conversationRequests,
-  get syncTopbar() { return syncTopbar; }, get syncWorkResume() { return syncWorkResume; },
-  get applySessionListDelta() { return applySessionListDelta; }, get shellComposer() { return shellComposer; },
-  get paintWorktreeLines() { return paintWorktreeLines; }, get scheduleSessionPaint() { return scheduleSessionPaint; },
-  get controls() { return controls; }, get belongsHere() { return belongsHere; },
-  get isRunningHere() { return isRunningHere; }, get compatEndpoints() { return compatEndpoints; },
-  get endpointLabel() { return endpointLabel; }, get accountLabel() { return accountLabel; },
-  refresh: (...args) => refresh(...args),
-});
-const { turnSettings, settingsWrites, settingsFailures, modeWrites, writeMode, reserveSettings, justCreated, noteDraftChange, draftView, sendDraftSettings, syncSettingsHold } = mainSessionSettings;
-function receiveNextSettings(...args) { return mainSessionSettings.receiveNextSettings(...args); }
-function chooseSettings(...args) { return mainSessionSettings.chooseSettings(...args); }
-function paintSettingsNotice(...args) { return mainSessionSettings.paintSettingsNotice(...args); }
-
-const connectionChoices = createConnectionChoices({
-  requestHost, sessionStore, $,
-  get onboarding() { return onboarding; }, forgetVocab, agentConnections, renderAuth, connIsDefault,
-  setConnDefault, connAddEnd, labelOf, capsOf, state, effortsLoader, syncTopbar, mountPanel,
-  get usageSource() { return usageSource; }, openAgentConns,
-});
-const { claudeAccounts,
-  agentAccounts } = connectionChoices;
-function accountList(...args) { return connectionChoices.accountList(...args); }
-function loadAccounts(...args) { return connectionChoices.loadAccounts(...args); }
-function accountOptionsOf(...args) { return connectionChoices.accountOptionsOf(...args); }
-function accountLabel(...args) { return connectionChoices.accountLabel(...args); }
-function defaultEndpointLabel(...args) { return connectionChoices.defaultEndpointLabel(...args); }
-function endpointLabel(...args) { return connectionChoices.endpointLabel(...args); }
-function endpointViewOf(...args) { return connectionChoices.endpointViewOf(...args); }
-/**
- * 会話の予約を書いている間の選択（まだ nextSettings に載っていない分）。書いている間に来た一覧の写しは書く前の予約を持つので、
- * そのまま表示すると、選んだ直後のチップが前の選択へ戻る。最後に選んだ意図を、一覧の写しや保存の応答より優先して見せる。
- * エージェントを変える選択は、その先の既定へ戻る（draftView と同じ）ので reset を付け、前のエージェントの予約の値を読ませない。
- * 取り消す操作（cancel）が混ざるときは重ねない（保存できた値を見せる）
- */
-/**
- * 接続先の警告（入力欄の上の一文）は 1 つ。互換の接続先を選んでいればその警告、公式なら選んだアカウントの警告（ADR 0359）
- */
-
-const { compatEndpoints } = connectionChoices.startEndpoints();
-const { connChoices } = connectionChoices.connectChoices();
-
-const { folderUpload } = chatAttachments.initFolderUpload();
-let attachMenu = null;   // 添付のボタン（+）のメニュー（wireDropZone で作る。どの接続でも開く。ADR 0252）
-
-
-/** モデルの一覧・エフォートの段が見る作業場所。会話があればその次のターンの場所、まだ無い草稿では選んでいる場所。
- *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える。 */
-
-// 使用量の取得は設定の「使用量」とヘッダーのチップで共有する（同じエージェントの取得が走っていれば相乗り）。
-// 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
-const usageSource = sessionStore.usage;
-const { setupComposerUsage, usageLogin } = createComposerUsage({
-  $, source: usageSource, getBackends: () => state.backends, claudeAccounts, accountList,
-  openSettings: () => { void settingsConnection.openSettings('usage'); },
-});
-// i18n-dynamic: channels:side.botState.
-const { controls, slashSkills } = mainControls.mountControls();
-
-
-// ---------------------------------------------------------------- セッション一覧（web/side.mjs）
-
-const sessionSidebar = mountSessionSidebar({
-  requestHost, uiStore, state, sideNote, frame,
-  readCompletions, backendLabels,
-  createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
-  get channelsUi() { return channelsUi; }, get nativeNavigation() { return nativeNavigation; },
-  get startNew() { return startNew; }, get openFromSearch() { return openFromSearch; },
-  get botEnablement() { return botEnablement; }, get settleDrawer() { return settleDrawer; },
-  get setStatusOf() { return setStatusOf; }, get rowMenu() { return rowMenu; },
-  get groupMenu() { return groupMenu; }, get menus() { return menus; },
-  get setGrouped() { return setGrouped; }, get joinGroup() { return joinGroup; },
-  get moveGroup() { return moveGroup; }, get showSidebarMenu() { return showSidebarMenu; },
-  get newGroupItem() { return newGroupItem; }, get openSettings() { return openSettings; },
-  get narrowView() { return narrowView; }, get drawerOpen() { return drawerOpen; },
-  get copy() { return copy; }, get workComposer() { return workComposer; },
-  get visibleSessionRows() { return visibleSessionRows; }, get sidebarWrites() { return sidebarWrites; },
-  get nativeAddress() { return nativeAddress; }, get pendingRows() { return pendingRows; },
-  get pendingStatuses() { return pendingStatuses; }, get schedules() { return schedules; },
-  get syncResumeStrip() { return syncResumeStrip; }, get syncResume() { return syncResume; },
-});
-const { sidebarActions, channelActions, side, listLoaded, threadIndex, loadThreadIndex } = sessionSidebar;
-function renderSessions(...args) { return sessionSidebar.renderSessions(...args); }
-const { contextMenu, messageOverlays, closeMenu, showMenu, showChannelMenu } = sessionSidebar.overlays;
-
-// ---------------------------------------------------------------- 中断と再開（docs/design-system.md「中断と再開」）
-
-const { resume, resumeSettled } = interrupt.bindResume();
-const { limitOp, schedules } = chatOutbox.initSchedules();
-
-const { resumeStrip } = interrupt.mountResume();
-watchDisplayedCompletions({
-  displayed, state,
-});
-
-let creatingSession = null;
-let historyWaitId = 0;
-const mainConversationSelection = createMainConversationSelection({
-  state, uiStore, runtime, draftView, activeBackendId,
-  receipts, saveReceipts, composerWait, $, clearThread,
-  conversationWrites, side, sendDraftSettings, renderSessions, settingsWrites,
-  modeWrites, conversationRequests, chatRecall, chatAttach, closedQuestions,
-  paintContextStrip, syncSettingsHold, chatSuggestion, suggestions, connStatus,
-  sessionStore, sessionLoads, displayed, loadHistory, sys,
-  mainView, paintOutbox, refreshOutbox, restoreSwitched, nav,
-  thread, paintPendingPerms, paintComputerWait, paintInterruptLine, acknowledgeDisplayed,
-  noteShown, activity, behindHere, syncResume, atBottom,
-  scrollToEnd, resendPayload, provisionalByMessage, provisionalPresent, log,
-  settingsFailures, transport, composerError, startForkPending,
-  get creatingSession() { return creatingSession; }, set creatingSession(value) { creatingSession = value; }, get setDrawer() { return setDrawer; },
-  get bootHold() { return bootHold; }, set bootHold(value) { bootHold = value; }, get saveDraft() { return saveDraft; },
-  get watchTaskRoot() { return watchTaskRoot; }, get drafts() { return drafts; },
-  get draftRevision() { return draftRevision; }, set draftRevision(value) { draftRevision = value; }, get renderAttached() { return renderAttached; },
-  get fitPrompt() { return fitPrompt; }, get syncTopbar() { return syncTopbar; },
-  get settleDrawer() { return settleDrawer; }, get applySessionListDelta() { return applySessionListDelta; },
-  get dropBlankDraft() { return dropBlankDraft; }, get persistDraft() { return persistDraft; },
-  get adoptUploads() { return adoptUploads; }, get noAgent() { return noAgent; },
-  get onboarding() { return onboarding; }, get refresh() { return refresh; },
-  get branches() { return branches; }, get openingDraft() { return openingDraft; }, set openingDraft(value) { openingDraft = value; },
-  get taskChromeRows() { return taskChromeRows; }, get chromeWindowRows() { return chromeWindowRows; }, set chromeWindowRows(value) { chromeWindowRows = value; },
-  get channelsUi() { return channelsUi; }, get noteNativeAddress() { return noteNativeAddress; },
-  get syncWorkEntry() { return syncWorkEntry; }, get freshSessionId() { return freshSessionId; }, set freshSessionId(value) { freshSessionId = value; },
-  get syncRunState() { return syncRunState; }, get loadDraft() { return loadDraft; },
-  get revealMessage() { return revealMessage; }, get narrowView() { return narrowView; },
-  get taskById() { return taskById; }, get taskIndex() { return taskIndex; },
-  get backgroundItems() { return backgroundItems; }, get openWork() { return openWork; },
-  get bg() { return bg; }, get waitDetailSettled() { return waitDetailSettled; },
-  get historyWaitId() { return historyWaitId; }, set historyWaitId(value) { historyWaitId = value; }, get branchSnapshots() { return branchSnapshots; },
-  get navSession() { return navSession; }, set navSession(value) { navSession = value; }, get toc() { return toc; },
-  get isRunningHere() { return isRunningHere; }, get placeJunctions() { return placeJunctions; },
-  get panels() { return panels; }, get refreshContextInfo() { return refreshContextInfo; },
-  get rightPane() { return rightPane; }, get refreshTaskChromeWindows() { return refreshTaskChromeWindows; },
-  get loadTaskCards() { return loadTaskCards; }, get backgroundCounts() { return backgroundCounts; },
-  get relayoutBranches() { return relayoutBranches; }, get promptPlaceholder() { return promptPlaceholder; },
-  get restorePastSubagents() { return restorePastSubagents; }, get loadBranches() { return loadBranches; },
-  get pendingBranchReload() { return pendingBranchReload; }, set pendingBranchReload(value) { pendingBranchReload = value; }, get pendingHistorySync() { return pendingHistorySync; }, set pendingHistorySync(value) { pendingHistorySync = value; },
-  get finishBranchChange() { return finishBranchChange; }, get branchAnchor() { return branchAnchor; },
-});
-const { draftReview, canEditDraft, openFromSearch, openGate, beginHistoryWait, mostRecentSession, forkTail, switchTo } = mainConversationSelection;
-function startNew(...args) { return mainConversationSelection.startNew(...args); }
-function select(...args) { return mainConversationSelection.select(...args); }
-function openConversation(...args) { return mainConversationSelection.openConversation(...args); }
-function syncHistory(...args) { return mainConversationSelection.syncHistory(...args); }
-function forkFrom(...args) { return mainConversationSelection.forkFrom(...args); }
-
-// ---------------------------------------------------------------- バックグラウンド
-// サブエージェント・委譲した Pleiad タスク・裏で動くコマンドを 1 つのダイアログ（左に一覧、右に詳細）にまとめる。
-// 利用者から見ればネイティブのサブエージェントと Pleiad タスクの違いは要らないので、どちらも「サブエージェント」として並べ、
-// モデル名で見分けられるようにする。入口は会話末尾の「バックグラウンド N」と、会話の中の委譲のツールカード。
-// 詳細はメインパネルと同じ部品（筋・節・発言者と時刻・考えた内容・ツールカード・画像）で描く（docs/design-system.md「バックグラウンド」）。
-
-const cards = createClientTaskCards({
-  get $() { return $; },
-  get activity() { return activity; },
-  get paintDelegateCards() { return paintDelegateCards; },
-  get renderBackground() { return renderBackground; },
-  get restoreChildSubagents() { return restoreChildSubagents; },
-  get sessionStore() { return sessionStore; },
-  get state() { return state; },
-  get syncWorkEntry() { return syncWorkEntry; },
-  get thread() { return thread; },
-});
-const {
-  belongsHere, subagentsHere, subagentLive, stateMark, taskRoot, watchTaskRoot,
-  delegateRoots, notifyWatchers, loadTaskCards, watchSessions, repaintTasks,
-} = cards;
-const { TASK_STATUS, TASK_LIVE, taskIndex, askedTasks } = cards.mountTaskIndex();
-/** browser.chromeWindows の行そのまま（この会話と直接の子。入口の窓数と ⋯ の一覧が読む）。会話を替えたら捨てる */
-let chromeWindowRows = [];
-const conversationBrowserWindows = createConversationBrowserWindows({
-  state, browserEmbedded,
-  get chromeWindowRows() { return chromeWindowRows; }, set chromeWindowRows(value) { chromeWindowRows = value; },
-  get panels() { return panels; }, $,
-  get reportPanelError() { return reportPanelError; }, openConversation, modalPaneTarget: (...args) => modalPaneTarget(...args),
-  get modalRightPane() { return modalRightPane; }, paintDelegateCards: (...args) => paintDelegateCards(...args), conversationSupport, showMenu,
-  get rightPane() { return rightPane; },
-  get browserEntry() { return browserEntry; },
-});
-const { taskChromeRows, closingChildWindows, handoffWaiting } = conversationBrowserWindows;
-function openChildChromeWindow(...args) { return conversationBrowserWindows.openChildChromeWindow(...args); }
-function closeChildChromeWindow(...args) { return conversationBrowserWindows.closeChildChromeWindow(...args); }
-function refreshTaskChromeWindows(...args) { return conversationBrowserWindows.refreshTaskChromeWindows(...args); }
-const { channelTaskListeners, channelRoots, cardCtx, allTasks, taskById } = cards.taskSubscriptions();
-const detail = createClientWorkDetail({
-  get $() { return $; },
-  get TASK_LIVE() { return TASK_LIVE; },
-  get activeBackendId() { return activeBackendId; },
-  aiMsg,
-  get allTasks() { return allTasks; },
-  get backgroundHere() { return backgroundHere; },
-  get bg() { return bg; },
-  get cachedVocabFor() { return cachedVocabFor; },
-  get capsOf() { return capsOf; },
-  get conversationSupport() { return conversationSupport; },
-  get conversationWrites() { return conversationWrites; },
-  createRoot,
-  createTocRowsPresentation,
-  get dialogPanelId() { return dialogPanelId; },
-  get displayed() { return displayed; },
-  get elapsedText() { return elapsedText; },
-  get filePreview() { return filePreview; },
-  get historyBodies() { return historyBodies; },
-  get historyPresent() { return historyPresent; },
-  get isBoundaryTool() { return isBoundaryTool; },
-  get itemAccount() { return itemAccount; },
-  get labelOf() { return labelOf; },
-  get linkDelegateCard() { return linkDelegateCard; },
-  get loadHistory() { return loadHistory; },
-  markSentBy,
-  markSentLate,
-  get modalChild() { return modalChild; },
-  set modalChild(value) { modalChild = value; },
-  get modalPresence() { return modalPresence; },
-  mountHistoryView,
-  mountWorkCommand,
-  get navNarrow() { return navNarrow; },
-  noteEndpointFailure,
-  get noteShown() { return noteShown; },
-  openTocSheet,
-  get outboxes() { return outboxes; },
-  get paintDelegateStates() { return paintDelegateStates; },
-  get paintDetailHead() { return paintDetailHead; },
-  paintUser,
-  paintUserTools,
-  get panels() { return panels; },
-  get permissionCard() { return permissionCard; },
-  get questionCard() { return questionCard; },
-  get readonlyThread() { return readonlyThread; },
-  get refreshOutbox() { return refreshOutbox; },
-  get renderBackground() { return renderBackground; },
-  get renderDetailApproval() { return renderDetailApproval; },
-  get repaintTasks() { return repaintTasks; },
-  get rowApprovalCard() { return rowApprovalCard; },
-  get sessionStore() { return sessionStore; },
-  get settingsConnection() { return settingsConnection; },
-  setupComposerUsage,
-  spine,
-  get state() { return state; },
-  stripActions,
-  get subagentToolsOf() { return subagentToolsOf; },
-  syncDialogPanels,
-  syncRunState,
-  get syncWorkStop() { return syncWorkStop; },
-  systemHistoryNode,
-  taskNoticeNode,
-  get timeOf() { return timeOf; },
-  get traceWaitingDraw() { return traceWaitingDraw; },
-  turnFailedRow,
-  userMsg,
-  get userRaw() { return userRaw; },
-  get workComposer() { return workComposer; },
-  get workControls() { return workControls; },
-  wrap,
-});
-const {
-  taskWaiting, hostMark, hostOnlineNow, hostUntil, clockOf, syncWorkUsage, compactFromDialog,
-  syncWorkContext, stopFromDialog, openDetail, flushDetailSettled, waitDetailSettled,
-  followDetail, refreshDetail, openOnHost, paintDetailWaitingCards, modalChildPermission,
-  routeModalChild, syncModalChildItem, disposeModalChild, stopBackground,
-  modalPaneTarget, modalWatchId, syncModalWatch, workThread,
-} = detail;
-const { hostTree } = detail.mountHostTree();
-const { bg, childSubagents } = work.mountWorkList();
-detail.initializeChildContext();
-let modalChild = null;
-detail.initializeDetail();
-/**
- * 読むだけの筋。メインパネルの paintHistory と同じ部品（wrap・userMsg・aiMsg・考えた内容・ツールカード・画像）で、描く先だけを変える。
- * 発言のメニューは本体と同じ部品（⋯・右クリック・コピー）で、分岐・編集・再送は出さない（この会話の発言ではない。項目は CHILD_MENU が絞る）。走っている子は末尾に稼働表示（弧だけ）を置く。
- * 依頼元（親）は「あなた」と同じ扱いで、最初の「依頼」も追加の指示も自分の発言と同じ部品（Markdown・吹き出し・畳み方・時刻）で描き、
- * 発言者の語だけ「依頼」「追加の指示」にする。まだ子に渡っていない追加の指示は、差し込み待ち（sending）ならメインパネルの作業中の送信と同じ状態の行、
- * 待機（queued。途中送信できない子）なら末尾に時計の印、届かず終わったもの（dropped）は弱い字（ADR 0067。docs/design-system.md「バックグラウンド」）
- */
-const {
-  historyPresent, readonlyThread,
-} = createReadonlyHistory({
-  activeBackendId, backFromWorktree, capsOf, get clockIcon() { return clockIcon; }, historyBodies,
-  historyRow, itemAccount, labelOf, openOnHost, startWorktree, state, userMsg, worktreeLineMode, wrap,
-});
-
-// ---- 会話の中の委譲のカードから開く
-
-const {
-  isDelegateTool, clockIcon, goButton, watchValueWidth, linkDelegateCard, routingNames, routingLogo,
-  paintDelegateCards, paintDelegateStates, cardNote,
-} = createDelegateCards({
-  $, activeBackendId, allTasks, askedTasks, backgroundItems, cachedVocabFor, capsOf, cardCtx, clockOf,
-  clockText, closeChildChromeWindow, closingChildWindows, conversationSupport, delegateRoots, elapsedText,
-  hostMark, labelOf, loadVocab, markOf, modelText, get onboarding() { return onboarding; },
-  openChildChromeWindow, openFromCard, openWork, get settingsConnection() { return settingsConnection; },
-  state, subagentToolsOf, TASK_LIVE, TASK_STATUS, taskById, taskChromeRows, taskIndex,
-  get taskRoot() { return taskRoot; }, thread, timeOf,
-});
-
-// ---- 委譲カードの振り分けの理由（docs/design-system.md「委譲カード」）
-// 閉じたカードは 1 行（「委譲・ロゴ・題 …… 状態の印・経過」）。ロゴは委譲先。開くと「依頼」「委譲先」（自動・種類・難しさ → 行き先、飛ばした候補）と
-// 内訳（web/delegation-routing-view.mjs）、入力・出力の JSON は折りたたみの奥。自動で選んだときだけ「自動」の印・判定・候補・やり直し（固定の委譲には持ち込まない）
-
-/** カード -> 結果から読んだ routing（タスクの一覧から外れていても出せるように） */
-
-work.bindDialogClose();
-
-const clientFramePresentation = createClientFramePresentation({
-  runtime, updatePanelEnvironment, state,
-});
-const { applyTheme, savedTheme, initTheme,
-  watchShellTheme } = clientFramePresentation;
-function applyLocale(...args) { return clientFramePresentation.applyLocale(...args); }
-function watchTitleBar(...args) { return clientFramePresentation.watchTitleBar(...args); }
-const { promptPlaceholder } = mainComposer.initPlaceholder();
-const { sidebarDrawer, setDrawer, settleDrawer, drawerOpen, setSidebar, paintSideFoot, openPlusPage, syncAuthDot, narrowView } = mountClientSidebarDrawer({
-  side, frame, workSide, syncStripVisible,
-  get plusSettings() { return plusSettings; }, get settingsConnection() { return settingsConnection; },
-  get channelsUi() { return channelsUi; }, get paintMoreEntry() { return paintMoreEntry; },
-  get filePreview() { return filePreview; }, get relayoutBranches() { return relayoutBranches; },
-});
-let draftRevision = randomId();
-let openingDraft = null;
-const mainConversationDrafts = mountMainConversationDrafts({
-  state, conversationRequests, transport, composerEditor, chatEdit,
-  $, chatAttach, editTarget,
-  get draftRevision() { return draftRevision; }, set draftRevision(value) { draftRevision = value; }, get openingDraft() { return openingDraft; },
-  get shellComposer() { return shellComposer; }, get fitPrompt() { return fitPrompt; },
-  get renderAttached() { return renderAttached; }, get attachMenu() { return attachMenu; },
-});
-const { drafts, flushDraft } = mainConversationDrafts;
-function saveDraftSoon(...args) { return mainConversationDrafts.saveDraftSoon(...args); }
-function saveDraft(...args) { return mainConversationDrafts.saveDraft(...args); }
-function persistDraft(...args) { return mainConversationDrafts.persistDraft(...args); }
-function dropBlankDraft(...args) { return mainConversationDrafts.dropBlankDraft(...args); }
-function loadDraft(...args) { return mainConversationDrafts.loadDraft(...args); }
-// 引き継いで戻した行（present kind: 'chromeHandover'）の「Claude に戻しました」の名前
-let dialogPanelId = null;
-const conversationPanels = createConversationPanels({
-  sessionStore, refreshWorktree, state, browserEmbedded, loadTaskCards, labelOf, activeBackendId, requestHost,
-  get channelsUi() { return channelsUi; }, $,
-  get dialogPanelId() { return dialogPanelId; }, set dialogPanelId(value) { dialogPanelId = value; },
-  get workComposer() { return workComposer; }, attachHostFiles, useGitText, jumpToConversation,
-  showMenu, runtime,
-  get relayoutBranchesStill() { return relayoutBranchesStill; }, repository, draftReview,
-  claudeAccounts,
-  get settingsConnection() { return settingsConnection; }, openConversation,
-  get chromeWindowRows() { return chromeWindowRows; }, handoffWaiting, refreshTaskChromeWindows,
-  updateHeaderEntry, contextMenu, narrowView,
-  get sessionTodo() { return sessionTodo; }, reserveSettings, applyCwd, worktreeLineMode, thread,
-  transport, hostStartup,
-  get remoteSettings() { return remoteSettings; },
-  get deviceSettings() { return deviceSettings; },
-  get browserSettings() { return browserSettings; }, syncAttachButton, renderAttached,
-  conversationContext: (...args) => conversationContext(...args), canCompactHere, requestCompaction, cancelScheduledCompaction, historyActions,
-  renderSessions,
-  get headerUsage() { return headerUsage; }, capsOf, get copy() { return copy; },
-});
-const { panels, reportPanelError, filePreview,
-  rightPane } = conversationPanels;
-const browserEntry = conversationPanels.browserEntry;
-function updatePanelEnvironment(...args) { return conversationPanels.updatePanelEnvironment(...args); }
-function syncDialogPanels(...args) { return conversationPanels.syncDialogPanels(...args); }
-function closeModalPane(...args) { return conversationPanels.closeModalPane(...args); }
-function openLightbox(...args) { return conversationPanels.openLightbox(...args); }
-function paintHeaderEntries(...args) { return conversationPanels.paintHeaderEntries(...args); }
-function paintMoreEntry(...args) { return conversationPanels.paintMoreEntry(...args); }
-function refreshContextInfo(...args) { return conversationPanels.refreshContextInfo(...args); }
-function startWorktree(...args) { return conversationPanels.startWorktree(...args); }
-function backFromWorktree(...args) { return conversationPanels.backFromWorktree(...args); }
-function paintWorktreeLines(...args) { return conversationPanels.paintWorktreeLines(...args); }
-function chromeAgentName(...args) { return conversationPanels.chromeAgentName(...args); }
-function openConversationMenu(...args) { return conversationPanels.openConversationMenu(...args); }
-const modalPresence = createPresenceReporter({
-  send: (visible, sessionId, shownAt) => conversationSupport.presence(visible, sessionId, shownAt, 'modal'),
-  current: modalWatchId, visible: watchingNow, shown: displayed.shownUpTo });
-const { modalRightPane } = conversationPanels.bindBrowserEntries();
-let nativeAddress = null;
-let lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
-const { initialNativeRoute, initialNativeAddress, noteNativeAddress, nativeNavigation } = createClientNativeRoutes({
-  frame, state, plusBrowser,
-  get nativeAddress() { return nativeAddress; }, set nativeAddress(value) { nativeAddress = value; }, get lastChannelAddress() { return lastChannelAddress; }, set lastChannelAddress(value) { lastChannelAddress = value; },
-  get channelsUi() { return channelsUi; }, get openFromSearch() { return openFromSearch; },
-});
-// 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
-const { voiceUi } = chatVoice.initVoice();
-const { botEnablement, channelsUi } = mountClientChannels({
-  openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
-  createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
-  createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
-  createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
-  mountTodoMap, mountTodoStack,
-  transport, $, sessionStore, initialNativeRoute, nativeNavigation,
-  voiceUi, channelActions, narrowView, setDrawer, state,
-  filePreview, side, whenOnline, traceWaitingDraw, questionCard,
-  permissionCard, watchingNow, noteNativeAddress, renderSessions, usageSource,
-  agentRows, rowAgent, cwdOptions, openMemorySettings, runtime,
-  connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns,
-  watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
-  channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
-  commandMsg, showMenu, showChannelMenu, historyPresent,
-  get lastChannelAddress() { return lastChannelAddress; }, get openLightbox() { return openLightbox; },
-  get channelPresence() { return channelPresence; }, get setupComposerUsage() { return setupComposerUsage; },
-  get settingsConnection() { return settingsConnection; }, get showSidebarMenu() { return showSidebarMenu; },
-});
-const { notificationInbox } = mountClientNotificationInbox({
-  uiStore, conversationSupport, openNotificationTarget, $, state,
-  narrowView, createNotificationInbox, mountNotificationInbox,
-});
-// 通話モードの差し込み口（Chats の会話）。契約は web/voice/index.mjs の冒頭。入力欄・頭・メインの面へは、ここの 1 か所だけで繋ぐ
-chatVoice.mountVoice();
-mainComposer.watchDraft();
-addEventListener('pagehide', event => {
-  void saveDraft().catch(() => {});
-  if (event.persisted) return;
-  resumeStrip.dispose();
-  resume.dispose();
-  childSubagents.dispose();
-  hostTree.dispose();
-  notificationNavigation.dispose();
-  unregisterPlusBrowserSettings?.();
-  unsubscribeHost();
-  plusLink?.dispose();
-});
-
-// ---------------------------------------------------------------- 添付
-// present の逆方向。AI が人間に見せるのと同じ流れに、人間からも置けるようにする（設計メモ §7）。
-// 添付は字の欄の、置いた位置の 1 行の印（[添付] パス）として持つ（web/md-editor.mjs、ADR 0060）。state.attached が添付の実体
-// （パス・名前・出どころ）、文中の位置は本文が持つ。文中に無い添付（古い下書き・平文の間に足したもの）は「文末に付く」で、
-// 送るときに末尾へ印を足す。会話に載るのは送信のとき（runTurn の attachments → present）。
-// 札・入口・一覧・送っている途中のものは入力欄の部品（web/composer/attachments.mjs の chatAttach）が持つ。
-
-const { attachedKey, attachedByPath, composerAgentLang } = chatAttachments.initAttachmentLookups();
-
-
-
-// 切れている間に待っている断片の送り手。ready で起こす（attach-upload.mjs の online）
-conversationPanels.bindImageLightbox();
-/** この端末のファイルを添付として送る（ドロップ・貼り付け・クリップの「ファイル…」）。web/composer/attachments.mjs の attachFiles */
-
-
-
-// ---------------------------------------------------------------- 右クリックのメニュー
-// サブメニューはホバーで右へ展開。端では左へ返し、クリックとキーボードでも辿れる。
-
-const { sidebarWrites, pendingRows, pendingStatuses, visibleSessionRows, receiveSessionMove, scheduleSessionPaint, setGrouped, joinGroup, moveGroup, menus, showSidebarMenu, copy, setStatusOf, rowMenu, groupMenu, newGroupItem } = mountSidebarWrites({
-  sidebarActions, state, renderSessions, side, sideNote,
-  drafts, narrowView, phoneView, repository, panels,
-  reportPanelError, showMenu, capsOf, labelOf, showRowCompactionError,
-  endpointOf, loadVocab, effortsLoader,
-  createSaveOperation, openChangeLog,
-  get applySessionListDelta() { return applySessionListDelta; }, get refresh() { return refresh; },
-  get openConversation() { return openConversation; }, get commitTitle() { return commitTitle; },
-  get forkTail() { return forkTail; }, get selectedMode() { return selectedMode; },
-  get rowConnItems() { return rowConnItems; },
-});
-
-// ---------------------------------------------------------------- 読み込んだコンテキスト
-conversationPanels.bindConversationContext();
-/** 会話の中のこの場所へ（ツールの行は畳まれたまとまりを開いて）。見つからなければ false。狭い画面は右パネルが全面なので閉じてから */
-const {
-  jumpToConversation: jumpToHistory, revealMessage, flashMessage,
-} = createHistoryLocation({
-  $, filePreview, log, mainView, get modalChild() { return modalChild; },
-  get modalNav() { return modalNav; }, get modalToc() { return modalToc; }, narrowView, nav, state, thread,
-  get toc() { return toc; }, get workThread() { return workThread; },
-});
-function jumpToConversation(location) { return jumpToHistory(location); }
-
-// ---------------------------------------------------------------- 上部と入力欄の同期
-
-const rowConnectionMenu = createRowConnectionMenu({
-  capsOf, loadAccounts, compatEndpoints, endpointOf, defaultEndpointLabel,
-  endpointLabel, accountLabel, sidebarActions, sideNote,
-  get refresh() { return refresh; },
-});
-function rowConnItems(...args) { return rowConnectionMenu.rowConnItems(...args); }
-
-const {
-  titleSaves, syncTitleControls, selectedMode: historySelectedMode, commitTitle: saveHistoryTitle,
-  openMainConversationMenu, conversationContext,
-  suggestTitle,
-} = createHistoryTitle({
-  activeBackendId, get bootHold() { return bootHold; }, set bootHold(value) { bootHold = value; },
-  canCompactHere, capsOf, composerError, contextMenu, labelOf, narrowView, openConversationMenu,
-  paintHeaderEntries, rowMenu, selectedBackend, get sessionTodo() { return sessionTodo; }, sideNote, state,
-  transport, uiStore, updateHeaderEntry,
-});
-function selectedMode(...args) { return historySelectedMode(...args); }
-function commitTitle(...args) { return saveHistoryTitle(...args); }
-let bootHold = null, rememberedTitle = "";
-const { inMobileShell, rememberTitle, readBootTitle } = createConversationBootTitle({
-  initialNativeRoute, initialNativeAddress,
-  get rememberedTitle() { return rememberedTitle; }, set rememberedTitle(value) { rememberedTitle = value; },
-});
-
-
-const clientSessionList = createClientSessionList({
-  sidebarActions, state, titleSaves, sidebarWrites, turnSettings,
-  renameHandoffCards, syncSettingsHold, readCompletions, composerWait, $,
-  listLoaded, renderSessions, syncTopbar, panels, loadBackends,
-  applyRunning,
-  get creatingSession() { return creatingSession; }, get branches() { return branches; },
-  get paintBranchNames() { return paintBranchNames; }, get reloadBranches() { return reloadBranches; }, watchTaskRoot, clearThread, loadDraft, closedQuestions, paintContextStrip, refreshContextInfo,
-  get openingDraft() { return openingDraft; }, get canEditDraft() { return canEditDraft; },
-  get inputSettings() { return inputSettings; }, get autoCompactionSettings() { return autoCompactionSettings; },
-  get browserSettings() { return browserSettings; }, get deviceSettings() { return deviceSettings; },
-});
-const { sessionList, refresh, scheduleRefresh } = clientSessionList;
-function applySessionListDelta(...args) { return clientSessionList.applySessionListDelta(...args); }
-
-// ---------------------------------------------------------------- 履歴と枝（web/branches.mjs）
-let pendingBranchReload = false, pendingHistorySync = false;
-const {
-  branches, relayoutBranches, relayoutBranchesStill, reloadBranches, loadBranches, finishBranchChange,
-  paintBranchNames, branchAnchor, branchSnapshots, placeJunctions, receiveHistoryFork,
-} = createHistoryBranches({
-  historyBodies, log, mainView, paintedFloor,
-  get pendingBranchReload() { return pendingBranchReload; }, set pendingBranchReload(value) { pendingBranchReload = value; },
-  get pendingHistorySync() { return pendingHistorySync; }, set pendingHistorySync(value) { pendingHistorySync = value; },
-  refresh, requestHost, sessionStore, state, switchTo, syncHistory, thread,
-});
-
-/**
- * セッションを開く。keepUpTo を渡すと、その添字より前の発言は画面に残したまま続きだけ描く
- * （枝の切り替え。共通部分は動かさない）。
- * reload は同じ会話の読み直し（つなぎ直したとき）。今の表示・入力欄・引き出しはそのままにして裏で読み、
- * 読めたら 1 回で描き替える。入力欄を止めない（止めると書いている途中でスマホのキーボードが閉じる）
- * fresh は作ったばかりの会話（startNew）。空なので骨組みも「読み込み中」も出さず、入力欄に触らない（書いている字が正本）。
- * retry は読み込みに失敗した今の会話を読み直す（「もう一度読む」。開き直しと同じ見せ方）
- * jump は脇の検索の抜粋から開いたとき。読み込んだ後にその発言へ送って輪を付ける（openFromSearch・revealMessage）
- * keepDrawer は起動・つなぎ直しで自動で開くとき。利用者が開いている脇のパネルを閉じない（行を押して選ぶ道は閉じる）
- * viaOpen は openConversation が根の会話を開くとき。利用者の選び直しとは違うので、開く途中の呼び出しの順番札（openGate）を古くしない
- */
-
-const notificationNavigationController = mountNotificationNavigation({
-  openConversation, nativeNavigation, narrowView, setDrawer, $,
-  get settingsConnection() { return settingsConnection; }, get onboarding() { return onboarding; },
-});
-const { notificationNavigation } = notificationNavigationController;
-function openNotificationSettings(...args) { return notificationNavigationController.openNotificationSettings(...args); }
-
-
-// ---------------------------------------------------------------- 送信
-
-
-chatVoice.initVoiceSender();
-
-chatDelivery.initSender();
-
-
-
-// ---------------------------------------------------------------- 接続
-
-// Plus のブラウザーは、ホストへの接続を plusHost が張る（web/plus-host-link.mjs）。ここで張るのはデスクトップ・リモートの WebSocket
-const plusLink = plusHost ? createPlusHostLink({ plusHost, connStatus,
-  offline() { approvals.disconnect(); thread.classList.add("activity-offline"); frame.start({ nativeAlreadyRestored: true }); },
-  online() { thread.classList.remove("activity-offline"); },
-  versionMismatch: status => sys(html.t("app.protocolUnsupported", { version: status.protocolVersion })) }) : null;
-
 function connect() {
   if (plusLink) return plusLink.enter();
-  transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(token)}`), {
-    open() { thread.classList.remove("activity-offline"); connStatus.opened(); },
-    close() { approvals.disconnect(); thread.classList.add("activity-offline"); connStatus.closed(); },
+  app.transport.attach(createHostSocket(`ws://${location.host}/ws?token=${encodeURIComponent(app.token)}`), {
+    open() { app.thread.classList.remove("activity-offline"); app.connStatus.opened(); },
+    close() { app.approvals.disconnect(); app.thread.classList.add("activity-offline"); app.connStatus.closed(); },
   });
 }
 
 function onHostMessage(m) {
     if (m.kind === "ready") {
       // 通話モード（/voice-ws）に対応した接続か（キーを持つこの PC の画面だけ。docs/voice-call.md）
-      runtime.receiveVoice(m); voiceUi.refresh();
+      app.runtime.receiveVoice(m); app.voiceUi.refresh();
       // protocolVersion は必ず gate する。想定外なら黙って誤動作させない
       if (m.protocolVersion !== PROTOCOL) {
-        if (reloadForVersion(SERVED_BUILD, m, saveDraft)) return;
-        sys(html.t("app.protocolUnsupported", { version: m.protocolVersion }));
-        return transport.close();
+        if (reloadForVersion(app.SERVED_BUILD, m, app.saveDraft)) return;
+        app.sys(html.t("app.protocolUnsupported", { version: m.protocolVersion }));
+        return app.transport.close();
       }
       // 画面を配ったのと違う版のサーバーにつながった（無停止の更新の切り替え）。下書きを保存して 1 回だけ読み直す
-      if (!plusBrowser && reloadForVersion(SERVED_BUILD, m, saveDraft)) return;
-      if (approvals.host !== m.hostInstance) {
-        clearSettingCards();
-        bg.view?.detailCards?.clear();
+      if (!app.plusBrowser && reloadForVersion(app.SERVED_BUILD, m, app.saveDraft)) return;
+      if (app.approvals.host !== m.hostInstance) {
+        app.clearSettingCards();
+        app.bg.view?.detailCards?.clear();
       }
-      approvals.connect(m.hostInstance);
-      sessionStore.reconnect();
-      usageSource.reconnect();
-      runtime.receiveClock(m);
+      app.approvals.connect(m.hostInstance);
+      app.sessionStore.reconnect();
+      app.usageSource.reconnect();
+      app.runtime.receiveClock(m);
       // 画面と違う言語なら読み直すので、ここで止める
-      if (applyLocale(m.locale)) return;
-      connStatus.ready();
-      runtime.receiveTimeZone(m);
-      readyDiagnostics(m, enableWaitingTrace);
-      schedules.refresh().catch(() => {});
+      if (app.applyLocale(m.locale)) return;
+      app.connStatus.ready();
+      app.runtime.receiveTimeZone(m);
+      app.readyDiagnostics(m, app.enableWaitingTrace);
+      app.schedules.refresh().catch(() => {});
       // 切れている間の確認と、旧版がこのブラウザーに持っていた確認済みを送る（受け取られたら旧版の分は消す）
-      readCompletions.flush();
+      app.readCompletions.flush();
       // 切れて止まっていたフォルダーの送信・添付の送信を、受け取り済みの位置から続ける
-      folderUpload?.online();
-      runtime.resumeOnline();
-      conversationPanels.reconnectPanels();
-      clientSettings.reconnectSettings();
-      notificationEvents.reconnected();
+      app.folderUpload?.online();
+      app.runtime.resumeOnline();
+      app.conversationPanels.reconnectPanels();
+      app.clientSettings.reconnectSettings();
+      app.notificationEvents.reconnected();
       // 同じ会話を開いたままでも、切れたときに受け取れなかった ToDo の一覧を取り直す
-      sessionTodo.reconnected();
-      channelsUi.reconnected();   // スレッド・DM の ToDo も同じ
-      presenceReporter.reset();
-      presenceReporter.report(true);
-      channelPresence.reset();
-      channelPresence.report(true);
-      detail.reconnect();
+      app.sessionTodo.reconnected();
+      app.channelsUi.reconnected();   // スレッド・DM の ToDo も同じ
+      app.presenceReporter.reset();
+      app.presenceReporter.report(true);
+      app.channelPresence.reset();
+      app.channelPresence.report(true);
+      app.detail.reconnect();
       return restoreConversationAtStartup({
-        wanted: mobileNotify.takeOpenRequest(),
-        initialRoute: initialNativeRoute, initialAddress: initialNativeAddress,
-        currentId: () => state.current, sessions: () => state.sessions,
-        listReady: () => listLoaded.sessions, openGate,
-        isDelegated: id => sessionStore.isDelegated(id),
-        onFirstList: listener => sessionList.onNextList(listener),
-        refreshList: () => refresh({ sharePending: true, listedOnly: true }), loadThreadIndex,
-        mobile: inMobileShell, chatsVisible: () => channelsUi.tab === 'chats',
-        newest: mostRecentSession, select, startNew, openNotification: openNotificationTarget,
-        historyFailed: () => composerWait.mode === 'failed', disconnected: () => t('app.disconnected'),
-        startFrame: options => frame.start(options),
+        wanted: app.mobileNotify.takeOpenRequest(),
+        initialRoute: app.initialNativeRoute, initialAddress: app.initialNativeAddress,
+        currentId: () => app.state.current, sessions: () => app.state.sessions,
+        listReady: () => app.listLoaded.sessions, openGate: app.openGate,
+        isDelegated: id => app.sessionStore.isDelegated(id),
+        onFirstList: listener => app.sessionList.onNextList(listener),
+        refreshList: () => app.refresh({ sharePending: true, listedOnly: true }), loadThreadIndex: app.loadThreadIndex,
+        mobile: app.inMobileShell, chatsVisible: () => app.channelsUi.tab === 'chats',
+        newest: app.mostRecentSession, select: app.select, startNew: app.startNew, openNotification: app.openNotificationTarget,
+        historyFailed: () => app.composerWait.mode === 'failed', disconnected: () => t('app.disconnected'),
+        startFrame: options => app.frame.start(options),
       }).catch(e => {
-        if (composerWait.mode === 'connect') composerWait.idle();
-        sys(html.t('app.initFailed', { error: e.message }));
+        if (app.composerWait.mode === 'connect') app.composerWait.idle();
+        app.sys(html.t('app.initFailed', { error: e.message }));
       });
     }
 
     // 保存される文言（変更の理由・添付の見出し）を今の言語に（web/saved-text.mjs）
     if (m.kind === "event") {
-      if (m.event?.type === 'waitingCards') return applyWaitingCards(m.event);
+      if (m.event?.type === 'waitingCards') return app.applyWaitingCards(m.event);
       return onEvent(savedEvent(m.event));
     }
     // PC の内蔵ブラウザーの画面（見ている接続にだけ届く）
-    if (m.kind === "screencast") return m.source === 'chrome' ? panels.onEvent(m) : undefined;
+    if (m.kind === "screencast") return m.source === 'chrome' ? app.panels.onEvent(m) : undefined;
 
-    if (m.kind === "error") sys(`error: ${escText(m.error)}`);
-}
-
-const unsubscribeHost = transport.subscribe(onHostMessage);
-
-// ---------------------------------------------------------------- 操作
-
-// 送信の日時の面（▾・送信の円の右クリックと長押し・Ctrl+Shift+Enter。web/send-menu.mjs）
-const { sendMenu } = chatOutbox.mountSchedule();
-
-const { composer: childComposer, controls: workControls } = createChildComposer(composerPorts);
-workComposer = childComposer;
-
-const { shellComposer } = chatShell.mountShell();
-// 設定 › コンテキストは全体の設定だけ（フォルダーごとは会話の右パネルの「この場所だけ変える」）。
-// 最近の会話の場所は「探す場所を足す」の候補、「設定 › 委譲で変える →」は委譲のページへ
-const {
-  toc,
-} = createHistoryToc({
-  $, filePreview, loadAllOlder, log, nav, navNarrow, thread, updateHeaderEntry,
-});
-const { sessionTodo } = work.mountTodo();
-const { modalNav, modalToc } = detail.mountChildNavigation();
-conversationPanels.bindBrowserToggle();
-watchConversationSearch({
-  getWorkDialog: () => $('workDialog'), hasWorkThread: () => Boolean(workThread()), getCurrentId: sessionAccess.currentId,
-  focusMainSearch: () => toc.focusSearch(), focusWorkSearch: () => modalToc.focusSearch(),
-});
-conversationCompaction.bindCompactionMenu();
-interrupt.bindStop();
-bindAuthenticationSettingsButton($("authNeed"), () => side.closePops(), openSettings);
-
-interrupt.bindResumeInput();
-
-const clientSettings = createClientSettings({
-  state, agentConnections, applyLocale, panels, chatSuggestion, voiceUi, compatEndpoints,
-  claudeAccounts, connectorsLoginEvent, runtime, completionNotifications, sessionTodo, paintSideFoot,
-  renderAuth, usageSource, usageLogin, setupComposerUsage, frame, $, requestHost, authCancelling, agentRows, loadConfirmedEndpoints,
-  get confirmedEndpoints() { return agentAuthentication.confirmedEndpoints; },
-  get noAgent() { return noAgent; }, set noAgent(value) { noAgent = value; }, settingsOperations,
-  authUrlBox, sessionStore, side,
-  get creatingSession() { return creatingSession; }, startNew, hasFailedOutbox, usableNow,
-  refreshAuth, syncRunState, transport, savedTheme, applyTheme, botEnablement, channelsUi,
-  nativeNavigation, authLogin,
-  get updatesUi() { return updatesUi; }, set updatesUi(value) { updatesUi = value; }, setDrawer,
-  controls, syncStripVisible, capsOf, agentAccounts, openAgentConns,
-  get notifyPc() { return notifyPc; }, set notifyPc(value) { notifyPc = value; }, cwdOptions,
-  showMenu, subscribeBrands, channelActions, routingNames, loadVocab, authListeners, rowAgent,
-  askConnLists, connCounts, checkAuthNow, askLogout, toggleAgentConn, connPanel, parkConnPanels,
-  restoreConnPanels, restoreConnFocus, closeAgentConns, revealAgentConns,
-  get authFocus() { return agentAuthentication.authFocus; }, set authFocus(value) { agentAuthentication.authFocus = value; }, labelOf, plusBrowser,
-});
-const { onboarding } = clientSettings;
-function openMemorySettings(...args) { return clientSettings.openMemorySettings(...args); }
-function openSettings(...args) { return clientSettings.openSettings(...args); }
-const { settingsConnection, deviceSettings, autoCompactionSettings } = clientSettings.startSettings();
-mountUpdateDraftFlush({
-  state, $, saveDraft, settingsWrites, modeWrites,
-  drafts,
-  get creatingSession() { return creatingSession; },
-});
-const { headerUsage } = clientSettings.startUsage();
-detail.mountChildUsage();
-const { remoteSettings, plusSettings } = clientSettings.startSettingsSources();
-paintSideFoot();   // 脇の下端の丸と名（status が届くまで「使えない」の出し方）
-const { browserSettings, inputSettings, notifySettings } = clientSettings.startDesktopSources();
-const { mobileNotify, presenceReporter, channelPresence } = mountConversationPresence({
-  $, openNotificationTarget, conversationSupport, state, watchingNow,
-  displayed, channelActions, channelsUi, modalPresence,
-  get shellStopped() { return shellStopped; }, set shellStopped(value) { shellStopped = value; },
-});
-// 設定 › 委譲（委譲先の自動選択）。モデルの名前は入力欄と同じ語彙から
-clientSettings.registerSettings();
-clearThread();
-initTheme();
-sidebarDrawer.start();
-uiStore.setState(({ frame }) => ({ frame: { ...frame, nativeLists: side.frameLists } }));
-frame.startLocal();
-$("prompt").placeholder = promptPlaceholder();
-// タッチの長押しで右クリックのメニュー（iOS は contextmenu を出さない）
-setupLongPress();
-// リモートの窓（端末のアプリが plyRemote を渡したとき）の帯のバッジ。帯の色を送るより先に置く
-setupRemoteBadge();
-watchRemoteReason(window.plyRemote, connStatus.setRemoteState);
-watchTitleBar();
-watchShellTheme();
-watchShellBack({
-  isPreviewOpen: () => !$('filePreview').hidden, isSettingsOpen: () => onboarding.isOpen(),
-  isDrawerOpen: drawerOpen, closeDrawer: () => setDrawer(false),
-});
-// localhost のリンクは、サーバーのある PC の画面でなければ開かずに知らせる（docs/remote.md §8.5）
-watchHostOnlyLinks({ onHostScreen: () => runtime.osActions === true, notify });
-wireDropZone();
-fitPrompt();
-// 初めて接続して会話を開く（または新しい会話を始める）までは書けない。書いても開いた会話の下書きで上書きされる
-composerWait.busy("connect");
-bootHold = inMobileShell() ? readBootTitle() : null;
-if (bootHold) {
-  syncTitleControls();
-  beginHistoryWait({ id: ++historyWaitId, sessionId: null, startedAt: performance.now() });
-}
-side.skeleton();
-if (new URLSearchParams(location.search).get('reason') === 'update-restart') notify(t('updates.restartedForUpdate'));
-if (plusBrowser) {
-  // 会話・Channels の指定が URL にあるときだけ、最初からホストにつなぐ。無ければ Pages から始め、会話・Channels に入るときにつなぐ（web/frame-bridge.mjs の enterHost）
-  const nativeStart = initialNativeRoute?.area === 'chats' || initialNativeRoute?.area === 'channels';
-  void plusBrowser.loadSession().then(session => {
-    const { account } = session;
-    frame.plus({ signedIn: true, account: { email: account.email, operator: Boolean(account.billingAdminUrl) } },
-      plusSettingsNavigation(session));
-  }).catch(console.error).finally(() => (nativeStart ? connect() : frame.start()));
-} else {
-  connect();
+    if (m.kind === "error") app.sys(`error: ${escText(m.error)}`);
 }

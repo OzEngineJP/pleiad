@@ -5,6 +5,7 @@
 //   - 画面の配線（client.mjs）: 受ける・突き合わせる・ALREADY_RESOLVED を畳む・辞書
 import fs from 'node:fs/promises';
 import { createTaskIndex } from '../../web/task-cards.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -84,7 +85,7 @@ export default async function (t) {
     t.ok('中断で片付いた複製に、遅れて押しても ALREADY_RESOLVED', lateAbort?.code === 'ALREADY_RESOLVED');
   } finally { other.close(); c.close(); await server.stop(); await fs.rm(scratch, { recursive: true, force: true }); }
 
-  const client = read('web/client.mjs');
+  const client = readClient();
   const fetched = [];
   const index = createTaskIndex({ tasks: async ids => {
     fetched.push(...ids);

@@ -4,7 +4,7 @@
 //
 // DOM シムは tests/run.mjs が入口で入れている。
 import { readFileSync } from "node:fs";
-import { readHistoryPane } from "../lib/cut-source.mjs";
+import { readHistoryPane, readClient } from "../lib/cut-source.mjs";
 import { Bundle, splitToolCalls } from "../../web/tool-bundle.mjs";
 import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { applyToolResult } from "../../web/render.mjs";
@@ -223,7 +223,7 @@ export default withReactHistory(async function (t) {
 
   // ---- client.mjs の配線（ソースの検査。動きは実ブラウザーで）
   {
-    const client = readFileSync(new URL("../../web/client.mjs", import.meta.url), "utf8");
+    const client = readClient();
     const approvals = readFileSync(new URL("../../web/history-approval-cards.mjs", import.meta.url), "utf8");
     const sent = [];
     const actions = createHistoryActions((operation, args) => sent.push({ operation, ...args }));

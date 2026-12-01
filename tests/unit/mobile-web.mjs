@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import { randomId, moreButton } from "../../web/dom.mjs";
 import { setupLongPress } from "../../web/long-press.mjs";
+import { readClient } from "../lib/cut-source.mjs";
 
 export const name = "mobile-web";
 export const title = "スマホの画面: UUID の代わり・長押し・「…」・狭い画面の規則";
@@ -129,7 +130,7 @@ export default async function (t) {
   t.ok("700px 以下で脇を引き出しに（設定でも :root.side-open で開く）", /@media \(max-width:700px\)\{[^@]*position:fixed[^@]*:root\.side-open body > #sidebar/s.test(css));
   t.ok("引き出しは開くとき visibility を遷移させない（隠れたままで閉じるボタンにフォーカスが入らず body に落ちていた）",
     /@media \(max-width:700px\)\{[^@]*:root\.side-open body > #sidebar\{transition:transform var\(--dur\) var\(--ease-out\),visibility 0s\}/s.test(css));
-  const client = fs.readFileSync(new URL("../../web/client.mjs", import.meta.url), "utf8");
+  const client = readClient();
   const drawerSource = fs.readFileSync(new URL("../../web/sidebar-drawer.mjs", import.meta.url), "utf8");
   const drawer = drawerSource.slice(drawerSource.indexOf("function setDrawer("), drawerSource.indexOf("function setSidebar("));
   t.ok("引き出しを開いたら閉じるボタンへ。置けなければ次のフレームで置き直す",

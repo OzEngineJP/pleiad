@@ -1,0 +1,211 @@
+// 入口（web/client.mjs）が順に呼ぶ配線: 効き・認証・設定・接続の選択・使用量・左の一覧・会話の選択。
+// 元の client.mjs（分ける前）の L1024–1215 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { createSidebarActions, createSidebarViewport, mountRecentSearch } from '../generated/react.mjs';
+import { createEffortsView } from '../composer-vocab.mjs';
+import { watchDisplayedCompletions } from '../unread.mjs';
+import { mountSessionSidebar } from '../session-list-sync.mjs';
+import { createMainConversationSelection, mountMainSessionSettings } from '../generated/client-conversation.mjs';
+import { createChannelActions } from '../generated/react.mjs';
+import { t } from '../i18n.mjs';
+import { createClientOverlays } from '../client-overlays.mjs';
+import { createAgentAuthentication, createConnectionChoices } from '../agent-connections.mjs';
+import { createComposerUsage } from '../ui/data/client-settings.mjs';
+import { app } from '../client-app.mjs';
+
+// 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
+Object.assign(app, { refreshAuth, openAgentConns, loadConfirmedEndpoints, renderAuth, authUrlBox, authLogin, checkAuthNow, authFailureRow, resendFailedTurn, noteEndpointFailure, receiveNextSettings, chooseSettings, paintSettingsNotice, accountList, loadAccounts, accountOptionsOf, accountLabel, defaultEndpointLabel, endpointLabel, endpointViewOf, renderSessions, startNew, select, openConversation, syncHistory, forkFrom });
+
+export function wireSession() {
+  ({ efforts: app.effortsLoader, loadHistory: app.loadHistory } = app.sessionStore);
+  app.effortsView = createEffortsView({ loader: app.effortsLoader });
+  app.noEfforts = () => ({ '': { label: t('chat.next.useDefault') } });
+
+  // ---------------------------------------------------------------- エージェントの認証
+  // ログインの持ち方はエージェントごとに違う（Claude は Claude Code のログインをそのまま、
+  // codex は app-server 越しに ChatGPT）。カードは全エージェントに出す（login に対応しない
+  // エージェントにもインストール・CLI の情報がある。サインインなどの操作は capabilities ごとに畳む）。
+  // 置き場は設定メニューの中。常設しない。ログインが要るときだけ脇の下に一行で知らせる。
+  // 設定モーダル内にURLを出し、コールバックを取れないときは手貼りの欄を出す。
+
+  app.noAgent = null;
+  app.agentAuthentication = createAgentAuthentication({
+    openSettings: app.openSettings,
+    get claudeAccounts() { return app.claudeAccounts; }, forgetVocab: app.forgetVocab,
+    get channelsUi() { return app.channelsUi; },
+    get agentAccounts() { return app.agentAccounts; },
+    get compatEndpoints() { return app.compatEndpoints; }, effortsLoader: app.effortsLoader, sessionStore: app.sessionStore, syncTopbar: app.syncTopbar, state: app.state,
+    settingsOperations: app.settingsOperations,
+    get onboarding() { return app.onboarding; }, get noAgent() { return app.noAgent; }, capsOf: app.capsOf, accountList: app.accountList,
+    loadAccounts: app.loadAccounts,
+    get openPlusPage() { return app.openPlusPage; },
+    get plusSettings() { return app.plusSettings; }, $: app.$,
+    get settingsConnection() { return app.settingsConnection; },
+    get syncAuthDot() { return app.syncAuthDot; }, repaintSendFailures: app.repaintSendFailures, sys: app.sys, historyActions: app.historyActions, historyBodies: app.historyBodies,
+    messageRow: app.messageRow, syncHistory: app.syncHistory, composerError: app.composerError, resendFrom: app.resendFrom, conversationRequests: app.conversationRequests, rewindSend: app.rewindSend,
+    messageAttachments: app.messageAttachments, thread: app.thread, wrap: app.wrap, relayoutBranches: (...args) => app.relayoutBranches(...args), append: app.append,
+  });
+  ({ agentConnections: app.agentConnections, connIsDefault: app.connIsDefault, setConnDefault: app.setConnDefault, askConnLists: app.askConnLists, connCounts: app.connCounts, connPanel: app.connPanel,
+    askLogout: app.askLogout, connAddEnd: app.connAddEnd, revealAgentConns: app.revealAgentConns, mountPanel: app.mountPanel, closeAgentConns: app.closeAgentConns, toggleAgentConn: app.toggleAgentConn,
+    parkConnPanels: app.parkConnPanels, restoreConnPanels: app.restoreConnPanels, restoreConnFocus: app.restoreConnFocus, authCancelling: app.authCancelling, rowAgent: app.rowAgent, usableNow: app.usableNow,
+    agentRows: app.agentRows,
+    authListeners: app.authListeners } = app.agentAuthentication);
+  // ---------------------------------------------------------------- 入力欄の combo
+  // 人間が入力する箇所は同時に候補も出す（docs/design-system.md §2.4）。
+
+  app.mainSessionSettings = mountMainSessionSettings({
+    transport: app.transport, state: app.state, composerWait: app.composerWait, $: app.$, labelOf: app.labelOf,
+    worktreeNextText: app.worktreeNextText, capsOf: app.capsOf, conversationRequests: app.conversationRequests,
+    get syncTopbar() { return app.syncTopbar; }, get syncWorkResume() { return app.syncWorkResume; },
+    get applySessionListDelta() { return app.applySessionListDelta; }, get shellComposer() { return app.shellComposer; },
+    get paintWorktreeLines() { return app.paintWorktreeLines; }, get scheduleSessionPaint() { return app.scheduleSessionPaint; },
+    get controls() { return app.controls; }, get belongsHere() { return app.belongsHere; },
+    get isRunningHere() { return app.isRunningHere; }, get compatEndpoints() { return app.compatEndpoints; },
+    get endpointLabel() { return app.endpointLabel; }, get accountLabel() { return app.accountLabel; },
+    refresh: (...args) => app.refresh(...args),
+  });
+  ({ turnSettings: app.turnSettings, settingsWrites: app.settingsWrites, settingsFailures: app.settingsFailures, modeWrites: app.modeWrites, writeMode: app.writeMode, reserveSettings: app.reserveSettings, justCreated: app.justCreated, noteDraftChange: app.noteDraftChange, draftView: app.draftView, sendDraftSettings: app.sendDraftSettings, syncSettingsHold: app.syncSettingsHold } = app.mainSessionSettings);
+
+  app.connectionChoices = createConnectionChoices({
+    requestHost: app.requestHost, sessionStore: app.sessionStore, $: app.$,
+    get onboarding() { return app.onboarding; }, forgetVocab: app.forgetVocab, agentConnections: app.agentConnections, renderAuth: app.renderAuth, connIsDefault: app.connIsDefault,
+    setConnDefault: app.setConnDefault, connAddEnd: app.connAddEnd, labelOf: app.labelOf, capsOf: app.capsOf, state: app.state, effortsLoader: app.effortsLoader, syncTopbar: app.syncTopbar, mountPanel: app.mountPanel,
+    get usageSource() { return app.usageSource; }, openAgentConns: app.openAgentConns,
+  });
+  ({ claudeAccounts: app.claudeAccounts,
+    agentAccounts: app.agentAccounts } = app.connectionChoices);
+  /**
+   * 会話の予約を書いている間の選択（まだ nextSettings に載っていない分）。書いている間に来た一覧の写しは書く前の予約を持つので、
+   * そのまま表示すると、選んだ直後のチップが前の選択へ戻る。最後に選んだ意図を、一覧の写しや保存の応答より優先して見せる。
+   * エージェントを変える選択は、その先の既定へ戻る（draftView と同じ）ので reset を付け、前のエージェントの予約の値を読ませない。
+   * 取り消す操作（cancel）が混ざるときは重ねない（保存できた値を見せる）
+   */
+  /**
+   * 接続先の警告（入力欄の上の一文）は 1 つ。互換の接続先を選んでいればその警告、公式なら選んだアカウントの警告（ADR 0359）
+   */
+
+  ({ compatEndpoints: app.compatEndpoints } = app.connectionChoices.startEndpoints());
+  ({ connChoices: app.connChoices } = app.connectionChoices.connectChoices());
+
+  ({ folderUpload: app.folderUpload } = app.chatAttachments.initFolderUpload());
+  app.attachMenu = null;   // 添付のボタン（+）のメニュー（wireDropZone で作る。どの接続でも開く。ADR 0252）
+
+
+  /** モデルの一覧・エフォートの段が見る作業場所。会話があればその次のターンの場所、まだ無い草稿では選んでいる場所。
+   *  その場所のプロジェクト設定が Claude のモデルの一覧・段を変える。 */
+
+  // 使用量の取得は設定の「使用量」とヘッダーのチップで共有する（同じエージェントの取得が走っていれば相乗り）。
+  // 入力欄の controls は作る時点で get() を呼ぶ（承認モードのチップの when）ので、それより前に作る
+  app.usageSource = app.sessionStore.usage;
+  ({ setupComposerUsage: app.setupComposerUsage, usageLogin: app.usageLogin } = createComposerUsage({
+    $: app.$, source: app.usageSource, getBackends: () => app.state.backends, claudeAccounts: app.claudeAccounts, accountList: app.accountList,
+    openSettings: () => { void app.settingsConnection.openSettings('usage'); },
+  }));
+  // i18n-dynamic: channels:side.botState.
+  ({ controls: app.controls, slashSkills: app.slashSkills } = app.mainControls.mountControls());
+
+
+  // ---------------------------------------------------------------- セッション一覧（web/side.mjs）
+
+  app.sessionSidebar = mountSessionSidebar({
+    requestHost: app.requestHost, uiStore: app.uiStore, state: app.state, sideNote: app.sideNote, frame: app.frame,
+    readCompletions: app.readCompletions, backendLabels: app.backendLabels,
+    createSidebarActions, createChannelActions, createClientOverlays, mountRecentSearch, createSidebarViewport,
+    get channelsUi() { return app.channelsUi; }, get nativeNavigation() { return app.nativeNavigation; },
+    get startNew() { return app.startNew; }, get openFromSearch() { return app.openFromSearch; },
+    get botEnablement() { return app.botEnablement; }, get settleDrawer() { return app.settleDrawer; },
+    get setStatusOf() { return app.setStatusOf; }, get rowMenu() { return app.rowMenu; },
+    get groupMenu() { return app.groupMenu; }, get menus() { return app.menus; },
+    get setGrouped() { return app.setGrouped; }, get joinGroup() { return app.joinGroup; },
+    get moveGroup() { return app.moveGroup; }, get showSidebarMenu() { return app.showSidebarMenu; },
+    get newGroupItem() { return app.newGroupItem; }, get openSettings() { return app.openSettings; },
+    get narrowView() { return app.narrowView; }, get drawerOpen() { return app.drawerOpen; },
+    get copy() { return app.copy; }, get workComposer() { return app.workComposer; },
+    get visibleSessionRows() { return app.visibleSessionRows; }, get sidebarWrites() { return app.sidebarWrites; },
+    get nativeAddress() { return app.nativeAddress; }, get pendingRows() { return app.pendingRows; },
+    get pendingStatuses() { return app.pendingStatuses; }, get schedules() { return app.schedules; },
+    get syncResumeStrip() { return app.syncResumeStrip; }, get syncResume() { return app.syncResume; },
+  });
+  ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
+  ({ contextMenu: app.contextMenu, messageOverlays: app.messageOverlays, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
+
+  // ---------------------------------------------------------------- 中断と再開（docs/design-system.md「中断と再開」）
+
+  ({ resume: app.resume, resumeSettled: app.resumeSettled } = app.interrupt.bindResume());
+  ({ limitOp: app.limitOp, schedules: app.schedules } = app.chatOutbox.initSchedules());
+
+  ({ resumeStrip: app.resumeStrip } = app.interrupt.mountResume());
+  watchDisplayedCompletions({
+    displayed: app.displayed, state: app.state,
+  });
+
+  app.creatingSession = null;
+  app.historyWaitId = 0;
+  app.mainConversationSelection = createMainConversationSelection({
+    state: app.state, uiStore: app.uiStore, runtime: app.runtime, draftView: app.draftView, activeBackendId: app.activeBackendId,
+    receipts: app.receipts, saveReceipts: app.saveReceipts, composerWait: app.composerWait, $: app.$, clearThread: app.clearThread,
+    conversationWrites: app.conversationWrites, side: app.side, sendDraftSettings: app.sendDraftSettings, renderSessions: app.renderSessions, settingsWrites: app.settingsWrites,
+    modeWrites: app.modeWrites, conversationRequests: app.conversationRequests, chatRecall: app.chatRecall, chatAttach: app.chatAttach, closedQuestions: app.closedQuestions,
+    paintContextStrip: app.paintContextStrip, syncSettingsHold: app.syncSettingsHold, chatSuggestion: app.chatSuggestion, suggestions: app.suggestions, connStatus: app.connStatus,
+    sessionStore: app.sessionStore, sessionLoads: app.sessionLoads, displayed: app.displayed, loadHistory: app.loadHistory, sys: app.sys,
+    mainView: app.mainView, paintOutbox: app.paintOutbox, refreshOutbox: app.refreshOutbox, restoreSwitched: app.restoreSwitched, nav: app.nav,
+    thread: app.thread, paintPendingPerms: app.paintPendingPerms, paintComputerWait: app.paintComputerWait, paintInterruptLine: app.paintInterruptLine, acknowledgeDisplayed: app.acknowledgeDisplayed,
+    noteShown: app.noteShown, activity: app.activity, behindHere: app.behindHere, syncResume: app.syncResume, atBottom: app.atBottom,
+    scrollToEnd: app.scrollToEnd, resendPayload: app.resendPayload, provisionalByMessage: app.provisionalByMessage, provisionalPresent: app.provisionalPresent, log: app.log,
+    settingsFailures: app.settingsFailures, transport: app.transport, composerError: app.composerError, startForkPending: app.startForkPending,
+    get creatingSession() { return app.creatingSession; }, set creatingSession(value) { app.creatingSession = value; }, get setDrawer() { return app.setDrawer; },
+    get bootHold() { return app.bootHold; }, set bootHold(value) { app.bootHold = value; }, get saveDraft() { return app.saveDraft; },
+    get watchTaskRoot() { return app.watchTaskRoot; }, get drafts() { return app.drafts; },
+    get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get renderAttached() { return app.renderAttached; },
+    get fitPrompt() { return app.fitPrompt; }, get syncTopbar() { return app.syncTopbar; },
+    get settleDrawer() { return app.settleDrawer; }, get applySessionListDelta() { return app.applySessionListDelta; },
+    get dropBlankDraft() { return app.dropBlankDraft; }, get persistDraft() { return app.persistDraft; },
+    get adoptUploads() { return app.adoptUploads; }, get noAgent() { return app.noAgent; },
+    get onboarding() { return app.onboarding; }, get refresh() { return app.refresh; },
+    get branches() { return app.branches; }, get openingDraft() { return app.openingDraft; }, set openingDraft(value) { app.openingDraft = value; },
+    get taskChromeRows() { return app.taskChromeRows; }, get chromeWindowRows() { return app.chromeWindowRows; }, set chromeWindowRows(value) { app.chromeWindowRows = value; },
+    get channelsUi() { return app.channelsUi; }, get noteNativeAddress() { return app.noteNativeAddress; },
+    get syncWorkEntry() { return app.syncWorkEntry; }, get freshSessionId() { return app.freshSessionId; }, set freshSessionId(value) { app.freshSessionId = value; },
+    get syncRunState() { return app.syncRunState; }, get loadDraft() { return app.loadDraft; },
+    get revealMessage() { return app.revealMessage; }, get narrowView() { return app.narrowView; },
+    get taskById() { return app.taskById; }, get taskIndex() { return app.taskIndex; },
+    get backgroundItems() { return app.backgroundItems; }, get openWork() { return app.openWork; },
+    get bg() { return app.bg; }, get waitDetailSettled() { return app.waitDetailSettled; },
+    get historyWaitId() { return app.historyWaitId; }, set historyWaitId(value) { app.historyWaitId = value; }, get branchSnapshots() { return app.branchSnapshots; },
+    get navSession() { return app.navSession; }, set navSession(value) { app.navSession = value; }, get toc() { return app.toc; },
+    get isRunningHere() { return app.isRunningHere; }, get placeJunctions() { return app.placeJunctions; },
+    get panels() { return app.panels; }, get refreshContextInfo() { return app.refreshContextInfo; },
+    get rightPane() { return app.rightPane; }, get refreshTaskChromeWindows() { return app.refreshTaskChromeWindows; },
+    get loadTaskCards() { return app.loadTaskCards; }, get backgroundCounts() { return app.backgroundCounts; },
+    get relayoutBranches() { return app.relayoutBranches; }, get promptPlaceholder() { return app.promptPlaceholder; },
+    get restorePastSubagents() { return app.restorePastSubagents; }, get loadBranches() { return app.loadBranches; },
+    get pendingBranchReload() { return app.pendingBranchReload; }, set pendingBranchReload(value) { app.pendingBranchReload = value; }, get pendingHistorySync() { return app.pendingHistorySync; }, set pendingHistorySync(value) { app.pendingHistorySync = value; },
+    get finishBranchChange() { return app.finishBranchChange; }, get branchAnchor() { return app.branchAnchor; },
+  });
+  ({ draftReview: app.draftReview, canEditDraft: app.canEditDraft, openFromSearch: app.openFromSearch, openGate: app.openGate, beginHistoryWait: app.beginHistoryWait, mostRecentSession: app.mostRecentSession, forkTail: app.forkTail, switchTo: app.switchTo } = app.mainConversationSelection);
+}
+function refreshAuth(...args) { return app.agentAuthentication.refreshAuth(...args); }
+function openAgentConns(...args) { return app.agentAuthentication.openAgentConns(...args); }
+function loadConfirmedEndpoints(...args) { return app.agentAuthentication.loadConfirmedEndpoints(...args); }
+function renderAuth(...args) { return app.agentAuthentication.renderAuth(...args); }
+function authUrlBox(...args) { return app.agentAuthentication.authUrlBox(...args); }
+function authLogin(...args) { return app.agentAuthentication.authLogin(...args); }
+function checkAuthNow(...args) { return app.agentAuthentication.checkAuthNow(...args); }
+function authFailureRow(...args) { return app.agentAuthentication.authFailureRow(...args); }
+function resendFailedTurn(...args) { return app.agentAuthentication.resendFailedTurn(...args); }
+function noteEndpointFailure(...args) { return app.agentAuthentication.noteEndpointFailure(...args); }
+function receiveNextSettings(...args) { return app.mainSessionSettings.receiveNextSettings(...args); }
+function chooseSettings(...args) { return app.mainSessionSettings.chooseSettings(...args); }
+function paintSettingsNotice(...args) { return app.mainSessionSettings.paintSettingsNotice(...args); }
+function accountList(...args) { return app.connectionChoices.accountList(...args); }
+function loadAccounts(...args) { return app.connectionChoices.loadAccounts(...args); }
+function accountOptionsOf(...args) { return app.connectionChoices.accountOptionsOf(...args); }
+function accountLabel(...args) { return app.connectionChoices.accountLabel(...args); }
+function defaultEndpointLabel(...args) { return app.connectionChoices.defaultEndpointLabel(...args); }
+function endpointLabel(...args) { return app.connectionChoices.endpointLabel(...args); }
+function endpointViewOf(...args) { return app.connectionChoices.endpointViewOf(...args); }
+function renderSessions(...args) { return app.sessionSidebar.renderSessions(...args); }
+function startNew(...args) { return app.mainConversationSelection.startNew(...args); }
+function select(...args) { return app.mainConversationSelection.select(...args); }
+function openConversation(...args) { return app.mainConversationSelection.openConversation(...args); }
+function syncHistory(...args) { return app.mainConversationSelection.syncHistory(...args); }
+function forkFrom(...args) { return app.mainConversationSelection.forkFrom(...args); }

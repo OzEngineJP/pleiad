@@ -8,6 +8,7 @@ import { createChatAttachments } from '../../web/composer/chat-attachments.mjs';
 import { readFileSync } from 'node:fs';
 import { N } from '../lib/dom-stub.mjs';
 import { createComposerWait } from '../../web/composer-wait.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'composer-wait';
 export const title = '入力欄の待ち（書けない待ち・読み込みの失敗・保留）';
@@ -109,7 +110,7 @@ export default function (t) {
   }
 
   // ---------------------------------------------------------------- 配線（client.mjs・index.html・style.css・辞書）
-  const client = read('web/client.mjs');
+  const client = readClient();
   const writes = read('web/ui/data/conversation-writes.mjs');
   const settings = read('web/ui/data/session-settings.mjs');
   const delivery = read('web/composer/chat-delivery.mjs');

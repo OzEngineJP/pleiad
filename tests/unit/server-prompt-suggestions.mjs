@@ -12,6 +12,7 @@ import { startServer } from '../lib/server.mjs';
 import { open, sleep } from '../lib/ws-client.mjs';
 import * as P from '../../core/protocol.mjs';
 import { settingsPages } from '../../web/frame-settings.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'server-prompt-suggestions';
 export const title = '次の発言の候補（ターンの後に作って流す・オフなら作らない）と、送信済みのメッセージの呼び出し（sessions.sentMessages）';
@@ -107,7 +108,7 @@ export default async function (t) {
   }
 
   // ---- 画面の配線
-  const client = read('web/client.mjs');
+  const client = readClient();
   const composer = read('web/composer/main-composer.mjs');
   const delivery = read('web/composer/chat-delivery.mjs');
   const shell = read('web/composer/chat-shell.mjs');

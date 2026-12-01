@@ -1,6 +1,7 @@
 // スレッドと空間モデル（W3）の、画面を持たない判定: 窓の状態（feed・split・solo）・スレッドの題の文言・道具の呼び出しを引く範囲・配線。
 // 描画・動き・スクロールと下書きの保持・承認のカードは tests/browser/thread-deck.cjs（実ブラウザー）。
 import { readFileSync } from 'node:fs';
+import { readClient } from '../lib/cut-source.mjs';
 import { deckState, SOLO_BELOW } from '../../web/channels/deck.mjs';
 import { titleOf } from '../../web/channels/thread.mjs';
 import { turnWindows, callsInWindow, logInWindow, signatureOf } from '../../web/channels/thread-tools.mjs';
@@ -72,7 +73,7 @@ export default function (t) {
   // ---- 配線
   const index = read('web/channels/index.mjs');
   t.ok('部品の一覧にスレッドが、流れの後ろに入っている（流れの板を窓へ移すため）', /createFeed\(host\)[\s\S]*createThread\(host\)/.test(index) && index.includes("from './thread.mjs'"));
-  const client = read('web/client.mjs');
+  const client = readClient();
   const workSide = read('web/work-side.mjs');   // backgroundItems・openWork（作業の一覧の脇。web/client.mjs から移った）
   // ブラウザーの入口は host を通さず、ply-browser-toggle の出来事で右パネルを開く（web/channels/thread-head.mjs）
   t.ok('Channels の公開口は質問のカードを渡し、内蔵ブラウザーの口は無い', !/browser: browserPanel/.test(index) && /ev\.kind === 'question' \? questionCard\(ev, into\)/.test(index));

@@ -5,6 +5,7 @@
 //   - 画面の配線（client.mjs・side.mjs）と辞書
 import fs from 'node:fs/promises';
 import { createHistoryEvents } from '../../web/conversation-view.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -75,7 +76,7 @@ export default async function (t) {
   }
 
   // ---- 画面の配線
-  const client = read('web/client.mjs'), side = read('web/side.mjs'), workStatus = read('web/work-status.mjs');   // 待ち一覧の集計は入口の分割で work-status.mjs へ移った
+  const client = readClient(), side = read('web/side.mjs'), workStatus = read('web/work-status.mjs');   // 待ち一覧の集計は入口の分割で work-status.mjs へ移った
   const event = { type: 'questionsClosed', sessionId: 's', items: [{ id: 'q' }] };
   let accepted;
   createHistoryEvents({ closedQuestions: { accept: received => { accepted = received; } } }).applyHistoryEvent(event);

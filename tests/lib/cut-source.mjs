@@ -21,6 +21,25 @@ export function cutFunction(source, name, { withAsync = false } = {}) {
   return source.slice(start, source.indexOf(close, start) + close.length);
 }
 
+/**
+ * 画面の入口 web/client.mjs のソース。入口は部品の配線（web/client-wire/*.mjs）を `wireX();` の行で順に呼ぶだけなので、
+ * その行へ部品の本体を差し込み、分ける前の client.mjs と同じ文の順で読めるようにする。
+ * 部品の最上位の関数宣言（読み込み時に app へ載るもの）は末尾に足す。最上位の名前は共有の表 app の項目（`app.名前`）として書いてある
+ */
+export function readClient() {
+  const functions = [];
+  const merged = readWeb("client.mjs").replace(/^wire([A-Z]\w*)\(\);$/gm, (_, name) => {
+    const file = readWeb(`client-wire/${name[0].toLowerCase()}${name.slice(1)}.mjs`);
+    const open = `export function wire${name}() {\n`;
+    const start = file.indexOf(open);
+    const end = file.indexOf("\n}\n", start);
+    if (start < 0 || end < 0) throw new Error(`web/client-wire の wire${name} の本体が見つからない`);
+    functions.push(file.slice(end + 3));
+    return file.slice(start + open.length, end).replace(/^ {2}/gm, "");
+  });
+  return `${merged}\n${functions.join("\n")}`;
+}
+
 /** web/live-turn.mjs（進行中のターンの描画）のソース */
 export const readLiveTurn = () => readWeb("live-turn.mjs");
 
@@ -42,7 +61,7 @@ export const readHistoryParts = () => fs.readdirSync(new URL("../../web/history/
  * 作業の側の欄（work-side.mjs・work-detail.mjs の taskThread）、読み取り専用の筋（conversation-presentation.mjs の readonlyThread）
  */
 export const readClientAndLiveTurn = () => [
-  readConversationView(), readWeb("ui/data/conversation-writes.mjs"), readWeb("client.mjs"), readLiveTurn(), readHistoryPane(), readHistoryParts(),
+  readConversationView(), readWeb("ui/data/conversation-writes.mjs"), readClient(), readLiveTurn(), readHistoryPane(), readHistoryParts(),
   readWeb("work-side.mjs"), readWeb("work-detail.mjs"), readWeb("conversation-presentation.mjs"),
 ].join("\n");
 

@@ -1,0 +1,127 @@
+// 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
+// 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
+import { browserEmbedded } from '../remote/browser-view.mjs';
+import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet } from '../generated/react.mjs';
+import { createPresenceReporter } from '../presence.mjs';
+import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
+import { mountClientSidebarDrawer } from '../sidebar-drawer.mjs';
+import { mountMainConversationDrafts } from '../generated/client-conversation.mjs';
+import { createClientNativeRoutes } from '../view-address.mjs';
+import { mountClientChannels } from '../channels/index.mjs';
+import { mountClientNotificationInbox } from '../notification-inbox.mjs';
+import { createBotFolders, createBotIdentity, createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices, createRoutingCandidateUsage, openRoutineDialog } from '../generated/react.mjs';
+import { randomId } from '../dom.mjs';
+import { createClientFramePresentation } from '../ui/data/frame-presentation.mjs';
+import { createConversationPanels } from '../ui/side-tools/conversation-panels.mjs';
+import { app } from '../client-app.mjs';
+
+// 関数宣言（下）は、読み込み時に app へ載せる（元の巻き上げと同じに、入口の最初の呼び出しの前に使える）
+Object.assign(app, { applyLocale, watchTitleBar, saveDraftSoon, saveDraft, persistDraft, dropBlankDraft, loadDraft, updatePanelEnvironment, syncDialogPanels, closeModalPane, openLightbox, paintHeaderEntries, paintMoreEntry, refreshContextInfo, startWorktree, backFromWorktree, paintWorktreeLines, chromeAgentName, openConversationMenu });
+
+export function wirePanels() {
+  app.clientFramePresentation = createClientFramePresentation({
+    runtime: app.runtime, updatePanelEnvironment: app.updatePanelEnvironment, state: app.state,
+  });
+  ({ applyTheme: app.applyTheme, savedTheme: app.savedTheme, initTheme: app.initTheme,
+    watchShellTheme: app.watchShellTheme } = app.clientFramePresentation);
+  ({ promptPlaceholder: app.promptPlaceholder } = app.mainComposer.initPlaceholder());
+  ({ sidebarDrawer: app.sidebarDrawer, setDrawer: app.setDrawer, settleDrawer: app.settleDrawer, drawerOpen: app.drawerOpen, setSidebar: app.setSidebar, paintSideFoot: app.paintSideFoot, openPlusPage: app.openPlusPage, syncAuthDot: app.syncAuthDot, narrowView: app.narrowView } = mountClientSidebarDrawer({
+    side: app.side, frame: app.frame, workSide: app.workSide, syncStripVisible: app.syncStripVisible,
+    get plusSettings() { return app.plusSettings; }, get settingsConnection() { return app.settingsConnection; },
+    get channelsUi() { return app.channelsUi; }, get paintMoreEntry() { return app.paintMoreEntry; },
+    get filePreview() { return app.filePreview; }, get relayoutBranches() { return app.relayoutBranches; },
+  }));
+  app.draftRevision = randomId();
+  app.openingDraft = null;
+  app.mainConversationDrafts = mountMainConversationDrafts({
+    state: app.state, conversationRequests: app.conversationRequests, transport: app.transport, composerEditor: app.composerEditor, chatEdit: app.chatEdit,
+    $: app.$, chatAttach: app.chatAttach, editTarget: app.editTarget,
+    get draftRevision() { return app.draftRevision; }, set draftRevision(value) { app.draftRevision = value; }, get openingDraft() { return app.openingDraft; },
+    get shellComposer() { return app.shellComposer; }, get fitPrompt() { return app.fitPrompt; },
+    get renderAttached() { return app.renderAttached; }, get attachMenu() { return app.attachMenu; },
+  });
+  ({ drafts: app.drafts, flushDraft: app.flushDraft } = app.mainConversationDrafts);
+  // 引き継いで戻した行（present kind: 'chromeHandover'）の「Claude に戻しました」の名前
+  app.dialogPanelId = null;
+  app.conversationPanels = createConversationPanels({
+    sessionStore: app.sessionStore, refreshWorktree: app.refreshWorktree, state: app.state, browserEmbedded, loadTaskCards: app.loadTaskCards, labelOf: app.labelOf, activeBackendId: app.activeBackendId, requestHost: app.requestHost,
+    get channelsUi() { return app.channelsUi; }, $: app.$,
+    get dialogPanelId() { return app.dialogPanelId; }, set dialogPanelId(value) { app.dialogPanelId = value; },
+    get workComposer() { return app.workComposer; }, attachHostFiles: app.attachHostFiles, useGitText: app.useGitText, jumpToConversation: app.jumpToConversation,
+    showMenu: app.showMenu, runtime: app.runtime,
+    get relayoutBranchesStill() { return app.relayoutBranchesStill; }, repository: app.repository, draftReview: app.draftReview,
+    claudeAccounts: app.claudeAccounts,
+    get settingsConnection() { return app.settingsConnection; }, openConversation: app.openConversation,
+    get chromeWindowRows() { return app.chromeWindowRows; }, handoffWaiting: app.handoffWaiting, refreshTaskChromeWindows: app.refreshTaskChromeWindows,
+    updateHeaderEntry: app.updateHeaderEntry, contextMenu: app.contextMenu, narrowView: app.narrowView,
+    get sessionTodo() { return app.sessionTodo; }, reserveSettings: app.reserveSettings, applyCwd: app.applyCwd, worktreeLineMode: app.worktreeLineMode, thread: app.thread,
+    transport: app.transport, hostStartup: app.hostStartup,
+    get remoteSettings() { return app.remoteSettings; },
+    get deviceSettings() { return app.deviceSettings; },
+    get browserSettings() { return app.browserSettings; }, syncAttachButton: app.syncAttachButton, renderAttached: app.renderAttached,
+    conversationContext: (...args) => app.conversationContext(...args), canCompactHere: app.canCompactHere, requestCompaction: app.requestCompaction, cancelScheduledCompaction: app.cancelScheduledCompaction, historyActions: app.historyActions,
+    renderSessions: app.renderSessions,
+    get headerUsage() { return app.headerUsage; }, capsOf: app.capsOf, get copy() { return app.copy; },
+  });
+  ({ panels: app.panels, reportPanelError: app.reportPanelError, filePreview: app.filePreview,
+    rightPane: app.rightPane } = app.conversationPanels);
+  app.browserEntry = app.conversationPanels.browserEntry;
+  app.modalPresence = createPresenceReporter({
+    send: (visible, sessionId, shownAt) => app.conversationSupport.presence(visible, sessionId, shownAt, 'modal'),
+    current: app.modalWatchId, visible: app.watchingNow, shown: app.displayed.shownUpTo });
+  ({ modalRightPane: app.modalRightPane } = app.conversationPanels.bindBrowserEntries());
+  app.nativeAddress = null;
+  app.lastChannelAddress = toShowDetail(readLegacyBotView(localStorage));
+  ({ initialNativeRoute: app.initialNativeRoute, initialNativeAddress: app.initialNativeAddress, noteNativeAddress: app.noteNativeAddress, nativeNavigation: app.nativeNavigation } = createClientNativeRoutes({
+    frame: app.frame, state: app.state, plusBrowser: app.plusBrowser,
+    get nativeAddress() { return app.nativeAddress; }, set nativeAddress(value) { app.nativeAddress = value; }, get lastChannelAddress() { return app.lastChannelAddress; }, set lastChannelAddress(value) { app.lastChannelAddress = value; },
+    get channelsUi() { return app.channelsUi; }, get openFromSearch() { return app.openFromSearch; },
+  }));
+  // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
+  ({ voiceUi: app.voiceUi } = app.chatVoice.initVoice());
+  ({ botEnablement: app.botEnablement, channelsUi: app.channelsUi } = mountClientChannels({
+    openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,
+    createBotOnboarding, createChannelComposer, createChannelPosts, createComposerNotices,
+    createRoutingCandidateUsage, openRoutineDialog, mountTodoControls, mountTodoRow,
+    createTodoMenu, mountTodoCanvas, mountTodoTabs, mountTodoRename, mountTodoEdges,
+    mountTodoMap, mountTodoStack,
+    transport: app.transport, $: app.$, sessionStore: app.sessionStore, initialNativeRoute: app.initialNativeRoute, nativeNavigation: app.nativeNavigation,
+    voiceUi: app.voiceUi, channelActions: app.channelActions, narrowView: app.narrowView, setDrawer: app.setDrawer, state: app.state,
+    filePreview: app.filePreview, side: app.side, whenOnline: app.whenOnline, traceWaitingDraw: app.traceWaitingDraw, questionCard: app.questionCard,
+    permissionCard: app.permissionCard, watchingNow: app.watchingNow, noteNativeAddress: app.noteNativeAddress, renderSessions: app.renderSessions, usageSource: app.usageSource,
+    agentRows: app.agentRows, rowAgent: app.rowAgent, cwdOptions: app.cwdOptions, openMemorySettings: app.openMemorySettings, runtime: app.runtime,
+    connChoices: app.connChoices, capsOf: app.capsOf, claudeAccounts: app.claudeAccounts, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns,
+    watchSessions: app.watchSessions, backgroundItems: app.backgroundItems, channelTaskListeners: app.channelTaskListeners, openWork: app.openWork, linkDelegateCard: app.linkDelegateCard,
+    channelRoots: app.channelRoots, paintDelegateCards: app.paintDelegateCards, setSidebar: app.setSidebar, conversationSupport: app.conversationSupport, labelOf: app.labelOf,
+    commandMsg: app.commandMsg, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu, historyPresent: app.historyPresent,
+    get lastChannelAddress() { return app.lastChannelAddress; }, get openLightbox() { return app.openLightbox; },
+    get channelPresence() { return app.channelPresence; }, get setupComposerUsage() { return app.setupComposerUsage; },
+    get settingsConnection() { return app.settingsConnection; }, get showSidebarMenu() { return app.showSidebarMenu; },
+  }));
+  ({ notificationInbox: app.notificationInbox } = mountClientNotificationInbox({
+    uiStore: app.uiStore, conversationSupport: app.conversationSupport, openNotificationTarget: app.openNotificationTarget, $: app.$, state: app.state,
+    narrowView: app.narrowView, createNotificationInbox, mountNotificationInbox,
+  }));
+  // 通話モードの差し込み口（Chats の会話）。契約は web/voice/index.mjs の冒頭。入力欄・頭・メインの面へは、ここの 1 か所だけで繋ぐ
+  app.chatVoice.mountVoice();
+  app.mainComposer.watchDraft();
+}
+function applyLocale(...args) { return app.clientFramePresentation.applyLocale(...args); }
+function watchTitleBar(...args) { return app.clientFramePresentation.watchTitleBar(...args); }
+function saveDraftSoon(...args) { return app.mainConversationDrafts.saveDraftSoon(...args); }
+function saveDraft(...args) { return app.mainConversationDrafts.saveDraft(...args); }
+function persistDraft(...args) { return app.mainConversationDrafts.persistDraft(...args); }
+function dropBlankDraft(...args) { return app.mainConversationDrafts.dropBlankDraft(...args); }
+function loadDraft(...args) { return app.mainConversationDrafts.loadDraft(...args); }
+function updatePanelEnvironment(...args) { return app.conversationPanels.updatePanelEnvironment(...args); }
+function syncDialogPanels(...args) { return app.conversationPanels.syncDialogPanels(...args); }
+function closeModalPane(...args) { return app.conversationPanels.closeModalPane(...args); }
+function openLightbox(...args) { return app.conversationPanels.openLightbox(...args); }
+function paintHeaderEntries(...args) { return app.conversationPanels.paintHeaderEntries(...args); }
+function paintMoreEntry(...args) { return app.conversationPanels.paintMoreEntry(...args); }
+function refreshContextInfo(...args) { return app.conversationPanels.refreshContextInfo(...args); }
+function startWorktree(...args) { return app.conversationPanels.startWorktree(...args); }
+function backFromWorktree(...args) { return app.conversationPanels.backFromWorktree(...args); }
+function paintWorktreeLines(...args) { return app.conversationPanels.paintWorktreeLines(...args); }
+function chromeAgentName(...args) { return app.conversationPanels.chromeAgentName(...args); }
+function openConversationMenu(...args) { return app.conversationPanels.openConversationMenu(...args); }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { remoteInfo, badgeView, inMobileShell } from '../../web/remote-badge.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 
 export const name = 'mobile-shell';
 export const title = 'モバイルの殻: plyRemote の形・平文はループバックだけ・依存の版の固定・殻の辞書';
@@ -76,7 +77,7 @@ export default async function (t) {
       const m = xml(l).match(/<string name="remote_back_to_hosts">([^<]*)<\/string>/)?.[1];
       return m && m === JSON.parse(read(`web/locales/${l}/ui.json`)).remote?.backToHosts;
     }));
-  const client = read('web/client.mjs');
+  const client = readClient();
   t.ok('web/ は殻の戻るで開いている面を閉じ、殻へ上端・下端の地の色を送る',
     /addEventListener\("plyremote:back"/.test(read('web/client-keyboard.mjs')) && /watchShellBack\(\{/.test(client)
       && /setTheme\(dark, colors\)/.test(read('web/frame-bridge.mjs')) && /watchShellTheme\(\);/.test(client));

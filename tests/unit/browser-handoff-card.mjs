@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { readWeb } from '../lib/cut-source.mjs';
+import { readWeb, readClient } from '../lib/cut-source.mjs';
 import { chromeAgentName } from '../../web/ui/side-tools/browser-windows.mjs';
 import { handoffSummary } from '../../web/browser-handoff-card.mjs';
 import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
@@ -119,7 +119,7 @@ export default async function (t_) {
   t_.ok('依頼に載った表示名（h.agent）を先に使う', carried.summary() === 'Codex からの依頼 · ログイン', carried.summary());
 
   // 一覧が子を含まず、エージェントの一覧が後から届く状態で表示名を引く
-  const clientSrc = readWeb('client.mjs');
+  const clientSrc = readClient();
   const approvalSrc = readWeb('history-approval-cards.mjs');
   const agents = { currentId: 'parent', activeBackendId: () => 'claude', backends: [], sessions: [{ id: 'parent', backend: 'claude' }, { id: 'listed', backend: 'codex' }] };
   const real = id => chromeAgentName(id, agents);
@@ -139,7 +139,7 @@ export default async function (t_) {
   // 引き直しの結線: エージェントの一覧と会話の一覧が届いた所で、カードの名前を引き直す
   // 会話の一覧が届く所（publishRows）は web/session-list-sync.mjs に移った
   const listSrc = readWeb('session-list-sync.mjs');
-  t_.ok('エージェントの一覧・会話の一覧が届いた所で表示を更新する', /beforeBrands: \(\) => renameHandoffCards\(\)/.test(clientSrc)
+  t_.ok('エージェントの一覧・会話の一覧が届いた所で表示を更新する', /beforeBrands: \(\) => app\.renameHandoffCards\(\)/.test(clientSrc)
     && /renameHandoffCards\(\);/.test(listSrc) && /agent: handoff\.agent \|\| chromeAgentName\(target\(\)\)/.test(approvalSrc)
     && /handoffCards\.add\(\(\) => \{[\s\S]*?if \(!busy\) paint\(\)/.test(approvalSrc));
 }

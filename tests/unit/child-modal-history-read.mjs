@@ -6,7 +6,7 @@
 // 作業詳細の公開口から読み直し、履歴の面の読み足しは vm で確かめる。
 import vm from "node:vm";
 import fs from "node:fs";
-import { readWeb, cutFunction, readHistoryPane } from "../lib/cut-source.mjs";
+import { readWeb, cutFunction, readHistoryPane, readClient } from "../lib/cut-source.mjs";
 import { serveFrom, WINDOW_MESSAGES } from "../../web/history-sync.mjs";
 import { createClientWorkDetail } from "../../web/work-detail.mjs";
 import { createSessionLoads } from "../../web/session-stream.mjs";
@@ -23,7 +23,7 @@ const clone = x => JSON.parse(JSON.stringify(x));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export default async function (t) {
-  const client = readWeb("client.mjs");
+  const client = readClient();
   const detail = readWeb("work-detail.mjs");
 
   /**

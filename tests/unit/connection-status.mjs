@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { N } from '../lib/dom-stub.mjs';
 import { startServer } from '../lib/server.mjs';
+import { readClient } from '../lib/cut-source.mjs';
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { attentionCounts, paintOpenSidebar } from '../../web/open-sidebar-mark.mjs';
 
@@ -166,8 +167,8 @@ export default async function (t) {
   }
   {
     const connection = await fs.readFile(new URL('../../web/connection-status.mjs', import.meta.url), 'utf8');
-    const client = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-    t.ok('リモートの窓は、線の状態をそのまま接続の状態へ渡す（中継・ホストの 2 つだけにしない）', /setRemoteState\(s\?\.state/.test(connection) && /watchRemoteReason\(window\.plyRemote, connStatus\.setRemoteState\)/.test(client));
+    const client = readClient();
+    t.ok('リモートの窓は、線の状態をそのまま接続の状態へ渡す（中継・ホストの 2 つだけにしない）', /setRemoteState\(s\?\.state/.test(connection) && /watchRemoteReason\(window\.plyRemote, app\.connStatus\.setRemoteState\)/.test(client));
   }
   // ---- サイドバーを開くボタンの印
   {
@@ -187,8 +188,8 @@ export default async function (t) {
     t.ok('何も無ければ印を外し、名前を戻す', !button.querySelector('.side-mark') && button.getAttribute('aria-label') === 'app.openSidebar');
     // 名前は件数を入れて書くので、HTML の訳し直し（applyDom）の対象にしない。初めの名前は起動時に paintOpenSidebar で
     const html = await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
-    const client = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-    const tag = /<button[^>]*id="openSidebar"[^>]*>/.exec(html)?.[0] ?? '';
+    const client = readClient();
+    const tag =/<button[^>]*id="openSidebar"[^>]*>/.exec(html)?.[0] ?? '';
     t.ok('「サイドバーを開く」に data-i18n-aria-label を置かない（訳し直すと件数の無い名前に戻っていた）', tag && !/data-i18n-aria-label/.test(tag) && /data-i18n-title="app\.openSidebarTitle"/.test(tag));
     const chTag = /<button[^>]*id="chOpenSidebar"[^>]*>/.exec(html)?.[0] ?? '';
     t.ok('Channels の ≡ も同じ（data-i18n-aria-label を置かない・共通の .side-opener）', chTag && !/data-i18n-aria-label/.test(chTag) && /\bside-opener\b/.test(chTag));
@@ -202,7 +203,7 @@ export default async function (t) {
   {
     const html = await fs.readFile(new URL('../../web/index.html', import.meta.url), 'utf8');
     const css = await fs.readFile(new URL('../../web/style.css', import.meta.url), 'utf8');
-    const client = await fs.readFile(new URL('../../web/client.mjs', import.meta.url), 'utf8');
+    const client = readClient();
     const side = await fs.readFile(new URL('../../web/side.mjs', import.meta.url), 'utf8');
     const chSide = await fs.readFile(new URL('../../web/channels/sidebar.mjs', import.meta.url), 'utf8');
     const chIndex = await fs.readFile(new URL('../../web/channels/index.mjs', import.meta.url), 'utf8');
