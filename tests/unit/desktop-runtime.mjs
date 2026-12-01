@@ -12,7 +12,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { markRuntimeInUse, isRuntimeInUse, listRuntimeLockKeys, runtimeLockFile } from '../../core/runtime-use.mjs';
+import { markRuntimeInUse, isRuntimeInUse, listRuntimeLockKeys, runtimeLockFile, sweepOrphanJournals } from '../../core/runtime-use.mjs';
 
 const require = createRequire(import.meta.url);
 const runtime = require('../../desktop/runtime.cjs');
@@ -349,6 +349,56 @@ export default async function (t) {
       fs.mkdirSync(path.join(lockRoot, 'run'), { recursive: true });
       fs.writeFileSync(path.join(lockRoot, 'run', `${key}-999999.lock.db`), 'not a database');
       t.ok('使用中の印: 壊れたファイルは持ち主のいない印として消す', isRuntimeInUse({ root: lockRoot, key }) === false && listRuntimeLockKeys(lockRoot).length === 0);
+      // journal（<印>-journal）: 今の版は作らない。前の版が落ちて残したものは、持ち主がいなければ掃除で消し、いれば触らない
+      {
+        const runDir = path.join(lockRoot, 'run');
+        const journals = () => fs.readdirSync(runDir).filter(name => name.endsWith('-journal'));
+        const own = markRuntimeInUse({ root: lockRoot, key });
+        t.ok('journal: 今の版の印は journal のファイルを作らない', typeof own === 'function' && journals().length === 0, journals().join(','));
+        own();
+        // 今の版の印を持つ子を強制終了しても journal は残らない
+        const killed = spawn(process.execPath, [path.join(ROOT, 'tests', 'lib', 'runtime-lock-holder.mjs'), lockRoot, key], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const killedLine = await new Promise((resolve, reject) => { killed.stdout.once('data', d => resolve(String(d).trim())); killed.once('error', reject); killed.once('exit', () => resolve('exit')); });
+        const killedNoJournal = journals().length === 0;
+        const killedClosed = new Promise(resolve => killed.once('exit', resolve));
+        killed.kill();
+        await killedClosed;
+        t.ok('journal: 今の版の印の子が強制終了されても journal は無い', killedLine === 'held' && killedNoJournal && journals().length === 0 && isRuntimeInUse({ root: lockRoot, key }) === false);
+        // 前の版の開き方（journal をファイルに置く）で持つ子: 新しい掃除からも使用中に見え、その印と journal は消さない
+        const legacy = spawn(process.execPath, [path.join(ROOT, 'tests', 'lib', 'runtime-lock-holder.mjs'), lockRoot, key, 'legacy'], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const legacyLine = await new Promise((resolve, reject) => { legacy.stdout.once('data', d => resolve(String(d).trim())); legacy.once('error', reject); legacy.once('exit', () => resolve('exit')); });
+        const legacyFile = path.join(runDir, `${key}-${legacy.pid}.lock.db`);
+        t.ok('journal: 前の版の印を持つプロセスは使用中で、印も journal も残す', legacyLine === 'held' && isRuntimeInUse({ root: lockRoot, key }) === true && isRuntimeInUse({ root: lockRoot }) === true
+          && exists(legacyFile) && exists(`${legacyFile}-journal`), legacyLine);
+        const legacyClosed = new Promise(resolve => legacy.once('exit', resolve));
+        legacy.kill();   // 前の版が落ちた形: 印と journal が残る
+        await legacyClosed;
+        const leftAfterKill = exists(legacyFile) && exists(`${legacyFile}-journal`);
+        t.ok('journal: 前の版が落ちて残した印と journal は、掃除で両方消える', leftAfterKill && isRuntimeInUse({ root: lockRoot, key }) === false && journals().length === 0 && !exists(legacyFile));
+        // 前の版の掃除が印だけ消して残した journal（印の無いもの）。別の版の key で調べたときは触らない
+        const orphan = path.join(runDir, `${key}-888888.lock.db-journal`);
+        const otherOrphan = path.join(runDir, `4.0.0-0123456789ab-777777.lock.db-journal`);
+        fs.writeFileSync(orphan, Buffer.alloc(512));
+        fs.writeFileSync(otherOrphan, Buffer.alloc(512));
+        // 印のある journal（持ち主が生きている前の版）は、印の無い journal の片付けでも触らない
+        const legacy2 = spawn(process.execPath, [path.join(ROOT, 'tests', 'lib', 'runtime-lock-holder.mjs'), lockRoot, key, 'legacy'], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const legacy2Line = await new Promise((resolve, reject) => { legacy2.stdout.once('data', d => resolve(String(d).trim())); legacy2.once('error', reject); legacy2.once('exit', () => resolve('exit')); });
+        const legacy2Journal = path.join(runDir, `${key}-${legacy2.pid}.lock.db-journal`);
+        const removedKeyed = await sweepOrphanJournals({ root: lockRoot, key });
+        t.ok('journal: 印の無い journal は消す（版を指定したときはその版の分だけ）・持ち主のいる journal は残す',
+          legacy2Line === 'held' && removedKeyed === 1 && !exists(orphan) && exists(otherOrphan) && exists(legacy2Journal));
+        const legacy2Closed = new Promise(resolve => legacy2.once('exit', resolve));
+        legacy2.stdin.end();   // 前の版が終わる（印と journal が残れば、持ち主のいない印として isRuntimeInUse が一緒に消す）
+        await legacy2Closed;
+        isRuntimeInUse({ root: lockRoot });
+        t.ok('journal: 版を指定しない片付け（起動の後の掃除）は、どの版の分も消す', await sweepOrphanJournals({ root: lockRoot }) === 1 && !exists(otherOrphan) && journals().length === 0, journals().join(','));
+        // 起動の後の掃除（runtime.cleanup の既定）が、印の無い journal を片付ける
+        const sweepRoot = path.join(scratch, 'journal-sweep-root');
+        fs.mkdirSync(path.join(sweepRoot, 'run'), { recursive: true });
+        for (let i = 0; i < 50; i++) fs.writeFileSync(path.join(sweepRoot, 'run', `0.13.13-0123456789ab-${100000 + i}.lock.db-journal`), Buffer.alloc(512));
+        const swept = await runtime.cleanup({ root: sweepRoot, currentKey: 'none' });
+        t.ok('journal: 起動の後の掃除（既定）で、前の版が残した印の無い journal は消える', Array.isArray(swept.kept) && fs.readdirSync(path.join(sweepRoot, 'run')).length === 0);
+      }
       // 掃除（既定の isInUse）が、印のある版を消さない
       const useRoot = path.join(scratch, 'use-root');
       const a = await makeResources(path.join(scratch, 'u1'), { version: '6.0.1', files: { 'core/server.mjs': 'a\n' } });

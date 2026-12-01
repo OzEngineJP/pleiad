@@ -274,6 +274,18 @@ export default async function (t) {
     t.ok('復元したジョブが終わると、終わりを知らせる（kind: start）', await until(() => ended.some((x) => x.job.jobId === 'sh-restored1' && x.job.kind === 'start')));
     t.ok('ここまでで走っているジョブは残っていない', !bridge.running('s1') && !bridge.running('s2'));
 
+    // 同じジョブの子が 2 つ届いたら、引き取らない方の受け口を外す（外さないと保持役の口にリスナーが残り続ける）
+    {
+      const dupBridge = createShellBridge({ askPermission: async () => ({ allow: true }) });
+      const dupOf = () => { const h = { alive: true, finishedCalls: 0, driven: false, finished() { h.finishedCalls++; }, release() {}, label() {}, drive: ({ signal }) => { h.driven = true; return new Promise((resolve) => signal.addEventListener('abort', () => resolve({ exitCode: null, stopped: true, endedAt: Date.now() }), { once: true })); } }; return h; };
+      const first = dupOf(), second = dupOf();
+      const card = () => ({ sessionId: 'sdup', jobId: 'sh-dup1', jobKind: 'start', command: 'dup', cwd: dir, shell: 'default', startedAt: Date.now() });
+      dupBridge.restore([{ card: card(), held: first }, { card: card(), held: second }]);
+      t.ok('復元: 同じジョブの 2 つ目は引き取らず、受け口を外す', first.driven && !second.driven && second.finishedCalls === 1 && first.finishedCalls === 0 && dupBridge.jobs('sdup').length === 1,
+        JSON.stringify({ first, second }));
+      await dupBridge.stopSession('sdup');
+    }
+
     // 起動で引き取る、保持役の終わったジョブの数（以前は全部を読み直し、7000 件を超えて起動が 60 秒を越えた）
     {
       const NOW = 1_000_000_000_000, H = 60 * 60_000;

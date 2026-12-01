@@ -411,7 +411,8 @@ function cleanup({ root, currentKey, isInUse, sweepLocks, keep = KEEP_TREES, now
     if (!isInUse) {
       const use = await import('../core/runtime-use.mjs');
       isInUse = key => use.isRuntimeInUse({ root, key });
-      sweepLocks ??= () => use.isRuntimeInUse({ root });
+      // 持ち主のいない印（と、その journal）を消し、前の版が残した印の無い journal を片付ける（1 つずつ await。main を止めない）
+      sweepLocks ??= async () => { const inUse = use.isRuntimeInUse({ root }); await use.sweepOrphanJournals({ root }); return inUse; };
     }
     await sweepLeftovers(paths, now());
 

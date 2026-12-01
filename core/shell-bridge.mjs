@@ -334,7 +334,8 @@ export function createShellBridge({ askPermission, isAlwaysAllowed: givenAlways,
         continue;
       }
       const map = jobsOf(card.sessionId);
-      if (map.has(card.jobId)) continue;
+      // 同じジョブの子が 2 つ（前のサーバーが起こし直した分）。引き取らない方の受け口を外す（外さないと保持役の口に残り続ける）
+      if (map.has(card.jobId)) { try { held.finished(); } catch { /* 受けるのをやめるだけ */ } continue; }
       // run の呼び出し（待っていたエージェントの接続）は、サーバーを入れ替えると無くなる。戻り先が無いので、終わりを会話へ知らせる start として扱う
       const job = { id: card.jobId, kind: 'start', stoppedBy: card.stoppedBy ?? null, sessionId: card.sessionId, command: card.command, cwd: card.cwd,
         shell: card.shell, startedAt: card.startedAt, endedAt: null, exitCode: null, stopped: false, timedOut: false, leftover: false,

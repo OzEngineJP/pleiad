@@ -80,6 +80,10 @@ export class HeldOpencode {
       this.resolveExited();
       const exit = { code: frame.code ?? null, signal: frame.signal ?? null, error: frame.error ?? null };
       for (const fn of this.exitListeners) { try { fn(exit); } catch { /* 受け手の失敗で止めない */ } }
+      // 終わった子の出来事はもう来ない。stop を呼ばれないまま（子が自分で落ちた）でも、保持役の口にリスナーを残さない
+      this.client.off('out', this.onOut);
+      this.client.off('err', this.onErr);
+      this.client.off('exit', this.onExit);
     };
     client.on('out', this.onOut);
     client.on('err', this.onErr);

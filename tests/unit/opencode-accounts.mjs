@@ -335,9 +335,13 @@ export default async function testOpencodeAccounts(t) {
     heldTwo.putCard(second.sessionId, { backendCard: { account: { id: two.id, dir: two.dir } } });
     assert.notEqual(heldOne.id, heldTwo.id);
     assert.equal(heldOne.labelObject().server.account.id, one.id);
+    const listening = () => ['out', 'err', 'exit'].map(type => client.listenerCount(type));
+    assert.deepEqual(listening(), [2, 2, 2]);
     client.emit('exit', { id: heldTwo.id, code: 0 });
     assert.equal(heldTwo.closed, true);
     assert.equal(heldOne.closed, false);
+    // 子が自分で終わった（stop を呼ばれていない）。終わった子の受け口は保持役の口に残さない
+    assert.deepEqual(listening(), [1, 1, 1]);
     assert.ok(!JSON.stringify(heldOne.labelObject()).includes('refresh-'));
     heldOne.dispose();
     heldTwo.dispose();
