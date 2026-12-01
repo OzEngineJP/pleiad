@@ -9,6 +9,14 @@
 //   detach()     サーバーの子でない形で起こす（保持役自身の起動。core/holder/client.mjs）。pid だけ返す
 //   spawnChild() 生の spawn。保持役本体と tests/lint-child-process.mjs の固定例外だけが使う
 //
+// run()・runBackground()（と、止めるための taskkill）は、子を起こす呼び出し（Windows では CreateProcess を同期に待つ。
+// ウイルス対策のスキャンで 0.3〜2 秒）をメインスレッドの外の起動専用の子プロセスで行う（core/spawn-pool.mjs・core/spawn-helper.mjs）。
+// 時間切れ・signal・出力の上限・止める操作・結果の組み立ては、今までどおりここ（メインスレッド）で行う。使えない呼び出し
+// （'inherit' の stdio など）と AGENT_HOST_SPAWN_WORKERS=0 は、今までどおりここで spawn する。
+// detach()・spawnChild()・runSync() は、今までどおりこのプロセスの主スレッドで起こす（親の pid・同期の kill・'inherit' の stdio・同期の待ちを前提にする）。
+// スレッドではなくプロセスに出すので、ここで直に起こす子（Claude Agent SDK の claude CLI・spawnChild）が、起動専用プロセスの子のパイプを
+// 受け継ぐことはない（Windows のハンドルの表はプロセスごと。同じプロセスのスレッド同士だと、CreateProcess が重なった時に受け継ぐ）。鍵も、主スレッドを止める待ちも要らない。
+//
 // 保持役の置き場: AGENT_HOST_RUNTIME_ROOT（パッケージ版の main が渡す）が無ければ、データ置き場ごとの一時フォルダー
 // （os.tmpdir()/pleiad-holder/<データ置き場のハッシュ>）を使う。同じデータ置き場のサーバーを起こし直しても同じ保持役につながる。
 // Electron の utilityProcess もデータ置き場ごとの一時フォルダーで同じ保持役を使う。
@@ -17,11 +25,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { bootEnv } from './boot-env.mjs';
 import { holderKey } from './holder/protocol.mjs';
-import { trackChild } from './proc-track.mjs';
+import { trackChild, trackPending } from './proc-track.mjs';
+import { spawnOffloaded } from './spawn-pool.mjs';
 import { systemTool } from './win-system.mjs';
 
 /** taskkill 自身が返ってこないときの上限（非同期なので誰も待たないが、残さない） */
 const TASKKILL_TIMEOUT_MS = 10_000;
+
+/** 時間切れを見送った子（起動専用プロセスの遅れで終了の知らせが遅れた）の終了が届いた後、close を待つ猶予（killedCloseGraceMs が 0 のとき） */
+const SKIPPED_TIMEOUT_CLOSE_GRACE_MS = 500;
 
 // 同期の終了処理を、process には 1 本だけ登録して配る。短命の子を片付けたら戻り値で解除する。
 const exitCleanups = new Set();
@@ -51,6 +63,12 @@ export function holderRootFor({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT
   return defaultHolderRoot(dataDir);
 }
 
+/** pid のプロセスが本当に無くなっているか（signal 0 は何も送らない。EPERM は居る）。pid が分からなければ false */
+function pidIsGone(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return false; } catch (error) { return error?.code === 'ESRCH'; }
+}
+
 /**
  * 完了を待つ子を 1 回走らせる。プロセスのハンドルは返さない。
  * @returns Promise<{ exitCode, signal, stdout, stderr, durationMs, timedOut, stopped, truncated, leftover?, stuck?, startError? }>
@@ -72,6 +90,8 @@ export function run(command, args = [], {
     const started = Date.now();
     const out = { stdout: '', stderr: '' };
     let truncated = false, timedOut = false, stopped = false, done = false;
+    // 子が終わっているのに知らせが届いていないせいで、時間切れを見送った（下の startTimer）
+    let timeoutSkipped = false;
     let child = null, exited = null, closeTimer = null, timer = null, deadlineTimer = null;
     let onAbort = () => {};
     const finish = (result) => {
@@ -83,14 +103,29 @@ export function run(command, args = [], {
       signal?.removeEventListener?.('abort', onAbort);
       resolve({ exitCode: null, signal: null, ...out, durationMs: Date.now() - started, timedOut, stopped, truncated, ...result });
     };
+    let killOnSpawn = false;
     const kill = () => {
-      if (!child?.pid) return;
+      if (!child) return;
+      // 起動専用プロセスで起こしている途中（pid がまだ無い）: まだ待ち行列にあるなら起こさずに取り消す。渡した後なら、起きた時に止める
+      // （止める操作が起きる前に出ても、起きた子を残さない）
+      if (!child.pid) {
+        if (child.pending) {
+          if (child.cancelQueued()) return;
+          if (!killOnSpawn) { killOnSpawn = true; child.once('spawn', kill); }
+        }
+        return;
+      }
       if (killWith) { try { killWith(child); } catch { /* 試験の差し込み */ } return; }
       if (!killTree) { try { child.kill('SIGKILL'); } catch { /* 既に終わっている */ } return; }
       // taskkill は待たない（同期版だとサーバー全体が止まる。止まらないプロセスを相手にすると長く掛かる）。終わりは exit / close で見る
       if (process.platform === 'win32') {
         try {
-          const killer = spawn(systemTool('taskkill'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore', timeout: TASKKILL_TIMEOUT_MS });
+          // taskkill の起動も起動専用プロセスへ（遅い起動の後ろに並ばず、空いたものか止めるための専用へ。priority）。
+          // 使えなければ（空きが無い・起きる前など）ここで起こす
+          const taskkillArgs = ['/pid', String(child.pid), '/t', '/f'];
+          const taskkillOptions = { windowsHide: true, stdio: 'ignore', timeout: TASKKILL_TIMEOUT_MS };
+          const killer = spawnOffloaded(systemTool('taskkill'), taskkillArgs, { ...taskkillOptions, priority: true })
+            ?? spawn(systemTool('taskkill'), taskkillArgs, taskkillOptions);
           killer.on('error', () => {});
           killer.unref();
         } catch { /* 起こせない。あとは killDeadlineMs が締める */ }
@@ -104,11 +139,17 @@ export function run(command, args = [], {
       if (!(killDeadlineMs > 0) || deadlineTimer || done) return;
       deadlineTimer = setTimeout(() => {
         if (done) return;
-        const alive = !exited;
+        // 起動専用プロセスの起動がまだ終わっていない（pid が無い）: 生き残りとは言えない。戻って、起きた時に止める（kill の予約が残っている）
+        if (child.pending) { child.stdout?.destroy(); child.stderr?.destroy(); finish({}); return; }
+        // 起動専用プロセスで起こした子は、終わりの知らせが起動専用プロセスの遅れ（遅い CreateProcess の途中）で届かないことがある。
+        // pid が本当に無くなっていれば、知らせを待たずに「終わった」とする（生き残りに数えない）
+        const alive = !exited && !(offloaded && pidIsGone(child.pid));
         child.stdout?.destroy();
         child.stderr?.destroy();
         if (alive) { try { onLeftover?.({ pid: child.pid, ended, command, cwd }); } catch { /* 通知の失敗で締めを止めない */ } }
         finish(alive ? { stuck: true } : {});
+        // 終わった子は、起動専用プロセスの知らせを待たずにホスト側でも閉じる（起動専用プロセスが固まっていても、ref のまま残さない）
+        if (!alive) child.abandon?.();
       }, killDeadlineMs);
     };
     let ended = Promise.resolve();
@@ -116,41 +157,80 @@ export function run(command, args = [], {
     if (signal?.aborted) { stopped = true; finish({}); return; }
     // input を渡すときは、標準入力を開ける（既定は 'ignore'）
     const childStdio = input != null && stdio[0] === 'ignore' ? ['pipe', ...stdio.slice(1)] : stdio;
+    const argv = Array.isArray(args) ? args.map(String) : [];
+    let offloaded = false;
     try {
-      child = spawn(command, Array.isArray(args) ? args.map(String) : [], { cwd, env, windowsHide, detached, stdio: childStdio, shell });
-      trackChild(child, cwd);
+      // 起こす呼び出し（CreateProcess の同期待ち）は起動専用プロセスで。使えなければ（stdio が 'inherit' など・無効化・起きる前）ここで起こす
+      child = spawnOffloaded(command, argv, { cwd, env, windowsHide, detached, stdio: childStdio, shell, input });
+      offloaded = child !== null;
+      if (offloaded) {
+        // killUnder が、まだ待ち行列にある起動は待たずに取り消せるように、取り消しも渡す
+        trackPending(cwd, child.started, () => child.cancelQueued());
+        child.once('spawn', () => trackChild(child, cwd));
+      } else {
+        child = spawn(command, argv, { cwd, env, windowsHide, detached, stdio: childStdio, shell });
+        trackChild(child, cwd);
+      }
     } catch (error) { finish({ startError: String(error?.message ?? error) }); return; }
     ended = new Promise(settle => { child.once('exit', () => settle()); child.once('error', () => { if (!child.pid) settle(); }); });
     signal?.addEventListener?.('abort', onAbort, { once: true });
-    if (timeoutMs > 0) timer = setTimeout(() => { timedOut = true; if (exited) finish({}); else stopChild(); }, timeoutMs);
+    // 時間切れは、子が起きた時から数える（今までも spawn が戻った後に数え始めていた）
+    const startTimer = () => {
+      if (!(timeoutMs > 0) || done || timer) return;
+      timer = setTimeout(() => {
+        // 起動専用プロセスで起こした子が、もう終わっている（pid が無い）のに、終わりの知らせだけが届いていない（起動専用プロセスが別の子の遅い
+        // CreateProcess の途中）: 時間切れにも、止めるにもしない。起動専用プロセスが動けるようになれば、本当の終了コードと close が届く
+        // （固まったままなら、起動専用プロセスの側が止めて、その子も閉じる）
+        // ただし、出力のパイプを握る子孫が残っていると close は来ない。見送ったことは覚えておき、知らせが届いたときに短い猶予で締める（exit の側）
+        if (offloaded && !exited && pidIsGone(child.pid)) { timeoutSkipped = true; return; }
+        timedOut = true;
+        if (exited) finish({}); else stopChild();
+      }, timeoutMs);
+    };
+    if (child.pending) child.once('spawn', startTimer); else startTimer();
     if (input != null && child.stdin) {
       // 子が入力を読まずに終わる・落ちると、書き込みが EPIPE で失敗して 'error' になる。受け手が無いと未処理の例外でホストが落ちるので、
       // ここでは捨てる（子の結果は exit・close が決める。入力が届かなかった失敗は、子の終了コードに出る）
       child.stdin.on('error', () => {});
-      child.stdin.end(input);
+      // 起動専用プロセスへは spawn と一緒に入力を渡してある（起きた直後に書いて閉じる。ほかの起動で待たされない）
+      if (!offloaded) child.stdin.end(input);
     }
     for (const stream of ['stdout', 'stderr']) {
       const readable = child[stream];
       if (!readable) continue;
       readable.setEncoding('utf8');
       readable.on('data', (text) => {
+        // 締めた後（止めて戻った後に、遅れて起きた子）に届いたものは、結果にも onOutput にも入れない
+        if (done) return;
         const room = maxOutputChars - out[stream].length;
-        if (room <= 0) { truncated = true; return; }
+        // 上限を超えた出力は、もう読まない（起動専用プロセスは子のパイプを読み捨てる。ホストのメモリに溜めない）
+        if (room <= 0) { truncated = true; child.discardOutput?.(stream); return; }
         const piece = text.length > room ? text.slice(0, Math.max(0, room)) : text;
         if (piece.length < text.length) truncated = true;
         out[stream] += piece;
         onOutput?.(stream, piece);
       });
     }
-    child.on('error', error => finish({ startError: String(error?.message ?? error), startCode: error?.code ?? null }));
+    // 起動専用プロセスで spawn が同期に投げた失敗（error.syncThrow）は、今までメインスレッドで投げられた時と同じく startCode を付けない
+    child.on('error', error => finish(error?.syncThrow
+      ? { startError: String(error?.message ?? error) }
+      : { startError: String(error?.message ?? error), startCode: error?.code ?? null }));
     child.on('close', (code, sig) => finish(stopped || timedOut ? {} : { exitCode: code, signal: sig ?? null }));
     child.on('exit', (code, sig) => {
+      if (done) return;
       exited = { exitCode: code, signal: sig ?? null };
-      const grace = stopped || timedOut ? killedCloseGraceMs : exitCloseGraceMs;
+      // 時間切れを見送った子の終了が、時間切れを過ぎてから届いた: exitCloseGraceMs が 0 でも短い猶予（killedCloseGraceMs か既定）を張る。
+      // 子孫がパイプを握り続けていれば、猶予の後に時間切れとして締める（今までの時間切れと同じ結果。いつまでも戻らない道を残さない）。
+      // 子孫が居ない普通の子は、猶予の前に close が届き、今までどおり終了コードで終わる
+      const lateTimeout = timeoutSkipped && !timedOut && !stopped;
+      const grace = stopped || timedOut ? killedCloseGraceMs
+        : lateTimeout ? (killedCloseGraceMs > 0 ? killedCloseGraceMs : SKIPPED_TIMEOUT_CLOSE_GRACE_MS)
+          : exitCloseGraceMs;
       if (grace <= 0) return;
       closeTimer = setTimeout(() => {
         child.stdout?.destroy();
         child.stderr?.destroy();
+        if (lateTimeout) timedOut = true;
         finish(stopped || timedOut ? {} : { ...exited, leftover: true });
       }, grace);
       closeTimer.unref?.();
@@ -206,9 +286,9 @@ export function runSync(command, args = [], { cwd, env, input = null, timeoutMs 
  * windowsVerbatimArguments は explorer.exe の /select,"…" を Node に引用させないために要る（core/os-open.mjs）
  */
 export async function detach(command, args = [], { cwd, env, windowsHide = true, windowsVerbatimArguments = false } = {}) {
-  const child = spawn(command, Array.isArray(args) ? args.map(String) : [], {
-    cwd, env, detached: true, stdio: 'ignore', windowsHide, windowsVerbatimArguments,
-  });
+  // 主スレッドで起こす（起動専用プロセスの子にしない）: 保持役のような長く生きる子が、起動専用プロセスの IPC・stderr のパイプの端を受け継いで握り続けると、
+  // 起動専用プロセスの終わり（ホストと一緒に終わる）が見えなくなる。起こすのは保持役の起動 1 回と、OS の既定のアプリで開く時だけ
+  const child = spawn(command, Array.isArray(args) ? args.map(String) : [], { cwd, env, detached: true, stdio: 'ignore', windowsHide, windowsVerbatimArguments });
   await new Promise((resolve, reject) => { child.once('error', reject); child.once('spawn', resolve); });
   child.on('error', () => {});
   child.unref();
@@ -218,6 +298,8 @@ export async function detach(command, args = [], { cwd, env, windowsHide = true,
 
 /** 生の spawn（stdin・stdout・stderr・pid・kill を持つハンドルを返す）。利用箇所は tests/lint-child-process.mjs の固定例外だけ */
 export function spawnChild(command, args = [], options = {}) {
+  // 主スレッドのまま（同期の pid・process.on('exit') の中の kill・'inherit' の stdio を前提にする呼び出しが多い）。
+  // 起動専用プロセスは別のプロセスなので、ここで起こす子と CreateProcess が重なっても、パイプの端を受け継ぎ合わない
   const child = spawn(command, args.map(String), options);
   trackChild(child, options?.cwd);
   return child;

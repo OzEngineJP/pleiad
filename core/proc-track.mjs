@@ -40,6 +40,23 @@ export function trackChild(child, cwd) {
   child.once?.('close', () => setTimeout(() => { if (tracked.get(pid)?.endedAt != null) tracked.delete(pid); }, ENDED_KEEP_MS).unref?.());
 }
 
+// 起動専用プロセスで起こしている途中の子（core/spawn-pool.mjs）。まだ pid が無いので追跡に載っていない。
+// killUnder は、cwd がフォルダーの中のものが起きる（または失敗する）のを待ってから、追跡の根を数える。
+// まだ待ち行列にある（起動専用プロセスへ渡していない）ものは、待たずに取り消す
+const pending = new Set();   // { cwd, promise, cancel }
+
+/**
+ * 起こす途中の子を覚える。promise は、起きた（または失敗した）時に解ける（reject しない）。
+ * cancel は、まだ待ち行列にある起動を起こさずに取り消す（取り消せたら true。起きていれば何もしない）
+ */
+export function trackPending(cwd, promise, cancel = null) {
+  if (typeof cwd !== 'string' || !cwd || typeof promise?.then !== 'function') return;
+  const entry = { cwd, promise, cancel };
+  pending.add(entry);
+  const done = () => { pending.delete(entry); };
+  promise.then(done, done);
+}
+
 /** 追跡中の子（試験が見る） */
 export const trackedChildren = () => [...tracked.values()];
 
@@ -123,6 +140,16 @@ function descendantOfRoots(table, proc, roots) {
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; } };
 
 export async function killUnder(dir, { platform = process.platform, exec = null, kill = null, list = null, inside = insidePath, waitMs = 3000 } = {}) {
+  // 起こす途中の子（遅い CreateProcess を待っている）が中にあれば、起きるのを待つ（待たないと、消す直前に起きた子を取りこぼす）
+  const inDir = [...pending].filter(entry => inside(entry.cwd, dir));
+  // 待ち行列にあるものは、起こす前に取り消す（待ち行列が長いと、待つ上限（waitMs）を過ぎてから起きた子を取りこぼす）。起こしている途中のものだけ待つ
+  for (const entry of inDir) { try { entry.cancel?.(); } catch { /* 取り消せない。待つ */ } }
+  const starting = inDir.map(entry => entry.promise);
+  if (starting.length) {
+    let timer;
+    await Promise.race([Promise.allSettled(starting), new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+    clearTimeout(timer);
+  }
   const roots = rootsUnder(dir, { inside });
   if (!roots.length) return { roots: 0, killed: 0 };
   exec ??= defaultExec;
