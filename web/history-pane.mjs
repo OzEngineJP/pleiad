@@ -79,9 +79,9 @@ export function createHistoryPane(hooks) {
    * 開いた直後は末尾の近く、その後は見えている所に近づいた行から。遠くの行は仮の高さのまま
    */
   let heightSettler = null;
-  function prepareHistoryHeights() {
+  function prepareHistoryHeights(opts) {
     heightSettler ??= createHeightSettler({ log, thread, atBottom, anchorRow: historyAnchor, onBusy: (on) => finalizing(on) });
-    heightSettler.prepare();
+    heightSettler.prepare(opts);
   }
 
   function clearThread() {
@@ -326,8 +326,9 @@ export function createHistoryPane(hooks) {
     paintCompactions();
     placeJunctions();
     restore();
+    log.style.overflowAnchor = '';
     prepareHistoryHeights();
-    requestAnimationFrame(() => { log.style.overflowAnchor = ''; maybeLoadOlder(); });
+    requestAnimationFrame(() => { maybeLoadOlder(); });
   }
   /** 仕事をやめる（会話が替わった・描き直す）。描いた行は clearThread などが片付ける */
   function cancelBackfill() {
@@ -524,9 +525,20 @@ export function createHistoryPane(hooks) {
     // 読み足した分の行だけ描く。窓の外の発言に結び付いて、窓の中では単独の行になっていた提示は、描き直す。
     // 結び付かない提示は、時刻が窓の最初の発言より前なら、窓の中では先頭に載せていたので、時刻の位置へ描き直す
     const firstAt = Date.parse(messages[oldBase - base]?.at ?? '');
+    let seenOldBase = false;
     const wants = (it) => {
-      // 子の会話の追加の指示・依頼の行は、まだ描いていないものだけ（描いた行は位置が変わらない）
-      if (it.kind === 'instruction') return !thread.querySelector(`:scope > .mw[data-key="instruction:${it.instruction.id}"]`);
+      // 子の会話の追加の指示・依頼の行は、まだ描いていないものだけ（ただし oldBase より前へ移る指示は描き直す）
+      if (it.kind === 'instruction') {
+        if (!seenOldBase) {
+          const old = thread.querySelector(`:scope > .mw[data-key="instruction:${it.instruction.id}"]`);
+          if (old) {
+            if (old === paintBefore) paintBefore = old.nextElementSibling;
+            old.remove();
+          }
+          return true;
+        }
+        return !thread.querySelector(`:scope > .mw[data-key="instruction:${it.instruction.id}"]`);
+      }
       if (it.kind === 'request') return !thread.querySelector(':scope > .mw[data-key="request"]');
       if (it.kind === 'present') {
         const own = it.anchorMi >= 0 ? it.anchorMi < oldBase : it.pi < oldPresentBase || Boolean(it.p?.at) && it.sortAt < firstAt;
@@ -537,6 +549,7 @@ export function createHistoryPane(hooks) {
         }
         return own;
       }
+      if (it.mi >= oldBase) seenOldBase = true;
       return it.mi < oldBase || repaint && it.mi === oldBase;
     };
     paintBefore = thread.querySelector(':scope > .spine')?.nextElementSibling ?? null;
@@ -547,8 +560,10 @@ export function createHistoryPane(hooks) {
     placeJunctions();
     if (base === 0) showOlder('start');
     restore();
-    prepareHistoryHeights();
-    requestAnimationFrame(() => { log.style.overflowAnchor = ''; maybeLoadOlder(); });
+    prepareHistoryHeights({ sync: true });
+    restore();
+    log.style.overflowAnchor = '';
+    requestAnimationFrame(() => { maybeLoadOlder(); });
   }
 
   return {

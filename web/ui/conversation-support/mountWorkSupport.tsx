@@ -22,12 +22,25 @@ type Slots = {
   toc: HTMLElement; browser: HTMLElement; more: HTMLElement;
 };
 export type WorkRootFactory = (host: HTMLElement) => { render(node: ReactNode): void; unmount(): void };
+type ChildTimelineOptions = { window?: boolean; bulk?: boolean; tail?: number; tailBytes?: number; older?: Record<string, unknown> };
+
 export type WorkOptions = {
   createRoot: WorkRootFactory;
-  operations: Pick<ReturnType<typeof import('../data/conversation-support.mjs').createConversationSupportOperations>,
-    'childTimeline' | 'instructions' | 'watchModal' | 'loadSubagent' | 'hostTaskView' | 'taskStatus'>;
-  readChild?: (id: string) => Promise<Snapshot>;
-  mountHistory: (host: HTMLElement, target: { frame: HTMLElement; item: WorkItem; mode: 'child' | 'host' | 'native' | 'ledger' }) => {
+  operations: {
+    childTimeline: (sessionId: string, options?: ChildTimelineOptions) => Promise<Snapshot>;
+    instructions: ReturnType<typeof import('../data/conversation-support.mjs').createConversationSupportOperations>['instructions'];
+    watchModal: ReturnType<typeof import('../data/conversation-support.mjs').createConversationSupportOperations>['watchModal'];
+    loadSubagent: ReturnType<typeof import('../data/conversation-support.mjs').createConversationSupportOperations>['loadSubagent'];
+    hostTaskView: ReturnType<typeof import('../data/conversation-support.mjs').createConversationSupportOperations>['hostTaskView'];
+    taskStatus: ReturnType<typeof import('../data/conversation-support.mjs').createConversationSupportOperations>['taskStatus'];
+  };
+  readChild?: (id: string, options?: ChildTimelineOptions) => Promise<Snapshot>;
+  loadHistory?: (args: { sessionId: string; live?: boolean }, prev: Snapshot | null, options?: { window?: boolean; bulk?: boolean }) => Promise<Snapshot>;
+  loadOlderHistory?: (id: string, older: Record<string, unknown>, options?: { bulk?: boolean }) => Promise<Snapshot>;
+  mountHistory: (host: HTMLElement, target: {
+    frame: HTMLElement; item: WorkItem; mode: 'child' | 'host' | 'native' | 'ledger';
+    loadOlder?: (older: Record<string, unknown>, options?: { bulk?: boolean }) => Promise<Snapshot>;
+  }) => {
     setSnapshot(data: Snapshot, options: { item: WorkItem; initial: boolean; full: boolean }): unknown;
     update(item: WorkItem): void;
     onEvent(event: WorkEvent): void;

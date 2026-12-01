@@ -50,9 +50,11 @@ test('the work dialog switches the history, composer, panel and modal watch toge
   let work!: ReturnType<typeof mountWorkSupport>;
   try {
     await act(async () => { work = mountWorkSupport(options); work.open('one'); });
+    expect(timeline).toHaveBeenCalledWith('one', { window: true, bulk: true });
     expect(content.querySelector('#workBody')?.textContent).toBe('one');
     expect(watchModal).toHaveBeenCalledWith('one');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'two' })); });
+    expect(timeline).toHaveBeenCalledWith('two', { window: true, bulk: true });
     expect(content.querySelector('#workBody')?.textContent).toBe('two');
     expect(historyDisposed.mock.calls).toEqual([['one']]);
     expect(composerDisposed.mock.calls).toEqual([['one']]);

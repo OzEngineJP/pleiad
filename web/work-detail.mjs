@@ -35,7 +35,10 @@ function target(item) {
 
 /** One detail owner per selection. H owns history painting and replay identity. */
 export function createWorkDetail({
-  operations, readChild = operations.childTimeline, mountHistory, mountComposer, mountRightPanel,
+  operations, readChild = operations.childTimeline,
+  loadHistory = /** @type {((args: any, prev: any, opts?: any) => Promise<any>) | undefined} */ (undefined),
+  loadOlderHistory = /** @type {((id: string, older: any, opts?: any) => Promise<any>) | undefined} */ (undefined),
+  mountHistory, mountComposer, mountRightPanel,
   mountCommand, currentSession, hostInfo, onHostTree, onStatus, hold, reread = () => false, now = Date.now,
 }) {
   let active = null;
@@ -59,7 +62,10 @@ export function createWorkDetail({
   async function read(owner, full, generation) {
     const { item, kind, remote } = owner;
     if (kind === 'child') {
-      const [data, details] = await Promise.all([readChild(item.childId), operations.instructions(item.taskId)]);
+      const readTail = loadHistory
+        ? loadHistory({ sessionId: item.childId, live: true }, null, { window: true, bulk: true })
+        : readChild(item.childId, { window: true, bulk: true });
+      const [data, details] = await Promise.all([readTail, operations.instructions(item.taskId)]);
       return { ...data, instructions: details.instructions ?? [] };
     }
     if (kind === 'native') return item.messages ? { messages: item.messages }
@@ -181,7 +187,10 @@ export function createWorkDetail({
       owner.command = mountCommand(slots.history, item);
       return;
     }
-    owner.history = mountHistory(slots.history, { frame: slots.frame, item, mode: kind });
+    const loadOlder = kind === 'child' && item.childId
+      ? (older, opts) => (loadOlderHistory ? loadOlderHistory(item.childId, older, opts) : readChild(item.childId, { older, ...opts }))
+      : undefined;
+    owner.history = mountHistory(slots.history, { frame: slots.frame, item, mode: kind, loadOlder });
     owner.firstPaint = new Promise(resolve => { owner.settle = resolve; });
     if (kind === 'child' && item.childId !== currentSession()) {
       owner.composer = mountComposer(slots.composer, { sessionId: item.childId, item });
@@ -953,6 +962,25 @@ export function createClientWorkDetail(dependencies) {
   }
 
   /** 子の会話を実例で開く。順序は、見張り（watch）→ 末尾の窓の読み込み → 取り置いた出来事の流し直し */
+  function pinModalBottomOnResize(body) {
+    if (typeof ResizeObserver !== 'function' || typeof body?.addEventListener !== 'function') return () => {};
+    let lastH = body.clientHeight;
+    let lastScrollH = body.scrollHeight;
+    const sync = () => { lastH = body.clientHeight; lastScrollH = body.scrollHeight; };
+    body.addEventListener('scroll', sync, { passive: true });
+    const ro = new ResizeObserver(() => {
+      const h = body.clientHeight;
+      const sh = body.scrollHeight;
+      if (lastH > 0 && lastScrollH - body.scrollTop - lastH <= 60 && (h !== lastH || sh !== lastScrollH)) {
+        body.scrollTop = sh;
+      }
+      lastH = h;
+      lastScrollH = sh;
+    });
+    ro.observe(body);
+    return () => { ro.disconnect(); body.removeEventListener('scroll', sync); };
+  }
+
   async function openLiveChild(owner) {
     const item = owner.item;
     const body = dependencies.$('workBody');
@@ -988,6 +1016,9 @@ export function createClientWorkDetail(dependencies) {
       const res = await view.paint(data, { id, load });
       if (!res || !alive()) return;
       view.finish(res, {});
+      const stopBottomPin = pinModalBottomOnResize(body);
+      const baseDispose = view.dispose;
+      view.dispose = () => { stopBottomPin(); return baseDispose.call(view); };
       dependencies.noteShown(id, data?.shownAt);
       mc.ready = true;
       owner.lastReadMs = 0;

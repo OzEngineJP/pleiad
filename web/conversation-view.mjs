@@ -103,9 +103,12 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     const state = following = { end, run };
     run.signal.addEventListener("abort", () => { if (following === state) following = null; });
     for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) log.addEventListener(type, () => run.abort(), { signal: run.signal, passive: true });
+    let lastTop = log.scrollTop;
     const tick = () => {
       if (run.signal.aborted) return;
+      if (log.scrollTop < lastTop - 2) return run.abort();
       log.scrollTop = log.scrollHeight;
+      lastTop = log.scrollTop;
       if (performance.now() < state.end) requestAnimationFrame(tick);
       else run.abort();
     };
@@ -123,13 +126,15 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     const run = settling = new AbortController();
     log.scrollTop = log.scrollHeight;
     for (const type of ["wheel", "touchstart", "keydown", "pointerdown"]) log.addEventListener(type, () => run.abort(), { signal: run.signal, passive: true });
-    let last = log.scrollHeight, calm = 0, frames = 0;
+    let last = log.scrollHeight, lastTop = log.scrollTop, calm = 0, frames = 0;
     const tick = () => {
       if (run.signal.aborted) return;
+      if (log.scrollTop < lastTop - 2) return run.abort();
       if (++frames > 60) return run.abort();
       const height = log.scrollHeight;
       if (height !== last || !atBottom()) { log.scrollTop = height; last = height; calm = 0; }
       else if (++calm >= 3) return run.abort();
+      lastTop = log.scrollTop;
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -307,7 +312,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     const scrollAt = log.scrollTop;
     // 読み直しは、末尾を見ていたなら末尾へ、読み返していたならその位置のまま描き替える
     const atEnd = log.scrollHeight - log.clientHeight - log.scrollTop < 40;
-    const restoreReading = plan && !atEnd ? historyPane.holdReading() : null;
+    const restoreReading = (plan || quiet) && !atEnd ? historyPane.holdReading() : null;
     const retained = plan ? historyPane.retainThread(plan) : null;
     if (keepUpTo === undefined) { if (!retained) historyPane.clearThread(); }
     else {
@@ -362,7 +367,10 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
   /** 描き終えた後の位置決め。末尾へ送るか、読み返していた位置へ戻す。窓の高さの確定と手前の読み足しを始める */
   function finish(res, { keepUpTo, quiet }) {
     if (keepUpTo === undefined && (!quiet || res.atEnd)) scrollToEnd(); else if (res.restoreReading) res.restoreReading(); else log.scrollTop = res.scrollAt;
-    historyPane.prepareHistoryHeights();
+    if (res.restoreReading && !historyPane.backfill) {
+      historyPane.prepareHistoryHeights({ sync: true });
+      res.restoreReading();
+    } else historyPane.prepareHistoryHeights();
     requestAnimationFrame(historyPane.maybeLoadOlder);
     if (historyPane.backfill) historyPane.scheduleBackfill(historyPane.backfill);
   }
