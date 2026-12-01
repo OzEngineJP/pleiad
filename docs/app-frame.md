@@ -43,7 +43,7 @@ export function mountSettingsEntry(id, root, ctx)
 - `profileChanged({ displayName })` は、利用者が自分の表示名を変えて保存できた（`PATCH /session/profile` が成功した）あとに本文が呼ぶ。古い Pleiad には無いので、本文は `ctx.profileChanged?.(…)` で呼ぶ。`displayName` は文字列を trim して 1〜40 文字（サロゲートペアは 1 文字）のものだけ受け取り、それ以外は捨てる（`web/plus-profile.mjs`）。受け取ると `GET /session` を読み直さずに、枠の `plus.displayName` を変え、アイコン列のアカウントの丸（頭文字）と名前（`aria-label`・`title`）がすぐ新しい名前になる。名前が無い（古い Plus の応答に `displayName` が無い・捨てた）ときは今までどおりメール。メニューの見出しはメールのまま。`ctx.session`（`session.account`）の `displayName` も書き換えるので、ページのコメントの自分の作者名（`web/ui/data/plus-workspace.mjs` の `identity`）とワークスペース切り替えの個人の頭文字は、次に読むときから新しい名前になる。ほかの人の行（Plus の `authorName`）と保存済みの行は書き換えない。
 - 契約が無い・合わない（`api.settings` / `appApi.settings` が 1 でない、上の 2 つが無い古い固定版、読み込みの失敗）ときは、今までどおり固定の「Pleiad Plus」のページを出し、組織・請求は別の画面へ移る。
 - 契約があるとき、`/settings/organization|billing`（`?tenant=<id>`）で起動すると、対応する項目を枠の中で開いて URL を `/` に置き換える。請求は ID（個人は `plus-billing`、組織は `plus-organization-billing`）をワークスペースの種類で選ぶ。
-- `/settings/account` は `plus-account`、`/settings/operator/<節>`（`accounts`・`invites`・`usage`・`tenant-billing`・`deletions`・`audit`・`admins`）は `operator-<節>` を開いて URL を `/` に置き換える（`account.pleiad.dev` の `/account`・`/admin` の古い URL の転送先）。組織の指定は要らず、問い合わせは `theme` だけ。それ以外の問い合わせが付く・項目が登録されていない（運営者でない人・古い固定版）ときは開かず、いつもの最初の画面になる。
+- `/settings/account` は `plus-account`、`/settings/operator/<節>` は `operator-<節>` を開いて URL を `/` に置き換える（`account.pleiad.dev` の `/account`・`/admin` の古い URL の転送先）。`<節>` は `settingsEntries` が返した `operator-<節>` の項目の ID から決まり、Pleiad は節の名前を持たない（URL の形は `[a-z0-9-]+` だけを見る）。組織の指定は要らず、問い合わせは `theme` だけ。それ以外の問い合わせが付く・その ID の項目が登録されていない（運営者でない人・古い固定版・Plus が出していない節）ときは開かず、いつもの最初の画面になる。
 
 ### ログインの入口（Plus のブラウザー版）
 

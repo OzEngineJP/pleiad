@@ -200,24 +200,30 @@ export default async function (t) {
   t.ok('該当しない URL・項目が無い・請求の種類が分からない場合は null（URL もそのまま）', true);
 
   // アカウント・運営者の入口（account.pleiad.dev の /account・/admin の転送先）。組織の指定は要らない
-  const operatorIds = [...ids, 'operator-accounts', 'operator-invites', 'operator-usage', 'operator-tenant-billing', 'operator-deletions', 'operator-audit', 'operator-admins'];
+  // 運営者の節は Pleiad に決め打ちしない。契約の項目の ID（operator-<節>）が登録されている節だけ開く。名前は試験用の例で、実在の節とは関係しない
+  const sections = ['alpha', 'beta-two', 'gamma3'];
+  const operatorIds = [...ids, ...sections.map(section => `operator-${section}`)];
   assert.deepEqual(at('/settings/account', '', '', [], operatorIds), { id: 'plus-account', replace: '/' });
   assert.deepEqual(at('/settings/account/', '?theme=dark', '#pleiad/pages/p1', tenants), { id: 'plus-account', replace: '/#pleiad/pages/p1' });
-  for (const section of ['accounts', 'invites', 'usage', 'tenant-billing', 'deletions', 'audit', 'admins']) {
+  for (const section of sections) {
     assert.deepEqual(at(`/settings/operator/${section}`, '?theme=light', '', [], operatorIds), { id: `operator-${section}`, replace: '/' }, section);
   }
-  t.ok('/settings/account は plus-account、/settings/operator/<節> は operator-<節> を開く（組織は要らない。theme だけ受ける）', true);
+  assert.deepEqual(at('/settings/operator/gamma3/', '', '#pleiad/chats/c1', tenants, operatorIds), { id: 'operator-gamma3', replace: '/#pleiad/chats/c1' });
+  t.ok('/settings/account は plus-account、/settings/operator/<節> は契約に登録された operator-<節> を開く（節の名前は Pleiad に持たない。組織は要らない。theme だけ受ける）', true);
   for (const [label, result] of [
-    ['運営者の項目が無い（運営者でない人・古い固定版）', at('/settings/operator/accounts', '', '', tenants, ids)],
+    ['運営者の項目が無い（運営者でない人・古い固定版）', at('/settings/operator/alpha', '', '', tenants, ids)],
     ['アカウントの項目が無い', at('/settings/account', '', '', tenants, ['plus-billing'])],
-    ['知らない節', at('/settings/operator/secrets', '', '', tenants, operatorIds)],
+    ['契約に登録されていない節（形は合う）', at('/settings/operator/secrets', '', '', tenants, operatorIds)],
+    ['別の節の項目だけ登録されている', at('/settings/operator/alpha', '', '', tenants, [...ids, 'operator-beta-two'])],
+    ['形が合わない節（大文字）', at('/settings/operator/Alpha', '', '', tenants, operatorIds)],
     ['節が無い', at('/settings/operator', '', '', tenants, operatorIds)],
     ['奥のパス', at('/settings/account/delete', '', '', tenants, operatorIds)],
+    ['運営者の節の奥のパス', at('/settings/operator/alpha/x', '', '', tenants, operatorIds)],
     ['別の前置き', at('/app/settings/account', '', '', tenants, operatorIds)],
     ['theme 以外の問い合わせ', at('/settings/account', '?tenant=tenant-org', '', tenants, operatorIds)],
-    ['theme と別の問い合わせ', at('/settings/operator/audit', '?theme=dark&return=%2F', '', tenants, operatorIds)],
+    ['theme と別の問い合わせ', at('/settings/operator/alpha', '?theme=dark&return=%2F', '', tenants, operatorIds)],
   ]) assert.equal(result, null, label);
-  t.ok('項目が無い・知らない節・奥のパス・theme 以外の問い合わせは null（URL もそのまま。運営者でない人はいつもの最初の画面）', true);
+  t.ok('項目が登録されていない節・形が合わない節・奥のパス・theme 以外の問い合わせは null（URL もそのまま。運営者でない人はいつもの最初の画面）', true);
 
   // ctx.openExternal の URL の検査
   assert.equal(externalUrl('https://billing.example.com/portal?x=1', origin), 'https://billing.example.com/portal?x=1');
