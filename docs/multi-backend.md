@@ -1126,7 +1126,7 @@ Pleiad Agent のターンが実行中の場合、アプリの更新はターン�
 
 通常のホストでは、エージェントの設定で Pleiad Agent の［接続先］を開く。OpenAI 互換・Anthropic・OpenRouter の接続先を追加し、確認した API キーを「秘密情報と変数」に保存して使う。入力欄で接続先、モデル、対応するモデルの推論の強さを選べる。ターンの使用量は、道具を挟むモデル呼び出しごとに合算する。すべての呼び出しから費用が返った場合は、使用量とともに米ドルで表示する。
 
-Pleiad Plus は同じ［接続先］から選べる。管理下ホストでは Pleiad Plus だけを使う。Pleiad の親プロセスが Plus API からモデルのリクエストごとに短命の券を取り、`Authorization: Bearer <券>` を付けて `/v1/chat/completions` に `stream: true` と道具の定義を送る。モデル一覧は Plus の `/v1/models` から取得する。一覧の口が未提供の環境では、初期モデル `qwen/qwen3.8-27b` を提示する。利用者の API キーと Plus の認証情報はエージェントの子プロセスに渡さない。
+Pleiad Plus は同じ［接続先］から選べる。管理下ホストでは Pleiad Plus だけを使う。Pleiad の親プロセスが Plus API からモデルのリクエストごとに短命の券を取り、`Authorization: Bearer <券>` を付けて `/v1/chat/completions` に `stream: true` と道具の定義を送る。モデル一覧は Plus の `/v1/models` から取得する。一覧の口が未提供の環境では、Plus が許すモデル `qwen/qwen3.8-27b` と `deepseek/deepseek-v4.1-flash-1017` を提示する（`core/plus/model-connection.mjs`。Plus の許可リストと合わせる）。利用者の API キーと Plus の認証情報はエージェントの子プロセスに渡さない。
 
 通常のホストで開発用の接続を起動時に指定する場合は、次の環境変数を使う。
 

@@ -45,6 +45,8 @@ const SUITES = [
   './unit/review-plus-login.mjs',
   // 券（core/plus/tickets.mjs）: 取り方・確かめ方・公開鍵の覚え・jti の一度きり
   './unit/plus-tickets.mjs',
+  // Plus のモデル一覧（core/plus/model-connection.mjs）: /v1/models が無いときの組み込みの一覧
+  './unit/plus-model-connection.mjs',
   // Plus の操作（plus.status・voice.status・delegation.routing）: agent には uid・メールを出さない
   './unit/plus-ops-identity.mjs',
   // 設定 › Pleiad Plus（web/plus-settings.mjs）: 状態ごとの行とボタン・メニューの出し入れ（DOM の代役）

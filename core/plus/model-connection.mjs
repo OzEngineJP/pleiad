@@ -3,8 +3,11 @@ import { isModelId, normalizeModels } from '../compat-endpoints.mjs';
 
 const PURPOSE = 'conversation';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-// The initial Plus proxy advertises its built-in conversation model through configuration.
-const BUILT_IN_MODELS = [{ id: 'qwen/qwen3.8-27b', reasoning_efforts: ['low', 'medium', 'high'] }];
+// Plus has no /v1/models yet, so this list mirrors the models the Plus API allows.
+const BUILT_IN_MODELS = [
+  { id: 'qwen/qwen3.8-27b', name: 'Qwen3.8 27B', reasoning_efforts: ['low', 'medium', 'high'] },
+  { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash', reasoning_efforts: ['low', 'medium', 'high'] },
+];
 
 export function createPlusModelConnection({ apiBase, client, cloud = false, runtime = {} }) {
   return {
