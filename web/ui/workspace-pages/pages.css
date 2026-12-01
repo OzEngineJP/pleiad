@@ -80,6 +80,8 @@
 .wp-sharing form>*{justify-self:start}
 .wp-sharing .wp-sharing-check{display:flex;align-items:center}
 .wp-sharing :is(button,input,select){max-width:100%}
+.wp-sharing :is(select,input:not([type=checkbox])){font:inherit;color:inherit;background:var(--surface-paper);border:var(--hair) solid var(--line);border-radius:var(--r-s);padding:var(--sp-1) var(--sp-2)}
+.wp-sharing :is(button,input,select):focus-visible{outline:var(--hair) solid var(--line-blue)}
 .wp-scroll{flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
 .wp-document{max-width:760px;margin-inline:auto;padding:var(--sp-5) var(--sp-5) var(--sp-6);min-width:0}
 .wp-document h1{margin:0 0 var(--sp-3);color:var(--ink-strong);font-size:calc(var(--fs-xl) + var(--sp-3));letter-spacing:-.03em;line-height:1.24}
