@@ -3,10 +3,12 @@ import { isModelId, normalizeModels } from '../compat-endpoints.mjs';
 
 const PURPOSE = 'conversation';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-// Plus has no /v1/models yet, so this list mirrors the models the Plus API allows.
+// Plus lists its allowed models at GET /v1/models. This list is only the fallback for a Plus API
+// without that route (404/405), so it mirrors the models the Plus API allows.
 const BUILT_IN_MODELS = [
   { id: 'qwen/qwen3.8-27b', name: 'Qwen3.8 27B', reasoning_efforts: ['low', 'medium', 'high'] },
   { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek V4.1 Flash', reasoning_efforts: ['low', 'medium', 'high'] },
+  { id: 'z-ai/glm-5.3-flash', name: 'GLM 5.3 Flash', reasoning_efforts: ['low', 'medium', 'high'] },
 ];
 
 export function createPlusModelConnection({ apiBase, client, cloud = false, runtime = {} }) {
