@@ -1,5 +1,5 @@
 import { t } from '../../i18n.mjs';
-import { useEffect, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { Button } from '../components/Controls';
 import { Icon } from './Icon';
@@ -10,6 +10,8 @@ import { structureAllowed, usePagesCapabilities } from './database/capabilities'
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
 import { createPagesStore, retryable, type PagesStore, type SyncState } from './pages-store';
 import { PageTree } from './tree/PageTree';
+import { ShareDialog } from './sharing/ShareDialog';
+import type { Page } from './model';
 import type { WorkspaceClient } from './workspace-client';
 import './pages.css';
 
@@ -24,9 +26,9 @@ export type PagesAreaOptions = EditorOptions & {
 const noScope = () => undefined;
 const noSubscription = () => () => {};
 
-function Document({ id, store, options, navigate, renderRowPage, routeBlock, row, listOpener, onDelete, active = true }: {
+function Document({ id, store, options, navigate, renderRowPage, routeBlock, row, listOpener, onDelete, sharing, active = true }: {
   id: string; store: PagesStore; options: PagesAreaOptions; navigate: (path: string[]) => void;
-  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void; active?: boolean;
+  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void; active?: boolean; sharing?: boolean;
 }) {
   const doc = useStore(store, state => state.docs[id]);
   const error = useStore(store, state => state.errors[id]);
@@ -41,17 +43,20 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
       store.closePage(id);
     };
   }, [active, id, options, store]);
+  const [share, setShare] = useState(false);
   if (!doc) return <>{listOpener && <header className="wp-top">{listOpener}</header>}{error
     ? <div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div>
     : <div className="wp-empty" role="status">{t('workspacePages.pages.loading')}</div>}</>;
+  const onShare = sharing && (doc.access ?? 0) >= 4 ? () => setShare(true) : undefined;
+  const dialog = share && onShare && <ShareDialog page={doc} client={store.client} onClose={() => setShare(false)} />;
   const Database = options.DatabasePage;
   if (!row && !naming && doc.kind === 'database' && Database) {
-    return <Database client={store.client} databaseId={id} viewId={routeBlock}
+    return <><Database onShare={onShare} client={store.client} databaseId={id} viewId={routeBlock}
       onBack={() => navigate(doc.parentId ? [doc.parentId] : [])} renderRowPage={renderRowPage} listOpener={listOpener}
-      onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />;
+      onDelete={row || !onDelete ? undefined : () => onDelete(id)} onDeleteRow={onDelete} />{dialog}</>;
   }
-  return <PageEditor doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
-    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete} />;
+  return <><PageEditor onShare={onShare} doc={doc} store={store} options={options} open={navigate} renderRowPage={renderRowPage}
+    routeBlock={routeBlock} row={row} listOpener={listOpener} onDelete={onDelete} />{dialog}</>;
 }
 
 export function createPagesArea(options: PagesAreaOptions): {
@@ -98,25 +103,30 @@ export function createPagesArea(options: PagesAreaOptions): {
   }
   function List({ path, navigate, closeList }: PagesSectionProps) {
     const { store, version } = usePages();
-    const structure = structureAllowed(usePagesCapabilities(store.client));
+    const capabilities = usePagesCapabilities(store.client);
+    const structure = structureAllowed(capabilities);
     useFollow(path);
     useCloseOnSwitch(version, path, navigate);
-    return <PageTree key={version} store={store} path={path} open={next => { navigate(next); closeList(); }}
-      onDelete={remove(store, navigate, structure)} />;
+    const [share, setShare] = useState<{ version: number; page: Page }>();
+    return <><PageTree key={version}
+      onShare={capabilities.sharing ? page => setShare({ version, page }) : undefined} store={store} path={path} open={next => { navigate(next); closeList(); }}
+      onDelete={remove(store, navigate, structure)} />
+      {share?.version === version && capabilities.sharing && <ShareDialog page={share.page} client={store.client} onClose={() => setShare(undefined)} />}</>;
   }
   function Body({ path, navigate, active, listOpener }: PagesSectionProps) {
     const { store, version } = usePages();
-    const structure = structureAllowed(usePagesCapabilities(store.client));
+    const capabilities = usePagesCapabilities(store.client);
+    const structure = structureAllowed(capabilities);
     useFollow(path);
     useCloseOnSwitch(version, path, navigate);
     const [id, block] = path;
     const onDelete = remove(store, navigate, structure);
     // A row's page carries no heading menu of its own, but a database inside it still deletes its rows.
     const renderRowPage: RowPage = ({ pageId }) => <Document key={pageId} id={pageId}
-      store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} row />;
+      store={store} options={options} navigate={navigate} renderRowPage={renderRowPage} onDelete={onDelete} sharing={capabilities.sharing} row />;
     if (id) return <Document key={version + ':' + id} id={id} store={store} options={options}
       navigate={navigate} renderRowPage={renderRowPage} routeBlock={block} active={active} listOpener={listOpener}
-      onDelete={onDelete} />;
+      sharing={capabilities.sharing} onDelete={onDelete} />;
     return <>{listOpener && <header className="wp-top">{listOpener}<strong>{options.translate?.('app.frame.pages') ?? t('workspacePages.pages.title')}</strong></header>}
       <div className="wp-empty">
         {store.client.readOnly || !structure ? <p>{t('app.frame.selectPage')}</p> : <Button type="button" onClick={() => { const page = store.create(null); navigate([page.id]); }}>

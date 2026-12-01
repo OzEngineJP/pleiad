@@ -28,7 +28,7 @@ export type DatabaseBlockProps = {
 };
 export type DatabasePageProps = {
   client: WorkspaceClient; databaseId: string; viewId?: string; onBack: () => void; renderRowPage: RowPage;
-  listOpener?: ReactNode; onDelete?: () => void; onDeleteRow?: (rowId: string) => void;
+  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void; onDeleteRow?: (rowId: string) => void;
 };
 export type DatabaseLinkPickerProps = { client: WorkspaceClient; onSelect: (target: DatabaseTarget) => void };
 export type EditorOptions = {
@@ -92,9 +92,9 @@ function selectedText(root: HTMLElement): TextSelection | undefined {
   } };
 }
 
-export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onDelete, row = false }: {
+export function PageEditor({ store, doc, options, open, renderRowPage, routeBlock, listOpener, onShare, onDelete, row = false }: {
   store: PagesStore; doc: PageDocument; options: EditorOptions; open: (path: string[]) => void;
-  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onDelete?: (id: string) => void;
+  renderRowPage: RowPage; routeBlock?: string; row?: boolean; listOpener?: ReactNode; onShare?: () => void; onDelete?: (id: string) => void;
 }) {
   const { id } = doc;
   // A live page tells whether this person may edit it (a page shared read-only to them receives others' edits only)
@@ -467,17 +467,19 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     : pending || sync?.dirty ? t('workspacePages.actions.pending') : t('workspacePages.editor.saved');
   const LinkPicker = options.DatabaseLinkPicker;
   return <div className="wp-editor">
+    {row && onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
     {!row && <header className="wp-top">
       {listOpener}
       <strong>{pageName({ ...doc, title })}</strong>
-      {onDelete && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+      {(onDelete || onShare) && <Button type="button" className="wp-icon-button" aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         aria-label={t('workspacePages.pages.pageActions')}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })}><Icon name="more" /></Button>}
       <Button ref={commentsButton} type="button" className="wp-icon-button" aria-label={t('workspacePages.comments.title')} aria-expanded={panel}
         onClick={() => showPanel(!panel)}><Icon name="comment" /></Button>
     </header>}
-    {pageMenu && onDelete && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
-      onDelete={() => { setPageMenu(null); onDelete(id); }} />}
+    {pageMenu && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
+      onDelete={onDelete && (() => onDelete(id))} />}
     <div className="wp-scroll">
       <article className="wp-document">
         {!row && <>

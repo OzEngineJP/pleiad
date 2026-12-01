@@ -133,6 +133,9 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
       return post('/v1/workspace-page-sync/' + operation, body, signal);
     },
     // 添付ファイル。Plus の添付は共有の添付の口（ページごと・100 MB まで・1 ファイルの上限は使用量の枠）
+    sharingRequest(method, path, body, { signal } = {}) {
+      return session.client.request(method, '/v1' + path, { body, signal });
+    },
     async attachmentRequest(pageId, body, { signal } = {}) {
       const { tenantId, workspaceId } = await loadScope();
       return post(`/v1/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}`

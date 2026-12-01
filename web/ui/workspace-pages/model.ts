@@ -3,7 +3,7 @@ import { isKnownBlock as sharedIsKnownBlock, knownBlockTypes as sharedKnownBlock
 export type Page = {
   id: string; parentId: string | null; position: number; title: string;
   kind: 'page' | 'database' | 'row'; inline: boolean;
-  generation: number; revision: number; createdAt: string; updatedAt: string;
+  access?: number; generation: number; revision: number; createdAt: string; updatedAt: string;
 };
 export type Mark = { type: string; attrs?: Record<string, string> };
 export type Block = {

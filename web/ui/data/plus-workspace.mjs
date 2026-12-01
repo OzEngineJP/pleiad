@@ -72,13 +72,12 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     }
   }
 
-  /** The upload route of one page's shared attachments: the same handler as the desktop's, with the browser session and its CSRF token. */
-  async function attachmentRequest(pageId, body, { signal } = {}) {
-    const { scope, csrf } = await app.loadScope();
+  /** A page-sharing / attachment route of Plus: the same handler as the desktop's, sent with the browser session and its CSRF token. */
+  async function sharingRequest(method, path, body, { signal } = {}) {
+    const { csrf } = await app.loadScope();
     signal?.throwIfAborted();
-    const response = await sendHttp(`/session/tenants/${encodeURIComponent(scope.tenantId)}/workspaces/${encodeURIComponent(scope.workspaceId)}`
-      + `/pages/${encodeURIComponent(pageId)}/sharing/attachments`, {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+    const response = await sendHttp('/session' + path, {
+      method, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
       headers: { 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     const json = await response.json().catch(() => ({}));
@@ -87,6 +86,13 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       throw Object.assign(new Error(error.message ?? 'Plus request failed'), { code: error.code, status: response.status, quota: error.quota });
     }
     return json;
+  }
+
+  async function attachmentRequest(pageId, body, options) {
+    const { scope } = await app.loadScope();
+    return sharingRequest('POST', '/tenants/' + encodeURIComponent(scope.tenantId)
+      + '/workspaces/' + encodeURIComponent(scope.workspaceId) + '/pages/' + encodeURIComponent(pageId)
+      + '/sharing/attachments', body, options);
   }
 
   /**
@@ -107,7 +113,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       loadScope: () => app.loadScope(),
       workspaceRequest: (operation, input, options) => app.workspaceRequest(operation, input, options),
       syncRequest: (operation, body, options) => app.syncRequest(operation, body, options),
-      attachmentRequest,
+      attachmentRequest, sharingRequest,
     },
     read: (operation, input, options) => requestWorkspace(operation, input, options),
     identity,

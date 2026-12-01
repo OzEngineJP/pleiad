@@ -5,6 +5,7 @@ import {
 import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
+import { Button } from '../../components/Controls';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { CapabilitiesContext, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
@@ -26,7 +27,7 @@ export type DatabaseBlockProps = SharedProps & BlockLocation & {
   display?: 'inline' | 'linked' | 'full';
   onOpenDatabase?: (location: Location) => void;
 };
-export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode; onDelete?: () => void };
+export type DatabasePageProps = SharedProps & Location & { onBack?: () => void; listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void };
 type Editor = { anchor: HTMLButtonElement } & (
   | { kind: 'newView' | 'filters' | 'sorts' | 'options' | 'menu' | 'import' | 'export' | 'name' }
   | { kind: 'property'; property?: Property }
@@ -62,13 +63,13 @@ export function DatabaseBlock({ client, pageId, blockId, display = 'inline', onO
     onDeleteRow={onDeleteRow} />;
 }
 
-export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onDelete, onDeleteRow }: DatabasePageProps) {
+export function DatabasePage({ client, databaseId, viewId, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow }: DatabasePageProps) {
   const definition = useDatabaseQuery<Database>(client, 'getDatabase', { id: databaseId });
   if (!definition.data) return <>{listOpener && <header className="wp-top">{listOpener}</header>}
     <LoadState error={definition.error} retry={definition.retry} /></>;
   return <DatabaseSurface key={JSON.stringify([databaseId, viewId])} client={client}
     definition={definition.data} preferred={viewId} display="full" onBack={onBack}
-    renderRowPage={renderRowPage} listOpener={listOpener} onDelete={onDelete} onDeleteRow={onDeleteRow} />;
+    renderRowPage={renderRowPage} listOpener={listOpener} onShare={onShare} onDelete={onDelete} onDeleteRow={onDeleteRow} />;
 }
 
 function NameEditor({ value, label, placeholder, button, onSave }: {
@@ -81,10 +82,10 @@ function NameEditor({ value, label, placeholder, button, onSave }: {
   </EditorForm>;
 }
 
-function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onDelete, onDeleteRow }: SharedProps & {
+function DatabaseSurface({ client, definition, preferred, block, resolved, display, onOpenDatabase, onBack, renderRowPage, listOpener, onShare, onDelete, onDeleteRow }: SharedProps & {
   definition: Database; preferred?: string; display: 'inline' | 'full' | 'linked';
   block?: BlockLocation; resolved?: ViewData; onOpenDatabase?: DatabaseBlockProps['onOpenDatabase']; onBack?: () => void;
-  listOpener?: ReactNode; onDelete?: () => void;
+  listOpener?: ReactNode; onShare?: () => void; onDelete?: () => void;
 }) {
   const [pageMenu, setPageMenu] = useState<PageMenuState | null>(null);
   // The menu of one row: opened from a row ("…" or right-click) or from the heading of the opened row
@@ -274,11 +275,12 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   return <CapabilitiesContext.Provider value={capabilities}><section className="workspace-db" data-display={display} aria-label={name}>
     {display === 'full' && <header className="wp-top" inert={Boolean(overlay)}>
       {listOpener}{onBack && <Action icon="back" label={t('workspacePages.actions.previousPage')} onClick={onBack} />}<strong>{name}</strong>
-      {onDelete && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
+      {onShare && <Button type="button" onClick={onShare}>{t('workspacePages.sharing.title')}</Button>}
+      {(onDelete || onShare) && <Action icon="more" label={t('workspacePages.pages.pageActions')} aria-haspopup="menu" aria-expanded={Boolean(pageMenu)}
         onClick={event => setPageMenu({ anchor: below(event.currentTarget), opener: event.currentTarget })} />}
     </header>}
-    {pageMenu && onDelete && <PageMenu state={pageMenu} onClose={() => setPageMenu(null)}
-      onDelete={() => { setPageMenu(null); onDelete(); }} />}
+    {pageMenu && (onDelete || onShare) && <PageMenu onShare={onShare} state={pageMenu} onClose={() => setPageMenu(null)}
+      onDelete={onDelete && (() => { setPageMenu(null); onDelete(); })} />}
     {rowMenu && removeRow && <PageMenu state={rowMenu} onClose={() => setRowMenu(null)} onDelete={() => deleteRow(rowMenu.id)} />}
     <div className="workspace-db-split" data-split={Boolean(rowId && !overlay) || undefined}>
       <div className="workspace-db-main" inert={Boolean(overlay)}>

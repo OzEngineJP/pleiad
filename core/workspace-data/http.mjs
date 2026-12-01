@@ -9,7 +9,7 @@ const operations = new Set([
   'createDatabase', 'listDatabases', 'getDatabase', 'saveDatabase', 'parseFormula', 'getView', 'resolveView',
   'createRow', 'getRow', 'updateRow', 'backlinks', 'addAttachment', 'getAttachment',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
-  'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace',
+  'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace', 'pageSharing',
   // 共同編集（Plus の中継だけ）: ページ同期の中継・範囲、と知らせの購読（GET の SSE）
   'pageSync', 'pageSyncScope', 'pageEvents',
 ]);
@@ -93,7 +93,7 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       if (operation === 'capabilities') return send(res, 200, {});
       // ワークスペースの切り替えは Plus のものだけ。ローカルのストアは 1 つで、選べる所が無い（画面は切り替えの行を出さない）
       if (operation === 'workspaces') return send(res, 200, { key: 'local', current: '', items: [] });
-      if (operation === 'selectWorkspace') return send(res, 404, { code: 'NOT_FOUND' });
+      if (operation === 'pageSharing' || operation === 'selectWorkspace') return send(res, 404, { code: 'NOT_FOUND' });
       data = openWorkspaceData(dataDir);
       return send(res, 200, data[operation](input));
     } catch (error) {

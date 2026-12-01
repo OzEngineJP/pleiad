@@ -104,6 +104,7 @@ export const pagesCapabilities = Object.freeze({
   groupBy: false,
   filterContains: ['text', 'multi_select'],
   transfer: false,
+  sharing: true,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'image', 'file', 'codeBlock',
     'mermaid', 'markdownTable', 'databaseView', 'linked'],
 });
@@ -232,6 +233,27 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   // 同じ requestId の作り直し（つながらなかったときの再送）は、同じ入力でないと Plus が「別の入力」と断る。
   // 末尾の位置は最初に決めた値を覚えて、再送でも変えない。
   const positions = new Map();
+  async function pageSharing({ pageId, action, id, body }, options) {
+    const routes = {
+      settings: ['GET', '/sharing'], publish: ['POST', '/sharing/publications'],
+      stop: ['DELETE', '/sharing/publications/:id'], invite: ['POST', '/sharing/guests'],
+      guest: ['PATCH', '/sharing/guests/:id'], revoke: ['DELETE', '/sharing/guests/:id'],
+      grants: ['GET', '/grants'], grant: ['PUT', '/grants'], inherit: ['PATCH', '/grants'],
+      policy: ['GET', null], setPolicy: ['PATCH', null],
+    };
+    requireValue(Object.hasOwn(routes, action), 'Invalid sharing operation');
+    const [method, route] = routes[action];
+    const { scope } = await app.loadScope();
+    let path = '/tenants/' + encodeURIComponent(scope.tenantId);
+    if (route === null) path += '/page-sharing-policy';
+    else {
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      requireValue(typeof pageId === 'string' && uuid.test(pageId), 'Invalid page');
+      if (route.includes(':id')) requireValue(typeof id === 'string' && uuid.test(id), 'Invalid sharing id');
+      path += '/workspaces/' + encodeURIComponent(scope.workspaceId) + '/pages/' + pageId + route.replace(':id', () => id);
+    }
+    return await app.sharingRequest(method, path, body, options) ?? {};
+  }
 
   const contextOf = (options = {}) => {
     const send = (operation, input) => app.workspaceRequest(operation, input, options);
@@ -430,6 +452,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     createPage: bound(createPage), updatePage: bound(updatePage), editBlocks: bound(editBlocks), createDatabase: bound(createDatabase),
     saveDatabase: bound(saveDatabase), createRow: bound(createRow), updateRow: bound(updateRow), addComment: bound(addComment),
     addAttachment: bound(addAttachment),
+    pageSharing: bound((input, { options }) => pageSharing(input, options)),
     deletePage: bound(({ id, ifRevision }, { send }) => send('deletePage', { id, ifRevision })),
     restorePage: bound(({ deletionId }, { send }) => send('restorePage', { deletionId })),
     resolveComment: bound((input, { send }) => send('resolveComment', input)),
@@ -448,4 +471,4 @@ export const unsupportedOperations = Object.freeze(['exchange', 'backlinks',
 
 /** 書く操作の名前（読み取り専用のブラウザー版は、これを受けない） */
 export const writeOperations = Object.freeze(['createPage', 'updatePage', 'editBlocks', 'createDatabase', 'saveDatabase', 'createRow',
-  'updateRow', 'addComment', 'addAttachment', 'deletePage', 'restorePage', 'resolveComment']);
+  'updateRow', 'addComment', 'addAttachment', 'deletePage', 'restorePage', 'resolveComment', 'pageSharing']);
