@@ -1,4 +1,5 @@
 import { t } from '../../i18n.mjs';
+import { isKnownBlock as sharedIsKnownBlock, knownBlockTypes as sharedKnownBlockTypes } from '../../../core/workspace-data/document.mjs';
 export type Page = {
   id: string; parentId: string | null; position: number; title: string;
   kind: 'page' | 'database' | 'row'; inline: boolean;
@@ -17,7 +18,26 @@ export type Block = {
   text?: string;
   marks?: Mark[];
 };
-export type PageDocument = Page & { blocks: Block[] };
+/** What Plus tells about the targets a page body points at. An entry is null when the target is unreadable, missing or in the trash (the three are not told apart). */
+export type References = {
+  attachments?: Record<string, { name?: string; mediaType?: string; size?: number } | null>;
+  pages?: Record<string, { title?: string } | null>;
+  databases?: Record<string, { title?: string; views?: Record<string, string | null> } | null>;
+};
+export type PageDocument = Page & { blocks: Block[]; references?: References };
+export type HiddenReference = 'page' | 'database' | 'file';
+/** The hidden form a block takes when its target's entry in `references` is null. Blocks without an entry (e.g. a linked view of another page, other versions of the host) are drawn as usual. */
+export function hiddenReference(references: References | undefined, block: Block): HiddenReference | undefined {
+  if (!references) return;
+  const { type, attrs } = block;
+  const unreadable = (entries: Record<string, unknown> | undefined, key: string | undefined) => Boolean(key && entries?.[key] === null);
+  if (type === 'childPage') return unreadable(references.pages, attrs?.pageId) ? 'page' : undefined;
+  if (type === 'databaseView') return unreadable(references.databases, attrs?.databaseId) ? 'database' : undefined;
+  if (type === 'image' || type === 'file') return unreadable(references.attachments, attrs?.attachmentId) ? 'file' : undefined;
+}
+/** The block types this version draws: the one list core/workspace-data/document.mjs keeps for the relay and the host, read here (not copied). Anything else comes from a newer version. */
+export const knownBlockTypes: ReadonlySet<string> = sharedKnownBlockTypes;
+export const isKnownBlock = (type: string): boolean => sharedIsKnownBlock(type);
 export type Point = { blockId: string; leaf: number; offset: number };
 export type Selection = { start: Point; end: Point };
 export type Comment = {

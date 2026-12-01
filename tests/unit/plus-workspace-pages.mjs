@@ -7,7 +7,7 @@ import * as Y from 'yjs';
 import { createPlusClient, PlusError } from '../../core/plus/client.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
-import { createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
+import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
@@ -179,9 +179,92 @@ async function workspaceSwitchTests(t) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
+// この版の知らない種類のブロック（段 4）: Plus が先に新しい種類を持ったとき、読んでも書いても壊さない
+async function newerBlockTests(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-newer-'));
+  const plus = await startFakePlus();
+  const fake = installFakePlusWorkspace(plus, { dir: path.join(root, 'personal') });
+  const real = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
+  const pages = createPlusWorkspacePages({ session: { status: async () => ({ signedIn: true, uid: 'user-1', email: 'user@example.com' }), client: real } });
+  const code = async promise => promise.then(() => undefined, error => relayErrorOf(error).code);
+  try {
+    const id = randomUUID();
+    await pages.run('createPage', { id, parentId: null, requestId: randomUUID(), title: '' });
+    const element = (name, attrs, children = []) => {
+      const node = new Y.XmlElement(name);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+      if (children.length) node.insert(0, children);
+      return node;
+    };
+    const text = value => { const node = new Y.XmlText(); node.insert(0, value); return node; };
+    const chartId = randomUUID();
+    const secondId = randomUUID();
+    const raw = createPageDocument();
+    // 段落（blockId なし）・新しい種類（入れ子つき）・段落・新しい種類（blockId なし）。種類の名前はこの版が知らないもの
+    raw.getXmlFragment('default').insert(0, [
+      element('paragraph', {}, [text('first')]),
+      element('fancyChart', { blockId: chartId, title: 'Sales', series: '[1,2,3]' }, [element('fancyLegend', { position: 'right' }, [text('legend')])]),
+      element('paragraph', { blockId: secondId }, [text('second')]),
+      element('fancyNote', { tone: 'warm' }),
+    ]);
+    fake.state.newerDocs.set(id, raw);
+    const newerOf = () => blocksOf(raw).filter(block => block.type.startsWith('fancy'));
+    const original = JSON.stringify(newerOf());
+    const edit = async (edits, revision) => pages.run('editBlocks', { id, ifRevision: revision ?? (await pages.run('getPage', { id })).revision, edits });
+
+    const opened = await pages.run('getPage', { id, includeEmptyText: true });
+    t.ok('新しい種類のブロックも、種類・属性・入れ子の中身のまま、本文の同じ位置に読める（落とさない）',
+      opened.blocks.map(block => block.type).join() === 'paragraph,fancyChart,paragraph,fancyNote'
+      && opened.blocks[1].attrs.title === 'Sales' && opened.blocks[1].content[0].type === 'fancyLegend'
+      && opened.blocks[1].content[0].content[0].text === 'legend');
+    t.ok('blockId の無いブロックは、新しい種類でも legacy-<番号> で呼ばれる',
+      opened.blocks[0].attrs.blockId === 'legacy-0' && opened.blocks[1].attrs.blockId === chartId && opened.blocks[3].attrs.blockId === 'legacy-3');
+
+    // ほかのブロックの編集は通り、新しい種類のブロックには触れない（blockId も足さない）
+    await edit([{ type: 'text', blockId: 'legacy-0', path: [], segment: 0, at: 5, remove: 0, insert: '!' }], opened.revision);
+    const afterText = blocksOf(raw);
+    t.ok('legacy-N で指した段落の編集が通り、その段落にだけ blockId が付く（新しい種類のブロックには付けない）',
+      afterText[0].content[0].text === 'first!' && Boolean(afterText[0].attrs.blockId)
+      && JSON.stringify(newerOf()) === original && newerOf()[1].attrs.blockId === undefined);
+    await edit([{ type: 'move', blockId: secondId, at: 0 }]);
+    t.ok('ほかのブロックを動かしても、新しい種類のブロックは中身そのまま（位置は相対で残る）',
+      blocksOf(raw).map(block => block.type).join() === 'paragraph,paragraph,fancyChart,fancyNote' && JSON.stringify(newerOf()) === original);
+    await edit([{ type: 'insert', at: 3, block: paragraph('inserted') }]);
+    await edit([{ type: 'delete', blockId: secondId }]);
+    t.ok('間に足す・隣を消すあとも、新しい種類のブロックは中身そのまま',
+      blocksOf(raw).map(block => block.type).join() === 'paragraph,fancyChart,paragraph,fancyNote' && JSON.stringify(newerOf()) === original);
+
+    // 新しい種類のブロックを指す編集は断る（書き換えない・消さない・複製しない）。同じ要求のほかの編集も通さない
+    const before = JSON.stringify(blocksOf(raw));
+    const refusals = [
+      ['新しい種類のブロックを消す', { type: 'delete', blockId: chartId }],
+      ['新しい種類のブロックを動かす', { type: 'move', blockId: chartId, at: 0 }],
+      ['新しい種類のブロックを複製する', { type: 'duplicate', blockId: chartId, at: 0 }],
+      ['新しい種類のブロックの属性を変える', { type: 'attributes', blockId: chartId, attributes: { title: 'x' } }],
+      ['新しい種類のブロックの文字を書き換える', { type: 'text', blockId: chartId, path: [0], segment: 0, at: 0, remove: 0, insert: 'x' }],
+      ['blockId の無い新しい種類のブロックを、番号（legacy-N）で消す', { type: 'delete', blockId: 'legacy-3' }],
+      ['blockId の無い新しい種類のブロックの属性を、番号（legacy-N）で変える', { type: 'attributes', blockId: 'legacy-3', attributes: { tone: 'cold' } }],
+    ];
+    for (const [label, refused] of refusals) {
+      t.ok(`${label}編集は 400 INVALID で断り、本文は変わらない`,
+        await code(edit([refused])) === 'INVALID' && JSON.stringify(blocksOf(raw)) === before);
+    }
+    const mixed = await code(edit([{ type: 'text', blockId: 'legacy-2', path: [], segment: 0, at: 0, remove: 0, insert: 'X' }, { type: 'delete', blockId: chartId }]));
+    t.ok('同じ要求に新しい種類のブロックを指す編集が混ざると、要求ぜんたいを断る（途中までは書かない）',
+      mixed === 'INVALID' && JSON.stringify(blocksOf(raw)) === before);
+    await edit([{ type: 'ensureBlockIds' }]);
+    t.ok('「blockId を付ける」の編集も、新しい種類のブロックには付けない', JSON.stringify(newerOf()) === original);
+  } finally {
+    fake.close();
+    await plus.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 export default async function (t) {
   await clientErrorTests(t);
   await workspaceSwitchTests(t);
+  await newerBlockTests(t);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-pages-'));
   const dataDir = path.join(root, 'host');
@@ -408,15 +491,9 @@ export default async function (t) {
       capabilities.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false
       && capabilities.columnWidths === false && capabilities.groupBy === false && capabilities.filterContains.join() === 'text,multi_select'
       && capabilities.transfer === false);
-    t.ok('capabilities の blocks は、Plus のページ形式が本文に持てるブロックだけ（画像・ファイル・Mermaid・表・リンクしたビューは含まない）',
-      ['paragraph', 'heading', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'childPage', 'databaseView']
-        .every(type => capabilities.blocks.includes(type))
-      && !['image', 'file', 'mermaid', 'markdownTable', 'linked'].some(type => capabilities.blocks.includes(type)));
-    const beforeImage = await ok('getPage', { id });
-    const imageBlock = { type: 'image', attrs: { blockId: randomUUID(), attachmentId: randomUUID(), name: 'x.png', alt: 'x.png' }, content: [] };
-    const withImage = await call('editBlocks', { id, ifRevision: beforeImage.revision, edits: [{ type: 'insert', at: 0, block: imageBlock }] });
-    t.ok('Plus のページ形式が持てないブロック（画像）を本文に書くと 400 INVALID で断られ、本文は変わらない（画面は入口を出さない）',
-      withImage.status === 400 && withImage.body.code === 'INVALID' && (await ok('getPage', { id })).revision === beforeImage.revision);
+    t.ok('capabilities の blocks は、Plus のページ形式（取り決め）が本文に持てるブロック全部（画像・ファイル・Mermaid・表・リンクしたビュー・子ページ・データベースを含む）',
+      ['paragraph', 'heading', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'childPage', 'databaseView',
+        'image', 'file', 'mermaid', 'markdownTable', 'linked'].every(type => capabilities.blocks.includes(type)));
 
     // コメント: 選んだ文字への範囲つきコメントは、中継が同期した本文で相対位置を作って Plus に渡す。一覧は選択範囲と自分の名前をつける
     const commentBlock = block.attrs.blockId;
@@ -457,9 +534,13 @@ export default async function (t) {
     t.ok('コメント一覧は、範囲を今の本文の位置（selection）にして返し、自分の uid は自分のメールアドレスにする',
       comments.length === 3 && JSON.stringify(rangedRow.selection) === JSON.stringify(selection) && comments.every(comment => comment.author === 'user-1@example.com')
       && comments.find(comment => comment.id === whole.id).selection === null && comments.find(comment => comment.id === reply.id).threadId === ranged.id);
-    fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', createdAt: new Date(Date.now() + 1000).toISOString() });
+    // ほかの人のコメントは Plus の authorName で出る（uid もメールアドレスも出さない）。authorName の無い前の版の Plus の行だけ uid のまま
+    const { authorName: _own, ...withoutName } = fake.state.comments[0];
+    fake.state.comments.push({ ...fake.state.comments[0], id: randomUUID(), author: 'someone-else', authorName: 'hanako.yamada', createdAt: new Date(Date.now() + 1000).toISOString() },
+      { ...withoutName, id: randomUUID(), author: 'older-plus-member', createdAt: new Date(Date.now() + 2000).toISOString() });
     const withOther = await ok('listComments', { pageId: id });
-    t.ok('ほかの人のコメントの投稿者は uid のまま（Plus に人の一覧の口が無い）', withOther.at(-1).author === 'someone-else');
+    t.ok('ほかの人のコメントの投稿者は Plus の authorName（無ければ uid）', withOther.at(-2).author === 'hanako.yamada' && withOther.at(-1).author === 'older-plus-member'
+      && !JSON.stringify(withOther.slice(-2)).includes('someone-else'));
     const resolved = await ok('resolveComment', { pageId: id, id: ranged.id, resolved: true });
     t.ok('コメントの解決が Plus に届く', typeof resolved.resolvedAt === 'string' && (await ok('listComments', { pageId: id }))
       .find(comment => comment.id === ranged.id).resolvedAt === resolved.resolvedAt);
@@ -504,6 +585,72 @@ export default async function (t) {
     const readOnlyUpload = await call('addAttachment', { id: randomUUID(), pageId: id, name: 'r.bin', bytes: Buffer.from('r').toString('base64') });
     fake.state.stage = 'write';
     t.ok('書けない状態の Plus への添付は 403 FORBIDDEN', readOnlyUpload.status === 403 && readOnlyUpload.body.code === 'FORBIDDEN');
+
+    // 新しい 6 種類（画像・ファイル・Mermaid・Markdown の表・リンクしたビュー・子ページ）: 画面と同じ形で書くと Plus に届き、読み直しても同じ
+    const insertBlock = async block => call('editBlocks', { id, ifRevision: (await ok('getPage', { id })).revision, edits: [{ type: 'insert', at: 0, block }] });
+    const inserted6 = async (label, block) => {
+      const result = await insertBlock(block);
+      assert.equal(result.status, 200, label + ': ' + JSON.stringify(result.body));
+      const found = (await ok('getPage', { id })).blocks.find(item => item.attrs?.blockId === block.attrs.blockId);
+      assert.ok(found, label + ' が読み直せない');
+      return found;
+    };
+    const mermaid = await inserted6('Mermaid', { type: 'mermaid', attrs: { blockId: randomUUID() }, content: [{ type: 'text', text: 'graph TD; A-->B' }] });
+    t.ok('Mermaid（元の文章つき）を本文に書いて読み直せる', mermaid.type === 'mermaid' && JSON.stringify(mermaid.content).includes('A-->B'));
+    const table = await inserted6('表', { type: 'markdownTable', attrs: { blockId: randomUUID(), header: ['項目', '内容'], rows: [['', '']], align: [null, null] } });
+    t.ok('Markdown の表（header・rows・align）を本文に書いて読み直せる',
+      table.type === 'markdownTable' && table.attrs.header.join() === '項目,内容' && table.attrs.rows.length === 1 && table.attrs.align.length === 2);
+    const image = await inserted6('画像', { type: 'image', attrs: { blockId: randomUUID(), attachmentId: uploaded.id, name: uploaded.name, alt: uploaded.name }, content: [] });
+    const file = await inserted6('ファイル', { type: 'file', attrs: { blockId: randomUUID(), attachmentId: uploaded.id, name: uploaded.name, alt: uploaded.name }, content: [] });
+    t.ok('画像・ファイルのブロック（上げた添付の id を指す）を本文に書いて読み直せる', image.type === 'image' && file.type === 'file' && image.attrs.attachmentId === uploaded.id);
+    const longName = await ok('addAttachment', { id: randomUUID(), pageId: id, name: 'あ'.repeat(300) + '.txt', mediaType: 'text/plain', bytes: Buffer.from('x').toString('base64') });
+    const longFile = await inserted6('長い名前のファイル', { type: 'file', attrs: { blockId: randomUUID(), attachmentId: longName.id, name: longName.name, alt: longName.name }, content: [] });
+    t.ok('長い名前（300 字）の添付は Plus が 180 字に縮めて返し、画面はその名前をブロックに書く（ページ形式の 256 字の上限を超えない）',
+      longName.name.length === 180 && longFile.attrs.name === longName.name);
+    const view = definitionOf().views[0];
+    const linked = await inserted6('リンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId, viewId: view.id, display: 'linked' }, content: [] });
+    t.ok('リンクしたビュー（databaseView、display: linked）を本文に書いて読み直せる', linked.type === 'databaseView' && linked.attrs.databaseId === databaseId && linked.attrs.display === 'linked');
+    const grandchild = await ok('createPage', { id: randomUUID(), parentId: id, requestId: randomUUID(), title: '' });
+    const childPage = await inserted6('子ページ', { type: 'childPage', attrs: { blockId: randomUUID(), pageId: grandchild.id }, content: [] });
+    t.ok('子ページのブロック（pageId）を本文に書いて読み直せる', childPage.type === 'childPage' && childPage.attrs.pageId === grandchild.id);
+
+    // 取り決めの断り方: 形の誤り・持たない属性・読めない参照は 400 INVALID で断られ、本文は変わらない
+    const revisionBefore = (await ok('getPage', { id })).revision;
+    // 読めない参照（reference）の断りだけ、message が invalid_reference で返る（画面が「リンク先が見つからない」と伝える。形の誤りと分ける）
+    const refused = async (label, block, reference = false) => {
+      const result = await insertBlock(block);
+      t.ok(label + ' は 400 INVALID で断られ、本文は変わらない', result.status === 400 && result.body.code === 'INVALID' && (await ok('getPage', { id })).revision === revisionBefore
+        && (result.body.message === 'invalid_reference') === reference);
+    };
+    await refused('上げていない添付を指す画像', { type: 'image', attrs: { blockId: randomUUID(), attachmentId: randomUUID(), name: 'x.png', alt: 'x.png' }, content: [] }, true);
+    await refused('添付の id も url も無い画像', { type: 'image', attrs: { blockId: randomUUID(), name: 'x.png' }, content: [] });
+    await refused('256 字を超える名前のファイル', { type: 'file', attrs: { blockId: randomUUID(), attachmentId: uploaded.id, name: 'あ'.repeat(257), alt: 'x' }, content: [] });
+    await refused('取り決めに無い属性を持つ画像', { type: 'image', attrs: { blockId: randomUUID(), attachmentId: uploaded.id, width: 100 }, content: [] });
+    await refused('行の長さが header と違う表', { type: 'markdownTable', attrs: { blockId: randomUUID(), header: ['a', 'b'], rows: [['1']], align: [null, null] } });
+    await refused('無いデータベースを指すリンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId: randomUUID(), viewId: randomUUID(), display: 'linked' }, content: [] }, true);
+    await refused('無いビューを指すリンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId, viewId: randomUUID(), display: 'linked' }, content: [] }, true);
+    await refused('無いページを指す子ページ', { type: 'childPage', attrs: { blockId: randomUUID(), pageId: randomUUID() }, content: [] }, true);
+    // sharedPage.references: 本文のブロックが指す先の名前・大きさを、中継は落とさず画面へ渡す（中身のバイトは付かない）。読めない先は null
+    const withReferences = await ok('getPage', { id });
+    const entries = withReferences.references;
+    t.ok('getPage は Plus の references（添付の名前・種類・大きさ、ページとデータベースの名前、ビューの名前）を画面へそのまま渡す。本文の snapshot は渡さない',
+      entries?.attachments[uploaded.id]?.name === uploaded.name && entries.attachments[uploaded.id].mediaType === 'image/png'
+      && Number.isInteger(entries.attachments[uploaded.id].size) && !('bytes' in entries.attachments[uploaded.id]) && !('content' in entries.attachments[uploaded.id])
+      && typeof entries.pages[grandchild.id]?.title === 'string'
+      && typeof entries.databases[databaseId]?.title === 'string' && typeof entries.databases[databaseId].views[view.id] === 'string'
+      && !('snapshot' in withReferences));
+    fake.state.hiddenReferences.add(uploaded.id).add(databaseId);
+    const hiddenEntries = (await ok('getPage', { id })).references;
+    fake.state.hiddenReferences.clear();
+    t.ok('在るが読めない添付とデータベースは、references で null になる（名前も大きさも渡らない）。読める先はそのまま',
+      hiddenEntries.attachments[uploaded.id] === null && hiddenEntries.databases[databaseId] === null && typeof hiddenEntries.pages[grandchild.id]?.title === 'string');
+    // 参照は新しく書くときだけ確かめる: 指す先のページを消したあとも、そのページ（本文）は書き続けられる
+    await ok('deletePage', { id: grandchild.id, ifRevision: (await ok('getPage', { id: grandchild.id })).revision });
+    const afterDelete = await insertBlock(paragraph('消したあとも書ける'));
+    t.ok('子ページのブロックが指す先を消しても、そのページの本文は書き続けられる', afterDelete.status === 200);
+    t.ok('消したページは references で null になる（ごみ箱の先も読めない先と区別しない）。ブロックは本文に残る',
+      (await ok('getPage', { id })).references.pages[grandchild.id] === null
+      && (await ok('getPage', { id })).blocks.some(item => item.type === 'childPage' && item.attrs.pageId === grandchild.id));
 
     // 誤り: 上限・読み取り専用・つながらない・ログアウト・まだ無い機能
     fake.state.failNext = { status: 413, body: { version: 1, code: 'QUOTA_EXCEEDED', quota: { kind: 'pages', limit: 50, used: 50, requested: 1 } } };

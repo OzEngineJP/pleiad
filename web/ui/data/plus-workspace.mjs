@@ -1,5 +1,6 @@
-import { blocksOf, createPageDocument } from '../../../core/workspace-data/document.mjs';
-import { pageSync } from '../../../core/workspace-data/sync.mjs';
+import { blocksOf } from '../../../core/workspace-data/document.mjs';
+import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pagesCapabilities,
+  unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
 
 function rowValues({ cells, ...row }) {
   return { ...row, values: Object.fromEntries(Object.entries(cells).map(([id, value]) => [id, { value }])) };
@@ -24,35 +25,28 @@ function projectDatabaseView(database, view, rows) {
   return { database, view, columns, rows: projected, groups: [...groups.values()], relatedTitles, nextOffset: null };
 }
 
-/** Which heading of the switcher a membership goes under: the person's own, an organization, or pages shared as a guest. */
-const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
-
 /**
+ * The pages of a Plus workspace as the screen reads them (and, when the transport says it is writable, writes them).
+ * Reads are assembled here; writes come from core/plus/workspace-operations.mjs, the same code the desktop host relay uses.
  * @param {ReturnType<import('../../transport.mjs').createPlusBrowserTransport>} app
- * @param {{ location?: Pick<Location, 'href' | 'assign'> }} [options] location: where the address is changed to switch workspace
+ *   `writable: true` on the transport opens the writes. Without it the reader is read-only (the screen hides every write entry).
+ * @param {{ location?: Pick<Location, 'href' | 'assign'>, fetch?: typeof fetch }} [options]
+ *   location: where the address is changed to switch workspace; fetch: sends the attachment upload (the same origin, with the session)
  */
-export function createPlusWorkspaceReader(app, { location = globalThis.location } = {}) {
+export function createPlusWorkspaceReader(app, { location = globalThis.location, fetch: sendHttp = (...args) => globalThis.fetch(...args) } = {}) {
+  const writable = app.writable === true;
+
   /** The same list as /session: what the browser already knows about the account, so no extra request. */
-  async function workspaceList() {
+  async function loadAccount() {
     const { account, tenant } = await app.loadSession();
     if (!tenant || !Array.isArray(account?.tenants)) throw Object.assign(new Error('Plus workspace unavailable'), { code: 'FORBIDDEN' });
-    const key = id => `${account.uid ?? account.accountId ?? ''}:${id}`;
-    return { account, key, current: tenant.id };
+    return { account, tenant, uid: account.uid ?? account.accountId ?? '' };
   }
 
   async function pageDocument(metadata, options) {
     const { snapshot, databaseViews, ...page } = metadata;
-    const { scope } = await app.loadScope();
-    const doc = createPageDocument();
-    const sync = pageSync({ doc, scope: { ...scope, pageId: page.id, generation: page.generation }, transport: {
-      authorize: body => app.syncRequest('authorize', body, options),
-      exchange: body => app.syncRequest('exchange', body, options),
-    } });
+    const { doc, close } = await openPageDocument(app, page, options);
     try {
-      await sync.sync();
-      if ([...doc.share.keys()].some(name => name !== 'default')) {
-        throw Object.assign(new Error('Unsupported page document'), { code: 'FORBIDDEN' });
-      }
       const blocks = blocksOf(doc, { includeEmptyText: true }).map((block, index) => ({
         ...block, attrs: { ...block.attrs, blockId: block.attrs?.blockId ?? 'legacy-' + index },
       }));
@@ -64,67 +58,109 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location 
       }
       return { ...page, blocks };
     } finally {
-      sync.close({ discard: true });
-      doc.destroy();
+      close();
     }
   }
 
-  return {
-    readOnly: true,
-    /**
-     * @param {string} operation
-     * @param {Record<string, unknown>} input
-     * @param {{ signal?: AbortSignal }} options
-     */
-    async requestWorkspace(operation, input, options = {}) {
-      const send = (name, data) => app.workspaceRequest(name, data, options);
-      if (operation === 'workspaces') {
-        const { account, key, current } = await workspaceList();
-        return {
-          key: key(current), current, ...(account.email && { email: account.email }),
-          items: account.tenants.map(item => ({
-            id: item.id, name: String(item.name ?? ''), kind: item.kind === 'personal' ? 'personal' : 'organization',
-            role: item.role ?? 'member', group: workspaceGroup(item), writable: item.role !== 'guest',
-          })),
-        };
-      }
-      if (operation === 'selectWorkspace') {
-        // The scope of this page is fixed when it loads (transport.mjs), so another workspace means loading the page again
-        // with ?workspace= pointing at it: the same value the address already accepts (and that preferredTenant falls back from).
-        const { account, key } = await workspaceList();
-        const id = String(input.id ?? '');
-        if (!account.tenants.some(item => item.id === id)) throw Object.assign(new Error('Unknown workspace'), { code: 'NOT_FOUND' });
-        if (!location) throw Object.assign(new Error('No address to change'), { code: 'FORBIDDEN' });
-        const url = new URL(location.href);
-        url.searchParams.set('workspace', id);
-        for (const name of ['tenant', 'page', 'view']) url.searchParams.delete(name);
-        url.hash = '#pleiad/pages';
-        location.assign(url.href);
-        return { key: key(id), current: id, reload: true };
-      }
-      if (operation === 'search') {
-        const query = String(input.text ?? '').trim().toLocaleLowerCase();
-        const pages = await send('listPages', {});
-        return pages.filter(page => page.kind !== 'row' && page.title.toLocaleLowerCase().includes(query))
-          .map(({ id, title }) => ({ pageId: id, blockId: null, title, text: title, source: 'title' }));
-      }
-      if (operation === 'resolveView' || operation === 'getView') {
-        const first = await send(operation, input);
-        const { view, rows, nextOffset } = first;
-        const database = await send('getDatabase', { id: input.databaseId ?? rows[0]?.databaseId ?? first.databaseId });
-        let offset = nextOffset;
-        while (offset !== null && offset !== undefined) {
-          const next = await send(operation, { ...input, offset });
-          rows.push(...next.rows);
-          offset = next.nextOffset;
-        }
-        return projectDatabaseView(database, view, rows);
-      }
-      const result = await send(operation, input);
-      if (operation === 'getPage') return pageDocument(result, options);
-      if (operation === 'getRow') return { ...rowValues(result), relatedTitles: {} };
-      if (operation === 'getAttachment') return { ...result, bytes: result.content };
-      return result;
+  /** The upload route of one page's shared attachments: the same handler as the desktop's, with the browser session and its CSRF token. */
+  async function attachmentRequest(pageId, body, { signal } = {}) {
+    const { scope, csrf } = await app.loadScope();
+    signal?.throwIfAborted();
+    const response = await sendHttp(`/session/tenants/${encodeURIComponent(scope.tenantId)}/workspaces/${encodeURIComponent(scope.workspaceId)}`
+      + `/pages/${encodeURIComponent(pageId)}/sharing/attachments`, {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+      headers: { 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = json.error ?? json;
+      throw Object.assign(new Error(error.message ?? 'Plus request failed'), { code: error.code, status: response.status, quota: error.quota });
+    }
+    return json;
+  }
+
+  /** The comment author the screen shows as "me": the account's email address (the comment rows carry the uid). */
+  async function identity() {
+    const { account, uid } = await loadAccount();
+    return uid && account.email ? { uid, email: account.email } : undefined;
+  }
+
+  const writes = writable ? createPlusWorkspaceOperations({
+    app: {
+      loadScope: () => app.loadScope(),
+      workspaceRequest: (operation, input, options) => app.workspaceRequest(operation, input, options),
+      syncRequest: (operation, body, options) => app.syncRequest(operation, body, options),
+      attachmentRequest,
     },
-  };
+    read: (operation, input, options) => requestWorkspace(operation, input, options),
+    identity,
+  }) : {};
+  /** Operations whose assembly (and error names) the desktop relay shares: the writes, and the two reads the writes depend on. */
+  const shared = new Set([...writeOperations, 'listComments', 'listDatabases']);
+
+  /**
+   * @param {string} operation
+   * @param {Record<string, unknown>} input
+   * @param {{ signal?: AbortSignal }} options
+   */
+  async function requestWorkspace(operation, input, options = {}) {
+    const send = (name, data) => app.workspaceRequest(name, data, options);
+    if (operation === 'workspaces') {
+      const { account, tenant, uid } = await loadAccount();
+      return workspaceList({ uid, email: account.email, tenants: account.tenants, current: tenant.id });
+    }
+    if (operation === 'selectWorkspace') {
+      // The scope of this page is fixed when it loads (transport.mjs), so another workspace means loading the page again
+      // with ?workspace= pointing at it: the same value the address already accepts (and that preferredTenant falls back from).
+      const { account, uid } = await loadAccount();
+      const id = String(input.id ?? '');
+      if (!account.tenants.some(item => item.id === id)) throw Object.assign(new Error('Unknown workspace'), { code: 'NOT_FOUND' });
+      if (!location) throw Object.assign(new Error('No address to change'), { code: 'FORBIDDEN' });
+      const url = new URL(location.href);
+      url.searchParams.set('workspace', id);
+      for (const name of ['tenant', 'page', 'view']) url.searchParams.delete(name);
+      url.hash = '#pleiad/pages';
+      location.assign(url.href);
+      return { key: workspaceKey(uid, id), current: id, reload: true };
+    }
+    if (operation === 'capabilities') {
+      // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure
+      try { return capabilitiesFor((await loadAccount()).tenant); } catch { return pagesCapabilities; }
+    }
+    if (unsupportedOperations.includes(operation)) {
+      throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet');
+    }
+    if (!writable && writeOperations.includes(operation)) {
+      // 読み取り専用の口は、書く操作を Plus へ出さない（transport が断らなくても、組み立てを通らない書き込みは出さない）
+      throw new WorkspaceRelayError('FORBIDDEN', 'Plus workspace is read-only');
+    }
+    if (writable && shared.has(operation)) {
+      try { return await writes[operation](input, options); } catch (error) { throw failureOf(error); }
+    }
+    if (operation === 'search') {
+      const query = String(input.text ?? '').trim().toLocaleLowerCase();
+      const pages = await send('listPages', {});
+      return pages.filter(page => page.kind !== 'row' && page.title.toLocaleLowerCase().includes(query))
+        .map(({ id, title }) => ({ pageId: id, blockId: null, title, text: title, source: 'title' }));
+    }
+    if (operation === 'resolveView' || operation === 'getView') {
+      const first = await send(operation, input);
+      const { view, rows, nextOffset } = first;
+      const database = await send('getDatabase', { id: input.databaseId ?? rows[0]?.databaseId ?? first.databaseId });
+      let offset = nextOffset;
+      while (offset !== null && offset !== undefined) {
+        const next = await send(operation, { ...input, offset });
+        rows.push(...next.rows);
+        offset = next.nextOffset;
+      }
+      return projectDatabaseView(database, view, rows);
+    }
+    const result = await send(operation, input);
+    if (operation === 'getPage') return pageDocument(result, options);
+    if (operation === 'getRow') return { ...rowValues(result), relatedTitles: {} };
+    if (operation === 'getAttachment') return { ...result, bytes: result.content };
+    return result;
+  }
+
+  return { readOnly: !writable, requestWorkspace };
 }

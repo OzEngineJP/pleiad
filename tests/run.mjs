@@ -1260,6 +1260,8 @@ const SUITES = [
   './unit/workspace-data.mjs',
   // デスクトップ版のページ・データベース: ホストの中継で Plus を読み書きする（作成・編集・削除と元に戻す・DB の行・誤りの形・ログアウト）
   './unit/plus-workspace-pages.mjs',
+  // ブラウザー版のページ・データベース: Plus のセッション + CSRF で読み書きする（組み立てはデスクトップの中継と共有）
+  './unit/plus-workspace-browser-writes.mjs',
   // 会話の ToDo の面の計算（リスト ⇄ フロー・依存の正規化・配置）
   './unit/session-todo-model.mjs',
   './unit/notification-inbox.mjs',

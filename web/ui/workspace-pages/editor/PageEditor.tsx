@@ -4,7 +4,7 @@ import { Fragment, useEffect, useId, useRef, useState, type ComponentType, type 
 import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { type Block, type Comment, type PageDocument, type Selection,
-  newId, pageName, paragraph, segments } from '../model';
+  hiddenReference, isKnownBlock, newId, pageName, paragraph, segments } from '../model';
 import type { PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
@@ -333,6 +333,13 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     const { type, attrs = {} } = block;
     const children = () => (block.content ?? []).map((item, index) =>
       <Fragment key={index}>{renderBlock(item, blockId, [...path, index], cursor)}</Fragment>);
+    // 参照先が読めない・無い・ごみ箱のとき（references が null）は、名前も中身も出さず、押しても開かない 1 行にする。ブロックは残り、選ぶ・動かす・消すはできる
+    const hidden = hiddenReference(doc.references, block);
+    if (hidden) {
+      const label = hidden === 'page' ? t('workspacePages.editor.hiddenPage')
+        : hidden === 'database' ? t('workspacePages.editor.hiddenDatabase') : t('workspacePages.editor.hiddenFile');
+      return <p className="wp-hidden" data-hidden-reference={hidden}><Icon name="lock" />{label}</p>;
+    }
     function field(placeholder?: string) {
       return segments(block).map((parts, segment) => {
         const leaf = cursor.leaf;
@@ -413,7 +420,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             <Icon name="table" />{database ? pageName(database) : t('workspacePages.database.title')}<Icon name="right" />
           </Button>;
       }
-      default: return children();
+      // 新しい版の Pleiad が持つブロック。この版は読めないので、場所だけ示す（編集・削除・並べ替えの入口は出さない）
+      default: return <p className="wp-unknown" data-block-type={type}>{t('workspacePages.editor.unknownBlock')}</p>;
     }
   }
 
@@ -490,7 +498,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             return <Fragment key={blockId}>{!readOnly && insertGap(blockId)}
               <div ref={node => { if (node) blockNodes.current.set(blockId, node); else blockNodes.current.delete(blockId); }}
                 className="wp-block" data-wp-block={blockId} data-grabbed={source === blockId || undefined}>
-                {!readOnly && <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
+                {!readOnly && isKnownBlock(block.type) && <Button type="button" className="wp-block-handle" aria-label={t('workspacePages.editor.namedBlockActions', { block: blockLabel(block.type) })} draggable
                   onDragStart={event => {
                     drag.current = blockId;
                     setSource(blockId);
@@ -526,9 +534,11 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           if (!file || !place) return;
           const attachmentId = newId();
           setSendingAttachment(true);
-          // A host that decides the attachment's id (Plus) answers with it; the block must point at that one
+          // A host that decides the attachment's id (Plus) answers with it; the block must point at that one.
+          // The name is the one the host kept (Plus shortens a long name; the page format refuses a block name over its limit)
           void uploadAttachment(store.client, id, file, attachmentId).then(saved => {
-            addBlock({ type: place.choice, attrs: { attachmentId: saved?.id ?? attachmentId, name: file.name, alt: file.name } }, place.before, place.replace);
+            const name = saved?.name ?? file.name;
+            addBlock({ type: place.choice, attrs: { attachmentId: saved?.id ?? attachmentId, name, alt: name } }, place.before, place.replace);
           }).catch(() => {
             store.setState(state => ({ errors: { ...state.errors, [id]: t('workspacePages.editor.fileSaveFailed') } }));
           }).finally(() => setSendingAttachment(false));

@@ -1,7 +1,8 @@
 // Plus につないだページの本文の操作を、実ホスト＋ビルドした画面＋偽の Plus で確かめる（段 2）。
 // 選んだ文字へのコメント（相対位置で Plus に届き、開き直しても同じ文字に印が付く）、
-// 「/」のメニューに Plus のページ形式で保存できないブロック（画像・ファイル・Mermaid・表・リンクしたビュー）が出ないこと、
-// データベースの操作に取り込み・書き出しが出ないこと。
+// 「/」のメニューに Plus のページ形式（取り決め）が持てる全部のブロック（画像・ファイル・Mermaid・表・リンクしたビュー・子ページ）が出て、選ぶと Plus に保存されること、
+// データベースの操作に取り込み・書き出しが出ないこと、
+// 読めない参照（Plus の references で null: 読めない・無い・ごみ箱）を指すブロックが、名前も中身も出さない伏せた形で残り、押しても開かず、消せること。
 // PLY_PLUS_EDITOR_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
@@ -22,7 +23,7 @@ function seed(store) {
   const memo = store.createPage({ title: '公開準備' });
   const sentenceBlock = text(sentence);
   store.editBlocks({ id: memo.id, ifRevision: memo.revision, edits: [{ type: 'insert', block: sentenceBlock },
-    { type: 'insert', block: text('') }, { type: 'insert', block: text('') }, { type: 'insert', block: text('') }] });
+    ...Array.from({ length: 6 }, () => ({ type: 'insert', block: text('') }))] });
   const makeDatabase = (title, label) => {
     const status = id();
     const options = ['未着手', '完了'].map(name => ({ id: id(), label: name }));
@@ -160,20 +161,114 @@ try {
       await panel.getByRole('button', { name: 'コメントを閉じる' }).click();
       await panel.waitFor({ state: 'hidden' });
 
-      // 2. 「/」のメニューには Plus のページ形式で保存できるものだけが出る（押して保存できなかった、になる入口を残さない）
-      const empties = () => page.getByRole('textbox', { name: 'テキスト', exact: true }).filter({ hasText: /^$/ }).first();
-      await empties().focus();
-      await page.keyboard.insertText('/');
+      // 2. 「/」のメニューには、Plus のページ形式（取り決め）が持てるブロックが全部出る。押すと保存できる（画像・ファイル・Mermaid・表・リンクしたビュー）
+      // 空の段落は種に 6 つ入れてある。Mermaid の図の中身の欄（.wp-code の中）も「テキスト」の空欄なので、段落だけを選ぶ
+      const empties = () => page.getByRole('textbox', { name: 'テキスト', exact: true }).filter({ hasText: /^$/ })
+        .and(page.locator(':not(.wp-code *)')).last();
       const choices = page.getByRole('listbox', { name: 'ブロックを追加' });
-      await choices.getByRole('option', { name: /見出し/ }).first().waitFor();
+      // 直前に作ったブロックの保存が戻ると、画面は編集の場所をそのブロックへ戻す。その後に空の段落を選んで打つ（先に打つと「/」がそちらへ入る）
+      const openMenu = async () => {
+        await page.getByText('保存済み', { exact: true }).first().waitFor();
+        for (let attempt = 0; ; attempt += 1) {
+          await empties().focus();
+          await page.waitForTimeout(250);
+          if (await empties().evaluate(element => element === document.activeElement)) break;
+          assert.ok(attempt < 5, '空の段落にフォーカスが留まらない');
+        }
+        await page.keyboard.insertText('/');
+        await choices.getByRole('option', { name: /見出し/ }).first().waitFor();
+      };
+      const memoBlocks = () => plus.withStore(store => store.getPage({ id: fixture.memo }).blocks);
+      const ofType = type => memoBlocks().filter(block => block.type === type);
+      await openMenu();
       await choices.getByRole('option', { name: /箇条書き/ }).first().waitFor();
       await choices.getByRole('option', { name: /コード/ }).first().waitFor();
-      for (const hidden of [/画像/, /ファイル/, /Mermaid の図/, /Markdown の表/, /リンクしたビュー/]) {
-        assert.equal(await choices.getByRole('option', { name: hidden }).count(), 0, `hidden entry ${hidden}`);
+      for (const shown of [/画像/, /ファイル/, /Mermaid の図/, /Markdown の表/, /リンクしたビュー/, /子ページ/]) {
+        await choices.getByRole('option', { name: shown }).first().waitFor();
       }
       await shot('plus-block-menu');
-      await page.keyboard.press('Escape');
-      assert.equal(sent('sharing.addAttachment').length, 0);
+
+      // Mermaid の図: 空の段落が図のブロックに替わり、Plus に Mermaid のブロックとして届く
+      await choices.getByRole('option', { name: /Mermaid の図/ }).first().click();
+      await until(() => ofType('mermaid').length === 1);
+
+      // Markdown の表: header・rows・align のまま届く
+      await openMenu();
+      await choices.getByRole('option', { name: /Markdown の表/ }).first().click();
+      await until(() => ofType('markdownTable').length === 1);
+      const table = ofType('markdownTable')[0];
+      assert.equal(table.attrs.header.length, 2);
+      assert.equal(table.attrs.rows.length, 1);
+      assert.equal(table.attrs.align.length, 2);
+
+      // 画像: 選んだファイルを Plus の添付に上げ、本文のブロックは Plus が決めた添付の id を指す
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+      await openMenu();
+      const imageChooser = page.waitForEvent('filechooser');
+      await choices.getByRole('option', { name: /画像/ }).first().click();
+      await (await imageChooser).setFiles({ name: '図.png', mimeType: 'image/png', buffer: png });
+      await until(() => ofType('image').length === 1);
+      assert.equal(sent('sharing.addAttachment').length, 1);
+      const image = ofType('image')[0];
+      assert.equal(image.attrs.name, '図.png');
+      assert.equal(plus.withStore(store => store.getAttachment({ id: image.attrs.attachmentId }).pageId), fixture.memo);
+
+      // ファイル: 名前が長くても（Plus は添付の名前を 180 字に縮める）、ブロックには縮んだ名前を書く。ページ形式の名前の上限は 256 字
+      const longName = 'あ'.repeat(300) + '.txt';
+      await openMenu();
+      const fileChooser = page.waitForEvent('filechooser');
+      await choices.getByRole('option', { name: /ファイル/ }).first().click();
+      await (await fileChooser).setFiles({ name: longName, mimeType: 'text/plain', buffer: Buffer.from('メモ') });
+      await until(() => ofType('file').length === 1);
+      assert.equal(sent('sharing.addAttachment').length, 2);
+      assert.equal(ofType('file')[0].attrs.name.length, 180);
+
+      // リンクしたビュー: データベースを選ぶと、Plus に databaseView（display: linked）のブロックとして届く
+      await openMenu();
+      await choices.getByRole('option', { name: /リンクしたビュー/ }).first().click();
+      const linking = page.getByRole('dialog', { name: 'リンクするデータベース' });
+      await linking.getByRole('combobox').first().selectOption({ label: '案件' });
+      await linking.getByRole('button', { name: 'ビューをリンク' }).click();
+      await until(() => ofType('databaseView').length === 1);
+      assert.equal(ofType('databaseView')[0].attrs.databaseId, fixture.projects);
+      assert.equal(ofType('databaseView')[0].attrs.display, 'linked');
+      await page.locator('.workspace-db').first().waitFor();
+      await shot('plus-new-blocks');
+
+      // 読めない参照: references が null の先を指す子ページ・リンクしたビュー・画像・ファイルは、名前も中身も出さない 1 行の伏せた形で本文に残る
+      // （押しても開かない・添付も取りに行かない）。ブロックとしては残るので、操作の入口から消せる
+      const secret = plus.withStore(store => {
+        const hidden = store.createPage({ title: '非公開の下書き' });
+        store.editBlocks({ id: fixture.memo, ifRevision: store.getPage({ id: fixture.memo }).revision,
+          edits: [{ type: 'insert', block: { type: 'childPage', attrs: { blockId: id(), pageId: hidden.id }, content: [] } }] });
+        return hidden.id;
+      });
+      for (const block of [...ofType('image'), ...ofType('file')]) plus.state.hiddenReferences.add(block.attrs.attachmentId);
+      plus.state.hiddenReferences.add(secret).add(fixture.projects);
+      const attachmentReads = sent('getAttachment').length;
+      await page.reload();
+      await titleIs('公開準備');
+      await hideList();
+      await page.waitForFunction(() => document.querySelectorAll('.wp-blocks [data-hidden-reference]').length === 4);
+      const cards = page.locator('.wp-blocks [data-hidden-reference]');
+      assert.deepEqual(await cards.evaluateAll(nodes => nodes.map(node => [node.dataset.hiddenReference, node.textContent]).sort()), [
+        ['database', 'アクセスできないデータベース'], ['file', '表示できないファイル'], ['file', '表示できないファイル'], ['page', 'アクセスできないページ']]);
+      const bodyText = await page.locator('.wp-blocks').innerText();
+      for (const leaked of ['図.png', '非公開の下書き', '案件', 'あああ']) assert.ok(!bodyText.includes(leaked), leaked + ' が伏せた形から漏れている');
+      assert.equal(await page.locator('.wp-blocks img, .wp-blocks a[download], .wp-blocks .workspace-db').count(), 0);
+      const before = await page.evaluate(() => location.hash);
+      for (let index = 0; index < 4; index += 1) await cards.nth(index).click();
+      assert.equal(await page.evaluate(() => location.hash), before);
+      assert.equal(sent('getAttachment').length, attachmentReads);
+      const hiddenPage = page.locator('.wp-block', { has: page.locator('[data-hidden-reference="page"]') });
+      assert.equal(await hiddenPage.locator('.wp-block-handle').count(), 1);
+      await cards.first().scrollIntoViewIfNeeded();
+      await shot('plus-hidden-references');
+      await hiddenPage.locator('.wp-block-handle').click();
+      await page.getByRole('dialog', { name: 'ブロックの操作' }).getByRole('button', { name: '削除', exact: true }).click();
+      await until(() => ofType('childPage').length === 0);
+      assert.equal(ofType('image').length + ofType('file').length + ofType('databaseView').length, 3);
+      await page.waitForFunction(() => document.querySelectorAll('.wp-blocks [data-hidden-reference]').length === 3);
 
       // 4. データベースの操作に、取り込み・書き出しは出ない（中継が持たない）
       await goto(`#pleiad/pages/${fixture.projects}`);
@@ -186,7 +281,7 @@ try {
       assert.equal(await menu.getByRole('button', { name: '書き出し', exact: true }).count(), 0);
       await shot('plus-database-menu');
       assert.deepEqual(errors, []);
-      console.log('OK Plus editor: range comments, block menu without unsavable blocks, database menu without import/export', width, theme);
+      console.log('OK Plus editor: range comments, block menu with all page blocks saved to Plus, database menu without import/export', width, theme);
     } catch (error) {
       if (shots) await page.screenshot({ path: path.join(shots, `failed-${width}-${theme}.png`) }).catch(() => {});
       throw error;
