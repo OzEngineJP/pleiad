@@ -280,13 +280,16 @@ test('an attachment Plus refuses for storage shows the file name, the reason and
 type Notified = { text: string; action?: { label: string; onClick: () => void }; options?: { ms?: number } };
 
 /** 画像ブロックのあるページ。editBlocks の delete / insert を本物の動きで受け、getPage は今の本文を返す */
-async function mountWithImage({ trash = true, deleteAnswer, restore }: {
+async function mountWithImage({ trash = true, deleteAnswer, restore, duplicate = false }: {
   trash?: boolean; deleteAnswer?: () => unknown; restore?: () => Promise<unknown>;
+  /** b2 の複製（同じ添付を指す b4）を末尾に足す。数えるのは Plus なので、答えは deleteAnswer が決める */
+  duplicate?: boolean;
 }) {
   const blocks: Array<Record<string, any>> = [
     { type: 'paragraph', attrs: { blockId: 'b1' }, content: [{ type: 'text', text: 'before' }] },
     { type: 'image', attrs: { blockId: 'b2', attachmentId: 'att-1', name: 'a.png' }, content: [] },
     { type: 'paragraph', attrs: { blockId: 'b3' }, content: [{ type: 'text', text: 'after' }] },
+    ...(duplicate ? [{ type: 'image', attrs: { blockId: 'b4', attachmentId: 'att-1', name: 'a.png' }, content: [] }] : []),
   ];
   const calls: Array<[string, any]> = [];
   const request = vi.fn(async (operation: string, input?: any) => {
@@ -431,6 +434,58 @@ test('when Plus refuses the delete, the block comes back where it was and the no
   expect(view.notified[0].text).toBe('storage.attachment.deleteFailed');
   expect(view.notified[0].action).toBeUndefined();
   await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+});
+
+test('when Plus says another block still uses the file ({ trashed: false }), only the clicked block goes: the notice says the file stays, and "元に戻す" puts back that block alone', async () => {
+  const view = await mountWithImage({ duplicate: true, deleteAnswer: () => ({ trashed: false }) });
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3', 'b4']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  // 押したブロックだけが外れ、複製は残る（Plus へはそのブロックを外したことだけを伝える）
+  expect(view.order()).toEqual(['b1', 'b3', 'b4']);
+  expect(view.calls.filter(([operation]) => operation === 'deleteAttachment')).toEqual([['deleteAttachment', { id: 'att-1', pageId: 'p1' }]]);
+  expect(view.notified[0].text).toBe('storage.attachment.blockRemovedKept');
+  expect(view.notified[0].action?.label).toBe('storage.attachment.undo');
+  expect(view.notified[0].options?.ms).toBe(6000);
+  // 「元に戻す」は、そのブロックを元の位置へ戻すだけ（ファイルはごみ箱に入っていないので、戻す口は呼ばない）
+  view.notified[0].action!.onClick();
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3', 'b4']));
+  await waitFor(() => expect(view.notified.at(-1)!.text).toBe('storage.attachment.blockRestored'));
+  expect(view.calls.some(([operation]) => operation === 'restoreAttachment')).toBe(false);
+  // ファイルは動かなかったので、使用量は読み直さない（最初の 1 回だけ）
+  expect(view.calls.filter(([operation]) => operation === 'storageUsage')).toHaveLength(1);
+});
+
+test('the last block of a file that still has a copy elsewhere: the copy goes to the trash only with the last block, and its undo restores the file then the block', async () => {
+  const answers = [{ trashed: false }, { trashed: true }];
+  const view = await mountWithImage({ duplicate: true, deleteAnswer: () => answers.shift() });
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3', 'b4']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  expect(view.notified[0].text).toBe('storage.attachment.blockRemovedKept');
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b4"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(2));
+  expect(view.order()).toEqual(['b1', 'b3']);
+  expect(view.notified[1].text).toBe('storage.attachment.trashed');
+  view.notified[1].action!.onClick();
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b3', 'b4']));
+  expect(view.calls.find(([operation]) => operation === 'restoreAttachment')![1]).toEqual({ ids: ['att-1'] });
+  await waitFor(() => expect(view.notified.at(-1)!.text).toBe('storage.attachment.restored'));
+});
+
+test('a file Plus does not know (404: already in the trash, or not readable): the block stays removed with a plain notice and no undo', async () => {
+  const view = await mountWithImage({ deleteAnswer: () => { throw Object.assign(new Error('not found'), { code: 'NOT_FOUND', status: 404 }); } });
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  expect(view.notified[0].text).toBe('storage.attachment.blockRemoved');
+  expect(view.notified[0].action).toBeUndefined();
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b3']));
+  expect(view.calls.some(([operation, input]) => operation === 'editBlocks' && input.edits.some((edit: any) => edit.type === 'insert'))).toBe(false);
 });
 
 test('any other attachment failure keeps the existing message and shows no storage row', async () => {

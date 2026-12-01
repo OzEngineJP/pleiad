@@ -734,28 +734,47 @@ export default async function (t) {
     fake.state.stage = 'write';
     t.ok('書けない状態の Plus への添付は 403 FORBIDDEN', readOnlyUpload.status === 403 && readOnlyUpload.body.code === 'FORBIDDEN');
 
-    // 添付を消す（ごみ箱へ移す）・ごみ箱から戻す: Plus の Bearer で DELETE .../sharing/attachments/{id} と POST /storage/restore。あとの試験が参照する添付には触れない
+    // ブロックを外す（ファイルはどのブロックにも使われなくなったときだけごみ箱へ）・ごみ箱から戻す:
+    // Plus の Bearer で POST .../sharing/attachments/{id}/release と POST /storage/restore。あとの試験が参照する添付には触れない
     const attach = async name => ok('addAttachment', { id: randomUUID(), pageId: id, name, mediaType: 'text/plain', bytes: Buffer.from(name).toString('base64') });
     const trashMe = await attach('消す.txt');
     const trashed = await call('deleteAttachment', { id: trashMe.id, pageId: id });
-    const deleteSent = sent('attachment.delete').at(-1);
-    t.ok('添付を消すと、Plus の DELETE .../pages/{pageId}/sharing/attachments/{id}（個人の範囲）へ Bearer で届く。204 なので答えは {}',
-      trashed.status === 200 && JSON.stringify(trashed.body) === '{}' && deleteSent.id === trashMe.id && deleteSent.pageId === id
-      && deleteSent.tenant === fake.state.tenantId && deleteSent.workspace === fake.state.workspaceId && /^Bearer /.test(deleteSent.authorization)
+    const releaseSent = sent('attachment.release').at(-1);
+    t.ok('ブロックを外すと、Plus の POST .../pages/{pageId}/sharing/attachments/{id}/release（個人の範囲）へ Bearer で届く。使うブロックが無ければ { trashed: true }',
+      trashed.status === 200 && JSON.stringify(trashed.body) === '{"trashed":true}' && releaseSent.id === trashMe.id && releaseSent.pageId === id
+      && releaseSent.tenant === fake.state.tenantId && releaseSent.workspace === fake.state.workspaceId && /^Bearer /.test(releaseSent.authorization)
       && fake.state.storage.trashed.has(trashMe.id));
+    const shared = await attach('二つで使う.txt');
+    const sharedBlock = () => ({ type: 'file', attrs: { blockId: randomUUID(), attachmentId: shared.id, name: '二つで使う.txt' }, content: [] });
+    const putBlock = async block => call('editBlocks', { id, ifRevision: (await ok('getPage', { id })).revision, edits: [{ type: 'insert', at: 0, block }] });
+    const [copyA, copyB] = [sharedBlock(), sharedBlock()];
+    assert.equal((await putBlock(copyA)).status, 200);
+    assert.equal((await putBlock(copyB)).status, 200);
+    const dropBlock = async block => call('editBlocks', { id, ifRevision: (await ok('getPage', { id })).revision, edits: [{ type: 'delete', blockId: block.attrs.blockId }] });
+    assert.equal((await dropBlock(copyA)).status, 200);
+    const stays = await call('deleteAttachment', { id: shared.id, pageId: id });
+    t.ok('同じ添付を指すブロックがほかに残っていれば、ファイルはごみ箱へ移さない（{ trashed: false }）',
+      stays.status === 200 && JSON.stringify(stays.body) === '{"trashed":false}' && !fake.state.storage.trashed.has(shared.id));
+    assert.equal((await dropBlock(copyB)).status, 200);
+    const last = await call('deleteAttachment', { id: shared.id, pageId: id });
+    t.ok('最後のブロックを外したときに初めてごみ箱へ移す（{ trashed: true }）', last.status === 200 && last.body.trashed === true && fake.state.storage.trashed.has(shared.id));
+    const goneAlready = await call('deleteAttachment', { id: shared.id, pageId: id });
+    t.ok('もうごみ箱にあるファイルは Plus が知らない（404 NOT_FOUND）。誤りの code をそのまま画面へ返す', goneAlready.status === 404 && goneAlready.body.code === 'NOT_FOUND');
     fake.state.storage.trashPurged = { files: 2, bytes: 8192 };
     const purgeMe = await attach('古いごみ箱.txt');
     const purged = await call('deleteAttachment', { id: purgeMe.id, pageId: id });
-    t.ok('ごみ箱が容量を超えて古いファイルが消えたとき（Plus は 200 + { trashPurged }）は、その本文を読んで { trashPurged: { files, bytes } } を返す',
-      purged.status === 200 && purged.body.trashPurged?.files === 2 && purged.body.trashPurged.bytes === 8192 && fake.state.storage.trashPurged === null);
+    t.ok('ごみ箱が容量を超えて古いファイルが消えたとき（Plus は { trashed: true, trashPurged }）は、その本文を読んで { trashed, trashPurged: { files, bytes } } を返す',
+      purged.status === 200 && purged.body.trashed === true && purged.body.trashPurged?.files === 2 && purged.body.trashPurged.bytes === 8192
+      && fake.state.storage.trashPurged === null);
     fake.state.storage.trashPurged = { files: 'many', bytes: -1 };
     const odd = await call('deleteAttachment', { id: (await attach('形が違う.txt')).id, pageId: id });
     fake.state.storage.trashPurged = null;
-    t.ok('trashPurged の形が合わない 200 は読み捨てて {} にする（件数が数でなければ知らせに足さない）', odd.status === 200 && JSON.stringify(odd.body) === '{}');
+    t.ok('trashPurged の形が合わない 200 は読み捨てて { trashed } だけにする（件数が数でなければ知らせに足さない）',
+      odd.status === 200 && JSON.stringify(odd.body) === '{"trashed":true}');
     const noDeletePage = await call('deleteAttachment', { id: trashMe.id });
     const noDeleteId = await call('deleteAttachment', { pageId: id });
     t.ok('pageId・id の無い削除は Plus へ送らず 400 INVALID', noDeletePage.body.code === 'INVALID' && noDeleteId.body.code === 'INVALID'
-      && sent('attachment.delete').length === 3);
+      && sent('attachment.release').length === 6);
     const fileRestored = await call('restoreAttachment', { ids: [trashMe.id] });
     const restoreSent = sent('storage.restore').at(-1);
     t.ok('ごみ箱から戻すと、POST /storage/restore { ids } へ Bearer で届き、{ restored, restoredBytes, usage } を返す',

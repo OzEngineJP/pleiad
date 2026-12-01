@@ -575,6 +575,13 @@ export function createPagesStore(client: WorkspaceClient) {
   const viewClient: WorkspaceClient = Object.assign(Object.create(client) as WorkspaceClient, {
     async request<T>(operation: string, input?: Record<string, unknown>, options?: { signal?: AbortSignal }) {
       if (operation === 'resolveView' && typeof input?.pageId === 'string') await liveOf(input.pageId)?.flush().catch(() => {});
+      if (operation === 'deleteAttachment') {
+        // Plus counts the blocks that still use the file from the saved bodies, so every copy that is open here goes first: this page's
+        // (a failure stops the release: the block is put back) and the others' (they may hold a block that was just added with the same file)
+        const own = typeof input?.pageId === 'string' ? liveOf(input.pageId) : undefined;
+        await Promise.all([own?.flush(), ...[...lives.entries()].filter(([id]) => id !== input?.pageId)
+          .map(([id]) => liveOf(id)?.flush().catch(() => {}))]);
+      }
       return client.request<T>(operation, input, options);
     },
   });

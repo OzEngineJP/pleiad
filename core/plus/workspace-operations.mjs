@@ -428,18 +428,20 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     return { id: attachmentId, pageId, name: created.name ?? name, mediaType: mediaType ?? null };
   }
 
-  // 添付の削除。ファイルは 7 日の間ごみ箱に残る（その間は使用量に数えない）。本文の中のブロックは画面が先に消す。
-  // Plus は 204（本文なし）で答える。ごみ箱が持ち主の容量を超えて古いファイルが完全に消えたときだけ 200 と
-  // { trashPurged: { files, bytes } } を返すので、その本文を読めるようにして、形が合うときだけ { trashPurged } で返す（204 なら {}）
+  // ブロックを外したことを Plus に伝える（POST …/pages/{pageId}/sharing/attachments/{id}/release）。本文の中のブロックは画面が先に消す。
+  // Plus は、そのファイルをまだ使うブロック（同じページの複製・別のページの参照・データベースのファイルの列）が残っていれば何もせず
+  // { trashed: false } を返し、どこからも使われなくなったときだけ 7 日のごみ箱に移して { trashed: true } を返す（ごみ箱の間は使用量に数えない）。
+  // ごみ箱が持ち主の容量を超えて古いファイルが完全に消えたときは { trashPurged: { files, bytes } } も付くので、形が合うときだけ { trashPurged } で返す。
   async function deleteAttachment({ id, pageId }, { options }) {
     requireValue(typeof pageId === 'string' && pageId && typeof id === 'string' && id, 'Invalid attachment');
     const { scope } = await app.loadScope();
-    const answer = await app.sharingRequest('DELETE', '/tenants/' + encodeURIComponent(scope.tenantId) + '/workspaces/' + encodeURIComponent(scope.workspaceId)
-      + '/pages/' + encodeURIComponent(pageId) + '/sharing/attachments/' + encodeURIComponent(id), undefined, options);
-    const purged = answer?.trashPurged;
+    const answer = await app.sharingRequest('POST', '/tenants/' + encodeURIComponent(scope.tenantId) + '/workspaces/' + encodeURIComponent(scope.workspaceId)
+      + '/pages/' + encodeURIComponent(pageId) + '/sharing/attachments/' + encodeURIComponent(id) + '/release', {}, options);
+    if (typeof answer?.trashed !== 'boolean') throw new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus did not say whether the file was moved to the trash');
+    const purged = answer.trashPurged;
     const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
     const files = count(purged?.files);
-    return files === undefined ? {} : { trashPurged: { files, bytes: count(purged.bytes) ?? 0 } };
+    return files === undefined ? { trashed: answer.trashed } : { trashed: answer.trashed, trashPurged: { files, bytes: count(purged.bytes) ?? 0 } };
   }
 
   // ごみ箱からの復元（Plus の設定 › ストレージの「ゴミ箱」と同じ口: POST /storage/restore）。答えは {restored, restoredBytes, usage}。

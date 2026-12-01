@@ -5,7 +5,8 @@
 //     デスクトップ版: Plus のログイン（Bearer）で /v1/tenants/{tenantId}/storage/usage
 //     ブラウザー版: 同じオリジンの /session/tenants/{tenantId}/storage/usage（セッション + CSRF）
 // ここで使う口は使用量（GET usage）だけ。添付の一覧は Pleiad から呼ばない（Plus の設定 › ストレージの画面でする）。
-// ページの添付を消す・ごみ箱から戻す（DELETE …/pages/{pageId}/sharing/attachments/{id}・POST /storage/restore）は、書く操作として
+// ブロックを外す（ファイルはどのブロックにも使われなくなったときだけごみ箱へ: POST …/pages/{pageId}/sharing/attachments/{id}/release）・
+// ごみ箱から戻す（POST /storage/restore）は、書く操作として
 // core/plus/workspace-operations.mjs（deleteAttachment・restoreAttachment）にある。
 import { STORAGE_LIMIT, WorkspaceRelayError } from './workspace-operations.mjs';
 import { isObject } from '../workspace-data/validation.mjs';

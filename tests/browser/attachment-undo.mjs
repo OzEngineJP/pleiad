@@ -1,10 +1,12 @@
 // ページの画像・ファイルのブロックの「ファイルを削除」と、そのあとの「元に戻す」を、実ホスト＋ビルドした画面＋偽の Plus で確かめる。
-// ブロックの操作（つまみ）に「ファイルを削除」が出る（画像・ファイルだけ）。押すと確認なしでブロックが本文から消え、Plus の DELETE .../pages/{pageId}/sharing/attachments/{id} で
-// 添付がごみ箱へ移り（Plus は 204。ごみ箱が容量を超えて古いファイルが消えたときだけ 200 + trashPurged で、その件数を知らせに足す）、
-// 下に 6 秒の知らせ「ファイルをゴミ箱に移しました」＋「元に戻す」が出る。「元に戻す」は POST .../storage/restore で添付を戻してから、
+// ブロックの操作（つまみ）に「ファイルを削除」が出る（画像・ファイルだけ）。押すと確認なしで、押したブロックだけが本文から消え、Plus の
+// POST .../pages/{pageId}/sharing/attachments/{id}/release で「このブロックを外した」と伝える。Plus は参照を数え（同じページの複製・別のページのブロック・
+// データベースのファイルの列）、どれも使っていなければ添付を 7 日のごみ箱へ移す（{ trashed: true }。ごみ箱が容量を超えて古いファイルが消えたときだけ trashPurged も付き、
+// その件数を知らせに足す）。まだ使っていれば何もしない（{ trashed: false }。知らせは「ブロックを外しました。…ファイルは残しています」で、「元に戻す」はブロックを戻すだけ）。
+// ごみ箱へ移ったときは、下に 6 秒の知らせ「ファイルをゴミ箱に移しました」＋「元に戻す」が出る。「元に戻す」は POST .../storage/restore で添付を戻してから、
 // ブロックを元の位置（同じ blockId）へ戻す。容量が足りない（413 workspace_storage_limit）ときは、Plus の文をそのまま知らせに出し、ブロックは戻さない
-// （ファイルはごみ箱に残る）。ごみ箱へ移せなかった（Plus が断った）ときは、ブロックを元に戻して知らせる。通常の「削除」は添付に触れない。
-// どの操作のあとも使用量（帯）を読み直す。
+// （ファイルはごみ箱に残る）。Plus が断った（403 など）ときは、ブロックを元に戻して知らせる。通常の「削除」は添付に触れない。
+// ごみ箱へ移す・戻すのあとは使用量（帯）を読み直す。
 // 前提: ビルド済みの web/generated（vite build）。実行: node tests/browser/attachment-undo.mjs
 // PLY_ATTACH_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像（知らせが出ている所）を書き出す。
 import assert from 'node:assert/strict';
@@ -182,10 +184,10 @@ try {
       assert.equal(await undo.textContent(), '元に戻す');
       assert.deepEqual(dialogs, [], '確認が出ている');
       assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.image));
-      await until(() => sent('attachment.delete').length === 1);
-      assert.equal(sent('attachment.delete')[0].id, fixture.imageAttachment);
-      assert.equal(sent('attachment.delete')[0].pageId, fixture.memo);
-      assert.ok(sent('attachment.delete')[0].authorization, 'デスクトップ版は Plus の Bearer で呼ぶ');
+      await until(() => sent('attachment.release').length === 1);
+      assert.equal(sent('attachment.release')[0].id, fixture.imageAttachment);
+      assert.equal(sent('attachment.release')[0].pageId, fixture.memo);
+      assert.ok(sent('attachment.release')[0].authorization, 'デスクトップ版は Plus の Bearer で呼ぶ');
       assert.ok(plus.state.storage.trashed.has(fixture.imageAttachment));
       await until(() => !plusOrder().includes(blockId.image));
       await waitUsageRead(reads);
@@ -214,7 +216,7 @@ try {
       await toast.waitFor({ state: 'hidden' });
 
       // 3. Plus が断った（ごみ箱へ移せない）: ブロックは元に戻り、そう知らせる（元に戻すは出さない）
-      plus.state.failOn = { operation: 'attachment.delete', status: 403, body: { error: { code: 'forbidden', message: 'not allowed' } } };
+      plus.state.failOn = { operation: 'attachment.release', status: 403, body: { error: { code: 'forbidden', message: 'not allowed' } } };
       await deleteFile('image');
       await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルをゴミ箱に移せませんでした');
       assert.equal(await undo.count(), 0);
@@ -231,8 +233,8 @@ try {
       await deleteFile('file');
       await block('file').waitFor({ state: 'detached' });
       await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルをゴミ箱に移しました');
-      await until(() => sent('attachment.delete').length === 2);
-      assert.equal(sent('attachment.delete')[1].id, fixture.fileAttachment);
+      await until(() => sent('attachment.release').length === 2);
+      assert.equal(sent('attachment.release')[1].id, fixture.fileAttachment);
       assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.file));
       plus.state.storage.usage.usedBytes = LIMIT;
       reads = usageReads();
@@ -287,8 +289,8 @@ try {
       await page.locator('.file-toast-close').click();
       await toast.waitFor({ state: 'hidden' });
 
-      // 4c. 複製したブロックは同じ添付を指す。「ファイルを削除」は、同じページで同じ添付を指すブロックも外す（残すと、添付がごみ箱へ移って
-      // 「表示できないファイル」の行になる）。知らせに外した数を添え、「元に戻す」で全部が元の位置へ戻る
+      // 4c. 複製したブロックは同じ添付を指す。「ファイルを削除」は押したブロックだけを外し、ファイルは、どれかのブロックが使っている間はそのまま残す。
+      // 最後の 1 つを外したときに初めて、ごみ箱へ移す（参照を数えるのは Plus）。ファイルが残るときの「元に戻す」はブロックを戻すだけ
       await openActions('image');
       await actions().getByRole('button', { name: '複製', exact: true }).click();
       await actions().waitFor({ state: 'hidden' });
@@ -300,51 +302,113 @@ try {
       assert.equal(withCopy.indexOf(copy), withCopy.indexOf(blockId.image) + 1, '複製は元の直後に入る');
       assert.equal(await page.locator('img.wp-image').count(), 2, '複製の画像が出ていない');
       await until(() => plusOrder().includes(copy));
-      const trashedBefore = sent('attachment.delete').length;
-      reads = usageReads();
+      blockId.copy = copy;
+      const releasesBefore = sent('attachment.release').length;
+      const restoresBefore = sent('storage.restore').length;
       await deleteFile('image');
       await toast.waitFor();
-      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent?.includes('ほかの 1 件'));
-      assert.equal((await toastText.textContent()).replace(/\s+/g, ' ').trim(), 'ファイルをゴミ箱に移しました 同じファイルを使うほかの 1 件のブロックも外しました');
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent?.startsWith('ブロックを外しました'));
+      assert.equal((await toastText.textContent()).replace(/\s+/g, ' ').trim(), 'ブロックを外しました。ほかのブロックが同じファイルを使っているので、ファイルは残しています');
       assert.equal(await undo.textContent(), '元に戻す');
-      assert.deepEqual(await shownOrder(), withCopy.filter(item => item !== blockId.image && item !== copy), '同じ添付を指すブロックが残っている');
+      // 押したブロックだけが外れ、複製は残る（「表示できないファイル」の行にならない）
+      assert.deepEqual(await shownOrder(), withCopy.filter(item => item !== blockId.image), '押していないブロックまで外れている');
+      assert.equal(await page.locator('img.wp-image').count(), 1, '複製の画像が消えている');
       assert.equal(await page.locator('.wp-hidden').count(), 0, '「表示できないファイル」の行が出ている');
-      await until(() => sent('attachment.delete').length === trashedBefore + 1);
-      assert.equal(sent('attachment.delete')[trashedBefore].id, fixture.imageAttachment);
-      assert.ok(plus.state.storage.trashed.has(fixture.imageAttachment));
-      await until(() => !plusOrder().includes(blockId.image) && !plusOrder().includes(copy));
-      // ごみ箱の添付を指すブロックが Plus の本文に残らない（残ると、再読み込みや別の端末で「表示できないファイル」の行になる）
-      assert.equal(plus.withStore(store => store.getPage({ id: fixture.memo }).blocks.filter(item => item.attrs?.attachmentId === fixture.imageAttachment).length), 0);
-      await waitUsageRead(reads);
-      await noOverflow('複製ごとファイルを削除した');
-      await toastInside('複製ごとファイルを削除した');
-      await shot('attachment-trashed-copy');
+      await until(() => sent('attachment.release').length === releasesBefore + 1);
+      assert.equal(sent('attachment.release')[releasesBefore].id, fixture.imageAttachment);
+      assert.ok(!plus.state.storage.trashed.has(fixture.imageAttachment), 'まだ使われているファイルがごみ箱に入っている');
+      await until(() => !plusOrder().includes(blockId.image) && plusOrder().includes(copy));
+      await noOverflow('複製の片方を外した');
+      await toastInside('複製の片方を外した');
+      await shot('attachment-kept');
+      // 「元に戻す」はブロックだけを元の位置へ戻す（ファイルは動いていないので、ごみ箱から戻す口は呼ばない）
       await undo.click();
-      await page.waitForFunction(() => document.querySelectorAll('img.wp-image').length === 2);
-      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルを元に戻しました');
-      assert.deepEqual(await shownOrder(), withCopy, '複製も含めて元の位置に戻っていない');
-      assert.equal(await page.locator('.wp-hidden').count(), 0);
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ブロックを元に戻しました');
+      assert.deepEqual(await shownOrder(), withCopy, '外したブロックが元の位置に戻っていない');
       await until(() => plusOrder().join() === withCopy.join());
+      assert.equal(sent('storage.restore').length, restoresBefore, 'ファイルを動かしていないのに戻す口を呼んでいる');
+      await page.locator('.file-toast-close').click();
+      await toast.waitFor({ state: 'hidden' });
+      // 複製の側を外しても、元のブロックが使っているのでファイルは残る。最後の 1 つ（元のブロック）を外したときに初めて、ごみ箱へ移る
+      await deleteFile('copy');
+      await block('copy').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent?.startsWith('ブロックを外しました'));
+      await until(() => sent('attachment.release').length === releasesBefore + 2);
+      assert.ok(!plus.state.storage.trashed.has(fixture.imageAttachment), '元のブロックが残っているのにごみ箱へ入っている');
+      await page.locator('.file-toast-close').click();
+      await toast.waitFor({ state: 'hidden' });
+      reads = usageReads();
+      await deleteFile('image');
+      await block('image').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルをゴミ箱に移しました');
+      assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.file && item !== blockId.image));
+      await until(() => sent('attachment.release').length === releasesBefore + 3);
+      assert.ok(plus.state.storage.trashed.has(fixture.imageAttachment), '最後の 1 つを外したのにごみ箱へ入っていない');
+      // ごみ箱の添付を指すブロックが Plus の本文に残らない（残ると、再読み込みや別の端末で「表示できないファイル」の行になる）
+      await until(() => plus.withStore(store => store.getPage({ id: fixture.memo }).blocks.filter(item => item.attrs?.attachmentId === fixture.imageAttachment).length) === 0);
+      await waitUsageRead(reads);
+      await noOverflow('最後の 1 つを外した');
+      await toastInside('最後の 1 つを外した');
+      await shot('attachment-trashed-last');
+      // 元に戻す: ごみ箱から戻し、ブロックを元の位置へ戻す
+      await undo.click();
+      await block('image').locator('img.wp-image').waitFor();
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルを元に戻しました');
+      assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.file), '最後のブロックが元の位置に戻っていない');
+      assert.ok(!plus.state.storage.trashed.has(fixture.imageAttachment));
+      assert.equal(sent('storage.restore').length, restoresBefore + 1);
+      assert.deepEqual(sent('storage.restore')[restoresBefore].body, { ids: [fixture.imageAttachment] });
+      await until(() => plusOrder().join() === fixture.order.filter(item => item !== blockId.file).join());
+      await page.locator('.file-toast-close').click();
+      await toast.waitFor({ state: 'hidden' });
+
+      // 4d. 別のページのブロックが同じ添付を使っているときも同じ。このページのブロックを外しても、別のページが使っている間はファイルを残し、
+      // 別のページの側も外れて最後の 1 つになったときに初めて、ごみ箱へ移る
+      const otherBlock = id();
+      const other = plus.withStore(store => {
+        const created = store.createPage({ title: '別のページ' });
+        store.editBlocks({ id: created.id, ifRevision: created.revision, edits: [{ type: 'insert',
+          block: { type: 'image', attrs: { blockId: otherBlock, attachmentId: fixture.imageAttachment, name: '図.png', alt: '図.png' } } }] });
+        return created.id;
+      });
+      const releasesNow = sent('attachment.release').length;
+      await deleteFile('image');
+      await block('image').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent?.startsWith('ブロックを外しました'));
+      await until(() => sent('attachment.release').length === releasesNow + 1);
+      assert.ok(!plus.state.storage.trashed.has(fixture.imageAttachment), '別のページが使っているファイルがごみ箱に入っている');
+      await undo.click();
+      await block('image').locator('img.wp-image').waitFor();
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ブロックを元に戻しました');
+      assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.file), '外したブロックが元の位置に戻っていない');
+      assert.equal(sent('storage.restore').length, restoresBefore + 1, 'ファイルを動かしていないのに戻す口を呼んでいる');
+      await page.locator('.file-toast-close').click();
+      await toast.waitFor({ state: 'hidden' });
+      // 別のページのブロックを外す（Plus の本文から直接）。これでこのページのブロックが最後の 1 つになる
+      plus.withStore(store => {
+        store.editBlocks({ id: other, ifRevision: store.getPage({ id: other }).revision, edits: [{ type: 'delete', blockId: otherBlock }] });
+      });
+      await deleteFile('image');
+      await block('image').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルをゴミ箱に移しました');
+      await until(() => sent('attachment.release').length === releasesNow + 2);
+      assert.ok(plus.state.storage.trashed.has(fixture.imageAttachment), '最後の 1 つを外したのにごみ箱へ入っていない');
+      await undo.click();
+      await block('image').locator('img.wp-image').waitFor();
+      await page.waitForFunction(() => document.querySelector('.file-toast-text')?.textContent === 'ファイルを元に戻しました');
+      assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.file));
       assert.ok(!plus.state.storage.trashed.has(fixture.imageAttachment));
       await page.locator('.file-toast-close').click();
       await toast.waitFor({ state: 'hidden' });
-      // 複製は、ここでは用が済んだので、通常の「削除」で外す（添付はごみ箱へ移さない）
-      await page.evaluate(next => { document.querySelector(`[data-wp-block="${next}"]`)?.scrollIntoView(); }, copy);
-      if (width === 1280) await page.locator(`[data-wp-block="${copy}"]`).hover();
-      await page.locator(`[data-wp-block="${copy}"] .wp-block-handle`).click({ position: { x: 18, y: 12 } });
-      await actions().getByRole('button', { name: '削除', exact: true }).click();
-      await page.locator(`[data-wp-block="${copy}"]`).waitFor({ state: 'detached' });
-      await until(() => !plusOrder().includes(copy));
-      assert.deepEqual(await shownOrder(), fixture.order.filter(item => item !== blockId.file));
 
       // 5. 通常の「削除」は、ブロックだけを消す（添付はごみ箱へ移さない・知らせも出さない）
-      const deletes = sent('attachment.delete').length;
+      const deletes = sent('attachment.release').length;
       await openActions('image');
       await actions().getByRole('button', { name: '削除', exact: true }).click();
       await block('image').waitFor({ state: 'detached' });
       await until(() => !plusOrder().includes(blockId.image));
       await page.waitForTimeout(400);
-      assert.equal(sent('attachment.delete').length, deletes, '通常の削除が添付をごみ箱へ移している');
+      assert.equal(sent('attachment.release').length, deletes, '通常の削除が添付をごみ箱へ移している');
       assert.ok(!plus.state.storage.trashed.has(fixture.imageAttachment));
       assert.ok(!(await toast.isVisible()), '通常の削除で知らせが出ている');
       assert.deepEqual(errors, []);
