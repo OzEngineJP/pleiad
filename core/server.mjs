@@ -36,6 +36,7 @@ import { createUsageMonitor, createUsageWarm } from './delegation-usage.mjs';
 import { canDelegate, resolveDelegatedMode, modePosition, scopeRank, autonomyRank, SCOPES, AUTONOMIES } from './modes.mjs';
 import { createGitActivity } from './git-activity.mjs';
 import * as gitInfo from './git-info.mjs';
+import { createRepoRootMemo } from './repo-root-memo.mjs';
 import * as gitHistory from './git-history.mjs';
 import { worktreeList } from './git-worktree.mjs';
 import { createWorktreeHost, writesScope } from './worktree-host.mjs';
@@ -796,10 +797,12 @@ const secretValueStore = createSecretStore({ file: path.join(store.dataDir, 'sec
 secretValueStore.migrate().catch(() => {});
 // secretsGen は秘密情報・変数・API キーの使い道が変わるたびに増える世代（readSecretsEnvIfChanged）
 let secretsRefresh = Promise.resolve(), secretsTurnsReady = false, secretsGen = 0;
+// 渡す場所の判定（envFor）はターン・シェルのコマンドのたびに走る。cwd のリポジトリは短い間だけ覚え、そのたびに git を起こさない（core/repo-root-memo.mjs）
+const repoRootMemo = createRepoRootMemo({ lookup: cwd => gitInfo.repoInfo(cwd) });
 const secrets = createSecrets({
   dataDir: store.dataDir, values: secretValueStore, apiKeys: () => apiKeys,
   // worktree（<リポジトリ>.pleiad/… など）の会話も、元のリポジトリのフォルダーの使い道を引く
-  repoRoot: async cwd => { const info = await gitInfo.repoInfo(cwd); return info ? (info.commonDir.endsWith('/.git') ? info.commonDir.slice(0, -5) : info.root) : null; },
+  repoRoot: cwd => repoRootMemo.root(cwd),
   log: (line, fields) => console.log(`  ${line}${fields ? ` ${JSON.stringify(fields)}` : ''}`),
   onChange: change => secretsChanged(change),
 });
