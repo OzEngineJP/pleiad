@@ -16,13 +16,15 @@
 //     起動専用プロセスが遅い起動の途中でも、spawnChild・runSync（主スレッドの起動）は待たされない
 //   - 起こしている途中の子を、worktree を消す前の killUnder が待つ
 //   - 待っている間はプロセスを終わらせず、待つものが無ければ起動専用プロセスが終了を止めない。ホストが居なくなれば起動専用プロセスと子も終わる
+//   - 既定で起動専用プロセスを使うのは Windows だけ（Linux・macOS は 0）。この試験は、どの OS でも起動専用プロセスを確かめるため、最初に
+//     AGENT_HOST_SPAWN_WORKERS=1 を明示する（終わりに戻す）。Linux では、終わった子がゾンビ（親が回収するまで signal 0 が成功する）でも「居ない」とみなす
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { run, runBackground, runSync, detach, spawnChild } from '../../core/process.mjs';
-import { spawnOffloaded, spawnPoolStats, maxSpawnWorkers, warmSpawnPool } from '../../core/spawn-pool.mjs';
+import { run, runBackground, runSync, detach, spawnChild, pidIsGone, procStatIsDead } from '../../core/process.mjs';
+import { spawnOffloaded, spawnPoolStats, maxSpawnWorkers, defaultSpawnWorkers, warmSpawnPool } from '../../core/spawn-pool.mjs';
 import { killUnder, trackedChildren } from '../../core/proc-track.mjs';
 
 export const name = 'process-offload';
@@ -75,10 +77,10 @@ async function withLoopLag(fn) {
 /** 結果から時間を除く（比べるための形） */
 const shape = (result) => { const { durationMs, ...rest } = result; return rest; };
 
-/** 同じ呼び出しを、メインスレッドの起動（AGENT_HOST_SPAWN_WORKERS=0）と起動専用プロセスの起動（既定）で走らせる */
+/** 同じ呼び出しを、メインスレッドの起動（AGENT_HOST_SPAWN_WORKERS=0）と起動専用プロセスの起動（AGENT_HOST_SPAWN_WORKERS=1。どの OS でも明示する）で走らせる */
 async function both(fn) {
   const inline = await withEnv({ AGENT_HOST_SPAWN_WORKERS: 0 }, fn);
-  const offloaded = await withEnv({ AGENT_HOST_SPAWN_WORKERS: null }, fn);
+  const offloaded = await withEnv({ AGENT_HOST_SPAWN_WORKERS: 1 }, fn);
   return { inline, offloaded };
 }
 
@@ -113,11 +115,21 @@ export default async function (t) {
   const stray = [];
   const marker = (label) => path.join(dir, `${label}.marker`);
   const writer = (file, afterMs = 0) => ['-e', `setTimeout(() => require('node:fs').writeFileSync(${JSON.stringify(file)}, 'x'), ${afterMs})`];
+  // 既定の本数は OS で違う（Windows だけ 1）。この試験は、どの OS でも起動専用プロセスを確かめるので、数を明示する。
+  // 子の node（別のスクリプト）は process.env を継ぐので、そちらも同じ。終わりに戻す
+  const restoreWorkers = setEnv({ AGENT_HOST_SPAWN_WORKERS: 1 });
   try {
-    t.ok('既定の起動専用プロセスは 1 つ・0 は使わない・4 を超えない', await withEnv({ AGENT_HOST_SPAWN_WORKERS: null }, () => maxSpawnWorkers() === 1)
+    t.ok('既定の起動専用プロセスは、Windows だけ 1 つ・Linux と macOS は 0（主スレッドで起こす）', defaultSpawnWorkers('win32') === 1 && defaultSpawnWorkers('linux') === 0 && defaultSpawnWorkers('darwin') === 0
+      && defaultSpawnWorkers() === (process.platform === 'win32' ? 1 : 0));
+    t.ok('AGENT_HOST_SPAWN_WORKERS: 無い・空・読めない値は既定、明示すれば OS によらずその数（0 は使わない・4 を超えない）',
+      await withEnv({ AGENT_HOST_SPAWN_WORKERS: null }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: '' }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 'x' }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: -1 }, () => maxSpawnWorkers() === defaultSpawnWorkers())
+      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 1.5 }, () => maxSpawnWorkers() === defaultSpawnWorkers())
       && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 0 }, () => maxSpawnWorkers() === 0)
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 99 }, () => maxSpawnWorkers() === 4)
-      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 'x' }, () => maxSpawnWorkers() === 1));
+      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 1 }, () => maxSpawnWorkers() === 1)
+      && await withEnv({ AGENT_HOST_SPAWN_WORKERS: 99 }, () => maxSpawnWorkers() === 4));
 
     // ---- 起動専用プロセスは、ホストとは別のプロセスで、起きたら準備ができる
     {
@@ -580,6 +592,39 @@ export default async function (t) {
       t.ok('固まりが解けたら、空いた方が畳まれて既定の 1 つに戻る', recovered && settled && spawnPoolStats().wedged === 0, JSON.stringify(spawnPoolStats()));
     }
 
+    // ---- pidIsGone: Linux の終わった子は、親が回収するまでゾンビで残り、signal 0 が成功し続ける。状態が Z・X なら「居ない」とみなす
+    {
+      const stat = (state, comm = 'node') => `1234 (${comm}) ${state} 1 1234 1234 0 -1 4194560 1000 0 0 0 1 0 0 0 20 0 1 0 100 1000000 500 18446744073709551615 0 0`;
+      t.ok('/proc/<pid>/stat の状態: Z・X は終わっている、R・S・D・T・I は生きている（comm に空白・括弧があっても読める。壊れた入力は false）',
+        procStatIsDead(stat('Z')) && procStatIsDead(stat('X'))
+        && ['R', 'S', 'D', 'T', 't', 'I'].every(state => !procStatIsDead(stat(state)))
+        && procStatIsDead(stat('Z', 'a b) Z (c')) && !procStatIsDead(stat('S', 'a) Z (c'))
+        && !procStatIsDead('') && !procStatIsDead('no parens') && !procStatIsDead(null) && !procStatIsDead(undefined));
+      t.ok('生きている自分の pid と、pid が分からないものは「居ない」にならない', pidIsGone(process.pid) === false && pidIsGone(0) === false && pidIsGone(-1) === false && pidIsGone(NaN) === false && pidIsGone(undefined) === false);
+      // 本物のゾンビは Linux にだけある（Windows に無い。macOS にもあるが、/proc が無く見分けない = 起動専用プロセスを既定で使わない理由）
+      if (process.platform === 'linux') {
+        const zombieFile = marker('zombie-pid');
+        // 親は子を起こして印を書き、そのまま止まる（Atomics.wait。イベントループが回らないので、終わった子は回収されない）
+        const parent = spawn(NODE, ['-e', [
+          `const child = require('node:child_process').spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' });`,
+          `require('node:fs').writeFileSync(${JSON.stringify(zombieFile)}, String(child.pid));`,
+          `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);`,
+        ].join('\n')], { stdio: 'ignore' });
+        stray.push(parent.pid);
+        const zombiePid = () => { try { return Number(fs.readFileSync(zombieFile, 'utf8')) || 0; } catch { return 0; } };
+        const written = await until(() => zombiePid() > 0, 20_000);
+        const pid = zombiePid();
+        if (pid) stray.push(pid);
+        const gone = await until(() => pidIsGone(pid), 20_000);
+        // 前提: 回収されていない（signal 0 は成功する。今までの判定なら「居る」）
+        const stillSignalable = alive(pid);
+        parent.kill('SIGKILL');
+        // 親が居なくなれば、init が回収して pid が消える（回収しない環境でもゾンビのまま）。どちらでも「居ない」
+        const afterParent = await until(() => pidIsGone(pid), 20_000);
+        t.ok('Linux: 親が回収しない終わった子（ゾンビ）は、signal 0 が成功していても pidIsGone が true（親が居なくなった後も true）', written && pid > 0 && gone && stillSignalable && afterParent, JSON.stringify({ written, pid, gone, stillSignalable, afterParent }));
+      }
+    }
+
     // ---- 終わった短い子は、別の子の遅い起動で時間切れ扱いにならない
     {
       await warmSpawnPool();
@@ -863,6 +908,7 @@ export default async function (t) {
       t.ok('起動専用プロセスは、IPC が切れると自分も終わり、起こした子も残さない', ready && spawned && childAlive && info !== null && await until(() => !alive(childPid), 10_000), JSON.stringify({ ready, spawned, childPid, childAlive, info }));
     }
   } finally {
+    restoreWorkers();
     for (const pid of stray) { if (Number.isInteger(pid) && pid > 0) { try { process.kill(pid, 'SIGKILL'); } catch { /* 既に終わっている */ } } }
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 後で消える */ }
   }

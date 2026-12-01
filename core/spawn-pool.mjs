@@ -16,7 +16,9 @@
 //   - kill はホストの process.kill(pid)（同期の process.on('exit') の中でも使える）。pid が分かる前の kill は、起きた時に実行する。
 //     まだ待ち行列にある起動は、起こさずに取り消す（cancelQueued）
 //
-// 数: 起動専用プロセスは既定で 1 つ（AGENT_HOST_SPAWN_WORKERS。最大 4。0 で使わない = 今までどおり主スレッドで起こす）。1 つのプロセスが同時に待つ起動は
+// 数: 起動専用プロセスは、Windows だけ既定で 1 つ使う（Linux・macOS は既定 0 = 今までどおり主スレッドで起こす。この仕組みの理由は Windows の
+// CreateProcess が遅いことで、Linux・macOS では起動が主スレッドを止める問題は測られていない。効き目の無い所に、新しい仕組みの危険を持ち込まない）。
+// AGENT_HOST_SPAWN_WORKERS で明示すれば、どの OS でも使える（最大 4。0 で使わない）。1 つのプロセスが同時に待つ起動は
 // 1 つ（起動の確認が返るまで次を渡さない）。待ち行列は先着順。止めるための起動（taskkill。priority）は待ち行列に並ばず、空いたプロセスへ渡す
 // （遅い起動の後ろで待って止めるのが遅れないように。空いたものが無ければ、止めるための専用の 1 つを足しながら、この呼び出しは主スレッドで起こす）。
 // 起動専用プロセスは、最初に必要になった時に起こす（その起動が済むまでの呼び出しは主スレッドで起こす）。ホストと一緒に終わる。
@@ -29,7 +31,7 @@
 // 使えない場合は null を返し、呼び出し側が今までどおり主スレッドで起こす。理由は spawnPoolStats().inline に数え、想定外のもの（無効になった・
 // 起動専用プロセスが使えない）は 1 度だけ console.warn に出す:
 //   - 引数が素直でない（空の command・NUL を含む文字列・文字列でない引数・URL の cwd・'inherit' や fd の stdio など）: unsupported
-//   - AGENT_HOST_SPAWN_WORKERS=0: off
+//   - AGENT_HOST_SPAWN_WORKERS=0、または Windows 以外で AGENT_HOST_SPAWN_WORKERS が無い: off
 //   - 起動専用プロセスがまだ起きていない: warming ／ 止めるための起動で空きが無い: priority-busy
 //   - 起動専用プロセスを起こせない・続けて落ちた: disabled
 import { EventEmitter } from 'node:events';
@@ -39,7 +41,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Readable, Writable } from 'node:stream';
 
-const DEFAULT_MAX_HELPERS = 1;
 const HARD_MAX_HELPERS = 4;
 const EXPRESS_IDLE_MS = 120_000;
 const BOOT_FAILURE_LIMIT = 3;
@@ -60,12 +61,18 @@ const readyDeadlineMs = () => positive('AGENT_HOST_SPAWN_READY_MS', 15_000);
 /** 固まった起動専用プロセスを止めるまでの待ち（期限を過ぎてから。生きている子が残っていても止める。その子は木ごと止めて失敗にする） */
 const wedgeKillMs = () => positive('AGENT_HOST_SPAWN_WEDGE_KILL_MS', 30_000);
 
+/** 環境変数が無いときの起動専用プロセスの数: Windows は 1、それ以外は 0（主スレッドで起こす） */
+export function defaultSpawnWorkers(platform = process.platform) {
+  return platform === 'win32' ? 1 : 0;
+}
+
 /** 使う起動専用プロセスの上限。0 は使わない（主スレッドで起こす） */
 export function maxSpawnWorkers() {
+  const fallback = defaultSpawnWorkers();
   const raw = process.env.AGENT_HOST_SPAWN_WORKERS;
-  if (raw === undefined || raw === '') return DEFAULT_MAX_HELPERS;
+  if (raw === undefined || raw === '') return fallback;
   const count = Number(raw);
-  return Number.isInteger(count) && count >= 0 ? Math.min(count, HARD_MAX_HELPERS) : DEFAULT_MAX_HELPERS;
+  return Number.isInteger(count) && count >= 0 ? Math.min(count, HARD_MAX_HELPERS) : fallback;
 }
 
 const state = {

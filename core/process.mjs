@@ -12,7 +12,8 @@
 // run()・runBackground()（と、止めるための taskkill）は、子を起こす呼び出し（Windows では CreateProcess を同期に待つ。
 // ウイルス対策のスキャンで 0.3〜2 秒）をメインスレッドの外の起動専用の子プロセスで行う（core/spawn-pool.mjs・core/spawn-helper.mjs）。
 // 時間切れ・signal・出力の上限・止める操作・結果の組み立ては、今までどおりここ（メインスレッド）で行う。使えない呼び出し
-// （'inherit' の stdio など）と AGENT_HOST_SPAWN_WORKERS=0 は、今までどおりここで spawn する。
+// （'inherit' の stdio など）と AGENT_HOST_SPAWN_WORKERS=0 は、今までどおりここで spawn する。起動専用プロセスは Windows だけが既定で使う
+// （Linux・macOS は AGENT_HOST_SPAWN_WORKERS が無ければ今までどおりここで spawn する。core/spawn-pool.mjs の defaultSpawnWorkers）。
 // detach()・spawnChild()・runSync() は、今までどおりこのプロセスの主スレッドで起こす（親の pid・同期の kill・'inherit' の stdio・同期の待ちを前提にする）。
 // スレッドではなくプロセスに出すので、ここで直に起こす子（Claude Agent SDK の claude CLI・spawnChild）が、起動専用プロセスの子のパイプを
 // 受け継ぐことはない（Windows のハンドルの表はプロセスごと。同じプロセスのスレッド同士だと、CreateProcess が重なった時に受け継ぐ）。鍵も、主スレッドを止める待ちも要らない。
@@ -21,6 +22,7 @@
 // （os.tmpdir()/pleiad-holder/<データ置き場のハッシュ>）を使う。同じデータ置き場のサーバーを起こし直しても同じ保持役につながる。
 // Electron の utilityProcess もデータ置き場ごとの一時フォルダーで同じ保持役を使う。
 import { spawn, spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { bootEnv } from './boot-env.mjs';
@@ -63,10 +65,29 @@ export function holderRootFor({ dataDir, root = bootEnv('AGENT_HOST_RUNTIME_ROOT
   return defaultHolderRoot(dataDir);
 }
 
-/** pid のプロセスが本当に無くなっているか（signal 0 は何も送らない。EPERM は居る）。pid が分からなければ false */
-function pidIsGone(pid) {
+/**
+ * /proc/<pid>/stat の中身が「終わっている」状態か（Z = ゾンビ・X = 死んだ）。形は `pid (comm) S ...` で、comm は空白や ')' を含みうるので、最後の ')' の後ろを見る。
+ * 読めない・形が違えば false（今までの判定に戻る）
+ */
+export function procStatIsDead(stat) {
+  if (typeof stat !== 'string') return false;
+  const close = stat.lastIndexOf(')');
+  if (close < 0) return false;
+  const state = stat.slice(close + 1).trimStart()[0];
+  return state === 'Z' || state === 'X';
+}
+
+/**
+ * pid のプロセスが本当に無くなっているか（signal 0 は何も送らない。EPERM は居る）。pid が分からなければ false。
+ * Linux では、終わった子は親が回収する（wait する）までゾンビとして残り、signal 0 は成功し続ける。親が起動専用プロセスで、それが遅い起動の途中で
+ * 止まっていると、終わった子はその間ゾンビのまま。/proc/<pid>/stat の状態が Z・X なら「居ない」とみなす（読めなければ signal 0 の判定のまま。
+ * macOS にはゾンビを安く見分ける手が無いので、起動専用プロセスは Windows だけが既定で使う: core/spawn-pool.mjs の defaultSpawnWorkers）
+ */
+export function pidIsGone(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
-  try { process.kill(pid, 0); return false; } catch (error) { return error?.code === 'ESRCH'; }
+  try { process.kill(pid, 0); } catch (error) { return error?.code === 'ESRCH'; }
+  if (process.platform !== 'linux') return false;
+  try { return procStatIsDead(readFileSync(`/proc/${pid}/stat`, 'latin1')); } catch { return false; }
 }
 
 /**
