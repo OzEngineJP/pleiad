@@ -15,6 +15,8 @@ export const title = '夜の整理: ほかのターンで止まらない・走�
 
 const MIN = 60_000;
 const DAY = 86_400_000;
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）。学ぶ発言は、この bot の会話のもの
+const botsOf = { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) };
 
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-schedule-'));
@@ -32,8 +34,9 @@ export default async function (t) {
       emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
     const chat = async (text) => {
       const id = `fake-${crypto.randomUUID()}`;
+      await runFake(id, 'echo:bot の会話の初期指示');   // bot の会話の最初の発言は指示なので学ばない
       await runFake(id, text);
-      side.set(id, { backend: 'fake', lastModified: at });
+      side.set(id, { backend: 'fake', lastModified: at, bot: { botId: OWL, kind: 'dm' } });
       return id;
     };
     const busy = new Set();
@@ -58,10 +61,10 @@ export default async function (t) {
       asked.push(statements.map((item) => item.text));
       return JSON.stringify({ memories: statements.flatMap((item) => {
         const m = /^覚えて[:：]\s*(.{8,300})/u.exec(item.text.trim());
-        return m ? [{ action: 'add', layer: 'user', text: m[1], kind: /やめて/.test(m[1]) ? 'stop' : 'pref', weight: 3, sourceIndexes: [item.index] }] : [];
+        return m ? [{ action: 'add', layer: OWL, text: m[1], kind: /やめて/.test(m[1]) ? 'stop' : 'pref', weight: 3, sourceIndexes: [item.index] }] : [];
       }) });
     };
-    const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock, now: () => at,
+    const learner = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, now: () => at,
       readPrefs: async () => prefs, readMessages: async (id) => fake.getMessages(id), ask,
       // fake の一覧はこのプロセスのほかのテストの会話も返すので、この試しの会話だけにする
       listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
@@ -72,8 +75,8 @@ export default async function (t) {
     busy.add(running);
     const first = await learner.runIfDue();
     t.ok('ほかの会話のターンが走っていても走る', first.read === 1 && first.changed === 1, JSON.stringify(first));
-    t.ok('走っているターンの会話は読まずに次の回へ回す', first.deferred === 1 && !(await memory.list({ layer: 'user' })).some((e) => e.text.includes('次の回に読む')));
-    const learned = (await memory.list({ layer: 'user' })).find((e) => e.text.includes('構造的に'));
+    t.ok('走っているターンの会話は読まずに次の回へ回す', first.deferred === 1 && !(await memory.list({ layer: OWL })).some((e) => e.text.includes('次の回に読む')));
+    const learned = (await memory.list({ layer: OWL })).find((e) => e.text.includes('構造的に'));
     t.ok('学習の候補の種類・重みが記憶に入る（「覚えて」は強い合図なので重み 3 のまま）', learned.kind === 'pref' && learned.weight === 3 && learned.strength === 3);
     t.ok('同じ日にもう一度は走らない', (await learner.runIfDue()).skipped === 'notDue');
     let status = await learner.status();
@@ -112,7 +115,7 @@ export default async function (t) {
     const retried = await learner.learnNow();
     status = await learner.status();
     t.ok('明示の「もう一度」で解除して走り、成功で失敗と飛ばした印を消す', retried.changed >= 2 && status.failure === null && status.skip === null && status.halted === null, JSON.stringify(retried));
-    t.ok('前の回に回した会話の発言も読む', (await memory.list({ layer: 'user' })).some((e) => e.text.includes('次の回に読む')));
+    t.ok('前の回に回した会話の発言も読む', (await memory.list({ layer: OWL })).some((e) => e.text.includes('次の回に読む')));
 
     // ---- 許可リストの一時エラー（learner turn: limited）は間隔を空けて試し直す（毎分モデルを呼ばない）
     at += DAY;
@@ -127,7 +130,7 @@ export default async function (t) {
     at += 15 * MIN;
     await learner.runIfDue();
     status = await learner.status();
-    t.ok('間隔の後に試し直し、成功で失敗の印を消す', status.failure === null && (await memory.list({ layer: 'user' })).some((e) => e.text.includes('一時エラーの後')));
+    t.ok('間隔の後に試し直し、成功で失敗の印を消す', status.failure === null && (await memory.list({ layer: OWL })).some((e) => e.text.includes('一時エラーの後')));
 
     // ---- 対象を絞った実行（スレッドが静かになった後の整理の土台）。予定の回には数えない
     const lastRunAt = learner.state().lastRunAt;
@@ -135,12 +138,12 @@ export default async function (t) {
     const target = await chat('覚えて: 今後、絞った実行ではこの会話だけを読む');
     await chat('覚えて: 今後、絞った実行では読まれない会話の発言。金曜のデプロイはやめて');
     const scoped = await learner.runNow({ scope: { sessionIds: [target] } });
-    const texts = (await memory.list({ layer: 'user' })).map((e) => e.text);
+    const texts = (await memory.list({ layer: OWL })).map((e) => e.text);
     t.ok('scope の会話だけを読む', scoped.read === 1 && texts.some((x) => x.includes('この会話だけ')) && !texts.some((x) => x.includes('読まれない')));
     t.ok('絞った実行は lastRunAt を進めない（予定の回は別）', learner.state().lastRunAt === lastRunAt && (await learner.status()).lastResult.scoped === true);
     const rest = await learner.runNow();
-    t.ok('予定の回では残りを読む', rest.read === 1 && (await memory.list({ layer: 'user' })).some((e) => e.text.includes('読まれない')));
-    const stop = (await memory.list({ layer: 'user' })).find((e) => e.text.includes('読まれない'));
+    t.ok('予定の回では残りを読む', rest.read === 1 && (await memory.list({ layer: OWL })).some((e) => e.text.includes('読まれない')));
+    const stop = (await memory.list({ layer: OWL })).find((e) => e.text.includes('読まれない'));
     t.ok('やめたことは種類 stop・強さ 3', stop.kind === 'stop' && stop.strength === 3);
     t.ok('タイマーは毎分の確かめに使うだけ（start しない限り積まれない）', timers.length === 0);
     learner.close();
@@ -155,12 +158,14 @@ export default async function (t) {
     await memory2.start();
     const convs = new Map();   // id → { meta, messages }
     const said = (n, when) => ({ role: 'user', uuid: `u-${n}`, text: `覚えて: 今後、合成の発言 ${n} 番目のメモです`, at: when });
-    convs.set('syn-many', { meta: { backend: 'fake', lastModified: at }, messages: Array.from({ length: 230 }, (_, n) => said(n, at - MIN)) });
-    convs.set('syn-old', { meta: { backend: 'fake', lastModified: at - 20 * DAY }, messages: [said('old', at - 20 * DAY)] });
-    convs.set('syn-mixed', { meta: { backend: 'fake', lastModified: at }, messages: [said('mixed-old', at - 20 * DAY), said('mixed-new', at - MIN)] });
+    const initial = (id, when) => ({ role: 'user', uuid: `first-${id}`, text: 'bot への最初の指示', at: when });   // bot の会話の最初の発言は学ばない
+    const botMeta = (lastModified) => ({ backend: 'fake', lastModified, bot: { botId: OWL, kind: 'dm' } });
+    convs.set('syn-many', { meta: botMeta(at), messages: [initial('many', at - MIN), ...Array.from({ length: 230 }, (_, n) => said(n, at - MIN))] });
+    convs.set('syn-old', { meta: botMeta(at - 20 * DAY), messages: [initial('old', at - 20 * DAY), said('old', at - 20 * DAY)] });
+    convs.set('syn-mixed', { meta: botMeta(at), messages: [initial('mixed', at - 20 * DAY), said('mixed-old', at - 20 * DAY), said('mixed-new', at - MIN)] });
     let reads = [];
     const host2 = { ...host, store: { getAll: async () => Object.fromEntries([...convs].map(([id, c]) => [id, c.meta])), get: async (id) => convs.get(id)?.meta ?? {} } };
-    const learner2 = createMemoryLearner({ dataDir: dir2, channels: channels2, bots: { get: async () => null }, memory: memory2, host: host2, clock, now: () => at,
+    const learner2 = createMemoryLearner({ dataDir: dir2, channels: channels2, bots: botsOf, memory: memory2, host: host2, clock, now: () => at,
       readPrefs: async () => ({ backend: 'fake', memoryAutoLearn: true }), ask,
       readMessages: async (id) => { reads.push(id); return structuredClone(convs.get(id)?.messages ?? []); },
       listSessions: async () => [...convs].map(([id, c]) => ({ id, ...c.meta })) });
@@ -168,13 +173,13 @@ export default async function (t) {
     const capped = await learner2.runNow();
     t.ok('1 回に読むのは 200 件まで。残りがあることを結果に残す', capped.read === 200 && capped.more === true && (await learner2.status()).lastResult.more === true, JSON.stringify(capped));
     t.ok('ADR 0127: 200 件を 40 件ずつ 5 回の呼び出しで渡す（以前は 5 件ずつ 40 回で、呼び出しのたびに隠れた会話と通知ができた）', asked.length === 5 && asked.every((list) => list.length === 40), asked.map((l) => l.length).join());
-    t.ok('ADR 0127: 1 回の呼び出しで共通層へ書けるのは 20 件まで（40 件の発言から 20 件。5 件の上限は夜の整理では呼び出しの候補の数に置き換わる）', capped.changed === 100, JSON.stringify(capped));
-    const texts2 = () => memory2.list({ layer: 'user' }).then((list) => list.map((e) => e.text).join('\n'));
+    t.ok('ADR 0127: 1 回の呼び出しで書く候補は 20 件まで（40 件の発言から 20 件。5 件の上限は夜の整理では呼び出しの候補の数に置き換わる）', capped.changed === 100, JSON.stringify(capped));
+    const texts2 = () => memory2.list({ layer: OWL }).then((list) => list.map((e) => e.text).join('\n'));
     t.ok('読む範囲より古い会話は読まない（最初の回は 3 日）', !reads.includes('syn-old') && !(await texts2()).includes('old 番目'));
     asked = [];
     const restRun = await learner2.runNow();
     const restTexts = asked.flat().join('\n');
-    t.ok('残りは次の回にカーソルから読む（範囲より古い発言は渡さない）', restRun.read === 31 && !restRun.more && asked.length === 1 && (await memory2.list({ layer: 'user' })).length === 120
+    t.ok('残りは次の回にカーソルから読む（範囲より古い発言は渡さない）', restRun.read === 31 && !restRun.more && asked.length === 1 && (await memory2.list({ layer: OWL })).length === 120
       && restTexts.includes('mixed-new') && !restTexts.includes('mixed-old') && !(await texts2()).includes('mixed-old'), JSON.stringify(restRun));
     reads = [];
     const idle = await learner2.runNow();

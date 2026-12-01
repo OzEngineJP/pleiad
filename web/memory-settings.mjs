@@ -1,12 +1,11 @@
 import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { botIcon } from './channels/bot-icon.mjs';
-import { createMemoryList } from './channels/memory-list.mjs';
 import { learnEnabledOf, authOutOf } from './memory-model.mjs';
 
 const POLL_MS = 2000;
 
-export function setupMemorySettings({ cmd, request = cmd, invoke, botEnablement, getPrefs, getAuth, learnBackend, onLogin, openBot, openSource, memoryDirectory }) {
+export function setupMemorySettings({ cmd, request = cmd, invoke, botEnablement, getPrefs, getAuth, learnBackend, onLogin, openBot }) {
   const $ = (id) => document.getElementById(id);
   const autoSw = $('memoryAutoLearn');
   const botSw = $('botEnabled');
@@ -34,8 +33,6 @@ export function setupMemorySettings({ cmd, request = cmd, invoke, botEnablement,
   let settingBusy = false;
   let settingsSeq = 0;
   let retry;
-  let common;
-  let commonView;
 
   const paintEnablement = () => {
     if (typeof enabled === 'boolean') botSw.setAttribute('aria-checked', String(enabled));
@@ -129,8 +126,7 @@ export function setupMemorySettings({ cmd, request = cmd, invoke, botEnablement,
 
   /** 記憶を持つ bot への入口（押すと、その bot のページの記憶の欄へ）。bot が 1 つも無ければ出さない */
   function paintBots() {
-    const showCommon = common && (!enabled || !bots.length);
-    botsBox.hidden = bots.length === 0 && !showCommon;
+    botsBox.hidden = bots.length === 0;
     const buttons = bots.map((bot) => {
       const chip = el('button', 'mem-bot');
       chip.type = 'button';
@@ -138,20 +134,6 @@ export function setupMemorySettings({ cmd, request = cmd, invoke, botEnablement,
       chip.onclick = () => openBot?.(bot.id);
       return chip;
     });
-    if (showCommon) {
-      const chip = el('button', 'mem-bot', t('channels:memory.scopeUser'));
-      chip.type = 'button';
-      chip.onclick = () => {
-        if (!commonView) {
-          commonView = createMemoryList({ invoke }, { userOnly: true, lookup: memoryDirectory, openSource });
-          botsBox.after(commonView.el);
-        } else {
-          commonView.el.hidden = !commonView.el.hidden;
-          if (!commonView.el.hidden) commonView.refresh('user');
-        }
-      };
-      buttons.push(chip);
-    } else if (commonView) commonView.el.hidden = true;
     botsList.replaceChildren(...buttons);
     paintEnablement();
   }
@@ -232,14 +214,10 @@ export function setupMemorySettings({ cmd, request = cmd, invoke, botEnablement,
       void refreshState();
       const directory = await invoke('bots.list', {});
       const all = (directory?.bots ?? []).filter((bot) => !bot.plain);
-      const [hasCommon, displayed] = await Promise.all([
-        invoke('memory.list', { layer: 'user' }).then(entries => entries.length > 0),
-        on ? all : Promise.all(all.map(bot => invoke('memory.list', { layer: bot.id }).then(entries =>
-          entries.length > 0 ? bot : null))).then(values => values.filter(Boolean)),
-      ]);
+      const displayed = on ? all : (await Promise.all(all.map(bot => invoke('memory.list', { layer: bot.id }).then(entries =>
+        entries.length > 0 ? bot : null)))).filter(Boolean);
       if (mine !== settingsSeq) return;
-      common = hasCommon;
-      bots = hasCommon && all.length && displayed.length === 0 ? all : displayed;
+      bots = displayed;
       paintBots();
     } catch {
       if (mine === settingsSeq && !$('memoryPanel').hidden) retry = setTimeout(refresh, POLL_MS);

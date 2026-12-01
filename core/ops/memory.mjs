@@ -4,7 +4,7 @@ import { threadTitle } from '../channels/threads.mjs';
 //
 // 誰がしたか: 人は { kind: 'human' }、bot の会話に束縛された AI は { kind: 'bot', botId }、それ以外の会話の AI は { kind: 'agent', sessionId }。
 // 束縛されない AI（外のターミナルの CLI・外の AI の MCP）は書き手にならない（NEEDS_UI）。
-// bot が触れる層は 'user'（あなたについて）と自分の層だけ。層に 'self' と書けば自分の層（bot に束縛された会話だけ）。
+// 記憶の層は bot ごとだけ（ADR 0385。全 bot 共通の層 'user' は廃した）。bot が触れるのは自分の層だけ。層に 'self' と書けば自分の層（bot に束縛された会話だけ）。
 // i18n-dynamic: agent:memory.reason.
 import { z } from 'zod';
 import { OpError, defineOp } from './registry.mjs';
@@ -12,7 +12,7 @@ import { agentT } from '../i18n.mjs';
 import { MemoryError, QUOTE_MIN } from '../memory/guard.mjs';
 import { LOOP_TEXT_MAX } from '../brain/answer.mjs';
 import { slashPath } from '../git-root.mjs';
-import { USER_LAYER, MEMORY_TIERS, WORKSPACE_MAX, oneLine } from '../memory/store.mjs';
+import { MEMORY_TIERS, WORKSPACE_MAX, oneLine } from '../memory/store.mjs';
 import { MEMORY_KINDS, MEMORY_STATUSES, WEIGHT_MIN, WEIGHT_MAX } from '../memory/strength.mjs';
 
 const D = (id, key) => `agent:ops.memory.${id}.${key}`;
@@ -98,23 +98,24 @@ async function whoIs(ctx, { write = true } = {}) {
     : { author: { kind: 'agent', sessionId }, botId: null, sessionId };
 }
 
-const rejectLayer = (ctx) => new OpError('MEMORY_REJECTED', agentT(ctx.locale, 'ops.errors.MEMORY_REJECTED', { reason: agentT(ctx.locale, 'memory.reason.layer') }));
+const rejectLayer = (ctx, reason = 'layer') => new OpError('MEMORY_REJECTED', agentT(ctx.locale, 'ops.errors.MEMORY_REJECTED', { reason: agentT(ctx.locale, `memory.reason.${reason}`) }));
 
-/** 層の名前を決める。'self' は bot の会話の自分の層。bot は 'user' と自分の層だけ */
+/** 層の名前を決める。'self' は bot の会話の自分の層。bot は自分の層だけ。廃した共通の層 'user' は理由を添えて断る */
 function layerOf(ctx, who, layer) {
   const name = layer === 'self' ? who.botId : layer;
   if (!name) throw rejectLayer(ctx);
-  if (who.botId && name !== USER_LAYER && name !== who.botId) throw rejectLayer(ctx);
+  if (name === 'user') throw rejectLayer(ctx, 'userLayerGone');
+  if (who.botId && name !== who.botId) throw rejectLayer(ctx);
   return name;
 }
 
-/** 検索の範囲。層の指定があればその層、無ければ bot は自分の 2 層・それ以外は全部（undefined） */
-const scopeOf = (ctx, who, layer) => (layer ? { layer: layerOf(ctx, who, layer) } : who.botId ? { layers: [USER_LAYER, who.botId] } : {});
+/** 検索の範囲。層の指定があればその層、無ければ bot は自分の層・それ以外は全部（undefined） */
+const scopeOf = (ctx, who, layer) => (layer ? { layer: layerOf(ctx, who, layer) } : who.botId ? { layers: [who.botId] } : {});
 
-/** 名指しの id が、この主体に見える記憶か（bot は 'user' と自分の層だけ。見えないものは無いのと同じに） */
+/** 名指しの id が、この主体に見える記憶か（bot は自分の層だけ。見えないものは無いのと同じに） */
 async function visibleEntry(ctx, who, id) {
   const entry = await ctx.memory.get({ id });
-  if (!entry || (who.botId && entry.layer !== USER_LAYER && entry.layer !== who.botId)) {
+  if (!entry || (who.botId && entry.layer !== who.botId)) {
     throw new OpError('MEMORY_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MEMORY_NOT_FOUND', { id }));
   }
   return entry;
@@ -156,7 +157,7 @@ export const memoryOps = [
       const name = layerOf(ctx, who, layer);
       const entries = await ctx.memory.list({ layer: name });
       if (who.author?.kind !== 'human') return entries.filter(entry => entry.tier !== 'archive' && entry.kind !== 'promise');
-      const concerns = name === USER_LAYER ? [] : (ctx.brain?.loops(name, null) ?? []).map((loop) => ({
+      const concerns = (ctx.brain?.loops(name, null) ?? []).map((loop) => ({
         id: loop.todoId ?? 'concern:' + loop.id, layer: name, text: loop.text, sources: loop.sources ?? [],
         at: loop.createdAt ?? loop.updatedAt, updatedAt: loop.updatedAt, by: loop.author ?? { kind: 'bot', botId: name },
         status: ({ open: 'open', resolved: 'done', dropped: 'dropped', expired: 'expired' })[loop.status],
@@ -164,7 +165,7 @@ export const memoryOps = [
       }));
       const work = [];
       if (ctx.principal.local && ctx.memoryTodoSessions && ctx.todos) {
-        for (const sessionId of await ctx.memoryTodoSessions(name === USER_LAYER ? null : name)) {
+        for (const sessionId of await ctx.memoryTodoSessions(name)) {
           for (const item of ctx.todos.list({ id: sessionId }).items) {
             if (['concern', 'wake'].includes(item.followUp?.type)) continue;
             work.push({ id: item.id, layer: name, text: item.text, sources: item.followUp?.sources ?? [],
@@ -172,13 +173,11 @@ export const memoryOps = [
               status: item.status === 'done' ? 'done' : 'open', todo: { sessionId } });
           }
         }
-        if (name !== USER_LAYER) {
-          for (const wake of ctx.wakes?.list(name) ?? []) {
-            work.push({ id: wake.todoId, layer: name, text: wake.note || new Date(wake.at).toLocaleString(ctx.locale), sources: [],
-              at: wake.createdAt ?? wake.at, updatedAt: wake.updatedAt ?? wake.createdAt ?? wake.at,
-              by: { kind: 'bot', botId: name }, status: wake.status === 'pending' ? 'open' : wake.status === 'fired' ? 'done' : 'dropped',
-              todo: { sessionId: wake.sessionId ?? null, scheduledAt: wake.at } });
-          }
+        for (const wake of ctx.wakes?.list(name) ?? []) {
+          work.push({ id: wake.todoId, layer: name, text: wake.note || new Date(wake.at).toLocaleString(ctx.locale), sources: [],
+            at: wake.createdAt ?? wake.at, updatedAt: wake.updatedAt ?? wake.createdAt ?? wake.at,
+            by: { kind: 'bot', botId: name }, status: wake.status === 'pending' ? 'open' : wake.status === 'fired' ? 'done' : 'dropped',
+            todo: { sessionId: wake.sessionId ?? null, scheduledAt: wake.at } });
         }
       }
       const titles = new Map();
@@ -223,7 +222,7 @@ export const memoryOps = [
     },
   }),
 
-  // 会話の始まりに入りきらない記憶の件数（段なし・いつも・この作業場所で）。設定画面は出さない。bot は自分の層と user だけ
+  // 会話の始まりに入りきらない記憶の件数（段なし・いつも・この作業場所で）。設定画面は出さない。bot は自分の層だけ。bot に束縛されない呼び出しは layer が要る
   defineOp({
     id: 'memory.coreFit',
     summary: 'agent:ops.memory.coreFit.summary',
@@ -236,7 +235,7 @@ export const memoryOps = [
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['memory', 'core-fit'] } },
     handler: async (ctx, { layer, workspace }) => {
       const who = await whoIs(ctx, { write: false });
-      const name = layer ? layerOf(ctx, who, layer) : (who.botId ?? USER_LAYER);
+      const name = layerOf(ctx, who, layer ?? 'self');
       return guarded(ctx, () => ctx.memory.coreFit({ layer: name, workspace }));
     },
   }),
@@ -292,7 +291,7 @@ export const memoryOps = [
       if (ctx.principal?.by !== 'agent' || (args.text === undefined && TAG_KEYS.every((key) => args[key] === undefined))) return 'write';
       const who = await whoIs(ctx, { write: false });
       const entry = await ctx.memory.get({ id: args.id });
-      if (!entry || (who.botId && entry.layer !== USER_LAYER && entry.layer !== who.botId)) return 'write';   // 見えない記憶は handler が MEMORY_NOT_FOUND にする
+      if (!entry || (who.botId && entry.layer !== who.botId)) return 'write';   // 見えない記憶は handler が MEMORY_NOT_FOUND にする
       const rewrites = (args.text !== undefined && oneLine(args.text) !== entry.text) || changesTags(entry, args);
       return entry.by?.kind === 'human' && rewrites ? 'guarded' : 'write';
     },
@@ -396,14 +395,14 @@ export const memoryOps = [
     id: 'memory.unforget',
     summary: 'agent:ops.memory.unforget.summary',
     risk: 'write',
-    riskReason: 'Brings back the line of memory that was forgotten last (with its grounds) and lifts the tombstone. It only restores what was already in memory and the log records who did it, so it is a write for an AI too. A bot sees only the user layer and its own layer',
+    riskReason: 'Brings back the line of memory that was forgotten last (with its grounds) and lifts the tombstone. It only restores what was already in memory and the log records who did it, so it is a write for an AI too. A bot sees only its own layer',
     input: z.object({ id: z.string().min(1).max(80).describe(D('unforget', 'id')) }),
     output: entryOut,
     surfaces: { ui: true, mcp: 'catalog', cli: { path: ['memory', 'unforget'], positional: ['id'] } },
     handler: async (ctx, { id }) => {
       const who = await whoIs(ctx);
       const gone = await ctx.memory.forgotten({ id });
-      if (gone && who.botId && gone.layer !== USER_LAYER && gone.layer !== who.botId) {
+      if (gone && who.botId && gone.layer !== who.botId) {
         throw new OpError('MEMORY_NOT_FOUND', agentT(ctx.locale, 'ops.errors.MEMORY_NOT_FOUND', { id }));
       }
       return guarded(ctx, async () => ctx.memory.unforget({ id }, who.author, await callCtx(ctx, who)));

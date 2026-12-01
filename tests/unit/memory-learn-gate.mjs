@@ -26,6 +26,8 @@ export const name = 'memory-learn-gate';
 export const title = '自動整理: 既定 OFF・世代で古い結果を書かない・halted のラッチ・許可リスト再試行・エピソード共有停止';
 
 const DAY = 86_400_000;
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）。学ぶ発言は、この bot の会話のもの
+const botsOf = { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) };
 
 export default async function (t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'memory-learn-gate-'));
@@ -43,9 +45,11 @@ export default async function (t) {
     const side = new Map();
     const chat = async (text) => {
       const id = `fake-${crypto.randomUUID()}`;
-      await fake.runTurn({ sessionId: id, prompt: text, cwd: dir, mode: 'default', model: '',
+      const turn = (prompt) => fake.runTurn({ sessionId: id, prompt, cwd: dir, mode: 'default', model: '',
         emit: () => {}, onPromptDelivered: () => {}, askPermission: async () => ({ allow: true }) });
-      side.set(id, { backend: 'fake', lastModified: at });
+      await turn('echo:bot の会話の初期指示');   // bot の会話の最初の発言は指示なので学ばない
+      await turn(text);
+      side.set(id, { backend: 'fake', lastModified: at, bot: { botId: OWL, kind: 'dm' } });
       return id;
     };
     const host = {
@@ -77,10 +81,10 @@ export default async function (t) {
       const statements = JSON.parse(line.slice('Human statements: '.length));
       return JSON.stringify({ memories: statements.flatMap((item) => {
         const m = /^覚えて[:：]\s*(.{8,300})/u.exec(item.text.trim());
-        return m ? [{ action: 'add', layer: 'user', text: m[1], kind: 'pref', weight: 2, sourceIndexes: [item.index] }] : [];
+        return m ? [{ action: 'add', layer: OWL, text: m[1], kind: 'pref', weight: 2, sourceIndexes: [item.index] }] : [];
       }) });
     };
-    const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock, now: () => at,
+    const learner = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, now: () => at,
       readPrefs: async () => prefs, readMessages: async (id) => fake.getMessages(id), ask,
       listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
     cleanup.push(() => learner.close());
@@ -101,7 +105,7 @@ export default async function (t) {
     failWith = 'flip-off';   // ask を待っている間に OFF になる
     const flipped = await learner.runNow();
     assert.equal(flipped.changed, 0, 'AI の応答を待っている間に OFF になったら書き込まない');
-    assert.equal((await memory.list({ layer: 'user' })).length, 0);
+    assert.equal((await memory.list({ layer: OWL })).length, 0);
     t.ok('待機中の OFF で実行中の結果を書き込まない', true);
 
     // ---- 短時間の OFF→ON（世代の入れ替わり）でも、OFF 前の世代の結果を書かない
@@ -111,7 +115,7 @@ export default async function (t) {
     failWith = 'flip-gen';   // ask を待っている間に ON にし直される（memoryLearnFrom が進む＝世代違い）
     const stale = await learner.runNow();
     assert.equal(stale.changed, 0, 'OFF→ON で世代が替わったら、OFF 前の応答を書かない');
-    assert.equal((await memory.list({ layer: 'user' })).length, 0);
+    assert.equal((await memory.list({ layer: OWL })).length, 0);
     t.ok('短時間の OFF→ON でも OFF 前の世代の結果を書かない', true);
 
     // ---- 普通に ON なら書く（カーソルは先行の実行が読み終えているので、新しい発言を足す）
@@ -119,8 +123,8 @@ export default async function (t) {
     at += 60_000;   // 先行の実行の lastRunAt より新しい発言
     await chat('覚えて: 今後、ON ではこの発言を記憶に書きます');
     const learned = await learner.runNow();
-    assert.ok(learned.changed >= 1 && (await memory.list({ layer: 'user' })).some((e) => e.text.includes('記憶に書きます')),
-      `learned=${JSON.stringify(learned)} memories=${JSON.stringify(await memory.list({ layer: 'user' }))}`);
+    assert.ok(learned.changed >= 1 && (await memory.list({ layer: OWL })).some((e) => e.text.includes('記憶に書きます')),
+      `learned=${JSON.stringify(learned)} memories=${JSON.stringify(await memory.list({ layer: OWL }))}`);
     t.ok('ON では記憶に書く', true);
 
     // ---- 分類不能な失敗は 1 回で halted。scoped の実行も止まる（解除は learnNow・再有効化だけ）
@@ -183,7 +187,7 @@ export default async function (t) {
     release();
     const haltedRes = await haltedRun;
     assert.equal(haltedRes.changed, 0, '実行の途中で止まったら書き込まない');
-    assert.ok(!(await memory.list({ layer: 'user' })).some((e) => e.text.includes('進まない発言')), '停止後の候補は書かれない');
+    assert.ok(!(await memory.list({ layer: OWL })).some((e) => e.text.includes('進まない発言')), '停止後の候補は書かれない');
     status = await learner.status();
     assert.equal(status.lastResult?.stopped, 'halted', '停止で打ち切った印が残る');
     t.ok('実行の途中に別経路が停止を記録したら書き込みを打ち切る', true);
@@ -237,7 +241,7 @@ export default async function (t) {
     const stubBackend = { id: 'stub',
       modes: () => ({ readonly: { scope: 'readonly', autonomy: 'never' } }),
       getMessages: async () => [{ role: 'assistant', text: '{"memories":[]}' }] };
-    const learnerStub = createMemoryLearner({ dataDir: path.join(dir, 'stub-learner'), channels, bots: { get: async () => null }, memory,
+    const learnerStub = createMemoryLearner({ dataDir: path.join(dir, 'stub-learner'), channels, bots: botsOf, memory,
       host: { runtime: { turns: new Map() },
         listBackends: () => [stubBackend], getBackend: () => stubBackend,
         resolveModel: async () => { reachedResolve(); await modelGate; return 'stub-model'; },
@@ -346,7 +350,7 @@ export default async function (t) {
 
     // ---- エピソードの世代: 要約を作っている間に世代が替わったら commit は null（古い要約を保存しない）
     prefs = { memoryAutoLearn: true, memoryEpisodeSummary: true };
-    const learner2 = createMemoryLearner({ dataDir: path.join(dir, 'episodes-learner'), channels, bots: { get: async () => null }, memory, host, clock, now: () => at,
+    const learner2 = createMemoryLearner({ dataDir: path.join(dir, 'episodes-learner'), channels, bots: botsOf, memory, host, clock, now: () => at,
       readPrefs: async () => prefs, readMessages: async (id) => fake.getMessages(id),
       ask: async () => JSON.stringify({ summary: '要約です', memories: [] }),
       listSessions: async () => [] });
@@ -434,7 +438,7 @@ export default async function (t) {
     learner.close();   // 再起動を真似る（DB の接続を離す）
 
     const asksRe = asks;
-    const learnerRe = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock, now: () => at,
+    const learnerRe = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, now: () => at,
       readPrefs: async () => prefs, readMessages: async (id) => fake.getMessages(id), ask,
       listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
     cleanup.push(() => learnerRe.close());
@@ -460,7 +464,7 @@ export default async function (t) {
     await learnerRe.learnNow();   // 明示解除 → 残っていた発言を読んで走る
     assert.ok(!learnerRe.isHalted());
     learnerRe.close();
-    const learnerRe2 = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock, now: () => at,
+    const learnerRe2 = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, now: () => at,
       readPrefs: async () => prefs, readMessages: async (id) => fake.getMessages(id), ask,
       listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
     cleanup.push(() => learnerRe2.close());
@@ -471,14 +475,14 @@ export default async function (t) {
 
     // ---- OFF・prefs 不在でも再起動では AI を呼ばない。保存した記憶は残る
     prefs = {};
-    const learnerOff = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock, now: () => at,
+    const learnerOff = createMemoryLearner({ dataDir: dir, channels, bots: botsOf, memory, host, clock, now: () => at,
       readPrefs: async () => prefs, readMessages: async (id) => fake.getMessages(id), ask,
       listSessions: async () => [...side].map(([id, meta]) => ({ id, ...meta })) });
     cleanup.push(() => learnerOff.close());
     const asksOff = asks;
     await learnerOff.start();
     assert.equal(asks, asksOff, 'OFF・prefs 不在の再起動でも AI を呼ばない');
-    assert.ok((await memory.list({ layer: 'user' })).some((e) => e.text.includes('再起動をまたぐ')), '保存した記憶は残る');
+    assert.ok((await memory.list({ layer: OWL })).some((e) => e.text.includes('再起動をまたぐ')), '保存した記憶は残る');
     learnerOff.close();
     t.ok('OFF・prefs 不在の再起動でも AI を呼ばず、保存した記憶は残る', true);
   } finally {

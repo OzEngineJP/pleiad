@@ -19,12 +19,9 @@ export function createMemoryPageOperations(transport, botEnablement) {
     async readDirectory(on) {
       const directory = await invoke('bots.list');
       const all = (directory?.bots ?? []).filter(bot => !bot.plain);
-      const [common, displayed] = await Promise.all([
-        invoke('memory.list', { layer: 'user' }).then(entries => entries.length > 0),
-        on ? all : Promise.all(all.map(bot => invoke('memory.list', { layer: bot.id })
-          .then(entries => entries.length > 0 ? bot : null))).then(values => values.filter(Boolean)),
-      ]);
-      return { common, bots: common && !displayed.length ? all : displayed };
+      const displayed = on ? all : (await Promise.all(all.map(bot => invoke('memory.list', { layer: bot.id })
+        .then(entries => entries.length > 0 ? bot : null)))).filter(Boolean);
+      return { bots: displayed };
     },
     subscribe(refresh) {
       return transport.subscribe(frame => {

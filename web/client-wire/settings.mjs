@@ -49,7 +49,7 @@ export function wireSettings() {
     authUrlBox: app.authUrlBox, sessionStore: app.sessionStore, side: app.side,
     get creatingSession() { return app.creatingSession; }, startNew: app.startNew, hasFailedOutbox: app.hasFailedOutbox, usableNow: app.usableNow,
     refreshAuth: app.refreshAuth, syncRunState: app.syncRunState, transport: app.transport, savedTheme: app.savedTheme, applyTheme: app.applyTheme, botEnablement: app.botEnablement, channelsUi: app.channelsUi,
-    nativeNavigation: app.nativeNavigation, authLogin: app.authLogin,
+    authLogin: app.authLogin,
     get updatesUi() { return app.updatesUi; }, set updatesUi(value) { app.updatesUi = value; }, setDrawer: app.setDrawer,
     controls: app.controls, syncStripVisible: app.syncStripVisible, capsOf: app.capsOf, agentAccounts: app.agentAccounts, openAgentConns: app.openAgentConns,
     get notifyPc() { return app.notifyPc; }, set notifyPc(value) { app.notifyPc = value; }, cwdOptions: app.cwdOptions,

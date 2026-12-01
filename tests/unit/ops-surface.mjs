@@ -285,8 +285,8 @@ export default async function (t) {
       folders: [], sendToOthers: true, pulse: { on: false, everyMin: 10, backend: '', model: '', channelId: '' }, dmChannelId: 'c_1', dmSessionId: null, createdAt: 0, updatedAt: 0,
       state: 'idle', ...secret }] },   // S2
     memory: {       // S3
-      list: async () => [{ id: 'm_x', layer: 'user', text: 'PR は小さく', sources: [], at: 1, updatedAt: 1, by: { kind: 'human' }, ...secret }],
-      search: async () => [{ id: 'm_x', layer: 'user', text: 'PR は小さく', sources: [], at: 1, updatedAt: 1, by: { kind: 'human' }, ...secret }],
+      list: async () => [{ id: 'm_x', layer: 'b_1', text: 'PR は小さく', sources: [], at: 1, updatedAt: 1, by: { kind: 'human' }, ...secret }],
+      search: async () => [{ id: 'm_x', layer: 'b_1', text: 'PR は小さく', sources: [], at: 1, updatedAt: 1, by: { kind: 'human' }, ...secret }],
       get: async () => null,
       coreFit: async ({ layer }) => ({ layer, workspace: null, omitted: { untiered: 0, always: 1, workspace: 0 }, total: 1, inactiveWorkspace: 0, ...secret }),   // 段 2 単位 3（始まりに入りきらない件数）
     },
@@ -340,7 +340,7 @@ export default async function (t) {
     'todos.list': [{ sessionId: 's1' }], 'todos.checkLinks': [{ sessionId: 's1', id: 'todo_1' }],
     'todoLists.list': [{ listId: todoList.id }], 'todoLists.checkLinks': [{ listId: todoList.id, id: todoItem.id }],
     'todoBoards.read': [todoBoardRef],
-    'memory.list': [{ layer: 'user' }], 'memory.search': [{ query: 'PR' }],
+    'memory.list': [{ layer: 'b_1' }], 'memory.search': [{ query: 'PR' }], 'memory.coreFit': [{ layer: 'b_1' }],   // 記憶の層は bot ごとだけ（ADR 0385）。bot でない呼び出しは層が要る
     'git.commit': [{ hash: 'abc1234' }], 'git.worktree': [{ worktree: 'C:/r' }],
     'bots.get': [{ botId: 'b_1' }], 'brain.view': [{ botId: 'b_1' }], 'brain.wakeList': [{ botId: 'b_1' }],
     'routines.get': [{ routineId: 'r_000000000aaaaaa' }],

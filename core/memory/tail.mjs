@@ -8,7 +8,6 @@
 import { agentT } from '../i18n.mjs';
 import { memoryCoreEnvelope, turnContextEnvelope } from '../channels/types.mjs';
 import { estimateTokens } from '../../web/token-estimate.mjs';
-import { USER_LAYER } from './store.mjs';
 import { strengthOf, kindOrder, FADED_BELOW } from './strength.mjs';
 
 /** 末尾の差分に出す件数の上限。超えたら件数と memory.search で引けることだけ */
@@ -39,8 +38,6 @@ export function formatNow(ms, locale) {
   try { weekday = new Intl.DateTimeFormat(locale === 'ja' ? 'ja-JP' : 'en-US', { weekday: 'short' }).format(d); } catch { /* 曜日が無くてもよい */ }
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} ${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}${weekday ? ` (${weekday})` : ''}`;
 }
-
-const layerLabel = (locale, layer) => (layer === USER_LAYER ? agentT(locale, 'memory.layer.user') : agentT(locale, 'memory.layer.bot'));
 
 /**
  * 差分の記録を、見る側に意味のある変更にたたむ（同じ id の複数の変更は最後の 1 つ。見せる前に消えたもの・見ていないものは出さない）。
@@ -73,9 +70,9 @@ export function foldDelta(records, { layers, skipVia = null } = {}) {
  * 核の写しに入れる記憶を選ぶ（ADR 0118）。層ごとの目安まで、強さ（strength.mjs: 重み × 新しさ）の強い順に入れる。同じ強さなら人が書いた・直した記憶
  * （by.kind === 'human'）を先に、それから新しい更新から。人の行は重み 3 で薄れないので、書き込みを重ねる bot が新しさだけで人の記憶を押し出せない。
  * 薄れた記憶（FADED_BELOW 未満）は入れず、消しもしない（memory.search・関係する記憶では出る）。
- * 返りは { user, bot, omitted, faded, ids }。本文は種類の順（やめたこと → 約束 → …）、同じ種類の中は時系列。omitted は入れなかった数（faded を含む）
+ * 返りは { bot, omitted, faded, ids }。本文は種類の順（やめたこと → 約束 → …）、同じ種類の中は時系列。omitted は入れなかった数（faded を含む）
  */
-export function pickCore(userEntries, botEntries, { layerTokens = CORE_LAYER_TOKENS, now = Date.now() } = {}) {
+export function pickCore(entries, { layerTokens = CORE_LAYER_TOKENS, now = Date.now() } = {}) {
   const humanFirst = (e) => (e.by?.kind === 'human' ? 0 : 1);
   const take = (list) => {
     const strength = new Map(list.map((e) => [e.id, strengthOf(e, now)]));
@@ -91,8 +88,8 @@ export function pickCore(userEntries, botEntries, { layerTokens = CORE_LAYER_TOK
     const shown = list.map((e, i) => [e, i]).filter(([e]) => keep.has(e.id)).sort(([a, i], [b, j]) => (kindOrder(a) - kindOrder(b)) || (i - j)).map(([e]) => e);
     return { picked: shown, omitted: list.length - picked.length, faded: list.length - live.length };
   };
-  const u = take(userEntries), b = take(botEntries);
-  return { user: u.picked, bot: b.picked, omitted: u.omitted + b.omitted, faded: u.faded + b.faded, ids: [...u.picked, ...b.picked].map((e) => e.id) };
+  const b = take(entries);
+  return { bot: b.picked, omitted: b.omitted, faded: b.faded, ids: b.picked.map((e) => e.id) };
 }
 
 const cleanWorkspace = (v) => String(v ?? '').replaceAll('\\', '/').replace(/\/+$/, '');
@@ -139,9 +136,9 @@ export const tieredOrder = (a, b) => {
  * 「保存だけ」は返さない。「この作業場所で」は workspace が今の作業場所と同じものだけ。合わないものは入りきらなかった数に入れない。
  * 返りは pickCore と同じ形に、omittedByTier・inactiveWorkspace を足したもの。
  */
-export function pickTieredCore(userEntries, botEntries, { workspace = null, locale = 'ja',
+export function pickTieredCore(entries, { workspace = null, locale = 'ja',
   alwaysTokens = CORE_ALWAYS_TOKENS, workspaceTokens = CORE_WORKSPACE_TOKENS } = {}) {
-  const all = [...userEntries, ...botEntries].filter((e) => e.kind !== 'promise');
+  const all = entries.filter((e) => e.kind !== 'promise');
   const take = (list, budget) => {
     const picked = [];
     let used = 0;
@@ -158,11 +155,10 @@ export function pickTieredCore(userEntries, botEntries, { workspace = null, loca
   const inactiveWorkspace = all.filter((e) => e.tier === 'workspace' && !sameWorkspace(e.workspace, workspace)).length;
   const local = take(matching, workspaceTokens);
   const keep = new Set([...always.picked, ...local.picked].map((e) => e.id));
-  const user = userEntries.filter((e) => keep.has(e.id));
-  const bot = botEntries.filter((e) => keep.has(e.id));
+  const bot = entries.filter((e) => keep.has(e.id));
   const omittedByTier = { untiered: 0, always: always.omitted, workspace: local.omitted };
   const omitted = always.omitted + local.omitted;
-  return { user, bot, omitted, omittedByTier, inactiveWorkspace, faded: 0, ids: [...user, ...bot].map((e) => e.id) };
+  return { bot, omitted, omittedByTier, inactiveWorkspace, faded: 0, ids: bot.map((e) => e.id) };
 }
 
 /**
@@ -170,14 +166,14 @@ export function pickTieredCore(userEntries, botEntries, { workspace = null, loca
  * workspace を渡せばその作業場所で見たとき、省けば作業場所ごとに見て入りきらなかった数の合計。保存だけ（archive）は数えない。
  * 返りは { omitted: { untiered, always, workspace }, total, inactiveWorkspace }（inactiveWorkspace は今の作業場所に合わず、渡さない件。作業場所を省くと 0）
  */
-export function coreFitCounts(userEntries, botEntries, { workspace = null, now = Date.now() } = {}) {
-  const base = pickTieredCore(userEntries, botEntries, { workspace, now });
+export function coreFitCounts(entries, { workspace = null, now = Date.now() } = {}) {
+  const base = pickTieredCore(entries, { workspace, now });
   let local = base.omittedByTier.workspace;
   if (!workspace) {
     const places = new Map();
-    for (const e of [...userEntries, ...botEntries]) if (e.tier === 'workspace' && e.workspace) places.set(cleanWorkspace(e.workspace), e.workspace);
+    for (const e of entries) if (e.tier === 'workspace' && e.workspace) places.set(cleanWorkspace(e.workspace), e.workspace);
     local = 0;
-    for (const place of places.values()) local += pickTieredCore(userEntries, botEntries, { workspace: place, now }).omittedByTier.workspace;
+    for (const place of places.values()) local += pickTieredCore(entries, { workspace: place, now }).omittedByTier.workspace;
   }
   const omitted = { untiered: base.omittedByTier.untiered, always: base.omittedByTier.always, workspace: local };
   return { omitted, total: omitted.untiered + omitted.always + omitted.workspace, inactiveWorkspace: workspace ? base.inactiveWorkspace : 0 };
@@ -193,10 +189,8 @@ const coreLine = (locale, e) => {
 
 /** 核の写しの notes 1 件。記憶が 1 つも無いときは null（始まりに空の包みを足さない） */
 export function coreSnapshot({ core, locale }) {
-  if (!core.user.length && !core.bot.length) return null;
-  const lines = [agentT(locale, 'memory.core.intro')];
-  if (core.user.length) lines.push('', agentT(locale, 'memory.core.user'), ...core.user.map((e) => coreLine(locale, e)));
-  if (core.bot.length) lines.push('', agentT(locale, 'memory.core.bot'), ...core.bot.map((e) => coreLine(locale, e)));
+  if (!core.bot.length) return null;
+  const lines = [agentT(locale, 'memory.core.intro'), '', agentT(locale, 'memory.core.bot'), ...core.bot.map((e) => coreLine(locale, e))];
   if (core.omitted) lines.push('', agentT(locale, 'memory.more', { n: core.omitted }));
   return memoryCoreEnvelope(lines.join('\n'));
 }
@@ -215,7 +209,7 @@ export function turnContext({ now, delta = [], locale }) {
   };
   const shown = [];
   for (const d of delta.slice(-DELTA_MAX).reverse()) {
-    const line = `- ${agentT(locale, `memory.turn.${d.kind}`, { layer: layerLabel(locale, d.layer), text: d.text })}`;
+    const line = `- ${agentT(locale, `memory.turn.${d.kind}`, { text: d.text })}`;
     if (estimateTokens(build([line, ...shown])) <= 300) shown.unshift(line);
   }
   return build(shown);

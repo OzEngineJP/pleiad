@@ -5,14 +5,15 @@ import { acquire, checkDb, createDb, dbPath, openRaw, transaction } from './db.m
 import { WORKSPACE_SCHEMA, checkWorkspaceSchema } from './workspace-data/schema.mjs';
 import { acquireDataLock } from './data-lock.mjs';
 import { assertNotGuarded } from './test-guard.mjs';
-import { migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
+import { migrateSchema1To2, finishSchema1To2, migrateSchema2To3, migrateSchema3To4, migrateSchema4To5, migrateSchema5To6, finishMemoryLogMigration, legacyFiles, removeLegacy, writeSchemaFile } from './schema-migration.mjs';
 
 // 2: 件数とともに増える記録は SQLite（pleiad.db）の行（ADR 0115）。1 は記録ごとの JSON ファイル。
 // 形式番号を上げる変更は、バックアップ → 移行 → 突き合わせ → 番号の更新を、ここと同じ形（core/schema-migration.mjs）で足す。
 // 3: bot 削除後の閲覧用状態と、行単位で消せる記憶履歴。旧版の起動を拒否する。
 // 4: 会話の ToDo（todos・todo_scopes の表。ADR 0342）。旧版は ToDo を知らずに会話を消し、ToDo だけが残るので起動を拒否する。
 // 5: 手元のページとデータベース、本文、索引、添付の目録。
-export const DATA_SCHEMA = 5;
+// 6: 全 bot 共通の記憶の層（user）を無くす（ADR 0385）。旧版は user の層を前提に動くので起動を拒否する。
+export const DATA_SCHEMA = 6;
 
 const reasonOf = e => String(e?.message ?? e);
 
@@ -75,7 +76,7 @@ export function ensureDataSchemaSync(directory, options = {}) {
   // 形式番号が無い置き場（形式番号を導入する前の版・新しい置き場）と形式 1 は、同じ扱いで移行する
   const unlock = acquireDataLock(directory);
   try {
-    if (schema === 2 || schema === 3 || schema === 4) {
+    if (schema === 2 || schema === 3 || schema === 4 || schema === 5) {
       let result;
       try {
         if (schema === 2) result = migrateSchema2To3(directory, options);
@@ -83,8 +84,12 @@ export function ensureDataSchemaSync(directory, options = {}) {
           const todos = migrateSchema3To4(directory, options);
           result ??= todos;
         }
-        const workspace = migrateSchema4To5(directory, options);
-        result ??= workspace;
+        if (schema <= 4) {
+          const workspace = migrateSchema4To5(directory, options);
+          result ??= workspace;
+        }
+        const memory = migrateSchema5To6(directory, options);
+        result ??= memory;
       } catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
       verifyCurrent(directory, options);
       return result;
@@ -95,7 +100,7 @@ export function ensureDataSchemaSync(directory, options = {}) {
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     try { finishSchema1To2(directory, result.present, options); }
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
-    try { migrateSchema2To3(directory, options); migrateSchema3To4(directory, options); migrateSchema4To5(directory, options); }
+    try { migrateSchema2To3(directory, options); migrateSchema3To4(directory, options); migrateSchema4To5(directory, options); migrateSchema5To6(directory, options); }
     catch (e) { throw new Error(t('data.migrationFailed', { reason: reasonOf(e) }), { cause: e }); }
     return { backup: result.backup, counts: result.counts };
   } finally { unlock(); }

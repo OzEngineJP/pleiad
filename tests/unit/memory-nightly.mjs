@@ -18,6 +18,7 @@ export const title = '夜の整理は選んだ記憶だけを渡し、段の付�
 
 const HUMAN = { kind: 'human' };
 const LEARNER = { kind: 'bot', botId: 'b_learner' };
+const OWL = 'b_owl12345';   // 記憶の層は bot ごとだけ（ADR 0385）。学ぶ発言は、この bot の会話のもの
 const CWDS = { s_alpha: '/repo/alpha', s_beta: '/repo/beta' };
 const line = (prompt, head) => prompt.split('\n').find((part) => part.startsWith(head))?.slice(head.length);
 
@@ -27,27 +28,27 @@ export default async function (t) {
   const stack = [];
   try {
     // ---- 純粋な部品: 選び方
-    const e = (id, extra = {}) => ({ id, layer: 'user', text: `記憶 ${id}`, by: LEARNER, updatedAt: 100, ...extra });
+    const e = (id, extra = {}) => ({ id, layer: OWL, text: `記憶 ${id}`, by: LEARNER, updatedAt: 100, ...extra });
     const picked = selectNightlyCandidates([
       e('a_always', { tier: 'always' }), e('a_arch', { tier: 'archive' }), e('a_promise', { kind: 'promise', tier: 'always' }),
       e('w_alpha', { tier: 'workspace', workspace: '/repo/alpha' }), e('w_beta', { tier: 'workspace', workspace: '/repo/beta' }),
       e('u_none'), e('u_alpha', { workspace: '/repo/alpha' }), e('u_beta', { workspace: '/repo/beta' }),
       e('b_layer', { layer: 'b_other', tier: 'always' }),
-    ], { workspaces: ['/repo/alpha'], layers: ['user'] });
+    ], { workspaces: ['/repo/alpha'], layers: [OWL] });
     const ids = picked.entries.map((x) => x.id);
     t.ok('保存だけ・約束・読まない作業場所の「この作業場所で」・段の無い他の作業場所・見ない層は選ばない',
       !ids.some((id) => ['a_arch', 'a_promise', 'w_beta', 'u_beta', 'b_layer'].includes(id)), JSON.stringify(ids));
     t.ok('「いつも」・読む作業場所の記憶・作業場所の無い段なしを選ぶ。「いつも」が先', ids[0] === 'a_always' && ['w_alpha', 'u_none', 'u_alpha'].every((id) => ids.includes(id)) && picked.total === 7, JSON.stringify(picked));
     const heavy = (id, weight, updatedAt) => e(id, { tier: 'always', weight, updatedAt });
-    const byRecent = (list) => selectNightlyCandidates(list, { workspaces: [], layers: ['user'] }).entries.map((x) => x.id).join(',');
+    const byRecent = (list) => selectNightlyCandidates(list, { workspaces: [], layers: [OWL] }).entries.map((x) => x.id).join(',');
     t.ok('選ぶ順に重みは使わない（重みを入れ替えても同じ順）',
       byRecent([heavy('x', 1, 10), heavy('y', 5, 20)]) === 'y,x' && byRecent([heavy('x', 5, 10), heavy('y', 1, 20)]) === 'y,x');
     const crowd = Array.from({ length: 400 }, (_, i) => e(`c_${String(i).padStart(3, '0')}`, { tier: 'always', text: `長い記憶 ${i} ${'あ'.repeat(200)}`, updatedAt: 1000 + i }));
-    const limited = selectNightlyCandidates(crowd, { workspaces: [], layers: ['user'] });
+    const limited = selectNightlyCandidates(crowd, { workspaces: [], layers: [OWL] });
     t.ok(`記憶の分は ${NIGHTLY_MEMORY_TOKENS} トークンまで。「いつも」は 400 トークンまでで、新しい順に入る`,
       limited.tokens <= 400 && limited.entries.length > 0 && limited.entries.length < 400 && limited.omitted === 400 - limited.entries.length && limited.entries[0].id === 'c_399'
       && estimateTokens(JSON.stringify(limited.entries.map(nightlyItemOf))) <= NIGHTLY_MEMORY_TOKENS, JSON.stringify({ n: limited.entries.length, tokens: limited.tokens }));
-    t.ok('予算を絞ると渡す分も減る・0 なら空', selectNightlyCandidates(crowd, { layers: ['user'], budget: 1000 }).tokens <= 1000 && selectNightlyCandidates(crowd, { layers: ['user'], budget: 0 }).entries.length === 0);
+    t.ok('予算を絞ると渡す分も減る・0 なら空', selectNightlyCandidates(crowd, { layers: [OWL], budget: 1000 }).tokens <= 1000 && selectNightlyCandidates(crowd, { layers: [OWL], budget: 0 }).entries.length === 0);
     const item = nightlyItemOf(e('m_1', { tier: 'workspace', workspace: '/repo/alpha', weight: 5, strength: 3, why: '理由', sources: [{ kind: 'message' }], kind: 'pref' }));
     t.ok('渡す 1 件に重み・強さ・出どころ・理由・パス全体は入らない（作業場所は短い名前）',
       !('weight' in item) && !('strength' in item) && !('sources' in item) && !('why' in item) && item.workspace === 'alpha' && !JSON.stringify(item).includes('/repo') && item.tier === 'workspace' && item.by === 'bot:b_learner');
@@ -85,7 +86,7 @@ export default async function (t) {
       const sessions = new Map();
       let serial = 0;
       const say = (sessionId, ...texts) => {
-        const row = sessions.get(sessionId) ?? { messages: [], lastModified: 0 };
+        const row = sessions.get(sessionId) ?? { messages: [{ role: 'user', uuid: `first-${sessionId}`, text: 'bot への最初の指示', at: Date.now() }], lastModified: 0 };
         for (const text of texts) row.messages.push({ role: 'user', uuid: `u${++serial}`, text, at: Date.now() });
         row.lastModified = Math.max(row.lastModified + 1, Date.now());
         sessions.set(sessionId, row);
@@ -102,11 +103,11 @@ export default async function (t) {
           return { text: JSON.stringify(answer), usage: null, callId: `call-${prompts.length}` };
         },
       };
-      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async () => null }, memory, host, clock,
-        readMessages: async (id) => sessions.get(id)?.messages ?? [], listSessions: async () => [...sessions].map(([id, row]) => ({ id, backend: 'fake', lastModified: row.lastModified })),
+      const learner = createMemoryLearner({ dataDir: dir, channels, bots: { get: async ({ botId }) => (botId === OWL ? { botId, plain: false } : null) }, memory, host, clock,
+        readMessages: async (id) => sessions.get(id)?.messages ?? [], listSessions: async () => [...sessions].map(([id, row]) => ({ id, backend: 'fake', lastModified: row.lastModified, bot: { botId: OWL, kind: 'dm' } })),
         workspaceOf: (cwd) => cwd });
       stack.push(async () => { learner.close(); memory.stop(); await channels.close(); });
-      const add = (text, extra = {}) => memory.store.add({ layer: 'user', text, by: LEARNER, ...extra }).then((r) => r.entry);
+      const add = (text, extra = {}) => memory.store.add({ layer: OWL, text, by: LEARNER, ...extra }).then((r) => r.entry);
       const byId = async (id) => (await memory.list({})).find((x) => x.id === id);
       const sentOf = (prompt) => JSON.parse(line(prompt, 'Existing memories: ') ?? '[]');
       return { dir, memory, learner, prompts, sortPrompts, say, add, byId, sentOf };
@@ -118,9 +119,9 @@ export default async function (t) {
     const a = await fixture('flow', { call: () => {
       return {
         memories: [
-          { action: 'add', layer: 'user', kind: 'pref', text: 'ZZARCHIVEDZZ 保存だけに置いた古い記憶', sourceIndexes: [0] },   // 保存だけの記憶と同じ文（渡していないが、全件で重複と分かる）
-          { action: 'add', layer: 'user', kind: 'pref', text: 'ZZFORGOTTENZZ 忘れた記憶', sourceIndexes: [0] },   // 忘れた記憶と同じ文
-          { action: 'add', layer: 'user', kind: 'pref', text: '新しい記憶 ZZNEWZZ', sourceIndexes: [0] },
+          { action: 'add', layer: OWL, kind: 'pref', text: 'ZZARCHIVEDZZ 保存だけに置いた古い記憶', sourceIndexes: [0] },   // 保存だけの記憶と同じ文（渡していないが、全件で重複と分かる）
+          { action: 'add', layer: OWL, kind: 'pref', text: 'ZZFORGOTTENZZ 忘れた記憶', sourceIndexes: [0] },   // 忘れた記憶と同じ文
+          { action: 'add', layer: OWL, kind: 'pref', text: '新しい記憶 ZZNEWZZ', sourceIndexes: [0] },
         ],
         tiers: [
           { id: ids1.l2, tier: 'workspace', reason: 'alpha だけの話' }, { id: ids1.l3, tier: 'archive', reason: '済みの件' },

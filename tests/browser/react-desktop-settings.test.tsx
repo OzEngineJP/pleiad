@@ -79,7 +79,7 @@ test('memory reads on opening and removes its transport subscription on leaving'
   const operations = createMemoryPageOperations({ request, subscribe: () => unsubscribe }, { read, write: vi.fn() });
   const entry = desktopSettingsEntries({ memory: {
     operations, getPrefs: () => ({ memoryAutoLearn: true }), learnBackend: () => null, getAuth: vi.fn(),
-    onLogin: vi.fn(), openBot: vi.fn(), openSource: vi.fn(), memoryDirectory: vi.fn(),
+    onLogin: vi.fn(), openBot: vi.fn(),
   } }, t).find(item => item.id === 'memory');
   expect(request).not.toHaveBeenCalled();
   const Body = await entry!.loadBody!();

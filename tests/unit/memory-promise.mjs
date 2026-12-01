@@ -42,7 +42,7 @@ export default async function (t) {
     const clock = (() => { let c = 10_000; return () => ++c; })();
     const svc = createMemoryService({ dataDir: path.join(root, 'write'), channels, now: clock });
     await svc.start();
-    const wPromise = (author, ctx, extra = {}) => svc.write({ layer: 'user', text: '来週までに見積もりを出す約束', sources: grounds, kind: 'promise', ...extra }, author, ctx);
+    const wPromise = (author, ctx, extra = {}) => svc.write({ layer: BOT, text: '来週までに見積もりを出す約束', sources: grounds, kind: 'promise', ...extra }, author, ctx);
     t.ok('AI が約束を書くと MEMORY_REJECTED（promiseTodo）。保存もされない',
       await code(() => wPromise(BOT_AUTHOR, botCtx())) === 'MEMORY_REJECTED:promiseTodo' && !svc.store.entries().some((e) => e.kind === 'promise'));
     t.ok('ToDo のある会話（ctx.hasTodos）は promiseTodo（ToDo へ）', await code(() => wPromise(BOT_AUTHOR, botCtx({ hasTodos: true }))) === 'MEMORY_REJECTED:promiseTodo');
@@ -51,7 +51,7 @@ export default async function (t) {
       && await code(() => wPromise(LEARNER, botCtx({ sessionId: undefined }))) === 'MEMORY_REJECTED:promiseTodo' && svc.store.entries().length === 0);
     const human = await wPromise(HUMAN, {}, { sources: undefined });
     t.ok('人は約束を書ける（今までどおり。段は standard）', human.kind === 'promise' && human.tier === 'standard');
-    const aiStop = await svc.write({ layer: 'user', text: '金曜はデプロイしない（決めたこと）', sources: grounds, kind: 'stop' }, BOT_AUTHOR, botCtx());
+    const aiStop = await svc.write({ layer: BOT, text: '金曜はデプロイしない（決めたこと）', sources: grounds, kind: 'stop' }, BOT_AUTHOR, botCtx());
     t.ok('AI は約束以外の種類（stop など）をこれまでどおり書ける', aiStop.kind === 'stop');
 
     // 直し: 約束にする直しは断る。約束でない行を約束に変える・約束の本文を AI が直すのも断る。保存だけへ寄せるのは通る
@@ -115,7 +115,7 @@ export default async function (t) {
       await invoke('sbot-none', 'memory.write', { layer: 'self', text: PROMISE, sources: grounds, kind: 'promise' });
       t.ok('言い直しても同じ ToDo は増えない', todoTexts('sbot-none').length === 1);
 
-      const toAgentTodo = await invoke('sx-agent', 'memory.write', { layer: 'user', text: PROMISE, sources: grounds, kind: 'promise' });
+      const toAgentTodo = await invoke('sx-agent', 'memory.write', { layer: BOT, text: PROMISE, sources: grounds, kind: 'promise' });
       t.ok('bot でない AI の会話（気がかりが無い）は、ToDo を作って足す', toAgentTodo.ok && Boolean(toAgentTodo.result.todoId) && todoTexts('sx-agent').join() === PROMISE
         && loopTexts().length === 0);
 
@@ -146,11 +146,11 @@ export default async function (t) {
     const tick = () => ++c;
     const seed = createMemoryStore({ dir: path.join(dataDir, 'memory'), now: tick, titleOf: () => 'あなたについて' });
     await seed.init();
-    const oldPromise = (await seed.add({ layer: 'user', text: '段の無い古い約束（人が書いた）', by: HUMAN, kind: 'promise' })).entry;
+    const oldPromise = (await seed.add({ layer: BOT, text: '段の無い古い約束（人が書いた）', by: HUMAN, kind: 'promise' })).entry;
     const botPromise = (await seed.add({ layer: BOT, text: 'bot が書いた古い約束', by: BOT_AUTHOR, kind: 'promise', sources: [] })).entry;
-    const keep = (await seed.add({ layer: 'user', text: '段の無い普通の好み', by: HUMAN, kind: 'preference' })).entry;
-    const plainOld = (await seed.add({ layer: 'user', text: '種類の無い古い行', by: HUMAN })).entry;
-    const placed = (await seed.add({ layer: 'user', text: '段のある約束（人が always にした）', by: HUMAN, kind: 'promise', tier: 'always' })).entry;
+    const keep = (await seed.add({ layer: BOT, text: '段の無い普通の好み', by: HUMAN, kind: 'preference' })).entry;
+    const plainOld = (await seed.add({ layer: BOT, text: '種類の無い古い行', by: HUMAN })).entry;
+    const placed = (await seed.add({ layer: BOT, text: '段のある約束（人が always にした）', by: HUMAN, kind: 'promise', tier: 'always' })).entry;
     seed.close();
 
     const events = [];
@@ -158,7 +158,7 @@ export default async function (t) {
     await mig.start();
     const list0 = await mig.list({});
     const after = (id) => list0.find((e) => e.id === id);
-    t.ok('起動で段の無い約束（user 層・bot の層とも）は archive になる', after(oldPromise.id).tier === 'archive' && after(botPromise.id).tier === 'archive');
+    t.ok('起動で段の無い約束（人が書いたものも bot が書いたものも）は archive になる', after(oldPromise.id).tier === 'archive' && after(botPromise.id).tier === 'archive');
     t.ok('updatedAt・by・本文は動かさない（AI も通さない）', after(oldPromise.id).updatedAt === oldPromise.updatedAt && after(oldPromise.id).by.kind === 'human' && !after(oldPromise.id).origBy
       && after(oldPromise.id).text === oldPromise.text && after(botPromise.id).by.botId === BOT && after(botPromise.id).updatedAt === botPromise.updatedAt);
     t.ok('約束は以前の段に関わらず archive、未分類の記憶は段なしのまま', !after(keep.id).tier && !after(plainOld.id).tier && after(placed.id).tier === 'archive');
@@ -189,8 +189,8 @@ export default async function (t) {
     await live.start();
     const ask = (session, incomingText = '', extra = {}) => live.turnContext({ bot: { id: BOT }, session, incomingText, now: AT, locale: 'ja', ...extra });
     const noteOf = (r) => flat(r.notes);
-    const shown = await live.write({ layer: 'user', text: 'レビューは小さい差分で出す', tier: 'always' }, HUMAN, {});
-    const hidden = await live.write({ layer: 'user', text: '保存だけにした古い見積もりの約束', tier: 'archive', kind: 'promise' }, HUMAN, {});
+    const shown = await live.write({ layer: BOT, text: 'レビューは小さい差分で出す', tier: 'always' }, HUMAN, {});
+    const hidden = await live.write({ layer: BOT, text: '保存だけにした古い見積もりの約束', tier: 'archive', kind: 'promise' }, HUMAN, {});
     const hiddenBot = await live.write({ layer: BOT, text: '保存だけにした bot の層の見積もりの約束', tier: 'archive' }, HUMAN, {});
     const start = await ask({ snapshotDue: true, memRev: 0, delivered: [] }, '見積もりの約束はどうなった');
     t.ok('核の写しに archive は入らない（段のない・always の行は入る）', noteOf(start).includes(CORE_TAG) && noteOf(start).includes('レビューは小さい差分') && !noteOf(start).includes('見積もりの約束'));
@@ -199,9 +199,9 @@ export default async function (t) {
     t.ok('次のターンの関係する記憶にも出ない', !flat(next.notes).includes('見積もりの約束') && flat(next.notes).includes(TURN_TAG));
 
     // 差分: archive の追加・直し・忘却は出ない。archive から戻した行は「直した」で届く。archive へ寄せた行は出ない（段を付けた記録が差分に出ない）
-    const visible = await live.write({ layer: 'user', text: '朝会は 10 分で終える', tier: 'always' }, HUMAN, { sessionId: 'other' });
-    const plain = await live.write({ layer: 'user', text: 'あとで保存だけにする行です', tier: 'always' }, HUMAN, { sessionId: 'other' });
-    await live.write({ layer: 'user', text: '保存だけで足された約束の行', tier: 'archive', kind: 'promise' }, HUMAN, { sessionId: 'other' });
+    const visible = await live.write({ layer: BOT, text: '朝会は 10 分で終える', tier: 'always' }, HUMAN, { sessionId: 'other' });
+    const plain = await live.write({ layer: BOT, text: 'あとで保存だけにする行です', tier: 'always' }, HUMAN, { sessionId: 'other' });
+    await live.write({ layer: BOT, text: '保存だけで足された約束の行', tier: 'archive', kind: 'promise' }, HUMAN, { sessionId: 'other' });
     await live.edit({ id: plain.id, tier: 'archive' }, HUMAN, { sessionId: 'other' });
     await live.edit({ id: hidden.id, text: '保存だけの約束の本文を直した' }, HUMAN, { sessionId: 'other' });
     const delta = await ask({ snapshotDue: false, memRev: next.memRev, delivered: next.delivered }, '予定');
@@ -214,17 +214,17 @@ export default async function (t) {
     t.ok('保存だけから戻した行は、また配送の対象になる（差分に出る）', noteOf(delta3).includes('あとで保存だけにする行です'));
 
     // search / list / get
-    const found = await live.search({ query: '見積もりの約束', layer: 'user' });
+    const found = await live.search({ query: '見積もりの約束', layer: BOT });
     t.ok('search に archive は出ない', !found.some((e) => e.id === hidden.id) && !(await live.search({ query: '見積もりの約束' })).some((e) => e.tier === 'archive'));
     t.ok('search は archive 以外の行を引く（段なし・always）', (await live.search({ query: 'レビューは小さい差分' })).some((e) => e.id === shown.id));
-    const all = await live.list({ layer: 'user' });
+    const all = await live.list({ layer: BOT });
     t.ok('list には archive も出る（段つき）', all.find((e) => e.id === hidden.id)?.tier === 'archive' && (await live.get({ id: hidden.id })).tier === 'archive');
     live.stop();
 
     // ---- 段の無い記憶はこれまでどおり配送・検索される
     const legacy = createMemoryService({ dataDir: path.join(root, 'legacy'), channels, now: tick });
     await legacy.start();
-    await legacy.store.add({ layer: 'user', text: '段のない古い好み：コーヒーは濃いめ', by: HUMAN });
+    await legacy.store.add({ layer: BOT, text: '段のない古い好み：コーヒーは濃いめ', by: HUMAN });
     const l0 = await legacy.turnContext({ bot: { id: BOT }, session: { snapshotDue: true, memRev: 0, delivered: [] }, incomingText: 'コーヒー', now: AT, locale: 'ja' });
     t.ok('未分類の記憶は検索にだけ出る', !flat(l0.notes).includes('コーヒーは濃いめ') && (await legacy.search({ query: 'コーヒーは濃いめ' })).length === 1);
     legacy.stop();

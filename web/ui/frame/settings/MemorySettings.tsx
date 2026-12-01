@@ -2,14 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { authOutOf, learnEnabledOf } from '../../../memory-model.mjs';
 import { botIcon } from '../../../channels/bot-icon.mjs';
-import { createMemoryList } from '../../../channels/memory-list.mjs';
 import { Button } from '../../components/Button';
 import { Input } from '../../components/Input';
 import type { createMemoryPageOperations } from '../../data/memory-page-settings.mjs';
 import type { Translate } from '../types';
 
 type Operations = ReturnType<typeof createMemoryPageOperations>;
-type MemoryListOptions = Parameters<typeof createMemoryList>[1];
 type Backend = { id: string };
 type MemoryPrefs = { memoryAutoLearn?: boolean; memoryLearnPaused?: boolean; memoryLearnAt?: string };
 
@@ -20,8 +18,6 @@ export interface MemorySettingsSource {
   getAuth: (id: string) => Parameters<typeof authOutOf>[0];
   onLogin: (backend: Backend) => void;
   openBot: (id: string) => void;
-  openSource: MemoryListOptions['openSource'];
-  memoryDirectory: MemoryListOptions['lookup'];
 }
 
 const pollMs = 2000;
@@ -42,24 +38,6 @@ function BotIcon({ bot }: { bot: Parameters<typeof botIcon>[0] }) {
     return () => icon.remove();
   }, [bot]);
   return <span ref={host} style={{ display: 'contents' }} />;
-}
-
-function SharedMemoryList({ source, open }: { source: MemorySettingsSource; open: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  const list = useRef<ReturnType<typeof createMemoryList> | null>(null);
-  useEffect(() => {
-    const view = createMemoryList({ invoke: source.operations.invoke }, {
-      lookup: source.memoryDirectory, openSource: source.openSource, userOnly: true,
-    });
-    list.current = view;
-    host.current?.append(view.el);
-    return () => {
-      list.current = null;
-      view.el.remove();
-    };
-  }, [source]);
-  useEffect(() => { if (open) void list.current?.refresh('user'); }, [open]);
-  return <div ref={host} hidden={!open} />;
 }
 
 const knownReasons = new Set(['legacyPromise', 'unconfirmedImportance', 'organizer', 'deadlineElapsed',
@@ -133,14 +111,13 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   const { operations } = source;
   const [prefs, setPrefs] = useState(source.getPrefs);
   const [enabled, setEnabled] = useState<boolean>();
-  const [directory, setDirectory] = useState<Awaited<ReturnType<Operations['readDirectory']>>>({ bots: [], common: false });
+  const [directory, setDirectory] = useState<Awaited<ReturnType<Operations['readDirectory']>>>({ bots: [] });
   const [status, setStatus] = useState<Awaited<ReturnType<Operations['readStatus']>>>(undefined);
   const [enabledSaving, setEnabledSaving] = useState(false);
   const [enabledError, setEnabledError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [time, setTime] = useState<string | null>(null);
-  const [commonOpen, setCommonOpen] = useState<boolean | null>(null);
   const refresh = useRef<() => void>(() => {});
   const refreshStatus = useRef<() => Promise<void>>(async () => {});
   const backend = source.learnBackend();
@@ -148,8 +125,7 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
   const auto = learnEnabledOf(null, prefs);
   const failed = learnEnabledOf(status, prefs) && !status?.running
     && (status === null || status?.failure || status?.halted || authOut);
-  const showCommon = directory.common && (!enabled || !directory.bots.length);
-  const showDirectory = directory.bots.length > 0 || showCommon;
+  const showDirectory = directory.bots.length > 0;
 
   useEffect(() => {
     let mounted = true;
@@ -193,8 +169,6 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
       refreshStatus.current = async () => {};
     };
   }, [source, operations]);
-
-  useEffect(() => { if (!showCommon) setCommonOpen(open => open === null ? null : false); }, [showCommon]);
 
   async function savePreference(key: 'memoryAutoLearn' | 'memoryLearnAt', value: boolean | string) {
     setSaving(true);
@@ -250,9 +224,7 @@ export function MemorySettings({ source, t }: { source: MemorySettingsSource; t:
         {directory.bots.map((bot: { id: string; name: string }) => <Button className="mem-bot" key={bot.id} onClick={() => source.openBot(bot.id)}>
           <BotIcon bot={bot} /><span>{bot.name} ›</span>
         </Button>)}
-        {showCommon && <Button className="mem-bot" onClick={() => setCommonOpen(!commonOpen)}>{t('channels:memory.scopeUser')}</Button>}
       </span>
     </div>
-    {commonOpen !== null && <SharedMemoryList source={source} open={showCommon && commonOpen} />}
   </>;
 }

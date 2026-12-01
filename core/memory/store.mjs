@@ -1,10 +1,10 @@
-// 記憶の正本（ADR 0110）。markdown（<dir>/user.md・<dir>/bots/<botId>.md）と変更履歴（rev・墓石・誰がしたか）。
+// 記憶の正本（ADR 0110。層は bot ごとだけ。ADR 0385）。markdown（<dir>/bots/<botId>.md）と変更履歴（rev・墓石・誰がしたか）。
 // 履歴は <dir>/log.jsonl。bot の削除時には既存 memory_state の memory.log / memory.log.meta へ移し、以降は行単位で保存・削除する（ADR 0293）。
 // 索引（index.mjs）は派生で、ここが持つのは正本だけ。
 //
 // markdown の形（docs/channels.md の元の計画 §1.6）:
-//   <!-- pleiad-memory v1 layer=user -->
-//   # あなたについて
+//   <!-- pleiad-memory v1 layer=b_… -->
+//   # <bot の名前>
 //
 //   - 本文 <!-- {"id":"m_…","at":…,"up":…,"by":{…},"why":"…","src":[{…}],"k":"promise","w":3,"st":"open"} -->
 //   1 行 1 件。本文は人が読めて直せる。メタは行末の HTML コメントの JSON（読めない・無い行は「出どころ不明」の人の記憶として読む）。
@@ -32,7 +32,6 @@ import { newId, isId, isAuthor, authorKey } from '../channels/types.mjs';
 import { isMemoryKind, isMemoryStatus, isWeight } from './strength.mjs';
 
 export const MEMORY_TEXT_MAX = 300;
-export const USER_LAYER = 'user';
 
 /** 段（ADR 0110 の段 2）。always = いつも渡す・workspace = その作業場所の会話にだけ渡す・archive = 保存だけ。段なし = 未振り分け（従来どおり） */
 export const MEMORY_TIERS = ['always', 'workspace', 'standard', 'archive'];
@@ -42,8 +41,8 @@ export const WORKSPACE_MAX = 500;
 export const isWorkspace = (value) => typeof value === 'string' && value.length >= 1 && value.length <= WORKSPACE_MAX
   && !value.includes('\\') && !value.includes('\0') && !/[\r\n]/.test(value) && (value.length === 1 || !value.endsWith('/') || /^[A-Za-z]:\/$/.test(value));
 
-/** 層の id か（'user' か bot の id）。ファイル名になるので、それ以外は通さない */
-export const isLayer = (layer) => layer === USER_LAYER || isId(layer, 'bot');
+/** 層の id か（bot の id）。ファイル名になるので、それ以外は通さない */
+export const isLayer = (layer) => isId(layer, 'bot');
 
 /** 指紋用の正規化: NFKC・小文字・空白と記号を落とす（言い回しの細かい違いで墓石をすり抜けない） */
 export const fingerprintOf = (text) => crypto.createHash('sha256')
@@ -138,7 +137,7 @@ const sigOf = (st) => `${st.mtimeMs}:${st.size}`;
  */
 export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => layer } = {}) {
   const logFile = path.join(dir, 'log.jsonl');
-  const layerFile = (layer) => (layer === USER_LAYER ? path.join(dir, 'user.md') : path.join(dir, 'bots', `${layer}.md`));
+  const layerFile = (layer) => path.join(dir, 'bots', `${layer}.md`);
   /** @type {Map<string, any[]>} */
   const cache = new Map();           // layer → entries（hadMeta を持つ）
   const sigs = new Map();            // layer → ファイルの印（mtime:size）。自分で書いた後の値を入れる
@@ -226,7 +225,6 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
 
   async function listLayerNames() {
     const names = [];
-    try { await fs.access(path.join(dir, 'user.md')); names.push(USER_LAYER); } catch { /* 無ければ空の層 */ }
     try {
       for (const f of await fs.readdir(path.join(dir, 'bots'))) {
         const id = f.endsWith('.md') ? f.slice(0, -3) : null;
@@ -309,9 +307,9 @@ export function createMemoryStore({ dir, now = Date.now, titleOf = (layer) => la
     layers: () => [...cache.keys()],
     rev: () => rev,
     close() { handle?.release(); handle = null; journal = null; ready = false; },
-    // bot 削除では「忘れる」の取り消しも残さない。共通層の履歴は保持する。
+    // bot 削除では「忘れる」の取り消しも残さない。
     purgeLayer: (layer) => serial(async () => {
-      if (layer === USER_LAYER || !isLayer(layer)) throw new Error('invalid bot memory layer');
+      if (!isLayer(layer)) throw new Error('invalid bot memory layer');
       await ensureReady();
       await fs.unlink(layerFile(layer)).catch(e => { if (e.code !== 'ENOENT') throw e; });
       const next = records.filter(r => r.layer !== layer);

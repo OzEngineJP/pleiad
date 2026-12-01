@@ -108,4 +108,4 @@ After a bot replies in a channel, thread, or DM, the input shows suggested next 
 
 On the bot's page, press the "⋯" next to "Open DM" and choose "Delete bot…". You can also right-click the bot in the sidebar. Review what will be deleted and which conversations will be kept, then press "Delete". Built-in bots cannot be deleted.
 
-Deleting a bot removes its settings, activity notes, and dedicated memories, and pauses its routines. Shared memories about you are kept. Past conversations remain available under Chats for reading, but you cannot send more messages to them. If work, approval, or sending is pending, wait for it to finish before deleting the bot. Deletion cannot be undone.
+Deleting a bot removes its settings, activity notes, and dedicated memories, and pauses its routines. Past conversations remain available under Chats for reading, but you cannot send more messages to them. If work, approval, or sending is pending, wait for it to finish before deleting the bot. Deletion cannot be undone.

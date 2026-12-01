@@ -8,7 +8,7 @@
 //   SQLite の channel_threads（ADR 0115）  スレッドの状態
 //   <data>/channels/inbox.json        bot へ届ける前の出来事
 //   <data>/bots.json                  bot の定義
-//   <data>/memory/user.md・bots/<botId>.md・log.jsonl・index.sqlite   記憶
+//   <data>/memory/bots/<botId>.md・index.sqlite   記憶（変更履歴は SQLite の memory_state。ADR 0385 で user.md を廃した）
 //   <data>/routines.json              ルーティン
 // 新しいファイルは全部 { version: 1 } を持ち、読めない版は読み込まずに画面へ出して止める。
 import crypto from 'node:crypto';
@@ -93,7 +93,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   overrides?: { model?: true, effort?: true, mode?: true, cwd?: true },   // 以前のスレッドごとの上書きの印（ADR 0157）。残っていても読まない（ADR 0362）
  *   botId: string, kind: 'thread'|'dm'|'routine'|'learner'|'pulse',   // pulse = 心拍の安いモデルの隠れた会話（ADR 0126。投稿は作らず、channels.* の書き込みは断る）
  *   channelId: string|null, threadId: string|null, routineId?: string, taint?: 'webhook',
- *   memRev: number,                                       // 末尾の差分をどこまで渡したか（memory/log.jsonl の rev）
+ *   memRev: number,                                       // 末尾の差分をどこまで渡したか（記憶の変更履歴 memory_state の rev）
  *   snapshotDue: boolean,                                 // 次のターンで核の写しを渡す（始まり・圧縮の完了で true）
  *   recentDelivered?: boolean,                            // 最近のスレッドの申し送りを最初のターンで渡した印
  *   delivered: string[],                                  // この写しの後に渡した記憶の id（圧縮で空に）
@@ -102,7 +102,7 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   personaKey?: string }} SessionBot */                 // Antigravity の会話が最後に受け取った人格のハッシュ（直したら次のターンに新しい人格を渡す。ADR 0109）
 
 /** @typedef {{
- *   id: string, layer: 'user'|string,                     // 'user' か botId
+ *   id: string, layer: string,                            // botId（層は bot ごとだけ。ADR 0385）
  *   text: string, why?: string,
  *   sources: { kind: 'post'|'message', channelId?: string, postId?: string, sessionId?: string, messageId?: string, quote: string, at: number }[],
  *   at: number, updatedAt: number,
