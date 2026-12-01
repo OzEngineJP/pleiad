@@ -262,6 +262,38 @@ export class HolderClient extends EventEmitter {
     }
     return killed;
   }
+  /**
+   * 子 1 つを木ごと止め、止まったのを見てから記録を捨てる（release: false なら捨てない）。
+   * 保持役は sub の無い親の kill を黙って捨てる（holder.mjs の kill）。この接続が付いていない子（前の世代のサーバーが起こし、
+   * 起動で拾ったまま使っていない子）は、先に attach してから止める。戻りは止まった（もう居ない）のを見届けたか。
+   * 見届けられなければ記録は残す（release は生きた子を断る。付けたままにして、次に止める・keepMs が拾う）。
+   * from は付けるときの記録の読み始め（止めるだけなので、分かっていれば今の通番の次を渡して記録を流し直させない）
+   */
+  async stopChild(id, { waitMs = 3000, release = true, from } = {}) {
+    if (!this.connected || !id) return false;
+    let exited = false, onExit = null, timer = null;
+    // attach の答えより先に exit が届いても取りこぼさないよう、先に聞く
+    const gone = new Promise(resolve => {
+      onExit = frame => { if (frame?.id === id) { exited = true; resolve(); } };
+      this.on('exit', onExit);
+    });
+    try {
+      if (!this.attached.has(id)) {
+        let state;
+        try { state = await this.attach(id, Number.isInteger(from) && from >= 1 ? { from } : {}); } catch { return false; }   // 記録が無い（もう捨てた）・つながりが切れた
+        if (state?.alive === false) exited = true;
+      }
+      if (!exited) {
+        this.kill(id, { tree: true });
+        await Promise.race([gone, new Promise(resolve => { timer = setTimeout(resolve, waitMs); timer.unref?.(); })]);
+      }
+    } finally {
+      clearTimeout(timer);
+      this.off('exit', onExit);
+    }
+    if (exited && release) this.release(id);
+    return exited;
+  }
   /** 記録の [from, to] を読み直す（再生用）。記録から落ちた分があれば truncated */
   replay(id, from, to) {
     const reqId = `r${++this.reqSeq}`;

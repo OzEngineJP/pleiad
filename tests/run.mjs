@@ -505,6 +505,8 @@ const SUITES = [
   './unit/context-bridge-timeouts.mjs',
   // 保持役の MCP の口（core/context-mcp-held.mjs）の閉じ方: 止める・記録を捨てる・手を離す
   './unit/context-mcp-held.mjs',
+  // 起動で拾った MCP の子を、付けてから止める（本物の保持役と使い捨ての子。付けずに kill すると保持役が捨てて残り続けた）
+  './unit/context-held-stop.mjs',
   './unit/context-paging.mjs',
   './unit/mcp-orphans.mjs',
   './unit/worktree-mcp.mjs',
