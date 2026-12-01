@@ -141,6 +141,7 @@ export function wireComposer() {
     get pendingChoice() { return app.pendingChoice; },
     get persistDraft() { return app.persistDraft; },
     get place() { return app.place; },
+    get plusHost() { return app.plusHost; },
     get provisionalByMessage() { return app.provisionalByMessage; },
     get provisionalPresent() { return app.provisionalPresent; },
     get readStorage() { return app.readStorage; },

@@ -5,6 +5,8 @@ import { chooseHost, createHostMemory } from './plus-host-choice.mjs';
 const STREAM_TIMEOUT = 30_000;
 const BULK_TIMEOUT = 60_000;
 const bulkPath = /^\/bulk\/[0-9a-f]{32}$/;
+/** まだ作っていないクラウドのホスト（Plus の一覧に無い）。id は中継の id と重ならない形にする */
+const NEW_CLOUD = Object.freeze({ id: 'cloud:new', kind: 'cloud', status: 'offline' });
 
 function pause(ms, signal) {
   signal.throwIfAborted();
@@ -158,17 +160,25 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
   }
 
   async function catalog(connection, hostId, preferredHostId) {
-    const { hosts, updatesRequired = [] } = await api(connection, '/session/hosts?' + new URLSearchParams({ tenantId: connection.tenant.id }));
+    const listed = await api(connection, '/session/hosts?' + new URLSearchParams({ tenantId: connection.tenant.id }));
+    const { updatesRequired = [] } = listed;
+    // Plus は、一度も起動していない（行の無い）クラウドのホストを一覧に載せない。起動できるアカウントには、
+    // 止まっているクラウドのホストとして見せる（選ぶと起動して作る。Pleiad Agent はクラウドのホストに入っている）。
+    // 黙って作らないよう、自分から選ぶのは、ほかにホストが 1 つも無いときだけ（PC があれば、ホストの切り替えから選ぶ）
+    const fresh = connection.cloudEnabled && !listed.hosts.some(host => host.kind === 'cloud') ? { ...NEW_CLOUD } : null;
+    const hosts = fresh ? [...listed.hosts, fresh] : listed.hosts;
+    // まだ作っていないクラウドを指していたのに、もう作られていれば、そのクラウドのホスト
+    const find = id => hosts.find(host => host.id === id) ?? (id === NEW_CLOUD.id ? hosts.find(host => host.kind === 'cloud') : undefined);
     const memory = hostMemory.read(...remembered(connection));
     const approved = new Set(memory.approved);
     connection.hosts = hosts.map(host => ({ ...hostSummary(host),
       ...(host.kind === 'pc' && approved.has(host.id) && { approved: true }) }));
     connection.updatesRequired = updatesRequired;
-    if (hostId) return hosts.find(host => host.id === hostId);
+    if (hostId) return find(hostId);
     // 画面で選び直したホストは、使えなくても（オフライン・許可が要る・版が古い）そこへつなぎ、そのホストの案内を出す
     const chosen = memory.chosen && hostMemory.take(...remembered(connection));
-    return hosts.find(host => host.id === chosen) ?? chooseHost(hosts,
-      { preferred: preferredHostId, last: memory.last, approved, cloudEnabled: connection.cloudEnabled });
+    return (chosen && find(chosen)) ?? chooseHost(listed.hosts,
+      { preferred: preferredHostId, last: memory.last, approved, cloudEnabled: connection.cloudEnabled }) ?? fresh ?? undefined;
   }
 
   const cloudPath = connection => '/session/cloud-host/' + encodeURIComponent(connection.tenant.id);
@@ -363,7 +373,9 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         const [stale] = connection.updatesRequired;
         return stale ? publish('update-required', { name: stale }) : publish('no-host');
       }
-      if (host.kind === 'cloud') {
+      // まだ作っていないクラウドのホストは、問い合わせると 404 になる。止まっているものとして扱い、起動で作る
+      if (host.id === NEW_CLOUD.id) publish('cloud-stopped', { cloudState: 'stopped' });
+      else if (host.kind === 'cloud') {
         mountCloud(connection, await awaitCloud(connection, await inspectCloud(connection)));
       } else if (host.updateRequired) publish('update-required', { name: host.name });
       else if (host.status === 'offline') publish('host-offline');

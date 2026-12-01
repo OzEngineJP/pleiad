@@ -615,7 +615,8 @@ function topView(ctx) {
   const conn = connShown(d);
   if (d.backend) {
     rows.push(navRow({ key: "nav:agent", ic: logo(d.backend), label: t("composer.agent"), value: labelOf(d.backend),
-      meta: conn ? null : weekMeta(agentRowUsage(d, d.backend)), onClick: d.backendSwitchable ? () => go("agent") : null }));
+      // 担当が 1 つでも、選べない Pleiad Agent の案内（d.agentHint）があれば開く
+      meta: conn ? null : weekMeta(agentRowUsage(d, d.backend)), onClick: d.backendSwitchable || d.agentHint ? () => go("agent") : null }));
   }
   if (conn) {
     const sel = connSelected(d);
@@ -661,7 +662,7 @@ function subView(ctx) {
   const wrap = (title, parts) => { const box = el("div", "view-in"); box.append(backRow(title), ...parts.filter(Boolean)); return [box]; };
   switch (st.view) {
     case "agent": {
-      if (!d.backendSwitchable) return null;
+      if (!d.backendSwitchable && !d.agentHint) return null;
       const usable = [], other = [];
       for (const b of d.backends ?? []) {
         const v = d.agentView?.(b.id) ?? null;
@@ -670,6 +671,18 @@ function subView(ctx) {
             disabledReason: b.id === d.backend ? null : ctx.blocked?.("agent", b.id),
             onPick: () => ctx.pick("agent", () => { if (b.id !== d.backend) ctx.on.backend(b.id); }) }));
         } else other.push(unusableAgentRow(b, v));
+      }
+      // このホストで選べない Pleiad Agent（web/pleiad-agent-hint.mjs）。訳と、取れるなら次の一手
+      const hint = d.agentHint;
+      if (hint) {
+        let op = null;
+        if (hint.action) {
+          op = el("button", "btn btn-primary", hint.action.label);
+          op.type = "button";
+          op.dataset.key = "agent:hint";
+          op.onclick = () => { ctx.hide(false); hint.action.run(); };
+        }
+        other.push(unusableAgentRow(hint, { status: hint.status, op }));
       }
       const links = [];
       if (d.destination?.openUsage) links.push(linkRow({ key: "agent:usage", ic: glyph(CHART), text: t("composer.usage"), onClick: () => { ctx.hide(false); d.destination.openUsage(); } }));

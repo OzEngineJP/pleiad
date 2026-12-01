@@ -3524,6 +3524,12 @@
     },
     "agent": "Agent",
     "usage": "Usage",
+    "pleiadAgent": {
+      "useCloud": "Not available on this PC · available on the cloud host",
+      "toCloud": "Use in the cloud",
+      "plusOnly": "Available on the Pleiad Plus cloud host",
+      "desktop": "In testing · available on the Pleiad Plus cloud host (to try it on this PC, add pleiad-agent to the AGENT_HOST_BACKENDS environment variable and restart)"
+    },
     "account": {
       "connectors": {
         "count": "{{n}} connectors",

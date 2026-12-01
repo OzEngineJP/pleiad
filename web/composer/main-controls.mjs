@@ -4,6 +4,7 @@ import { t } from '../i18n.mjs';
 import { defaultModelOf, vocabKey, vocabReady } from '../composer-vocab.mjs';
 import { weekUsage } from '../header-usage.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
+import { pleiadAgentHint } from '../pleiad-agent-hint.mjs';
 
 export function createMainControls(ports) {
   let controls;
@@ -251,6 +252,8 @@ export function createMainControls(ports) {
           // エージェントが 1 つしか無ければ選ぶ口を出さない
           backendSwitchable: ports.backends.length > 1,
           agentView: (id) => { const b = ports.backends.find((x) => x.id === id); return b ? ports.agentRows.condensed(ports.rowAgent(b)) : null; },
+          // このホストで選べない Pleiad Agent の行（訳と、クラウドのホストへ移る口）
+          agentHint: pleiadAgentHint({ backends: ports.backends, plusHost: ports.plusHost }),
           models: modelsReady ? ports.models : {}, modelsPending: !modelsReady, model: ports.model,
           // 安全装置で切り替わったモデル（選んだモデルの札に「⇄ X」を添える）
           switched: ports.switched && ports.switched.sessionId === ports.current && !ports.answeredByChosen(ports.switched.model) ? { label: modelDisplayName(ports.models ?? {}, ports.switched.model) } : null,

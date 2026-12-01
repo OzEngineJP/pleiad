@@ -118,6 +118,8 @@ const SUITES = [
   // Plus のブラウザー版をリモートと同じ動きに（起動で最後の会話を開く・確かめられない worktree の警告を出さない）
   './unit/plus-browser-parity.mjs',
   './unit/plus-browser-access.mjs',
+  // 担当の一覧に Pleiad Agent が無いときの案内（web/pleiad-agent-hint.mjs）
+  './unit/pleiad-agent-hint.mjs',
   // 遅い命令・イベントループ・送信待ちの診断記録
   './unit/slow-log.mjs',
   './unit/app-cpu-profile.mjs',

@@ -380,6 +380,63 @@ scenario('without an approved PC the cloud comes next and a stopped cloud is off
   assert.equal(mounts.length, 0);
 });
 
+// ---- 一度も起動していないクラウド（Plus の一覧に無い）。Pleiad Agent はクラウドのホストにしか入っていないので、
+// 起動できるアカウントには、止まっているクラウドとして見せる
+const freshCloud = 'cloud:new';
+
+scenario('a never-started cloud is offered as stopped when no other host exists, without asking Plus for it', async t => {
+  let woke = false;
+  const { transport, requests } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hosts: [],
+    send({ path }) {
+      if (path.startsWith('/session/hosts?')) return json({ hosts: woke ? [cloud] : [] });
+      if (path.endsWith('/wake')) { woke = true; return json(cloudRunning); }
+      if (path === '/session/cloud-host/team') return woke ? json(cloudRunning) : json({ error: { code: 'not_found' } }, 404);
+    } });
+  await transport.connect();
+  assert.equal(transport.status.state, 'cloud-stopped');
+  assert.equal(transport.status.host.id, freshCloud);
+  assert.deepEqual(transport.status.hosts.map(host => [host.id, host.kind]), [[freshCloud, 'cloud']]);
+  assert.equal(requests.some(request => request.path === '/session/cloud-host/team'), false);
+  await transport.wakeCloud();
+  assert.equal(transport.status.host.id, cloud.id, 'waking creates the cloud and connects to the real host');
+});
+
+scenario('with a PC the never-started cloud is listed but the PC is chosen; choosing the cloud wakes it next time', async t => {
+  const hostMemory = createHostMemory({ storage: null });
+  const account = { ...basicAccount, cloudEnabled: true };
+  const first = fixture(t, { account, hostMemory });
+  await first.transport.connect();
+  assert.equal(first.mounts[0].options.hostId, pc.id);
+  assert.deepEqual(first.transport.status.hosts.map(host => host.id), [pc.id, freshCloud]);
+  assert.equal(first.transport.choose(freshCloud), true);
+  first.transport.close();
+
+  const second = fixture(t, { account, hostMemory });
+  await second.transport.connect();
+  assert.equal(second.transport.status.state, 'cloud-stopped');
+  assert.equal(second.mounts.length, 0);
+});
+
+scenario('a cloud chosen before it existed resolves to the real cloud once Plus lists it', async t => {
+  const hostMemory = createHostMemory({ storage: null });
+  hostMemory.choose(basicAccount.accountId, team.id, freshCloud);
+  const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true }, hostMemory, hosts: [pc, cloud],
+    send({ path }) { if (path === '/session/cloud-host/team') return json(cloudRunning); } });
+  await transport.connect();
+  assert.equal(mounts[0].options.hostId, cloud.id);
+  assert.deepEqual(transport.status.hosts.map(host => host.id), [pc.id, cloud.id]);
+});
+
+scenario('an account that cannot start a cloud sees no never-started cloud', async t => {
+  const empty = fixture(t, { send({ path }) { if (path.startsWith('/session/hosts?')) return json({ hosts: [] }); } });
+  await empty.transport.connect();
+  assert.equal(empty.transport.status.state, 'no-host');
+  empty.transport.close();
+  const withPc = fixture(t);
+  await withPc.transport.connect();
+  assert.deepEqual(withPc.transport.status.hosts.map(host => host.id), [pc.id]);
+});
+
 scenario('an account that cannot start its stopped cloud falls back to an unapproved PC and asks it for approval', async t => {
   const { transport, mounts } = fixture(t, { hosts: [stoppedCloud, otherPc] });
   await transport.connect();
