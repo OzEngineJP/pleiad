@@ -1,5 +1,5 @@
 import { collabSubscriber, createLivePages } from '../../../core/plus/live-page.mjs';
-import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
+import { WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
   scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
 
 /**
@@ -12,8 +12,12 @@ export async function deletionScheduled(app) {
   try { return scheduledForDeletion((await app.loadSession()).tenant); } catch { return false; }
 }
 
-function rowValues({ cells, ...row }) {
-  return { ...row, values: Object.fromEntries(Object.entries(cells).map(([id, value]) => [id, { value }])) };
+// Plus returns a calculated column's failure (a formula dividing by zero) in errors[propertyId] = {code, message};
+// the screen reads it as the local store gives it, {value: null, error} in that cell.
+function rowValues({ cells, errors = {}, ...row }) {
+  const values = Object.fromEntries(Object.entries(cells).map(([id, value]) => [id, { value }]));
+  for (const [id, error] of Object.entries(errors)) values[id] = { value: null, error };
+  return { ...row, values };
 }
 
 function projectDatabaseView(database, view, rows) {
@@ -129,8 +133,9 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       return { key: workspaceKey(uid, id), current: id, reload: true };
     }
     if (operation === 'capabilities') {
-      // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure
-      try { return capabilitiesFor((await loadAccount()).tenant); } catch { return pagesCapabilities; }
+      // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure.
+      // Calculated columns (formula) are offered only when this Plus says it creates them.
+      try { return await capabilitiesWithPlus((await loadAccount()).tenant, () => send('capabilities', {})); } catch { return pagesCapabilities; }
     }
     if (unsupportedOperations.includes(operation)) {
       throw new WorkspaceRelayError('UNSUPPORTED', operation + ' is not available with Pleiad Plus pages yet');

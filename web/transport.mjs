@@ -109,7 +109,8 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
     const { scope, csrf } = await loadScope();
     signal?.throwIfAborted();
-    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope } });
+    // propertyKinds: 2 = this screen shows calculated columns (formula). Without it Plus hides them (and an older Plus ignores it)
+    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...input, version: 1, scope, propertyKinds: 2 } });
   }
 
   async function syncRequest(operation, body, { signal } = {}) {

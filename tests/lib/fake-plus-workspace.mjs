@@ -25,8 +25,13 @@ const statusOf = { INVALID: 400, NOT_FOUND: 404, CONFLICT: 409, GENERATION: 409,
 // Plus の getView / resolveView は、読み手（web/ui/data/plus-workspace.mjs）が組み立てる前の「生の行」（cells つき）と nextOffset を返す
 const rawView = (data, offset) => ({
   view: data.view, databaseId: data.database.id, nextOffset: data.nextOffset,
-  rows: data.rows.map(({ values, date, ...row }) => ({ ...row, databaseId: data.database.id,
-    cells: Object.fromEntries(Object.entries(values).map(([id, cell]) => [id, cell.value])) })),
+  // 計算の列の失敗は、本物の Plus と同じく cells に入れず errors[propertyId] = {code, message} にする
+  rows: data.rows.map(({ values, date, ...row }) => {
+    const errors = Object.fromEntries(Object.entries(values).filter(([, cell]) => cell.error).map(([id, cell]) => [id, cell.error]));
+    return { ...row, databaseId: data.database.id,
+      cells: Object.fromEntries(Object.entries(values).filter(([, cell]) => !cell.error).map(([id, cell]) => [id, cell.value])),
+      ...(Object.keys(errors).length && { errors }) };
+  }),
   offset,
 });
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
@@ -169,7 +174,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     commentAuthorName: 'Hanako Yamada', // Plus が読むときに付ける投稿者の今の表示名（メールの @ より前ではない名前にして、取り違えを見分ける）
     attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
-    newerDocs: new Map(), // pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
+    formulas: true,       // false なら、数式の列（capabilities・parseFormula・kind formula）を持たない古い Plus を真似る
+    newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
       email: 'person@example.test', pagesEnabled: true, preferredTenant: null, release: crypto.randomBytes(32).toString('hex') },
@@ -208,11 +214,19 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   };
   const choices = labels => labels.map(label => ({ id: crypto.randomUUID(), label }));
   const creatable = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
+  const kinds = () => state.formulas ? [...creatable, 'formula'] : creatable;
+  const formulaOf = body => {
+    if (body.kind !== 'formula') return {};
+    if (body.formula === null || typeof body.formula !== 'object') throw new WorkspaceError('INVALID', 'formula');
+    return { formula: body.formula };
+  };
+  // getDatabase が足す計算の結果（resultType・dependencies）は保存の入力には入れない
+  const stored = properties => properties.map(({ resultType, dependencies, ...property }) => property);
   // 本物の Plus は、選択肢 1 つごとに revision を 1 進める（行ごとの引き金）。足す・変えるの後に、選択肢の数だけ余分に進める
   const bump = (store, id, times) => {
     for (let count = 0; count < times; count += 1) {
       const next = store.getDatabase({ id });
-      store.saveDatabase({ id, properties: next.properties, views: next.views, ifRevision: next.revision });
+      store.saveDatabase({ id, properties: stored(next.properties), views: next.views, ifRevision: next.revision });
     }
   };
 
@@ -247,32 +261,34 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     getRow: (store, body) => store.getRow({ id: body.id }),
     addProperty: (store, body) => {
       const current = atRevision(store, body);
-      if (!creatable.includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
+      if (!kinds().includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
       const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
       if (!['select', 'multi_select'].includes(body.kind) && body.options?.length) throw new WorkspaceError('INVALID', 'options');
-      const property = { id: crypto.randomUUID(), name: body.name, kind: body.kind, ...(options.length || body.kind.endsWith('select') ? { options } : {}) };
-      store.saveDatabase({ id: body.databaseId, properties: [...current.properties, property], views: current.views, ifRevision: current.revision });
+      const property = { id: crypto.randomUUID(), name: body.name, kind: body.kind, ...(options.length || body.kind.endsWith('select') ? { options } : {}),
+        ...formulaOf(body) };
+      store.saveDatabase({ id: body.databaseId, properties: [...stored(current.properties), property], views: current.views, ifRevision: current.revision });
       bump(store, body.databaseId, options.length);
-      return { id: property.id, name: property.name, kind: property.kind, options };
+      return { id: property.id, name: property.name, kind: property.kind, options, ...formulaOf(body) };
     },
     changeProperty: (store, body) => {
       const current = atRevision(store, body);
       const old = current.properties.find(property => property.id === body.propertyId);
       if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
-      if (old.kind === body.kind || !creatable.includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
+      // 同じ種類の変更は、数式の式の置き換えだけ
+      if ((old.kind === body.kind && body.kind !== 'formula') || !kinds().includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
       const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
-      const next = { id: old.id, name: old.name, kind: body.kind, ...(body.kind.endsWith('select') ? { options } : {}) };
-      store.saveDatabase({ id: body.databaseId, properties: current.properties.map(property => property.id === old.id ? next : property),
+      const next = { id: old.id, name: old.name, kind: body.kind, ...(body.kind.endsWith('select') ? { options } : {}), ...formulaOf(body) };
+      store.saveDatabase({ id: body.databaseId, properties: stored(current.properties).map(property => property.id === old.id ? next : property),
         views: current.views, ifRevision: current.revision });
       bump(store, body.databaseId, options.length);
-      return { id: next.id, name: next.name, kind: next.kind, options };
+      return { id: next.id, name: next.name, kind: next.kind, options, ...formulaOf(body) };
     },
     saveView: (store, body) => {
       const current = atRevision(store, body);
       const id = body.viewId ?? crypto.randomUUID();
       if (body.viewId && !current.views.some(view => view.id === body.viewId)) throw new WorkspaceError('NOT_FOUND', 'view');
       const view = { id, name: body.name, kind: body.kind, settings: body.settings };
-      store.saveDatabase({ id: body.databaseId, properties: current.properties,
+      store.saveDatabase({ id: body.databaseId, properties: stored(current.properties),
         views: body.viewId ? current.views.map(old => old.id === id ? view : old) : [...current.views, view], ifRevision: current.revision });
       return { id, name: view.name, kind: view.kind, settings: body.settings };
     },
@@ -317,6 +333,15 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       store.getPage({ id: body.pageId });
       return state.comments.filter(comment => comment.pageId === body.pageId).map(comment => ({ ...comment }));
     },
+    // 数式の列を持つ Plus（state.formulas）は、作れる種類に formula を足して答える。古い Plus はこの操作を持たない
+    capabilities: () => {
+      if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
+      return { propertyKinds: [...creatable, 'formula'] };
+    },
+    parseFormula: (store, body) => {
+      if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
+      return store.parseFormula({ databaseId: body.databaseId, source: body.source });
+    },
     getDatabase: (store, body) => store.getDatabase({ id: body.id }),
     getView: (store, body) => rawView(store.getView({ databaseId: body.databaseId, viewId: body.viewId, offset: body.offset ?? 0,
       limit: body.limit }), body.offset ?? 0),
@@ -360,8 +385,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
         // ページ同期（exchange）の形・参照の断りは、本物の Plus と同じく code が bad_request で、理由は message にだけ入る
         if (operation?.startsWith('sync.') && code === 'INVALID') return send(res, 400, { error: { code: 'bad_request', message: error.message } });
         const fileSize = error.message === 'file-size';
+        // 数式の誤りは、本物の Plus と同じく理由を message に入れる（画面がそのまま出す）
         return reject(res, statusOf[code] ?? 400, code, code === 'QUOTA_EXCEEDED'
-          ? { quota: fileSize ? { kind: 'file-size', limit: state.attachmentLimit } : { kind: 'pages', limit: 1000 } } : {});
+          ? { quota: fileSize ? { kind: 'file-size', limit: state.attachmentLimit } : { kind: 'pages', limit: 1000 } }
+          : /^FORMULA_/.test(code) ? { message: error.message } : {});
       }
       throw error;
     }

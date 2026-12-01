@@ -12,8 +12,8 @@ import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs'
 import { PlusError } from './client.mjs';
 import { collabSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
-import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isInvalidReference, pagesCapabilities,
-  passthrough, codeForStatus, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
+  pagesCapabilities, passthrough, codeForStatus, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -25,6 +25,7 @@ export function relayErrorOf(error) {
     if (error.code === 'unauthenticated') return new WorkspaceRelayError('UNAUTHORIZED', 'Sign in to Pleiad Plus');
     if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
     const named = error.body?.code;
+    if (isFormulaError(named)) return new WorkspaceRelayError(named, String(error.body.message || named));
     if (typeof named === 'string' && passthrough.has(named)) {
       return new WorkspaceRelayError(named, named, { quota: named === 'QUOTA_EXCEEDED' ? error.body.quota : undefined });
     }
@@ -107,11 +108,14 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     return { key: workspaceKey(uid, id), current: id };
   }
 
-  /** 画面の入口の出し分けの印。読むだけのワークスペース（ゲスト）は、ページ・データベースを作る・消す・動かす入口を出さない */
+  /**
+   * 画面の入口の出し分けの印。読むだけのワークスペース（ゲスト）は、ページ・データベースを作る・消す・動かす入口を出さない。
+   * 計算の列（数式）は、Plus が作れると答えたときだけ出す
+   */
   async function capabilities() {
     try {
       const { tenant } = await loadWorkspace();
-      return capabilitiesFor(tenant);
+      return await capabilitiesWithPlus(tenant, () => app.workspaceRequest('capabilities', {}));
     } catch { return pagesCapabilities; }
   }
 
@@ -121,7 +125,8 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     loadScope: async () => ({ scope: await loadScope() }),
     async workspaceRequest(operation, input, { signal } = {}) {
       const scope = await loadScope();
-      return post('/v1/workspace-data/' + operation, { ...input, version: 1, scope }, signal);
+      // propertyKinds: 2 = this screen shows calculated columns (formula). Without it Plus hides them (and an older Plus ignores it)
+      return post('/v1/workspace-data/' + operation, { ...input, version: 1, scope, propertyKinds: 2 }, signal);
     },
     async syncRequest(operation, body, { signal } = {}) {
       await signedInUid();
@@ -164,6 +169,8 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
     getDatabase: input => read('getDatabase', input), getView: input => read('getView', input),
     resolveView: input => read('resolveView', input), getRow: input => read('getRow', input),
+    // 数式の確認（式の文字列を Plus が列の名前で解析する。手元のストアの parseFormula と同じ答え）
+    parseFormula: input => read('parseFormula', input),
     // 書く（と、書く操作と同じ組み立ての読み。ブラウザー版と同じ組み立て）
     ...writes,
   };

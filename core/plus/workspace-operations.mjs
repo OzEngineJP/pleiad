@@ -9,7 +9,7 @@
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
-import { creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
+import { calculatedKinds, creatableKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
   ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
@@ -19,6 +19,8 @@ const statusCode = new Map([[400, 'INVALID'], [401, 'UNAUTHORIZED'], [403, 'FORB
 // READ_ONLY は、削除予定の組織が書き込みを全部断るときの名前（編集の重なりの CONFLICT とは別。再試行では通らない）。
 // 名前を持たない古い Plus は同じ 409 を conflict で返すので、そちらは今までどおり CONFLICT になる
 export const passthrough = new Set(['CONFLICT', 'NOT_FOUND', 'FORBIDDEN', 'GENERATION', 'SCOPE', 'READ_ONLY', 'QUOTA_EXCEEDED', 'INVALID']);
+/** 数式の誤り（FORMULA_SYNTAX など）。手元のストアと同じ名前で、Plus の message（式のどこが違うか）を画面へそのまま渡す */
+export const isFormulaError = code => typeof code === 'string' && /^FORMULA_[A-Z_]+$/.test(code);
 const legacyId = /^legacy-(\d+)$/;
 
 /** 画面へ返す誤り。status は HTTP の状態、quota は QUOTA_EXCEEDED の上限の情報 */
@@ -52,6 +54,7 @@ export function failureOf(error) {
   if (error instanceof WorkspaceError || error?.name === 'AbortError') return error;
   if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
   const code = error?.code;
+  if (isFormulaError(code)) return new WorkspaceRelayError(code, String(error.message || code));
   if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
   if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
     { quota: error.quota });
@@ -114,6 +117,18 @@ export const scheduledForDeletion = tenant => typeof tenant?.deleteAt === 'strin
 /** 選んでいるワークスペース（tenant）の capabilities。ゲスト・削除予定の組織は、ページ・データベースを作る・消す・動かす入口を出さない */
 export const capabilitiesFor = tenant => tenant?.role === 'guest' || scheduledForDeletion(tenant)
   ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
+
+/**
+ * capabilitiesFor に、Plus が作れると答えた計算の列（数式など）を足す。ask は Plus の workspace-data/capabilities。
+ * 答えない（それより古い）Plus・つながらないときは capabilitiesFor のまま（計算の列を出さない）
+ */
+export async function capabilitiesWithPlus(tenant, ask) {
+  const base = capabilitiesFor(tenant);
+  let offered;
+  try { offered = (await ask())?.propertyKinds; } catch { return base; }
+  if (!Array.isArray(offered)) return base;
+  return { ...base, propertyKinds: [...base.propertyKinds, ...calculatedKinds.filter(kind => offered.includes(kind))] };
+}
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
 const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
@@ -386,11 +401,13 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     };
     try {
       for (const add of plan.adds) {
-        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }) });
+        const created = await write('addProperty', { name: add.name, kind: add.kind, ...(add.labels.length && { options: add.labels }),
+          ...(add.formula && { formula: add.formula }) });
         ids[add.id] = created.id;
       }
       for (const change of plan.kinds) {
-        await write('changeProperty', { propertyId: change.id, kind: change.kind, ...(change.labels.length && { options: change.labels }) });
+        await write('changeProperty', { propertyId: change.id, kind: change.kind, ...(change.labels.length && { options: change.labels }),
+          ...(change.formula && { formula: change.formula }) });
       }
       for (const view of plan.views) {
         const saved = await write('saveView', { ...(view.id && { viewId: view.id }), name: view.name, kind: view.kind,
@@ -419,10 +436,11 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
 }
 
 /**
- * Plus のページにまだ無い操作（取り込み・書き出し・被リンク・数式の確認）。どちらの版も 501 UNSUPPORTED で断る。
- * 画面は capabilities（transfer: false）で入口を出さないので、ふつうは呼ばれない
+ * Plus のページにまだ無い操作（取り込み・書き出し・被リンク）。どちらの版も 501 UNSUPPORTED で断る。
+ * 画面は capabilities（transfer: false）で入口を出さないので、ふつうは呼ばれない。
+ * 数式の確認（parseFormula）は Plus の同じ名前の操作へそのまま出す（古い Plus は持たないが、そのときは画面が数式の列を出さない）
  */
-export const unsupportedOperations = Object.freeze(['exchange', 'parseFormula', 'backlinks',
+export const unsupportedOperations = Object.freeze(['exchange', 'backlinks',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'importCsv', 'exportCsv']);
 
 /** 書く操作の名前（読み取り専用のブラウザー版は、これを受けない） */

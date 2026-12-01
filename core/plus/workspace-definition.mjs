@@ -6,6 +6,12 @@
 
 /** Plus で新しく足せる列の種類（画面の選べる種類 = 中継の capabilities.propertyKinds と同じ） */
 export const creatableKinds = Object.freeze(['text', 'number', 'boolean', 'select', 'multi_select', 'date']);
+/**
+ * Plus が計算する列の種類。Plus の capabilities（workspace-data/capabilities）が持つと答えたときだけ画面に出す
+ * （それより古い Plus は capabilities を持たず、この種類を作れない）。値は Plus がサーバーで計算する（手元のストアと同じ計算の部品）
+ */
+export const calculatedKinds = Object.freeze(['formula']);
+const addableKinds = new Set([...creatableKinds, ...calculatedKinds]);
 const choiceKinds = new Set(['select', 'multi_select']);
 const viewKinds = new Set(['table', 'board', 'list', 'calendar']);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -23,13 +29,15 @@ const dropped = ['columnWidths', 'titleName', 'groupBy'];
 function checkNewProperty(property, fail) {
   const { name, kind } = property;
   if (typeof name !== 'string' || !name.trim() || name.length > 256 || name.includes('\0')) fail('INVALID', 'Invalid property name');
-  if (!creatableKinds.includes(kind)) fail('UNSUPPORTED', `A ${kind} column cannot be added with Pleiad Plus pages yet`);
+  if (!addableKinds.has(kind)) fail('UNSUPPORTED', `A ${kind} column cannot be added with Pleiad Plus pages yet`);
   const labels = choiceKinds.has(kind) ? labelsOf(property).map(label => typeof label === 'string' ? label.trim() : '') : [];
   if (!choiceKinds.has(kind) && (property.options ?? []).length) fail('INVALID', 'Only select columns have options');
   if (labels.length > 100 || labels.some(label => !label || label.length > 256) || new Set(labels).size !== labels.length) {
     fail('INVALID', 'Invalid select options');
   }
-  return { name: name.trim(), kind, labels };
+  // 数式は parseFormula（Plus）が返した式をそのまま渡す。型・循環の確かめは Plus がする
+  if (kind === 'formula' && !isObject(property.formula)) fail('INVALID', 'Invalid formula');
+  return { name: name.trim(), kind, labels, ...(kind === 'formula' && { formula: property.formula }) };
 }
 
 /**
@@ -37,8 +45,8 @@ function checkNewProperty(property, fail) {
  * @param {{ properties: object[], views: object[] }} current
  * @param {{ properties: object[], views: object[] }} next
  * @param {(code: string, message: string) => never} fail 誤りを投げる（中継の WorkspaceRelayError）
- * @returns {{ adds: {id: string, name: string, kind: string, labels: string[]}[],
- *   kinds: {id: string, kind: string, labels: string[]}[],
+ * @returns {{ adds: {id: string, name: string, kind: string, labels: string[], formula?: object}[],
+ *   kinds: {id: string, kind: string, labels: string[], formula?: object}[],
  *   views: {id?: string, screenId: string, name: string, kind: string, settings: object}[] }}
  *   adds・kinds の id は画面が決めた id（kinds は Plus の id）。views の settings は新しい列の id がまだ画面の id のまま
  */
@@ -74,10 +82,15 @@ export function planDefinition(current, next, fail) {
       if (old.kind === 'relation' && (property.databaseId !== old.databaseId || property.multiple !== old.multiple)) {
         fail('UNSUPPORTED', 'Changing a relation is not available with Pleiad Plus pages yet');
       }
+      // 式だけを直した数式は、同じ種類のまま changeProperty で式を置き換える
+      if (old.kind === 'formula' && !same(property.formula, old.formula)) {
+        const { kind, labels, formula } = checkNewProperty(property, fail);
+        plan.kinds.push({ id: property.id, kind, labels, formula });
+      }
       continue;
     }
-    const { kind, labels } = checkNewProperty(property, fail);
-    plan.kinds.push({ id: property.id, kind, labels });
+    const { kind, labels, formula } = checkNewProperty(property, fail);
+    plan.kinds.push({ id: property.id, kind, labels, ...(formula && { formula }) });
   }
 
   const known = new Set(['title', ...ids]);
