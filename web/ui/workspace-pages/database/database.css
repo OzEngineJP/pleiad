@@ -406,6 +406,8 @@
   background: var(--surface-2);
   font: inherit;
 }
+/* 共通の Select（controls.css）は値と開く印を 1 行に並べる。 */
+.workspace-db select.ui-select { display: flex; align-items: center; gap: var(--sp-1); }
 .workspace-db :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--fill-primary); }
 .workspace-db textarea { resize: vertical; }
 .workspace-db-popover :is(.workspace-db-action, .workspace-db-primary) { justify-self: start; }

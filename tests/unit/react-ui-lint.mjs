@@ -113,6 +113,12 @@ export default function (t) {
     }
   }
   t.ok('新設した React 部品・組み立て役・フックの例外は 0 件', problems.length === 0, problems.join('\n'));
+  // プルダウンは共通の Select（ui-select。開いた一覧を .clist の面にする）1 つに集める。
+  const rawSelects = files.filter(file => file.startsWith('web/ui/components/') && file !== 'web/ui/components/Input.tsx' &&
+    /<select\b/.test(read(file).replace(/\/\/.*$/gm, '')));
+  t.ok('部品の中でも <select> は共通の Select だけが出す', rawSelects.length === 0, rawSelects.join('\n'));
+  t.ok('共通の Select は ui-select の面を付ける', /'ui-select'/.test(read('web/ui/components/Input.tsx')) &&
+    /\.ui-select::picker\(select\)/.test(read('web/style.css')));
   const before = JSON.parse(read(baselinePath));
   const after = metric(files, read);
   const differences = [...new Set([...Object.keys(before.counts), ...Object.keys(after.counts)])]

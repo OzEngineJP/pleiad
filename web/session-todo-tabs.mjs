@@ -198,7 +198,7 @@ export function createTodoTabs({ invoke, showNative, stage, addWrap, openLink, l
     let select;
     if (targets?.length > 1) {
       const targetField = el('label', '', label('boardTarget'));
-      select = el('select', 'field');
+      select = el('select', 'field ui-select');
       select.required = true;
       const placeholder = new Option(label('selectWorkspace'), '', true, true);
       placeholder.disabled = true;

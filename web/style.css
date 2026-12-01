@@ -188,6 +188,21 @@ html[data-remote-embedded] body>main{grid-column:1}
 .clist li .lbl .txt{overflow:hidden;text-overflow:ellipsis}
 .clist li .sub{font-size:var(--fs-meta);color:var(--ink-weak);overflow:hidden;text-overflow:ellipsis;font-family:var(--font)}
 .clist li.more{cursor:default;color:var(--ink-weak);font-size:var(--fs-meta);white-space:normal;font-family:var(--font)}
+/* 選ぶだけの欄（.ui-select。React の共通の Select と、旧画面の Plus の欄）。標準の <select> の動きはそのまま、
+   開いた一覧を .clist と同じ面にする。閉じた形の既定は詳細度 0（:where）で、置き場所の CSS が勝つ */
+:where(.ui-select){border:0;border-radius:var(--r-s);background:var(--surface-2);color:var(--ink);min-block-size:var(--hit);padding:0 var(--sp-2);font:inherit}
+@supports (appearance:base-select){
+  .ui-select,.ui-select::picker(select){appearance:base-select}
+  :where(.ui-select){display:inline-flex;align-items:center;gap:var(--sp-1)}
+  .ui-select::picker-icon{color:var(--ink-weak)}
+  .ui-select::picker(select){border:0;margin-block:4px;padding:6px;max-block-size:240px;border-radius:var(--r-m);
+    background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow)}
+  .ui-select option{padding:5px 10px;border-radius:var(--r-s);color:var(--ink);font-size:var(--fs-ui)}
+  .ui-select option:is(:hover,:focus-visible){background:var(--surface-hover);outline:0}
+  .ui-select option:checked{background:var(--surface-sel)}
+  .ui-select option:disabled{color:var(--ink-weak);opacity:.6}
+  .ui-select option::checkmark{display:none}
+}
 /* 小さな札（モデルの「1M」）。面は中立の灰、字は弱い字。色で意味を付けない */
 .cbadge{display:inline-block;flex:none;margin-left:6px;padding:0 6px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--ink-weak);
   font-family:var(--font);font-size:var(--fs-xs);font-weight:400;line-height:1.5;vertical-align:1px}
@@ -2663,7 +2678,7 @@ body{padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(s
 .td-native-status{padding:0 12px}
 .td-tab-form{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:12px 0}
 .td-tab-form :is(input,select){display:block;width:100%;margin:4px 0 0}
-.td-tab-form select{min-height:var(--td-hit);border:0;border-radius:var(--r-s);padding:5px 10px;background:var(--surface-1);color:var(--ink);font:inherit}
+.td-tab-form select{display:flex;align-items:center;min-height:var(--td-hit);border:0;border-radius:var(--r-s);padding:5px 10px;background:var(--surface-1);color:var(--ink);font:inherit}
 .td-tab-options > .td-tab-state:empty{margin:0}
 .td-tab-form-actions{display:flex;justify-content:flex-end;gap:8px}
 .td-tab-form-actions .btn{min-height:var(--td-hit)}

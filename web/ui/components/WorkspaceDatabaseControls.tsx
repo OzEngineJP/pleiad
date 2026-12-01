@@ -3,6 +3,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../../i18n.mjs';
+import { Select } from './Input';
 
 export function DatabaseButton({ type = 'button', ...props }: ComponentPropsWithRef<'button'>) {
   return <button type={type} {...props} />;
@@ -10,8 +11,9 @@ export function DatabaseButton({ type = 'button', ...props }: ComponentPropsWith
 export function DatabaseInput(props: ComponentPropsWithRef<'input'>) {
   return <input {...props} />;
 }
+// 共通の Select（開いた一覧を .clist と同じ面にする）をそのまま使う。
 export function DatabaseSelect(props: ComponentPropsWithRef<'select'>) {
-  return <select {...props} />;
+  return <Select {...props} />;
 }
 export function DatabaseTextarea(props: ComponentPropsWithRef<'textarea'>) {
   return <textarea {...props} />;

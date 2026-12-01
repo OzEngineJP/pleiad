@@ -1228,6 +1228,7 @@ Codex は OpenAI Blossom、Claude Code は Claude マーク、Antigravity は An
 ### 2.4 人間が入力する箇所は同時に選択肢も提示する
 
 標準の `<select>` `<datalist>` は使わず、独自のプルダウン（combo、§4.4）を全部の入力に使う。
+打ち込まず選ぶだけの欄（ワークスペースの共有・DB の設定・ToDo の作り先など）でまだ `<select>` を使う所は、共通の `Select`（`web/ui/components/Input.tsx`。旧画面は class `ui-select`）にして、開いた一覧を `.clist` と同じ面にする（`web/style.css`。生の `<select>` は react-ui-lint が止める）。
 入力欄をフォーカスすると候補が浮く。候補は履歴・既出の値。選んでも、そのまま打ち込んでもよい。↑↓ Enter Esc で操作できる。
 
 | 適用先 | 候補 | 打ち込んだとき |

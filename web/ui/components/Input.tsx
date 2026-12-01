@@ -8,6 +8,7 @@ export function Textarea(props: ComponentPropsWithRef<'textarea'>) {
   return <textarea {...props} />;
 }
 
-export function Select(props: ComponentPropsWithRef<'select'>) {
-  return <select {...props} />;
+// 標準の <select> の動きのまま、開いた一覧を独自のプルダウン（.clist）と同じ面にする（web/style.css の .ui-select）。
+export function Select({ className, ...props }: ComponentPropsWithRef<'select'>) {
+  return <select {...props} className={className ? `ui-select ${className}` : 'ui-select'} />;
 }
