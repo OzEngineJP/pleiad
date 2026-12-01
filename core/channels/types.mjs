@@ -29,15 +29,19 @@ import { CHANNEL_TAG, CHANNEL_THREAD_TAG, MEMORY_CORE_TAG, TURN_CONTEXT_TAG, INN
  *   botId?: string,                                       // dm のときだけ
  *   createdAt: number, archivedAt?: number, lastPostAt: number }} Channel */
 
+/** 返答を書いた会話の、動かし方の写し（投稿の turn と notice に載る）
+ * @typedef {{ backend: string, model?: string, account?: string }} Run */
+
 /** @typedef {{
  *   id: string, channelId: string,
- *   threadId: string|null,                                // null = チャンネルの流れの投稿（スレッドの根になれる）。値 = 根の投稿の id
+ *   threadId: string|null,                              // null = チャンネルの流れの投稿（スレッドの根になれる）。値 = 根の投稿の id
  *   author: Author, text: string,
  *   mentions: string[],                                   // 投稿の時点で解いた botId と 'you'（あとで名前が変わっても壊れない）
  *   at: number, editedAt?: number, deletedAt?: number,
  *   completedAt?: number,                                 // 返信の投稿後、待っていた作業を含めて bot のターンが正常に完了した時刻
  *   state?: 'working'|'waiting'|'done'|'checking'|'failed'|'stopped'|'skipped',  // bot のターンの投稿・ルーティンの実行の根だけ
- *   turn?: { botId: string, sessionId: string },          // bot のターンの投稿（会話を開く → の行き先）
+ *   turn?: { botId: string, sessionId: string, backend?: string, model?: string, account?: string },  // bot のターンの投稿（会話を開く → の行き先）。backend・model・account は、その返答を書いた会話の実際の設定（無い古い投稿は会話の行 → bot の設定の順で読む。承認済み 2026-12-01）
+ *   notice?: { kind: 'limitSwitched'|'limitStopped', botId?: string, from: Run, to: Run },  // 上限で別の候補に替わった知らせ（Pleiad の投稿だけ。画面はロゴ・モデル名を付けて描く。text は画面の外の読み手のための平文）
  *   presents?: object[],                                  // そのターンの提示（可視化・添付）の写し。描き方は web/render.mjs の renderPresent
  *   to?: string,                                         // 宛先の bot（人の投稿だけ。入力欄の宛先のチップ。本文の @ が無いときの宛先。ADR 0157）
  *   branchOf?: { channelId, threadId, postId },          // 分けたスレッドの根（channels.branchThread）: 元のスレッドと、分けた投稿。ADR 0157

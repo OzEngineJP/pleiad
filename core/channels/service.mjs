@@ -64,6 +64,16 @@ import { parseMentions } from './mentions.mjs';
 export const LIMITS = Object.freeze({ name: 60, purpose: 300, memo: 4000, cwd: 1000, text: 20000, attachments: 50, members: 50, reactionKinds: 30, readDefault: 50, readMax: 100, searchDefault: 20, searchMax: 50 });
 /** 失敗した返事の理由（Post.failure）の長さの上限。返事の場所に 1 行で出す */
 const FAILURE_MAX = 300;
+/** 上限で別の候補へ替わった知らせ（Post.notice）の形を整える。形が合わなければ付けない（text だけの知らせになる） */
+const NOTICE_KINDS = ['limitSwitched', 'limitStopped'];
+const runOfNotice = (run) => (typeof run?.backend === 'string' && run.backend
+  ? { backend: run.backend, ...(typeof run.model === 'string' && run.model ? { model: run.model } : {}), ...(typeof run.account === 'string' && run.account ? { account: run.account } : {}) }
+  : null);
+function noticeOf(notice) {
+  const from = runOfNotice(notice?.from), to = runOfNotice(notice?.to);
+  return NOTICE_KINDS.includes(notice?.kind) && from && to
+    ? { kind: notice.kind, ...(typeof notice.botId === 'string' && notice.botId ? { botId: notice.botId } : {}), from, to } : null;
+}
 /** 作業中の投稿の更新を全接続へ配る間隔（ms。ADR 0108。リモートの端末の通信量のため） */
 export const WORKING_EDIT_INTERVAL_MS = 1000;
 /** スレッドの索引（threads）の、チャンネルごとの既定の件数と上限（脇の「最近のスレッド」） */
@@ -530,7 +540,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       });
     },
 
-    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure }, author) {
+    async post({ channelId, threadId = null, text, new: forceNew = false, state, presents, attachments, turn, taint, routine, mentions, hold, origin, bySession, to, clientId, failure, notice }, author) {
       await hooks.requirePost?.({ turn }, author);
       if (!isAuthor(author)) throw invalid('author is invalid');
       const channel = await need(channelId);
@@ -582,7 +592,9 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       }
       const post = {
         id: newId('post', at), channelId, threadId, author: clone(author), text, mentions: resolved, at,
-        ...(state !== undefined ? { state } : {}), ...(turn ? { turn: clone(turn) } : {}), ...(turn && typeof failure === 'string' ? { failure: failure.slice(0, FAILURE_MAX) } : {}), ...(presents ? { presents: clone(presents) } : {}),
+        ...(state !== undefined ? { state } : {}), ...(turn ? { turn: clone(turn) } : {}), ...(turn && typeof failure === 'string' ? { failure: failure.slice(0, FAILURE_MAX) } : {}),
+        // 上限で別の候補へ替わった知らせの、ロゴ・モデル名を付けて描くための写し（Pleiad の投稿だけ。外から来る channels.post の入力には無い）
+        ...(author.kind === 'system' && noticeOf(notice) ? { notice: noticeOf(notice) } : {}), ...(presents ? { presents: clone(presents) } : {}),
         ...(files.length ? { attachments: files } : {}), reactions: {}, ...(taint ? { taint } : {}), ...(routine ? { routine: clone(routine) } : {}), proxy: null,
         ...(to ? { to } : {}), ...(clientId ? { clientId } : {}),
       };

@@ -26,6 +26,7 @@ import { shownBot } from './plain-bot.mjs';
 import { notify } from '../file-actions.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
 import { findPostByPaging, flashPost } from './post-navigation.mjs';
+import { liveRun, usageArg, runVocab } from './agent-run.mjs';
 
 const PAGE = 50;
 const NEAR_BOTTOM = 80;
@@ -195,9 +196,17 @@ export function createFeed(host) {
   }
   window.matchMedia?.('(max-width: 700px)').addEventListener?.('change', paintPlaceholder);
 
+  // DM の使用量の札: bot の定義ではなく、その bot とのいまの会話（実際に動いている先）を読む（チャットと同じ読み方。web/channels/agent-run.mjs）。
+  // 上限で次の候補に替わると、bot の定義と会話が食い違う
+  const vocab = runVocab(host);
+  vocab.onChange(() => { if (S.ready && !root.hidden) { syncUsage(); repaintAll(); } });
   const syncUsage = () => {
     const bot = !root.hidden && document.body.classList.contains('channels') && S.channel?.kind === 'dm' ? S.bots.get(S.channel.botId) : null;
-    usage?.show(bot ?? {});
+    const sessionId = bot ? bot.dmSessionId ?? S.threads.null?.sessions?.[bot.id] ?? null : null;
+    const row = sessionId ? host.state?.sessions?.find((x) => x.id === sessionId) ?? null : null;
+    const run = liveRun({ bot, row, posts: S.posts });
+    if (run) vocab.want(run);
+    usage?.show(usageArg(run, run && vocab.models(run)));
   };
 
   function paintHead() {
@@ -592,9 +601,13 @@ export function createFeed(host) {
         if (S.posts.length) dmActivity();
         else paintAll();
         if (stick) toBottom();
+        syncUsage();
       }
       repaint(ev.threadId);
     },
+    // 会話の行（エージェント・モデル・次のターンの予約）が動いた: DM の使用量の札を読み直す。行の更新はこの後なので 1 拍置く
+    sessionsChanged: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
+    nextSettings: () => queueMicrotask(() => { if (S.ready && !root.hidden) syncUsage(); }),
     channelRead: () => {},
     channelsChanged: (ev) => onChannelsChanged(ev),
     botsChanged: (ev) => {

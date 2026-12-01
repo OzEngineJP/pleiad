@@ -1,4 +1,11 @@
 {
+  "agentRun": {
+    "chip": "{{name}} は今 {{backend}} · {{model}} で動いています。押すと bot のページの「動かし方」を開きます",
+    "chipLoading": "{{name}} は今 {{backend}} で動いています。押すと bot のページの「動かし方」を開きます",
+    "post": "{{backend}} · {{model}}",
+    "limitSwitched": "使用量の上限のため {{from}} から {{to}} に切り替えました",
+    "limitStopped": "{{bot}} は {{from}} の使用量の上限に達したため、この応答を止めました。次の応答から {{to}} を使います。"
+  },
   "nextActions": {
     "action": "{{name}}に{{action}}",
     "more": "ほか {{count}} 件",

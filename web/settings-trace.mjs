@@ -19,11 +19,16 @@ const valueText = (field, id) => (id ? String(labels[field]?.(id) ?? id) : t('ch
 // 値を太字にするための印。訳文の中の {{from}} などをこの印で包んだ値に置き換えてから、印で切って要素にする
 const OPEN = '\u0001', CLOSE = '\u0002';
 const mark = (text, logo = '') => `${OPEN}${logo}\u0003${text}${CLOSE}`;
+/** 値を印で包む（bot の使用量の上限の知らせも同じ書き方にする。web/channels/agent-run.mjs） */
+export const traceMark = mark;
 
 /** 印つきの文を、値（太字・エージェントはロゴつき）と地の文の要素に分ける */
-export function settingsTraceParts(change) {
+export function settingsTraceParts(change) { return markedParts(traceTemplate(change)); }
+
+/** 印つきの文（訳文の {{from}} などを traceMark の値に置き換えたもの）を、地の文の文字列と値 { logo, value } に切る */
+export function markedParts(template) {
   const out = [];
-  for (const part of traceTemplate(change).split(new RegExp(`(${OPEN}[^${CLOSE}]*${CLOSE})`))) {
+  for (const part of template.split(new RegExp(`(${OPEN}[^${CLOSE}]*${CLOSE})`))) {
     if (!part) continue;
     if (!part.startsWith(OPEN)) { out.push(part); continue; }
     const [logo, value] = part.slice(1, -1).split('\u0003');

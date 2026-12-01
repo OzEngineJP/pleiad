@@ -191,6 +191,7 @@ export function createBotPage(host) {
 
   const runBlk = el('div', 'bp-blk');
   const runHead = el('h4', null, t('channels:bot.run.title'));
+  runHead.tabIndex = -1;   // スレッドの入力欄の「ロゴ + モデル」の札から来たとき、ここへ移す（host.botFocus。show）
   const routingBody = el('div');
   const routingStatus = el('p', 'bp-nt');
   routingStatus.setAttribute('role', 'status');
@@ -840,8 +841,15 @@ export function createBotPage(host) {
       if (view?.kind !== 'bot' || !view.id) { this.hide(); return; }
       root.hidden = false;
       placeInTop();
+      // 移ってきた先の節（host.navigate は kind と id しか運ばないので、渡し元が host.botFocus に 1 回分だけ置く。web/channels/agent-run.mjs の openBotRun）
+      const focus = host.botFocus?.botId === view.id ? host.botFocus : null;
+      host.botFocus = null;
       open(view.id).then(() => {
         if (view.memory && !root.hidden && S.id === view.id) openMemory.click();
+        if (focus?.section === 'run' && !root.hidden && S.id === view.id) {
+          runHead.scrollIntoView?.({ block: 'start' });
+          runHead.focus({ preventScroll: true });
+        }
       });
     },
     hide() {

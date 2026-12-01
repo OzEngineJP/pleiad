@@ -1,0 +1,154 @@
+// bot の画面の「どのエージェント・モデルで動いているか」（web/channels/agent-run.mjs。承認済み 2026-12-01）。
+// 読み先（会話の行 → 最後の返答の記録 → bot の定義）・返答の頭・上限の切り替えの知らせの文・入力欄の読むだけの札・配線。
+// 画面（1280 / 360 / ダーク）は tests/browser/channels-agent-run.cjs と目視（temporary/mockups/bot-agent-usage-impl/）。
+import { readFileSync } from 'node:fs';
+import { N, installDomStub } from '../lib/dom-stub.mjs';
+import { t as tr } from '../../web/i18n.mjs';
+import {
+  sessionRun, turnRun, botRun, liveRun, postRun, usageArg, runModelLabel, postModelLabel,
+  runVocab, backendLabelOf, paintRunChip, openBotRun, noticeParts, noticeText, noticeNodes,
+} from '../../web/channels/agent-run.mjs';
+
+export const name = 'channels-agent-run';
+export const title = 'bot の画面のエージェント・モデル: 読み先（会話の行→返答の記録→定義）・返答の頭・上限の切り替えの文・読むだけの札・配線';
+
+const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const json = (v) => JSON.stringify(v);
+
+export default async function (t) {
+  // ---- 会話の行（チャットの入力欄と同じ読み方: 予約があれば次のターンの先）
+  const row = { id: 's1', backend: 'claude', model: 'claude-opus-5-5', claudeAccount: 'work', compatEndpoint: '' };
+  t.ok('会話の行: エージェント・アカウント・モデルを読む', json(sessionRun(row)) === json({ backend: 'claude', account: 'work', endpoint: '', model: 'claude-opus-5-5' }), json(sessionRun(row)));
+  t.ok('会話が無い・エージェントが空なら null', sessionRun(null) === null && sessionRun({}) === null);
+  t.ok('予約のモデルが先（同じエージェントならアカウントは引き継ぐ）', json(sessionRun({ ...row, nextSettings: { model: 'claude-sonnet-5-5' } })) === json({ backend: 'claude', account: 'work', endpoint: '', model: 'claude-sonnet-5-5' }));
+  t.ok('予約の model: "" は「既定に従う」（前のモデルを残さない）', sessionRun({ ...row, nextSettings: { model: '' } }).model === '');
+  const moved = sessionRun({ ...row, nextSettings: { backend: 'codex', model: 'gpt-5' } });
+  t.ok('エージェントが替わる予約は、前のアカウント・接続先を引き継がない', moved.backend === 'codex' && moved.account === '' && moved.endpoint === '' && moved.model === 'gpt-5', json(moved));
+  t.ok('互換の接続先の会話はアカウントを持たない（サーバーは接続先を先に見る）', json(sessionRun({ ...row, backend: 'claude', compatEndpoint: 'http://x' })) === json({ backend: 'claude', account: '', endpoint: 'http://x', model: 'claude-opus-5-5' }));
+
+  // ---- 返答の記録・bot の定義
+  t.ok('返答の記録: backend・model・account。backend が無ければ null（古い投稿）', json(turnRun({ turn: { botId: 'b', backend: 'codex', model: 'gpt-5', account: 'a' } })) === json({ backend: 'codex', account: 'a', endpoint: '', model: 'gpt-5' })
+    && turnRun({ turn: { botId: 'b', sessionId: 's' } }) === null && turnRun({}) === null);
+  const bot = { id: 'b_owl', name: 'Owl', backend: 'claude', model: 'claude-opus-5-5', account: 'work', endpoint: '' };
+  t.ok('bot の定義: エンドポイントがあればアカウントは空', json(botRun(bot)) === json({ backend: 'claude', account: 'work', endpoint: '', model: 'claude-opus-5-5' })
+    && botRun({ ...bot, endpoint: 'http://x' }).account === '' && botRun({ id: 'b' }) === null && botRun(null) === null);
+
+  // ---- 使用量の札・入力欄の札が読む run（会話の行 → 最後の返答の記録 → 定義）
+  const limited = { id: 'p1', author: { kind: 'bot', botId: 'b_owl' }, turn: { botId: 'b_owl', sessionId: 's1', backend: 'claude', model: 'claude-opus-5-5' } };
+  const second = { id: 'p2', author: { kind: 'bot', botId: 'b_owl' }, turn: { botId: 'b_owl', sessionId: 's1', backend: 'codex', model: 'gpt-5' } };
+  const switchedRow = { ...row, backend: 'codex', model: 'gpt-5', claudeAccount: '' };
+  t.ok('会話の行があれば、それが先（定義の 1 番目の候補ではなく、実際に動いている先。承認済みのバグ修正）', liveRun({ bot, row: switchedRow, posts: [limited] }).backend === 'codex');
+  t.ok('会話の行が無ければ、最後の返答の記録（上限で替わった後の返答）', liveRun({ bot, row: null, posts: [limited, second] }).backend === 'codex');
+  t.ok('返答の記録も無ければ bot の定義', liveRun({ bot, row: null, posts: [] }).backend === 'claude' && liveRun({ bot, posts: [{ id: 'h', author: { kind: 'human' } }] }).backend === 'claude');
+  t.ok('ほかの bot の返答・消した返答・記録の無い返答は読まない', liveRun({ bot, posts: [second, { ...limited, turn: { ...limited.turn, botId: 'b_other', backend: 'grok' } }] }).backend === 'codex'
+    && liveRun({ bot, posts: [limited, { ...second, deletedAt: 5 }] }).backend === 'claude' && liveRun({ bot, posts: [limited, { ...second, turn: { botId: 'b_owl', sessionId: 's' } }] }).backend === 'claude');
+  t.ok('bot が無ければ null', liveRun({ bot: null, row }) === null);
+
+  // ---- 返答 1 件の run（その返答の記録 → 会話の行 → 定義。古い投稿のため）
+  t.ok('返答の記録が先（あとで会話の設定が替わっても、書いたときの先のまま）', postRun(limited, { row: switchedRow, bot }).backend === 'claude' && postRun(second, { row, bot }).backend === 'codex');
+  t.ok('記録の無い古い投稿は会話の行 → 定義', postRun({ turn: { botId: 'b_owl', sessionId: 's1' } }, { row: switchedRow, bot }).backend === 'codex'
+    && postRun({ turn: { botId: 'b_owl', sessionId: 's1' } }, { row: null, bot }).backend === 'claude' && postRun({}, {}) === null);
+
+  // ---- 使用量の札へ渡す形
+  const models = { '': { label: '既定', resolvesTo: 'claude-opus-5-5' }, 'claude-opus-5-5': { label: 'Opus 5.5' }, 'claude-sonnet-5-5': { label: 'Sonnet 5.5' } };
+  t.ok('使用量の札へ: run が無ければ空（札を隠す）。あれば 4 つの値（models は一覧があるときだけ）', json(usageArg(null)) === '{}'
+    && json(usageArg(botRun(bot))) === json({ backend: 'claude', account: 'work', endpoint: '', model: 'claude-opus-5-5' })
+    && usageArg(botRun(bot), models).models === models);
+
+  // ---- モデルの表示名・返答の頭に添えるモデル（既定と違うときだけ）
+  const opus = { backend: 'claude', account: '', endpoint: '', model: 'claude-opus-5-5' }, sonnet = { ...opus, model: 'claude-sonnet-5-5' }, dflt = { ...opus, model: '' };
+  t.ok('モデルの表示名: 一覧の名前・一覧が無ければ Claude の id を読む・"" は既定が当たる先の名前', runModelLabel(sonnet, models) === 'Sonnet 5.5' && runModelLabel(sonnet, null) === 'Sonnet 5.5'
+    && runModelLabel(dflt, models) === 'Opus 5.5' && runModelLabel(dflt, null) === '' && runModelLabel(null, models) === '');
+  t.ok('互換の接続先のモデルは一覧を引かず、接続先のモデル名（無ければエージェントの名前）', runModelLabel({ ...opus, endpoint: 'http://x', model: 'glm-4.6' }, models, 'Claude') === 'glm-4.6'
+    && runModelLabel({ ...opus, endpoint: 'http://x', model: '' }, models, 'Claude') === 'Claude');
+  t.ok('返答の頭のモデル: 既定と同じなら出さない・違えば名前・モデルが無ければ出さない', postModelLabel(opus, models) === '' && postModelLabel(sonnet, models) === 'Sonnet 5.5'
+    && postModelLabel(dflt, models) === '' && postModelLabel(sonnet, null) === 'Sonnet 5.5' && postModelLabel({ ...sonnet, endpoint: 'http://x' }, models) === '');
+
+  // ---- モデルの一覧（実際に動いているエージェント・アカウントごとに 1 度だけ取る）
+  const calls = [];
+  let reply = () => Promise.resolve(models);
+  const host = { state: { backends: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }] }, loadModels: (a) => { calls.push(a); return reply(a); } };
+  const vocab = runVocab(host);
+  t.ok('同じ host には同じ部品（札・返答の頭・知らせで一覧を分け合う）', runVocab(host) === vocab);
+  let changed = 0;
+  vocab.onChange(() => changed++);
+  t.ok('最初は一覧が無い（null）', vocab.models(opus) === null);
+  vocab.want(opus); vocab.want(opus);
+  await tick();
+  t.ok('取れたら覚え、onChange へ知らせる。同じ鍵で重ねて取らない', vocab.models(opus) === models && changed === 1 && calls.length === 1 && json(calls[0]) === json({ backend: 'claude' }), json(calls));
+  vocab.want(opus);
+  t.ok('覚えていれば取り直さない', calls.length === 1);
+  vocab.want({ ...opus, account: 'work' }); await tick();
+  t.ok('アカウントが違えば別の鍵（account を添えて取る）', calls.length === 2 && json(calls[1]) === json({ backend: 'claude', account: 'work' }));
+  vocab.want({ ...opus, endpoint: 'http://x' });
+  t.ok('互換の接続先は一覧を持たない（取りに行かない）', calls.length === 2 && vocab.models({ ...opus, endpoint: 'http://x' }) === null);
+  reply = () => Promise.reject(new Error('offline'));
+  const codex = { backend: 'codex', account: '', endpoint: '', model: 'gpt-5' };
+  vocab.want(codex); await tick(); vocab.want(codex); await tick();
+  t.ok('取れなかったら null のまま・15 秒は取り直さない', vocab.models(codex) === null && calls.length === 3 && changed === 2, `${calls.length} ${changed}`);
+  t.ok('エージェントの名前は host の一覧から（無ければ id）', backendLabelOf(host, 'codex') === 'Codex' && backendLabelOf(host, 'unknown') === 'unknown' && backendLabelOf({}, 'x') === 'x');
+
+  // ---- 上限の切り替えの知らせ（チャットの設定の跡と同じ文型。値はロゴつきの太字）
+  const label = (id) => backendLabelOf(host, id);
+  const modelsOf = (run) => (run.backend === 'claude' ? models : null);
+  const sw = noticeParts({ kind: 'limitSwitched', botId: 'b_owl', from: { backend: 'claude', model: 'claude-opus-5-5' }, to: { backend: 'codex', model: 'gpt-5' } }, { botName: 'Owl', modelsOf, backendLabel: label });
+  t.ok('切り替えの文: 「使用量の上限のため {{from}} から {{to}} に切り替えました」（値はモデルの名前）', noticeText(sw.parts) === '使用量の上限のため Opus 5.5 から gpt-5 に切り替えました', noticeText(sw.parts));
+  t.ok('値は { logo, value }・地の文は文字列', sw.parts.filter((p) => typeof p !== 'string').map((p) => `${p.logo}:${p.value}`).join() === 'claude:Opus 5.5,codex:gpt-5' && sw.kind === 'limitSwitched');
+  const noModel = noticeParts({ kind: 'limitSwitched', from: { backend: 'claude' }, to: { backend: 'codex' } }, { modelsOf, backendLabel: label });
+  t.ok('モデルが無い側はエージェントの名前', noticeText(noModel.parts) === '使用量の上限のため Claude Code から Codex に切り替えました', noticeText(noModel.parts));
+  const stopped = noticeParts({ kind: 'limitStopped', botId: 'b_owl', from: { backend: 'claude', model: 'claude-opus-5-5' }, to: { backend: 'codex', model: 'gpt-5' } }, { botName: 'Owl', modelsOf, backendLabel: label });
+  t.ok('止めた知らせ: 止めた側と、次から使う側の名前が入る（止めた側は常にエージェントの名前）', noticeText(stopped.parts) === 'Owl は Claude Code の使用量の上限に達したため、この応答を止めました。次の応答から gpt-5 を使います。', noticeText(stopped.parts));
+  t.ok('記録が読めない知らせは null（今までの本文を出す）', noticeParts({ kind: 'limitSwitched', from: { backend: 'claude' } }, { backendLabel: label }) === null && noticeParts(null, { backendLabel: label }) === null);
+  t.ok('文言は channels の辞書（ja・en とも）にある', ['limitSwitched', 'limitStopped', 'chip', 'chipLoading', 'post'].every((k) => tr(`channels:agentRun.${k}`, { from: 'a', to: 'b', bot: 'c', name: 'd', backend: 'e', model: 'f' }) !== `channels:agentRun.${k}`)
+    && ['limitSwitched', 'limitStopped', 'chip', 'chipLoading', 'post'].every((k) => JSON.parse(read('web/locales/en/channels.json')).agentRun?.[k]));
+
+  // ---- 描画（DOM の代役）
+  const prevDoc = globalThis.document, prevLoc = globalThis.location;
+  try {
+    installDomStub();
+    const chip = new N('button'); chip.hidden = true;
+    const ctxBot = { id: 'b_owl', name: 'Owl' };
+    paintRunChip(chip, { bot: ctxBot, run: sonnet, models, backendLabel: 'Claude Code' });
+    t.ok('入力欄の札: ロゴ + モデルの名前。▾ は無い・押せる（button）', chip.hidden === false && chip.querySelector('.v')?.textContent === 'Sonnet 5.5' && !chip.querySelector('.caret') && !chip.outerHTML.includes('▾'), chip.outerHTML);
+    t.ok('札の title・aria-label は「Owl は今 Claude Code · Sonnet 5.5 で動いています。押すと bot のページの「動かし方」を開きます」', chip.attrs.title === 'Owl は今 Claude Code · Sonnet 5.5 で動いています。押すと bot のページの「動かし方」を開きます' && chip.attrs['aria-label'] === chip.attrs.title, chip.attrs.title);
+    t.ok('ポップアップは持たない（aria-controls・aria-expanded を付けない）', !chip.hasAttribute('aria-controls') && !chip.hasAttribute('aria-expanded'));
+    paintRunChip(chip, { bot: ctxBot, run: sonnet, models: null, backendLabel: 'Claude Code' });
+    t.ok('モデルを指定していれば、一覧が無くても Claude の id から名前を読み、取得中の印は出さない', chip.querySelector('.mn')?.textContent === 'Sonnet 5.5' && !chip.classList.contains('checking') && !chip.hasAttribute('aria-busy'));
+    paintRunChip(chip, { bot: ctxBot, run: dflt, models: null, backendLabel: 'Claude Code' });
+    t.ok('既定のモデルは一覧が来るまで … ・取得中', chip.querySelector('.mn')?.textContent === '…' && chip.classList.contains('checking') && chip.attrs['aria-busy'] === 'true');
+    paintRunChip(chip, { bot: ctxBot, run: dflt, models, backendLabel: 'Claude Code' });
+    t.ok('一覧が来たら既定が当たる先の名前に・取得中の印が外れる', chip.querySelector('.mn')?.textContent === 'Opus 5.5' && !chip.classList.contains('checking') && !chip.hasAttribute('aria-busy'));
+    paintRunChip(chip, { bot: ctxBot, run: { ...opus, endpoint: 'http://x', model: 'glm-4.6' }, models: null, backendLabel: 'Claude Code' });
+    t.ok('互換の接続先: ◇ とモデル名', chip.querySelector('.compat-mark')?.textContent === '◇' && chip.querySelector('.mn')?.textContent === 'glm-4.6');
+    paintRunChip(chip, { bot: ctxBot, run: null, models: null, backendLabel: '' });
+    t.ok('run が無ければ札ごと隠す（会話も定義も届かないとき）', chip.hidden === true && chip.children.length === 0);
+    paintRunChip(chip, { bot: null, run: opus, models, backendLabel: '' });
+    t.ok('bot が無ければ札ごと隠す', chip.hidden === true);
+
+    const nodes = noticeNodes(sw.parts);
+    const holder = new N('span'); holder.append(...nodes);
+    t.ok('知らせの要素: 地の文はテキスト・値は <b class="st-v">（ロゴ + 名前）', holder.querySelectorAll('.st-v').length === 2 && holder.textContent.replaceAll('◇', '') === '使用量の上限のため Opus 5.5 から gpt-5 に切り替えました' && holder.querySelectorAll('.row-be').length === 2, holder.outerHTML);
+    t.ok('ロゴは飾り（読み上げない: aria-hidden・名前も役割も持たない）', holder.querySelectorAll('.row-be').every((n) => n.attrs['aria-hidden'] === 'true' && !n.hasAttribute('aria-label') && !n.hasAttribute('role') && !n.hasAttribute('title')), holder.outerHTML);
+  } finally {
+    globalThis.document = prevDoc; globalThis.location = prevLoc;
+  }
+
+  // ---- bot のページへ（host.navigate は kind と id しか運ばないので、一度だけの印を host に置く）
+  const nav = [], h = { navigate: (v) => nav.push(v) };
+  openBotRun(h, 'b_owl');
+  t.ok('「動かし方」を開く: botFocus を置いてから bot のページへ移る', json(h.botFocus) === json({ botId: 'b_owl', section: 'run' }) && json(nav) === json([{ kind: 'bot', id: 'b_owl' }]));
+
+  // ---- 配線（文字列で）
+  const thread = read('web/channels/thread.mjs'), feed = read('web/channels/feed.mjs'), botPage = read('web/channels/bot-page.mjs'), composer = read('web/channels/thread-composer.mjs');
+  t.ok('スレッドの使用量の札は bot の定義ではなく、会話の行から読む（liveRun）', /liveRun\(\{ bot, row, posts: S\.posts \}\)/.test(thread) && !/usage\?\.show\(\{ backend: bot\.backend/.test(thread) && /host\.state\?\.sessions\?\.find/.test(thread));
+  t.ok('スレッド・DM とも、会話の行と予約が変わったら読み直す（sessionsChanged・nextSettings）', /sessionsChanged/.test(thread) && /nextSettings/.test(thread) && /sessionsChanged/.test(feed) && /nextSettings/.test(feed) && /liveRun/.test(feed));
+  t.ok('DM の使用量の札も会話の行から（bot.dmSessionId）', /dmSessionId/.test(feed) && !/usage\?\.show\(\{ backend: bot\.backend/.test(feed));
+  t.ok('入力欄の読むだけの札を押すと bot のページの「動かし方」へ（openBotRun）', /runChip\.addEventListener\('click'/.test(thread) && /openBotRun\(host, bot\.id\)/.test(thread));
+  t.ok('入力欄の札はチャットのモデルのチップを使い回す（読むだけ。UNUSED から外れ、設定の編集は持たない）', /work: \{[^}]*runChip: els\.modelChip/.test(composer) && !/'modelChip'/.test(composer.slice(composer.indexOf('const UNUSED'), composer.indexOf('const UNUSED') + 400)) && /承認済み 2026-12-01/.test(composer));
+  t.ok('bot のページは botFocus を 1 度だけ読み、「動かし方」へ移して印を消す', /host\.botFocus\?\.botId === view\.id/.test(botPage) && /host\.botFocus = null/.test(botPage) && /runHead\.focus\(/.test(botPage) && /runHead\.tabIndex = -1/.test(botPage));
+  const post = read('web/channels/post.mjs');
+  t.ok('返答の頭は返答の記録から（botPostRun → postRun）・既定と違うモデルだけ添える', /botPostRun/.test(post) && /postModelLabel\(run, models\)/.test(post) && /'post-model'/.test(post));
+  t.ok('知らせの記録（Post.notice）は fillPost とスレッドの React の行の両方で描く', /postNoticeParts/.test(post) && /describeSystem/.test(thread) && /postNoticeParts/.test(thread));
+  t.ok('共有の部品（使用量の札 header-usage・チャットの入力欄）は bot 側を知らない。値で渡す', !/agent-run/.test(read('web/header-usage.mjs')) && !/agent-run/.test(read('web/composer-controls.mjs')) && !/channels\//.test(read('web/header-usage.mjs')));
+}

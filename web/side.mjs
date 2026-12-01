@@ -66,6 +66,23 @@ export function backendLogo(id, label) {
   return mark;
 }
 
+/**
+ * 名前の横に置くエージェントのロゴ（読み上げない。名前は横の字で読む）。入力欄の「宛先とモデル」のチップ・bot の返答の頭・
+ * 切り替えの行で同じ形にするための 1 か所（承認済み 2026-12-01）
+ */
+export function agentLogo(id) {
+  const mark = backendLogo(id, "");
+  mark.removeAttribute("title");
+  mark.removeAttribute("role");
+  mark.removeAttribute("aria-label");
+  mark.setAttribute("aria-hidden", "true");
+  for (const node of mark.querySelectorAll("[aria-label],[alt]")) {
+    node.removeAttribute("aria-label");
+    if (node.tagName === "IMG") node.alt = "";
+  }
+  return mark;
+}
+
 export function unreadMark() {
   const mark = svgEl("svg", { viewBox: "0 0 14 14", class: "unread-mark", role: "img", "aria-label": t("sidebar.unread") });
   const title = svgEl("title");

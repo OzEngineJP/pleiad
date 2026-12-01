@@ -97,6 +97,14 @@
 .th-sys-mark{flex:none;width:14px;text-align:center}
 .th-sys-sq{align-self:center;margin:0 2px}
 .th-sys-when{font-family:var(--font);font-size:11px}
+/* 使用量の上限の知らせ（Post.notice。承認済み 2026-12-01）: 値（エージェント・モデル）はロゴつきの太字（チャットの設定の跡 web/settings-trace.css と同じ）。
+   切り替えた知らせ（.th-sys-trace）は設定の跡と同じ小さい行で、時刻は右端（「· 」なし） */
+.th-sys .st-v{font-weight:600;color:var(--ink)}
+.th-sys .st-v .row-be{display:inline-flex;vertical-align:-2px;margin-right:3px}
+.th-sys-logo{display:contents}
+.th-sys-trace{font-size:var(--fs-xs)}
+.th-sys-trace .th-sys-text{flex:1;min-width:0}
+.th-sys-trace .th-sys-when{flex:none;font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
 
 /* bot の返事の中: 道具の行・チェックリスト・提示・［会話を開く →］ */
 .th-tools{margin:4px 0 2px}

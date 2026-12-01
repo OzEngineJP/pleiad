@@ -978,7 +978,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         if (failedKey) failedKeys.add(failedKey);
         // 始められなかった失敗も、返事の場所に出す（ターンの投稿の「✕ 失敗」。理由は failure）
         const failed = await channels.post({ channelId: pre.channelId, threadId: pre.threadId, text: agentT(locale(), 'channel.turn.failed', { error: reason }), state: 'failed', taint: pre.taint,
-          turn: { botId: pre.botId, sessionId }, failure: oneLine(reason, 300), mentions: [], new: true }, botAuthor(pre.botId)).catch((e) => { log('could not write the failed reply:', errText(e)); return null; });
+          turn: { botId: pre.botId, sessionId, ...(await runOf(sessionId)) }, failure: oneLine(reason, 300), mentions: [], new: true }, botAuthor(pre.botId)).catch((e) => { log('could not write the failed reply:', errText(e)); return null; });
         if (!failed) await systemPost(pre.channelId, pre.threadId, agentT(locale(), 'channel.turn.failed', { error: reason }), undefined, pre.taint);
       }
       // 始められない間にたまった出来事（途中送信できず pending のまま）を取り残さない。止めた・失敗が続くときは配り直さない（次の @ でまとめて渡る）
@@ -993,7 +993,19 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     if (result !== 'requeue') await releaseFollowers(sessionId).catch((e) => log('could not deliver a heard post:', errText(e)));
   }
 
-  const systemPost = (channelId, threadId, text, state, taint) => channels.post({ channelId, threadId, text, ...(state ? { state } : {}), ...(taint ? { taint } : {}) }, { kind: 'system' }).catch((e) => log('could not write a system post:', errText(e)));
+  const systemPost = (channelId, threadId, text, state, taint, notice) => channels.post({ channelId, threadId, text, ...(state ? { state } : {}), ...(taint ? { taint } : {}), ...(notice ? { notice } : {}) }, { kind: 'system' }).catch((e) => log('could not write a system post:', errText(e)));
+
+  // ------------------------------------------------------------ 返答を書いた動かし方（承認済み 2026-12-01）
+
+  /** 動かし方の写し（backend・model・account）。互換の接続先の会話は account を持たない。backend が無ければ空 */
+  const runShape = ({ backend, model, account, endpoint }) => (backend ? { backend, ...(model ? { model } : {}), ...(!endpoint && account ? { account } : {}) } : {});
+  /** 会話（sessionId）の今の設定。ターンが始まる前の失敗の投稿と、替わった先の知らせに使う。読めなければ空 */
+  async function runOf(sessionId) {
+    const meta = sessionId ? await host.store?.get?.(sessionId).catch(() => null) : null;
+    return runShape({ backend: meta?.backend, model: meta?.model, account: meta?.claudeAccount, endpoint: meta?.compatEndpoint });
+  }
+  /** 平文の知らせの名前: モデルがあればモデル（画面はモデルの表示名・ロゴに描き直す）、無ければエージェントの名前 */
+  const runLabel = (run, { agent = false } = {}) => (!agent && run?.model) || host.getBackend?.(run?.backend)?.label || run?.backend || '';
 
   // ------------------------------------------------------------ 休憩中（使用量の上限。ADR 0119）
 
@@ -1059,6 +1071,8 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     const rec = {
       sessionId, generation: enablement?.generation(), botId: bot.id, kind: sb.kind, channelId, threadId: sb.threadId ?? null, taint: sb.taint ?? pre?.inner?.taint ?? undefined, postId: null, postReady: null,
       startedAt: pre?.startedAt ?? turn.startedAtMs ?? now(),
+      // このターンが実際に使う backend・model・account（返答の投稿の turn に書く。承認済み 2026-12-01）。上限で替わった後は、替わった先になる
+      run: runShape(turn.info ?? {}),
       // 自分の心拍から起きたターン（inner: 結果の行の印）と、心拍が動いている bot か（呼ばれたターンの後にも流れへ 1 行足す。ADR 0126）
       inner: pre?.inner ?? null, pulseBot: Boolean(brain && bot.pulse?.on),
       suggestionRequest: pre?.suggestionRequest ?? null,
@@ -1130,7 +1144,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     }
     if (channelId && POST_KINDS.has(sb.kind) && (sb.kind === 'dm' || rec.threadId) && !rec.deferPost) {
       try {
-        const post = await channels.post({ channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: sb.taint, turn: { botId: bot.id, sessionId }, new: true }, botAuthor(bot.id));
+        const post = await channels.post({ channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: sb.taint, turn: { botId: bot.id, sessionId, ...rec.run }, new: true }, botAuthor(bot.id));
         rec.postId = post.id;
         rec.postReady = Promise.resolve(post.id);
       } catch (e) { log('could not create the turn post:', errText(e)); }
@@ -1400,7 +1414,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     const ready = rec.chain.then(async () => {
       if (rec.ended || rec.abandoned) return null;
       const post = await channels.post({ channelId: rec.channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: rec.taint,
-        turn: { botId: rec.botId, sessionId: rec.sessionId }, new: true }, botAuthor(rec.botId));
+        turn: { botId: rec.botId, sessionId: rec.sessionId, ...rec.run }, new: true }, botAuthor(rec.botId));
       rec.postId = post.id;
       progress(rec, { immediate: true });
       return post.id;
@@ -1511,7 +1525,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       if (sessionId && turn.compactTrigger) await pump(sessionId);
       return;
     }
-    let woke = null, reply = null, post = null, nextSession = null, retry = false;
+    let woke = null, reply = null, post = null, nextSession = null, retry = false, switched = null;
     const limited = outcome === 'limited';
     try {
       rec.ended = true;
@@ -1530,9 +1544,13 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
         const channel = bot && botCandidates(botRoutingSettings(bot)).length > 1
           ? await channels.get({ channelId: rec.channelId }).catch(() => null) : null;
         if (channel && !channel.archivedAt && await allowed()) {
+          // 替える前の動かし方を先に控える（同じ会話でモデルだけ替えるときは、会話の model が上書きされて前のモデルが残らない）
+          const from = rec.run?.backend ? rec.run : await runOf(sessionId);
           const next = await sessionFor({ bot, channel, threadId: rec.threadId, limitedSession: sessionId })
             .catch(e => { log('could not switch the bot candidate:', errText(e)); return null; });
-          if (next) nextSession = next;
+          // 会話の設定が読めないときも、知らせは残す（backend は bot の設定で補う）
+          const run = (r) => ({ ...r, ...(r.backend ? {} : { backend: bot.backend ?? '' }) });
+          if (next) { nextSession = next; switched = { from: run(from), to: run(await runOf(next)) }; }
         }
       }
       const visible = rec.botControlled || rec.published || rec.lastWritten !== PLACEHOLDER;
@@ -1553,7 +1571,7 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
       if (!retry && rec.deferPost && !rec.postId && ((!rec.spoke && !isSilentReply(speakingParts([...rec.parts, rec.cur]).join('\n\n'))) || rec.presents.length || state === 'failed')) {
         rec.deferPost = false;
         const post = await channels.post({ channelId: rec.channelId, threadId: rec.threadId, text: PLACEHOLDER, state: 'working', taint: rec.taint,
-          turn: { botId: rec.botId, sessionId: rec.sessionId }, new: true }, botAuthor(rec.botId)).catch((e) => { log('could not create the turn post:', errText(e)); return null; });
+          turn: { botId: rec.botId, sessionId: rec.sessionId, ...rec.run }, new: true }, botAuthor(rec.botId)).catch((e) => { log('could not create the turn post:', errText(e)); return null; });
         rec.postId = post?.id ?? null;
       }
       if (rec.postId && !retry) ({ woke, reply, post } = await finalizePost(rec, state, ok, { limited }));
@@ -1583,8 +1601,14 @@ export function createDispatcher({ channels, bots, memory, brain = null, host, e
     // 使用量の上限に当たった: 休憩中にして、Pleiad のお知らせを出す（bot の発言には上限の文を書かない）
     if (limited && !nextSession && await allowed()) await limitReached(rec, Number(interrupted?.resetsAt)).catch((e) => log('could not record a usage limit:', errText(e)));
     if (nextSession) {
-      if (!retry)
-        await systemPost(rec.channelId, rec.threadId, agentT(locale(), 'channel.resting.switched', { bot: botLabel(await getBot(rec.botId)) }));
+      // 替わったことを 1 行残す（承認済み 2026-12-01）。書き出す前に黙ってやり直す（retry）ときも残す。
+      // 途中まで書いて止めたとき（!retry）は、止まったエージェントと替えた先を知らせの文に入れる
+      const lng = locale();
+      if (switched) {
+        const { from, to } = switched;
+        if (retry) await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switchedLine', { from: runLabel(from), to: runLabel(to) }), undefined, undefined, { kind: 'limitSwitched', botId: rec.botId, from, to });
+        else await systemPost(rec.channelId, rec.threadId, agentT(lng, 'channel.resting.switched', { bot: botLabel(await getBot(rec.botId)), from: runLabel(from, { agent: true }), to: runLabel(to) }), undefined, undefined, { kind: 'limitStopped', botId: rec.botId, from, to });
+      }
       const queued = await inbox.list({ sessionId, status: 'pending' });
       await inbox.mark(queued.map(i => i.id), 'pending', { sessionId: nextSession });
     }

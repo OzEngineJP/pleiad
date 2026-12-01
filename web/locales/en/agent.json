@@ -2188,7 +2188,8 @@
     "resting": {
       "limited": "{{bot}} hit its usage limit and is resting until about {{time}}. It cannot answer @-mentions until then.",
       "limitedNoTime": "{{bot}} hit its usage limit and cannot answer for a while.",
-      "switched": "{{bot}} stopped this response after hitting its usage limit. Its next response will use another candidate.",
+      "switched": "{{bot}} stopped this response after {{from}} hit its usage limit. Its next response will use {{to}}.",
+      "switchedLine": "Switched from {{from}} to {{to}} because of the usage limit",
       "wake": "{{bot}} is resting until about {{time}} because of its usage limit, so this request was not delivered. Call it again after that."
     },
     "memo": {
