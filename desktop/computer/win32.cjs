@@ -28,7 +28,9 @@ function defineTypes(koffi) {
   const PROPVARIANT = koffi.struct('PLY_PROPVARIANT', { vt: 'uint16_t', r1: 'uint16_t', r2: 'uint16_t', r3: 'uint16_t', data: koffi.array('uint8_t', 16) });
   const GetValueProc = koffi.proto('int32_t __stdcall PLY_IPropertyStore_GetValue(intptr_t self, _In_ PLY_PROPERTYKEY *key, _Out_ PLY_PROPVARIANT *value)');
   const ReleaseProc = koffi.proto('uint32_t __stdcall PLY_IUnknown_Release(intptr_t self)');
-  const defined = { RECT, POINT, MONITORINFOEXW, MOUSEINPUT, KEYBDINPUT, INPUT, MonitorEnumProc, GUID, PROPERTYKEY, PROPVARIANT, GetValueProc, ReleaseProc };
+  // 最後に人が入力した時刻（GetLastInputInfo。ADR 0384）
+  const LASTINPUTINFO = koffi.struct('PLY_LASTINPUTINFO', { cbSize: 'uint32_t', dwTime: 'uint32_t' });
+  const defined = { RECT, POINT, MONITORINFOEXW, MOUSEINPUT, KEYBDINPUT, INPUT, MonitorEnumProc, GUID, PROPERTYKEY, PROPVARIANT, GetValueProc, ReleaseProc, LASTINPUTINFO };
   types.set(koffi, defined);
   return defined;
 }
@@ -117,6 +119,9 @@ function createWin32(koffi) {
     SetWindowLongPtrW: user32.func('intptr_t __stdcall SetWindowLongPtrW(intptr_t hwnd, int index, intptr_t value)'),
     SetWindowPos: user32.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
     SetLayeredWindowAttributes: user32.func('bool __stdcall SetLayeredWindowAttributes(intptr_t hwnd, uint32_t key, uint8_t alpha, uint32_t flags)'),
+    GetLayeredWindowAttributes: user32.func('bool __stdcall GetLayeredWindowAttributes(intptr_t hwnd, _Out_ uint32_t *key, _Out_ uint8_t *alpha, _Out_ uint32_t *flags)'),
+    GetLastInputInfo: user32.func('bool __stdcall GetLastInputInfo(_Inout_ PLY_LASTINPUTINFO *info)'),
+    GetTickCount: kernel32.func('uint32_t __stdcall GetTickCount()'),
     GetCurrentThreadId: kernel32.func('uint32_t __stdcall GetCurrentThreadId()'),
     CreateCompatibleDC: gdi32.func('intptr_t __stdcall CreateCompatibleDC(intptr_t hdc)'),
     CreateCompatibleBitmap: gdi32.func('intptr_t __stdcall CreateCompatibleBitmap(intptr_t hdc, int w, int h)'),
@@ -410,6 +415,19 @@ function createWin32(koffi) {
     setTopmost: (hwnd, on) => !!f.SetWindowPos(hwnd, on ? -1 : -2, 0, 0, 0, 0, 0x2 | 0x1 | 0x10),
     /** WS_EX_LAYERED の窓の透明度（0 = 完全に透明、255 = 不透明） */
     setLayeredAlpha: (hwnd, alpha) => !!f.SetLayeredWindowAttributes(hwnd, 0, alpha, 2),
+    /** WS_EX_LAYERED の窓の今の透明度（0-255）。LWA_ALPHA（2）が設定されていない窓・LAYERED でない窓・読めないときは null（ADR 0384。隠した窓かどうかの見分けに使う） */
+    layeredAlpha(hwnd) {
+      const key = [0], alpha = [0], flags = [0];
+      try { return f.GetLayeredWindowAttributes(hwnd, key, alpha, flags) && (flags[0] & 2) ? Number(alpha[0]) : null; } catch { return null; }
+    },
+    /** 最後に人（キーボード・マウス）が入力してから経った時間（ミリ秒）。読めないときは null。SendInput の合成入力も含む（ADR 0384） */
+    lastInputAgeMs() {
+      try {
+        const info = { cbSize: koffi.sizeof(t.LASTINPUTINFO), dwTime: 0 };
+        if (!f.GetLastInputInfo(info)) return null;
+        return ((f.GetTickCount() - info.dwTime) >>> 0);
+      } catch { return null; }
+    },
     /** レジストリの文字列（hive は 'HKCU' | 'HKLM'。name が空なら既定値）。無い・読めないときは null */
     registryString(hive, subkey, name = '') {
       const key = HIVES[hive];

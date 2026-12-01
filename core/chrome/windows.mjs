@@ -523,8 +523,11 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
       const features = os.capabilities().features;
       const layer = os.generation?.() ?? 0;
       const cut = () => !os.capabilities().supported || (os.generation?.() ?? 0) !== layer;
+      let records = 0;
+      let adopted = 0;
       scan: for (const [entryId, entry] of [...entries]) {
         for (const [windowId, record] of [...entry.windows]) {
+          records += 1;
           if (!record.token) {
             // main が居ない間に開いた popup（隠せず、窓の ID だけ残っている）。層が戻ったので、外形で探して隠す。探せない・cdp が無いなら、見える窓を残さないよう lost で返して閉じさせる
             if (record.role !== 'popup' || record.ref || entry.revealed) continue;
@@ -536,13 +539,28 @@ export function createChromeWindows({ os, locate, log = () => {}, random = () =>
           }
           // 見せている窓は、層に「隠していない窓」として引き継がせる（前面の見張りが人の窓を画面の外へ戻さない）
           const ref = await os.adoptAgent(record.token, { revealed: entry.revealed === true, profile: record.profile, userDataDir }).catch(() => null);
-          if (ref) record.ref = ref;
+          if (ref) { record.ref = ref; adopted += 1; }
           else if (cut()) { lost.interrupted = true; break scan; }
           else { entry.windows.delete(windowId); lost.push({ entryId, windowId, revealed: entry.revealed === true }); }
         }
       }
+      // 記録が 1 件でもあれば、引き継ぎの結果を毎回残す（落ちた窓が 0 のときも「引き継げた」と分かる。ADR 0384。以前は落ちたときだけ残していたので、0 件の起動と記録が無い起動を見分けられなかった）
+      if (records) log(`chrome-windows: readopt records=${records} adopted=${adopted} lost=${lost.length}${lost.interrupted ? ' interrupted' : ''}`);
       if (lost.length) { log(`chrome-windows: ${lost.length} window(s) could not be taken over`); changed(); }
       return lost;
+    },
+
+    /**
+     * 起動・更新の後、記録の無い隠した窓（前の起動・更新で記録が落ちた窓）を層に数えさせて取り込ませる（ADR 0384）。readopt の後に呼ぶ（印のある窓は取り込み済みなので数に入らない）。
+     * 層が閉じてよい設定なら、層の見張りが 1 回に数枚ずつ閉じていく。層が使えない・この操作を持たないなら null
+     */
+    async sweepUntracked() {
+      if (!os.capabilities().supported || !os.capabilities().features.conceal) return null;
+      const result = await Promise.resolve(os.sweepUntracked?.()).catch(() => null);
+      if (!result || typeof result !== 'object') return null;
+      const { found = 0, adopted = 0, closing = false } = result;
+      log(`chrome-windows: sweep untracked hidden windows found=${found} adopted=${adopted} action=${closing ? 'close' : 'keep'}`);
+      return { found, adopted, closing: closing === true };
     },
 
     /**
