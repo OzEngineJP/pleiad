@@ -5463,6 +5463,17 @@
     "attachFailed": {
       "full": "Storage is full, so it could not be added",
       "manage": "Manage storage"
+    },
+    "attachment": {
+      "delete": "Delete file",
+      "trashed": "File moved to the trash",
+      "trashedPurged": "File moved to the trash. The trash went over its size limit, so {{files}} older file(s) were permanently deleted",
+      "undo": "Undo",
+      "restored": "File restored",
+      "deleteFailed": "Could not move the file to the trash",
+      "restoreFailed": "Could not undo. The file is still in the trash",
+      "full": "Not enough storage to restore it",
+      "kept": "The file is still in the trash (within 7 days you can restore it from Storage in Settings)."
     }
   },
   "workspacePages": {

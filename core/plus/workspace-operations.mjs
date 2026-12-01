@@ -5,6 +5,7 @@
 //   app.workspaceRequest(operation, input, opts) -> Plus の workspace-data/<operation>（scope と version は口が足す）
 //   app.syncRequest(operation, body, opts)       -> Plus の workspace-page-sync/<authorize|exchange>
 //   app.attachmentRequest(pageId, body, opts)    -> 今の範囲の、ページごとの共有の添付の口へ POST
+//   app.sharingRequest(method, path, body, opts) -> Plus の /tenants/{t}/… の口（添付の削除・ごみ箱からの復元もここから）
 // デスクトップ版の口は Plus のログイン（Bearer）、ブラウザー版の口は同じオリジンの /session/…（セッション + CSRF）。
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
@@ -23,14 +24,25 @@ export const passthrough = new Set(['CONFLICT', 'NOT_FOUND', 'FORBIDDEN', 'GENER
 export const isFormulaError = code => typeof code === 'string' && /^FORMULA_[A-Z_]+$/.test(code);
 const legacyId = /^legacy-(\d+)$/;
 
-/** 画面へ返す誤り。status は HTTP の状態、quota は QUOTA_EXCEEDED の上限の情報 */
+/** Plus が、ワークスペースの保存容量の上限で断るときの名前（413 の code） */
+export const STORAGE_LIMIT = 'workspace_storage_limit';
+
+/**
+ * 画面へ返す誤り。status は HTTP の状態、quota は QUOTA_EXCEEDED の上限の情報。
+ * detail は、Plus が人に向けて書いた message（保存容量の上限で断るとき。「元に戻す」の通知がそのまま見せる）。message は誤りの名前のまま
+ */
 export class WorkspaceRelayError extends WorkspaceError {
-  constructor(code, message, { quota } = {}) {
+  constructor(code, message, { quota, detail } = {}) {
     super(code, message);
     this.status = statusOf.get(code) ?? 400;
     if (quota) this.quota = quota;
+    if (detail) this.detail = detail;
   }
 }
+
+/** 保存容量の上限の誤り（Plus の誤り）から、Plus が書いた人向けの message を取り出す。名前しか無いときは undefined */
+export const storageLimitDetail = error => error?.code === STORAGE_LIMIT && typeof error.message === 'string'
+  && error.message && error.message !== STORAGE_LIMIT ? error.message : undefined;
 
 /**
  * Plus は、本文に新しく足した参照（添付・ページ・データベースのビュー）が、同じワークスペースに無い・ごみ箱にある・書き手が読めないとき、
@@ -57,7 +69,7 @@ export function failureOf(error) {
   if (isFormulaError(code)) return new WorkspaceRelayError(code, String(error.message || code));
   if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
   if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
-    { quota: error.quota });
+    { quota: error.quota, detail: storageLimitDetail(error) });
   if (error instanceof TypeError) return new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus cannot be reached');
   return error;
 }
@@ -92,6 +104,8 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
  * - structure: false のとき、ページ・データベースを作る・消す・動かす入口を出さない（ゲストとして入っている、読むだけのワークスペース。削除予定の組織）。
  *   capabilitiesFor が足すのはこの 1 つだけで、pagesCapabilities には無い（出さない = 全部出す）
+ * - attachmentTrash: 画像・ファイルのブロックの「ファイルを削除」（Plus の添付はごみ箱に 7 日残り、元に戻せる）。ローカルのストアにはごみ箱が無いので、
+ *   ほかの印と逆に true のときだけ出す（無い = 出さない）
  * - blocks: 「/」のメニューに出すブロック。Plus のページ形式（collab の page-format。Plus の docs/ops/workspace-page-sync.md の取り決め）が
  *   本文に持てるもの。画像・ファイル（addAttachment で上げた添付の id）・Mermaid・表（Markdown）・子ページ・リンクしたビュー（'linked'。
  *   本文の databaseView ブロック、display が linked）を含む。それより古い Plus は新しい種類を 400（unsupported_block）で断るので、
@@ -105,6 +119,7 @@ export const pagesCapabilities = Object.freeze({
   filterContains: ['text', 'multi_select'],
   transfer: false,
   sharing: true,
+  attachmentTrash: true,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'image', 'file', 'codeBlock',
     'mermaid', 'markdownTable', 'databaseView', 'linked'],
 });
@@ -402,6 +417,28 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     return { id: attachmentId, pageId, name: created.name ?? name, mediaType: mediaType ?? null };
   }
 
+  // 添付の削除。ファイルは 7 日の間ごみ箱に残る（その間は使用量に数えない）。本文の中のブロックは画面が先に消す。
+  // Plus は 204（本文なし）で答える。ごみ箱が持ち主の容量を超えて古いファイルが完全に消えたときだけ 200 と
+  // { trashPurged: { files, bytes } } を返すので、その本文を読めるようにして、形が合うときだけ { trashPurged } で返す（204 なら {}）
+  async function deleteAttachment({ id, pageId }, { options }) {
+    requireValue(typeof pageId === 'string' && pageId && typeof id === 'string' && id, 'Invalid attachment');
+    const { scope } = await app.loadScope();
+    const answer = await app.sharingRequest('DELETE', '/tenants/' + encodeURIComponent(scope.tenantId) + '/workspaces/' + encodeURIComponent(scope.workspaceId)
+      + '/pages/' + encodeURIComponent(pageId) + '/sharing/attachments/' + encodeURIComponent(id), undefined, options);
+    const purged = answer?.trashPurged;
+    const count = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    const files = count(purged?.files);
+    return files === undefined ? {} : { trashPurged: { files, bytes: count(purged.bytes) ?? 0 } };
+  }
+
+  // ごみ箱からの復元（Plus の設定 › ストレージの「ゴミ箱」と同じ口: POST /storage/restore）。答えは {restored, restoredBytes, usage}。
+  // 容量が足りなければ 413 workspace_storage_limit（本文の message は誤りの detail に残る。ファイルはごみ箱に残ったまま）
+  async function restoreAttachment({ ids }, { options }) {
+    requireValue(Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every(id => typeof id === 'string' && id), 'Invalid attachment');
+    const { scope } = await app.loadScope();
+    return await app.sharingRequest('POST', '/tenants/' + encodeURIComponent(scope.tenantId) + '/storage/restore', { ids }, options) ?? {};
+  }
+
   // 定義の保存。画面は定義まるごとを送るので、今の定義との差を Plus の個別の操作に分けて順に出す。
   // 順は 列を足す → 列の種類を変える → ビューを足す／直す（ビューが新しい列を使うため）。
   // Plus の操作は 1 回ごとに ifRevision を要り、1 回ごとに revision が進むので、毎回読み直して次へ渡す。
@@ -451,7 +488,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
     // 書く
     createPage: bound(createPage), updatePage: bound(updatePage), editBlocks: bound(editBlocks), createDatabase: bound(createDatabase),
     saveDatabase: bound(saveDatabase), createRow: bound(createRow), updateRow: bound(updateRow), addComment: bound(addComment),
-    addAttachment: bound(addAttachment),
+    addAttachment: bound(addAttachment), deleteAttachment: bound(deleteAttachment), restoreAttachment: bound(restoreAttachment),
     pageSharing: bound((input, { options }) => pageSharing(input, options)),
     deletePage: bound(({ id, ifRevision }, { send }) => send('deletePage', { id, ifRevision })),
     restorePage: bound(({ deletionId }, { send }) => send('restorePage', { deletionId })),
@@ -471,4 +508,4 @@ export const unsupportedOperations = Object.freeze(['exchange', 'backlinks',
 
 /** 書く操作の名前（読み取り専用のブラウザー版は、これを受けない） */
 export const writeOperations = Object.freeze(['createPage', 'updatePage', 'editBlocks', 'createDatabase', 'saveDatabase', 'createRow',
-  'updateRow', 'addComment', 'addAttachment', 'deletePage', 'restorePage', 'resolveComment', 'pageSharing']);
+  'updateRow', 'addComment', 'addAttachment', 'deleteAttachment', 'restoreAttachment', 'deletePage', 'restorePage', 'resolveComment', 'pageSharing']);

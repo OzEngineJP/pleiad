@@ -392,6 +392,52 @@ async function browserTests(t) {
     fake.state.stage = 'write';
     t.ok('書けない状態の Plus への添付・作成は 403 FORBIDDEN', readOnlyUpload?.code === 'FORBIDDEN' && readOnlyWrite?.code === 'FORBIDDEN');
 
+    // 添付を消す（ごみ箱へ移す）・ごみ箱から戻す: 同じセッションの口。DELETE も POST もセッション + CSRF。ここで使う添付は、あとの試験が参照するものとは別に作る
+    const attach = async name => personal.run('addAttachment', { id: randomUUID(), pageId: id, name, mediaType: 'text/plain', bytes: Buffer.from(name).toString('base64') });
+    const trashMe = await attach('消す.txt');
+    const trashed = await personal.run('deleteAttachment', { id: trashMe.id, pageId: id });
+    const deleteSent = sent('attachment.delete').at(-1);
+    const deleteHttp = requests.filter(item => item.method === 'DELETE').at(-1);
+    t.ok('添付を消すと、Plus の DELETE .../pages/{pageId}/sharing/attachments/{id}（個人の範囲）へ、セッション + CSRF で届く（Bearer は付かない）。204 なので答えは {}',
+      JSON.stringify(trashed) === '{}' && deleteSent.id === trashMe.id && deleteSent.pageId === id && deleteSent.tenant === fake.state.tenantId
+      && deleteSent.workspace === fake.state.workspaceId && deleteSent.session === true && deleteSent.authorization === undefined
+      && deleteHttp.path.startsWith('/session/tenants/') && deleteHttp.path.endsWith(`/pages/${id}/sharing/attachments/${trashMe.id}`)
+      && deleteHttp.csrf === session.csrf && !deleteHttp.authorization && fake.state.storage.trashed.has(trashMe.id));
+    fake.state.storage.trashPurged = { files: 3, bytes: 4096 };
+    const purgeMe = await attach('古いごみ箱.txt');
+    const purged = await personal.run('deleteAttachment', { id: purgeMe.id, pageId: id });
+    t.ok('ごみ箱が容量を超えて古いファイルが消えたとき（Plus は 200 + { trashPurged }）は、その本文を読んで { trashPurged: { files, bytes } } を返す',
+      purged.trashPurged?.files === 3 && purged.trashPurged.bytes === 4096 && fake.state.storage.trashPurged === null);
+    fake.state.storage.trashPurged = { files: 'many', bytes: -1 };
+    const odd = await personal.run('deleteAttachment', { id: (await attach('形が違う.txt')).id, pageId: id });
+    fake.state.storage.trashPurged = null;
+    t.ok('trashPurged の形が合わない 200 は読み捨てて {} にする（件数が数でなければ知らせに足さない）', JSON.stringify(odd) === '{}');
+    const noPage = await failure(personal.run('deleteAttachment', { id: trashMe.id }));
+    const noId = await failure(personal.run('deleteAttachment', { pageId: id }));
+    t.ok('pageId・id の無い削除は Plus へ送らず 400 INVALID', noPage?.code === 'INVALID' && noId?.code === 'INVALID');
+    const fileRestored = await personal.run('restoreAttachment', { ids: [trashMe.id] });
+    const restoreSent = sent('storage.restore').at(-1);
+    const restoreHttp = requests.filter(item => item.method === 'POST' && item.path.endsWith('/storage/restore')).at(-1);
+    t.ok('ごみ箱から戻すと、POST /storage/restore { ids } へセッション + CSRF で届き、{ restored, restoredBytes, usage } を返す',
+      fileRestored.restored === 1 && fileRestored.restoredBytes === Buffer.byteLength('消す.txt') && fileRestored.usage?.limitBytes === fake.state.storage.usage.limitBytes
+      && JSON.stringify(restoreSent.body) === JSON.stringify({ ids: [trashMe.id] }) && restoreSent.session === true
+      && restoreHttp.path.startsWith('/session/tenants/') && restoreHttp.csrf === session.csrf && !restoreHttp.authorization
+      && !fake.state.storage.trashed.has(trashMe.id));
+    const noIds = await failure(personal.run('restoreAttachment', { ids: [] }));
+    const tooMany = await failure(personal.run('restoreAttachment', { ids: Array.from({ length: 101 }, () => randomUUID()) }));
+    t.ok('ids が空・101 件以上の戻す要求は Plus へ送らず 400 INVALID', noIds?.code === 'INVALID' && tooMany?.code === 'INVALID');
+    fake.state.storage.usage.usedBytes = fake.state.storage.usage.limitBytes;
+    const full = await failure(personal.run('restoreAttachment', { ids: [purgeMe.id] }));
+    fake.state.storage.usage.usedBytes = 0;
+    t.ok('容量が足りないと 413 QUOTA_EXCEEDED（workspace_storage_limit）。Plus の message は detail に残り、ファイルはごみ箱のまま',
+      full?.code === 'QUOTA_EXCEEDED' && full.status === 413 && full.message === 'workspace_storage_limit'
+      && full.detail === '保存容量が足りないため、ごみ箱のファイルを戻せません。不要なファイルを消すか、容量を追加してください。'
+      && fake.state.storage.trashed.has(purgeMe.id));
+    fake.state.stage = 'read';
+    const readOnlyDelete = await failure(personal.run('deleteAttachment', { id: trashMe.id, pageId: id }));
+    fake.state.stage = 'write';
+    t.ok('書けない状態の Plus への添付の削除は 403 FORBIDDEN', readOnlyDelete?.code === 'FORBIDDEN');
+
     // 新しい 6 種類（画像・ファイル・Mermaid・Markdown の表・リンクしたビュー・子ページ）も、デスクトップの中継と同じ組み立てでブラウザーから書ける
     const insertBlock = async block => personal.run('editBlocks', { id, ifRevision: (await personal.run('getPage', { id })).revision, edits: [{ type: 'insert', at: 0, block }] });
     const inserted6 = async (label, block) => {

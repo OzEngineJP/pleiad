@@ -4,12 +4,14 @@
 //   app.storageRequest('GET', 'usage', undefined, { signal }) -> 今の範囲（tenant）の /storage/usage へ送る
 //     デスクトップ版: Plus のログイン（Bearer）で /v1/tenants/{tenantId}/storage/usage
 //     ブラウザー版: 同じオリジンの /session/tenants/{tenantId}/storage/usage（セッション + CSRF）
-// 使う口は使用量（GET usage）だけ。添付の一覧・削除・ごみ箱からの復元は Pleiad から呼ばない（Plus の設定 › ストレージの画面でする）。
-import { WorkspaceRelayError } from './workspace-operations.mjs';
+// ここで使う口は使用量（GET usage）だけ。添付の一覧は Pleiad から呼ばない（Plus の設定 › ストレージの画面でする）。
+// ページの添付を消す・ごみ箱から戻す（DELETE …/pages/{pageId}/sharing/attachments/{id}・POST /storage/restore）は、書く操作として
+// core/plus/workspace-operations.mjs（deleteAttachment・restoreAttachment）にある。
+import { STORAGE_LIMIT, WorkspaceRelayError } from './workspace-operations.mjs';
 import { isObject } from '../workspace-data/validation.mjs';
 
-/** Plus が、ワークスペースの保存容量の上限で断るときの名前（413 の code） */
-export const STORAGE_LIMIT = 'workspace_storage_limit';
+/** Plus が、ワークスペースの保存容量の上限で断るときの名前（413 の code）。定義は workspace-operations.mjs（誤りの組み立てが使う） */
+export { STORAGE_LIMIT };
 
 const WARNINGS = [0, 80, 95, 100];
 const byteCount = value => Number.isFinite(value) && value >= 0 ? value : undefined;

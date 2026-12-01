@@ -13,8 +13,8 @@ import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
-import { INVALID_REFERENCE, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
-  pagesCapabilities, passthrough, codeForStatus, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
+  pagesCapabilities, passthrough, codeForStatus, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -25,6 +25,8 @@ export function relayErrorOf(error) {
     if (error.code === 'network') return new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus cannot be reached');
     if (error.code === 'unauthenticated') return new WorkspaceRelayError('UNAUTHORIZED', 'Sign in to Pleiad Plus');
     if (isInvalidReference(error)) return new WorkspaceRelayError('INVALID', INVALID_REFERENCE);
+    // 保存容量の上限（413）。Plus が書いた人向けの message は detail に残す（名前は QUOTA_EXCEEDED + message に Plus の名前のまま）
+    if (error.code === STORAGE_LIMIT) return new WorkspaceRelayError('QUOTA_EXCEEDED', STORAGE_LIMIT, { detail: storageLimitDetail(error) });
     const named = error.body?.code;
     if (isFormulaError(named)) return new WorkspaceRelayError(named, String(error.body.message || named));
     if (typeof named === 'string' && passthrough.has(named)) {
@@ -183,7 +185,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     parseFormula: input => read('parseFormula', input),
     // 書く（と、書く操作と同じ組み立ての読み。ブラウザー版と同じ組み立て）
     ...writes,
-    // ストレージの使用量（ブラウザー版と同じ組み立て。添付を消す・戻す口は Pleiad に無い）
+    // ストレージの使用量（ブラウザー版と同じ組み立て。添付を消す・戻す口は、上の書く操作の deleteAttachment・restoreAttachment）
     ...storage,
   };
   for (const name of unsupportedOperations) {

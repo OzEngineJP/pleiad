@@ -174,8 +174,11 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     commentAuthorName: 'Hanako Yamada', // Plus が読むときに付ける投稿者の今の表示名（メールの @ より前ではない名前にして、取り違えを見分ける）
     attachmentLimit: null, // 数を入れると、その byte 数を超える添付は 413 QUOTA_EXCEEDED（kind: file-size）
     // ストレージ（保存容量）。GET .../storage/usage は usage を返す。usageFail に { status, body } を入れると、使用量の次の 1 回がその誤り
+    // trashed は、ページの添付を消してごみ箱に入れた id → 大きさ（DELETE .../sharing/attachments/{id} で入り、POST .../storage/restore で出る）。
+    // trashPurged に { files, bytes } を入れると、添付を消す口の次の 1 回が 204 ではなく 200 + { trashPurged }（ごみ箱の古いファイルが完全に消えた）
+    // restoreFail に { status, body } を入れると、戻す口の次の 1 回がその誤り（容量が足りない 413 workspace_storage_limit など）
     storage: { usage: { usedBytes: 0, limitBytes: 1_000_000_000, filesBytes: 0, hostsBytes: null, hostsKnown: false, canAddCapacity: false },
-      usageFail: null },
+      usageFail: null, trashed: new Map(), restoreFail: null, trashPurged: null },
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
     formulas: true,       // false なら、数式の列（capabilities・parseFormula・kind formula）を持たない古い Plus を真似る
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
@@ -380,7 +383,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     }
     try {
       const workspace = locate(body);
-      return send(res, okStatus, withStore(store => run(store, body, workspace), workspace));
+      const result = withStore(store => run(store, body, workspace), workspace);
+      return send(res, typeof okStatus === 'function' ? okStatus(result) : okStatus, result); // 関数なら、答えの中身で状態を決める
     }
     catch (error) {
       if (error instanceof WorkspaceError) {
@@ -438,6 +442,56 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const saved = store.addAttachment({ requestId: body.requestId, pageId, name: body.name.trim().slice(0, 180), mediaType: type, bytes: body.content });
       return { attachment_id: saved.id, name: saved.name };
     }, 'sharing.addAttachment', 201, () => workspaces.get(tenant) ?? primary);
+  });
+  // ページの添付を消す（Plus の DELETE .../pages/{pageId}/sharing/attachments/{id}。204。7 日はごみ箱にあり、容量には数えない）。
+  // ごみ箱が持ち主の容量を超えて古いファイルが完全に消えたときだけ、200 と { trashPurged: { files, bytes } }（state.storage.trashPurged に入れた 1 回分）。
+  // ごみ箱に入った添付は、ページの references では「在るが読めない」（null）になり、ブロックは「ファイルを表示できません」の行になる
+  plus.route('DELETE', new RegExp('^/(?:v1|session)/tenants/[^/]+/workspaces/[^/]+/pages/[^/]+/sharing/attachments/[^/]+$'), async (req, res, url) => {
+    const [, , , tenant, , workspace, , pageId, , , id] = url.pathname.split('/').map(decodeURIComponent);
+    return handle(req, res, (store, body, found) => {
+      state.operations.push({ operation: 'attachment.delete', pageId, id, tenant, workspace, authorization: req.headers.authorization, ...via(req) });
+      if (tenant !== found.tenantId || workspace !== found.workspaceId) throw new WorkspaceError('NOT_FOUND', 'scope');
+      if (found.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
+      const { bytes, ...attachment } = store.getAttachment({ id });
+      if (attachment.pageId !== pageId || state.storage.trashed.has(id)) throw new WorkspaceError('NOT_FOUND', 'attachment');
+      state.storage.trashed.set(id, attachment.size);
+      state.hiddenReferences.add(id);
+      const { usage } = state.storage;
+      usage.usedBytes = Math.max(0, usage.usedBytes - attachment.size);
+      usage.filesBytes = Math.max(0, usage.filesBytes - attachment.size);
+      const { trashPurged } = state.storage;
+      state.storage.trashPurged = null;
+      return trashPurged ? { trashPurged } : null;
+    }, 'attachment.delete', answer => answer === null ? 204 : 200, () => workspaces.get(tenant) ?? primary);
+  });
+  // ごみ箱から戻す（Plus の POST /v1/tenants/{tenantId}/storage/restore { ids }）。答えは { restored, restoredBytes, usage }。
+  // 戻して上限を超えるなら 413 workspace_storage_limit（何も戻さない）。書く POST なので、ブラウザー版は CSRF のトークンを要る
+  plus.route('POST', new RegExp('^/(?:v1|session)/tenants/[^/]+/storage/restore$'), async (req, res, url) => {
+    const tenant = storageTenant(url);
+    const text = await readBody(req);
+    const body = text ? JSON.parse(text) : {};
+    if (!authorized(req)) return send(res, 401, { error: { code: 'unauthenticated', message: 'sign in' } });
+    state.operations.push({ operation: 'storage.restore', tenant, body, authorization: req.headers.authorization, ...via(req) });
+    if (!workspaces.has(tenant)) return send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
+    if (!Array.isArray(body.ids) || !body.ids.length || body.ids.some(id => typeof id !== 'string')) {
+      return send(res, 400, { error: { code: 'bad_request', message: 'ids' } });
+    }
+    if (state.storage.restoreFail) {
+      const { status, body: failure } = state.storage.restoreFail;
+      state.storage.restoreFail = null;
+      return send(res, status, failure);
+    }
+    const ids = body.ids.filter(id => state.storage.trashed.has(id));
+    const restoredBytes = ids.reduce((sum, id) => sum + state.storage.trashed.get(id), 0);
+    const { usage } = state.storage;
+    if (usage.usedBytes + restoredBytes > usage.limitBytes) {
+      return send(res, 413, { error: { code: 'workspace_storage_limit',
+        message: '保存容量が足りないため、ごみ箱のファイルを戻せません。不要なファイルを消すか、容量を追加してください。' } });
+    }
+    for (const id of ids) { state.storage.trashed.delete(id); state.hiddenReferences.delete(id); }
+    usage.usedBytes += restoredBytes;
+    usage.filesBytes += restoredBytes;
+    return send(res, 200, { restored: ids.length, restoredBytes, usage: usageOf() });
   });
   // ストレージの使用量（Plus の GET /v1/tenants/{tenantId}/storage/usage）。残りと警告の段階（80/95/100）は、使った byte 数から決める
   const usageOf = () => {

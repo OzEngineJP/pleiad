@@ -24,7 +24,7 @@ export function createWorkspaceHttpTransport({ fetch: send = globalThis.fetch.bi
       if (started !== generation()) throw new DOMException('Workspace connection changed', 'AbortError');
       if (!response.ok) {
         throw Object.assign(new Error(result.message ?? 'Workspace request failed'), {
-          code: result.code, status: response.status, quota: result.quota,
+          code: result.code, status: response.status, quota: result.quota, detail: result.detail,
         });
       }
       return result;

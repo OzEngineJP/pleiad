@@ -16,6 +16,8 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
  * - blocks: the entries of the block menu (the "/" menu) a page body can save
  * - structure: creating, deleting and moving pages and databases, and so the entries that do it (new page, child page,
  *   database, delete, drag). A workspace the person can only work inside (a guest of a shared page) answers false.
+ * - attachmentTrash: the "ファイルを削除" entry of an image / file block (the file goes to the host's trash and can be brought back). Unlike the
+ *   flags above it is opt-in: only `true` shows it, because the local store has no trash (an absent flag hides it).
  */
 export type PagesCapabilities = {
   propertyKinds?: PropertyKind[];
@@ -27,6 +29,7 @@ export type PagesCapabilities = {
   blocks?: string[];
   structure?: boolean;
   sharing?: boolean;
+  attachmentTrash?: boolean;
 };
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */

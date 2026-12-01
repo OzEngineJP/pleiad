@@ -81,6 +81,10 @@ async function hostHttpTests(t) {
     const localUsage = await post(local, 'storageUsage', {});
     t.ok('ローカルのストアには使用量が無い（404 NOT_FOUND。画面はバナーを出さない）',
       localUsage.status === 404 && localUsage.body.code === 'NOT_FOUND');
+    const noDelete = await post(local, 'deleteAttachment', { id: 'a', pageId: 'p' });
+    const noRestore = await post(local, 'restoreAttachment', { ids: ['a'] });
+    t.ok('ローカルのストアにはごみ箱が無い（添付の削除・戻すは 404 NOT_FOUND。画面は「ファイルを削除」を出さない）',
+      noDelete.status === 404 && noDelete.body.code === 'NOT_FOUND' && noRestore.status === 404 && noRestore.body.code === 'NOT_FOUND');
     const usage = await post(plus, 'storageUsage', {});
     t.ok('Plus につながる backend は、使用量の操作をそのまま回す', usage.status === 200 && usage.body.operation === 'storageUsage' && calls.at(-1)[0] === 'storageUsage');
     const refused = await post(plus, 'storageUsage', { full: true });
@@ -122,7 +126,7 @@ async function browserTests(t) {
 
     const lockedReader = open({ writable: false });
     t.ok('読み取り専用の読み手も使用量は読める（メーターは書き込みではない）', (await lockedReader.run('storageUsage')).usedBytes === 850_000_000);
-    t.ok('Pleiad は使用量を読むだけ（添付を消す・戻す口は無い）', !requests.some(item => item.method !== 'GET' && item.path.includes('/storage/')));
+    t.ok('使用量を読むだけでは、ストレージへ書き込み（POST・DELETE）を送らない', !requests.some(item => item.method !== 'GET' && item.path.includes('/storage/')));
 
     fake.state.storage.usageFail = { status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
     const down = await failure(writer.run('storageUsage'));

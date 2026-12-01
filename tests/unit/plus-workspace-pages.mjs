@@ -642,6 +642,50 @@ export default async function (t) {
     fake.state.stage = 'write';
     t.ok('書けない状態の Plus への添付は 403 FORBIDDEN', readOnlyUpload.status === 403 && readOnlyUpload.body.code === 'FORBIDDEN');
 
+    // 添付を消す（ごみ箱へ移す）・ごみ箱から戻す: Plus の Bearer で DELETE .../sharing/attachments/{id} と POST /storage/restore。あとの試験が参照する添付には触れない
+    const attach = async name => ok('addAttachment', { id: randomUUID(), pageId: id, name, mediaType: 'text/plain', bytes: Buffer.from(name).toString('base64') });
+    const trashMe = await attach('消す.txt');
+    const trashed = await call('deleteAttachment', { id: trashMe.id, pageId: id });
+    const deleteSent = sent('attachment.delete').at(-1);
+    t.ok('添付を消すと、Plus の DELETE .../pages/{pageId}/sharing/attachments/{id}（個人の範囲）へ Bearer で届く。204 なので答えは {}',
+      trashed.status === 200 && JSON.stringify(trashed.body) === '{}' && deleteSent.id === trashMe.id && deleteSent.pageId === id
+      && deleteSent.tenant === fake.state.tenantId && deleteSent.workspace === fake.state.workspaceId && /^Bearer /.test(deleteSent.authorization)
+      && fake.state.storage.trashed.has(trashMe.id));
+    fake.state.storage.trashPurged = { files: 2, bytes: 8192 };
+    const purgeMe = await attach('古いごみ箱.txt');
+    const purged = await call('deleteAttachment', { id: purgeMe.id, pageId: id });
+    t.ok('ごみ箱が容量を超えて古いファイルが消えたとき（Plus は 200 + { trashPurged }）は、その本文を読んで { trashPurged: { files, bytes } } を返す',
+      purged.status === 200 && purged.body.trashPurged?.files === 2 && purged.body.trashPurged.bytes === 8192 && fake.state.storage.trashPurged === null);
+    fake.state.storage.trashPurged = { files: 'many', bytes: -1 };
+    const odd = await call('deleteAttachment', { id: (await attach('形が違う.txt')).id, pageId: id });
+    fake.state.storage.trashPurged = null;
+    t.ok('trashPurged の形が合わない 200 は読み捨てて {} にする（件数が数でなければ知らせに足さない）', odd.status === 200 && JSON.stringify(odd.body) === '{}');
+    const noDeletePage = await call('deleteAttachment', { id: trashMe.id });
+    const noDeleteId = await call('deleteAttachment', { pageId: id });
+    t.ok('pageId・id の無い削除は Plus へ送らず 400 INVALID', noDeletePage.body.code === 'INVALID' && noDeleteId.body.code === 'INVALID'
+      && sent('attachment.delete').length === 3);
+    const fileRestored = await call('restoreAttachment', { ids: [trashMe.id] });
+    const restoreSent = sent('storage.restore').at(-1);
+    t.ok('ごみ箱から戻すと、POST /storage/restore { ids } へ Bearer で届き、{ restored, restoredBytes, usage } を返す',
+      fileRestored.status === 200 && fileRestored.body.restored === 1 && fileRestored.body.restoredBytes === Buffer.byteLength('消す.txt')
+      && fileRestored.body.usage?.limitBytes === fake.state.storage.usage.limitBytes && JSON.stringify(restoreSent.body) === JSON.stringify({ ids: [trashMe.id] })
+      && /^Bearer /.test(restoreSent.authorization) && !fake.state.storage.trashed.has(trashMe.id));
+    const noIds = await call('restoreAttachment', { ids: [] });
+    const tooMany = await call('restoreAttachment', { ids: Array.from({ length: 101 }, () => randomUUID()) });
+    t.ok('ids が空・101 件以上の戻す要求は Plus へ送らず 400 INVALID', noIds.body.code === 'INVALID' && tooMany.body.code === 'INVALID'
+      && sent('storage.restore').length === 1);
+    fake.state.storage.usage.usedBytes = fake.state.storage.usage.limitBytes;
+    const full = await call('restoreAttachment', { ids: [purgeMe.id] });
+    fake.state.storage.usage.usedBytes = 0;
+    t.ok('容量が足りないと 413 QUOTA_EXCEEDED（workspace_storage_limit）。Plus の message は detail に残り、ファイルはごみ箱のまま',
+      full.status === 413 && full.body.code === 'QUOTA_EXCEEDED' && full.body.message === 'workspace_storage_limit'
+      && full.body.detail === '保存容量が足りないため、ごみ箱のファイルを戻せません。不要なファイルを消すか、容量を追加してください。'
+      && fake.state.storage.trashed.has(purgeMe.id));
+    fake.state.stage = 'read';
+    const readOnlyDelete = await call('deleteAttachment', { id: trashMe.id, pageId: id });
+    fake.state.stage = 'write';
+    t.ok('書けない状態の Plus への添付の削除は 403 FORBIDDEN', readOnlyDelete.status === 403 && readOnlyDelete.body.code === 'FORBIDDEN');
+
     // 新しい 6 種類（画像・ファイル・Mermaid・Markdown の表・リンクしたビュー・子ページ）: 画面と同じ形で書くと Plus に届き、読み直しても同じ
     const insertBlock = async block => call('editBlocks', { id, ifRevision: (await ok('getPage', { id })).revision, edits: [{ type: 'insert', at: 0, block }] });
     const inserted6 = async (label, block) => {

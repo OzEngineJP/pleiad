@@ -15,6 +15,8 @@ import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu'
 import { EditableText, fieldFor, offsets, restore, type TextField, type Highlight } from './EditableText';
 import { PeerAvatars, PeerCarets, ownCursor } from './Presence';
 import { Attachment, uploadAttachment } from './Attachments';
+import { attachmentIdOf, deleteAttachmentWithUndo } from './delete-attachment';
+import type { Notice } from '../delete-page';
 import { MarkdownTable } from './MarkdownTable';
 import { Popover } from './Popover';
 import { SharedMarkdown } from './SharedMarkdown';
@@ -41,6 +43,8 @@ export type StorageHooks = { client: WorkspaceClient; open: (tenantId: string) =
 export type EditorOptions = {
   author?: string; workspaceName?: string; mentionNames?: string[];
   storage?: StorageHooks;
+  /** 画面の下の短い通知（ファイルを消したあとの「元に戻す」）。無ければ通知は出さない */
+  notify?: Notice;
   DatabaseBlock?: ComponentType<DatabaseBlockProps>; DatabasePage?: ComponentType<DatabasePageProps>;
   DatabaseLinkPicker?: ComponentType<DatabaseLinkPickerProps>;
   translate?: (key: string) => string;
@@ -638,6 +642,15 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
           ? [{ type: 'delete', blockId: operations.blockId }] : []);
         setOperations(undefined);
       }}>{t('workspacePages.actions.delete')}</Button>
+      {/* 画像・ファイルのブロックだけの、もう 1 つの削除。ブロックを消し、添付も Plus のごみ箱へ移す（通常の「削除」はブロックだけ。
+          複製したブロックは同じ添付を指すので、通常の削除でファイルまで消さない） */}
+      {!readOnly && capabilities.attachmentTrash === true && attachmentIdOf(doc.blocks.find(block => block.attrs?.blockId === operations.blockId)) !== undefined
+        && <Button type="button" onClick={() => {
+          void deleteAttachmentWithUndo({ store, pageId: id, blockId: operations.blockId, notify: options.notify,
+            refreshUsage: () => refreshStorageUsage(storage?.client),
+            manage: storage ? () => storage.open(storage.client.workspaces?.getState().current ?? '') : undefined });
+          setOperations(undefined);
+        }}>{t('storage.attachment.delete')}</Button>}
     </Popover>}
     {links && <Popover anchor={links.anchor} role="dialog" label={t('workspacePages.editor.linkDatabase')} className="wp-actions"
       close={() => setLinks(undefined)}>

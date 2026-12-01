@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PageEditor } from '../../web/ui/workspace-pages/editor/PageEditor';
 import { createPagesStore } from '../../web/ui/workspace-pages/pages-store';
@@ -272,6 +273,164 @@ test('an attachment Plus refuses for storage shows the file name, the reason and
   expect(view.open).toHaveBeenCalledWith('tenant-page');
   // 断られたあとも使用量を読み直す（帯の段が上がる）
   await waitFor(() => expect(view.calls.filter(call => call === 'storageUsage').length).toBeGreaterThanOrEqual(2));
+});
+
+// ---- 添付を消す・元に戻す ----
+
+type Notified = { text: string; action?: { label: string; onClick: () => void }; options?: { ms?: number } };
+
+/** 画像ブロックのあるページ。editBlocks の delete / insert を本物の動きで受け、getPage は今の本文を返す */
+async function mountWithImage({ trash = true, deleteAnswer, restore }: {
+  trash?: boolean; deleteAnswer?: () => unknown; restore?: () => Promise<unknown>;
+}) {
+  const blocks: Array<Record<string, any>> = [
+    { type: 'paragraph', attrs: { blockId: 'b1' }, content: [{ type: 'text', text: 'before' }] },
+    { type: 'image', attrs: { blockId: 'b2', attachmentId: 'att-1', name: 'a.png' }, content: [] },
+    { type: 'paragraph', attrs: { blockId: 'b3' }, content: [{ type: 'text', text: 'after' }] },
+  ];
+  const calls: Array<[string, any]> = [];
+  const request = vi.fn(async (operation: string, input?: any) => {
+    calls.push([operation, input]);
+    if (operation === 'capabilities') return trash ? { attachmentTrash: true } : {};
+    if (operation === 'getPage') return { ...page, blocks: blocks.map(block => ({ ...block })) };
+    if (operation === 'listPages') return [page];
+    if (operation === 'listComments') return [];
+    if (operation === 'getAttachment') throw new Error('not here');
+    if (operation === 'storageUsage') return usage(1 * GB);
+    if (operation === 'deleteAttachment') return deleteAnswer ? deleteAnswer() : {};
+    if (operation === 'restoreAttachment') return restore ? restore() : { restored: 1 };
+    if (operation === 'editBlocks') {
+      for (const edit of input.edits) {
+        if (edit.type === 'delete') blocks.splice(blocks.findIndex(block => block.attrs.blockId === edit.blockId), 1);
+        if (edit.type === 'insert') blocks.splice(edit.at, 0, edit.block);
+      }
+      return { page, results: [] };
+    }
+    throw new Error('unexpected ' + operation);
+  });
+  const client = {
+    readOnly: false, request,
+    workspaces: { getState: () => ({ current: 'tenant-page' }), scope: { subscribe: () => () => {}, getSnapshot: () => 0 } },
+    scope: { subscribe: () => () => {}, getSnapshot: () => 0 },
+  } as unknown as WorkspaceClient;
+  const store = createPagesStore(client);
+  await store.openPage('p1');
+  const notified: Notified[] = [];
+  const notify = (text: string, action?: Notified['action'], options?: Notified['options']) => { notified.push({ text, action, options }); };
+  const Screen = () => {
+    const doc = useSyncExternalStore(store.subscribe, () => store.getState().docs.p1);
+    return <PageEditor store={store} doc={doc} options={{ storage: { client, open: () => {} }, notify }} open={() => {}} renderRowPage={() => null} />;
+  };
+  const view = render(<Screen />);
+  const order = () => [...view.container.querySelectorAll('.wp-block')].map(node => node.getAttribute('data-wp-block'));
+  return { ...view, blocks, calls, notified, order };
+}
+
+test('"ファイルを削除" is in the block menu only on an image / file block, only when Plus has a trash, and removes the block with no confirmation', async () => {
+  const view = await mountWithImage({});
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b1"] .wp-block-handle')!);
+  await view.findByRole('dialog');
+  expect(view.queryByText('storage.attachment.delete')).toBeNull();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  const entry = await view.findByText('storage.attachment.delete');
+  fireEvent.click(entry);
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b3']));
+  expect(view.calls.filter(([operation]) => operation === 'deleteAttachment')).toEqual([['deleteAttachment', { id: 'att-1', pageId: 'p1' }]]);
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  expect(view.notified[0].text).toBe('storage.attachment.trashed');
+  expect(view.notified[0].action?.label).toBe('storage.attachment.undo');
+  expect(view.notified[0].options?.ms).toBe(6000);
+  // 消したあと・戻したあとに、使用量を読み直す
+  await waitFor(() => expect(view.calls.filter(([operation]) => operation === 'storageUsage').length).toBeGreaterThanOrEqual(2));
+});
+
+test('the entry is not shown without the trash switch (local store / older Plus) nor on a read-only page', async () => {
+  const view = await mountWithImage({ trash: false });
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  await view.findByRole('dialog');
+  expect(view.queryByText('storage.attachment.delete')).toBeNull();
+  expect(view.queryByText('workspacePages.actions.delete')).not.toBeNull();
+});
+
+test('"元に戻す" restores the attachment first, then puts the block back in its original place and reads usage again', async () => {
+  const view = await mountWithImage({});
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  const before = view.calls.filter(([operation]) => operation === 'storageUsage').length;
+  view.notified[0].action!.onClick();
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  const names = view.calls.map(([operation]) => operation);
+  expect(view.calls.find(([operation]) => operation === 'restoreAttachment')![1]).toEqual({ ids: ['att-1'] });
+  // 添付を戻してから、ブロックを戻す（ごみ箱の添付を指すブロックは Plus が受けない）
+  const insertAt = names.map((name, index) => name === 'editBlocks' && view.calls[index][1].edits[0].type === 'insert' ? index : -1).filter(index => index >= 0).at(-1)!;
+  expect(names.indexOf('restoreAttachment')).toBeLessThan(insertAt);
+  expect(view.blocks[1].attrs.blockId).toBe('b2');
+  await waitFor(() => expect(view.notified.at(-1)!.text).toBe('storage.attachment.restored'));
+  expect(view.calls.filter(([operation]) => operation === 'storageUsage').length).toBeGreaterThan(before);
+});
+
+test('a restore Plus refuses for capacity (413) shows Plus\'s sentence and that the file is still in the trash, and does not bring the block back', async () => {
+  const refused = Object.assign(new Error('workspace_storage_limit'), { code: 'QUOTA_EXCEEDED', status: 413, detail: 'Plus said: not enough space' });
+  const view = await mountWithImage({ restore: async () => { throw refused; } });
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  view.notified[0].action!.onClick();
+  await waitFor(() => expect(view.notified).toHaveLength(2));
+  expect(view.notified[1].text).toBe('Plus said: not enough space storage.attachment.kept');
+  expect(view.notified[1].options?.ms).toBe(6000);
+  expect(view.notified[1].action?.label).toBe('storage.banner.manage');
+  // ブロックは戻らない（ファイルはごみ箱に残る）
+  expect(view.order()).toEqual(['b1', 'b3']);
+  expect(view.calls.some(([operation, input]) => operation === 'editBlocks' && input.edits.some((edit: any) => edit.type === 'insert'))).toBe(false);
+});
+
+test('when Plus has no sentence for the 413, the notice falls back to the app\'s own "full" text', async () => {
+  const refused = Object.assign(new Error('workspace_storage_limit'), { code: 'QUOTA_EXCEEDED', status: 413 });
+  const view = await mountWithImage({ restore: async () => { throw refused; } });
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  view.notified[0].action!.onClick();
+  await waitFor(() => expect(view.notified).toHaveLength(2));
+  expect(view.notified[1].text).toBe('storage.attachment.full storage.attachment.kept');
+});
+
+test('a 200 answer with trashPurged adds how many old files were removed; 204 (no body), null and a broken body keep the plain sentence', async () => {
+  const purged = await mountWithImage({ deleteAnswer: () => ({ trashPurged: { files: 3, bytes: 1234 } }) });
+  await waitFor(() => expect(purged.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(purged.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await purged.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(purged.notified).toHaveLength(1));
+  expect(purged.notified[0].text).toBe('storage.attachment.trashedPurged|files=3');
+  cleanup();
+  for (const answer of [null, undefined, {}, { trashPurged: { files: 0 } }, { trashPurged: { files: -1 } }, { trashPurged: { files: 'many' } }, 'text']) {
+    const view = await mountWithImage({ deleteAnswer: () => answer });
+    await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+    fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+    fireEvent.click(await view.findByText('storage.attachment.delete'));
+    await waitFor(() => expect(view.notified).toHaveLength(1));
+    expect(view.notified[0].text).toBe('storage.attachment.trashed');
+    cleanup();
+  }
+});
+
+test('when Plus refuses the delete, the block comes back where it was and the notice says the file was not moved', async () => {
+  const view = await mountWithImage({ deleteAnswer: () => { throw Object.assign(new Error('forbidden'), { code: 'FORBIDDEN', status: 403 }); } });
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
+  fireEvent.click(view.container.querySelector<HTMLElement>('[data-wp-block="b2"] .wp-block-handle')!);
+  fireEvent.click(await view.findByText('storage.attachment.delete'));
+  await waitFor(() => expect(view.notified).toHaveLength(1));
+  expect(view.notified[0].text).toBe('storage.attachment.deleteFailed');
+  expect(view.notified[0].action).toBeUndefined();
+  await waitFor(() => expect(view.order()).toEqual(['b1', 'b2', 'b3']));
 });
 
 test('any other attachment failure keeps the existing message and shows no storage row', async () => {
