@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
-import { collabDocumentName, encodeFrame, frameReader } from '../../core/plus/collab-feed.mjs';
+import { collabDocumentName, encodeAwarenessFrame, encodeFrame, frameReader, readAwareness } from '../../core/plus/collab-feed.mjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
@@ -443,7 +443,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const { scope } = body;
       const page = store.getPage({ id: scope.pageId });
       if (page.generation !== scope.generation) throw new WorkspaceError('GENERATION', 'generation');
-      if (operation === 'sync.authorize') return { version: 1, scope, access: workspace.stage === 'write' ? 'edit' : 'read', ticket: 'fake-ticket' };
+      if (operation === 'sync.authorize') {
+        const access = workspace.stage === 'write' ? 'edit' : 'read';
+        return { version: 1, scope, access, ticket: collab.ticket({ uid: state.session.uid, name: state.session.name, access }) };
+      }
       // like Plus: a reader may pull, never push
       if (body.update !== undefined && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       const newer = state.newerDocs.get(scope.pageId);
@@ -462,13 +465,26 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
 
   // The collab notices (Plus's services/collab on Hocuspocus): a WebSocket at /collab. The client sends Auth(Token) with the page
   // sync ticket, and receives Stateless frames {version, scope, update} after each saved change. state.collab steers it.
+  // Presence (Awareness frames) behaves as Plus's collaboration.mjs: the server decides who the person is (the ticket names uid, name and
+  // access; `user` is rewritten whatever the client sent), a cursor is kept only for an editor, nothing else is relayed, and every state
+  // goes to every connection of the document (the sender included). A ticket for another person: collab.ticket({ uid, name, access }).
   const collab = (() => {
     const wss = new WebSocketServer({ noServer: true });
+    const palette = ['#2775bb', '#8b58ab', '#127e74', '#a95735', '#b3366b', '#587a12', '#a65a00', '#4b5bb5'];
+    const colorOf = uid => palette[[...uid].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) >>> 0, 0) % palette.length];
+    const ticketOf = person => 'fake-ticket:' + Buffer.from(JSON.stringify(person)).toString('base64url');
+    /** the person a ticket names (a plain 'fake-ticket' is the signed-in account, who may edit); null = not a ticket this Plus gave */
+    const personOf = ticket => {
+      if (ticket === 'fake-ticket') return { uid: state.session.uid, name: state.session.name, access: 'edit' };
+      if (!ticket.startsWith('fake-ticket:')) return null;
+      try { return JSON.parse(Buffer.from(ticket.slice('fake-ticket:'.length), 'base64url').toString('utf8')); } catch { return null; }
+    };
     const control = {
-      sockets: new Set(),   // { ws, name } of authenticated connections
+      sockets: new Set(),   // { ws, name, person, client, clock, awareness } of authenticated connections
       notices: [],          // { name, message } sent
       deny: null,           // a reason string: the next authentications are refused with it (PermissionDenied)
       paused: false,        // true: saved changes are not told (as while the connection was down)
+      ticket: person => ticketOf({ name: 'メンバー', access: 'edit', ...person }),
       /** closes every connection (as Plus restarting); the clients connect again */
       drop() { for (const { ws } of control.sockets) ws.terminate(); control.sockets.clear(); },
       notify(scope, message) {
@@ -479,6 +495,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
         for (const socket of control.sockets) if (socket.name === name) socket.ws.send(frame);
       },
     };
+    const tell = (name, client, clock, state) => {
+      const frame = encodeAwarenessFrame(name, client, clock, state);
+      for (const socket of control.sockets) if (socket.name === name) socket.ws.send(frame);
+    };
     plus.server?.on('upgrade', (req, socket, head) => {
       if (new URL(req.url, 'http://x').pathname !== '/collab') return;
       wss.handleUpgrade(req, socket, head, ws => {
@@ -487,19 +507,43 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
           const read = frameReader(new Uint8Array(data));
           const name = read.string();
           const type = read.uint();
+          if (type === 1 && entry) {
+            // one awareness client per connection (the first it names); nothing is relayed before authentication
+            for (const { client, clock, state: sent } of readAwareness(read)) {
+              if (entry.client === undefined) entry.client = client;
+              if (client !== entry.client) continue;
+              const { uid, name: shown, access } = entry.person;
+              const cursor = access === 'edit' && sent?.cursor && typeof sent.cursor === 'object'
+                && typeof sent.cursor.anchor === 'object' && typeof sent.cursor.head === 'object' ? sent.cursor : undefined;
+              entry.clock = clock;
+              entry.awareness = sent ? { user: { uid, name: shown ?? 'メンバー', color: colorOf(uid), kind: 'person' }, ...(cursor && { cursor }) } : null;
+              tell(name, client, clock, entry.awareness);
+            }
+            return;
+          }
           if (type !== 2 || entry) return;
           read.uint();
           const ticket = read.string();
-          if (control.deny || ticket !== 'fake-ticket') {
+          const person = personOf(ticket);
+          if (control.deny || !person || person.access === 'none') {
             ws.send(encodeFrame(name, 2, 1, control.deny ?? 'FORBIDDEN'));
             ws.close(1000);
             return;
           }
-          entry = { ws, name };
+          entry = { ws, name, person };
           control.sockets.add(entry);
-          ws.send(encodeFrame(name, 2, 2, 'read-write'));
+          ws.send(encodeFrame(name, 2, 2, person.access === 'edit' ? 'read-write' : 'readonly'));
+          // who is here already
+          for (const other of control.sockets) {
+            if (other !== entry && other.name === name && other.awareness) ws.send(encodeAwarenessFrame(name, other.client, other.clock, other.awareness));
+          }
         });
-        ws.on('close', () => { if (entry) control.sockets.delete(entry); });
+        ws.on('close', () => {
+          if (!entry) return;
+          const wasHere = control.sockets.delete(entry);
+          // a closed connection leaves: its state goes null to the others (Hocuspocus does this on close)
+          if (wasHere && entry.awareness) tell(entry.name, entry.client, entry.clock + 1, null);
+        });
         ws.on('error', () => {});
       });
     });

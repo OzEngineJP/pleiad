@@ -94,7 +94,28 @@
   display:grid;place-items:center;width:var(--hit);height:var(--hit);border-radius:var(--r-pill);
   background:var(--surface-sel);color:var(--ink-strong);font-size:var(--fs-meta);font-weight:600
 }
-.wp-blocks{padding-inline:var(--sp-6) var(--sp-5)}
+/* 共同編集: 見出しの近くの、このページを開いている人の丸（色は collab が人ごとに決める --peer） */
+.wp-peers{display:flex;align-items:center;margin-inline-start:auto;padding-inline-start:var(--sp-1)}
+.wp-peer-avatar{
+  display:grid;place-items:center;width:var(--sp-5);height:var(--sp-5);margin-inline-start:calc(-1 * var(--sp-1));
+  border-radius:var(--r-pill);background:var(--peer);color:#fff;font-size:var(--fs-meta);font-weight:600;line-height:1;
+  box-shadow:0 0 0 2px var(--surface-paper);cursor:default;user-select:none
+}
+.wp-peer-more{background:var(--surface-3);color:var(--ink-strong)}
+.wp-blocks{position:relative;padding-inline:var(--sp-6) var(--sp-5)}
+/* ほかの人のカーソル（線と名前の札）と選択（色の帯）。本文の上に重ねるだけ */
+.wp-peer-layer{position:absolute;inset:0;z-index:1;pointer-events:none}
+.wp-peer-selection{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--peer) 26%,transparent)}
+.wp-peer-caret{
+  position:absolute;width:2px;margin-inline-start:-1px;background:var(--peer);
+  transition:left var(--dur-fast) var(--ease-out),top var(--dur-fast) var(--ease-out)
+}
+.wp-peer-flag{
+  position:absolute;bottom:100%;inset-inline-start:-1px;max-width:12em;overflow:hidden;padding:1px var(--sp-1);
+  border-radius:var(--r-s) var(--r-s) var(--r-s) 0;background:var(--peer);color:#fff;
+  font-size:var(--fs-meta);font-weight:600;line-height:1.4;white-space:nowrap;text-overflow:ellipsis
+}
+.wp-peer-caret[data-edge] .wp-peer-flag{inset-inline-start:auto;inset-inline-end:-1px;border-radius:var(--r-s) var(--r-s) 0}
 .wp-block{position:relative;min-width:0;padding-block:var(--sp-1);overflow-wrap:anywhere}
 .wp-block p,.wp-block ul,.wp-block ol,.wp-block blockquote,.wp-block pre{margin:0}
 .wp-block ul,.wp-block ol{padding-inline-start:var(--md-list-indent)}
@@ -233,6 +254,6 @@
   .wp-editor:has(>.wp-comments-panel)>:is(.wp-top,.wp-scroll){visibility:hidden}
 }
 @media (prefers-reduced-motion:reduce){
-  .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph,.wp-block-handle,.wp-insert{transition:none}
+  .wp-tree-row,.wp-tree-chevron,.wp-tree-add,.wp-tree-more,.wp-tree-glyph,.wp-block-handle,.wp-insert,.wp-peer-caret{transition:none}
   .wp-popover,.wp-comments-panel{animation:none}
 }

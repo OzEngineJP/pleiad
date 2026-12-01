@@ -5839,6 +5839,8 @@
       "saved": "Saved",
       "pageTitle": "Page title",
       "pageBody": "Page body",
+      "peers": "People on this page",
+      "peersMore": "{{count}} more",
       "namedBlockActions": "{{block}} actions",
       "fileSaveFailed": "Could not save the file",
       "savingFile": "Saving file…",

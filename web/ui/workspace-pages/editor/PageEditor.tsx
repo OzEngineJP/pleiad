@@ -5,13 +5,15 @@ import { useStore } from 'zustand';
 import { Icon } from '../Icon';
 import { type Block, type Comment, type PageDocument, type Selection,
   hiddenReference, isKnownBlock, newId, pageName, paragraph, segments } from '../model';
+import type { PagePeer } from '../../data/workspace-http';
 import { retryable, type PagesStore } from '../pages-store';
 import type { WorkspaceClient } from '../workspace-client';
 import { CommentPopover, CommentsPanel, type CommentTarget } from '../comments/Comments';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { structureAllowed, usePagesCapabilities } from '../database/capabilities';
 import { BlockMenu, blockLabel, makeBlock, type BlockChoice } from './BlockMenu';
-import { EditableText, offsets, restore, type TextField, type Highlight } from './EditableText';
+import { EditableText, fieldFor, offsets, restore, type TextField, type Highlight } from './EditableText';
+import { PeerAvatars, PeerCarets, ownCursor } from './Presence';
 import { Attachment, uploadAttachment } from './Attachments';
 import { MarkdownTable } from './MarkdownTable';
 import { Popover } from './Popover';
@@ -44,18 +46,8 @@ type Menu = {
 };
 type TextSelection = { anchor: DOMRect; quote: string; range: Selection; parts: (TextField & { from: number; to: number })[] };
 const noComments: Comment[] = [];
+const noPeers: PagePeer[] = [];
 const quotaLabels: Record<string, string> = { storage: t('workspacePages.editor.storage'), pages: t('workspacePages.editor.pageCount'), 'database-rows': t('workspacePages.editor.rowCount'), 'file-size': t('workspacePages.editor.fileSize') };
-
-function fieldFor(node: Node): TextField | undefined {
-  const parent = node instanceof HTMLElement ? node : node.parentElement;
-  const element = parent?.closest<HTMLElement>('[data-wp-leaf]');
-  const blockId = element?.closest<HTMLElement>('[data-wp-block]')?.dataset.wpBlock;
-  if (!element || !blockId) return;
-  return {
-    blockId, path: element.dataset.wpPath?.split('.').filter(Boolean).map(Number) ?? [],
-    segment: Number(element.dataset.wpSegment), leaf: Number(element.dataset.wpLeaf), element,
-  };
-}
 
 function* elements(root: HTMLElement, match: (element: HTMLElement) => boolean): Generator<HTMLElement, undefined> {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
@@ -111,6 +103,8 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
   const canRetry = useStore(store, state => retryable(state, id, state.creatingUnder[id]));
   const titleFocus = useStore(store, state => state.focusTitle === id);
   const comments = useStore(store, state => state.comments[id] ?? noComments);
+  // The other people who have this page open (live pages only), and where each is editing
+  const peers = useStore(store, state => state.presence[id]) ?? noPeers;
   const editor = useRef<HTMLDivElement>(null);
   const blockNodes = useRef(new Map<string, HTMLDivElement>());
   const pageTitle = useRef<HTMLInputElement>(null);
@@ -162,6 +156,25 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
     document.addEventListener('selectionchange', readSelection);
     return () => document.removeEventListener('selectionchange', readSelection);
   }, [menu, comment, readOnly]);
+  // Where this person is editing goes to the others (only a live page that can be edited sends it; the page throttles it)
+  useEffect(() => {
+    const body = editor.current;
+    if (readOnly || !body || access !== 'edit') return;
+    let sent = 'null';
+    function send() {
+      const cursor = body ? ownCursor(body) : null;
+      const key = JSON.stringify(cursor);
+      if (key === sent) return;
+      sent = key;
+      store.setCursor(id, cursor);
+    }
+    document.addEventListener('selectionchange', send);
+    send();
+    return () => {
+      document.removeEventListener('selectionchange', send);
+      store.setCursor(id, null);
+    };
+  }, [id, store, readOnly, access]);
 
   function addBlock(block: Block, before?: string, replace?: string) {
     const insertion = store.insert(id, block, before, replace);
@@ -499,9 +512,9 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
               }
               else addBlock(paragraph());
             }} /></h1>}
-          {readOnly ? <div className="wp-meta">{t('app.frame.readOnlyPage')}</div> :
+          {readOnly ? <div className="wp-meta">{t('app.frame.readOnlyPage')}<PeerAvatars peers={peers} /></div> :
             <div className="wp-meta"><span className="wp-avatar" aria-hidden="true">{[...author].slice(0, 2).join('')}</span>
-              <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span></div>}
+              <span>{author}</span><span aria-hidden="true">·</span><span role="status">{status}</span><PeerAvatars peers={peers} /></div>}
         </>}
         {error && <p role="alert" className="wp-error">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</p>}
         <div ref={editor} className="wp-blocks" aria-label={t('workspacePages.editor.pageBody')}>
@@ -540,6 +553,7 @@ export function PageEditor({ store, doc, options, open, renderRowPage, routeBloc
             <Button type="button" className="wp-icon-button wp-end-add" aria-label={t('workspacePages.editor.addBlock')}
               onClick={event => openMenu(event.currentTarget)}><Icon name="plus" /></Button>
           </>}
+          <PeerCarets root={editor} peers={peers} version={doc.blocks} />
         </div>
         <Input hidden ref={upload} type="file" onChange={event => {
           const file = event.target.files?.[0];

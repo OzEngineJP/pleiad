@@ -5720,6 +5720,8 @@
       "saved": "保存済み",
       "pageTitle": "ページの題",
       "pageBody": "ページの本文",
+      "peers": "このページを開いている人",
+      "peersMore": "ほか {{count}} 人",
       "namedBlockActions": "{{block}}の操作",
       "fileSaveFailed": "ファイルを保存できませんでした",
       "savingFile": "ファイルを保存中…",

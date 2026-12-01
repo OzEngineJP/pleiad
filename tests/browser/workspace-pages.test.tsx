@@ -143,3 +143,40 @@ test('tells the person when the deletion fails and leaves the page alone', async
   expect(notify.mock.calls[0]).toHaveLength(1);
   expect(store.getState().pages.map(page => page.id)).toEqual(['a']);
 });
+
+// A live copy of one page: what the store does with the other people who have it open (presence) and with this person's own cursor.
+async function livePage(access: 'read' | 'edit') {
+  let given: { onPresence?: (peers: unknown[]) => void } = {};
+  const setCursor = vi.fn();
+  const copy = { ready: Promise.resolve(), access: () => access, status: () => ({ status: 'live', dirty: false }), blocks: () => [],
+    refresh: async () => {}, flush: async () => {}, close: vi.fn(), edit: vi.fn(), setCursor, presence: () => [] };
+  const request = vi.fn(async (operation: string) => {
+    if (operation === 'getPage') return { ...item('a', null, 0), revision: 1, blocks: [{ type: 'paragraph', attrs: { blockId: 'b1' }, content: [] }] };
+    return [];
+  });
+  const store = createPagesStore({ request, live: { open: (_meta: unknown, handlers: typeof given) => { given = handlers; return copy; } } } as unknown as WorkspaceClient);
+  void store.openPage('a');
+  await vi.waitFor(() => expect(store.getState().live.a).toBe(access));
+  return { store, setCursor, send: (peers: unknown[]) => given.onPresence?.(peers) };
+}
+const place = (offset: number) => ({ blockId: 'b1', path: [], segment: 0, offset });
+
+test('keeps the other people who have a live page open, drops them when the page is closed, and sends the own cursor only from an editable copy', async () => {
+  const peers = [{ uid: 'user-2', name: '花子', color: '#2775bb', cursor: { anchor: { type: null }, head: { type: null } } }];
+  const writer = await livePage('edit');
+  expect(writer.store.getState().presence.a).toBeUndefined();
+  writer.send(peers);
+  expect(writer.store.getState().presence.a).toEqual(peers);
+  writer.store.setCursor('a', { anchor: place(1), head: place(3) });
+  expect(writer.setCursor).toHaveBeenCalledWith({ anchor: place(1), head: place(3) });
+  writer.send([]);
+  expect(writer.store.getState().presence.a).toEqual([]);
+  writer.send(peers);
+  writer.store.closePage('a');
+  await vi.waitFor(() => expect(writer.store.getState().presence.a).toBeUndefined(), { timeout: 3_000 });
+
+  // a page that is not open as a live copy has nobody to tell
+  const idle = createPagesStore({ request: vi.fn(async () => []) } as unknown as WorkspaceClient);
+  idle.setCursor('a', { anchor: place(0), head: place(0) });
+  expect(idle.getState().presence).toEqual({});
+});

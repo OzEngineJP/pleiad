@@ -5,8 +5,9 @@
 // node の機能は使わない（ブラウザーでも読める）。Plus への口は呼んだ側が渡す:
 //   loadScope()                    -> Promise<{ scope: { tenantId, workspaceId } }>
 //   request('authorize'|'exchange', body) -> Plus の workspace-page-sync/<action> の答え
-//   subscribe(target, { onOpen, onMessage, onStop }) -> 止める関数（target は scope + pageId + generation）
-import { createPageDocument } from '../workspace-data/document.mjs';
+//   subscribe(target, { onOpen, onMessage, onStop, onPresence }) -> 止める関数（target は scope + pageId + generation）。
+//     止める関数に announce(cursor) があれば、自分のカーソル（Yjs の相対位置）を collab に知らせ、onPresence には自分以外の人が届く（在席とカーソル）
+import { createPageDocument, makeCursor, resolveCursor } from '../workspace-data/document.mjs';
 import { PAGE_SYNC_VERSION, pageSync } from '../workspace-data/sync.mjs';
 import { collabDocumentName, collabFeed } from './collab-feed.mjs';
 import { applyPageEdits, pageBlocks, WorkspaceRelayError } from './workspace-operations.mjs';
@@ -21,7 +22,7 @@ export function collabSubscriber({ request, connect, ...options }) {
   return (target, handlers) => {
     const feed = collabFeed({ ...options, ...handlers, name: collabDocumentName(target), connect,
       authorize: () => request('authorize', { version: PAGE_SYNC_VERSION, scope: target }) });
-    return () => feed.close();
+    return Object.assign(() => feed.close(), { announce: cursor => feed.setLocal(cursor) });
   };
 }
 
@@ -36,9 +37,11 @@ export function createLivePages({ loadScope, request, subscribe, ...options }) {
  * @param {() => void} [o.onChange] 複製が変わった（自分の編集も、届いた変更も）
  * @param {(state: { status: string, dirty: boolean, code?: string }) => void} [o.onState]
  * @param {(structure: { type: string, id: string, version?: number }) => void} [o.onStructure] 題名・コメントなど、本文の外が変わった知らせ
+ * @param {(peers: Peer[]) => void} [o.onPresence] このページを開いている自分以外の人が変わった（カーソルは複製の上の画面の位置。ほかの人の編集で動いたときも呼ぶ）
+ *   Peer = { uid, name, color, cursor?: { anchor, head } }（anchor・head は {blockId, path, segment, offset}）
  */
-export function openLivePage({ meta, loadScope, request, subscribe, onChange = () => {}, onState = () => {}, onStructure = () => {},
-  delay = 120, renewAfter = 45_000, maxDelay = 30_000, timers = globalThis, now = () => Date.now() }) {
+export function openLivePage({ meta, loadScope, request, subscribe, onChange = () => {}, onState = () => {}, onStructure = () => {}, onPresence = () => {},
+  delay = 120, renewAfter = 45_000, maxDelay = 30_000, cursorDelay = 100, timers = globalThis, now = () => Date.now() }) {
   const doc = createPageDocument();
   let sync;
   let target;
@@ -53,6 +56,14 @@ export function openLivePage({ meta, loadScope, request, subscribe, onChange = (
   let failures = 0;
   let stops = 0;
   let lastError;
+  // 在席。collab から届いた人（カーソルは Yjs の相対位置）を、複製の上の画面の位置に直して出す。複製が変わるたびに直し直す（位置は文字に付いてくる）
+  let peers = [];
+  let shown = [];
+  let shownJson = '[]';
+  // 自分のカーソル。collab へは 100ms に 1 回までにまとめて送り、接続が作り直されても引き継ぐ
+  let cursor = null;
+  let cursorTimer;
+  let cursorSentAt = -Infinity;
 
   const closedError = () => new WorkspaceRelayError('UNAVAILABLE', 'Page is closed');
   const stopped = () => !sync || stoppedStates.has(sync.status().status);
@@ -93,15 +104,36 @@ export function openLivePage({ meta, loadScope, request, subscribe, onChange = (
     return pumping;
   }
 
+  function showPresence() {
+    if (closed) return;
+    const next = peers.map(({ cursor: sent, ...person }) => {
+      const place = sent && resolveCursor(doc, sent);
+      return place ? { ...person, cursor: place } : person;
+    });
+    const json = JSON.stringify(next);
+    if (json === shownJson) return;
+    shown = next;
+    shownJson = json;
+    onPresence(next);
+  }
+
   function changed() {
     if (closed) return;
     onChange();
+    if (peers.some(peer => peer.cursor)) showPresence();
     if (sync.status().dirty) schedule(delay);
+  }
+
+  function sendCursor() {
+    cursorTimer = undefined;
+    cursorSentAt = now();
+    unsubscribe?.announce?.(cursor);
   }
 
   function listen() {
     unsubscribe = subscribe(target, {
       onOpen: () => schedule(0, true),
+      onPresence: next => { peers = next; showPresence(); },
       onMessage: message => {
         if (closed) return;
         if (typeof message.update === 'string') {
@@ -120,6 +152,7 @@ export function openLivePage({ meta, loadScope, request, subscribe, onChange = (
         });
       },
     });
+    if (cursor) unsubscribe?.announce?.(cursor);
   }
 
   const ready = (async () => {
@@ -147,6 +180,7 @@ export function openLivePage({ meta, loadScope, request, subscribe, onChange = (
     if (closed) return;
     closed = true;
     timers.clearTimeout(timer);
+    timers.clearTimeout(cursorTimer);
     unsubscribe?.();
     sync?.close({ discard: true });
     doc.destroy();
@@ -158,6 +192,18 @@ export function openLivePage({ meta, loadScope, request, subscribe, onChange = (
     access: () => access,
     status: () => sync?.status() ?? { status: 'disconnected', dirty: false },
     blocks: () => pageBlocks(doc, meta.databaseViews),
+    /** このページを開いている自分以外の人（同じ人の 2 台は 1 人）。カーソルは、いまの複製の上の画面の位置 */
+    presence: () => shown,
+    /**
+     * 自分のカーソル（選択）を知らせる。{ anchor, head }（どちらも {blockId, path, segment, offset}）か、外れたら null。
+     * 書ける人だけ送る（読むだけの人のカーソルは出さない。collab も捨てる）。本文は載らず、Yjs の相対位置だけが collab を通る
+     */
+    setCursor(selection) {
+      if (closed || !sync || access !== 'edit') return;
+      cursor = selection ? makeCursor(doc, selection) : null;
+      if (cursorTimer !== undefined) return;
+      cursorTimer = timers.setTimeout(sendCursor, Math.max(0, cursorSentAt + cursorDelay - now()));
+    },
     /** 画面の編集を複製へ入れる（同期で）。送るのは少し後。ほかの人が先に消したブロックへの編集は飛ばす */
     edit(edits) {
       if (closed || !sync) throw closedError();

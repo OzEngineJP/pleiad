@@ -7,11 +7,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
+import * as Y from 'yjs';
 import { createPlusClient } from '../../core/plus/client.mjs';
-import { collabDocumentName, collabFeed } from '../../core/plus/collab-feed.mjs';
+import { collabDocumentName, collabFeed, encodeAwarenessFrame } from '../../core/plus/collab-feed.mjs';
 import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspace-pages.mjs';
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
+import { createPageDocument, makeCursor } from '../../core/workspace-data/document.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
+import { fromBase64 } from '../../core/workspace-data/validation.mjs';
 import { hostLivePages } from '../../web/ui/data/workspace-live-host.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
@@ -90,6 +93,7 @@ async function liveTests(t) {
   } };
   const live = hostLivePages(transport, { EventSource: eventSourceAt(origin) });
   const opened = [];
+  const visitors = [];
   try {
     const page = fake.withStore(store => {
       const created = store.createPage({ title: '共同編集' });
@@ -179,8 +183,102 @@ async function liveTests(t) {
     plainServer.close();
     t.ok('pageEvents は GET と正しい世代だけ。Plus の中継の無いホスト（ローカルのストア）は pageSync を持たない（画面は今までの道に戻る）',
       bad.status === 400 && post.status === 405 && local.status === 404);
+    const presencePost = async body => (await fetch(origin + '/workspace-data/pagePresence', { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status;
+    t.ok('pagePresence は、開いている接続（stream）のカーソルだけを受ける（知らない stream は 404・形の崩れたカーソルは 400）',
+      await presencePost({ stream: 'nope', cursor: null }) === 404 && await presencePost({ cursor: null }) === 400
+      && await presencePost({ stream: 'nope', cursor: { anchor: 1, head: 2 } }) === 400);
+
+    // 6. 在席とカーソル: ほかの人の入室・カーソル・退室が、collab → ホストの SSE → 画面の複製の presence に届く。
+    //    ほかの人は collab に直接つなぐ（collabFeed）。名前・色・uid は collab が券から決める
+    const docName = collabDocumentName({ ...fake.state, pageId: page.id, generation: page.generation });
+    const visit = (person, ticket) => {
+      const visitor = { peers: [], stopped: undefined };
+      visitor.feed = collabFeed({ name: docName, authorize: async () => ({ ticket: ticket ?? fake.state.collab.ticket(person) }),
+        connect: () => new WebSocket(collabUrl, { perMessageDeflate: false }),
+        onPresence: peers => { visitor.peers = peers; }, onStop: reason => { visitor.stopped = reason; } });
+      visitors.push(visitor.feed);
+      return visitor;
+    };
+    const place = offset => ({ blockId: P1, path: [], segment: 0, offset });
+    const range = (from, to) => ({ anchor: place(from), head: place(to) });
+    // 他の人のカーソルは、本物の画面と同じ Yjs の相対位置で送る（Plus の今の本文の複製から作る）
+    const replica = createPageDocument();
+    Y.applyUpdate(replica, fromBase64(fake.withStore(store => store.exchange({ id: page.id, generation: page.generation }).update)));
+    const peerOf = (copy, uid) => copy.presence().find(peer => peer.uid === uid);
+    const screens = [a, b, reader];
+
+    const hanako = visit({ uid: 'user-2', name: '花子' });
+    const arrived = await until(() => screens.every(copy => copy.presence().length === 1));
+    t.ok(`在席: 別の人が開くと、自分の 3 台の画面すべてに、その人が 1 人だけ出る（名前と色は collab が決める・自分と自分の別の端末は出さない）（${arrived} ms）`,
+      arrived >= 0 && arrived < 2_000 && screens.every(copy => peerOf(copy, 'user-2')?.name === '花子' && /^#[0-9a-f]{6}$/i.test(peerOf(copy, 'user-2').color)
+        && !peerOf(copy, 'user-1') && !peerOf(copy, 'user-2').cursor));
+    const mine = await until(() => hanako.peers.length === 1);
+    t.ok('在席: 同じ人が 3 台で開いていても、相手の画面には 1 人（自分の uid）で出る',
+      mine >= 0 && hanako.peers[0].uid === 'user-1' && !hanako.peers[0].cursor);
+
+    hanako.feed.setLocal(makeCursor(replica, range(1, 3)));
+    const cursorSeen = await until(() => screens.every(copy => peerOf(copy, 'user-2')?.cursor));
+    const hanakoAt = peerOf(a, 'user-2')?.cursor;
+    t.ok(`カーソル: 書く人が選ぶと、3 台の画面に、その位置（ブロックと何文字目から何文字目）が出る（${cursorSeen} ms）`,
+      cursorSeen >= 0 && hanakoAt.anchor.blockId === P1 && hanakoAt.anchor.offset === 1 && hanakoAt.head.blockId === P1 && hanakoAt.head.offset === 3);
+    a.setCursor(range(0, 2));
+    const yours = await until(() => hanako.peers[0]?.cursor);
+    t.ok(`カーソル: 自分のカーソルも、相手の画面に届く（${yours} ms${yours < 0 ? `。a の access=${a.access()}・status=${a.status().status}` : ''}）。collab を通るのは位置だけで、本文は載らない`,
+      yours >= 0 && !JSON.stringify([...fake.state.collab.sockets].map(socket => socket.awareness)).includes('はじめ')
+      && !JSON.stringify(hanako.peers).includes('はじめ'));
+
+    // 読むだけの人: 在席には出るが、カーソルは出ない（画面は送らず、送られても collab が捨てる）
+    const viewer = visit({ uid: 'user-3', name: '閲覧者', access: 'read' });
+    await until(() => screens.every(copy => peerOf(copy, 'user-3')));
+    viewer.feed.setLocal(makeCursor(replica, range(2, 2)));
+    reader.setCursor(range(2, 2));
+    await wait(500);
+    const reads = peerOf(a, 'user-3');
+    const sentBy = uid => [...fake.state.collab.sockets].filter(socket => socket.person.uid === uid).map(socket => socket.awareness?.cursor);
+    t.ok('読むだけの人: 在席には出るが、カーソルは出ない。読むだけの画面は、自分のカーソルを送らない（自分の uid のカーソルは書く画面のまま）',
+      reads?.name === '閲覧者' && !reads.cursor && sentBy('user-3').every(cursor => cursor === undefined)
+      && JSON.stringify(hanako.peers[0].cursor.anchor) !== JSON.stringify(hanako.peers[0].cursor.head) && peerOf(a, 'user-2').cursor.head.offset === 3);
+
+    // 権限の無い人: 認証が断られ、在席は何も見えない。認証の前に在席を送っても、ほかの人に出ない・何も受け取らない
+    const outsider = visit({ uid: 'user-9', name: '部外者', access: 'none' });
+    await until(() => outsider.stopped);
+    const raw = new WebSocket(collabUrl, { perMessageDeflate: false });
+    const received = [];
+    raw.on('message', data => received.push(data));
+    await once(raw, 'open');
+    raw.send(encodeAwarenessFrame(docName, 77, 1, { user: { uid: 'user-9', name: '部外者', color: '#2775bb', kind: 'person' } }));
+    await wait(400);
+    raw.close();
+    t.ok('権限の無い人: 認証が FORBIDDEN で断られ、在席は 1 人も見えない。認証せずに在席を送っても、ほかの画面に出ない・何も受け取らない',
+      outsider.stopped === 'FORBIDDEN' && outsider.peers.length === 0 && received.length === 0
+      && screens.every(copy => !peerOf(copy, 'user-9')));
+
+    // 退室・切断: 閉じた人も、つながりが切れた人も、ほかの画面から消える
+    hanako.feed.close();
+    const left = await until(() => screens.every(copy => !peerOf(copy, 'user-2')));
+    t.ok(`退室: 閉じた人は、3 台の画面から 1.5 秒以内に消える（${left} ms）。ほかの人は残る`,
+      left >= 0 && left < 1_500 && screens.every(copy => peerOf(copy, 'user-3')));
+    const saburo = visit({ uid: 'user-4', name: '三郎' });
+    await until(() => peerOf(a, 'user-4'));
+    [...fake.state.collab.sockets].find(socket => socket.person.uid === 'user-4').ws.terminate();
+    const cut = await until(() => !peerOf(a, 'user-4'));
+    saburo.feed.close();
+    t.ok(`切断: つながりが切れた人も、画面から消える（${cut} ms）`, cut >= 0 && cut < 1_500);
+
+    // 3 台で開いている人は、3 台とも閉じて初めて消える
+    const watcher = visit({ uid: 'user-5', name: '観察' });
+    await until(() => watcher.peers.some(peer => peer.uid === 'user-1'));
+    a.close();
+    await wait(400);
+    const still = watcher.peers.some(peer => peer.uid === 'user-1');
+    b.close();
+    reader.close();
+    const gone = await until(() => !watcher.peers.some(peer => peer.uid === 'user-1'));
+    t.ok('同じ人の 3 台: 1 台閉じても在席のまま、3 台とも閉じると消える', still && gone >= 0);
   } finally {
     for (const copy of opened) copy.close();
+    for (const feed of visitors) feed.close();
     server.closeAllConnections?.();
     server.close();
     fake.close();

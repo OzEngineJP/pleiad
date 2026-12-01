@@ -12,19 +12,33 @@ export function offsets(field: HTMLElement, range: Range) {
   return { from, to: from + range.toString().length };
 }
 
+/** The text node, and the place in it, `offset` characters into the field */
+export function locate(field: HTMLElement, offset: number): [Node, number] {
+  const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const length = node.textContent?.length ?? 0;
+    if (offset <= length) return [node, offset];
+    offset -= length;
+  }
+  return [field, field.childNodes.length];
+}
+
+/** The text field a node of the page is in (the blocks carry their place in data-wp-*) */
+export function fieldFor(node: Node): TextField | undefined {
+  const parent = node instanceof HTMLElement ? node : node.parentElement;
+  const element = parent?.closest<HTMLElement>('[data-wp-leaf]');
+  const blockId = element?.closest<HTMLElement>('[data-wp-block]')?.dataset.wpBlock;
+  if (!element || !blockId) return;
+  return {
+    blockId, path: element.dataset.wpPath?.split('.').filter(Boolean).map(Number) ?? [],
+    segment: Number(element.dataset.wpSegment), leaf: Number(element.dataset.wpLeaf), element,
+  };
+}
+
 export function restore(field: HTMLElement, from: number, to = from) {
   const range = document.createRange();
-  const locate = (offset: number): [Node, number] => {
-    const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const length = node.textContent?.length ?? 0;
-      if (offset <= length) return [node, offset];
-      offset -= length;
-    }
-    return [field, field.childNodes.length];
-  };
-  range.setStart(...locate(from));
-  range.setEnd(...locate(to));
+  range.setStart(...locate(field, from));
+  range.setEnd(...locate(field, to));
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);

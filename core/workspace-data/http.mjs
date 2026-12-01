@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { openWorkspaceData } from './index.mjs';
 import { isObject, WorkspaceError } from './validation.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
@@ -11,9 +12,12 @@ const operations = new Set([
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown',
   'previewCsv', 'importCsv', 'exportCsv', 'capabilities', 'workspaces', 'selectWorkspace', 'pageSharing',
   // 共同編集（Plus の中継だけ）: ページ同期の中継・範囲、と知らせの購読（GET の SSE）
-  'pageSync', 'pageSyncScope', 'pageEvents',
+  // pagePresence = 自分のカーソルを、開いている pageEvents の接続（stream）から collab へ知らせる
+  'pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence',
 ]);
-const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents']);
+const backendOnly = new Set(['pageSync', 'pageSyncScope', 'pageEvents', 'pagePresence']);
+// 1 つのカーソルの大きさの上限（Yjs の相対位置 2 つ。本文は載らない）
+const CURSOR_LIMIT = 2_048;
 const errorStatus = new Map([['NOT_FOUND', 404], ['CONFLICT', 409], ['GENERATION', 409],
   ['FORBIDDEN', 403], ['CAPACITY', 413]]);
 
@@ -29,9 +33,13 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
     res.end(body);
   }
 
+  // 開いている pageEvents の接続ごとの、カーソルを collab へ知らせる口（stream の id → announce）
+  const streams = new Map();
+
   /**
    * GET /workspace-data/pageEvents?page=&generation= : 開いているページの、Plus で保存された変更の知らせを流す（SSE）。
-   * event: ready（つながった・つなぎ直した。画面は追いつきの同期をする）/ message（collab の stateless の JSON）/ stop（止まった）
+   * event: ready（つながった・つなぎ直した。画面は追いつきの同期をする。data の stream は pagePresence で使う）/ message（collab の stateless の JSON）
+   *        / presence（このページを開いている自分以外の人。data は {peers}）/ stop（止まった）
    */
   function pageEvents(req, res) {
     if (req.method !== 'GET') {
@@ -49,15 +57,20 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
     // 間に挟まるものが黙った接続を切らないよう、ときどき空の行を送る
     const keep = setInterval(() => { if (!res.writableEnded) res.write(': keep\n\n'); }, 25_000);
     let unsubscribe = () => {};
-    const end = () => { clearInterval(keep); unsubscribe(); };
+    const stream = randomUUID();
+    const end = () => { clearInterval(keep); streams.delete(stream); unsubscribe(); };
     req.on('close', end);
     Promise.resolve(backend.subscribe({ pageId, generation }, {
-      onOpen: () => event('ready'),
+      onOpen: () => event('ready', { stream }),
       onMessage: message => event('message', message),
+      onPresence: peers => event('presence', { peers }),
       onStop: reason => { event('stop', { reason }); end(); res.end(); },
     })).then(stop => {
       if (res.writableEnded || req.destroyed) stop?.();
-      else unsubscribe = () => stop?.();
+      else {
+        unsubscribe = () => stop?.();
+        if (typeof stop?.announce === 'function') streams.set(stream, stop.announce);
+      }
     }, error => {
       log('pageEvents: ' + String(error?.code ?? error?.name ?? 'error'));
       event('stop', { reason: error?.code ?? 'UNAVAILABLE' });
@@ -86,6 +99,15 @@ export function makeWorkspaceDataHttp(dataDir, { authorize, log = () => {}, back
       input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch { return send(res, 400, { code: 'INVALID_JSON' }); }
     if (!isObject(input)) return send(res, 400, { code: 'INVALID' });
+    if (operation === 'pagePresence') {
+      const { stream, cursor } = input;
+      if (typeof stream !== 'string' || !(cursor === null || (isObject(cursor) && isObject(cursor.anchor) && isObject(cursor.head)
+        && JSON.stringify(cursor).length <= CURSOR_LIMIT))) return send(res, 400, { code: 'INVALID' });
+      const announce = streams.get(stream);
+      if (!announce) return send(res, 404, { code: 'NOT_FOUND' });
+      announce(cursor);
+      return send(res, 200, {});
+    }
     let data;
     try {
       if (backend) return send(res, 200, await backend.run(operation, input));

@@ -306,6 +306,134 @@ export function resolveRange(doc, range) {
     end: { blockId: end.blockId, leaf: end.leaf, offset: end.offset } };
 }
 
+// --- 共同編集のカーソル: 画面の位置 {blockId, path, segment, offset} ↔ Yjs の相対位置 ---
+// 相対位置は、ほかの人が前に書いても同じ文字に付いてくる。collab を通して、本文なしで相手に届く（{anchor, head}）。
+// path = 入れ物（リスト・引用・トグルなど）の中の子の番号、segment = 改行（hardBreak）で分けた何番目か、offset = その中の UTF-16 の位置。
+// Plus のエディター（y-prosemirror）の位置も、Y.XmlText・Y.XmlElement・文書の根のどれでも画面の位置に直せる。
+
+const relativeJson = position => JSON.parse(JSON.stringify(Y.relativePositionToJSON(position)));
+const nodes = element => element.toArray();
+
+/** 文字のある 1 行（段落・見出しなど）を、ブロックの id と path から探す。無ければ null */
+function textElementAt(doc, { blockId, path }) {
+  let element = doc.getXmlFragment('default').toArray()
+    .find(node => node instanceof Y.XmlElement && node.getAttribute('blockId') === blockId);
+  for (const index of path) {
+    if (!element || !containers.has(element.nodeName)) return null;
+    element = element.get(index);
+  }
+  return element instanceof Y.XmlElement && textBlocks.has(element.nodeName) ? element : null;
+}
+
+function relativePointOf(doc, point) {
+  if (!isObject(point) || !isId(point.blockId) || !Array.isArray(point.path) || !point.path.every(isIndex)
+    || !isIndex(point.segment) || !isIndex(point.offset)) return null;
+  const element = textElementAt(doc, point);
+  if (!element) return null;
+  const children = nodes(element);
+  let index = 0;
+  for (let skipped = 0; skipped < point.segment; index++) {
+    if (index >= children.length) return null; // その行は無い
+    if (children[index] instanceof Y.XmlElement) skipped++;
+  }
+  // この行の文字列（hardBreak までの XmlText）のうち、offset の入るものに付ける。行が空なら、行の中の位置（子の番号）に付ける
+  let rest = point.offset;
+  let last;
+  for (let at = index; at < children.length && children[at] instanceof Y.XmlText; at++) {
+    last = children[at];
+    if (rest <= last.length) return relativeJson(Y.createRelativePositionFromTypeIndex(last, rest));
+    rest -= last.length;
+  }
+  return relativeJson(last ? Y.createRelativePositionFromTypeIndex(last, last.length) : Y.createRelativePositionFromTypeIndex(element, index));
+}
+
+/** 画面の選択 {anchor, head}（どちらも {blockId, path, segment, offset}）を、送れる形にする。直せなければ null */
+export function makeCursor(doc, selection) {
+  if (!isObject(selection)) return null;
+  const anchor = relativePointOf(doc, selection.anchor);
+  const head = relativePointOf(doc, selection.head);
+  return anchor && head ? { anchor, head } : null;
+}
+
+/** 入れ物か文字の行の中の、最初の文字のある行（無ければ null） */
+function firstText(element) {
+  if (textBlocks.has(element.nodeName)) return element;
+  if (!containers.has(element.nodeName)) return null;
+  for (const child of nodes(element)) {
+    const found = child instanceof Y.XmlElement ? firstText(child) : null;
+    if (found) return found;
+  }
+  return null;
+}
+
+/** 行の位置（ブロックの id と、入れ物の中の子の番号）。文書から外れていれば null */
+function placeOf(doc, element) {
+  const fragment = doc.getXmlFragment('default');
+  const path = [];
+  let node = element;
+  while (node.parent && node.parent !== fragment) {
+    const parent = node.parent;
+    if (!(parent instanceof Y.XmlElement) || !containers.has(parent.nodeName)) return null;
+    path.unshift(nodes(parent).indexOf(node));
+    node = parent;
+  }
+  const blockId = node.parent === fragment && node instanceof Y.XmlElement ? node.getAttribute('blockId') : undefined;
+  return isId(blockId) ? { blockId, path } : null;
+}
+
+/** 行の子（XmlText と hardBreak）の先頭から `until` 番目までの、行の番号と行の中の位置 */
+function lineOffset(children, until, extra = 0) {
+  let segment = 0;
+  let offset = 0;
+  for (let at = 0; at < until && at < children.length; at++) {
+    if (children[at] instanceof Y.XmlElement) { segment++; offset = 0; }
+    else if (children[at] instanceof Y.XmlText) offset += children[at].length;
+  }
+  return { segment, offset: offset + extra };
+}
+
+function screenPointOf(doc, type, index) {
+  const fragment = doc.getXmlFragment('default');
+  let element;
+  let line;
+  if (type instanceof Y.XmlText) {
+    element = type.parent;
+    if (!(element instanceof Y.XmlElement) || !textBlocks.has(element.nodeName)) return null;
+    line = lineOffset(nodes(element), nodes(element).indexOf(type), index);
+  } else if (type === fragment || (type instanceof Y.XmlElement && !textBlocks.has(type.nodeName))) {
+    // ブロックや入れ物の位置: 指された子（無ければ最後）の、最初の文字へ。文字が無いもの（画像・区切り線）は、ブロックそのものを指す
+    const children = nodes(type);
+    const child = children[Math.min(index, children.length - 1)];
+    const top = type === fragment ? child : type;
+    element = child instanceof Y.XmlElement ? firstText(child) : null;
+    if (!element) {
+      const place = top instanceof Y.XmlElement ? placeOf(doc, top) : null;
+      return place && { blockId: place.blockId, path: [], segment: 0, offset: 0 };
+    }
+    line = { segment: 0, offset: 0 };
+  } else if (type instanceof Y.XmlElement) {
+    element = type;
+    line = lineOffset(nodes(type), index);
+  } else return null;
+  const place = placeOf(doc, element);
+  return place && { ...place, ...line };
+}
+
+/** 届いた {anchor, head}（Yjs の相対位置）を、この複製の上の画面の位置に直す。直せなければ（消えた・読めない）null */
+export function resolveCursor(doc, cursor) {
+  if (!isObject(cursor)) return null;
+  const resolve = relative => {
+    if (!isObject(relative)) return null;
+    try {
+      const position = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(relative), doc);
+      return position && screenPointOf(doc, position.type, position.index);
+    } catch { return null; }
+  };
+  const anchor = resolve(cursor.anchor);
+  const head = resolve(cursor.head);
+  return anchor && head ? { anchor, head } : null;
+}
+
 function decodeAnchor(point) {
   requireValue(isId(point?.blockId), 'Invalid comment anchor');
   try { return Y.decodeRelativePosition(fromBase64(point.relative)); }

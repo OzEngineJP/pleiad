@@ -1,7 +1,7 @@
 import { t } from '../../i18n.mjs';
 import { createWorkspaceUiStore } from '../data/ui-store.mjs';
 import { refreshDatabaseQueries } from './database/queries';
-import type { LivePage } from '../data/workspace-http';
+import type { CursorSelection, LivePage, PagePeer } from '../data/workspace-http';
 import type { WorkspaceClient } from './workspace-client';
 import { type Block, type Comment, type Edit, type Page, type PageDocument, type Segment, type Selection,
   moveTarget, newId, rebaseText, segments, textSplice } from './model';
@@ -24,6 +24,8 @@ type State = {
   final: Record<string, true | undefined>;
   /** Pages held as a live copy (co-editing): what this person may do with the body. Absent: edits go out one operation at a time. */
   live: Record<string, 'read' | 'edit' | undefined>;
+  /** Pages held as a live copy: the other people who have it open (one per person), with where each is editing. */
+  presence: Record<string, PagePeer[] | undefined>;
 };
 /** One page's live copy: how many views have it open, and the copy once it has caught up with what was saved before it. */
 type Live = { refs: number; page?: LivePage; ready: boolean; closeTimer?: ReturnType<typeof setTimeout>;
@@ -43,7 +45,7 @@ export const retryable = (state: Pick<State, 'final'>, ...ids: (string | undefin
 
 export function createPagesStore(client: WorkspaceClient) {
   const store = createWorkspaceUiStore<State>({
-    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {},
+    pages: [], treeReady: false, docs: {}, comments: {}, errors: {}, pending: {}, creatingUnder: {}, titles: {}, sync: {}, final: {}, live: {}, presence: {},
   });
   /** Why Plus refused to create the page, by page id: whoever waited for the page to exist gets the same answer. */
   const whyRefused = new Map<string, unknown>();
@@ -182,7 +184,7 @@ export function createPagesStore(client: WorkspaceClient) {
     const page = entry.page;
     entry.page = undefined;
     entry.ready = false;
-    set(state => state.live[id] ? { live: { ...state.live, [id]: undefined } } : state);
+    set(state => state.live[id] || state.presence[id] ? { live: { ...state.live, [id]: undefined }, presence: { ...state.presence, [id]: undefined } } : state);
     if (page) void page.flush().catch(() => {}).finally(() => page.close());
   }
 
@@ -213,11 +215,16 @@ export function createPagesStore(client: WorkspaceClient) {
         if (state.status === 'blocked') {
           // The access was taken away or the page was made again: stop writing, and say so
           fail(id, state);
-          if (entry.ready) set(previous => ({ live: { ...previous.live, [id]: 'read' } }));
+          set(previous => ({ live: entry.ready ? { ...previous.live, [id]: 'read' } : previous.live,
+            presence: { ...previous.presence, [id]: undefined } }));
           return;
         }
         const access = page.access();
         if (entry.ready && access && store.getState().live[id] !== access) set(previous => ({ live: { ...previous.live, [id]: access } }));
+      },
+      onPresence: peers => {
+        if (!current()) return;
+        set(previous => ({ presence: { ...previous.presence, [id]: peers } }));
       },
       onStructure: structure => {
         if (!current()) return;
@@ -500,6 +507,7 @@ export function createPagesStore(client: WorkspaceClient) {
       pages: state.pages.filter(page => !gone.has(page.id)),
       docs: keep(state.docs), comments: keep(state.comments), errors: keep(state.errors), pending: keep(state.pending),
       creatingUnder: keep(state.creatingUnder), titles: keep(state.titles), sync: keep(state.sync), live: keep(state.live),
+      presence: keep(state.presence),
       focusTitle: state.focusTitle && gone.has(state.focusTitle) ? undefined : state.focusTitle,
     }));
   }
@@ -584,6 +592,11 @@ export function createPagesStore(client: WorkspaceClient) {
       else { clearError(id); if (id === treeKey) void loadTree(); else void showPage(id); }
     },
     setSyncState,
+    /** Tells the others where this person is editing (null: left the text). Only a live copy that can be edited sends it. */
+    setCursor(id: string, selection: CursorSelection | null) {
+      const entry = lives.get(id);
+      if (entry?.ready) entry.page?.setCursor(selection);
+    },
   });
 }
 

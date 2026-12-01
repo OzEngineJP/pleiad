@@ -3,6 +3,8 @@
 // 2. 同じ段落に 2 つの窓で同時に打っても、どちらの文字も残り、2 つの窓と Plus が同じ本文になる
 // 3. collab が途切れている間の変更は、つなぎ直したときに追いつく
 // 4. 読むだけの人の窓は書けない（入力欄にならない）が、ほかの人の変更は届く
+// 5. 在席とカーソル: 別の人（書く人・読むだけの人）が開くと、見出しの横に頭文字の丸が出る（自分は出ない）。書く人のカーソル（色の線・名前の札・選択の帯）が
+//    本文の上に出て、読むだけの人のカーソルは出ない。閉じると消える。暗い配色と 360 px の幅も確かめる
 // 動かす条件: ビルドした画面（npm run build:web の web/generated）。PLY_PLUS_LIVE_SHOTS=<dir> を付けると、各段の 2 つの窓を並べた画像と動画を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
@@ -10,6 +12,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { WebSocket } from 'ws';
+import * as Y from 'yjs';
+import { collabDocumentName, collabFeed } from '../../core/plus/collab-feed.mjs';
+import { createPageDocument, makeCursor } from '../../core/workspace-data/document.mjs';
+import { fromBase64 } from '../../core/workspace-data/validation.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
@@ -155,8 +162,82 @@ try {
   assert.ok(timings.toReader >= 0 && timings.toReader < 1500, `読むだけの窓に届くまで ${timings.toReader} ms`);
   await pair('4-reader', a, reader, `4. 右は読むだけの人: 書けないが、左の入力は ${timings.toReader} ms で届く`);
 
+  // 5. 在席とカーソル: 別の人（花子・書く人）と閲覧者（読むだけ）が collab に直接つなぐ。窓 A・読むだけの窓に、その人の丸（頭文字）と、
+  //    書く人だけのカーソル（色の線・名前の札・選択の色の帯）が出る。自分は出ない。相手が閉じると消える
+  const scope = { ...plus.state, pageId: memo, generation: plus.withStore(store => store.getPage({ id: memo }).generation) };
+  const replica = createPageDocument();
+  Y.applyUpdate(replica, fromBase64(plus.withStore(store => store.exchange({ id: memo, generation: scope.generation }).update)));
+  const visit = person => collabFeed({ name: collabDocumentName(scope), authorize: async () => ({ ticket: plus.state.collab.ticket(person) }),
+    connect: () => new WebSocket(server.plus.url.replace(/^http/, 'ws') + '/collab', { perMessageDeflate: false }) });
+  const at = (from, to) => {
+    const place = offset => ({ blockId: block, path: [], segment: 0, offset });
+    return makeCursor(replica, { anchor: place(from), head: place(to) });
+  };
+  const avatar = (page, uid) => page.locator(`.wp-peer-avatar[data-peer="${uid}"]`);
+  const flag = (page, uid) => page.locator(`.wp-peer-mark[data-peer="${uid}"] .wp-peer-flag`);
+  const visible = async locator => (await locator.count()) > 0;
+  const hanako = visit({ uid: 'user-2', name: '花子' });
+  const viewer = visit({ uid: 'user-3', name: '閲覧者', access: 'read' });
+  try {
+    assert.ok(await until(async () => await visible(avatar(a, 'user-2')) && await visible(avatar(a, 'user-3'))) >= 0, '在席の丸が A に出ない');
+    assert.equal((await avatar(a, 'user-2').textContent()).trim(), '花', '丸の中が表示名の頭の 1 文字ではない');
+    assert.equal(await a.locator('.wp-peer-avatar[data-peer="user-1"]').count(), 0, '自分の丸が出ている');
+    assert.equal(await a.locator('.wp-peer-caret').count(), 0, 'カーソルを送る前なのに線が出ている');
+    assert.ok(await until(async () => await visible(avatar(reader, 'user-2'))) >= 0, '読むだけの窓に在席の丸が出ない');
+    await pair('5a-presence', a, reader, '5. 別の人（花子）と閲覧者が開いた: 見出しの横に丸（頭文字）。左は書く人の窓、右は読むだけの窓。カーソルはまだ無い');
+
+    // 花子が本文の中ほどを選ぶ → A に色の線・名前の札・選択の帯。閲覧者のカーソルは送られても出ない
+    const text = await textOf(a);
+    hanako.setLocal(at(2, Math.min(8, text.length)));
+    viewer.setLocal(at(1, 1));
+    timings.caret = await until(async () => await visible(flag(a, 'user-2')));
+    assert.ok(timings.caret >= 0 && timings.caret < 2000, `花子のカーソルが A に出るまで ${timings.caret} ms`);
+    assert.equal((await flag(a, 'user-2').textContent()).trim(), '花子');
+    assert.ok(await a.locator('.wp-peer-mark[data-peer="user-2"] .wp-peer-selection').count() > 0, '選択の帯が出ない');
+    assert.equal(await a.locator('.wp-peer-mark[data-peer="user-3"]').count(), 0, '読むだけの人のカーソルが出ている');
+    assert.ok(await until(async () => await visible(flag(reader, 'user-2'))) >= 0, '読むだけの窓にカーソルが出ない');
+    const box = await a.locator('.wp-peer-mark[data-peer="user-2"] .wp-peer-caret').boundingBox();
+    const line = await paragraph(a).boundingBox();
+    assert.ok(box && line && box.y >= line.y - 4 && box.y <= line.y + line.height, `線が本文の段落の上にない: ${JSON.stringify({ box, line })}`);
+    await pair('5b-caret', a, reader, `5. 花子が本文の中ほどを選んだ: 色の線と名前の札、選択の色の帯（${timings.caret} ms）。閲覧者のカーソルは出ない`);
+
+    // 窓 A の選択も、花子の画面（collab の購読）に位置だけで届く。本文は載らない
+    await caret(a, 'start');
+    assert.ok(await until(() => hanako.peers().some(peer => peer.uid === 'user-1' && peer.cursor)) >= 0, 'A のカーソルが花子に届かない');
+    assert.ok(!JSON.stringify([...plus.state.collab.sockets].map(socket => socket.awareness)).includes(start.trim()), 'collab の在席に本文が載っている');
+
+    // 花子が動く（動画に残す）
+    for (const [from, to] of [[0, 4], [5, 5], [3, Math.min(12, text.length)]]) {
+      hanako.setLocal(at(from, to));
+      await new Promise(resolve => setTimeout(resolve, 450));
+    }
+
+    // 暗い配色と 360 px の幅
+    await a.emulateMedia({ colorScheme: 'dark' });
+    await reader.emulateMedia({ colorScheme: 'dark' });
+    await pair('5c-dark', a, reader, '5. 暗い配色');
+    await a.emulateMedia({ colorScheme: 'light' });
+    await reader.emulateMedia({ colorScheme: 'light' });
+    await a.setViewportSize({ width: 360, height: 640 });
+    assert.ok(await visible(flag(a, 'user-2')), '360 px の幅でカーソルが消えた');
+    assert.ok(await a.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '360 px の幅で横にはみ出す');
+    if (shots) await a.screenshot({ path: path.join(shots, '5d-360px.png'), animations: 'disabled' });
+    await a.setViewportSize(viewport);
+
+    // 花子が閉じる → 丸もカーソルも消える。閲覧者の丸は残る
+    hanako.close();
+    timings.left = await until(async () => !(await visible(avatar(a, 'user-2'))) && !(await visible(flag(a, 'user-2'))));
+    assert.ok(timings.left >= 0, '花子が閉じても丸やカーソルが残る');
+    assert.ok(await visible(avatar(a, 'user-3')), '閲覧者の丸まで消えた');
+    assert.ok(await until(async () => !(await visible(avatar(reader, 'user-2')))) >= 0, '読むだけの窓に花子の丸が残る');
+    await pair('5e-left', a, reader, `5. 花子が閉じた: 丸とカーソルが消えた（${timings.left} ms）。閲覧者の丸は残る`);
+  } finally { hanako.close(); viewer.close(); }
+
   assert.deepEqual(errors, []);
+  const videos = shots ? [a.video(), reader.video()] : [];
   await context.close();
+  // 動画は窓ごとに 1 本（書く人の窓 A・読むだけの窓）。乱数の名前をわかる名前にする
+  for (const [index, video] of videos.entries()) await fs.rename(await video.path(), path.join(shots, ['video-writer-a.webm', 'video-reader.webm'][index]));
   console.log('ok workspace-plus-live', JSON.stringify(timings));
 } finally {
   await browser?.close();
