@@ -1,6 +1,6 @@
 import { t } from '../../../i18n.mjs';
 import {
-  useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
+  useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode,
 } from 'react';
 import { DelayedWait } from '../../components/DelayedWait';
 import { TabList, TabPanel } from '../../components/Tabs';
@@ -15,7 +15,7 @@ import { ExportData, ImportData } from './Transfer';
 import { Filters, NewView, Sorts, ViewOptions } from './ViewSettings';
 import {
   columnWidth, databaseTitle, errorMessage, rowTitle, type BlockLocation, type Database, type Location,
-  type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow,
+  type Page, type Property, type RowData, type RowPatch, type Value, type View, type ViewData, type ViewRow, withFileNames,
 } from './model';
 import { useDatabaseQuery, writeDatabase, type DatabaseClient } from './queries';
 import './database.css';
@@ -115,7 +115,10 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   const row = useDatabaseQuery<RowData>(client, 'getRow', rowId ? { id: rowId, includeValues: true } : null);
   // The entries the host cannot save are not shown
   const capabilities = usePagesCapabilities(client);
-  const data = canReuse ? resolved : query.data;
+  // File cells show their attachments by name through the same map as related rows
+  const loaded = canReuse ? resolved : query.data;
+  const data = useMemo(() => loaded && withFileNames(loaded), [loaded]);
+  const rowData = useMemo(() => row.data && withFileNames(row.data), [row.data]);
   const database = data?.database ?? definition;
   const view = data?.view ?? database.views.find(item => item.id === active);
   const name = page.data ? databaseTitle(page.data.title) : t('workspacePages.database.title');
@@ -242,9 +245,9 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
       width={open.property && view?.kind === 'table' ? columnWidth(open.property.id, view) : undefined}
       onSave={saveProperty} onMove={open.property && data ? direction => moveColumn(data, open.property!.id, direction) : undefined} />;
     if (open.kind === 'cell') {
-      const target = row.data?.id === open.row.id ? row.data : data?.rows.find(item => item.id === open.row.id) ?? open.row;
-      return <CellEditor client={client} property={open.property} cell={target.values[open.property.id]}
-        titles={target === row.data ? row.data.relatedTitles : data?.relatedTitles ?? {}} onSave={async value => {
+      const target = rowData?.id === open.row.id ? rowData : data?.rows.find(item => item.id === open.row.id) ?? open.row;
+      return <CellEditor client={client} pageId={target.id} property={open.property} cell={target.values[open.property.id]}
+        titles={target === rowData ? rowData.relatedTitles : data?.relatedTitles ?? {}} onSave={async value => {
           await updateRow(target, { cells: { [open.property.id]: value } }); closeEditor();
         }} />;
     }
@@ -344,7 +347,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
         </div>
       </div>
       {rowId && <RowDetail key={rowId} client={client} pageId={rowId} database={database} name={name}
-        row={row.data} error={row.error} retry={row.retry} overlay={Boolean(overlay)} mobile={mobile} expanded={expanded}
+        row={rowData} error={row.error} retry={row.retry} overlay={Boolean(overlay)} mobile={mobile} expanded={expanded}
         onExpand={() => setExpanded(!expanded)} onClose={closeRow} onCell={beginCell}
         onMenu={removeRow ? button => openRowMenu(rowId, below(button), button) : undefined} menuOpen={rowMenu?.id === rowId}
         renderRowPage={renderRowPage} updateTitle={(target, title) => updateRow(target, { title })} />}

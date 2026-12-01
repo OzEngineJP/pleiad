@@ -53,6 +53,13 @@ export const INVALID_REFERENCE = 'invalid_reference';
 export const isInvalidReference = error => error?.status === 400
   && (error.code === INVALID_REFERENCE || /\binvalid_reference\b/.test(String(error.message ?? '')));
 
+/**
+ * Plus が列の種類の変更を断った理由（値を変換できない・数式やビューが使っている）。409 の conflict の message にだけ入るので、
+ * 画面がその理由を出せるよう、中継はこの message を残す
+ */
+export const isPropertyConflict = error => error?.status === 409
+  && /^property_(conversion|used_in_formula|used_in_view)\b/.test(String(error.message ?? ''));
+
 /** HTTP の状態から、画面が読む誤りの名前を決める（Plus が名前を返さなかったとき） */
 export function codeForStatus(status) {
   return status >= 500 ? 'UNAVAILABLE' : statusCode.get(status) ?? 'INVALID';
@@ -68,6 +75,7 @@ export function failureOf(error) {
   const code = error?.code;
   if (isFormulaError(code)) return new WorkspaceRelayError(code, String(error.message || code));
   if (typeof code === 'string' && (passthrough.has(code) || statusOf.has(code))) return error;
+  if (isPropertyConflict(error)) return new WorkspaceRelayError('CONFLICT', String(error.message));
   if (Number.isInteger(error?.status)) return new WorkspaceRelayError(codeForStatus(error.status), typeof code === 'string' ? code : 'request',
     { quota: error.quota, detail: storageLimitDetail(error) });
   if (error instanceof TypeError) return new WorkspaceRelayError('UNAVAILABLE', 'Pleiad Plus cannot be reached');
@@ -98,6 +106,8 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  * 読み取り専用（readOnly）の見分けとは別。
  * - propertyKinds: 列を足すときに選べる種類
  * - propertyEdit: 今ある列の名前・選択肢・並び・幅の編集（Plus に列の改名・選択肢の編集の操作が無い）
+ * - propertyChange: 今ある列の種類の変更と、数式・関係・集計の中身の編集。capabilitiesWithPlus が、種類を答える Plus のときだけ true にする
+ *   （それより古い Plus・つながらないときは false。印が無い = ローカルのストアは出す）
  * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
  * - groupBy: 「グループ分け」の項目（Plus のビューの設定が groupBy を持たない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
@@ -143,7 +153,8 @@ export async function capabilitiesWithPlus(tenant, ask) {
   let offered;
   try { offered = (await ask())?.propertyKinds; } catch { return base; }
   if (!Array.isArray(offered)) return base;
-  return { ...base, propertyKinds: [...base.propertyKinds, ...offeredKinds.filter(kind => offered.includes(kind))] };
+  // 種類を答える Plus は、列の種類の変更・数式や関係や集計の編集（changeProperty）も持つ。答えない Plus では出さない
+  return { ...base, propertyKinds: [...base.propertyKinds, ...offeredKinds.filter(kind => offered.includes(kind))], propertyChange: true };
 }
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */

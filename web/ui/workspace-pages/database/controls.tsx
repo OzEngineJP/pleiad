@@ -31,6 +31,8 @@ const paths: Record<string, string> = {
   time: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l4 2',
   download: 'M12 4v11m-4-4 4 4 4-4M5 19h14',
   upload: 'M12 15V4M8 8l4-4 4 4M5 19h14',
+  email: 'M4 6h16v12H4zm0 0 8 7 8-7',
+  phone: 'M8 3h8v18H8zm3 15h2',
 };
 
 export function Icon({ name }: { name: string }) {

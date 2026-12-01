@@ -263,10 +263,10 @@ try {
   await button(page, first + '、税込見積、814,000').waitFor();
   await button(page, '税込見積のプロパティを編集').click();
   panel = dialog(page, 'プロパティの設定');
-  await panel.getByLabel('数式').fill('prop(');
+  await panel.getByRole('textbox', { name: '数式' }).fill('prop(');
   await button(panel, '保存').click();
   await panel.getByRole('alert').waitFor();
-  await panel.getByLabel('数式').fill('2 / 0');
+  await panel.getByRole('textbox', { name: '数式' }).fill('2 / 0');
   await button(panel, '保存').click();
   await button(page, first + '、税込見積、エラー').waitFor();
   await button(page, first + '、税込見積、エラー').click();
@@ -277,7 +277,7 @@ try {
   // 元の数式に戻す（戻さないと、後の Plus の画面の写しまで全行「数式エラー」になる）
   await button(page, '税込見積のプロパティを編集').click();
   panel = dialog(page, 'プロパティの設定');
-  await panel.getByLabel('数式').fill('round(prop("見積合計") * 1.10, 0)');
+  await panel.getByRole('textbox', { name: '数式' }).fill('round(prop("見積合計") * 1.10, 0)');
   await button(panel, '保存').click();
   await button(page, first + '、税込見積、814,000').waitFor();
   console.log('Relation changes propagate to rollup and formula, syntax and calculation errors are shown');

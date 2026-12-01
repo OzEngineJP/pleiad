@@ -2,7 +2,7 @@ import { t } from '../../../i18n.mjs';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { DatabaseButton, DatabaseInput } from '../../components/WorkspaceDatabaseControls';
 import { below, type PageMenuState } from '../tree/PageMenu';
-import { useCapabilities } from './capabilities';
+import { changeAllowed, useCapabilities } from './capabilities';
 import { Action, Icon } from './controls';
 import { CellValue, propertyIcon, SelectLabel } from './Properties';
 import {
@@ -161,7 +161,7 @@ function Table({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
           const width = columnWidth(property.id, data.view);
           // The heading is always the same box as a cell (icon, then the name, from the left edge); only whether it can be pressed differs.
           return <th key={property.id} scope="col" style={{ width: preview?.id === property.id ? preview.width : width }}>
-            {readOnly || capabilities.propertyEdit === false
+            {readOnly || (capabilities.propertyEdit === false && !(changeAllowed(capabilities) && property.id !== 'title'))
               ? <span className="workspace-db-column"><Icon name={propertyIcon(property)} />{property.name}</span>
               : <Action icon={propertyIcon(property)} label={t('workspacePages.properties.editNamed', { property: property.name })} className="workspace-db-column"
                 onClick={event => openProperty(property, event.currentTarget)}>{property.name}</Action>}

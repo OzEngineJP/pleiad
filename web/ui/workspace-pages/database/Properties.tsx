@@ -1,17 +1,20 @@
 import { t } from '../../../i18n.mjs';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
-import { kindAllowed, useCapabilities } from './capabilities';
+import { uploadAttachment } from '../editor/Attachments';
+import { changeAllowed, kindAllowed, useCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import {
-  databaseTitle, displayValue, errorMessage, formulaSource, isComputed, propertyNames, rollupNames, rowTitle, valueType,
+  databaseTitle, displayValue, errorMessage, formulaSource, isComputed, labelsOf, lostValues, propertyNames, rollupNames, rollupNeeds,
+  rollupReads, rowTitle, valueType,
   type Cell, type Database, type DatabaseName, type DateValue, type Formula, type Option, type Page,
-  type Property, type PropertyKind, type RollupOperation, type Value,
+  type Property, type PropertyKind, type RollupOperation, type Value, type ViewData,
 } from './model';
 import { useDatabaseQuery, type DatabaseClient } from './queries';
 
 const icons: Partial<Record<PropertyKind, string>> = {
-  select: 'list', multi_select: 'list', date: 'calendar', url: 'relation', created_time: 'time', updated_time: 'time',
+  select: 'list', multi_select: 'list', date: 'calendar', url: 'relation', email: 'email', phone: 'phone', file: 'file',
+  created_time: 'time', updated_time: 'time', created_by: 'person', updated_by: 'person',
 };
 export const propertyIcon = (property: Property) => icons[property.kind] ?? property.kind;
 
@@ -49,6 +52,9 @@ export function CellValue({ property, cell, titles, compact, link = false }: {
   if (property.kind === 'url' && link && /^https?:\/\/[^\s]+$/i.test(text)) {
     return <a href={text} target="_blank" rel="noreferrer">{text}</a>;
   }
+  if (property.kind === 'email' && link && /^[^\s@]+@[^\s@]+$/.test(text)) return <a href={'mailto:' + text}>{text}</a>;
+  if (property.kind === 'phone' && link && /^[+\d][\d\s()+-]*$/.test(text)) return <a href={'tel:' + text.replace(/[\s()-]/g, '')}>{text}</a>;
+  if (property.kind === 'file') return <span className="workspace-db-relation" title={text}><Icon name="file" />{text}</span>;
   if (property.kind === 'boolean') return <span title={text}><span aria-hidden="true">{value ? '☑' : '☐'}</span>
     <span className="workspace-db-visually-hidden">{text}</span>
   </span>;
@@ -141,7 +147,8 @@ export function ValueInput({ client, property, value, onChange, contains = false
   </DatabaseSelect>;
   if (type === 'date') return <DateInput value={value && typeof value === 'object' && !Array.isArray(value) ? value : null}
     onChange={onChange} autoFocus={autoFocus} />;
-  const inputType = type === 'number' ? 'number' : property.kind === 'url' && !contains ? 'url' : 'text';
+  const inputType = type === 'number' ? 'number' : contains ? 'text'
+    : ({ url: 'url', email: 'email', phone: 'tel' } as Partial<Record<PropertyKind, string>>)[property.kind] ?? 'text';
   return <DatabaseInput type={inputType} step={type === 'number' ? 'any' : undefined} aria-label={property.name}
     value={typeof value === 'string' || typeof value === 'number' ? value : ''}
     autoFocus={autoFocus} onChange={event => {
@@ -176,7 +183,12 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   width?: number; onSave: (property: Property, width?: number) => Promise<unknown>; onMove?: (direction: -1 | 1) => Promise<unknown>;
 }) {
   const capabilities = useCapabilities();
+  // editable: the name, options, width and place (the local store). changeable: the kind and what a formula, relation or
+  // rollup reads (also a Plus that answers its kinds). The title column only has a name.
+  const editable = capabilities.propertyEdit !== false;
+  const changeable = changeAllowed(capabilities) && property?.id !== 'title';
   const [id] = useState(() => property?.id ?? crypto.randomUUID());
+  const [pairId] = useState(() => crypto.randomUUID());
   const [name, setName] = useState(property?.name ?? '');
   const [size, setSize] = useState(width);
   const [kind, setKind] = useState<PropertyKind>(property?.kind ?? 'text');
@@ -187,35 +199,103 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   const [operation, setOperation] = useState<RollupOperation>(property?.kind === 'rollup' ? property.operation : 'count');
   const [targetProperty, setTargetProperty] = useState(property?.kind === 'rollup' ? property.propertyId ?? '' : '');
   const [source, setSource] = useState(property?.kind === 'formula' ? formulaSource(property.formula, database.properties) : '');
+  const [twoWay, setTwoWay] = useState(property?.kind === 'relation' && !!property.pairedPropertyId);
+  const [pairedName, setPairedName] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const confirmation = useRef<HTMLDivElement>(null);
   const [moveError, setMoveError] = useState('');
   const relations = database.properties.filter((item): item is Extract<Property, { kind: 'relation' }> => item.kind === 'relation');
   const relation = relations.find(item => item.id === relationId);
   const targetDB = useDatabaseQuery<Database>(client, 'getDatabase',
-    kind === 'rollup' && operation !== 'count' && relation && !relation.unavailable ? { id: relation.databaseId } : null);
+    kind === 'rollup' && rollupNeeds[operation] !== null && relation && !relation.unavailable ? { id: relation.databaseId } : null);
   const databases = useDatabaseQuery<DatabaseName[]>(client, 'listDatabases', kind === 'relation' ? {} : null);
-  const numeric = targetDB.data?.properties.filter(item => valueType(item) === 'number') ?? [];
+  const readable = targetDB.data?.properties.filter(item => rollupReads(operation, item)) ?? [];
 
-  return <EditorForm label={property ? t('workspacePages.actions.save') : t('workspacePages.actions.add')} onSave={async () => {
-    const base = { id, name: name.trim() };
-    if (kind === 'select' || kind === 'multi_select') return onSave({ ...base, kind, options }, size);
-    if (kind === 'relation') return onSave({ ...base, kind, databaseId: target, multiple,
-      ...(property?.kind === 'relation' && property.databaseId === target && property.unavailable ? { unavailable: true } : {}) }, size);
-    if (kind === 'rollup') return onSave({ ...base, kind, relationId, operation,
-      ...(operation === 'count' ? {} : { propertyId: targetProperty }) }, size);
+  // A change that cannot be undone: another kind, a relation to another database, or a two-way relation losing its other side
+  const oldPair = property?.kind === 'relation' ? property.pairedPropertyId ?? null : null;
+  const retargeted = property?.kind === 'relation' && kind === 'relation' && target !== property.databaseId;
+  const kindChanged = !!property && kind !== property.kind;
+  const pairDropped = !!oldPair && (kind !== 'relation' || retargeted || !twoWay);
+  const changing = kindChanged || retargeted || pairDropped;
+  // The rows the change reaches: every row with the local store; with Plus, a view without filters when there is one
+  // (Plus has no "every row" read, so through a filtered view the count is only a lower bound)
+  const sample = database.views.find(view => view.kind === 'table' && !view.settings.filters?.length)
+    ?? database.views.find(view => !view.settings.filters?.length) ?? database.views[0];
+  const exact = editable || !sample?.settings.filters?.length;
+  const rows = useDatabaseQuery<ViewData>(client, 'getView', property && changing && sample
+    ? { databaseId: database.id, viewId: sample.id, ...(editable && { allRows: true }) } : null);
+  const lost = property && rows.data
+    ? lostValues(rows.data.rows, property, { id, name, kind, databaseId: target, multiple } as Property) : undefined;
+  // A text column becoming a select offers the texts it holds as the options, so its values carry over
+  useEffect(() => {
+    if (!property || !rows.data || options.length || (kind !== 'select' && kind !== 'multi_select')) return;
+    const labels = labelsOf(rows.data.rows, property);
+    if (labels.length) setOptions(labels.map(label => ({ id: crypto.randomUUID(), label })));
+  }, [property, rows.data, options.length, kind]);
+  useEffect(() => { if (confirming) confirmation.current?.focus(); }, [confirming]);
+
+  async function draft(): Promise<Property> {
+    const base = { id, name: property && !editable ? property.name : name.trim() };
+    if (kind === 'select' || kind === 'multi_select') return { ...base, kind, options };
+    if (kind === 'relation') {
+      const sameTarget = property?.kind === 'relation' && property.databaseId === target;
+      const kept = sameTarget ? oldPair : null;
+      const pairing = twoWay
+        ? kept ? { pairedPropertyId: kept } : { pairedPropertyId: pairId, ...(pairedName.trim() && { pairedName: pairedName.trim() }) }
+        : oldPair ? { pairedPropertyId: null } : {};
+      return { ...base, kind, databaseId: target, multiple, ...pairing,
+        ...(sameTarget && property.kind === 'relation' && property.unavailable ? { unavailable: true as const } : {}) };
+    }
+    if (kind === 'rollup') return { ...base, kind, relationId, operation,
+      ...(rollupNeeds[operation] === null ? {} : { propertyId: targetProperty }) };
     if (kind === 'formula') {
       const formula = await client.request('parseFormula', { databaseId: database.id, source }) as Formula;
-      return onSave({ ...base, kind, formula }, size);
+      return { ...base, kind, formula };
     }
-    return onSave({ ...base, kind }, size);
+    return { ...base, kind };
+  }
+
+  const kinds = Object.entries(propertyNames).filter(([key]) => key === property?.kind || kindAllowed(capabilities, key as PropertyKind));
+  const loss = () => {
+    if (rows.error != null) return <p role="alert">{t('workspacePages.properties.countFailed')} {errorMessage(rows.error)}</p>;
+    if (lost === undefined) return <p role="status">{t('workspacePages.properties.countingLoss')}</p>;
+    if (!lost) return null;
+    const values = { property: property?.name ?? '', count: lost };
+    const text = retargeted && !kindChanged
+      ? exact ? t('workspacePages.properties.linksLost', values) : t('workspacePages.properties.linksLostAtLeast', values)
+      : exact ? t('workspacePages.properties.valuesLost', values) : t('workspacePages.properties.valuesLostAtLeast', values);
+    return <p><strong>{text}</strong></p>;
+  };
+  if (confirming && property) return <EditorForm label={t('workspacePages.properties.confirmChange')} onBack={() => setConfirming(false)}
+    disabled={rows.data === undefined && rows.error == null} onSave={async () => onSave(await draft(), size)}>
+    <div ref={confirmation} tabIndex={-1} aria-live="polite" className="workspace-db-change-confirm">
+      <h3>{kindChanged
+        ? t('workspacePages.properties.changeKindTitle', { property: property.name, from: propertyNames[property.kind], to: propertyNames[kind] })
+        : retargeted ? t('workspacePages.properties.changeTargetTitle', { property: property.name })
+          : t('workspacePages.properties.removePairTitle', { property: property.name })}</h3>
+      <p>{t('workspacePages.properties.cannotUndo')}</p>
+      {loss()}
+      {kindChanged && !isComputed(property) && !isComputed({ kind }) && <p>{t('workspacePages.properties.valuesConverted')}</p>}
+      {pairDropped && <p>{t('workspacePages.properties.pairRemoved')}</p>}
+    </div>
+  </EditorForm>;
+
+  return <EditorForm label={property ? t('workspacePages.actions.save') : t('workspacePages.actions.add')} onSave={async () => {
+    const next = await draft();
+    // Ask before a change that loses something; the formula is parsed first, so its mistakes show here
+    if (changing) { setConfirming(true); return; }
+    return onSave(next, size);
   }}>
-    <label>{t('workspacePages.properties.name')}<DatabaseInput required autoFocus value={name} onChange={event => setName(event.currentTarget.value)} /></label>
-    {width !== undefined && <label>{t('workspacePages.properties.columnWidth')}<DatabaseInput required type="number" min={48} max={1200}
+    <label>{t('workspacePages.properties.name')}<DatabaseInput required autoFocus={!property || editable} value={name} readOnly={!!property && !editable}
+      aria-describedby={property && !editable ? id + '-rename' : undefined} onChange={event => setName(event.currentTarget.value)} /></label>
+    {property && !editable && <p id={id + '-rename'} className="workspace-db-muted">{t('workspacePages.properties.renameUnavailable')}</p>}
+    {width !== undefined && capabilities.columnWidths !== false && <label>{t('workspacePages.properties.columnWidth')}<DatabaseInput required type="number" min={48} max={1200}
       value={size ?? ''} onChange={event => setSize(event.currentTarget.value === '' ? undefined : event.currentTarget.valueAsNumber)} /></label>}
-    {!property && <label>{t('workspacePages.properties.type')}<DatabaseSelect value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
-      {Object.entries(propertyNames).filter(([key]) => kindAllowed(capabilities, key as PropertyKind))
-        .map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    {(!property || changeable) && <label>{t('workspacePages.properties.type')}<DatabaseSelect autoFocus={!!property && !editable} value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
+      {kinds.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </DatabaseSelect></label>}
-    {(kind === 'select' || kind === 'multi_select') && <SelectOptions options={options} setOptions={setOptions} />}
+    {(kind === 'select' || kind === 'multi_select') && (!property || editable || kindChanged) &&
+      <SelectOptions options={options} setOptions={setOptions} />}
     {kind === 'relation' && <>
       <label>{t('workspacePages.properties.relationTarget')}<DatabaseSelect required value={target} onChange={event => setTarget(event.currentTarget.value)}>
         <option value="">{t('workspacePages.database.choose')}</option>
@@ -225,6 +305,11 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
       {databases.error != null && <p role="alert">{errorMessage(databases.error)}</p>}
       <label className="workspace-db-check"><DatabaseInput type="checkbox" checked={multiple}
         onChange={event => setMultiple(event.currentTarget.checked)} />{t('workspacePages.properties.multiRow')}</label>
+      <label className="workspace-db-check"><DatabaseInput type="checkbox" checked={twoWay}
+        onChange={event => setTwoWay(event.currentTarget.checked)} />{t('workspacePages.properties.twoWay')}</label>
+      {twoWay && !(oldPair && !retargeted) && <label>{t('workspacePages.properties.pairedName')}
+        <DatabaseInput value={pairedName} placeholder={t('workspacePages.properties.pairedNameDefault')}
+          onChange={event => setPairedName(event.currentTarget.value)} /></label>}
     </>}
     {kind === 'rollup' && <>
       <label>{t('workspacePages.properties.relationField')}<DatabaseSelect required value={relationId} onChange={event => {
@@ -233,20 +318,26 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
         <option value="">{t('workspacePages.properties.chooseRelation')}</option>
         {relations.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </DatabaseSelect></label>
-      <label>{t('workspacePages.properties.operation')}<DatabaseSelect value={operation} onChange={event => setOperation(event.currentTarget.value as RollupOperation)}>
+      <label>{t('workspacePages.properties.operation')}<DatabaseSelect value={operation} onChange={event => {
+        const next = event.currentTarget.value as RollupOperation;
+        setOperation(next);
+        // The column read so far may not suit the new calculation (a sum reads numbers, "earliest" reads dates)
+        const read = targetDB.data?.properties.find(item => item.id === targetProperty);
+        if (read && !rollupReads(next, read)) setTargetProperty('');
+      }}>
         {Object.entries(rollupNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </DatabaseSelect></label>
-      {operation !== 'count' && <label>{t('workspacePages.properties.rollupField')}<DatabaseSelect required value={targetProperty}
+      {rollupNeeds[operation] !== null && <label>{t('workspacePages.properties.rollupField')}<DatabaseSelect required value={targetProperty}
         onChange={event => setTargetProperty(event.currentTarget.value)}>
-        <option value="">{t('workspacePages.properties.chooseNumeric')}</option>
-        {targetProperty && !numeric.some(item => item.id === targetProperty) && <option value={targetProperty}>{t('workspacePages.properties.currentField')}</option>}
-        {numeric.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        <option value="">{t('workspacePages.properties.chooseField')}</option>
+        {targetProperty && !readable.some(item => item.id === targetProperty) && <option value={targetProperty}>{t('workspacePages.properties.currentField')}</option>}
+        {readable.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </DatabaseSelect></label>}
       {targetDB.error != null && <p role="alert">{errorMessage(targetDB.error)}</p>}
     </>}
     {kind === 'formula' && <label>{t('workspacePages.properties.formula')}<DatabaseTextarea required rows={3} value={source}
       placeholder={t('workspacePages.properties.formulaExample')} onChange={event => setSource(event.currentTarget.value)} /></label>}
-    {onMove && <div className="workspace-db-inline" aria-label={t('workspacePages.properties.columnPosition')}>
+    {onMove && editable && <div className="workspace-db-inline" aria-label={t('workspacePages.properties.columnPosition')}>
       {([-1, 1] as const).map(direction => <Action key={direction} icon={direction < 0 ? 'back' : 'forward'}
         label={direction < 0 ? t('workspacePages.properties.moveLeft') : t('workspacePages.properties.moveRight')} onClick={() => {
           setMoveError(''); void onMove(direction).catch(error => setMoveError(errorMessage(error)));
@@ -256,17 +347,64 @@ export function PropertyEditor({ client, database, property, width, onSave, onMo
   </EditorForm>;
 }
 
-export function CellEditor({ client, property, cell, titles, onSave }: {
-  client: DatabaseClient; property: Property; cell?: Cell; titles: Record<string, string>; onSave: (value: Value) => Promise<unknown>;
+/**
+ * A file cell holds attachments of its row's page: a chosen file is uploaded there first and its id joins the cell.
+ * Removing one from the cell leaves the attachment on the page.
+ */
+function FileInput({ client, pageId, property, value, titles, onChange }: {
+  client: DatabaseClient; pageId: string; property: Property; value: Value; titles: Record<string, string>; onChange: (value: Value) => void;
+}) {
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState('');
+  const ids = Array.isArray(value) ? value : [];
+  return <div className="workspace-db-files" role="group" aria-label={property.name}>
+    {ids.map(fileId => {
+      const fileName = names[fileId] ?? titles[fileId] ?? fileId;
+      return <div key={fileId} className="workspace-db-inline">
+        <span className="workspace-db-relation" title={fileName}><Icon name="file" />{fileName}</span>
+        <Action icon="close" label={t('workspacePages.properties.removeFile', { name: fileName })}
+          onClick={() => onChange(ids.filter(item => item !== fileId))} />
+      </div>;
+    })}
+    {!ids.length && <span className="workspace-db-muted">{t('workspacePages.properties.noFiles')}</span>}
+    <label>{uploading ? t('workspacePages.properties.uploading') : t('workspacePages.properties.addFile')}
+      <DatabaseInput type="file" multiple disabled={uploading} onChange={async event => {
+        const input = event.currentTarget;
+        const files = Array.from(input.files ?? []);
+        if (!files.length) return;
+        setUploading(true);
+        setError('');
+        let next = ids;
+        try {
+          for (const file of files) {
+            const id = crypto.randomUUID();
+            // The database client is the same workspace client, typed without the generic answer
+            const added = await uploadAttachment(client as unknown as Parameters<typeof uploadAttachment>[0], pageId, file, id);
+            setNames(current => ({ ...current, [added.id ?? id]: added.name ?? file.name }));
+            next = [...next, added.id ?? id];
+            onChange(next);
+          }
+        } catch (failure) { setError(errorMessage(failure)); }
+        finally { setUploading(false); input.value = ''; }
+      }} /></label>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+export function CellEditor({ client, pageId, property, cell, titles, onSave }: {
+  client: DatabaseClient; pageId?: string; property: Property; cell?: Cell; titles: Record<string, string>; onSave: (value: Value) => Promise<unknown>;
 }) {
   const [value, setValue] = useState<Value>(cell?.value ?? null);
   return <>
     <strong>{property.name}</strong>
-    {isComputed(property) ? <>
+    {isComputed(property) || (property.kind === 'file' && !pageId) ? <>
       <CellValue property={property} cell={cell} titles={titles} />
       {cell?.error && <p role="alert">{cell.error.message}</p>}
     </> : <EditorForm onSave={() => onSave(value)}>
-      <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus />
+      {property.kind === 'file' && pageId
+        ? <FileInput client={client} pageId={pageId} property={property} value={value} titles={titles} onChange={setValue} />
+        : <ValueInput client={client} property={property} value={value} onChange={setValue} autoFocus />}
       {property.kind === 'url' && typeof value === 'string' && /^https?:\/\/[^\s]+$/i.test(value) &&
         <a href={value} target="_blank" rel="noreferrer">{t('workspacePages.actions.openUrl')}</a>}
     </EditorForm>}

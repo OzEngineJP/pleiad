@@ -134,6 +134,44 @@ export function cellValue(property, value) {
 }
 
 export const calculated = kind => ['formula', 'rollup', 'created_time', 'updated_time', 'created_by', 'updated_by'].includes(kind);
+
+const textKinds = ['text', 'url', 'email', 'phone'];
+// The value a cell takes in the new kind, as Plus's convertValue (services/api/src/database-types.mjs); undefined = none.
+function converted(from, to, value) {
+  if (textKinds.includes(from.kind) && textKinds.includes(to.kind)) return value;
+  if (from.kind === 'text' && to.kind === 'number' && String(Number(value)) === value) return Number(value);
+  if (from.kind === 'number' && to.kind === 'text') return String(value);
+  if (from.kind === 'text' && to.kind === 'boolean' && ['true', 'false'].includes(value)) return value === 'true';
+  if (from.kind === 'boolean' && to.kind === 'text') return String(value);
+  if (from.kind === 'text' && to.kind === 'date') return { date: value };
+  if (from.kind === 'date' && to.kind === 'text' && value.date) return value.date;
+  const label = id => from.options.find(option => option.id === id)?.label;
+  if (from.kind === 'select' && to.kind === 'text') return label(value);
+  const labels = from.kind === 'text' ? [value] : from.kind === 'select' ? [label(value)]
+    : from.kind === 'multi_select' ? value.map(label) : undefined;
+  const idOf = name => to.options.find(option => option.label === name)?.id;
+  if (labels && to.kind === 'multi_select') return labels.map(idOf);
+  if (labels?.length === 1 && to.kind === 'select') return idOf(labels[0]);
+  return undefined;
+}
+
+/**
+ * A stored cell when its column changes kind or a relation its target, as Plus's changeProperty: a calculated kind keeps
+ * no values, a relation that points at another database drops its links, and the rest move when the new kind takes them
+ * (text, URL, email and phone among each other, a number or a checkbox written as text, a date-only day, a select's label;
+ * labels into the new options of the same name). Anything else, links and files included, is refused (CONFLICT,
+ * property_conversion, as Plus answers) so that nothing is lost unseen. null = the cell is dropped.
+ */
+export function convertCell(from, to, value) {
+  if (calculated(to.kind)) return null;
+  if (from.kind === 'relation' && to.kind === 'relation' && from.databaseId !== to.databaseId) return null;
+  if (from.kind === to.kind) return value;
+  const next = converted(from, to, value);
+  if (next != null) {
+    try { return cellValue(to, next); } catch (error) { if (!(error instanceof WorkspaceError)) throw error; }
+  }
+  throw new WorkspaceError('CONFLICT', 'property_conversion: ' + from.id + ' holds a value that cannot become ' + to.kind);
+}
 function filterValue(property, type, op, value) {
   requireValue(value != null, 'Filter value is required');
   if (type === 'text' && op === 'contains') return cellValue({ ...property, kind: 'text' }, value);

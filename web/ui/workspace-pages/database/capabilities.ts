@@ -9,6 +9,8 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
  * still hides the entries whose save the host would refuse.
  * - propertyKinds: the kinds a new column can take
  * - propertyEdit: renaming a column, editing its options, moving it
+ * - propertyChange: changing the kind of an existing column, and editing a formula, relation or rollup.
+ *   When absent it follows propertyEdit (the local store has both); a Plus that answers its kinds says true.
  * - columnWidths: resizing a column
  * - groupBy: the "group by" setting of a view
  * - filterContains: the kinds of column that can use the "contains" filter
@@ -22,6 +24,7 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
 export type PagesCapabilities = {
   propertyKinds?: PropertyKind[];
   propertyEdit?: boolean;
+  propertyChange?: boolean;
   columnWidths?: boolean;
   groupBy?: boolean;
   filterContains?: string[];
@@ -34,7 +37,7 @@ export type PagesCapabilities = {
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
 export const restricted: PagesCapabilities = {
-  propertyKinds: ['text'], propertyEdit: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
+  propertyKinds: ['text'], propertyEdit: false, propertyChange: false, columnWidths: false, groupBy: false, filterContains: [], transfer: false,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 };
 
@@ -42,6 +45,8 @@ export const CapabilitiesContext = createContext<PagesCapabilities>({});
 export const useCapabilities = () => useContext(CapabilitiesContext);
 export const kindAllowed = (capabilities: PagesCapabilities, kind: PropertyKind) =>
   !capabilities.propertyKinds || capabilities.propertyKinds.includes(kind);
+export const changeAllowed = (capabilities: PagesCapabilities) =>
+  capabilities.propertyChange ?? capabilities.propertyEdit !== false;
 export const structureAllowed = (capabilities: PagesCapabilities) => capabilities.structure !== false;
 export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
   !capabilities.blocks || capabilities.blocks.includes(block);

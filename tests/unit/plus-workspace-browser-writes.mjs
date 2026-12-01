@@ -47,6 +47,10 @@ async function sharedTests(t) {
   t.ok('Plus の READ_ONLY（409）は CONFLICT にせず、そのまま返す（画面は「読み取り専用」と出す）', failureOf(readOnlyError) === readOnlyError);
   t.ok('名前を持たない古い形の 409（小文字の conflict）は、今までどおり CONFLICT',
     failureOf(Object.assign(new Error('x'), { code: 'conflict', status: 409 })).code === 'CONFLICT');
+  const conversion = failureOf(Object.assign(new Error('property_conversion'), { code: 'conflict', status: 409 }));
+  const inUse = failureOf(Object.assign(new Error('property_used_in_formula'), { code: 'conflict', status: 409 }));
+  t.ok('列の種類を変えられない 409（property_conversion・property_used_in_*）は、理由（message）を残した CONFLICT（画面がその文を出す）',
+    conversion.code === 'CONFLICT' && conversion.message === 'property_conversion' && inUse.code === 'CONFLICT' && inUse.message === 'property_used_in_formula');
   t.ok('削除予定の印は deleteAt の文字列だけで決める（空・無し・日付以外は削除予定ではない）',
     scheduledForDeletion({ deleteAt: '2026-12-29T00:00:00.000Z' }) && !scheduledForDeletion({ deleteAt: '' })
     && !scheduledForDeletion({}) && !scheduledForDeletion(undefined) && !scheduledForDeletion({ deleteAt: 1 }));
@@ -128,7 +132,7 @@ async function browserTests(t) {
     const acme = fake.addWorkspace({ name: 'Acme', role: 'member' });
     const caps = await personal.run('capabilities');
     t.ok('capabilities はデスクトップの中継と同じ答え（Plus のページ形式で書けるブロックだけ・transfer false・structure の印なし。Plus が作れる新しい種類を足す）',
-      JSON.stringify(caps) === JSON.stringify({ ...pagesCapabilities, propertyKinds: [...pagesCapabilities.propertyKinds, ...offeredKinds] })
+      JSON.stringify(caps) === JSON.stringify({ ...pagesCapabilities, propertyKinds: [...pagesCapabilities.propertyKinds, ...offeredKinds], propertyChange: true })
       && !('structure' in caps));
     const capsRequest = fake.state.operations.filter(item => item.operation === 'capabilities' && item.session).at(-1);
     t.ok('ブラウザー版の要求は propertyKinds: 3（ローカルのストアの種類をみな知る画面）を付ける', capsRequest?.body.propertyKinds === 3);

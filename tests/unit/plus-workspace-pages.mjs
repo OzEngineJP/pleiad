@@ -500,6 +500,8 @@ export default async function (t) {
       (await ok('capabilities', {})).propertyKinds.join() === 'text,number,boolean,select,multi_select,date,formula,url,email,phone,file,relation,rollup,'
         + 'created_time,updated_time,created_by,updated_by'
       && sent('capabilities').at(-1)?.body.propertyKinds === 3);
+    t.ok('作れる種類を答える Plus なら propertyChange: true（列の種類・関係先・数式・集計を変える入口を出す。名前の変更は出さない）',
+      (await ok('capabilities', {})).propertyChange === true);
     fake.state.allKinds = false;
     const formulaPlus = await ok('capabilities', {});
     fake.state.allKinds = true;
@@ -510,6 +512,8 @@ export default async function (t) {
     fake.state.formulas = true;
     t.ok('数式を持たない古い Plus（capabilities が無い）なら、formula は出さない（ほかの印は同じ）',
       oldPlus.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && oldPlus.propertyEdit === false);
+    t.ok('古い Plus には propertyChange を付けない（列を変える入口を出さない。Plus より先に Pleiad が出ても壊れない）',
+      !('propertyChange' in oldPlus));
     t.ok('中継は Plus への要求に propertyKinds: 3（ローカルのストアの種類をみな知る画面）を付ける',
       sent('getDatabase').at(-1)?.body.propertyKinds === 3);
     const parsed = await ok('parseFormula', { databaseId, source: 'prop("担当") * 2' });

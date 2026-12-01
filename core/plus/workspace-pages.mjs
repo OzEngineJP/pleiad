@@ -14,7 +14,7 @@ import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
 import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
-  pagesCapabilities, passthrough, codeForStatus, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+  isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -32,6 +32,7 @@ export function relayErrorOf(error) {
     if (typeof named === 'string' && passthrough.has(named)) {
       return new WorkspaceRelayError(named, named, { quota: named === 'QUOTA_EXCEEDED' ? error.body.quota : undefined });
     }
+    if (isPropertyConflict(error)) return new WorkspaceRelayError('CONFLICT', error.message);
     if (error.code === 'not_plus' || error.code === 'account_disabled') return new WorkspaceRelayError('FORBIDDEN', error.code);
     const code = error.status >= 500 || error.code === 'unavailable' ? 'UNAVAILABLE' : codeForStatus(error.status);
     return new WorkspaceRelayError(code, error.code ?? code);

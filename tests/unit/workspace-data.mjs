@@ -614,6 +614,46 @@ function newKindTests(t, dir) {
     assert.ok(!(back in s.getRow({ id: t1.id }).cells));
     assert.deepEqual(s.getRow({ id: p2.id }).cells[link], [t3.id, t1.id]);
     t.ok('両方向をやめると相手の列とその値が消え、こちらの関係は残る', true);
+
+    // Changing a column's kind: values move when the new kind takes them, otherwise nothing changes (CONFLICT, as Plus).
+    const note = uuid();
+    tasksDb = s.getDatabase({ id: tasks.id });
+    s.saveDatabase({ id: tasks.id, properties: [...tasksDb.properties, { id: note, name: 'Note', kind: 'text' }], views: tasksDb.views,
+      ifRevision: tasksDb.revision });
+    const write = (rowId, cells) => s.updateRow({ id: rowId, ifVersion: s.getRow({ id: rowId }).version, cells });
+    write(t1.id, { [note]: '12' });
+    write(t2.id, { [note]: 'abc' });
+    const change = (id, edit) => {
+      const current = s.getDatabase({ id: tasks.id });
+      return s.saveDatabase({ id: tasks.id, properties: current.properties.map(p => p.id === id ? edit(p) : p), views: current.views,
+        ifRevision: current.revision });
+    };
+    assert.throws(() => change(note, p => ({ id: p.id, name: p.name, kind: 'number' })), error => error.code === 'CONFLICT'
+      && /^property_conversion\b/.test(error.message));
+    assert.equal(s.getDatabase({ id: tasks.id }).properties.find(p => p.id === note).kind, 'text');
+    assert.deepEqual([s.getRow({ id: t1.id }).cells[note], s.getRow({ id: t2.id }).cells[note]], ['12', 'abc']);
+    write(t2.id, { [note]: '3.5' });
+    change(note, p => ({ id: p.id, name: p.name, kind: 'number' }));
+    assert.deepEqual([s.getRow({ id: t1.id }).cells[note], s.getRow({ id: t2.id }).cells[note]], [12, 3.5]);
+    assert.throws(() => change(mail, p => ({ id: p.id, name: p.name, kind: 'url' })), code('CONFLICT'));
+    change(mail, p => ({ id: p.id, name: p.name, kind: 'text' }));
+    assert.equal(s.getRow({ id: t1.id }).cells[mail], 'a@example.com');
+    t.ok('列の種類を変えると値を新しい種類に移し、移せない値が 1 つでもあれば何も変えない（CONFLICT property_conversion）', true);
+
+    change(note, p => ({ id: p.id, name: p.name, kind: 'formula', formula: parse(s, tasks, '1 + 1') }));
+    assert.ok(!(note in s.getRow({ id: t1.id }).cells));
+    const elsewhere = s.createDatabase({ title: 'ほか' }).database;
+    const plain = uuid();
+    let projectsDb = s.getDatabase({ id: projects.id });
+    s.saveDatabase({ id: projects.id, properties: [...projectsDb.properties, { id: plain, name: 'Refs', kind: 'relation', databaseId: tasks.id, multiple: true }],
+      views: projectsDb.views, ifRevision: projectsDb.revision });
+    s.updateRow({ id: p2.id, ifVersion: s.getRow({ id: p2.id }).version, cells: { [plain]: [t1.id] } });
+    projectsDb = s.getDatabase({ id: projects.id });
+    s.saveDatabase({ id: projects.id, properties: projectsDb.properties.map(p => p.id === plain ? { ...p, databaseId: elsewhere.id } : p),
+      views: projectsDb.views, ifRevision: projectsDb.revision });
+    assert.ok(!(plain in s.getRow({ id: p2.id }).cells));
+    assert.deepEqual(s.getRow({ id: p2.id }).cells[link], [t3.id, t1.id]);
+    t.ok('計算の列（数式）に変えると値が消え、関係の先を別のデータベースに変えるとつながりが消える', true);
   } finally { s.close(); }
 }
 

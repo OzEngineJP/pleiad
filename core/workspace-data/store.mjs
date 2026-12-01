@@ -7,7 +7,7 @@ import {
   applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
   makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument,
 } from './document.mjs';
-import { field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from './database.mjs';
+import { convertCell, field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from './database.mjs';
 import { FORMULA_LIMITS, parseFormula } from './formula.mjs';
 import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from './validation.mjs';
 import { WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
@@ -465,9 +465,17 @@ export function workspaceData(db, { dataDir, clock = () => new Date(), checkCapa
     const current = needDatabase(id);
     conflict(current.revision === ifRevision, 'Database definition changed');
     const { draft, dependents, pairing } = withDatabaseDraft(id, properties, views);
-    const inputs = new Set(draft.properties.map(p => p.id));
+    const inputs = new Map(draft.properties.map(p => [p.id, p]));
+    const before = new Map(current.properties.map(p => [p.id, p]));
+    // A column that changes kind (or a relation its target) converts or drops its cells first, as Plus does
     const changes = rows(id).map(row => {
-      const cells = Object.fromEntries(Object.entries(row.cells).filter(([propertyId]) => inputs.has(propertyId)));
+      const cells = Object.fromEntries(Object.entries(row.cells).flatMap(([propertyId, value]) => {
+        const to = inputs.get(propertyId);
+        const from = before.get(propertyId);
+        if (!to) return [];
+        const next = from ? convertCell(from, to, value) : value;
+        return next === null ? [] : [[propertyId, next]];
+      }));
       return [row, checkCells(draft, cells, row.id)];
     });
     const save = query('UPDATE workspace_databases SET properties = ?, views = ?, revision = revision + 1 WHERE id = ?');

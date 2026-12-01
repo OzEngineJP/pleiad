@@ -3,8 +3,10 @@ export const viewNames = { table: t('workspacePages.views.table'), board: t('wor
 export type ViewKind = keyof typeof viewNames;
 export const propertyNames = {
   text: t('workspacePages.properties.text'), number: t('workspacePages.properties.number'), select: t('workspacePages.properties.select'), multi_select: t('workspacePages.properties.multiSelect'), date: t('workspacePages.properties.date'),
-  person: t('workspacePages.properties.person'), boolean: t('workspacePages.properties.checkbox'), url: 'URL', relation: t('workspacePages.properties.relation'), rollup: t('workspacePages.properties.rollup'),
+  person: t('workspacePages.properties.person'), boolean: t('workspacePages.properties.checkbox'), url: 'URL', email: t('workspacePages.properties.email'),
+  phone: t('workspacePages.properties.phone'), file: t('workspacePages.properties.file'), relation: t('workspacePages.properties.relation'), rollup: t('workspacePages.properties.rollup'),
   formula: t('workspacePages.properties.formula'), created_time: t('workspacePages.properties.createdTime'), updated_time: t('workspacePages.properties.updatedTime'),
+  created_by: t('workspacePages.properties.createdBy'), updated_by: t('workspacePages.properties.updatedBy'),
 } as const;
 export type PropertyKind = keyof typeof propertyNames;
 export type Option = { id: string; label: string };
@@ -16,17 +18,37 @@ type FormulaNode =
   | { op: 'prop'; id: string }
   | { op: string; args: FormulaNode[] };
 export type Formula = { version: 1; ast: FormulaNode };
-export type RollupOperation = 'count' | 'sum' | 'average' | 'min' | 'max';
+/**
+ * What a rollup does with the related rows' values (the local store's rollupOperations, Notion's "Calculate" menu) and
+ * what kind of column it reads: any column, a number, a date or a checkbox (count reads none).
+ */
+export const rollupNeeds = {
+  count: null, count_values: 'any', count_unique: 'any', count_empty: 'any', count_not_empty: 'any',
+  percent_empty: 'any', percent_not_empty: 'any',
+  sum: 'number', average: 'number', median: 'number', min: 'number', max: 'number', range: 'number',
+  earliest: 'date', latest: 'date',
+  checked: 'boolean', unchecked: 'boolean', percent_checked: 'boolean', percent_unchecked: 'boolean',
+} as const;
+export type RollupOperation = keyof typeof rollupNeeds;
 export type Property = { id: string; name: string } & (
   | { kind: Exclude<PropertyKind, 'select' | 'multi_select' | 'relation' | 'rollup' | 'formula'> }
   | { kind: 'select' | 'multi_select'; options: Option[] }
-  | { kind: 'relation'; databaseId: string; multiple: boolean; unavailable?: true }
+  // pairedPropertyId: a two-way relation's other side (a relation of the target database pointing back); null removes it.
+  // pairedName names a new other side (the host uses this database's name without it).
+  | { kind: 'relation'; databaseId: string; multiple: boolean; unavailable?: true; pairedPropertyId?: string | null; pairedName?: string }
   | { kind: 'rollup'; relationId: string; operation: RollupOperation; propertyId?: string }
   | { kind: 'formula'; formula: Formula; resultType?: string }
 );
 export const titleProperty: Property = { id: 'title', name: t('workspacePages.properties.nameField'), kind: 'text' };
 export const rollupNames: Record<RollupOperation, string> = {
-  count: t('workspacePages.properties.count'), sum: t('workspacePages.properties.sum'), average: t('workspacePages.properties.average'), min: t('workspacePages.properties.min'), max: t('workspacePages.properties.max'),
+  count: t('workspacePages.properties.count'), count_values: t('workspacePages.properties.countValues'), count_unique: t('workspacePages.properties.countUnique'),
+  count_empty: t('workspacePages.properties.countEmpty'), count_not_empty: t('workspacePages.properties.countNotEmpty'),
+  percent_empty: t('workspacePages.properties.percentEmpty'), percent_not_empty: t('workspacePages.properties.percentNotEmpty'),
+  sum: t('workspacePages.properties.sum'), average: t('workspacePages.properties.average'), median: t('workspacePages.properties.median'),
+  min: t('workspacePages.properties.min'), max: t('workspacePages.properties.max'), range: t('workspacePages.properties.range'),
+  earliest: t('workspacePages.properties.earliest'), latest: t('workspacePages.properties.latest'),
+  checked: t('workspacePages.properties.checked'), unchecked: t('workspacePages.properties.unchecked'),
+  percent_checked: t('workspacePages.properties.percentChecked'), percent_unchecked: t('workspacePages.properties.percentUnchecked'),
 };
 export const filterNames = {
   eq: t('workspacePages.properties.eq'), ne: t('workspacePages.properties.ne'), contains: t('workspacePages.properties.contains'), lt: t('workspacePages.properties.lt'), lte: t('workspacePages.properties.lte'),
@@ -50,6 +72,8 @@ export type Database = { id: string; revision: number; properties: Property[]; v
 export type DatabaseName = { id: string; title: string };
 export type ViewRow = { id: string; title: string; position: number; version: number; values: Record<string, Cell>; date?: DateValue };
 export type Group = { value: Value; rowIds: string[] };
+export type FileDetail = { id: string; name: string; mediaType?: string; size?: number };
+// relatedTitles: the titles of related rows; files: the attachments of file cells (both keyed by id)
 export type ViewData = {
   database: Database;
   view: View;
@@ -57,9 +81,19 @@ export type ViewData = {
   rows: ViewRow[];
   groups: Group[];
   relatedTitles: Record<string, string>;
+  files?: Record<string, FileDetail>;
   nextOffset: number | null;
 };
-export type RowData = ViewRow & { relatedTitles: Record<string, string> };
+export type RowData = ViewRow & { relatedTitles: Record<string, string>; files?: Record<string, FileDetail> };
+/**
+ * Relation and file cells both hold ids; the screen shows them by name through one map, so the files' names join the
+ * related titles (attachment and row ids are distinct UUIDs).
+ */
+export function withFileNames<T extends { relatedTitles: Record<string, string>; files?: Record<string, FileDetail> }>(data: T): T {
+  if (!data.files || !Object.keys(data.files).length) return data;
+  const names = Object.fromEntries(Object.entries(data.files).map(([id, file]) => [id, file.name]));
+  return { ...data, relatedTitles: { ...data.relatedTitles, ...names } };
+}
 export type RowPatch = { title?: string; cells?: Record<string, Value>; beforeRowId?: string };
 export type Location = { databaseId: string; viewId?: string };
 export type BlockLocation = { pageId: string; blockId: string };
@@ -73,16 +107,47 @@ export const fields = (database: Database, view?: View) => [
   view?.settings.titleName ? { ...titleProperty, name: view.settings.titleName } : titleProperty,
   ...database.properties,
 ];
-const computed = ['rollup', 'formula', 'created_time', 'updated_time'];
-export const isComputed = (property: Property) => computed.includes(property.kind);
+const computed = ['rollup', 'formula', 'created_time', 'updated_time', 'created_by', 'updated_by'];
+export const isComputed = (property: Property | { kind: PropertyKind }) => computed.includes(property.kind);
 export const valueType = (property: Property) => {
   if (property.kind === 'formula') return property.resultType ?? 'text';
-  if (property.kind === 'rollup') return 'number';
+  if (property.kind === 'rollup') return rollupNeeds[property.operation] === 'date' ? 'date' : 'number';
   if (property.kind === 'created_time' || property.kind === 'updated_time') return 'date';
-  if (property.kind === 'multi_select' || property.kind === 'relation') return 'list';
-  if (['select', 'person', 'url'].includes(property.kind)) return 'text';
+  if (property.kind === 'multi_select' || property.kind === 'relation' || property.kind === 'file') return 'list';
+  if (['select', 'person', 'url', 'email', 'phone', 'created_by', 'updated_by'].includes(property.kind)) return 'text';
   return property.kind;
 };
+/** Whether a column of this kind reads the given rollup's values (the local store's rollup check) */
+export const rollupReads = (operation: RollupOperation, property: Property) => {
+  const needs = rollupNeeds[operation];
+  return needs === 'any' || (needs !== null && valueType(property) === needs);
+};
+const filled = (value: Value) => value !== null && value !== '' && !(Array.isArray(value) && !value.length);
+/**
+ * How many values a column change throws away, so the screen can ask first. A column that becomes calculated loses every
+ * value it holds, and a relation pointed at another database loses its links. Other kind changes convert the values
+ * (the host refuses the change when one cannot be converted), and a calculated column holds no values of its own.
+ */
+export function lostValues(rows: ViewRow[], before: Property, after: Property) {
+  if (isComputed(before)) return 0;
+  const values = rows.map(row => row.values[before.id]?.value ?? null).filter(filled);
+  if (isComputed(after)) return values.length;
+  if (before.kind === 'relation' && after.kind === 'relation' && before.databaseId !== after.databaseId) {
+    return values.reduce<number>((sum, value) => sum + (Array.isArray(value) ? value.length : 1), 0);
+  }
+  return 0;
+}
+/** The distinct texts a column holds (at most 100), to offer as the options of the select it becomes */
+export function labelsOf(rows: ViewRow[], property: Property) {
+  const labels = new Set<string>();
+  // A select holds option ids, not texts; its options already carry over
+  if (!['text', 'url', 'email', 'phone'].includes(property.kind)) return [];
+  for (const row of rows) {
+    const value = row.values[property.id]?.value;
+    if (typeof value === 'string' && value.trim()) labels.add(value.trim());
+  }
+  return [...labels].slice(0, 100);
+}
 export const isViewField = (kind: ViewKind, property: Property) =>
   kind === 'board' ? property.kind === 'select' : kind === 'calendar' && valueType(property) === 'date';
 export const columnWidth = (id: string, view: View) => view.settings.columnWidths?.[id] ?? (id === 'title' ? 180 : 120);
@@ -108,7 +173,7 @@ export function formulaSource(formula: Formula, properties: Property[]) {
 function operatorsOf(property: Property): FilterOperator[] {
   const type = valueType(property);
   const common: FilterOperator[] = ['eq', 'ne', 'empty', 'not_empty'];
-  if (type === 'list') return property.kind === 'formula' ? ['empty', 'not_empty'] : ['contains', ...common];
+  if (type === 'list') return property.kind === 'formula' || property.kind === 'file' ? ['empty', 'not_empty'] : ['contains', ...common];
   if (property.kind === 'select') return common;
   if (type === 'text') return ['contains', ...common];
   if (type === 'number' || type === 'date') return [...common, 'lt', 'lte', 'gt', 'gte'];
@@ -134,6 +199,12 @@ export function displayValue(property: Property, value: Value, titles: Record<st
   }
   if (property.kind === 'relation') return (Array.isArray(value) ? value : []).flatMap(id =>
     Object.hasOwn(titles, id) ? [rowTitle(titles[id])] : []).join('、');
+  if (property.kind === 'file') return (Array.isArray(value) ? value : []).flatMap(id =>
+    Object.hasOwn(titles, id) ? [titles[id]] : []).join('、');
+  // A rollup's percentages are fractions (0.25 for a quarter), shown as Notion shows them
+  if (property.kind === 'rollup' && property.operation.startsWith('percent_') && typeof value === 'number') {
+    return numberFormat.format(Math.round(value * 1000) / 10) + '%';
+  }
   if (typeof value === 'number') return numberFormat.format(value);
   if (typeof value === 'boolean') return value ? t('workspacePages.actions.yes') : t('workspacePages.actions.no');
   if (Array.isArray(value)) return value.join('、');
@@ -157,6 +228,9 @@ export function errorMessage(error: unknown) {
   if (error instanceof Error && 'code' in error) {
     // A workspace scheduled for deletion refuses every write; it is not an overlap with someone else's change
     if (error.code === 'READ_ONLY') return t('workspacePages.pages.readOnly');
+    // A kind change the host refuses (both Plus and the local store name the reason in the message)
+    if (/\bproperty_conversion\b/.test(error.message)) return t('workspacePages.properties.conversionRefused');
+    if (/\bproperty_used_in_(formula|view)\b/.test(error.message)) return t('workspacePages.properties.kindInUse');
     if (error.code === 'CONFLICT') return t('workspacePages.database.conflict');
     if (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN' || error.code === 'UNAUTHORIZED') {
       return t('workspacePages.database.unavailable');
