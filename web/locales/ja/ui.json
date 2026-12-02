@@ -3466,7 +3466,6 @@
     "agent": "エージェント",
     "usage": "使用量",
     "pleiadAgent": {
-      "trial": "試験中",
       "useCloud": "この PC では使えません · クラウドのホストで使えます",
       "toCloud": "クラウドで開く"
     },

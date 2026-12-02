@@ -550,17 +550,6 @@ function focusView(pop) {
     ?? pop.querySelector("button.prow:not(.backhead):not([aria-disabled=true]), .eslider:not([aria-disabled=true])"))?.focus({ preventScroll: true });
 }
 
-/** 「クラウドで開く」。行のボタンの中にボタンは入れない。押してもエージェントの選択は変えない */
-function cloudOpenTag(action, hide) {
-  const s = el("span", "tag cloud-open", action.label);
-  s.setAttribute("role", "button");
-  s.tabIndex = 0;
-  s.dataset.key = "agent:cloud-open";
-  const run = (e) => { e.preventDefault(); e.stopPropagation(); hide(false); action.run(); };
-  s.onclick = run;
-  s.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") run(e); };
-  return s;
-}
 /** 使えないエージェントの行（選べない。右に状態の言葉とその場の操作）。状態は「本体 · SDK」の 1 行 */
 function unusableAgentRow(b, v) {
   const r = el("div", "prow popt agent-off");
@@ -626,9 +615,9 @@ function topView(ctx) {
   const conn = connShown(d);
   if (d.backend) {
     rows.push(navRow({ key: "nav:agent", ic: logo(d.backend), label: t("composer.agent"), value: labelOf(d.backend),
-      // 担当が 1 つでも、選べない Pleiad Agent の案内（d.agentHint）やクラウドで開く入口があれば開く
+      // 担当が 1 つでも、選べない Pleiad Agent の案内（d.agentHint）があれば開く
       meta: conn ? null : weekMeta(agentRowUsage(d, d.backend)),
-      onClick: d.backendSwitchable || d.agentHint || d.agentTrial?.open ? () => go("agent") : null }));
+      onClick: d.backendSwitchable || d.agentHint ? () => go("agent") : null }));
   }
   if (conn) {
     const sel = connSelected(d);
@@ -674,18 +663,15 @@ function subView(ctx) {
   const wrap = (title, parts) => { const box = el("div", "view-in"); box.append(backRow(title), ...parts.filter(Boolean)); return [box]; };
   switch (st.view) {
     case "agent": {
-      if (!d.backendSwitchable && !d.agentHint && !d.agentTrial?.open) return null;
+      if (!d.backendSwitchable && !d.agentHint) return null;
       const usable = [], other = [];
       for (const b of d.backends ?? []) {
         const v = d.agentView?.(b.id) ?? null;
         if (!v || v.usable) {
-          const trial = d.agentTrial?.id === b.id ? d.agentTrial : null;
-          const row = optRow({ key: `backend:${b.id}`, sel: b.id === d.backend, ic: logo(b.id), name: b.label,
-            tag: trial?.trial ?? null, meta: weekMeta(agentRowUsage(d, b.id)),
+          usable.push(optRow({ key: `backend:${b.id}`, sel: b.id === d.backend, ic: logo(b.id), name: b.label,
+            meta: weekMeta(agentRowUsage(d, b.id)),
             disabledReason: b.id === d.backend ? null : ctx.blocked?.("agent", b.id),
-            onPick: () => ctx.pick("agent", () => { if (b.id !== d.backend) ctx.on.backend(b.id); }) });
-          if (trial?.open) row.insertBefore(cloudOpenTag(trial.open, ctx.hide), row.lastChild);
-          usable.push(row);
+            onPick: () => ctx.pick("agent", () => { if (b.id !== d.backend) ctx.on.backend(b.id); }) }));
         } else other.push(unusableAgentRow(b, v));
       }
       // このホストで選べない Pleiad Agent（web/pleiad-agent-hint.mjs）。訳と、取れるなら次の一手

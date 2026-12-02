@@ -5,6 +5,10 @@ import { t } from './i18n.mjs';
 
 const agents = new Map();   // id -> { label, shortLabel, brand: { logo, mark } | null, contextAt: 'turn' | 'conversation' | null }
 
+/** PC のホストに未登録の場面でも Pleiad Agent のロゴを描けるよう、共通の id とロゴをここで持つ */
+export const PLEIAD_AGENT = 'pleiad-agent'; // backend-allow: PC のホストが既定で載せない Pleiad Agent のロゴと案内の共通定数
+const PLEIAD_AGENT_BRAND = Object.freeze({ logo: 'pleiad-icon.svg', mark: true });
+
 /** エージェントの一覧（describeBackends の行）を入れ直す。並びは一覧の順。表示に使う対応が変わったかを返す */
 export function setAgentBrands(list) {
   const next = new Map();
@@ -22,8 +26,8 @@ export function setAgentBrands(list) {
   return changed;
 }
 
-/** ロゴ（web/brand/ のファイル名と描き方）。無ければ null */
-export const agentBrand = (id) => agents.get(id)?.brand ?? null;
+/** ロゴ（web/brand/ のファイル名と描き方）。Pleiad Agent は未登録のホストでも Pleiad のロゴを返す。無ければ null */
+export const agentBrand = (id) => agents.get(id)?.brand ?? (id === PLEIAD_AGENT ? PLEIAD_AGENT_BRAND : null);
 
 // サーバーが表と一緒に渡す列の表示名（id -> 名前。doc・MCP・Hooks の表の `labels`）。有効なエージェントの一覧に無い列（devin・grok を止めている画面）でも、内部の id を出さないための控え
 const named = new Map();

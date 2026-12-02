@@ -3553,7 +3553,6 @@
     "agent": "Agent",
     "usage": "Usage",
     "pleiadAgent": {
-      "trial": "In testing",
       "useCloud": "Not available on this PC · available on the cloud host",
       "toCloud": "Open in the cloud"
     },

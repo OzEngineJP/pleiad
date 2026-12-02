@@ -7,9 +7,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { N } from '../lib/dom-stub.mjs';
+import { AGENTS } from '../../core/backends/agents.mjs';
 import { SHARED_BROWSER_MODULES } from '../../core/published-web.mjs';
-import { setAgentBrands } from '../../web/agent-brands.mjs';
+import { PLEIAD_AGENT, agentBrand, setAgentBrands } from '../../web/agent-brands.mjs';
 import { paintWhoChip } from '../../web/composer-controls.mjs';
+import { brandMark } from '../../web/context-tabs.mjs';
+import { agentLogo, backendLogo } from '../../web/side.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -46,6 +49,29 @@ export default async function (t) {
     t.ok('一覧に無いエージェントは ◇', unknown.textContent === '◇', unknown.outerHTML);
     const compat = iconOf(chipOf({ backend: 'claude', endpoint: true }));
     t.ok('互換の接続先の候補は、エージェントにロゴがあっても ◇（ADR 0361）', compat.classList.contains('compat-mark') && compat.textContent === '◇', compat.outerHTML);
+
+    // Pleiad Agent: 一覧に未登録のホスト（試験提供オフの PC）でも Pleiad のロゴになり ◇ にならない
+    const specBrand = AGENTS[PLEIAD_AGENT].brand;
+    const resolvedBrand = agentBrand(PLEIAD_AGENT);
+    t.ok('Pleiad Agent の既定ロゴは core/backends/agents.mjs の定義と一致する',
+      resolvedBrand?.logo === specBrand.logo && resolvedBrand?.mark === specBrand.mark, JSON.stringify(resolvedBrand));
+    const paChip = iconOf(chipOf({ backend: PLEIAD_AGENT }));
+    const paSide = backendLogo(PLEIAD_AGENT, 'Pleiad Agent');
+    const paAgent = agentLogo(PLEIAD_AGENT);
+    const paTab = brandMark(PLEIAD_AGENT);
+    t.ok('Pleiad Agent（一覧に未登録でも）: チップ・会話の一覧・エージェントロゴ・文脈の表のすべてで Pleiad のロゴ（◇ にならない）',
+      [paChip, paSide, paAgent].every(el => el.classList.contains('row-be-pleiad-agent')
+        && el.querySelector('use')?.getAttribute('href') === '#brand-mark-pleiad-icon'
+        && !el.textContent.includes('◇'))
+      && paTab.tagName === 'SVG' && paTab.outerHTML.includes('#brand-mark-pleiad-icon') && !paTab.textContent.includes('◇'),
+      [paChip.outerHTML, paSide.outerHTML, paTab.outerHTML].join(' / '));
+
+    setAgentBrands([{ id: PLEIAD_AGENT, label: 'Pleiad Agent', brand: specBrand }]);
+    const paListed = iconOf(chipOf({ backend: PLEIAD_AGENT }));
+    t.ok('Pleiad Agent（一覧に登録あり・試験提供オン/クラウド）: Pleiad のロゴ（◇ にならない）',
+      paListed.classList.contains('row-be-pleiad-agent')
+      && paListed.querySelector('use')?.getAttribute('href') === '#brand-mark-pleiad-icon'
+      && !paListed.textContent.includes('◇'), paListed.outerHTML);
   } finally {
     globalThis.fetch = orig.fetch;
     globalThis.DOMParser = orig.parser;

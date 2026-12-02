@@ -1762,7 +1762,6 @@ button.prow:hover{background:var(--surface-hover)}
 .prow .val.two{flex-direction:column;align-items:stretch;gap:0;white-space:normal;padding:5px 0}
 .prow .val.two .nt{white-space:normal;line-height:1.5}
 .prow .tag{flex:none;font-size:var(--fs-xs);color:var(--ink-weak)}
-.prow .tag.cloud-open{color:var(--ink-blue);cursor:pointer}
 .prow .meta{flex:none;display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-xs);color:var(--ink-weak);font-variant-numeric:tabular-nums;white-space:nowrap}
 .prow .meta.hot{color:var(--ink-strong)}
 .prow .meta.hot .usage-mini i{color:var(--ink-strong);background:currentColor}

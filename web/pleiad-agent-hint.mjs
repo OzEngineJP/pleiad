@@ -1,13 +1,14 @@
-// エージェントを選ぶ一覧に出す、Pleiad Agent の案内と「試験中」「クラウドで開く」（web/composer-controls.mjs の agent の面）。
+// エージェントを選ぶ一覧に出す、Pleiad Agent の案内（web/composer-controls.mjs の agent の面）。
 // PC のホストは AGENT_HOST_BACKENDS に pleiad-agent を書いたときだけ Pleiad Agent を登録する（core/backends/agents.mjs の
 // DEFAULT_AGENT_IDS）。環境変数の説明は画面に置かず文書（docs/multi-backend.md）に置く。
 //   Plus のブラウザーの PC の窓の中（クラウドを使えるアカウント）: 「クラウドで開く」（土台のクラウドを前に出す。読み込み直さない）
 //   Plus のブラウザーの PC の窓の中（クラウドを使えないアカウント）: 何も出さない（案内しても、次の一手が無い）
 //   Plus のブラウザーの土台（クラウド）: 何も出さない（Pleiad Agent は必ずある）
-//   デスクトップ（ローカルの窓）: クラウドが見える人だけ「試験中」と「クラウドで開く」。この PC で opt-in しているときは選べる行に「試験中」（クラウドが見えるなら「クラウドで開く」も）
+//   デスクトップ: この PC で使えないときは一覧に出さない（クラウドのホストは 設定 › リモート › ほかの PC から開く）
+import { PLEIAD_AGENT } from './agent-brands.mjs';
 import { t as translate } from './i18n.mjs';
 
-export const PLEIAD_AGENT = 'pleiad-agent'; // backend-allow: PC のホストが既定で載せない Pleiad Agent だけの案内
+export { PLEIAD_AGENT };
 /** PC の窓の中の画面 → 窓を開いたページ（Plus のブラウザー）への知らせ */
 export const CLOUD_ASK = 'pleiad:cloud-ask';
 export const CLOUD_OPEN = 'pleiad:open-cloud';
@@ -39,42 +40,20 @@ export function createCloudLink({ win = window } = {}) {
 }
 
 /**
- * 一覧に Pleiad Agent が無いときに出す、選べない案内行。
+ * 一覧に Pleiad Agent が無いときに出す、選べない案内行（Plus のブラウザーの PC の窓の中だけ）。
  * @param {object} o
  * @param {{ id: string }[]} o.backends  このホストで選べるエージェント
  * @param {object | null} [o.plusHost]  Plus のブラウザーの土台のホストの接続（デスクトップ・窓の中では null）
  * @param {{ available(): boolean, open(): void } | null} [o.cloudLink]  PC の窓の中のときの、土台への口
- * @param {{ visible: boolean, open: () => void } | null} [o.desktopCloud]  デスクトップのローカルの窓のクラウドの口
  * @returns {null | { id: string, label: string, status: string, action?: { label: string, run: () => void } }}
  */
-export function pleiadAgentHint({ backends, plusHost = null, cloudLink = null, desktopCloud = null, t = translate }) {
+export function pleiadAgentHint({ backends, plusHost = null, cloudLink = null, t = translate }) {
   if (!backends?.length || backends.some((b) => b.id === PLEIAD_AGENT)) return null;
-  const row = { id: PLEIAD_AGENT, label: 'Pleiad Agent' };
   // 土台はクラウド: Pleiad Agent は必ず持つ。持たないのは版の食い違いなので、行を出さない（出しても次の一手が無い）
-  if (plusHost) return null;
-  if (cloudLink) {
-    if (!cloudLink.available()) return null;
-    return { ...row, status: t('composer.pleiadAgent.useCloud'),
-      action: { label: t('composer.pleiadAgent.toCloud'), run: () => cloudLink.open() } };
-  }
-  if (desktopCloud?.visible && desktopCloud.open) {
-    return { ...row, status: t('composer.pleiadAgent.trial'),
-      action: { label: t('composer.pleiadAgent.toCloud'), run: () => desktopCloud.open() } };
-  }
-  return null;
-}
-
-/**
- * この PC で Pleiad Agent を試験提供（opt-in）で選べるとき、行に添える「試験中」と「クラウドで開く」。
- * クラウドの土台（plusHost）では Pleiad Agent は既定のエージェントなので付けない。
- * @returns {null | { id: string, trial: string, open: { label: string, run: () => void } | null }}
- */
-export function pleiadAgentRow({ backends, plusHost = null, cloudLink = null, desktopCloud = null, t = translate }) {
-  if (plusHost || !backends?.some((b) => b.id === PLEIAD_AGENT)) return null;
-  const open = desktopCloud?.visible && desktopCloud.open
-    ? { label: t('composer.pleiadAgent.toCloud'), run: () => desktopCloud.open() }
-    : cloudLink?.available()
-      ? { label: t('composer.pleiadAgent.toCloud'), run: () => cloudLink.open() }
-      : null;
-  return { id: PLEIAD_AGENT, trial: t('composer.pleiadAgent.trial'), open };
+  if (plusHost || !cloudLink || !cloudLink.available()) return null;
+  return {
+    id: PLEIAD_AGENT, label: 'Pleiad Agent',
+    status: t('composer.pleiadAgent.useCloud'),
+    action: { label: t('composer.pleiadAgent.toCloud'), run: () => cloudLink.open() },
+  };
 }
