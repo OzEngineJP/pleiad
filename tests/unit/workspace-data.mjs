@@ -678,14 +678,25 @@ function optionTests(t, s) {
   const other = s.createRow({ databaseId: db.id, title: '二', cells: { [single]: todo } });
   const fresh = uuid();
   db = s.saveDatabase({ id: db.id, ifRevision: db.revision, views: db.views, properties: db.properties.map(p =>
-    p.id === single ? { ...p, options: [{ id: fresh, label: '進行中', color: 'blue' }, { id: todo, label: '未着手!', color: 'red' }] }
-    : p.id === multi ? { ...p, options: [{ id: red, label: '赤' }] } : p) });
-  assert.deepEqual(options(single).map(o => [o.label, o.color ?? 'default']), [['進行中', 'blue'], ['未着手!', 'red']]);
+    p.id === single ? { ...p, options: [{ id: fresh, label: '進行中', color: 'blue', icon: '🚀' }, { id: todo, label: '未着手!', color: 'red' }] }
+    : p.id === multi ? { ...p, options: [{ id: red, label: '赤', icon: '🔥' }] } : p) });
+  assert.deepEqual(options(single).map(o => [o.label, o.color ?? 'default', o.icon ?? '']), [['進行中', 'blue', '🚀'], ['未着手!', 'red', '']]);
+  assert.deepEqual(options(multi), [{ id: red, label: '赤', icon: '🔥' }]);
   const after = s.getRow({ id: row.id });
   assert.ok(!(single in after.cells) && after.cells[multi].join() === red && after.version > row.version);
   assert.equal(s.getRow({ id: other.id }).cells[single], todo);
   assert.deepEqual(db.views[0].settings.filters, [{ propertyId: single, op: 'not_empty' }]);
-  t.ok('選択肢の追加・名前・色・並び・削除を 1 回で保存し、消した選択肢は行から外れ（複数選択はその選択肢だけ）、それを値にした絞り込みも外れる', true);
+  t.ok('選択肢の追加・名前・色・アイコン・並び・削除を 1 回で保存し、消した選択肢は行から外れ（複数選択はその選択肢だけ）、それを値にした絞り込みも外れる', true);
+
+  // アイコンは空文字・null・省略で外せ、長すぎる文字列や文字列以外は INVALID
+  assert.throws(() => s.saveDatabase({ id: db.id, ifRevision: db.revision, views: db.views,
+    properties: db.properties.map(p => p.id === single ? { ...p, options: [{ id: fresh, label: '進行中', icon: 'a'.repeat(33) }, { id: todo, label: '未着手!' }] } : p) }), code('INVALID'));
+  assert.throws(() => s.saveDatabase({ id: db.id, ifRevision: db.revision, views: db.views,
+    properties: db.properties.map(p => p.id === single ? { ...p, options: [{ id: fresh, label: '進行中', icon: 123 }, { id: todo, label: '未着手!' }] } : p) }), code('INVALID'));
+  db = s.saveDatabase({ id: db.id, ifRevision: db.revision, views: db.views, properties: db.properties.map(p =>
+    p.id === single ? { ...p, options: [{ id: fresh, label: '進行中', color: 'blue', icon: '' }, { id: todo, label: '未着手!', color: 'red', icon: null }] } : p) });
+  assert.deepEqual(options(single), [{ id: fresh, label: '進行中', color: 'blue' }, { id: todo, label: '未着手!', color: 'red' }]);
+  t.ok('選択肢のアイコンは空で外せ、長すぎる値や文字列以外は INVALID', true);
 
   const cleared = s.updateRow({ id: other.id, ifVersion: s.getRow({ id: other.id }).version, cells: { [single]: null } });
   const emptied = s.updateRow({ id: row.id, ifVersion: after.version, cells: { [multi]: [], [when]: null } });

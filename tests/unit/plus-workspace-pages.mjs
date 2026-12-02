@@ -531,6 +531,34 @@ export default async function (t) {
       properties: afterOptions.properties.map(property => property.id === addedStatus.id
         ? { ...property, options: [...property.options, { id: randomUUID(), label: '進行中' }] } : property) });
     t.ok('同じ名前の選択肢は、書く前に 400 INVALID', badOptions.status === 400 && badOptions.body.code === 'INVALID');
+    // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ（それ以前の Plus には書く前に 501 UNSUPPORTED）
+    const iconBefore = marker();
+    const unsupportedIcon = await call('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: afterOptions.views,
+      properties: afterOptions.properties.map(property => property.id === addedStatus.id
+        ? { ...property, options: property.options.map(option => option.id === doing ? { ...option, icon: '🚀' } : option) } : property) });
+    t.ok('propertyOptionIcons を持たない Plus へアイコンを保存しようとすると書く前に 501 UNSUPPORTED',
+      unsupportedIcon.status === 501 && unsupportedIcon.body.code === 'UNSUPPORTED' && writesSince(iconBefore).length === 0);
+    fake.state.optionIcons = true;
+    t.ok('propertyOptionIcons を持つ Plus なら capabilities に propertyOptionIcons: true が載る',
+      (await ok('capabilities', {})).propertyOptionIcons === true);
+    const iconMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: afterOptions.views,
+      properties: afterOptions.properties.map(property => property.id === addedStatus.id
+        ? { ...property, options: property.options.map(option => option.id === doing ? { ...option, icon: '🚀' } : option) } : property) });
+    const [iconChange] = writesSince(iconMark);
+    const withIcon = definitionOf().properties.find(property => property.id === addedStatus.id).options;
+    t.ok('propertyOptionIcons を持つ Plus なら changeOptions に icon が渡り、読み戻せる',
+      iconChange?.operation === 'changeOptions' && iconChange.body.options[0].icon === '🚀' && iconChange.body.options[1].icon === undefined
+      && withIcon[0].icon === '🚀' && withIcon[1].icon === undefined);
+    const clearIconMark = marker();
+    await ok('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: definitionOf().views,
+      properties: definitionOf().properties.map(property => property.id === addedStatus.id
+        ? { ...property, options: property.options.map(({ icon: _icon, ...option }) => option) } : property) });
+    const [clearedIcon] = writesSince(clearIconMark);
+    t.ok('アイコンを外すと changeOptions から icon が消え、保存後も外れる',
+      clearedIcon?.operation === 'changeOptions' && clearedIcon.body.options[0].icon === undefined
+      && definitionOf().properties.find(property => property.id === addedStatus.id).options[0].icon === undefined);
+    fake.state.optionIcons = false;
     fake.state.rename = false;
     fake.state.optionEdits = false;
     const capabilities = await ok('capabilities', {});

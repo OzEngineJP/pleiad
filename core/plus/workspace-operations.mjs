@@ -110,6 +110,8 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  *   （無い = propertyEdit に従う。Plus では false）
  * - propertyOptions: 選択肢の追加・名前・色・並び・削除（セルで新しい値を打って作るのも含む）。capabilitiesWithPlus が、propertyOptions: true と
  *   答える Plus のときだけ true にする（無い = propertyEdit に従う。Plus では false）
+ * - propertyOptionIcons: 選択肢のアイコンの編集。capabilitiesWithPlus が、propertyOptionIcons: true と答える Plus のときだけ true にする
+ *   （無い = propertyEdit に従う。Plus では false）
  * - propertyChange: 今ある列の種類の変更と、数式・関係・集計の中身の編集。capabilitiesWithPlus が、種類を答える Plus のときだけ true にする
  *   （それより古い Plus・つながらないときは false。印が無い = ローカルのストアは出す）
  * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
@@ -159,9 +161,11 @@ export async function capabilitiesWithPlus(tenant, ask) {
   const offered = answer?.propertyKinds;
   if (!Array.isArray(offered)) return base;
   // 種類を答える Plus は、列の種類の変更・数式や関係や集計の編集（changeProperty）も持つ。答えない Plus では出さない。
-  // 列の名前の変更（renameProperty）は propertyRename: true、選択肢の編集（changeOptions）は propertyOptions: true と答える Plus だけ
+  // 列の名前の変更（renameProperty）は propertyRename: true、選択肢の編集（changeOptions）は propertyOptions: true、
+  // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ
   return { ...base, propertyKinds: [...base.propertyKinds, ...offeredKinds.filter(kind => offered.includes(kind))], propertyChange: true,
-    ...(answer.propertyRename === true && { propertyRename: true }), ...(answer.propertyOptions === true && { propertyOptions: true }) };
+    ...(answer.propertyRename === true && { propertyRename: true }), ...(answer.propertyOptions === true && { propertyOptions: true }),
+    ...(answer.propertyOptionIcons === true && { propertyOptionIcons: true }) };
 }
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
@@ -473,12 +477,20 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
       return { ...current, ids: {} };
     }
     // 列の名前の変更は renameProperty、選択肢の編集は changeOptions を持つと答える Plus だけ（古い Plus には 1 つも書く前に断る）。
-    // 新しい選択の列の選択肢の色も、changeOptions を持つ Plus にだけ送る（古い Plus は名前だけを受け取る）
+    // 新しい選択の列の選択肢の色も、changeOptions を持つ Plus にだけ送る（古い Plus は名前だけを受け取る）。
+    // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ（それ以前の Plus は icon の項目を 400 で断るため）
     const choosing = [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.color !== 'default'));
-    const answer = plan.renames.length || plan.options.length || choosing ? await send('capabilities', {}).catch(() => null) : null;
+    const iconChange = plan.options.some(change => {
+      const before = current.properties.find(property => property.id === change.id)?.options ?? [];
+      return change.options.some(option => option.icon) || before.some(option => option.icon);
+    }) || [...plan.adds, ...plan.kinds].some(change => change.choices.some(choice => choice.icon));
+    const answer = plan.renames.length || plan.options.length || choosing || iconChange ? await send('capabilities', {}).catch(() => null) : null;
     if (plan.renames.length && answer?.propertyRename !== true) fail('UNSUPPORTED', 'Renaming a column is not available with this Pleiad Plus');
     if (plan.options.length && answer?.propertyOptions !== true) {
       fail('UNSUPPORTED', 'Editing select options is not available with Pleiad Plus pages yet');
+    }
+    if (iconChange && answer?.propertyOptionIcons !== true) {
+      fail('UNSUPPORTED', 'Editing select option icons is not available with this Pleiad Plus');
     }
     const optionsOf = change => answer?.propertyOptions === true ? change.choices : change.labels;
     const ids = {};

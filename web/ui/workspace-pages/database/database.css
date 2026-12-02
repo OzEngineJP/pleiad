@@ -187,7 +187,7 @@
 .workspace-db-cell .workspace-db-relation { display: inline-flex; gap: var(--sp-1); align-items: center; color: var(--ink-blue); }
 .workspace-db-pills { display: inline-flex; gap: var(--sp-1); }
 .workspace-db-pill { border-radius: var(--r-pill); padding: 0 var(--sp-2); background: var(--surface-sel); }
-.workspace-db-pill:has(.workspace-db-status-icon, .workspace-db-dot) { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.workspace-db-pill:has(.workspace-db-option-icon, .workspace-db-dot) { display: inline-flex; align-items: center; gap: var(--sp-1); }
 /* An option's colour: a dot in its pill (Notion's ten colour names; the pill itself stays neutral) */
 .workspace-db-dot { inline-size: 0.5rem; block-size: 0.5rem; flex: none; fill: var(--tag-default); }
 .workspace-db-dot[data-color="gray"] { fill: var(--tag-gray); }
@@ -199,9 +199,8 @@
 .workspace-db-dot[data-color="purple"] { fill: var(--tag-purple); }
 .workspace-db-dot[data-color="pink"] { fill: var(--tag-pink); }
 .workspace-db-dot[data-color="red"] { fill: var(--tag-red); }
-.workspace-db-status-icon { color: var(--ink-weak); }
-.workspace-db-status-icon[data-status="active"] { color: var(--ink-blue); }
-.workspace-db-status-icon[data-status="done"] { color: var(--ink-strong); }
+.workspace-db-option-icon { line-height: 1; flex: none; }
+.pop .li .hint.workspace-db-option-icon { font-size: var(--fs-ui); }
 .workspace-db-error { color: var(--ink-strong); font-weight: 600; }
 .workspace-db-muted { color: var(--ink-weak); }
 .workspace-db :is(.workspace-db-visually-hidden, .workspace-db-sr) {

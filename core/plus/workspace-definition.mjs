@@ -66,19 +66,28 @@ function fieldsOf(property, fail) {
 /** 選択肢の色（Notion と同じ 10 色。Plus の plus.database_options.color と同じ名前）。色の無い選択肢は default */
 const colors = new Set(['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
 const colorOf = option => option?.color ?? 'default';
+const iconOf = option => {
+  const value = option?.icon;
+  if (value == null || value === '') return undefined;
+  if (typeof value !== 'string' || value.includes('\0')) return false;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= 32 ? trimmed : false;
+};
 
 /**
- * 選択肢の一覧を確かめ、Plus に送る形（名前は前後の空白を除く・色は必ず付ける）にする。Plus の changeOptions・propertyInput と同じ決まり
- * （100 個まで・空でない・256 字まで・\0 を含まない・名前が重ならない）。id は今の選択肢の id か、画面が決めた新しい id
+ * 選択肢の一覧を確かめ、Plus に送る形（名前は前後の空白を除く・色は必ず付ける・アイコンは付いているときだけ）にする。
+ * Plus の changeOptions・propertyInput と同じ決まり（100 個まで・空でない・256 字まで・\0 を含まない・名前が重ならない）。
+ * id は今の選択肢の id か、画面が決めた新しい id
  */
 function checkOptions(options, fail) {
   if (!Array.isArray(options) || options.length > 100) fail('INVALID', 'Invalid select options');
   const checked = options.map(option => {
+    const icon = iconOf(option);
     if (!isObject(option) || typeof option.label !== 'string' || (option.id !== undefined && !isId(option.id))
-      || !colors.has(colorOf(option))) fail('INVALID', 'Invalid select options');
+      || !colors.has(colorOf(option)) || icon === false) fail('INVALID', 'Invalid select options');
     const label = option.label.trim();
     if (!label || label.length > 256 || label.includes('\0')) fail('INVALID', 'Invalid select options');
-    return { ...(option.id !== undefined && { id: option.id }), label, color: colorOf(option) };
+    return { ...(option.id !== undefined && { id: option.id }), label, color: colorOf(option), ...(icon && { icon }) };
   });
   if (new Set(checked.map(option => option.label)).size !== checked.length
     || new Set(checked.flatMap(option => option.id ?? [])).size !== checked.filter(option => option.id !== undefined).length) {
@@ -86,19 +95,20 @@ function checkOptions(options, fail) {
   }
   return checked;
 }
-const sameOptions = (a = [], b = []) => same(a.map(o => ({ id: o.id, label: o.label, color: colorOf(o) })),
-  b.map(o => ({ id: o.id, label: o.label, color: colorOf(o) })));
+const sameOptions = (a = [], b = []) => same(a.map(o => ({ id: o.id, label: o.label, color: colorOf(o), icon: iconOf(o) || '' })),
+  b.map(o => ({ id: o.id, label: o.label, color: colorOf(o), icon: iconOf(o) || '' })));
 
 /**
  * 新しい列の入力を確かめる（Plus の propertyInput・label と同じ決まり。書く前に断るため）。
- * labels は選択肢の名前だけ（古い Plus へ）、choices は名前と色（changeOptions を持つ Plus へ）
+ * labels は選択肢の名前だけ（古い Plus へ）、choices は名前と色とアイコン（changeOptions を持つ Plus へ）
  */
 function checkNewProperty(property, fail) {
   const { name, kind } = property;
   if (typeof name !== 'string' || !name.trim() || name.length > 256 || name.includes('\0')) fail('INVALID', 'Invalid property name');
   if (!addableKinds.has(kind)) fail('UNSUPPORTED', `A ${kind} column cannot be added with Pleiad Plus pages yet`);
   if (!choiceKinds.has(kind) && (property.options ?? []).length) fail('INVALID', 'Only select columns have options');
-  const choices = choiceKinds.has(kind) ? checkOptions(property.options ?? [], fail).map(({ label, color }) => ({ label, color })) : [];
+  const choices = choiceKinds.has(kind)
+    ? checkOptions(property.options ?? [], fail).map(({ label, color, icon }) => ({ label, color, ...(icon && { icon }) })) : [];
   return { name: name.trim(), kind, labels: choices.map(choice => choice.label), choices, fields: fieldsOf(property, fail) };
 }
 

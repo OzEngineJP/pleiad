@@ -5,6 +5,7 @@
 import { isComposingKey } from "./keyboard.mjs";
 import { el, icon } from "./dom.mjs";
 import { runMark } from "./arc.mjs";
+import { dismissPopup } from "./dismiss-popup.mjs";
 import { t } from "./i18n.mjs";
 
 const RECENT_KEY = "agent-host-emoji-recent";
@@ -72,7 +73,7 @@ function placePicker(p, anchor, within) {
     p.style.top = `${r.bottom - side.top + 4}px`;
   } else {
     p.style.position = "fixed";
-    p.style.zIndex = "50";
+    p.style.zIndex = "140";
     const r = anchor.getBoundingClientRect();
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = document.documentElement.clientHeight || window.innerHeight;
@@ -80,8 +81,8 @@ function placePicker(p, anchor, within) {
     p.style.width = `${popW}px`;
     const left = Math.max(8, Math.min(r.left, vw - popW - 8));
     let top = r.bottom + 4;
-    if (top + 360 > vh && r.top - 4 - 360 >= 0) {
-      top = Math.max(8, r.top - 4 - 360);
+    if (top + 360 > vh) {
+      top = r.top - 4 - 360 >= 8 ? r.top - 4 - 360 : Math.max(8, vh - 368);
     }
     p.style.left = `${Math.round(left)}px`;
     p.style.top = `${Math.round(top)}px`;
@@ -100,8 +101,8 @@ function placePicker(p, anchor, within) {
  * @param {string} [options.title] 見出しの文言（省略時は見出しなし）
  * @param {() => void} [options.onClose] 閉じた後の焦点を呼び出し元へ戻すためのコールバック
  * @param {string} [options.resetLabel] リセットボタンのラベル（既定: t("sidebar.emoji.reset")）
- * @param {string} [options.resetHint] リセットボタンの補足（既定: t("sidebar.emoji.folder")）
- * @param {string} [options.resetIcon] リセットボタンのアイコン path（既定: FOLDER）
+ * @param {string} [options.resetHint] リセットボタンの補足（既定: t("sidebar.emoji.folder")。空文字で非表示）
+ * @param {string|null} [options.resetIcon] リセットボタンのアイコン path（既定: FOLDER。null / 空文字でアイコンなし）
  */
 export async function openEmojiPicker({
   anchor,
@@ -125,17 +126,21 @@ export async function openEmojiPicker({
   }
 
   p.hidden = false;
+  p.setAttribute("role", "dialog");
+  if (title) p.setAttribute("aria-label", title);
+  else p.removeAttribute("aria-label");
   placePicker(p, anchor, within);
 
   const cur = current ?? "";
   let isClosed = false;
+  let dispose = null;
 
   const close = () => {
     if (isClosed) return;
     isClosed = true;
     p.hidden = true;
-    document.removeEventListener("pointerdown", onPointerDown, true);
-    document.removeEventListener("keydown", onKeyDown, true);
+    dispose?.();
+    dispose = null;
     if (activePicker === self) {
       activePicker = null;
     }
@@ -151,21 +156,14 @@ export async function openEmojiPicker({
   const self = { close, pop: p, anchor };
   activePicker = self;
 
-  const onPointerDown = (e) => {
-    if (p.contains(e.target) || anchor?.contains(e.target)) return;
-    close();
-  };
-
-  const onKeyDown = (e) => {
-    if (isComposingKey(e)) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    }
-  };
-
-  document.addEventListener("pointerdown", onPointerDown, true);
-  document.addEventListener("keydown", onKeyDown, true);
+  dispose = dismissPopup({
+    doc: document,
+    stacked: true,
+    isOpen: () => !isClosed && !p.hidden && p.isConnected,
+    surfaces: () => [p],
+    opener: anchor,
+    close,
+  });
 
   // 押した瞬間に面を出す。一覧の読み込みを待つ間は弧
   if (title) p.replaceChildren(el("div", "head", title));
@@ -187,11 +185,10 @@ export async function openEmojiPicker({
   if (onReset) {
     const reset = el("button", "li");
     reset.type = "button";
-    reset.append(
-      icon(resetIcon),
-      el("span", "lbl", resetLabel ?? t("sidebar.emoji.reset")),
-      el("span", "hint", resetHint ?? t("sidebar.emoji.folder"))
-    );
+    if (resetIcon) reset.append(icon(resetIcon));
+    reset.append(el("span", "lbl", resetLabel ?? t("sidebar.emoji.reset")));
+    const hint = resetHint ?? t("sidebar.emoji.folder");
+    if (hint) reset.append(el("span", "hint", hint));
     reset.onclick = () => {
       close();
       onReset();

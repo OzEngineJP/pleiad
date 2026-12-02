@@ -187,6 +187,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     allKinds: true,       // false なら、数式までしか持たない（propertyKinds 2 の）Plus を真似る（関係・集計・URL・ファイルなどを作れない）
     rename: false,        // true なら、列の名前を変えられる（renameProperty。capabilities に propertyRename: true）新しい Plus を真似る
     optionEdits: false,   // true なら、選択肢の一覧を置き換えられる（changeOptions。capabilities に propertyOptions: true）新しい Plus を真似る
+    optionIcons: false,   // true なら、選択肢のアイコンを保存できる（capabilities に propertyOptionIcons: true）新しい Plus を真似る
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
@@ -224,12 +225,18 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     if (!Number.isSafeInteger(body.ifRevision) || current.revision !== body.ifRevision) throw new WorkspaceError('CONFLICT', 'database_revision');
     return current;
   };
-  // 選択肢は名前だけ（古い画面）か {label, color}（changeOptions を持つ Plus へ）。色の default はストアでは持たない
+  // 選択肢は名前だけ（古い画面）か {label, color, icon?}（changeOptions を持つ Plus へ）。色の default と空の icon はストアでは持たない
   const optionColors = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
   const choice = (entry, id = crypto.randomUUID()) => {
-    const { label, color = 'default' } = typeof entry === 'string' ? { label: entry } : entry ?? {};
+    const { label, color = 'default', icon } = typeof entry === 'string' ? { label: entry } : entry ?? {};
     if (typeof label !== 'string' || !label.trim() || label.length > 256 || !optionColors.includes(color)) throw new WorkspaceError('INVALID', 'options');
-    return { id, label: label.trim(), ...(color !== 'default' && { color }) };
+    if (icon !== undefined && !state.optionIcons) throw new WorkspaceError('INVALID', 'options');
+    let cleanIcon;
+    if (icon !== undefined && icon !== null && icon !== '') {
+      if (typeof icon !== 'string' || icon.includes('\0') || !icon.trim() || icon.trim().length > 32) throw new WorkspaceError('INVALID', 'options');
+      cleanIcon = icon.trim();
+    }
+    return { id, label: label.trim(), ...(color !== 'default' && { color }), ...(cleanIcon && { icon: cleanIcon }) };
   };
   const choices = labels => labels.map(entry => choice(entry));
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -412,7 +419,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     // 数式の列を持つ Plus（state.formulas）は、作れる種類を答える（allKinds ならストアの種類をみな）。古い Plus はこの操作を持たない
     capabilities: () => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
-      return { propertyKinds: kinds(), ...(state.rename && { propertyRename: true }), ...(state.optionEdits && { propertyOptions: true }) };
+      return { propertyKinds: kinds(), ...(state.rename && { propertyRename: true }), ...(state.optionEdits && { propertyOptions: true }),
+        ...(state.optionIcons && { propertyOptionIcons: true }) };
     },
     parseFormula: (store, body) => {
       if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');

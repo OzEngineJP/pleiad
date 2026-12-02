@@ -239,6 +239,7 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   return <div className="workspace-db-scroll workspace-db-board" role="region" aria-label={t('workspacePages.database.scrollBoard')} tabIndex={0}>
     {groups.map(section => {
       const value = section.group?.value ?? null;
+      const option = property?.kind === 'select' ? property.options.find(item => item.id === value) : undefined;
       const key = JSON.stringify(value);
       return <section key={key} aria-label={section.label ?? t('workspacePages.database.row')} className="workspace-db-board-group"
         data-drop={over === key || undefined}
@@ -246,7 +247,8 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
         onDrop={event => { if (dragging && canMove) { event.preventDefault(); drop(dragging, value); } }}>
         <header className="workspace-db-board-header">
           <h3><SelectLabel label={section.label ?? t('workspacePages.database.row')}
-            color={property?.kind === 'select' ? property.options.find(option => option.id === value)?.color ?? (value === null ? undefined : 'default') : undefined} />
+            color={property?.kind === 'select' ? option?.color ?? (value === null ? undefined : 'default') : undefined}
+            icon={option?.icon} />
             {' '}<span>{section.rows.length}</span></h3>
           {!readOnly && <Action icon="plus" label={t('workspacePages.database.addRowTo', { group: section.label ?? t('workspacePages.views.board') })} onClick={() => createRow(undefined, canMove ? { [property.id]: value } : undefined)} />}
         </header>

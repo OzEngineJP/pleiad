@@ -34,6 +34,7 @@ const paths: Record<string, string> = {
   email: 'M4 6h16v12H4zm0 0 8 7 8-7',
   phone: 'M8 3h8v18H8zm3 15h2',
   trash: 'M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12M10 11v5M14 11v5',
+  icon: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-3.5 7.5h.01M15.5 10.5h.01M8.5 14.5c1.5 1.8 5.5 1.8 7 0',
 };
 
 export function Icon({ name }: { name: string }) {

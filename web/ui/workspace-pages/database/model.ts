@@ -12,7 +12,7 @@ export type PropertyKind = keyof typeof propertyNames;
 /** Notion's ten option colours; an option without one shows 'default' (the local store keeps no colour for it) */
 export const optionColors = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'] as const;
 export type OptionColor = typeof optionColors[number];
-export type Option = { id: string; label: string; color?: OptionColor };
+export type Option = { id: string; label: string; color?: OptionColor; icon?: string };
 // i18n-dynamic: ui:workspacePages.properties.colors.
 export const colorNames: Record<OptionColor, string> = Object.fromEntries(optionColors.map(color =>
   [color, t(`workspacePages.properties.colors.${color}`)])) as Record<OptionColor, string>;

@@ -253,9 +253,10 @@ try {
           }
         }
         await database.getByRole('tab', { name: '表', exact: true }).click();
-        const status = database.locator('.workspace-db-status-icon[data-status=active]').first();
+        const status = database.locator('.workspace-db-pill', { hasText: '進行中' }).first();
         await status.waitFor();
-        assert.equal(await status.textContent(), '◐');
+        assert.equal(await status.textContent(), '進行中');
+        assert.equal(await database.locator('.workspace-db-option-icon').count(), 0);
         await database.getByRole('button', { name: 'ヘルプの更新を開く', exact: true }).click();
         await database.getByText('公開前に新しい設定画面の画像へ差し替える。', { exact: true }).waitFor();
         const detail = database.locator('.workspace-db-detail');

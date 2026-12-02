@@ -18,6 +18,12 @@ const PHONE = /^[0-9+()\-.\s#*,;/pwxPWX]+$/;
 const viewKinds = ['table', 'board', 'list', 'calendar'];
 /** The colours of a select option, as Notion's (Plus keeps the same names in plus.database_options.color) */
 export const optionColors = Object.freeze(['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red']);
+const optionIcon = value => {
+  if (value == null || value === '') return undefined;
+  if (!isText(value)) return false;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= 32 ? trimmed : false;
+};
 const empty = value => value == null || (Array.isArray(value) && !value.length);
 const title = Object.freeze({ id: 'title', name: 'Title', kind: 'text' });
 export const field = (database, id) => id === 'title' ? title : database.properties.find(p => p.id === id);
@@ -36,10 +42,15 @@ export function normalizeProperty(input) {
   if (kind === 'select' || kind === 'multi_select') {
     const { options = [] } = input;
     requireValue(Array.isArray(options) && options.every(option => isObject(option) && isId(option.id) && isText(option.label)
-      && option.label.trim() && (option.color === undefined || optionColors.includes(option.color)))
+      && option.label.trim() && (option.color === undefined || optionColors.includes(option.color))
+      && optionIcon(option.icon) !== false)
       && unique(options.map(o => o.id)) && unique(options.map(o => o.label)), 'Invalid select options');
     // The colour is one of Notion's option colours; 'default' (Notion's light grey) is kept as no colour, as before colours.
-    property.options = options.map(({ id, label, color }) => color && color !== 'default' ? { id, label, color } : { id, label });
+    // The icon is optional; absent or empty is stored as no icon.
+    property.options = options.map(({ id, label, color, icon }) => {
+      const cleanIcon = optionIcon(icon);
+      return { id, label, ...(color && color !== 'default' && { color }), ...(cleanIcon && { icon: cleanIcon }) };
+    });
   }
   if (kind === 'relation') {
     requireValue(isId(input.databaseId) && typeof input.multiple === 'boolean'

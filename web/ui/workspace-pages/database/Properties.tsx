@@ -20,22 +20,16 @@ const icons: Partial<Record<PropertyKind, string>> = {
 };
 export const propertyIcon = (property: Property) => icons[property.kind] ?? property.kind;
 
-const statusLabels = new Map([
-  [t('workspacePages.properties.notStarted'), { icon: '○', state: 'pending' }],
-  [t('workspacePages.properties.inProgress'), { icon: '◐', state: 'active' }],
-  [t('workspacePages.properties.done'), { icon: '✓', state: 'done' }],
-]);
-
-/** A select value: its status mark (未着手・進行中・完了) or, when the option is known, its colour dot */
-export function SelectLabel({ label, color }: { label: string; color?: OptionColor }) {
-  const status = statusLabels.get(label);
+/** A select value: its colour dot (hidden when 'default' and an icon is set) and optional chosen icon */
+export function SelectLabel({ label, color, icon }: { label: string; color?: OptionColor; icon?: string }) {
   return <span className="workspace-db-pill">
-    {status ? <span className="workspace-db-status-icon" data-status={status.state} aria-hidden="true">{status.icon}</span>
-      : color && <OptionDot color={color} />}
+    {color && (!icon || color !== 'default') && <OptionDot color={color} />}
+    {icon && <span className="workspace-db-option-icon" aria-hidden="true">{icon}</span>}
     {label}
   </span>;
 }
-const OptionLabel = ({ option }: { option: Option }) => <SelectLabel label={option.label} color={option.color ?? 'default'} />;
+const OptionLabel = ({ option }: { option: Option }) =>
+  <SelectLabel label={option.label} color={option.color ?? 'default'} icon={option.icon} />;
 
 export function CellValue({ property, cell, titles, compact, link = false }: {
   property: Property; cell?: Cell; titles: Record<string, string>; compact?: boolean; link?: boolean;

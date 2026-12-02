@@ -456,12 +456,37 @@ try {
     await optionMenu(editPage, '保留中').getByRole('menuitem', { name: '上へ移動', exact: true }).click();
     const choices = panel.getByRole('group', { name: '状態', exact: true }).locator('label');
     for (let tries = 0; ; tries++) {
-      // 完了の組の印（✓）は名前の前に付く
-      const labels = (await choices.allTextContents()).slice(-2).map(text => text.replace(/^✓/, ''));
+      const labels = (await choices.allTextContents()).slice(-2);
       if (labels.join('/') === '保留中/完了') break;
       if (tries > 50) assert.deepEqual(labels, ['保留中', '完了']);
       await editPage.waitForTimeout(100);
     }
+    // 既定のステータス選択肢（未着手・進行中・完了）に決め打ちのアイコンが付いていないこと
+    assert.equal(await panel.locator('.workspace-db-option-icon').count(), 0);
+    // ⋮ のメニューの「アイコン」から既存の絵文字ピッカーでアイコンを付けられ、「アイコンなし」で外せる
+    await button(panel, '「進行中」の操作').click();
+    await optionMenu(editPage, '進行中').getByRole('menuitem', { name: 'アイコン', exact: true }).click();
+    const iconPicker = editPage.locator('#iconPop');
+    await iconPicker.locator('.egrid button').first().waitFor();
+    const pickedEmoji = await iconPicker.locator('.egrid button').first().getAttribute('data-e');
+    await iconPicker.locator('.egrid button').first().click();
+    await iconPicker.waitFor({ state: 'hidden' });
+    await panel.locator('label', { hasText: '進行中' }).locator('.workspace-db-option-icon', { hasText: pickedEmoji }).waitFor();
+    // セルのパネルは閉じずに残っており、そのままアイコンを外すこともできる
+    await button(panel, '「進行中」の操作').click();
+    await optionMenu(editPage, '進行中').getByRole('menuitem', { name: 'アイコン', exact: true }).click();
+    await iconPicker.getByRole('button', { name: 'アイコンなし', exact: true }).click();
+    await iconPicker.waitFor({ state: 'hidden' });
+    await panel.locator('label', { hasText: '進行中' }).locator('.workspace-db-option-icon').waitFor({ state: 'detached' });
+    // もう一度アイコンを付けて適用し、表・ボードにも反映されて再読み込み後も残ることを確かめる
+    await button(panel, '「進行中」の操作').click();
+    await optionMenu(editPage, '進行中').getByRole('menuitem', { name: 'アイコン', exact: true }).click();
+    await iconPicker.locator('.egrid button').first().waitFor();
+    await iconPicker.locator('.egrid button').first().click();
+    await iconPicker.waitFor({ state: 'hidden' });
+    await panel.locator('label', { hasText: '進行中' }).locator('.workspace-db-option-icon', { hasText: pickedEmoji }).waitFor();
+    await editPage.locator('tbody .workspace-db-option-icon', { hasText: pickedEmoji }).first().waitFor();
+    await saveShot(editPage, 'database-status-icon-picked-1280-light');
     await button(panel, '適用').click();
     await button(editPage, first + '、状態、保留中').first().waitFor();
     // 選んだ値を空に戻す
@@ -517,10 +542,20 @@ try {
     await panel.waitFor({ state: 'detached' });
     await cellOf(editPage, first, 'タグ').click();
     panel = dialog(editPage, 'セルの内容');
+    // 複数選択の選択肢にも同じ「アイコン」の入口がある
+    await button(panel, '「急ぎ」の操作').click();
+    await optionMenu(editPage, '急ぎ').getByRole('menuitem', { name: 'アイコン', exact: true }).click();
+    const multiPicker = editPage.locator('#iconPop');
+    await multiPicker.locator('.egrid button').nth(1).waitFor();
+    const tagEmoji = await multiPicker.locator('.egrid button').nth(1).getAttribute('data-e');
+    await multiPicker.locator('.egrid button').nth(1).click();
+    await multiPicker.waitFor({ state: 'hidden' });
+    await panel.locator('label', { hasText: '急ぎ' }).locator('.workspace-db-option-icon', { hasText: tagEmoji }).waitFor();
     await panel.getByRole('checkbox', { name: '急ぎ', exact: true }).check();
     await panel.getByRole('checkbox', { name: '確認待ち', exact: true }).check();
     await button(panel, '適用').click();
     await button(editPage, first + '、タグ、急ぎ、確認待ち').first().waitFor();
+    await editPage.locator('tbody .workspace-db-option-icon', { hasText: tagEmoji }).first().waitFor();
     await cellOf(editPage, first, 'タグ').click();
     panel = dialog(editPage, 'セルの内容');
     await button(panel, 'すべて外す').click();
@@ -582,6 +617,12 @@ try {
         await cellEditor.getByRole('group', { name: '状態', exact: true }).waitFor();
         assert.equal(await cellEditor.getByRole('searchbox', { name: '状態の選択肢を検索・作成', exact: true }).count(), newer ? 1 : 0);
         assert.equal(await cellEditor.getByRole('button', { name: /^「.+」の操作$/ }).count() > 0, newer);
+        if (newer) {
+          // propertyOptionIcons が無い Plus では「アイコン」の項目を出さない
+          await button(cellEditor, '「進行中」の操作').click();
+          assert.equal(await optionMenu(plusPage, '進行中').getByRole('menuitem', { name: 'アイコン', exact: true }).count(), 0);
+          await plusPage.keyboard.press('Escape');
+        }
         await plusPage.keyboard.press('Escape');
       } finally { await plusPage.close(); }
     }
