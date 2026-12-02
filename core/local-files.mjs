@@ -4,6 +4,16 @@ import { inspectFile, readBounded } from './file-preview.mjs';
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
   ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon" };
 
+const ATTR_CHAR = /^[A-Za-z0-9!#$&+\-.^_`|~]$/;
+function encodeExtValue(value) {
+  let out = "";
+  for (const byte of Buffer.from(value, "utf8")) {
+    const char = String.fromCharCode(byte);
+    out += ATTR_CHAR.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out;
+}
+
 /** Only authenticated requests reach here. Apply the host's file access policy. */
 export async function readLocalFile(requested, access, { maxBytes = 32 * 1024 * 1024, download = false } = {}) {
   const { file, stat } = await inspectFile(requested, access);
@@ -13,7 +23,7 @@ export async function readLocalFile(requested, access, { maxBytes = 32 * 1024 * 
   if (body.length > maxBytes) throw new Error("unsupported file");
   return { body, headers: {
     "content-type": mime ?? "application/octet-stream",
-    "content-disposition": `${mime && !download ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`,
+    "content-disposition": `${mime && !download ? "inline" : "attachment"}; filename*=UTF-8''${encodeExtValue(path.basename(file))}`,
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'none'; sandbox",
     "cache-control": "private, no-store",

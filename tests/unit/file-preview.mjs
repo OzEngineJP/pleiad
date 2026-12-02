@@ -36,6 +36,7 @@ export default async function(t) {
   await fs.writeFile(path.join(one,'binary.zip'),Buffer.from([0,1,2,3]));
   await fs.writeFile(path.join(one,'large.md'),'a'.repeat(8*1024*1024+1));
   await fs.writeFile(path.join(one,'empty.txt'),'');
+  await fs.writeFile(path.join(one,"日本語 file's (1).txt"),'name');
   await fs.writeFile(path.join(one,'large.css'),' '.repeat(600*1024));
   await fs.writeFile(path.join(scratch,'secret.txt'),'private');
   await fs.writeFile(path.join(data,'sessions.json'),JSON.stringify({fixture:{cwd:two,backend:'fake',history:[{field:'cwd',at:'2026-09-15T12:00:00Z',from:one,to:two}]}}));
@@ -81,6 +82,8 @@ export default async function(t) {
     t.ok('種類・上限・欠損と相対解決を維持し、作業場所外は許可、データ置き場はリンク経由も拒否、添付は許可',true);
     const download=await fetch(`${origin}/local-file?${new URLSearchParams({path:path.join(one,'unsafe.html'),download:'1'})}`,auth);
     assert(download.headers.get('content-disposition').startsWith('attachment')); assert.equal(download.headers.get('content-type'),'application/octet-stream');
+    const named=await fetch(`${origin}/local-file?${new URLSearchParams({path:path.join(one,"日本語 file's (1).txt"),download:'1'})}`,auth);
+    assert.equal(named.headers.get('content-disposition'),"attachment; filename*=UTF-8''%E6%97%A5%E6%9C%AC%E8%AA%9E%20file%27s%20%281%29.txt");
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`)).status,401);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/build/pdf.mjs`,auth)).status,200);
     assert.equal((await fetch(`${origin}/vendor/pdfjs/package.json`,auth)).status,404);

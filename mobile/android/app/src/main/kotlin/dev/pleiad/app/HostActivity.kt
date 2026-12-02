@@ -13,6 +13,7 @@ import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -35,6 +36,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.pleiad.app.remote.DeviceProxy
+import dev.pleiad.app.remote.DownloadFileName
 import dev.pleiad.app.remote.LinkPolicy
 import dev.pleiad.app.remote.LinkStatus
 import dev.pleiad.app.remote.LinkTarget
@@ -73,6 +75,13 @@ class HostActivity : ComponentActivity() {
             WebViewClient.ERROR_UNKNOWN, WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT,
             WebViewClient.ERROR_IO, WebViewClient.ERROR_TIMEOUT,
         )
+
+        private fun mimeTypeForDownload(fileName: String, reported: String?): String? {
+            if (reported?.equals("application/octet-stream", ignoreCase = true) != true) return reported
+            val extension = fileName.substringAfterLast('.', "")
+            if (extension.isEmpty()) return reported
+            return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase()) ?: reported
+        }
     }
 
     private val device get() = (application as PleiadApp).device
@@ -296,12 +305,14 @@ class HostActivity : ComponentActivity() {
         w.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             // /local-file?download=1 through the proxy: the system downloader reaches 127.0.0.1 too; it needs the cookie
             try {
+                val fileName = DownloadFileName.fromContentDisposition(contentDisposition)
+                    ?: URLUtil.guessFileName(url, contentDisposition, mimeType)
                 val req = DownloadManager.Request(Uri.parse(url))
                     .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
                     .addRequestHeader("User-Agent", userAgent)
-                    .setMimeType(mimeType)
+                    .setMimeType(mimeTypeForDownload(fileName, mimeType))
                     .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, URLUtil.guessFileName(url, contentDisposition, mimeType))
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
             } catch (_: Exception) {}
         }
