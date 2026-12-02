@@ -62,6 +62,13 @@ export default async function (t) {
       && n('cloud-stopped', 'tenant_host_limit').id === 'hostLimit' && n('cloud-stopped', 'capacity').action === 'start');
     t.ok('起動できない（runner_unavailable・unavailable）→ 「やり直す」', n('cloud-unavailable', 'runner_unavailable').id === 'unavailable'
       && n('cloud-unavailable').id === 'unavailable' && n('cloud-unavailable').action === 'retry');
+    t.ok('一時的に落ちたクラウド（runtime_exited 等・未知の理由）→ 起こしてみる案内（もう一度つなぐ）',
+      ['runtime_exited', 'startup_container_exited', 'startup_failed', 'relay_timeout', 'host_unreachable',
+        'egress_policy_changed', 'storage_archiving', 'storage_unavailable', 'storage_full', 'future_reason']
+        .every((reason) => n('cloud-stopped', reason).id === 'unavailable' && n('cloud-stopped', reason).action === 'start'));
+    t.ok('理由付きでもクラウドが無効なら案内だけ・名簿の外は確かめ直し',
+      n('cloud-stopped', 'runtime_exited', false).id === 'cloudOff' && !n('cloud-stopped', 'runtime_exited', false).action
+      && n('cloud-stopped', 'cloud_hosts_pending').id === 'cloudPending' && n('cloud-stopped', 'cloud_hosts_pending').action === 'retry');
     t.ok('使える PC が無い → 「やり直す」の案内', n('no-host').id === 'noHost' && n('no-host').action === 'retry');
     t.ok('PC が起きていない → 見に行く（poll）', n('host-offline').id === 'hostOffline' && n('host-offline').poll === true);
     t.ok('エラー・止まったは切れたとは言わず「やり直す」', n('error').id === 'error' && n('stopped').id === 'closed' && n('error').action === 'retry');
@@ -174,6 +181,52 @@ export default async function (t) {
     t.ok('「やり直す」は plusHost.retry() を呼ぶ（待ちの案内に替えて）', s.count('retry') === 1 && s.view.kind === 'wait' && s.view.text === '[app.hostNotice.connecting.title]');
     await tick();
     t.ok('retry が状態を変えずに返ったら、案内に戻る（待ちのまま残さない）', s.view.kind === 'host' && s.view.id === 'unavailable');
+    s.host.publish({ state: 'cloud-stopped', reason: 'capacity', cloudState: 'stopped', retryAt: '2026-12-01T00:00:00Z' });
+    s.advance(3500);
+    s.link.enter();
+    await tick();
+    t.ok('空きが無い（capacity）は自動で起きず、画面に入り直しても wake しない', s.view.id === 'capacity' && s.count('wake') === 0);
+  }
+
+  // ---- 一時的に落ちたクラウド（runtime_exited）: 自動で何度も起こさず、「もう一度つなぐ」で retryAt 後なら wake する
+  {
+    const s = setup();
+    const retryAt = new Date(5000).toISOString(); // setup の初期時刻は 1000
+    s.host.publish({ state: 'cloud-stopped', reason: 'runtime_exited', cloudState: 'stopped', retryAt });
+    await tick();
+    t.ok('runtime_exited: 自動では起こさず「もう一度つなぐ」の案内を出す',
+      s.count('wake') === 0 && s.view.kind === 'host' && s.view.id === 'unavailable'
+      && s.view.actionLabel === '[app.hostNotice.unavailable.action]');
+    s.link.enter();
+    await tick();
+    t.ok('runtime_exited で画面に入り直しても、自動で wake しない', s.count('wake') === 0);
+    s.connStatus.hostAction(s.view.action);
+    t.ok('retryAt を過ぎる前に「もう一度つなぐ」を押しても wake せず、状態を見直す（retry）',
+      s.count('wake') === 0 && s.count('retry') === 1 && s.view.kind === 'wait' && s.view.text === '[app.hostNotice.connecting.title]');
+    await tick();
+    t.ok('見直しても止まったままなら案内に戻る', s.view.kind === 'host' && s.view.id === 'unavailable');
+
+    s.advance(4000); // 5000 === retryAt
+    s.connStatus.hostAction(s.view.action);
+    t.ok('retryAt を過ぎたあとに「もう一度つなぐ」を押すと wake を呼び、起動中の待ちになる',
+      s.count('wake') === 1 && s.view.kind === 'wait' && s.view.text === '[app.hostNotice.starting.title]');
+    s.host.publish({ state: 'cloud-starting' });
+    s.host.publish({ state: 'connecting' });
+    s.host.publish({ state: 'ready' });
+    t.ok('起きれば案内が消えてつながる', s.view.kind === 'hidden' && !s.connStatus.blocksSend() && s.events.at(-1) === 'online');
+
+    // 再び runtime_exited（今度は retryAt を過ぎている）: Plus が断ればその理由の案内に替わる
+    s.host.publish({ state: 'cloud-stopped', reason: 'runtime_exited', cloudState: 'stopped', retryAt: new Date(2000).toISOString() });
+    await tick();
+    t.ok('つながり直した後に再び runtime_exited でも自動では起こさない', s.count('wake') === 1);
+    s.host.wakeCloud = async () => {
+      s.calls.push('wake');
+      s.host.publish({ state: 'cloud-stopped', reason: 'capacity', cloudState: 'stopped', retryAt: new Date(35_000).toISOString() });
+    };
+    s.connStatus.hostAction(s.view.action);
+    await tick();
+    t.ok('「もう一度つなぐ」で wake を 1 回呼び、Plus が capacity で断ればその案内に替わる',
+      s.count('wake') === 2 && s.view.kind === 'host' && s.view.id === 'capacity');
   }
 
   // ---- クラウドのホストが無効のアカウント: 案内だけ（自動で起こさず、押せるものも無い）

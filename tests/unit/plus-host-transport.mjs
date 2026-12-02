@@ -244,7 +244,7 @@ scenario('a host with an incompatible protocol never becomes ready', async t => 
   assert.equal(mounts[0].closed, true);
 });
 
-scenario('wake refreshes a stopped cloud and cloud approval requires browser sign-in', async t => {
+scenario('wake refreshes a stopped cloud even after runtime_exited and cloud approval requires browser sign-in', async t => {
   let awake = false;
   let waking = false;
   let polls = 0;
@@ -254,10 +254,10 @@ scenario('wake refreshes a stopped cloud and cloud approval requires browser sig
       if (path.startsWith('/session/hosts?')) return json({ hosts: [awake ? cloud : stopped, pc] });
       if (path.endsWith('/wake')) {
         waking = true;
-        return json({ state: 'starting', reason: 'booting' }, 503);
+        return json({ state: 'starting', reason: 'booting' }, 202);
       }
       if (path === '/session/cloud-host/team') {
-        if (!waking) return json({ state: 'stopped' });
+        if (!waking) return json({ state: 'stopped', reason: 'runtime_exited', retryAt: '2026-12-01T00:00:00Z' });
         if (++polls === 1) return json({ state: 'starting', reason: 'booting' });
         awake = true;
         return json(cloudRunning);
@@ -267,6 +267,8 @@ scenario('wake refreshes a stopped cloud and cloud approval requires browser sig
   });
   await transport.connect();
   assert.equal(transport.status.state, 'cloud-stopped');
+  assert.equal(transport.status.reason, 'runtime_exited');
+  assert.equal(transport.status.retryAt, '2026-12-01T00:00:00Z');
   assert.equal(mounts.length, 0);
   const starting = waitForStatus(transport, 'cloud-starting');
   await transport.wakeCloud();

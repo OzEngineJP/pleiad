@@ -18,8 +18,15 @@ const HELD = { 'sign-in-required': 'signed-out', 'access-denied': 'blocked', 've
 const PENDING = new Set(['idle', 'loading-hosts', 'connecting']);
 /** 画面に入ったとき、つなげていないなら 1 回やり直す状態（待ちや確認は、押された操作・自動の起動だけが進める） */
 const RETRY_ON_ENTER = new Set(['error', 'stopped', 'host-offline', 'no-host', 'cloud-unavailable', 'update-required']);
-/** クラウドのホストが起動できない理由（Plus の cloud-hosts.mjs の reason）→ 案内の id（文言は app.hostNotice.<id>.*） */
+/** クラウドのホストが起動できない理由（Plus の cloud-hosts.mjs・lifecycle.mjs の reason）→ 案内の id（文言は app.hostNotice.<id>.*） */
 const COULD_NOT_START = { capacity: 'capacity', tenant_credit_exhausted: 'credit', tenant_host_limit: 'hostLimit' };
+
+/** Plus の cloud-runner/lifecycle.mjs と同じ: retryAt が無いか、その時刻を過ぎていれば起こしてよい */
+function canWake(status, nowMs) {
+  if (!status.retryAt) return true;
+  const at = Date.parse(status.retryAt);
+  return !Number.isFinite(at) || at <= nowMs;
+}
 
 /**
  * 今の状態を、入口に出す案内（待ち・次の一手）に直す。案内が要らない状態は null
@@ -35,9 +42,17 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
     case 'cloud-confirming': return { id: 'confirming', wait: true };
     case 'cloud-stopped':
     case 'cloud-unavailable': {
+      // 名簿の外・空きが無い・クレジット切れ・台数上限は、そのままでは起こせない案内
+      if (reason === 'cloud_hosts_pending') return { id: 'cloudPending', action: 'retry' };
       if (COULD_NOT_START[reason]) return { id: COULD_NOT_START[reason], action: 'start' };
-      if (state === 'cloud-unavailable' || reason) return { id: 'unavailable', action: 'retry' };
-      return cloudEnabled ? { id: 'stopped', action: 'start' } : { id: 'cloudOff' };
+      // cloud-stopped の一時停止（runtime_exited / startup_container_exited / startup_failed / relay_timeout / host_unreachable /
+      // egress_policy_changed / storage_archiving / storage_unavailable / storage_full・未知の理由）は起こしてみる
+      if (state === 'cloud-stopped') {
+        if (!cloudEnabled) return { id: 'cloudOff' };
+        return { id: reason ? 'unavailable' : 'stopped', action: 'start' };
+      }
+      // cloud-unavailable（runner_unavailable / host_revoked / reconciling・理由なし）は状態を見直す
+      return { id: 'unavailable', action: 'retry' };
     }
     case 'cloud-confirmation-required':
       return { id: reason ? 'confirmFailed' : 'confirm', action: 'confirm', dialog: true };
@@ -136,7 +151,13 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
   }
 
   function act(action) {
-    if (action === 'start') return run(() => { wait('starting'); return plusHost.wakeCloud(); });
+    if (action === 'start') {
+      const { status } = plusHost;
+      if (status.state === 'cloud-stopped' && status.reason && !COULD_NOT_START[status.reason] && !canWake(status, now())) {
+        return run(() => { wait('connecting'); return plusHost.retry(); });
+      }
+      return run(() => { wait('starting'); return plusHost.wakeCloud(); });
+    }
     if (action === 'retry') return run(() => { wait('connecting'); return plusHost.retry(); });
     // 確認は、押されたときだけ。確認のページ（アカウント）へ移る。戻るとこの画面から開き直す
     if (action === 'confirm') return run(async () => { const url = await plusHost.confirmCloud(); if (url) navigate(url); });
