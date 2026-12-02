@@ -80,6 +80,13 @@ try {
   ok("tool.result は印の行から images と computer を作る", done?.images?.[0]?.url === `/computer-shot/${shot}.jpg` && done?.computer?.tool === "screenshot" && done?.computer?.state === "ok" && done?.isError === false, JSON.stringify(done));
   ok("tool.result の text から印の行と退避先の行を除く", done && !done.text.includes("[ply_computer]") && !done.text.includes("Resource offloaded") && done.text.startsWith("ディスプレイ 1 / 1"), JSON.stringify(done?.text));
   ok("同じ会話のまま 1 本の agy を使い回す（接続先が同じ）", !shotTurn.error, String(shotTurn.error ?? ""));
+  // agy 1.5.21 以降は call_mcp_tool で包まず mcp_<サーバー名>_ply_computer_<名前> の直接のツールで呼ぶ
+  const directTurn = await turn({ prompt: 'mcp-direct:ply_computer_screenshot {"title":"直接のツールで確かめる"}', sessionId: sid });
+  const directStart = directTurn.events.find((e) => e.type === "tool.start");
+  const directDone = directTurn.events.find((e) => e.type === "tool.result");
+  ok("直接のツール（mcp_ply_computer_ply_computer_screenshot）も mcp__ply_computer__screenshot と引数にし、images と computer を作る",
+    directStart?.name === "mcp__ply_computer__screenshot" && directStart?.input?.title === "直接のツールで確かめる" && directDone?.images?.[0]?.url === `/computer-shot/${shot}.jpg` && directDone?.computer?.tool === "screenshot",
+    JSON.stringify({ directStart, directDone }));
 
   // ---- 3. 止められた結果は isError。type の文字列は秘密の形を伏せる。控えにも同じ形で残る
   const typeTurn = await turn({ prompt: 'mcp-call:ply_computer_type {"title":"金額を入力","text":"password=hunter2"}', sessionId: sid });

@@ -394,7 +394,7 @@ JSON-RPC は `initialize` / `ping` / `tools/list` / `tools/call` を自前で処
 
 #### `tool.start` / `tool.result`
 
-- 名前は 3 つのエージェントで `mcp__ply_computer__<ツール名>` にそろえる（Claude はそのまま。Codex の `mcpToolCall` は `item.server === 'ply_computer'` を直す。agy は `call_mcp_tool` の `ToolName` から接頭辞 `ply_computer_` を外す。下の「エージェントごとの値」）。入力は引数の object（`computerToolInput` を通したもの）。正規化は `core/backends/computer-delivery.mjs` にまとめてある。
+- 名前は 3 つのエージェントで `mcp__ply_computer__<ツール名>` にそろえる（Claude はそのまま。Codex の `mcpToolCall` は `item.server === 'ply_computer'` を直す。agy は直接のツール `mcp_<サーバー名>_ply_computer_<ツール名>`（1.5.21 以降）か `call_mcp_tool` の `ToolName` から接頭辞までを外す。下の「エージェントごとの値」）。入力は引数の object（`computerToolInput` を通したもの）。正規化は `core/backends/computer-delivery.mjs` にまとめてある。
 - `tool.result` に 2 つの任意の項目を足す（[ADR 0075](adr/0075-computer-screenshots-in-data-dir.md)）:
   - `images`: 既にある項目（Codex の画像生成と同じ）。`ply_computer` では `computerDisplay` の `images`。
   - `computer`: `computerDisplay` の `computer`。`{ tool, state, reason?, title, app?, display?, shot?, actions? }`。

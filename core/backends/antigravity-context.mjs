@@ -11,6 +11,12 @@
 //     `{ serverName }` で書くと <mcp_servers> のサーバー名も空になる（issue #256。2026-11-30 実測）
 //     → frontmatter の mcpServers は空にし、中継は制限の有無によらず ACP の session/new・resume・load の
 //       mcpServers で渡す（agy はその応答を返す前に preload を終える）。接続先とトークンは env で渡す（core/agy-context-relay.mjs）
+//   - agy 1.5.21 以降、MCP のツールは `<mcp_servers>` と call_mcp_tool ではなく `mcp_<サーバー名>_<ツール名>` の
+//     直接のツールとして渡る。ただしカスタムエージェント（inheritMcp: false）の session/new では、ACP の mcpServers を
+//     preload しても許されず（`server ply_context is not allowed in this context`）ツールが 1 つも渡らない。
+//     frontmatter に名前で書くと遅延の call_mcp_tool だけになり、`["名前"]`・`{ 名前: {} }` はエージェントの読み込みに失敗して
+//     既定のエージェントへ落ちる（制限が消える）。同じ会話を session/resume（だめなら load）で付け直すと渡る
+//     → 制限した会話は session/new の直後に resume し直す（core/backends/antigravity.mjs。1.5.22 で 2026-12-02 実測）
 //   - 本文（H1 から）はシステムプロンプトに入る。MCP の initialize の instructions は入らない
 //   - `inheritCustomizations: false` でネイティブの Skills と MCP が消える。`inheritMcp` で MCP だけ切り替えられる
 //   - **`tools` を書かないとエージェントは書き込み系ツールを持たない**（agy 1.2.7、2026-09-20 実測）。
