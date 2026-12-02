@@ -4,6 +4,7 @@
 // データベースの操作に取り込み・書き出しが出ないこと、
 // 読めない参照（Plus の references で null: 読めない・無い・ごみ箱）を指すブロックが、名前も中身も出さない伏せた形で残り、押しても開かず、消せること。
 // PLY_PLUS_EDITOR_SHOTS=<dir> を付けると、1280・360 × ライト・ダークの画像を書き出す。
+// PLY_DATABASE_SHARING_SHOT=<file> を付けると、1280 のライトでデータベースの共有画面を書き出す。
 import assert from 'node:assert/strict';
 import { randomUUID as id } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -15,6 +16,7 @@ import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';
 
 const shots = process.env.PLY_PLUS_EDITOR_SHOTS;
+const sharingShot = process.env.PLY_DATABASE_SHARING_SHOT;
 const work = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-workspace-plus-editor-'));
 const sentence = '12月3日の公開に向けて、案内と確認項目をまとめます。';
 const text = value => ({ type: 'paragraph', attrs: { blockId: id() }, content: value ? [{ type: 'text', text: value }] : [] });
@@ -43,8 +45,19 @@ async function start(name) {
   await fs.mkdir(cwd);
   await fs.writeFile(path.join(dataDir, 'prefs.json'), JSON.stringify({ locale: 'ja', botEnablement: { enabled: true, since: 0 } }));
   const server = await startPlusHost({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake', AGENT_HOST_LOCALE: '' } });
-  const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus') });
+  const plus = installFakePlusWorkspace(server.plus, { dir: path.join(work, name, 'plus'), pageAccess: 4 });
   const fixture = plus.withStore(seed);
+  const tenant = `/v1/tenants/${plus.state.tenantId}`;
+  const database = `${tenant}/workspaces/${plus.state.workspaceId}/pages/${fixture.projects}`;
+  const policy = { webPublishing: true, guestInvites: true };
+  for (const [route, body] of [
+    [`${database}/sharing`, { policy, publicDelivery: true, publications: [], guests: [] }],
+    [`${database}/grants`, { restricted: false, grants: [{ principal_kind: 'role', principal: 'owner', access: 4 }] }],
+    [`${tenant}/page-sharing-policy`, policy],
+  ]) server.plus.route('GET', route, (_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  });
   try {
     const client = await open(server);
     try {
@@ -281,8 +294,23 @@ try {
       assert.equal(await menu.getByRole('button', { name: '取り込み', exact: true }).count(), 0);
       assert.equal(await menu.getByRole('button', { name: '書き出し', exact: true }).count(), 0);
       await shot('plus-database-menu');
+      await menu.getByRole('button', { name: '共有', exact: true }).click();
+      await menu.waitFor({ state: 'hidden' });
+      const sharing = page.getByRole('dialog', { name: '共有', exact: true });
+      await sharing.getByText('案件', { exact: true }).waitFor();
+      await sharing.getByRole('heading', { name: 'ページの権限' }).waitFor();
+      await sharing.getByRole('heading', { name: '共有ポリシー' }).waitFor();
+      assert.equal(await sharing.getByRole('combobox', { name: '公開するビュー' }).locator('option:checked').textContent(), '表');
+      assert.equal(await sharing.getByRole('button', { name: '招待を作成' }).count(), 0);
+      assert.equal(await sharing.getByRole('combobox', { name: 'ワークスペースの役割' }).locator('option[value=guest]').count(), 0);
+      if (sharingShot && width === 1280 && theme === 'light') {
+        await fs.mkdir(path.dirname(sharingShot), { recursive: true });
+        await page.screenshot({ path: sharingShot, animations: 'disabled' });
+      }
+      await sharing.getByRole('button', { name: '閉じる' }).click();
+      await sharing.waitFor({ state: 'hidden' });
       assert.deepEqual(errors, []);
-      console.log('OK Plus editor: range comments, block menu with all page blocks saved to Plus, database menu without import/export', width, theme);
+      console.log('OK Plus editor: range comments, page blocks, database menu and sharing dialog', width, theme);
     } catch (error) {
       if (shots) await page.screenshot({ path: path.join(shots, `failed-${width}-${theme}.png`) }).catch(() => {});
       throw error;

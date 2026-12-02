@@ -256,6 +256,10 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
           database.properties.map(item => item.id === property.id ? { ...property, options } as Property : item), database.views) : undefined} />;
     }
     if (open.kind === 'menu') return <div className="workspace-db-menu">
+      {onShare && <Action icon="person" label={t('workspacePages.sharing.title')} onClick={() => {
+        closeEditor();
+        onShare();
+      }}>{t('workspacePages.sharing.title')}</Action>}
       {block && onOpenDatabase && <Action icon="expand" label={t('workspacePages.database.openFull')} onClick={() => {
         closeEditor(false); onOpenDatabase({ databaseId: database.id, viewId: active });
       }}>{t('workspacePages.actions.openFull')}</Action>}

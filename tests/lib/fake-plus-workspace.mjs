@@ -154,7 +154,7 @@ function plusSnapshotReferences(store, snapshot, workspace, hidden) {
  * @param {boolean} [o.honorIds] 画面が決めた id を使うか（既定 true。使わない古い Plus を真似るなら false）
  * @param {string} [o.tenantId] 個人のワークスペースの tenant id（既定は乱数。本物の Plus の API が /session で返す所属に合わせるときに渡す）
  */
-export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId = crypto.randomUUID() } = {}) {
+export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId = crypto.randomUUID(), pageAccess } = {}) {
   const dataDir = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fake-plus-workspace-'));
   fs.mkdirSync(dataDir, { recursive: true });
   const workspaceId = crypto.randomUUID();
@@ -280,7 +280,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     listPages: store => store.listPages({ all: true, showInternal: true }).filter(page => !state.hiddenReferences.has(page.id)).map(meta),
     getPage: (store, body, workspace) => {
       const page = store.getPage({ id: body.id });
-      return { ...meta(page), snapshot: page.snapshot, databaseViews: [],
+      return { ...meta(page), ...(pageAccess !== undefined && { access: pageAccess }), snapshot: page.snapshot, databaseViews: [],
         references: plusSnapshotReferences(store, page.snapshot, workspace, state.hiddenReferences) };
     },
     createPage: (store, body) => meta(store.createPage({ ...(state.honorIds && body.id && { id: body.id }), parentId: body.parentId,

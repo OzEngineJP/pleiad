@@ -9,6 +9,7 @@ import type { WorkspaceClient } from '../workspace-client';
 // i18n-dynamic: workspacePages.sharing.
 const label = (name: string) => t(`workspacePages.sharing.${name}`);
 const roles = ['owner', 'admin', 'member', 'guest'];
+const databaseRoles = roles.filter(role => role !== 'guest');
 const levels = ['read', 'comment', 'edit', 'share'];
 const grantLevels = ['none', ...levels];
 const date = (value: string) => new Date(value).toLocaleString();
@@ -66,6 +67,8 @@ function Form({ action, submit, children, line = false }: {
 const guestScope = (data: FormData) => ({ access: data.get('access'), includeChildren: data.has('children') });
 
 export function ShareDialog({ page, client, onClose }: { page: Page; client: WorkspaceClient; onClose: () => void }) {
+  // Plus accepts guest invitations for database pages, but guests cannot read the database itself.
+  const supportsGuests = page.kind !== 'database';
   const [settings, setSettings] = useState<Settings>();
   const [grants, setGrants] = useState<Grants>();
   const [views, setViews] = useState<Database['views']>([]);
@@ -146,31 +149,31 @@ export function ShareDialog({ page, client, onClose }: { page: Page; client: Wor
           kind: principalKind, principal: String(data.get('principal') ?? data.get('role')).trim(), access: data.get('access'),
         }))}>
           <Choice name="subject" choices={['role', 'uid']} onChange={setPrincipalKind} />
-          {principalKind === 'role' ? <Choice name="role" choices={roles} /> : <Text name="principal" text={label('uid')} required />}
+          {principalKind === 'role' ? <Choice name="role" choices={supportsGuests ? roles : databaseRoles} /> : <Text name="principal" text={label('uid')} required />}
           <Choice name="access" choices={grantLevels} value="read" />
         </Form>
       </section>
-      <section>
+      {(supportsGuests || settings.guests.length > 0) && <section>
         <h3>{label('guests')}</h3>
-        {settings.policy.guestInvites ? <Form key={'invite' + (invite?.invite_id ?? '')} action="invite" submit={data => void run(async () => {
+        {supportsGuests && (settings.policy.guestInvites ? <Form key={'invite' + (invite?.invite_id ?? '')} action="invite" submit={data => void run(async () => {
           setInvite(await send<Invitation>('invite', { email: data.get('email'), ...guestScope(data) }));
         })}>
           <Text name="email" text={label('email')} type="email" required maxLength={254} />
           <Choice name="access" choices={levels} />
           <Check name="children" />
-        </Form> : <p className="wp-sharing-note">{label('invitesOff')}</p>}
+        </Form> : <p className="wp-sharing-note">{label('invitesOff')}</p>)}
         {invite && <Link text={label('inviteLink')} href={invite.link} open={{ href: invite.mailto, text: label('openMail') }} />}
         {settings.guests.map(item => <div className="wp-sharing-item" key={item.invite_id + ':' + revision}>
           <strong>{item.used_by ? item.used_by_name ?? label('formerUser') : (Date.parse(item.expires_at) <= Date.now() ? label('expired') : label('pending') + ' · ' + date(item.expires_at))}</strong>
-          <Form line action="saveAccess" submit={data => void run(() => send('guest', guestScope(data), item.invite_id))}>
+          {supportsGuests && <Form line action="saveAccess" submit={data => void run(() => send('guest', guestScope(data), item.invite_id))}>
             <Choice name="access" choices={levels} value={item.access} /><Check name="children" value={item.include_children} />
-          </Form>
+          </Form>}
           <Button className="btn" onClick={() => void run(async () => {
             await send('revoke', undefined, item.invite_id);
             if (invite?.invite_id === item.invite_id) setInvite(undefined);
           })}>{label('revoke')}</Button>
         </div>)}
-      </section>
+      </section>}
       {page.kind !== 'row' && <section>
         <h3>{label('public')}</h3>
         {settings.publications.map(item => <div className="wp-sharing-item" key={item.publication_id}>
