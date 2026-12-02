@@ -255,6 +255,18 @@ export function createPlusLink({ session, verifier, issuer = null, ticketVerifie
         send({ type: 'approved', deviceId: known.id, hostName });
         return start(known);
       }
+      // クラウドのホストには承認の窓を見る人がいない。券の確かめを通ったブラウザーは、台数と 1 時間の数の上限の中でその場で許可する
+      if (ctx.autoApprove?.(uid)) {
+        const limited = await checkRequest({ publicKey });
+        if (limited) return refuse(limited);
+        if (ws.readyState !== WebSocket.OPEN || uid !== st.uid || ctx.isRevoked(publicKey)) return refuse('account');
+        requestTimes.push(now());
+        const { device } = await ctx.admitBrowser({ ...label, publicKey, plusUid: uid });
+        clearTimeout(timer);
+        send({ type: 'approved', deviceId: device.id, hostName });
+        onAdmitted(device);
+        return start(device);
+      }
       if (msg.type === 'admit') return refuse('approval');
       if (ctx.plusPaused?.(uid)) return refuse('rejected');
       const denied = await checkRequest({ publicKey });

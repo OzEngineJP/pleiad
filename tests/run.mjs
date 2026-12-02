@@ -1114,6 +1114,8 @@ const SUITES = [
   './unit/remote-admission.mjs',
   // 券での中継と受け入れ: 制御の接続の券と accept・受け入れの券の確かめ（他のアカウント・鍵違い・使い回し）・更新の要求・前の版の api
   './unit/remote-tickets.mjs',
+  // クラウドのホストへの Plus ブラウザーの受け入れ: 券を通った新しい鍵は確認なしで許可し、PC は承認の窓のまま
+  './unit/remote-cloud-browser.mjs',
   // 審査の招待（ADR 0172）: 同じコードで複数台・台数と 1 時間の上限・期限・取り消しと作り直しで端末が切れる・審査モードでしか作れない。中継とホストをこのプロセスで立てて往復する
   './unit/remote-review-invite.mjs',
   // 端末の AI からの委譲の口 /agent（ホスト側。core/remote/agent-port.mjs）: 許可・防火壁・委譲と状態・承認モードの継承と引き上げ・上限・承認の中継と人の答え・取り消し

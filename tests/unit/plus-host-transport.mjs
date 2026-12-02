@@ -244,7 +244,7 @@ scenario('a host with an incompatible protocol never becomes ready', async t => 
   assert.equal(mounts[0].closed, true);
 });
 
-scenario('wake refreshes a stopped cloud even after runtime_exited and cloud approval requires browser sign-in', async t => {
+scenario('wake refreshes a stopped cloud even after runtime_exited; an old cloud host that still refuses approval becomes retryable unavailable', async t => {
   let awake = false;
   let waking = false;
   let polls = 0;
@@ -262,7 +262,6 @@ scenario('wake refreshes a stopped cloud even after runtime_exited and cloud app
         awake = true;
         return json(cloudRunning);
       }
-      if (path.endsWith('/confirm-device')) return json({ redirect: 'https://account.example.test/login' });
     },
   });
   await transport.connect();
@@ -277,31 +276,25 @@ scenario('wake refreshes a stopped cloud even after runtime_exited and cloud app
   assert.equal(mounts[0].options.interactive, false);
   await mounts[0].tickets();
   mounts[0].report({ state: 'stopped', reason: 'approval' });
-  assert.equal(transport.status.state, 'cloud-confirmation-required');
-  assert.equal(await transport.confirmCloud(), 'https://account.example.test/login');
-  assert.deepEqual(requests.at(-1).body, { hostId: cloud.id, publicKey: 'device-key', returnTo: '/?workspace=team' });
+  assert.equal(transport.status.state, 'cloud-unavailable');
+  assert.equal(transport.status.reason, 'approval');
+  assert.equal(typeof transport.confirmCloud, 'undefined');
 });
 
-scenario('cloud confirmation is redeemed once for the matching device and generation after CSRF renewal', async t => {
-  const account = { ...basicAccount, cloudEnabled: true, cloudApproval: {
-    tenantId: team.id, hostId: cloud.id, generation: cloudRunning.generation, publicKey: 'device-key',
-  } };
-  const { transport, mounts, requests } = fixture(t, { account, hosts: [cloud],
-    send({ path, csrf }) {
+
+scenario('a reauth-required ticket refusal becomes the ordinary sign-in guidance, not cloud confirmation', async t => {
+  const { transport, mounts } = fixture(t, { account: { ...basicAccount, cloudEnabled: true },
+    send({ path }) {
       if (path === '/session/cloud-host/team') return json(cloudRunning);
-      if (path === '/session') return json({ ...account, csrf: 'new-token' });
-      if (path.endsWith('/challenge') && csrf === 'old-token') return json({ error: { code: 'forbidden' } }, 403);
+      if (path.endsWith('/ticket')) return json({ error: { code: 'reauth_required' } }, 403);
     },
   });
   await transport.connect();
-  const mount = mounts[0];
-  await mount.tickets('different-device');
-  await mount.tickets();
-  await mount.tickets();
-  assert.equal(mount.pair, 1);
-  assert.equal(requests.filter(request => request.path === '/session').length, 1);
-  assert.deepEqual(requests.filter(request => request.path.endsWith('/ticket')).map(({ body, csrf }) => [body.confirm, csrf]),
-    [[undefined, 'new-token'], [true, 'new-token'], [undefined, 'new-token']]);
+  await mounts[0].tickets();
+  mounts[0].report({ state: 'stopped', reason: 'ticket' });
+  assert.equal(transport.status.state, 'sign-in-required');
+  assert.equal(transport.status.reason, 'reauth_required');
+  assert.equal(transport.status.httpStatus, 403);
 });
 
 scenario('a scope switch cancels catalog and ticket work and never selects a host from another workspace', async t => {

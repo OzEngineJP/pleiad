@@ -2,18 +2,17 @@
 // 運用の PC が無く、クラウドのホストが止まっているアカウントで、会話やボットを選ぶと「接続が切れました。再接続しています…」のまま戻らなかった不具合の試験。
 //   - 状態ごとに文言と次の一手が替わる。「接続が切れました」は本当に切れた（reconnecting）ときだけ
 //   - 止まっているクラウドのホストは、開いたときに 1 回だけ自動で起こす（起動中 → 接続）。続きは「起動する」の操作
-//   - クラウドのホストの確認が要るときはダイアログを出す。確認は押されたときだけ呼ぶ（勝手に確認しない）
 //   - 起動できない理由（空きが無い・クレジット・ホストの上限）と、使える PC が無いことを、理由と次の一手つきで出す
-//   - つながっていない状態で画面に入ったら、やり直す（待ち・確認の間は何もしない）。1.5 秒ごとの空回りはしない
+//   - つながっていない状態で画面に入ったら、やり直す（待ちの間は何もしない）。1.5 秒ごとの空回りはしない
 import { createConnectionStatus } from '../../web/connection-status.mjs';
 import { createPlusHostLink, noticeOf } from '../../web/plus-host-link.mjs';
 
 export const name = 'plus-host-link';
-export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・確認ダイアログ・理由と次の一手・やり直し）';
+export const title = 'Plus のホストの接続 → 入口の案内（クラウドの自動起動・理由と次の一手・やり直し）';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function setup({ cloudEnabled = true, confirmUrl = 'https://account.example/confirm?x=1', confirmFails = false } = {}) {
+function setup({ cloudEnabled = true } = {}) {
   let view = { kind: 'hidden' };
   let timers = [];
   let clock = 1000;
@@ -35,13 +34,12 @@ function setup({ cloudEnabled = true, confirmUrl = 'https://account.example/conf
     connect: async () => { calls.push('connect'); },
     retry: async () => { calls.push('retry'); },
     wakeCloud: async () => { calls.push('wake'); },
-    confirmCloud: async () => { calls.push('confirm'); if (confirmFails) throw new Error('confirm failed'); return confirmUrl; },
     close: () => { calls.push('close'); },
   };
   const link = createPlusHostLink({ plusHost: host, connStatus,
     offline: () => events.push('offline'), online: () => events.push('online'),
     versionMismatch: () => events.push('versionMismatch'),
-    navigate: (url) => navigated.push(url), setTimer, clearTimer, now: () => clock, pollMs: 10_000, retryGapMs: 3000 });
+    setTimer, clearTimer, now: () => clock, pollMs: 10_000, retryGapMs: 3000 });
   return { host, link, connStatus, calls, events, navigated, said,
     get view() { return view; }, timers: () => timers, reconnects: () => reconnects,
     flush: () => { const run = timers; timers = []; for (const h of run) h.fn(); }, advance: (ms) => { clock += ms; },
@@ -54,9 +52,7 @@ export default async function (t) {
     const n = (state, reason, cloudEnabled = true) => noticeOf({ state, reason, cloudEnabled });
     t.ok('止まっているクラウド（起動できる）→ 「起動する」', n('cloud-stopped').id === 'stopped' && n('cloud-stopped').action === 'start');
     t.ok('止まっているクラウドで、クラウドのホストが無効のアカウント → 案内だけ（押せるものが無い）', n('cloud-stopped', undefined, false).id === 'cloudOff' && !n('cloud-stopped', undefined, false).action);
-    t.ok('起動中・確認中は待ち', n('cloud-starting').wait === true && n('cloud-confirming').wait === true);
-    t.ok('確認が要る → ダイアログつき', n('cloud-confirmation-required').action === 'confirm' && n('cloud-confirmation-required').dialog === true && n('cloud-confirmation-required').id === 'confirm');
-    t.ok('確認に失敗して戻った → 理由つきの確認', n('cloud-confirmation-required', 'device_not_found').id === 'confirmFailed');
+    t.ok('起動中は待ち', n('cloud-starting').wait === true);
     t.ok('空きが無い・クレジット・ホストの上限は、理由ごとの案内（起動し直せる）',
       n('cloud-stopped', 'capacity').id === 'capacity' && n('cloud-unavailable', 'tenant_credit_exhausted').id === 'credit'
       && n('cloud-stopped', 'tenant_host_limit').id === 'hostLimit' && n('cloud-stopped', 'capacity').action === 'start');
@@ -239,32 +235,6 @@ export default async function (t) {
     t.ok('クラウドの準備待ち（cloud_hosts_pending）は止まった案内ではなく待ちの案内', s.view.kind === 'host' && s.view.id === 'cloudPending' && s.connStatus.phase === 'online');
   }
 
-  // ---- 確認: ダイアログを出す。確認は押されたときだけ
-  {
-    const s = setup();
-    s.host.publish({ state: 'cloud-confirmation-required', cloudState: 'stopped' });
-    await tick();
-    t.ok('確認が要る: ダイアログの文言を添えた案内', s.view.kind === 'host' && s.view.id === 'confirm' && s.view.action === 'confirm'
-      && s.view.dialog?.title === '[app.hostNotice.confirmDialog.title]' && s.view.dialog?.yes === '[app.hostNotice.confirmDialog.yes]'
-      && s.view.dialog?.no === '[app.hostNotice.confirmDialog.no]' && !s.view.dialog?.error);
-    t.ok('勝手に確認しない・自動で起こさない', s.count('confirm') === 0 && s.count('wake') === 0 && s.navigated.length === 0);
-    s.connStatus.hostAction('confirm');
-    await tick();
-    t.ok('確認は押されたときだけ呼び、返った URL（アカウントのページ）へ移る', s.count('confirm') === 1 && s.navigated.join() === 'https://account.example/confirm?x=1');
-    // 確認に失敗して戻ってきた: 理由つきで、もう一度押せる
-    s.host.publish({ state: 'cloud-confirming' });
-    t.ok('確認中は待ち', s.view.kind === 'wait' && s.view.text === '[app.hostNotice.confirming.title]');
-    s.host.publish({ state: 'cloud-confirmation-required', reason: 'device_not_found', httpStatus: 404 });
-    t.ok('確認に失敗: 理由つきのダイアログ（もう一度押せる）', s.view.id === 'confirmFailed' && s.view.dialog?.error === '[app.hostNotice.confirmFailed.body]' && s.view.action === 'confirm');
-  }
-  {
-    const s = setup({ confirmFails: true });
-    s.host.publish({ state: 'cloud-confirmation-required' });
-    s.connStatus.hostAction('confirm');
-    await tick(); await tick();
-    t.ok('confirmCloud が投げても移らず、案内に戻る', s.navigated.length === 0 && s.view.kind === 'host' && s.view.id === 'confirm');
-  }
-
   // ---- 使える PC が無い・PC が起きていない
   {
     const s = setup();
@@ -319,9 +289,9 @@ export default async function (t) {
     t.ok('つながっているなら何もしない（今の接続を作り直さない）', s.count('retry') === 0 && s.count('connect') === 1);
     s.host.publish({ state: 'cloud-starting' });
     s.link.enter();
-    s.host.publish({ state: 'cloud-confirmation-required' });
+    s.host.publish({ state: 'approval-required', host: { id: 'pc1' } });
     s.link.enter();
-    t.ok('起動中・確認の間は何もしない', s.count('retry') === 0);
+    t.ok('起動中・許可待ちの間は何もしない', s.count('retry') === 0);
     s.host.publish({ state: 'error', reason: 'network' });
     s.link.enter();
     await tick();

@@ -1,5 +1,4 @@
 import { clearBrowserHostCache, mountBrowserHost } from './remote/browser-shell.mjs';
-import { exactOrigin } from './remote/browser-wire.mjs';
 import { createHostMemory } from './plus-host-memory.mjs';
 
 const STREAM_TIMEOUT = 30_000;
@@ -298,9 +297,6 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
     closeRemote(connection);
     const { tenant, account, cloud, frame } = connection;
     const path = `/v1/tenants/${encodeURIComponent(tenant.id)}/hosts/${encodeURIComponent(target.id)}/ticket`;
-    const approval = account.cloudApproval;
-    const approved = cloud && approval?.tenantId === tenant.id && approval.hostId === target.id &&
-      approval.generation === cloud.generation;
     let workspace;
     const remote = connection.remote = mountHost({ account: account.accountId, hostId: target.id,
       hostKey: target.publicKey, hostOrigin: target.origin, relayUrl: target.relayUrl ?? account.relayUrl,
@@ -311,17 +307,10 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         if (hostId !== target.id || connection.signal.aborted || connection.remote !== remote) return { error: 'host' };
         connection.devicePub = devicePub;
         try {
-          const confirm = approved && !connection.confirmed && approval.publicKey === devicePub;
           const challenge = await api(connection, path + '/challenge', { post: true, body: { publicKey: devicePub } });
           const proof = await prove(challenge);
           if (connection.remote !== remote) return { error: 'host' };
-          const tickets = await api(connection, path, { post: true, body: { challengeId: challenge.challengeId, proof,
-            ...(confirm && { confirm: true }) } });
-          if (confirm) {
-            connection.confirmed = true;
-            if (connection.remote === remote) remote.allowApproval();
-          }
-          return tickets;
+          return await api(connection, path, { post: true, body: { challengeId: challenge.challengeId, proof } });
         } catch (error) {
           const retry = (!error.status && !error.code) || error.status === 429 || error.status >= 500;
           if (!retry && connection.remote === remote) connection.ticketError = error;
@@ -366,9 +355,10 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
             }).catch(() => { hostCaches = undefined; });
           }
           if (reason === 'approval' && !cloud) emit(connection, 'approval-required');
-          else if (cloud && (reason === 'approval' || connection.ticketError?.code === 'reauth_required')) {
-            connection.confirmed = true;
-            emit(connection, 'cloud-confirmation-required');
+          // 古いクラウドのホストは確認の道を持たない。新しい版へ進むまで、つなぎ直せる状態として案内する
+          else if (cloud && reason === 'approval') emit(connection, 'cloud-unavailable', { reason: 'approval' });
+          else if (connection.ticketError?.code === 'reauth_required') {
+            emit(connection, 'sign-in-required', { reason: connection.ticketError.code, httpStatus: connection.ticketError.status });
           } else if (connection.ticketError) failure(connection, connection.ticketError);
           else emit(connection, 'stopped', { reason });
         }
@@ -535,25 +525,6 @@ export function createPlusHostTransport({ createTransport, plusBrowser, protocol
         if (inspected.relayHostId) connection.host = await catalog(connection);
         mountCloud(connection, inspected);
       } catch (error) { failure(connection, error); }
-    },
-    async confirmCloud() {
-      const connection = active;
-      if (status.state !== 'cloud-confirmation-required' || !connection.devicePub) return;
-      publish('cloud-confirming');
-      try {
-        const { redirect } = await api(connection, cloudPath(connection) + '/confirm-device', { post: true,
-          body: { hostId: connection.host.id, publicKey: connection.devicePub,
-            returnTo: '/?' + new URLSearchParams({ workspace: connection.tenant.id }) } });
-        connection.signal.throwIfAborted();
-        const url = new URL(redirect);
-        if (exactOrigin(new URL(connection.account.accountUrl).origin) !== url.origin || url.username || url.password) {
-          throw new Error('Invalid Plus account redirect');
-        }
-        return url.href;
-      } catch (error) {
-        if (error.status === 401 || error.code === 'stale_session') failure(connection, error);
-        else if (!connection.signal.aborted) publish('cloud-confirmation-required', { reason: error.code, httpStatus: error.status });
-      }
     },
     close,
     async clearHostCaches() {

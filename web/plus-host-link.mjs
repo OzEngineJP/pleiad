@@ -4,7 +4,7 @@
 //
 // 状態は 4 つに分けて見せる（「接続が切れました」は、つながっていたものが本当に切れたときだけ）:
 //   つなぐ途中（idle・loading-hosts・connecting）: 何も変えない
-//   待っている・止まっている（クラウドのホストが止まっている・起動中・確認が要る・使える PC が無い・PC の許可が要る…）: 理由と次の一手の案内（notice）
+//   待っている・止まっている（クラウドのホストが止まっている・起動中・使える PC が無い・PC の許可が要る…）: 理由と次の一手の案内（notice）
 //   待っても戻らない（ログアウト・権限・版）: 止まった案内（HELD）
 //   本当に切れた（reconnecting）: 「接続が切れました。再接続しています…」
 //
@@ -16,7 +16,7 @@
 const HELD = { 'sign-in-required': 'signed-out', 'access-denied': 'blocked', 'version-mismatch': 'update' };
 /** つなぐ途中。まだ「切れた」とも「止まっている」とも言わない */
 const PENDING = new Set(['idle', 'loading-hosts', 'connecting']);
-/** 画面に入ったとき、つなげていないなら 1 回やり直す状態（待ちや確認は、押された操作・自動の起動だけが進める） */
+/** 画面に入ったとき、つなげていないなら 1 回やり直す状態（待ちは、押された操作・自動の起動だけが進める） */
 const RETRY_ON_ENTER = new Set(['error', 'stopped', 'host-offline', 'no-host', 'cloud-unavailable', 'update-required']);
 /** クラウドのホストが起動できない理由（Plus の cloud-hosts.mjs・lifecycle.mjs の reason）→ 案内の id（文言は app.hostNotice.<id>.*） */
 const COULD_NOT_START = { capacity: 'capacity', tenant_credit_exhausted: 'credit', tenant_host_limit: 'hostLimit' };
@@ -39,7 +39,6 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
     case 'approval-required': return { id: 'approve', action: 'approve', params: { host: host?.name || host?.id || '' } };
     case 'approval-waiting': return { id: 'approving', params: { host: host?.name || host?.id || '', code: code ?? '' } };
     case 'cloud-starting': return { id: 'starting', wait: true };
-    case 'cloud-confirming': return { id: 'confirming', wait: true };
     case 'cloud-stopped':
     case 'cloud-unavailable': {
       // 名簿の外・空きが無い・クレジット切れ・台数上限は、そのままでは起こせない案内
@@ -54,8 +53,6 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
       // cloud-unavailable（runner_unavailable / host_revoked / reconciling・理由なし）は状態を見直す
       return { id: 'unavailable', action: 'retry' };
     }
-    case 'cloud-confirmation-required':
-      return { id: reason ? 'confirmFailed' : 'confirm', action: 'confirm', dialog: true };
     case 'no-host': return { id: 'noHost', action: 'retry' };
     case 'host-offline': return { id: 'hostOffline', action: 'retry', poll: true };
     case 'error': return { id: 'error', action: 'retry' };
@@ -72,12 +69,11 @@ export function noticeOf({ state, reason, cloudEnabled, host, code, name }) {
  * @param {() => void} o.offline  つながっていない状態に入った（画面の「切れている」の印と、承認の待ちの片付け）
  * @param {() => void} o.online   つながった
  * @param {(status: any) => void} o.versionMismatch  ホストの protocolVersion が合わない（1 回の不一致につき 1 回）
- * @param {(url: string) => void} [o.navigate]  確認のページへ移る（アカウントのページ。戻りは同じ画面）
  * @param {number} [o.pollMs]      PC が起きていない間、見に行く間隔
  * @param {number} [o.retryGapMs]  画面に入るたびのやり直しの最短の間隔
  */
 export function createPlusHostLink({ plusHost, connStatus, offline, online, versionMismatch,
-  navigate = (url) => location.assign(url), setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(),
+  setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(),
   pollMs = 10_000, retryGapMs = 3000 }) {
   let phase = 'up';         // up（つながっている・まだ失敗していない）| notice（待っている・止まっている）| lost（切れた・止まった）
   let mismatched = false;
@@ -159,8 +155,6 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
       return run(() => { wait('starting'); return plusHost.wakeCloud(); });
     }
     if (action === 'retry') return run(() => { wait('connecting'); return plusHost.retry(); });
-    // 確認は、押されたときだけ。確認のページ（アカウント）へ移る。戻るとこの画面から開き直す
-    if (action === 'confirm') return run(async () => { const url = await plusHost.confirmCloud(); if (url) navigate(url); });
     // PC の画面に許可の窓を出す（押されたときだけ。窓を出さない受け入れを断った PC にだけ出る）
     if (action === 'approve') return run(() => { wait('connecting'); return plusHost.approve(); });
   }
@@ -170,7 +164,7 @@ export function createPlusHostLink({ plusHost, connStatus, offline, online, vers
   return {
     /**
      * 会話・Channels の画面に入ったとき。未接続なら始め、つなげていない状態（エラー・PC が起きていない…）なら 1 回やり直す。
-     * つながっている・つなぐ途中・待ち・確認の間は何もしない（connect() は今の接続を作り直すため）
+     * つながっている・つなぐ途中・待ちの間は何もしない（connect() は今の接続を作り直すため）
      */
     enter() {
       const { state } = plusHost.status;

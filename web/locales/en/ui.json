@@ -3064,7 +3064,6 @@
     },
     "hostNotice": {
       "starting": { "title": "Starting the cloud host…" },
-      "confirming": { "title": "Going to the confirmation page…" },
       "connecting": { "title": "Connecting…" },
       "stopped": { "title": "The cloud host is stopped", "body": "No PC is available, so the cloud host has to start before you can use it.", "action": "Start it" },
       "capacity": { "title": "Can't start the cloud host right now", "body": "There's no room for another one. Try starting it again in a little while.", "action": "Start it again" },
@@ -3077,17 +3076,9 @@
       "hostOffline": { "title": "Pleiad isn't running on that PC", "body": "It connects by itself once you open Pleiad on the PC.", "action": "Check now" },
       "approve": { "title": "The PC \"{{host}}\" needs to allow this browser", "body": "Press \"Ask the PC to allow\" and a window with a confirmation code opens on that PC. Press \"Allow\" there.", "action": "Ask the PC to allow" },
       "approving": { "title": "Waiting for you to allow it on the PC \"{{host}}\"", "body": "If the code in the window on the PC is {{code}}, press \"Allow\". It connects by itself once allowed." },
-      "confirm": { "title": "The cloud host needs your confirmation", "body": "Confirm on the confirmation page (your Pleiad Plus account), and you'll come back to this screen.", "action": "Confirm" },
-      "confirmFailed": { "title": "Couldn't start the confirmation", "body": "Try again in a little while.", "action": "Confirm again" },
       "error": { "title": "Couldn't connect", "body": "Check your network and the state of Pleiad Plus, then connect again.", "action": "Connect again" },
       "closed": { "title": "The connection stopped", "body": "Connect again to pick up where you left off.", "action": "Connect again" },
-      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" },
-      "confirmDialog": {
-        "title": "Confirm the cloud host",
-        "body": "Using the cloud host needs a confirmation on your Pleiad Plus account page. Press \"Go to the confirmation page\" to open it. When you finish, you'll come back to this screen.",
-        "yes": "Go to the confirmation page",
-        "no": "Later"
-      }
+      "updatePc": { "title": "Update Pleiad on the PC \"{{host}}\"", "body": "Pleiad on this PC is too old to open from a browser. Update Pleiad on the PC to the latest version and it will connect from here.", "action": "Check again" }
     },
     "openSidebarTitle": "Open sidebar ({{key}})",
     "openSidebar": "Open sidebar",

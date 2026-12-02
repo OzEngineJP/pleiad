@@ -156,11 +156,13 @@ export function cloudDesktopAutoApprove(uid, kind = bootEnv('AGENT_HOST_KIND')) 
  * @param agent       端末の AI 用の口 /agent（core/remote/agent-port.mjs と、server が足す stats・stopTasks）。無ければ /agent は受けない
  * @param now         審査の招待の期限と回数の数え方に使う時計（試験で進める）
  * @param reviewLimits 審査の招待の上限 { maxDevices, perHour }（既定は 8 台・1 時間 4 台。試験で変える）
+ * @param hostKind    ホストの種類（AGENT_HOST_KIND。試験では差し替える）
  */
 export function createRemoteHost({
   dataDir, cipher, target, token, appVersion = '', emit = () => {}, env = process.env,
   backoff = { minMs: 1000, maxMs: 60_000 }, log = () => {}, agent = null,
   now = Date.now, reviewLimits = {}, onIdentity = null, taskLink = null,
+  hostKind = bootEnv('AGENT_HOST_KIND'),
   // 審査用ホスト専用: 審査用アカウント（起動のときの自動ログインで入ったもの）の uid を返す。null なら自動承認はしない
   reviewPlusUid = () => null,
 }) {
@@ -482,7 +484,7 @@ export function createRemoteHost({
        * 審査用ホストの審査用アカウント、またはクラウドのホストなら、承認の窓を出さずに許可してよいか。
        * 普段のホストは常に false（初めての端末は今までどおり承認待ち）
        */
-      autoApprove: uid => (reviewMode() && typeof uid === 'string' && uid !== '' && reviewPlusUid() === uid) || cloudDesktopAutoApprove(uid),
+      autoApprove: uid => (reviewMode() && typeof uid === 'string' && uid !== '' && reviewPlusUid() === uid) || cloudDesktopAutoApprove(uid, hostKind),
       /** この鍵の端末の記録（無ければ null）。この link のもの（plus）を先に、無ければ own を返す。 */
       deviceFor(publicKey) {
         const key = keyText(publicKey);
@@ -545,6 +547,14 @@ export function createRemoteHost({
         sendControl(link, { type: 'allow', id: device.id, tokenHash: device.tokenHash });
         queueStatus();
         return { device, token: raw.toString('base64url') };
+      },
+      /** ブラウザーの端末を登録する。ブラウザーは今の接続をそのまま使い、中継用トークンで入り直さないので allow は送らない。 */
+      async admitBrowser({ name, platform, app, publicKey, plusUid }) {
+        const { device } = issueDevice({ name, platform, app, publicKey }, { via: link.name, plusUid, approvedBy: 'host' });
+        await store.addDevice(device);
+        deviceCache.set(device.id, device);
+        queueStatus();
+        return { device };
       },
     };
   }
