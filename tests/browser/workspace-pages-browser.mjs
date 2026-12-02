@@ -50,6 +50,13 @@ try {
   const api = makeWorkspaceDataHttp(dataDir, { authorize: () => true, log: message => console.error(message) });
   server = await createServer({ configFile: false, cacheDir: path.join(dataDir, 'vite-cache'), plugins: [react(), {
     name: 'test-workspace-data',
+    // Plus provides this module in production. These pages use the local workspace API.
+    resolveId(id) {
+      if (id === '/lib/host-cache.mjs') return '\0workspace-pages-host-cache';
+    },
+    load(id) {
+      if (id === '\0workspace-pages-host-cache') return 'export {};';
+    },
     configureServer(vite) {
       vite.middlewares.use((req, res, next) => {
         if (req.url?.startsWith('/workspace-data/')) void api(req, res, req.url);
