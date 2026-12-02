@@ -23,7 +23,7 @@ export const SHARED_BROWSER_MODULES = [
   'chrome-control.mjs', 'file-actions.mjs', 'folder-upload.mjs', 'i18n.mjs', 'md-render.mjs', 'render.mjs',
   'present-lazy.mjs', 'server-clock.mjs', 'settings-trace.mjs', 'system-messages.mjs',
   'user-message.mjs', 'visualize-frame.mjs',
-  // Plus ホストの通信。ワーカー（new Worker）と実行時の URL（/shell/host-cache.mjs）を持つので束ねず、
+  // Plus ホストの通信。ワーカー（new Worker）と実行時の URL（/lib/host-cache.mjs）を持つので束ねず、
   // 普通のホストが配る web/ のファイルをそのまま読む（client.mjs が読むものと同じ実体）。
   'plus-host-transport.mjs',
   // エージェントのロゴと名前の表（client.mjs の loadBackends が setAgentBrands で入れる）と、mark 型ロゴの文書内シンボル。

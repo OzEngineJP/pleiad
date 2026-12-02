@@ -72,7 +72,7 @@ function readBulk(bus, path, signal) {
 }
 
 async function loadHostCaches() {
-  const { createHostCaches } = await import('/shell/host-cache.mjs');
+  const { createHostCaches } = await import('/lib/host-cache.mjs');
   return createHostCaches({ clear: clearBrowserHostCache });
 }
 
