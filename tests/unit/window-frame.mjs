@@ -232,7 +232,7 @@ function rows(test, env) {
   const model = createWindowModel({ bounds: () => ({ w: 1280, h: 800 }) });
   const side = env.document.createElement('aside');
   env.document.body.append(side);
-  const calls = { toggle: [], open: [], settings: 0, list: 0 };
+  const calls = { toggle: [], open: [], list: 0 };
   let hosts = [
     { id: 'cloud', kind: 'cloud', name: 'Pleiad Cloud' },
     { id: 'a', kind: 'pc', name: 'Studio Mac', status: 'online', approved: true },
@@ -240,10 +240,14 @@ function rows(test, env) {
     { id: 'c', kind: 'pc', name: 'Old Mac', status: 'online', updateRequired: true },
     { id: 'd', kind: 'pc', name: 'New PC', status: 'online', approved: false },
   ];
-  const view = createHostRows({ doc: env.document, side, model, hosts: () => hosts, t, narrow: () => false,
+  let updatesRequired = [];
+  let workspace = { kind: 'organization', name: 'Oz Engine' };
+  const view = createHostRows({ doc: env.document, side, model, hosts: () => hosts,
+    updatesRequired: () => updatesRequired, workspace: () => workspace,
+    t, narrow: () => false,
     stateOf: id => (id === 'b' ? 'offline-label' : ''),
     onToggle: id => { calls.toggle.push(id); model.toggleMin(id); }, onOpenHost: id => calls.open.push(id),
-    onSettings: () => { calls.settings++; }, onOpenList: () => { calls.list++; } });
+    onOpenList: () => { calls.list++; } });
 
   test.ok('脇のいちばん下に行の面（#plusHostRows）と入口（リモート ›）が付く', side.lastElementChild === view.area && view.area.id === 'plusHostRows'
     && view.area.querySelector('#plusHostEntry'));
@@ -272,6 +276,7 @@ function rows(test, env) {
     && view.entry.getAttribute('aria-expanded') === 'true' && view.entry.classList.contains('on'));
   const names = [...view.pop.querySelectorAll('.rm-row')].map(row => row.dataset.host);
   test.ok('一覧は PC だけ（クラウドは土台なので載せない）', names.join() === 'a,b,c,d');
+  test.ok('「リモートの設定」のボタン（.foot）は出さない', view.pop.querySelector('.foot') === null);
   test.ok('行の補足: オフライン・版が古い・許可が要る。許可済みの起動中は空',
     hostSub(hosts[1], t) === '' && hostSub(hosts[2], t) === 'app.hostRows.offline'
     && hostSub(hosts[3], t) === 'app.hostRows.update' && hostSub(hosts[4], t) === 'app.hostRows.approve');
@@ -280,13 +285,47 @@ function rows(test, env) {
   view.pop.querySelector('.rm-row[data-host="d"]').click();
   test.ok('PC の行を押すと、面を閉じてその PC の窓を開く（onOpenHost）', calls.open.join() === 'd' && view.pop.hidden === true);
 
-  view.setOpen(true);
-  view.pop.querySelector('.foot button').click();
-  test.ok('「リモートの設定」を押すと、面を閉じて設定へ', calls.settings === 1 && view.pop.hidden === true);
-
+  // 0 件: 組織（名前入り）・個人・未確定
   hosts = [];
+  updatesRequired = [];
+  workspace = { kind: 'organization', name: 'Oz Engine' };
   view.setOpen(true);
-  test.ok('PC が 1 台も無いとき、一覧は空の案内（行は無い）', view.pop.querySelector('p.none') && view.pop.querySelectorAll('.rm-row').length === 0);
+  test.ok('0 件（組織）: ワークスペース名を入れた案内を出し、行は無い',
+    view.pop.querySelector('p.none')?.textContent === 'app.hostRows.noneOrg{"name":"Oz Engine"}'
+    && view.pop.querySelectorAll('.rm-row').length === 0);
+
+  workspace = { kind: 'personal', name: 'Personal' };
+  view.paint();
+  test.ok('0 件（個人）: 個人ワークスペース用の案内を出す',
+    view.pop.querySelector('p.none')?.textContent === 'app.hostRows.nonePersonal');
+
+  workspace = null;
+  view.paint();
+  test.ok('0 件（ワークスペース未確定）: 汎用の案内を出す',
+    view.pop.querySelector('p.none')?.textContent === 'app.hostRows.none');
+
+  // updatesRequired: 古い版の PC だけある場合・使える PC と並ぶ場合
+  updatesRequired = ['Team Mac', 'Office PC'];
+  workspace = { kind: 'organization', name: 'Oz Engine' };
+  view.paint();
+  const staleRows = [...view.pop.querySelectorAll('.rm-row-static[data-update-required]')];
+  const openCountBefore = calls.open.length;
+  staleRows[0]?.click();
+  test.ok('updatesRequired があるときは PC 名付きの更新案内行を出し、選べない（ボタンでなく押しても開かない）',
+    staleRows.length === 2
+    && staleRows[0].tagName === 'DIV'
+    && staleRows[0].textContent === 'app.hostRows.updateRequired{"name":"Team Mac"}'
+    && staleRows[1].textContent === 'app.hostRows.updateRequired{"name":"Office PC"}'
+    && view.pop.querySelector('p.none') === null
+    && calls.open.length === openCountBefore);
+
+  hosts = [{ id: 'a', kind: 'pc', name: 'Studio Mac', status: 'online', approved: true }];
+  view.paint();
+  test.ok('使える PC と updatesRequired が両方あるときは両方並ぶ',
+    view.pop.querySelectorAll('button.rm-row[data-host]').length === 1
+    && view.pop.querySelectorAll('.rm-row-static[data-update-required]').length === 2);
+  hosts = [];
+  updatesRequired = [];
   view.setOpen(false);
 
   view.setOpen(true);
@@ -303,7 +342,7 @@ function rows(test, env) {
     !side.contains(view.area) && !env.document.body.contains(view.pop) && view.area.querySelectorAll('.win-row').length === before);
 
   const small = createHostRows({ doc: env.document, side, model: createWindowModel(), hosts: () => hosts, t, narrow: () => true,
-    onToggle() {}, onOpenHost() {}, onSettings() {} });
+    onToggle() {}, onOpenHost() {} });
   small.setOpen(true);
   test.ok('狭い画面: 面の位置は CSS に任せる（style の left・bottom を入れない）', small.pop.style.left === '' && small.pop.style.bottom === '');
   small.dispose();

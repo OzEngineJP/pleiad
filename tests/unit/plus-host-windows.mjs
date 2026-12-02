@@ -30,6 +30,7 @@ function fakeHost({ storage, accountId = 'acc1', tenant = 'ws1', state = 'ready'
     status: { state, reason, accountId: known ? accountId : null, tenant: known ? { id: tenant } : null, tenants: [], hosts, updatesRequired: [], cloudEnabled },
     opened, refreshed: 0,
     get hosts() { return host.status.hosts; },
+    get updatesRequired() { return host.status.updatesRequired; },
     subscribeStatus(listener) { statusListeners.add(listener); return () => statusListeners.delete(listener); },
     subscribeHosts(listener) { hostListeners.add(listener); return () => hostListeners.delete(listener); },
     async refreshHosts() { host.refreshed++; },
@@ -52,15 +53,14 @@ function setup(env, host, options = {}) {
   const timers = [];
   const notes = [];
   const narrow = { matches: false, listeners: new Set(), addEventListener(_, fn) { this.listeners.add(fn); }, removeEventListener(_, fn) { this.listeners.delete(fn); } };
-  const settings = { count: 0 };
   const controller = setupPlusHostWindows({ plusHost: host, doc: env.document, win: env.window, side: env.side, t, narrow,
-    notify: text => notes.push(text), openSettings: () => { settings.count++; },
+    notify: text => notes.push(text),
     setTimer: (fn, ms) => { const timer = { fn, ms, live: true }; timers.push(timer); return timer; },
     clearTimer: timer => { if (timer) timer.live = false; }, ...options });
   const fire = ms => { for (const timer of timers.filter(item => item.live && item.ms === ms)) { timer.live = false; timer.fn(); } };
   const win = id => env.document.querySelector(`#plusWindows .win[data-host="${id}"]`);
   const row = id => env.side.querySelector(`.win-row[data-host="${id}"]`);
-  return { controller, timers, notes, narrow, settings, fire, win, row, model: controller.model };
+  return { controller, timers, notes, narrow, fire, win, row, model: controller.model };
 }
 
 export default async function (test) {
@@ -147,9 +147,17 @@ async function opening(test) {
     env.side.querySelector('#plusHostEntry').click();
     env.document.querySelector('#plusHostPop .rm-row[data-host="c"]').click();
     test.ok('「リモート ›」の一覧の行から、その PC の窓を開く（一覧は読み直す）', ui.model.has('c') && host.refreshed === 1 && host.opened.at(-1).id === 'c');
+    test.ok('「リモート ›」の一覧に「リモートの設定」ボタン（.foot）を出さない', env.document.querySelector('#plusHostPop .foot') === null);
+    host.publish({ tenant: { id: 'ws1', kind: 'organization', name: 'Oz Engine' }, updatesRequired: ['Legacy PC'] });
+    host.publishHosts([CLOUD]);
     env.side.querySelector('#plusHostEntry').click();
-    env.document.querySelector('#plusHostPop .foot button').click();
-    test.ok('「リモートの設定」は設定 › リモートを開く', ui.settings.count === 1);
+    test.ok('plusHost.updatesRequired が一覧に反映される',
+      env.document.querySelector('#plusHostPop .rm-row-static[data-update-required="Legacy PC"]')?.textContent === 'app.hostRows.updateRequired{"name":"Legacy PC"}');
+    host.publish({ updatesRequired: [] });
+    test.ok('PC も updatesRequired も 0 件なら、今のワークスペース名入りの案内が出る',
+      env.document.querySelector('#plusHostPop p.none')?.textContent === 'app.hostRows.noneOrg{"name":"Oz Engine"}');
+    host.publishHosts([CLOUD, ...PCS]);
+    env.side.querySelector('#plusHostEntry').click();
 
     // 名前が変わる
     host.publishHosts(host.hosts.map(item => (item.id === 'a' ? { ...item, name: 'Renamed Mac' } : item)));

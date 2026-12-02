@@ -607,10 +607,10 @@ dialog[data-veil-closing]::backdrop{background-color:transparent!important}
 .pcpop .hd{padding:4px 8px 2px;color:var(--ink-weak);font-size:var(--fs-s);font-weight:600;letter-spacing:.04em}
 .pcpop .rm-list{display:flex;flex-direction:column;gap:2px}
 .pcpop .none{margin:0;padding:10px 8px;color:var(--ink-weak);font-size:var(--fs-s)}
-.pcpop .foot{display:flex;gap:6px;padding:4px 4px 0}
 .rm-row{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:6px 8px;border:0;border-radius:var(--r-s);
   background:transparent;font:inherit;text-align:left;cursor:pointer}
-.rm-row:hover{background:var(--surface-hover)}
+.rm-row:not(.rm-row-static):hover{background:var(--surface-hover)}
+.rm-row-static{cursor:default}
 .rm-row .i{width:16px;height:16px;flex:none;color:var(--ink-weak)}
 .rm-row .tx{display:flex;flex-direction:column;min-width:0}
 .rm-row .nm{font-size:var(--fs);color:var(--ink-strong);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

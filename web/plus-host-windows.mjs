@@ -37,12 +37,11 @@ export function pickAutoHost(hosts, last) {
  * @param {object} o
  * @param {ReturnType<typeof import('./plus-host-transport.mjs').createPlusHostTransport>} o.plusHost
  * @param {HTMLElement} [o.side]  行を付ける脇（#sidebar）
- * @param {() => void} [o.openSettings]  設定 › リモートを開く
  * @param {(text: string) => void} [o.notify]  短い知らせ（上限の案内）
  * @param {{ matches: boolean, addEventListener: Function, removeEventListener: Function }} [o.narrow]
  */
 export function setupPlusHostWindows({ plusHost, doc = document, win = globalThis.window, side = doc.querySelector('#sidebar'),
-  openSettings = () => {}, notify = () => {}, narrow = win.matchMedia('(max-width:700px)'),
+  notify = () => {}, narrow = win.matchMedia('(max-width:700px)'),
   setTimer = setTimeout, clearTimer = clearTimeout, t = translate }) {
   const root = el('div');
   root.id = 'plusWindows';
@@ -57,11 +56,13 @@ export function setupPlusHostWindows({ plusHost, doc = document, win = globalThi
   const isNarrow = () => narrow.matches;
 
   const layer = createWindowLayer({ model, root, narrow: isNarrow, t, onClose: id => closeHost(id) });
-  const rows = side ? createHostRows({ doc, side, model, hosts: () => plusHost.hosts, narrow: isNarrow, t,
+  const rows = side ? createHostRows({ doc, side, model, hosts: () => plusHost.hosts,
+    updatesRequired: () => plusHost.updatesRequired ?? plusHost.status?.updatesRequired ?? [],
+    workspace: () => plusHost.status?.tenant ?? null,
+    narrow: isNarrow, t,
     stateOf: id => records.get(id)?.label ?? '',
     onToggle: id => model.toggleMin(id),
     onOpenHost: id => openHost(id),
-    onSettings: () => openSettings(),
     onOpenList: () => void plusHost.refreshHosts() }) : null;
 
   // ---------------------------------------------------------------- 覚える
@@ -201,6 +202,7 @@ export function setupPlusHostWindows({ plusHost, doc = document, win = globalThi
     // 接続の元が決まる前に開こうとして、つなげなかった窓
     for (const item of model.list()) if (!records.has(item.id)) attach(item.id);
     maybeAutoOpen(status);
+    rows?.paint();
   });
   // 起動の時点で、すでに状態が決まっているとき（このモジュールの開始が接続より遅いとき）
   if (plusHost.status.accountId && plusHost.status.tenant?.id) {

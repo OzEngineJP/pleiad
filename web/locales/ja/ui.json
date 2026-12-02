@@ -2971,8 +2971,10 @@
       "entry": "リモート",
       "label": "PC のホスト",
       "heading": "PC",
-      "settings": "リモートの設定",
-      "none": "使える PC がありません。設定 › リモートから追加できます。",
+      "none": "このワークスペースで使える PC はありません。PC の Pleiad で 設定 › リモート を開き、このワークスペースへの公開をオンにしてください。",
+      "noneOrg": "{{name}} で使える PC はありません。PC の Pleiad で 設定 › リモート を開き、このワークスペースへの公開をオンにしてください。",
+      "nonePersonal": "使える PC はありません。PC の Pleiad で Pleiad Plus にログインすると、ここに出ます。",
+      "updateRequired": "{{name}} は Pleiad の更新が必要です",
       "offline": "オフライン",
       "update": "更新が要ります",
       "approve": "許可が要ります"

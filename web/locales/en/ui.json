@@ -3037,8 +3037,10 @@
       "entry": "Remote",
       "label": "PC hosts",
       "heading": "PC",
-      "settings": "Remote settings",
-      "none": "No PC available. Add one from Settings › Remote.",
+      "none": "No PCs are available in this workspace. Open Settings › Remote in Pleiad on your PC and turn on sharing for this workspace.",
+      "noneOrg": "No PCs are available in {{name}}. Open Settings › Remote in Pleiad on your PC and turn on sharing for this workspace.",
+      "nonePersonal": "No PCs are available. Sign in to Pleiad Plus in Pleiad on your PC and it will appear here.",
+      "updateRequired": "{{name}} needs a Pleiad update",
       "offline": "Offline",
       "update": "Needs an update",
       "approve": "Needs approval"

@@ -31,7 +31,7 @@ export function wireStartup() {
   // リモートの窓（端末のアプリが plyRemote を渡したとき）の帯のバッジ。帯の色を送るより先に置く
   setupRemoteBadge();
   // Plus のブラウザー: PC のホストを窓として浮かべる（土台はクラウドのホスト。docs/design-system.md「PC の窓」）
-  if (app.plusHost) app.plusWindows = setupPlusHostWindows({ plusHost: app.plusHost, notify, openSettings: () => { void app.settingsConnection.openSettings('remote'); } });
+  if (app.plusHost) app.plusWindows = setupPlusHostWindows({ plusHost: app.plusHost, notify });
   watchRemoteReason(window.plyRemote, app.connStatus.setRemoteState);
   app.watchTitleBar();
   app.watchShellTheme();
