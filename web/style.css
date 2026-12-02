@@ -58,7 +58,7 @@ body{--side-w:320px;--side-col:var(--side-w);--rail-w:52px}
 @property --side-col{syntax:'*';inherits:false}
 @property --paper-tl{syntax:'*';inherits:false}
 @property --paper-tr{syntax:'*';inherits:false}
-body{margin:0;display:grid;grid-template-columns:var(--side-col) minmax(0,1fr);overflow:hidden;
+body{margin:0;display:grid;grid-template-columns:var(--side-col) minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;
   background:var(--surface-paper);color:var(--ink);
   font:var(--fs)/var(--lh) var(--font);font-variant-numeric:tabular-nums}
 code,kbd,.mono{font-size:var(--fs-s)}
@@ -70,6 +70,8 @@ a{color:var(--ink-blue);text-decoration:underline;text-decoration-color:var(--li
 a:hover{text-decoration-color:var(--line-blue)}
 /* アイコンは全部 16px・線幅 1.6・丸端。14px の本文に対して 1.5 は細く消え、2 は重い */
 svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* mark 型ロゴの文書内シンボル入れ物（web/brand-marks.mjs）。CSP style-src 'self' 下でもフローから外して 0×0 に保つ */
+.brand-mark-symbols{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
 [hidden]{display:none!important}
 html[data-remote-embedded] body{grid-template-columns:minmax(0,1fr)!important}
 html[data-remote-embedded] :is(#sidebar,.side-opener){display:none!important}

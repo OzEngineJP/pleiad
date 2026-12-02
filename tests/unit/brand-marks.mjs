@@ -81,7 +81,14 @@ export default async function (t) {
     assert.ok(symbol, 'シンボルが文書に登録される');
     assert.equal(symbol.tagName, 'SYMBOL');
     assert.equal(symbol.getAttribute('viewBox'), '0 0 24 24');
-    t.ok('シンボルは文書へ live に足される（<use> が後から解決する）', true);
+    // CSP style-src 'self' 下で止められないよう、隠し <svg> は inline style 属性を使わずクラスと 0×0 属性で隠す
+    const holder = symbol.parent;
+    assert.equal(holder?.tagName, 'SVG');
+    assert.equal(holder.hasAttribute('style'), false, '隠し <svg> は inline style 属性を持たない');
+    assert.equal(holder.getAttribute('class'), 'brand-mark-symbols');
+    assert.equal(holder.getAttribute('width'), '0');
+    assert.equal(holder.getAttribute('height'), '0');
+    t.ok('シンボルは文書へ live に足され、隠し <svg> は CSP style-src self に掛からない', true);
 
     // mark:false（画像）は今までどおり <img>。ロゴ無しは ◇
     const img = backendLogo('claude', 'Claude').querySelector('img');

@@ -15,7 +15,9 @@ const symbolId = (logo) => `brand-mark-${String(logo).replace(/\.svg$/i, "")}`;
 
 function symbols() {
   if (!holder?.parentNode) {
-    holder = svgEl("svg", { "aria-hidden": "true", style: "position:absolute;width:0;height:0;overflow:hidden" });
+    // Plus のブラウザー版は CSP が style-src 'self' のため、style 属性は止められる。
+    // 位置と寸法はクラス（web/style.css）と SVG 属性で付け、body のグリッドへ行を増やさない。
+    holder = svgEl("svg", { "aria-hidden": "true", class: "brand-mark-symbols", width: "0", height: "0" });
     (document.body ?? document.documentElement).append(holder);
   }
   return holder;

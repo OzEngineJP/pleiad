@@ -32,9 +32,20 @@ try {
   ws.close();
   browser = await chromium.launch({ executablePath: process.env.PW_CHROMIUM });
 
-  async function withPage(width, { desktop = false, remote = false, ...options }, fn) {
+  async function withPage(width, { desktop = false, remote = false, csp = null, ...options }, fn) {
     const context = await browser.newContext({ viewport: { width, height: width === 360 ? 800 : 900 }, locale: 'ja-JP', ...options });
     const page = await context.newPage();
+    if (csp) await page.addInitScript(policy => {
+      const apply = () => {
+        if (!document.head || document.head.querySelector('meta[http-equiv="Content-Security-Policy"]')) return;
+        const meta = document.createElement('meta');
+        meta.httpEquiv = 'Content-Security-Policy';
+        meta.content = policy;
+        document.head.append(meta);
+      };
+      apply();
+      new MutationObserver(apply).observe(document, { childList: true, subtree: true });
+    }, csp);
     if (desktop) await page.addInitScript(({ platform, remote }) => {
       window.plyDesktop = { platform, setTitleBar: colors => { window.titleBarColors = colors; } };
       if (remote) window.plyRemote = { hostId: 'test-host', shell: 'desktop', status: () => ({ state: 'connected' }) };
@@ -245,12 +256,43 @@ try {
     console.log('OK 1280: navigation, history, registered Pages, settings, notifications, search, routines');
   });
 
+  await withPage(2560, { viewport: { width: 2560, height: 1300 }, csp: "style-src 'self'" }, async page => {
+    await page.evaluate(() => import('/brand-marks.mjs').then(m => m.ensureBrandMark('pleiad-icon.svg')));
+    await page.locator('body > svg #brand-mark-pleiad-icon').waitFor({ state: 'attached' });
+    const checkFullHeight = async label => {
+      const side = await page.locator('body > #sidebar').boundingBox();
+      const rail = await page.locator('.side-rail').boundingBox();
+      const main = await page.locator('body > main').boundingBox();
+      const composer = await page.locator('#composer').boundingBox();
+      const holder = await page.locator('body > svg').evaluate(el => ({
+        height: el.getBoundingClientRect().height,
+        position: getComputedStyle(el).position,
+        styleAttr: el.getAttribute('style'),
+      }));
+      assert.equal(Math.round(side.height), 1300, `${label}: sidebar height ${side.height}`);
+      assert.equal(Math.round(rail.height), 1300, `${label}: rail height ${rail.height}`);
+      assert.equal(Math.round(main.height), 1300, `${label}: main height ${main.height}`);
+      assert.ok(composer.y + composer.height >= 1260, `${label}: composer bottom ${composer.y + composer.height}`);
+      assert.equal(holder.height, 0, `${label}: brand-mark holder height ${holder.height}`);
+      assert.equal(holder.position, 'absolute', `${label}: brand-mark holder position ${holder.position}`);
+      assert.equal(holder.styleAttr, null, `${label}: brand-mark holder must not use inline style attribute`);
+    };
+    await checkFullHeight('sidebar-open');
+    await page.locator('#closeSidebar').click();
+    await page.locator('html.side-closed').waitFor();
+    await checkFullHeight('sidebar-closed');
+    console.log('OK 2560x1300 under style-src self: sidebar, rail, main, and composer fill viewport height (open and closed)');
+  });
+
   await withPage(1280, { desktop: true }, async page => {
     await page.waitForFunction(() => document.documentElement.classList.contains('desktop') && window.titleBarColors);
     const titlebar = await page.locator('.titlebar').boundingBox();
+    const sidebar = await page.locator('body > #sidebar').boundingBox();
     const main = await page.locator('body > main').boundingBox();
     assert.equal(titlebar.height, 40);
+    assert.equal(Math.round(sidebar.height), 900);
     assert.equal(main.y, titlebar.y + titlebar.height);
+    assert.equal(Math.round(main.height), 900 - 40);
     await page.locator('#settings').click();
     await page.locator('#setupPanel').waitFor();
     assert.equal((await page.locator('body > main').boundingBox()).y, main.y);
