@@ -8,7 +8,8 @@ import { createConversationRequests } from '../generated/react.mjs';
 import { createHostStartupOperations, createWorkspaceDataTransport } from '../transport.mjs';
 import { createConversationSupportOperations } from '../generated/react.mjs';
 import { createUiStore } from '../generated/store.mjs';
-import { mountPlusEntrance, mountStorageBanner, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages } from '../generated/react.mjs';
+import { mountPlusEntrance, mountStorageBanner, registerPlusBrowserSettings, registerPlusSettingsContract, registerWorkspacePages, registerWorkspacePagesLink } from '../generated/react.mjs';
+import { browserEmbedded, connectPagesLink } from '../remote/browser-view.mjs';
 import { createPlusEntrance } from '../plus-entrance.mjs';
 import { setupFrame } from '../frame-bridge.mjs';
 import { loadPlusSettingsContract, startupSettingsEntry } from '../plus-settings-contract.mjs';
@@ -63,7 +64,8 @@ export function wireFrame() {
     plusBrowser: app.plusBrowser, enterHost: () => app.connect(), beforeSignOut: app.plusHost ? () => app.plusHost.clearHostCaches() : undefined,
     getNativeNavigation: () => app.nativeNavigation,
     loadPlusNavigation: desktopHost() ? () => app.requestHost('plusSettingsLink', { section: 'navigation' }) : undefined });
-  registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {
+  if (browserEmbedded) connectPagesLink(open => registerWorkspacePagesLink(t, open));
+  else registerWorkspacePages(app.uiStore, t, app.plusBrowser ? async () => {
     const { createPlusWorkspaceReader, deletionScheduled } = await import('../generated/workspace.mjs');
     return createWorkspaceDataTransport({ plus: createPlusWorkspaceReader(app.plusBrowser, { readOnly: await deletionScheduled(app.plusBrowser) }) });
   } : undefined);

@@ -7,7 +7,7 @@ package dev.pleiad.app.remote
 //   - the WebView opens http://127.0.0.1:<p>/?token=<proxy token>; a matching ?token= gets an HttpOnly SameSite=Strict
 //     cookie back, later css/js/images pass by cookie. /ws needs ?token= (web/client.mjs adds it).
 //   - Host header must be 127.0.0.1:<p> (DNS rebinding) -> 403; no/wrong token -> 401
-//   - HTTP GET and HEAD only (405 otherwise); WebSocket only on /ws
+//   - HTTP GET, HEAD and same-origin JSON POST to the workspace API; WebSocket only on /ws
 // The token is random per start and never sent to the host (?token= and the cookie are dropped here).
 //
 // Threads: one per local connection. It blocks on socket I/O and on a queue of events coming from the loop, so the
@@ -95,6 +95,7 @@ class DeviceProxy(
     plusTicket: ((String, KeyPair) -> String?)? = null,
 ) {
     companion object {
+        private val WORKSPACE_DATA_PATH = Regex("/workspace-data/[a-z][a-zA-Z]+")
         const val PROXY_COOKIE = "pleiad_remote_token"
         private const val STATIC_FETCH_MS = 120_000L
         private const val WS_PAUSE_ABOVE = 256 * 1024L
@@ -429,14 +430,43 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
             if (!tokenEq(qToken, token)) return writeSimple(out, 401, null, ByteArray(0))
             return handleWs(s, input, out, req, forwardPath)
         }
-        val queryOk = !isolated && pageResponseLimit(path) == 0L && tokenEq(qToken, token)
+        val workspacePost = !isolated && req.method == "POST" && WORKSPACE_DATA_PATH.matches(path)
+        val queryOk = !workspacePost && !isolated && pageResponseLimit(path) == 0L && tokenEq(qToken, token)
         if (!isolated && !queryOk && !tokenEq(tokenFromCookie(req.headers["cookie"]), token)) {
             return writeSimple(out, 401, "text/plain; charset=utf-8", texts.tokenRequired().toByteArray(Charsets.UTF_8))
         }
-        if (req.method != "GET" && req.method != "HEAD") {
+        var bodyLength: Long? = null
+        if (workspacePost) {
+            val origin = req.headers["origin"]
+            if (!fetchSiteOk(req.headers["sec-fetch-site"]) || (origin != null && origin != "http://$expectedHost")) {
+                return writeSimple(out, 403, null, ByteArray(0))
+            }
+            if (!req.headers["content-type"].orEmpty().substringBefore(';').trim().equals("application/json", ignoreCase = true)) {
+                return writeSimple(out, 415, null, ByteArray(0))
+            }
+            bodyLength = req.headers["content-length"]?.toLongOrNull()
+            if (bodyLength == null || bodyLength < 0 || "transfer-encoding" in req.headers) {
+                return writeSimple(out, 400, null, ByteArray(0))
+            }
+        } else if (req.method != "GET" && req.method != "HEAD") {
             return writeSimple(out, 405, "text/plain; charset=utf-8", "method not allowed".toByteArray(), mapOf("Allow" to "GET, HEAD"))
         }
-        handleHttp(s, out, req, path, restQuery, queryOk, isolated)
+        handleHttp(s, input, out, req, path, restQuery, queryOk, isolated, bodyLength)
+    }
+
+    private fun sendBody(input: InputStream, stream: Stream, length: Long) {
+        val buffer = ByteArray(64 * 1024)
+        val written = LinkedBlockingQueue<Boolean>()
+        var remaining = length
+        while (remaining > 0) {
+            val n = input.read(buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+            if (n < 0) throw IOException("incomplete request body")
+            val chunk = buffer.copyOf(n)
+            loop.post { stream.write(chunk) { error -> written.put(error == null) } }
+            if (written.poll(30, TimeUnit.SECONDS) != true) throw IOException("request body disconnected")
+            remaining -= n
+        }
+        loop.post { stream.end() }
     }
 
     private fun awaitChannel(q: LinkedBlockingQueue<Ev>): Ev.Ready {
@@ -522,13 +552,14 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
 
     private fun pagePorts() = JSONObject().put("main", port).put("pages", port).put("isolated", isolatedPort)
 
-    private fun handleHttp(s: Socket, out: OutputStream, req: Request, path: String, restQuery: String, queryOk: Boolean, isolated: Boolean = false) {
+    private fun handleHttp(s: Socket, input: InputStream, out: OutputStream, req: Request, path: String, restQuery: String, queryOk: Boolean,
+        isolated: Boolean, bodyLength: Long?) {
         val forwardPath = if (restQuery.isEmpty()) path else "$path?$restQuery"
         val q = LinkedBlockingQueue<Ev>()
         val ready = awaitChannel(q)
         val ch = ready.ch ?: return unavailable(out, req, ready.err?.state ?: "offline", null)
         val cache = staticCache
-        if (!isolated && cache != null && restQuery.isEmpty()) {
+        if (bodyLength == null && !isolated && cache != null && restQuery.isEmpty()) {
             val pageLoad = path == "/" || path == "/index.html"
             val file = localBundle(cache, ch, pageLoad)?.files?.get(if (pageLoad) "/index.html" else path)
             if (file != null) return writeLocal(out, req, file, queryOk)
@@ -538,7 +569,8 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
         val limit = pageResponseLimit(path, isolated)
         if (limit > 0) headers.put("accept-encoding", "identity")
         // The host checks the same header, so pass it on page routes only
-        if (limit > 0 && !isolated) req.headers["sec-fetch-site"]?.let { headers.put("sec-fetch-site", it) }
+        if (!isolated && (limit > 0 || bodyLength != null)) req.headers["sec-fetch-site"]?.let { headers.put("sec-fetch-site", it) }
+        if (bodyLength != null) headers.put("content-type", "application/json")
         val head = JSONObject().put("method", req.method).put("path", forwardPath).put("headers", headers).put("pagePorts", pagePorts())
         if (isolated) head.put("destination", "isolated")
         loop.post {
@@ -550,7 +582,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
                     override fun onEnd() { q.put(Ev.End) }
                     override fun onReset(code: Int, remote: Boolean) { q.put(Ev.Reset(code)) }
                 }
-                st.end()
+                if (bodyLength == null) st.end()
                 q.put(Ev.Opened(st, null))
             } catch (e: Exception) {
                 q.put(Ev.Opened(null, e))
@@ -561,6 +593,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
         var headersSent = false
         var received = 0L
         try {
+            if (bodyLength != null) sendBody(input, stream, bodyLength)
             while (true) {
                 val ev = q.poll(10, TimeUnit.MINUTES) ?: break
                 when (ev) {

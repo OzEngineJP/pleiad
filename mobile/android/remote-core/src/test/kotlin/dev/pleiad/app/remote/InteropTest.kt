@@ -88,13 +88,14 @@ class InteropTest {
         }
     }
 
-    private fun get(port: Int, path: String, host: String = "127.0.0.1:$port", headers: Map<String, String> = emptyMap(), method: String = "GET"): Triple<Int, Map<String, String>, ByteArray> {
+    private fun get(port: Int, path: String, host: String = "127.0.0.1:$port", headers: Map<String, String> = emptyMap(), method: String = "GET", body: String = ""): Triple<Int, Map<String, String>, ByteArray> {
         // Raw socket so we control the Host header
         Socket("127.0.0.1", port).use { s ->
             s.soTimeout = 15_000
             val req = StringBuilder("$method $path HTTP/1.1\r\nHost: $host\r\n")
             for ((k, v) in headers) req.append("$k: $v\r\n")
-            req.append("\r\n")
+            if (body.isNotEmpty()) req.append("Content-Length: ${body.toByteArray().size}\r\n")
+            req.append("\r\n").append(body)
             s.getOutputStream().write(req.toString().toByteArray())
             val all = s.getInputStream().readBytes()
             val sep = String(all, Charsets.ISO_8859_1).indexOf("\r\n\r\n")
@@ -143,6 +144,11 @@ class InteropTest {
         assertTrue("proxy cookie set", hs["set-cookie"]!!.startsWith("${DeviceProxy.PROXY_COOKIE}="))
         assertTrue("the host's cookie never reaches the device", !String(body).contains("agent_host_token="))
         val cookie = hs["set-cookie"]!!.substringBefore(';')
+        val pageApi = "/workspace-data/listPages"
+        val json = mapOf("Cookie" to cookie, "Content-Type" to "application/json", "Origin" to "http://127.0.0.1:$port")
+        assertEquals(401, get(port, "$pageApi?token=${px.token}", method = "POST", body = "{}").first)
+        assertEquals(403, get(port, pageApi, headers = json + ("Origin" to "https://other.example"), method = "POST", body = "{}").first)
+        assertEquals("malformed JSON reaches the host", 400, get(port, pageApi, headers = json, method = "POST", body = "{").first)
         val (st2, _, js) = get(port, "/client.mjs", headers = mapOf("Cookie" to cookie))
         assertEquals(200, st2)
         assertTrue(js.size > 1000)

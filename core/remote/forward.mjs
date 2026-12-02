@@ -1,7 +1,7 @@
 // ホストの接続口の防火壁（docs/remote.md §4.2）。復号したストリームを、ホストの既存サーバーへの HTTP / WebSocket に組み立て直す。
 //
 // - `/hooks`（webhook は利用者のトンネルで公開する）・`/mcp` で始まるパス（エージェント CLI 用の内部口）と、`/api/ops`（CLI 用の操作の一覧の口。ADR 0083）は通さない
-// - HTTP は GET と HEAD だけ、WebSocket は /ws だけ
+// - HTTP は GET・HEAD と、ペアリング済み端末からのページ API の POST。WebSocket は /ws だけ
 // - 端末から来たヘッダーは決まったものだけを通す（Cookie・Authorization・Host・Origin・hop-by-hop などは落ちる）。
 //   `?token=` も落とし、ホストの UI トークンは接続口が付ける（HTTP は Cookie、/ws は ?token=）
 // - 応答の Set-Cookie と hop-by-hop を落とす。ホストの UI トークンは端末に届かない
@@ -13,6 +13,7 @@ import { AGENT_PATH } from './agent-protocol.mjs';
 import { LOCALHOST_MARK } from '../isolated-origins.mjs';
 import { BROWSER_SCOPE_HEADER, forwardBrowserScope } from './browser-workspace.mjs';
 import { BUNDLE_PATH } from './static-bundle.mjs';
+import { fetchSiteOk } from '../page-auth.mjs';
 
 const COOKIE_NAME = 'agent_host_token';
 /** 端末から通す要求のヘッダー（小文字）。これ以外は捨てる。 */
@@ -28,6 +29,10 @@ const DROP_RESPONSE = new Set([
 const WS_RELEASE_BELOW = 64 * 1024;
 const WS_PAUSE_ABOVE = 256 * 1024;
 const MAX_PAGE_REQUESTS = 256;
+
+export const isWorkspaceDataPath = path => /^\/workspace-data\/[a-z][a-zA-Z]+$/.test(path);
+export const isJsonContentType = value => typeof value === 'string' &&
+  value.split(';')[0].trim().toLowerCase() === 'application/json';
 
 /** ADR 0295 §5。圧縮された本体で上限を逃れないよう、ページの転送は identity にする。 */
 export function pageResponseLimit(path, isolated = false) {
@@ -125,7 +130,10 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
   if (checked?.pathname === AGENT_PATH) return stream.reset(RESET_CODE.FORBIDDEN);
   if (stream.kind === 'http') {
     const method = String(head.method ?? '').toUpperCase();
-    if (!checked || (method !== 'GET' && method !== 'HEAD')) return stream.reset(RESET_CODE.FORBIDDEN);
+    const workspacePost = method === 'POST' && !scope && !isolated && device?.id &&
+      isWorkspaceDataPath(checked?.pathname) && fetchSiteOk(fetchSiteOf(head.headers) ?? undefined) &&
+      isJsonContentType(head.headers?.['content-type']);
+    if (!checked || (method !== 'GET' && method !== 'HEAD' && !workspacePost)) return stream.reset(RESET_CODE.FORBIDDEN);
     const limit = pageResponseLimit(checked.path, isolated);
     if ((isolated || limit) && !validPort(pagePorts?.isolated)) return stream.reset(RESET_CODE.FORBIDDEN);
     if (isolated && !isIsolatedPagePath(checked.path)) return stream.reset(RESET_CODE.FORBIDDEN);
@@ -136,7 +144,8 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
     // ファイルページの api/env と CSP を端末の origin にするための情報（ADR 0295 §5）。
     if (!isolated && limit && ports) headers['x-pleiad-page-ports'] = JSON.stringify(ports);
     // ファイルのページの出どころ（Sec-Fetch-Site）は、ページの道だけ通す。ホストの入口が same-origin・none のほかを断る（core/page-auth.mjs）
-    if (!isolated && limit) { const site = fetchSiteOf(head.headers); if (site) headers['sec-fetch-site'] = site; }
+    if (!isolated && (limit || workspacePost)) { const site = fetchSiteOf(head.headers); if (site) headers['sec-fetch-site'] = site; }
+    if (workspacePost) headers['content-type'] = 'application/json';
     const dest = isolated ? { host: '127.0.0.1', port: pagePorts.isolated } : target();
     return forwardHttp(stream, method, checked.path, headers, dest, isolated ? null : token, limit, pagePorts, ports, scope);
   }
@@ -196,7 +205,10 @@ function forwardHttp(stream, method, path, headers, { host, port }, token, limit
     res.on('end', () => { stream.end().catch(() => {}); });
     res.on('error', () => { if (!stream.destroyed) stream.reset(RESET_CODE.INTERNAL); });
   });
-  req.end();
+  if (method === 'POST') {
+    stream.on('data', (chunk, release) => req.write(chunk, () => release()));
+    stream.on('end', () => req.end());
+  } else req.end();
 }
 
 function forwardWs(stream, path, protocols, { host, port }, token, device, ports, hostPagePorts, scope) {

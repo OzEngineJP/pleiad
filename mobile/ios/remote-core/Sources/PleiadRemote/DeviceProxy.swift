@@ -69,7 +69,7 @@ private final class PageIPv6Listener {
 //   - the WebView opens http://127.0.0.1:<p>/?token=<proxy token>; a matching ?token= gets an HttpOnly SameSite=Strict
 //     cookie back, later css/js/images pass by cookie. /ws needs ?token= (web/client.mjs adds it).
 //   - Host header must be 127.0.0.1:<p> (DNS rebinding) -> 403; no/wrong token -> 401
-//   - HTTP GET and HEAD only (405 otherwise); WebSocket only on /ws
+//   - HTTP GET, HEAD and same-origin JSON POST to the workspace API; WebSocket only on /ws
 // The token is random per start and never sent to the host (?token= and the cookie are dropped here).
 //
 // Threads: one per local connection. It blocks on socket I/O and on a queue of events coming from the loop, so the
@@ -517,14 +517,40 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
             if !tokenEq(qToken) { return writeSimple(out, 401, nil, []) }
             return handleWs(s, input, out, req, forwardPath)
         }
-        let queryOk = !isolated && DeviceProxy.pageResponseLimit(path) == 0 && tokenEq(qToken)
+        let workspacePost = !isolated && req.method == "POST"
+            && path.range(of: #"\A/workspace-data/[a-z][a-zA-Z]+\z"#, options: .regularExpression) != nil
+        let queryOk = !workspacePost && !isolated && DeviceProxy.pageResponseLimit(path) == 0 && tokenEq(qToken)
         if !isolated && !queryOk && !tokenEq(tokenFromCookie(req.headers["cookie"])) {
             return writeSimple(out, 401, "text/plain; charset=utf-8", Bytes(texts.tokenRequired().utf8))
         }
-        if req.method != "GET" && req.method != "HEAD" {
+        var bodyLength: Int?
+        if workspacePost {
+            if !DeviceProxy.fetchSiteOk(req.headers["sec-fetch-site"])
+                || (req.headers["origin"].map { $0 != "http://\(expectedHost)" } ?? false) {
+                return writeSimple(out, 403, nil, [])
+            }
+            let contentType = req.headers["content-type"]?.components(separatedBy: ";").first?
+                .trimmingCharacters(in: .whitespaces).lowercased()
+            guard contentType == "application/json" else { return writeSimple(out, 415, nil, []) }
+            guard let length = req.headers["content-length"].flatMap(Int.init), length >= 0,
+                  req.headers["transfer-encoding"] == nil else { return writeSimple(out, 400, nil, []) }
+            bodyLength = length
+        } else if req.method != "GET" && req.method != "HEAD" {
             return writeSimple(out, 405, "text/plain; charset=utf-8", Bytes("method not allowed".utf8), [("Allow", "GET, HEAD")])
         }
-        handleHttp(s, out, req, path, restQuery, queryOk, isolated: isolated)
+        handleHttp(s, input, out, req, path, restQuery, queryOk, isolated: isolated, bodyLength: bodyLength)
+    }
+
+    private func sendBody(_ input: SocketReader, _ stream: Stream, _ length: Int) throws {
+        let written = BlockingQueue<Bool>()
+        var remaining = length
+        while remaining > 0 {
+            let chunk = try input.readFully(min(remaining, 64 * 1024))
+            loop.post { stream.write(chunk) { written.put($0 == nil) } }
+            guard written.poll(30_000) == true else { throw StateError(description: "request body disconnected") }
+            remaining -= chunk.count
+        }
+        loop.post { stream.end() }
     }
 
     private func awaitChannel(_ q: BlockingQueue<Ev>) -> (Channel?, LinkUnavailable?) {
@@ -619,12 +645,13 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
         try? out.flush()
     }
 
-    private func handleHttp(_ s: TcpSocket, _ out: Out, _ req: Request, _ path: String, _ restQuery: String, _ queryOk: Bool, isolated: Bool = false) {
+    private func handleHttp(_ s: TcpSocket, _ input: SocketReader, _ out: Out, _ req: Request, _ path: String,
+                            _ restQuery: String, _ queryOk: Bool, isolated: Bool, bodyLength: Int?) {
         let forwardPath = restQuery.isEmpty ? path : "\(path)?\(restQuery)"
         let q = BlockingQueue<Ev>()
         let (readyCh, readyErr) = awaitChannel(q)
         guard let ch = readyCh else { return unavailable(out, req, readyErr?.state ?? "offline", nil) }
-        if !isolated, let cache = staticCache, restQuery.isEmpty {
+        if bodyLength == nil, !isolated, let cache = staticCache, restQuery.isEmpty {
             let pageLoad = path == "/" || path == "/index.html"
             if let file = localBundle(cache, ch, pageLoad: pageLoad)?.files[pageLoad ? "/index.html" : path] {
                 return writeLocal(out, req, file, queryOk)
@@ -635,7 +662,8 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
         let limit = DeviceProxy.pageResponseLimit(path, isolated: isolated)
         if limit > 0 { headers["accept-encoding"] = .string("identity") }
         // The host checks the same header, so pass it on page routes only
-        if limit > 0 && !isolated, let site = req.headers["sec-fetch-site"] { headers["sec-fetch-site"] = .string(site) }
+        if !isolated && (limit > 0 || bodyLength != nil), let site = req.headers["sec-fetch-site"] { headers["sec-fetch-site"] = .string(site) }
+        if bodyLength != nil { headers["content-type"] = .string("application/json") }
         var fields: [String: JSON] = ["method": .string(req.method), "path": .string(forwardPath), "headers": .object(headers), "pagePorts": pagePorts]
         if isolated { fields["destination"] = .string("isolated") }
         let requestHead = JSON.object(fields)
@@ -648,7 +676,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
                 l.onEnd = { q.put(.end) }
                 l.onReset = { code, _ in q.put(.reset(code)) }
                 st.listener = l
-                st.end()
+                if bodyLength == nil { st.end() }
                 q.put(.opened(st, nil))
             } catch {
                 q.put(.opened(nil, error))
@@ -659,6 +687,7 @@ var b=document.getElementById('back-to-hosts');if(typeof window.backToHosts==='f
         var headersSent = false
         var received = 0
         do {
+            if let length = bodyLength { try sendBody(input, stream, length) }
             while true {
                 guard let ev = q.poll(10 * 60 * 1000) else { break }
                 switch ev {

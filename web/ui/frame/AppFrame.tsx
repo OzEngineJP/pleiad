@@ -68,7 +68,7 @@ function Rail({ areas, route, plus, settings, accountActions, translate: t, onNa
       tabIndex={position === area.id ? 0 : -1}
       ref={node => { if (node) tabs.current.set(area.id, node); else tabs.current.delete(area.id); }}
       onFocus={() => setFocused(area.id)}
-      onClick={extras['data-face'] && nativeRailTabs ? undefined : () => onNavigate({ area: area.id, path: [] })}>
+      onClick={area.activate ?? (extras['data-face'] && nativeRailTabs ? undefined : () => onNavigate({ area: area.id, path: [] }))}>
       {extras.children ?? area.icon}<span className="frame-label">{area.label}</span>
     </Button>;
   }
@@ -88,7 +88,7 @@ function Rail({ areas, route, plus, settings, accountActions, translate: t, onNa
           id: native.id, 'data-face': area.id, 'aria-controls': area.Body ? 'appAreaView' : native.panel,
           children: <span className="side-face-ico-wrap" id={native.wrap}>{area.icon}</span>,
         } : {
-          id: area.id === 'pages' ? 'facePages' : undefined, 'aria-controls': 'appAreaView', title: area.label,
+          id: area.id === 'pages' ? 'facePages' : undefined, 'aria-controls': area.activate ? undefined : 'appAreaView', title: area.label,
         });
       })}
       <span id="railGap" aria-hidden="true" />

@@ -426,6 +426,14 @@ export function registerDesktopSettings(sources: DesktopSettingsSources) {
 /** ページの画面とチャットの上の保存容量の帯が、同じ client（同じ使用量の入れ物）を使うための、画面で 1 つの読み込み口 */
 let loadWorkspaceClient: (() => Promise<WorkspaceClient>) | undefined;
 
+function pagesArea(translate: (key: string) => string, options: Omit<FrameArea, 'id' | 'label' | 'icon'>): FrameArea {
+  return { ...options, id: 'pages', get label() { return translate('app.frame.pages'); }, icon: <SolidRailIcon name="pages" /> };
+}
+
+export function registerWorkspacePagesLink(translate: (key: string) => string, activate: () => void) {
+  return registerAppArea(pagesArea(translate, { requiresPlus: false, activate }));
+}
+
 export function registerWorkspacePages(store: Store, translate: (key: string) => string,
   loadTransport: () => WorkspaceTransport | Promise<WorkspaceTransport> = async () => {
     // デスクトップ版: 本文はホストの中継で同期し、collab の知らせはホストの SSE で受ける（共同編集）。
@@ -456,16 +464,13 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   const load = () => area ??= loadArea();
   const List = lazy(() => load().then(area => ({ default: area.List })));
   const Body = lazy(() => load().then(area => ({ default: area.Body })));
-  const remove = registerAppArea({
-    id: 'pages',
-    get label() { return translate('app.frame.pages'); },
-    icon: <SolidRailIcon name="pages" />,
+  const remove = registerAppArea(pagesArea(translate, {
     providesHeader: true,
     List: props => <Suspense><List {...props} /></Suspense>,
     Body: props => <Suspense fallback={<div role="status">{translate('workspacePages.pages.loading')}</div>}>
       <Body {...props} />
     </Suspense>,
-  });
+  }));
   // ブラウザー版は Plus を直接読む。デスクトップ版は、ホストが Plus へ中継する（core/plus/workspace-pages.mjs）。
   // どちらもこの画面からページへ届くので、左の列に出してよい（ログインしていないときは枠が閉じる）
   store.setState(({ frame }) => ({ frame: { ...frame, pagesReady: true } }));

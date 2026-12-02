@@ -164,13 +164,14 @@ final class InteropTests: XCTestCase {
     }
 
     /// Raw socket so we control the Host header.
-    private func get(_ port: Int, _ path: String, host: String? = nil, headers: [(String, String)] = [], method: String = "GET") throws -> Got {
+    private func get(_ port: Int, _ path: String, host: String? = nil, headers: [(String, String)] = [], method: String = "GET", payload: String = "") throws -> Got {
         let s = try TcpSocket.connect(host: "127.0.0.1", port: UInt16(port))
         defer { s.close() }
         s.setReadTimeout(ms: 15_000)
         var req = "\(method) \(path) HTTP/1.1\r\nHost: \(host ?? "127.0.0.1:\(port)")\r\n"
         for (k, v) in headers { req += "\(k): \(v)\r\n" }
-        req += "\r\n"
+        if !payload.isEmpty { req += "Content-Length: \(payload.utf8.count)\r\n" }
+        req += "\r\n" + payload
         try s.write(Bytes(req.utf8))
         let input = SocketReader(s)
         guard let head = try HttpHead.read(input) else { throw SocketError(description: "no response") }
@@ -220,6 +221,11 @@ final class InteropTests: XCTestCase {
         XCTAssertTrue(setCookie.hasPrefix("\(DeviceProxy.PROXY_COOKIE)="), "proxy cookie set")
         XCTAssertFalse(page.body.utf8String.contains("agent_host_token="), "the host's cookie never reaches the device")
         let cookie = String(setCookie.split(separator: ";")[0])
+        let pageApi = "/workspace-data/listPages"
+        let json = [("Cookie", cookie), ("Content-Type", "application/json")]
+        XCTAssertEqual(401, try get(port, "\(pageApi)?token=\(px.token)", method: "POST", payload: "{}").status)
+        XCTAssertEqual(403, try get(port, pageApi, headers: json + [("Origin", "https://other.example")], method: "POST", payload: "{}").status)
+        XCTAssertEqual(400, try get(port, pageApi, headers: json + [("Origin", "http://127.0.0.1:\(port)")], method: "POST", payload: "{").status, "malformed JSON reaches the host")
         let js = try get(port, "/client.mjs", headers: [("Cookie", cookie)])
         XCTAssertEqual(200, js.status)
         XCTAssertGreaterThan(js.body.count, 1000)

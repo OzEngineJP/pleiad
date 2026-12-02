@@ -207,7 +207,7 @@ stream 0 はチャネル自体。端末が開くストリームは奇数、ホ�
 接続口は復号したストリームを `127.0.0.1:<PORT>` への HTTP / WebSocket に組み立て直す。そのとき:
 
 - **`/mcp/` で始まるパスと `/api/ops` は通さない**（`/mcp/agents` `core/agent-bridge.mjs:3`、`/mcp/context` `core/context-bridge.mjs:8`、`/mcp/control`。エージェント CLI 用の内部口と、CLI 用の操作の一覧の口 `/api/ops`。ADR 0083）。RESET で返す
-- HTTP は **GET と HEAD だけ**（今のサーバーの HTTP は読み取りだけで、状態の変更はすべて `/ws` のコマンド）。WebSocket は `/ws` だけ
+- HTTP は **GET・HEAD** と、認証済みのペアリング端末からの `/workspace-data/<operation>` への JSON POST を通す。ページ API はホストの Plus ログインと選択中のワークスペースを使う。ブラウザーの券でつないだ PC の窓では、ページを Plus の土台で開く。WebSocket は `/ws` だけ
 - 端末から来た `Cookie`・`Authorization`・`?token=`・`Host`・`Origin`・hop-by-hop のヘッダーを捨て、**ホストの UI トークンを接続口が付ける**（HTTP は Cookie、`/ws` は `?token=`）。接続口はサーバーと同じプロセスにいるので `TOKEN` と実際のポートを知っている
 - 応答の `Set-Cookie`（`agent_host_token`。`core/server.mjs` の静的配信）を捨てる。**ホストの UI トークンは端末に届かない**
 - **WebSocket の `/agent` は接続口が自分で受ける**（ローカルのサーバーへは転送しない。§4.5）。`forward.mjs` は `/agent` を通さない（RESET 3）ので、同じパスがホストのローカルのサーバーに届くことは無い。端末の AI からの依頼は、この口の上の決まった種類の便りだけ
@@ -520,7 +520,7 @@ plus の link の provider は `core/remote/plus-link.mjs` が作る（docs/plus
 
 細部（実装 `core/remote/device*.mjs` で決めたこと）:
 
-- プロキシの Cookie の名前は `pleiad_remote_token`（ローカルの `agent_host_token` と別。`?token=` が合った応答に付ける）。`?token=` と Cookie はホストへ送らない。HTTP は GET と HEAD だけで、ほかは 405（ホストの接続口に届く前に断る）。防火壁の RESET 3 は 403
+- プロキシの Cookie の名前は `pleiad_remote_token`（ローカルの `agent_host_token` と別。`?token=` が合った応答に付ける）。`?token=` と Cookie はホストへ送らない。ページ API への JSON POST にはこの Cookie が必要で、`Origin` があればプロキシ自身の origin と照らす。対応外の HTTP メソッドは 405、防火壁の RESET 3 は 403
 - 端末の置き場（デスクトップは userData の下）: `secrets.json`（`core/secret-store.mjs`。端末の静的鍵 `deviceKey` と、ホストごとの中継用トークン `host:<hostId>`）、`hosts.json`（`{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port, pairedAt, lastConnectedAt, revokedAt }`。秘密は入れない）。端末の静的鍵は 1 つで、すべてのホストに使う
 - Electron の main は safeStorage を直接使える（`desktop/secret-bridge.cjs` の `safeStorageCipher`）。暗号化できない環境ではホストと同じく 0600 の平文
 - ホストのサーバーは main に暗号化・復号を頼む（`core/secret-store.mjs` の `parentPortCipher`）。main が答えを返せない間（macOS でキーチェーンの確認を待っている）は、依頼を `SECRET_LOCKED`（`pending`）で失敗にして覚えず、平文にも落とさない。接続口は link を `locked` で止め、保存した許可と中継の URL は状態に出し、設定 › リモートのスイッチの下に理由を出す。後から main が答えたら（`onAvailable`）、`locked` の link を設定から読み直してつなぐ（再起動は要らない）。Plus のログインの保管も同じく読み直す

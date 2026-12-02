@@ -15,6 +15,7 @@ import { createWindowLayer } from './window-frame.mjs';
 import { createHostRows } from './plus-host-rows.mjs';
 import { noticeOf } from './plus-host-link.mjs';
 import { paintWindowNotice, windowView } from './window-notice.mjs';
+import { PAGES_ASK, PAGES_OPEN, PAGES_REPLY } from './remote/browser-view.mjs';
 
 /** 土台の案内のうち、クラウドを使えない（待っても使えるようにならない・自分では起動できない）もの */
 export const CLOUD_BLOCKED = new Set(['cloudPending', 'cloudOff', 'credit', 'hostLimit', 'capacity', 'unavailable']);
@@ -38,10 +39,11 @@ export function pickAutoHost(hosts, last) {
  * @param {ReturnType<typeof import('./plus-host-transport.mjs').createPlusHostTransport>} o.plusHost
  * @param {HTMLElement} [o.side]  行を付ける脇（#sidebar）
  * @param {(text: string) => void} [o.notify]  短い知らせ（上限の案内）
+ * @param {{ available(): boolean, open(): Promise<boolean> }} [o.pages]
  * @param {{ matches: boolean, addEventListener: Function, removeEventListener: Function }} [o.narrow]
  */
 export function setupPlusHostWindows({ plusHost, doc = document, win = globalThis.window, side = doc.querySelector('#sidebar'),
-  notify = () => {}, narrow = win.matchMedia('(max-width:700px)'),
+  notify = () => {}, pages, narrow = win.matchMedia('(max-width:700px)'),
   setTimer = setTimeout, clearTimer = clearTimeout, t = translate }) {
   const root = el('div');
   root.id = 'plusWindows';
@@ -221,6 +223,19 @@ export function setupPlusHostWindows({ plusHost, doc = document, win = globalThi
   const hostCloud = () => plusHost.status.cloudEnabled || plusHost.hosts.some(host => host.kind === 'cloud');
   function onMessage(event) {
     const type = event.data?.type;
+    if (type === PAGES_ASK || type === PAGES_OPEN) {
+      // The host UI is the loader's child, on the loader's origin.
+      const record = event.source && [...records.values()].find(({ frame }) => frame.src && frame.contentWindow?.frames[0] === event.source &&
+        new URL(frame.src).origin === event.origin);
+      if (!record) return;
+      const available = pages?.available() === true;
+      if (type === PAGES_OPEN && available) {
+        void pages.open().then(opened => { if (opened) openCloud(record.id); }).catch(console.error);
+      } else {
+        event.source.postMessage({ type: PAGES_REPLY, available }, event.origin);
+      }
+      return;
+    }
     if (type !== 'pleiad:open-cloud' && type !== 'pleiad:cloud-ask') return;
     const record = [...records.values()].find(item => item.frame.contentWindow === event.source);
     if (!record) return;

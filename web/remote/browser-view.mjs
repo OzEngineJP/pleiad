@@ -7,6 +7,27 @@ export const browserEmbedded = typeof window !== 'undefined' && (() => {
   catch { return false; }
 })();
 
+export const PAGES_ASK = 'pleiad:pages-ask';
+export const PAGES_REPLY = 'pleiad:pages';
+export const PAGES_OPEN = 'pleiad:open-pages';
+
+// The top-level Plus app owns the page session. Only send a navigation intent
+// across the origin boundary, with no page IDs or workspace data.
+export function connectPagesLink(register) {
+  const parent = window.top;
+  let unregister;
+  window.addEventListener('message', event => {
+    if (event.source !== parent || event.data?.type !== PAGES_REPLY) return;
+    if (event.data.available === true) {
+      unregister ??= register(() => parent.postMessage({ type: PAGES_OPEN }, event.origin));
+    } else {
+      unregister?.();
+      unregister = undefined;
+    }
+  });
+  parent.postMessage({ type: PAGES_ASK }, '*');
+}
+
 if (browserEmbedded) {
   navigator.serviceWorker.addEventListener('message', event => {
     if (event.source === navigator.serviceWorker.controller && event.data?.type === 'pleiad:recover' && embeddedRoot(window)) {

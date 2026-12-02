@@ -31,7 +31,17 @@ export function wireStartup() {
   // リモートの窓（端末のアプリが plyRemote を渡したとき）の帯のバッジ。帯の色を送るより先に置く
   setupRemoteBadge();
   // Plus のブラウザー: PC のホストを窓として浮かべる（土台はクラウドのホスト。docs/design-system.md「PC の窓」）
-  if (app.plusHost) app.plusWindows = setupPlusHostWindows({ plusHost: app.plusHost, notify });
+  if (app.plusHost) app.plusWindows = setupPlusHostWindows({
+    plusHost: app.plusHost, notify,
+    pages: {
+      available: () => app.uiStore.getState().frame.plus.connected,
+      async open() {
+        const opened = await app.frame.navigate({ area: 'pages', path: [] });
+        if (opened) app.setSidebar(true);
+        return opened;
+      },
+    },
+  });
   watchRemoteReason(window.plyRemote, app.connStatus.setRemoteState);
   app.watchTitleBar();
   app.watchShellTheme();

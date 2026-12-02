@@ -6,7 +6,7 @@
 //   - 窓は http://127.0.0.1:<p>/?token=<プロキシのトークン> を開く。?token= が合えば HttpOnly・SameSite=Strict の Cookie を返し、
 //     以後の css / js / 画像は Cookie で通る。/ws は ?token= だけ（web/client.mjs が付ける）
 //   - Host が 127.0.0.1:<p> でなければ 403（DNS rebinding 対策）。トークンが無い・違えば 401
-//   - HTTP は GET と HEAD だけ（ホストの接続口も同じ。ほかは 405）。WebSocket は /ws だけ
+//   - HTTP は GET・HEAD と、同じ origin のページ API への JSON POST。WebSocket は /ws だけ
 // トークンは起動ごとの乱数。ホストへは送らない（?token= と Cookie はプロキシで落とす。ホストの UI トークンは接続口が付ける）。
 //
 // 背圧（§4.3）: ホスト → 窓は res.write() が true を返すか drain で release()、WebSocket は bufferedAmount が 64 KiB を
@@ -20,7 +20,7 @@ import { EventEmitter } from 'node:events';
 import WebSocket, { WebSocketServer } from 'ws';
 import { RESET_CODE } from './frames.mjs';
 import { StaticCache } from './static-cache.mjs';
-import { isIsolatedPagePath, pageResponseLimit } from './forward.mjs';
+import { isIsolatedPagePath, isJsonContentType, isWorkspaceDataPath, pageResponseLimit } from './forward.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 import { isolatedHostOk } from '../isolated-origins.mjs';
 import { t, currentLocale } from '../i18n.mjs';
@@ -226,14 +226,21 @@ export class DeviceProxy extends EventEmitter {
     const limit = pageResponseLimit(url.pathname, isolated);
     // ファイルのページの入口: ホストの入口（core/page-auth.mjs）と同じく、出どころが同じ origin かアドレスバーのときだけ通す
     if (limit && !isolated && !fetchSiteOk(req.headers['sec-fetch-site'])) { res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }); return res.end('forbidden'); }
+    const method = req.method.toUpperCase();
+    const workspacePost = method === 'POST' && !isolated && isWorkspaceDataPath(url.pathname);
     const viaQuery = url.searchParams.get('token');
-    const queryOk = !isolated && !limit && tokenEq(viaQuery, this.token);
+    const queryOk = !workspacePost && !isolated && !limit && tokenEq(viaQuery, this.token);
     if (!isolated && !queryOk && !tokenEq(tokenFromCookie(req.headers.cookie), this.token)) {
       res.writeHead(401, { 'content-type': 'text/plain; charset=utf-8' });
       return res.end(t('remote.device.tokenRequired'));
     }
-    const method = req.method.toUpperCase();
-    if (method !== 'GET' && method !== 'HEAD') {
+    if (workspacePost) {
+      if (!fetchSiteOk(req.headers['sec-fetch-site']) ||
+          (req.headers.origin !== undefined && req.headers.origin !== `http://127.0.0.1:${this.port}`)) {
+        res.writeHead(403); return res.end();
+      }
+      if (!isJsonContentType(req.headers['content-type'])) { res.writeHead(415); return res.end(); }
+    } else if (method !== 'GET' && method !== 'HEAD') {
       res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' });
       return res.end('method not allowed');
     }
@@ -248,7 +255,7 @@ export class DeviceProxy extends EventEmitter {
     if (res.destroyed) return;
 
     // 画面の殻は端末に持った束から返す（§8.6）。束に無いもの・束が使えないときは下でホストへ流す
-    if (!isolated && this.staticCache && [...url.searchParams.keys()].every(k => k === 'token')) {
+    if (!workspacePost && !isolated && this.staticCache && [...url.searchParams.keys()].every(k => k === 'token')) {
       const pageLoad = url.pathname === '/' || url.pathname === '/index.html';
       if (pageLoad || !this.staticCheck) this.staticCheck = this.staticCache.check(ch);
       const bundle = await this.staticCheck;
@@ -267,7 +274,8 @@ export class DeviceProxy extends EventEmitter {
     for (const [k, v] of Object.entries(req.headers)) if (PASS_REQUEST.has(k)) headers[k] = Array.isArray(v) ? v.join(', ') : v;
     if (limit) headers['accept-encoding'] = 'identity';
     // ホストの入口も同じ検査をするので、ページの道だけ出どころを渡す
-    if (limit && !isolated && typeof req.headers['sec-fetch-site'] === 'string') headers['sec-fetch-site'] = req.headers['sec-fetch-site'];
+    if (!isolated && (limit || workspacePost) && typeof req.headers['sec-fetch-site'] === 'string') headers['sec-fetch-site'] = req.headers['sec-fetch-site'];
+    if (workspacePost) headers['content-type'] = 'application/json';
     try { stream = ch.openHttp({ method, path: this.#forwardPath(url), headers, pagePorts: this.pagePorts, ...(isolated ? { destination: 'isolated' } : {}) }); }
     catch (e) { return this.#unavailable(req, res, e); }
     let received = 0;
@@ -314,7 +322,14 @@ export class DeviceProxy extends EventEmitter {
       res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('bad gateway');
     });
-    stream.end().catch(() => {});
+    if (!workspacePost) return stream.end().catch(() => {});
+    try {
+      for await (const chunk of req) await stream.write(chunk);
+      await stream.end();
+    } catch {
+      if (!stream.destroyed) stream.reset(RESET_CODE.CANCEL);
+      if (!res.destroyed && !finished) res.destroy();
+    }
   }
 
   // ── WebSocket ──

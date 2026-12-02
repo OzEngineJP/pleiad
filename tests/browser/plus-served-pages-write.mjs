@@ -143,9 +143,16 @@ try {
       };
       try {
         await page.goto(shell.app + '/?workspace=' + personal);
+        await page.locator('#facePages').waitFor({ state: 'attached' });
+        if (width === 360 && !await drawerOpen()) await page.locator('#openSidebar').click();
+        await page.locator('#facePages').click();
         await showList();
         await row('公開準備').waitFor();
         await row('週次の振り返り').waitFor();
+        await row('公開準備').click();
+        await page.locator('.wp-blocks').getByText('12月3日の公開に向けて、案内と確認項目をまとめます。', { exact: true }).waitFor();
+        await shot('plus-served-pages');
+        await showList();
 
         // 1. 作る: 新規ページを追加 → 題 → 本文。Plus には作成・改名・本文の同期が、セッション + CSRF で届く
         const name = `ブラウザーで書いたページ ${width}-${theme}`;
