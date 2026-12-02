@@ -311,6 +311,25 @@ export default async function test(t) {
       await prompt(withMcp.client, mcpSession.sessionId, 'mcp-call:missing');
       return chunksOf(withMcp.seen, mcpSession.sessionId).join('') === 'no-tool:missing';
     })());
+    withMcp.seen.length = 0;
+    await prompt(withMcp.client, mcpSession.sessionId, 'mcp-direct:echo {"x":2}');
+    const directCall = withMcp.seen.find(p => p.update.sessionUpdate === 'tool_call')?.update;
+    t.ok('MCP: mcp-direct: は 1.5.21 以降の直接のツール（mcp_<サーバー名>_<ツール名>・引数は包まない）を出す',
+      directCall?.name === 'mcp_fixture_echo' && directCall.title === 'Run mcp_fixture_echo' && directCall.rawInput?.x === 2 && !('ToolName' in (directCall.rawInput ?? {}))
+        && chunksOf(withMcp.seen, mcpSession.sessionId).join('') === 'mcp:from-mcp', JSON.stringify(directCall));
+    // カスタムエージェント（--agent）の session/new は ACP の mcpServers を許さず、同じ会話を resume で付け直すと許す（agy 1.5.21 以降）
+    const agentDir = data('agent-dir');
+    await fs.mkdir(path.join(agentDir, '.agents', 'agents', 'ply-context'), { recursive: true });
+    await fs.writeFile(path.join(agentDir, '.agents', 'agents', 'ply-context', 'agent.md'), '---\nname: ply-context\ninheritMcp: false\nmcpServers: []\n---\n\n# Body\n');
+    const custom = await open({ args: ['acp', '--add-dir', agentDir, '--agent', 'ply-context'] });
+    const customSession = await custom.client.call('session/new', { cwd: root, mcpServers: [{ ...mcpServers[0], env: [{ name: 'MCP_TEST_LOG', value: data('mcp-custom.jsonl') }, { name: 'MCP_TEST_VALUE', value: 'from-mcp' }] }] });
+    const deniedTools = (await say(custom.client, custom.seen, customSession.sessionId, 'mcp-tools')).text;
+    const deniedCall = (await say(custom.client, custom.seen, customSession.sessionId, 'mcp-call:echo')).text;
+    await custom.client.call('session/resume', { sessionId: customSession.sessionId, cwd: root, mcpServers: [{ ...mcpServers[0], env: [{ name: 'MCP_TEST_LOG', value: data('mcp-custom.jsonl') }, { name: 'MCP_TEST_VALUE', value: 'from-mcp' }] }] });
+    const allowedCall = (await say(custom.client, custom.seen, customSession.sessionId, 'mcp-call:echo')).text;
+    t.ok('MCP: カスタムエージェントの session/new では ACP の mcpServers を許さず、resume で付け直すと呼べる（MCP は 1 回だけ起こす）',
+      deniedTools === '[]' && deniedCall === 'error:server fixture is not allowed in this context' && allowedCall === 'mcp:from-mcp'
+        && (await lines(data('mcp-custom.jsonl'))).filter(entry => entry.method === 'initialize').length === 1, JSON.stringify({ deniedTools, deniedCall, allowedCall }));
     const disabledLog = data('mcp-disabled.jsonl');
     const mcpOff = await open({ env: { FAKE_AGY_MCP_DISABLED: '1' } });
     const offSession = await mcpOff.client.call('session/new', { cwd: root, mcpServers: [{ ...mcpServers[0], env: [{ name: 'MCP_TEST_LOG', value: disabledLog }] }] });

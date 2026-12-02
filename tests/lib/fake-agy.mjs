@@ -199,6 +199,10 @@ function setUsageTurns(turns, id) {
 //     agy 1.5.20 ではそのプロンプトとの競り合いで間に合わず、1 ターン目のツール宣言に call_mcp_tool が無い。
 //     `{ serverName }` で書いたものはサーバー名が空になる（issue #256。ここでも 1 ターン目は MCP 無し・名前は空で真似る）
 //   - ACP の session/new・resume・load の mcpServers は、その応答を返す前に起こして握手を終える（preload）
+//   - agy 1.5.21 以降、カスタムエージェントの session/new では、preload した ACP の mcpServers を許さない
+//     （ツールが 1 つも渡らず、呼ぶと `server <名前> is not allowed in this context`）。同じ会話を session/resume・load で
+//     付け直すと許す（1.5.22 で 2026-12-02 実測）。ここでは mcp-tools を空、mcp-call をその断りで真似る
+//   - 1.5.21 以降のツールは call_mcp_tool で包まず `mcp_<サーバー名>_<ツール名>` の直接のツールで呼ぶ（台本 mcp-direct:）
 //   - 最初に `server/discover` を送る（知らない MCP は断る）。続けて initialize / initialized / tools/list
 // frontmatter は Pleiad が書く形（1 行 1 キー、値は JSON か素の文字列）だけを読む。
 const addDirs = argv.flatMap((a, i) => (a === "--add-dir" ? [argv[i + 1]] : []));
@@ -440,16 +444,18 @@ async function runAcp() {
     env: Array.isArray(s.env) ? Object.fromEntries(s.env.filter((e) => e?.name).map((e) => [e.name, e.value ?? ""])) : (s.env ?? {}),
   }));
   // 会話を預かる。ACP の mcpServers が渡されたら、本物と同じく返事の前に起こして握手を終える（preload。返事を待たない MCP で止まらないよう上限を置く）
-  const attach = async (data, mcpServers) => {
+  const attach = async (data, mcpServers, method) => {
     let session = sessions.get(data.sessionId);
     if (!session) {
-      session = { data, tail: Promise.resolve(), epoch: 0, token: null, closed: false, toolSeq: 0, mcpStart: null, mcpSpecs: null, mcpLate: false, mcpPending: null, promptSeq: 0, mergeWake: null };
+      session = { data, tail: Promise.resolve(), epoch: 0, token: null, closed: false, toolSeq: 0, mcpStart: null, mcpSpecs: null, mcpLate: false, mcpPending: null, mcpDenied: null, promptSeq: 0, mergeWake: null };
       sessions.set(data.sessionId, session);
     }
     const given = mcpSpecs(mcpServers);
     // --agent のカスタムエージェントの frontmatter の mcpServers は、ACP で渡されなかったときだけ使う（1 ターン目には間に合わない。冒頭の注）
     const fromAgent = !given.length && Array.isArray(customAgent?.front?.mcpServers) ? customAgent.front.mcpServers : [];
     const specs = given.length ? given : fromAgent;
+    // カスタムエージェントの session/new だけ ACP の mcpServers を許さない。resume・load で付け直すと許す（冒頭の注）
+    if (customAgent && given.length) session.mcpDenied = method === "session/new" ? given[0].serverName : null;
     // 起動の控え（FAKE_AGY_ENV_FILE）にも、この agy が ACP で受けた mcpServers（env を除く）を足す
     if (process.env.FAKE_AGY_ENV_FILE && given.length) {
       try {
@@ -581,7 +587,7 @@ async function runAcp() {
       if (text === "signature-after-step") { startTool("read_file", { path: "x" }); throw acpError(-32000, SIGNATURE_ERROR); }
       if (text.startsWith("wire-has:")) { say(wire.includes(text.slice("wire-has:".length)) ? "wire-has:yes" : "wire-has:no"); return finish(); }
       if (text === "delegate-without-acp-output") {
-        const servers = session.mcpStart ? await session.mcpStart : [];
+        const servers = session.mcpStart && !session.mcpDenied ? await session.mcpStart : [];
         const { server, tool } = pickMcpTool(servers, "mcp-call:ply_delegate");
         if (!tool) throw new Error("fake-agy: ply_delegate missing");
         const args = { title: "表示仕様を確認する", kind: "mechanical", backend: "fake", task: "echo: 表示を確認しました。" };
@@ -606,20 +612,23 @@ async function runAcp() {
         return finish();
       }
 
-      // カスタムエージェント・hooks・MCP の確認（agent-body / agy-hooks / mcp-tools / mcp-call:…）。本文だけ返して終える
-      if (text === "agent-body" || text === "agy-hooks" || /^mcp-(tools|call:)/.test(text)) {
+      // カスタムエージェント・hooks・MCP の確認（agent-body / agy-hooks / mcp-tools / mcp-call:… / mcp-direct:…）。本文だけ返して終える
+      if (text === "agent-body" || text === "agy-hooks" || /^mcp-(tools|call:|direct:)/.test(text)) {
         let body;
         if (text === "agent-body") body = customAgent?.body ?? "(no agent)";
         else if (text === "agy-hooks") body = agyHooksScript(id);
         else {
-          const servers = session.mcpStart ? await session.mcpStart : [];
+          const servers = session.mcpStart && !session.mcpDenied ? await session.mcpStart : [];
+          const direct = text.startsWith("mcp-direct:");
           if (text === "mcp-tools") body = mcpToolList(servers);
+          else if (session.mcpDenied) body = `error:server ${session.mcpDenied} is not allowed in this context`;
           else {
-            const { key, server, tool, args } = pickMcpTool(servers, text);
+            const { key, server, tool, args } = pickMcpTool(servers, direct ? `mcp-call:${text.slice("mcp-direct:".length)}` : text);
             if (!tool) body = `no-tool:${key}`;
             else {
-              const parameters = mcpCallParameters(server, tool, args);
-              const toolCallId = startTool("call_mcp_tool", parameters);
+              const parameters = direct ? { toolSummary: `Call ${tool.name}`, ...args } : mcpCallParameters(server, tool, args);
+              const name = direct ? `mcp_${server.name}_${tool.name}` : undefined;
+              const toolCallId = startTool(direct ? `Run ${name}` : "call_mcp_tool", parameters, name);
               const result = await server.call("tools/call", { name: tool.name, arguments: args });
               const output = mcpCallOutput(result, id, session.toolSeq);
               endTool(toolCallId, "completed", output);
@@ -854,7 +863,7 @@ async function runAcp() {
         additionalDirectories: Array.isArray(params.additionalDirectories) ? params.additionalDirectories : [], title: null,
       };
       save(data);
-      const session = await attach(data, params.mcpServers);
+      const session = await attach(data, params.mcpServers, "session/new");
       announce(session, ctx);
       return { sessionId: data.sessionId, ...sessionSetup(data) };
     },
@@ -863,7 +872,7 @@ async function runAcp() {
       const data = read(params.sessionId);
       if (params.cwd) data.cwd = params.cwd;
       { const appended = appendedPrompt(params._meta); if (appended != null) data.systemPrompt = appended; }   // 付け直しの systemPrompt が最新の指示
-      const session = await attach(data, params.mcpServers);
+      const session = await attach(data, params.mcpServers, "session/load");
       // load は残した会話を返事の前に再生する（resume は再生しない）
       for (const message of session.data.messages) {
         update(data.sessionId, { sessionUpdate: message.role === "user" ? "user_message_chunk" : "agent_message_chunk", content: { type: "text", text: message.text } });
@@ -876,7 +885,7 @@ async function runAcp() {
       const data = read(params.sessionId);
       if (params.cwd) data.cwd = params.cwd;
       { const appended = appendedPrompt(params._meta); if (appended != null) data.systemPrompt = appended; }   // 付け直しの systemPrompt が最新の指示
-      const session = await attach(data, params.mcpServers);
+      const session = await attach(data, params.mcpServers, "session/resume");
       announce(session, ctx);
       return sessionSetup(session.data);
     },

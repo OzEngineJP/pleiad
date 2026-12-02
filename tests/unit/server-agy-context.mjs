@@ -62,7 +62,7 @@ export default async function (t) {
 
   const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ply-agy-context-')));
   const cwd = path.join(tmp, 'repo'), dataDir = path.join(tmp, 'data'), launches = path.join(tmp, 'launches.txt');
-  const agentFile = path.join(tmp, 'agent.json'), argsFile = path.join(tmp, 'args.json'), pidFile = path.join(tmp, 'pids.json');
+  const agentFile = path.join(tmp, 'agent.json'), argsFile = path.join(tmp, 'args.json'), pidFile = path.join(tmp, 'pids.json'), acpLog = path.join(tmp, 'acp.jsonl');
   const write = async (p, s) => { await fs.mkdir(path.dirname(p), { recursive: true }); await fs.writeFile(p, s); };
   let host, client;
   try {
@@ -76,7 +76,7 @@ export default async function (t) {
     host = await startServer({ dataDir, timeoutMs: 30_000, env: {
       AGENT_HOST_BACKENDS: 'fake,antigravity',
       AGENT_HOST_AGY_BIN: `node "${path.join(ROOT, 'tests', 'lib', 'fake-agy.mjs')}"`,
-      FAKE_AGY_AGENT_FILE: agentFile, FAKE_AGY_ARGS_FILE: argsFile, FAKE_AGY_PID_FILE: pidFile,
+      FAKE_AGY_AGENT_FILE: agentFile, FAKE_AGY_ARGS_FILE: argsFile, FAKE_AGY_PID_FILE: pidFile, FAKE_AGY_ACP_LOG: acpLog,
     } });
     client = await open({ ...host, autoAllow: true });
     await client.cmd('savePlyMcp', { name: 'fixture', mode: 'add', value: { transport: 'stdio', command: process.execPath, args: [script], env: { MARK: 'ply', API_KEY: 'AGY_ENV_SECRET' } } });
@@ -84,11 +84,19 @@ export default async function (t) {
     for (const kind of ['instruction', 'skill', 'mcp']) await client.cmd('setContextSettings', { cwd, place: cwd, kind,
       value: { owner: 'ply', user: kind === 'mcp' ? { sources: [], excludePaths: [] } : null, directory: { sources: ['claude'], excludePaths: [] } } });
 
-    // 新しい会話の 1 ターン目から中継のツールを呼べる（agy は session/new の応答の前に ACP の mcpServers を preload する。issue #256）
+    // 新しい会話の 1 ターン目から中継のツールを呼べる（agy は session/new の応答の前に ACP の mcpServers を preload する。issue #256）。
+    // 偽の agy も 1.5.21 以降と同じく、カスタムエージェントの session/new だけでは中継を許さない（resume で付け直して許す）
     const opening = await client.runTurn({ prompt: 'mcp-call:fixture / echo', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });
     const openingCall = opening.events.find(e => e.type === 'tool.start');
     t.ok('制限した会話の 1 ターン目から中継の MCP を ply_context の名前で呼べる', opening.outcome === 'ok' && opening.events.some(e => e.type === 'tool.result' && e.text.includes('echo:AGY_ENV_SECRET'))
       && openingCall?.input?.ServerName === 'ply_context', JSON.stringify(opening.events.filter(e => e.type === 'tool.start' || e.type === 'tool.result' || e.type === 'text.delta')).slice(0, 400));
+    const frames = (await fs.readFile(acpLog, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
+    const created = frames.findIndex(f => f.method === 'session/new');
+    const reattach = frames[created + 1];
+    t.ok('制限した会話は session/new の直後に同じ会話を同じ mcpServers で session/resume し直してから送る',
+      created >= 0 && reattach?.method === 'session/resume' && reattach.params?.sessionId === opening.sessionId && reattach.params?.mcpServers?.[0]?.name === 'ply_context'
+        && JSON.stringify(reattach.params.mcpServers) === JSON.stringify(frames[created].params?.mcpServers) && frames[created + 2]?.method !== 'session/new',
+      JSON.stringify(frames.map(f => f.method)));
 
     const acpBefore = JSON.parse(await fs.readFile(argsFile, 'utf8')).filter(a => a[0] === 'acp').length;
     const first = await client.runTurn({ prompt: 'agent-body', sessionId: null, cwd, backend: 'antigravity', mode: 'yolo' }, { ms: 60_000 });

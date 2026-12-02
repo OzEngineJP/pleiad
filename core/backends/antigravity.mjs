@@ -501,11 +501,13 @@ function usageBaseOf(record, sentAt) {
 function acpTool(update, input) {
   const raw = String(update.name || update.title || update.kind || 'tool').replace(/^Run /, '');
   const wrapped = raw === 'call_mcp_tool';
-  const computer = wrapped ? agyComputerName(input) : null;
+  // agy 1.5.21 以降は call_mcp_tool で包まず mcp_<サーバー名>_<ツール名> の直接のツールで呼ぶ（引数も包まない）
+  const direct = wrapped ? null : /^mcp_.+?_(ply_computer_.+)$/.exec(raw)?.[1];
+  const computer = wrapped ? agyComputerName(input) : direct ? agyComputerName({ ToolName: direct }) : null;
   const mcpName = wrapped ? input?.ToolName : raw;
   const delegate = typeof mcpName === 'string' && /^(?:mcp_.+_)?ply_delegate$/.test(mcpName);
   return { name: computer ?? (delegate ? 'ply_delegate' : raw), computer,
-    input: computer ? computerToolInput(computer, input?.Arguments ?? {}) : wrapped && delegate ? input?.Arguments ?? {} : input ?? {} };
+    input: computer ? computerToolInput(computer, (wrapped ? input?.Arguments : input) ?? {}) : wrapped && delegate ? input?.Arguments ?? {} : input ?? {} };
 }
 
 // ---------------------------------------------------------------- backend
@@ -1070,6 +1072,12 @@ export const backend = {
             state = await client.call('session/new', { ...base, ...meta });
             const id = state?.sessionId;
             if (typeof id !== 'string' || !id) throw new Error(t('antigravity.errors.notConnected'));
+            // agy 1.5.21 以降、カスタムエージェントは session/new の mcpServers を許さない。同じ会話を付け直すと渡る（core/backends/antigravity-context.mjs の冒頭）
+            if (restricted && base.mcpServers.length) {
+              for (const method of ['session/resume', 'session/load']) {
+                if (await client.call(method, { sessionId: id, ...base }).then(() => true, () => false)) break;
+              }
+            }
             conversationId = id;
             live.set(id, entry);
             emit({ type: 'session', sessionId: id, ...(originalId ? {} : { first: true }), ...(state?.models?.currentModelId ? { model: state.models.currentModelId } : {}) });
