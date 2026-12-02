@@ -145,7 +145,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
       const { usable } = kit.plan(agentsOf());
       if (!usable.length) { leaving = null; return; }   // 見せている間に戻った
       welcome.classList.add('leaving');
-      setTimeout(() => {
+      leaving = setTimeout(() => {
         leaving = null;
         gate = null;
         welcome.classList.remove('leaving');
@@ -177,10 +177,18 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
     }
     paint();
   }
-  // 閉じる口は無い: Esc・窓の外のクリックでは閉じない。設定へは歯車（戻ると案内が戻る）。OS の閉じる（アプリの終了）は止めない
-  welcome.addEventListener('cancel', event => { if (gate) event.preventDefault(); });
-  welcome.addEventListener('keydown', event => { if (event.key === 'Escape' && gate) event.preventDefault(); });
-  // 閉じられない窓の中で Tab が窓の外（ブラウザーの枠・本文）へ抜けないよう、端で反対の端へ戻す
+  function dismissGate() {
+    clearTimeout(leaving);
+    leaving = null;
+    gate = null;
+    document.documentElement.dataset.agentGate = 'off';
+    welcome.classList.remove('leaving');
+    welcome.close();
+    onGate?.();
+  }
+  welcome.addEventListener('cancel', event => { event.preventDefault(); dismissGate(); });
+  $('onboardingDismiss').onclick = dismissGate;
+  // Tab が窓の外（ブラウザーの枠・本文）へ抜けないよう、端で反対の端へ戻す
   welcome.addEventListener('keydown', event => {
     if (event.key !== 'Tab' || !gate) return;
     const items = [...welcome.querySelectorAll('button, a[href], input, select, textarea, [tabindex]')].filter(x => !x.disabled && x.tabIndex >= 0 && x.offsetParent);

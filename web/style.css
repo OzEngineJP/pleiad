@@ -8,7 +8,7 @@
 /* 独立した初回案内。設定は画面全体（下の「設定の画面」）なので、モーダルはこれだけ */
 .onboarding-dialog{position:fixed;inset:0;margin:auto;max-height:calc(100dvh - 48px);width:min(640px,calc(100vw - 32px));padding:28px;border:0;border-radius:var(--r-l);background:var(--surface-paper);color:var(--ink);box-shadow:0 8px 28px var(--shadow);overflow:auto}
 .onboarding-dialog::backdrop{background:var(--surface-veil)}
-.dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}
+.dialog-heading{display:flex;align-items:flex-start;gap:8px;margin-bottom:24px}
 .dialog-heading h2{margin:0;font-size:var(--fs-xl)}
 .onboarding-subtitle{margin:4px 0 0;font-size:var(--fs-s);color:var(--ink-weak)}
 /* 選んだ行は、脇の一覧と同じく「グレーの地から白へ持ち上がる」で表す（枠も輪も付けない） */
@@ -19,7 +19,7 @@
 .onboarding-dialog{transition:opacity var(--dur) var(--ease-out),transform var(--dur) var(--ease-out)}
 .onboarding-dialog.leaving{opacity:0;transform:translateY(-6px)}
 @media (prefers-reduced-motion:reduce){.onboarding-dialog,.onboarding-dialog.leaving{transition:none}}
-.dialog-heading>div{min-width:0}
+.dialog-heading>div{flex:1;min-width:0}
 .ob-links{display:flex;flex-wrap:wrap;gap:2px;margin:4px 0 0 -8px}
 .ob-links .btn{font-size:var(--fs-s);padding:3px 8px;color:var(--ink-blue)}
 .onboarding-auth:not(:empty){background:var(--surface-1);border-radius:var(--r-m);padding:10px 8px;margin-bottom:16px}

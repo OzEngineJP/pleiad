@@ -13033,7 +13033,12 @@ wss.on("connection", (ws, req) => {
 
         // 次に新しく始めるときの既定
         case "onboardingStatus":
-          return reply(true, { homeDir: os.homedir(), agents: listBackends().map(b => ({ id: b.id, label: b.label, description: b.description ?? "", ...installation(b.id) })), ...(await readOnboarding()) });
+          return reply(true, {
+            homeDir: os.homedir(),
+            agents: listBackends().map(b => ({ id: b.id, label: b.label, description: b.description ?? "", ...installation(b.id) })),
+            ...(await readOnboarding()),
+            ...(BOOT_ENV.AGENT_HOST_KIND === 'cloud' && { skipOnboarding: true }),
+          });
         case "onboardingSeen": {
           const saved = { ...(await readOnboarding()), seen: true };
           await fs.mkdir(store.dataDir, { recursive: true });

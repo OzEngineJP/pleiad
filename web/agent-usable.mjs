@@ -97,10 +97,10 @@ export function listKind(report) {
  *   'first'   初めて（まだ案内を見ていない・設定を終えていない）
  *   'none'    設定を終えた人で、使えるものが 0 件と分かっている
  *   null      出さない
- * 出さないとき: 分からないものがある・リモートの窓・スマホ・エージェントが 1 つも無い
+ * 出さないとき: クラウドのホスト・分からないものがある・リモートの窓・スマホ・エージェントが 1 つも無い
  */
 export function gateKind({ status, report, remote = false }) {
-  if (remote) return null;
+  if (remote || status?.skipOnboarding) return null;
   if (!status?.agents?.length) return null;
   if (!status.seen && !status.setupComplete) return 'first';
   return report.count0 ? 'none' : null;

@@ -1,5 +1,5 @@
 // 使えるエージェントが無いときの知らせ（実ブラウザー。docs/desktop-onboarding.md「使えるエージェントが無いとき」・docs/design-system.md「エージェントの行」）:
-//   起動時に 0 個 → 閉じられない案内（Esc・外のクリック）／歯車で設定へ行き、戻ると案内が戻る／SDK だけ先に済ませてからログインすると選べて、案内が自動で閉じる
+//   起動時の案内 → Esc・× で閉じる／歯車で設定へ行き、戻ると案内が戻る／SDK とログインがそろうと自動で閉じる
 //   確かめられない（未確認）だけのときは案内を出さない
 //   使っている途中で 0 個になる → 会話の中の一覧が出て送信ボタンだけ無効（下書きは書ける）／直ると一覧が消えて送れる
 //   エージェントの選択欄は使えないエージェントを選べない／送れなかった行から直して再送できる
@@ -219,15 +219,12 @@ try {
   browser = await chromium.launch({ executablePath: chromiumPath() });
   const scenes = [];
 
-  scenes.push(['起動時に 0 個: 閉じられない案内・歯車で設定へ・戻ると案内が戻る・SDK だけ先に済ませてからログインすると選べて自動で閉じる', async () => {
+  scenes.push(['起動時に 0 個: 歯車で設定へ・戻ると案内が戻る・SDK だけ先に済ませてからログインすると選べて自動で閉じる', async () => {
     const s = await scene({ login: false });
     const { page } = s;
     await page.waitForFunction(() => document.getElementById('onboardingDialog')?.open, null, { timeout: 20_000 });
     const title = await page.textContent('#onboardingTitle');
     check(/使えるエージェントがありません/.test(title), '見出し「使えるエージェントがありません」', title);
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(400);
-    check(await dialogOpen(page), 'Esc で閉じない');
     await page.mouse.click(4, 4);
     await page.waitForTimeout(300);
     check(await dialogOpen(page), '外のクリックで閉じない');
@@ -266,6 +263,34 @@ try {
     await page.waitForTimeout(300);
     check((await page.textContent('#modelChip')) === before, '使えないエージェントを押しても切り替わらない', await page.textContent('#modelChip'));
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
+  }]);
+
+  scenes.push(['初回案内を Esc と右上の×で閉じる', async () => {
+    for (const done of [false, true]) {
+      const { page } = await scene({ done });
+      const dialog = page.locator('#onboardingDialog');
+      await dialog.waitFor();
+      if (done) await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+      else await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'hidden' });
+      await page.locator('#settings').click();
+      await page.locator('#settingsView').waitFor();
+      await backToChat(page);
+      check(!(await dialogOpen(page)), '設定から会話に戻っても閉じた案内は出ない');
+    }
+  }]);
+
+  scenes.push(['初回案内をクラウドのホストでは出さない', async () => {
+    const { page, dataDir, errors } = await scene({
+      done: false, env: { AGENT_HOST_KIND: 'cloud' },
+      init: () => localStorage.setItem('agent-host-theme', 'light'),
+    });
+    await settled(page);
+    check(await page.locator('html').getAttribute('data-agent-gate') === 'off', 'クラウドでは案内を表示しない');
+    check(!(await dialogOpen(page)), 'クラウドの接続直後に案内が開いていない');
+    check(!fs.existsSync(path.join(dataDir, 'onboarding.json')), '初回案内の保存ファイルは不要');
+    check(errors.length === 0, 'ページの例外が無い', errors);
+    if (process.env.CLOUD_ONBOARDING_SHOT) await page.screenshot({ path: process.env.CLOUD_ONBOARDING_SHOT });
   }]);
 
   scenes.push(['確かめられない（未確認）だけのときは案内を出さない', async () => {
@@ -749,12 +774,12 @@ try {
     check(took <= 5000, 'ログインしたのを 5 秒以内に見つける', took);
   }]);
 
-  scenes.push(['リモートの窓（ホストにつないだ側）: 閉じられない窓は出さず、会話の中の一覧が「ホストの PC でログイン」を出す・歯車で設定へ行ける', async () => {
+  scenes.push(['リモートの窓（ホストにつないだ側）: 初回案内を出さず、会話の中の一覧が「ホストの PC でログイン」を出す・歯車で設定へ行ける', async () => {
     const s = await scene({ login: false, sdk: 'local', backends: 'claude', init: () => { window.plyRemote = { shell: 'desktop', hostId: 'abcdef012345', hostName: 'dev-host' }; } });
     const { page } = s;
     await page.waitForSelector('#prompt', { timeout: 20_000 });
     await page.waitForFunction(() => { const e = document.getElementById('noAgent'); return e && !e.hidden && e.offsetParent; }, null, { timeout: 20_000 }).catch(() => {});
-    check(!(await dialogOpen(page)), 'リモートの窓には閉じられない窓を出さない');
+    check(!(await dialogOpen(page)), 'リモートの窓には初回案内を出さない');
     check(await listShown(page), '会話の中の一覧が出る');
     const text = await page.innerText('#noAgent');
     check(text.includes('ホストの PC でログイン'), '一覧の行が「ホストの PC でログイン」を案内する', text);
@@ -765,13 +790,13 @@ try {
     check(s.errors.length === 0, 'ページの例外が無い', s.errors);
   }]);
 
-  scenes.push(['閉じられない窓が出ている間も、窓（ページ）は閉じられる（アプリの終了を止めない）', async () => {
+  scenes.push(['案内が出ている間も、窓（ページ）は閉じられる（アプリの終了を止めない）', async () => {
     // デスクトップ版の終了（閉じる・メニュー・トレイ・Alt+F4）は main プロセスの close / before-quit が受け持ち、ページの中身に聞かない（desktop/main.cjs）。
     // ページ側は、終了の確認（beforeunload）を持たず、モーダルが窓を閉じるのを止めないことだけを確かめる
     const s = await scene({ done: false, login: false, backends: 'claude,codex' });
     await s.page.waitForSelector('#prompt', { timeout: 20_000 });
     await s.page.waitForFunction(() => Boolean(document.getElementById('onboardingDialog')?.open), null, { timeout: 20_000 }).catch(() => {});
-    check(await dialogOpen(s.page), '閉じられない窓が出ている');
+    check(await dialogOpen(s.page), '案内が出ている');
     const before = await s.page.evaluate(() => ({ hasHandler: typeof window.onbeforeunload === 'function' }));
     check(!before.hasHandler, 'ページは beforeunload の止め方を持たない');
     const closed = new Promise(res => s.page.once('close', () => res(true)));

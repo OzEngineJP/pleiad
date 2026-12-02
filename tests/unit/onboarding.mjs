@@ -17,6 +17,9 @@ export default async function(t) {
   const missing = new Map([['fake', { supported: true, loggedIn: false }]]);
   const shouldShowOnboarding = (status, auth) => gateKind({ status, report: usableReport({ agents: status.agents, auth }) }) !== null;
   t.ok('First visit shows welcome even with an existing account', shouldShowOnboarding({ agents }, ready));
+  t.ok('Cloud hosts skip both startup dialogs regardless of saved setup or agent status',
+    !shouldShowOnboarding({ agents, skipOnboarding: true }, ready)
+    && !shouldShowOnboarding({ agents, seen: true, skipOnboarding: true }, missing));
   t.ok('Dismissed welcome stays closed on reload when configured', !shouldShowOnboarding({ agents, seen: true }, ready));
   t.ok('No configured accounts shows welcome again', shouldShowOnboarding({ agents, seen: true }, missing));
   t.ok('Existing completed setup does not repeat', !shouldShowOnboarding({ agents, setupComplete: true }, ready));

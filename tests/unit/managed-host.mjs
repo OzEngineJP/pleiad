@@ -53,6 +53,9 @@ export default async function (t) {
     t.ok('管理下ホストは環境変数の登録候補を無視し、画面に Pleiad Agent だけを返す',
       (await cmd('backends')).map(b => b.id).join() === 'pleiad-agent'
       && (await cmd('onboardingStatus')).agents.map(b => b.id).join() === 'pleiad-agent');
+    t.ok('管理下ホストだけが、初回案内を省くよう画面に伝える',
+      (await cmd('onboardingStatus')).skipOnboarding === true
+      && (await pcWs.cmd('onboardingStatus')).skipOnboarding === undefined);
     t.ok('印の無い PC は従来どおり指定されたバックエンドで会話を作れる',
       (await pcWs.cmd('backends')).map(b => b.id).join() === 'fake'
       && Boolean((await pcWs.cmd('newSession', { backend: 'fake', cwd: ROOT })).sessionId));
