@@ -120,7 +120,7 @@ export default async function (t) {
     syncHistory: () => { syncs++; }, refresh: async () => {},
     // 委譲の行（会話の分）を一緒に読む（web/task-cards.mjs）。このテストの対象外
     loadTaskCards: async () => {},
-    repaintTasks: noop, browserEmbedded: false, rightPane: { isOpen: () => false },
+    repaintTasks: noop, rightPane: { isOpen: () => false },
     taskChromeRows: new Map(), chromeWindowRows: [],
     cmd: () => new Promise((r, j) => { releaseHistory = r; failHistory = j; }),
     // 文言（web/i18n.mjs の t と client.mjs の html.t・ACTIVITY_LABEL）。このテストは文言を見ない

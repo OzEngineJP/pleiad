@@ -55,8 +55,10 @@ export default async function (t) {
     const desktop = await boot({ openNewest: false, rows });
     t.ok('PC の窓（前の会話を覚えていない）は今まで通り新しい会話から始める', desktop.startNew === 1 && desktop.select.length === 0);
     const client = fs.readFileSync(new URL('../../web/client.mjs', import.meta.url), 'utf8');
-    t.ok('client.mjs は Plus のブラウザーでも最後の会話を開く側に入れる',
-      /mobile: \(\) => Boolean\(app\.plusBrowser\) \|\| app\.inMobileShell\(\)/.test(client));
+    t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）でも最後の会話を開く側に入れる',
+      /mobile: \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded \|\| app\.inMobileShell\(\)/.test(client));
+    t.ok('client.mjs は Plus のブラウザー（土台・PC の窓）で空の未送信の会話を自動で増やさない',
+      /lazyNew: \(\) => Boolean\(app\.plusBrowser\) \|\| browserEmbedded/.test(client));
   }
 
   // ---- worktree の確かめ
@@ -71,6 +73,6 @@ export default async function (t) {
     t.ok('PC・リモートの窓は今まで通り確かめ、断られたら「確かめられませんでした」にする',
       pc.calls.worktree === 1 && pc.repo.worktreeCheckState() === 'failed');
     const wire = fs.readFileSync(new URL('../../web/client-wire/conversation.mjs', import.meta.url), 'utf8');
-    t.ok('会話の配線は Plus のブラウザーかどうかを渡す', /createConversationRepository\(\{[\s\S]*?plusBrowser: app\.plusBrowser,[\s\S]*?\}\);/.test(wire));
+    t.ok('会話の配線は会話だけの接続かの判定を渡す', /createConversationRepository\(\{[\s\S]*?conversationOnly: \(\) => app\.runtime\.conversationOnly,[\s\S]*?\}\);/.test(wire));
   }
 }

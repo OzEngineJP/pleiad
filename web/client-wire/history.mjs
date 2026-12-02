@@ -101,7 +101,7 @@ export function wireHistory() {
     get modalChild() { return app.modalChild; }, modalChildPermission: (...args) => app.modalChildPermission(...args), openConversation: app.openConversation, openWork: app.openWork,
     get paintDelegateCards() { return app.paintDelegateCards; }, paintDetailWaitingCards: (...args) => app.paintDetailWaitingCards(...args),
     get panels() { return app.panels; }, renderBackground: app.renderBackground, renderSessions: app.renderSessions,
-    get reportPanelError() { return app.reportPanelError; }, sessionLoads: app.sessionLoads, slowClient: app.slowClient, state: app.state, syncStopAndResume: app.syncStopAndResume,
+    get reportPanelError() { return app.reportPanelError; }, runtime: app.runtime, sessionLoads: app.sessionLoads, slowClient: app.slowClient, state: app.state, syncStopAndResume: app.syncStopAndResume,
     syncWaitingStatus: app.syncWaitingStatus, syncWorkEntry: app.syncWorkEntry, thread: app.thread, transport: app.transport, wrap: app.wrap,
   }));
 

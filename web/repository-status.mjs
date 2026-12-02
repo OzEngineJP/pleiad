@@ -1,5 +1,3 @@
-import { browserEmbedded } from './remote/browser-view.mjs';
-
 import { createAuxSlot, beginAux, settleAux, clearAux, auxState, auxData } from './composer-aux.mjs';
 import { t } from './i18n.mjs';
 import { busyPlan, shortPath } from './worktree-ui.mjs';
@@ -104,14 +102,15 @@ export function createRepositoryStatus({ sessionStore, selection, embedded: embe
 export function createConversationRepository(dependencies) {
   const {
     sessionStore, state, paintMoreEntry, paintSettingsNotice,
-    paintWorktreeLines, plusBrowser, browserAccess = () => null
+    paintWorktreeLines, plusBrowser, browserAccess = () => null,
+    conversationOnly = () => browserAccess() === 'conversation' || (Boolean(plusBrowser) && browserAccess() !== 'remote'),
   } = dependencies;
 
-  // Plus のブラウザーの接続のうち、会話だけを許された接続（組織のワークスペースなど）には、ホストが git・worktree の
+  // Plus のブラウザーの接続のうち、会話だけを許された接続（組織のワークスペースや古いホスト）には、ホストが git・worktree の
   // 確かめを返さない（core/remote/browser-workspace.mjs）。確かめると毎回「確かめられませんでした」になるので、
-  // 埋め込みの画面と同じく確かめない。リモートと同じ接続（'remote'）は端末と同じく確かめる
+  // 確かめない。リモートと同じ接続（'remote'）は端末と同じく確かめる
   const repository = createRepositoryStatus({
-    sessionStore, embedded: () => browserEmbedded || (Boolean(plusBrowser) && browserAccess() !== 'remote'),
+    sessionStore, embedded: conversationOnly,
     selection() {
       const sessionId = state.current;
       const session = state.sessions.find(row => row.id === sessionId);

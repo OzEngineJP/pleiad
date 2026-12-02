@@ -189,9 +189,10 @@ try {
     const hostKey = plus.state.hosts[hostId].publicKey;
     await pc.cmd('authLogin', { backend: 'fake' });
     const { sessionId } = await pc.cmd('newSession', { backend: 'fake', cwd: folder });
+    await pc.runTurn({ sessionId, prompt: 'echo:hello-' + name }, { ms: 20_000 });
     const loader = await listen((req, res) => {
       const { pathname } = new URL(req.url, 'http://localhost');
-      if (pathname === LOADER_PATH) return send(res, '<!doctype html><p id="status"></p><iframe id="view" style="width:98%;height:90%"></iframe><script type="module" src="/_pleiad-remote/loader.mjs"></script>');
+      if (pathname === LOADER_PATH) return send(res, '<!doctype html><style>html,body{margin:0;height:100%}</style><p id="status"></p><iframe id="view" style="width:98%;height:90%"></iframe><script type="module" src="/_pleiad-remote/loader.mjs"></script>');
       if (pathname === '/_pleiad-remote/loader.mjs') return send(res,
         `import { startHostLoader } from './browser-loader.mjs';
 const entry = new URL('/', location.origin);
@@ -264,6 +265,7 @@ startHostLoader({
           const id = options.name + (wrongOrigin ? '-wrong' : '');
           const iframe = document.createElement('iframe');
           iframe.id = id;
+          iframe.style.cssText = 'position:fixed;inset:0;width:960px;height:640px;border:0';
           document.body.append(iframe);
           const events = window.events[id] = [];
           window.mounts[id] = mountBrowserHost({ ...options, iframe, account: 'fixture',
@@ -311,11 +313,20 @@ startHostLoader({
         host.deviceId = device.id;
         await state(host.name, 'ready');
         const frame = page.frameLocator('#' + host.name).frameLocator('#view');
-        await frame.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 });
-        assert.equal(await frame.locator('#sidebar').isHidden(), true);
+        if (oldSide === 'host') {
+          await frame.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 });
+          assert.equal(await frame.locator('#sidebar').isHidden(), true);
+        } else {
+          await frame.locator('#sidebar').waitFor({ state: 'visible', timeout: 30_000 });
+          assert.equal(await frame.locator('html[data-remote-embedded]').count(), 0);
+          await frame.locator(`#sidebar .row[data-session="${host.sessionId}"][aria-current="page"]`).waitFor({ state: 'visible', timeout: 30_000 });
+          const listed = await host.pc.cmd('listSessions');
+          assert.equal(listed.filter(row => row.id !== host.delegatedSession).length, 1, 'opening the host window should open the latest session without creating an empty one');
+        }
+        if (process.env.PW_REMOTE_SHOT && host === mounted[0]) await page.screenshot({ path: process.env.PW_REMOTE_SHOT });
         views.push(frame);
       }
-      scenarios.push('PC approval code and embedded screen on two hosts');
+      scenarios.push('PC approval code, sidebar session list and latest conversation on two hosts');
       assert.notEqual(issued.get(mounted[0].hostId).at(-1).devicePub, issued.get(mounted[1].hostId).at(-1).devicePub);
       for (let i = 0; i < views.length; i++) {
         const status = await views[i].locator('html').evaluate(async () => {
@@ -372,6 +383,44 @@ startHostLoader({
 
       const [desk, cloud] = mounted;
       const [view, second] = views;
+      // Personal browser-remote window receives global events (new conversation & settings changes).
+      await view.locator('html').evaluate(async () => {
+        const { createHostSocket } = await import('/remote/browser-view.mjs');
+        const probe = createHostSocket(new URL('/ws', location.href));
+        window.globalEventProbe = { probe, events: [] };
+        await new Promise((resolve, reject) => {
+          probe.onerror = reject;
+          probe.onmessage = ({ data }) => {
+            const frame = JSON.parse(data);
+            if (frame.kind === 'ready') resolve();
+            if (frame.event) {
+              window.globalEventProbe.events.push(frame.event);
+              window.globalEventProbe.check?.();
+            }
+          };
+        });
+      });
+      await desk.pc.cmd('invoke', { op: 'settings.set', args: { key: 'confirmAgentSites', value: true } });
+      const { sessionId: liveAdded } = await desk.pc.cmd('newSession', { backend: 'fake', cwd: path.dirname(desk.file) });
+      await view.locator(`#sidebar .row[data-session="${liveAdded}"]`).waitFor({ state: 'visible', timeout: 15_000 });
+      const globalEvents = await view.locator('html').evaluate(async (_, addedId) => {
+        const { probe, events } = window.globalEventProbe;
+        const ready = () => events.some(e => e.type === 'settingsChanged') &&
+          events.some(e => e.type === 'prefs') &&
+          events.some(e => e.type === 'sessionsChanged' && e.sessionId === addedId);
+        if (!ready()) await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Timed out waiting for global events: ' + JSON.stringify(events.map(e => e.type)))), 15_000);
+          window.globalEventProbe.check = () => { if (ready()) { clearTimeout(timer); resolve(); } };
+        });
+        probe.close();
+        return events;
+      }, liveAdded, { timeout: 20_000 });
+      assert.ok(globalEvents.some(e => e.type === 'settingsChanged'), 'personal browser remote receives settingsChanged');
+      assert.ok(globalEvents.some(e => e.type === 'prefs'), 'personal browser remote receives prefs');
+      assert.ok(globalEvents.some(e => e.type === 'sessionsChanged' && e.sessionId === liveAdded), 'personal browser remote receives sessionsChanged');
+      await desk.pc.cmd('deleteSession', { sessionId: liveAdded });
+      await view.locator(`#sidebar .row[data-session="${liveAdded}"]`).waitFor({ state: 'detached', timeout: 15_000 });
+      scenarios.push('global events (new session, delete session, settingsChanged) in personal host window');
       const deskCaches = await view.locator('html').evaluate(bundleCacheNames);
       const cloudCaches = await second.locator('html').evaluate(bundleCacheNames);
       assert.equal(deskCaches.length, 1);
@@ -401,7 +450,7 @@ startHostLoader({
       const reloaded = page.waitForEvent('framenavigated', { predicate: frame => frame.url().startsWith(desk.hostOrigin + '/?'), timeout: 20_000 });
       await view.locator('html').evaluate(() => { setTimeout(() => location.reload(), 0); });
       await reloaded;
-      await view.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 });
+      await view.locator('#sidebar').waitFor({ state: 'visible', timeout: 30_000 });
       assert.equal(response403.length, 0);
       const unrelated = await context.newPage();
       assert.equal((await unrelated.goto(oldMarker)).status(), 403);
@@ -475,7 +524,7 @@ startHostLoader({
       await state('desk-org', 'ready');
       await assertTaskOpenDenied('desk-org', task.sessionId);
       const organization = page.frameLocator('#desk-org').frameLocator('#view');
-      await organization.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 }).catch(async error => {
+      await organization.locator('#sidebar').waitFor({ state: 'visible', timeout: 30_000 }).catch(async error => {
         const loader = page.frameLocator('#desk-org');
         const status = await loader.locator('#status').textContent({ timeout: 2_000 }).catch(() => '');
         const content = await organization.locator('body').innerText({ timeout: 2_000 }).catch(() => '');
@@ -525,6 +574,39 @@ startHostLoader({
       assert.equal(opened.ok, true, JSON.stringify(opened));
       assert.equal(sent.ok, true, JSON.stringify(sent));
       await desk.pc.waitFor(e => e.type === 'turnEnd' && e.sessionId === orgSession, { from: mark });
+      // Organization conversation-scoped connection shows only organization sessions and drops host-wide events.
+      await organization.locator(`#sidebar .row[data-session="${orgSession}"]`).waitFor({ state: 'visible', timeout: 15_000 });
+      assert.equal(await organization.locator(`#sidebar .row[data-session="${desk.sessionId}"]`).count(), 0);
+      await organization.locator('html').evaluate(async () => {
+        const { createHostSocket } = await import('/remote/browser-view.mjs');
+        const probe = createHostSocket(new URL('/ws', location.href));
+        window.orgEventProbe = { probe, events: [] };
+        await new Promise((resolve, reject) => {
+          probe.onerror = reject;
+          probe.onmessage = ({ data }) => {
+            const frame = JSON.parse(data);
+            if (frame.kind === 'ready') resolve();
+            if (frame.event) {
+              window.orgEventProbe.events.push(frame.event);
+              window.orgEventProbe.check?.();
+            }
+          };
+        });
+      });
+      await desk.pc.cmd('invoke', { op: 'settings.set', args: { key: 'confirmAgentSites', value: false } });
+      const { sessionId: sentinelOrg } = await execute(organization, [['newSession', { backend: 'fake', cwd: path.dirname(desk.file) }]]).then(([r]) => r.result);
+      const orgEvents = await organization.locator('html').evaluate(async (_, expectedId) => {
+        const { probe, events } = window.orgEventProbe;
+        const ready = () => events.some(e => e.type === 'sessionsChanged' && e.sessionId === expectedId);
+        if (!ready()) await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Timed out waiting for org sentinel event: ' + JSON.stringify(events.map(e => e.type)))), 15_000);
+          window.orgEventProbe.check = () => { if (ready()) { clearTimeout(timer); resolve(); } };
+        });
+        probe.close();
+        return events;
+      }, sentinelOrg, { timeout: 20_000 });
+      assert.ok(!orgEvents.some(e => e.type === 'settingsChanged' || e.type === 'prefs'), 'organization conversation connection must not receive host-wide settings events');
+      await desk.pc.cmd('deleteSession', { sessionId: sentinelOrg });
       const sessions = [desk.sessionId, orgSession];
       const [secondOrg] = await execute(organization, [['newSession', { backend: 'fake', cwd: path.dirname(desk.file) }]]);
       assert.equal(secondOrg.ok, true);
@@ -544,9 +626,15 @@ startHostLoader({
       assert.ok(JSON.stringify(orgWaiting).length < 4000, 'waiting snapshot should contain two bounded previews');
       assert.ok(orgWaiting.cards.every(c => c.lazyInput && c.input === undefined));
       // The embedded view opens a conversation through the shell, which owns the session list.
+      const orgReopened = page.waitForEvent('framenavigated', {
+        predicate: frame => frame.url().startsWith(desk.hostOrigin + '/?') && frame.url().includes('open=' + orgSession),
+        timeout: 20_000,
+      });
       await page.evaluate(sessionId => {
         window.mounts['desk-org'].attachFrame(document.getElementById('desk-org'), sessionId);
       }, orgSession);
+      await orgReopened;
+      await organization.locator('#sidebar').waitFor({ state: 'visible', timeout: 30_000 });
       const approval = organization.locator(`.mw[data-key="perm:${orgCard.id}"] .card > .card:not(.done)`);
       const approve = approval.locator('.card-actions .btn-primary');
       await approve.waitFor();
@@ -566,7 +654,7 @@ startHostLoader({
         window.mount(value);
       }, options(desk));
       await state('desk', 'ready');
-      await view.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 });
+      await view.locator('#sidebar').waitFor({ state: 'visible', timeout: 30_000 });
       const orgWorkspace = await page.evaluate(() => window.events['desk-org'].find(status => status.state === 'ready').workspace);
       assert.equal((await view.locator('html').evaluate(bundleCacheNames)).length, 2);
       await page.evaluate(options => window.clearHostCache(options), { ...options(desk), workspace: orgWorkspace });
@@ -673,7 +761,7 @@ startHostLoader({
       await state(desk.name, 'ready', 3);
       await until(async () => await view.locator('html').evaluate(() => location.href).catch(() => beforeDrop) !== beforeDrop,
         'loader binds the view again after reconnection');
-      await view.locator('html[data-remote-embedded]').waitFor({ timeout: 30_000 });
+      await view.locator('#sidebar').waitFor({ state: 'visible', timeout: 30_000 });
       await until(async () => await authCheck() === 204, 'rebound view reaches the host');
       scenarios.push('recovery requested while reconnecting after the worker lost the route');
 

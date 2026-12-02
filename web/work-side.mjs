@@ -1,5 +1,4 @@
 import { notify } from "./file-actions.mjs";
-import { browserEmbedded } from "./remote/browser-view.mjs";
 import { clock } from "./tool-bundle.mjs";
 import { resolvedModel } from "./composer-controls.mjs";
 import { modelDisplayName } from "./composer-labels.mjs";
@@ -204,7 +203,7 @@ export function createClientWorkSupport(dependencies) {
   }
 
   function restorePastSubagents(sessionId) {
-    if (browserEmbedded || !dependencies.$('workDialog').open || !sessionId || dependencies.state.current !== sessionId) return;
+    if (dependencies.runtime?.conversationOnly || !dependencies.$('workDialog').open || !sessionId || dependencies.state.current !== sessionId) return;
     if (dependencies.isRunningHere()) return;
     const backend = dependencies.activeBackendId();
     const liveOrigins = new Set(dependencies.subagentsHere().map(a => a.origin));
@@ -233,7 +232,7 @@ export function createClientWorkSupport(dependencies) {
   let childSubagents;
 
   function restoreChildSubagents() {
-    if (browserEmbedded || !dependencies.$('workDialog').open) return;
+    if (dependencies.runtime?.conversationOnly || !dependencies.$('workDialog').open) return;
     const roots = new Set(bg.scope?.sessions() ?? []);
     if (dependencies.state.current) roots.add(dependencies.state.current);
     childSubagents.update([...roots].flatMap(id => taskTree(dependencies.allTasks(), id).map(({ task }) => task)));
@@ -268,7 +267,7 @@ export function createClientWorkSupport(dependencies) {
 
   function syncWorkEntry() {
     const items = backgroundItems();
-    if (dependencies.state.current && !dependencies.state.loadingSession && !browserEmbedded && !dependencies.isRunningHere()) {
+    if (dependencies.state.current && !dependencies.state.loadingSession && !dependencies.runtime?.conversationOnly && !dependencies.isRunningHere()) {
       const known = new Set(items.filter(item => item.source === 'native').map(item => item.origin));
       for (const call of pastSubagentCalls()) {
         if (known.has(call.id) || bg.notFound.has(`${dependencies.state.current}:${call.id}`)) continue;

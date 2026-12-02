@@ -5,8 +5,8 @@ export function readLocalStorage() {
   try { return globalThis.localStorage; } catch { return undefined; }
 }
 
-/** @param {{ isConnected: () => boolean }} options */
-export function createClientRuntime({ isConnected }) {
+/** @param {{ isConnected: () => boolean, browserScoped?: boolean }} options */
+export function createClientRuntime({ isConnected, browserScoped = false }) {
   let homeDir = '';
   let serverStartedAt = null;
   let hostCaps;
@@ -33,6 +33,8 @@ export function createClientRuntime({ isConnected }) {
     get voice() { return voice; },
     /** Plus のブラウザーの接続で、ホストが許す範囲（'remote' | 'conversation'）。古いホスト・ほかの接続は null */
     get browserAccess() { return browserAccess; },
+    /** ホストが会話の操作だけ許すブラウザー接続（組織のワークスペースや古いホスト）か */
+    get conversationOnly() { return browserAccess === 'conversation' || (browserScoped && browserAccess !== 'remote'); },
 
     receiveVoice(ready) { voice = ready.voice === 1; },
     receiveClock(ready) {

@@ -3019,7 +3019,7 @@ const browserUnifyWs = createBrowserUnifyWs({ relay: chromeRelay ?? null, ports:
   // 残ったタブの URL の張り直し。Pleiad だったことの分かる port（このプロセスで替わる前・前回の起動のもの）だけを触る
   movedUrl: url => movedPageUrl(url, { from: earlierPagePorts, to: pagePorts, secret: pageSecrets.key, htmlKeys }),
   mask: message => secretMasker.json(message),
-  clients: () => new Set([...runtime.sockets].filter(client => !browserConnections.has(client))),
+  clients: () => new Set([...runtime.sockets].filter(client => !isBrowserConversation(client))),
   watching: client => watching.get(client), watchingModal: client => watchingModal.get(client),
   watchingThread: client => {
     const slot = watchingThread.get(client);
@@ -3091,6 +3091,16 @@ const browserConnections = new WeakMap();
 const browserLevel = scope => browserAccess(scope, {
   cloudTenantId: BOOT_ENV.AGENT_HOST_KIND === 'cloud' ? cloudRuntime.tenantId ?? null : null,
 });
+const isBrowserRemote = ws => browserConnections.has(ws) && browserLevel(browserConnections.get(ws)) === 'remote';
+const isBrowserConversation = ws => browserConnections.has(ws) && browserLevel(browserConnections.get(ws)) !== 'remote';
+
+function sendBrowserSessionFrame(ws, sessionId, text) {
+  const scope = browserConnections.get(ws);
+  if (!scope || !sessionId) return;
+  void browserCanUseSession(scope, sessionId).then(visible => {
+    if (visible && ws.readyState === ws.OPEN && browserConnections.get(ws) === scope) ws.send(text);
+  }).catch(() => {});
+}
 
 async function browserCanUseSession(scope, id) {
   return (await conversationWorkspaceAccess(browserWorkspaceKey(scope)))(id) && !(await isInternalSessionId(id));
@@ -3873,7 +3883,12 @@ function sendTo(frame, waiting) {
   for (const ws of runtime.sockets) {
     if (ws.readyState !== ws.OPEN) continue;
     if (browserConnections.has(ws)) {
-      if (event?.sessionId && wanted(ws, event)) scoped.push(ws);
+      if (event?.sessionId) {
+        if (wanted(ws, event)) scoped.push(ws);
+      } else if (!waiting && isBrowserRemote(ws)) {
+        sent = true;
+        ws.send(text);
+      }
       continue;
     }
     // 見ていない会話の分は送らないが、届け先が居たことにする（誰も居ないときだけ溜める）
@@ -4067,7 +4082,11 @@ chromeConnection?.onChange(state => {
  */
 const chromeControlSend = event => {
   const text = JSON.stringify({ kind: P.EVENT, event });
-  for (const ws of runtime.sockets) if (ws.readyState === ws.OPEN && !browserConnections.has(ws)) ws.send(text);
+  for (const ws of runtime.sockets) {
+    if (ws.readyState !== ws.OPEN) continue;
+    if (!browserConnections.has(ws)) ws.send(text);
+    else if (isBrowserRemote(ws)) sendBrowserSessionFrame(ws, event.sessionId, text);
+  }
 };
 chromeControl?.onChange(state => chromeControlSend({ type: 'chromeControl', ...state }));
 // The protected desktop pill needs only window refs and the control state. No page content is sent.
@@ -4131,7 +4150,11 @@ function sendChromeWindow(ids) {
     if (last ? JSON.stringify(last) === JSON.stringify(summary) : !summary.windows) continue;
     if (summary.windows) chromeWindowSent.set(id, summary); else chromeWindowSent.delete(id);
     const text = JSON.stringify(chromeWindowFrame(id, summary));
-    for (const ws of runtime.sockets) if (ws.readyState === ws.OPEN && !browserConnections.has(ws)) ws.send(text);
+    for (const ws of runtime.sockets) {
+      if (ws.readyState !== ws.OPEN) continue;
+      if (!browserConnections.has(ws)) ws.send(text);
+      else if (isBrowserRemote(ws)) sendBrowserSessionFrame(ws, id, text);
+    }
   }
 }
 chromeRelay?.view.onChange((sessionId, kind, from) => sendChromeWindow(kind === 'rebind' ? [from, sessionId] : [sessionId]));
@@ -7890,9 +7913,21 @@ function permissionNotice(id, payload, scoped = false) {
     ...(!scoped ? { computerApp, settingChange } : {}) };
 }
 
-function notifyWaiting(ws) {
+function notifyWaiting(ws, scope = null) {
   for (const [id, w] of runtime.waiting) {
     if (w.relay || w.notified) continue;
+    if (scope) {
+      const card = { ...w.payload, remote: w.remote };
+      void browserCanSeeCard(scope, card).then(visible => {
+        if (!visible || ws.readyState !== ws.OPEN || browserConnections.get(ws) !== scope) return;
+        if (runtime.waiting.get(id) !== w || w.notified || w.remote !== card.remote ||
+            w.payload.remoteOrigin !== card.remoteOrigin || w.payload.targetSessionId !== card.targetSessionId ||
+            w.payload.browserHandoff !== card.browserHandoff) return;
+        ws.send(secretMasker.json(JSON.stringify({ kind: P.EVENT, event: permissionNotice(id, w.payload, true) })));
+        w.notified = true;
+      }).catch(() => {});
+      continue;
+    }
     const event = permissionNotice(id, w.payload);
     ws.send(secretMasker.json(JSON.stringify({ kind: P.EVENT, event })));
     w.notified = true;
@@ -11992,7 +12027,7 @@ wss.on("connection", (ws, req) => {
   }));
   waitingConnections.set(ws, { id: crypto.randomUUID(), sent: -1, visible: new Set() });
   deliverWaiting(ws);
-  if (!browserScope) notifyWaiting(ws);
+  if (!browserScope || browserRemote) notifyWaiting(ws, browserScope);
   // エージェントのブラウザー（PC の Chrome）への接続の今の状態。ホストの PC の画面だけ（リモートの端末へは送らない）
   if (local) hostScreens.add(ws);
   if (chromeConnection && local) ws.send(JSON.stringify(chromeBrowserFrame(chromeConnection.state())));
@@ -12000,6 +12035,13 @@ wss.on("connection", (ws, req) => {
   if (!browserScope) {
     for (const state of chromeControl?.snapshot() ?? []) ws.send(JSON.stringify({ kind: P.EVENT, event: { type: 'chromeControl', ...state } }));
     for (const text of chromeWindowFrames()) ws.send(text);
+  } else if (browserRemote) {
+    for (const state of chromeControl?.snapshot() ?? []) {
+      sendBrowserSessionFrame(ws, state.sessionId, JSON.stringify({ kind: P.EVENT, event: { type: 'chromeControl', ...state } }));
+    }
+    for (const id of chromeRelay?.view.sessions() ?? []) {
+      sendBrowserSessionFrame(ws, id, JSON.stringify(chromeWindowFrame(id, chromeWindowState(id))));
+    }
   }
   ws.on("close", () => {
     detach(ws);

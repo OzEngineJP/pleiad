@@ -3,7 +3,6 @@
 import { createHistoryRequests, createHistoryHeader, createMainHistory } from '../conversation-presentation.mjs';
 import { createHistoryBoundaries } from '../history/boundaries.mjs';
 import { createHistoryNavigation } from '../history/navigation.mjs';
-import { browserEmbedded } from '../remote/browser-view.mjs';
 import { mountResumeStrip } from '../generated/react.mjs';
 import { createClientWorkStatus } from '../work-status.mjs';
 import { createClientInterrupt } from '../interrupt.mjs';
@@ -30,7 +29,7 @@ export function wireConversation() {
     get sessionTodo() { return app.sessionTodo; }, get suggestTitle() { return app.suggestTitle; }, thread: app.thread,
     get toc() { return app.toc; }, uiStore: app.uiStore,
   }));
-  app.sessionStore = createSessionStore({ cmd: app.requestHost, browserEmbedded });
+  app.sessionStore = createSessionStore({ cmd: app.requestHost, conversationOnly: () => app.runtime.conversationOnly });
   ({ outboxes: app.outboxes, receipts: app.receipts, saveReceipts: app.saveReceipts, refreshOutbox: app.refreshOutbox, settleReceipt: app.settleReceipt, cancelReceipt: app.cancelReceipt, receiptFor: app.receiptFor, sendingIds: app.sendingIds, unsentLocal: app.unsentLocal, conversationWrites: app.conversationWrites } = app.chatDelivery.initDelivery());
   app.sessionAccess = createSessionAccess(app.uiStore, app.sessionStore);
   app.agents = createClientAgents({
@@ -112,7 +111,7 @@ export function wireConversation() {
   app.conversationRepository = createConversationRepository({
     sessionStore: app.sessionStore, state: app.state, get panels() { return app.panels; }, paintMoreEntry: app.paintMoreEntry,
     get controls() { return app.controls; }, paintSettingsNotice: app.paintSettingsNotice, paintWorktreeLines: app.paintWorktreeLines,
-    plusBrowser: app.plusBrowser, browserAccess: () => app.runtime.browserAccess,
+    conversationOnly: () => app.runtime.conversationOnly,
   });
   ({ repository: app.repository, refreshGit: app.refreshGit, refreshWorktree: app.refreshWorktree, worktreeTurnsChanged: app.worktreeTurnsChanged, worktreeLineMode: app.worktreeLineMode,
     worktreeBusyPlan: app.worktreeBusyPlan, worktreeCheckState: app.worktreeCheckState,

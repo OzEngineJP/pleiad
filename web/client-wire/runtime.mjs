@@ -15,7 +15,7 @@ import { app } from '../client-app.mjs';
 
 export function wireRuntime() {
   app.readStorage = readLocalStorage();
-  app.runtime = createClientRuntime({ isConnected: () => app.transport.connected });
+  app.runtime = createClientRuntime({ isConnected: () => app.transport.connected, browserScoped: Boolean(app.plusBrowser) || browserEmbedded });
   ({ whenOnline: app.whenOnline } = app.runtime);
   ({ readCompletions: app.readCompletions, displayed: app.displayed, acknowledgeDisplayed: app.acknowledgeDisplayed, noteShown: app.noteShown } = createConversationReadState({
     readStorage: app.readStorage,
@@ -26,10 +26,7 @@ export function wireRuntime() {
 
   app.token = new URL(location.href).searchParams.get("token") ?? "";
   app.$ = (id) => document.getElementById(id);
-  if (browserEmbedded) {
-    document.documentElement.dataset.remoteEmbedded = '';
-    installHostDownloads(notify);
-  }
+  installHostDownloads(notify);
   ({
     log: app.log, thread: app.thread,
   } = createHistoryElements({

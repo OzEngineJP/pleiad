@@ -73,9 +73,6 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 /* mark 型ロゴの文書内シンボル入れ物（web/brand-marks.mjs）。CSP style-src 'self' 下でもフローから外して 0×0 に保つ */
 .brand-mark-symbols{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
 [hidden]{display:none!important}
-html[data-remote-embedded] body{grid-template-columns:minmax(0,1fr)!important}
-html[data-remote-embedded] :is(#sidebar,.side-opener){display:none!important}
-html[data-remote-embedded] body>main{grid-column:1}
 
 /* ---- スクロールバー。溝は透明にして、乗っている面（白・脇のグレー・コード）をそのまま見せる。
    つまみは丸い棒。10px の幅に 2px の透明な縁を取り、見える太さは 6px。触れると一段濃くなる ---- */

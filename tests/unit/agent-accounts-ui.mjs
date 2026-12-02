@@ -378,7 +378,7 @@ export default async function test(t) {
     }
     {
       const asks = [];
-      const store = createSessionStore({ browserEmbedded: true, cmd: async (command) => { asks.push(command); return {}; } });
+      const store = createSessionStore({ conversationOnly: true, cmd: async (command) => { asks.push(command); return {}; } });
       await Promise.all([
         store.worktree({ sessionId: 'example' }), store.taskTree('example'), store.tasks(['task-example']), store.lineage('example'),
         store.connections.claude.get('claude'), store.connections.accounts.get('codex'), store.connections.endpoints.get('all'),
@@ -386,7 +386,7 @@ export default async function test(t) {
       ]);
       assert.equal(await store.isDelegated('example'), false);
       assert.deepEqual(asks, ['loadSession']);
-      check('Pleiad Plus loads conversation history within its permitted commands');
+      check('conversation-only browser connections load history within permitted commands');
     }
     {
       let opened = 0, signedIn = 0;

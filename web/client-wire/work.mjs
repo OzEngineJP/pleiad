@@ -2,7 +2,6 @@
 // 元の client.mjs（分ける前）の L1223–1372 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
 import { createReadonlyHistory } from '../conversation-presentation.mjs';
 import { createDelegateCards } from '../history/delegate-cards.mjs';
-import { browserEmbedded } from '../remote/browser-view.mjs';
 import { createTocRowsPresentation, mountWorkCommand, openTocSheet } from '../generated/react.mjs';
 import { createClientTaskCards } from '../task-cards.mjs';
 import { createClientWorkDetail } from '../work-detail.mjs';
@@ -40,7 +39,7 @@ export function wireWork() {
   /** browser.chromeWindows の行そのまま（この会話と直接の子。入口の窓数と ⋯ の一覧が読む）。会話を替えたら捨てる */
   app.chromeWindowRows = [];
   app.conversationBrowserWindows = createConversationBrowserWindows({
-    state: app.state, browserEmbedded,
+    state: app.state, runtime: app.runtime,
     get chromeWindowRows() { return app.chromeWindowRows; }, set chromeWindowRows(value) { app.chromeWindowRows = value; },
     get panels() { return app.panels; }, $: app.$,
     get reportPanelError() { return app.reportPanelError; }, openConversation: app.openConversation, modalPaneTarget: (...args) => app.modalPaneTarget(...args),

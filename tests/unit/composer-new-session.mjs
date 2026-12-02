@@ -135,7 +135,7 @@ export default async function (t) {
       return { session, draft: state.current ? session?.nextSettings : context.draftView(state.draft.changes ?? []), backend: 'fake' };
     }, loadHistory: createSessionStore({ cmd }).loadHistory, retainPlan, historyPane: { backfill: null, paintBefore: null, painting: false, olderFail: null },
     taskChromeRows: new Map(), chromeWindowRows: [], sessionContext: { isOpen: () => false }, rightPane: { isOpen: () => false },
-    browserEmbedded: false, repaintTasks: noop,
+    repaintTasks: noop,
     cancelBackfill: noop, maybeLoadOlder: noop, hideOlder: noop, splitFirstPaint: () => null, paintedFloor: () => 0, requestAnimationFrame: noop, loadBranches: (id) => context.branches.load(id), retainThread: noop, holdReading: noop, t: (k, params) => params?.error ? `${k}: ${params.error}` : k, html: { t: k => k }, sys: noop, escText: x => x, NL: '\n',
     creatingSession: null, freshSessionId: null,
     scheduleSessionPaint: noop, paintWorktreeLines: noop, syncWorkResume: noop,

@@ -1,14 +1,13 @@
 import { createHistoryApprovalCards } from '../history-approval-cards.mjs';
 import { hhmm } from '../client-format.mjs';
 import { fetchToolInput } from '../tool-input-lazy.mjs';
-import { browserEmbedded } from '../remote/browser-view.mjs';
 import { t } from '../i18n.mjs';
 
 export function createApprovalPresentation(dependencies) {
   const {
     $, activeBackendId, activity, append, approvals, capsOf, chromeAgentName, closeTurnEl, handoffActions,
     historyActions, historyBodies, historyBrowser, isRunningHere, modalChildPermission, openConversation,
-    openWork, paintDetailWaitingCards, renderBackground, renderSessions, sessionLoads, slowClient, state,
+    openWork, paintDetailWaitingCards, renderBackground, renderSessions, runtime, sessionLoads, slowClient, state,
     syncStopAndResume, syncWaitingStatus, syncWorkEntry, thread, transport, wrap,
   } = dependencies;
   const {
@@ -28,7 +27,7 @@ export function createApprovalPresentation(dependencies) {
     openBrowserScreen: id => dependencies.panels.openBrowserScreen(id, { follow: true }),
     takeOverOnDevice: id => dependencies.panels.takeOverOnDevice(id),
     connectionGeneration: () => transport.generation,
-    recordWaiting: browserEmbedded ? () => {} : entry => slowClient.recordWaiting(entry),
+    recordWaiting: entry => { if (!runtime?.conversationOnly) slowClient.recordWaiting(entry); },
   });
 
   function paintWaitingCards(ev) {

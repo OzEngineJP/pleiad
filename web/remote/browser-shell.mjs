@@ -79,7 +79,7 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
   worker.postMessage({ type: 'bind' }, [controls.port1]);
   const requests = new Set();
   function attachFrame(frame, sessionId) {
-    detachFrame?.();
+    detachFrame?.(frame);
     let unbindRequests;
     const release = () => {
       unbindRequests?.();
@@ -102,12 +102,12 @@ export function mountBrowserHost({ iframe, hostOrigin, account, hostId, hostKey,
     const loader = new URL(LOADER_PATH, origin);
     if (sessionId) loader.searchParams.set('open', sessionId);
     frame.src = loader.href;
-    const detach = () => {
+    const detach = nextFrame => {
       if (detachFrame !== detach) return;
       window.removeEventListener('message', bind);
       binding?.postMessage({ type: 'status', state: 'stopped' });
       release();
-      frame.src = 'about:blank';
+      if (nextFrame !== frame) frame.src = 'about:blank';
       detachFrame = undefined;
     };
     return detachFrame = detach;

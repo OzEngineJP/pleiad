@@ -78,7 +78,7 @@ export function createMainControls(ports) {
   /** 入力欄のアカウントの出し分け。登録が無く、選んでもいない会話には、モデルの面にアカウントの節を出さない */
   async function syncAccount(s, bid, { value = composerSelection().account, visible = true, current = () => true } = {}) {
     const supported = Boolean(ports.capsOf(bid).accounts);
-    const list = supported && visible && !browserEmbedded ? await ports.loadAccounts(bid) : [];
+    const list = supported && visible && !ports.runtime?.conversationOnly ? await ports.loadAccounts(bid) : [];
     if (!current()) return;
     ports.accountShown = visible && supported && (list.length > 0 || Boolean(value));
     const chosen = list.find((a) => a.id === value);
@@ -91,7 +91,7 @@ export function createMainControls(ports) {
   /** 入力欄の接続先の出し分け。選べないエージェントでは節を出さない。消えた・確認に失敗した接続先は入力欄の上に一文 */
   async function syncEndpoint(s, bid, { value: selected = ports.endpointOf(s), visible = Boolean(s), current = () => true } = {}) {
     const supported = Boolean(ports.capsOf(bid).compatEndpoints);
-    const list = supported && !browserEmbedded ? await ports.compatEndpoints.load().catch(() => []) : [];
+    const list = supported && !ports.runtime?.conversationOnly ? await ports.compatEndpoints.load().catch(() => []) : [];
     if (!current()) return;
     const value = supported ? selected : '';
     ports.endpointShown = visible && supported;

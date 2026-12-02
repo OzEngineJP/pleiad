@@ -53,7 +53,8 @@ export function createConversationSelection({ read, drafts, history, selected, c
   };
 }
 
-export function createSessionStore({ cmd: request, browserEmbedded = false, queryClient }) {
+export function createSessionStore({ cmd: request, conversationOnly = false, queryClient }) {
+  const restricted = typeof conversationOnly === 'function' ? conversationOnly : () => Boolean(conversationOnly);
   const candidates = createCandidateQueries(queryClient);
   const modes = candidates('modes', backend => request('modes', { backend }));
   const models = candidates('models', key => {
@@ -81,14 +82,14 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
   };
   const efforts = createEffortsLoader({ cmd: request, candidates });
   const usageReads = candidates('usage', args => request('providerUsage', args), { staleTime: 0, gcTime: 0 });
-  const usage = createUsageSource((command, args) => browserEmbedded ? Promise.resolve(null) : request(command, args), {
-    readUsage: args => browserEmbedded ? Promise.resolve(null) : usageReads.get(args),
+  const usage = createUsageSource((command, args) => restricted() ? Promise.resolve(null) : request(command, args), {
+    readUsage: args => restricted() ? Promise.resolve(null) : usageReads.get(args),
   });
   const connections = {
-    claude: createAccountRequestCache({ read: () => browserEmbedded ? {} : request('claudeAccounts') }),
-    accounts: createAccountRequestCache({ read: async backend => browserEmbedded ? []
+    claude: createAccountRequestCache({ read: () => restricted() ? {} : request('claudeAccounts') }),
+    accounts: createAccountRequestCache({ read: async backend => restricted() ? []
       : (await request('invoke', { op: 'accounts.list', args: { backend } })).accounts ?? [] }),
-    endpoints: createAccountRequestCache({ read: () => browserEmbedded ? {} : request('compatEndpoints') }),
+    endpoints: createAccountRequestCache({ read: () => restricted() ? {} : request('compatEndpoints') }),
   };
   const worktrees = candidates('worktree', key => request('worktreeCheck', JSON.parse(key)));
   const gitStatus = candidates('gitStatus', ([args]) => request('gitStatus', args), { staleTime: 2_000, gcTime: 60_000 });
@@ -149,7 +150,7 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
     connections,
     gitStatus: (args, { cwd = args.cwd, fresh = false } = {}) => gitStatus.get([{ ...args, fresh }, cwd ?? ''], { refresh: fresh }),
     listFolders: path => folders.get(path),
-    worktree: args => browserEmbedded ? Promise.resolve(null) : worktrees.get(JSON.stringify(args)),
+    worktree: args => restricted() ? Promise.resolve(null) : worktrees.get(JSON.stringify(args)),
     rememberGitRoot(cwd, root) { if (root) gitRoots.set(cwd, root); else gitRoots.delete(cwd); },
     invalidateWorktrees(affects = () => true) {
       worktrees.invalidate((key, value) => {
@@ -157,7 +158,7 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
         return affects(args, value, gitRoots.get(args.cwd));
       });
     },
-    taskTree: id => browserEmbedded ? Promise.resolve(null) : taskTrees.get(id),
+    taskTree: id => restricted() ? Promise.resolve(null) : taskTrees.get(id),
     invalidateTaskTrees(task) {
       if (!task) return taskTrees.invalidate();
       for (const id of taskTrees.keys()) {
@@ -165,8 +166,8 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
           row.taskId === task.taskId || (row.sessionId && row.sessionId === task.parentSessionId))) taskTrees.invalidate(id);
       }
     },
-    tasks: async ids => browserEmbedded || !ids.length ? [] : await request('agentTasks', { taskIds: ids }) ?? [],
-    lineage: id => browserEmbedded ? Promise.resolve(null) : lineages.get(id),
+    tasks: async ids => restricted() || !ids.length ? [] : await request('agentTasks', { taskIds: ids }) ?? [],
+    lineage: id => restricted() ? Promise.resolve(null) : lineages.get(id),
     invalidateLineage: () => lineages.invalidate(),
     invalidateLineageHistory(id) {
       lineages.invalidate(id);
@@ -175,7 +176,7 @@ export function createSessionStore({ cmd: request, browserEmbedded = false, quer
       }
     },
     async isDelegated(id) {
-      if (browserEmbedded) return false;
+      if (restricted()) return false;
       const row = await request('invoke', { op: 'sessions.get', args: { sessionId: id } });
       return row?.delegated;
     },

@@ -5,7 +5,6 @@ import { retainPlan } from '../../history-sync.mjs';
 import { isInterrupted, interruptReadPoint } from '../../interrupt.mjs';
 import { motionDuration, EASING, forkPending } from '../../branch-view.mjs';
 import { ACTIVITY_LABEL } from '../../live-turn.mjs';
-import { browserEmbedded } from '../../remote/browser-view.mjs';
 import { commonPrefix } from '../../branches.mjs';
 import { createSaveOperation } from './save-operation.mjs';
 import { createSessionSettings, nextSettingsFields } from './session-settings.mjs';
@@ -228,13 +227,13 @@ export function createConversationOperations({
   transport, randomId, storage, history = { paint() {} }, selected = () => {},
   draftChanged = () => {}, settingsChanged = () => {}, patchRow = () => {},
   sessionCreated = () => {}, adoptUploads = () => {}, outboxChanged = () => {}, schedulesChanged = () => {},
-  compact, browserEmbedded = false, queryClient, notConnected = () => 'Not connected', sessionStore, route,
+  compact, conversationOnly = false, queryClient, notConnected = () => 'Not connected', sessionStore, route,
 }) {
   const request = (name, args, options) => transport.request(name, args, options);
   const generation = () => transport.generation;
   const invoke = (op, args = {}) => request('invoke', { op, args });
   let disposed = false;
-  const reads = sessionStore ?? createSessionStore({ cmd: request, browserEmbedded, queryClient });
+  const reads = sessionStore ?? createSessionStore({ cmd: request, conversationOnly, queryClient });
   const commands = createConversationRequests(request);
   const drafts = createConversationDrafts({
     request: commands.saveDraft, storage, randomId,
@@ -989,7 +988,7 @@ export function createMainConversationSelection(ports) {
     syncResume();
     mainView.finish(res, { keepUpTo, quiet });
     ports.restorePastSubagents(id);
-    if (!browserEmbedded) ports.loadBranches(id).then(() => {
+    if (!runtime?.conversationOnly) ports.loadBranches(id).then(() => {
       if (state.current !== id || load && state.displayLoad !== load) return;
       if (state.busy) { ports.pendingBranchReload = true; return; }
       const stick = atBottom();

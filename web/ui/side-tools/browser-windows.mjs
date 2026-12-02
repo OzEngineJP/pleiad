@@ -16,7 +16,7 @@ export function chromeAgentName(id, { currentId, sessions, backends, activeBacke
 
 export function createConversationBrowserWindows(dependencies) {
   const {
-    state, $, browserEmbedded, openConversation, modalPaneTarget, paintDelegateCards, conversationSupport,
+    state, $, runtime, openConversation, modalPaneTarget, paintDelegateCards, conversationSupport,
     showMenu
   } = dependencies;
   let taskChromeRequest = 0;
@@ -62,7 +62,7 @@ export function createConversationBrowserWindows(dependencies) {
   async function refreshTaskChromeWindows({ opening = false } = {}) {
     const sessionId = state.current;
     const request = ++taskChromeRequest;
-    if (!sessionId || browserEmbedded || (!opening && !dependencies.rightPane.isOpen() && !$('workDialog').open)) return;
+    if (!sessionId || runtime?.conversationOnly || (!opening && !dependencies.rightPane.isOpen() && !$('workDialog').open)) return;
     const rows = await conversationSupport.chromeWindows(sessionId).catch(() => []);
     if (request !== taskChromeRequest || state.current !== sessionId) return;
     taskChromeRows.clear();

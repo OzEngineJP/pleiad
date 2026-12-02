@@ -17,7 +17,7 @@ import { createPanelFrame } from '../data/frame-presentation.mjs';
 
 export function createConversationPanels(dependencies) {
   const {
-    sessionStore, refreshWorktree, state, browserEmbedded, loadTaskCards, labelOf, activeBackendId, requestHost, $,
+    sessionStore, refreshWorktree, state, loadTaskCards, labelOf, activeBackendId, requestHost, $,
     attachHostFiles, useGitText, jumpToConversation, showMenu, runtime, repository, draftReview,
     claudeAccounts, openConversation, handoffWaiting, refreshTaskChromeWindows, updateHeaderEntry,
     contextMenu, narrowView, reserveSettings, applyCwd, worktreeLineMode, thread,
@@ -196,7 +196,7 @@ export function createConversationPanels(dependencies) {
     if (!id) {
       state.contextInfo = null;
       state.contextInfoId = null;
-    } else if (!browserEmbedded && (force || state.contextInfoId !== id)) {
+    } else if (!dependencies.runtime?.conversationOnly && (force || state.contextInfoId !== id)) {
       const request = ++contextInfoRequest;
       const pending = { ...(state.contextInfoId === id ? state.contextInfo : null), pending: true, error: false };
       state.contextInfo = pending;

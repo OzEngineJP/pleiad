@@ -3,7 +3,7 @@
 //   - 最上位の名前は共有の表 app（client-app.mjs）の項目。
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { notify } from './file-actions.mjs';
-import { createHostSocket } from './remote/browser-view.mjs';
+import { browserEmbedded, createHostSocket } from './remote/browser-view.mjs';
 import { setupCodeCopy } from './code-copy.mjs';
 import { createClientTransport } from './transport.mjs';
 import { createPlusHostLink } from './plus-host-link.mjs';
@@ -266,7 +266,7 @@ function onHostMessage(m) {
         isDelegated: id => app.sessionStore.isDelegated(id),
         onFirstList: listener => app.sessionList.onNextList(listener),
         refreshList: () => app.refresh({ sharePending: true, listedOnly: true }), loadThreadIndex: app.loadThreadIndex,
-        mobile: () => Boolean(app.plusBrowser) || app.inMobileShell(), lazyNew: () => Boolean(app.plusBrowser), chatsVisible: () => app.channelsUi.tab === 'chats',
+        mobile: () => Boolean(app.plusBrowser) || browserEmbedded || app.inMobileShell(), lazyNew: () => Boolean(app.plusBrowser) || browserEmbedded, chatsVisible: () => app.channelsUi.tab === 'chats',
         newest: app.mostRecentSession, select: app.select, startNew: app.startNew, openNotification: app.openNotificationTarget,
         historyFailed: () => app.composerWait.mode === 'failed', disconnected: () => t('app.disconnected'),
         startFrame: options => app.frame.start(options),

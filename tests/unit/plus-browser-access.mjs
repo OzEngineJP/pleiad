@@ -4,7 +4,9 @@
 //   - 組織の PC・組織のメンバー・他の組織の券: 今まで通りそのワークスペースの会話だけ
 import fs from 'node:fs';
 import { browserAccess, browserCommandTarget, browserHttpResource, browserTicketExtras } from '../../core/remote/browser-workspace.mjs';
+import { createClientRuntime } from '../../web/client-runtime.mjs';
 import { createConversationRepository } from '../../web/repository-status.mjs';
+import { createSessionStore } from '../../web/session-store.mjs';
 
 export const name = 'plus-browser-access';
 export const title = 'Plus のブラウザー版: 個人と組織のクラウドホストの管理者はリモートと同じ命令、ほかは会話だけ';
@@ -98,6 +100,38 @@ export default async function (t) {
     t.ok('場所の制限は残る: ブラウザーの接続は手元の接続にしない', /const local = !browserScope && isLocalRequest\(req\);/.test(server));
     t.ok('命令の仕切りに範囲を渡す', /browserCommandTarget\(msg\.command, args, browserRemote \? 'remote' : 'conversation'\)/.test(server));
     t.ok('READY で画面に範囲を伝える', /browserAccess: browserRemote \? 'remote' : 'conversation'/.test(server));
+    t.ok('全体イベントはリモートと同じブラウザー接続にも流す', /else if \(!waiting && isBrowserRemote\(ws\)\)/.test(server));
+    t.ok('接続時の未通知承認はリモートと同じブラウザー接続にも流す', /if \(!browserScope \|\| browserRemote\) notifyWaiting\(ws, browserScope\);/.test(server));
+  }
+
+  // ---- 画面: conversationOnly の 1 か所の判定（デスクトップ・リモート窓・ブラウザーの個人と組織）
+  {
+    const desktop = createClientRuntime({ isConnected: () => true });
+    desktop.receiveClock({ now: Date.now() });
+    t.ok('デスクトップと端末のリモートは会話だけの制限にならない', desktop.conversationOnly === false);
+
+    const browser = createClientRuntime({ isConnected: () => true, browserScoped: true });
+    t.ok('ブラウザー接続は READY 前は制限側で待つ', browser.conversationOnly === true);
+    browser.receiveClock({ now: Date.now(), browserAccess: 'remote' });
+    t.ok('ブラウザー接続で browserAccess=remote なら制限が外れる', browser.conversationOnly === false);
+    browser.receiveClock({ now: Date.now(), browserAccess: 'conversation' });
+    t.ok('ブラウザー接続で browserAccess=conversation なら会話だけに絞る', browser.conversationOnly === true);
+    browser.receiveClock({ now: Date.now() });
+    t.ok('範囲を伝えない古いホストのブラウザー接続も会話だけに絞る', browser.conversationOnly === true);
+
+    const calls = [];
+    const store = createSessionStore({
+      conversationOnly: () => browser.conversationOnly,
+      cmd: async (command) => { calls.push(command); return {}; },
+    });
+    browser.receiveClock({ now: Date.now(), browserAccess: 'remote' });
+    await Promise.all([store.worktree({ sessionId: 's1' }), store.connections.claude.get('claude')]);
+    t.ok('browserAccess=remote なら sessionStore は worktree とアカウント一覧を取りに行く',
+      calls.includes('worktreeCheck') && calls.includes('claudeAccounts'));
+    calls.length = 0;
+    browser.receiveClock({ now: Date.now(), browserAccess: 'conversation' });
+    await Promise.all([store.worktree({ sessionId: 's2' }), store.connections.endpoints.get('all')]);
+    t.ok('browserAccess=conversation なら sessionStore は会話以外の問い合わせを止める', calls.length === 0);
   }
 
   // ---- 画面: worktree の確かめ

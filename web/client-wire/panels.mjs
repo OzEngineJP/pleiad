@@ -1,6 +1,5 @@
 // 入口（web/client.mjs）が順に呼ぶ配線: 枠の見た目・ドロワー・下書き・右パネル・音声・Channels・通知の受信箱。
 // 元の client.mjs（分ける前）の L1374–1478 の文を、順序のまま移した。最上位の名前は共有の表 app（client-app.mjs）に載る。
-import { browserEmbedded } from '../remote/browser-view.mjs';
 import { createNotificationInbox, createTocRowsPresentation, createTodoMenu, mountNotificationInbox, mountTodoCanvas, mountTodoControls, mountTodoEdges, mountTodoMap, mountTodoRename, mountTodoRow, mountTodoStack, mountTodoTabs, openTocSheet } from '../generated/react.mjs';
 import { createPresenceReporter } from '../presence.mjs';
 import { readLegacyBotView, toShowDetail } from '../view-address.mjs';
@@ -44,7 +43,7 @@ export function wirePanels() {
   // 引き継いで戻した行（present kind: 'chromeHandover'）の「Claude に戻しました」の名前
   app.dialogPanelId = null;
   app.conversationPanels = createConversationPanels({
-    sessionStore: app.sessionStore, refreshWorktree: app.refreshWorktree, state: app.state, browserEmbedded, loadTaskCards: app.loadTaskCards, labelOf: app.labelOf, activeBackendId: app.activeBackendId, requestHost: app.requestHost,
+    sessionStore: app.sessionStore, refreshWorktree: app.refreshWorktree, state: app.state, loadTaskCards: app.loadTaskCards, labelOf: app.labelOf, activeBackendId: app.activeBackendId, requestHost: app.requestHost,
     get channelsUi() { return app.channelsUi; }, $: app.$,
     get dialogPanelId() { return app.dialogPanelId; }, set dialogPanelId(value) { app.dialogPanelId = value; },
     get workComposer() { return app.workComposer; }, attachHostFiles: app.attachHostFiles, useGitText: app.useGitText, jumpToConversation: app.jumpToConversation,
