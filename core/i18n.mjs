@@ -39,10 +39,11 @@ export function resolveLocale(setting, env = process.env) {
   return roundLocale(env.AGENT_HOST_LOCALE) ?? (LOCALES.includes(setting) ? setting : null) ?? systemLocale(env);
 }
 
-/** 画面へ配る形。setting は設定値（無ければ auto）、lang は解決後 */
+/** 画面へ配る形。setting は設定値（無ければ auto）、lang は解決後、explicit は利用者か環境変数で明示的に選ばれているか */
 export function localeInfo(prefs, env = process.env) {
   const setting = LOCALE_SETTINGS.includes(prefs?.locale) ? prefs.locale : 'auto';
-  return { setting, lang: resolveLocale(setting, env) };
+  const explicit = Boolean(roundLocale(env.AGENT_HOST_LOCALE)) || setting !== 'auto';
+  return { setting, lang: resolveLocale(setting, env), explicit };
 }
 
 /** 辞書を全部読む。{ ja: { server: {...}, ... }, en: {...} } */

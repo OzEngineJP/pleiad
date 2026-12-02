@@ -113,3 +113,38 @@ test('updater preserves release notes and confirms or cancels a restart from the
   await waitFor(() => expect(lock).toHaveBeenLastCalledWith(true));
   source.dispose();
 }, 12000);
+
+test('remote/Plus client keeps browser language in appearance settings when host locale is auto', () => {
+  const meta = document.createElement('meta');
+  meta.name = 'pleiad-plus-startup';
+  document.head.appendChild(meta);
+  const originalLanguage = Object.getOwnPropertyDescriptor(navigator, 'language');
+  Object.defineProperty(navigator, 'language', { value: 'ja-JP', configurable: true });
+  const listeners = new Set<(frame: unknown, generation: number) => void>();
+  const transport = {
+    request: vi.fn(async () => ({})),
+    subscribe(listener: (frame: unknown, generation: number) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+  const invalidate = () => {};
+  const connection = createSettingsConnection({ transport, navigate: vi.fn(),
+    accounts: { claude: { invalidate }, accounts: { invalidate }, endpoints: { invalidate } } as Parameters<typeof createSettingsConnection>[0]['accounts'],
+  });
+  const device = createDeviceSettings({ transport, connection, initialLocale: { setting: 'auto', lang: 'ja' }, initialTheme: 'auto', applyTheme: vi.fn() });
+  try {
+    act(() => listeners.forEach(listener => listener({ kind: 'ready', locale: { setting: 'auto', lang: 'en', explicit: false } }, 1)));
+    expect(device.appearance.getSnapshot().locale).toEqual({ setting: 'auto', lang: 'ja' });
+    act(() => listeners.forEach(listener => listener({ kind: 'event', event: { type: 'prefs', prefs: {}, locale: { setting: 'en', lang: 'en', explicit: true } } }, 1)));
+    expect(device.appearance.getSnapshot().locale).toEqual({ setting: 'en', lang: 'en' });
+    act(() => listeners.forEach(listener => listener({ kind: 'event', event: { type: 'prefs', prefs: {}, locale: { setting: 'auto', lang: 'en', explicit: false } } }, 1)));
+    expect(device.appearance.getSnapshot().locale).toEqual({ setting: 'auto', lang: 'ja' });
+  } finally {
+    device.dispose();
+    connection.dispose();
+    meta.remove();
+    if (originalLanguage) Object.defineProperty(navigator, 'language', originalLanguage);
+    else delete (navigator as unknown as { language?: string }).language;
+  }
+});

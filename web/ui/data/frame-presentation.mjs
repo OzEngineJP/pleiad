@@ -1,5 +1,5 @@
 import { createFrameTheme } from '../../frame-bridge.mjs';
-import { lang as uiLang, rememberLang } from '../../i18n.mjs';
+import { forgetLang, lang as uiLang, rememberLang, resolveClientLocale } from '../../i18n.mjs';
 import { watchModalTitleBar } from '../../modal-title-bar.mjs';
 
 export function createPanelFrame(document, thread) {
@@ -18,7 +18,12 @@ export function createPanelFrame(document, thread) {
 export function createClientFramePresentation(dependencies) {
   const {
     runtime, updatePanelEnvironment,
-    state
+    state,
+    resolveLocale = resolveClientLocale,
+    remember = rememberLang,
+    forget = forgetLang,
+    getLang = () => uiLang,
+    reload = () => location.reload(),
   } = dependencies;
 
   const { applyTheme, savedTheme, initTheme, watchShellTheme } = createFrameTheme({
@@ -26,18 +31,26 @@ export function createClientFramePresentation(dependencies) {
   });
 
   // ---------------------------------------------------------------- 言語
-  // 設定値（auto|ja|en）はサーバーの prefs.json に置く。サーバーが OS の言語と合わせて解決した言語が画面の正本で、
-  // ready と prefs イベントで届く。今の画面と違う言語が届いたら、写し（localStorage）を直して読み直す。
+  // 設定値（auto|ja|en）はサーバーの prefs.json に置く。ready と prefs イベントで届く。
+  // ローカルはサーバーが解決した言語に合わせる。Plus のブラウザー版・リモートの窓は、ホストが auto（explicit === false）なら
+  // 見る側の言語のままにし、ホストで明示的に選ばれているときだけ合わせる。今の画面と違えば写し（localStorage）を直して読み直す。
   // 途中で文言を差し替える経路は持たない（読み直せば全部が確実にその言語になる）。
 
-  state.locale = { setting: "auto", lang: uiLang };
+  state.locale = { setting: "auto", lang: getLang() };
 
   /** サーバーから届いた言語を受ける。読み直すなら true */
   function applyLocale(info) {
-    if (!info || !["ja", "en"].includes(info.lang)) return false;
-    state.locale = { setting: info.setting ?? "auto", lang: info.lang };
+    const resolved = resolveLocale(info);
+    if (!resolved) return false;
+    state.locale = { setting: resolved.setting, lang: resolved.lang };
+    if (!resolved.followHost) {
+      // ホストが auto で見る側の言語を使う。以前の写し（自動保存・以前選んでいた言語）を消し、今の画面と違えば読み直す
+      if (forget() && resolved.lang !== getLang()) { reload(); return true; }
+      return false;
+    }
     // 写しを書けないとき（保存が禁止されている）は読み直しても同じ言語で始まるので、読み直さない（繰り返さないため）
-    if (rememberLang(info.lang) && info.lang !== uiLang) { location.reload(); return true; }
+    const source = info.explicit === false ? 'auto' : 'explicit';
+    if (remember(resolved.lang, source) && resolved.lang !== getLang()) { reload(); return true; }
     return false;
   }
 

@@ -40,28 +40,34 @@
 <!-- 旧モジュールは i18next の既存配信口と Vite で生成した問い合わせの入口を共有する。 -->
 <script type="importmap">{ "imports": { "i18next": "/vendor/i18next.mjs", "@tanstack/query-core": "/generated/query.mjs" } }</script>
 <!-- 最初の描画より前に、配色・言語・窓の枠（デスクトップ版だけ）・脇の開閉を決める。client.mjs を待つと一瞬ずれて見える。
-     言語の正本はサーバー（ready で届く）。ここは前回の写し。違えば client.mjs が写しを直して読み直す -->
+     ローカルはサーバーの解決（ready で届く）が正本で、ここは前回の写し。Plus のブラウザー版・リモートの窓は、明示的に選ばれた写しだけを使い、無ければ見る側の言語で始める -->
 <script>
 {
   const root = document.documentElement, desk = window.plyDesktop;
   const known = (value) => value === 'ja' || value === 'en';
+  const plus = Boolean(document.querySelector('meta[name="pleiad-plus-startup"]'));
+  const remote = Boolean(window.plyRemote);
+  let embedded = false;
+  try { embedded = Boolean(window.parent && window.parent !== window && new URLSearchParams(location.search).has('__pleiad_remote')); } catch {}
+  const clientSide = plus || remote || embedded;
   let saved = false;
   try {
     const lang = localStorage.getItem('agent-host-lang');
-    if (known(lang)) { root.lang = lang; saved = true; }
+    const source = localStorage.getItem('agent-host-lang-source');
+    if (known(lang) && (!clientSide || source === 'explicit')) { root.lang = lang; saved = true; }
     const theme = localStorage.getItem('agent-host-theme');
     if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
     if (localStorage.getItem('agent-host-sidebar') === 'closed') root.classList.add('side-closed');
   } catch {}
-  // Plus が配るブラウザー版（<meta name="pleiad-plus-startup"> がある配信）で、写しがまだ無いときは、Plus のほかの画面と同じ決め方にする
-  // （?lang=ja|en、無ければ navigator.language が ja で始まれば日本語、ほかは英語）。ホストにつながって言語が届けば、client.mjs が写しを直す
-  if (!saved && document.querySelector('meta[name="pleiad-plus-startup"]')) {
-    const asked = new URLSearchParams(location.search).get('lang');
+  // Plus のブラウザー版・リモートの窓で明示の写しが無いときは、見る側の言語で始める
+  // （Plus は ?lang=ja|en を先に見て、無ければ navigator.language が ja で始まれば日本語、ほかは英語）
+  if (!saved && clientSide) {
+    const asked = plus ? new URLSearchParams(location.search).get('lang') : null;
     root.lang = known(asked) ? asked : String(navigator.language ?? '').toLowerCase().startsWith('ja') ? 'ja' : 'en';
   }
   if (desk) root.classList.add('desktop', desk.platform === 'darwin' ? 'mac' : 'overlay');
   // リモートの窓（desktop/remote-preload.cjs の plyRemote）。印は脇のいちばん下の行（web/remote-badge.mjs）
-  if (window.plyRemote) root.classList.add('remote');
+  if (remote) root.classList.add('remote');
   // モバイル版の殻（docs/remote.md §8.2）。700px 以下はタイトルの下にホスト名、広い幅は帯にホスト名（web/remote-badge.mjs）
   if (window.plyRemote?.shell === 'mobile') root.classList.add('remote-mobile');
 }

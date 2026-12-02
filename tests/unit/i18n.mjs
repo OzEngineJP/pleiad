@@ -35,8 +35,13 @@ export default async function (t) {
   t.ok("ja / en 以外の OS は英語", resolveLocale("auto", { AGENT_HOST_SYSTEM_LOCALE: "de-DE" }) === "en");
   const intl = roundLocale(Intl.DateTimeFormat().resolvedOptions().locale) ?? "en";
   t.ok("OS の言語が渡されなければ Node の Intl から", systemLocale({}) === intl && resolveLocale(undefined, {}) === intl, intl);
-  t.ok("画面へ配る形は設定値と解決後", JSON.stringify(localeInfo({ locale: "en" }, {})) === JSON.stringify({ setting: "en", lang: "en" })
-    && localeInfo({}, { AGENT_HOST_SYSTEM_LOCALE: "ja" }).setting === "auto" && localeInfo({ locale: "xx" }, {}).setting === "auto");
+  t.ok("画面へ配る形は設定値と解決後と explicit", JSON.stringify(localeInfo({ locale: "en" }, {})) === JSON.stringify({ setting: "en", lang: "en", explicit: true })
+    && localeInfo({ locale: "ja" }, {}).explicit === true
+    && localeInfo({}, { AGENT_HOST_SYSTEM_LOCALE: "ja" }).setting === "auto"
+    && localeInfo({}, { AGENT_HOST_SYSTEM_LOCALE: "ja" }).explicit === false
+    && localeInfo({ locale: "xx" }, {}).setting === "auto"
+    && localeInfo({ locale: "xx" }, {}).explicit === false
+    && localeInfo({}, { AGENT_HOST_LOCALE: "en", AGENT_HOST_SYSTEM_LOCALE: "ja" }).explicit === true);
 
   // ---- サーバーの辞書
   const before = currentLocale();
@@ -80,19 +85,19 @@ export default async function (t) {
   const server = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_LOCALE: "", AGENT_HOST_SYSTEM_LOCALE: "en-US" } });
   const c = await open({ port: server.port, token: server.token });
   try {
-    t.ok("ready に言語が載る（auto で OS の英語）", c.ready.locale?.setting === "auto" && c.ready.locale?.lang === "en", JSON.stringify(c.ready.locale));
+    t.ok("ready に言語が載る（auto で OS の英語、explicit は false）", c.ready.locale?.setting === "auto" && c.ready.locale?.lang === "en" && c.ready.locale?.explicit === false, JSON.stringify(c.ready.locale));
     const from = c.mark();
     const prefs = await c.cmd("setPref", { key: "locale", value: "ja" });
     t.ok("setPref locale を保存する", prefs.locale === "ja");
     const ev = await c.waitFor((e) => e.type === "prefs", { from, ms: 5000 });
-    t.ok("prefs イベントに設定値と解決後が載る", ev.locale?.setting === "ja" && ev.locale?.lang === "ja", JSON.stringify(ev.locale));
+    t.ok("prefs イベントに設定値と解決後と explicit が載る", ev.locale?.setting === "ja" && ev.locale?.lang === "ja" && ev.locale?.explicit === true, JSON.stringify(ev.locale));
     const saved = JSON.parse(await fs.readFile(path.join(scratch, "prefs.json"), "utf8"));
     t.ok("prefs.json に locale", saved.locale === "ja");
     const bad = await c.cmd("setPref", { key: "locale", value: "fr" }).then(() => null, (e) => e.message);
     t.ok("知らない値は断る（サーバーの言語で）", bad === "知らない言語: fr", bad);
     await c.cmd("setPref", { key: "locale", value: "auto" });
     const again = await open({ port: server.port, token: server.token });
-    t.ok("auto に戻すと OS の言語", again.ready.locale?.setting === "auto" && again.ready.locale?.lang === "en", JSON.stringify(again.ready.locale));
+    t.ok("auto に戻すと OS の言語で explicit は false", again.ready.locale?.setting === "auto" && again.ready.locale?.lang === "en" && again.ready.locale?.explicit === false, JSON.stringify(again.ready.locale));
     again.close();
   } finally {
     c.close();
@@ -102,7 +107,7 @@ export default async function (t) {
   const forced = await startServer({ dataDir: scratch, env: { AGENT_HOST_BACKENDS: "fake", AGENT_HOST_LOCALE: "ja", AGENT_HOST_SYSTEM_LOCALE: "en-US" } });
   const f = await open({ port: forced.port, token: forced.token });
   try {
-    t.ok("AGENT_HOST_LOCALE=ja は OS が英語でも日本語", f.ready.locale?.lang === "ja", JSON.stringify(f.ready.locale));
+    t.ok("AGENT_HOST_LOCALE=ja は OS が英語でも日本語で explicit は true", f.ready.locale?.lang === "ja" && f.ready.locale?.explicit === true, JSON.stringify(f.ready.locale));
     const res = await get(forced.port, "/locales/en/ui.json", forced.token);
     t.ok("辞書を JSON として配る", res.ok && /application\/json/.test(res.type) && JSON.parse(res.body).time?.justNow === "just now", res.type);
     const lib = await get(forced.port, "/vendor/i18next.mjs", forced.token);

@@ -16,6 +16,7 @@ import { NAMESPACES } from './i18n-namespaces.mjs';
 export const LOCALES = ['ja', 'en'];
 export const FALLBACK = 'en';
 export const STORE_KEY = 'agent-host-lang';
+export const STORE_SOURCE_KEY = 'agent-host-lang-source';
 const isNode = Boolean(globalThis.process?.versions?.node);
 
 const pickLang = (v) => (LOCALES.includes(v) ? v : null);
@@ -105,11 +106,62 @@ export async function setLanguage(lng) {
   return lang;
 }
 
-/** 次に開いたときの最初の描画用に、言語を localStorage へ写す。書けたら true */
-export function rememberLang(lng) {
+/**
+ * Plus のブラウザー版・リモートの窓（デスクトップ・モバイル・PC の窓）かどうか。
+ * 別のホストにつなぐ画面は、ホストの言語が auto（未選択）なら見る側の言語のままにする
+ */
+export function isRemoteLocaleClient(doc = globalThis.document, win = globalThis.window) {
+  if (doc?.querySelector?.('meta[name="pleiad-plus-startup"]')) return true;
+  if (/** @type {any} */ (win)?.plyRemote) return true;
+  try {
+    return Boolean(win && win.parent && win.parent !== win && new URLSearchParams(win.location?.search ?? '').has('__pleiad_remote'));
+  } catch { return false; }
+}
+
+/** 見る側の画面が自分で決める言語（Plus の ?lang → ブラウザー・OS の navigator.language）。ja で始まれば ja、ほかは en */
+export function clientPreferredLang(doc = globalThis.document, nav = globalThis.navigator, loc = globalThis.location) {
+  if (doc?.querySelector?.('meta[name="pleiad-plus-startup"]')) {
+    const asked = new URLSearchParams(loc?.search ?? '').get('lang');
+    if (asked === 'ja' || asked === 'en') return asked;
+  }
+  return String(nav?.language ?? '').toLowerCase().startsWith('ja') ? 'ja' : 'en';
+}
+
+/**
+ * ホストから届いた locale（{ setting, lang, explicit? }）を、この画面で使う { setting, lang, followHost } に解決する。
+ * ホストが auto（explicit === false）で、見る側がリモートならホストの解決値に合わせず見る側の言語を使う。
+ * 古いホスト（explicit を送らない版）や明示選択・ローカル接続は今までどおりホストの lang に合わせる。
+ * @param {{ setting?: string, lang?: string, explicit?: boolean } | null | undefined} info
+ * @param {{ remote?: boolean, preferred?: () => 'ja' | 'en' }} [options]
+ * @returns {{ setting: 'auto' | 'ja' | 'en', lang: 'ja' | 'en', followHost: boolean } | null}
+ */
+export function resolveClientLocale(info, {
+  remote = isRemoteLocaleClient(),
+  preferred = () => clientPreferredLang(),
+} = {}) {
+  if (!info || (info.lang !== 'ja' && info.lang !== 'en')) return null;
+  const setting = info.setting === 'ja' || info.setting === 'en' ? info.setting : 'auto';
+  if (info.explicit === false && remote) {
+    return { setting: 'auto', lang: preferred(), followHost: false };
+  }
+  return { setting, lang: info.lang, followHost: true };
+}
+
+/** 次に開いたときの最初の描画用に、言語を localStorage へ写す。source は 'explicit'（明示選択・強制）か 'auto'（自動解決）。書けたら true */
+export function rememberLang(lng, source = 'explicit') {
   try {
     localStorage.setItem(STORE_KEY, lng);
+    if (source === 'explicit' || source === 'auto') localStorage.setItem(STORE_SOURCE_KEY, source);
     return localStorage.getItem(STORE_KEY) === lng;
+  } catch { return false; }
+}
+
+/** 保存済みの言語の写しを消す（ホストが auto で見る側の言語を使うとき）。消せたら true */
+export function forgetLang() {
+  try {
+    localStorage.removeItem(STORE_KEY);
+    localStorage.removeItem(STORE_SOURCE_KEY);
+    return localStorage.getItem(STORE_KEY) === null;
   } catch { return false; }
 }
 

@@ -11982,7 +11982,7 @@ wss.on("connection", (ws, req) => {
     notify: 1,
     // 通話モード（/voice-ws）に対応している。キーを持つこの PC の画面だけ（中継越しの端末の画面には出さない。docs/voice-call.md）
     voice: local ? 1 : 0,
-    // 画面の言語。setting は設定値（auto|ja|en）、lang は実際に使う言語（ja|en）
+    // 画面の言語。setting は設定値（auto|ja|en）、lang は実際に使う言語（ja|en）、explicit は利用者か環境変数で明示的に選ばれているか
     locale,
     // 送信予定の時刻をこの PC の時刻でも添えるため（見ている端末と時刻帯が違うとき。ADR 0103）
     hostTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

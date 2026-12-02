@@ -1,6 +1,7 @@
 import { createStore } from 'zustand/vanilla';
 import { computerUsePrefs } from '../../computer-prefs.mjs';
 import { apiKeyList } from '../../api-key-ui.mjs';
+import { resolveClientLocale } from '../../i18n.mjs';
 
 /** @typedef {Pick<ReturnType<typeof import('../../transport.mjs').createTransport>, 'request' | 'subscribe'>} Transport */
 /** @typedef {'auto' | 'light' | 'dark'} Theme */
@@ -44,11 +45,13 @@ export function createDeviceSettings({ transport, connection, initialLocale, ini
       computerVersion++;
       residentVersion++;
       shared.setState({ capabilities: null, resident: null });
-      if (frame.locale) shared.setState({ locale: frame.locale });
+      const resolved = resolveClientLocale(frame.locale);
+      if (resolved) shared.setState({ locale: { setting: resolved.setting, lang: resolved.lang } });
       void refreshResident();
     } else if (frame.kind === 'event' && event.type === 'prefs') {
       computerVersion++;
-      shared.setState({ computer: computerUsePrefs(event.prefs), ...(event.locale ? { locale: event.locale } : {}) });
+      const resolved = resolveClientLocale(event.locale);
+      shared.setState({ computer: computerUsePrefs(event.prefs), ...(resolved ? { locale: { setting: resolved.setting, lang: resolved.lang } } : {}) });
     } else if (frame.kind === 'event' && event.type === 'remoteStatus' && event.status?.resident) {
       residentVersion++;
       shared.setState({ resident: event.status.resident });
