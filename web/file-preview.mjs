@@ -6,7 +6,7 @@ import { markdownContent, parseTable } from './file-preview-content.mjs';
 import { visualizationFrame, configureVisualizationTabs, downloadVisualization } from './visualize-frame.mjs';
 import { createFilePageRouter } from './page-frame.mjs';
 import { savedVizOf } from './page-tabs.mjs';
-import { closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon } from './icons.mjs';
+import { closeIcon, backIcon, expandIcon, collapseIcon, folderIcon, fileIcon, moreIcon, historyIcon, openInBrowserIcon, downloadIcon, copyIcon } from './icons.mjs';
 import { fileMenuItems, copyPathText, relativeTo, samePath, notify, download } from './file-actions.mjs';
 import { applySlots, fileSlots, customSlots, gitSlots, chromeSlots, subtitleFor } from './side-panel.mjs';
 import { copyText } from './code-copy.mjs';

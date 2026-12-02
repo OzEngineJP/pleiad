@@ -98,6 +98,8 @@ const SUITES = [
   './unit/file-preview.mjs',
   // プレビューの横のツリー: 経路の段は必ず返す・遅延読み込み・件数の枠と枠の外の経路・除外名も全部出す・roots の外は読めない
   './unit/file-preview-tree.mjs',
+  // 可視化のメニュー（web/file-preview.mjs の vizMenuItems）: カード・新しいタブの行・保存版のタブが例外なく項目を組み立てる
+  './unit/file-preview-viz-menu.mjs',
   './unit/file-access.mjs',
   // 審査モード（ADR 0172）: 全命令の通す/断る表・操作の一覧の許可・起動の条件・作業フォルダーへの閉じ込め・fake の台本の絞り込み
   './unit/review-mode.mjs',
