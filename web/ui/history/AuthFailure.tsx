@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, type MouseEvent } from 'react';
 import { authFailureMessage } from '../../auth-expired.mjs';
 import { t } from './history-text';
 import { Button } from '../components/Button';
+import { AuthLinkContents } from '../components/AuthLinkContents';
 import { RunMark } from './HistoryCard';
 
 export function AuthFailure(props: Parameters<typeof AuthFailureContents>[0]) {
@@ -29,24 +30,9 @@ export function AuthFailureContents({ auth, agent = '', accountName = '', remote
   const run = (fn: () => void) => (event: MouseEvent) => { event.stopPropagation(); fn(); };
   const reissueAccount = auth?.mode === 'account';
   const reissueToken = auth?.mode === 'token';
-  const link = url && /^https?:\/\//i.test(url);
   const failed = error && <span className="auth-fail-note">{error}</span>;
   const loginButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [copied, setCopied] = useState('');
-  useEffect(() => () => clearTimeout(copyTimer.current), []);
-  async function copyUrl(value: string) {
-    if (copy) { copy(value); return; }
-    let label = t('timeline.code.copyFailed');
-    try {
-      await navigator.clipboard.writeText(value);
-      label = t(link ? 'settings.agents.linkCopied' : 'settings.agents.commandCopied');
-    } catch { /* Report failure in the button label. */ }
-    setCopied(label);
-    clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => setCopied(''), 1600);
-  }
   useEffect(() => {
     if (focusAction) (focusAction === 'login' ? loginButton : cancelButton).current?.focus();
   }, [focusAction, phase]);
@@ -60,11 +46,7 @@ export function AuthFailureContents({ auth, agent = '', accountName = '', remote
         </>)}
       {!reissueAccount && !reissueToken && phase === 'waiting' && <>
         <span className="wait"><RunMark /><span>{t('chat.authExpired.waiting')}</span></span>
-        {url && <>
-          {link ? <a className="btn lnk" href={url} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>{t('settings.agents.openLoginPage')}</a>
-            : <code>{url}</code>}
-          <Button className="btn lnk" onClick={run(() => void copyUrl(url))}>{copyLabel ?? (copied || t(link ? 'settings.agents.copyLink' : 'settings.agents.copyCommand'))}</Button>
-        </>}
+        {url && <AuthLinkContents key={url} value={url} className="btn lnk" copyLabel={copyLabel} copy={copy} />}
         <Button ref={cancelButton} className="btn" aria-label={t('settings.agents.cancelLoginLabel', { agent })} disabled={cancelPending} onClick={run(cancel)}>
           {t('chat.authExpired.cancel')}
         </Button>

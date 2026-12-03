@@ -13,7 +13,7 @@ import { createSettingsOperations } from './settings-operations.mjs';
  * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/specs/desktop.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ
  */
-export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView }) {
+export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, mountCwd, onClose, onView }) {
   const operations = createSettingsOperations(request);
   const $ = id => document.getElementById(id);
   const welcome = $('onboardingDialog');
@@ -222,14 +222,14 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   // ---- 作業ディレクトリ。フルパスを出し、ホームなら弱い字の「ホーム」を添える。変えるのは「フォルダーを選ぶ…」
   const trimEnd = (p) => String(p ?? '').replace(/[\\/]+$/, '').toLowerCase();
   const samePath = (a, b) => trimEnd(a) === trimEnd(b);
+  const cwdPath = $('onboardingCwdPath');
+  let cwdView;
   function paintCwd() {
     const cwd = currentCwd();
     const home = Boolean(status?.homeDir) && samePath(cwd, status.homeDir);
-    const tag = document.createElement('span');
-    tag.className = 'onboarding-cwd-home';
-    tag.textContent = t('dialog.onboarding.cwdHome');
-    $('onboardingCwdPath').replaceChildren(document.createTextNode(cwd), ...(home ? [' ', tag] : []));
-    $('onboardingCwdPath').title = cwd;
+    if (cwdView) cwdView.update({ cwd, home });
+    else cwdView = mountCwd(cwdPath, { cwd, home });
+    cwdPath.title = cwd;
   }
   const cwdError = $('onboardingCwdError');
   const browseBox = $('onboardingBrowse');

@@ -10,6 +10,8 @@ import { t } from '../i18n.mjs';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { ScheduledOutbox } from './history/ScheduledOutbox';
 import { ConversationHeader, presentBrowserEntry, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
+import { AuthLinkContents } from './components/AuthLinkContents';
+import { ContextInstructions } from './side-tools/ContextInstructions';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
@@ -306,6 +308,13 @@ export const gitPanelViews = {
 export const mountContextPlace = (container: HTMLElement, props: ContextPlaceProps) =>
   mountContent(container, ContextPlace, props, true);
 
+function OnboardingCwd({ cwd, home }: { cwd: string; home: boolean }) {
+  return <>{cwd}{home && <> <span className="onboarding-cwd-home">{t('dialog.onboarding.cwdHome')}</span></>}</>;
+}
+
+export const mountOnboardingCwd = (container: HTMLElement, props: Parameters<typeof OnboardingCwd>[0]) =>
+  mountContent(container, OnboardingCwd, props, true);
+
 export const mountChromeSurface = (container: HTMLElement, props: ChromeSurfaceProps) =>
   mountContent(container, ChromeSurface, props, true);
 
@@ -323,6 +332,9 @@ export const mountContextChanges = (container: HTMLElement, props: ContextChange
 
 export const mountContextAmount = (container: HTMLElement, props: ContextAmountProps) =>
   mountContent(container, ContextAmount, props);
+
+export const mountContextInstructions = (container: HTMLElement, props: Parameters<typeof ContextInstructions>[0]) =>
+  mountContent(container, ContextInstructions, props, true);
 
 export function createBrowserTabPresentation() {
   let root: ReturnType<typeof createRoot> | undefined;
@@ -369,6 +381,28 @@ function mountDetached<Args extends unknown[], Result>(present: (root: ReturnTyp
 
 export const mountTodoCanvas = mountAt(todoPresentation.mountTodoCanvas);
 export const mountBrowserEntry = (button: HTMLButtonElement) => presentBrowserEntry(createRoot(button), button);
+const authLinkRoots = new Map<HTMLElement, ReturnType<typeof createRoot>>();
+let authLinkObserver: MutationObserver | undefined;
+
+export function mountAuthLinks(host: HTMLElement, value: string, className: string) {
+  const root = createRoot(host);
+  authLinkRoots.set(host, root);
+  flushSync(() => root.render(<AuthLinkContents value={value} className={className} />));
+  if (authLinkObserver) return;
+  authLinkObserver = new MutationObserver(records => {
+    if (!records.some(record => record.removedNodes.length > 0)) return;
+    for (const [node, surface] of authLinkRoots) {
+      if (node.isConnected) continue;
+      surface.unmount();
+      authLinkRoots.delete(node);
+    }
+    if (!authLinkRoots.size) {
+      authLinkObserver?.disconnect();
+      authLinkObserver = undefined;
+    }
+  });
+  authLinkObserver.observe(host.ownerDocument.documentElement, { childList: true, subtree: true });
+}
 export const mountPlusApproval = mountDetached(presentPlusApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 export const createWindowNotice = mountAt(mountWindowNotice);

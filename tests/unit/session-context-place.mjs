@@ -76,6 +76,7 @@ export default async function (t) {
       return { update: next => { changes = next; }, dispose: () => { changes = null; } };
     },
     mountAmount: () => ({ update() {}, dispose() {} }),
+    mountInstructions: () => ({ update() {}, dispose() {} }),
     mountPlace: (_host, props) => {
       placeView = props;
       return { update: next => { placeView = next; }, dispose: () => { placeView = null; } };

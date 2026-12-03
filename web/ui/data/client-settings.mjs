@@ -9,7 +9,7 @@ import { browserEmbedded, unavailableVoice } from '../../remote/browser-view.mjs
 import { setupHeaderUsage } from '../../header-usage.mjs';
 import { createRemoteSettings } from '../../remote-settings-source.mjs';
 import { createPlusSettings } from '../../plus-settings-source.mjs';
-import { mountPlusApproval } from '../../generated/react.mjs';
+import { mountOnboardingCwd, mountPlusApproval } from '../../generated/react.mjs';
 import { authLinks } from '../../auth-links.mjs';
 import { openExternalLink, desktopHost } from '../../link-open.mjs';
 
@@ -64,7 +64,7 @@ export function createClientSettings(dependencies) {
     // 「使えるエージェントがありません」が自分で閉じたとき、使えるようになったものを会話の既定にする
     onGate: () => dependencies.noAgent?.sync(),
     onUsable: (id) => { if (id && state.backendId !== id) { state.backendId = id; state.prefs.backend = id; settingsOperations.setPreference('backend', id).catch(() => {}); } },
-    authUrlBox,
+    authUrlBox, mountCwd: mountOnboardingCwd,
     authNote: (id) => state.authNote.get(id) ?? '', folderBrowser, listFolders: sessionStore.listFolders,
     onClose: () => side.redraw(), onView: frame.settingsChanged,
     begin: async (settings, prompt) => {

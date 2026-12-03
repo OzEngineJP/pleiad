@@ -2,7 +2,7 @@ import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
 import { setChromeHandoverAgentName, setChromeClosedSession } from '../../chrome-control.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
-import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, createImageLightbox, mountCompactionControls, mountBrowserEntry } from '../../generated/react.mjs';
+import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry } from '../../generated/react.mjs';
 import { notify, download } from '../../file-actions.mjs';
 import { budgetOf } from '../../instruction-amount.mjs';
 import { t } from '../../i18n.mjs';
@@ -70,7 +70,7 @@ export function createConversationPanels(dependencies) {
       },
     },
     contextOptions: {
-      mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace,
+      mountChanges: mountContextChanges, mountAmount: mountContextAmount, mountPlace: mountContextPlace, mountInstructions: mountContextInstructions,
       session: () => state.sessions.find(s => s.id === state.current) ?? null,
       info: () => state.contextInfoId === state.current ? state.contextInfo : null,
       refreshInfo: force => refreshContextInfo({ force }), openSettings: openContextPage, labelOf,

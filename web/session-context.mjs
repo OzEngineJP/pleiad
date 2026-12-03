@@ -17,7 +17,6 @@
 import { el } from './dom.mjs';
 import { t, fmt } from './i18n.mjs';
 import { runMark } from './arc.mjs';
-import { renderMarkdown } from './render.mjs';
 import { estimateTokens } from './token-estimate.mjs';
 import { DEFAULT_BUDGET, instructionAmount } from './instruction-amount.mjs';
 import { findingCount, reviewDraft, reviewUrged } from './context-review.mjs';
@@ -28,7 +27,6 @@ import { openHookSheet, agentLabel, rowName, eventLabel, order, codexState, scop
 import { unifySessionBox, unsupportedAgentText } from './hooks-unify-ui.mjs';
 
 const KEY = 'session-context';
-const WORD = { instruction: t('sessionContext.word.instruction'), skill: 'Skills', mcp: 'MCP' };
 const SOURCE = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', devin: 'Devin', antigravity: 'Antigravity', grok: 'Grok', common: t('sessionContext.source.common'), ply: 'Pleiad' };
 const GROUPS = ['user', 'dir', 'extra'];
 const SKILLS_SHOWN = 6;
@@ -97,7 +95,7 @@ export function placeLine(cwd, places) {
 // i18n-dynamic: sessionContext.added.reason.
 // i18n-dynamic: sessionContext.amount.part.
 // i18n-dynamic: sessionContext.findings.scope.
-export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, signal = undefined }) {
+export function setupSessionContext({ operations, preview, session, info, refreshInfo, openSettings, labelOf, mountChanges, mountAmount, mountPlace, mountInstructions, isRunning = () => false, budget = () => DEFAULT_BUDGET, askReview = null, openAccount = null, signal = undefined }) {
   const logins = new Map();     // MCP 名 -> ログインの進み具合（ブラウザで続けてください… / ログインしました）
   const agentCache = new Map(); // cwd -> agentMcp の結果
   const backendCache = new Map(); // backends の能力。会話の担当の選択に使う
@@ -180,10 +178,16 @@ export function setupSessionContext({ operations, preview, session, info, refres
     placeContent?.view.dispose();
     placeContent = null;
   }
+  let instructionContent = null;
+  function disposeInstructions() {
+    instructionContent?.view.dispose();
+    instructionContent = null;
+  }
   function render() {
     // 別の会話へ移った。前の会話の差分・ログインの途中経過は持ち越さない
     if (session()?.id !== shownFor) {
       disposeChanges();
+      disposeInstructions();
       shownFor = session()?.id ?? null;
       diff = null; diffOpen = false; notice = ''; reviewing = null; reviewError = ''; busy = false; refreshLoadingVisible = false;
       diffPending = null; refreshPending = null;
@@ -191,7 +195,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     }
     const data = info();
     if (!data?.report || !data.changed?.differs) disposeChanges();
-    if (!data?.report) { disposeAmount(); disposePlace(); }
+    if (!data?.report) { disposeAmount(); disposePlace(); disposeInstructions(); }
     const box = el('div', 'scx');
     if (data?.pending || data?.error) box.append(stateLine(t(data.pending
       ? (data.report ? 'sessionContext.state.refreshing' : 'sessionContext.state.loading') : 'sessionContext.state.error'),
@@ -218,8 +222,16 @@ export function setupSessionContext({ operations, preview, session, info, refres
       n.append(el('p', 'cx-strong', t('sessionContext.failed.title')), el('p', 'cx-sub', t('sessionContext.failed.hint')));
       box.append(n);
     }
-    box.append(instructions(data));
-    if (data.added?.length) box.append(addedBox(data));
+    const sections = [instructions(data)];
+    if (data.added?.length) sections.push(addedInstructions(data));
+    const props = { sections, translate: t };
+    if (instructionContent) instructionContent.view.update(props);
+    else {
+      const host = el('div');
+      host.style.display = 'contents';
+      instructionContent = { host, view: mountInstructions(host, props) };
+    }
+    box.append(instructionContent.host);
     box.append(skills(data), mcp(data), ...hookBoxes(data));
     const toast = el('div', 'cx-toast scx-toast' + (toastOn ? ' on' : ''), savedText(toastFresh, toastPruned)); toast.setAttribute('role', 'status');
     box.append(toast);
@@ -272,11 +284,6 @@ export function setupSessionContext({ operations, preview, session, info, refres
     if (!part.value.entries.length) return { text: t('sessionContext.amount.nativeNone', { agent: backendLabel() }) };
     return null;
   }
-  function nativeStatus(part) {
-    const status = nativeStatusInfo(part);
-    return status ? stateLine(status.text, status) : null;
-  }
-
   function amountFace(data) {
     const managedHere = managed(data, 'instruction');
     const native = managedHere ? null : nativeFound(data);
@@ -420,33 +427,37 @@ export function setupSessionContext({ operations, preview, session, info, refres
   }
 
   // ---------------------------------------------------------------- ふだんの種類の面（記録から）
+  function instructionGroups(entries, toRow) {
+    return GROUPS.flatMap(group => {
+      const rows = entries.filter(entry => groupOf(entry) === group).map(toRow);
+      return rows.length ? [{ label: t(`sessionContext.group.${group}`), rows }] : [];
+    });
+  }
+
   function instructions(data) {
     const ply = managed(data, 'instruction');
     const rows = data.report.entries.filter(e => e.kind === 'instruction');
     const given = rows.filter(e => e.status === 'supplied' || e.status === 'loaded' || e.status === 'native');
-    const k = kindBox(WORD.instruction, ply ? t('sessionContext.instruction.who', { count: given.length }) : t('sessionContext.native'), ply);
+    const title = t('sessionContext.word.instruction');
+    const owner = ply ? t('sessionContext.instruction.who', { count: given.length }) : t('sessionContext.native');
+    const section = { title, owner, managed: ply };
+    const amount = entry => Number.isFinite(entry.tokens) ? about(entry.tokens) : '';
     if (!ply) {
-      k.append(el('p', 'cx-sub', t('sessionContext.instruction.native', { agent: backendLabel() })));
       // Pleiad が同じ規則で探したもの（指示の量の「推定」の中身）。畳んで出す
       const part = nativeFound(data), found = part.value?.entries;
-      const status = nativeStatus(part);
-      if (status) k.append(status);
-      if (found?.length) {
-        const list = el('div');
-        grouped(list, found, e => item('·', e.name, shortPath(dir(e.path)), { tokens: e.tokens }).row);
-        k.append(fold(t('sessionContext.amount.nativeFound', { count: found.length }), [...list.childNodes]));
-      }
-      return k;
+      return { ...section, hint: t('sessionContext.instruction.native', { agent: backendLabel() }), status: nativeStatusInfo(part),
+        fold: found?.length ? { label: t('sessionContext.amount.nativeFound', { count: found.length }),
+          groups: instructionGroups(found, e => ({ mark: '·', name: e.name, description: shortPath(dir(e.path)), amount: amount(e) })) } : undefined };
     }
-    grouped(k, given, e => item('✓', e.name, e.status === 'loaded'
+    const groups = instructionGroups(given, e => ({ mark: '✓', name: e.name, on: true, amount: amount(e), description: e.status === 'loaded'
       ? t('sessionContext.instruction.loaded', { path: shortPath(dir(e.path)) })
       : e.status === 'native'
         ? `${shortPath(dir(e.path))} · ${t('sessionContext.native')}`
-        : shortPath(dir(e.path)), { on: true, tokens: e.tokens }).row);
-    if (!given.length) k.append(el('p', 'cx-sub', t('sessionContext.instruction.none')));
+        : shortPath(dir(e.path)) }));
     const left = rows.filter(e => !['supplied', 'loaded', 'native'].includes(e.status));
-    if (left.length) k.append(fold(t('sessionContext.instruction.notGiven', { count: left.length }), left.map(e => item('–', e.name, `${shortPath(dir(e.path))} · ${reasonOf(e)}`).row)));
-    return k;
+    return { ...section, groups, hint: given.length ? '' : t('sessionContext.instruction.none'),
+      fold: left.length ? { label: t('sessionContext.instruction.notGiven', { count: left.length }),
+        rows: left.map(e => ({ mark: '–', name: e.name, description: `${shortPath(dir(e.path))} · ${reasonOf(e)}` })) } : undefined };
   }
   function skills(data) {
     const ply = managed(data, 'skill');
@@ -638,27 +649,24 @@ export function setupSessionContext({ operations, preview, session, info, refres
     k.append(foot);
   }
   /** Pleiad の指示（core/ply-instructions.mjs）。直前のターンの記録。項目ごとに入れたか・入れなかった理由、入れた文は畳んで出す */
-  function addedBox(data) {
+  function addedInstructions(data) {
     const items = data.added.map(addedItem), given = items.filter(a => a.inserted);
-    const k = kindBox(t('sessionContext.added.title'), given.length ? t('sessionContext.added.who', { count: given.length }) : t('sessionContext.added.none'), given.length > 0);
-    for (const a of items) {
+    const rows = items.map(a => {
       // エージェントで絞った項目は、どのエージェント向けかを添える（効いていない理由が分かるように。2026-10-24）
       const only = a.reason === 'agent' && Array.isArray(a.agents) && a.agents.length
         ? t('sessionContext.added.reason.agentOnly', { agents: a.agents.map(id => labelOf(id)).join(t('sessionContext.chip.join')) }) : '';
       const why = a.inserted ? t('sessionContext.added.inserted') + (a.id === 'route' ? t('sessionContext.added.linked') : '')
         : a.reason === 'target' ? (a.target === 'child' ? t('sessionContext.added.reason.forChild') : t('sessionContext.added.reason.forParent'))
         : only || t(`sessionContext.added.reason.${a.reason}`);
-      k.append(item(a.inserted ? '✓' : '–', a.name, why, { on: a.inserted }).row);
-    }
-    if (given.length) {
-      const text = el('div', 'scx-added');
-      text.innerHTML = renderMarkdown(given.map(a => a.text).join('\n\n'));
-      k.append(fold(t('sessionContext.added.show', { tokens: fmt.number(given.reduce((n, a) => n + estimateTokens(a.text), 0)) }), [text]));
-    }
-    const p = el('p', 'cx-sub');
-    p.append(button(t('sessionContext.added.settings'), 'cx-link', () => openSettings()));
-    k.append(p);
-    return k;
+      return { mark: a.inserted ? '✓' : '–', name: a.name, description: why, on: a.inserted };
+    });
+    return { title: t('sessionContext.added.title'), managed: given.length > 0, rows,
+      owner: given.length ? t('sessionContext.added.who', { count: given.length }) : t('sessionContext.added.none'),
+      fold: given.length ? {
+        label: t('sessionContext.added.show', { tokens: fmt.number(given.reduce((n, a) => n + estimateTokens(a.text), 0)) }),
+        markdown: given.map(a => a.text).join('\n\n'),
+      } : undefined,
+      settings: () => openSettings() };
   }
   /** エージェント任せの MCP。そのエージェントの設定に登録されているもの（読むだけ） */
   function nativeMcp(k, data) {
@@ -913,7 +921,7 @@ export function setupSessionContext({ operations, preview, session, info, refres
     for (const part of backendCache.values()) if (!part.pending) part.stale = true;
     for (const cache of [nativeCache, findingsCache]) for (const part of cache.values()) if (!part.pending) part.stale = true;
     preview.openPanel({ key: KEY, title, subtitle: data.report ? subtitle(data) : '', body: render(), label: title, element: chip,
-      onClose: () => { disposeChanges(); disposeAmount(); disposePlace(); chip?.setAttribute('aria-expanded', 'false'); } });
+      onClose: () => { disposeChanges(); disposeAmount(); disposePlace(); disposeInstructions(); chip?.setAttribute('aria-expanded', 'false'); } });
     if (!data.report && !data.pending && !data.error) refreshInfo(true);
   }
   /** 記録が変わったとき（ターンの開始・読み込み直し・外す）。開いていれば描き直す */
