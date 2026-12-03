@@ -212,6 +212,13 @@
     "entry": {
       "browser": "Browser"
     },
+    "pendingQuestions": "Questions waiting for replies ({{count}})",
+    "topics": "Topics",
+    "chooseQuestion": "Which question are you answering?",
+    "replyTarget": "Replying to: {{label}}",
+    "clearTarget": "Clear reply target",
+    "answerQuestion": "Answer this question",
+    "answerTo": "Reply to “{{label}}”",
     "composer": {
       "placeholder": "Reply in thread",
       "working": "Reply in thread · reaches {{name}} even while it works",

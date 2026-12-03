@@ -72,6 +72,8 @@ bot（名前・人格・記憶・権限を持つ定義）と、人と bot が集
 - 走っているターンへの途中送信は `runtime.turns.get(id)` と `canSteerNotice`（`core/completion-notices.mjs`）で判断し、`turn.control.steer` へ渡す。「渡った」合図は `onTurnEvent` の `userMessage.delivered` / `dropped`。
 - bot の会話へ新しいターンを始めるのは `runTurn({ sessionId, prompt }, () => {}, { internal: true })`。prompt が包み（下）で始まるなら、画面へは `channelEvent`、そうでなければ `taskNotice` が出る。
 
+スレッドの目次は bot の投稿の Markdown 見出し（`##`・`###`）を話題に、`<!-- pleiad-question {"label":"短い質問名"} -->` を返事待ちの質問に使う。人の返信に `answerTo`（同じスレッド内の質問の投稿 ID）が付くと、その質問が返事待ちから外れる。bot には元の質問の書き出しを引用して届ける。`channels.read` のスレッド応答は、ページ外の投稿も含めた `questions`・`openQuestions`・`topics` を返す。使用量の上限で bot の会話が替わっても同じ投稿から目次を作る。
+
 ## 操作（`core/ops/`）
 
 `channels.get` / `read` / `post` の `channelId: 'home'` は一時チャットの実体を指す（`post` は人の投稿なら無ければ作る。まだ無いうちの `read` は空の流れ、`get` は `CHANNEL_NOT_FOUND`）。

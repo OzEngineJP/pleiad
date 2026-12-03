@@ -36,6 +36,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'contextMeterWrap', 'contex
  * @param {(backend: string) => string} [o.backendLabel]
  * @param {(text: string) => Promise<{required: boolean, botIds: string[]}>} [o.wakePreview]
  * @param {(post: { text: string, attachments: object[], confirmedWake?: string[] }) => Promise<void>} o.onSend
+ * @param {(post: object, resumeScheduled: Function|null) => object|null} [o.prepareSend] 投稿に返信先を付ける。選択を待つ間は null
  * @param {() => object|null} [o.receiver] @ の無い文を受ける bot（前に答えた bot。DM ならその bot）。いなければ null（誰も起きない）
  * @param {() => ({ sessionId: string|null, cwd: string }|null)} [o.session] 受ける bot の、このスレッドの会話（「/」の候補・`!`・/compact が使う）
  * @param {() => object[]} [o.schedules] このスレッドへの返信の予定（schedule.json の kind post。時刻順）
@@ -45,7 +46,7 @@ const UNUSED = ['armedChip', 'draftSaved', 'resume', 'contextMeterWrap', 'contex
  * @param {() => void} [o.onStop] 送信の横の ■（作業中の返事を止める。通常の会話の中断と同じ形。出し入れは setStop）
  * @param {object} [o.edit] 「編集して再送信」の持ち分（web/composer/edit-mode.mjs の host）: target(id) → { time, tail } か null、send(ctx)、branch(ctx)、decorate(id, on, tail)、locate(id)
  */
-export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, onSend, receiver = () => null, session = () => null, onStop = () => {},
+export function createThreadComposer({ host, bucket = () => null, candidates, blockBots = () => [], suggest = () => null, backendLabel, wakePreview, onSend, prepareSend = (body) => body, receiver = () => null, session = () => null, onStop = () => {},
   schedules = () => [], compact = async () => {}, pending = () => [], withdrawPending = async () => {}, edit: editHost = {}, nextActionScope, botOf }) {
   const form = buildComposer(PREFIX);
   form.classList.add('th-composer');
@@ -297,12 +298,12 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
     if (c.shell?.active) return runShell();
     if (c.shell?.blocked) return c.shell.flash?.();
     c.slash?.close();
-    const body = att.compose(input.value);
-    if (!body.text.trim() && !body.attachments.length) return;
+    const draft = att.compose(input.value);
+    if (!draft.text.trim() && !draft.attachments.length) return;
     const block = att.blockReason();
     if (block) { say(block); att.flash(); return; }
     // /compact: 受ける bot の、このスレッドの会話を圧縮する（投稿にはしない）
-    if (body.text.trim() === '/compact' && !body.attachments.length) {
+    if (draft.text.trim() === '/compact' && !draft.attachments.length) {
       const s = destSession();
       if (!s?.sessionId) { say(t('channels:thread.compactNoSession')); return; }
       const owner = draftKey ?? '';
@@ -312,14 +313,20 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
       finally { sending.delete(owner); syncSend(); }
       return;
     }
+    const owner = draftKey ?? '';
+    const version = versionOf(input.value, c.attach.items);
+    const resumeScheduled = at ? () => {
+      if (owner === (draftKey ?? '') && version === versionOf(input.value, c.attach.items)) void submit({ at });
+    } : null;
+    const body = prepareSend(draft, resumeScheduled);
+    if (!body) return;
     if (at) { await sendBody(body, null, at); return; }
     if (wakePreview && /[@＠](?:here|everyone)(?![\p{L}\p{N}_-])/iu.test(body.text)) {
-      const owner = draftKey ?? '';
       sending.add(owner);
       syncSend();
       try {
         const preview = await wakePreview(body.text);
-        if (owner !== (draftKey ?? '') || JSON.stringify(att.compose(input.value)) !== JSON.stringify(body)) return;
+        if (owner !== (draftKey ?? '') || version !== versionOf(input.value, c.attach.items)) return;
         if (preview.required) {
           pendingWake = { body, botIds: preview.botIds };
           wakeText.textContent = t('channels:feed.wakeConfirm.count', { count: preview.botIds.length });
