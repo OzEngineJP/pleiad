@@ -12,7 +12,6 @@ import { motionDuration } from "./branch-view.mjs";
 import { t } from "./i18n.mjs";
 import { shortcutLabel } from "./keyboard.mjs";
 import { workStop } from "./work-stop.mjs";
-import { paintOpenList } from "./open-sidebar-mark.mjs";
 import { createSessionTodo } from "./session-todo.mjs";
 import { openExternalLink } from "./link-open.mjs";
 // 作業のダイアログ（#workDialog）の一覧の開け閉め。メインの脇の決まり（web/client.mjs の「脇の開閉」・web/file-preview.css の
@@ -76,11 +75,10 @@ export function modalPaneWidth(vw, folded, { percentage = 48, fixed = 0 } = {}) 
  * @param {() => boolean} o.steps  700px 以下（一覧・会話・ページの 3 段）か。畳む操作は無い
  * @param {{get:()=>string|null,set:(v:string)=>void}} o.store
  * @param {() => void} [o.relayout]  畳んだ・開いた後に右の欄の幅を測り直す
- * @param {(waiting:boolean)=>void} [o.paint]  開くボタンの名前と ◆
  */
-export function createWorkSide({ dialog, openButton, closeButton, width, duration, steps, store, relayout, paint }) {
+export function createWorkSide({ dialog, openButton, closeButton, width, duration, steps, store, relayout }) {
   let state = { folded: false, auto: false };
-  let paneOpen = false, timer = 0, waiting = false;
+  let paneOpen = false, timer = 0;
   const apply = (next, { animate = true } = {}) => {
     const changed = next.folded !== state.folded;
     state = next;
@@ -92,7 +90,6 @@ export function createWorkSide({ dialog, openButton, closeButton, width, duratio
       timer = setTimeout(() => { dialog.classList.remove('list-moving'); relayout?.(); }, ms + 40);
     } else dialog.classList.remove('list-moving');
     dialog.classList.toggle('list-folded', state.folded);
-    paint?.(waiting);
   };
   const api = {
     /** ダイアログを開くとき。保存した状態に戻す（動きなし） */
@@ -102,7 +99,6 @@ export function createWorkSide({ dialog, openButton, closeButton, width, duratio
       dialog.classList.remove('list-moving');
       state = initialState(store.get());
       dialog.classList.toggle('list-folded', state.folded);
-      paint?.(waiting);
     },
     /** ダイアログを閉じたとき。印を外す */
     end() {
@@ -125,14 +121,10 @@ export function createWorkSide({ dialog, openButton, closeButton, width, duratio
       return true;
     },
     toggle() { return api.set(!state.folded); },
-    /** 承認待ちの子がいるか（開くボタンの ◆） */
-    setWaiting(value) { waiting = Boolean(value); paint?.(waiting); },
     folded: () => state.folded,
     state: () => ({ ...state }),
-    dispose() { api.end(); openButton.onclick = null; closeButton.onclick = null; },
+    dispose: () => api.end(),
   };
-  openButton.onclick = () => api.set(false);
-  closeButton.onclick = () => api.set(true);
   return api;
 }
 
@@ -142,13 +134,13 @@ export function workDialogState(items) {
 
 /** The shared entry calls each mount at its existing startup phase. */
 export function createClientWorkSupport(dependencies) {
-  let showWorkDialog;
+  let workDialog;
 
   function mountDialog() {
-    showWorkDialog = dependencies.mountWorkDialog(dependencies.$('workDialog'), {
+    workDialog = dependencies.mountWorkDialog(dependencies.$('workDialog'), {
       openListTitle: t('dialog.work.openListTitle', { key: shortcutLabel('B') }), closeListTitle: t('dialog.work.closeListTitle', { key: shortcutLabel('B') }),
       closeList: t('dialog.work.closeList'), list: t('dialog.work.listLabel'),
-    });
+    }, folded => workSide.set(folded));
   }
 
   let workSide;
@@ -161,10 +153,8 @@ export function createClientWorkSupport(dependencies) {
       width: () => innerWidth, duration: () => motionDuration(240), steps: () => matchMedia("(max-width:700px)").matches,
       store: { get: () => { try { return localStorage.getItem(SIDE_STORE); } catch { return null; } }, set: v => localStorage.setItem(SIDE_STORE, v) },
       relayout: () => { if (dependencies.filePreview.mounted() === dependencies.$("workDialog")) dependencies.filePreview.layout(); },
-      paint: waiting => paintOpenList(dependencies.$("workOpenList"), waiting, t),
     });
     dependencies.$("workDialog").addEventListener("file-preview:layout", e => workSide.layout(e.detail.open));
-    workSide.setWaiting(false);
     return { workSide };
   }
 
@@ -429,7 +419,7 @@ export function createClientWorkSupport(dependencies) {
     const items = dialogItems();
     if (!items.some(x => x.key === bg.selected) && !(bg.view?.item.group === 'command' && bg.view.key === bg.selected)) bg.selected = items[0]?.key ?? null;
     const { live, ended, waiting } = workDialogState(items);
-    workSide.setWaiting(waiting);
+    workDialog.setWaiting(waiting);
     dependencies.$('workCount').textContent = t('dialog.work.count', { live, ended });
     paintWorkList({ groups: workListGroups(items), selected: bg.selected, empty: t('dialog.work.none'),
       select: selectBackground, showMore: () => { bg.shownEnded += 10; renderBackground(); } });
@@ -484,7 +474,7 @@ export function createClientWorkSupport(dependencies) {
     bg.view = null;
     // 先に開く。詳細の読み込みは開いているときだけ走る
     if (!dependencies.$('workDialog').open) workSide.begin();
-    showWorkDialog();
+    workDialog.open();
     restorePastSubagents(dependencies.state.current);
     dependencies.refreshTaskChromeWindows();
     renderBackground();

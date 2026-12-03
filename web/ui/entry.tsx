@@ -109,10 +109,19 @@ export function createTodoMenu(host: HTMLElement, onClose: () => void) {
   return presentTodoMenu(createRoot(document.createDocumentFragment()), host, onClose);
 }
 
-export function mountWorkDialog(host: HTMLDialogElement, labels: WorkDialogLabels) {
+export function mountWorkDialog(host: HTMLDialogElement, labels: WorkDialogLabels, setFolded: (folded: boolean) => void) {
   const root = createRoot(host);
-  flushSync(() => root.render(<WorkDialog labels={labels} close={() => host.close()} />));
-  return () => openMountedDialog(host);
+  let waiting = false;
+  const render = () => root.render(<WorkDialog labels={labels} close={() => host.close()} setFolded={setFolded} waiting={waiting} />);
+  flushSync(render);
+  return {
+    open: () => openMountedDialog(host),
+    setWaiting(next: boolean) {
+      if (next === waiting) return;
+      waiting = next;
+      render();
+    },
+  };
 }
 
 export function mountConnectionNotice(props: ConnectionNoticeProps) {

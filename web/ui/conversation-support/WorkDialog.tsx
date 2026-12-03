@@ -1,4 +1,5 @@
 import { Button } from '../components/Button';
+import { t } from '../../i18n.mjs';
 
 function SideIcon({ className }: { className: string }) {
   return <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true">
@@ -8,14 +9,16 @@ function SideIcon({ className }: { className: string }) {
 
 export type WorkDialogLabels = { openListTitle: string; closeListTitle: string; closeList: string; list: string };
 
-export function WorkDialog({ close, labels, slot }: {
-  close: () => void; labels: WorkDialogLabels; slot?: (name: string) => (node: HTMLElement | null) => void;
+export function WorkDialog({ close, labels, setFolded, waiting = false, slot }: {
+  close: () => void; labels: WorkDialogLabels; setFolded: (folded: boolean) => void;
+  waiting?: boolean; slot?: (name: string) => (node: HTMLElement | null) => void;
 }) {
   return <>
     <Button className="side-pm work-open" id="workOpenList" ref={slot?.('workOpenList')} data-shortcut="B" title={labels.openListTitle}
-      aria-controls="workList" aria-keyshortcuts="Control+B"><SideIcon className="pm-op" /></Button>
+      aria-controls="workList" aria-keyshortcuts="Control+B" aria-label={waiting ? t('dialog.work.openListWaiting') : t('dialog.work.openList')}
+      onClick={() => setFolded(false)}><SideIcon className="pm-op" />{waiting && <span className="side-mark" data-kind="wait" aria-hidden="true" />}</Button>
     <Button className="btn btn-icon side-toggle work-close-list" id="workCloseList" ref={slot?.('workCloseList')} data-shortcut="B" title={labels.closeListTitle}
-      aria-label={labels.closeList} aria-controls="workList" aria-keyshortcuts="Control+B"><SideIcon className="ic-side" /></Button>
+      aria-label={labels.closeList} aria-controls="workList" aria-keyshortcuts="Control+B" onClick={() => setFolded(true)}><SideIcon className="ic-side" /></Button>
     <header>
       <strong id="workTitle" ref={slot?.('workTitle')} data-i18n="dialog.work.title" />
       <span className="work-count" id="workCount" ref={slot?.('workCount')} />

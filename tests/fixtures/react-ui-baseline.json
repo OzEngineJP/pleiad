@@ -640,7 +640,7 @@
     "web/onboarding.mjs dom querySelectorAll": 2,
     "web/onboarding.mjs dom replaceChildren": 4,
     "web/open-sidebar-mark.mjs dom createElement": 1,
-    "web/open-sidebar-mark.mjs dom querySelector": 3,
+    "web/open-sidebar-mark.mjs dom querySelector": 2,
     "web/open-sidebar-mark.mjs dom querySelectorAll": 2,
     "web/pages/bridge.mjs dom document.documentElement": 4,
     "web/pages/git-data.mjs dom replaceChildren": 3,

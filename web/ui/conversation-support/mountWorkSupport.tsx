@@ -83,7 +83,10 @@ export function mountWorkSupport(options: WorkOptions) {
     else elements.delete(name);
   };
   const shell = createRoot(content);
-  flushSync(() => shell.render(<WorkDialog labels={options.labels} close={close} slot={slot} />));
+  let listWaiting = false;
+  const renderShell = () => shell.render(<WorkDialog labels={options.labels} close={close} slot={slot}
+    setFolded={folded => side.set(folded)} waiting={listWaiting} />);
+  flushSync(renderShell);
   function node(id: string) {
     const element = elements.get(id);
     if (!element) throw new Error(`Work dialog is missing ${id}`);
@@ -133,7 +136,10 @@ export function mountWorkSupport(options: WorkOptions) {
     selected = item?.key ?? null;
     const { live: liveCount, ended: endedCount, waiting } = workDialogState(items);
     count.textContent = t('dialog.work.count', { live: liveCount, ended: endedCount });
-    side.setWaiting(waiting);
+    if (waiting !== listWaiting) {
+      listWaiting = waiting;
+      renderShell();
+    }
     split.classList.toggle('showing', Boolean(selected && narrowDetail));
     const agents = items.filter(row => row.group !== 'command');
     const live = agents.filter(row => row.rootLive ?? row.live);

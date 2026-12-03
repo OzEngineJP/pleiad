@@ -3,7 +3,6 @@
 import fs from 'node:fs/promises';
 import { N } from '../lib/dom-stub.mjs';
 import { RAIL, LIST, CONV_MIN, AUTO_MIN, AUTO_MAX, autoRange, listWidth, initialState, paneOpened, paneClosed, resized, userSet, modalPaneWidth, createWorkSide } from '../../web/work-side.mjs';
-import { paintOpenList } from '../../web/open-sidebar-mark.mjs';
 
 export const name = 'work-side';
 export const title = '作業のダイアログの一覧の開け閉め（自動で畳む範囲・会話の最小幅・開き直す条件・◆・フォーカス）';
@@ -45,12 +44,12 @@ export default async function(t) {
     const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
     globalThis.setTimeout = (fn, wait) => { const h = { fn, wait }; timers.push(h); return h; };
     globalThis.clearTimeout = h => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); };
-    const relayouts = [], paints = [];
+    const relayouts = [];
     let vw = 1100;
     const api = createWorkSide({ dialog, openButton: open, closeButton: close, width: () => vw, duration: () => ms, steps: () => steps,
-      store: { get: () => stored.v, set: v => { stored.v = v; } }, relayout: () => relayouts.push(1), paint: w => paints.push(w) });
+      store: { get: () => stored.v, set: v => { stored.v = v; } }, relayout: () => relayouts.push(1) });
     const restore = () => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; };
-    return { api, dialog, open, close, focused, stored, timers, relayouts, paints, setWidth: v => { vw = v; }, restore };
+    return { api, dialog, focused, stored, timers, relayouts, setWidth: v => { vw = v; }, restore };
   };
   {
     const s = make();
@@ -58,12 +57,12 @@ export default async function(t) {
       s.api.begin();
       t.ok('保存が無ければ開いて始まる', !s.dialog.classList.contains('list-folded') && s.api.folded() === false);
       t.ok('閉じるボタンを押すと畳み（list-folded・list-moving）、保存し、開くボタンへ焦点を移す',
-        s.close.onclick() === true && s.dialog.classList.contains('list-folded') && s.dialog.classList.contains('list-moving') && s.stored.v === 'folded' && s.focused.at(-1) === 'open');
+        s.api.set(true) === true && s.dialog.classList.contains('list-folded') && s.dialog.classList.contains('list-moving') && s.stored.v === 'folded' && s.focused.at(-1) === 'open');
       t.ok('動きの印は --dur + 40ms で外れ、そのあと右の欄の幅を測り直す', s.timers.length === 1 && s.timers[0].wait === 280);
       const before = s.relayouts.length;
       s.timers[0].fn();
       t.ok('動きが終わると list-moving が外れ、relayout が走る', !s.dialog.classList.contains('list-moving') && s.relayouts.length === before + 1);
-      t.ok('開くボタンを押すと開き、保存し、閉じるボタンへ焦点を移す', s.open.onclick() === true && !s.dialog.classList.contains('list-folded') && s.stored.v === 'open' && s.focused.at(-1) === 'close');
+      t.ok('開くボタンの操作で開き、保存し、閉じるボタンへ焦点を移す', s.api.set(false) === true && !s.dialog.classList.contains('list-folded') && s.stored.v === 'open' && s.focused.at(-1) === 'close');
       t.ok('一覧の公開操作は開閉を切り替える', s.api.toggle() && s.api.folded() && s.api.toggle() && !s.api.folded());
       s.api.end();
       t.ok('閉じたら印を外す', !s.dialog.classList.contains('list-folded') && !s.dialog.classList.contains('list-moving'));
@@ -79,13 +78,13 @@ export default async function(t) {
       s.api.begin();
       s.api.layout(true);
       t.ok('欄が開くと（1100px）自動で畳む。保存はしない', s.api.folded() && s.api.state().auto && s.stored.v === null);
-      s.open.onclick();
+      s.api.set(false);
       t.ok('自動で畳んだ後に利用者が開くと、auto が外れ保存される', !s.api.folded() && !s.api.state().auto && s.stored.v === 'open');
       s.api.layout(true);
       t.ok('欄が開いたままの再測定では動かさない', !s.api.folded());
       s.api.layout(false);
       t.ok('欄が閉じても、利用者が開いた一覧はそのまま', !s.api.folded());
-      s.close.onclick();
+      s.api.set(true);
       s.api.layout(true); s.api.layout(false);
       t.ok('利用者が畳んだ一覧は、欄の開閉で開き直さない', s.api.folded() && s.stored.v === 'folded');
       s.api.end();
@@ -113,7 +112,7 @@ export default async function(t) {
     const s = make({ steps: true });
     try {
       s.api.begin();
-      t.ok('700px 以下（3 段）では開け閉めの操作を受けない', s.close.onclick() === false && !s.dialog.classList.contains('list-folded') && s.stored.v === null && s.focused.length === 0);
+      t.ok('700px 以下（3 段）では開け閉めの操作を受けない', s.api.set(true) === false && !s.dialog.classList.contains('list-folded') && s.stored.v === null && s.focused.length === 0);
       s.api.end();
     } finally { s.restore(); }
   }
@@ -121,36 +120,10 @@ export default async function(t) {
     const s = make({ ms: 0 });
     try {
       s.api.begin();
-      s.close.onclick();
+      s.api.set(true);
       t.ok('動きを減らす設定（長さ 0）では list-moving を付けず、タイマーも置かない', s.dialog.classList.contains('list-folded') && !s.dialog.classList.contains('list-moving') && s.timers.length === 0);
       s.api.end();
     } finally { s.restore(); }
-  }
-  {
-    const s = make();
-    try {
-      s.api.begin(); s.paints.length = 0;
-      s.api.setWaiting(true);
-      t.ok('承認待ちの印は paint に渡る（畳む・開くたびにも）', s.paints.at(-1) === true);
-      s.close.onclick();
-      t.ok('畳んだ後も承認待ちを覚えている', s.paints.at(-1) === true);
-      s.api.setWaiting(false);
-      t.ok('消える', s.paints.at(-1) === false);
-      s.api.end();
-    } finally { s.restore(); }
-  }
-
-  // ---- 開くボタンの印と名前（◆ は 1 つ・数なし・名前は「承認待ちあり」）
-  {
-    const button = new N('button');
-    const tr = k => k;
-    paintOpenList(button, true, tr);
-    paintOpenList(button, true, tr);
-    const marks = button.querySelectorAll('.side-mark');
-    t.ok('承認待ちがあれば ◆ の印を 1 つ（重ねて呼んでも 1 つ）。数は添えない', marks.length === 1 && marks[0].getAttribute('data-kind') === 'wait' && marks[0].textContent === '' && marks[0].getAttribute('aria-hidden') === 'true');
-    t.ok('名前は「承認待ちあり」入り', button.getAttribute('aria-label') === 'dialog.work.openListWaiting');
-    paintOpenList(button, false, tr);
-    t.ok('無くなれば印を外し、名前を戻す', !button.querySelector('.side-mark') && button.getAttribute('aria-label') === 'dialog.work.openList');
   }
 
   // ---- 文言と配線（HTML・訳・CSS・Ctrl+B）
@@ -160,7 +133,7 @@ export default async function(t) {
     const css = await fs.readFile(new URL('../../web/style.css', import.meta.url), 'utf8');
     const openTag = /<Button[^>]*id="workOpenList"[^>]*>/.exec(dialog)?.[0] ?? '';
     const closeTag = /<Button[^>]*id="workCloseList"[^>]*>/.exec(dialog)?.[0] ?? '';
-    t.ok('開くボタンは .side-pm（メインと同じ部品）で、名前は件数・印と一緒に書く', /className="side-pm /.test(openTag) && !/aria-label/.test(openTag) && /data-shortcut="B"/.test(openTag));
+    t.ok('開くボタンは .side-pm（メインと同じ部品）で、Ctrl+B の印', /className="side-pm /.test(openTag) && /data-shortcut="B"/.test(openTag));
     t.ok('閉じるボタンは #closeSidebar と同じ btn btn-icon side-toggle で、Ctrl+B の印', /className="btn btn-icon side-toggle /.test(closeTag) && /data-shortcut="B"/.test(closeTag));
     for (const lang of ['ja', 'en']) {
       const ui = JSON.parse(await fs.readFile(new URL(`../../web/locales/${lang}/ui.json`, import.meta.url), 'utf8'));

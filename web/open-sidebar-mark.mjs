@@ -29,22 +29,6 @@ function ensureMark(button) {
   return mark;
 }
 
-/**
- * 作業のダイアログの「一覧を開く」ボタン（畳んだ列の左上）の印と名前。承認待ちの子がいる間だけ ◆ を 1 つ（件数は付けない。
- * 脇の印と同じ形）。名前は「一覧を開く（承認待ちあり）」。未確認の丸は持たない（段 1 の一覧は未確認の印を持たない）
- */
-export function paintOpenList(button, waiting, t) {
-  if (!waiting) {
-    button.querySelector('.side-mark')?.remove();
-    button.setAttribute('aria-label', t('dialog.work.openList'));
-    return;
-  }
-  const mark = ensureMark(button);
-  mark.dataset.kind = 'wait';
-  mark.textContent = '';
-  button.setAttribute('aria-label', t('dialog.work.openListWaiting'));
-}
-
 // 脇を開く入口（≡）は、Chats・チャンネル・DM・スレッド・bot のページの頭にある（どれも .side-opener）。
 // 印・名前・開閉の状態（aria-expanded）は全部に同じものを付ける。後から組まれる ≡（スレッドの頭）は adoptOpenSidebar で今の印を受け取る
 let last = { counts: {}, t: null, expanded: null };
