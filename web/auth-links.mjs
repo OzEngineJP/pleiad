@@ -13,4 +13,3 @@ export function authLinks(url, { cls = 'btn' } = {}) {
   });
   return row;
 }
-
