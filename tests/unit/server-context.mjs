@@ -28,6 +28,9 @@ export default async function (t) {
     await write(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { fixture: { command: process.execPath, args: [script] }, remote: { url: 'https://user:PASS@mcp.example.com/mcp?key=SECRET' } } }));
     await write(path.join(cwd, '.codex/config.toml'), '[mcp_servers.fixture]\ncommand = "node"\n[mcp_servers.codexonly]\ncommand = "node"\n');
 
+    const nativeFiles = ['AGENTS.md', '.mcp.json', '.codex/config.toml'].map(file => path.join(cwd, file));
+    const nativeBefore = await Promise.all(nativeFiles.map(file => fs.readFile(file)));
+
     host = await startServer({ dataDir, env: { AGENT_HOST_BACKENDS: 'fake' } });
     client = await open(host);
 
@@ -38,6 +41,9 @@ export default async function (t) {
     await client.cmd('setContextSettings', { cwd, place: null, kind: 'skill', value: { owner: 'native', user: none, directory: none } });
     view = await client.cmd('setContextSettings', { cwd, place: cwd, kind: 'mcp', value: { owner: 'ply', user: none, directory: { sources: ['claude'], excludePaths: [] }, disabled: ['remote'] } });
     t.ok('既定の変更と場所の変更が別々に残る', view.defaults.kinds.skill.value.user.sources.length === 0 && view.places.find(p => p.current)?.overrides === 2);
+    const nativeAfter = await Promise.all(nativeFiles.map(file => fs.readFile(file)));
+    t.ok('全体と場所ごとのコンテキスト設定を保存してもエージェントの設定ファイルを変更しない',
+      nativeAfter.every((content, index) => content.equals(nativeBefore[index])));
     const scan = await client.cmd('scanContext', { cwd });
     t.ok('名前で外した MCP は除外（同じ設定ファイルの他の登録は残る）', scan.entries.find(e => e.name === 'remote')?.status === 'excluded' && scan.entries.find(e => e.name === 'fixture')?.status === 'candidate');
     t.ok('探索結果の接続先はホストとパスだけ', scan.entries.find(e => e.name === 'remote')?.endpoint === 'mcp.example.com/mcp' && !JSON.stringify(scan.entries).includes('PASS') && !JSON.stringify(scan.entries).includes('SECRET'));

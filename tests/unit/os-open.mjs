@@ -150,9 +150,11 @@ export default async function (t) {
     const replies = new Map();
     await new Promise((resolve, reject) => { remote.once('error', reject); remote.on('message', raw => { const m = JSON.parse(raw); if (m.kind === 'ready') resolve(); if (m.kind === 'response') replies.get(m.id)?.(m); }); });
     const ask = (command, args) => new Promise(resolve => { const id = `r${replies.size + 1}`; replies.set(id, resolve); remote.send(JSON.stringify({ kind: 'command', command, id, args })); });
-    const refused = await ask('openDefault', { path: path.join(work, 'doc.pdf') });
-    assert(!refused.ok && /サーバーのある PC/.test(refused.error), JSON.stringify(refused));
-    t.ok('サーバー: 中継を通った接続（ホストの画面でない）からの openDefault は断る', true);
+    for (const [command, file] of [['openDefault', 'doc.pdf'], ['revealPath', 'doc.pdf'], ['openPath', 'page.html']]) {
+      const refused = await ask(command, { path: path.join(work, file) });
+      t.ok(`サーバー: 中継を通った接続からの ${command} は断る`,
+        refused.ok === false && /サーバーのある PC/.test(refused.error), JSON.stringify(refused));
+    }
 
     // 連打: 10 秒に 5 回まで（OS の操作で共通。ここまでに 3 回通っている。断った種類は数えない）
     const results = [];

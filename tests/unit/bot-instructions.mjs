@@ -3,6 +3,7 @@
 //   - Claude: systemPrompt.append の最後（snapshot: false）・additionalDirectories・組み込みの自動メモリを切る設定。Codex: 毎ターンの turn/start の collaborationMode（developerInstructions には入れない）・sandboxPolicy の writableRoots。
 //     Antigravity: エージェント定義の本文・--add-dir と、人格のハッシュによる起こし直しの判定（別プロセス）
 //   - 「すべてのフォルダー」は書き込みの範囲を限れないモードだけ（Claude の Bypass・Codex の Bypass・Antigravity）。Codex の full は選択が有効のまま
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -32,7 +33,7 @@ function fakeClaudeSdk() {
   return { q, restore: setClaudeSdkForTest({ query, executable: () => 'claude-fake' }) };
 }
 
-async function claudeTurn(extra) {
+async function claudeTurn(extra, checkOptions) {
   const { q, restore } = fakeClaudeSdk();
   try {
     const done = claude.runTurn({ prompt: 'p', sessionId: null, cwd: process.cwd(), mode: 'default', locale: 'ja', emit: () => {}, askPermission: async () => ({ allow: true }),
@@ -40,8 +41,12 @@ async function claudeTurn(extra) {
     done.catch(() => {});
     for (let i = 0; i < 200 && !q.options; i++) await sleep(5);
     const options = q.options;
-    q.finish();
-    await Promise.race([done.catch(() => {}), sleep(3000)]);
+    try {
+      await checkOptions?.(options);
+    } finally {
+      q.finish();
+      await Promise.race([done.catch(() => {}), sleep(3000)]);
+    }
     return options;
   } finally { restore(); }
 }
@@ -155,6 +160,19 @@ export default async function (t) {
   const noDirs = await claudeTurn({ botInstructions: ja, botFolders: folderPlan({ folders: [{ path: '/work/a', access: 'rw' }] }, ask, '/work/a') });
   ok('S-9: ro のフォルダーが無い bot・bot でない会話には disallowedTools を付けない', !('disallowedTools' in noDirs) && !('disallowedTools' in plainClaude));
   ok('Claude: cwd のほかにフォルダーが無ければ additionalDirectories を付けない', !('additionalDirectories' in noDirs));
+
+  const key = 'compat-fixture-value';
+  const endpoint = { id: 'ep-claude-fixture', baseUrl: 'https://gw.example', auth: 'bearer', key, roles: { main: 'fixture' } };
+  let flagFile;
+  await claudeTurn({ endpoint }, async (options) => {
+    flagFile = typeof options?.settings === 'string' ? options.settings : null;
+    const settings = flagFile && JSON.parse(await fs.readFile(flagFile, 'utf8'));
+    ok('Claude の互換接続キーは起動引数に載せず設定ファイルで渡す',
+      Boolean(flagFile) && !flagFile.includes(key) && !JSON.stringify(options.extraArgs ?? {}).includes(key)
+      && settings?.env?.ANTHROPIC_AUTH_TOKEN === key);
+  });
+  ok('Claude の互換接続設定ファイルはターンの終了時に消す',
+    Boolean(flagFile) && await fs.access(flagFile).then(() => false, (e) => e.code === 'ENOENT'));
 
   // ---- Codex: developerInstructions の最後・sandboxPolicy の writableRoots
   const originals = { request: rpc.request, attach: rpc.attach, claimOrphan: rpc.claimOrphan };
