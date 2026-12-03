@@ -67,7 +67,8 @@ export const disposableIgnoredFile = (file) => {
   if (p === 'temporary/release-notes.md') return true;
   const parts = p.split('/').filter(Boolean);
   if (parts.includes('node_modules')) return true;
-  if (['dist', '.vite', 'out', 'dist-desktop', '_site', 'output', '.playwright-cli'].includes(parts[0])) return true;
+  // output/・.playwright-cli/ は可視化や撮った画面が入りうるので、生成物として残す
+  if (['dist', '.vite', 'out', 'dist-desktop', '_site'].includes(parts[0])) return true;
   return p === 'web/generated' || p.startsWith('web/generated/');
 };
 /** 自動で消せない無視された生成物（調べたパスをそのまま返す） */
