@@ -1,5 +1,5 @@
 // 自分の発言の描画（web/user-message.mjs）: 印の置き換え・末尾の古い形式・畳み込み・二重に出さない
-import { placeAttachments, bodyUnits, foldIndex, userBodyHtml, attachmentName, userTools, attachmentListItem } from "../../web/user-message.mjs";
+import { placeAttachments, bodyUnits, foldIndex, userBodyHtml, attachmentName, attachmentListItem } from "../../web/user-message.mjs";
 import { buildItems, inlineAttachments, showsAsCard } from "../../web/timeline.mjs";
 import { audit } from "../lib/audit.mjs";
 
@@ -89,13 +89,6 @@ export default async function (t) {
     folded.folded && folded.html.includes('<div class="fold-rest">') && !folded.html.includes("<details") && !folded.html.includes("続きを表示"));
   t.ok("畳んだ側にも本文が残る（原文は削らない）", folded.html.includes("行 29") && folded.html.indexOf("行 29") > folded.html.indexOf('class="fold-rest"'));
   t.ok("短い発言は畳む入れ物を作らない", !userBodyHtml("短い", []).html.includes("fold-rest"));
-
-  // ---- 発言の下の行
-  t.ok("添付が無い発言には下の行を出さない", userTools({ presents: [] }) === null);
-  const tools = userTools({ presents: [a, b] });
-  t.ok("添付の入口だけ（字は件数だけ。名前と title は「添付 2 件の一覧を開く」）。原文の入口は下の行に置かない（⋯ のメニューからモーダル）",
-    tools.querySelectorAll(".msg-tool").length === 1 && !tools.shown.includes("添付") && tools.querySelector(".msg-tool-n")?.textContent === "2"
-    && tools.querySelector(".msg-tool-atts")?.attrs.title === "添付 2 件の一覧を開く" && !tools.shown.includes("原文"));
 
   // ---- 送った直後の仮の画像: パスの字を出さず、枠から始める
   const sending = { by: "human", provisional: true, kind: "image", path: "C:\\up\\shot.png", captionParams: { name: "shot.png" }, width: 960, height: 540 };

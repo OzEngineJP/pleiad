@@ -36,7 +36,6 @@ interface HistoryRoot {
 export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot, workDialog?: HTMLElement) {
   const batches = new Map<HistoryRoot, Placement[]>();
   const attached = new WeakMap<Element, HistoryRoot>();
-  const users = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
   let liveTool: Placement[] | undefined;
   let key = 0;
@@ -185,12 +184,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       pending.push({ target, key: key++, content: <MarkdownBody text={text} references={references} raw /> });
     },
     user(target: HTMLElement, props: ComponentProps<typeof UserMessageBody>) {
-      users.add(target);
       pending.push({ target, key: key++, content: <UserMessageBody {...props} /> });
     },
     attachmentControl(message: HTMLElement, body: Element | null, props: ComponentProps<typeof AttachmentListControl>, deferred: boolean) {
-      if (!users.has(message)) return false;
-      if (!props.attachments.length) return true;
+      if (!props.attachments.length) return;
       const target = document.createElement('div');
       target.className = 'msg-tools';
       if (body) body.after(target);
@@ -198,7 +195,6 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       const placement = { target, key: key++, content: <AttachmentListControl {...props} /> };
       if (deferred) pending.push(placement);
       else mount([placement]);
-      return true;
     },
     timeline(event: TimelineEventData, deferred: boolean, options: Omit<ComponentProps<typeof TimelineEvent>, 'event' | 'logo'> & {
       makeLogo?: (id: string) => HTMLElement;

@@ -7,7 +7,6 @@
 //
 // 出すのはエスケープ済みの HTML 文字列（userBodyHtml）。描いたあとの操作は会話の側の委譲で受ける
 // （画像の拡大は .msg-att-zoom の click、ファイルの札は今までのファイルリンク）。
-import { el, icon } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { renderMarkdownBlocks, codeFenceMask, plainTextHtml, presentImg } from './render.mjs';
 import { fileReference, baseName } from './file-reference.mjs';
@@ -186,31 +185,4 @@ export function showAttachmentList(anchor, presents, items, { openItem, copyPath
       { label: t('chat.attachList.copyPath'), run: () => copyPath?.(item.path) },
     ],
   });
-}
-
-/**
- * 発言の下の弱い字の行（📎 N ▾）。添付が無ければ null。原文はここに置かず、⋯ と右クリックのメニューからモーダルで見る（web/message-actions.mjs）。
- * openItem(item) は一覧の「開く」（画像は拡大、ほかは右パネル）
- * @returns {HTMLElement | null}
- */
-export function userTools({ presents = [], openItem, copyPath }) {
-  if (!presents.length) return null;
-  const row = el('div', 'msg-tools');
-  const button = el('button', 'msg-tool msg-tool-atts');
-  button.type = 'button';
-  button.setAttribute('aria-haspopup', 'dialog');
-  // 「📎 6 ▾」。字は「添付」を外して件数だけ。名前と title は「添付 6 件の一覧を開く」
-  const label = t('chat.attachList.openList', { count: presents.length, n: presents.length });
-  button.setAttribute('aria-label', label);
-  button.title = label;
-  button.append(
-    icon('M21.4 11.05l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.9-9.9a4 4 0 0 1 5.66 5.66l-9.9 9.9a2 2 0 0 1-2.83-2.83l9.2-9.2'),
-    el('span', 'msg-tool-n', String(presents.length)),
-    el('span', 'msg-tool-caret', '▾'),
-  );
-  button.lastChild.setAttribute('aria-hidden', 'true');
-  button.children[1].setAttribute('aria-hidden', 'true');
-  button.onclick = () => showAttachmentList(button, presents, presents.map(attachmentListItem), { openItem, copyPath });
-  row.append(button);
-  return row;
 }

@@ -5,7 +5,7 @@ import { actionButtons } from '../message-actions.mjs';
 import { hhmm } from '../client-format.mjs';
 import { t } from '../i18n.mjs';
 import { whenText, timeText } from '../schedule-times.mjs';
-import { paintUserBody, attachmentImageSrc, showAttachmentList, userTools } from '../user-message.mjs';
+import { paintUserBody, attachmentImageSrc, showAttachmentList } from '../user-message.mjs';
 import { copyPathText } from '../file-actions.mjs';
 import { parseSettingNotices, parseTaskNotice } from '../task-notice.mjs';
 import { shellFailed } from '../system-messages.mjs';
@@ -130,12 +130,10 @@ export function createMessageRows(dependencies) {
       copyPath: (path) => copyPathText(path),
     };
     const body = m.querySelector(":scope > .body");
-    if (historyBodies.attachmentControl(m, body, {
+    historyBodies.attachmentControl(m, body, {
       attachments: presents,
       openList: (anchor, items) => showAttachmentList(anchor, presents, items, actions),
-    }, deferred)) return;
-    const tools = userTools({ presents, ...actions });
-    if (tools) body?.after(tools);
+    }, deferred);
   }
 
   /**

@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
 import { TerminalOutput, CommandOutput, ShellSkip } from '../../web/ui/history/TerminalOutput';
 import { CompactionBoundary, CompactionControls, ContextUsage } from '../../web/ui/history/ContextUsage';
-import { AttachmentListButton, MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
+import { MarkdownBody, UserMessageBody } from '../../web/ui/history/MessageBody';
 import { AuthFailure, AuthFailureContents } from '../../web/ui/history/AuthFailure';
 import { BrowserHandoffCard, ChromeWaitCard } from '../../web/ui/history/BrowserHandoffCard';
 import { PermissionCard } from '../../web/ui/history/PermissionCard';
@@ -29,7 +29,7 @@ import { browserHandoffView } from '../lib/legacy-browser-handoff-card.mjs';
 import { chromeWaitView } from '../lib/legacy-chrome-wait-card.mjs';
 import { applyToolResult, renderAssistantMarkdown, renderToolCall } from '../../web/render.mjs';
 import { renderPresent } from '../lib/legacy-history-present.mjs';
-import { attachmentListItem, paintUserBody, userTools } from '../../web/user-message.mjs';
+import { attachmentListItem, paintUserBody } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
@@ -176,15 +176,32 @@ test('message Markdown and inline attachments use the existing rendering', () =>
   expect(view.container.lastElementChild?.innerHTML).toBe(renderAssistantMarkdown(text, undefined));
 });
 
-test('attachment list preserves the trigger and supplies the preview with the same items', () => {
+test('live and stored messages use the same attachment list trigger', () => {
   const attachments = [{ kind: 'file', path: 'D:/docs/note.txt', caption: 'Note' }];
-  const old = userTools({ presents: attachments, openItem: vi.fn(), copyPath: vi.fn() });
   const openList = vi.fn();
-  const view = render(<AttachmentListButton attachments={attachments} openList={openList} />);
-  expect(view.container.firstChild).toEqual(old);
-  const button = view.getByRole('button');
-  fireEvent.click(button);
-  expect(openList).toHaveBeenCalledWith(button, attachments.map(attachmentListItem));
+  const view = render(<div className="body" />);
+  const body = view.container.firstElementChild;
+  const history = createHistoryBodies(view.container, () => createRoot(document.createDocumentFragment()));
+  try {
+    history.attachmentControl(view.container, body, { attachments: [], openList }, false);
+    expect(view.container.querySelector('.msg-tools')).toBeNull();
+    history.attachmentControl(view.container, body, { attachments, openList }, false);
+    history.attachmentControl(view.container, null, { attachments, openList }, true);
+    const label = t('chat.attachList.openList', { count: 1, n: 1 });
+    expect(view.getAllByRole('button', { name: label })).toHaveLength(1);
+    history.commit();
+    const buttons = view.getAllByRole('button', { name: label });
+    expect(buttons).toHaveLength(2);
+    expect(body?.nextElementSibling?.firstElementChild).toBe(buttons[0]);
+    for (const button of buttons) {
+      expect(button.textContent).toBe('1▾');
+      expect(button.title).toBe(label);
+      fireEvent.click(button);
+      expect(openList).toHaveBeenLastCalledWith(button, attachments.map(attachmentListItem));
+    }
+  } finally {
+    history.dispose();
+  }
 });
 
 test('the compaction boundary shows the token change, summary and failure retry', () => {

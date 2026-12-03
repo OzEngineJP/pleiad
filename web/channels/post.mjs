@@ -7,7 +7,7 @@ import { fmt, t } from '../i18n.mjs';
 import { runMark } from '../arc.mjs';
 import { durationText } from '../chrome-control.mjs';
 import { backendLogo } from '../side.mjs';
-import { placeAttachments, attachmentHtml, paintUserBody, userTools, attachmentImageSrc } from '../user-message.mjs';
+import { placeAttachments, attachmentHtml, paintUserBody, showAttachmentList, attachmentImageSrc } from '../user-message.mjs';
 import { renderReactions, addButton } from './reactions.mjs';
 import { botIcon } from './bot-icon.mjs';
 import { highlightMentions, paintChecklist as paintMarkdownChecklist } from '../md-decorations.mjs';
@@ -398,19 +398,20 @@ export function fillPost(root, post, ctx) {
     if (post.turn) paintChecklist(body, post.state === 'working');
   }
   main.append(body);
-  // 添付の「📎 N ▾」と一覧の面（Chats の自分の発言と同じ。web/user-message.mjs の userTools）
   if (!post.deletedAt && info.kind === 'human' && post.attachments?.length) {
     const presents = post.attachments.map(presentOf);
-    const tools = userTools({
-      presents,
+    const actions = {
       openItem: (item, present) => {
         const src = present && attachmentImageSrc(present);
         if (src) ctx.host.openImage?.(src, item.name, item.path);
         else if (item.path) ctx.host.filePreview?.open({ path: item.path, line: null }, null);
       },
       copyPath: (path) => { navigator.clipboard?.writeText(path).catch(() => {}); },
-    });
-    if (tools) main.append(tools);
+    };
+    ctx.host.projectTool.attachmentControl(main, body, {
+      attachments: presents,
+      openList: (anchor, items) => showAttachmentList(anchor, presents, items, actions),
+    }, false);
   }
 
   if (!post.deletedAt) {

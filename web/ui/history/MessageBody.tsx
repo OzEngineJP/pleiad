@@ -31,10 +31,6 @@ export function UserMessageBody({ text, attachments, markdown = true, onMounted 
   return <div className="body" ref={mount} />;
 }
 
-export function AttachmentListButton(props: Parameters<typeof AttachmentListControl>[0]) {
-  return props.attachments.length ? <div className="msg-tools"><AttachmentListControl {...props} /></div> : null;
-}
-
 export function AttachmentListControl({ attachments, openList }: {
   attachments: Attachment[];
   openList: (anchor: HTMLButtonElement, items: ReturnType<typeof attachmentListItem>[]) => void;
