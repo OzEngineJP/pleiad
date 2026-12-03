@@ -26,9 +26,9 @@ export function wireHistory() {
     showComposerError: text => { app.$("settingsError").textContent = text; },
   }));
   ({
-    spine: app.spine, wireActions: app.wireActions, stripActions: app.stripActions, replyHead: app.replyHead, messageCopyText: app.messageCopyText, forkAtReplyEnd: app.forkAtReplyEnd, messageAttachments: app.messageAttachments,
+    spine: app.spine, messageHeader: app.messageHeader, stripActions: app.stripActions, replyHead: app.replyHead, messageCopyText: app.messageCopyText, forkAtReplyEnd: app.forkAtReplyEnd, messageAttachments: app.messageAttachments,
   } = createHistoryMessageActions({
-    openMessageMenu: app.openMessageMenu, get userRaw() { return app.userRaw; },
+    openMessageMenu: app.openMessageMenu, historyBodies: app.historyBodies, get userRaw() { return app.userRaw; },
   }));
 
   /**
@@ -58,7 +58,7 @@ export function wireHistory() {
     get shellHistory() { return app.shellHistory; }, state: app.state, get switchRow() { return app.switchRow; }, syncTopbar: app.syncTopbar,
     get TASK_STATUS() { return app.TASK_STATUS; }, get taskById() { return app.taskById; },
     get turnFailedRow() { return app.turnFailedRow; }, get watchValueWidth() { return app.watchValueWidth; },
-    wireActions: app.wireActions,
+    messageHeader: app.messageHeader,
   }));
   /** 送ってから吹き出しができるまでの仮の添付（messageId で引く。行を作るときに 1 度だけ使う） */
 

@@ -18,7 +18,7 @@ import { notify } from '../file-actions.mjs';
 import { threadDraftKey } from './ch-attach-model.mjs';
 import { openEmojiPicker } from '../emoji-picker.mjs';
 import { postMenu, setupPostMenu, menuPoint } from './post-menu.mjs';
-import { openSourceDialog, announce } from '../message-actions.mjs';
+import { announce } from '../message-actions.mjs';
 import { replyExcerpt } from './reply-excerpt.mjs';
 import { makeBranchRow } from '../branch-view.mjs';
 import { penGlyph } from '../resend-band.mjs';
@@ -888,7 +888,7 @@ export function createThread(host) {
       const got = await host.invoke('channels.deliveries', { channelId: S.channelId, postId: p.id });
       const list = got?.deliveries ?? [];
       if (!list.length) { composer.say(t('channels:thread.noSource')); return; }
-      openSourceDialog({ opener, variants: list.map((d) => ({
+      host.showMessageSource({ opener, variants: list.map((d) => ({
         label: `${S.bots.get(d.botId)?.name ?? t('channels:feed.unknownBot')}${d.heard ? ` · ${t('channels:thread.heardMark')}` : ''}`,
         text: d.text, at: d.at ? whenText(Date.parse(d.at)) : '' })) });
     } catch (err) { composer.say(t('channels:thread.sourceFailed', { error: err?.message ?? String(err) }), true); }

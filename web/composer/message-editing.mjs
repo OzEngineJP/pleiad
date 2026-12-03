@@ -1,6 +1,6 @@
 import { t, lang as uiLang } from '../i18n.mjs';
 import { tailInfo, penGlyph } from '../resend-band.mjs';
-import { messageMenuPlan, CHILD_MENU, copyToClipboard, COPIED_MS, reportAiContent, hoverless, setupMessageMenu, announce, writeClipboard } from '../message-actions.mjs';
+import { messageMenuPlan, CHILD_MENU, copyToClipboard, reportAiContent, hoverless, setupMessageMenu, announce, writeClipboard } from '../message-actions.mjs';
 import { ATTACHMENT_LINE, normalizeAttachmentPath, attachmentLine } from '../timeline.mjs';
 import { randomId, el } from '../dom.mjs';
 import { notify } from '../file-actions.mjs';
@@ -49,11 +49,8 @@ export function createMessageEditing(ports) {
       fork: () => ports.forkFrom(target, { pending: more }),
       edit: () => resendFrom(m, true),
       resend: () => resendFrom(m, false),
-      source: () => ports.messageOverlays.source({ text: ports.userRaw(m), at: m.querySelector(':scope > .who .when')?.textContent ?? '',
-        opener: more, copyText: copyToClipboard, copiedDuration: COPIED_MS, labels: {
-          title: t('chat.message.sourceTitle'), close: t('dialog.close'), closeHint: t('dialog.closeWithEscape'),
-          copy: t('chat.message.copy'), copied: t('chat.message.copied'),
-        } }),
+      source: () => ports.showMessageSource({ text: ports.userRaw(m), at: m.querySelector(':scope > .who .when')?.textContent ?? '',
+        opener: more }),
       report: reportAiContent,
     };
     const items = plan.map(p => (p.sep ? { sep: true } : { label: p.label, icon: p.icon, disabled: busy &&['fork', 'edit', 'resend'].includes(p.key), onClick: run[p.key] }));

@@ -1,7 +1,6 @@
 import { el, chevron } from '../dom.mjs';
 import { backendLogo } from '../side.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
-import { actionButtons } from '../message-actions.mjs';
 import { interruptLineText } from '../interrupt.mjs';
 import { hhmm } from '../client-format.mjs';
 import { t } from '../i18n.mjs';
@@ -18,14 +17,14 @@ export function createMessageRows(dependencies) {
   const {
     activeBackendId, cachedVocabFor, capsOf, changeShellSkip, historyActions, historyBodies,
     labelOf, openConversation, openLightbox, openWork, retiredHere, setUuid, state,
-    syncTopbar, wireActions,
+    syncTopbar, messageHeader,
   } = dependencies;
   /**
    * 発言者の行。「[ロゴ] 名前 …… 時刻」。ロゴ（エージェントの発言だけ。「あなた」には付けない）は名前の左に置き、読み上げには出さない。
    * 時刻は触れている・焦点がある間だけ見える（style.css。場所は取ったままなので並びは動かない）。右端の操作の列（24px）は ⋯、
-   * 時刻の左にコピー（actions: false は操作を持たない行。wireActions が押したときの動きを付ける）
+   * 時刻の左にコピー。操作のある行は発言を渡す。
    */
-  function whoLine(who, at, { backend, account = '', actions = true, model = '' } = {}) {
+  function whoLine(who, at, { backend, account = '', message, history = false, model = '' } = {}) {
     const w = el("div", "who");
     if (backend) {
       const logo = backendLogo(backend, who);
@@ -36,11 +35,8 @@ export function createMessageRows(dependencies) {
     w.append(el("span", null, who));
     // 選んだモデルと違うモデルが書いた返答は、名前の後ろにそのモデルを弱い字で添える（「Claude Code · Opus 4.8」）
     if (model) w.append(el("span", "who-model", `· ${modelDisplayName(cachedVocabFor(backend ?? activeBackendId(), account)?.models ?? state.models ?? {}, model)}`));
-    if (actions) {
-      const { copy, more } = actionButtons();
-      w.classList.add("acts");
-      w.append(copy, el("span", "when", hhmm(at)), more);
-    } else w.append(el("span", "when", hhmm(at)));
+    if (message) messageHeader(message, w, hhmm(at), history);
+    else w.append(el("span", "when", hhmm(at)));
     return w;
   }
 
@@ -52,9 +48,8 @@ export function createMessageRows(dependencies) {
     const m = el("div", "m user");
     m.dataset.role = "user";
     if (at) m.dataset.at = at;
-    m.append(whoLine(t("chat.message.you"), at));
+    m.append(whoLine(t("chat.message.you"), at, { message: m, history }));
     if (sentBy) markSentBy(m, sentBy);
-    wireActions(m);
     setUuid(m, uuid);
     const markLate = () => { if (scheduledFor) markSentLate(m, at, scheduledFor); };
     if (history) {
@@ -239,8 +234,8 @@ export function createMessageRows(dependencies) {
     const node = el('div', 'm user cmd' + (shellFailed(m) ? ' failed' : ''));
     node.dataset.role = 'user';
     if (m.at) node.dataset.at = m.at;
-    const who = whoLine(t('chat.message.you'), m.at);
     const deferred = presentation === 'history';
+    const who = whoLine(t('chat.message.you'), m.at, { message: node, history: deferred });
     const heading = m.kind === 'shell' ? historyBodies.shellHeading(who.firstChild, deferred) : null;
     const paint = historyBodies.command(node, deferred);
     // 入力欄の `!`: 渡す前は「次の発言で {agent} に渡す」、渡した後は「{agent} に渡した」。
@@ -267,20 +262,18 @@ export function createMessageRows(dependencies) {
       node.dataset.runId = m.runId;
       dependencies.shellHistory.register(m, node, update);
     }
-    wireActions(node);
     if (m.uuid) node.dataset.uuid = m.uuid;
     return node;
   }
 
   function paintHeaderUsage() { try { dependencies.controls.paint(); syncTopbar().catch(() => {}); } catch {} }
 
-  function aiMsg({ uuid, at, cont, backend, model } = {}) {
+  function aiMsg({ uuid, at, cont, backend, model, history = false } = {}) {
     const m = el("div", "m ai" + (cont ? " cont" : ""));
     m.dataset.role = "assistant";
     if (at) m.dataset.at = at;
     const be = backend ?? activeBackendId();
-    m.append(whoLine(labelOf(be) || "AI", at, { backend: be, model: cont ? "" : model }));
-    wireActions(m);
+    m.append(whoLine(labelOf(be) || "AI", at, { backend: be, model: cont ? "" : model, message: m, history }));
     setUuid(m, uuid);
     return m;
   }

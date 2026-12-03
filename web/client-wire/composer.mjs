@@ -116,7 +116,7 @@ export function wireComposer() {
     get markDelivery() { return app.markDelivery; },
     get messageAttachments() { return app.messageAttachments; },
     get messageCopyText() { return app.messageCopyText; },
-    get messageOverlays() { return app.messageOverlays; },
+    get showMessageSource() { return app.showMessageSource; },
     get messageRow() { return app.messageRow; },
     get modalChild() { return app.modalChild; },
     get modeWrites() { return app.modeWrites; },

@@ -36,7 +36,7 @@ export function createChatVoice(ports) {
         place: (node) => ports.place(node.classList.contains('mw') ? node : (voiceWraps.get(node) ?? voiceWraps.set(node, ports.wrap(node)).get(node))), rows: ports.thread,
         isRow: (node) => node.classList.contains('mw') && Boolean(node.querySelector('.m.user')),   // 会話の列の行は .mw の中に .m.user が入る
         markHost: (row) => row.querySelector('.m.user > .who > span'),
-        createRow: () => { const m = el('div', 'm user'); m.append(ports.whoLine(t('chat.message.you'), new Date().toISOString(), { actions: false })); const body = el('div', 'body'); m.append(body); return { el: ports.wrap(m), body }; },
+        createRow: () => { const m = el('div', 'm user'); m.append(ports.whoLine(t('chat.message.you'), new Date().toISOString())); const body = el('div', 'body'); m.append(body); return { el: ports.wrap(m), body }; },
       },
       target: () => ({ kind: 'chat', sessionId: ports.current && ports.current !== ports.freshSessionId ? ports.current : null }),
       // 送り先は発言を確定した時の会話（target）。新しい会話の欄（sessionId: null）なら、そのとき会話を作る

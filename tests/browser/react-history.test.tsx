@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createRoot } from 'react-dom/client';
 import { createHistoryBodies } from '../../web/ui/history/HistoryBodies';
@@ -37,6 +37,8 @@ import { applyToolResult, renderAssistantMarkdown, renderToolCall } from '../../
 import { renderPresent } from '../lib/legacy-history-present.mjs';
 import { attachmentListItem, paintUserBody } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
+import { createHistoryMessageActions } from '../../web/message-actions.mjs';
+import { createMessageOverlays } from '../../web/ui/components/MessageOverlays';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
@@ -53,6 +55,62 @@ vi.mock('../../web/i18n.mjs', async () => {
 });
 
 afterEach(cleanup);
+
+test('history rows keep their time and use the message as the target of the menu', () => {
+  const { container } = render(<div />);
+  const history = createHistoryBodies(container, () => createRoot(document.createDocumentFragment()));
+  const openMessageMenu = vi.fn();
+  const actions = createHistoryMessageActions({ openMessageMenu, historyBodies: history });
+  const row = el('div', 'm user');
+  const who = el('div', 'who');
+  who.append(el('span', null, 'Sender'));
+  row.append(who);
+  container.append(row);
+  try {
+    actions.messageHeader(row, who, '09:41', true);
+    history.commit();
+    const more = within(who).getByRole('button', { name: t('chat.message.more') });
+    fireEvent.click(more);
+    expect(openMessageMenu).toHaveBeenCalledWith({ m: row, part: false }, { via: more });
+    expect(who.querySelector('.when')?.textContent).toBe('09:41');
+    actions.stripActions(row);
+    expect(within(who).queryAllByRole('button')).toHaveLength(0);
+    expect(who.textContent).toBe('Sender09:41');
+  } finally { history.dispose(); }
+});
+
+test('the source dialog switches recipients, copies their text, and restores focus', async () => {
+  const opener = render(<button>Open source</button>).getByRole('button');
+  const dialog = HTMLDialogElement.prototype;
+  const { showModal, close } = dialog;
+  dialog.showModal = function () { this.open = true; };
+  dialog.close = function () { this.open = false; };
+  const overlays = createMessageOverlays(() => createRoot(document.createDocumentFragment()));
+  const copyText = vi.fn().mockResolvedValue(true);
+  try {
+    overlays.source({
+      opener, copyText, copiedDuration: 1200,
+      variants: [{ label: 'First agent', text: 'First text' }, { label: 'Second agent', text: 'Second text', at: '09:41' }],
+      labels: { title: 'Source', sourceFor: 'Recipients', close: 'Close', closeHint: 'Escape', copy: 'Copy', copied: 'Copied' },
+    });
+    const view = within(document.body).getByRole('dialog', { name: 'Source' });
+    expect(document.activeElement).toBe(within(view).getByText('First text'));
+    const second = within(view).getByRole('button', { name: 'Second agent' });
+    fireEvent.click(second);
+    expect(second.getAttribute('aria-pressed')).toBe('true');
+    expect(within(view).getByText('09:41')).toBeTruthy();
+    fireEvent.click(within(view).getByRole('button', { name: 'Copy' }));
+    await within(view).findByRole('button', { name: 'Copied' });
+    expect(copyText).toHaveBeenCalledWith('Second text');
+    fireEvent.click(within(view).getByRole('button', { name: 'Close' }));
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    const remaining = within(document.body).queryByRole('button', { name: 'Close' });
+    if (remaining) fireEvent.click(remaining);
+    dialog.showModal = showModal;
+    dialog.close = close;
+  }
+});
 
 test('scheduled messages preserve their actions and errors on time refresh', async () => {
   const now = Date.now();

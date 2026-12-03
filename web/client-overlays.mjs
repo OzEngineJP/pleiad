@@ -1,10 +1,20 @@
 import { createMenuPresentation, createMessageOverlays } from './generated/react.mjs';
 import { t } from './i18n.mjs';
+import { copyToClipboard, COPIED_MS } from './message-actions.mjs';
 
 /** @param {{ closeSidebarPops: () => void }} options */
 export function createClientOverlays({ closeSidebarPops }) {
   const contextMenu = createMenuPresentation({ loading: t('pending.loading'), input: t('common.input') });
   const messageOverlays = createMessageOverlays();
+  function showMessageSource(source) {
+    messageOverlays.source({
+      ...source, copyText: copyToClipboard, copiedDuration: COPIED_MS,
+      labels: {
+        title: t('chat.message.sourceTitle'), close: t('dialog.close'), closeHint: t('dialog.closeWithEscape'),
+        copy: t('chat.message.copy'), copied: t('chat.message.copied'), sourceFor: t('chat.message.sourceFor'),
+      },
+    });
+  }
   const closeMenu = contextMenu.close;
   function showMenu(x, y, items, title, opts) { closeSidebarPops(); return contextMenu.open(x, y, items, title, opts); }
 
@@ -12,7 +22,7 @@ export function createClientOverlays({ closeSidebarPops }) {
     return showMenu(x, y, items, title, { alignRight, opener, onClose });
   }
 
-  return { contextMenu, messageOverlays, closeMenu, showMenu, showChannelMenu };
+  return { contextMenu, showMessageSource, closeMenu, showMenu, showChannelMenu };
 }
 
 /**

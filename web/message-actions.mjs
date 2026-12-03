@@ -5,7 +5,7 @@ import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { openExternalLink } from './link-open.mjs';
-import { closeIcon, copyIcon, jumpIcon, forkIcon, editIcon, resendIcon, fileIcon, reportIcon } from './icons.mjs';
+import { copyIcon, jumpIcon, forkIcon, editIcon, resendIcon, fileIcon, reportIcon } from './icons.mjs';
 import { attachmentMessageIndex } from './timeline.mjs';
 
 export const COPIED_MS = 1200;
@@ -29,33 +29,6 @@ export function copyGlyphs() {
   const copy = svg([svgEl('rect', { x: 8, y: 8, width: 12, height: 12, rx: 2.5 }), path('M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2')], { class: 'copy-glyph' });
   const ok = svg([path('M5 12.5l4.5 4.5L19 7.5')], { class: 'copied-glyph' });
   return [copy, ok];
-}
-
-/** 「…」の絵（縦の 3 点。点は塗り。docs/design-system.md「「…」の形」） */
-function dots() {
-  const s = svg([]);
-  for (const cy of [5, 12, 19]) s.append(svgEl('circle', { cx: 12, cy, r: 1.3 }));
-  return s;
-}
-
-/**
- * 発言者の行に置くボタン 2 つ。名前は「コピー」「この発言の操作」。押したときの中身は呼び手が付ける
- * @returns {{ copy: HTMLButtonElement, more: HTMLButtonElement }}
- */
-export function actionButtons() {
-  const copy = el('button', 'who-btn who-copy');
-  copy.type = 'button';
-  copy.setAttribute('aria-label', t('chat.message.copy'));
-  copy.title = t('chat.message.copy');
-  copy.append(...copyGlyphs());
-  const more = el('button', 'who-btn who-more');
-  more.type = 'button';
-  more.setAttribute('aria-label', t('chat.message.more'));
-  more.setAttribute('aria-haspopup', 'menu');
-  more.setAttribute('aria-expanded', 'false');
-  more.title = t('chat.message.more');
-  more.append(dots());
-  return { copy, more };
 }
 
 // ---------------------------------------------------------------- コピー
@@ -161,93 +134,9 @@ export function setupMessageMenu(root, { resolve, open }) {
   });
 }
 
-// ---------------------------------------------------------------- 原文のモーダル
-
-let openDialog = null;
-
-/**
- * 「エージェントに渡した原文」のモーダル。添付の一覧の面（web/attachment-list.mjs）と同じ作り。
- * 700px 以下は下からのシート。Esc・閉じる・背後の押下で閉じ、フォーカスは opener（⋯）へ戻す。
- * variants を渡すと、頭に切り替え（チャンネルのスレッドで bot ごとに渡した原文。web/channels/thread.mjs）
- * @param {{ text?: string, at?: string, opener?: HTMLElement | null, variants?: { label: string, text: string, at?: string }[] }} o
- */
-export function openSourceDialog({ text = '', at = '', opener = null, variants = null }) {
-  if (variants?.length) ({ text, at = '' } = variants[0]);
-  openDialog?.close();
-  const dialog = el('dialog', 'src-dlg');
-  const titleId = `srcTitle${Math.random().toString(36).slice(2, 8)}`;
-  dialog.setAttribute('aria-labelledby', titleId);
-  const inner = el('div', 'src-in');
-  const head = el('div', 'src-head');
-  const heading = el('h3', null, t('chat.message.sourceTitle'));
-  heading.id = titleId;
-  head.append(heading);
-  if (at) head.append(el('span', 'src-time', at));
-  const copy = el('button', 'btn btn-quiet src-btn');
-  copy.type = 'button';
-  const [glyph, done] = copyGlyphs();
-  const copyLabel = el('span', null, t('chat.message.copy'));
-  copy.append(glyph, done, copyLabel);
-  const close = el('button', 'btn btn-icon');
-  close.type = 'button';
-  close.innerHTML = closeIcon;
-  close.setAttribute('aria-label', t('dialog.close'));
-  close.title = t('dialog.closeWithEscape');
-  head.append(copy, close);
-  const body = el('pre', 'src-body', String(text ?? ''));
-  body.tabIndex = 0;
-  const time = head.querySelector('.src-time');
-  let tabs = null;
-  if (variants?.length > 1) {
-    tabs = el('div', 'src-tabs');
-    tabs.setAttribute('role', 'group');
-    tabs.setAttribute('aria-label', t('chat.message.sourceFor'));
-    variants.forEach((v, i) => {
-      const b = el('button', 'src-tab', v.label);
-      b.type = 'button';
-      b.setAttribute('aria-pressed', String(i === 0));
-      b.onclick = () => {
-        text = v.text;
-        body.textContent = v.text;
-        if (time) time.textContent = v.at ?? '';
-        for (const x of tabs.children) x.setAttribute('aria-pressed', String(x === b));
-      };
-      tabs.append(b);
-    });
-  }
-  inner.append(el('div', 'src-handle'), head, ...(tabs ? [tabs] : []), body);
-  dialog.append(inner);
-
-  let timer = 0;
-  copy.onclick = async () => {
-    if (!(await writeClipboard(text))) return;
-    announce(t('chat.message.copied'));
-    copyLabel.textContent = t('chat.message.copied');
-    copy.classList.add('done');
-    clearTimeout(timer);
-    timer = setTimeout(() => { copyLabel.textContent = t('chat.message.copy'); copy.classList.remove('done'); }, COPIED_MS);
-  };
-  const shut = () => { if (dialog.open) dialog.close(); };
-  close.onclick = shut;
-  // ダイアログ自身が click の対象になるのは背後の覆いを押したときだけ（中身は inner が覆う）
-  dialog.addEventListener('click', (e) => { if (e.target === dialog) shut(); });
-  dialog.addEventListener('close', () => {
-    clearTimeout(timer);
-    if (openDialog?.dialog === dialog) openDialog = null;
-    dialog.remove();
-    if (opener?.isConnected) opener.focus?.({ preventScroll: true });
-  });
-  document.body.append(dialog);
-  dialog.showModal();
-  body.focus({ preventScroll: true });
-  openDialog = { dialog, close: shut };
-  return openDialog;
-}
-
 export function createHistoryMessageActions(dependencies) {
-  const {
-    openMessageMenu,
-  } = dependencies;
+  const { openMessageMenu, historyBodies } = dependencies;
+  const headers = new WeakMap();
   function spine() {
     const svg = svgEl("svg", { class: "spine", "aria-hidden": "true" });
     svg.append(svgEl("path", { d: "M20,0 L20,0" }));
@@ -260,19 +149,25 @@ export function createHistoryMessageActions(dependencies) {
   // コピーは自分の発言なら原文、エージェントの返答なら次の自分の発言までの本文の Markdown（ツールは含めない）。
   // 「ここから分岐」は、返答では ⋯ からその返答の終わりから、続きの発言を右クリックしたときはその発言から。
 
-  /** 発言者の行の操作を付ける（コピー・⋯）。ボタンは whoLine が置いてある。読むだけの筋（委譲の詳細）では、システム側の行だけ stripActions で外す（人の発言と返答は本体と同じ操作を持つ） */
-  function wireActions(m) {
-    const who = m.querySelector(':scope > .who');
-    const copy = who?.querySelector('.who-copy'), more = who?.querySelector('.who-more');
-    if (copy) copy.onclick = (e) => { e.stopPropagation(); copyToClipboard(messageCopyText(m), copy); };
-    if (more) more.onclick = (e) => { e.stopPropagation(); openMessageMenu({ m, part: false }, { via: more }); };
+  function messageHeader(m, who, time, deferred) {
+    const paint = historyBodies.messageHeader(who, deferred);
+    const labels = { copy: t('chat.message.copy'), more: t('chat.message.more') };
+    paint({
+      time, labels,
+      onCopy: (button) => copyToClipboard(messageCopyText(m), button),
+      onMore: (button) => openMessageMenu({ m, part: false }, { via: button }),
+    });
+    who.classList.add('acts');
+    headers.set(m, () => {
+      paint({ time, labels });
+      who.classList.remove('acts');
+    });
   }
 
-  /** 読むだけの筋（委譲の詳細）の発言から、操作を外す */
+  /** 読むだけの筋（委譲の詳細）のシステム行から操作を外す。 */
   function stripActions(m) {
-    const who = m.querySelector(':scope > .who');
-    who?.querySelectorAll('.who-btn').forEach(b => b.remove());
-    who?.classList.remove('acts');
+    headers.get(m)?.();
+    headers.delete(m);
     return m;
   }
 
@@ -323,6 +218,6 @@ export function createHistoryMessageActions(dependencies) {
   }
 
   return {
-    spine, wireActions, stripActions, replyHead, messageCopyText, forkAtReplyEnd, messageAttachments,
+    spine, messageHeader, stripActions, replyHead, messageCopyText, forkAtReplyEnd, messageAttachments,
   };
 }

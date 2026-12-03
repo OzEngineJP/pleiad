@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Button } from './Button';
+import { CopyGlyph } from './CopyGlyph';
 import { Dialog } from './Dialog';
 import { Menu, type MenuItem, type MenuLabels, type MenuTitle } from './Menu';
 import type { OverlayOpener } from './useOverlay';
@@ -55,22 +56,27 @@ export function createMessageOverlays(createSurfaceRoot: () => SurfaceRoot) {
 }
 
 type SourceProps = {
-  text: string;
-  at: string;
+  text?: string;
+  at?: string;
+  variants?: { label: string; text: string; at?: string }[];
   opener: HTMLElement | null;
-  labels: { title: string; close: string; closeHint: string; copy: string; copied: string };
+  labels: { title: string; close: string; closeHint: string; copy: string; copied: string; sourceFor: string };
   copyText: (text: string) => Promise<boolean>;
   copiedDuration: number;
   onClose: () => void;
 };
 
-function SourceDialog({ text, at, opener, labels, copyText, copiedDuration, onClose }: SourceProps) {
+function SourceDialog({ text = '', at = '', variants, opener, labels, copyText, copiedDuration, onClose }: SourceProps) {
+  const [selected, select] = useState(0);
+  const source = variants?.[selected];
+  const shownText = source?.text ?? text;
+  const shownAt = source ? source.at : at;
   const body = useRef<HTMLPreElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [copied, setCopied] = useState(false);
   useEffect(() => () => clearTimeout(timer.current), []);
   async function copy() {
-    if (!await copyText(text) || !body.current) return;
+    if (!await copyText(shownText) || !body.current) return;
     clearTimeout(timer.current);
     setCopied(true);
     timer.current = setTimeout(() => setCopied(false), copiedDuration);
@@ -80,14 +86,9 @@ function SourceDialog({ text, at, opener, labels, copyText, copiedDuration, onCl
       <div className="src-handle" />
       <div className="src-head">
         <h3>{labels.title}</h3>
-        {at && <span className="src-time">{at}</span>}
+        {shownAt && <span className="src-time">{shownAt}</span>}
         <Button className="btn btn-quiet src-btn" onClick={copy}>
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            {copied ? <path d="M5 12.5l4.5 4.5L19 7.5" /> : <>
-              <rect x="8" y="8" width="12" height="12" rx="2.5" />
-              <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-            </>}
-          </svg>
+          <CopyGlyph copied={copied} />
           {copied ? labels.copied : labels.copy}
         </Button>
         <Button className="btn btn-icon" aria-label={labels.close} title={labels.closeHint} onClick={onClose}>
@@ -96,7 +97,11 @@ function SourceDialog({ text, at, opener, labels, copyText, copiedDuration, onCl
           </svg>
         </Button>
       </div>
-      <pre ref={body} className="src-body" tabIndex={0}>{text}</pre>
+      {variants && variants.length > 1 && <div className="src-tabs" role="group" aria-label={labels.sourceFor}>
+        {variants.map(({ label }, index) => <Button className="src-tab" key={index} aria-pressed={selected === index}
+          onClick={() => select(index)}>{label}</Button>)}
+      </div>}
+      <pre ref={body} className="src-body" tabIndex={0}>{shownText}</pre>
     </div>
   </Dialog>;
 }

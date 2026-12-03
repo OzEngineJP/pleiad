@@ -18,6 +18,7 @@ import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
 import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
 import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
 import { OlderHistory } from './HistoryWait';
+import { MessageHeader } from './MessageHeader';
 import { RunningToolControls } from './RunningToolControls';
 import { Tabs } from '../components/Tabs';
 import { t } from './history-text';
@@ -125,6 +126,10 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       return (props: ComponentProps<typeof RunningToolControls>) => {
         flushSync(() => root.render(createPortal(<RunningToolControls {...props} />, target)));
       };
+    },
+    messageHeader(target: HTMLElement, deferred: boolean) {
+      const paint = bind(target, deferred);
+      return (props: ComponentProps<typeof MessageHeader>) => paint(<MessageHeader {...props} />);
     },
     older(target: HTMLElement, kind: ComponentProps<typeof OlderHistory>['kind'], onRetry: () => void) {
       projector(target)(<OlderHistory kind={kind} onRetry={onRetry} />);

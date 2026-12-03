@@ -126,7 +126,7 @@ export function wireSession() {
     get syncResumeStrip() { return app.syncResumeStrip; }, get syncResume() { return app.syncResume; },
   });
   ({ sidebarActions: app.sidebarActions, channelActions: app.channelActions, side: app.side, listLoaded: app.listLoaded, threadIndex: app.threadIndex, loadThreadIndex: app.loadThreadIndex } = app.sessionSidebar);
-  ({ contextMenu: app.contextMenu, messageOverlays: app.messageOverlays, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
+  ({ contextMenu: app.contextMenu, showMessageSource: app.showMessageSource, closeMenu: app.closeMenu, showMenu: app.showMenu, showChannelMenu: app.showChannelMenu } = app.sessionSidebar.overlays);
 
   // ---------------------------------------------------------------- 中断と再開（docs/design-system.md「中断と再開」）
 

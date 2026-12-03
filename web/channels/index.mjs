@@ -292,7 +292,7 @@ export function mountClientChannels(ports) {
     connChoices, capsOf, claudeAccounts, agentAccounts, openAgentConns,
     watchSessions, backgroundItems, channelTaskListeners, openWork, linkDelegateCard,
     channelRoots, paintDelegateCards, setSidebar, conversationSupport, labelOf,
-    commandMsg, showMenu, showChannelMenu, historyPresent,
+    commandMsg, showMenu, showChannelMenu, showMessageSource, historyPresent,
   } = ports;
 
   const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
@@ -372,6 +372,7 @@ export function mountClientChannels(ports) {
     shellRow: (m) => commandMsg(m),
     showMenu: (x, y, items, title, opts) => showMenu(x, y, items, title, opts),
     showChannelMenu,
+    showMessageSource,
     showSidebarMenu: (x, y, items, title, opts) => ports.showSidebarMenu(x, y, items, title, opts?.opener, opts?.onClose),
     renderAssistantMarkdown, renderPresent: (event, sessionId) => historyPresent(event, false, sessionId, channelHistory), projectTool: channelHistory,
   }, { legacyEvents: false });
