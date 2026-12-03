@@ -32,12 +32,12 @@ export default async function (t) {
     await sleep(50);
     t.ok("開いていない会話の本文の流れは届かない", deltas(phone, from, y) === 0, String(deltas(phone, from, y)));
     t.ok("開いていない会話の完了（turnEnd）は届く", phone.since(from).some((e) => e.type === "turnEnd" && e.sessionId === y));
-    t.ok("宣言していない接続には今までどおり全部届く", deltas(runner, runFrom, y) > 0, String(deltas(runner, runFrom, y)));
-
     from = phone.mark();
     await runner.cmd("runTurn", { ...turn, prompt: "echo:開いている会話の返答", sessionId: x });
     await endOf(phone, x, from);
     t.ok("開いている会話の流れは届く", deltas(phone, from, x) > 0, String(deltas(phone, from, x)));
+    t.ok("購読を宣言しない旧クライアントにも両方の会話の途中イベントを送る",
+      deltas(runner, runFrom, x) > 0 && deltas(runner, runFrom, y) > 0);
 
     // ---- watchSession で開き直すと、届く会話が替わる ----
     t.ok("従来の watchSession は ok を返す", await phone.cmd("watchSession", { sessionId: y }) === "ok");

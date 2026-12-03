@@ -79,6 +79,12 @@ export default async function(t) {
       const b = await child('b');
       const outB = JSON.parse((await send(b.parent, b.task, 'echo:LATER DECLINE_STEER').then(r => r.events.find(e => e.type === 'tool.result'))).text);
       t.ok('受理されなければ待機（queued）で、依頼元には待機件数が見える', await stateOf(b.task) === 'echo:LATER DECLINE_STEER:queued' && outB.pendingMessages === 1);
+      const listed = (await c.cmd('running')).tasks.find(row => row.taskId === b.task.taskId);
+      const detail = await c.cmd('agentTaskInstructions', { taskId: b.task.taskId });
+      t.ok('委譲一覧には待機件数と更新番号だけを載せ、追加指示の本文は詳細で返す',
+        listed?.pendingMessages === 1 && listed.instructionRevision > 0 && listed.instructionRevision === detail.revision
+        && !Object.hasOwn(listed, 'instructions') && !JSON.stringify(listed).includes('echo:LATER DECLINE_STEER')
+        && detail.instructions.some(instruction => instruction.text === 'echo:LATER DECLINE_STEER'));
       await b.finish();
       const doneB = await awaitTask(b.parent, r => r.result === 'LATER DECLINE_STEER' && r.status === 'completed');
       t.ok('次のターンで 1 回だけ配送する', turnEnds(b.task, b.mark).length === 2 && await stateOf(b.task) === 'echo:LATER DECLINE_STEER:delivered'

@@ -2,8 +2,11 @@
 //   - ホストで走らせる: 出力を流す・終了コード・止める・上限（短くして試す）・同じ runId は 2 度走らせない
 //   - 渡し方: 次のターンで CLI の `!` と同じ 2 行を渡す（Claude は shouldQuery: false）。渡したら終了コードを控え、開き直した履歴に付ける
 //   - エージェントが走らせる会話（Codex）: 履歴の userShell を kind: 'shell' に、最後の人の発言より後は「まだ渡していない」
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { createShellRuns } from '../../core/shell-runs.mjs';
-import { shellLines, shellKey } from '../../core/host-shell.mjs';
+import { runHostShell, shellLines, shellKey } from '../../core/host-shell.mjs';
 import { classifySystemMessages } from '../../core/system-messages.mjs';
 import { threadToMessages } from '../../core/backends/codex.mjs';
 import { backend as claude, setClaudeSdkForTest } from '../../core/backends/claude.mjs';
@@ -25,6 +28,24 @@ function fakeStore() {
 const HOST = { id: 'claude', capabilities: { shell: 'host' } };
 
 export default async function (t) {
+  const cwdProbe = await fs.mkdtemp(path.join(os.tmpdir(), 'ply-shell-cwd-'));
+  try {
+    await fs.writeFile(path.join(cwdProbe, 'fixture.txt'), 'work-folder-marker');
+    const windows = process.platform === 'win32';
+    const shell = windows
+      ? path.join(process.env.SystemRoot || 'C:/Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe')
+      : '/bin/sh';
+    const command = windows
+      ? "if ($null -ne [Console]::ReadLine()) { exit 2 }; Get-Content -LiteralPath fixture.txt"
+      : 'if read -r line; then exit 2; fi; cat fixture.txt';
+    const output = await runHostShell({ command, cwd: cwdProbe, timeoutMs: 20_000,
+      env: { ...process.env, AGENT_HOST_SHELL: shell } });
+    t.ok('ホストのシェルは指定した作業場所で実行し、標準入力は閉じる',
+      output.exitCode === 0 && output.stdout.trim() === 'work-folder-marker', JSON.stringify(output));
+  } finally {
+    await fs.rm(cwdProbe, { recursive: true, force: true });
+  }
+
   // ---- ホストで走らせる: 出力・終了コード・未送の追記
   {
     const store = fakeStore();

@@ -432,6 +432,35 @@ export default async function (t) {
     t.ok('ターンの投稿の添付も開き直して残る', (await attReopened.read({ channelId: atc.id })).posts.find((p) => p.id === turnWithImage.id).attachments?.[0]?.path === '/tmp/bot.png');
     attSvc.stop();
 
+    const records = makeService('records', { listBots: async () => botList });
+    await records.start();
+    const recordedChannel = await records.create({ name: 'records' }, HUMAN);
+    const authors = [HUMAN, BOT, { kind: 'agent', sessionId: 's_author' }, { kind: 'routine', routineId: 'r_author' }];
+    const recordedPosts = [];
+    for (const [index, author] of authors.entries()) {
+      recordedPosts.push(await records.post({ channelId: recordedChannel.id, text: index === 0 ? '@Owl 方針' : `投稿 ${index}` }, author));
+    }
+    const [written, deleted] = recordedPosts;
+    await records.edit({ channelId: recordedChannel.id, postId: written.id, text: '@Owl 確定した方針' }, HUMAN);
+    await records.react({ channelId: recordedChannel.id, postId: written.id, emoji: '👍', on: true }, BOT);
+    await records.remove({ channelId: recordedChannel.id, postId: deleted.id }, BOT);
+    const recordsReopened = makeService('records', { listBots: async () => [
+      { id: 'b_owl', name: 'Renamed' }, { id: 'b_replacement', name: 'Owl' },
+    ] });
+    await recordsReopened.start();
+    const recovered = (await recordsReopened.read({ channelId: recordedChannel.id })).posts;
+    const byId = new Map(recovered.map(post => [post.id, post]));
+    const recoveredEdit = byId.get(written.id);
+    t.ok('チャンネルだけを開き直しても投稿・編集・削除・リアクションを復元する',
+      recovered.length === authors.length && recoveredEdit?.text === '@Owl 確定した方針'
+      && recoveredEdit.editedAt > 0 && recoveredEdit.reactions['👍']?.[0]?.botId === BOT.botId
+      && byId.get(deleted.id)?.deletedAt > 0 && byId.get(deleted.id).text === '');
+    t.ok('bot を改名し旧名を別の bot に割り当てても、メンションは投稿時の識別子を保持する',
+      recoveredEdit?.mentions.join() === BOT.botId);
+    t.ok('開き直した投稿は人・bot・会話の AI・ルーティンを種類と識別子で保持する',
+      recordedPosts.every((post, index) =>
+        JSON.stringify(byId.get(post.id)?.author) === JSON.stringify(authors[index])));
+
     // 開き直し
     const reopenedSvc = makeService('s', { listBots: async () => botList });
     await reopenedSvc.start();

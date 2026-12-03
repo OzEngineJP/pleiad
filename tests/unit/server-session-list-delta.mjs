@@ -41,7 +41,15 @@ async function reconcileRows(t) {
     onExternalChange: () => { externalChanges++; },
     onPlaceChange: rows => placeChanges.push(rows),
   });
-  await view.initialize({ a: { backend: 'cli', cwd: 'shared' }, b: { backend: 'cli', cwd: 'shared' } }, async () => {});
+  await view.initialize({
+    a: { backend: 'cli', cwd: 'shared' },
+    b: { backend: 'cli', cwd: 'shared' },
+    cli: { backend: 'cli', title: 'older index title' },
+  }, async () => {});
+  t.ok('切り替えていない会話はバックエンドの ID と種別で一覧に出す',
+    view.list().some(row => row.id === 'other' && row.backend === 'cli'));
+  t.ok('外部の会話タイトルは索引に残った古いタイトルより優先する',
+    view.get('cli')?.title === 'original');
   t.ok('同じ作業場所を参照する行で確認結果を共有する', placeChecks === 1 && view.get('a').place === 'shared' && view.get('b').place === 'shared');
   await view.reconcile();
   const before = compositions;

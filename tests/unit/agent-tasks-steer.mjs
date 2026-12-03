@@ -76,6 +76,9 @@ export default async function(t) {
       t.ok('受理しただけでは送信中（sending）で、待機にも配送済みにもしない', instruction.state === 'sending' && out.pendingMessages === 0, instruction.state);
       await manager.steered(id, instruction.id, 'delivered');
       t.ok('渡った合図で配送済みになる', states(id) === 'steered-b:delivered');
+      await manager.steered(id, instruction.id, 'dropped');
+      t.ok('配送済みの指示は遅れて不達が届いても待機に戻さない',
+        states(id) === 'steered-b:delivered' && manager.get(id).pendingMessages === 0);
       release(id);
       await until(() => manager.get(id).status === 'completed');
       await sleep(200);
@@ -289,7 +292,11 @@ export default async function(t) {
       await send(id, 'steered-k');
       await manager.cancel(id);
       await until(() => manager.get(id).status === 'cancelled');
-      t.ok('止めた後は待機に残さず未配送（dropped）', states(id) === 'steered-k:dropped' && manager.get(id).pendingMessages === 0 && JSON.stringify(runsOf(id)) === '["hold-k"]', `${states(id)} ${manager.get(id).status}`);
+      const instruction = manager.instructions(id).instructions[0];
+      await manager.steered(id, instruction.id, 'dropped');
+      t.ok('停止した委譲に遅れて不達が届いても指示を待機に戻さず再起動しない',
+        states(id) === 'steered-k:dropped' && manager.get(id).pendingMessages === 0
+        && manager.get(id).status === 'cancelled' && JSON.stringify(runsOf(id)) === '["hold-k"]', states(id));
     }
 
     // 送信 RPC 中に停止しても、未送信分を流したり後始末より後に再送したりしない。
