@@ -45,12 +45,8 @@ const LIVE = new Set(['working', 'waiting']);
 /** 書きかけの流しに使う出来事。replay のときは使わない */
 const STREAM_TYPES = new Set(['text.delta', 'text.end', 'tool.start', 'turnEnd']);
 
-/** スレッドの題: 根の投稿の最初の行（先頭の @ の呼びかけは外す） */
-export function titleOf(root) {
-  const line = String(root?.text ?? '').split(/\r?\n/).find((l) => l.trim()) ?? '';
-  const plain = line.replace(/\s+/g, ' ').trim();
-  const stripped = plain.replace(/^(?:@\S+\s*)+/, '').trim();
-  return (stripped || plain).slice(0, 120);
+function shownTitle(thread) {
+  return thread?.title || thread?.autoTitle || t('channels:thread.untitled');
 }
 
 export function createThread(host) {
@@ -545,8 +541,8 @@ export function createThread(host) {
 
   // ---------------------------------------------------------------- 見出し・帯
   function paintHead() {
-    // 人が付けた題（channels.setThreadTitle）があればそれ、無ければ根の投稿の最初の行
-    head.setTitle({ channel: S.channel?.home ? t('channels:side.home') : S.channel?.name ?? '', home: Boolean(S.channel?.home), title: S.thread?.title || titleOf(S.posts[0]) });
+    // 人が付けた題があればそれを、無ければサーバーが作った自動の題を出す
+    head.setTitle({ channel: S.channel?.home ? t('channels:side.home') : S.channel?.name ?? '', home: Boolean(S.channel?.home), title: shownTitle(S.thread) });
     head.setSession(activeSession());
     syncTodo();
   }
@@ -1077,8 +1073,9 @@ export function createThread(host) {
     if (seq !== branchSeq) return;
     for (const n of log.querySelectorAll('.th-branch')) n.remove();
     if (rootPost.branchOf) {
-      const from = roots.find((r) => r.id === origin);
-      const line = el('p', 'th-branch th-branch-from', t('channels:thread.branch.from', { title: from ? titleOf(from) : t('channels:thread.untitled') }));
+      const page = await host.invoke('channels.read', { channelId: S.channelId, threadId: origin, limit: 1 }).catch(() => null);
+      if (seq !== branchSeq) return;
+      const line = el('p', 'th-branch th-branch-from', t('channels:thread.branch.from', { title: shownTitle(page?.threads?.[0]) }));
       rootSlot.before(line);
     }
     for (const { anchor, entries } of rows) {
@@ -1218,7 +1215,10 @@ export function createThread(host) {
       if (ev.op === 'delete' && p.threadId === S.threadId && vanishedTurnPost(p)) { withdrawPost(p.id); refreshPendingSoon(); return; }
       if (p.threadId === S.threadId) refreshPendingSoon();
       if (p.threadId === S.threadId) onReply(ev.op, p);
-      else if (!p.threadId && p.id === S.threadId) onRoot(ev.op, p);
+      else if (!p.threadId && p.id === S.threadId) {
+        if (ev.autoTitle && S.thread) S.thread.autoTitle = ev.autoTitle;
+        onRoot(ev.op, p);
+      }
       // このスレッド（の元）から新しい枝ができた: 分岐の行を描き直す
       else if (!p.threadId && p.branchOf && ev.op === 'add') paintBranches();
     },
@@ -1233,7 +1233,7 @@ export function createThread(host) {
       if (!S.ready) { S.queue.push(ev); return; }
       const idle = S.thread?.state !== 'idle' && ev.thread.state === 'idle';
       const retitled = (S.thread?.title ?? '') !== (ev.thread.title ?? '');
-      S.thread = ev.thread;
+      S.thread = { autoTitle: S.thread?.autoTitle, ...ev.thread };
       paintRdiv();
       if (threadReadOnly()) composer.edit.end({ restore: true });
       composer.setDisabled(Boolean((threadReadOnly() && !receiver()) || S.channel?.archivedAt), threadReadOnly() ? t('ui:deletedBotReadOnly') : t('channels:feed.archived'));

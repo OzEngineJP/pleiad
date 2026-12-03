@@ -3630,6 +3630,8 @@
     }
   },
   "sidebar": {
+    "width": "Left sidebar width",
+    "workFolders": "{{count}} working folders",
     "unread": "Finished, not yet viewed",
     "unreadCount_one": "{{count}} finished, not yet viewed",
     "unreadCount_other": "{{count}} finished, not yet viewed",

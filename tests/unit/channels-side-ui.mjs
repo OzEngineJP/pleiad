@@ -6,6 +6,7 @@ import { createSideTabs } from '../../web/channels/side-tabs.mjs';
 import { createThreadIndex } from '../../web/channels/thread-index.mjs';
 import { setReducedMotion } from '../../web/motion.mjs';
 import { parseTerms } from '../../web/session-find.mjs';
+import { sidebarRows } from '../../web/sidebar-rows.mjs';
 import { N, installDomStub } from '../lib/dom-stub.mjs';
 
 export const name = 'channels-side-ui';
@@ -63,6 +64,25 @@ export default async function (t) {
   t.ok('会話が一覧に 1 つも無ければ bots.list の state', botState(kit, { sessions }) === 'working' && botState({ id: 'b_x' }, {}) === 'idle');
   t.ok('使用量の上限で休んでいれば休憩中。作業中・あなた待ちが先、解除の時刻を過ぎたら待機（ADR 0119）', botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 1000 }) === 'resting'
     && botState({ ...owl, restingUntil: 2000 }, { sessions, runningIds: new Set(['s1']), now: 1000 }) === 'working' && botState({ ...lynx, restingUntil: 2000 }, { sessions, now: 3000 }) === 'idle');
+
+  const worktree = { origin: '/projects/repo' };
+  const workSessions = [
+    { id: 'w1', cwd: '/trees/work', worktree, lastModified: 10 },
+    { id: 'w2', cwd: '/projects/other', lastModified: 20 },
+    { id: 'w3', cwd: '/projects/pending', lastModified: 30, unsent: true },
+  ];
+  const workRow = (sessionIds, live) => sidebarRows({
+    sessions: workSessions,
+    runningIds: new Set(), waitingIds: new Set(), bgWaiting: new Map(),
+    threadIndex: { threads: [{ channelId: 'c_1', threadId: 'p_0', sessions: sessionIds, live }] },
+  }, [], () => false).threadRows[0];
+  const workSessionIds = { b_owl: 'w1', b_lynx: 'w2', b_kit: 'w3' };
+  t.ok('作業を始めていない bot のフォルダーは出さない', !workRow({ b_kit: 'w3' }).cwd);
+  const activeWork = workRow(workSessionIds, { b_owl: 'working' });
+  t.ok('最近終了した会話より稼働中のフォルダーを優先し、作業ツリーの元を渡す', activeWork.cwd === '/trees/work' && activeWork.worktree === worktree);
+  t.ok('複数が稼働中なら各フォルダーを渡し、終了後は最後に使った作業場所を出す',
+    workRow(workSessionIds, { b_owl: 'working', b_lynx: 'working' }).workFolders?.join(',') === '/trees/work,/projects/other'
+    && workRow(workSessionIds).cwd === '/projects/other');
 
   // ---- タブの点（05-2: 作業中 ◌ は出さない。05-3: あなた待ちの点は見ている側でも片付くまで残す）
   const dots = (o) => tabDots({ channels: [], botStates: [], chats: {}, ...o });

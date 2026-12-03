@@ -549,7 +549,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
   /** チャンネルのスレッドの 1 行: 印（弧・◆・青い丸）・題・時刻 */
   function oneRow(s, level, { noBot = false, placement } = {}) {
     const key = `one:${s.id ?? ''}`;
-    const signature = JSON.stringify([s.id, s.title, s.status, s.stopped, iconOf(statusKey(s)), s.lastModified, level, noBot, placement?.signature, s.id === last.currentId, last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
+    const signature = JSON.stringify([s.id, s.title, s.status, s.stopped, iconOf(statusKey(s)), s.lastModified, s.cwd, s.worktree, s.workFolders, level, noBot, placement?.signature, s.id === last.currentId, last.runningIds.has(s.id), last.waitingIds.has(s.id), last.chromeWaitIds.has(s.id), last.answerWaitIds.has(s.id),
       last.unreadIds.has(s.id), last.bgWaiting.get(s.id), document.documentElement.lang, Math.floor(Date.now() / 60000), s.bot?.botId ? directory.bots.get(s.bot.botId)?.icon : null]);
     const cached = renderedRows.get(key);
     if (cached?.signature === signature && cached.node.isConnected) {
@@ -557,7 +557,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       return cached.node;
     }
     const open = s.id != null && s.id === last.currentId;
-    const r = keyed(el("div", "row one" + (placement ? " channel-thread-row" : "") + (open ? " sel" : "")), key);
+    const r = keyed(el("div", "row one" + (placement ? " channel-thread-row" : "") + (placement && s.cwd ? " has-work" : "") + (open ? " sel" : "")), key);
     const menu = (x, y) => onContext?.(s, x, y, placement);
     nextRows.set(key, { signature, node: r });
     treeItem(r, `s:${s.id ?? ""}`, level, {
@@ -571,11 +571,21 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     const glyph = el("span", "one-mark");
     const behind = last.bgWaiting.get(s.id);
     if (last.waitingIds.has(s.id)) { const m = el("span", "wait only", ""); m.setAttribute("role", "img"); m.setAttribute("aria-label", waitingLabel(s.id)); glyph.append(m); }
-    if (behind || last.runningIds.has(s.id)) glyph.append(behind ? satMark(behind, t("activity.behindCount", { count: behind })) : runMark(t("activity.turnRunning")));
+    if (behind || last.runningIds.has(s.id)) glyph.append(behind ? satMark(behind, t("activity.behindCount", { count: behind })) : placement ? satMark(1, t("activity.turnRunning")) : runMark(t("activity.turnRunning")));
     if (!glyph.childNodes.length && s.stopped && placement) glyph.append(warnMark(interruptLabel(null)));
     if (!glyph.childNodes.length && last.unreadIds.has(s.id)) glyph.append(unreadMark());
     const title = titleOf(s) || t("session.untitled");
     const text = rowPart("span", "row-t", title);
+    const threadWork = placement ? el("span", "thread-work") : null;
+    if (placement && s.cwd) {
+      const folderIcon = icon(FOLDER);
+      folderIcon.classList.add("thread-work-icon");
+      threadWork.append(folderIcon);
+      if (s.worktree && !s.workFolders) { const mark = el("span", "wt-ic"); mark.innerHTML = branchIcon; mark.setAttribute("aria-hidden", "true"); threadWork.append(mark); }
+      threadWork.append(el("span", "thread-work-name", s.workFolders
+        ? t("sidebar.workFolders", { count: s.workFolders.length }) : shortDir(s.worktree?.origin ?? s.cwd)));
+      threadWork.title = s.workFolders?.join("\n") ?? (s.worktree ? `${s.worktree.origin} · ${s.cwd}` : s.cwd);
+    }
     const when = el("span", "row-when", s.id == null ? fmt.justNow() : relTime(s.lastModified));
     if (placement) {
       r.dataset.folderDepth = Number(placement.folderId !== ROOT_FOLDER);
@@ -584,8 +594,9 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
         action: 'moveThread', folderId: placement.folderId, beforeId: after ? placement.nextId : s.thread.threadId,
       }), { insert: true, self: s.thread.threadId });
     }
-    const parts = placement ? [text, glyph] : [glyph, text];
-    if (s.thread && s.bot?.botId && !noBot) {
+    if (threadWork) threadWork.append(el("span", "thread-work-when", when.textContent));
+    const parts = placement ? [rowPart("div", "thread-text", text, threadWork), glyph] : [glyph, text];
+    if (!placement && s.thread && s.bot?.botId && !noBot) {
       const av = botIcon(directory.bots.get(s.bot.botId), 'av xs');
       av.setAttribute("aria-hidden", "true");
       parts.push(av);
@@ -601,7 +612,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
     parts.push(when);
     if (onContext) parts.push(rowMenuPart(t("session.rowMore", { title }), menu));
     rowContents(r, parts);
-    r.setAttribute("aria-label", [title, spoken([...glyph.children].filter(child => child !== status).concat(status, when))].filter(Boolean).join(", "));
+    r.setAttribute("aria-label", [title, threadWork?.querySelector(".thread-work-name")?.textContent, spoken([...glyph.children].filter(child => child !== status).concat(status, when))].filter(Boolean).join(", "));
     r.onclick = event => { if (!event?.target?.closest?.('button') && !open) openRow(s.id); };
     r.oncontextmenu = (e) => { if (!onContext || s.id == null) return; e.preventDefault(); menu(e.clientX, e.clientY); };
     return r;

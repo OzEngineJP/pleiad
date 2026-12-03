@@ -158,6 +158,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   const timers = new Set();
 
   const bots = async () => { try { return (await listBots?.()) ?? []; } catch { return []; } };
+  const autoTitle = (root, titleBots) => threadTitle(root.text, { bots: titleBots, attachments: root.attachments });
   // bot の投稿は、bot を呼ぶのが行頭の半角の @ だけ（strict）。人は全角の ＠ も文中も数える
   const resolveMentions = async (text, author) => parseMentions(text, await bots(), { strict: author?.kind === 'bot' }).mentions;
 
@@ -228,29 +229,30 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
   }
 
   // ---- 作業中の投稿の更新は 1 秒に 1 回まで配る（先頭は即、続きは最後の 1 件）。確定した（working でない）更新は待たずに配る
-  const edits = new Map(); // postId → { last: number, timer, post }
-  function emitEdit(channelId, post) {
+  const edits = new Map(); // postId → { last: number, timer, event }
+  function emitEdit(channelId, post, title) {
     const slot = edits.get(post.id);
+    const event = { type: 'channelPost', channelId, op: 'edit', post, ...(title ? { autoTitle: title } : {}) };
     if (post.state !== 'working') {
       if (slot?.timer) { clearTimeout(slot.timer); timers.delete(slot.timer); }
       edits.delete(post.id);
-      emit({ type: 'channelPost', channelId, op: 'edit', post });
+      emit(event);
       return;
     }
     const t = now();
     if (!slot || t - slot.last >= WORKING_EDIT_INTERVAL_MS) {
       if (slot?.timer) { clearTimeout(slot.timer); timers.delete(slot.timer); }
-      edits.set(post.id, { last: t, timer: null, post });
-      emit({ type: 'channelPost', channelId, op: 'edit', post });
+      edits.set(post.id, { last: t, timer: null, event });
+      emit(event);
       return;
     }
-    slot.post = post;
+    slot.event = event;
     if (slot.timer) return;
     slot.timer = setTimeout(() => {
       timers.delete(slot.timer);
       slot.timer = null;
       slot.last = now();
-      emit({ type: 'channelPost', channelId, op: 'edit', post: slot.post });
+      emit(slot.event);
     }, Math.max(0, WORKING_EDIT_INTERVAL_MS - (t - slot.last)));
     slot.timer.unref?.();
     timers.add(slot.timer);
@@ -374,7 +376,8 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
         const targets = new Set(page.map((p) => p.answerTo).filter(Boolean));
         const originals = new Map([root, ...replies].filter((p) => targets.has(p.id)).map((p) => [p.id, p]));
         const quotes = Object.fromEntries([...targets].map((id) => [id, quoteInfoOf(id, originals.get(id))]));
-        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [thread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, quotes };
+        const shownThread = { ...thread, autoTitle: autoTitle(root, await bots()) };
+        return { posts: clone([...(before === undefined ? [root] : []), ...page]), threads: [shownThread], summaries: {}, nextBefore: start > 0 ? page[0].id : null, quotes };
       }
       const feed = all.filter((p) => p.threadId === null);
       const end = before === undefined ? feed.length : feed.findIndex((p) => p.id === before);
@@ -396,6 +399,11 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       return { posts: clone(page), threads, summaries: summariesOf(all, ids), nextBefore };
     },
 
+    async resolvedThreadTitle(root) {
+      const thread = await threadStore.get(root.channelId, root.id);
+      return thread?.title || autoTitle(root, await bots());
+    },
+
     /**
      * スレッドの索引（脇の 2 つの並べ方の材料）。チャンネル（DM・アーカイブを除く。channelId を渡せばそのチャンネルだけ）ごとに、
      * 返信があるか状態を持つ根を、最後の動きの新しい順に perChannel 件（all なら全部）。total はそのチャンネルのスレッドの数
@@ -403,7 +411,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
     async threadIndex({ channelId, perChannel = THREADS_PER_CHANNEL, all = false } = {}) {
       if (channelId) await need(channelId);
       const channels = (await store.channels()).filter((c) => (channelId ? c.id === channelId : c.kind === 'channel' && !c.archivedAt));
-      const [reads, states] = await Promise.all([store.allReadStates(), threadStore.list()]);
+      const [reads, states, titleBots] = await Promise.all([store.allReadStates(), threadStore.list(), bots()]);
       const byKey = new Map(states.map((th) => [`${th.channelId}\n${th.threadId}`, th]));
       const per = Math.min(Math.max(1, Math.floor(perChannel) || THREADS_PER_CHANNEL), THREADS_PER_CHANNEL_MAX);
       const threads = [], totals = {};
@@ -428,7 +436,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
           const lastAt = Math.max(root.at, r?.lastAt ?? 0);
           const readAt = Math.max(channelRead, th?.readAt ?? 0);
           rows.push({
-            channelId: channel.id, threadId: root.id, title: th?.title || threadTitle(root.text), rootAt: root.at, lastAt, count: r?.count ?? 0,
+            channelId: channel.id, threadId: root.id, title: th?.title || autoTitle(root, titleBots), rootAt: root.at, lastAt, count: r?.count ?? 0,
             unread: (r?.lastAt ?? 0) > readAt || isUnreadCompletion(r?.completedAt, readAt), state: th?.state ?? 'idle', ...(th?.live ? { live: clone(th.live) } : {}),
             ...(th?.status ? { status: th.status } : {}), bots: Object.keys(th?.sessions ?? {}), ...(th?.origin ? { origin: clone(th.origin) } : {}),
             ...(th?.stopped ? { stopped: true } : {}),
@@ -449,7 +457,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (root.threadId !== null) throw new ChannelError('POST_NOT_FOUND', { id: String(threadId) });
       const thread = await threadStore.update(channelId, threadId, { title: title ? String(title) : null });
       emitThread(thread);
-      return { channelId, threadId, title: thread.title || threadTitle(root.text) };
+      return { channelId, threadId, title: thread.title || autoTitle(root, await bots()) };
     },
 
     /** スレッドの状態（脇の「状態」の並べ方のグループ）を付ける・外す（空にすると外す） */
@@ -722,7 +730,7 @@ export function createChannelService({ dir, emit = () => {}, hooks = {}, now = D
       if (failedWithBody === true && post.turn) op.failedWithBody = true;
       if (typeof failure === 'string' && post.turn) op.failure = failure.slice(0, FAILURE_MAX);
       const saved = await store.append(channelId, op);
-      emitEdit(channelId, saved);
+      emitEdit(channelId, saved, saved.threadId === null ? autoTitle(saved, await bots()) : undefined);
       return saved;
     },
     /** 投稿を取り下げる（送り直し。channels.resend）。出来事は op 'withdraw'（画面は消す） */

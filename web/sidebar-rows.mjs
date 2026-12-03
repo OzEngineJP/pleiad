@@ -14,6 +14,19 @@ export function sidebarRows(state, visibleRows, hasUnread) {
   // bot のスレッド（channels.threads の索引）。会話に似た行にして、走っている・あなた待ち・未読の印は会話と同じ集合で渡す
   const runningIds = new Set(state.runningIds), waitingIds = new Set(state.waitingIds);
   const bgWaiting = new Map(state.bgWaiting);
+  const sessionsById = new Map(state.sessions.map(s => [s.id, s]));
+  const workOf = (th) => {
+    const entries = Object.entries(th.sessions ?? {})
+      .map(([botId, sessionId]) => ({ botId, session: sessionsById.get(sessionId) }))
+      .filter(({ session }) => session?.cwd && !session.unsent);
+    if (!entries.length) return {};
+    const active = entries.filter(({ botId, session }) => ['working', 'waiting'].includes(th.live?.[botId])
+      || state.runningIds.has(session.id) || state.waitingIds.has(session.id));
+    const folders = [...new Set(active.map(({ session }) => session.cwd))];
+    const picked = (active.length ? active : entries)
+      .reduce((a, b) => (b.session.lastModified ?? 0) > (a.session.lastModified ?? 0) ? b : a).session;
+    return { cwd: picked.cwd, worktree: picked.worktree, workFolders: folders.length > 1 ? folders : undefined };
+  };
   const threadRows = (state.threadIndex?.threads ?? []).map((th) => {
     const id = `thread:${th.channelId}:${th.threadId}`;
     const activity = threadActivity(th, state);
@@ -22,7 +35,7 @@ export function sidebarRows(state, visibleRows, hasUnread) {
     if (activity.waiting) waitingIds.add(id);
     if (th.unread) unreadIds.add(id);
     return { id, thread: { channelId: th.channelId, threadId: th.threadId, ...(th.branchOf ? { branch: true } : {}) }, bot: { botId: th.bots?.[0] ?? null, channelId: th.channelId, threadId: th.threadId, kind: 'thread' },
-      title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: th.stopped };
+      title: th.title, status: th.status ?? '', lastModified: th.lastAt, stopped: th.stopped, ...workOf(th) };
   });
   return { listed, unreadIds, runningIds, waitingIds, bgWaiting, threadRows };
 }

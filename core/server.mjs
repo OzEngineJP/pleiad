@@ -17,7 +17,6 @@ import { createAgentTasks, delegateReply, finalReply, workspaceLine } from './ag
 import { historyGaveUp, readWithRetry, transientStorageError } from './history-retry.mjs';
 import { createCompletionNotices, hasPendingChild, canSteerNotice } from './completion-notices.mjs';
 import { channelNoticeId } from '../web/view-address.mjs';
-import { threadTitle } from './channels/threads.mjs';
 import { createSettingApprovals } from './setting-approvals.mjs';
 import { createWaitingCards } from './waiting-cards.mjs';
 import { createAgentBridge, AGENTS_MCP_PATH, DELEGATING_TOOLS, kindList, kindDescription } from './agent-bridge.mjs';
@@ -4000,8 +3999,7 @@ const completionNotices = createCompletionNotices({
     if (!channel || channel.archivedAt) return null;
     const root = threadId ? await channels.getPost({ channelId, postId: threadId }) : null;
     if (threadId && (!root || root.deletedAt)) return null;
-    const thread = threadId ? await channels.threads.get(channelId, threadId) : null;
-    const title = thread?.title || (root ? threadTitle(root.text) : channel.name);
+    const title = root ? await channels.resolvedThreadTitle(root) : channel.name;
     const completedAt = Date.now();
     const post = await channels.completePost({ ...address, sessionId, completedAt });
     return post ? { ...address, title, completedAt: post.completedAt } : null;

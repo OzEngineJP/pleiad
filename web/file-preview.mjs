@@ -1,4 +1,5 @@
 import { el } from './dom.mjs';
+import { bindPaneResize } from './pane-resize.mjs';
 import { t, fmt } from './i18n.mjs';
 import { isComposingKey } from './keyboard.mjs';
 import { fileReference, fileDownloadUrl } from './file-reference.mjs';
@@ -890,11 +891,9 @@ export function setupFilePreview({ getContext, useFile, canUse = null, onLayout,
       else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel)) { event.preventDefault(); first?.focus(); }
     }
   });
-  handle.onpointerdown = event => {
-    handle.setPointerCapture(event.pointerId);
-    handle.onpointermove = e => { const available = besideSidebar(); percentage = Math.max(30, Math.min(65, (innerWidth - e.clientX) / available * 100)); layout(); };
-    handle.onpointerup = handle.onpointercancel = () => { handle.onpointermove = null; };
-  };
+  bindPaneResize(handle, () => ({
+    move(e) { const available = besideSidebar(); percentage = Math.max(30, Math.min(65, (innerWidth - e.clientX) / available * 100)); layout(); },
+  }));
   handle.onkeydown = event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); percentage = Math.max(30,Math.min(65,percentage + (event.key === 'ArrowLeft' ? 2 : -2))); layout(); } };
   addEventListener('resize', layout, { signal });
   const observer = new MutationObserver(() => { if (!panel.hidden && document.body.classList.contains('settings')) close(false); });

@@ -3,7 +3,6 @@
 import { readFileSync } from 'node:fs';
 import { readClient } from '../lib/cut-source.mjs';
 import { deckState, SOLO_BELOW } from '../../web/channels/deck.mjs';
-import { titleOf } from '../../web/channels/thread.mjs';
 import { turnWindows, callsInWindow, logInWindow, signatureOf } from '../../web/channels/thread-tools.mjs';
 
 export const name = 'thread-deck';
@@ -20,12 +19,6 @@ export default function (t) {
   t.ok('右パネルを開くと、幅が広くても solo（［スレッド｜道具］。流れは左へ抜ける）', deckState({ hasThread: true, panelOpen: true, width: 2000 }) === 'solo');
   t.ok('メインの幅が 900px 未満なら、右パネルが閉じていても solo（スレッドだけ全幅）', SOLO_BELOW === 900
     && deckState({ hasThread: true, panelOpen: false, width: 899 }) === 'solo' && deckState({ hasThread: true, panelOpen: false, width: 360 }) === 'solo');
-
-  // ---- スレッドの題
-  t.ok('題は根の投稿の最初の行。先頭の @ の呼びかけは外す', titleOf({ text: '@Owl v2.14.0 から p95 が上がってる\n詳しくは…' }) === 'v2.14.0 から p95 が上がってる'
-    && titleOf({ text: '\n\n@Owl @Lynx 二人で見て' }) === '二人で見て');
-  t.ok('@ だけの投稿は @ のまま（空にしない）・長い題は 120 字まで・投稿が無ければ空', titleOf({ text: '@Owl' }) === '@Owl'
-    && titleOf({ text: 'あ'.repeat(300) }).length === 120 && titleOf(undefined) === '');
 
   // ---- 道具の呼び出しを引く範囲: 同じ会話の次のターンの投稿の at まで
   const turn = (id, sessionId, at, extra = {}) => ({ id, threadId: 'p_root', author: { kind: 'bot', botId: 'b_1' }, text: '…', at, turn: { botId: 'b_1', sessionId }, ...extra });

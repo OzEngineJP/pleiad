@@ -5,6 +5,7 @@ import { isComposingKey } from './keyboard.mjs';
 import { motionDuration } from './branch-view.mjs';
 import { isSearchShortcut } from './session-find.mjs';
 import { setOpenSidebarsExpanded } from './open-sidebar-mark.mjs';
+import { mountSidebarWidth } from './sidebar-width.mjs';
 
 export function createSidebarDrawer({
   side, frame, getPlusStatus, openPlusSettings, openRoutines, toggleWorkList,
@@ -19,6 +20,7 @@ export function createSidebarDrawer({
 
   const SIDEBAR_STORE = "agent-host-sidebar";
   let sidebarMoving;
+  let sidebarWidth = null;
   // 狭い画面（style.css の「狭い画面・タッチ」と同じ 700px）では、脇は会話の上に重ねる引き出し（docs/specs/remote-relay.md）。
   // 開閉は side-open で持ち、覚えない（広い画面の好み side-closed はそのまま残す）。会話を選ぶ・幕を押す・Esc で閉じる
   const narrowView = matchMedia("(max-width:700px)");
@@ -102,6 +104,7 @@ export function createSidebarDrawer({
   }
 
   function initSidebar() {
+    sidebarWidth = mountSidebarWidth({ sidebar: $("sidebar"), narrowView, label: t('sidebar.width'), onLayout });
     drawerSwipe = setupDrawerSwipe({ sidebar: $("sidebar"), veil: $("sideVeil"), narrowView, isOpen: drawerOpen, setDrawer });
     $("openSidebar").addEventListener("click", () => setSidebar(true), { signal });
     $("sideVeil").addEventListener("click", () => setDrawer(false), { signal });
@@ -165,6 +168,8 @@ export function createSidebarDrawer({
     },
     dispose() {
       controller.abort();
+      sidebarWidth?.dispose();
+      sidebarWidth = null;
       drawerSwipe?.dispose();
       clearTimeout(sidebarMoving);
       document.body.classList.remove('side-moving');

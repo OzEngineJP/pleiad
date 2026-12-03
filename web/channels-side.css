@@ -216,10 +216,20 @@
 }
 #groups .thread-channel .channel-thread-face{--thread-glyph:20px}
 #groups .thread-channel .channel-folder-head{--thread-depth:16px;cursor:pointer}
-#groups .thread-channel .channel-thread-row{--thread-depth:42px}
+#groups .thread-channel .channel-thread-row{--thread-depth:26px}
 #groups .thread-channel :is(.row.one.channel-thread-row,.channel-thread-face.channel-folder-head){font-size:var(--side-detail)}
 #groups .thread-channel .row.one.channel-thread-row{color:var(--ink-weak)}
-#groups .thread-channel .channel-thread-row[data-folder-depth="1"]{--thread-depth:58px}
+#groups .thread-channel .channel-thread-row[data-folder-depth="1"]{--thread-depth:42px}
+#groups .thread-channel .channel-thread-row.has-work{--thread-height:42px;height:auto;min-height:var(--thread-height);padding-top:3px;padding-bottom:3px;contain-intrinsic-size:auto 42px}
+#groups .thread-channel .channel-thread-row > .thread-text{grid-column:1;grid-row:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:1px;color:var(--ink);line-height:17px}
+#groups .thread-channel .channel-thread-row > .thread-text > .row-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#groups .thread-channel .channel-thread-row .thread-work{display:flex;align-items:center;gap:4px;min-width:0;color:var(--ink-weak);font-size:11px;line-height:15px}
+#groups .thread-channel .channel-thread-row .thread-work-icon{width:11px;height:11px;flex:none}
+#groups .thread-channel .channel-thread-row .thread-work .wt-ic{display:inline-flex;flex:none}
+#groups .thread-channel .channel-thread-row .thread-work .wt-ic svg.i{width:11px;height:11px}
+#groups .thread-channel .channel-thread-row .thread-work-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#groups .thread-channel .channel-thread-row .thread-work-when{display:none;margin-left:auto;flex:none;white-space:nowrap}
+@media (width > 700px){#groups .thread-channel .channel-thread-row:not(.has-work) .thread-work{display:none}}
 #groups .channel-thread-face .grp-name{font:inherit;padding:0}
 #groups .channel-folder-icon{justify-self:center}
 #groups .thread-channel .channel-archive-head .grp-name{color:var(--ink-weak)}
@@ -263,6 +273,13 @@
   .chsec-head .chsec-chev .fam-chev{opacity:1}
   .chsec-head .chsec-chev .chsec-ic{opacity:0}
   #groups .thread-channel .row-more{visibility:visible}
+}
+@media (max-width:700px){
+  /* 360 幅の引き出しでは題を 2 行まで見せ、その下にフォルダー名を置く */
+  #groups .thread-channel .row.one.channel-thread-row{--thread-height:48px;--thread-time:0px;height:auto;min-height:48px;padding-block:3px}
+  #groups .thread-channel .channel-thread-row > .thread-text > .row-t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+  #groups .thread-channel .channel-thread-row .thread-work-when{display:inline}
+  #groups .thread-channel .channel-thread-row > .sidebar-mark-mount:has(> .row-when){visibility:hidden}
 }
 @media (prefers-reduced-motion:reduce){
   #groups .thread-channel :is(.channel-thread-face,.channel-thread-row,.channel-folder-icon *, .chsec-chev > *){transition:none}

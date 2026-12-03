@@ -1337,6 +1337,7 @@ const SUITES = [
   // 会話を開く行き先（web/child-route.mjs）: 委譲の子・孫は根をメインに・子をモーダルに。保存した id の読み替え
   './unit/child-route.mjs',
   './unit/channels-threads-index.mjs',
+  './unit/sidebar-width.mjs',
   './unit/home-channel.mjs',
   './unit/bot-plain.mjs',
   './unit/channels-deliveries.mjs',

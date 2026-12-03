@@ -43,16 +43,52 @@ export function maskNonMentionable(text) {
 // 括弧の対（入れ子は外側だけ見る。開いたまま閉じない括弧は消さない）
 const BRACKETS = /（[^（）\n]*）|\([^()\n]*\)|「[^「」\n]*」|『[^『』\n]*』|【[^【】\n]*】|“[^“”\n]*”|"[^"\n]*"/g;
 
+const mentionCandidates = (bots = []) => [
+  ...YOU_NAMES.map((n) => ({ key: YOU, name: fold(n) })),
+  { key: HERE, name: HERE }, { key: EVERYONE, name: EVERYONE },
+  ...bots.filter((b) => b?.id && b?.name).map((b) => ({ key: b.id, name: fold(b.name).trim() })).filter((c) => c.name),
+].sort((a, b) => b.name.length - a.name.length);
+
+/** 本文の先頭に並んだ宛先（`@A @B`）だけを外す。候補が無いときは `@名前` の形を外し、解析と同じく code/quote/添付行は宛先にしない */
+export function stripLeadingMentions(text, bots = []) {
+  const source = String(text ?? '');
+  const chars = Array.from(maskNonMentionable(source));
+  const folded = chars.map((c) => fold(c));
+  const candidates = mentionCandidates(bots);
+  const unknown = !bots.some((b) => b?.id && b?.name);
+  let offset = 0, at = 0, end = 0;
+  for (;;) {
+    while (at < chars.length && /\s/.test(chars[at]) && /\s/.test(source[offset])) {
+      offset += chars[at++].length;
+    }
+    if (folded[at] !== '@') break;
+    let rest = '';
+    const ends = [];
+    for (let j = at + 1; j < chars.length && rest.length < 200; j++) { rest += folded[j]; ends.push(...Array(folded[j].length).fill(j)); }
+    let lastIdx = -1;
+    for (const c of candidates) {
+      if (!rest.startsWith(c.name)) continue;
+      const idx = ends[c.name.length - 1];
+      const after = idx + 1 < chars.length ? folded[idx + 1][0] : undefined;
+      if (isBoundaryAfter(after)) { lastIdx = idx; break; }
+    }
+    if (lastIdx < 0 && unknown) {
+      const m = /^[\p{L}\p{N}\p{M}_-]+/u.exec(rest);
+      if (m) lastIdx = ends[m[0].length - 1];
+    }
+    if (lastIdx < 0) break;
+    while (at <= lastIdx) offset += chars[at++].length;
+    end = offset;
+  }
+  return source.slice(end);
+}
+
 export function parseMentions(text, bots = [], { strict = false } = {}) {
   const masked = maskNonMentionable(text);
   // NFKC で長さが変わる文字（全角の @ など）があるので、位置を揃えるために 1 文字ずつ畳む
   const chars = Array.from(masked);
   const folded = chars.map((c) => fold(c)); // 1 文字が複数文字になることもある（NFKC）
-  const candidates = [
-    ...YOU_NAMES.map((n) => ({ key: YOU, name: fold(n) })),
-    { key: HERE, name: HERE }, { key: EVERYONE, name: EVERYONE },
-    ...bots.filter((b) => b?.id && b?.name).map((b) => ({ key: b.id, name: fold(b.name).trim() })).filter((c) => c.name),
-  ].sort((a, b) => b.name.length - a.name.length);
+  const candidates = mentionCandidates(bots);
 
   const found = [];
   // 行頭か（行の始めから空白と呼びかけだけが続いている）。strict の bot の呼びかけはここだけ

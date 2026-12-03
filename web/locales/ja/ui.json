@@ -3543,6 +3543,8 @@
     }
   },
   "sidebar": {
+    "width": "左サイドバーの幅",
+    "workFolders": "作業フォルダー {{count}} 件",
     "unread": "完了・未確認",
     "unreadCount_other": "完了・未確認 {{count}} 件",
     "somethingRunning": "走っているものがある",

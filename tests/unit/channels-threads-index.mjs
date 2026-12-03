@@ -16,7 +16,10 @@ const codeOf = async (fn) => { try { await fn(); return null; } catch (e) { retu
 
 export default async function (t) {
   // ---- 題・状態の欄（純粋）
-  t.ok('題は根の最初の行で、先頭の @ を外す', threadTitle('@Owl @Kit  依存を更新して\n詳しく') === '依存を更新して' && threadTitle('\n\n@Owl') === '@Owl' && threadTitle('') === '');
+  const bots = ['マイケル', 'a', 'b', 'Owl', 'Kit'].map(name => ({ id: name, name }));
+  t.ok('題は冒頭の宛先を外し、残りの複数行から作る', threadTitle('@マイケル \n本文', { bots }) === '本文' && threadTitle('@Owl @Kit  依存を更新して\n詳しく', { bots }) === '依存を更新して 詳しく');
+  t.ok('題は連続した宛先・文中の @・添付だけ・空を決められた形にする', threadTitle('@a @b 本文') === '本文' && threadTitle('本文中の @ を残す') === '本文中の @ を残す'
+    && threadTitle('[添付] D:/work/report.pdf') === 'report.pdf' && threadTitle('') === '新しいスレッド' && threadTitle('\n\n@Owl') === '新しいスレッド');
   const base = emptyThread('c_a', 'p_1', 1);
   t.ok('status は付けて・外せる（空・null）', applyThreadPatch(base, { status: ' レビュー ' }, 2).status === 'レビュー'
     && !('status' in applyThreadPatch({ ...base, status: 'x' }, { status: '' }, 2)) && !('status' in applyThreadPatch({ ...base, status: 'x' }, { status: null }, 2)));
@@ -26,7 +29,7 @@ export default async function (t) {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'channels-threads-index-'));
   let clock = 1_000;
   const events = [];
-  const service = createChannelService({ dir: path.join(tmp, 'channels'), now: () => ++clock, emit: (e) => events.push(e) });
+  const service = createChannelService({ dir: path.join(tmp, 'channels'), now: () => ++clock, emit: (e) => events.push(e), listBots: () => bots });
   try {
     await service.start();
     const a = (await service.create({ name: 'alpha' }, HUMAN)).id ?? (await service.list()).find((c) => c.name === 'alpha').id;
@@ -65,8 +68,16 @@ export default async function (t) {
     // ---- 題（根の投稿は変えない）
     const titled = await service.setThreadTitle({ channelId: a, threadId: roots[3], title: '  依存の  更新 ' }, HUMAN);
     t.ok('題を付けると索引の題が替わる（空白は詰める）', titled.title === '依存の 更新' && (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[3]).title === '依存の 更新');
-    await service.setThreadTitle({ channelId: a, threadId: roots[3], title: '' }, HUMAN);
-    t.ok('空にすると根の投稿の最初の行に戻る', (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[3]).title === '仕事 3');
+    const titleArgs = { channelId: a, threadId: roots[3] };
+    t.ok('スレッドを読むと手入力の題と自動の題を受け取る', (await service.read(titleArgs)).threads[0].title === titled.title);
+    await service.setThreadTitle({ ...titleArgs, title: '' }, HUMAN);
+    let shown = (await service.read(titleArgs)).threads[0];
+    t.ok('空にすると見出しも索引も自動の題に戻る', !shown.title && shown.autoTitle === '仕事 3'
+      && (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[3]).title === shown.autoTitle);
+    await service.edit({ channelId: a, postId: roots[3], text: '@Owl\n編集後の本文' }, HUMAN);
+    shown = (await service.read(titleArgs)).threads[0];
+    t.ok('根の投稿の編集は開いているスレッドにも自動の題を配る', shown.autoTitle === '編集後の本文'
+      && events.some(e => e.type === 'channelPost' && e.post.id === roots[3] && e.autoTitle === shown.autoTitle));
 
     // ---- スレッドの既読
     const before = (await service.threadIndex({ channelId: a, all: true })).threads.find((x) => x.threadId === roots[0]);

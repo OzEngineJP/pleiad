@@ -58,6 +58,9 @@
     const theme = localStorage.getItem('agent-host-theme');
     if (theme === 'light' || theme === 'dark') root.dataset.theme = theme;
     if (localStorage.getItem('agent-host-sidebar') === 'closed') root.classList.add('side-closed');
+    const savedSideWidth = localStorage.getItem('agent-host-sidebar-width');
+    const sideWidth = Number(savedSideWidth);
+    if (savedSideWidth !== null && Number.isFinite(sideWidth)) root.style.setProperty('--side-w-saved', `${Math.max(320, Math.min(520, Math.round(sideWidth)))}px`);
   } catch {}
   // Plus のブラウザー版・リモートの窓で明示の写しが無いときは、見る側の言語で始める
   // （Plus は ?lang=ja|en を先に見て、無ければ navigator.language が ja で始まれば日本語、ほかは英語）

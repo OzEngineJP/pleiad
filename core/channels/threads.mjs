@@ -12,22 +12,23 @@
 import path from 'node:path';
 import { openData } from '../data-schema.mjs';
 import { threadTable } from '../db.mjs';
+import { promptTitle } from '../prompt-title.mjs';
+import { stripLeadingMentions } from './mentions.mjs';
 import { THREAD_STATES, isAuthor } from './types.mjs';
+
+export const THREAD_TITLE_MAX = 120;
+
+/** 索引と見出しに返す自動の題。最初の宛先を外してチャットと同じ処理に通す。 */
+export function threadTitle(text, { bots = [], attachments = [] } = {}) {
+  const title = promptTitle(stripLeadingMentions(text, bots), { limit: THREAD_TITLE_MAX });
+  // i18n-ignore: 言語を持たない索引の既定の題
+  return title || [...(attachments[0]?.name ?? '')].slice(0, THREAD_TITLE_MAX).join('') || '新しいスレッド';
+}
 
 export const threadKey = (channelId, threadId) => `${channelId}/${threadId}`;
 
 /** スレッドの状態の名前の字数の上限（会話の状態と同じ） */
 export const THREAD_STATUS_MAX = 60;
-/** 人が付けるスレッドの題の字数の上限（根の投稿から作る題と同じ） */
-export const THREAD_TITLE_MAX = 120;
-
-/** スレッドの題: 根の投稿の最初の行（先頭の @ の呼びかけは外す）。web/channels/thread.mjs の titleOf と同じ決まり */
-export function threadTitle(text) {
-  const line = String(text ?? '').split(/\r?\n/).find((l) => l.trim()) ?? '';
-  const plain = line.replace(/\s+/g, ' ').trim();
-  const stripped = plain.replace(/^(?:@\S+\s*)+/, '').trim();
-  return (stripped || plain).slice(0, 120);
-}
 
 export function emptyThread(channelId, threadId, now = Date.now()) {
   return { channelId, threadId, sessions: {}, state: 'idle', calls: 0, stopped: null, updatedAt: now };
