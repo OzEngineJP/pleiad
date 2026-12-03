@@ -347,7 +347,8 @@ export function createThreadComposer({ host, bucket = () => null, candidates, bl
   addEventListener('pagehide', saveDraft);
   // 箱のどこを押しても字の欄へ（Chats の入力欄と同じ）
   els.cbox.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, .md-b, [contenteditable], input')) return;
+    // 候補の一覧（「/」「@」。.clist）は除く: pointerdown を止めると、タッチでは mousedown が来ず、候補を選べない
+    if (e.target.closest('button, .md-b, [contenteditable], input, .clist')) return;
     e.preventDefault();
     input.focus();
   });

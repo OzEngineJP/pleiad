@@ -103,6 +103,9 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
   const list = document.getElementById('groups');
   let access;
   let requestedView;
+  let tabSwitching = false;
+  let keepDrawerFor = null;  // 切り替えのボタンが開く面（次の show がこれなら、狭い画面の脇を閉じずに開く）
+  const sameView = (a, b) => Boolean(a && b) && a.kind === b.kind && a.id === b.id && (a.threadId ?? null) === (b.threadId ?? null);
   let displayRevision = 0;
   let quietTabChange = false;
   function cancelRequestedView() {
@@ -133,6 +136,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         view = requestedView ?? view;
         if (!view) lastView = null;
       }
+      // 切り替えのボタンが開く面（前に見ていた場所・最初の既定）では、狭い画面の脇を閉じない。人が脇から選んだ行（requestedView）は閉じる
+      keepDrawerFor = view && (!requestedView || requestedView.byTab) ? view.target : null;
       requestedView = null;
       hold(false);
       if (view) {
@@ -143,7 +148,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         catch (error) { view.reject?.(error); }
       }
       else if (lastView) host.noteView(lastView);
-      else await sidebar.openDefault({ refresh: answer === 'enabled', current });
+      else await sidebar.openDefault({ refresh: answer === 'enabled', current, onDestination: (destination) => { keepDrawerFor = destination; } });
     } catch {
       // Keep bot actions unavailable until a later selection can read the setting.
     } finally { attempt.checking = false; }
@@ -154,6 +159,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     each('sideTabChanged', tab);
     if (tab === 'chats') {
       displayRevision++;
+      keepDrawerFor = null;
       routines.dismiss();
       access = null;
       cancelRequestedView();
@@ -191,7 +197,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
       if (access && body.inert) {
         cancelRequestedView();
         const { promise, resolve, reject } = Promise.withResolvers();
-        requestedView = { target: view, postId, resolve, reject };
+        requestedView = { target: view, postId, resolve, reject, byTab: tabSwitching };
         return promise;
       }
       if (!view.id) {
@@ -199,9 +205,13 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         tabs.set('channels');
         const destination = await sidebar.defaultView({ refresh: refreshDefault });
         if (revision !== displayRevision || signal.aborted) return false;
+        // 住所の無い開き方は「bot の面へ切り替えた」。その既定の面を開くだけなので、狭い画面の脇は開いたままにする
+        if (destination) keepDrawerFor = destination;
         return destination ? api.show(destination) : true;
       }
-      host.onOpenView?.();
+      const keepDrawer = sameView(keepDrawerFor, view);
+      keepDrawerFor = null;
+      if (!keepDrawer) host.onOpenView?.();
       const revision = ++displayRevision;
       showing = true;
       try { tabs.set('channels'); } finally { showing = false; }
@@ -257,7 +267,12 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
     setTab(tab, { quiet = false, button } = {}) {
       quietTabChange = quiet;
       try { tabs.set(tab); } finally { quietTabChange = false; }
-      if (button && tab === 'channels') void checkAccess(button);
+      if (button && tab === 'channels') {
+        // 切り替えのボタンを押した直後の同じ呼び出しの中で届く show は、ボタンが開く面（脇から選んだ行ではない）
+        tabSwitching = true;
+        queueMicrotask(() => { tabSwitching = false; });
+        void checkAccess(button);
+      }
     },
     tabs,
     dispose() {

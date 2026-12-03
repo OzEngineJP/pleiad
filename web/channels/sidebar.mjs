@@ -117,7 +117,7 @@ export function createSidebar(host, getTabs) {
         S.bots = (b?.bots ?? []).map((x) => shownBot(x, t));
         S.loaded = true;
         paint();
-        if (wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault();
+        if (wantDefault && getTabs?.()?.tab === 'channels' && !S.view) openDefault({ onDestination: typeof wantDefault === 'function' ? wantDefault : undefined });
       } catch {
         // まだつながっていない・切れている。次の出来事（つながると一覧の出来事が届く）で読み直す
         S.stale = true;
@@ -360,12 +360,14 @@ export function createSidebar(host, getTabs) {
     if (refresh || !S.loaded) await load();
     if (!disposed && S.loaded) return defaultDestination();
   }
-  async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels' } = {}) {
+  async function openDefault({ refresh = false, current = () => getTabs()?.tab === 'channels', onDestination } = {}) {
     if (refresh) await load();
     if (disposed || !current()) return;
-    if (!S.loaded) { wantDefault = true; return; }
+    if (!S.loaded) { wantDefault = onDestination ?? true; return; }
     wantDefault = false;
-    navigate(defaultDestination());
+    const destination = defaultDestination();
+    onDestination?.(destination);
+    navigate(destination);
   }
 
   async function validView(view) {
