@@ -41,3 +41,5 @@
 .dialog-close.btn-icon:hover {
   color: var(--ink);
 }
+
+.pop .li .hint.shared-menu-path { max-width: 9em; }

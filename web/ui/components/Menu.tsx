@@ -17,6 +17,7 @@ type Row = Action & {
   pending?: boolean;
   keepOpen?: boolean;
   hint?: string | (() => Content);
+  hintTitle?: string;
   note?: string;
   sub?: () => MenuItem[];
   action?: { label: string; sub: () => MenuItem[] };
@@ -144,7 +145,7 @@ function MenuLevel({ label, title, items, anchor, onClose, opener, container, on
       {...(hasSubmenu && !item.action ? triggerProps : { onClick: () => choose(item), onPointerEnter: () => delay(() => setSubmenu(null), 250) })}>
       <Icon value={item.icon} /><span className="lbl">{item.label}</span>
       {item.pending ? <span className="hint pending-label"><RunningMark />{labels.loading}</span>
-        : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className="hint">{item.hint}</span>}
+        : typeof item.hint === 'function' ? <Decoration value={item.hint()} /> : item.hint && <span className={item.hintTitle ? "hint shared-menu-path" : "hint"} title={item.hintTitle}>{item.hint}</span>}
       {item.note && <span className="note">{item.note}</span>}
       {hasSubmenu && !item.action && <span className="more">▸</span>}
     </Button>;

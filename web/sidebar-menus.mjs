@@ -126,7 +126,7 @@ export function createSidebarMenus({
         })) },
       // サイドバーの全操作メニューにも git の入口を残す。
       ...(s.id === currentId() && showGitEntry() && gitData() ? [{ label: t('git.entry'), hint: branchLabel(gitData()), onClick: openGit }] : []),
-      { label: t("session.menu.copyCwd"), hint: s.cwd ?? "", onClick: () => copy(s.cwd, t("session.menu.cwdCopied"), t("session.menu.cwdCopyFailed")) },
+      { label: t("session.menu.copyCwd"), hint: s.cwd ?? "", hintTitle: s.cwd, onClick: () => copy(s.cwd, t("session.menu.cwdCopied"), t("session.menu.cwdCopyFailed")) },
       { label: t("session.menu.copyId"), onClick: () => copy(s.id, t("session.menu.idCopied"), t("session.menu.idCopyFailed")) },
       ...(s.unsent ? [{ label: t("session.menu.deleteUnsent"), sub: () => [
         { label: t("session.menu.deleteWithDraft"), onClick: () => deleteSessionRow(s) },

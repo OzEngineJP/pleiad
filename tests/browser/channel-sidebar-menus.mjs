@@ -57,6 +57,10 @@ try {
   await item('作業ディレクトリをコピー').waitFor();
   const threadLabels = ['移動', '作業ディレクトリをコピー', 'セッション ID をコピー'];
   assert.deepEqual(await labels(), threadLabels);
+  const pathHint = menu.locator('.shared-menu-path');
+  assert.equal(await pathHint.getAttribute('title'), rig.work);
+  assert.ok(await pathHint.evaluate(node => node.scrollWidth > node.clientWidth));
+  assert.ok((await menu.boundingBox()).width < 350);
   await capture('C');
   await closeMenu();
   await threadRow.click({ button: 'right' });

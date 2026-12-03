@@ -43,6 +43,7 @@ export function createSidebarThreads({
   /** 作業フォルダーと ID のコピー・スレッドの所属 */
   function threadMenu(s, x, y, placement) {
     const { channelId, threadId } = s.thread;
+    const cwd = threadCwd(s);
     const move = (folderId, beforeId) => organizeThreads({ channelId, threadId, action: 'moveThread', folderId, beforeId });
     const destinations = placement ? [
       { id: ROOT_FOLDER, name: t('channels:side.noFolder') },
@@ -65,7 +66,7 @@ export function createSidebarThreads({
         }] : []),
       ] : []),
       // 作業フォルダー（スレッドの bot の会話の作業場所）と ID のコピー（Chats の会話の行と同じ）
-      ...(threadCwd(s) ? [{ label: t("session.menu.copyCwd"), hint: threadCwd(s), onClick: () => copy(threadCwd(s), t("session.menu.cwdCopied"), t("session.menu.cwdCopyFailed")) }] : []),
+      ...(cwd ? [{ label: t("session.menu.copyCwd"), hint: cwd, hintTitle: cwd, onClick: () => copy(cwd, t("session.menu.cwdCopied"), t("session.menu.cwdCopyFailed")) }] : []),
       { label: t("session.menu.copyId"), onClick: () => copy(threadId, t("session.menu.idCopied"), t("session.menu.idCopyFailed")) },
     ], s.title || t('session.untitled'));
   }
