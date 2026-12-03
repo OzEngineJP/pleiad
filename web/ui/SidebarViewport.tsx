@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { observeElementOffset, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { createPortal, flushSync } from 'react-dom';
 import { SidebarSearchResult } from './conversation-support/SearchResults';
 import type { createUiStore } from './data/ui-store.mjs';
@@ -49,6 +49,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   let update: (layout: Layout) => void;
   let reveal: (index: number) => void;
   let revealFrame = 0;
+  let syncScroll: (() => void) | undefined;
 
   function Viewport() {
     const [layout, setLayout] = useState<Layout>();
@@ -57,6 +58,12 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
     const virtual = useVirtualizer({
       count: entries?.length ?? 0,
       getScrollElement: () => scroll,
+      observeElementOffset(instance, callback) {
+        const stop = observeElementOffset(instance, callback);
+        // Moving the list between faces can reset scrollTop without a scroll event.
+        syncScroll = () => callback(scroll.scrollTop, false);
+        return () => { syncScroll = undefined; stop?.(); };
+      },
       getItemKey: useCallback((index: number) => entries?.[index]?.key ?? index, [entries]),
       estimateSize: useCallback((index: number) => entries?.[index]?.size ?? 40, [entries]),
       initialRect: { width: scroll.clientWidth, height: scroll.clientHeight },
@@ -116,6 +123,7 @@ export function createSidebarViewport(root: { render(node: ReactNode): void; unm
   return {
     update: (layout: Layout) => flushSync(() => update(layout)),
     reveal: (index: number) => reveal(index),
+    syncScroll: () => syncScroll?.(),
     destroy: () => root.unmount(),
     createLists: (connect: Parameters<typeof createSidebarListSections>[1]) => createSidebarListSections(scroll, connect),
   };

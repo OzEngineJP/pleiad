@@ -2177,6 +2177,7 @@ export function createSide({ onOpen, onNew, onSetStatus, onSetIcon, onContext, o
       renderedRows.clear();
       render();
       if (saved) root.scrollTop = saved.scrollTop;
+      viewport.syncScroll?.();
     },
     get face() { return face; },
     /**
