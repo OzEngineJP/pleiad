@@ -8,10 +8,10 @@
 //     追加のレイアウトを起こさない）で全発言を 1 度に測って持つ。200ms より速くは測り直さない
 //   - スクロールでは持っている位置と scrollTop だけを使う（二分探索。DOM を読まない）
 //   - 測るときは読みだけを続け、間に書き込みを挟まない。書くのは変わったときだけ
-import { el, svgEl } from './dom.mjs';
+import { el } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { whileStill } from './panel-moving.mjs';
-import { runMark } from './arc.mjs';
+import { mountLatestButton } from './generated/react.mjs';
 import { userPieces, piecesText } from './conversation-nav.mjs';
 
 /** 末尾からこの距離（px）以上離れたときだけ「最新へ」を出す（末尾の目印が、会話欄の下端からこの距離の内に見えなくなったとき） */
@@ -30,12 +30,6 @@ const SETTLE_IDLE = 250;
 /** 利用者の発言の行（.mw）。コマンド・シェルの行（.m.user.cmd）は問いではないので数えない */
 const TURN_USER = ':scope > .mw > .mw-body > .m.user:not(.cmd)';
 
-const arrowIcon = () => {
-  const svg = svgEl('svg', { class: 'i nav-arrow', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-  svg.append(svgEl('path', { d: 'M12 5v14M6 13l6 6 6-6' }));
-  return svg;
-};
-
 /** Chats の会話の発言の読み方（.mw の行・.body の吹き出し・.who の時刻） */
 export const CHAT_ROWS = {
   users: (thread) => [...thread.querySelectorAll(TURN_USER)],
@@ -53,15 +47,8 @@ export const CHAT_ROWS = {
  *   { users(thread) → 利用者の発言の要素, rowOf(user) → 位置を測る行, bodyOf(user) → 吹き出し（dataset.raw が原文）, whenOf(user) → 時刻の字, subtree → 行が thread の孫にもある }
  */
 export function createConversationNav({ frame, log, thread, scrollToEnd, isRunning, narrow, rows = CHAT_ROWS }) {
-  // ---- 部品
-  const latest = el('button', 'nav-latest');
-  latest.type = 'button';
-  latest.hidden = true;
-  latest.setAttribute('aria-keyshortcuts', 'End');
-  const unread = el('span', 'nav-unread');
-  unread.hidden = true;
-  latest.append(arrowIcon(), unread);
-  frame.append(latest);
+  const latest = mountLatestButton(frame, log, toLatest);
+  latest(false, false, 0);
 
   // 会話の本文はキーボードで届き、Alt+↑↓・End が効く領域
   log.tabIndex = 0;
@@ -82,7 +69,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   let finalizing = false, stale = false, idleTimer = 0;
   let turnsDirty = true, raf = 0, measureTimer = 0, lastMeasure = -Infinity, measured = false;
   const texts = new WeakMap();
-  let newReplies = 0, running = false, runningMark = null, latestState = '';
+  let newReplies = 0, running = false;
   const listeners = new Set();
 
   const collect = () => {
@@ -147,23 +134,7 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
   function paintLatest() {
     const away = !endVisible;
     if (!away) newReplies = 0;
-    // 末尾へ戻って消えるとき、ボタンにあったフォーカスは会話へ返す（body に落とさない）
-    if (!away && !latest.hidden && latest.contains(document.activeElement)) log.focus({ preventScroll: true });
-    if (latest.hidden === away) latest.hidden = !away;
-    // 変わったときだけ書く（スクロールのたびに書くと、その分の再計算がスクロールに乗る）
-    const state = `${running}|${newReplies}`;
-    if (state !== latestState) {
-      latestState = state;
-      latest.classList.toggle('running', running);
-      unread.hidden = running || !newReplies;
-      const extra = running ? t('nav.latest.running') : newReplies ? t('nav.latest.new', { count: newReplies }) : '';
-      const label = extra ? t('nav.latest.withNote', { note: extra }) : t('nav.latest.label');
-      latest.setAttribute('aria-label', label);
-      latest.title = label;
-    }
-    // 走っている印は走っている間だけ DOM に置く（web/arc.mjs）。隠れている間は置かない
-    if (running && away && !runningMark) { runningMark = runMark(); latest.prepend(runningMark); }
-    else if ((!running || !away) && runningMark) { runningMark.remove(); runningMark = null; }
+    latest(away, running, newReplies);
   }
 
   function update() {
@@ -250,14 +221,11 @@ export function createConversationNav({ frame, log, thread, scrollToEnd, isRunni
     return lo < turns.length ? lo : -1;
   }
   function toLatest() {
-    const hadFocus = latest.contains(document.activeElement);
     settle?.abort();
     scrollToEnd();
-    if (hadFocus) log.focus({ preventScroll: true });
   }
 
   // ---- 操作
-  latest.addEventListener('click', toLatest);
   log.addEventListener('scroll', () => { if (finalizing) armIdle(true); schedule(); }, { passive: true });
   log.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.isComposing) return;

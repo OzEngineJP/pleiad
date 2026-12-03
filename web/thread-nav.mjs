@@ -6,9 +6,8 @@
 // 足した口は hasContent だけ（本体の会話は発言が無ければ空だが、読むだけの子には依頼文の無い筋があり、返答だけでも探せるようにする）。
 // frame を渡すと、本体と同じ「最新へ」のボタン（.nav-latest）と、Alt+↑↓・End のキーも持つ（会話の移動。docs/design-system.md「会話の移動」）。
 // 本体との違い: 新着の青い丸は出さない（筋は読み直しのたびに作り直すので、届いた返答を数えられない）。位置は測るだけで記憶しない。
-import { el, svgEl } from './dom.mjs';
 import { t } from './i18n.mjs';
-import { runMark } from './arc.mjs';
+import { mountLatestButton } from './generated/react.mjs';
 import { userPieces, piecesText } from './conversation-nav.mjs';
 import { CHAT_ROWS } from './conversation-nav-view.mjs';
 
@@ -91,16 +90,9 @@ export function createThreadNav({ log, thread, rows = CHAT_ROWS, frame = null, k
   };
 
   // ---- 最新へ（本体の createConversationNav と同じボタン・同じ文言）
-  let latest = null, latestState = '', runningMark = null;
-  if (frame) {
-    latest = el('button', 'nav-latest');
-    latest.type = 'button';
-    latest.hidden = true;
-    latest.setAttribute('aria-keyshortcuts', 'End');
-    const arrow = svgEl('svg', { class: 'i nav-arrow', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-    arrow.append(svgEl('path', { d: 'M12 5v14M6 13l6 6 6-6' }));
-    latest.append(arrow);
-    frame.append(latest);
+  const latest = frame ? mountLatestButton(frame, log, toLatest) : null;
+  if (latest) {
+    latest(false, false);
     // 会話の本文はキーボードで届き、Alt+↑↓・End が効く領域（本体の #log と同じ）
     log.tabIndex = 0;
     log.setAttribute('role', 'region');
@@ -110,26 +102,11 @@ export function createThreadNav({ log, thread, rows = CHAT_ROWS, frame = null, k
   const away = () => log.scrollHeight - log.clientHeight - log.scrollTop > AWAY;
   function paintLatest() {
     if (!latest) return;
-    const off = away() && Boolean(thread());
-    // 末尾へ戻って消えるとき、ボタンにあったフォーカスは会話へ返す（body に落とさない）
-    if (!off && !latest.hidden && latest.contains(document.activeElement)) log.focus({ preventScroll: true });
-    if (latest.hidden === off) latest.hidden = !off;
-    const running = isRunning();
-    if (`${running}` !== latestState) {
-      latestState = `${running}`;
-      latest.classList.toggle('running', running);
-      const label = running ? t('nav.latest.withNote', { note: t('nav.latest.running') }) : t('nav.latest.label');
-      latest.setAttribute('aria-label', label);
-      latest.title = label;
-    }
-    if (running && off && !runningMark) { runningMark = runMark(); latest.prepend(runningMark); }
-    else if ((!running || !off) && runningMark) { runningMark.remove(); runningMark = null; }
+    latest(away() && Boolean(thread()), isRunning());
   }
   function toLatest() {
-    const hadFocus = Boolean(latest?.contains(document.activeElement));
     // 画面の外の行は仮の高さなので、数フレームは合わせ直す（scrollToRow と同じ）
     settleScroll(() => log.scrollHeight - log.clientHeight);
-    if (hadFocus) log.focus({ preventScroll: true });
   }
   /** いまの位置より前（direction < 0）・後に始まる発言。無ければ -1（本体の neighbour と同じ規則） */
   function neighbour(direction) {
@@ -139,7 +116,6 @@ export function createThreadNav({ log, thread, rows = CHAT_ROWS, frame = null, k
     if (direction < 0) { for (let i = tops.length - 1; i >= 0; i--) if (tops[i] < y - 2) return i; return -1; }
     return tops.findIndex((top) => top > y + 2);
   }
-  latest?.addEventListener('click', toLatest);
   keys?.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.isComposing || !thread()) return;
     const target = event.target;
