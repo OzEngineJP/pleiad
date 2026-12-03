@@ -674,7 +674,7 @@ export function createThread(host) {
     const { channelId, threadId } = S;
     S.ready = false;
     S.queue = [];
-    firstPost.show({ loading: t('channels:thread.loading') });
+    firstPost.show({ loading: t('channels:thread.loading'), loadingKind: 'thread' });
     try {
       const [page, channel] = await Promise.all([
         host.invoke('channels.read', { channelId, threadId, limit: PAGE }),
@@ -1259,6 +1259,7 @@ export function createThread(host) {
       if (!anchor?.closest?.('#chThread')) return null;
       return { sessionId: activeSession(), at: undefined };
     },
+    panelSession: () => activeSession(),
     sideTabChanged() { syncUsage(); syncWatch(); void composer.nextActions.load(); },
     /** テスト・ほかの部品が見る */
     get state() { return { deck: deck.state, threadId: S.threadId, channelId: S.channelId }; },

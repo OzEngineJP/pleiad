@@ -5,6 +5,7 @@ import { lazy, Suspense, useReducer, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand';
 import type { createUiStore } from './data/ui-store.mjs';
 import { HistoryWait, type Translations } from './history/HistoryWait';
+import { PageLoading } from './workspace-pages/PageLoading';
 import { t } from '../i18n.mjs';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { BranchTips, type BranchTip } from './history/BranchTips';
@@ -467,7 +468,7 @@ export function registerWorkspacePages(store: Store, translate: (key: string) =>
   const remove = registerAppArea(pagesArea(translate, {
     providesHeader: true,
     List: props => <Suspense><List {...props} /></Suspense>,
-    Body: props => <Suspense fallback={<div role="status">{translate('workspacePages.pages.loading')}</div>}>
+    Body: props => <Suspense fallback={<PageLoading />}>
       <Body {...props} />
     </Suspense>,
   }));

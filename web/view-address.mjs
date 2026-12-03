@@ -143,6 +143,10 @@ export function createClientNativeRoutes(ports) {
     const channel = toShowDetail(ports.nativeAddress);
     if (channel && channel.id !== 'home' && channel.id !== 'new') ports.lastChannelAddress = channel;
     frame.noteNative(ports.nativeAddress);
+    const visibleSession = ports.nativeAddress?.sessionId
+      ?? (ports.nativeAddress?.channelId && ports.nativeAddress.channelId !== HOME ? ports.channelsUi?.panelSession?.() : null)
+      ?? null;
+    ports.panels?.browserDestinationChanged?.(visibleSession);
   }
   const nativeNavigation = createNativeNavigation({
     navigate: frame.navigate,

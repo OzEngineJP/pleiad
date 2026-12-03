@@ -476,6 +476,7 @@ body.frame-list-replaced > #sidebar > .groups,body.frame-settings-replaced .fram
 .app-area-list{display:flex;flex:1;min-height:0;flex-direction:column}
 .app-area-list > p{margin:8px 12px;color:var(--ink-weak);font-size:var(--fs-s)}
 #appAreaView>.settings-top h2{font-size:var(--fs-ui)}
+#appFrameBodyMount{border-radius:inherit}
 #appAreaBodies{flex:1;min-height:0;overflow:auto}
 .settings-content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:24px 18px 28px;max-width:760px}
 .settings-content h3{margin:20px 0 8px;font-size:var(--fs-l)}

@@ -623,9 +623,20 @@ export function createFeed(host) {
     if (node && here()) flashPost(node);
   }
 
+  function panelSession() {
+    if (root.hidden || S.channel?.kind !== 'dm') return null;
+    const bot = S.bots.get(S.channel.botId);
+    return bot ? bot.dmSessionId ?? S.threads.null?.sessions?.[bot.id] ?? null : null;
+  }
+
   return {
     revealPost,
     isArchivedThread: (id) => archiveOf(S.channel).includes(id),
+    panelSession,
+    contextForPanel(anchor) {
+      if (!anchor?.closest?.('#chFeed')) return null;
+      return { sessionId: panelSession(), at: undefined };
+    },
     foregroundChanged() { if (active()) markRead(); },
     completionScope() {
       return S.ready && S.id && active() && nearBottom() ? { channelId: S.id, shownAt: shownReadPosition(S.posts) } : null;

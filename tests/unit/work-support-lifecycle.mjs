@@ -58,6 +58,21 @@ export default async function(t) {
   t.ok('通知の重複した操作をまとめ、履歴を開いてから発言へ一度だけ移る', navigation.join() === 'a,message');
   nav.dispose();
 
+  const channels = [], sessions = [], failed = [];
+  const botNav = createNotificationNavigation({
+    openSession: async id => { sessions.push(id); return true; },
+    jumpToMessage: async () => {}, openSettings: async () => {}, closeDrawer() {},
+    openChannel: async target => { channels.push(target); return true; },
+    resolveSession: id => id === 's_bot' ? { channelId: 'c1', threadId: 't1' } : id === 's_hidden' ? { bot: true } : null,
+    openFailed: () => failed.push('failed'),
+  });
+  await botNav.open('s_bot');
+  await botNav.open('s_hidden');
+  t.ok('会話 id だけの通知は bot のスレッドへ解決し、行き先の無い内部会話は開かずに失敗を伝える',
+    channels.length === 1 && channels[0].channelId === 'c1' && channels[0].threadId === 't1'
+    && sessions.length === 0 && failed.length === 1);
+  botNav.dispose();
+
   await verifyDetail(t);
   await verifyUsage(t);
   await verifyTargets(t);

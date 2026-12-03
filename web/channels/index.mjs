@@ -169,6 +169,8 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
 
   const api = {
     completionScope: () => thread.completionScope?.() ?? feed.completionScope?.() ?? null,
+    /** 右パネル（git・ブラウザー）が向く、見えている bot の会話。スレッドを開いていればその会話、DM なら DM の会話 */
+    panelSession: () => (thread.state?.threadId ? thread.panelSession?.() : feed.panelSession?.()) ?? null,
     foregroundChanged: () => each('foregroundChanged'),
     /** 出来事を部品へ渡す。この画面の出来事なら true（client.mjs の onEvent はそこで終わる） */
     onEvent(ev, replay = false) {
@@ -220,6 +222,7 @@ export function setupChannels(services, { legacyEvents = true } = {}) {
         const detail = { channelId: view.id, threadId: view.threadId };
         if (legacyEvents) document.dispatchEvent(new CustomEvent('channels:openthread', { detail }));
         await loading;
+        if (current()) host.noteView(view);   // 読み込みで bot の会話が分かった。右パネルのブラウザーの対象を確定させる
         if (current() && postId) await thread.revealPost(postId, current);
         if (current()) host.onThreadDisplayed?.(detail);
       } else if (postId && feed.isArchivedThread(postId)) {

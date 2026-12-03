@@ -1,5 +1,6 @@
 // 右の欄が動いている間は列の幅に反応する処理を止め、止まったときに 1 度だけやり直す（web/panel-moving.mjs）
 import { whileStill, announceSettled, rightPanelMoving, stillWatchers, RIGHT_MOVING_CLASS } from '../../web/panel-moving.mjs';
+import { createBrowserDestinationMemory } from '../../web/ui/side-tools/browser-destination-memory.mjs';
 
 export const name = 'panel-moving';
 export const title = '右の欄の動きの間は幅に反応する処理を止め、止まったら 1 度だけやり直す';
@@ -162,6 +163,20 @@ export default async function(t) {
     classes.add(RIGHT_MOVING_CLASS); empty(); classes.delete(RIGHT_MOVING_CLASS);
     empty();   // 合図の前にすぐ走る
     t.ok('抱えが空になった口は、合図を受ける前に一覧から外れている', stillWatchers() === before, `${stillWatchers()} vs ${before}`);
+
+    // 画面の行き先ごとのブラウザーパネル: bot → チャットで開いたままなら対象を替え、閉じていれば閉じる。bot へ戻ると bot の開閉と対象に戻る
+    const memory = createBrowserDestinationMemory('bot');
+    memory.noteOpen(true);
+    let plan = memory.change('chat', true);
+    t.ok('bot で開いていたらチャットへ移るとき対象を chat に替える', plan.changed && plan.target === 'chat' && plan.open === false, JSON.stringify(plan));
+    memory.noteOpen(true);   // chat でも開いた
+    plan = memory.change('bot', true);
+    t.ok('bot へ戻ると bot の開いていた状態と対象に戻る', plan.changed && plan.target === 'bot' && plan.open === true, JSON.stringify(plan));
+    plan = memory.change('chat', true);
+    memory.noteOpen(false);  // chat では閉じた
+    plan = memory.change('bot', false);
+    plan = memory.change('chat', true);
+    t.ok('チャットで閉じた状態は bot へ行って戻っても閉じたまま', plan.target === 'chat' && plan.open === false, JSON.stringify(plan));
   } finally {
     globalThis.document = saved.document;
     globalThis.requestAnimationFrame = saved.raf;

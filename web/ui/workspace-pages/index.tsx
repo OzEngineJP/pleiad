@@ -8,11 +8,12 @@ import type { FrameSectionProps } from '../frame/types';
 import { deleteWithUndo, type Notice } from './delete-page';
 import { structureAllowed, usePagesCapabilities } from './database/capabilities';
 import { PageEditor, type EditorOptions, type RowPage } from './editor/PageEditor';
+import { PageLoading } from './PageLoading';
 import { createPagesStore, retryable, type PagesStore, type SyncState } from './pages-store';
 import { StorageBanner } from '../storage/StorageBanner';
 import { PageTree } from './tree/PageTree';
 import { ShareDialog } from './sharing/ShareDialog';
-import type { Page } from './model';
+import { pageName, type Page } from './model';
 import type { WorkspaceClient } from './workspace-client';
 import './pages.css';
 
@@ -45,9 +46,10 @@ function Document({ id, store, options, navigate, renderRowPage, routeBlock, row
     };
   }, [active, id, options, store]);
   const [share, setShare] = useState(false);
-  if (!doc) return <>{listOpener && <header className="wp-top">{listOpener}</header>}{error
-    ? <div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div>
-    : <div className="wp-empty" role="status">{t('workspacePages.pages.loading')}</div>}</>;
+  const listed = useStore(store, state => state.pages.find(page => page.id === id));
+  if (!doc) return error
+    ? <>{listOpener && <header className="wp-top">{listOpener}</header>}<div className="wp-empty" role="alert">{error} {canRetry && <Button type="button" onClick={() => store.retry(id)}>{t('workspacePages.actions.retry')}</Button>}</div></>
+    : <PageLoading listOpener={listOpener} title={listed ? pageName(listed) : undefined} storage={options.storage} />;
   const onShare = sharing && (doc.access ?? 0) >= 4 ? () => setShare(true) : undefined;
   const dialog = share && onShare && <ShareDialog page={doc} client={store.client} onClose={() => setShare(false)} />;
   const Database = options.DatabasePage;

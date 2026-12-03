@@ -15,6 +15,7 @@ type Rows<P extends Post> = {
   empty?: string;
   dayLabel?: (at: number) => string;
   loading?: string;
+  loadingKind?: 'thread';
   error?: { message: string; retryLabel: string; retry: () => void };
   activity?: (node: HTMLDivElement) => void;
 };
@@ -56,13 +57,28 @@ function PostBody<P extends Post>({ post, nodes, paint, system }: {
   return <div ref={ref} tabIndex={-1} />;
 }
 
+function ThreadWait() {
+  const post = (key: string, wide: string, narrow: string) => <div key={key} className="post th-wait-post">
+    <span className="post-av th-wait-avatar"><span className="history-line" /></span>
+    <div className="post-main">
+      <div className="post-head"><span className="history-line th-wait-name" /></div>
+      <div className="post-body"><span className="history-line" style={{ width: wide }} /><span className="history-line" style={{ width: narrow }} /></div>
+    </div>
+  </div>;
+  return <div aria-hidden="true" className="th-wait-skeleton">
+    {post('root', '78%', '46%')}
+    <div className="th-rdiv th-wait-replies"><span className="history-line" /></div>
+    {post('reply', '64%', '38%')}
+  </div>;
+}
+
 export function createChannelPosts<P extends Post>(createRoot: MountRoot, element: HTMLElement,
   paint: (node: HTMLDivElement, post: P) => void, describeSystem?: (post: P) => SystemPost | undefined) {
   const root = createRoot(element);
   const nodes = new Map<string, HTMLDivElement>();
   return {
     nodes,
-    show({ posts = [], older, empty, dayLabel, loading, error, activity }: Rows<P> = {}) {
+    show({ posts = [], older, empty, dayLabel, loading, loadingKind, error, activity }: Rows<P> = {}) {
       let day: string | undefined;
       const rows: ReactNode[] = [];
       for (const post of posts) {
@@ -75,7 +91,7 @@ export function createChannelPosts<P extends Post>(createRoot: MountRoot, elemen
           system={describeSystem?.(post)} />);
       }
       flushSync(() => root.render(<>
-        {loading && <DelayedWait label={loading}><p className="ch-loading">{loading}</p></DelayedWait>}
+        {loading && <DelayedWait label={loading}>{loadingKind === 'thread' ? <ThreadWait /> : <p className="ch-loading">{loading}</p>}</DelayedWait>}
         {error && <div className="ch-failed"><p>{error.message}</p>
           <Button className="btn" onClick={error.retry}>{error.retryLabel}</Button>
         </div>}

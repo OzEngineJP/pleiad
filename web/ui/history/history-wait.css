@@ -1,3 +1,4 @@
+.history-wait-skeleton{--lane-shift:calc((32px - 8px - var(--gut,72px)) / 2);margin-left:max(0px,calc(var(--gut,72px) - 50px));padding-left:max(var(--lane-min-l,0px),calc((100% - var(--lane-w,var(--col))) / 2 + var(--lane-shift,0px)));padding-right:max(var(--lane-min-r,0px),calc((100% - var(--lane-w,var(--col))) / 2 - var(--lane-shift,0px)))}
 .history-skeleton{width:min(100%,680px);padding:10px 14px;margin-bottom:18px}
 .history-lines{display:flex;flex-direction:column;gap:10px}
 .history-skeleton:first-child .history-line:first-child{width:42%}

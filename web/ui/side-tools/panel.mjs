@@ -7,6 +7,7 @@ import { configurePreviewConfirmation, refreshPreviewConfirmation } from '../../
 import { createWindowTable } from '../../browser-windows.mjs';
 import { createSideToolOperations, createPageRequestHandler, startConversationWorktree } from '../data/side-tools.mjs';
 import { createFilePreviewPane, createFileTreePresentation } from './filePresentation';
+import { createBrowserDestinationMemory } from './browser-destination-memory.mjs';
 
 /**
  * Own the right panel shared by the main conversation and the work dialog.
@@ -35,6 +36,8 @@ export function mountConversationSideTools({
   let mountedChild = null;
   let browserLoad, gitLoad, contextLoad, browser, git, contextPanel;
   let parentBrowser = null;
+  const browserDestinationMemory = createBrowserDestinationMemory(currentSession() ?? null);
+  let browserRouteNoise = 0;
   let connected = true;
   let environment;
   const early = new Map();
@@ -140,6 +143,7 @@ export function mountConversationSideTools({
           if (chrome.isOpen() && tap.sessionId === target()) control.ring(tap.x, tap.y, chrome.frameSize());
         }),
         chrome.onOpenChange(open => {
+          if (!browserRouteNoise) browserDestinationMemory.noteOpen(open);
           onPanelChange(open);
           if (open) profile?.refresh();
           else if (mountedChild && (document.activeElement === document.body || document.activeElement?.closest('#filePreview'))) {
@@ -319,9 +323,27 @@ export function mountConversationSideTools({
     if (owner && active(owner)) void openBrowser(owner).catch(fail);
   }
 
+  /** メイン画面の行き先が決まった。ブラウザーのパネルは画面ごとの開閉を保ち、開いている画面では映す会話をその場で替える */
+  function browserDestinationChanged(id) {
+    const plan = browserDestinationMemory.change(id, browser?.chrome.isOpen() === true);
+    if (!plan.changed) return;
+    revision++;
+    if (!browser) return;
+    browserRouteNoise++;
+    try {
+      if (!plan.open || !plan.target) browser.chrome.close();
+      else {
+        browser.unify.sessionChanged(plan.target);
+        browser.chrome.open(null, { target: plan.target });
+      }
+    } finally {
+      queueMicrotask(() => { browserRouteNoise = Math.max(0, browserRouteNoise - 1); });
+    }
+  }
+
   return {
     operations, onEvent, mountChild, openBrowser, toggleBrowser, openGit, openPage, handlePageRequest,
-    takeOverOnDevice, openBrowserScreen,
+    takeOverOnDevice, openBrowserScreen, browserDestinationChanged,
     closeBrowser: () => browser?.chrome.close(),
     isGitOpen: () => Boolean(git?.isOpen()),
     resetGit: () => git?.reset(),

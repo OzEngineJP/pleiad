@@ -3927,6 +3927,7 @@
   "notify": {
     "completed": "作業が完了しました",
     "waitingReply": "返事を待っています",
+    "openFailed": "通知の行き先を開けませんでした",
     "computerApproval": "{{agent}} が「{{app}}」の使用の許可を待っています",
     "computerApprovalMore_other": "{{agent}} が「{{app}}」ほか {{count}} 件の使用の許可を待っています",
     "untitled": "Pleiad の会話",

@@ -4,6 +4,7 @@ import { savedTitle } from './saved-text.mjs';
 import { approvalApps, approvalNotice } from './computer-use.mjs';
 import { approvalChange, changeNotice } from './setting-change.mjs';
 import { channelNoticeAddress, channelNoticeId } from './view-address.mjs';
+import { notify } from './file-actions.mjs';
 
 /** 人に見せない bot の会話（夜の整理・心拍。core/channels/types.mjs の HIDDEN_BOT_KINDS と同じ） */
 const HIDDEN_BOT_KINDS = new Set(['learner', 'pulse']);
@@ -57,13 +58,14 @@ export function createCompletionNotifications({ host = window, openSession, open
       const bot = event.bot ?? session?.bot?.kind ?? null;
       const failed = event.outcome === 'error';
       const { channelId, threadId, title } = event.channelPost ?? {};
-      const scope = channelNoticeId({ channelId, threadId }) ?? event.sessionId;
+      const botPlace = session?.bot?.channelId ? channelNoticeId({ channelId: session.bot.channelId, threadId: session.bot.threadId }) : null;
+      const scope = channelNoticeId({ channelId, threadId }) ?? botPlace ?? event.sessionId;
       if (HIDDEN_BOT_KINDS.has(bot) || (bot && !failed && !channelId)) return;
       if (event.completedAt <= (seen.get(scope) ?? 0)) return;
       seen.set(scope, event.completedAt);
       // 失敗（outcome: error）は完了と別の種類。見ている間・切った種類は出さない（出さなかった分も、後から出し直さない）
       if (!(failed ? settings().failed : settings().done) || isViewing(scope)) return;
-      const notice = { sessionId: channelNoticeId(event.channelPost) ?? event.sessionId, completedAt: event.completedAt, ...(failed ? { kind: 'failed' } : {}),
+      const notice = { sessionId: channelNoticeId(event.channelPost) ?? botPlace ?? event.sessionId, completedAt: event.completedAt, ...(failed ? { kind: 'failed' } : {}),
         title: failed ? t('notify.failed') : t('notify.completed'), body: body(title || session?.title) };
       show(notice);
     },
@@ -71,11 +73,12 @@ export function createCompletionNotifications({ host = window, openSession, open
       if (replay || event.type !== 'permission' || !event.notifyReply || !event.id || !event.sessionId
           || seenReplies.has(event.id)) return;
       seenReplies.add(event.id);
-      if (!settings().reply || isViewing(event.sessionId)) return;
+      const botPlace = session?.bot?.channelId ? channelNoticeId({ channelId: session.bot.channelId, threadId: session.bot.threadId }) : null;
+      if (!settings().reply || isViewing(botPlace ?? event.sessionId)) return;
       // コンピューターの操作のアプリの承認は、誰が何の許可を待っているかを見出しに出す（本文は会話の題）
       const computer = event.computerApp ? approvalApps(event.computerApp) : null;
       const change = event.settingChange ? approvalChange(event.settingChange) : null;
-      show({ kind: 'reply', noticeId: event.id, sessionId: event.sessionId,
+      show({ kind: 'reply', noticeId: event.id, sessionId: botPlace ?? event.sessionId,
         title: computer ? approvalNotice(computer) : change ? changeNotice(change) : t('notify.waitingReply'), body: body(session?.title || event.conversationTitle) });
     },
     /**
@@ -93,14 +96,22 @@ export function createCompletionNotifications({ host = window, openSession, open
 }
 
 /** Open a notification through the owning conversation, channel or settings surface. */
-export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer }) {
+export function createNotificationNavigation({ openSession, jumpToMessage, openSessionMessage = null, openChannel, openSettings, closeDrawer, resolveSession = () => null, openFailed = () => {} }) {
   let active = null;
   let disposed = false;
   function open(value, options = {}) {
     if (!value || disposed) return Promise.resolve(false);
-    const target = typeof value === 'string'
+    let target = typeof value === 'string'
       ? value.startsWith(SETTINGS_TARGET) ? { settings: value.slice(SETTINGS_TARGET.length) } : channelNoticeAddress(value) ?? { sessionId: value }
       : value;
+    if (!target.settings && !target.channelId && target.sessionId) {
+      const place = resolveSession(target.sessionId);
+      if (place?.channelId) target = { ...target, ...place };
+      else if (place?.bot) {
+        openFailed();
+        return Promise.resolve(false);
+      }
+    }
     if (!target.settings && !target.channelId && !target.sessionId) return Promise.resolve(false);
     const key = JSON.stringify([target.settings, target.pane, target.channelId, target.threadId, target.postId, target.sessionId, target.uuid]);
     if (active?.key === key) return active.promise;
@@ -110,7 +121,11 @@ export function createNotificationNavigation({ openSession, jumpToMessage, openS
     visit.promise = (async () => {
       if (!options.keepDrawer) closeDrawer();
       if (target.settings) return openSettings(target.settings, target.pane);
-      if (!target.sessionId && target.channelId) return openChannel(target);
+      if (target.channelId && target.channelId !== 'home') {
+        const openedChannel = await openChannel(target);
+        if (!openedChannel && isCurrent()) openFailed();
+        return openedChannel;
+      }
       if (target.uuid && openSessionMessage) return openSessionMessage(target);
       const opened = await openSession(target.sessionId, { ...options, isCurrent });
       if (!opened || !isCurrent()) return false;
@@ -181,6 +196,12 @@ export function mountNotificationNavigation(ports) {
     openSessionMessage: target => nativeNavigation.open(target),
     openChannel: target => nativeNavigation.open(target),
     closeDrawer: () => { if (narrowView.matches) setDrawer(false); },
+    resolveSession: id => {
+      const bot = ports.state.sessions.find(session => session.id === id)?.bot;
+      if (!bot) return null;
+      return bot.channelId ? { channelId: bot.channelId, ...(bot.threadId ? { threadId: bot.threadId } : {}) } : { bot: true };
+    },
+    openFailed: () => notify(t('notify.openFailed')),
     openSettings: openNotificationSettings,
   });
   function openNotificationSettings(page, pane) {

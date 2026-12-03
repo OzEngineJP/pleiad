@@ -228,6 +228,20 @@
 .wp-mention{border-radius:var(--r-s);padding-inline:var(--sp-1);color:var(--ink-strong);background:var(--surface-sel)}
 .wp-error{color:var(--ink-danger)}
 .wp-empty{display:grid;min-height:var(--hit);place-content:center;padding:var(--sp-4)}
+/* 読み込みの帯（チャットと同じ .history-line）。実際の見出し・本文と同じ列・字下げに置く */
+.wp-loading .wp-load-known{visibility:hidden;position:relative}
+.wp-loading .wp-load-known::after{content:"";visibility:visible;position:absolute;inset:3px 0;border-radius:var(--r-pill);background:linear-gradient(90deg,var(--surface-2) 40%,var(--surface-1) 50%,var(--surface-2) 60%) 0 0/300% 100% no-repeat;animation:title-think 1.6s var(--ease-organic) infinite}
+@media (prefers-reduced-motion:reduce){.wp-loading .wp-load-known::after{animation:none}}
+.wp-load-heading{display:inline-block;width:min(220px,48%);height:16px;vertical-align:middle}
+.wp-load-kicker{width:112px;height:10px}
+.wp-load-title{width:min(360px,62%);height:24px;border-radius:var(--r-m)}
+.wp-load-avatar{width:var(--hit);height:var(--hit);padding:0;overflow:hidden;background:transparent}
+.wp-load-avatar .history-line{width:100%;height:100%;border-radius:var(--r-s)}
+.wp-load-meta{width:150px;height:10px}
+.wp-loading .wp-block p .history-line{height:11px;margin-block:3px}
+.wp-load-paragraph-a{width:82%}
+.wp-load-paragraph-b{width:68%}
+.wp-load-paragraph-c{width:45%}
 
 .wp-floating{border-radius:var(--r-m);background:var(--surface-paper);box-shadow:0 var(--sp-2) var(--sp-5) var(--shadow)}
 .wp-popover{

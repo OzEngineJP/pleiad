@@ -142,6 +142,14 @@ export default async function(t) {
   t.ok('離れていればチャットと同じ題とスレッドの名前で通知し、押すと返信を開く',
     sent.length === previousNoticeCount + 1 && sent.at(-1).title === sent[0].title
     && sent.at(-1).options.body === channelPost.title && opened.at(-1)?.postId === channelPost.postId);
+  const botSession = { title: 'bot の作業', bot: { kind: 'thread', channelId: 'c_bot', threadId: 't_bot' } };
+  channelAlerts.completed({ type: 'completionReady', sessionId: 's_bot', outcome: 'error', bot: 'thread', completedAt: 110 }, botSession);
+  sent.at(-1).onclick();
+  t.ok('投稿先の無い bot の失敗は、会話の bot 情報からスレッドへ向ける',
+    opened.at(-1)?.channelId === 'c_bot' && opened.at(-1)?.threadId === 't_bot' && !opened.at(-1)?.postId);
+  channelAlerts.waiting({ type: 'permission', kind: 'tool', id: 'wait-bot', sessionId: 's_bot', notifyReply: true }, botSession);
+  sent.at(-1).onclick();
+  t.ok('bot の承認待ちも内部の会話でなくスレッドへ向ける', opened.at(-1)?.channelId === 'c_bot' && opened.at(-1)?.threadId === 't_bot');
   let unsupported = false, fail = false;
   const notices = [], calls = [];
   class NativeNotice extends EventEmitter {

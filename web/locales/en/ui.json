@@ -4030,6 +4030,7 @@
   "notify": {
     "completed": "Work finished",
     "waitingReply": "Waiting for your reply",
+    "openFailed": "Couldn't open the notification destination",
     "computerApproval": "{{agent}} is waiting for permission to use “{{app}}”",
     "computerApprovalMore_one": "{{agent}} is waiting for permission to use “{{app}}” and {{count}} other app",
     "computerApprovalMore_other": "{{agent}} is waiting for permission to use “{{app}}” and {{count}} other apps",
