@@ -127,7 +127,7 @@ export function installMarkdownMermaid(t, mountMermaid) {
         const block = this.querySelector('.code-block');
         this.#view = mountMermaid({
           host: this, block, actions: block.querySelector('.code-actions'),
-          pre: code.parentElement, copy: block.querySelector('.code-copy'),
+          pre: code.parentElement, copy: block.querySelector('md-code-copy'),
         }, {
           diagram: t('timeline.md.mermaid.diagram'), code: t('timeline.md.mermaid.code'),
           showDiagram: t('timeline.md.mermaid.showDiagram'), expand: t('timeline.md.mermaid.expand'),

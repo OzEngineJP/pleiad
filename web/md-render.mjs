@@ -1,7 +1,7 @@
 // Chats とページ本文で共有する Markdown の表示。原文は信用せず、葉のテキストと属性を出力時にエスケープする。
 import { fileReference, looksLikePath, findWindowsPaths, baseName, dirName, WINDOWS_PATH_SOURCE } from './file-reference.mjs';
 import { URL_SOURCE, bareUrl, wholeUrl } from './url-detect.mjs';
-import { copyIcon, moreIcon } from './icons.mjs';
+import { moreIcon } from './icons.mjs';
 import { parseStructure, codeRoles, listClass, markerExtra, lineIndent, nestDepth } from './md-structure.mjs';
 import { highlightMentions, paintChecklist } from './md-decorations.mjs';
 const keyLabel = (key) => key;
@@ -152,9 +152,9 @@ function highlight(code, lang) {
  * 本文を横に伸ばさないための min-width:0 は style.css 側で当てている。
  * 返すのはエスケープ済みの HTML 文字列。markdown を通さずコードだけ出したい所（設定ファイルの全文）も使う。
  */
-export function codeBlock(code, lang, t = keyLabel) {
+export function codeBlock(code, lang) {
   const label = lang ? `<span class="code-lang">${esc(lang)}</span>` : "";
-  return `<div class="code-block"><div class="code-actions">${label}<button type="button" class="btn code-copy" aria-label="${esc(t("timeline.code.copy"))}" title="${esc(t("timeline.code.copy"))}">${copyIcon}</button></div><pre><code>${highlight(code, lang)}</code></pre></div>`;
+  return `<div class="code-block"><div class="code-actions">${label}<md-code-copy></md-code-copy></div><pre><code>${highlight(code, lang)}</code></pre></div>`;
 }
 
 // ------------------------------------------------------------------ インライン
@@ -429,7 +429,7 @@ function blockHtml(node, options, tight = false) {
     case "hr": return "<hr>";
     case "code": {
       const lang = (node.info.split(/[ \t]/)[0] ?? "").slice(0, 30);
-      const code = codeBlock(node.rows.map((r) => r.text).join("\n"), lang, t);
+      const code = codeBlock(node.rows.map((r) => r.text).join("\n"), lang);
       return mermaid && node.closed && lang.toLowerCase() === "mermaid" ? `<md-mermaid>${code}</md-mermaid>` : code;
     }
     case "table": return tableHtml(node, options);

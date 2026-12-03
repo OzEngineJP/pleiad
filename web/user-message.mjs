@@ -159,12 +159,11 @@ export function paintUserBody(body, text, presents = [], { markdown = true } = {
 
 /** @param {HTMLElement} body @param {{html: string, folded: boolean}} content */
 function mountUserBody(body, { html, folded }) {
-  body.innerHTML = html;
+  body.innerHTML = folded ? html + '<history-fold-controls class="fold-controls"></history-fold-controls>' : html;
   if (folded) {
-    const controls = document.createElement('history-fold-controls');
-    controls.className = 'fold-controls';
-    controls.fold = mountFold(body, body.querySelector(':scope > .fold-rest'));
-    body.append(controls);
+    const controls = body.lastElementChild;
+    const rest = controls.previousElementSibling;
+    controls.fold = mountFold(body, rest);
   }
   hydrateFrames(body);
 }

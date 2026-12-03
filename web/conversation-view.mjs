@@ -463,7 +463,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     const presentation = hooks.historyBodies;
     if (!presentation) return;
     presentation.clearDeliveryStatus(status);
-    status.replaceChildren();
+    status.textContent = '';
     presentation.unsentMessage(status, { kind, waiting: opts.waiting, error: opts.error, act });
   }
 

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { Root } from 'react-dom/client';
+import type { MountRoot } from '../entry';
 import type { mountFold } from '../../fold.mjs';
 import { Button } from '../components/Button';
 import { t } from './history-text';
@@ -21,16 +21,21 @@ export function FoldControls({ fold, more, less }: { fold: Fold; more: string; l
 }
 
 // Message text is inserted as sanitized Markdown HTML and can be replaced as attachments arrive.
-export function registerFoldControls(makeRoot: (host: HTMLElement) => Root) {
+export function registerFoldControls(makeRoot: MountRoot) {
   if (!globalThis.customElements || customElements.get('history-fold-controls')) return;
   customElements.define('history-fold-controls', class extends HTMLElement {
-    fold?: Fold;
-    #root?: Root;
+    #fold?: Fold;
+    #root?: ReturnType<MountRoot>;
+
+    set fold(controls: Fold) {
+      this.#fold = controls;
+      this.connectedCallback();
+    }
 
     connectedCallback() {
-      if (!this.fold || this.#root) return;
+      if (!this.isConnected || !this.#fold || this.#root) return;
       this.#root = makeRoot(this);
-      this.#root.render(<FoldControls fold={this.fold} more={t('chat.message.showMore')} less={t('chat.message.showLess')} />);
+      this.#root.render(<FoldControls fold={this.#fold} more={t('chat.message.showMore')} less={t('chat.message.showLess')} />);
     }
 
     disconnectedCallback() {

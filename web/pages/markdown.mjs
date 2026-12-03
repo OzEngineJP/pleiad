@@ -18,9 +18,7 @@ export function markdownForFile(file) {
       link.addEventListener('click', follow);
       link.addEventListener('auxclick', follow);
     }
-    for (const copy of result.article.querySelectorAll('.code-copy')) copy.addEventListener('click', () => {
-      void navigator.clipboard.writeText(copy.closest('.code-block').querySelector('code').textContent).catch(() => {});
-    });
+    for (const copy of result.article.querySelectorAll('md-code-copy')) copy.setAttribute('data-quiet', '');
     for (const dir of result.article.querySelectorAll('.file-where-dir')) if (folder(`${dir.title}/x`) === folder(file.path)) dir.remove();
     for (const menu of result.article.querySelectorAll('[data-file-menu]')) menu.addEventListener('click', event => {
       request('file-menu', { path:menu.dataset.fileMenu, base:file.path, kind:'file', x:event.clientX, y:event.clientY });

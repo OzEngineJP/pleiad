@@ -19,7 +19,7 @@ import { isLazyInput, fetchToolInput } from './tool-input-lazy.mjs';
 
 export const renderMarkdown = (source) => markdown.renderMarkdown(source, { t });
 export const renderMarkdownBlocks = (source) => markdown.renderMarkdownBlocks(source, { t });
-export const codeBlock = (code, lang) => markdown.codeBlock(code, lang, t);
+export const codeBlock = markdown.codeBlock;
 export const whereHtml = (path) => markdown.whereHtml(path, t);
 export const presentImg = (url) => markdown.presentImg(url, globalThis.location?.origin);
 

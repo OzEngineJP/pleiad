@@ -55,7 +55,31 @@ try {
 
   await chat.locator('.md-mermaid-switch').click();
   assert.equal(await chat.locator('md-mermaid pre').innerText(), graph);
-  assert(await chat.locator('md-mermaid .code-copy').isVisible());
+  const sourceCopy = chat.locator('md-mermaid .code-copy');
+  await sourceCopy.waitFor({ state: 'visible' });
+  const labels = await page.evaluate(async () => {
+    const { t } = await import('/i18n.mjs');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async text => { document.documentElement.dataset.copiedCode = text; },
+    } });
+    return { copied: t('timeline.code.copied'), selected: t('timeline.code.selected') };
+  });
+  await sourceCopy.click();
+  await chat.getByRole('button', { name: labels.copied, exact: true }).waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-copied-code'), graph);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error('clipboard blocked in fixture'); };
+  });
+  await sourceCopy.click();
+  await chat.getByRole('button', { name: labels.selected, exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => {
+    const selection = window.getSelection();
+    const text = selection.toString();
+    selection.removeAllRanges();
+    delete navigator.clipboard;
+    delete document.documentElement.dataset.copiedCode;
+    return text;
+  }), graph);
   await chat.locator('.md-mermaid-switch').click();
   await chat.locator('.md-mermaid-expand').click();
   const zoom = page.locator('.md-mermaid-dialog[open]');

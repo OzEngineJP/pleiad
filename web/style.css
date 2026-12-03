@@ -1206,6 +1206,7 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(
 .code-block pre code{white-space:pre;display:block;font-size:var(--fs-s)}
 .code-actions{position:absolute;top:var(--sp-1);right:6px;z-index:1;display:flex;justify-content:flex-end;align-items:center;gap:var(--sp-1);padding:0}
 .code-lang{font-size:var(--fs-xs);letter-spacing:.06em;color:var(--ink-weak);background:var(--surface-2);border-radius:var(--r-s);padding:0 var(--sp-1);pointer-events:none}
+.code-actions md-code-copy:not([hidden]){display:contents}
 .code-copy{padding:var(--sp-1);opacity:0;transition:opacity var(--dur-fast) var(--ease-out)}
 .code-block:hover .code-copy,.code-block:focus-within .code-copy{opacity:1}
 @media (hover:none){.code-copy{opacity:1}}

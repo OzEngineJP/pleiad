@@ -4,7 +4,6 @@
 import { restoreConversationAtStartup } from './conversation-startup.mjs';
 import { notify } from './file-actions.mjs';
 import { browserEmbedded, createHostSocket } from './remote/browser-view.mjs';
-import { setupCodeCopy } from './code-copy.mjs';
 import { createClientTransport } from './transport.mjs';
 import { createPlusHostLink } from './plus-host-link.mjs';
 import { plusSettingsNavigation } from './plus-settings-destination.mjs';
@@ -25,7 +24,6 @@ import { wireSettings } from './client-wire/settings.mjs';
 import { wireStartup } from './client-wire/startup.mjs';
 import { app } from './client-app.mjs';
 
-setupCodeCopy();
 // protocolVersion は必ず gate する。Plus のブラウザーの接続（plusHost）も同じ値で確かめる
 const PROTOCOL = 4;
 ({ transport: app.transport, requestHost: app.requestHost, slowClient: app.slowClient, readyDiagnostics: app.readyDiagnostics, plusBrowser: app.plusBrowser, plusHost: app.plusHost } = createClientTransport({

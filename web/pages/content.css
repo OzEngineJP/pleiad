@@ -3,6 +3,7 @@
 .code-actions{position:absolute;display:flex;align-items:center;gap:6px;right:6px;top:6px}
 .code-actions svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor}
 .code-actions .code-lang{font-size:10px;color:var(--ink-weak);background:var(--surface-1)}
+.code-actions md-code-copy{display:contents}
 .code-copy{background:var(--surface-1);padding:4px;opacity:0}
 .code-block:hover .code-copy,.code-block:focus-within .code-copy{opacity:1}
 .folder-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;margin-top:8px}

@@ -10,7 +10,7 @@ import { createMainSessionRouting } from '../session-stream.mjs';
 import { createOperationNotices } from '../client-overlays.mjs';
 import { createConnectorLogin } from '../ui/data/connector-login.mjs';
 import { app } from '../client-app.mjs';
-import { installFoldControls, mountMermaid } from '../generated/react.mjs';
+import { installCodeCopy, installFoldControls, mountMermaid } from '../generated/react.mjs';
 import { installMarkdownMermaid } from '../md-mermaid-browser.mjs';
 import { t } from '../i18n.mjs';
 
@@ -18,6 +18,7 @@ import { t } from '../i18n.mjs';
 Object.assign(app, { followBottom, connectorsLoginEvent, connectorsFailure });
 
 export function wireHistory() {
+  installCodeCopy();
   installFoldControls();
   installMarkdownMermaid(t, mountMermaid);
   /**

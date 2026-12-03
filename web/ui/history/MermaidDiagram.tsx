@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { Root } from 'react-dom/client';
+import type { MountRoot } from '../entry';
 import { mermaidImage } from '../../md-mermaid.mjs';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -66,7 +66,7 @@ function MermaidDiagram({ targets, result, labels, error }: {
   </>;
 }
 
-export function presentMermaid(root: Root, targets: Targets, labels: Labels) {
+export function presentMermaid(root: ReturnType<MountRoot>, targets: Targets, labels: Labels) {
   return {
     update: (result: Result, error: string) => root.render(<MermaidDiagram targets={targets} labels={labels} result={result} error={error} />),
     destroy: () => root.unmount(),
