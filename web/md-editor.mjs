@@ -14,6 +14,7 @@ import { formatBytes } from './folder-upload.mjs';
 import { attachmentHtml } from './user-message.mjs';
 import { richFromClipboard } from './html-paste.mjs';
 import { baseName } from './file-reference.mjs';
+import { createMarkdownToolbar } from './generated/react.mjs';
 import {
   markdownToDoc, docToMarkdown, layoutMarkdown, snapshotEditing, restoreEditing, replaceMarkdownRange, mergeRuns, runsText, runsLength, newMark, normalizeRows, ensureShape, emptyBlock,
   caret, isCollapsed, orderSel, deleteSelection, insertText, enter, backspaceAtStart, deleteAtEnd, insertAtom, removeAtoms, newAtom,
@@ -820,7 +821,7 @@ export function createMarkdownEditor(root, o) {
     if (att && !e.target.closest('button, a')) { e.preventDefault(); root.focus(); selectAtom(blockDivs().indexOf(att)); return; }
     clearAtomSel();
   });
-  root.addEventListener('blur', () => { clearAtomSel(); hideBar(); });
+  root.addEventListener('blur', () => { clearAtomSel(); if (!bar?.editingLink()) hideBar(); });
 
   // ------------------------------------------------------------ コピー・切り取り・貼り付け
   root.addEventListener('copy', (e) => {
@@ -874,76 +875,43 @@ export function createMarkdownEditor(root, o) {
   };
   document.addEventListener('selectionchange', onSelectionChange);
 
-  function hideBar() { if (bar) bar.hidden = true; }
+  function hideBar() { bar?.hide(); }
 
   function ensureBar() {
     if (bar) return bar;
-    bar = el('div', 'md-bar');
-    bar.setAttribute('role', 'toolbar');
-    bar.setAttribute('aria-label', t('chat.composerFormat.label'));
-    bar.hidden = true;
-    bar.addEventListener('mousedown', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
     // i18n-dynamic: chat.composerFormat.
-    for (const [type, label, cls] of [['strong', 'B', 'b'], ['em', 'I', 'i'], ['code', '</>', 'c'], ['link', t('chat.composerFormat.link'), 'l']]) {
-      const b = el('button', `md-bar-btn md-bar-${cls}`, label);
-      b.type = 'button';
-      b.dataset.mark = type;
-      b.setAttribute('aria-label', t(`chat.composerFormat.${type}`));
-      b.setAttribute('aria-pressed', 'false');
-      b.onclick = () => (type === 'link' ? askLink() : apply(toggleMark(getState(), type), 'format'));
-      bar.append(b);
-    }
-    (root.parentElement ?? document.body).append(bar);
+    const actions = [['strong', 'B', 'b'], ['em', 'I', 'i'], ['code', '</>', 'c'], ['link', t('chat.composerFormat.link'), 'l']]
+      .map(([type, text, cls]) => ({ type, text, className: `md-bar-btn md-bar-${cls}`, label: t(`chat.composerFormat.${type}`) }));
+    bar = createMarkdownToolbar(root.parentElement ?? root.ownerDocument.body, {
+      label: t('chat.composerFormat.label'), actions,
+      applyMark: type => type === 'link' ? askLink() : apply(toggleMark(getState(), type), 'format'),
+    });
     return bar;
   }
 
-  let linkSel = null;
   function askLink() {
     const s = getState();
     if (marksInRange(s).has('link')) { apply(toggleMark(s, 'link'), 'format'); return; }
-    linkSel = s.sel;
-    const box = ensureBar();
-    const input = el('input', 'md-bar-input');
-    input.type = 'url';
-    input.placeholder = 'https://';
-    input.setAttribute('aria-label', t('chat.composerFormat.url'));
-    const back = () => { input.remove(); for (const b of box.querySelectorAll('.md-bar-btn')) b.hidden = false; };
-    const commit = () => {
-      const url = input.value.trim();
-      back();
-      root.focus();
-      if (!url || !linkSel) return;
-      apply(toggleMark({ ...getState(), sel: linkSel }, 'link', { url }), 'format');
-    };
-    input.onkeydown = (e) => {
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); root.focus(); }
-    };
-    for (const b of box.querySelectorAll('.md-bar-btn')) b.hidden = true;
-    box.append(input);
-    input.focus();
+    ensureBar().openLink({
+      label: t('chat.composerFormat.url'),
+      finish(url) {
+        root.focus();
+        if (url) apply(toggleMark({ ...getState(), sel: s.sel }, 'link', { url }), 'format');
+      },
+    });
   }
 
   function updateBar() {
-    if (plain() || composing || !hasFocus()) { if (!bar?.querySelector('.md-bar-input')) hideBar(); return; }
+    if (bar?.editingLink()) return;
+    if (plain() || composing || !hasFocus()) { hideBar(); return; }
     const sel = getSel();
     const divs = blockDivs();
     const ok = sel && !isCollapsed(sel) && sel.s.b === sel.e.b && !['att', 'code'].includes(divs[sel.s.b]?.dataset.k);
-    if (!ok) { if (!bar?.querySelector('.md-bar-input')) hideBar(); return; }
-    const box = ensureBar();
-    if (box.querySelector('.md-bar-input')) return;
+    if (!ok) { hideBar(); return; }
     const range = getSelection().getRangeAt(0).getBoundingClientRect();
     if (!range.width && !range.height) { hideBar(); return; }
     const state = { blocks: readDoc(), sel };   // 読み取りだけ
-    const on = marksInRange(state);
-    for (const b of box.querySelectorAll('.md-bar-btn')) b.setAttribute('aria-pressed', String(on.has(b.dataset.mark)));
-    box.hidden = false;
-    const host = (root.parentElement ?? document.body).getBoundingClientRect();
-    const w = box.offsetWidth, h = box.offsetHeight;
-    const left = Math.max(4, Math.min(range.left - host.left + range.width / 2 - w / 2, host.width - w - 4));
-    box.style.left = `${left}px`;
-    box.style.top = `${range.top - host.top - h - 6}px`;
+    ensureBar().show(marksInRange(state), range);
   }
 
   // ------------------------------------------------------------ textarea と同じ窓口
@@ -1154,7 +1122,7 @@ export function createMarkdownEditor(root, o) {
       markGalleries();
     },
     /** 入力欄を外すとき。文書全体に付けた見張りを外す */
-    destroy() { document.removeEventListener('selectionchange', onSelectionChange); hideBar(); },
+    destroy() { document.removeEventListener('selectionchange', onSelectionChange); bar?.destroy(); },
   };
   root.editor = editor;
 

@@ -87,6 +87,16 @@ async page => {
   check('書式バーの太字', await val(), '**12345**');
   await K.press('End'); await page.waitForFunction(() => document.querySelector('.md-bar').hidden);
   check('選択を外すと書式バーは消える', await page.evaluate(() => document.querySelector('.md-bar').hidden), true);
+  await reset(); await K.type('link text'); await K.press('Home'); await K.press('Shift+End');
+  await page.click('.md-bar-l');
+  await page.locator('.md-bar-input').fill('https://example.com/');
+  await K.press('Escape');
+  check('リンク入力を取り消すと入力欄に戻る', [await val(), await page.locator('#prompt').evaluate(node => node === document.activeElement)], ['link text', true]);
+  await K.press('Home'); await K.press('Shift+End');
+  await page.click('.md-bar-l');
+  await page.locator('.md-bar-input').fill('https://example.com/');
+  await K.press('Enter');
+  check('書式バーのリンクは選んだ文字に付く', await val(), '[link text](https://example.com/)');
 
   // ---------------------------------------------------------------- 1b. 箇条書き・引用の続き（承認済み 2026-10-09）
   const setText = (s, at = 'end') => page.evaluate(([text, where]) => {

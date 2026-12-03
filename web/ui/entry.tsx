@@ -39,6 +39,7 @@ import { createTodoMenu as presentTodoMenu } from './conversation-support/TodoMe
 import { TaskChrome, type TaskChromeProps } from './conversation-support/TaskChrome';
 import * as todoPresentation from './conversation-support/TodoPresentation';
 import { mountTodoBoard as presentTodoBoard } from './conversation-support/TodoBoard';
+import { mountMarkdownToolbar } from './conversation-support/MarkdownToolbar';
 import * as searchSurfaces from './conversation-support/SearchSurfaces';
 import * as routingRetry from './conversation-support/RoutingRetry';
 import { CompactionControls, ContextMeterMenu, ContextStripMeter } from './history/ContextUsage';
@@ -357,6 +358,7 @@ function mountDetached<Args extends unknown[], Result>(present: (root: ReturnTyp
 }
 
 export const mountTodoCanvas = mountAt(todoPresentation.mountTodoCanvas);
+export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 export const createMobileNotifyBand = (host: HTMLElement) => presentMobileNotifyBand(host, createRoot);
 export function mountTodoTabs(
   rail: HTMLElement, board: HTMLElement, ...args: Parameters<typeof todoPresentation.mountTodoTabs> extends [unknown, ...infer Args] ? Args : never
