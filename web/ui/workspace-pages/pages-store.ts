@@ -123,6 +123,7 @@ export function createPagesStore(client: WorkspaceClient) {
   function errorFor(error: unknown) {
     const code = codeOf(error);
     // The workspace is scheduled for deletion: Plus reads it and refuses every write. Not an overlap with someone else's change.
+    if (code === 'UPDATE_REQUIRED' || code === 'update_required') return t('settings.plus.needsUpdate');
     if (code === 'READ_ONLY') return t('workspacePages.pages.readOnly');
     if (code === 'CONFLICT') return t('workspacePages.pages.conflict');
     if (code === 'QUOTA_EXCEEDED' || code === 'CAPACITY') return t('workspacePages.pages.quotaExceeded');
@@ -140,7 +141,7 @@ export function createPagesStore(client: WorkspaceClient) {
 
   /** Shows why `id` could not be read or saved. After READ_ONLY (or for a page Plus refused to create) asking again gets the same answer, so no "retry". */
   function fail(id: string, error: unknown) {
-    const final = codeOf(error) === 'READ_ONLY' || whyRefused.has(id) || undefined;
+    const final = ['READ_ONLY', 'UPDATE_REQUIRED', 'update_required'].includes(codeOf(error) ?? '') || whyRefused.has(id) || undefined;
     set(state => ({ errors: { ...state.errors, [id]: errorFor(error) }, final: { ...state.final, [id]: final } }));
   }
 

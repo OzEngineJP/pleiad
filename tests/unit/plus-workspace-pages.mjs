@@ -372,316 +372,45 @@ export default async function (t) {
       sent('updateRow').some(item => item.body.id === row.id && item.body.beforeId === second.id)
       && positionOf(row.id) < positionOf(second.id));
 
-    // データベースの定義の保存: 画面は定義まるごとを送る。中継は今の定義との差を、Plus の addProperty / changeProperty / saveView に分ける
-    const definitionOf = () => fake.withStore(store => store.getDatabase({ id: databaseId }));
-    const definitionWrites = ['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView'];
-    const writesSince = start => fake.state.operations.slice(start).filter(item => definitionWrites.includes(item.operation));
     const marker = () => fake.state.operations.length;
-    const first = await ok('getDatabase', { id: databaseId });
-    const textId = randomUUID(), statusId = randomUUID(), boardId = randomUUID();
-    const labels = ['未着手', '完了'];
-    const mark = marker();
-    const saved = await ok('saveDatabase', { id: databaseId, ifRevision: first.revision,
-      properties: [...first.properties, { id: textId, name: '担当', kind: 'text' },
-        { id: statusId, name: '状態', kind: 'select', options: labels.map(label => ({ id: randomUUID(), label })) }],
-      views: [...first.views, { id: boardId, name: 'ボード', kind: 'board',
-        settings: { filters: [], sorts: [{ propertyId: textId, direction: 'asc' }], propertyId: statusId, columns: [textId, statusId] } }] });
-    const afterAdd = definitionOf();
-    const addedText = afterAdd.properties.find(property => property.name === '担当');
-    const addedStatus = afterAdd.properties.find(property => property.name === '状態');
-    const addedBoard = afterAdd.views.find(view => view.name === 'ボード');
-    t.ok('列と新しいビューの保存は、Plus の addProperty・saveView の順の個別の操作になる',
-      writesSince(mark).map(item => item.operation).join() === 'addProperty,addProperty,saveView');
-    t.ok('新しい列・ビューの id は Plus が決め、画面の id との対応 ids で返る',
-      saved.ids[textId] === addedText.id && saved.ids[statusId] === addedStatus.id && saved.ids[boardId] === addedBoard.id
-      && addedText.id !== textId && addedStatus.options.map(option => option.label).join() === labels.join());
-    t.ok('ビューの設定の列の id（並び・表示する列・ボードの列）は、Plus が付けた id に直して送る',
-      addedBoard.settings.propertyId === addedStatus.id && addedBoard.settings.sorts[0].propertyId === addedText.id
-      && addedBoard.settings.columns.join() === [addedText.id, addedStatus.id].join());
-    const [addText, addStatus, saveBoard] = writesSince(mark);
-    t.ok('操作ごとに ifRevision は、前の操作のあとに読み直した revision（選択肢の数だけ余分に進む）',
-      addText.body.ifRevision === first.revision && addStatus.body.ifRevision === first.revision + 1
-      && saveBoard.body.ifRevision === first.revision + 1 + 1 + labels.length && saved.revision === saveBoard.body.ifRevision + 1
-      && addStatus.body.options.join() === labels.join() && saveBoard.body.viewId === undefined);
-
-    const current = await ok('getDatabase', { id: databaseId });
-    const quiet = marker();
-    const unchanged = await ok('saveDatabase', { id: databaseId, ifRevision: current.revision, properties: current.properties, views: current.views });
-    t.ok('差が無い保存は Plus へ何も書かない（読み直した定義と ids = {} を返す）',
-      !writesSince(quiet).length && unchanged.revision === current.revision && !Object.keys(unchanged.ids).length);
-    const oldRevision = await call('saveDatabase', { id: databaseId, ifRevision: current.revision - 1,
-      properties: [...current.properties, { id: randomUUID(), name: '古い', kind: 'text' }], views: current.views });
-    t.ok('古い版（ifRevision が今の revision と違う）は 409 CONFLICT で、何も書かない',
-      oldRevision.status === 409 && oldRevision.body.code === 'CONFLICT' && !writesSince(quiet).length);
-
-    const renameMark = marker();
-    const renamed2 = await ok('saveDatabase', { id: databaseId, ifRevision: current.revision, properties: current.properties,
-      views: current.views.map(view => view.id === addedBoard.id ? { ...view, name: 'ボード2' } : view) });
-    const [renameView] = writesSince(renameMark);
-    t.ok('今あるビューの変更は、viewId つきの saveView 1 回だけ（ほかのビュー・列には触れない）',
-      writesSince(renameMark).length === 1 && renameView.operation === 'saveView' && renameView.body.viewId === addedBoard.id
-      && renameView.body.name === 'ボード2' && renamed2.ids[addedBoard.id] === addedBoard.id
-      && definitionOf().views.find(view => view.id === addedBoard.id).name === 'ボード2');
-    const kindMark = marker();
-    const live = await ok('getDatabase', { id: databaseId });
-    await ok('saveDatabase', { id: databaseId, ifRevision: live.revision, views: live.views,
-      properties: live.properties.map(property => property.id === addedText.id ? { ...property, kind: 'number' } : property) });
-    t.ok('列の種類の変更は changeProperty（中継は持つ。画面の入口は今のところ出さない）',
-      writesSince(kindMark).length === 1 && writesSince(kindMark)[0].operation === 'changeProperty'
-      && writesSince(kindMark)[0].body.propertyId === addedText.id && definitionOf().properties.find(property => property.id === addedText.id).kind === 'number');
-
-    // Plus が持たない変更は、書く前に 501 UNSUPPORTED で断る（半分だけ保存された状態を残さない）
-    const now = await ok('getDatabase', { id: databaseId });
-    const refusal = async (label, patch) => {
-      const start = marker();
-      const result = await call('saveDatabase', { id: databaseId, ifRevision: now.revision, ...patch });
-      t.ok('Plus が持たない変更は何も書かずに 501 UNSUPPORTED: ' + label,
-        result.status === 501 && result.body.code === 'UNSUPPORTED' && !writesSince(start).length);
-    };
-    await refusal('列の削除', { properties: now.properties.slice(0, -1), views: now.views });
-    await refusal('列の名前', { properties: now.properties.map((property, index) => index ? property : { ...property, name: '改名' }), views: now.views });
-    await refusal('選択肢の編集', { views: now.views, properties: now.properties.map(property => property.kind === 'select'
-      ? { ...property, options: [...property.options, { id: randomUUID(), label: '追加' }] } : property) });
-    await refusal('列の並べ替え', { properties: [...now.properties].reverse(), views: now.views });
-    await refusal('ビューの削除', { properties: now.properties, views: now.views.slice(0, -1) });
-    await refusal('ビューの並べ替え', { properties: now.properties, views: [...now.views].reverse() });
-    await refusal('列の幅', { properties: now.properties, views: now.views.map((view, index) => index ? view
-      : { ...view, settings: { ...view.settings, columnWidths: { [now.properties[0].id]: 200 } } }) });
-    await refusal('グループ分け', { properties: now.properties, views: now.views.map((view, index) => index ? view
-      : { ...view, settings: { ...view.settings, groupBy: now.properties[0].id } }) });
-    await refusal('先頭列の名前', { properties: now.properties, views: now.views.map((view, index) => index ? view
-      : { ...view, settings: { ...view.settings, titleName: '題' } }) });
-    await refusal('Plus が足せない種類の列', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '未対応', kind: 'unknown' }] });
-    const bad = async (label, patch) => {
-      const start = marker();
-      const result = await call('saveDatabase', { id: databaseId, ifRevision: now.revision, ...patch });
-      t.ok('不正な定義は何も書かずに 400 INVALID: ' + label, result.status === 400 && result.body.code === 'INVALID' && !writesSince(start).length);
-    };
-    await bad('名前の無い列', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '  ', kind: 'text' }] });
-    await bad('同じ選択肢の名前', { views: now.views, properties: [...now.properties, { id: randomUUID(), name: '重複', kind: 'select',
-      options: [{ id: randomUUID(), label: 'あ' }, { id: randomUUID(), label: 'あ' }] }] });
-    await bad('無い列を指す絞り込み', { properties: now.properties, views: now.views.map((view, index) => index ? view
-      : { ...view, settings: { ...view.settings, filters: [{ propertyId: randomUUID(), op: 'empty' }] } }) });
-
-    // 途中で止まった: すでに保存した分は残り、残りは保存されない。画面は 409 の知らせで読み直す
-    const extraId = randomUUID(), laterView = randomUUID();
-    const partMark = marker();
-    fake.state.failOn = { operation: 'saveView', status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
-    const partial = await call('saveDatabase', { id: databaseId, ifRevision: now.revision, views: [...now.views,
-      { id: laterView, name: '一覧', kind: 'list', settings: { filters: [], sorts: [] } }],
-      properties: [...now.properties, { id: extraId, name: '補足', kind: 'text' }] });
-    t.ok('途中で Plus が失敗すると 409 CONFLICT（保存済みの分は残り、画面は読み直す）。ビューは保存されない',
-      partial.status === 409 && partial.body.code === 'CONFLICT' && writesSince(partMark).map(item => item.operation).join() === 'addProperty,saveView'
-      && definitionOf().properties.some(property => property.name === '補足') && !definitionOf().views.some(view => view.name === '一覧'));
-    const noneMark = marker();
-    fake.state.failOn = { operation: 'addProperty', status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
-    const latest = await ok('getDatabase', { id: databaseId });
-    const nothing = await call('saveDatabase', { id: databaseId, ifRevision: latest.revision, views: latest.views,
-      properties: [...latest.properties, { id: randomUUID(), name: '失敗', kind: 'text' }] });
-    t.ok('1 つも保存できなかった失敗は、そのままの誤り（503 UNAVAILABLE）を返す',
-      nothing.status === 503 && nothing.body.code === 'UNAVAILABLE' && !definitionOf().properties.some(property => property.name === '失敗')
-      && writesSince(noneMark).length === 1);
-    fake.state.stage = 'read';
-    const readOnly = await call('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision,
-      properties: [...definitionOf().properties, { id: randomUUID(), name: '読むだけ', kind: 'text' }], views: definitionOf().views });
-    fake.state.stage = 'write';
-    t.ok('書けない状態の Plus への定義の保存は 403 FORBIDDEN', readOnly.status === 403 && readOnly.body.code === 'FORBIDDEN');
-
-    // 列の名前の変更（renameProperty）と選択肢の編集（changeOptions）は、それを持つと答える新しい Plus にだけ送る
-    fake.state.rename = true;
-    fake.state.optionEdits = true;
-    const newPlus = await ok('capabilities', {});
-    t.ok('renameProperty・changeOptions を持つ Plus なら capabilities に propertyRename・propertyOptions: true が載る',
-      newPlus.propertyRename === true && newPlus.propertyOptions === true);
-    const beforeRename = await ok('getDatabase', { id: databaseId });
-    const renameColumn = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: beforeRename.revision, views: beforeRename.views,
-      properties: beforeRename.properties.map(property => property.id === addedStatus.id ? { ...property, name: '  進み具合 ' } : property) });
-    t.ok('列の名前の変更は renameProperty 1 回（名前は前後の空白を除く。ほかの列・ビューには触れない）',
-      writesSince(renameColumn).map(item => item.operation).join() === 'renameProperty'
-      && writesSince(renameColumn)[0].body.propertyId === addedStatus.id && writesSince(renameColumn)[0].body.name === '進み具合'
-      && definitionOf().properties.find(property => property.id === addedStatus.id).name === '進み具合',
-      JSON.stringify(writesSince(renameColumn).map(item => [item.operation, item.body.name])));
-    // 「完了」を値にした行と絞り込みを用意し、「完了」を消す・「未着手」の名前と色を変える・「進行中」を先頭に足す
-    const [todo, done] = definitionOf().properties.find(property => property.id === addedStatus.id).options;
-    const doneRow = await ok('createRow', { databaseId, title: '済み', cells: { [addedStatus.id]: done.id }, requestId: randomUUID() });
-    const withFilter = await ok('getDatabase', { id: databaseId });
-    await ok('saveDatabase', { id: databaseId, ifRevision: withFilter.revision, properties: withFilter.properties,
-      views: withFilter.views.map(view => view.id === addedBoard.id ? { ...view, settings: { ...view.settings,
-        filters: [{ propertyId: addedStatus.id, op: 'eq', value: done.id }, { propertyId: addedStatus.id, op: 'not_empty' }] } } : view) });
-    const beforeOptions = await ok('getDatabase', { id: databaseId });
-    const doing = randomUUID();
-    const optionsMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: beforeOptions.revision, views: beforeOptions.views,
-      properties: beforeOptions.properties.map(property => property.id === addedStatus.id
-        ? { ...property, options: [{ id: doing, label: '進行中', color: 'blue' }, { ...todo, label: '未着手!', color: 'red' }] } : property) });
-    const [changeOptions] = writesSince(optionsMark);
-    const afterOptions = definitionOf();
-    const optionsNow = afterOptions.properties.find(property => property.id === addedStatus.id).options;
-    t.ok('選択肢の追加・名前・色・並び・削除は、一覧まるごとの changeOptions 1 回（色は default も含めて必ず付ける）',
-      writesSince(optionsMark).length === 1 && changeOptions.operation === 'changeOptions' && changeOptions.body.propertyId === addedStatus.id
-      && JSON.stringify(changeOptions.body.options) === JSON.stringify([{ id: doing, label: '進行中', color: 'blue' }, { id: todo.id, label: '未着手!', color: 'red' }]),
-      JSON.stringify(writesSince(optionsMark).map(item => [item.operation, item.body.options])));
-    t.ok('Plus の選択肢は送った並び・名前・色になり、画面の決めた新しい id が残る',
-      optionsNow.map(option => [option.id, option.label, option.color].join(':')).join() === [doing + ':進行中:blue', todo.id + ':未着手!:red'].join());
-    t.ok('消した選択肢を値にしていた行は空になり、それを値にした絞り込みだけが外れる（Notion と同じく、行は残る）',
-      fake.withStore(store => store.getRow({ id: doneRow.id }).cells[addedStatus.id]) === undefined
-      && JSON.stringify(afterOptions.views.find(view => view.id === addedBoard.id).settings.filters) === JSON.stringify([{ propertyId: addedStatus.id, op: 'not_empty' }]));
-    const badOptions = await call('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: afterOptions.views,
-      properties: afterOptions.properties.map(property => property.id === addedStatus.id
-        ? { ...property, options: [...property.options, { id: randomUUID(), label: '進行中' }] } : property) });
-    t.ok('同じ名前の選択肢は、書く前に 400 INVALID', badOptions.status === 400 && badOptions.body.code === 'INVALID');
-    // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ（それ以前の Plus には書く前に 501 UNSUPPORTED）
-    const iconBefore = marker();
-    const unsupportedIcon = await call('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: afterOptions.views,
-      properties: afterOptions.properties.map(property => property.id === addedStatus.id
-        ? { ...property, options: property.options.map(option => option.id === doing ? { ...option, icon: '🚀' } : option) } : property) });
-    t.ok('propertyOptionIcons を持たない Plus へアイコンを保存しようとすると書く前に 501 UNSUPPORTED',
-      unsupportedIcon.status === 501 && unsupportedIcon.body.code === 'UNSUPPORTED' && writesSince(iconBefore).length === 0);
-    fake.state.optionIcons = true;
-    t.ok('propertyOptionIcons を持つ Plus なら capabilities に propertyOptionIcons: true が載る',
-      (await ok('capabilities', {})).propertyOptionIcons === true);
-    const iconMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: afterOptions.views,
-      properties: afterOptions.properties.map(property => property.id === addedStatus.id
-        ? { ...property, options: property.options.map(option => option.id === doing ? { ...option, icon: '🚀' } : option) } : property) });
-    const [iconChange] = writesSince(iconMark);
-    const withIcon = definitionOf().properties.find(property => property.id === addedStatus.id).options;
-    t.ok('propertyOptionIcons を持つ Plus なら changeOptions に icon が渡り、読み戻せる',
-      iconChange?.operation === 'changeOptions' && iconChange.body.options[0].icon === '🚀' && iconChange.body.options[1].icon === undefined
-      && withIcon[0].icon === '🚀' && withIcon[1].icon === undefined);
-    const clearIconMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: (await ok('getDatabase', { id: databaseId })).revision, views: definitionOf().views,
-      properties: definitionOf().properties.map(property => property.id === addedStatus.id
-        ? { ...property, options: property.options.map(({ icon: _icon, ...option }) => option) } : property) });
-    const [clearedIcon] = writesSince(clearIconMark);
-    t.ok('アイコンを外すと changeOptions から icon が消え、保存後も外れる',
-      clearedIcon?.operation === 'changeOptions' && clearedIcon.body.options[0].icon === undefined
-      && definitionOf().properties.find(property => property.id === addedStatus.id).options[0].icon === undefined);
-    // ビューのグループ分け・サブアイテム・削除は、それを持つと答える新しい Plus（groupBy・subItems・viewDelete: true）にだけ送る
-    fake.state.viewEdits = true;
-    const viewPlus = await ok('capabilities', {});
-    t.ok('groupBy・subItems・viewDelete を持つ Plus なら capabilities にそれぞれ true が載る',
-      viewPlus.groupBy === true && viewPlus.subItems === true && viewPlus.viewDelete === true);
-    const parentId = randomUUID();
-    const beforeParent = await ok('getDatabase', { id: databaseId });
-    const withParent = await ok('saveDatabase', { id: databaseId, ifRevision: beforeParent.revision, views: beforeParent.views,
-      properties: [...beforeParent.properties, { id: parentId, name: '親アイテム', kind: 'relation', databaseId, multiple: false }] });
-    const parentColumn = withParent.ids[parentId];
-    const nestMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: withParent.revision, properties: withParent.properties,
-      views: withParent.views.map(view => view.id === addedBoard.id
-        ? { ...view, settings: { ...view.settings, groupBy: parentColumn, subItems: parentColumn } } : view) });
-    const [nestView] = writesSince(nestMark);
-    const nested = definitionOf().views.find(view => view.id === addedBoard.id);
-    t.ok('サブアイテムとボードの横のまとまり（groupBy）は saveView の設定で送り、読み戻せる',
-      nestView?.operation === 'saveView' && nestView.body.settings.subItems === parentColumn && nestView.body.settings.groupBy === parentColumn
-      && nested.settings.subItems === parentColumn && nested.settings.groupBy === parentColumn);
-    // merge の取り決め: 送られなかったキーは残し、null はそのキーを外す。中継は「無い」を空の filters・sorts に入れ替えない
-    const beforeOmit = await ok('getDatabase', { id: databaseId });
-    const nestedBoard = beforeOmit.views.find(view => view.id === addedBoard.id);
-    const { filters: _filters, sorts: _sorts, groupBy: _groupBy, subItems: _subItems, ...partialSettings } = nestedBoard.settings;
-    const omitMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: beforeOmit.revision, properties: beforeOmit.properties,
-      views: beforeOmit.views.map(view => view.id === addedBoard.id ? { ...view, name: 'ボード2（省略）', settings: partialSettings } : view) });
-    const [omittedSave] = writesSince(omitMark);
-    const afterOmit = definitionOf().views.find(view => view.id === addedBoard.id);
-    t.ok('ビューの保存で送らなかった filters・sorts・groupBy・subItems は Plus にも送らず残る',
-      omittedSave?.operation === 'saveView' && !Object.hasOwn(omittedSave.body.settings, 'filters') && !Object.hasOwn(omittedSave.body.settings, 'sorts')
-      && !Object.hasOwn(omittedSave.body.settings, 'groupBy') && !Object.hasOwn(omittedSave.body.settings, 'subItems')
-      && afterOmit.settings.filters.length === 1 && afterOmit.settings.groupBy === parentColumn && afterOmit.settings.subItems === parentColumn);
-    const beforeClear = await ok('getDatabase', { id: databaseId });
-    const clearMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: beforeClear.revision, properties: beforeClear.properties,
-      views: beforeClear.views.map(view => view.id === addedBoard.id
-        ? { ...view, settings: { ...view.settings, groupBy: null, subItems: null } } : view) });
-    const [clearSave] = writesSince(clearMark);
-    const afterClear = definitionOf().views.find(view => view.id === addedBoard.id);
-    t.ok('groupBy・subItems の null はそのまま Plus に送り、保存後は外れる',
-      clearSave?.operation === 'saveView' && clearSave.body.settings.groupBy === null && clearSave.body.settings.subItems === null
-      && !Object.hasOwn(afterClear.settings, 'groupBy') && !Object.hasOwn(afterClear.settings, 'subItems'));
-    const beforeDelete = await ok('getDatabase', { id: databaseId });
-    const deleteMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: beforeDelete.revision, properties: beforeDelete.properties,
-      views: beforeDelete.views.filter(view => view.id !== addedBoard.id) });
-    const [removal] = writesSince(deleteMark);
-    t.ok('定義から外したビューは deleteView 1 回で消す（ほかのビュー・列には触れない）',
-      writesSince(deleteMark).length === 1 && removal.operation === 'deleteView' && removal.body.viewId === addedBoard.id
-      && !definitionOf().views.some(view => view.id === addedBoard.id));
-    fake.state.viewEdits = false;
-    fake.state.optionIcons = false;
-    fake.state.rename = false;
-    fake.state.optionEdits = false;
     const capabilities = await ok('capabilities', {});
-    t.ok('capabilities は、この版の Plus のページで出す入口の印を返す（列の種類・列の編集・幅・グループ分け・「含む」）',
-      capabilities.propertyKinds.slice(0, 6).join() === 'text,number,boolean,select,multi_select,date' && capabilities.propertyEdit === false
-      && capabilities.columnWidths === false && capabilities.groupBy === false && capabilities.filterContains.join() === 'text,multi_select'
-      && capabilities.transfer === false);
-    t.ok('capabilities の blocks は、Plus のページ形式（取り決め）が本文に持てるブロック全部（画像・ファイル・Mermaid・表・リンクしたビュー・子ページ・データベースを含む）',
-      ['paragraph', 'heading', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'childPage', 'databaseView',
-        'image', 'file', 'mermaid', 'markdownTable', 'linked'].every(type => capabilities.blocks.includes(type)));
+    t.ok('簡易版の種類に切り替えずに Plus の列とビューの編集を表示する',
+      capabilities.propertyKinds.includes('formula') && capabilities.propertyKinds.includes('rollup')
+      && capabilities.propertyChange && capabilities.groupBy
+      && capabilities.subItems && capabilities.viewDelete && sent('capabilities').length === 0);
+    t.ok('中継は共有 API に版別の列の種類を送らない', sent('getDatabase').every(item => !('propertyKinds' in item.body)));
 
-    // 数式の列: Plus が作れると答えたときだけ入口を出す。式の確認・保存・計算は Plus がする（手元のストアと同じ計算の部品）
-    t.ok('ローカルのストアの種類をみな作れる Plus なら、capabilities の propertyKinds にユーザー・数式・URL・メール・電話・ファイル・関係・集計・作成と最終更新が加わる',
-      (await ok('capabilities', {})).propertyKinds.join() === 'text,number,boolean,select,multi_select,date,person,formula,url,email,phone,file,relation,rollup,'
-        + 'created_time,updated_time,created_by,updated_by'
-      && sent('capabilities').at(-1)?.body.propertyKinds === 3);
-    t.ok('作れる種類を答える Plus なら propertyChange: true（列の種類・関係先・数式・集計を変える入口を出す。名前の変更は出さない）',
-      (await ok('capabilities', {})).propertyChange === true);
-    const people = await ok('listPeople', { databaseId });
-    t.ok('ホストの中継は個人のワークスペースで本人の識別子と表示名を返す',
-      people.people.length === 1 && people.people[0].id === 'user-1'
-      && people.people[0].displayName === 'Hanako Yamada');
-    fake.state.allKinds = false;
-    const formulaPlus = await ok('capabilities', {});
-    fake.state.allKinds = true;
-    t.ok('数式までしか持たない Plus なら、formula だけが加わる',
-      formulaPlus.propertyKinds.join() === 'text,number,boolean,select,multi_select,date,formula');
-    fake.state.formulas = false;
-    const oldPlus = await ok('capabilities', {});
-    fake.state.formulas = true;
-    t.ok('数式を持たない古い Plus（capabilities が無い）なら、formula は出さない（ほかの印は同じ）',
-      oldPlus.propertyKinds.join() === 'text,number,boolean,select,multi_select,date' && oldPlus.propertyEdit === false);
-    t.ok('古い Plus には propertyChange を付けない（列を変える入口を出さない。Plus より先に Pleiad が出ても壊れない）',
-      !('propertyChange' in oldPlus));
-    t.ok('中継は Plus への要求に propertyKinds: 3（ローカルのストアの種類をみな知る画面）を付ける',
-      sent('getDatabase').at(-1)?.body.propertyKinds === 3);
-    const parsed = await ok('parseFormula', { databaseId, source: 'prop("担当") * 2' });
-    t.ok('式の確認（parseFormula）は Plus が列の名前で解く（列の id の参照になる）',
-      parsed?.ast && JSON.stringify(parsed).includes(addedText.id) && sent('parseFormula').at(-1).body.source === 'prop("担当") * 2');
-    const broken = await call('parseFormula', { databaseId, source: 'prop("無い列")' });
-    t.ok('解けない式は Plus の FORMULA_* の誤りと理由（message）がそのまま画面に届く',
-      broken.status === 400 && /^FORMULA_/.test(broken.body.code) && typeof broken.body.message === 'string' && broken.body.message !== broken.body.code);
-    const formulaScreenId = randomUUID();
-    const beforeFormula = await ok('getDatabase', { id: databaseId });
-    const formulaMark = marker();
-    const withFormula = await ok('saveDatabase', { id: databaseId, ifRevision: beforeFormula.revision, views: beforeFormula.views,
-      properties: [...beforeFormula.properties, { id: formulaScreenId, name: '倍', kind: 'formula', formula: parsed }] });
-    const formulaId = withFormula.ids[formulaScreenId];
-    const addFormula = writesSince(formulaMark)[0];
-    const formulaColumn = (await ok('getDatabase', { id: databaseId })).properties.find(property => property.id === formulaId);
-    t.ok('数式の列の追加は、式（formula）つきの addProperty 1 回で届き、型（resultType）と参照する列（dependencies）が読める',
-      writesSince(formulaMark).length === 1 && addFormula.operation === 'addProperty' && addFormula.body.kind === 'formula'
-      && JSON.stringify(addFormula.body.formula) === JSON.stringify(parsed)
-      && formulaColumn?.resultType === 'number' && formulaColumn.dependencies.join() === addedText.id);
-    const rowVersionNow = fake.withStore(store => store.getRow({ id: row.id }).version);
-    await ok('updateRow', { id: row.id, ifVersion: rowVersionNow, cells: { [addedText.id]: 21 }, requestId: randomUUID() });
-    const tableView = (await ok('getDatabase', { id: databaseId })).views.find(view => view.kind === 'table');
-    const calculated = await ok('getView', { databaseId, viewId: tableView.id });
-    t.ok('数式の値は Plus が計算し、画面には {value} のセルで届く',
-      calculated.rows.find(item => item.id === row.id)?.values[formulaId]?.value === 42);
-    const divide = await ok('parseFormula', { databaseId, source: '1 / 0' });
-    const beforeEdit = await ok('getDatabase', { id: databaseId });
-    const editMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: beforeEdit.revision, views: beforeEdit.views,
-      properties: beforeEdit.properties.map(property => property.id === formulaId ? { ...property, formula: divide } : property) });
-    const [editFormula] = writesSince(editMark);
-    t.ok('式だけを直した数式は、同じ種類のまま changeProperty（式つき）1 回で置き換わる',
-      writesSince(editMark).length === 1 && editFormula.operation === 'changeProperty' && editFormula.body.kind === 'formula'
-      && editFormula.body.propertyId === formulaId && JSON.stringify(editFormula.body.formula) === JSON.stringify(divide));
-    const failedCell = (await ok('getView', { databaseId, viewId: tableView.id })).rows.find(item => item.id === row.id)?.values[formulaId];
-    t.ok('計算の失敗（errors[列]）は、手元のストアと同じ {value: null, error: {code, message}} のセルになる',
-      failedCell?.value === null && failedCell.error?.code === 'FORMULA_VALUE' && typeof failedCell.error.message === 'string');
+    const config = await ok('getDatabase', { id: databaseId });
+    const pointsId = randomUUID(), formulaId = randomUUID(), viewId = randomUUID();
+    const draft = { id: databaseId, ifRevision: config.revision, requestId: randomUUID(),
+      properties: [...config.properties, { id: pointsId, name: 'Points', kind: 'number' },
+        { id: formulaId, name: 'Doubled', kind: 'formula', formula: { version: 1,
+          ast: { op: '*', args: [{ op: 'prop', id: pointsId }, { op: 'literal', value: 2 }] } } }],
+      views: [...config.views, { id: viewId, name: '計算', kind: 'table',
+        settings: { columns: [pointsId, formulaId], sorts: [{ propertyId: formulaId, direction: 'asc' }] } }] };
+    const mark = marker();
+    const saved = await ok('saveDatabase', draft);
+    t.ok('定義を 1 回で保存し、画面が作った列とビューの識別子を使う',
+      fake.state.operations.slice(mark).map(item => item.operation).join() === 'saveDefinition'
+      && sent('saveDefinition').at(-1).body.requestId === draft.requestId
+      && saved.properties.some(property => property.id === formulaId)
+      && saved.views.some(view => view.id === viewId && view.settings.columns.includes(pointsId)));
+    const parsed = await ok('parseFormula', { databaseId, source: 'prop("Points") * 2' });
+    assert.deepEqual(parsed, draft.properties.at(-1).formula);
+    const failed = await call('parseFormula', { databaseId, source: 'prop("Absent")' });
+    t.ok('式を解けない理由を画面まで返す', failed.status === 400 && failed.body.code === 'FORMULA_TYPE');
+    t.ok('再送では版が進まない', (await ok('saveDatabase', draft)).revision === saved.revision);
+    const conflictMark = marker();
+    const conflict = await call('saveDatabase', { ...draft, requestId: randomUUID() });
+    t.ok('版の競合は 409 で返り、追加の要求を送らない',
+      conflict.status === 409 && fake.state.operations.slice(conflictMark).map(item => item.operation).join() === 'saveDefinition');
+    for (const [status, code, expected] of [[404, 'not_found', 'NOT_FOUND'], [426, 'update_required', 'UPDATE_REQUIRED']]) {
+      fake.state.failOn = { operation: 'saveDefinition', status, body: { code } };
+      const failed = await call('saveDatabase', { ...draft, requestId: randomUUID() });
+      assert.equal(failed.status, status);
+      assert.equal(failed.body.code, expected);
+      assert.equal((await ok('getDatabase', { id: databaseId })).revision, saved.revision);
+    }
 
     // コメント: 選んだ文字への範囲つきコメントは、中継が同期した本文で相対位置を作って Plus に渡す。一覧は選択範囲と自分の名前をつける
     const commentBlock = block.attrs.blockId;
@@ -746,104 +475,6 @@ export default async function (t) {
     t.ok('データベースの一覧は、Plus のページの木の kind が database のもの', databases.length === 1 && databases[0].id === databaseId
       && databases[0].kind === 'database');
 
-    // propertyKinds 3 の列: 関係（ほかのデータベースへ・双方向）・集計・URL・ファイル・作成日時。画面の列の形を Plus の入力の名前にして送る
-    const clientsId = randomUUID();
-    await ok('createDatabase', { id: clientsId, parentId: null, requestId: randomUUID(), title: '顧客', inline: false,
-      views: [{ id: randomUUID(), name: '表', kind: 'table' }] });
-    const client = await ok('createRow', { databaseId: clientsId, title: '山田商事', requestId: randomUUID() });
-    const kindsBefore = await ok('getDatabase', { id: databaseId });
-    const relScreen = randomUUID(), pairScreen = randomUUID(), rollScreen = randomUUID(), urlScreen = randomUUID();
-    const fileScreen = randomUUID(), createdScreen = randomUUID();
-    const kindsMark = marker();
-    const withKinds = await ok('saveDatabase', { id: databaseId, ifRevision: kindsBefore.revision, views: kindsBefore.views,
-      properties: [...kindsBefore.properties,
-        { id: relScreen, name: '顧客', kind: 'relation', databaseId: clientsId, multiple: true, pairedPropertyId: pairScreen, pairedName: '案件' },
-        { id: rollScreen, name: '顧客数', kind: 'rollup', relationId: relScreen, operation: 'count' },
-        { id: urlScreen, name: 'リンク', kind: 'url' }, { id: fileScreen, name: '資料', kind: 'file' },
-        { id: createdScreen, name: '作成日時', kind: 'created_time' }] });
-    const [addRelation, addRollup, addUrl, addFile, addCreated] = writesSince(kindsMark);
-    const relId = withKinds.ids[relScreen], rollId = withKinds.ids[rollScreen], fileId = withKinds.ids[fileScreen];
-    t.ok('関係の列は、先を targetDatabaseId（databaseId は変えるデータベース）・multiple・もう片方（pairedPropertyId・pairedName）で送る',
-      writesSince(kindsMark).length === 5 && addRelation.operation === 'addProperty' && addRelation.body.kind === 'relation'
-      && addRelation.body.targetDatabaseId === clientsId && addRelation.body.databaseId === databaseId && addRelation.body.multiple === true
-      && addRelation.body.pairedPropertyId === pairScreen && addRelation.body.pairedName === '案件');
-    t.ok('同じ保存で足した関係を読む集計は、Plus が付けた関係の列の id（relationId）と operation で送る（count は propertyId なし）',
-      addRollup.body.kind === 'rollup' && addRollup.body.relationId === relId && relId !== relScreen && addRollup.body.operation === 'count'
-      && !('propertyId' in addRollup.body));
-    t.ok('URL・ファイル・作成日時の列は、種類だけの addProperty で足せる',
-      [addUrl, addFile, addCreated].map(item => item.body.kind).join() === 'url,file,created_time'
-      && [addUrl, addFile, addCreated].every(item => Object.keys(item.body).filter(key => !['version', 'scope', 'propertyKinds'].includes(key))
-        .sort().join() === 'databaseId,ifRevision,kind,name'));
-    const clientsDefinition = () => fake.withStore(store => store.getDatabase({ id: clientsId }));
-    t.ok('双方向の関係は、関係の先のデータベースにもう片方（pairedName の名前）ができる',
-      clientsDefinition().properties.some(property => property.kind === 'relation' && property.name === '案件' && property.databaseId === databaseId));
-    const rowVersionKinds = fake.withStore(store => store.getRow({ id: row.id }).version);
-    const fileBytes = Buffer.from('memo').toString('base64');
-    // 添付の上げ方は後の添付の試験で見る。ここでは Plus に置いた添付をファイルの列が指す
-    const memo = fake.withStore(store => store.addAttachment({ requestId: randomUUID(), pageId: row.id, name: 'memo.txt', mediaType: 'text/plain',
-      bytes: fileBytes }));
-    await ok('updateRow', { id: row.id, ifVersion: rowVersionKinds, cells: { [relId]: [client.id], [fileId]: [memo.id] }, requestId: randomUUID() });
-    const kindsTable = (await ok('getDatabase', { id: databaseId })).views.find(view => view.kind === 'table');
-    const kindsView = await ok('getView', { databaseId, viewId: kindsTable.id });
-    const kindsRow = kindsView.rows.find(item => item.id === row.id);
-    t.ok('ほかのデータベースの関係の先の名前（relatedTitles）とファイルの列の添付（files）が、Plus の答えから画面に届く',
-      kindsRow?.values[relId]?.value?.join() === client.id && kindsView.relatedTitles[client.id] === '山田商事'
-      && kindsView.relatedTitles[row.id] === kindsRow.title && kindsView.files[memo.id]?.name === 'memo.txt');
-    t.ok('集計の値は Plus が計算する', kindsRow.values[rollId]?.value === 1);
-    const kindsRowRead = await ok('getRow', { id: row.id });
-    t.ok('行を開いたとき（getRow）も、関係の先の名前とファイルの添付が届く',
-      kindsRowRead.relatedTitles?.[client.id] === '山田商事' && kindsRowRead.files?.[memo.id]?.name === 'memo.txt');
-
-    // 今ある関係・集計の設定の変更は、同じ種類のまま changeProperty。画面が知らない pairedPropertyId を落としても、もう片方は保つ
-    const kindsNow = await ok('getDatabase', { id: databaseId });
-    const keepMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: kindsNow.revision, views: kindsNow.views,
-      properties: kindsNow.properties.map(({ pairedPropertyId, ...property }) => property) });
-    t.ok('pairedPropertyId を持たない（知らない）画面の保存は、何も変えない', !writesSince(keepMark).length);
-    const rollupMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: kindsNow.revision, views: kindsNow.views,
-      properties: kindsNow.properties.map(property => property.id === rollId ? { ...property, operation: 'count_values', propertyId: 'title' } : property) });
-    const [changeRollup] = writesSince(rollupMark);
-    t.ok('集計の計算を変えると、changeProperty（relationId・operation・propertyId つき）1 回で届く',
-      writesSince(rollupMark).length === 1 && changeRollup.operation === 'changeProperty' && changeRollup.body.kind === 'rollup'
-      && changeRollup.body.propertyId === rollId && changeRollup.body.relationId === relId && changeRollup.body.operation === 'count_values'
-      && changeRollup.body.targetPropertyId === 'title'
-      && fake.withStore(store => store.getDatabase({ id: databaseId })).properties.find(property => property.id === rollId)?.propertyId === 'title');
-    const unpairBase = await ok('getDatabase', { id: databaseId });
-    const unpairMark = marker();
-    await ok('saveDatabase', { id: databaseId, ifRevision: unpairBase.revision, views: unpairBase.views,
-      properties: unpairBase.properties.map(property => property.id === relId ? { ...property, pairedPropertyId: null } : property) });
-    const [unpair] = writesSince(unpairMark);
-    t.ok('pairedPropertyId: null は、もう片方を外す changeProperty（先と multiple はそのまま）になり、関係の先のもう片方が消える',
-      writesSince(unpairMark).length === 1 && unpair.body.kind === 'relation' && unpair.body.targetDatabaseId === clientsId
-      && unpair.body.multiple === true && !('pairedPropertyId' in unpair.body)
-      && !clientsDefinition().properties.some(property => property.name === '案件'));
-    const badKinds = await ok('getDatabase', { id: databaseId });
-    const badMark = marker();
-    const noTarget = await call('saveDatabase', { id: databaseId, ifRevision: badKinds.revision, views: badKinds.views,
-      properties: [...badKinds.properties, { id: randomUUID(), name: '先なし', kind: 'relation', multiple: true }] });
-    const noField = await call('saveDatabase', { id: databaseId, ifRevision: badKinds.revision, views: badKinds.views,
-      properties: [...badKinds.properties, { id: randomUUID(), name: '列なし', kind: 'rollup', relationId: relId, operation: 'sum' }] });
-    t.ok('先の無い関係・集める列の無い集計は、何も書かずに 400 INVALID',
-      noTarget.status === 400 && noTarget.body.code === 'INVALID' && noField.status === 400 && noField.body.code === 'INVALID'
-      && !writesSince(badMark).length);
-    fake.state.atomicDefinition = true;
-    const atomicBase = await ok('getDatabase', { id: databaseId });
-    const atomicColumn = randomUUID();
-    const atomicDraft = { id: databaseId, ifRevision: atomicBase.revision, requestId: randomUUID(), views: atomicBase.views,
-      properties: [...atomicBase.properties, { id: atomicColumn, name: '一括保存', kind: 'text' }] };
-    const atomicMark = marker();
-    const atomicSaved = await ok('saveDatabase', atomicDraft);
-    const atomicWrites = fake.state.operations.slice(atomicMark);
-    t.ok('新しい Plus には識別子と版を保って定義を 1 回送る',
-      atomicSaved.properties.some(property => property.id === atomicColumn) && atomicWrites.length === 1
-      && atomicWrites[0].operation === 'saveDefinition' && atomicWrites[0].body.requestId === atomicDraft.requestId
-      && atomicWrites[0].body.propertyKinds === undefined);
-    const atomicConflictMark = marker();
-    const atomicConflict = await call('saveDatabase', { ...atomicDraft, requestId: randomUUID() });
-    t.ok('定義の版が競合しても旧経路へ切り替えない',
-      atomicConflict.status === 409 && fake.state.operations.slice(atomicConflictMark).map(item => item.operation).join() === 'saveDefinition');
-    fake.state.atomicDefinition = false;
     const bytes = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('png body')]).toString('base64');
     const attachmentRequest = randomUUID();
     const uploaded = await ok('addAttachment', { id: attachmentRequest, requestId: attachmentRequest, pageId: id, name: '図.png',
@@ -965,7 +596,7 @@ export default async function (t) {
     const longFile = await inserted6('長い名前のファイル', { type: 'file', attrs: { blockId: randomUUID(), attachmentId: longName.id, name: longName.name, alt: longName.name }, content: [] });
     t.ok('長い名前（300 字）の添付は Plus が 180 字に縮めて返し、画面はその名前をブロックに書く（ページ形式の 256 字の上限を超えない）',
       longName.name.length === 180 && longFile.attrs.name === longName.name);
-    const view = definitionOf().views[0];
+    const view = (await ok('getDatabase', { id: databaseId })).views[0];
     const linked = await inserted6('リンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId, viewId: view.id, display: 'linked' }, content: [] });
     t.ok('リンクしたビュー（databaseView、display: linked）を本文に書いて読み直せる', linked.type === 'databaseView' && linked.attrs.databaseId === databaseId && linked.attrs.display === 'linked');
     const grandchild = await ok('createPage', { id: randomUUID(), parentId: id, requestId: randomUUID(), title: '' });

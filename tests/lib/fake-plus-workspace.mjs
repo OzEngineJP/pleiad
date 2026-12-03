@@ -1,5 +1,5 @@
-// 偽の Plus にページ・データベースの口（/v1/tenants・/v1/workspace-data/<op>・/v1/workspace-page-sync/*）を足す。
-// Plus が配るブラウザー版の口（GET /session・/session/workspace-data/<op>・/session/workspace-page-sync/*・添付・起動の manifest）も同じ中身で足す。
+// 偽の Plus にページ・データベースの口（/v1/tenants・/v1/workspace-data-v2/<op>・/v1/workspace-page-sync/*）を足す。
+// Plus が配るブラウザー版の口（GET /session・/session/workspace-data-v2/<op>・/session/workspace-page-sync/*・添付・起動の manifest）も同じ中身で足す。
 // こちらはログイン（Bearer）ではなく、クッキー + X-CSRF-Token の両方が合うときだけ通す（state.session）。
 // 本物の Plus の代わりに、この端末のローカルのストア（core/workspace-data）を中身に使い、Plus の応答の形に直して返す。
 // デスクトップ版の中継（core/plus/workspace-pages.mjs）と、ページの画面の試験が使う。
@@ -12,7 +12,6 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { collabDocumentName, databaseDocumentName, encodeAwarenessFrame, encodeFrame, frameReader, readAwareness } from '../../core/plus/collab-feed.mjs';
-import { propertyKinds } from '../../core/workspace-data-core/database.mjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data-core/validation.mjs';
@@ -34,7 +33,7 @@ const rawView = (data, offset) => ({
       ...(Object.keys(errors).length && { errors }) };
   }),
   offset,
-  // propertyKinds 3 の Plus は、読める関係の先の行の名前（relatedTitles）とファイルの列の添付（files）も返す
+  // Plus は、読める関係の先の行の名前（relatedTitles）とファイルの列の添付（files）も返す
   relatedTitles: data.relatedTitles ?? {}, files: data.files ?? {}, people: peopleOf(data),
 });
 const peopleOf = data => {
@@ -165,7 +164,7 @@ function plusSnapshotReferences(store, snapshot, workspace, hidden) {
  * @param {boolean} [o.honorIds] 画面が決めた id を使うか（既定 true。使わない古い Plus を真似るなら false）
  * @param {string} [o.tenantId] 個人のワークスペースの tenant id（既定は乱数。本物の Plus の API が /session で返す所属に合わせるときに渡す）
  */
-export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId = crypto.randomUUID(), pageAccess, atomicDefinition = false } = {}) {
+export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId = crypto.randomUUID(), pageAccess, legacyWorkspaceData = false } = {}) {
   const dataDir = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'fake-plus-workspace-'));
   fs.mkdirSync(dataDir, { recursive: true });
   const workspaceId = crypto.randomUUID();
@@ -175,9 +174,10 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   const workspaces = new Map([[tenantId, primary]]);
   const extraDirs = [];
   const state = {
-    dataDir, tenantId, workspaceId, atomicDefinition,
+    dataDir, tenantId, workspaceId,
     workspaces,
-    operations: [],      // 中継からの /v1/workspace-data/<op> と page-sync の呼び出し
+    workspaceDataPaths: [],
+    operations: [],      // 中継からの /v1/workspace-data-v2/<op> と page-sync の呼び出し
     people: peopleCatalog, // listPeople が返す組織の候補（識別子と表示名だけ）
     failNext: null,      // { status, body, headers } を入れると、次の呼び出し 1 回がその誤りになる
     failOn: null,        // { operation, status, body } を入れると、その操作の次の 1 回だけがその誤りになる（ほかの操作は通る）
@@ -195,14 +195,6 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     storage: { usage: { usedBytes: 0, limitBytes: 1_000_000_000, filesBytes: 0, hostsBytes: null, hostsKnown: false, canAddCapacity: false },
       usageFail: null, trashed: new Map(), restoreFail: null, trashPurged: null },
     hiddenReferences: new Set(), // 在るが書く人が読めないことにする id（添付・ページ・データベース）。getPage の references では null になる
-    formulas: true,       // false なら、数式の列（capabilities・parseFormula・kind formula）を持たない古い Plus を真似る
-    allKinds: true,       // false なら、数式までしか持たない（propertyKinds 2 の）Plus を真似る（関係・集計・URL・ファイルなどを作れない）
-    rename: false,        // true なら、列の名前を変えられる（renameProperty。capabilities に propertyRename: true）新しい Plus を真似る
-    optionEdits: false,   // true なら、選択肢の一覧を置き換えられる（changeOptions。capabilities に propertyOptions: true）新しい Plus を真似る
-    optionIcons: false,   // true なら、選択肢のアイコンを保存できる（capabilities に propertyOptionIcons: true）新しい Plus を真似る
-    // true なら、ビューの設定の groupBy・subItems を保存でき、ビューを消せる（deleteView。capabilities に groupBy・subItems・viewDelete: true）新しい Plus を真似る。
-    // false の古い Plus は、ビューの設定の groupBy・subItems を捨てる
-    viewEdits: false,
     newerDocs: new Map(),// pageId → Y.Doc: 先に新しい種類のブロックを持った Plus の本文（この版のストアは受けないので、同期だけがこの文書を読み書きする）
     // ブラウザー版のセッション。cookie は Cookie ヘッダーに入れる 1 組（name=value）、csrf は X-CSRF-Token。enabled を false にするとログイン切れ（401）
     session: { enabled: true, cookie: 'pleiad_session=fake-browser-session', csrf: crypto.randomBytes(16).toString('hex'), uid: 'user-1',
@@ -233,63 +225,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
   const via = req => viaSession(req) ? { session: true } : {};
   const reject = (res, status, code, extra = {}, headers = {}) => send(res, status, { version: 1, code, ...extra }, headers);
   const writes = new Set(['createPage', 'renamePage', 'movePage', 'deletePage', 'restorePage', 'createDatabase', 'createRow',
-    'updateRow', 'addComment', 'resolveComment', 'addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView', 'saveDefinition']);
-  // Plus の定義の操作は、1 回ごとに ifRevision（今の revision と同じ整数）を要る。違えば 409
-  const atRevision = (store, body) => {
-    const current = store.getDatabase({ id: body.databaseId });
-    if (!Number.isSafeInteger(body.ifRevision) || current.revision !== body.ifRevision) throw new WorkspaceError('CONFLICT', 'database_revision');
-    return current;
-  };
-  // 選択肢は名前だけ（古い画面）か {label, color, icon?}（changeOptions を持つ Plus へ）。色の default と空の icon はストアでは持たない
-  const optionColors = ['default', 'gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
-  const choice = (entry, id = crypto.randomUUID()) => {
-    const { label, color = 'default', icon } = typeof entry === 'string' ? { label: entry } : entry ?? {};
-    if (typeof label !== 'string' || !label.trim() || label.length > 256 || !optionColors.includes(color)) throw new WorkspaceError('INVALID', 'options');
-    if (icon !== undefined && !state.optionIcons) throw new WorkspaceError('INVALID', 'options');
-    let cleanIcon;
-    if (icon !== undefined && icon !== null && icon !== '') {
-      if (typeof icon !== 'string' || icon.includes('\0') || !icon.trim() || icon.trim().length > 32) throw new WorkspaceError('INVALID', 'options');
-      cleanIcon = icon.trim();
-    }
-    return { id, label: label.trim(), ...(color !== 'default' && { color }), ...(cleanIcon && { icon: cleanIcon }) };
-  };
-  const choices = labels => labels.map(entry => choice(entry));
-  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const creatable = ['text', 'number', 'boolean', 'select', 'multi_select', 'date'];
-  // propertyKinds 3 の Plus はローカルのストアの種類をみな作れる（本物は sharedPropertyKinds(3) = 同じ部品の propertyKinds）
-  const kinds = () => !state.formulas ? creatable : state.allKinds ? [...propertyKinds] : [...creatable, 'formula'];
-  // 種類ごとの設定を、本物の Plus の addProperty・changeProperty の入力（targetDatabaseId など）から、ストアの列の形にする
-  const configOf = body => {
-    if (body.kind === 'formula') {
-      if (body.formula === null || typeof body.formula !== 'object') throw new WorkspaceError('INVALID', 'formula');
-      return { formula: body.formula };
-    }
-    if (body.kind === 'relation') {
-      if (typeof body.targetDatabaseId !== 'string' || typeof body.multiple !== 'boolean') throw new WorkspaceError('INVALID', 'relation');
-      if (body.pairedName !== undefined && body.pairedPropertyId == null) throw new WorkspaceError('INVALID', 'pairedName');
-      return { databaseId: body.targetDatabaseId, multiple: body.multiple, ...(body.pairedPropertyId != null && { pairedPropertyId: body.pairedPropertyId }) };
-    }
-    if (body.kind === 'rollup') {
-      // 集める列は targetPropertyId（addProperty では propertyId でもよい。changeProperty の propertyId は変える列）
-      const source = body.targetPropertyId ?? body.propertyId;
-      if (body.operation !== 'count' && typeof source !== 'string') throw new WorkspaceError('INVALID', 'targetPropertyId');
-      return { relationId: body.relationId, operation: body.operation, ...(body.operation !== 'count' && { propertyId: source }) };
-    }
-    return {};
-  };
-  const formulaOf = body => body.kind === 'formula' ? configOf(body) : {};
-  // ストアの saveDatabase は、双方向の関係のもう片方の名前を入力の列の pairedName から読む（保存はしない）
-  const pairedOf = body => body.pairedName === undefined ? {} : { pairedName: body.pairedName };
-  // getDatabase が足す計算の結果（resultType・dependencies）は保存の入力には入れない
-  const stored = properties => properties.map(({ resultType, dependencies, ...property }) => property);
-  // 本物の Plus は、選択肢 1 つごとに revision を 1 進める（行ごとの引き金）。足す・変えるの後に、選択肢の数だけ余分に進める
-  const bump = (store, id, times) => {
-    for (let count = 0; count < times; count += 1) {
-      const next = store.getDatabase({ id });
-      store.saveDatabase({ id, properties: stored(next.properties), views: next.views, ifRevision: next.revision });
-    }
-  };
-
+    'updateRow', 'addComment', 'resolveComment', 'saveDefinition']);
   const operations = {
     // 書く人が読めないページ（hiddenReferences）は、本物の Plus と同じく一覧にも出ない
     listPages: store => store.listPages({ all: true, showInternal: true }).filter(page => !state.hiddenReferences.has(page.id)).map(meta),
@@ -318,90 +254,11 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       const row = store.createRow({ databaseId: body.databaseId, title: body.title, cells: body.cells, requestId: body.requestId });
       return { id: row.id, version: row.version };
     },
-    // propertyKinds 3 の Plus は、行と一緒に関係の先の名前（relatedTitles）とファイルの列の添付（files）も返す
+    // Plus は、行と一緒に関係の先の名前（relatedTitles）とファイルの列の添付（files）も返す
     getRow: (store, body) => {
       const { relatedTitles, files } = store.getRow({ id: body.id, includeValues: true });
       const row = store.getRow({ id: body.id });
       return { ...row, relatedTitles, files, people: peopleOf({ database: store.getDatabase({ id: row.databaseId }), rows: [store.getRow({ id: body.id, includeValues: true })] }) };
-    },
-    addProperty: (store, body) => {
-      const current = atRevision(store, body);
-      if (!kinds().includes(body.kind)) throw new WorkspaceError('INVALID', 'kind');
-      const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
-      if (!['select', 'multi_select'].includes(body.kind) && body.options?.length) throw new WorkspaceError('INVALID', 'options');
-      const property = { id: crypto.randomUUID(), name: body.name, kind: body.kind, ...(options.length || body.kind.endsWith('select') ? { options } : {}),
-        ...configOf(body) };
-      store.saveDatabase({ id: body.databaseId, properties: [...stored(current.properties), { ...property, ...pairedOf(body) }], views: current.views,
-        ifRevision: current.revision });
-      bump(store, body.databaseId, options.length);
-      return { ...property, options, ...formulaOf(body) };
-    },
-    changeProperty: (store, body) => {
-      const current = atRevision(store, body);
-      const old = current.properties.find(property => property.id === body.propertyId);
-      if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
-      // 同じ種類の変更は、数式の式・関係の先ともう片方・集計の元の置き換えだけ（本物の Plus と同じ）
-      if ((old.kind === body.kind && !['formula', 'relation', 'rollup'].includes(body.kind)) || !kinds().includes(body.kind)) {
-        throw new WorkspaceError('INVALID', 'kind');
-      }
-      const options = ['select', 'multi_select'].includes(body.kind) ? choices(body.options ?? []) : [];
-      const next = { id: old.id, name: old.name, kind: body.kind, ...(body.kind.endsWith('select') ? { options } : {}),
-        ...configOf({ ...body, propertyId: undefined }) };
-      store.saveDatabase({ id: body.databaseId,
-        properties: stored(current.properties).map(property => property.id === old.id ? { ...next, ...pairedOf(body) } : property),
-        views: current.views, ifRevision: current.revision });
-      bump(store, body.databaseId, options.length);
-      return { ...next, options, ...formulaOf(body) };
-    },
-    saveView: (store, body) => {
-      const current = atRevision(store, body);
-      const id = body.viewId ?? crypto.randomUUID();
-      if (body.viewId && !current.views.some(view => view.id === body.viewId)) throw new WorkspaceError('NOT_FOUND', 'view');
-      const { groupBy, subItems, ...older } = body.settings ?? {};
-      const settings = state.viewEdits ? body.settings : older;
-      const view = { id, name: body.name, kind: body.kind, settings };
-      store.saveDatabase({ id: body.databaseId, properties: stored(current.properties),
-        views: body.viewId ? current.views.map(old => old.id === id ? view : old) : [...current.views, view], ifRevision: current.revision });
-      return { id, name: view.name, kind: view.kind, settings };
-    },
-    // 新しい Plus のビューの削除（state.viewEdits）。最後の 1 つは 400 last_view（本物の Plus と同じ）
-    deleteView: (store, body) => {
-      if (!state.viewEdits) throw new WorkspaceError('INVALID', 'operation');
-      const current = atRevision(store, body);
-      if (!current.views.some(view => view.id === body.viewId)) throw new WorkspaceError('NOT_FOUND', 'view');
-      if (current.views.length < 2) throw new WorkspaceError('INVALID', 'last_view');
-      const saved = store.saveDatabase({ id: body.databaseId, properties: stored(current.properties),
-        views: current.views.filter(view => view.id !== body.viewId), ifRevision: current.revision });
-      return { deleted: true, revision: saved.revision ?? store.getDatabase({ id: body.databaseId }).revision };
-    },
-    // 新しい Plus の列の名前の変更（state.rename）。古い Plus はこの操作を持たない
-    renameProperty: (store, body) => {
-      if (!state.rename) throw new WorkspaceError('INVALID', 'operation');
-      const current = atRevision(store, body);
-      const old = current.properties.find(property => property.id === body.propertyId);
-      if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
-      if (typeof body.name !== 'string' || !body.name.trim()) throw new WorkspaceError('INVALID', 'name');
-      const name = body.name.trim();
-      store.saveDatabase({ id: body.databaseId, views: current.views, ifRevision: current.revision,
-        properties: stored(current.properties).map(property => property.id === old.id ? { ...property, name } : property) });
-      return store.getDatabase({ id: body.databaseId }).properties.find(property => property.id === old.id);
-    },
-    // 新しい Plus の選択肢の一覧の置き換え（state.optionEdits）。今ある id は名前・色・並びを変え、知らない id は足し、
-    // 送られなかった選択肢は消す（そのセルと、それを値にした絞り込みはストアが外す。本物の Plus と同じ）
-    changeOptions: (store, body) => {
-      if (!state.optionEdits) throw new WorkspaceError('INVALID', 'operation');
-      const current = atRevision(store, body);
-      const old = current.properties.find(property => property.id === body.propertyId);
-      if (!old) throw new WorkspaceError('NOT_FOUND', 'property');
-      if (!['select', 'multi_select'].includes(old.kind)) throw new WorkspaceError('INVALID', 'kind');
-      if (!Array.isArray(body.options) || body.options.length > 100) throw new WorkspaceError('INVALID', 'options');
-      const options = body.options.map(entry => choice(entry, typeof entry?.id === 'string' && uuid.test(entry.id) ? entry.id : crypto.randomUUID()));
-      if (new Set(options.map(option => option.label)).size !== options.length || new Set(options.map(option => option.id)).size !== options.length) {
-        throw new WorkspaceError('INVALID', 'options');
-      }
-      store.saveDatabase({ id: body.databaseId, views: current.views, ifRevision: current.revision,
-        properties: stored(current.properties).map(property => property.id === old.id ? { ...property, options } : property) });
-      return store.getDatabase({ id: body.databaseId }).properties.find(property => property.id === old.id);
     },
     updateRow: (store, body) => {
       const row = store.updateRow({ id: body.id, title: body.title, cells: body.cells, ifVersion: body.ifVersion, requestId: body.requestId,
@@ -444,15 +301,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       store.getPage({ id: body.pageId });
       return state.comments.filter(comment => comment.pageId === body.pageId).map(comment => ({ ...comment }));
     },
-    // 数式の列を持つ Plus（state.formulas）は、作れる種類を答える（allKinds ならストアの種類をみな）。古い Plus はこの操作を持たない
-    capabilities: () => {
-      if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
-      return { propertyKinds: kinds(), ...(state.allKinds && { personCandidates: true }), ...(state.rename && { propertyRename: true }), ...(state.optionEdits && { propertyOptions: true }),
-        ...(state.optionIcons && { propertyOptionIcons: true }),
-        ...(state.viewEdits && { groupBy: true, subItems: true, viewDelete: true }) };
-    },
     parseFormula: (store, body) => {
-      if (!state.formulas) throw new WorkspaceError('INVALID', 'operation');
       return store.parseFormula({ databaseId: body.databaseId, source: body.source });
     },
     getDatabase: (store, body) => store.getDatabase({ id: body.id }),
@@ -523,11 +372,12 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     const found = workspaces.get(decodeURIComponent(url.pathname.split('/')[3]));
     return found ? send(res, 200, { workspace_id: found.workspaceId }) : send(res, 404, { error: { code: 'not_found', message: 'tenant' } });
   });
-  plus.route('POST', new RegExp('^/(?:v1|session)/workspace-data(?:-v2)?/[A-Za-z]+$'), async (req, res, url) => {
-    const modern = url.pathname.split('/')[2] === 'workspace-data-v2';
-    const operation = url.pathname.split('/').at(-1);
-    if ((!state.atomicDefinition && modern) || (operation === 'saveDefinition' && !modern)) {
-      return send(res, 404, { error: { code: 'not_found', message: 'not found' } });
+  plus.route('POST', /^\/(?:v1|session)\/workspace-data(?:-v2)?\/[A-Za-z]+$/, async (req, res, url) => {
+    state.workspaceDataPaths.push(url.pathname);
+    const [, , api, operation] = url.pathname.split('/');
+    if (api === 'workspace-data') {
+      if (!legacyWorkspaceData) return send(res, 426, { error: { code: 'update_required' } });
+      if (operation === 'saveDefinition') return send(res, 404, { error: { code: 'not_found' } });
     }
     return handle(req, res, (store, body, workspace) => {
       state.operations.push({ operation, body, authorization: req.headers.authorization, ...via(req) });
@@ -535,12 +385,11 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       if (writes.has(operation) && workspace.deleteAt) throw new WorkspaceError('READ_ONLY', 'workspace_read_only');
       if (writes.has(operation) && workspace.stage !== 'write') throw new WorkspaceError('FORBIDDEN', 'stage');
       if (structural.has(operation) && workspace.role === 'guest') throw new WorkspaceError('FORBIDDEN', 'role');
-      if (modern && operation === 'capabilities') return { definitionSave: true };
       if (operation === 'saveDefinition') {
         const before = store.getDatabase({ id: body.id }).revision;
         const saved = store.saveDatabase({ id: body.id, ifRevision: body.ifRevision,
           properties: body.properties, views: body.views, requestId: body.requestId });
-        if (saved.revision !== before) tellDatabase(store, workspace, 'saveView', { databaseId: body.id }, saved);
+        if (saved.revision !== before) tellDatabase(store, workspace, 'saveDefinition', { databaseId: body.id }, saved);
         return saved;
       }
       if (!operations[operation]) throw new WorkspaceError('INVALID', 'operation');
@@ -550,10 +399,9 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     }, operation);
   });
   // データベースの変更の知らせ（Plus の collab の database_row・database_schema）。開いているデータベースの購読者に届く
-  const schemaOperations = new Set(['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions', 'deleteView']);
   function tellDatabase(store, workspace, operation, body, result) {
     const scope = { tenantId: workspace.tenantId, workspaceId: workspace.workspaceId };
-    if (schemaOperations.has(operation)) collab.notifyDatabase({ ...scope, databaseId: body.databaseId }, { type: 'database_schema' });
+    if (operation === 'saveDefinition') collab.notifyDatabase({ ...scope, databaseId: body.databaseId }, { type: 'database_schema' });
     else if (operation === 'createRow' || operation === 'updateRow') {
       const row = store.getRow({ id: result.id });
       collab.notifyDatabase({ ...scope, databaseId: row.databaseId }, { type: 'database_row', rowId: row.id, version: row.version });

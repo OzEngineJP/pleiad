@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,7 +10,6 @@ import { WorkspaceError } from '../../core/workspace-data-core/validation.mjs';
 import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { WorkspaceRelayError, attachmentName, capabilitiesFor, derivedRequestId, failureOf, pagesCapabilities, scheduledForDeletion,
   unsupportedOperations, workspaceItem, writeOperations } from '../../core/plus/workspace-operations.mjs';
-import { offeredKinds } from '../../core/plus/workspace-definition.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 
@@ -70,32 +70,11 @@ async function sharedTests(t) {
   t.ok('書く操作と、まだ持たない操作の一覧に重なりが無い', !writeOperations.some(operation => unsupportedOperations.includes(operation)));
 }
 
-/**
- * 今の web/transport.mjs はまだ読み取り専用（書く操作を断る）。その間は、同じ口（/session/workspace-data/<op>・クッキー + CSRF）へ
- * 書く差し替えを試験の側で付けて、組み立ての試験を進める。transport.mjs が書けるようになったら、本物の口をそのまま使う（shim は使われない）。
- */
-function withSessionWrites(transport, send) {
-  const codes = { 401: 'UNAUTHORIZED', 403: 'FORBIDDEN', 404: 'NOT_FOUND' };
-  return { ...transport, writable: true, shim: true, async workspaceRequest(operation, input, { signal } = {}) {
-    const { scope, csrf } = await transport.loadScope();
-    signal?.throwIfAborted();
-    const response = await send('/session/workspace-data/' + operation, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
-      redirect: 'error', signal, headers: { 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...input, version: 1, scope }) });
-    const json = await response.json();
-    if (!response.ok) {
-      const error = json.error ?? json;
-      throw Object.assign(new Error(error.message ?? 'Plus request failed'), {
-        code: /^[A-Z_]+$/.test(error.code) ? error.code : codes[response.status] ?? error.code, status: response.status, quota: error.quota });
-    }
-    return json;
-  } };
-}
 
-async function browserTests(t) {
+async function browserTests(t, legacyWorkspaceData) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'plus-workspace-browser-'));
   const plus = await startFakePlus();
-  const fake = installFakePlusWorkspace(plus, { dir: path.join(root, 'personal') });
+  const fake = installFakePlusWorkspace(plus, { dir: path.join(root, 'personal'), legacyWorkspaceData });
   const { session } = fake.state;
   const requests = []; // ブラウザーが出した HTTP（クッキーは付けるが、Authorization は付けない）
   let offline = false;
@@ -108,7 +87,7 @@ async function browserTests(t) {
   const assigned = [];
   const open = (search = '') => {
     const transport = createPlusBrowserTransport(startup, { search }, send);
-    const app = transport.writable === true ? transport : withSessionWrites(transport, send);
+    const app = transport;
     const reader = createPlusWorkspaceReader(app, { location: { href: 'http://app.localhost/?x=1#pages', assign: url => assigned.push(url) }, fetch: send });
     return { transport, app, reader, run: (operation, input = {}, options) => reader.requestWorkspace(operation, input, options) };
   };
@@ -132,10 +111,8 @@ async function browserTests(t) {
     const acme = fake.addWorkspace({ name: 'Acme', role: 'member' });
     const caps = await personal.run('capabilities');
     t.ok('capabilities はデスクトップの中継と同じ答え（Plus のページ形式で書けるブロックだけ・transfer false・structure の印なし。Plus が作れる新しい種類を足す）',
-      JSON.stringify(caps) === JSON.stringify({ ...pagesCapabilities, propertyKinds: [...pagesCapabilities.propertyKinds, ...offeredKinds], propertyChange: true })
+      JSON.stringify(caps) === JSON.stringify(pagesCapabilities)
       && !('structure' in caps));
-    const capsRequest = fake.state.operations.filter(item => item.operation === 'capabilities' && item.session).at(-1);
-    t.ok('ブラウザー版の要求は propertyKinds: 3（ローカルのストアの種類をみな知る画面）を付ける', capsRequest?.body.propertyKinds === 3);
     const guestApp = open('?workspace=' + guest.tenantId);
     const guestCaps = await guestApp.run('capabilities');
     t.ok('ゲストとして入っている所の capabilities は structure: false（残りの印はほかと同じ）',
@@ -251,87 +228,34 @@ async function browserTests(t) {
     t.ok('行の並べ替え（beforeRowId）は updateRow の beforeId で届く',
       sent('updateRow').some(item => item.body.id === row.id && item.body.beforeId === second.id) && positionOf(row.id) < positionOf(second.id));
 
-    // データベースの定義の保存: 画面は定義まるごとを送り、差を Plus の addProperty / changeProperty / saveView に分ける
-    const definitionOf = () => fake.withStore(store => store.getDatabase({ id: databaseId }));
-    const definitionWrites = ['addProperty', 'changeProperty', 'saveView', 'renameProperty', 'changeOptions'];
     const marker = () => fake.state.operations.length;
-    const writesSince = start => fake.state.operations.slice(start).filter(item => definitionWrites.includes(item.operation));
-    const first = await personal.run('getDatabase', { id: databaseId });
-    const textId = randomUUID(), statusId = randomUUID(), boardId = randomUUID();
-    const labels = ['未着手', '完了'];
-    const mark = marker();
-    const saved = await personal.run('saveDatabase', { id: databaseId, ifRevision: first.revision,
-      properties: [...first.properties, { id: textId, name: '担当', kind: 'text' },
-        { id: statusId, name: '状態', kind: 'select', options: labels.map(label => ({ id: randomUUID(), label })) }],
-      views: [...first.views, { id: boardId, name: 'ボード', kind: 'board',
-        settings: { filters: [], sorts: [{ propertyId: textId, direction: 'asc' }], propertyId: statusId, columns: [textId, statusId] } }] });
-    const afterAdd = definitionOf();
-    const addedText = afterAdd.properties.find(property => property.name === '担当');
-    const addedStatus = afterAdd.properties.find(property => property.name === '状態');
-    const addedBoard = afterAdd.views.find(view => view.name === 'ボード');
-    t.ok('列と新しいビューの保存は、Plus の addProperty・saveView の順の個別の操作になる（セッションの口）',
-      writesSince(mark).map(item => item.operation).join() === 'addProperty,addProperty,saveView' && writesSince(mark).every(item => item.session === true));
-    t.ok('新しい列・ビューの id は Plus が決め、画面の id との対応 ids で返る。ビューの設定の列の id も Plus の id に直す',
-      saved.ids[textId] === addedText.id && saved.ids[statusId] === addedStatus.id && saved.ids[boardId] === addedBoard.id
-      && addedBoard.settings.propertyId === addedStatus.id && addedBoard.settings.sorts[0].propertyId === addedText.id
-      && addedBoard.settings.columns.join() === [addedText.id, addedStatus.id].join());
-    const [addText, addStatus, saveBoard] = writesSince(mark);
-    t.ok('操作ごとに ifRevision は、前の操作のあとに読み直した revision（選択肢の数だけ余分に進む）',
-      addText.body.ifRevision === first.revision && addStatus.body.ifRevision === first.revision + 1
-      && saveBoard.body.ifRevision === first.revision + 1 + 1 + labels.length && saved.revision === saveBoard.body.ifRevision + 1);
-    const current = await personal.run('getDatabase', { id: databaseId });
-    const quiet = marker();
-    const unchanged = await personal.run('saveDatabase', { id: databaseId, ifRevision: current.revision, properties: current.properties, views: current.views });
-    t.ok('差が無い保存は Plus へ何も書かない', !writesSince(quiet).length && unchanged.revision === current.revision && !Object.keys(unchanged.ids).length);
-    const oldRevision = await failure(personal.run('saveDatabase', { id: databaseId, ifRevision: current.revision - 1,
-      properties: [...current.properties, { id: randomUUID(), name: '古い', kind: 'text' }], views: current.views }));
-    t.ok('古い版（ifRevision が今の revision と違う）は 409 CONFLICT で、何も書かない', oldRevision?.code === 'CONFLICT' && !writesSince(quiet).length);
-    const renameMark = marker();
-    await personal.run('saveDatabase', { id: databaseId, ifRevision: current.revision, properties: current.properties,
-      views: current.views.map(view => view.id === addedBoard.id ? { ...view, name: 'ボード2' } : view) });
-    const [renameView] = writesSince(renameMark);
-    t.ok('今あるビューの変更は、viewId つきの saveView 1 回だけ',
-      writesSince(renameMark).length === 1 && renameView.operation === 'saveView' && renameView.body.viewId === addedBoard.id
-      && definitionOf().views.find(view => view.id === addedBoard.id).name === 'ボード2');
-    const now = await personal.run('getDatabase', { id: databaseId });
-    const refusal = async (label, patch) => {
-      const start = marker();
-      const result = await failure(personal.run('saveDatabase', { id: databaseId, ifRevision: now.revision, ...patch }));
-      t.ok('Plus が持たない変更は何も書かずに 501 UNSUPPORTED: ' + label, result?.code === 'UNSUPPORTED' && result.status === 501 && !writesSince(start).length);
-    };
-    await refusal('列の削除', { properties: now.properties.slice(0, -1), views: now.views });
-    await refusal('列の名前', { properties: now.properties.map((property, index) => index ? property : { ...property, name: '改名' }), views: now.views });
-    await refusal('ビューの削除', { properties: now.properties, views: now.views.slice(0, -1) });
-    await refusal('列の幅', { properties: now.properties, views: now.views.map((view, index) => index ? view
-      : { ...view, settings: { ...view.settings, columnWidths: { [now.properties[0].id]: 200 } } }) });
-    const startBad = marker();
-    const bad = await failure(personal.run('saveDatabase', { id: databaseId, ifRevision: now.revision, views: now.views,
-      properties: [...now.properties, { id: randomUUID(), name: '  ', kind: 'text' }] }));
-    t.ok('不正な定義（名前の無い列）は何も書かずに 400 INVALID', bad?.code === 'INVALID' && bad.status === 400 && !writesSince(startBad).length);
-    const partMark = marker();
-    fake.state.failOn = { operation: 'saveView', status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
-    const partial = await failure(personal.run('saveDatabase', { id: databaseId, ifRevision: now.revision, views: [...now.views,
-      { id: randomUUID(), name: '一覧', kind: 'list', settings: { filters: [], sorts: [] } }],
-    properties: [...now.properties, { id: randomUUID(), name: '補足', kind: 'text' }] }));
-    t.ok('途中で Plus が失敗すると 409 CONFLICT（保存済みの分は残り、画面は読み直す）。ビューは保存されない',
-      partial?.code === 'CONFLICT' && writesSince(partMark).map(item => item.operation).join() === 'addProperty,saveView'
-      && definitionOf().properties.some(property => property.name === '補足') && !definitionOf().views.some(view => view.name === '一覧'));
-
-    fake.state.atomicDefinition = true;
     const atomicBase = await personal.run('getDatabase', { id: databaseId });
+    const legacyRead = await fetch(plus.url + '/session/workspace-data/getDatabase', {
+      method: 'POST',
+      headers: { cookie: session.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf },
+      body: JSON.stringify({ id: databaseId, version: 1,
+        scope: { tenantId: fake.state.tenantId, workspaceId: fake.state.workspaceId } }),
+    });
+    assert.equal(legacyRead.status, legacyWorkspaceData ? 200 : 426);
+    await legacyRead.body.cancel();
     const atomicColumn = randomUUID();
     const atomicDraft = { id: databaseId, ifRevision: atomicBase.revision, requestId: randomUUID(), views: atomicBase.views,
       properties: [...atomicBase.properties, { id: atomicColumn, name: '一括保存', kind: 'text' }] };
     const atomicMark = marker();
     const atomicSaved = await personal.run('saveDatabase', atomicDraft);
     const atomicWrites = fake.state.operations.slice(atomicMark);
-    t.ok('ブラウザー版は定義を 1 回で保存し、列の識別子と再送用の識別子を保つ',
-      atomicSaved.properties.some(property => property.id === atomicColumn) && atomicWrites.length === 1
+    t.ok(`旧共有 API が ${legacyWorkspaceData ? '利用可' : '廃止済み'} の Plus で、ブラウザー版は現行の API で定義を 1 回で保存する`,
+      requests.some(item => item.path === '/session/workspace-data-v2/saveDefinition')
+      && !requests.some(item => item.path.startsWith('/session/workspace-data/'))
+      && atomicSaved.properties.some(property => property.id === atomicColumn) && atomicWrites.length === 1
       && atomicWrites[0].operation === 'saveDefinition' && atomicWrites[0].session
       && atomicWrites[0].body.requestId === atomicDraft.requestId && atomicWrites[0].body.propertyKinds === undefined);
     t.ok('同じ要求を再送しても版は進まない',
       (await personal.run('saveDatabase', atomicDraft)).revision === atomicSaved.revision);
-    fake.state.atomicDefinition = false;
+    fake.state.failOn = { operation: 'saveDefinition', status: 404, body: { code: 'NOT_FOUND' } };
+    const missing = await failure(personal.run('saveDatabase', { ...atomicDraft, requestId: randomUUID() }));
+    assert.equal(missing?.status, 404);
+    assert.equal((await personal.run('getDatabase', { id: databaseId })).revision, atomicSaved.revision);
 
     // コメント: 選んだ文字への範囲つきコメントは、同期した本文で相対位置を作って Plus に渡す。一覧は選択範囲と自分の名前をつける
     const commentBlock = block.attrs.blockId;
@@ -485,7 +409,7 @@ async function browserTests(t) {
     const table = await inserted6('表', { type: 'markdownTable', attrs: { blockId: randomUUID(), header: ['項目', '内容'], rows: [['', '']], align: [null, null] } });
     const image = await inserted6('画像', { type: 'image', attrs: { blockId: randomUUID(), attachmentId: uploaded.id, name: uploaded.name, alt: uploaded.name }, content: [] });
     const file = await inserted6('ファイル', { type: 'file', attrs: { blockId: randomUUID(), attachmentId: uploaded.id, name: uploaded.name, alt: uploaded.name }, content: [] });
-    const linked = await inserted6('リンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId, viewId: definitionOf().views[0].id, display: 'linked' }, content: [] });
+    const linked = await inserted6('リンクしたビュー', { type: 'databaseView', attrs: { blockId: randomUUID(), databaseId, viewId: atomicSaved.views[0].id, display: 'linked' }, content: [] });
     const grandchild = await personal.run('createPage', { id: randomUUID(), parentId: id, requestId: randomUUID(), title: '' });
     const childPage = await inserted6('子ページ', { type: 'childPage', attrs: { blockId: randomUUID(), pageId: grandchild.id }, content: [] });
     t.ok('ブラウザーから、Mermaid・表・画像・ファイル・リンクしたビュー・子ページを本文に書いて読み直せる（ページ同期はセッションの口）',
@@ -589,7 +513,7 @@ async function deletionTests(t) {
   const fine = fake.addWorkspace({ name: 'Fine', role: 'owner' });
   const open = tenantId => {
     const transport = createPlusBrowserTransport(startup, { search: '?workspace=' + tenantId }, send);
-    return transport.writable === true ? transport : withSessionWrites(transport, send);
+    return transport;
   };
   const failure = async promise => promise.then(() => undefined, error => error);
   const sent = operation => fake.state.operations.filter(item => item.operation === operation);
@@ -632,6 +556,6 @@ async function deletionTests(t) {
 
 export default async function (t) {
   await sharedTests(t);
-  await browserTests(t);
+  for (const legacyWorkspaceData of [true, false]) await browserTests(t, legacyWorkspaceData);
   await deletionTests(t);
 }

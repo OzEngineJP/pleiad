@@ -1,9 +1,9 @@
 // デスクトップ版の「ページ」「データベース」を Pleiad Plus につなぐ中継（端末のホスト側）。
 // 画面は今までどおり同じオリジンの POST /workspace-data/<op> を呼ぶだけで、Plus へは行かない。
-// ホストが自分の Plus ログイン（core/plus/session.mjs の client）で Plus の /v1/workspace-data/<op> と
+// ホストが自分の Plus ログイン（core/plus/session.mjs の client）で Plus の /v1/workspace-data-v2/<op> と
 // /v1/workspace-page-sync/* を呼び、画面が読む形（core/workspace-data/store.mjs と同じ形）に直して返す。
 // 読む操作はブラウザー版の読み手（web/ui/data/plus-workspace.mjs）をそのまま使う。
-// 書く操作の組み立て（定義の差分・行の挿入位置・requestId・誤りの名前・ページ同期）は、ブラウザー版と同じ
+// 書く操作の組み立て（データベースの定義保存・行の挿入位置・requestId・誤りの名前・ページ同期）は、ブラウザー版と同じ
 // core/plus/workspace-operations.mjs を使う。ここに残るのは、ホストのログイン（Bearer）で Plus へ出す口と、
 // ワークスペースの選び（保管・切り替え）だけ。
 // ローカルの SQLite のページはここを通らない（画面から見えない）。ファイルは消さず動かさない。
@@ -13,8 +13,8 @@ import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';
 import { collabSubscriber, databaseSubscriber } from './live-page.mjs';
 import { createWorkspaceSelection } from './workspace-selection.mjs';
-import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
-  isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, requestWorkspaceData, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
+import { INVALID_REFERENCE, STORAGE_LIMIT, WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, isFormulaError, isInvalidReference,
+  isPropertyConflict, pagesCapabilities, passthrough, codeForStatus, storageLimitDetail, unsupportedOperations, workspaceKey, workspaceList } from './workspace-operations.mjs';
 
 export { WorkspaceRelayError, pagesCapabilities };
 
@@ -114,12 +114,11 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
 
   /**
    * 画面の入口の出し分けの印。読むだけのワークスペース（ゲスト）は、ページ・データベースを作る・消す・動かす入口を出さない。
-   * 計算の列（数式）は、Plus が作れると答えたときだけ出す
    */
   async function capabilities() {
     try {
       const { tenant } = await loadWorkspace();
-      return await capabilitiesWithPlus(tenant, () => app.workspaceRequest('capabilities', {}));
+      return capabilitiesFor(tenant);
     } catch { return pagesCapabilities; }
   }
 
@@ -127,9 +126,9 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
   // ブラウザー版の読み手・書き手が呼ぶ口（web/transport.mjs の createPlusBrowserTransport と同じ名前・同じ形）
   const app = {
     loadScope: async () => ({ scope: await loadScope() }),
-    async workspaceRequest(operation, input, { signal, legacy = false } = {}) {
+    async workspaceRequest(operation, input, { signal } = {}) {
       const scope = await loadScope();
-      return requestWorkspaceData((path, body) => post('/v1' + path, body, signal), operation, input, scope, legacy);
+      return post('/v1/workspace-data-v2/' + operation, { ...input, version: 1, scope }, signal);
     },
     async syncRequest(operation, body, { signal } = {}) {
       await signedInUid();

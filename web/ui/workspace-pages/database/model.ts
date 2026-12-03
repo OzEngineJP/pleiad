@@ -280,6 +280,7 @@ export function viewGroups(data: ViewData, property?: Property): Group[] {
 export function errorMessage(error: unknown) {
   if (error instanceof Error && 'code' in error) {
     // A workspace scheduled for deletion refuses every write; it is not an overlap with someone else's change
+    if (error.code === 'UPDATE_REQUIRED' || error.code === 'update_required') return t('settings.plus.needsUpdate');
     if (error.code === 'READ_ONLY') return t('workspacePages.pages.readOnly');
     // A kind change the host refuses (both Plus and the local store name the reason in the message)
     if (/\bproperty_conversion\b/.test(error.message)) return t('workspacePages.properties.conversionRefused');

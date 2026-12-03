@@ -8,13 +8,8 @@ import { useDatabaseQuery, type DatabaseClient } from './queries';
  * version that never asks have every entry. This is not `readOnly`: a screen that can write
  * still hides the entries whose save the host would refuse.
  * - propertyKinds: the kinds a new column can take
- * - propertyEdit: renaming a column, editing its options, moving it
- * - propertyChange: changing the kind of an existing column, and editing a formula, relation or rollup.
- *   When absent it follows propertyEdit (the local store has both); a Plus that answers its kinds says true.
- * - propertyRename: renaming an existing column. When absent it follows propertyEdit; a Plus that renames columns says true.
- * - propertyOptions: adding, renaming, recolouring, reordering and deleting the options of a select column (typing a new
- *   value in a cell creates one too). When absent it follows propertyEdit; a Plus with changeOptions says true.
- * - propertyOptionIcons: setting or clearing an option's icon. When absent it follows propertyEdit; a Plus that stores option icons says true.
+ * - propertyEdit: moving or removing columns and renaming the title column
+ * - propertyChange: editing a column's name, kind, settings and options
  * - columnWidths: resizing a column
  * - groupBy: the "group by" setting of a view (on a board, the horizontal lanes)
  * - subItems: the "sub-items" setting of a view (a relation of the database to itself that nests rows under their parent)
@@ -32,9 +27,6 @@ export type PagesCapabilities = {
   propertyKinds?: PropertyKind[];
   propertyEdit?: boolean;
   propertyChange?: boolean;
-  propertyRename?: boolean;
-  propertyOptions?: boolean;
-  propertyOptionIcons?: boolean;
   columnWidths?: boolean;
   groupBy?: boolean;
   subItems?: boolean;
@@ -50,7 +42,7 @@ export type PagesCapabilities = {
 
 /** What to show until the host has answered, and when it cannot be asked: only what every host saves. */
 export const restricted: PagesCapabilities = {
-  propertyKinds: ['text'], propertyEdit: false, propertyChange: false, propertyRename: false, propertyOptions: false, propertyOptionIcons: false, columnWidths: false, groupBy: false, subItems: false, viewDelete: false, filterContains: [], transfer: false,
+  propertyKinds: ['text'], propertyEdit: false, propertyChange: false, columnWidths: false, groupBy: false, subItems: false, viewDelete: false, filterContains: [], transfer: false,
   rowReorderEnd: false,
   blocks: ['paragraph', 'heading', 'childPage', 'blockquote', 'horizontalRule', 'bulletList', 'orderedList', 'checklistItem', 'codeBlock', 'databaseView'],
 };
@@ -61,12 +53,6 @@ export const kindAllowed = (capabilities: PagesCapabilities, kind: PropertyKind)
   !capabilities.propertyKinds || capabilities.propertyKinds.includes(kind);
 export const changeAllowed = (capabilities: PagesCapabilities) =>
   capabilities.propertyChange ?? capabilities.propertyEdit !== false;
-export const renameAllowed = (capabilities: PagesCapabilities) =>
-  capabilities.propertyRename ?? capabilities.propertyEdit !== false;
-export const optionsAllowed = (capabilities: PagesCapabilities) =>
-  capabilities.propertyOptions ?? capabilities.propertyEdit !== false;
-export const optionIconsAllowed = (capabilities: PagesCapabilities) =>
-  capabilities.propertyOptionIcons ?? capabilities.propertyEdit !== false;
 export const structureAllowed = (capabilities: PagesCapabilities) => capabilities.structure !== false;
 export const blockAllowed = (capabilities: PagesCapabilities, block: string) =>
   !capabilities.blocks || capabilities.blocks.includes(block);

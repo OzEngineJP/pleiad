@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { DatabaseButton, DatabaseInput, DatabaseSelect, DatabaseTextarea } from '../../components/WorkspaceDatabaseControls';
 import { uploadAttachment } from '../editor/Attachments';
 import { isComposingKey } from '../../../keyboard.mjs';
-import { changeAllowed, kindAllowed, optionsAllowed, renameAllowed, useCapabilities } from './capabilities';
+import { changeAllowed, kindAllowed, useCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import {
   databaseTitle, displayValue, errorMessage, looksLikeId, filled, formulaSource, isComputed, labelsOf, lostValues, optionUses, propertyNames,
@@ -370,7 +370,7 @@ export function PropertyEditor({ client, database, property, width, onSave }: {
   const editable = capabilities.propertyEdit !== false;
   const changeable = changeAllowed(capabilities) && property?.id !== 'title';
   // renamable: the name of a column (also a Plus that renames columns; its title column keeps the name Plus gives it)
-  const renamable = renameAllowed(capabilities) && (editable || property?.id !== 'title');
+  const renamable = changeAllowed(capabilities) && (editable || property?.id !== 'title');
   const [id] = useState(() => property?.id ?? crypto.randomUUID());
   const [pairId] = useState(() => crypto.randomUUID());
   const [name, setName] = useState(property?.name ?? '');
@@ -481,7 +481,7 @@ export function PropertyEditor({ client, database, property, width, onSave }: {
     {(!property || changeable) && <label>{t('workspacePages.properties.type')}<DatabaseSelect autoFocus={!!property && !renamable} value={kind} onChange={event => setKind(event.currentTarget.value as PropertyKind)}>
       {kinds.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </DatabaseSelect></label>}
-    {(kind === 'select' || kind === 'multi_select') && (!property || optionsAllowed(capabilities) || kindChanged) &&
+    {(kind === 'select' || kind === 'multi_select') && (!property || changeAllowed(capabilities) || kindChanged) &&
       <SelectOptions options={options} setOptions={setOptions} />}
     {kind === 'relation' && <>
       <label>{t('workspacePages.properties.relationTarget')}<DatabaseSelect required value={target} onChange={event => setTarget(event.currentTarget.value)}>

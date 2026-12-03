@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Menu, type MenuItem } from '../../components/Menu';
 import type { OverlayAnchor } from '../../components/Popover';
 import { below } from '../tree/PageMenu';
-import { optionIconsAllowed, useCapabilities } from './capabilities';
+import { changeAllowed, useCapabilities } from './capabilities';
 import { Action, Icon } from './controls';
 import { colorNames, optionColors, randomColor, type Option, type OptionColor } from './model';
 
@@ -93,7 +93,7 @@ function optionItems(option: Option, first: boolean, last: boolean, edits: Optio
 export function OptionRow({ option, first, last, edits, reorder = true, children }: {
   option: Option; first: boolean; last: boolean; edits?: OptionEdits; reorder?: boolean; children: ReactNode;
 }) {
-  const iconsAllowed = optionIconsAllowed(useCapabilities());
+  const iconsAllowed = changeAllowed(useCapabilities());
   const [menu, setMenu] = useState<{ anchor: OverlayAnchor; opener: HTMLElement } | null>(null);
   const picking = useRef(false);
   useEffect(() => () => { if (picking.current) closeEmojiPicker(); }, []);

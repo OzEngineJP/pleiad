@@ -1,7 +1,7 @@
 import { createPlusStorageOperations, storageOperations, storagePath } from '../../../core/plus/storage.mjs';
 import { collabSubscriber, createLiveDatabases, createLivePages, databaseSubscriber } from '../../../core/plus/live-page.mjs';
 import { validDisplayName } from '../../plus-profile.mjs';
-import { WorkspaceRelayError, capabilitiesWithPlus, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
+import { WorkspaceRelayError, capabilitiesFor, createPlusWorkspaceOperations, failureOf, openPageDocument, pageBlocks, pagesCapabilities,
   scheduledForDeletion, unsupportedOperations, workspaceKey, workspaceList, writeOperations } from '../../../core/plus/workspace-operations.mjs';
 
 /**
@@ -192,8 +192,7 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     }
     if (operation === 'capabilities') {
       // The same answer as the desktop host: Plus's page format decides what is offered; a guest workspace only reads its structure.
-      // The newer kinds (formula, relation, rollup, url, file, created/updated…) are offered only when this Plus says it creates them.
-      try { return await capabilitiesWithPlus((await loadAccount()).tenant, () => send('capabilities', {})); } catch { return pagesCapabilities; }
+      try { return capabilitiesFor((await loadAccount()).tenant); } catch { return pagesCapabilities; }
     }
     if (storageOperations.includes(operation)) {
       // Reading usage is open to a read-only reader too (the meter is not a write)

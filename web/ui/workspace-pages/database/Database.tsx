@@ -10,7 +10,7 @@ import { Menu } from '../../components/Menu';
 import { isComposingKey } from '../../../keyboard.mjs';
 import { PageMenu, below, type PageMenuState } from '../tree/PageMenu';
 import { PageTitleField } from '../PageTitleField';
-import { CapabilitiesContext, optionsAllowed, usePagesCapabilities } from './capabilities';
+import { CapabilitiesContext, changeAllowed, usePagesCapabilities } from './capabilities';
 import { Action, EditorForm, Icon } from './controls';
 import { ProgressCount, ViewLayout, type RowMenu, type TitleEnd } from './Layouts';
 import { parentOf, progressOf, statusField, subItemsField } from './hierarchy';
@@ -203,10 +203,9 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
     setFailure('');
     const copy: View = { ...target, id: crypto.randomUUID(), name: t('workspacePages.views.copyName', { name: target.name }) };
     try {
-      const saved = await saveDefinition(database.properties, [...database.views, copy]);
-      const id = saved.ids?.[copy.id] ?? copy.id;
-      selectView(id, true);
-      focusTab(id);
+      await saveDefinition(database.properties, [...database.views, copy]);
+      selectView(copy.id, true);
+      focusTab(copy.id);
     } catch (error) { setFailure(errorMessage(error)); }
   }
   async function deleteView(target: View) {
@@ -253,7 +252,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
   }
   function saveDefinition(properties: Property[], views: View[]) {
     const sending = views.map(item => ({ ...item, settings: settingsForSave(item.settings) }));
-    return writeDatabase<{ ids?: Record<string, string> }>(client, 'saveDatabase',
+    return writeDatabase(client, 'saveDatabase',
       { id: database.id, properties, views: sending, ifRevision: database.revision }, { idempotent: true });
   }
   async function saveView(next: View) {
@@ -318,9 +317,8 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
 
   function editorContent(open: Editor) {
     if (open.kind === 'newView') return <NewView database={database} onSave={async (next, properties) => {
-      // A host that decides the ids (Plus) answers with the ids it gave to the new view and columns.
-      const saved = await saveDefinition(properties, [...database.views, next]);
-      selectView(saved.ids?.[next.id] ?? next.id, true);
+      await saveDefinition(properties, [...database.views, next]);
+      selectView(next.id, true);
       open.anchor.focus({ preventScroll: true });
     }} />;
     if (open.kind === 'property') return <PropertyEditor client={client} database={database} property={open.property}
@@ -340,7 +338,7 @@ function DatabaseSurface({ client, definition, preferred, block, resolved, displ
           }
           if (property.kind === 'person' && !plusPerson) rememberPerson(database.id, value);
           closeEditor();
-        }} onOptions={choices && optionsAllowed(capabilities) ? options => saveDefinition(
+        }} onOptions={choices && changeAllowed(capabilities) ? options => saveDefinition(
           database.properties.map(item => item.id === property.id ? { ...property, options } as Property : item), database.views) : undefined} />;
     }
     if (open.kind === 'menu') return <div className="workspace-db-menu">

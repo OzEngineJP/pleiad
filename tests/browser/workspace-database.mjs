@@ -77,11 +77,22 @@ function seed(dir) {
 
 function seedPlus(store) {
   const page = store.createPage({ title: '案件管理' });
-  const person = id();
+  const person = id(), status = id(), parent = id();
+  const todo = id();
   const { database, blockId } = store.createDatabase({
     title: '案件', parentId: page.id, inline: true,
-    properties: [{ id: person, name: '担当', kind: 'person' }],
+    properties: [
+      { id: person, name: '担当', kind: 'person' },
+      { id: status, name: '状態', kind: 'select', options: [{ id: todo, label: '未着手' }] },
+    ],
     views: [{ id: id(), kind: 'table', name: '表' }],
+  });
+  store.saveDatabase({ id: database.id, ifRevision: database.revision,
+    properties: [...database.properties, { id: parent, name: '親アイテム', kind: 'relation', databaseId: database.id, multiple: false }],
+    views: [
+      { ...database.views[0], settings: { subItems: parent } },
+      { id: id(), kind: 'board', name: 'ボード', settings: { propertyId: status } },
+    ],
   });
   store.createRow({ databaseId: database.id, title: first, cells: { [person]: '佐藤 美咲' } });
   store.createRow({ databaseId: database.id, title: second });
@@ -123,7 +134,8 @@ let server, browser, plus, fake;
 try {
   const fixture = seed(dir);
   plus = await startFakePlus();
-  fake = installFakePlusWorkspace(plus, { dir: path.join(dir, 'plus'), atomicDefinition: true });
+  const legacyWorkspaceData = process.env.TEST_PLUS_LEGACY_WORKSPACE_DATA === '1';
+  fake = installFakePlusWorkspace(plus, { dir: path.join(dir, 'plus'), legacyWorkspaceData });
   const organization = fake.addWorkspace({ name: '制作チーム', dir: path.join(dir, 'organization') });
   const plusFixture = fake.withStore(seedPlus, organization);
   const client = createPlusClient({ config: { apiBase: plus.url }, getIdToken: async () => 'id-token' });
@@ -522,7 +534,7 @@ try {
   } finally { await calendarPage.close(); }
   console.log('The month calendar starts on Monday, navigates months, lists the selected day and folds undated rows');
 
-  // Plus につないだページ: 中継が持たない操作の入口は出さない（ホストの capabilities の印）。読み取り専用とは別
+  // 編集できる操作が限られたホストでも、許可される操作は使える。
   const plusCapabilities = { propertyKinds: ['text', 'number', 'boolean', 'select', 'multi_select', 'date'],
     propertyEdit: false, columnWidths: false, groupBy: false, filterContains: ['text', 'multi_select'], transfer: false, rowReorderEnd: false };
   const plusUrl = (theme, extra = {}) => url(theme) + '&' + new URLSearchParams({ capabilities: JSON.stringify(plusCapabilities), ...extra });
@@ -589,7 +601,8 @@ try {
     personPage.on('pageerror', error => plusErrors.push(error.message));
     try {
       await personPage.goto(base + new URLSearchParams({ ids: JSON.stringify(plusFixture), theme, plus: 'true' }));
-      const legacy = button(personPage, first + '、担当、佐藤 美咲').first();
+      const personColumn = viewport === sizes[0] && theme === 'light' ? '担当' : '担当者';
+      const legacy = button(personPage, first + '、' + personColumn + '、佐藤 美咲').first();
       await legacy.click();
       const panel = dialog(personPage, 'セルの内容');
       await panel.getByText(/候補にない今の値/).waitFor();
@@ -600,6 +613,17 @@ try {
       assert.ok(!fake.state.operations.slice(calls).some(({ operation }) => operation === 'updateRow'));
       const name = '確認者';
       if (viewport === sizes[0] && theme === 'light') {
+        await button(personPage, '担当のプロパティを編集').click();
+        const property = dialog(personPage, 'プロパティの設定');
+        await property.getByLabel('プロパティ名').fill('担当者');
+        const writes = fake.state.operations.length;
+        await button(property, '保存').click();
+        await property.waitFor({ state: 'hidden' });
+        await personPage.getByRole('columnheader', { name: '担当者', exact: true }).waitFor();
+        const saves = fake.state.operations.slice(writes).filter(({ operation }) => operation === 'saveDefinition');
+        assert.equal(saves.length, 1);
+        assert.ok(saves[0].body.properties.some(({ name }) => name === '担当者'));
+
         await button(personPage, 'プロパティを追加').click();
         const editor = dialog(personPage, 'プロパティの設定');
         await editor.getByLabel('プロパティ名').fill(name);
@@ -634,6 +658,50 @@ try {
   }
   console.log('Plus person columns preserve legacy text and save or clear candidate identifiers');
 
+  const shared = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
+  shared.on('pageerror', error => plusErrors.push(error.message));
+  try {
+    const sharedUrl = base + new URLSearchParams({ ids: JSON.stringify(plusFixture), plus: 'true' });
+    await shared.goto(sharedUrl);
+    await row(shared, first).click();
+    const detail = shared.getByRole('complementary', { name: first, exact: true });
+    await button(detail, first + ' にサブアイテムを追加').click();
+    const child = shared.getByRole('textbox', { name: 'サブアイテムの名前', exact: true });
+    await child.fill('確認手順');
+    await child.press('Enter');
+    await row(shared.getByRole('region', { name: 'サブアイテム', exact: true }), '確認手順').waitFor();
+    const created = fake.state.operations.findLast(({ operation }) => operation === 'createRow');
+    assert.equal(created.body.title, '確認手順');
+    assert.equal(Object.values(created.body.cells)[0].length, 1);
+    const paths = fake.state.workspaceDataPaths.length;
+    await shared.goto(sharedUrl);
+    await tab(shared, 'ボード').click();
+    await button(shared, '＋ ステータス').click();
+    const status = dialog(shared, '＋ ステータス');
+    await status.getByLabel('新しい選択肢').fill('レビュー');
+    await button(status, '追加').click();
+    const review = shared.getByRole('region', { name: 'レビュー', exact: true });
+    await review.waitFor();
+    const unset = shared.getByRole('region', { name: '未設定', exact: true });
+    await button(unset, first + 'を別のグループへ移動').click();
+    await button(unset, 'レビューへ移動').click();
+    await row(review, first).waitFor();
+    await button(shared, 'ビューを追加').click();
+    const view = dialog(shared, 'ビューを追加');
+    await view.getByLabel('ビューの種類').selectOption('list');
+    await view.getByLabel('ビュー名').fill('優先案件');
+    await button(view, 'ビューを追加').click();
+    await tab(shared, '優先案件').waitFor();
+    assert.equal(fake.state.workspaceDataPaths.slice(paths).filter(url => url.endsWith('/saveDefinition')).length, 2);
+    assert.ok(fake.state.workspaceDataPaths.every(url => url.startsWith('/v1/workspace-data-v2/')));
+    await shared.goto(sharedUrl);
+    await tab(shared, '優先案件').waitFor();
+    await tab(shared, 'ボード').click();
+    await row(review, first).waitFor();
+  } finally { await shared.close(); }
+  console.log('Plus browser database: column, options, views, board, sub-items and people passed (legacy API ' +
+    (legacyWorkspaceData ? 'available' : 'retired') + ')');
+
   // ホストが capabilities を持たない（古いホスト: NOT_FOUND）なら、入口は全部出る。読み取り専用の版は印を問い合わせない
   const unknownHost = await browser.newPage({ viewport: sizes[0], reducedMotion: 'reduce' });
   unknownHost.on('pageerror', error => plusErrors.push(error.message));
@@ -645,7 +713,7 @@ try {
     await unknownHost.getByRole('button', { name: /^案件名の列幅 \d+ ピクセル$/ }).waitFor();
   } finally { await unknownHost.close(); }
   assert.deepEqual(plusErrors, []);
-  console.log('Plus-connected pages hide the entries the relay cannot save; a host without capabilities shows all');
+  console.log('Host capability restrictions and the default capabilities are reflected in the UI');
 
   // 選択肢の編集と値を空にする（Notion と同じ）。ここより前の取り込みで同じ名前の行が増えているので、行は最初の 1 つを使う
   const editErrors = [];
@@ -844,56 +912,8 @@ try {
     await button(panel, '適用').click();
     await panel.waitFor({ state: 'detached' });
   } finally { await editPage.close(); }
-  console.log('Options created in a cell and in the column settings, renamed, recoloured, moved and deleted with confirmation; select, date and multi-select cleared; natural Japanese order');
-
-  // Plus: 列の名前の変更・選択肢の編集を答える Plus なら名前の欄と選択肢の編集が出る。答えない（古い）Plus では出さない
-  for (const newer of [true, false]) {
-    const capabilities = { ...plusCapabilities, propertyChange: true, ...(newer && { propertyRename: true, propertyOptions: true }) };
-    for (const viewport of newer ? sizes : [sizes[0]]) for (const theme of newer ? ['light', 'dark'] : ['light']) {
-      const plusPage = await browser.newPage({ viewport, reducedMotion: 'reduce' });
-      plusPage.on('pageerror', error => editErrors.push(error.message));
-      try {
-        await plusPage.goto(url(theme) + '&' + new URLSearchParams({ capabilities: JSON.stringify(capabilities) }));
-        await row(plusPage, first).first().waitFor();
-        await button(plusPage, '状態のプロパティを編集').click();
-        const editor = dialog(plusPage, 'プロパティの設定');
-        const nameBox = editor.getByLabel('プロパティ名');
-        await nameBox.waitFor();
-        assert.equal(await nameBox.getAttribute('readonly'), newer ? null : '');
-        assert.equal(await editor.getByText('この Pleiad Plus は、列の名前の変更にまだ対応していません。').count(), newer ? 0 : 1);
-        assert.equal(await editor.getByRole('group', { name: '選択肢', exact: true }).count(), newer ? 1 : 0);
-        await saveShot(plusPage, `database-plus-${newer ? 'rename' : 'old'}-${viewport.width}-${theme}`);
-        await plusPage.keyboard.press('Escape');
-        await editor.waitFor({ state: 'detached' });
-        await tab(plusPage, 'ボード').click();
-        await plusPage.getByRole('region', { name: '進行中', exact: true }).waitFor();
-        assert.equal(await button(plusPage, '＋ ステータス').count(), newer ? 1 : 0);
-        assert.equal(await button(plusPage.getByRole('region', { name: '進行中', exact: true }), '「進行中」の操作').count(), newer ? 1 : 0);
-        if (newer) {
-          await button(plusPage, '「進行中」の操作').click();
-          const menu = optionMenu(plusPage, '進行中');
-          await menu.waitFor();
-          assert.equal(await menu.getByRole('menuitem', { name: 'アイコン', exact: true }).count(), 0);
-          await plusPage.keyboard.press('Escape');
-        }
-        await tab(plusPage, '表').click();
-        await cellOf(plusPage, first, '状態').click();
-        const cellEditor = dialog(plusPage, 'セルの内容');
-        await cellEditor.getByRole('group', { name: '状態', exact: true }).waitFor();
-        assert.equal(await cellEditor.getByRole('searchbox', { name: '状態の選択肢を検索・作成', exact: true }).count(), newer ? 1 : 0);
-        assert.equal(await cellEditor.getByRole('button', { name: /^「.+」の操作$/ }).count() > 0, newer);
-        if (newer) {
-          // propertyOptionIcons が無い Plus では「アイコン」の項目を出さない
-          await button(cellEditor, '「進行中」の操作').click();
-          assert.equal(await optionMenu(plusPage, '進行中').getByRole('menuitem', { name: 'アイコン', exact: true }).count(), 0);
-          await plusPage.keyboard.press('Escape');
-        }
-        await plusPage.keyboard.press('Escape');
-      } finally { await plusPage.close(); }
-    }
-  }
   assert.deepEqual(editErrors, []);
-  console.log('A Plus that renames columns and edits options shows the name field and the option editing; an older Plus does not');
+  console.log('Options created in a cell and in the column settings, renamed, recoloured, moved and deleted with confirmation; select, date and multi-select cleared; natural Japanese order');
 } finally {
   await browser?.close();
   await server?.close();

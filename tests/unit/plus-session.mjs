@@ -295,21 +295,27 @@ export default async function (t) {
     t.ok('maintenance → login() は始まらない（code maintenance）', err?.code === 'maintenance', String(err?.code));
     await plus.close();
   }
-  {
-    const { plus, session } = await setup({ appVersion: '0.46.0-beta.26' });
-    plus.state.minClient = { desktop: '0.47.0-beta.1', android: '9.9.9' };
+  for (const appVersion of ['0.46.0', '0.46.0-beta.26']) {
+    const { plus, session } = await setup({ appVersion });
+    plus.state.minClient = { desktop: '0.47.0-beta.2', android: '9.9.9' };
     await session.init();
     const st = await session.status();
     const err = await session.login().then(() => null, e => e);
-    t.ok('minClient より古い → needsUpdate で login() は始まらない', st.needsUpdate === true && err?.code === 'update', `needsUpdate=${st.needsUpdate} code=${err?.code}`);
+    t.ok(appVersion + ' は更新案内が出てサインインを始められない', st.needsUpdate === true && err?.code === 'update',
+      `needsUpdate=${st.needsUpdate} code=${err?.code}`);
     await plus.close();
   }
-  {
-    const { plus, session } = await setup({ appVersion: '0.47.0-beta.1' });
-    plus.state.minClient = { desktop: '0.47.0-beta.1' };
-    await session.init();
-    t.ok('最小版と同じ先行版には更新案内を出さない', (await session.status()).needsUpdate === false);
-    await plus.close();
+  for (const appVersion of ['0.47.0-beta.2', '0.47.0-beta.3', '0.47.0']) {
+    const ctx = await setup({ appVersion });
+    ctx.plus.state.minClient = { desktop: '0.47.0-beta.2' };
+    await ctx.session.init();
+    ctx.plus.state.nextLogin = { uid: 'user-1', email: 'user@example.com' };
+    await ctx.session.login();
+    await browse(ctx.opened);
+    await tick();
+    const status = await ctx.session.status();
+    t.ok(appVersion + ' は更新案内なしでサインインできる', !status.needsUpdate && status.signedIn);
+    await ctx.plus.close();
   }
 
   // ---- 9. api に届かないとき plus-config.json の写しで状態を作る -------------

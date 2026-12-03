@@ -128,20 +128,11 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     return workspace;
   }
 
-  async function workspaceRequest(operation, input, { signal, legacy = false } = {}) {
+  async function workspaceRequest(operation, input, { signal } = {}) {
     if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
     const { scope, csrf } = await loadScope();
     signal?.throwIfAborted();
-    const body = { ...input, version: 1, scope };
-    if (!legacy) {
-      try {
-        return await request('/session/workspace-data-v2/' + operation, { csrf, signal, body });
-      } catch (error) {
-        const missingRoute = error?.status === 404 && (error.reason ?? error.code) === 'not_found';
-        if (!missingRoute || operation === 'saveDefinition') throw error;
-      }
-    }
-    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...body, propertyKinds: 3 } });
+    return request('/session/workspace-data-v2/' + operation, { csrf, signal, body: { ...input, version: 1, scope } });
   }
 
   async function syncRequest(operation, body, { signal } = {}) {

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, 
 import { DatabaseButton, DatabaseInput, DatabasePopover } from '../../components/WorkspaceDatabaseControls';
 import { below, type PageMenuState } from '../tree/PageMenu';
 import { PageTitleField } from '../PageTitleField';
-import { changeAllowed, optionsAllowed, useCapabilities } from './capabilities';
+import { changeAllowed, useCapabilities } from './capabilities';
 import { Calendar } from './Calendar';
 import { Action, EditorForm, Icon } from './controls';
 import { CellValue, OptionRemoval, propertyIcon, SelectLabel } from './Properties';
@@ -462,7 +462,7 @@ function Board({ data, selected, readOnly, rowMenu, titleEdit, finishTitle, open
   const groups = sections(data).map(section => ({ ...section, rows: section.rows.filter(row => !parents.has(row.id)) }));
   const hasUnassignedGroup = groups.some(section => section.group?.value === null);
   const capabilities = useCapabilities();
-  const editableOptions = !readOnly && property?.kind === 'select' && optionsAllowed(capabilities);
+  const editableOptions = !readOnly && property?.kind === 'select' && changeAllowed(capabilities);
   const [renaming, setRenaming] = useState<string>();
   const [adding, setAdding] = useState<HTMLElement>();
   const [removing, setRemoving] = useState<{ option: Option; anchor: HTMLElement }>();

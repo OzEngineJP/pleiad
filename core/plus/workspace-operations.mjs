@@ -2,7 +2,7 @@
 // Plus が配るブラウザー版（web/ui/data/plus-workspace.mjs）が、このファイルを同じように使う（コピーは無い）。
 // node の機能は使わない（ブラウザーでも読める）。2 つの版の違いは、Plus へ出す口（app）だけ:
 //   app.loadScope()                              -> Promise<{ scope: { tenantId, workspaceId } }>
-//   app.workspaceRequest(operation, input, opts) -> Plus の workspace-data/<operation>（scope と version は口が足す）
+//   app.workspaceRequest(operation, input, opts) -> Plus の workspace-data-v2/<operation>（scope と version は口が足す）
 //   app.syncRequest(operation, body, opts)       -> Plus の workspace-page-sync/<authorize|exchange>
 //   app.attachmentRequest(pageId, body, opts)    -> 今の範囲の、ページごとの共有の添付の口へ POST
 //   app.sharingRequest(method, path, body, opts) -> Plus の /tenants/{t}/… の口（添付の削除・ごみ箱からの復元もここから）
@@ -10,26 +10,12 @@
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
 import { isObject, requireValue, WorkspaceError } from '../workspace-data-core/validation.mjs';
-import { creatableKinds, offeredKinds, saveLegacyDatabase } from './workspace-definition.mjs';
-
-const missingRoute = error => error?.status === 404 && (error.reason ?? error.code) === 'not_found';
-
-export async function requestWorkspaceData(post, operation, input, scope, legacy = false) {
-  const body = { ...input, version: 1, scope };
-  if (!legacy) {
-    try {
-      return await post('/workspace-data-v2/' + operation, body);
-    } catch (error) {
-      if (!missingRoute(error) || operation === 'saveDefinition') throw error;
-    }
-  }
-  return post('/workspace-data/' + operation, { ...body, propertyKinds: 3 });
-}
+import { propertyKinds } from '../workspace-data-core/database.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],
-  ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
+  ['GENERATION', 409], ['SCOPE', 409], ['READ_ONLY', 409], ['CAPACITY', 413], ['QUOTA_EXCEEDED', 413], ['UPDATE_REQUIRED', 426], ['UNSUPPORTED', 501], ['UNAVAILABLE', 503]]);
 const statusCode = new Map([[400, 'INVALID'], [401, 'UNAUTHORIZED'], [403, 'FORBIDDEN'], [404, 'NOT_FOUND'], [409, 'CONFLICT'],
-  [413, 'QUOTA_EXCEEDED'], [429, 'UNAVAILABLE']]);
+  [413, 'QUOTA_EXCEEDED'], [426, 'UPDATE_REQUIRED'], [429, 'UNAVAILABLE']]);
 // 画面が読み取る名前（pages-store.ts の errorFor）にそろえて返す Plus の誤りの名前。
 // READ_ONLY は、削除予定の組織が書き込みを全部断るときの名前（編集の重なりの CONFLICT とは別。再試行では通らない）。
 // 名前を持たない古い Plus は同じ 409 を conflict で返すので、そちらは今までどおり CONFLICT になる
@@ -115,23 +101,10 @@ const publicPage = ({ snapshot: _snapshot, databaseViews: _views, ...page }) => 
 const fail = (code, message) => { throw new WorkspaceRelayError(code, message); };
 
 /**
- * 画面が「この版の Plus のページでは、この入口を出さない」を決める印（POST /workspace-data/capabilities の答え）。
- * 画面が知らない（古い画面・ローカルのストア）ときは印が無い = 全部出す。中継・ブラウザー版が持たない操作の入口を出さないための表で、
- * 読み取り専用（readOnly）の見分けとは別。
+ * Plus とローカルのストアで異なる操作を、ページとデータベースの画面に伝える。
  * - propertyKinds: 列を足すときに選べる種類
- * - propertyEdit: 今ある列の名前・選択肢・並び・幅の編集（Plus に選択肢の編集・列の並べ替えの操作が無い）
- * - propertyRename: 今ある列の名前の変更。capabilitiesWithPlus が、propertyRename: true と答える Plus のときだけ true にする
- *   （無い = propertyEdit に従う。Plus では false）
- * - propertyOptions: 選択肢の追加・名前・色・並び・削除（セルで新しい値を打って作るのも含む）。capabilitiesWithPlus が、propertyOptions: true と
- *   答える Plus のときだけ true にする（無い = propertyEdit に従う。Plus では false）
- * - propertyOptionIcons: 選択肢のアイコンの編集。capabilitiesWithPlus が、propertyOptionIcons: true と答える Plus のときだけ true にする
- *   （無い = propertyEdit に従う。Plus では false）
- * - propertyChange: 今ある列の種類の変更と、数式・関係・集計の中身の編集。capabilitiesWithPlus が、種類を答える Plus のときだけ true にする
- *   （それより古い Plus・つながらないときは false。印が無い = ローカルのストアは出す）
- * - columnWidths: 列の幅（Plus のビューの設定が幅を持たない）
- * - groupBy: 「グループ分け」の項目（ボードでは横のまとまり）。capabilitiesWithPlus が、groupBy: true と答える Plus のときだけ true にする
- * - subItems: 「サブアイテム」（同じデータベースを指す関係の列で、行を親子に並べる）。capabilitiesWithPlus が、subItems: true と答える Plus のときだけ出す
- * - viewDelete: ビューの「削除」。capabilitiesWithPlus が、viewDelete: true と答える Plus のときだけ出す
+ * - propertyEdit: 列の削除・並べ替え（Plus の画面では提供しない）
+ * - columnWidths: 列の幅（Plus の画面では変更できない）
  * - filterContains: 「含む」の絞り込みを選べる列の種類（Plus は text と multi_select だけ）
  * - transfer: データベースの「インポート」「エクスポート」の入口（取り込み・書き出しの操作が無い）
  * - rowReorderEnd: 行を末尾へ移す操作。Plus の updateRow は beforeId（どの行の前か）だけなので false。
@@ -145,12 +118,13 @@ const fail = (code, message) => { throw new WorkspaceRelayError(code, message); 
  *   この表は Plus がその取り決めを配ってから出す。データベース（'databaseView'）はページとして作るので、本文のブロックを書かない
  */
 export const pagesCapabilities = Object.freeze({
-  propertyKinds: [...creatableKinds],
+  propertyKinds: [...propertyKinds],
   propertyEdit: false,
+  propertyChange: true,
   columnWidths: false,
-  groupBy: false,
-  subItems: false,
-  viewDelete: false,
+  groupBy: true,
+  subItems: true,
+  viewDelete: true,
   filterContains: ['text', 'multi_select'],
   transfer: false,
   rowReorderEnd: false,
@@ -169,31 +143,6 @@ export const scheduledForDeletion = tenant => typeof tenant?.deleteAt === 'strin
 /** 選んでいるワークスペース（tenant）の capabilities。ゲスト・削除予定の組織は、ページ・データベースを作る・消す・動かす入口を出さない */
 export const capabilitiesFor = tenant => tenant?.role === 'guest' || scheduledForDeletion(tenant)
   ? { ...pagesCapabilities, structure: false } : pagesCapabilities;
-
-/**
- * capabilitiesFor に、Plus が作れると答えた種類（数式・関係・集計・URL・ファイル・作成と最終更新など。offeredKinds）を足す。
- * ask は Plus の workspace-data/capabilities。答えない（それより古い）Plus・つながらないときは capabilitiesFor のまま
- */
-export async function capabilitiesWithPlus(tenant, ask) {
-  const base = capabilitiesFor(tenant);
-  let answer;
-  try { answer = await ask(); } catch { return base; }
-  if (answer?.definitionSave === true) return { ...base, propertyKinds: [...creatableKinds, ...offeredKinds],
-    propertyChange: true, propertyRename: true, propertyOptions: true, propertyOptionIcons: true,
-    groupBy: true, subItems: true, viewDelete: true };
-  const offered = answer?.propertyKinds;
-  if (!Array.isArray(offered)) return base;
-  // 種類を答える Plus は、列の種類の変更・数式や関係や集計の編集（changeProperty）も持つ。答えない Plus では出さない。
-  // 列の名前の変更（renameProperty）は propertyRename: true、選択肢の編集（changeOptions）は propertyOptions: true、
-  // 選択肢のアイコンは propertyOptionIcons: true と答える Plus だけ
-  const kinds = offeredKinds.filter(kind => offered.includes(kind) && (kind !== 'person' || answer.personCandidates === true));
-  return { ...base, propertyKinds: [...base.propertyKinds, ...kinds], propertyChange: true,
-    ...(answer.propertyRename === true && { propertyRename: true }), ...(answer.propertyOptions === true && { propertyOptions: true }),
-    ...(answer.propertyOptionIcons === true && { propertyOptionIcons: true }),
-    // ビューのグループ分け・サブアイテム（settings.groupBy・subItems）と、ビューの削除（deleteView）
-    ...(answer.groupBy === true && { groupBy: true }), ...(answer.subItems === true && { subItems: true }),
-    ...(answer.viewDelete === true && { viewDelete: true }) };
-}
 
 /** ワークスペースの切り替えの見出し。ゲストとして入っている所（ページ単位の共有）は、組織と分けて「共有されたページ」に置く */
 const workspaceGroup = tenant => tenant.role === 'guest' ? 'shared' : tenant.kind === 'personal' ? 'personal' : 'organization';
@@ -493,13 +442,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
   async function saveDatabase({ id, properties, views, ifRevision, requestId }, context) {
     requireValue(typeof id === 'string' && id && Array.isArray(properties) && Array.isArray(views)
       && Number.isSafeInteger(ifRevision) && ifRevision >= 1, 'Invalid database definition');
-    try {
-      return await context.send('saveDefinition', { id, properties, views, ifRevision, requestId: requestId ?? crypto.randomUUID() });
-    } catch (error) {
-      if (!missingRoute(error)) throw error;
-      const legacy = (operation, input) => app.workspaceRequest(operation, input, { ...context.options, legacy: true });
-      return saveLegacyDatabase({ id, properties, views, ifRevision }, legacy, fail);
-    }
+    return context.send('saveDefinition', { id, properties, views, ifRevision, requestId: requestId ?? crypto.randomUUID() });
   }
 
   return {
@@ -519,7 +462,7 @@ export function createPlusWorkspaceOperations({ app, read, identity = async () =
 /**
  * Plus のページにまだ無い操作（取り込み・書き出し・被リンク）。どちらの版も 501 UNSUPPORTED で断る。
  * 画面は capabilities（transfer: false）で入口を出さないので、ふつうは呼ばれない。
- * 数式の確認（parseFormula）は Plus の同じ名前の操作へそのまま出す（古い Plus は持たないが、そのときは画面が数式の列を出さない）
+ * 数式の確認（parseFormula）は Plus の同じ名前の操作へそのまま出す
  */
 export const unsupportedOperations = Object.freeze(['exchange', 'backlinks',
   'exportWorkspace', 'previewWorkspace', 'importWorkspace', 'exportMarkdown', 'importMarkdown', 'previewCsv', 'importCsv', 'exportCsv']);
