@@ -53,6 +53,8 @@ function layer(test, env) {
   test.ok('後ろの窓は、前の窓に隠れていないので描き続ける（data-paused が無い）', !win('a').hasAttribute('data-paused'));
 
   test.ok('body(id) は窓の中身の面。無い窓は null', layer.body('a') === win('a').querySelector('.win-body') && layer.body('zz') === null);
+  const frame = env.document.createElement('iframe');
+  layer.body('a').prepend(frame);
 
   layer.setState('a', 'ホストがオフライン');
   const state = win('a').querySelector('.state');
@@ -64,6 +66,8 @@ function layer(test, env) {
   env.pointer(win('a'), 'pointerdown');
   test.ok('前に出ていない窓を押すと前に出る（onFocus も呼ぶ）', model.front === 'a' && focused.at(-1) === 'a'
     && win('a').classList.contains('front') && win('a').style.zIndex === '41');
+  test.ok('窓の状態が変わっても、呼び出し側の iframe と膜は同じ面に残る',
+    frame.parentElement === layer.body('a') && layer.body('a').lastElementChild.className === 'win-shield');
   const count = focused.length;
   env.pointer(win('a'), 'pointerdown');
   test.ok('すでに前の窓を押しても、何も起きない', focused.length === count);
@@ -103,10 +107,13 @@ function layer(test, env) {
   env.pointer(bar, 'pointermove', { clientX: 350, clientY: 50 });
   test.ok('帯のドラッグで位置が動く', model.get('a').x === from.x + 50 && model.get('a').y === from.y + 30
     && win('a').style.left === `${from.x + 50}px`);
+  env.pointer(bar, 'pointermove', { clientX: 360, clientY: 60 });
+  test.ok('ドラッグ中の次の移動もつかんだ位置からの差で決まる',
+    model.get('a').x === from.x + 60 && model.get('a').y === from.y + 40);
   env.pointer(bar, 'pointerup');
   test.ok('離すと印が外れる', !root.classList.contains('moving'));
   env.pointer(bar, 'pointermove', { clientX: 600, clientY: 400 });
-  test.ok('離したあとの動きは追わない', model.get('a').x === from.x + 50);
+  test.ok('離したあとの動きは追わない', model.get('a').x === from.x + 60);
   env.pointer(win('a').querySelector('.wbtn.x'), 'pointerdown', { clientX: 10, clientY: 10 });
   test.ok('ボタンの上でつかんでも動かさない', !root.classList.contains('moving'));
 

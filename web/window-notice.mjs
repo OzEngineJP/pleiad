@@ -2,9 +2,8 @@
 // 窓のつなぎ方の状態（web/plus-host-transport.mjs の openWindow が出す state）を、帯の状態の文字と、案内の中身に直す。
 // 文言は土台の案内と同じ app.hostNotice.*（ホストの案内）・app.remoteStop.*（止まった案内）を使い、窓だけの文は app.hostWindow.*。
 import { t as translate } from './i18n.mjs';
-import { el } from './dom.mjs';
 import { noticeOf } from './plus-host-link.mjs';
-import { spinner } from './remote-parts.mjs';
+import { createWindowNotice } from './generated/react.mjs';
 
 /** 窓の案内のボタン。retry・approve は窓の接続の操作、reload はページの読み込み直し */
 export const WINDOW_ACTIONS = new Set(['retry', 'approve', 'reload']);
@@ -67,29 +66,18 @@ function view(notice, { code }, t, shown) {
   });
 }
 
+const presentations = new WeakMap();
+
 /** 案内を窓の面に描く。overlay が null なら面を空にして隠す。onAction には action（retry | approve | reload）を渡す */
 export function paintWindowNotice(root, overlay, onAction) {
-  root.replaceChildren();
   root.hidden = !overlay;
-  if (!overlay) return;
-  root.dataset.notice = overlay.id;
-  const box = el('div', 'box');
-  if (overlay.kind === 'wait') {
-    const line = el('div', 'wait');
-    line.append(spinner(), el('span', null, overlay.title));
-    box.append(line);
-    root.setAttribute('role', 'status');
-  } else {
-    box.append(el('h6', null, overlay.title));
-    if (overlay.code) box.append(el('div', 'code', overlay.code));
-    if (overlay.body) box.append(el('p', null, overlay.body));
-    if (overlay.action && WINDOW_ACTIONS.has(overlay.action)) {
-      const button = el('button', 'btn btn-primary', overlay.actionLabel);
-      button.type = 'button';
-      button.onclick = () => onAction?.(overlay.action);
-      box.append(button);
-    }
-    root.setAttribute('role', 'alert');
+  let present = presentations.get(root);
+  if (!overlay) { present?.(null); return; }
+  if (!present) {
+    present = createWindowNotice(root);
+    presentations.set(root, present);
   }
-  root.append(box);
+  root.dataset.notice = overlay.id;
+  root.setAttribute('role', overlay.kind === 'wait' ? 'status' : 'alert');
+  present(overlay, WINDOW_ACTIONS.has(overlay.action) ? () => onAction?.(overlay.action) : undefined);
 }
