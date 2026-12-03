@@ -172,7 +172,7 @@ export function createTerminalTracker() {
 
     /**
      * `thread/backgroundTerminals/list` の `data` から、裏の端末を作り直す（保持役の子の app-server を引き継いだ新しいサーバー。無停止の更新 段階 3）。
-     * 要素の形は { itemId, processId, command, cwd, ... }（codex-cli 0.160.0 を実測。docs/zero-downtime-update/stage3-codex.md）。出力は付け直した後の分から。
+     * 要素の形は { itemId, processId, command, cwd, ... }（codex-cli 0.160.0 を実測。docs/specs/host.md）。出力は付け直した後の分から。
      * 作り直した件数を返す
      */
     restore(entries) {

@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Kotlin port of core/remote/device-link.mjs (docs/remote.md §3.2・§4.4・§7.4): one line from the device through the
+// Kotlin port of core/remote/device-link.mjs (docs/specs/remote-relay.md): one line from the device through the
 // relay to the host, with reconnects and states. Loop-confined; the blocking relay handshake runs on a worker thread.
 //
 // state: connecting | connected | offline | host-offline | revoked | stopped
@@ -57,7 +57,7 @@ object LinkRules {
         via == "plus" && closeCode == 4429 && reason == "admit rate" -> "offline"
         goaway == "revoked" || closeCode == 4401 -> "revoked"
         goaway == "shutdown" || closeCode == 4404 || closeCode == 4408 -> "host-offline"
-        // The relay's authz plugin failed transiently (docs/remote.md §5.7). Retry after a while.
+        // The relay's authz plugin failed transiently (docs/specs/remote-relay.md). Retry after a while.
         closeCode == 1013 -> "offline"
         else -> "offline"
     }

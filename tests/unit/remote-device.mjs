@@ -1,4 +1,4 @@
-// 端末の側（core/remote/device.mjs・device-link.mjs・device-proxy.mjs、docs/remote.md §3.3・§7、issue #14）。
+// 端末の側（core/remote/device.mjs・device-link.mjs・device-proxy.mjs、docs/specs/remote-relay.md、issue #14）。
 // 中継（relay/server.mjs）をこのプロセスで、fake バックエンドのサーバーを別プロセスで立て、
 // 端末のモジュールでペアリングし、端末内プロキシの URL を素の HTTP と ws で叩く。LLM もネットワークも使わない。
 import fs from 'node:fs/promises';

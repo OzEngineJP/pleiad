@@ -1,5 +1,5 @@
 // チャンネル・bot・記憶・ルーティンのデータの形（契約）と、id の作り方・発言者の検査・bot の会話へ渡す包みの組み立て。
-// 正本は docs/channels.md（今の動き）と。SDK も DOM も import しない純粋な部品。
+// 正本は docs/specs/host.md（今の動き）と。SDK も DOM も import しない純粋な部品。
 // 各パッケージ（channels / bots / memory / routines）はこの形に従い、形を変えるときはここと docs を直す。
 //
 // 置き場（<data> = AGENT_HOST_DATA）:

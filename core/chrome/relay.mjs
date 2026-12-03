@@ -1,4 +1,4 @@
-// エージェントのブラウザー（PC の Chrome）の絞り込みの中継（docs/inapp-browser.md「Chrome の中継」）。
+// エージェントのブラウザー（PC の Chrome）の絞り込みの中継（docs/specs/web.md「Chrome の中継」）。
 //
 // 会話ごとに鍵付きの loopback の ws の端点（ws://127.0.0.1:<port>/devtools/browser/<鍵 48 桁>）を出し、
 // Chrome への 1 本の接続（core/chrome/connection.mjs）の上で、その会話の窓の範囲にだけ絞った CDP を中継する。

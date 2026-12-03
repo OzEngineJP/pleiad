@@ -1,4 +1,4 @@
-// 中継の認可の差し込み（relay/server.mjs、docs/remote.md §5.7）。
+// 中継の認可の差し込み（relay/server.mjs、docs/specs/remote-relay.md）。
 // 差し込みがあるときの振る舞いだけを見る。差し込み無しで今のまま動くことは tests/unit/relay.mjs が見る。
 import crypto from 'node:crypto';
 import http from 'node:http';

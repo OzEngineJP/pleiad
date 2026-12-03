@@ -1,4 +1,4 @@
-// アプリの承認の判定（docs/computer-use.md「判定の順」）。純粋な関数だけ。
+// アプリの承認の判定（docs/specs/desktop.md「判定の順」）。純粋な関数だけ。
 import { scopeRank, autonomyRank } from '../modes.mjs';
 import { isForbiddenApp, isHighRiskApp } from './apps.mjs';
 import { computerUsePrefs } from '../../web/computer-prefs.mjs';

@@ -1,5 +1,5 @@
 import { dismissPopup } from './dismiss-popup.mjs';
-// リモートの窓の印（docs/remote.md §7.2 の 1。2026-11-09 承認: 帯のバッジから脇のいちばん下の行へ。案 A）。
+// リモートの窓の印（docs/specs/remote-relay.md の 1。2026-11-09 承認: 帯のバッジから脇のいちばん下の行へ。案 A）。
 // 端末のアプリ（デスクトップ版の desktop/remote-preload.cjs）が window.plyRemote を渡したときだけ描く。
 // 脇のいちばん下に差しの青の 1 行「⇄ リモート: ホスト名」を常に出す（閉じるボタンは無い）。
 // 押すと接続の情報と「この窓を閉じる」の小さな面が上向きに開く。畳んだレールでは ⇄ を設定の上、
@@ -180,7 +180,7 @@ export function setupRemoteBadge({ remote = globalThis.window?.plyRemote, doc = 
 const BACK = 'M15 6l-6 6 6 6';
 
 /**
- * モバイル版の殻（docs/remote.md §8.2 の H1 配置・塗りなし）。
+ * モバイル版の殻（docs/specs/remote-relay.md の H1 配置・塗りなし）。
  * ホスト名を 2 か所に置き、見せる方は画面の幅で CSS が決める（style.css の「モバイル版の殻」）:
  *   - 701px 以上: 上端の帯（脇と同じ面）の左に「‹ ⇄ ホスト名」の pill（.host-bar の .remote-badge）
  *   - 700px 以下: タイトルの下に差しの青の添え字「⇄ ホスト名」（.title-col の .host-sub）

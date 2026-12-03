@@ -1,4 +1,4 @@
-// fake の台本 "held:<台本>"（無停止の更新 段階 2 の 2b-5。docs/zero-downtime-update/stage2-server-state.md §6）。
+// fake の台本 "held:<台本>"（無停止の更新 段階 2 の 2b-5。docs/specs/host.md）。
 // <台本> を別プロセスの偽の CLI（fake-agent.mjs）で走らせ、保持役（core/holder/）の子に載せる。偽の CLI は fake の台本をそのまま動かし、
 // 出来事を 1 行 1 JSON で出す（行は fake の出来事そのもの。cli.* は偽の CLI とバックエンドの間の取り決め）。サーバーを入れ替えても CLI は走り続け、
 // 新しいサーバーが記録を再生して続きを受ける（fake の adoptTurn）。

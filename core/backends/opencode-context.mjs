@@ -1,7 +1,7 @@
 // Pleiad がコンテキストを担当する OpenCode v2 のターンの起動設定。
 // 設定の写しと独立した HOME を使い、担当する指示・Skills・MCP を設定から外す。
 // OpenCode に任せる設定は絶対パスで渡し直す。下位の read が読み込んだ指示は
-// plugin がモデルの文脈から除く（docs/multi-backend.md §2.10）。
+// plugin がモデルの文脈から除く（docs/specs/host.md）。
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';

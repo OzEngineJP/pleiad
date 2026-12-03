@@ -1,7 +1,7 @@
 // 途中でサーバーを止めて起こし直す（tests/lib/restart.mjs）: 保持役に載せた、次の発言を待つ agy（idle の子）が残らない。
 //
 // 待つ agy を止めるタイマー（core/backends/antigravity.mjs の armIdle）は前のサーバーのメモリにあり、ターンの終わりに札と印も外れているので、
-// 新しいサーバーは付け直さず、使い回しもしない。起動で止める（core/backends/antigravity.mjs の sweepIdleAtStart・core/backends/acp-held.mjs の sweepIdleAcp。docs/zero-downtime-update/stage3-agy.md）。
+// 新しいサーバーは付け直さず、使い回しもしない。起動で止める（core/backends/antigravity.mjs の sweepIdleAtStart・core/backends/acp-held.mjs の sweepIdleAcp。docs/specs/host.md）。
 //   1. 待っている agy（I）を持ったまま普通に止めて起こし直すと、agy のターンを始めなくても子が止まり、エージェント定義の置き場（held-*）も消える
 //   2. 同じ起こし直しで、ターン中の agy（R。札と印がある）は止めずに付け直し、ターンは 1 回だけ ok で締まる。次のターンも同じ agy を使う
 //   3. 止めた I の次のターンは `session/resume` で起こし直して続く

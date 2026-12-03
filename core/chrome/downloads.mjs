@@ -1,4 +1,4 @@
-// 会話の Chrome のウィンドウで始まったダウンロードの記録（docs/inapp-browser.md「ダウンロード」）。
+// 会話の Chrome のウィンドウで始まったダウンロードの記録（docs/specs/web.md「ダウンロード」）。
 //
 // 中継（relay.mjs）が、Chrome のブラウザー全体のイベント（Browser.downloadWillBegin・downloadProgress）のうち、
 // 会話のタブで始まったものだけを begin・progress で渡す。ここは会話ごとの一覧（新しい順）を持ち、変わるたびに emit('tab:downloads', …) で画面へ出す。

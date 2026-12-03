@@ -1,6 +1,6 @@
 // main（Electron のメインプロセス）への口。core が main に頼む機能（secret・computer use・内蔵ブラウザー・
 // os-open・resident・locale・update-lock・ready など）は、process.parentPort を直に触らず、この口を通す
-// （docs/zero-downtime-update/design.md §7.1）。
+// （docs/specs/desktop.md）。
 //
 // 口は parentPort と同じ形（on('message', ({ data }) => …)・postMessage）に、つながっているかを足したもの。
 //   hosted    main の下で動く起動か（デスクトップ版）。起動の形で決まり、途中で切れても変わらない

@@ -1,4 +1,4 @@
-// 会話の Chrome のウィンドウのダウンロードの、サーバー側の配線（docs/inapp-browser.md「ダウンロード」）:
+// 会話の Chrome のウィンドウのダウンロードの、サーバー側の配線（docs/specs/web.md「ダウンロード」）:
 //   - 操作（browser.listDownloads・browser.cancelDownload）: エージェントは自分の会話の一覧だけ読める・止めるのは画面とリモートの端末だけ
 //   - ply_browser の list_downloads: 中継のあるホストだけに載る・引数の検査・待ちにターンの中断の合図を渡す
 //   - 会話の行（present kind: 'chromeDownload'）: 決まった項目だけを残す

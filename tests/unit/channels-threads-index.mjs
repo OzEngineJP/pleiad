@@ -1,4 +1,4 @@
-// スレッドの索引（core/channels/service.mjs の threads・setThreadStatus・markRead の threadId。docs/channels.md「操作」）。
+// スレッドの索引（core/channels/service.mjs の threads・setThreadStatus・markRead の threadId。docs/specs/host.md「操作」）。
 // 脇の 2 つの並べ方（チャンネル｜状態）の材料: チャンネルごとの最近のスレッド・件数・未読・状態。実ファイルを一時ディレクトリに置いて確かめる。
 import fs from 'node:fs/promises';
 import os from 'node:os';

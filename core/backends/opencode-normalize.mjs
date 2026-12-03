@@ -9,7 +9,7 @@ export const PLY_SERVERS = ['ply_agents', 'ply_control', 'ply_computer', 'ply_br
 
 /**
  * OpenCode のツールの名前 -> 表示の名前。Pleiad の MCP のツールは、Claude と同じ `mcp__<サーバー>__<ツール>` にそろえる
- * （ply_computer の結果の表示・委譲のツールの見分けがこの名前を見る。docs/computer-use.md「tool.start / tool.result」）
+ * （ply_computer の結果の表示・委譲のツールの見分けがこの名前を見る。docs/specs/desktop.md「tool.start / tool.result」）
  */
 export function toolName(name) {
   const raw = String(name ?? '');

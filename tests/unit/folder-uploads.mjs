@@ -1,4 +1,4 @@
-// 手元のフォルダーを送る口（core/folder-uploads.mjs、docs/remote.md §8.1、issue #15）。
+// 手元のフォルダーを送る口（core/folder-uploads.mjs、docs/specs/remote-relay.md、issue #15）。
 // パスの検査・送り先の規則・続きから・中断・上書きの確認・古い途中の掃除を、使い捨ての置き場で直接確かめ、
 // 最後に fake バックエンドのサーバーで WS のコマンドとして通し、送り先を会話の作業フォルダー（nextSettings.cwd）にする。
 import fs from 'node:fs/promises';

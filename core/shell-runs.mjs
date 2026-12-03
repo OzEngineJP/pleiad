@@ -1,4 +1,4 @@
-// 入力欄の `!`（シェルの行）で走らせたコマンドの管理（docs/multi-backend.md「シェルの行」）。
+// 入力欄の `!`（シェルの行）で走らせたコマンドの管理（docs/specs/host.md「シェルの行」）。
 //
 // - 走らせ方はバックエンドの capabilities.shell で決まる
 //   - 'host'   … Pleiad がホストのシェルで走らせ（core/host-shell.mjs）、結果を会話の「未送の追記」（会話の記録の shellPending）に貯める。

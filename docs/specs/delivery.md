@@ -1,0 +1,23 @@
+---
+title: 配布と更新
+paths:
+  - releases/
+  - .github/workflows/
+  - desktop/
+---
+
+## デスクトップの配布
+
+通常版と先行版はデスクトップのリリース手順の版を使う。Microsoft Store 版ではパッケージ識別子と実行エイリアスを使い、データをパッケージ用の場所で管理する。既存の Windows アプリと区別した更新と問い合わせ先は [Microsoft Store の手順](../microsoft-store.md) に従う。更新の切り替えとデータ保護は [デスクトップの配布手順](../desktop-releases.md) を参照。
+
+- デスクトップの通常版は Latest、先行版は Pre-release とし Android 版と公開先を分ける。
+- デスクトップの Evaluation release は通常版と先行版のタグで起動し、Android タグを対象外にする。
+- インストーラーとは別の版別実行場所にサーバーと保持役を置き、同梱した Node.js で動かす。
+- 更新はロック・通常停止・通常起動を通り、データ形式の変更を扱う。
+
+## モバイルの配布
+
+配布ワークフローは検証を行い、署名とストアの認証を配布環境から取得する。現在の Android パッケージの公開・内部配布は [Android の配布手順](../android-releases.md) を使う。旧識別子は現在の配布対象外とする。iOS の TestFlight の流れは [iOS の配布手順](../ios.md) を参照。
+
+- Android の APK は Android に関係する変更で main から独立したタグへ配布する。
+- 配布番号はコミット数とパッケージの版から作り、既存タグは再発行しない。

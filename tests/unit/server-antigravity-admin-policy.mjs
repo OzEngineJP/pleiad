@@ -1,5 +1,5 @@
 // 組織の管理ポリシー（Gemini Enterprise の「ターミナル自動実行モード」が要審査・「MCP サーバー」が無効）で動く agy を、
-// 黙って普通の完了にせず、画面・控え・委譲の結果に出す（docs/multi-backend.md §2.8「組織の管理ポリシー」・issue #169）。
+// 黙って普通の完了にせず、画面・控え・委譲の結果に出す（docs/specs/host.md「組織の管理ポリシー」・issue #169）。
 // 本物の agy は使わない（tests/lib/fake-agy.mjs の FAKE_AGY_ADMIN_REVIEW・FAKE_AGY_MCP_DISABLED と admin-denied の台本。形は実機 1.5 系の観測）
 import fs from 'node:fs/promises';
 import os from 'node:os';

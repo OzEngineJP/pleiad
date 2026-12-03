@@ -1,4 +1,4 @@
-// ターンの保持役（無停止の更新 段階 2 の 2a。docs/zero-downtime-update/design.md §4、plan.md「2a 保持役」）の規約 v1 と、パイプ・秘密のファイルの名前。
+// ターンの保持役（無停止の更新 段階 2 の 2a。docs/specs/desktop.md、plan.md「2a 保持役」）の規約 v1 と、パイプ・秘密のファイルの名前。
 // 保持役（core/holder/holder.mjs）とサーバー側の口（core/holder/client.mjs）が使う。Node の組み込みだけ（bin/pleiad.mjs と同じ縛り）。
 //
 // 名前付きパイプ \\.\pipe\pleiad-holder-<データ置き場と利用者のハッシュ>-v<規約の版>。1 行 1 JSON（core/link-codec.mjs）。**この形は版をまたいで変えない（v1）**。

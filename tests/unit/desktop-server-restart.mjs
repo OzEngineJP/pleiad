@@ -1,4 +1,4 @@
-// サーバーが落ちたときの起こし直し（無停止の更新 段階 2 の 2e。desktop/server-restart.cjs、docs/zero-downtime-update/plan.md 2e）。
+// サーバーが落ちたときの起こし直し（無停止の更新 段階 2 の 2e。desktop/server-restart.cjs、docs/specs/desktop.md 2e）。
 // server process restart helper tests.//   - 起こす版（落ちたサーバーの runtimeKey の版が実行場所に残っていればそれ・無ければこの main の版）と、同じトークン・ポートの env
 //   - 起こせなかったとき（Job が許さない・実行場所が無い・起動の失敗・ready が来ない）は { ok: false, reason: 'failed' }。立ちかけたプロセスは止める
 //   - 続けて落ちる（windowMs の間に maxCrashes 回）なら起こさない・間が空けば数え直す・同時に 2 つは走らせない

@@ -1,7 +1,7 @@
 // ホストに任せたタスクの詳細が、経過を読めないとき（オフライン・読み出しの失敗）も手元の委譲と同じ筋（readonlyThread）で出ること（実ブラウザー）。
 // 依頼は「依頼」の吹き出し（Markdown）で、オフラインの走っているタスクは末尾に衛星の活動の行、終わったタスクの結果は
 // ホストの便りで写した分を 1 つの AI の発言として出す。古い形（依頼と結果の 2 つの箱・生の文字）へ戻らない確かめ
-// （docs/remote.md §4.5「オフライン」「古いホスト」、docs/design-system.md「ホストに任せた作業の詳細」）。
+// （docs/specs/remote-relay.md「オフライン」「古いホスト」、docs/design-system.md「ホストに任せた作業の詳細」）。
 // 本物の中継をこのプロセスで、ホストと端末のローカルのサーバー（どちらも fake バックエンド）を別プロセスで立てる。
 // 端末のサーバーは main の身代わり（tests/lib/remote-agent-parent-port.mjs）を付けて起こす。LLM も外部のネットワークも使わない。
 // 実行: node tests/browser/host-task-offline.mjs（HOST_TASK_SHOTS で撮影先を変えられる）

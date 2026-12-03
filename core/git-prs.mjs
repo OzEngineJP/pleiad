@@ -1,4 +1,4 @@
-// 会話の PR の状態を gh で読む（git パネルの頭の PR の行。docs/git-panel-pr.md）。
+// 会話の PR の状態を gh で読む（git パネルの頭の PR の行。docs/specs/web.md）。
 // gh pr view <URL> --json … の読み取りだけ（ネットワークは読むだけ。PR にも git にも書かない）。結果は URL ごとに 60 秒覚える。
 // 画面へは正規化した形だけを返す: { number, url, repo, title?, state?: open|draft|merged|closed, checks?: pass|fail|pending, child? }。
 // gh が無い・ログインしていないときは state・title・checks を付けず、reason（no-gh | no-auth）で理由を返す。

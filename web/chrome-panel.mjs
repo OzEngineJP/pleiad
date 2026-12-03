@@ -1,4 +1,4 @@
-// 右の欄の Chrome の映像（docs/inapp-browser.md）。
+// 右の欄の Chrome の映像（docs/specs/web.md）。
 // 会話の専用の Chrome の窓（エージェントが操作する、画面の外の見えない窓）の「今のタブ」の映像を、WS の screencast（source: 'chrome'）で受けて映す。
 // タブの列・アドレスバーは web/browser-unify.mjs が mountBrowserChrome で映像の上に置き、映像からの入力は useInput（web/screencast-frame.mjs の createScreencastInput）で送る。
 // 見る会話: パネルは開いた会話（owner）のもの。映すのはその会話か、窓のある直接の子の会話（sessionId）。子の Chrome を見ても会話は移らない（open(element, { target })）。

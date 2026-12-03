@@ -49,7 +49,7 @@ class LinkPolicyTest {
     }
 
     @Test fun close1013RetriesAsOffline() {
-        // The relay's authz plugin failed transiently (docs/remote.md §5.7). Not a revocation.
+        // The relay's authz plugin failed transiently (docs/specs/remote-relay.md). Not a revocation.
         assertEquals("offline", LinkRules.classifyClose(1013))
     }
 

@@ -1,4 +1,4 @@
-// エージェントのブラウザー（PC の Chrome）の止める・PC で操作する・この端末で操作する・任せる（docs/inapp-browser.md「Chrome の中継（開発中）」）。
+// エージェントのブラウザー（PC の Chrome）の止める・PC で操作する・この端末で操作する・任せる（docs/specs/web.md「Chrome の中継（開発中）」）。
 //
 // 窓（会話）ごとの状態:
 //   running  エージェントのターンの間（第 4 段の focus emulation の付け外しと同じ合図）

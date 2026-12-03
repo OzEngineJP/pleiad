@@ -1,4 +1,4 @@
-// 設定 › 委譲（委譲先の自動選択。docs/design-system.md「設定 › 委譲」、docs/agent-delegation.md「委譲先の自動選択」）。
+// 設定 › 委譲（委譲先の自動選択。docs/design-system.md「設定 › 委譲」、docs/specs/host.md「委譲先の自動選択」）。
 //
 // - 先頭のスイッチ「委譲先を自動で選ぶ」
 // - 「難しさの判定」: 判定に使うモデルを 1 つ選ぶ（既定 perplexity/pplx-decider-v1.2・「しない」も可）

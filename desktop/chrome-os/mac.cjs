@@ -1,5 +1,5 @@
 'use strict';
-// Chrome への接続の OS の層（macOS）。core/chrome/os.mjs の口の実装（docs/inapp-browser.md「OS ごとの層」）。
+// Chrome への接続の OS の層（macOS）。core/chrome/os.mjs の口の実装（docs/specs/web.md「OS ごとの層」）。
 // 窓の列挙・確認のダイアログの検出と許可・chrome://inspect/#remote-debugging のトグルは Swift ヘルパー
 // （desktop/computer/mac/ の pleiad-computer-helper）に JSON Lines で頼む。テストは偽の helper で動かす。
 

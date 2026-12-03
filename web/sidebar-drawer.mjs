@@ -19,7 +19,7 @@ export function createSidebarDrawer({
 
   const SIDEBAR_STORE = "agent-host-sidebar";
   let sidebarMoving;
-  // 狭い画面（style.css の「狭い画面・タッチ」と同じ 700px）では、脇は会話の上に重ねる引き出し（docs/remote.md §8.4）。
+  // 狭い画面（style.css の「狭い画面・タッチ」と同じ 700px）では、脇は会話の上に重ねる引き出し（docs/specs/remote-relay.md）。
   // 開閉は side-open で持ち、覚えない（広い画面の好み side-closed はそのまま残す）。会話を選ぶ・幕を押す・Esc で閉じる
   const narrowView = matchMedia("(max-width:700px)");
   narrowView.addEventListener('change', syncStripVisible, { signal });
@@ -28,7 +28,7 @@ export function createSidebarDrawer({
 
   // タップの中では開閉の印（side-open・aria-expanded）だけを付け、動き（--dur）を次のフレームから始める。
   // 一覧の描き直し・背後の inert・フォーカスは、開き始めた後（settleDrawer）へ回す。長い会話では main への inert の付け外しと
-  // たまった一覧の描き直しだけで 200ms 以上かかり、押してから動くまでが止まって見えた（docs/remote.md §8.4）
+  // たまった一覧の描き直しだけで 200ms 以上かかり、押してから動くまでが止まって見えた（docs/specs/remote-relay.md）
   let drawerSwipe = null;
   let drawerSettle = null;   // { frame, timer, safety, from, refocus }
   function setDrawer(open, { refocus = true } = {}) {

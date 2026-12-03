@@ -1,7 +1,7 @@
 // 次の発言を待つ agy を AGENT_HOST_AGY_IDLE_MS で止める（core/backends/antigravity.mjs の armIdle）。
 //
 // 動いている agy は起動の時にしかキーチェーンの資格情報を読まず、メモリのトークンを更新して書き戻す。
-// 長く生かした agy が、切り替えた後のログインを古い方で上書きするので、待っている agy を時間で止める（docs/multi-backend.md §2.8）。
+// 長く生かした agy が、切り替えた後のログインを古い方で上書きするので、待っている agy を時間で止める（docs/specs/host.md）。
 // 保持役に載せない子（サーバーの子）と載せる子（保持役の子）の両方で、
 // 止まる・次のターンは `--conversation` で起こし直す・ターンの間は止めない、を見る。
 // setTimeout の上限（2^31−1 ms）を超える値・Infinity は止めない扱い（そのまま渡すと 1 ms になり、ターンのたびに止まる。idleDelay）。

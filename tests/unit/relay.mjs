@@ -1,4 +1,4 @@
-// 中継サーバー（relay/server.mjs、docs/remote.md §5）。空きポートで立て、ws の素のクライアントで叩く。
+// 中継サーバー（relay/server.mjs、docs/specs/remote-relay.md）。空きポートで立て、ws の素のクライアントで叩く。
 // 暗号は中継の外なので、ここではバイト列が変わらずに届くことと、照合・行き先・上限だけを見る。
 import crypto from 'node:crypto';
 import WebSocket from 'ws';
@@ -429,7 +429,7 @@ export default async function (t) {
     }
   }
 
-  // ── 通知の線（docs/remote.md §5.6）──
+  // ── 通知の線（docs/specs/remote-relay.md）──
   {
     const { relay, port } = await startRelay({ notifyQueueMax: 3, notifyPerMinute: 8 });
     const blob = (n = 'a') => Buffer.from(`${n}`.padEnd(40, 'x')).toString('base64url');

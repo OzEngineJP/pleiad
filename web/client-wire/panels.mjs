@@ -76,7 +76,7 @@ export function wirePanels() {
     get nativeAddress() { return app.nativeAddress; }, set nativeAddress(value) { app.nativeAddress = value; }, get lastChannelAddress() { return app.lastChannelAddress; }, set lastChannelAddress(value) { app.lastChannelAddress = value; },
     get channelsUi() { return app.channelsUi; }, get openFromSearch() { return app.openFromSearch; }, get panels() { return app.panels; },
   }));
-  // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
+  // 通話モード（承認済み 2026-10-06。web/voice/、docs/specs/web.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
   ({ voiceUi: app.voiceUi } = app.chatVoice.initVoice());
   ({ botEnablement: app.botEnablement, channelsUi: app.channelsUi } = mountClientChannels({
     openTocSheet, createTocRowsPresentation, createBotFolders, createBotIdentity,

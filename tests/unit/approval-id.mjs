@@ -1,4 +1,4 @@
-// 承認のカードの id（無停止の更新 2b-6。core/approval-id.mjs。docs/zero-downtime-update/stage2-server-state.md §3 の 5・A3）。
+// 承認のカードの id（無停止の更新 2b-6。core/approval-id.mjs。docs/specs/host.md の 5・A3）。
 //   - ツールの id と会話の id が同じなら、別のプロセス（旧サーバーと新サーバー）でも同じ id
 //   - 会話が違えば別の id（委譲の子の承認を祖先の会話へ中継する複製も、会話の id で別になる）
 //   - ツールの id が無い承認は乱数

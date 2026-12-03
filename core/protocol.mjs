@@ -2,7 +2,7 @@
 // 互換のある追加は番号を据え置き、既存メッセージの意味が変わるときに上げる。
 //
 // v2: `sdk`（生の SDK メッセージ素通し）を廃止し、正規化イベントに置き換えた。
-//     バックエンドを跨いで同じ形で流れる（docs/multi-backend.md §2.2）。
+//     バックエンドを跨いで同じ形で流れる（docs/specs/host.md）。
 // v3: 状態グループのアイコン（setStatusIcon / statusIcon、listStatuses に icon）、
 //     runTurn の status（新規セッションに最初から状態を付ける）、lineage（系譜）、
 //     text.end の uuid（走っている最中の発言から分岐できるように）。
@@ -46,7 +46,7 @@ export const COMMANDS = new Set([
   'invoke',   // { op, args } -> その操作の返り値。失敗は code（NOT_FOUND・INVALID・READ_ONLY_MODE・NEEDS_UI・NEEDS_APPROVAL など）と、INVALID のとき issues: [{ path, code, message }]
   'agentTasks', 'agentTaskInstructions', 'cancelAgentTask',
   'retryAgentTask',             // { taskId, candidate: 'backend:model', account?, stop?, approved? } -> { task } | { confirm: { agent, mode } }。Claude の account は選んだ認証（'' はログイン中）。委譲カードの「別の候補でやり直す」
-  // 委譲先の自動選択（core/delegation-routing.mjs。docs/agent-delegation.md「委譲先の自動選択」）。自動選択に使うキーは返さない（hasKey だけ）
+  // 委譲先の自動選択（core/delegation-routing.mjs。docs/specs/host.md「委譲先の自動選択」）。自動選択に使うキーは返さない（hasKey だけ）
   'delegationRouting',          // { refresh? } -> { settings, defaults, difficulties, signals, conversationEfforts, key: { hasKey, via, keyRef }, limit, storage, warnings, candidates, accounts }
   'setDelegationRouting',       // { settings } -> 同上。prefs.json の delegationRouting に重ねて保存（null の項目は既定に戻す）。不正なら全体を断る
   'setApiKey',          // { id?, provider, label?, key } -> { id }（id があれば値の差し替え）。キーは返さない。人だけ（秘密の値）
@@ -75,7 +75,7 @@ export const COMMANDS = new Set([
   'compatEndpointDelete',   // { id } -> 一覧。キーも消す。選んでいる会話は次の送信の前に選び直しを求める
   'chatGptConnection',
   'compatEndpointDefault',  // { agent, id } -> 一覧。新しい会話の既定（'' = 公式）
-  // リモート（ホスト側。core/remote/connector.mjs、docs/remote.md §6.1）。どの画面からも触れる（全権限）。秘密・トークンは返さない
+  // リモート（ホスト側。core/remote/connector.mjs、docs/specs/remote-relay.md）。どの画面からも触れる（全権限）。秘密・トークンは返さない
   // スマホ・この PC への通知（core/notify）。presence は各画面の「いま見ている会話」、notifyRegister は中継越しのスマホの通知鍵と設定の登録
   // Pleiad Plus（core/plus/）。状態は plusStatus イベントで全接続へ。トークンは返さない
   'plusStatus',           // { refresh? } -> PlusStatus（{ available, state, needsUpdate, signedIn, login, account, email, reachable, error, urls, host, checkedAt }）。操作 plus.status と同じ
@@ -101,7 +101,7 @@ export const COMMANDS = new Set([
   'remoteRevokedHide',     // { key } -> RemoteStatus。取り消した端末を一覧から消す（鍵は通さないまま）
   'remotePlusRequestsResume', // {} -> RemoteStatus。続けて断ったので止めていた、公式の中継からの申し込みを再開する（RemoteStatus.plus.paused を消す）。ホストの PC の画面だけ
   'plusHostRebind',        // {} -> RemoteStatus。この PC の hostId がほかのアカウントに取られているとき、ホストの鍵を作り直して端末を全部取り消し、Plus へ登録し直す。人だけ
-  'setRemoteDeviceAgent',  // { id, stopAll? } -> 端末の行（agent を含む）。この端末から任された作業をすべて止める。docs/remote.md §4.5（端末ごとの許可は で無くした）
+  'setRemoteDeviceAgent',  // { id, stopAll? } -> 端末の行（agent を含む）。この端末から任された作業をすべて止める。docs/specs/remote-relay.md（端末ごとの許可は で無くした）
   'setRemoteResident',     // { keepRunning?, sleep?: 'working'|'off' } -> RemoteStatus。常駐の設定（§6.3。RemoteStatus.resident に { available, keepRunning, sleep }）
   'contextSettings', // { cwd? } -> { defaults, places: [{ id, path, kinds: { <kind>: { value, override, from } }, roots, overrides, current }] } 種類ごとの設定と継承（core/context-settings.mjs）
   'slashSkills',     // { cwd } -> 入力欄「/」の候補。コンテキスト画面と同じ探索結果からのスキル一覧（説明文付き）
@@ -248,7 +248,7 @@ export const COMMANDS = new Set([
   // 貼り付けた HTML の画像（https）をホストが取りに行く（core/image-import.mjs）
   "attachImport",    // { url, sessionId?, name?, importId? } -> { path, bytes, kind, mime, name }。取れなければ失敗（理由は画面に出さない）
   "attachImportCancel", // { importId } -> { cancelled }
-  // 手元のフォルダーをホストへ送る（core/folder-uploads.mjs、docs/remote.md §8.1）。リモート専用ではない一般の口
+  // 手元のフォルダーをホストへ送る（core/folder-uploads.mjs、docs/specs/remote-relay.md）。リモート専用ではない一般の口
   "uploadCheck",     // { name, dest?, paths } -> { dest, root, exists, inRoot, empty, conflicts, sample, needsConfirm }。送る前の下見
   "uploadStart",     // { name, dest?, files: [{ path, size, mtime }], overwrite } -> { uploadId, dest, received: [バイト], resumed, chunkBytes } | { needsConfirm, ... }
   "uploadChunk",     // { uploadId, file（files の位置）, offset, data（base64・512 KiB）} -> { received }。抜けがあれば書かずに今の位置
@@ -265,9 +265,9 @@ export const COMMANDS = new Set([
   'browserScreencastStop',   // { sessionId } -> {}。見るのをやめる（見る端末がいなくなれば止める）
   'browserScreencastAck',    // { sessionId, seq, mark? } -> {}。そのフレーム（mark なら印）を描き終えた（次のフレームを許す）
   'browserScreencastInput',  // { sessionId, tabId?, input: { type: tap|scroll|text|key, x?, y?, dx?, dy?, text?, key? } } -> {}
-  // コンピューターの操作（docs/computer-use.md）。ホストの OS を操作する命令ではなく止める側なので、リモートの端末からも受ける
+  // コンピューターの操作（docs/specs/desktop.md）。ホストの OS を操作する命令ではなく止める側なので、リモートの端末からも受ける
   'computerStop',            // { sessionId } -> { stopped }。その会話の走っているターン（貸している先の子のターンも）に止めた印を付け、main へ computer-stop を送る
-  // エージェントのブラウザー（PC の Chrome）への接続（docs/inapp-browser.md「Chrome への接続」）。つなぐ・切る・前に出すはホストの PC の画面だけ（browser.chrome*）
+  // エージェントのブラウザー（PC の Chrome）への接続（docs/specs/web.md「Chrome への接続」）。つなぐ・切る・前に出すはホストの PC の画面だけ（browser.chrome*）
   'chromeStatus',            // {} -> { state: off|setup|permission|denied|connected|unsupported, reason, dialog, product }。変わったら chromeBrowser イベント
   'chromeConnect',           // {} -> 状態。つなぐ（denied のときは「もう一度」）
   'chromeDisconnect',        // {} -> 状態。切る・やめる（確認が出ていれば閉じる）
@@ -331,7 +331,7 @@ export const EVENTS = new Set([
   "nextSettings", // { sessionId, nextSettings, worktreePending?, applied? }。applied: true は予約を今のターンへ効かせて消した印（送った・［今すぐ変える］）。今の値に戻した・取り消しには付かない
   "worktreesChanged", // worktree が増えた・消えた（sessionId は null）。右パネルの「残っている worktree」を取り直す
   "agentTaskChanged", // { taskId } 依頼元が委譲の子の設定を替えた（sessionId は null）。画面はその行を読み直す
-  // ---- チャンネル・bot・記憶・ルーティン（docs/channels.md「WS の出来事」。どれも sessionId は null で全接続へ。リモートの端末にも届く）
+  // ---- チャンネル・bot・記憶・ルーティン（docs/specs/host.md「WS の出来事」。どれも sessionId は null で全接続へ。リモートの端末にも届く）
   "channelsChanged", // { channel?: Channel, removed?: string } チャンネル・DM の定義と一覧の変化
   "channelPost",     // { channelId, op: add|edit|delete, post } 投稿の追加・編集・削除（bot のターンの投稿の進み具合は 1 秒に 1 回まで）
   "botNextActionsChanged", // { channelId, threadId } 入力欄に出す bot の候補の変化

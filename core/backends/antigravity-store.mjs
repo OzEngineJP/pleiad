@@ -1,6 +1,6 @@
 // Antigravity の会話の控え。**Pleiad が自分で書く。**
 //
-// **なぜ Pleiad が持つのか**（docs/multi-backend.md §2.8）:
+// **なぜ Pleiad が持つのか**（docs/specs/host.md）:
 // `agy` には一覧も履歴の取り出し口も無い。`agy --help` のサブコマンドは
 // `agent(s)` / `models` / `mcp` / `plugin` / `remote-control` / `update` / `changelog` /
 // `install` / `help` だけで、会話を列挙するものが無い（実機で確認）。

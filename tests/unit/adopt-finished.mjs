@@ -1,4 +1,4 @@
-// 段階 2 の 2b-4: 走っているターンの付け直し（docs/zero-downtime-update/stage2-server-state.md §4.2-§4.4・§5・§6.1）。
+// 段階 2 の 2b-4: 走っているターンの付け直し（docs/specs/host.md）。
 // 通常停止した A と、A 不在中に終わった保持役の子から、B が札と記録を読み直す:
 //   1. 記録の再生の道（core/adopt.mjs の replayRecord）: 印から ack までは replay、続きは普通に流して ack、uuid で冪等
 //   2. B の起動復元: turnEnd・completedAt・使用量を 1 回だけ残し、A 不在中の完了を拾い直す

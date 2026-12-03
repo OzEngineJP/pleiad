@@ -256,7 +256,7 @@ export default async function(t) {
   t.ok('送れたら理由は外れる', (await waiting.list('w')).every(m => !m.waiting));
 
   // 次のターンの設定の予約（nextSettings）と途中送信。main が動いている間はターンの終わりを待ち、
-  // 裏だけを待つ間（phase: waiting）は予約を残したまま途中送信する（docs/multi-backend.md §2.2）
+  // 裏だけを待つ間（phase: waiting）は予約を残したまま途中送信する（docs/specs/host.md）
   const reservedData = { r: { nextSettings: { cwd: 'D:/next' } } };
   const steered = [];
   let phase = 'active';

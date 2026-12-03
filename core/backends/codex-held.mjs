@@ -1,6 +1,6 @@
-// Codex の共有の app-server を保持役（core/holder/）の子に載せる（無停止の更新 段階 3。docs/zero-downtime-update/stage3-codex.md・plan.md「段階 3」）。
+// Codex の共有の app-server を保持役（core/holder/）の子に載せる（無停止の更新 段階 3。docs/specs/host.md・plan.md「段階 3」）。
 // Claude の CLI（claude-held.mjs）は 1 ターン 1 プロセスだが、`codex app-server` は全会話で共有する 1 本で、走っているターンも読み込み済みのスレッドも裏の端末も持つ。
-// サーバーを入れ替えても app-server は走り続け、新しいサーバーが子を引き継ぐ（stdio の JSON-RPC。付け直しに initialize は要らない。stage0-codex-agy.md §1）。
+// サーバーを入れ替えても app-server は走り続け、新しいサーバーが子を引き継ぐ（stdio の JSON-RPC。付け直しに initialize は要らない。docs/specs/host.md）。
 //   載せるか（codexHeldEnabled・acquireHeldAppServer）: AGENT_HOST_CODEX_HOLDER が off でない・実行場所の置き場（AGENT_HOST_RUNTIME_ROOT）がある
 //     （on と書けば置き場があるだけで足りる。何も書かなければ置き場があるとき）・codex が直に起こせる（.cmd の包みは載せない）・保持役につなげる。外れたら今の流れ
 //   子は 1 つ（id codex-app-server）。ターンごとに「印」（mark `turn:<threadId>`。turn/start の直前）と「札」（label の turns.<threadId>）を置く。

@@ -1,5 +1,5 @@
 // 初回の案内の「会話を始める」（completeSetup）は、画面が「使える」とした行を通す。
-// ログインの口が無く、確認の済んだ互換の接続先だけで使えるエージェントも、ここで止めない（docs/desktop-onboarding.md「出さない場合」）。
+// ログインの口が無く、確認の済んだ互換の接続先だけで使えるエージェントも、ここで止めない（docs/specs/desktop.md「出さない場合」）。
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";

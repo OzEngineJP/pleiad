@@ -1,4 +1,4 @@
-// Swift port of core/remote/frames.mjs and Frames.kt (docs/remote.md §4.1).
+// Swift port of core/remote/frames.mjs and Frames.kt (docs/specs/remote-relay.md).
 //   type (u8) | stream (u32, BE) | payload
 // One frame = one Noise message = one binary WebSocket message to the relay.
 

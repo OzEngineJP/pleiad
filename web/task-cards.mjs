@@ -1,6 +1,6 @@
 import { runMark, stillMark } from "./arc.mjs";
 import { t } from "./i18n.mjs";
-// 委譲のタスクの行を画面に持つ（docs/agent-delegation.md「保存・画面・再起動」）。
+// 委譲のタスクの行を画面に持つ（docs/specs/host.md「保存・画面・再起動」）。
 // running は終わっていないもの・完了通知が届いていないものの短い行（依頼文・振り分けの記録なし）だけを配る。
 // 委譲カード・バックグラウンドの一覧が使う過去の分は、開いている会話の分（子孫まで）を delegation.tasks で読んで持ち、
 // その上に running の行を重ねる。

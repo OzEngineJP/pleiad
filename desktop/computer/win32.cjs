@@ -1,5 +1,5 @@
 'use strict';
-// koffi で Win32 を呼ぶ層（docs/computer-use.md「core と main」）。koffi を知っているのはこのファイルだけで、
+// koffi で Win32 を呼ぶ層（docs/specs/desktop.md「core と main」）。koffi を知っているのはこのファイルだけで、
 // 上の層（capture・input・apps・desktop-state）が受け取るのは、ここが返す「表」（普通の JS の関数の集まり）。
 // テストは koffi を使わず、同じ形の偽の表を渡す（tests/unit/computer-native.mjs）。
 // 宣言の下書きは sshh12/windows-computer-use-mcp（MIT）の ctypes 版（NOTICE）。ハンドルは intptr_t（Number）で扱う。

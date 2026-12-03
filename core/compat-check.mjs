@@ -1,4 +1,4 @@
-// 新しい版のサーバーへ切り替える前の事前の確かめ（無停止の更新 段階 1 の 1-6。docs/zero-downtime-update/plan.md 1-6、design.md §5.1 の 6・§5.3）。
+// 新しい版のサーバーへ切り替える前の事前の確かめ（無停止の更新 段階 1 の 1-6。docs/specs/desktop.md 1-6、design.md §5.1 の 6・§5.3）。
 // 新しい main が、組み終えた実行場所の pleiad-node.exe で `app\<新>\core\compat-check.mjs` を走らせ、標準出力の最後の行の JSON を読む
 // （desktop/switch.cjs の runCompatCheck）。この版のデータの形式番号・main との口の版の範囲・版とビルドを出し、
 // データ置き場の data-schema.json（今の形式番号）を読むだけで、DB もロックも開かない（走っている古いサーバーが持っている）。

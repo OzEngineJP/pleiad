@@ -1,4 +1,4 @@
-// ホストの接続口の防火壁（docs/remote.md §4.2）。復号したストリームを、ホストの既存サーバーへの HTTP / WebSocket に組み立て直す。
+// ホストの接続口の防火壁（docs/specs/remote-relay.md）。復号したストリームを、ホストの既存サーバーへの HTTP / WebSocket に組み立て直す。
 //
 // - `/hooks`（webhook は利用者のトンネルで公開する）・`/mcp` で始まるパス（エージェント CLI 用の内部口）と、`/api/ops`（CLI 用の操作の一覧の口）は通さない
 // - HTTP は GET・HEAD と、ペアリング済み端末からのページ API の POST。WebSocket は /ws だけ
@@ -126,7 +126,7 @@ export function forwardStream(stream, { target, token, device = null, pagePorts 
   if (scope && (isolated || isIsolatedPagePath(head.path))) return stream.reset(RESET_CODE.FORBIDDEN);
   if (head.destination != null && head.destination !== 'main' && !isolated) return stream.reset(RESET_CODE.FORBIDDEN);
   const ports = scope ? null : devicePagePorts(head.pagePorts);
-  // /agent は接続口が自分で受ける（connector.mjs → agent-port.mjs）。ローカルのサーバーへは通さない（docs/remote.md §4.5）
+  // /agent は接続口が自分で受ける（connector.mjs → agent-port.mjs）。ローカルのサーバーへは通さない（docs/specs/remote-relay.md）
   if (checked?.pathname === AGENT_PATH) return stream.reset(RESET_CODE.FORBIDDEN);
   if (stream.kind === 'http') {
     const method = String(head.method ?? '').toUpperCase();

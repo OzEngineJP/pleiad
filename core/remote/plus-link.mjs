@@ -1,5 +1,5 @@
 // Pleiad Plus の公式の中継への「つながり（link）」の provider と、つなぎに来た端末の受け入れ。
-// connector.mjs の setPlusProvider() に渡す形（docs/remote.md §6.4）。自分の中継（own）の振る舞いは変えない。
+// connector.mjs の setPlusProvider() に渡す形（docs/specs/remote-relay.md）。自分の中継（own）の振る舞いは変えない。
 //
 // provider が決めること:
 //   ready()    「ほかの端末からの操作を許可する」・ログイン中・account.status === 'plus'・plus.connect・

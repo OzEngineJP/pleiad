@@ -11,7 +11,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Seals the device's secrets file (device static key + per-host relay tokens) with an AES-256-GCM key that lives in the
- * Android Keystore (hardware-backed where available; never leaves it). docs/remote.md §3.1 "Android は Keystore で包む".
+ * Android Keystore (hardware-backed where available; never leaves it). docs/specs/remote-relay.md "Android は Keystore で包む".
  * Format: 0x01 | IV (12) | ciphertext+tag. Backups are disabled in the manifest: the Keystore key is not backed up, so a
  * restored file could never be opened anyway.
  */

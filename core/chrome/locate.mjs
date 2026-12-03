@@ -1,4 +1,4 @@
-// Chrome の User Data の場所と、DevToolsActivePort の読み取り（docs/inapp-browser.md「Chrome への接続」）。
+// Chrome の User Data の場所と、DevToolsActivePort の読み取り（docs/specs/web.md「Chrome への接続」）。
 // OS で違うのは場所の表だけ。ほかの OS を足すときはここの表に 1 行足す（層の実装は desktop/chrome-os/<os>.cjs）。
 // Pleiad が読む Chrome のファイルは DevToolsActivePort と、Local State の profile.last_used（専用の窓を開くプロフィール。第 4 段）と
 // profile.info_cache の name（プロフィールの一覧。第 10 段、core/chrome/profiles.mjs）だけ。Cookie・履歴・パスワード・アカウントは読まない。
@@ -11,7 +11,7 @@ const TEST_ENV = 'AGENT_HOST_CHROME_USER_DATA';
 
 /**
  * 今の OS で使える Chrome 系のブラウザーの User Data（Windows と macOS。ほかの OS は空 = 使えない）。先頭が Chrome（接続に使う）、
- * 2 つ目の Edge はプロフィールの一覧の口（Edge への接続はまだ無いので一覧にも出ない。docs/inapp-browser.md「プロフィール」）。
+ * 2 つ目の Edge はプロフィールの一覧の口（Edge への接続はまだ無いので一覧にも出ない。docs/specs/web.md「プロフィール」）。
  * custom は環境変数で差し替えた User Data（Chrome に --user-data-dir を付ける。付けないと既定の User Data の Chrome に窓が開く）。
  * 差し替えたときはそれだけを返す（試験・確かめで利用者の本物の Edge も読まない）
  * @returns {{ browser: 'chrome' | 'edge', userDataDir: string, custom?: true }[]}

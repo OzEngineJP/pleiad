@@ -1,4 +1,4 @@
-// 端末の AI からの委譲の口 /agent（ホストの側。core/remote/agent-port.mjs、docs/remote.md §4.5）。
+// 端末の AI からの委譲の口 /agent（ホストの側。core/remote/agent-port.mjs、docs/specs/remote-relay.md）。
 // 中継（relay/server.mjs）をこのプロセスで立て、fake バックエンドのサーバーを別プロセスで立て、試験用の端末（tests/lib/remote-device.mjs）から
 // /agent を開く。LLM もネットワークも使わない。許可（既定オフ・デスクトップ版の端末だけ・人だけが変える）・防火壁・委譲と状態と完了・
 // 承認モードの継承と引き上げの確かめ・上限・出どころ・承認の中継と人の答え（受領証・1 回だけ・ほかの端末は答えられない）・取り消しで止まる。
@@ -54,7 +54,7 @@ export default async function (t) {
   })());
   t.ok('防火壁: /agent は接続口が自分で受ける（checkPath は通すが、forwardStream はローカルへ通さない）', checkPath('/agent')?.pathname === '/agent');
 
-  // ---- 経過の読み出しの絞り込み（運ぶ前に絞る。docs/remote.md §4.5）
+  // ---- 経過の読み出しの絞り込み（運ぶ前に絞る。docs/specs/remote-relay.md）
   {
     const big = 'x'.repeat(10_000);
     const trimmed = trimViewMessage({ role: 'assistant', text: 'a'.repeat(20_000), thinking: big, uuid: 'u1', toolCalls: [{ id: 'c1', name: 'Bash', input: { command: big, n: 1, nested: { img: 'data:image/png;base64,AAAA' } }, result: { text: big, isError: false, secret: 'drop-me' } }],

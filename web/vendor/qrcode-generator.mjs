@@ -1,7 +1,7 @@
 // Vendored: qrcode-generator 2.0.4 (MIT) by Kazuhiko Arase
 // Source: https://github.com/kazuhikoarase/qrcode-generator/blob/83b7e8fe3fddd3b0368dbafd6ce56995bd25e3c8/js/dist/qrcode.mjs
 // Fetched 2026-09-23 with curl, unmodified below this header. License text: web/vendor/qrcode-generator.LICENSE
-// Used by web/remote.mjs to draw the pairing QR (docs/remote.md §6.1, §11-2).
+// Used by web/remote.mjs to draw the pairing QR (docs/specs/remote-relay.md, §11-2).
 
 //---------------------------------------------------------------------
 //

@@ -1,10 +1,10 @@
-// browser.*: エージェントのブラウザー（PC の Chrome）への接続（docs/inapp-browser.md「Chrome への接続」）。
+// browser.*: エージェントのブラウザー（PC の Chrome）への接続（docs/specs/web.md「Chrome への接続」）。
 // 引き継ぐ・戻す・止める（chromeTakeOver・chromeResume・chromeStop。core/chrome/control.mjs）は会話の窓ごとの操作で、画面とリモートの端末から呼ぶ（MCP・CLI には出さない。
 // human-only は つに限るので write。エージェントが自分の窓を引き継ぐ・戻す意味は無い）。
 // 状態を読む操作（chromeStatus）だけが AI・CLI にも出る。つなぐ・切る・確認を前に出すは、設定 › ブラウザーの画面の操作で、
 // ホストの PC の画面だけから呼べる（エージェントがつなぐ道は core の接続の案内 chromeConnection.demand が持つ）。
 // 引き継ぐ（chromeTakeOver）は by: 'device' でリモートの端末から操作する（窓は PC に見せず、端末の映像の箱の大きさでページを描き、映像のセッションで入力を送る）。
-// ダウンロード（listDownloads・cancelDownload。docs/inapp-browser.md「ダウンロード」）: 会話の Chrome のウィンドウで始まったものの一覧は、エージェントも自分の会話の分を読める
+// ダウンロード（listDownloads・cancelDownload。docs/specs/web.md「ダウンロード」）: 会話の Chrome のウィンドウで始まったものの一覧は、エージェントも自分の会話の分を読める
 // （ply_browser の list_downloads もここを通る）。止めるのは人だけで、画面とリモートの端末から呼ぶ。
 // 許可（chromeConsent）・オンにしてつなぐ（chromeEnable）は、会話の接続のカードのボタン。人が押すので、画面とリモートの端末から呼べる（MCP・CLI には出さない）。
 import { z } from 'zod';
@@ -281,7 +281,7 @@ export const browserOps = [
     surfaces: { ui: true, mcp: false, cli: false },
     handler: (ctx, { sessionId }) => mustBeSupported(ctx).windows(sessionId),
   }),
-  // Chrome のプロフィール（第 10 段。docs/inapp-browser.md「プロフィール」）。本体は core/chrome/profile-choice.mjs（ply_browser の list_browser_profiles・use_browser_profile もここを通る）。
+  // Chrome のプロフィール（第 10 段。docs/specs/web.md「プロフィール」）。本体は core/chrome/profile-choice.mjs（ply_browser の list_browser_profiles・use_browser_profile もここを通る）。
   // 画面・端末は会話を指定して、エージェントは自分の会話だけ。名前は で残した browser.listProfiles・browser.useProfile
   defineOp({
     id: 'browser.listProfiles',
@@ -315,7 +315,7 @@ export const browserOps = [
       catch (error) { throw profileError(ctx, error); }
     },
   }),
-  // 会話の Chrome のウィンドウで始まったダウンロード（docs/inapp-browser.md「ダウンロード」）。本体は core/chrome/downloads.mjs
+  // 会話の Chrome のウィンドウで始まったダウンロード（docs/specs/web.md「ダウンロード」）。本体は core/chrome/downloads.mjs
   defineOp({
     id: 'browser.listDownloads',
     summary: 'agent:ops.browser.listDownloads.summary',

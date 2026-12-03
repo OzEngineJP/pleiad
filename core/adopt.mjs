@@ -1,4 +1,4 @@
-// 走っているターンの付け直し（無停止の更新 2b-4。docs/zero-downtime-update/stage2-server-state.md §4.2-§4.4・§5、design.md §4.5）。
+// 走っているターンの付け直し（無停止の更新 2b-4。docs/specs/host.md、design.md §4.5）。
 // サーバーの adoptTurn とバックエンドの adoptTurn が使う、付け直す元（source）の形と、記録の再生の道。
 // サーバーは起動のたびに、保持役の子の一覧から自分の分（札とターンの印を持つ子）を拾う。
 //

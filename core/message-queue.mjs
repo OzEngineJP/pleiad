@@ -86,7 +86,7 @@ export function createMessageQueue({ store, active, start, changed, delivered, a
       // 次のターンの設定の予約（nextSettings）がある間、途中送信は予約より先に今のターンで処理される。
       // main が動いている間は、すぐ終わるのでターンの終わりを待ち、新しいターンで予約を効かせる。
       // main が返答を終えて裏だけを待っている間（phase: waiting）は終わらないことがあるので待たない。
-      // 予約は消さず、次のターンから効く（docs/multi-backend.md §2.2）
+      // 予約は消さず、次のターンから効く（docs/specs/host.md）
       if (!snapshot && turn && turn.phase !== 'waiting' && (await store.get(id)).nextSettings) return setWait(id, { reason: 'turn', detail: 'reserved' });
       const starting = snapshot && !turn;
       // 新しいターンで始める項目は、受け付けられるまで queued のまま。始めた発言（userMessage の initial）を

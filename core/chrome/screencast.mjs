@@ -1,4 +1,4 @@
-// エージェントの Chrome の窓の映像（docs/inapp-browser.md）。
+// エージェントの Chrome の窓の映像（docs/specs/web.md）。
 //
 // 会話の範囲の映すタブ（AI のタブ = エージェントが CLAIMS のコマンドで操作したタブの履歴の、残っている一番新しいもの。core/chrome/relay.mjs の view.current。
 // 無ければ映すだけ窓の最初のタブ = view.shown。人が右パネルで選んだタブはそちら）に、

@@ -71,7 +71,7 @@ const contextRpc = async (context, cwd, native, { held = true } = {}) => {
 configureCodexHeld({ dataDir: () => store.dataDir });
 
 /**
- * 承認モード。approvalPolicy × sandbox の組に id を付けたもの（docs/multi-backend.md §2.5）。
+ * 承認モード。approvalPolicy × sandbox の組に id を付けたもの（docs/specs/host.md）。
  *
  * spec の表は auto を `on-failure` に写していたが、**現行スキーマの AskForApproval に
  * on-failure は無い**（untrusted / on-request / never / granular の4つだけ）。
@@ -324,7 +324,7 @@ const toIso = (v) => {
 
 /**
  * ThreadItem -> tool.start の名前。ply_computer の mcpToolCall は 3 つのエージェントでそろえた mcp__ply_computer__<ツール>、
- * それ以外はアイテムの type（docs/computer-use.md「tool.start / tool.result」）
+ * それ以外はアイテムの type（docs/specs/desktop.md「tool.start / tool.result」）
  */
 const toolName = (item) => codexComputerName(item) ?? item?.type;
 
@@ -495,7 +495,7 @@ function approvalTitle(toolName, input) {
 
 // ------------------------------------------------ サブエージェント（一覧 UI）
 //
-// 実行中一覧（server の runningWork）に載せるための口。docs/multi-backend.md §2.6。
+// 実行中一覧（server の runningWork）に載せるための口。docs/specs/host.md。
 //   - 一覧: `thread/list { parentThreadId }`（永続化された子）と、実行時に覚えた子（rpc.parents と
 //     親の subAgentActivity / collabAgentToolCall）の和。前者は app-server の永続化の間合いに、
 //     後者は子の通知がこの接続に流れるかに依存するので、和を取ってどちらにも寄りかからない
@@ -824,7 +824,7 @@ function pruneCache(map, ttl) {
  * 行がそもそも parentThreadId を持たない（= 知らない版）か、パラメータを撥ねられたら以後は使わない。
  *
  * useStateDbOnly は付けない。走っている子が state DB に反映される間合いが未確認で、
- * 実機（0.153.2、rollout 875 本）では付けなくても 1〜2ms で返った（docs/multi-backend.md §2.6）。
+ * 実機（0.153.2、rollout 875 本）では付けなくても 1〜2ms で返った（docs/specs/host.md）。
  */
 function listChildren(parent) {
   const hit = listCache.get(parent);
@@ -1089,7 +1089,7 @@ function toRow(t) {
 // ------------------------------------------------ バックグラウンド端末の見張り
 
 /**
- * ターンの外でも動いている端末（`unified_exec`）を、会話ごとに見張る（issue #6、docs/multi-backend.md §2.7）。
+ * ターンの外でも動いている端末（`unified_exec`）を、会話ごとに見張る（issue #6、docs/specs/host.md）。
  *
  * **runTurn の attach / detach とは独立**。`rpc.onNotify` は全部の通知を受けるので、
  * ターンが終わって detach した後に届く `item/completed`（turnId は終わったターンのまま）も拾える。
@@ -1338,7 +1338,7 @@ const backend = {
   async usage() { return codexQuota(await rpc.request('account/rateLimits/read', {}, 15_000)); },
   /**
    * Codex が今読む hooks と、その信頼状態（trustStatus: trusted / untrusted / modified / managed）と hash（hooks/list）。
-   * 読むだけ。信頼・停止の RPC は無い（docs/context-management.md「Hooks」）
+   * 読むだけ。信頼・停止の RPC は無い（docs/specs/host.md「Hooks」）
    */
   async hooksList(cwds) { return (await rpc.request('hooks/list', { cwds }, 15_000))?.data ?? []; },
   id: "codex",
@@ -1457,7 +1457,7 @@ const backend = {
   },
 
   /**
-   * server がターンの外の口を渡してくる（docs/multi-backend.md §2.7）。起動時に 1 回。
+   * server がターンの外の口を渡してくる（docs/specs/host.md）。起動時に 1 回。
    * ここで全通知の見張りを張る。runTurn の attach / detach とは独立に生き続ける。
    */
   attachHost(h) {
@@ -1610,7 +1610,7 @@ const backend = {
 
     // 実行前の拒否（アイテムにならず、通知にも thread/read にも出ない。core/backends/codex-rejections.mjs）。
     // 会話の画面にはツールのエラーとして出し、tool.result の rejection に構造を載せる（server が委譲の結果に集める）。
-    // 会話を開き直すと thread/read から作る履歴には残らない（docs/multi-backend.md「Codex の実行前の拒否」）
+    // 会話を開き直すと thread/read から作る履歴には残らない（docs/specs/host.md「Codex の実行前の拒否」）
     const reportRejections = async () => {
       const found = await readTurnRejections({ file: rolloutPath, from: rolloutFrom, turnId, dataDir: store.dataDir });
       const ids = new Set();

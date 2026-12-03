@@ -1,8 +1,8 @@
-// bot・Channels・ルーティンを束ねて、core/server.mjs に「つなぎ目（seam）」を出す工場（docs/channels.md）。
+// bot・Channels・ルーティンを束ねて、core/server.mjs に「つなぎ目（seam）」を出す工場（docs/specs/host.md）。
 // server.mjs が触るのはここの返り（BotHost）だけ。各パッケージは自分のモジュールを埋め、server.mjs・client.mjs には触らない。
 //
 //   createBotHost(deps) → BotHost
-//   deps（server.mjs が渡す。足りない口が見つかったらここと docs/channels.md に足す）:
+//   deps（server.mjs が渡す。足りない口が見つかったらここと docs/specs/host.md に足す）:
 //     store, dataDir, usageStore, sessionSearch, runtime（走っているターンの表）, outbox（人の送信待ち）,
 //     createConversation, runTurn(args, onStarted, hooks), noticeTarget, noticeBlocked, abortSessions, emitGlobal,
 //     updating()（更新のリース中か）・reserveBotStart()（配達開始からターン確保までリースの取得を防ぎ、解除関数を返す。リース中なら null）

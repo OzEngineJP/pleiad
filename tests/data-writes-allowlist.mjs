@@ -28,7 +28,7 @@ export const DATA_WRITES = [
   { file: 'core/schema-migration.mjs', sites: 8, targets: [
     { name: 'data-schema.json', limit: '固定（{ schema: N }）', reason: '形式番号。移行の最後に 1 回だけ書く' },
     { name: 'backup-schema1-<日時>/（移行前の JSON と形式番号の写し）', limit: '移行 1 回につき JSON 5 つまで。移行前の大きさのまま増えない', reason: '移行前のデータの写し（docs/desktop-releases.md「適用とデータ保護」）。書き換えない。自動では消さない' },
-    { name: 'backup-schema2-<日時>/（pleiad.db・data-schema.json・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大3ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式2→3の照合・復旧用の写し。追加した2箇所は形式番号のコピーと旧記憶履歴の保存。DBはVACUUM INTOで写し、以後の履歴更新はmemory_stateの行で行う（docs/migrations/bot-delete/migration-plan.md）' },
+    { name: 'backup-schema2-<日時>/（pleiad.db・data-schema.json・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大3ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式2→3の照合・復旧用の写し。追加した2箇所は形式番号のコピーと旧記憶履歴の保存。DBはVACUUM INTOで写し、以後の履歴更新はmemory_stateの行で行う（docs/specs/host.md）' },
     { name: 'backup-schema3-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式3→4（会話の ToDo の表を足す。ADR 0342）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
     { name: 'backup-schema4-<日時>/（pleiad.db・data-schema.json の写し）', limit: '移行の試行ごとに 2 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式4→5（ページとデータベースの表を足す。ADR 0382）の復旧用の写し。DB は VACUUM INTO で写す。自動では消さない' },
     { name: 'backup-schema5-<日時>/（pleiad.db・data-schema.json・memory/user.md・memory/log.jsonl の写し）', limit: '移行の試行ごとに最大 4 ファイル。移行開始時の大きさで固定し、その後は書き換えない', reason: '形式5→6（全 bot 共通の記憶の層を無くす。ADR 0385）の復旧用の写し。写しを書く箇所は 1 つの部品（無ければ何もしない）にまとめた。DB は VACUUM INTO で写す。自動では消さない' },
@@ -78,7 +78,7 @@ export const DATA_WRITES = [
     { name: 'run/opencode-env-<uuid>.json（更新中は .json.<uuid>.tmp）', limit: '保持役に載せた OpenCode のターンごとに 1 つ（会話のシェルの環境変数。数 KB）。ターンの終わりに消し、消し損ねは起動時に片付ける', reason: '無停止の更新で付け直す新しいサーバーが読む、秘密情報を含む環境変数（権限 0600。札には名前だけを置く）' },
   ] },
   { file: 'core/backends/opencode-context.mjs', sites: 5, targets: [
-    { name: 'opencode/managed/<担当の組み合わせ>/opencode/…', limit: '担当の組み合わせ・止めた名前の組ごとに 1 つ（使ったのが新しい 12 個まで。超えたら古いものから消す）。中身は OpenCode の全体の設定ファイルの写し（数 KB）と junction だけ。ターンごとに作り直す', reason: 'Pleiad 担当のコンテキストのターンの専用の OpenCode に渡す設定の置き場（担当の種類の AGENTS.md・skills・mcp を外した写し。docs/multi-backend.md §2.10）' },
+    { name: 'opencode/managed/<担当の組み合わせ>/opencode/…', limit: '担当の組み合わせ・止めた名前の組ごとに 1 つ（使ったのが新しい 12 個まで。超えたら古いものから消す）。中身は OpenCode の全体の設定ファイルの写し（数 KB）と junction だけ。ターンごとに作り直す', reason: 'Pleiad 担当のコンテキストのターンの専用の OpenCode に渡す設定の置き場（担当の種類の AGENTS.md・skills・mcp を外した写し。docs/specs/host.md）' },
   ] },
   { file: 'core/backends/opencode-plugin.mjs', sites: 3, targets: [
     { name: 'opencode/pleiad-plugin-v2/{package.json,index.js}', limit: '固定 2 ファイル（数 KB）', reason: 'OpenCode v2 が読む plugin package。本文が変わったときだけ書き直す' },
@@ -121,7 +121,7 @@ export const DATA_WRITES = [
       reason: 'Grok のネイティブ shell だけをそのターン中に無効にするエージェントプロファイル' },
   ] },
   { file: 'core/voice/usage.mjs', sites: 1, targets: [
-    { name: 'voice-usage.json', limit: 'KEEP_DAYS=31 日分（1 日 3 つの数）。書くたびに古い日を捨てる', reason: '通話の使用量の台帳（費用の安全弁。docs/voice-call.md）。数秒にまとめて書く。固定の小ささ' },
+    { name: 'voice-usage.json', limit: 'KEEP_DAYS=31 日分（1 日 3 つの数）。書くたびに古い日を捨てる', reason: '通話の使用量の台帳（費用の安全弁。docs/specs/web.md）。数秒にまとめて書く。固定の小ささ' },
   ] },
   { file: 'core/schedule.mjs', sites: 1, targets: [
     { name: 'schedule.json', limit: '予約中の再開・送信の件数。実行すると行が消える', reason: '台帳。通常は数件。件数に上限は無い', unbounded: true },
@@ -230,7 +230,7 @@ export const DATA_WRITES = [
     { name: 'remote/plus-requests.json', limit: 'Plus のアカウント 1 つにつき、直近 1 時間に断った時刻（3 つまで）と止めている期限', reason: '公式の中継からの申し込みを続けて断ったときに止める数。再起動しても続ける' },
   ] },
   { file: 'core/remote/static-cache.mjs', sites: 2, targets: [
-    { name: '(置き場の外) デスクトップ版の端末の置き場（userData の remote-hosts）の static/<hostId>.bin と書きかけの .tmp', limit: 'ホスト 1 つにつき 1 ファイル。BUNDLE_MAX_BYTES=64MiB（今の web/ で約 5 MB）', reason: 'ホストの画面の殻の束（docs/remote.md §8.6、ADR 0181）。版が変わったときだけ別名に書いてから置き換える。ホストを削除すると消す' },
+    { name: '(置き場の外) デスクトップ版の端末の置き場（userData の remote-hosts）の static/<hostId>.bin と書きかけの .tmp', limit: 'ホスト 1 つにつき 1 ファイル。BUNDLE_MAX_BYTES=64MiB（今の web/ で約 5 MB）', reason: 'ホストの画面の殻の束（docs/specs/remote-relay.md、ADR 0181）。版が変わったときだけ別名に書いてから置き換える。ホストを削除すると消す' },
   ] },
   { file: 'core/plus/config.mjs', sites: 1, targets: [
     { name: 'plus-config.json', limit: '固定（/v1/auth/config の応答の写し。秘密を含まない）', reason: 'Pleiad Plus の設定の写し。api に届かないときに使う。読めたときだけ書き直す' },
@@ -253,7 +253,7 @@ export const DATA_WRITES = [
     { name: 'main-link.json', limit: '固定', reason: 'main がパイプにつなぐための名前・秘密（権限 0600。起動ごとに書き直し、終了で消す）' },
   ] },
   { file: 'core/holder/holder.mjs', sites: 1, targets: [
-    { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.json', limit: '固定の小ささ（pid・パイプの名前・秘密・世代・版）。保持役 1 つにつき 1 ファイル', reason: 'サーバーがターンの保持役のパイプにつなぐための名前・秘密（権限 0600。起動ごとに書き直し、終了で自分のものだけ消す。データ置き場には書かない。docs/zero-downtime-update/design.md §4.2）' },
+    { name: '(置き場の外) 版ごとの実行場所の run/holder-<キー>-v<規約の版>.json', limit: '固定の小ささ（pid・パイプの名前・秘密・世代・版）。保持役 1 つにつき 1 ファイル', reason: 'サーバーがターンの保持役のパイプにつなぐための名前・秘密（権限 0600。起動ごとに書き直し、終了で自分のものだけ消す。データ置き場には書かない。docs/specs/desktop.md）' },
   ] },
   { file: 'core/server-log.mjs', sites: 1, targets: [
     { name: '(置き場の外) 版ごとの実行場所（AGENT_HOST_SERVER_LOG）の logs/server.log と、1 世代前の server.log.old', limit: 'SERVER_LOG_MAX_BYTES=1MB を超えたら .old へ回す（2 つで約 2MB まで）', reason: 'main の子でない形で起こしたサーバー（stdio が無い）の標準出力・標準エラー。起動の失敗の理由を main が末尾から読む。追記だけで、回すときは名前を替えるだけ', appendOnly: true },

@@ -9,7 +9,7 @@
 //     update(id, fn): Promise<Routine>    … fn(現在の写し) が返したもので置き換える。直列化の中で読み直すので競合しない。fn が null を返したら書かずに今の値を返す
 //     remove(id): Promise<Routine|null>
 //
-// Routine に足した任意の欄（docs/channels.md）: armedAt（予定を数え始める基準の時刻。作った・再開した・トリガを変えた・発火した時刻）。
+// Routine に足した任意の欄（docs/specs/host.md）: armedAt（予定を数え始める基準の時刻。作った・再開した・トリガを変えた・発火した時刻）。
 // last に足した任意の欄: postId（その実行の根の投稿。Pleiad が止まって終わりを記録できなかった実行を、起動時に stopped にするのに使う）。
 import fs from 'node:fs/promises';
 import path from 'node:path';

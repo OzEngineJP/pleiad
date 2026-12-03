@@ -10,7 +10,7 @@ import { createSettingsOperations } from './settings-operations.mjs';
  * loadEndpoints() は確かめ済みの互換の接続先を読み直す、onUsable(id) は「使えるエージェントがありません」が自分で閉じたときの行き先、
  * authNote(id) は直前のログインの時間切れ・失敗の一文
  *
- * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/desktop-onboarding.md「使えるエージェントが無いとき」）。
+ * 初回の案内と「使えるエージェントがありません」は同じ窓で、閉じる口が無い（docs/specs/desktop.md「使えるエージェントが無いとき」）。
  * 出す・出さないの判断は web/agent-usable.mjs の gateKind だけ
  */
 export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpoints, getEndpoints, onUsable, onGate, authNote, authUrlBox, begin, folderBrowser, listFolders, onClose, onView }) {
@@ -20,7 +20,7 @@ export function setupOnboarding({ request, getAuth, kit, capabilities, loadEndpo
   let status = null, selected = '', checked = false, locked = false;
   // 今出している案内の種類（'first' | 'none' | null）。null は窓を出していない（出す必要が無い）
   let gate = null, leaving = null;
-  // 初回の案内で選んだ作業ディレクトリ。選ぶまでは前に決めたもの、無ければホーム（docs/desktop-onboarding.md）
+  // 初回の案内で選んだ作業ディレクトリ。選ぶまでは前に決めたもの、無ければホーム（docs/specs/desktop.md）
   let chosenCwd = '';
   const currentCwd = () => chosenCwd || status?.cwd || status?.homeDir || '';
   const error = message => { $('onboardingError').textContent = message; };

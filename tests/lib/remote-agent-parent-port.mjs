@@ -1,4 +1,4 @@
-// 端末のローカルのサーバー（core/server.mjs）を、Electron の main の身代わりを付けて起こす入口（docs/remote.md §4.5 の端末側の試験用）。
+// 端末のローカルのサーバー（core/server.mjs）を、Electron の main の身代わりを付けて起こす入口（docs/specs/remote-relay.md の端末側の試験用）。
 // 本物の main（desktop/remote-agent-bridge.cjs）と同じ橋の中身（core/remote/agent-service.mjs）を、本物の端末の部品
 // （core/remote/device.mjs。ペアリング済みのホストの資格情報）につないで動かす。中継・ホストは別に立ててある本物。
 //

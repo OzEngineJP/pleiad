@@ -1,5 +1,5 @@
 // 端末（デスクトップ版）のローカルのサーバーの側: この PC の AI から、リモートのホストへ作業を任せる
-// （docs/agent-delegation.md「リモートのホストへ任せる」、docs/remote.md §4.5）。
+// （docs/specs/host.md「リモートのホストへ任せる」、docs/specs/remote-relay.md）。
 //
 //   parentPortRemoteAgent(port)   main との口。ホストへの依頼（request）・人の答え（answer）・経過の読み出し（view）・つなぎ直しの同期（sync）と、ホストの便りの受け取り
 //   createRemoteDelegation(deps)  ply_delegate の host・ホストのタスクの写し（agent-tasks の host の行）の追跡と追いつき・中継された承認のカード
@@ -17,7 +17,7 @@ export const RESULT_PAGE_MAX = 20;   // 完了した結果の続きを読むペ�
 
 /**
  * main への口（core/main-port.mjs）の上の口。port が無い（Electron でない）ときは null。
- * main が付け直す口（名前付きパイプ。port.resumable）では、main が居ない間（更新・切り替えの間）の扱いを持つ（docs/zero-downtime-update/design.md §7.2）:
+ * main が付け直す口（名前付きパイプ。port.resumable）では、main が居ない間（更新・切り替えの間）の扱いを持つ（docs/specs/desktop.md）:
  * ホストへの線は main のものなので居ない間は無く、依頼は待たせずに OFFLINE で失敗にし（ホストがオフラインのときの扱いに乗る）、ホストは全部オフライン扱いにする。
  * 戻ったときは、main が一覧と、つながっている線の ready を送り直す（desktop/remote-agent-bridge.cjs）ので、追いつき（catchUp）はそれで走る
  */

@@ -49,7 +49,7 @@ export function wireStartup() {
     isPreviewOpen: () => !app.$('filePreview').hidden, isSettingsOpen: () => app.onboarding.isOpen(),
     isDrawerOpen: app.drawerOpen, closeDrawer: () => app.setDrawer(false),
   });
-  // localhost のリンクは、サーバーのある PC の画面でなければ開かずに知らせる（docs/remote.md §8.5）
+  // localhost のリンクは、サーバーのある PC の画面でなければ開かずに知らせる（docs/specs/remote-relay.md）
   watchHostOnlyLinks({ onHostScreen: () => app.runtime.osActions === true, notify });
   app.wireDropZone();
   app.fitPrompt();

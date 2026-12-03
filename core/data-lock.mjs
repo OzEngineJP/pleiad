@@ -92,7 +92,7 @@ export function acquireDataLock(dir, { pid = process.pid } = {}) {
 }
 
 /**
- * 取れるまで待つ（無停止の更新の新サーバー。旧サーバーが放すのを待つ。docs/zero-downtime-update/design.md §5.2）。
+ * 取れるまで待つ（無停止の更新の新サーバー。旧サーバーが放すのを待つ。docs/specs/desktop.md）。
  * 刻みは数十 ms でよい: 旧が放してから新が取るまで最大 18.6 ms で、遅れは待ち手の試行の間隔による（取れない試行 1 回が約 30 ms）。
  * 持ち主が居るあいだだけ待つ（DATA_LOCKED 以外の失敗はそのまま投げる）。上限を過ぎたら、取れなかった例外を投げる
  */

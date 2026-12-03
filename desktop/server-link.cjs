@@ -1,4 +1,4 @@
-// main 側の、サーバーとの名前付きパイプの口（段階 1 の 1-2。サーバー側は core/main-link.mjs。docs/zero-downtime-update/design.md §7.1）。
+// main 側の、サーバーとの名前付きパイプの口（段階 1 の 1-2。サーバー側は core/main-link.mjs。docs/specs/desktop.md）。
 // utilityProcess の worker と同じ形（on('message')・off・once('exit')・postMessage・kill）の包みを返すので、
 // desktop/*-bridge.cjs・computer/service.cjs・resident.cjs は worker の代わりにこれを渡すだけでよい。
 //   - 'message' はメッセージそのもの（utilityProcess の worker と同じ。サーバー側の口の { data } とは違う）

@@ -8,7 +8,7 @@ Pleiad Plus のログインと Plus のホストへの接続は Android と同�
 
 Android と iOS のホスト一覧から開く「Pleiad Plus」では、各ストアでの購入・復元と、購入元ごとの契約管理ができる。[ADR 0380](adr/0380-plus-in-app-billing.md) に従う。
 
-- **Plus へのログイン・ホストの一覧からの Plus の行・ホストの窓**: Android と同じ。Plus のホストは QR 無しで一覧に並び、初回に開いても確認コードやホスト側の承認は要らない。自分の中継で追加したホストと `hostId` ごとに 1 行にまとめ、経路は `HostRoute` の規則（remote.md §8.2）
+- **Plus へのログイン・ホストの一覧からの Plus の行・ホストの窓**: Android と同じ。Plus のホストは QR 無しで一覧に並び、初回に開いても確認コードやホスト側の承認は要らない。自分の中継で追加したホストと `hostId` ごとに 1 行にまとめ、経路は `HostRoute` の規則（docs/specs/remote-relay.md）
 - **ホストの窓の中**: PC が Plus にログインしているとホストの画面に Plus のまとまりが並ぶが、モバイルの殻（`shell: 'mobile'`。`web/remote-badge.mjs` の `inMobileShell()`）の中では購入・支払い・アップグレードへの誘導を出さない（Android でも同じ）
 - **アカウントと契約の管理**: アカウントの削除はプロフィールのページから行う。Web で購入済みの契約はアカウントサイトの管理ページを開く。新規購入の入口は各ストアに限る
 - **通知**: iOS は通知の対象外（ADR 0086）なので、通知の線・通知からの `pleiad://open`・通知の入口は Android だけ。Plus の回線と通知の回線を分ける Android の取り決めのうち、通知の側は iOS に無い
@@ -89,6 +89,6 @@ App Store Connect で処理が終わった後、内部テスターのグルー�
 - ホストの QR を読み、双方の 6 桁のコードを確認して承認する。カメラ拒否・キャンセル・貼り付け・外部の `pleiad://pair` リンクも試す。
 - 会話の表示・送信、添付の選択と保存、可視化の別窓、外部リンク、縦横の回転・キーボード・Split View を試す。
 - 背面・画面ロック・Wi-Fi の切替後に戻り、接続と最後の会話が復帰するか見る。再起動、一旦一覧へ戻った後の起動、端末の失効、ホスト削除も試す。
-- WKWebView のループバックで `isSecureContext`・`crypto.randomUUID()`・Cookie・WebSocket が動くか確認する（[remote.md §11](remote.md#11-未決)）。端末移行後は Keychain の鍵が移らず、再ペアリングすることを確かめる。
+- WKWebView のループバックで `isSecureContext`・`crypto.randomUUID()`・Cookie・WebSocket が動くか確認する（[docs/specs/mobile.md](specs/mobile.md#ホストの選択と表示)）。端末移行後は Keychain の鍵が移らず、再ペアリングすることを確かめる。
 
 Windows では UIKit・WebKit・AVFoundation・Security の型検査と署名を実行できない。Swift の核と JS の試験が通っても、アプリ全体のビルド・Keychain の試験は macOS CI、カメラ・中断復帰・配布は実機で初めて確かめられる。

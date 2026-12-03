@@ -1,4 +1,4 @@
-// リモート接続の平文のフレーム（docs/remote.md §4.1）。
+// リモート接続の平文のフレーム（docs/specs/remote-relay.md）。
 //
 //   type (u8) | stream (u32, BE) | payload
 //
@@ -43,7 +43,7 @@ export const PROTO = 1;
 export const WS_TEXT = 0x01;
 export const WS_FIN = 0x02;
 
-/** RESET の理由（u16）。docs/remote.md §4.1 に表を置いた。 */
+/** RESET の理由（u16）。docs/specs/remote-relay.md に表を置いた。 */
 export const RESET_CODE = Object.freeze({
   CANCEL: 0,          // 片方が要らなくなった（窓を閉じた・要求を取り消した）
   PROTOCOL: 1,        // 決まりに反するフレーム

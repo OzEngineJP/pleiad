@@ -1,4 +1,4 @@
-// OpenCode の共有のサーバー（`opencode serve`）を保持役（core/holder/）の子に載せる（無停止の更新。docs/multi-backend.md §2.10）。
+// OpenCode の共有のサーバー（`opencode serve`）を保持役（core/holder/）の子に載せる（無停止の更新。docs/specs/host.md）。
 // Codex の app-server（codex-held.mjs）と同じく全部の会話で共有する 1 本だが、話すのは stdio ではなく HTTP と SSE なので、保持役に持たせるのはプロセスだけ:
 //   - 子の stdout は起動の 1 行（JSON の url）を読むだけで、記録は来たそばから ack して捨てる（再生には使わない）
 //   - 新しいサーバーは札（label）の server（待ち受けの URL・basic 認証・中継の合言葉・Pleiad の待ち受け）でつなぎ直し、

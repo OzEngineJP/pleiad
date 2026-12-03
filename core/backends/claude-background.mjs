@@ -68,7 +68,7 @@ const DONE = new Set(["completed", "failed", "killed", "stopped"]);
 /** 1 ターンで覚えておくシェルのコマンドの数（tool_use id・task_id のそれぞれ）。前面で終わる分も入るので上限を置く */
 const COMMAND_MEMO = 200;
 
-// サブエージェントの状態（getSubagentState の契約。docs/multi-backend.md §2.3）へ SDK の語彙を写す。
+// サブエージェントの状態（getSubagentState の契約。docs/specs/host.md）へ SDK の語彙を写す。
 // task_updated の patch.status と task_notification の status の両方をここで受ける。知らない語は写さない
 const STATE_OF = {
   completed: "completed",

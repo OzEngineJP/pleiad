@@ -1,4 +1,4 @@
-// コンピューターの操作中のオーバーレイと Esc（docs/computer-use.md「core と main」）。
+// コンピューターの操作中のオーバーレイと Esc（docs/specs/desktop.md「core と main」）。
 //
 // 操作中のディスプレイだけを覆う、透明・最前面・クリック透過・フォーカスを奪わない窓を出す（縁のグロー・上端のピル・霧のカーソル）。
 // 描くのは desktop/computer-overlay.html（数値は ）。この main 側は窓の出し入れ・時間・Esc だけを持つ。

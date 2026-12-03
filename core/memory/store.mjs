@@ -2,7 +2,7 @@
 // 履歴は <dir>/log.jsonl。bot の削除時には既存 memory_state の memory.log / memory.log.meta へ移し、以降は行単位で保存・削除する。
 // 索引（index.mjs）は派生で、ここが持つのは正本だけ。
 //
-// markdown の形（docs/channels.md の元の計画 §1.6）:
+// markdown の形（docs/specs/host.md の元の計画 §1.6）:
 //   <!-- pleiad-memory v1 layer=b_… -->
 //   # <bot の名前>
 //

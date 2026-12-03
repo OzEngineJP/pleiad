@@ -1,4 +1,4 @@
-// スマホで使うための画面の手直し（docs/remote.md §8.3・§8.4）のうち、DOM の無い Node で見られるもの。
+// スマホで使うための画面の手直し（docs/specs/remote-relay.md）のうち、DOM の無い Node で見られるもの。
 //  - randomId: crypto.randomUUID の無い（secure context でない）環境でも UUID v4 の形を返す
 //  - 長押し: 指を止めたら置いた位置で contextmenu を起こし、受け手が開いたら後の click と OS の contextmenu を捨てる
 //  - 「…」のボタン: 押すとボタンの左下でメニューを開き、行の押下へは伝えない

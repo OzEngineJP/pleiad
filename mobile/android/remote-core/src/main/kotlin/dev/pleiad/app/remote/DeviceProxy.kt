@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Kotlin port of core/remote/device-proxy.mjs (docs/remote.md §7.1・§7.4・§8.3 option A): one per host, listening on
+// Kotlin port of core/remote/device-proxy.mjs (docs/specs/remote-relay.md option A): one per host, listening on
 // 127.0.0.1, carrying the WebView's HTTP and /ws over the DeviceLink channel. The UI is the host's web/ unchanged.
 //
 // Auth is the same shape as the host's server (so web/ needs no change):
@@ -16,7 +16,7 @@ package dev.pleiad.app.remote
 // stream is opened, so nothing is lost before the 101 is written (the ordering race from the desktop work).
 // Every HTTP response is `Connection: close` (no keep-alive bookkeeping; loopback connections are cheap).
 // With a staticCacheFile, the web/ shell is answered from the device's saved bundle once the host confirmed it on the
-// page load (StaticCache.kt, docs/remote.md §8.6); auth, Host and method checks come first, as for any request.
+// page load (StaticCache.kt, docs/specs/remote-relay.md); auth, Host and method checks come first, as for any request.
 
 import java.io.BufferedInputStream
 import java.io.IOException

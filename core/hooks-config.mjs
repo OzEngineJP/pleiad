@@ -1,4 +1,4 @@
-// Hooks の探索と、各エージェントの元の設定ファイルへの書き込み（docs/context-management.md「Hooks」）。
+// Hooks の探索と、各エージェントの元の設定ファイルへの書き込み（docs/specs/host.md「Hooks」）。
 // hooks を実行するのは各エージェント。Pleiad は定義を読み、利用者が明示した編集だけを元のファイルへ書く。
 // 抑止のために元のファイルを書き換えない。コマンドは実行しない。
 //
@@ -30,7 +30,7 @@ export const HOOK_AGENTS = ['claude', 'codex', 'antigravity'];
  * Hooks を Pleiad がそろえるときに渡せるエージェント（登録の targets）。ネイティブの Hooks の設定ファイルを持つ HOOK_AGENTS に、
  * ネイティブの形が無く、Pleiad が別のエージェントの形を真似て渡すエージェントを足したもの（HOOK_EMULATED）
  */
-// どのエージェントを真似るかはエージェントの記述の hooksAs（core/backends/agents.mjs）。OpenCode は Claude Code の形（docs/multi-backend.md §2.10「Hooks」）
+// どのエージェントを真似るかはエージェントの記述の hooksAs（core/backends/agents.mjs）。OpenCode は Claude Code の形（docs/specs/host.md「Hooks」）
 export const HOOK_EMULATED = Object.freeze(Object.fromEntries(Object.entries(AGENTS).filter(([, a]) => a.hooksAs).map(([id, a]) => [id, a.hooksAs])));
 export const UNIFY_TARGETS = Object.freeze([...HOOK_AGENTS, ...Object.keys(HOOK_EMULATED)]);
 // 真似て渡すエージェントへの渡し方（記述の hooksVia）。'callback' は Pleiad の中で走らせる、'plugin' はエージェントがプラグインの hooks のファイルを走らせる

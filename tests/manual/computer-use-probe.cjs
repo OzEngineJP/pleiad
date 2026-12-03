@@ -1,4 +1,4 @@
-// computer use の main 側（desktop/computer/*）を実機で確かめる手動のプローブ。docs/computer-use.md「実機（VM）での確認の手順」。
+// computer use の main 側（desktop/computer/*）を実機で確かめる手動のプローブ。docs/specs/desktop.md「実機（VM）での確認の手順」。
 //
 //   electron tests/manual/computer-use-probe.cjs            本物の入力を送る。Windows Sandbox か Hyper-V の VM の中でだけ使う
 //   electron tests/manual/computer-use-probe.cjs --dry-run  SendInput を送らず、送るはずの INPUT を表示する（利用者の PC で動かしてよい。アプリも起動しない）

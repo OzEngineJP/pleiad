@@ -522,7 +522,7 @@ export function createBrowserUnify(deps = {}) {
         { label:t('tabs:strip.closeTab'), icon:menuIcon('close'), onClick:() => navigate('close', { targetId:tab.targetId }).catch(failed) }]);
     },
     });
-  // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/inapp-browser.md「ダウンロード」
+  // ダウンロードの入口（PC は ⋮ の左のボタン、スマホは ⋮ のメニューの項目）と一覧。docs/specs/web.md「ダウンロード」
   const downloads = createDownloadsUi({ cancelDownload: operations.cancelDownload, mountRows: deps.mountDownloadRows, session, store:deps.downloadStore, preview:() => deps.preview, phone:() => phoneQuery.matches, notify });
   const address = createAddressBar({ navigate, cwd:workingDirectory, extra:[downloads.button], suggest:input => operations.address({ sessionId:session(), input }), onClose:() => chrome()?.close(), onTabs:() => showOverview(),
     // 元の HTML のタブの、外で開く印（アドレスの右端。OS の操作はサーバーのある PC の画面だけ）
@@ -945,7 +945,7 @@ export function createBrowserUnify(deps = {}) {
       if (tab?.local && tab.page && tab.page.kind !== 'viz') { pages.refresh(tab); refreshNewTabs(sessionId); }
     },
     /**
-     * 欄の入口（地球ボタン・スマホの [N]。inapp-browser.md「入口を押したとき」）。
+     * 欄の入口（地球ボタン・スマホの [N]。docs/specs/web.md「入口を押したとき」）。
      * 操作中・依頼待ち・あなたが操作中なら Chrome のタブ（映像・既定はエージェントを追う。人の持つタブがあればそちら）。
      * それ以外は会話で最後に見た方を開く。タブが無ければ空の新しいタブ。開いている間の状態変化では切り替えない（ここは閉じているときだけ呼ばれる）
      */
@@ -986,7 +986,7 @@ export function createBrowserUnify(deps = {}) {
       else await operations.navigate({ sessionId, action:'new' }).catch(failed);
       open();
     },
-    /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（inapp-browser.md 32 行） */
+    /** 見ている会話が替わった。欄を開いたままタブの無い会話へ移ったときだけ、空のタブを作る（docs/specs/web.md 32 行） */
     sessionChanged(id) {
       if (!enabled || typeof id !== 'string' || !id) return;
       void reissueSession(id);

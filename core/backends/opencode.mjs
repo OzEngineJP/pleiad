@@ -1,7 +1,7 @@
 // OpenCode v2 の公開 backend。HTTP/SSE は opencode-v2.mjs で内部の会話イベントへ写す。
 // MCP は account と native session ID で中継し、指示・Hooks は v2 plugin で渡す。
 // 共有プロセスは保持役が --stdio の stdin を維持する。コンテキストの担当が異なる
-// ターンは設定と HOME を隔離し、終了後に専用プロセスを止める（docs/multi-backend.md §2.10）。
+// ターンは設定と HOME を隔離し、終了後に専用プロセスを止める（docs/specs/host.md）。
 import fs from 'node:fs';
 import os from 'node:os'; // eslint-disable-line no-unused-vars — internal 呼出しは分離（Issue #180）
 import path from 'node:path';

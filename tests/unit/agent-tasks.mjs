@@ -178,7 +178,7 @@ export default async function(t) {
     const rejected = await manager.call('parent', 'ply_delegate', { backend: 'codex', task: 'must not run' }).then(() => false, () => true);
     t.ok('保存失敗で未受領のタスクを実行しない', rejected && manager.list().length === count && rolledBack === 1 && calls.length === before);
     renameBroken = false;
-    // 件数・深さ・追加指示に上限は置かない（docs/agent-delegation.md「会話・権限・作業場所」）
+    // 件数・深さ・追加指示に上限は置かない（docs/specs/host.md「会話・権限・作業場所」）
     let openGate; gated = new Promise(resolve => { openGate = resolve; });
     const many = [];
     for (let i = 0; i < 12; i++) many.push(await manager.call('parent', 'ply_delegate', { backend: 'codex', task: 'gate' }));

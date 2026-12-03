@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Kotlin port of core/remote/pairing.mjs and pairWithHost() in core/remote/device.mjs (docs/remote.md §3.3).
+// Kotlin port of core/remote/pairing.mjs and pairWithHost() in core/remote/device.mjs (docs/specs/remote-relay.md).
 // QR: pleiad://pair?v=1&r=<relay URL>&h=<hostId>&k=<host public key b64url>&s=<pairing secret b64url>&n=<host name>
 
 import java.net.URI

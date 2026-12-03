@@ -1,10 +1,10 @@
-// ホストの鍵・リモートの設定・端末一覧の置き場（docs/remote.md §3.1・§3.3・§6.1）。
+// ホストの鍵・リモートの設定・端末一覧の置き場（docs/specs/remote-relay.md）。
 //
 //   <data>/remote/secrets.json   ホストの静的鍵（秘密鍵）と中継の登録用の秘密。core/secret-store.mjs
 //                                （デスクトップは safeStorage、npm start は 0600 の平文）
 //   <data>/remote/settings.json  { enabled, relayUrl, hostName }（秘密は入れない）
 //   <data>/remote/devices.json   { version: 1, devices: [{ id, name, platform, app, publicKey, tokenHash, createdAt, lastSeenAt, via?, plusUid?, approvedBy?, approvedAt?, notify? }] }
-//                                via = 'own' | 'plus'（どのつながりで受け入れた端末か。無いものは 'own' とみなす。docs/remote.md §6.4）
+//                                via = 'own' | 'plus'（どのつながりで受け入れた端末か。無いものは 'own' とみなす。docs/specs/remote-relay.md）
 //                                plusUid = via:'plus' の端末を受け入れたときのアカウントの uid（'own' では書かない。状態には出さない）
 //                                notify = { settings, muted, registeredAt, lastSentAt }（離れた端末への通知。鍵は秘密の置き場の notify:<id>）
 //                                agentDelegation は前の版の「この端末の AI からの依頼を受ける」。今は読まない（デスクトップ版の端末なら受ける）
@@ -198,7 +198,7 @@ export function createRemoteStore({ dataDir, cipher = plainCipher }) {
       });
     },
     /**
-     * 通知の記録（docs/remote.md §11-5）。patch は { settings?, muted?, registeredAt?, lastSentAt? } で、書いたものだけ置き換える。
+     * 通知の記録（docs/specs/remote-relay.md）。patch は { settings?, muted?, registeredAt?, lastSentAt? } で、書いたものだけ置き換える。
      * 通知鍵そのものは devices.json には置かず、秘密の置き場（notify:<id>）に置く。
      */
     async setNotify(id, patch) {

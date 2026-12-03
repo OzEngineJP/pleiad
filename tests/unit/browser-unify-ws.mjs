@@ -292,7 +292,7 @@ export default async function(t) {
     t.ok('Windows breadcrumbs preserve drive roots and absolute destinations', addressCrumbs('D:\\work\\notes.md').map(item => item.path).join('|') === 'D:\\|D:\\work|D:\\work\\notes.md');
     t.ok('POSIX breadcrumbs preserve absolute destinations', addressCrumbs('/work/notes.md').at(-1).path === '/work/notes.md');
 
-    // 親が子の Chrome を見る: タブ情報は「見ている会話とその子孫」へ届く（inapp-browser.md。委譲カード・題のチップの元）
+    // 親が子の Chrome を見る: タブ情報は「見ている会話とその子孫」へ届く（docs/specs/web.md。委譲カード・題のチップの元）
     const childTabs = [{ sessionId:'one/child', targetId:'c1', windowId:9, url:'https://child.example/', title:'Child' }];
     let famEmit = null;
     const famMessages = [];

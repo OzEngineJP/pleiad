@@ -299,7 +299,7 @@ export function createClientWorkDetail(dependencies) {
   const taskWaiting = (task) => task.host ? [...dependencies.state.waitingCards.values()].some(p => p.remote?.taskId === task.taskId)
     : [...dependencies.state.waitingCards.values()].some(p => p.sessionId === task.sessionId && !p.relay);
 
-  /** ホストに任せたタスクの「⇄ ホスト名」の印（リモートのバッジと同じ差しの青）。ホストがオフラインの間は中抜きの丸（色だけに頼らず title と読み上げ名にも）。docs/remote.md §4.5 */
+  /** ホストに任せたタスクの「⇄ ホスト名」の印（リモートのバッジと同じ差しの青）。ホストがオフラインの間は中抜きの丸（色だけに頼らず title と読み上げ名にも）。docs/specs/remote-relay.md */
   function hostMark(host) {
     const online = dependencies.state.work.remoteHosts?.[host?.hostId]?.online !== false;
     const name = dependencies.state.work.remoteHosts?.[host?.hostId]?.name ?? host?.name ?? "";
@@ -323,7 +323,7 @@ export function createClientWorkDetail(dependencies) {
   const clockOf = (ms) => (ms ? hhmm(new Date(ms)) : "");
 
   function mountHostTree() {
-    // ---- ホストに任せた子の経過（docs/remote.md §4.5「経過の読み出し」、docs/design-system.md「バックグラウンド」） ----
+    // ---- ホストに任せた子の経過（docs/specs/remote-relay.md「経過の読み出し」、docs/design-system.md「バックグラウンド」） ----
     // 詳細を開いている間だけ、ホストの子の会話を delegation.hostView で読む（今の読み直し refreshDetail と同じ作り。購読は持たない）。
     /** 根のタスク id → 読み出しで知ったホストの子孫の要約。一覧へ字下げの行で出す（端末の台帳には保存しない。詳細を一度でも開いた後に出る） */
     hostTree = createWorkHostTree({ changed: () => setTimeout(dependencies.repaintTasks, 0) });
@@ -612,7 +612,7 @@ export function createClientWorkDetail(dependencies) {
   }
 
   /**
-   * ホストに任せたタスクの詳細（docs/remote.md §4.5「経過の読み出し」）。子の会話はホストにあるので、端末のサーバーが /agent 越しに読み、
+   * ホストに任せたタスクの詳細（docs/specs/remote-relay.md「経過の読み出し」）。子の会話はホストにあるので、端末のサーバーが /agent 越しに読み、
    * 手元の委譲と同じ筋（readonlyThread）で描く。読み出しは詳細を開いている間だけ（refreshDetail の読み直しに乗る）。続きは cursor から、
    * 終わったタスクは 1 回読んで止まる。読めないホスト（古い版・許可が無い）や読めなかったときも同じ筋で、端末の台帳にある分（依頼と、
    * 便りで写した結果）だけを描いて、理由やオフラインはシステムの行・活動の行で添える

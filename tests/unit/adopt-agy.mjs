@@ -1,5 +1,5 @@
 // 段階 3（agy）: 保持役に載せた agy（偽物 tests/lib/fake-agy.mjs）を、サーバーの入れ替えをまたいで付け直す
-// （docs/zero-downtime-update/stage3-agy.md。載せ方は core/backends/acp-held.mjs（lifetime: 'conversation'）、付け直しは antigravity.mjs の adoptTurn）。
+// （docs/specs/host.md。載せ方は core/backends/acp-held.mjs（lifetime: 'conversation'）、付け直しは antigravity.mjs の adoptTurn）。
 //   1. 載せるかの切り替え: 実行場所の置き場が無い・AGENT_HOST_AGY_HOLDER=off では agy は保持役の子にならない（今の流れ）。置き場があれば既定で載る。
 //      ターンが終わった子は idle（札も印も無い）で、次のターンにも使われる
 //   2. 途中で落とす（A を普通に止める。札はターンの間に保持役の子へ置き直されている）。同じデータ置き場で B が起動で付け直す。

@@ -1,4 +1,4 @@
-// ターンの札（無停止の更新 2b-2。docs/zero-downtime-update/stage2-server-state.md の §3 の 3・表の札の行・T1・§4.3・§6 の 2b-2、design.md §4）。
+// ターンの札（無停止の更新 2b-2。docs/specs/host.md の 3・表の札の行・T1・§4.3・§6 の 2b-2、design.md §4）。
 // 保持役の子ごとの label（札）に置き、新しいサーバーが付け直し（adoptTurn）で読む純粋な JSON。
 //   - cardOf(ctx): ctx から札本体（card）と秘密の欄（secrets）を分けて取り出す。版 v: 1。
 //   - restoreFields(card): 札から復元用のフィールド群を取り出す。知らない版は null を返す。
@@ -7,7 +7,7 @@
 //   - ターンの前の切り口（T1: baseline の発言数と最後の uuid）。
 //   - 会話の口のトークン（connectionTokens: { agents, computer, browser, control, context }）。
 //   - 出している承認のカードの id（waits。2b-6）。付け直す新しいサーバーが、起動時の通知の一覧の後片付けでその行を残すのに使う。
-//   - 委譲の子のターンの実行の控え（delegation。2b-7）: main が返答を終えて裏の作業だけを待ち始めた時刻。再生では作れないもの（stage2-server-state.md M3）。
+//   - 委譲の子のターンの実行の控え（delegation。2b-7）: main が返答を終えて裏の作業だけを待ち始めた時刻。再生では作れないもの（docs/specs/host.md M3）。
 //   - 札の大きさの上限（CARD_MAX_BYTES = 64 KB）。超えたら失敗。
 //   - 本文（発言・途中送信の本文・中断の文・`!` の行）は札に入れない（2b-4）。発言は sha256 と文字数だけを置き、付け直しは保存済みの発言
 //     （履歴のターンの前の切り口の次・送信待ちの messageId）から引いてハッシュで突き合わせる。長い貼り付けでも札が上限を超えないため
@@ -23,7 +23,7 @@ export const CARD_MAX_BYTES = 64 * 1024;
 const WAITS_MAX = 64;
 
 
-/** 途中送信の控えを待つ 5 か所の識別子（stage2-server-state.md §3 の 3） */
+/** 途中送信の控えを待つ 5 か所の識別子（docs/specs/host.md の 3） */
 export const STEER_WAITERS = Object.freeze([
   'pendingSteers',    // Claude の折り込み待ち (O5)
   'liveNotices',      // 完了通知の控え (M4)

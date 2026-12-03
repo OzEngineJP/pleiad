@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Kotlin port of core/remote/frames.mjs (docs/remote.md §4.1).
+// Kotlin port of core/remote/frames.mjs (docs/specs/remote-relay.md).
 //   type (u8) | stream (u32, BE) | payload
 // One frame = one Noise message = one binary WebSocket message to the relay.
 

@@ -1,6 +1,6 @@
 // 版ごとの実行場所（%LOCALAPPDATA%\agent-host-runtime。desktop/runtime.cjs）の「使用中の印」。
 //
-// 実行場所で走るプロセス（サーバー・保持役。docs/zero-downtime-update/design.md §3.5）は、起動時に run\<版>-<pid>.lock.db を
+// 実行場所で走るプロセス（サーバー・保持役。docs/specs/desktop.md）は、起動時に run\<版>-<pid>.lock.db を
 // 排他ロックで開いたまま持つ。掃除する側（main の desktop/runtime.cjs）は、その版の lock を全部開けられたら誰も使っていないとみなす。
 // core/data-lock.mjs と同じく、**OS がプロセスの終了で必ず外すロック**で判断する（PID の生死は見ない。Windows は PID をすぐ使い回す）。
 // 普通に終わるときは、process の exit で自分から外してファイルも消す（core/data-lock.mjs と同じ）。OS が外すのはハンドルを閉じる

@@ -10,7 +10,7 @@ import { createCombo } from './combo.mjs';
 import { closeIcon } from './icons.mjs';
 import { runMark } from './arc.mjs';
 
-// リモートの窓（docs/remote.md §7.3）: OAuth の戻り先はホストの 127.0.0.1 なので、ログインはホストの PC で行う
+// リモートの窓（docs/specs/remote-relay.md）: OAuth の戻り先はホストの 127.0.0.1 なので、ログインはホストの PC で行う
 const remoteWindow = () => Boolean(globalThis.window?.plyRemote);
 
 /** 追加ボタンの ＋。全角の ＋ は字形がフォントで揺れるので線で描く */

@@ -60,7 +60,7 @@ export function setupClaudeAccounts({ cmd, request = cmd, openSettings, requests
   let cerr = '';
   const coarse = matchMedia('(hover:none) and (pointer:coarse)').matches;
   // デスクトップ版はサーバーが既定のブラウザーで開く。ブラウザー版は押した時点で窓を開けておき、URL が届いたら移す（後から開くとポップアップとして止められる）
-  // リモートの窓（plyRemote）はデスクトップ版でも、サーバーが開くのはホストの PC のブラウザー。ブラウザー版と同じく手元で開く（docs/remote.md §7.3）
+  // リモートの窓（plyRemote）はデスクトップ版でも、サーバーが開くのはホストの PC のブラウザー。ブラウザー版と同じく手元で開く（docs/specs/remote-relay.md）
   const desktop = () => Boolean(window.plyDesktop) && !window.plyRemote;
 
   /** 一覧を取り直す。force でなければ前回の結果を使い回す */

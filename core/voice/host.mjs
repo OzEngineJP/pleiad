@@ -1,4 +1,4 @@
-// 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/voice-call.md「構成」。
+// 通話モードのホスト側の口（core/server.mjs が 1 つ作る）。docs/specs/web.md「構成」。
 //
 //   upgrade(req, socket, head)  /voice-ws への接続（トークンは呼び出し側が確かめ済み）。音声はバイナリ、制御は JSON。/ws とは別の口（音声の高頻度のバイナリを、
 //                               大きなイベントの JSON と同じ口に混ぜない）。キーを持つこの PC の画面からだけ受ける（リモートの端末からは受けない）

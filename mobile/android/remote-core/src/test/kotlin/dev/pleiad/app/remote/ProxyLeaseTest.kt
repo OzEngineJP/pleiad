@@ -5,7 +5,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-// The host windows keep the host's proxy open (leases, docs/remote.md §8.2): a window that finishes must not close
+// The host windows keep the host's proxy open (leases, docs/specs/remote-relay.md): a window that finishes must not close
 // a proxy another window has already started using — the race that left the new window on net::ERR_EMPTY_RESPONSE
 // after a notification tap. Forced closes (unpairing, a route switch, sign-out) still win over the windows' holds.
 class ProxyLeaseTest {

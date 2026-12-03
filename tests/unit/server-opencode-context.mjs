@@ -1,6 +1,6 @@
 // OpenCode に Pleiad が担当するコンテキスト（指示・Skills・外部 MCP の中継。ply_context）を渡す（core/backends/opencode-context.mjs・opencode.mjs）。
 // 本物の OpenCode は使わない（tests/lib/fake-opencode.mjs。止め方の環境変数と、写した設定の置き場・渡し直した作業場所の設定を書き残させる）。
-// 本物の OpenCode がそれで指示・Skills・MCP を読まなくなることは、モデルへ送った要求を受けて確かめた（docs/multi-backend.md §2.10「Pleiad 担当のコンテキスト」）。
+// 本物の OpenCode がそれで指示・Skills・MCP を読まなくなることは、モデルへ送った要求を受けて確かめた（docs/specs/host.md「Pleiad 担当のコンテキスト」）。
 //   - エージェント任せの会話は共有のサーバー。Pleiad が担当するターンは、そのターンだけ専用のサーバーを起こし、終わったら止める
 //   - 専用のサーバー: 作業場所の設定を止め、設定の置き場は写したもの（担当の種類の AGENTS.md・skills・mcp を外す）。担当の種類に合わせて止め方の環境変数を足す
 //   - 指示と Skills の一覧は system に入り、ply_context のツール（Skill の本文・外部 MCP）を中継の口から呼べる

@@ -1,4 +1,4 @@
-// サーバーが落ちたときの起こし直し（無停止の更新 段階 2 の 2e。docs/zero-downtime-update/plan.md 2e）。
+// サーバーが落ちたときの起こし直し（無停止の更新 段階 2 の 2e。docs/specs/desktop.md 2e）。
 // If the pipe disconnects, restart the server only when it is no longer available.
 // 窓の読み直し・見張りの付け直し・ダイアログは呼び出し側（main.cjs）。ここは「起こせたか」だけを返す。
 //

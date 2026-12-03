@@ -1,8 +1,8 @@
-// リモート接続の暗号（docs/remote.md §3）。Node の標準 crypto だけで組む。
+// リモート接続の暗号（docs/specs/remote-relay.md）。Node の標準 crypto だけで組む。
 //
 // - Noise_IK_25519_AESGCM_SHA256（通常の接続）と Noise_IKpsk2_25519_AESGCM_SHA256（ペアリング）。
 //   AEAD は AES-256-GCM（ChaChaPoly ではない）。Electron の Node（BoringSSL）には chacha20-poly1305 が無く、
-//   デスクトップ版の端末（main）もホスト（utilityProcess）もつなげなかったため（docs/remote.md §3.2）。
+//   デスクトップ版の端末（main）もホスト（utilityProcess）もつなげなかったため（docs/specs/remote-relay.md）。
 //   Noise の仕様（rev 34）の HandshakeState / SymmetricState / CipherState をそのまま書く。自作の組み立てはしない。
 // - 公式の試験ベクトル（cacophony）を tests/remote/vectors.json に置き、tests/unit/remote-noise.mjs で突き合わせる。
 // - 端末（デスクトップ・モバイル）とホストの両方がこれを使う。モバイルの Swift / Kotlin も同じベクトルで確かめる。
@@ -18,7 +18,7 @@ export const MAX_MESSAGE = 65535;
 /** 平文の上限（1 通 - 認証タグ）。 */
 export const MAX_PLAINTEXT = MAX_MESSAGE - TAGLEN;
 /**
- * 1 本の接続で送れる通数の上限（docs/remote.md §3.2「2^32 通を超えたら切って張り直す」）。
+ * 1 本の接続で送れる通数の上限（docs/specs/remote-relay.md「2^32 通を超えたら切って張り直す」）。
  * Noise 自体の上限（2^64-1）より小さく取り、超えたら例外にする。呼び側はチャネルを閉じて張り直す。
  */
 export const MAX_NONCE = 2 ** 32;
@@ -329,7 +329,7 @@ export class Transport {
   decrypt(ciphertext) { return this.recvCs.decryptWithAd(EMPTY, ciphertext); }
 }
 
-// ── Pleiad の取り決め（docs/remote.md §3） ────────────────────
+// ── Pleiad の取り決め（docs/specs/remote-relay.md） ────────────────────
 
 export const PROLOGUE_PREFIX = 'pleiad-remote/1';
 

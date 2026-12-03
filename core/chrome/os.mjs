@@ -1,4 +1,4 @@
-// OS ごとの層の口（docs/inapp-browser.md「OS ごとの層」）。
+// OS ごとの層の口（docs/specs/web.md「OS ごとの層」）。
 //
 // 窓を前に出す・確認の窓を見つけて閉じる、といった OS で違う操作は、すべてこの口の向こう（Electron main の desktop/chrome-os/<os>.cjs）に
 // 閉じ込める。core/chrome/ のほかのファイルは OS の値（窓のハンドルなど）を解釈せず、この口だけを呼ぶ。
@@ -151,7 +151,7 @@ export function parentPortChromeOs(port, { timeoutMs = CALL_TIMEOUT_MS, readyWai
   requestReady();
   if (port.resumable) {
     // main が付け直す口（名前付きパイプ）。main が居ない間（更新）は、待っていた呼び出しを失敗で返し、層は pending に戻す。
-    // 戻ったら chrome-os-ready を求め直す（新しい main の層が答える）。docs/zero-downtime-update/design.md §7.2
+    // 戻ったら chrome-os-ready を求め直す（新しい main の層が答える）。docs/specs/desktop.md
     port.on('disconnect', () => {
       isReady = false;
       generation += 1;

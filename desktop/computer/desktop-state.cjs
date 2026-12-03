@@ -1,5 +1,5 @@
 'use strict';
-// 入力デスクトップの判定（docs/computer-use.md の `locked`）。Default 以外はロック画面か UAC の安全なデスクトップ。
+// 入力デスクトップの判定（docs/specs/desktop.md の `locked`）。Default 以外はロック画面か UAC の安全なデスクトップ。
 
 function createDesktopState({ win32 }) {
   /** @returns {{ locked: boolean, name: string|null }} */

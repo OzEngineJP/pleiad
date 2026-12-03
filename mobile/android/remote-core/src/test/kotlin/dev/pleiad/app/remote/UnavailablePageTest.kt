@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The notice page the proxy shows while the host is unreachable (docs/remote.md §8.2): a way back to the host list. */
+/** The notice page the proxy shows while the host is unreachable (docs/specs/remote-relay.md): a way back to the host list. */
 class UnavailablePageTest {
     private val loop = Loop("test-loop")
     private val creds = HostCreds("h", ByteArray(32), "https://relay.example", "d", "t", "desk")

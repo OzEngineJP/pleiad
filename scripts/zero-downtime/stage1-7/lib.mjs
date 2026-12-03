@@ -1,6 +1,6 @@
 // 段階 1 の 1-7 の実機の確認（本物のインストーラーで更新する）の共通の部品。
 // 試験用のアプリは、利用者のインストール版（appId jp.ply.desktop・%LOCALAPPDATA%\Programs\Ply・~/.agent-host・
-// %LOCALAPPDATA%\agent-host-runtime・%APPDATA%\agent-host）と、名前・場所・ポートの全部が重ならない（docs/zero-downtime-update/stage1-7.md）。
+// %LOCALAPPDATA%\agent-host-runtime・%APPDATA%\agent-host）と、名前・場所・ポートの全部が重ならない（docs/specs/desktop.md）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

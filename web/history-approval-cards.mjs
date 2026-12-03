@@ -19,7 +19,7 @@ export function createHistoryApprovalCards({
   const computerStates = new Map();
 
   // ---------------------------------------------------------------- コンピューターの操作
-  // 止める・別の会話を待つ・承認カード（docs/computer-use.md）。行と塊は web/render.mjs・web/tool-bundle.mjs、中身は web/computer-use.mjs
+  // 止める・別の会話を待つ・承認カード（docs/specs/desktop.md）。行と塊は web/render.mjs・web/tool-bundle.mjs、中身は web/computer-use.mjs
 
   /** 塊の「止める」。その会話の走っているターンに止めた印を付ける（Esc と同じ。ターンは続き、エージェントには止められたと返る）。リモートの端末からも押せる */
   async function stopComputer(bundle) {
@@ -648,7 +648,7 @@ export function createHistoryApprovalCards({
   // 出ている承認・質問のカード（permission id → カードの集合。web/card-roll.mjs）。ほかで片付いたときに畳むための名簿。
   // 同じ承認のカードが 2 か所に出ることがある（ホストの子の承認は、依頼元の会話と作業の窓の詳細の両方）ので、id ごとに集合で持つ。
   // 端末の会話のカード（ev.remote）はホストのオフラインでボタンを止め、ホストで先に答えられたら 1 行に畳む。
-  // ホストの側の子のカード（ev.remoteOrigin）は、端末で答えられたら 1 行に畳む（docs/remote.md §4.5）。
+  // ホストの側の子のカード（ev.remoteOrigin）は、端末で答えられたら 1 行に畳む（docs/specs/remote-relay.md）。
   const openCards = approvals.open;
   const alreadyResolved = (err, id) => err?.code === 'ALREADY_RESOLVED' || !approvals.cards.has(id);
   const foldElsewhere = id => openCards.fold(id, { by: 'elsewhere' });

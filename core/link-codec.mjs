@@ -1,7 +1,7 @@
 // main とサーバーを名前付きパイプで結ぶ口（core/main-link.mjs・desktop/server-link.cjs）の符号化。
 // 1 行 1 JSON。utilityProcess の parentPort は構造化複製で Uint8Array（computer-result の画面の写真など）をそのまま運ぶが、
 // 行の JSON は運べないので、バイナリーは { "$bin": "<base64>" } に包んで運び、受ける側で Uint8Array に戻す
-// （docs/zero-downtime-update/design.md §7.1）。両側が同じ実装を使うので、main 側は動的 import で読む（desktop/i18n.cjs と同じ）。
+// （docs/specs/desktop.md）。両側が同じ実装を使うので、main 側は動的 import で読む（desktop/i18n.cjs と同じ）。
 
 export const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024;
 

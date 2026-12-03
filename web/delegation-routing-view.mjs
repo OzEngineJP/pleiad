@@ -1,4 +1,4 @@
-// 委譲先の自動選択の記録（routing）の見せ方（docs/design-system.md「委譲カード」、docs/agent-delegation.md「委譲先の自動選択」）。
+// 委譲先の自動選択の記録（routing）の見せ方（docs/design-system.md「委譲カード」、docs/specs/host.md「委譲先の自動選択」）。
 //
 // - 委譲カードの 1 行の理由（routingLine）と、開いたときの内訳（routingDetail）
 // - 内訳の「別の候補でやり直す」の面（retryPanel）。候補は設定 › 委譲と同じ delegationRouting の candidates から

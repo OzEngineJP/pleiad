@@ -1,4 +1,4 @@
-// 入力欄の `!`（シェルの行）で、人が打ったコマンドをホストのシェルで走らせる（docs/multi-backend.md「シェルの行」）。
+// 入力欄の `!`（シェルの行）で、人が打ったコマンドをホストのシェルで走らせる（docs/specs/host.md「シェルの行」）。
 // Claude と fake はここで走らせ、結果を次の発言と一緒にエージェントへ渡す（core/shell-runs.mjs）。Codex は app-server が走らせる。
 //
 // - シェル: AGENT_HOST_SHELL があればそれ。Windows は Git Bash（CLI の `!` の既定と同じ bash）、無ければ PowerShell。

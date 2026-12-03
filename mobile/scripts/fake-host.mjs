@@ -1,7 +1,7 @@
 // A local relay + a fake-backend Pleiad host, for testing the Android device side without the production relay and
 // without an LLM. Used by the Kotlin interop test (remote-core InteropTest) and for manual smoke tests on a phone /
 // emulator via `adb reverse` (the phone's 127.0.0.1:<relay port> then reaches this relay, and loopback relays may be
-// plain http, docs/remote.md §3.3).
+// plain http, docs/specs/remote-relay.md).
 //
 //   node mobile/scripts/fake-host.mjs [--relay-port 8787] [--auto-approve] [--data <dir>]
 //   node mobile/scripts/fake-host.mjs --relay https://relay.example --secret-file <file with RELAY_ENROLL_SECRET>

@@ -10,7 +10,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 // A host paired both ways (own relay and Pleiad Plus) is one row; each place that opens it picks one route and uses
-// that route's credentials only (docs/remote.md §8.2, approved 2026-10-21).
+// that route's credentials only (docs/specs/remote-relay.md, approved 2026-10-21).
 class HostRouteTest {
     @get:Rule val temp = TemporaryFolder()
     private val hostId = "aaaaaaaaaaaaaaaaaaaaaaaaaa"

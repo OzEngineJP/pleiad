@@ -1,4 +1,4 @@
-// ply_computer のツールの定義（docs/computer-use.md「ツール（第 1 段階）」）。
+// ply_computer のツールの定義（docs/specs/desktop.md「ツール（第 1 段階）」）。
 // 形は Claude Desktop（Windows）と API の computer_toolset_20260801 のメンバー名・引数にそろえる。説明は会話の言語（agent 名前空間）。
 import { agentT } from '../i18n.mjs';
 

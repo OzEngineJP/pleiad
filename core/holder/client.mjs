@@ -1,4 +1,4 @@
-// サーバー側から保持役を起こす・見つける・つなぐ口（無停止の更新 段階 2 の 2a。docs/zero-downtime-update/design.md §4.2・plan.md「2a 保持役」）。
+// サーバー側から保持役を起こす・見つける・つなぐ口（無停止の更新 段階 2 の 2a。docs/specs/desktop.md・plan.md「2a 保持役」）。
 // 規約は core/holder/protocol.mjs、保持役の本体は core/holder/holder.mjs、起動口は core/holder/main.mjs。**まだサーバーのターンには配線しない**（2b・2c）。
 //   ensureHolder  つなげる保持役が居ればつなぐ。居なければ起こしてつなぐ（起こし方は段階 1 のサーバーと同じ: detached・stdio なし・windowsHide。Job の分岐は desktop/job.cjs）
 //   connectHolder 居る保持役だけにつなぐ（起こさない）

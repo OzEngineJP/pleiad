@@ -1,4 +1,4 @@
-// desktop/main.cjs の boot() の、サーバーの起こし方の選び方（無停止の更新 1-4。docs/zero-downtime-update/plan.md 1-4）。
+// desktop/main.cjs の boot() の、サーバーの起こし方の選び方（無停止の更新 1-4。docs/specs/desktop.md 1-4）。
 // 既存の desktop-exit-dialog.mjs と同じく vm で main.cjs を評価し、Electron と desktop/ の部品は偽物に差し替える。
 //   - パッケージ版は既定で名前付きパイプ、開発版は utilityProcess。utilityProcess も同じ保持役の場所を渡す
 //   - on（既定を含む）のパッケージ版: パイプの包みを worker にして、つなぐ前に message を付け、ready のポート・トークンで窓を読み込む。utilityProcess は起こさない

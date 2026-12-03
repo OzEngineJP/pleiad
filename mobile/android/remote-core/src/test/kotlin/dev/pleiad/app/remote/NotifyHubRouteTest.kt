@@ -5,7 +5,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-// One notification line per host, on one route (own or Plus) with that route's credentials (docs/remote.md §11-5).
+// One notification line per host, on one route (own or Plus) with that route's credentials (docs/specs/remote-relay.md).
 // A host paired both ways must not have its own line switched to the Plus credentials, and a Plus-only host gets a line.
 class NotifyHubRouteTest {
     @get:Rule val temp = TemporaryFolder()

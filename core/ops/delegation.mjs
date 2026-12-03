@@ -69,7 +69,7 @@ export const delegationOps = [
     },
     // 画面は、依頼の本文以外の全部の欄（通知・承認・作業場所・振り分けの記録）を持つ行を、件数の上限なしで読む。
     // 会話の分（tree）・指定の行（taskIds）は委譲カードとバックグラウンドの一覧に使う形で、結果の本文と拒否の記録を載せない
-    // （running は過去のタスクを配らない。docs/agent-delegation.md「保存・画面・再起動」）
+    // （running は過去のタスクを配らない。docs/specs/host.md「保存・画面・再起動」）
     uiHandler: (ctx, { status, ...pick }) => {
       const rows = selectTasks(ctx, pick).filter((r) => !status || r.status === status);
       if (!pick.tree && !pick.taskIds) return rows;
@@ -171,7 +171,7 @@ export const delegationOps = [
     },
   }),
 
-  // ホストに任せた子の会話の経過を読む（docs/remote.md §4.5「経過の読み出し」）。詳細を開いている画面（人）だけが呼ぶ。
+  // ホストに任せた子の会話の経過を読む（docs/specs/remote-relay.md「経過の読み出し」）。詳細を開いている画面（人）だけが呼ぶ。
   // ホストの口 /agent の view を、端末の main の橋で運ぶ。見せる範囲（この端末が任せた子とその子孫）の絞り込みはホストがする。
   // AI の道具（MCP・CLI）には出さない: 子の会話の中身は、AI には ply_task_status の結果の要約までしか渡さない
   defineOp({

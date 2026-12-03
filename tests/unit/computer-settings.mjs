@@ -1,4 +1,4 @@
-// 設定 › コンピューターの操作（docs/computer-use.md「設定と会話のデータ」）。
+// 設定 › コンピューターの操作（docs/specs/desktop.md「設定と会話のデータ」）。
 // prefs の検査と既定・store の remember/forget・hostCapabilities.computerUse の判定・設定の節の動き・setPref をサーバー越しに確かめる。
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';

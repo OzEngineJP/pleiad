@@ -1,4 +1,4 @@
-// ホストとして常駐する設定（docs/remote.md §6.3）。デスクトップ版のホストだけが使う。
+// ホストとして常駐する設定（docs/specs/remote-relay.md）。デスクトップ版のホストだけが使う。
 //
 //   <data>/remote/resident.json  { keepRunning, sleep }
 //     keepRunning  リモートが有効な間、窓を閉じてもホストを続けてトレイに残す（既定 true）

@@ -1,5 +1,5 @@
 'use strict';
-// アプリ（exe・AUMID）の特定。点の下の窓・前面の窓 → プロセス → AppInfo（docs/computer-use.md の AppInfo）。
+// アプリ（exe・AUMID）の特定。点の下の窓・前面の窓 → プロセス → AppInfo（docs/specs/desktop.md の AppInfo）。
 // 名前での検索（findApp）と起動（launch）もここ。実行ファイルの識別は Codex の computer_use の考え方（AUMID か実行ファイル）に倣う。
 const fs = require('node:fs');
 const path = require('node:path');

@@ -1,4 +1,4 @@
-// コンピューターの操作（ply_computer）を 3 つのエージェントへ渡す形と、結果の正規化（docs/computer-use.md「エージェントへの渡し方」
+// コンピューターの操作（ply_computer）を 3 つのエージェントへ渡す形と、結果の正規化（docs/specs/desktop.md「エージェントへの渡し方」
 // 「tool.start / tool.result」「エージェントごとの値」）。LLM も本物の CLI も呼ばない:
 //   - Claude: SDK の query を身代わりにして、--mcp-config のファイル・timeout・指示文・ツールごとの承認を見る。正規化は純粋な関数で
 //   - Codex: app-server の rpc を身代わりにして、thread/start の config（ply_computer・同梱を切るキー・tool_timeout_sec）と mcpToolCall の正規化を見る
@@ -117,7 +117,7 @@ export default async function (t) {
   // ---- Claude: 正規化（履歴）
   const long = "x".repeat(2500) + "\n" + MARK;
   const history = transcriptToMessages([
-    { type: "assistant", uuid: "a1", message: { content: [{ type: "tool_use", id: "h1", name: "mcp__ply_computer__screenshot", input: { title: "画面を確かめる" } }, { type: "tool_use", id: "h2", name: "Read", input: { file_path: "docs/computer-use.md" } }, { type: "tool_use", id: "h3", name: "mcp__ply_computer__type", input: { title: "入力", text: "password=hunter2" } }] } },
+    { type: "assistant", uuid: "a1", message: { content: [{ type: "tool_use", id: "h1", name: "mcp__ply_computer__screenshot", input: { title: "画面を確かめる" } }, { type: "tool_use", id: "h2", name: "Read", input: { file_path: "docs/specs/desktop.md" } }, { type: "tool_use", id: "h3", name: "mcp__ply_computer__type", input: { title: "入力", text: "password=hunter2" } }] } },
     { type: "user", uuid: "u1", message: { content: [{ type: "tool_result", tool_use_id: "h1", content: [{ type: "text", text: long }, { type: "image", source: { type: "base64", media_type: "image/jpeg", data: IMAGE } }] }, { type: "tool_result", tool_use_id: "h2", content: SHOT_TEXT }, { type: "tool_result", tool_use_id: "h3", content: "x\n[ply_computer] {\"v\":1,\"tool\":\"type\",\"state\":\"stopped\",\"reason\":\"stop\",\"title\":\"入力\"}", is_error: true }] } },
   ]);
   const [h1, h2, h3] = history[0]?.toolCalls ?? [];

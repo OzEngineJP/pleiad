@@ -1,4 +1,4 @@
-// 手元のフォルダーをホストへ送る（docs/remote.md §8.1、issue #15）。WS の upload* コマンドの中身。
+// 手元のフォルダーをホストへ送る（docs/specs/remote-relay.md、issue #15）。WS の upload* コマンドの中身。
 //
 // リモート専用ではない一般の口（ローカルの画面から使ってもよい）。流れ:
 //   uploadCheck  { name, dest?, paths }            送り先を決める前の下見（既定の送り先・既にあるか・上書きする件数）

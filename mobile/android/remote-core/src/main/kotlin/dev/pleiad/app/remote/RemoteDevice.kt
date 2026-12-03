@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Kotlin port of core/remote/device.mjs (docs/remote.md §3.1・§3.3・§7): the device's key, the paired hosts, pairing,
+// Kotlin port of core/remote/device.mjs (docs/specs/remote-relay.md): the device's key, the paired hosts, pairing,
 // and one loopback proxy per open host.
 //
 //   <dir>/secrets.bin  device static key + per-host { token, key? }, sealed by a SecretCipher (Android Keystore in the app).
@@ -8,7 +8,7 @@ package dev.pleiad.app.remote
 //                      makes a new one; a record without key, written by an older version, uses deviceKey)
 //   <dir>/hosts.json   { version: 1, hosts: [{ hostId, hostName, label, relayUrl, hostPublicKey, deviceId, port,
 //                        pairedAt, lastConnectedAt, revokedAt, reapproveAt? }] }   (no secrets; same shape as the desktop's hosts.json)
-//   <dir>/static/<hostId>.bin  the host's web/ shell as last confirmed (StaticCache.kt, docs/remote.md §8.6)
+//   <dir>/static/<hostId>.bin  the host's web/ shell as last confirmed (StaticCache.kt, docs/specs/remote-relay.md)
 
 import java.io.File
 import org.json.JSONArray
@@ -122,7 +122,7 @@ class FileDeviceStore(val dir: File, private val cipher: SecretCipher = PlainCip
         KeyPair.fromPrivate(priv).also { keyPair = it }
     }
 
-    // ── Notifications while away (docs/remote.md §11-5): the device's notification key (one for all hosts; the AAD binds
+    // ── Notifications while away (docs/specs/remote-relay.md): the device's notification key (one for all hosts; the AAD binds
     //    each notice to a host and this device), the settings, and whether the "turn on notifications?" band was dismissed ──
 
     private val notifyFile = File(dir, "notify.json")
@@ -306,7 +306,7 @@ class RemoteDevice(
     }
 
     /**
-     * Get admitted by a Plus host and save (blocking; docs/remote.md §3.4). [run] does the admission with the given key.
+     * Get admitted by a Plus host and save (blocking; docs/specs/remote-relay.md). [run] does the admission with the given key.
      *   mode "admit": background reconnect of a key the host already allowed (no window on the host).
      *   mode "pair":  the person picked the host; an unknown key goes to the approval window on the host's screen.
      * Key order: the Plus record's key, then this host's QR record's key (already allowed: no window), then deviceKey.

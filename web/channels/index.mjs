@@ -8,7 +8,7 @@ import { notify } from '../file-actions.mjs';
 import { backendLogo } from '../side.mjs';
 import { openExternalLink } from '../link-open.mjs';
 import { renderAssistantMarkdown } from '../render.mjs';
-// bot・Channels・ルーティンの画面の入口（docs/channels.md「画面の口」）。
+// bot・Channels・ルーティンの画面の入口（docs/specs/host.md「画面の口」）。
 // web/client.mjs が持つのはここの setupChannels(host) の 1 つの口だけ。各パッケージは自分のファイルを書き、
 // 下の「部品の一覧」へ 1 か所ずつ足す（client.mjs には触らない）。
 //
@@ -296,7 +296,7 @@ export function mountClientChannels(ports) {
   } = ports;
 
   const botEnablement = createBotEnablement((op, args) => transport.request('invoke', { op, args }));
-  // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/channels.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
+  // bot・Channels・ルーティンの画面（web/channels/index.mjs。docs/specs/host.md「画面の口」）。client.mjs が持つのはこの 1 つの口だけ
   const channelHistory = mountChannelHistory($('channelsView'));
   addEventListener('pagehide', event => { if (!event.persisted) channelHistory.dispose(); });
   const channelsUi = setupChannels({

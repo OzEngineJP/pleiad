@@ -863,7 +863,7 @@ export function applyToolResult(node, result, deferred = false) {
         if (why) showToolReason(node, head, { text: why, stopped: true }, deferred);
       } else if (computer.state === "waiting") status.text = t("timeline.computer.waiting");
       else if (computer.unverified) {
-        // wait_until の問いを確かめられなかった（docs/computer-use.md）。弱い印「未確認」と理由の 1 文・設定へのリンク。失敗にも止めたにも数えない
+        // wait_until の問いを確かめられなかった（docs/specs/desktop.md）。弱い印「未確認」と理由の 1 文・設定へのリンク。失敗にも止めたにも数えない
         const why = unverifiedText(computer.unverified, resetDateText(computer.unverified.resetAt));
         status.kind = "unverified";
         showToolReason(node, head, { text: why, unverified: true }, deferred);

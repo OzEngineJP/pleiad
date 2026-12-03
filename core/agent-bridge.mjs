@@ -8,7 +8,7 @@ export const AGENTS_MCP_PATH = '/mcp/agents';
 /**
  * ply_agents の instructions。locale は会話の言語、backends は backend に書けるエージェント（有効なもの）。
  * routing は委譲先の自動選択（設定 › 委譲）が有効か。無効なら「backend を省くと Pleiad が選ぶ」とは言わず、backend を必ず書かせる文にする
- * （bridge.routingOff。ツールの説明も同じ。docs/agent-delegation.md「委譲先の自動選択」）。
+ * （bridge.routingOff。ツールの説明も同じ。docs/specs/host.md「委譲先の自動選択」）。
  * 有効なときの文は 1 字も変えない（同じバイト列にしてプロンプトのキャッシュを外さない）
  */
 export const agentInstructions = (locale, backends = DEFAULT_AGENT_IDS, routing = true) => {
@@ -19,7 +19,7 @@ const str = { type: 'string' };
 const tool = (name, description, properties, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
 // i18n-dynamic: agent:bridge.kinds.
 /**
- * kind の一覧と定義（ツールの説明と、kind が無い・不正なときのエラーに載せる。docs/agent-delegation.md「委譲先の自動選択」）。
+ * kind の一覧と定義（ツールの説明と、kind が無い・不正なときのエラーに載せる。docs/specs/host.md「委譲先の自動選択」）。
  * kinds は設定の作業の種類（{ id, name, desc }。利用者が直せるので、エージェントが書く id と説明はここから引く）。
  * desc が空の内蔵の種類は辞書の説明、辞書にも無ければ名前か id
  */
@@ -42,7 +42,7 @@ export const agentTools = (locale, hosts = [], backends = DEFAULT_AGENT_IDS, kin
   // backend を省けば Pleiad が委譲先を選ぶ（core/delegation-routing.mjs）。自動選択が無効なら backend が無いとエラー（説明もそう書く）。
   // backend は無効のときも required にしない（省いたら、設定が無効だと言うエラーで導く。ホストへ任せるときはホストの設定で決まる）。
   // kind はどちらでも必須（振り分けの記録にも残す）
-  // host はリモートのホストへ任せる（端末側・ホスト側の両方がオンのホストがあるときだけ出す。docs/agent-delegation.md「リモートのホストへ任せる」）
+  // host はリモートのホストへ任せる（端末側・ホスト側の両方がオンのホストがあるときだけ出す。docs/specs/host.md「リモートのホストへ任せる」）
   // account は backend と一緒に書き、子の登録アカウントを固定する（ply_usage の account の値）
   // endpoint は子を互換の接続先（ply_usage の endpoints の id か名前）で走らせる。account とは一緒に書けない
   tool('ply_delegate', delegateDescription(locale, hosts, kinds, routing), { kind: { type: 'string', enum: kinds.map(k => k.id) }, task: str, title: str, backend: managed ? str : { type: 'string', enum: [...backends] }, context: str, cwd: str, model: str, effort: str, isolate: { type: 'boolean' }, account: str, endpoint: str,

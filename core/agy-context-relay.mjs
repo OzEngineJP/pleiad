@@ -9,7 +9,7 @@
 //   PLY_CONTEXT_AUTHORIZATION  `Bearer <会話ごとのトークン>`
 //   PLY_CONTEXT_LOCALE         会話の言語（ja|en）。agy へ返すエラーの言語（agent 名前空間）。無ければ英語
 // `--computer` を付けて起こした中継は ply_computer（/mcp/computer）を中継し、PLY_COMPUTER_URL / PLY_COMPUTER_AUTHORIZATION を読む
-// （docs/computer-use.md「エージェントへの渡し方」）。agy はツールの定義をサーバー名の階層なしで書くので、ツール名に
+// （docs/specs/desktop.md「エージェントへの渡し方」）。agy はツールの定義をサーバー名の階層なしで書くので、ツール名に
 // ply_computer_ を付けて見せ、呼び出しでは外して Pleiad へ渡す（core/backends/computer-delivery.mjs の AGY_TOOL_PREFIX）。
 // `--control` を付けて起こした中継は ply_control（/mcp/control。Pleiad の操作の一覧）を中継し、PLY_CONTROL_URL / PLY_CONTROL_AUTHORIZATION を読む。
 // `--agents` を付けて起こした中継は ply_agents（/mcp/agents。委譲の橋）を中継し、PLY_AGENTS_URL / PLY_AGENTS_AUTHORIZATION を読む。

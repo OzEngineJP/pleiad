@@ -2,7 +2,7 @@
 //
 // これが Pleiad で **Google のサブスク枠（AI Pro / Ultra）を正規の手段で使える唯一の道**。
 // gemini-cli の個人向けログインは 2026-06-18 に終了し、Gemini API キーは別建ての従量課金、
-// Antigravity SDK は API キーか Vertex しか受けない（docs/multi-backend.md §2.8）。
+// Antigravity SDK は API キーか Vertex しか受けない（docs/specs/host.md）。
 //
 // **口は ACP（`agy acp`。1.5.15 以降）。** JSON-RPC を stdio で話す共通の口（acp-client.mjs）に、agy 固有の差（antigravity-acp.mjs）を載せる。
 // 会話ごとに 1 プロセス（live）を持ち、次の発言まで IDLE_MS だけ生かす。承認は session/request_permission を Pleiad の承認カードへ繋ぎ、
@@ -78,7 +78,7 @@ export function idleDelay(value) {
 /**
  * ターンを終えて次の発言を待つ agy を止めるまでの ms（`0` 以下・setTimeout の上限を超える値で止めない。idleDelay）。次のターンは `--conversation` で起こし直す。
  * 動いている agy は起動の時にしかキーチェーンの資格情報を読まず、1 時間ごとにメモリのトークンを更新して書き戻す。
- * ログインを切り替えた後も、前から生きている agy が古い方の資格情報で上書きし、切り替えが戻る（docs/multi-backend.md §2.8）。
+ * ログインを切り替えた後も、前から生きている agy が古い方の資格情報で上書きし、切り替えが戻る（docs/specs/host.md）。
  * 既定を 30 分にしたのは、極端に長く残る agy（数時間〜数日）だけを拾えればよいため。
  * 10 分（Pleiad のコンテキストの接続の WARM_IDLE_MS）だと、少し間を空けて続ける会話のたびに起こし直しになり、起動を待たせる。
  * 30 分なら、書き戻しの間隔（1 時間）より短く、普通の会話の間では起こし直さない
@@ -94,7 +94,7 @@ const IDLE_MS = idleDelay(process.env.AGENT_HOST_AGY_IDLE_MS ?? 30 * 60_000);
  *
  * **組織の管理ポリシーは skip より強い。** Gemini Enterprise の管理者が確認を求める設定にしていると、
  * `--dangerously-skip-permissions` を付けても `permission_mode` は `request-review` になり、確認の要るツールは拒否される。
- * 黙らせずに知らせる（下の adminNotice。docs/multi-backend.md §2.8「組織の管理ポリシー」）
+ * 黙らせずに知らせる（下の adminNotice。docs/specs/host.md「組織の管理ポリシー」）
  */
 const MODES = {
   default: {

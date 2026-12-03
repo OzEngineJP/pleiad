@@ -1,4 +1,4 @@
-// 通話 1 本の状態（/voice-ws の 1 接続）。docs/voice-call.md「構成」「プロトコル」。
+// 通話 1 本の状態（/voice-ws の 1 接続）。docs/specs/web.md「構成」「プロトコル」。
 //
 // 上り（クライアント → ホスト）
 //   バイナリ        16kHz s16le モノラルの音声フレーム（クライアントの送信ゲートを通ったもの）
@@ -19,7 +19,7 @@
 //   バイナリ  [BINARY_AUDIO(1 バイト)][文の id(uint32 LE)][PCM 24kHz s16le]
 //
 // エージェントの出来事（text.delta・text.end・tool.start・userMessage・turnEnd）は host.mjs が、この通話が見ている会話の分だけ onAgentEvent に渡す。
-// 遅延の測り方（docs/voice-call.md）: 声の終わり → 確定（speechEndToFinalMs）、確定 → 最初の文が閉じる → 最初の音（finalToFirstAudioMs と内訳）をログ（voice.latency）と lat で出す。
+// 遅延の測り方（docs/specs/web.md）: 声の終わり → 確定（speechEndToFinalMs）、確定 → 最初の文が閉じる → 最初の音（finalToFirstAudioMs と内訳）をログ（voice.latency）と lat で出す。
 import { createSttClient, createTranscriber } from './stt.mjs';
 import { createReplyReader } from './reply-reader.mjs';
 import { createSpeaker } from './speaker.mjs';

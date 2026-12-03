@@ -1,7 +1,7 @@
 #!/bin/sh
 # pleiad CLI launcher. In the desktop app this file is <resources>/app/bin/pleiad and runs
 # bin/pleiad.mjs with the Node built into the app (Ply.exe, Pleiad.app/Contents/MacOS/Pleiad).
-# In a per-version runtime copy (<runtime>/app/<version>/bin, docs/zero-downtime-update/plan.md 1-3) it runs the
+# In a per-version runtime copy (<runtime>/app/<version>/bin, docs/specs/desktop.md 1-3) it runs the
 # pleiad-node that ../runtime-node.txt names. In the repository it runs node.
 self=$0
 # Follow symlinks (e.g. a link placed in ~/.local/bin) to find the real bin directory

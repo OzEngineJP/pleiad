@@ -1,6 +1,6 @@
 'use strict';
 // モニター単位の撮影 → 縮小 → JPEG。BitBlt で写し（win32.captureRect）、Electron の nativeImage で縮めて符号化する。
-// 撮影の座標系は物理画素。縮小の倍率は docs/computer-use.md「画像の縮小と座標の戻し」。
+// 撮影の座標系は物理画素。縮小の倍率は docs/specs/desktop.md「画像の縮小と座標の戻し」。
 const { ComputerError } = require('./errors.cjs');
 const { pickDisplay } = require('./displays.cjs');
 

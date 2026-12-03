@@ -1,4 +1,4 @@
-/* コンピューターの操作中のオーバーレイ（docs/computer-use.md）。単位は DIP（窓が 1 倍で、倍率は Chromium が掛ける）。
+/* コンピューターの操作中のオーバーレイ（docs/specs/desktop.md）。単位は DIP（窓が 1 倍で、倍率は Chromium が掛ける）。
    PC 全体に重ねる面なので web/ の design-lint の対象にしない。色は Pleiad の操作色 #5665cd と、暗い壁紙でも縁が立つ明るい側 #8f9cf0。 */
 @property --d { syntax: '<number>'; inherits: false; initial-value: 0; }
 :root { --acc: 86 101 205; --acc-hi: 143 156 240; --pillbg: #3a499e; }

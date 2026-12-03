@@ -19,7 +19,7 @@ export function createChatVoice(ports) {
   }
 
   function initVoice() {
-    // 通話モード（承認済み 2026-10-06。web/voice/、docs/voice-call.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
+    // 通話モード（承認済み 2026-10-06。web/voice/、docs/specs/web.md）。部品を差し込む口は 1 か所ずつ: Chats の会話はこの下の voiceUi.mount、スレッドは web/channels/thread.mjs
     voiceUi = setupVoice({ token: ports.token, invoke: ports.conversationSupport.invoke, openSettings: () => ports.settingsConnection.openSettings('voice'), available: () => ports.runtime.voice === true });
     return { voiceUi };
   }

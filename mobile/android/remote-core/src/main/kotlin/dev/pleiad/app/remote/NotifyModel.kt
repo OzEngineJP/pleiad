@@ -1,6 +1,6 @@
 package dev.pleiad.app.remote
 
-// Notifications while away (docs/remote.md §11-5): the data shapes. The host encrypts a small, fixed-size
+// Notifications while away (docs/specs/remote-relay.md): the data shapes. The host encrypts a small, fixed-size
 // notice per device (core/notify/crypto.mjs); the device decrypts it here, decides what to show (NotifyPlanner) and the
 // app turns that into Android notifications in the app's language. Pure JVM: nothing here touches Android.
 

@@ -638,7 +638,7 @@ async function decidePermission(ctx, askPermission, toolName, input, options) {
       signal: options?.signal,
       canAlways,
       kind: isQuestion ? "question" : "tool",
-      // 質問の形は docs/multi-backend.md §2.2。AskUserQuestion の入力がそのまま正規形。
+      // 質問の形は docs/specs/host.md。AskUserQuestion の入力がそのまま正規形。
       questions: isQuestion ? input.questions : null,
     });
   } catch (err) {
@@ -1422,7 +1422,7 @@ export const backend = {
         // snapshot: false は bot の会話だけ。CLI は最初のターンのシステムプロンプトを記録して、後のターンで別の append を渡しても使い回す（既定）。
         // それだと人格を直しても動いている会話に届かない（2026-10-03 の実機の確認）。毎ターン組み直せば、同じ人格のあいだは同じバイト列でキャッシュは保たれ、直したターンだけ落ちる
         ...((visualizeInstructions || browserInstructions || contextRuntime?.prompt || agentRuntime?.instructions || computerInstructions || controlRuntime?.instructions || shellRuntime?.instructions || secretsRuntime?.instructions || botInstructions) ? { systemPrompt: { type: 'preset', preset: 'claude_code', append: [contextRuntime?.prompt, visualizeInstructions, browserInstructions, agentRuntime?.instructions, computerInstructions, controlRuntime?.instructions, shellRuntime?.instructions, secretsRuntime?.instructions, botInstructions].filter(Boolean).join('\n\n'), ...(botInstructions ? { snapshot: false } : {}) } } : {}),
-        // bot の触れてよいフォルダー（cwd の外の分）。読み取り専用（ro）のフォルダーは、acceptEdits が聞かずに通す編集を deny ルールで断る（シェルの書き込みは断れない。docs/channels.md）
+        // bot の触れてよいフォルダー（cwd の外の分）。読み取り専用（ro）のフォルダーは、acceptEdits が聞かずに通す編集を deny ルールで断る（シェルの書き込みは断れない。docs/specs/host.md）
         ...(botFolders?.additionalDirectories?.length ? { additionalDirectories: botFolders.additionalDirectories } : {}),
         ...(disallowedTools.length ? { disallowedTools } : {}),
         // adaptive = モデルが必要な分だけ考える。
@@ -1581,7 +1581,7 @@ export const backend = {
    * 付け直し（無停止の更新 段階 2 の 2c。claude-held.mjs）: 保持役が持つ走っている CLI に query を作り直し、続きを受ける。
    * card は runTurn が札に置いた分（control.backendCard の { held, costBase, flag, steers, pushed }）、source は保持役の子（core/adopt.mjs の holderSource）。
    * 印から ack までは記録を読み直して状態を作り（emit の replay）、続きを SDK へ流す。発言は送らない（空の入力の流れで 2 回目の initialize を送り、
-   * CLI が承認待ちを pending_permission_requests で canUseTool へ回し直す）。systemPrompt・skills は 2 回目の initialize では効かないので札に要らない（stage2-claude.md）。
+   * CLI が承認待ちを pending_permission_requests で canUseTool へ回し直す）。systemPrompt・skills は 2 回目の initialize では効かないので札に要らない（docs/specs/host.md）。
    * sessionId はネイティブの id（会話の層 core/conversations.mjs が訳す）
    */
   async adoptTurn(args) {

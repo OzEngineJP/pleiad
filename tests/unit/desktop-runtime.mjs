@@ -1,5 +1,5 @@
 // 版ごとの実行場所（無停止の更新 1-3。desktop/runtime.cjs・runtime-manifest.cjs・runtime-boot.cjs・core/runtime-use.mjs。
-// docs/zero-downtime-update/plan.md 1-3、design.md §3）。一時のフォルダーで、偽の配布物（resources\app・runtime・agent-browser）から組む。
+// docs/specs/desktop.md 1-3、design.md §3）。一時のフォルダーで、偽の配布物（resources\app・runtime・agent-browser）から組む。
 //   - 置き場: $INSTDIR と同じ文字列で始まらない場所（前方一致・大文字小文字・環境変数の差し替え・どこにも置けない）
 //   - 組み立て: store へのハードリンク・manifest との突き合わせ・二重に組まない・版が替わっても同じ中身は共有
 //   - 壊れた写し: 元が manifest と合わない・欠けた・切り詰められた・同じ大きさの書き換え（deep だけ）・manifest が壊れている

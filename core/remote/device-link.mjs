@@ -1,4 +1,4 @@
-// 端末から中継を通ってホストへつなぐ 1 本の線（docs/remote.md §3.2・§4.4・§7.4）。
+// 端末から中継を通ってホストへつなぐ 1 本の線（docs/specs/remote-relay.md）。
 // デスクトップ版の端末内プロキシ（device-proxy.mjs）が使う。モバイルは同じ流れを Swift / Kotlin で持つ。
 //
 //   const link = new DeviceLink({ creds, keyPair, app: '0.1.0', name: 'my-laptop' });
@@ -80,7 +80,7 @@ export function classifyClose({ closeCode = null, reason = '', goaway = null, vi
   }
   if (goaway === 'revoked' || closeCode === 4401) return 'revoked';
   if (goaway === 'shutdown' || closeCode === 4404 || closeCode === 4408) return 'host-offline';
-  if (closeCode === 1013) return 'offline';   // 中継の差し込みの一時的な失敗（docs/remote.md §5.7）。少し待って張り直す
+  if (closeCode === 1013) return 'offline';   // 中継の差し込みの一時的な失敗（docs/specs/remote-relay.md）。少し待って張り直す
   return 'offline';
 }
 
