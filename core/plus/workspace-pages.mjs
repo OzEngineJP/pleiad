@@ -182,6 +182,7 @@ export function createPlusWorkspacePages({ session, selection = createWorkspaceS
     listPages: input => read('listPages', input), getPage: input => read('getPage', input),
     getAttachment: input => read('getAttachment', input), search: input => read('search', input),
     getDatabase: input => read('getDatabase', input), getView: input => read('getView', input),
+    listPeople: input => read('listPeople', input),
     resolveView: input => read('resolveView', input), getRow: input => read('getRow', input),
     // 数式の確認（式の文字列を Plus が列の名前で解析する。手元のストアの parseFormula と同じ答え）
     parseFormula: input => read('parseFormula', input),

@@ -26,11 +26,12 @@ function rowValues({ cells, errors = {}, ...row }) {
  * relatedTitles: the titles Plus returns for the related rows the reader can read (rows of other databases too), with the rows'
  * own titles (a relation to the same database). files: the file cells' attachments, {id: {id, name, mediaType, size}}
  */
-function projectDatabaseView(database, view, rows, { relatedTitles: titles = {}, files = {} } = {}) {
+function projectDatabaseView(database, view, rows, { relatedTitles: titles = {}, files = {}, people = {} } = {}) {
   const columns = view.settings.columns ?? ['title', ...database.properties.map(({ id }) => id)];
   const groupBy = view.settings.groupBy ?? (view.kind === 'board' ? view.settings.propertyId : undefined);
   const groups = new Map();
-  const relatedTitles = { ...titles, ...Object.fromEntries(rows.map(row => [row.id, row.title])) };
+  const names = Object.fromEntries(Object.entries(people).map(([id, person]) => [id, person.displayName ?? id]));
+  const relatedTitles = { ...names, ...titles, ...Object.fromEntries(rows.map(row => [row.id, row.title])) };
   const projected = rows.map(raw => {
     const row = rowValues(raw);
     if (groupBy) {
@@ -198,13 +199,14 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
       const first = await send(operation, input);
       const { view, rows, nextOffset } = first;
       const database = await send('getDatabase', { id: input.databaseId ?? rows[0]?.databaseId ?? first.databaseId });
-      const extras = { relatedTitles: { ...first.relatedTitles }, files: { ...first.files } };
+      const extras = { relatedTitles: { ...first.relatedTitles }, files: { ...first.files }, people: { ...first.people } };
       let offset = nextOffset;
       while (offset !== null && offset !== undefined) {
         const next = await send(operation, { ...input, offset });
         rows.push(...next.rows);
         Object.assign(extras.relatedTitles, next.relatedTitles);
         Object.assign(extras.files, next.files);
+        Object.assign(extras.people, next.people);
         offset = next.nextOffset;
       }
       return projectDatabaseView(database, view, rows, extras);
@@ -212,8 +214,9 @@ export function createPlusWorkspaceReader(app, { location = globalThis.location,
     const result = await send(operation, input);
     if (operation === 'getPage') return pageDocument(result, options);
     if (operation === 'getRow') {
-      const { relatedTitles = {}, files = {}, ...row } = result;
-      return { ...rowValues(row), relatedTitles, files };
+      const { relatedTitles = {}, files = {}, people = {}, ...row } = result;
+      const names = Object.fromEntries(Object.entries(people).map(([id, person]) => [id, person.displayName ?? id]));
+      return { ...rowValues(row), relatedTitles: { ...names, ...relatedTitles }, files };
     }
     if (operation === 'getAttachment') return { ...result, bytes: result.content };
     return result;

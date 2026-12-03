@@ -5863,6 +5863,7 @@
       "userNamePlaceholder": "Type a name",
       "userCandidates": "User suggestions",
       "userFreeInput": "You can use the typed name as it is",
+      "userNotCandidate": "The current value is not in the suggestions. Clear it or choose someone from the suggestions",
       "clearValue": "Clear",
       "removeOption": "Delete",
       "removeOptionTitle": "Delete the option \"{{option}}\" from \"{{property}}\"",

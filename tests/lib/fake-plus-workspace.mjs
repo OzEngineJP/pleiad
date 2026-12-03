@@ -35,8 +35,19 @@ const rawView = (data, offset) => ({
   }),
   offset,
   // propertyKinds 3 の Plus は、読める関係の先の行の名前（relatedTitles）とファイルの列の添付（files）も返す
-  relatedTitles: data.relatedTitles ?? {}, files: data.files ?? {},
+  relatedTitles: data.relatedTitles ?? {}, files: data.files ?? {}, people: peopleOf(data),
 });
+const peopleOf = data => {
+  const personProperties = new Set((data.database?.properties ?? []).filter(property => property.kind === 'person').map(property => property.id));
+  const ids = new Set((data.rows ?? []).flatMap(row => Object.entries(row.values ?? {})
+    .filter(([id, cell]) => personProperties.has(id) && typeof cell.value === 'string').map(([, cell]) => cell.value)));
+  return Object.fromEntries([...ids].map(id => [id, { id, displayName: peopleCatalog.find(person => person.id === id)?.displayName ?? id }]));
+};
+const peopleCatalog = [
+  { id: 'user-1', displayName: 'Hanako Yamada' },
+  { id: 'user-2', displayName: 'Taro Suzuki' },
+  { id: 'user-3', displayName: 'Taro Suzuki' },
+];
 const meta = page => ({ id: page.id, parentId: page.parentId, position: page.position, title: page.title,
   kind: page.kind, generation: page.generation, revision: page.revision, access: 'edit' });
 // 本物の Plus の collab のページ形式（services/collab/page-format.mjs。Plus の docs/ops/workspace-page-sync.md の取り決め）が本文に持てるブロック。
@@ -167,6 +178,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     dataDir, tenantId, workspaceId,
     workspaces,
     operations: [],      // 中継からの /v1/workspace-data/<op> と page-sync の呼び出し
+    people: peopleCatalog, // listPeople が返す組織の候補（識別子と表示名だけ）
     failNext: null,      // { status, body, headers } を入れると、次の呼び出し 1 回がその誤りになる
     failOn: null,        // { operation, status, body } を入れると、その操作の次の 1 回だけがその誤りになる（ほかの操作は通る）
     stage: 'write',      // 'read' なら書く呼び出しは FORBIDDEN
@@ -306,7 +318,8 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
     // propertyKinds 3 の Plus は、行と一緒に関係の先の名前（relatedTitles）とファイルの列の添付（files）も返す
     getRow: (store, body) => {
       const { relatedTitles, files } = store.getRow({ id: body.id, includeValues: true });
-      return { ...store.getRow({ id: body.id }), relatedTitles, files };
+      const row = store.getRow({ id: body.id });
+      return { ...row, relatedTitles, files, people: peopleOf({ database: store.getDatabase({ id: row.databaseId }), rows: [store.getRow({ id: body.id, includeValues: true })] }) };
     },
     addProperty: (store, body) => {
       const current = atRevision(store, body);
@@ -427,6 +440,7 @@ export function installFakePlusWorkspace(plus, { dir, honorIds = true, tenantId 
       return store.parseFormula({ databaseId: body.databaseId, source: body.source });
     },
     getDatabase: (store, body) => store.getDatabase({ id: body.id }),
+    listPeople: () => ({ people: state.people }),
     getView: (store, body) => rawView(store.getView({ databaseId: body.databaseId, viewId: body.viewId, offset: body.offset ?? 0,
       limit: body.limit }), body.offset ?? 0),
     resolveView: (store, body) => {

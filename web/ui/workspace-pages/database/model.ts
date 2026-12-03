@@ -234,6 +234,7 @@ export function displayValue(property: Property, value: Value, titles: Record<st
     Object.hasOwn(titles, id) ? [rowTitle(titles[id])] : []).join('、');
   if (property.kind === 'file') return (Array.isArray(value) ? value : []).flatMap(id =>
     Object.hasOwn(titles, id) ? [titles[id]] : []).join('、');
+  if (['person', 'created_by', 'updated_by'].includes(property.kind) && typeof value === 'string') return titles[value] ?? value;
   // A rollup's percentages are fractions (0.25 for a quarter), shown as Notion shows them
   if (property.kind === 'rollup' && property.operation.startsWith('percent_') && typeof value === 'number') {
     return numberFormat.format(Math.round(value * 1000) / 10) + '%';

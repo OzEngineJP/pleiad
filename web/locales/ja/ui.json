@@ -5744,6 +5744,7 @@
       "userNamePlaceholder": "名前を入力",
       "userCandidates": "ユーザーの候補",
       "userFreeInput": "入力した名前をそのまま使えます",
+      "userNotCandidate": "候補にない今の値です。消すか、候補から選び直してください",
       "clearValue": "空にする",
       "removeOption": "削除する",
       "removeOptionTitle": "「{{property}}」の選択肢「{{option}}」を削除します",

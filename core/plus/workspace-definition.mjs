@@ -7,7 +7,7 @@
 // 1 つも書く前に UNSUPPORTED で断る（書き始めてから断ると、半分だけ保存された状態が残る）。
 
 /** Plus で新しく足せる列の種類（画面の選べる種類 = 中継の capabilities.propertyKinds と同じ） */
-export const creatableKinds = Object.freeze(['text', 'number', 'boolean', 'select', 'multi_select', 'date']);
+export const creatableKinds = Object.freeze(['text', 'number', 'boolean', 'select', 'multi_select', 'date', 'person']);
 /**
  * Plus の capabilities（workspace-data/capabilities）が作れると答えたときだけ画面に出す種類。それより古い Plus は capabilities を
  * 持たない（どれも作れない）か、formula だけを答える。計算の列（数式・集計・作成と最終更新）の値は Plus がサーバーで計算する
