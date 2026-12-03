@@ -33,7 +33,7 @@ async function target(ctx, botId) {
 }
 
 const streamOut = (r) => ({ seq: r.seq, at: r.at, kind: r.kind, text: r.text ?? '', refs: r.refs ?? [], taint: r.taint ?? null, tokens: r.tokens ?? null, meta: r.meta ?? null });
-const loopOut = (l) => ({ id: l.id, status: l.status, text: l.text, wakeOn: l.wakeOn ?? null, due: l.due ?? null, taint: l.taint ?? null, createdAt: l.createdAt ?? l.updatedAt, updatedAt: l.updatedAt });
+const loopOut = (l) => ({ id: l.id, status: l.status, text: l.text, wakeOn: l.wakeOn ?? null, due: l.due ?? null, turn: l.turn ?? 'own', taint: l.taint ?? null, createdAt: l.createdAt ?? l.updatedAt, updatedAt: l.updatedAt });
 
 const wakeOut = (w) => ({ id: w.id, status: w.status, at: w.at, when: new Date(w.at).toISOString(), note: w.note ?? '', channelId: w.channelId, threadId: w.threadId ?? null,
   createdAt: w.createdAt, ...(w.firedAt ? { firedAt: w.firedAt } : {}), ...(w.late ? { late: true } : {}), ...(w.waiting ? { waiting: w.waiting } : {}), ...(w.reason ? { reason: w.reason } : {}) });

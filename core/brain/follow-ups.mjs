@@ -10,15 +10,25 @@ export function followUpTable(db, now) {
     const sessionId = value.sessionId ?? source?.sessionId ?? (source?.channelId ? todos.concernSession(value.botId, source) : null);
     return sessionId ? { kind: 'session', id: sessionId } : { kind: 'bot', id: value.botId };
   };
+  const activeTask = new Set(['queued', 'running', 'cancelling', 'waiting', 'stopUnconfirmed']);
+  /** 心拍に渡す「誰の番か」。人の返事待ち・動いている子の作業待ち・時刻待ちでは、心拍は出来事か時刻まで起きない */
+  const turnOf = (item, data) => {
+    if (item.external?.humanWaiting === true) return 'human';
+    const taskStatus = item.external?.taskStatus;
+    if (item.external?.taskId && item.status !== 'done' && (!taskStatus || activeTask.has(taskStatus))) return 'task';
+    const eventWake = Boolean(data.wakeOn?.thread || data.wakeOn?.word);
+    if (Number.isFinite(data.wakeOn?.at) || (!eventWake && Number.isFinite(data.due))) return 'time';
+    return 'own';
+  };
   const read = (type, botId) => todos.followUps(type, botId).map(item => {
     const { type: _type, id, status, ...data } = item.external.followUp;
     const active = type === 'concern' ? 'open' : 'pending';
     return { item, value: { ...data, id, todoId: item.id, status: status === 'expired' ? status : item.status === 'done' ? (status === active ? (type === 'concern' ? 'resolved' : 'cancelled') : status) : active,
-      [type === 'concern' ? 'text' : 'note']: item.text, createdAt: item.createdAt, updatedAt: item.updatedAt } };
+      [type === 'concern' ? 'text' : 'note']: item.text, createdAt: item.createdAt, updatedAt: item.updatedAt, turn: turnOf(item, data) } };
   });
   const put = (type, value, updatedAt, existing) => {
     const scope = existing?.scope ?? scopeOf(value);
-    const { text, note, createdAt = updatedAt, updatedAt: _oldTime, todoId: _todoId, ...data } = value;
+    const { text, note, createdAt = updatedAt, updatedAt: _oldTime, todoId: _todoId, turn: _turn, ...data } = value;
     const id = existing?.id ?? 'todo_' + createHash('sha256').update(JSON.stringify([type, value.botId, value.id])).digest('hex').slice(0, 24);
     const order = existing?.order ?? (todos.list(scope.kind, scope.id).at(-1)?.order ?? 0) + 1;
     todos.replace(scope.kind, scope.id, [{

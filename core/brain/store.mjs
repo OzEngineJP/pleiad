@@ -1,7 +1,7 @@
 // bot の頭の中の保存（ADR 0126）。SQLite の行（core/db.mjs の brainTable・memoryStateTable。ADR 0115）。
 //   brain_stream … 思考の流れ。心拍ごとに 1 行の追記。bot ごとに 30 日・3,000 行まで（それより古い行は追記のたびに落とす）
 //   brain_loops  … 気がかり。開いているものは 1 体 12 件まで。解決したものと手放したものも記憶の一覧に残す。
-//   memory_state … kind 'brain'（id = botId）= 心拍の状態（カーソル・次に起きる時刻・欲求の前回値・止めた印）
+//   memory_state … kind 'brain'（id = botId）= 心拍の状態（カーソル・次の時刻・通過済みの時刻条件・最後の引き継ぎ・止めた印）
 //
 //   createBrainStore({ dataDir, now, emit }) → BrainStore
 //     append(botId, { kind, text?, refs?, taint?, tokens?, meta? }): Row      … 足した行（seq・at 付き）。kind は STREAM_KINDS
@@ -29,8 +29,8 @@ const clip = (value, max) => [...String(value ?? '').replace(/\s+/g, ' ').trim()
 const taintOf = (v) => (v === 'webhook' || v === 'web' ? v : null);
 
 export const emptyState = () => ({
-  cursorAt: null, nextAt: null, reservedAt: null, lastBeatAt: null, lastHumanAt: null,
-  sinceMuse: 0, failures: 0, drives: null, paused: false, sleepingSince: null,
+  cursorAt: null, nextAt: null, lastBeatAt: null,
+  failures: 0, paused: false,
 });
 
 export function createBrainStore({ dataDir, now = Date.now, emit = () => {} } = {}) {
