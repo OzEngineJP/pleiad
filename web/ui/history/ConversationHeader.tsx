@@ -5,6 +5,7 @@ import { MORE_PATH } from '../../icons.mjs';
 import type { createUiStore } from '../data/ui-store.mjs';
 import { Button } from '../components/Button';
 import { DelayedWait } from '../components/DelayedWait';
+import type { SurfaceRoot } from '../components/MessageOverlays';
 
 export interface HeaderActions {
   todo: () => void;
@@ -24,6 +25,35 @@ export interface HeaderTranslations {
 
 export function RunArc() {
   return <svg viewBox="0 0 14 14"><path d="M7.00,2.00 A5,5 0 1 1 2.00,7.00" /></svg>;
+}
+
+type BrowserVisual = { count: number; mark: string; expanded: boolean };
+
+function BrowserEntryContents({ count, mark, expanded }: BrowserVisual) {
+  return <>
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4ZM3 9.5h18M10.5 4v5.5" /></svg>
+    <span className={`entry-tabn tabn-badge${count > 99 ? ' sym' : count >= 10 ? ' two' : ''}`} aria-hidden="true">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><rect x=".85" y=".85" width="18.3" height="18.3" rx="4" fill="none" stroke="currentColor" strokeWidth="1.7" /></svg>
+      <span className="tabn-value">{count > 99 ? '∞' : count}</span>
+    </span>
+    {mark && <span key={mark} className={`entry-browser-mark ${mark === 'working' ? 'entry-run run' : `entry-${mark}`}`}
+      aria-hidden="true" hidden={expanded}>{mark === 'working' && <RunArc />}</span>}
+  </>;
+}
+
+type BrowserView = { hidden: true } | ({ hidden: false; title: string; label: string; shortcut: string } & BrowserVisual);
+
+// The work dialog moves the same button between its header and the holding area.
+export function presentBrowserEntry(root: SurfaceRoot, button: HTMLButtonElement) {
+  return (view: BrowserView) => {
+    button.hidden = view.hidden;
+    if (view.hidden) return;
+    button.title = view.title;
+    button.setAttribute('aria-label', view.label);
+    button.setAttribute('aria-expanded', String(view.expanded));
+    button.setAttribute('aria-keyshortcuts', view.shortcut);
+    root.render(<BrowserEntryContents {...view} />);
+  };
 }
 
 export function ConversationHeader({ store, header, subtitle, actions, translations }: {
@@ -65,13 +95,7 @@ export function ConversationHeader({ store, header, subtitle, actions, translati
       <Button id="browserEntry" className="btn btn-icon" hidden={browser.hidden} aria-controls="filePreview"
         aria-expanded={browser.expanded} aria-keyshortcuts={browser.shortcut} aria-label={browser.label} title={browser.title}
         onClick={event => actions.browser(event.currentTarget)}>
-        <svg className="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4ZM3 9.5h18M10.5 4v5.5" /></svg>
-        <span className={`entry-tabn tabn-badge${browser.count > 99 ? ' sym' : browser.count >= 10 ? ' two' : ''}`} aria-hidden="true">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x=".85" y=".85" width="18.3" height="18.3" rx="4" fill="none" stroke="currentColor" strokeWidth="1.7" /></svg>
-          <span className="tabn-value">{browser.count > 99 ? '∞' : browser.count}</span>
-        </span>
-        {browser.mark && <span className={`entry-browser-mark ${browser.mark === 'working' ? 'entry-run run' : `entry-${browser.mark}`}`}
-          aria-hidden="true" hidden={browser.expanded}>{browser.mark === 'working' && <RunArc />}</span>}
+        <BrowserEntryContents {...browser} />
       </Button>
       <Button id="sessionMore" className="btn btn-icon more-btn" hidden={more.hidden} aria-haspopup="menu"
         title={moreLabel} aria-label={more.changed ? `${moreLabel} · ${changedLabel}` : moreLabel}

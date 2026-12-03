@@ -2,7 +2,7 @@ import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
 import { setChromeHandoverAgentName, setChromeClosedSession } from '../../chrome-control.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
-import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, createImageLightbox, mountCompactionControls } from '../../generated/react.mjs';
+import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, createImageLightbox, mountCompactionControls, mountBrowserEntry } from '../../generated/react.mjs';
 import { notify, download } from '../../file-actions.mjs';
 import { budgetOf } from '../../instruction-amount.mjs';
 import { t } from '../../i18n.mjs';
@@ -377,7 +377,8 @@ export function createConversationPanels(dependencies) {
     };
     const workMore = $('workMore');
     {
-      const entry = setupBrowserEntry({ button: $('workBrowserEntry'),
+      const button = $('workBrowserEntry');
+      const entry = setupBrowserEntry({ button, present: mountBrowserEntry(button), bindClick: true,
         chrome: () => modalRightPane, windows: chromeWindows, pagesOnly: () => chromeLink !== 'connected' && !chromeWindows.has(modalPaneTarget()), getSessionId: modalPaneTarget,
         getChromeState: id => panelControl(id).state,
         humanHeld: id => panels.browserStatus(id).hasHumanTab,

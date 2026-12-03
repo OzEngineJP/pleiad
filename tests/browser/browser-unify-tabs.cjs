@@ -13,9 +13,9 @@ module.exports = async function browserUnifyTabs({ browser, check, screenshots, 
 <link rel="stylesheet" href="/web/tokens.css"><link rel="stylesheet" href="/web/style.css"><link rel="stylesheet" href="/web/pages/pages.css"><link rel="stylesheet" href="/web/pages/content.css">
 <style>body{display:flex;min-height:100vh;background:var(--surface-0)}#conversation{flex:1;min-width:0;padding:36px;font-size:14px}#panel{width:560px;flex:none;min-width:0;background:var(--surface-paper);height:100vh;display:flex;flex-direction:column;overflow:hidden}#page{overflow:auto;flex:1}#page main{padding:16px 28px}#page .metadata{font-size:11px}#tree{display:none}.i{width:18px;height:18px}#menu{position:fixed;z-index:50;background:var(--surface-paper);box-shadow:0 4px 16px var(--shadow);padding:6px;border-radius:8px}#menu button{display:block;width:100%;text-align:left}#menu[hidden]{display:none}@media(max-width:600px){#conversation{display:none}#panel{width:100%}#page main{padding:16px 20px}}</style>
 <section id="conversation"><h3>ブラウザーの一本化</h3><p>確認のために、計画と実際のページを開いてください。</p><div id="chromeBanner"><div class="cc-banner">一時停止中</div></div><div id="composer"></div></section>
-<header id="top"><button type="button" class="btn btn-icon" id="browserEntry" hidden><svg class="i" viewBox="0 0 24 24"></svg></button></header>
+<header id="top"><button type="button" class="btn btn-icon" id="browserEntry" hidden></button></header>
 <aside id="panel"><div id="page"><aside id="tree" hidden></aside><main id="content"></main></div></aside><div id="menu" hidden></div>
-<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountDownloadRows } from '/web/generated/react.mjs';
+<script type="module">import { createBrowserTabPresentation, createFileTreePresentation, mountBrowserControlBadge, createSideToolOperations, mountBrowserOverview, mountDownloadRows, mountBrowserEntry } from '/web/generated/react.mjs';
 
 import { createBrowserUnify } from '/web/browser-unify.mjs';
 import { setupBrowserEntry } from '/web/header-entries.mjs';
@@ -38,7 +38,8 @@ showMenu(x,y,items){const menu=document.querySelector('#menu');menu.hidden=false
 window.resetRows=()=>ui.onEvent({type:'tab:info',sessionId:'one',reset:true,tabs:rows});resetRows();
 window.enable=()=>ui.capsChanged({browserUnify:true});
 // 頭の行の入口（web/header-entries.mjs と本物と同じ配線。スマホの [N] は openEntry → browser-unify の openEntry）
-window.entry=setupBrowserEntry({button:document.querySelector('#browserEntry'),chrome:()=>chromeFixture,windows:{has:()=>false,operating:()=>window.agentOperating===true},getSessionId:()=>window.entrySid||'one',chromeAvailable:()=>true,getChromeState:()=>window.agentState||'idle',humanHeld:id=>holderStore.anyHuman(id),mobile:()=>matchMedia('(max-width:600px)').matches,tabs:id=>ui.tabsOf(id),openEntry:id=>ui.openEntry(id)});
+const entryButton=document.querySelector('#browserEntry');
+window.entry=setupBrowserEntry({button:entryButton,present:mountBrowserEntry(entryButton),bindClick:true,chrome:()=>chromeFixture,windows:{has:()=>false,operating:()=>window.agentOperating===true},getSessionId:()=>window.entrySid||'one',chromeAvailable:()=>true,getChromeState:()=>window.agentState||'idle',humanHeld:id=>holderStore.anyHuman(id),mobile:()=>matchMedia('(max-width:600px)').matches,tabs:id=>ui.tabsOf(id),openEntry:id=>ui.openEntry(id)});
 holderStore.onChange(()=>window.entry?.paint());
 matchMedia('(max-width:600px)').addEventListener('change',()=>window.entry?.paint());
 document.querySelector('#content').append((await markdownContent(__SAMPLE__)).article);

@@ -28,9 +28,7 @@ export function WorkDialog({ close, labels, slot }: {
         data-shortcut="F" data-i18n-title="nav.toc.entry" data-i18n-aria-label="nav.toc.entry">
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.3-4.3" /></svg>
       </Button>
-      <Button className="btn btn-icon" id="workBrowserEntry" ref={slot?.('workBrowserEntry')} hidden aria-controls="filePreview" aria-expanded={false}>
-        <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4ZM3 9.5h18M10.5 4v5.5" /></svg>
-      </Button>
+      <Button className="btn btn-icon" id="workBrowserEntry" ref={slot?.('workBrowserEntry')} hidden aria-controls="filePreview" aria-expanded={false} />
       <Button className="btn btn-icon more-btn" id="workMore" ref={slot?.('workMore')} hidden aria-haspopup="menu" data-i18n-title="session.more" data-i18n-aria-label="session.more">
         <svg className="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v.01M12 12v.01M12 19v.01" strokeWidth="2.6" /></svg>
       </Button>

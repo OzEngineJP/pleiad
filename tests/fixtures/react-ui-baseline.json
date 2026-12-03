@@ -516,8 +516,6 @@
     "web/git-prs.mjs dom createElement": 1,
     "web/git-prs.mjs dom innerHTML": 2,
     "web/git-prs.mjs dom querySelectorAll": 1,
-    "web/header-entries.mjs dom createElement": 1,
-    "web/header-entries.mjs dom querySelector": 2,
     "web/header-usage.mjs control button": 4,
     "web/header-usage.mjs dom createElementNS": 4,
     "web/header-usage.mjs dom document.body": 1,

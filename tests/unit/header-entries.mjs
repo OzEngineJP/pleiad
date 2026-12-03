@@ -5,24 +5,36 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { t as translate, setLanguage } from '../../web/i18n.mjs';
-import { N, installDomStub } from '../lib/dom-stub.mjs';
-import { keepProps } from '../lib/keep-props.mjs';
-import { isManagedContext, isBrowserShortcut, browserShortcutLabel, browserEntryMark, setupBrowserEntry } from '../../web/header-entries.mjs';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { makeEnv } from '../lib/window-env.mjs';
+import { loadReactView } from '../lib/load-react-view.mjs';
+import { isManagedContext, isBrowserShortcut, browserShortcutLabel, browserEntryMark, setupBrowserEntry as bindBrowserEntry } from '../../web/header-entries.mjs';
 
 export const name = 'header-entries';
 export const title = '会話の頭の行: 目次と右の欄のボタン・近道と開け閉め・角の印（人が触っているタブがあれば ⏸、エージェントの操作中は弧）';
 
 export default async function (t) {
-  // installDomStub() が document と location を新しい代役に差し替えるので、終わりに元へ戻す（同じ worker の次の suite に渡さない）
-  const restoreDom = keepProps(globalThis, ['document', 'location']);
+  const { presentBrowserEntry } = await loadReactView(new URL('../../web/ui/history/ConversationHeader.tsx', import.meta.url));
+  const env = makeEnv();
+  const roots = [];
+  function setupBrowserEntry(options) {
+    if (!options.button) return bindBrowserEntry(options);
+    const root = createRoot(options.button);
+    roots.push(root);
+    const present = presentBrowserEntry(root, options.button);
+    return bindBrowserEntry({ ...options, present: view => flushSync(() => present(view)) });
+  }
   try {
-    return await body(t);
+    return await body(t, setupBrowserEntry);
   } finally {
-    restoreDom();
+    for (const root of roots) root.unmount();
+    await new Promise(resolve => setImmediate(resolve));
+    env.restore();
   }
 }
 
-async function body(t) {
+async function body(t, setupBrowserEntry) {
   {
     await setLanguage('ja');
     assert.equal(translate('tabs:strip.open', { count:2 }), 'ブラウザーを開く（2 個のタブ）');
@@ -65,11 +77,9 @@ async function body(t) {
 
   // ---- ボタンが無ければ何もしない。会話を開いていない間は隠す
   assert.equal(setupBrowserEntry({ button: null }), null);
-  installDomStub();
-  document.addEventListener = () => {};
   {
     let current = null;
-    const entryButton = new N('button'); entryButton.hidden = false;
+    const entryButton = document.createElement('button'); entryButton.hidden = false;
     const entry = setupBrowserEntry({ button: entryButton, mac: false, getSessionId: () => current });
     t.ok('会話を開いていない間はボタンを隠し、使えない', entryButton.hidden === true && entry.available() === false);
     current = 'a'; entry.paint();
@@ -79,7 +89,7 @@ async function body(t) {
   // ---- 押すと右の欄（会話の Chrome のウィンドウ）を開け閉めする
   {
     let isOpen = false, openedAt = null, closed = 0, focused = 0;
-    const entryButton = new N('button'), menuAnchor = new N('button');
+    const entryButton = document.createElement('button'), menuAnchor = document.createElement('button');
     menuAnchor.focus = () => { focused += 1; };
     const entry = setupBrowserEntry({ button: entryButton, mac: false, getSessionId: () => 'a', chromeAvailable: () => true,
       windows: { has: () => true, operating: () => false },
@@ -95,7 +105,7 @@ async function body(t) {
   {
     let waiting = false, state = 'idle';
     const said = [];
-    const entryButton = new N('button');
+    const entryButton = document.createElement('button');
     const entry = setupBrowserEntry({ button: entryButton, mac: false,
       windows: { has: () => true, operating: () => false }, getSessionId: () => 'a', chromeAvailable: () => true,
       waiting: () => waiting, getChromeState: () => state, announce: text => said.push(text) });
@@ -115,7 +125,7 @@ async function body(t) {
   // ---- 角の印: 人が触っているタブがあれば ⏸（一時停止と同じ印。見ているタブとは無関係）
   {
     let held = false, state = 'idle', operating = false;
-    const entryButton = new N('button');
+    const entryButton = document.createElement('button');
     const entry = setupBrowserEntry({ button: entryButton, mac: false, getSessionId: () => 'a', chromeAvailable: () => true,
       windows: { has: () => true, operating: () => operating }, getChromeState: () => state, humanHeld: () => held });
     t.ok('人のタブも一時停止も無ければ印は無し', entry.currentMark() === '');
@@ -131,7 +141,7 @@ async function body(t) {
 
   // ---- 動いている印は弧（runMark）。entry-run.run の形で CSS が当たる
   {
-    const entryButton = new N('button');
+    const entryButton = document.createElement('button');
     const entry = setupBrowserEntry({ button: entryButton, mac: false, getSessionId: () => 'a', chromeAvailable: () => true,
       windows: { has: () => true, operating: () => true }, getChromeState: () => 'running' });
     const mark = entryButton.querySelector('.entry-browser-mark');
@@ -143,7 +153,7 @@ async function body(t) {
   // ---- 角の印: 依頼待ちは色の点でなく、人の操作と同じ II の丸に寄せる（承認済み 2026-11-08）
   {
     let waiting = false;
-    const entryButton = new N('button');
+    const entryButton = document.createElement('button');
     const entry = setupBrowserEntry({ button: entryButton, mac: false, getSessionId: () => 'a', chromeAvailable: () => true,
       windows: { has: () => true, operating: () => false }, waiting: () => waiting });
     waiting = true; entry.paint();
@@ -156,7 +166,7 @@ async function body(t) {
   {
     let mobile = true, count = 3, openState = false, held = false;
     const opened = [], closed = [];
-    const entryButton = new N('button'); entryButton.hidden = false;
+    const entryButton = document.createElement('button'); entryButton.hidden = false;
     const entry = setupBrowserEntry({ button: entryButton, mac: false, getSessionId: () => 'a', chromeAvailable: () => true,
       windows: { has: () => false, operating: () => false }, mobile: () => mobile, humanHeld: () => held,
       tabs: () => Array.from({ length: count }, (_, i) => ({ targetId: `T${i}` })),

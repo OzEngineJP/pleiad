@@ -9,7 +9,7 @@ import { PageLoading } from './workspace-pages/PageLoading';
 import { t } from '../i18n.mjs';
 import { createHistoryBodies } from './history/HistoryBodies';
 import { ScheduledOutbox } from './history/ScheduledOutbox';
-import { ConversationHeader, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
+import { ConversationHeader, presentBrowserEntry, type HeaderActions, type HeaderTranslations } from './history/ConversationHeader';
 import { createChannelPosts as mountPosts } from './channels/ChannelPosts';
 import { createChannelComposer as mountComposer, createComposerNotices as mountComposerNotices } from './channels/ChannelComposer';
 import { createBotOnboarding as mountOnboarding } from './channels/BotOnboarding';
@@ -368,6 +368,7 @@ function mountDetached<Args extends unknown[], Result>(present: (root: ReturnTyp
 }
 
 export const mountTodoCanvas = mountAt(todoPresentation.mountTodoCanvas);
+export const mountBrowserEntry = (button: HTMLButtonElement) => presentBrowserEntry(createRoot(button), button);
 export const mountPlusApproval = mountDetached(presentPlusApproval);
 export const createMarkdownToolbar = mountDetached(mountMarkdownToolbar);
 export const createWindowNotice = mountAt(mountWindowNotice);
