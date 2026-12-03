@@ -113,21 +113,25 @@ function button(label, cls, onClick, extra = {}) {
 const filled = (primary) => (primary ? 'btn btn-primary' : 'btn btn-quiet');
 
 /** 本体の操作（1 つ）。null は操作なし */
-export function bodyButton(agent, key, { primary = false, remote = false, on = {} } = {}) {
+export function bodyAction(agent, key, { primary = false, remote = false, on = {} } = {}) {
   if (remote) return null;
   switch (key) {
-    case 'noinst': return button(t('settings.agents.install'), filled(primary), () => on.install?.(agent), { act: 'install' });
-    case 'waiting-install': {
-      const b = button('', 'ibtn', () => on.reopen?.(agent), { act: 'reopen', aria: t('settings.agents.row.openInstall') });
-      b.append(extIcon());
-      return b;
-    }
-    case 'nologin': return button(t('settings.agents.signIn'), filled(primary), () => on.login?.(agent), { act: 'login' });
-    case 'expired': return button(t('settings.agents.signInAgain'), filled(primary), () => on.login?.(agent), { act: 'login' });
-    case 'pending': return button(t('settings.agents.cancelLogin'), 'btn', () => on.cancel?.(agent), { act: 'cancel', aria: t('settings.agents.cancelLoginLabel', { agent: agent.label }) });
-    case 'unconfirmed': return button(t('settings.agents.checkStatus'), 'btn btn-quiet', () => on.check?.(agent), { act: 'check' });
+    case 'noinst': return { label: t('settings.agents.install'), className: filled(primary), run: () => on.install?.(agent), act: 'install' };
+    case 'waiting-install': return { label: '', className: 'ibtn', run: () => on.reopen?.(agent), act: 'reopen', aria: t('settings.agents.row.openInstall') };
+    case 'nologin': return { label: t('settings.agents.signIn'), className: filled(primary), run: () => on.login?.(agent), act: 'login' };
+    case 'expired': return { label: t('settings.agents.signInAgain'), className: filled(primary), run: () => on.login?.(agent), act: 'login' };
+    case 'pending': return { label: t('settings.agents.cancelLogin'), className: 'btn', run: () => on.cancel?.(agent), act: 'cancel', aria: t('settings.agents.cancelLoginLabel', { agent: agent.label }) };
+    case 'unconfirmed': return { label: t('settings.agents.checkStatus'), className: 'btn btn-quiet', run: () => on.check?.(agent), act: 'check' };
     default: return null;
   }
+}
+
+export function bodyButton(agent, key, options) {
+  const action = bodyAction(agent, key, options);
+  if (!action) return null;
+  const b = button(action.label, action.className, action.run, action);
+  if (action.act === 'reopen') b.append(extIcon());
+  return b;
 }
 
 /** SDK の操作（1 つ） */

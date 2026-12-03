@@ -1,4 +1,4 @@
-import { fixable, paintSendFailure } from '../send-fail.mjs';
+import { fixable, sendFailureRecovery } from '../send-fail.mjs';
 import { el, randomId } from '../dom.mjs';
 import { t, lang as uiLang } from '../i18n.mjs';
 import { createSender } from './sender.mjs';
@@ -7,28 +7,38 @@ import { attachmentLine } from '../timeline.mjs';
 export function createChatDelivery(ports) {
   let delivery, outboxes, receipts, saveReceipts, refreshOutbox, settleReceipt, cancelReceipt, receiptFor, sendingIds, unsentLocal, conversationWrites, chatSender;
 
-  const sendFailures = new Set();
+  const sendFailures = new Map();
 
   function paintFixableFailure(status, item) {
     const sid = ports.current;
-    const bid = item.args?.backend ?? ports.sessions.find((s) => s.id === sid)?.backend ?? ports.backendId;
-    const b = ports.backends.find((x) => x.id === bid);
-    if (!b || window.plyRemote) return false;
-    if (!fixable(ports.usableNow().levels.get(b.id))) return false;
-    const entry = { status, bid: b.id };
-    const act = (action) => ports.conversationRequests.messageAction(sid, item.id, action).catch((e) => ports.composerError(e.message));
-    entry.paint = () => {
-      const level = ports.usableNow().levels.get(entry.bid);
-      paintSendFailure(status, { agent: ports.rowAgent(b), st: ports.auth.get(b.id), kit: ports.agentRows, level, on: { resend: () => act('retry'), cancel: () => act('cancel') } });
+    const bid = item.args?.backend ?? ports.sessions.find(s => s.id === sid)?.backend ?? ports.backendId;
+    const backend = ports.backends.find(x => x.id === bid);
+    if (!backend || window.plyRemote || !fixable(ports.usableNow().levels.get(bid))) return false;
+    const paint = () => {
+      const recovery = sendFailureRecovery({
+        agent: ports.rowAgent(backend), st: ports.auth.get(bid), kit: ports.agentRows, level: ports.usableNow().levels.get(bid),
+      });
+      status.classList.add('outbox-fix');
+      paintFailure(status, sid, item, recovery);
     };
-    entry.paint();
-    status.classList.add('outbox-fix');
-    sendFailures.add(entry);
+    sendFailures.set(status, paint);
+    paint();
     return true;
   }
 
+  function paintFailure(status, sessionId, item, recovery) {
+    ports.mainView.historyBodies.deliveryFailure(status, item.id, {
+      error: item.error, recovery,
+      act: (operation) => ports.conversationRequests.messageAction(sessionId, item.id, operation),
+      onError: ports.composerError,
+    });
+  }
+
   function repaintSendFailures() {
-    for (const e of [...sendFailures]) { if (!e.status.isConnected) sendFailures.delete(e); else e.paint(); }
+    for (const [status, paint] of sendFailures) {
+      if (!status.isConnected || !status.classList.contains('outbox-fix') || status.dataset.connectors) sendFailures.delete(status);
+      else paint();
+    }
   }
 
   // 送れなかった時点で画面の状態が古く「使える」のままだったとき: 状態を読み直して、原因が分かれば行に出す（発言ごとに 1 回）
@@ -45,6 +55,8 @@ export function createChatDelivery(ports) {
     // コネクターで止まった発言。描いた行は送信待ちの読み直しのたびに描き直さない（ログインを待っている間の姿を保つ）
     if (item.connectorsError) {
       if (status.dataset.connectors === item.id && status.isConnected) return;
+      sendFailures.delete(status);
+      ports.mainView.historyBodies.clearDeliveryFailure(status);
       ports.mainView.clearDeliveryTimer(row);
       delete row.dataset.deliveryPending;
       delete row.dataset.deliverySending;
@@ -54,27 +66,24 @@ export function createChatDelivery(ports) {
       ports.connectorsFailure(status, { sessionId: ports.current, messageId: item.id, ce: item.connectorsError, layout: 'outbox' });
       return;
     }
-    if (status.dataset.connectors) { delete status.dataset.connectors; status.classList.remove('outbox-fix', 'conn-fail'); }
+    if (status.dataset.connectors) {
+      delete status.dataset.connectors;
+      status.classList.remove('outbox-fix', 'conn-fail');
+    }
     ports.mainView.clearDeliveryTimer(row);
     delete row.dataset.deliveryPending;
     delete row.dataset.deliverySending;
     status.classList.remove('outbox-status-mark');
     status.classList.add('outbox-status-failed');
-    const reason = item.error ? ` · ${item.error}` : '';
-    status.replaceChildren(el('b', null, t('chat.delivery.failed')), document.createTextNode(reason));
+    if (!ports.mainView.historyBodies.hasDeliveryFailure(status)) status.replaceChildren();
     if (paintFixableFailure(status, item)) return;
-    recheckFailure(status, item);
-    for (const [action, label] of [['retry', t('outbox.retry')], ['cancel', t('outbox.cancel')]]) {
-      const button = el('button', 'btn', label);
-      button.type = 'button';
-      button.onclick = async () => {
-        button.disabled = true;
-        try { await ports.conversationRequests.messageAction(ports.current, item.id, action); }
-        catch (e) { status.childNodes[1].textContent = ` · ${e.message}`; }
-        finally { button.disabled = false; }
-      };
-      status.append(button);
+    if (sendFailures.has(status)) {
+      // The latest auth refresh can mark an existing recovery row usable.
+      sendFailures.get(status)();
+      return;
     }
+    paintFailure(status, ports.current, item);
+    recheckFailure(status, item);
   }
 
   function hasFailedOutbox() {

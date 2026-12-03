@@ -406,6 +406,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
     if (kind === 'sending') row.dataset.deliverySending = '1';
     else delete row.dataset.deliverySending;
     const waiting = kind === 'pending' || kind === 'sending';
+    hooks.historyBodies?.clearDeliveryFailure(status);
     if (voiceDelivery.isVoice(row) && voiceDelivery.mark(row, kind)) return;
     status.replaceChildren(...(kind === 'sent' ? [] : [DELIVERY[kind]]));
     // 送れなかったときの直す入口（web/send-fail.mjs・web/connectors-fail.mjs）の姿も外す。もう一度止まったら描き直す
@@ -460,6 +461,7 @@ export function createConversationView({ sessionId = null, log, thread, frame, r
       await run();
       if (leave.includes(name)) { pinned.delete(row); row.remove(); relayoutBranches(); }
     }]));
+    hooks.historyBodies?.clearDeliveryFailure(status);
     paintUnsent(status, kind, { waiting: opts.waiting, error: opts.error, act });
   }
 

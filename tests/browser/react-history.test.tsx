@@ -39,6 +39,8 @@ import { attachmentListItem, paintUserBody } from '../../web/user-message.mjs';
 import { paintWorktreeLine } from '../../web/worktree-ui.mjs';
 import { createHistoryMessageActions } from '../../web/message-actions.mjs';
 import { createMessageOverlays } from '../../web/ui/components/MessageOverlays';
+import { DeliveryFailure } from '../../web/ui/history/DeliveryFailure';
+import { sendFailureRecovery } from '../../web/send-fail.mjs';
 
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 
@@ -133,6 +135,50 @@ test('scheduled messages preserve their actions and errors on time refresh', asy
   view.rerender(<ScheduledOutbox entries={[{ ...entry, held: true }]} actions={actions} now={now} />);
   expect(view.queryByRole('button', { name: t('schedule.rowEdit') })).toBeNull();
   expect(view.getByRole('button', { name: t('schedule.rowCancel') })).toBeTruthy();
+});
+
+test('a failed send offers sign-in, waits, and only retries when asked', async () => {
+  const agent = { id: 'example', label: 'Example agent' };
+  const kit = { bodyOf: vi.fn().mockReturnValue('nologin'), on: { login: vi.fn(), cancel: vi.fn() } };
+  const act = vi.fn().mockRejectedValue(new Error('still offline'));
+  const onError = vi.fn();
+  const state = { agent, kit, level: { level: 'no' } };
+  const view = render(<DeliveryFailure recovery={sendFailureRecovery(state)} act={act} onError={onError} />);
+  fireEvent.click(view.getByRole('button', { name: t('settings.agents.signIn') }));
+  expect(kit.on.login).toHaveBeenCalledWith(agent);
+  kit.bodyOf.mockReturnValue('pending');
+  view.rerender(<DeliveryFailure recovery={sendFailureRecovery(state)} act={act} onError={onError} />);
+  expect(view.getByText(t('settings.agents.loginPending'))).toBeTruthy();
+  fireEvent.click(view.getByRole('button', { name: t('settings.agents.cancelLoginLabel', { agent: agent.label }) }));
+  expect(kit.on.cancel).toHaveBeenCalledWith(agent);
+  view.rerender(<DeliveryFailure recovery={sendFailureRecovery({ ...state, level: { level: 'usable' } })} act={act} onError={onError} />);
+  expect(act).not.toHaveBeenCalled();
+  const resend = view.getByRole('button', { name: t('chat.sendFail.resend') }) as HTMLButtonElement;
+  fireEvent.click(resend);
+  expect(act).toHaveBeenCalledWith('retry');
+  expect(resend.disabled).toBe(true);
+  await waitFor(() => expect(resend.disabled).toBe(false));
+  expect(onError).toHaveBeenCalledWith('still offline');
+});
+
+test('a failed send releases its status container before another delivery state paints', async () => {
+  const { container } = render(<div />);
+  const status = el('div', 'outbox-status');
+  container.append(status);
+  const history = createHistoryBodies(container, () => createRoot(document.createDocumentFragment()));
+  try {
+    history.deliveryFailure(status, 'first', { error: 'offline', act: vi.fn(), onError: vi.fn() });
+    expect(within(status).getByText('· offline', { exact: false })).toBeTruthy();
+    expect(history.hasDeliveryFailure(status)).toBe(true);
+    history.clearDeliveryFailure(status);
+    expect(history.hasDeliveryFailure(status)).toBe(false);
+    status.textContent = 'Sending';
+    history.clearDeliveryFailure(status);
+    expect(status.textContent).toBe('Sending');
+    status.textContent = '';
+    history.deliveryFailure(status, 'next', { error: 'unavailable', act: vi.fn(), onError: vi.fn() });
+    expect(within(status).getByText('· unavailable', { exact: false })).toBeTruthy();
+  } finally { history.dispose(); }
 });
 
 test('branch tips keep their order, keyboard navigation and selection guard', () => {

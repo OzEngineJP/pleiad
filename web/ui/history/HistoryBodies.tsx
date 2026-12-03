@@ -19,6 +19,7 @@ import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from '.
 import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
 import { OlderHistory } from './HistoryWait';
 import { MessageHeader } from './MessageHeader';
+import { DeliveryFailure } from './DeliveryFailure';
 import { RunningToolControls } from './RunningToolControls';
 import { Tabs } from '../components/Tabs';
 import { t } from './history-text';
@@ -41,6 +42,8 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   const batches = new Map<HistoryRoot, Placement[]>();
   const attached = new WeakMap<Element, HistoryRoot>();
   const interruptions = new WeakMap<HTMLElement, (content: ReactNode) => void>();
+  const deliveryFailures = new WeakMap<HTMLElement, (content: ReactNode) => void>();
+  const activeDeliveryFailures = new WeakSet<HTMLElement>();
   let pending: Placement[] = [];
   let liveTool: Placement[] | undefined;
   let key = 0;
@@ -120,6 +123,20 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
   if (workDialog) observer.observe(workDialog, { childList: true, subtree: true });
 
   return {
+    deliveryFailure(target: HTMLElement, id: string, props: ComponentProps<typeof DeliveryFailure>) {
+      let paint = deliveryFailures.get(target);
+      if (!paint) {
+        paint = projector(target);
+        deliveryFailures.set(target, paint);
+      }
+      activeDeliveryFailures.add(target);
+      paint(<DeliveryFailure key={id} {...props} />);
+    },
+    hasDeliveryFailure: (target: HTMLElement) => activeDeliveryFailures.has(target),
+    clearDeliveryFailure(target: HTMLElement) {
+      if (!activeDeliveryFailures.delete(target)) return;
+      deliveryFailures.get(target)?.(null);
+    },
     runningTools(target: HTMLElement) {
       // The activity node moves between rows as streaming text arrives and can be reused after detaching.
       const root = makeRoot();
