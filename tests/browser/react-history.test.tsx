@@ -21,6 +21,7 @@ import { terminalView, updateTerminal } from '../../web/terminal.mjs';
 import { SystemMessage } from '../../web/ui/history/SystemMessage';
 import { ScheduledOutbox } from '../../web/ui/history/ScheduledOutbox';
 import { makeBranchRow } from '../../web/branch-view.mjs';
+import { createClientInterrupt, interruptLineText } from '../../web/interrupt.mjs';
 import { renderContextUsage } from '../../web/conversation-usage.mjs';
 import { el } from '../../web/dom.mjs';
 import { t } from '../../web/ui/history/history-text';
@@ -174,6 +175,32 @@ test('message Markdown and inline attachments use the existing rendering', () =>
   oldUser.classList.add('md-content');
   expect(view.container.firstChild).toEqual(oldUser);
   expect(view.container.lastElementChild?.innerHTML).toBe(renderAssistantMarkdown(text, undefined));
+});
+
+test('an interruption updates the last stored row and keeps limit details together', () => {
+  const { container: thread } = render(<><div className="m user" /><div className="m sys interrupted" data-interrupted="user" /></>);
+  const history = createHistoryBodies(thread, () => createRoot(document.createDocumentFragment()));
+  const row = thread.querySelector<HTMLElement>('[data-interrupted]')!;
+  const interrupt = createClientInterrupt({
+    thread, historyBodies: history, state: { current: null, sessions: [] },
+    capsOf: () => ({ accounts: true }), accountLabel: () => 'Account A',
+    append: (node: HTMLElement) => thread.append(node),
+  });
+  try {
+    history.interruption(row, { label: interruptLineText({ reason: 'user' }) }, true);
+    interrupt.paintInterruptLine({ reason: 'limit', at: Date.now(), backend: 'fake', window: 'five_hour' });
+    history.commit();
+    expect(thread.querySelectorAll('[data-interrupted]')).toHaveLength(1);
+    expect(thread.querySelector('[data-interrupted="limit"]')).toBe(row);
+    expect(row.querySelector('.limit-interrupt-head')?.textContent).toContain('Account A');
+    expect(row.querySelector('.limit-interrupt-sub')?.textContent).toBe(t('interrupt.limitResetUnknown'));
+    interrupt.paintInterruptLine({ reason: 'update', at: Date.now() });
+    expect(thread.querySelector('[data-interrupted="update"]')).toBe(row);
+    expect(row.querySelector('.limit-interrupt-sub')).toBeNull();
+    expect(row.textContent).toContain(interruptLineText({ reason: 'update' }));
+  } finally {
+    history.dispose();
+  }
 });
 
 test('live and stored messages use the same attachment list trigger', () => {

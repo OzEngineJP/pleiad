@@ -228,19 +228,6 @@ export function versionReload(served, ready, done = null) {
 }
 
 export function createClientInterrupt(dependencies) {
-  /**
-   * 履歴に残った中断（CLI の `[Request interrupted by user]`）。吹き出しにせず、保存された中断と同じ 1 行にする。
-   * 末尾の中断は paintInterruptLine が同じ行を保存された理由・時刻で描き直すので、二重にならない
-   */
-  function interruptHistoryLine(m) {
-    const line = el('div', 'm sys interrupted');
-    line.dataset.interrupted = 'user';
-    line.append(stopMark(), el('span', null, interruptLineText({ reason: 'user' })));
-    const at = hhmm(m.at);
-    if (at) line.append(el('span', null, '·'), el('span', 't', at));
-    return line;
-  }
-
   const currentSession = () => dependencies.state.sessions.find(s => s.id === dependencies.state.current) ?? null;
 
   let resume;
@@ -260,27 +247,26 @@ export function createClientInterrupt(dependencies) {
     const line = last && (!lastUser || lastUser.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING) ? last : null;
     // ライブの行は届いた理由・時刻で描いてある。保存された方が正なので、同じ行を描き直す
     if (reasonOf(interrupted) === 'auth') { paintAuthInterrupt(interrupted, line, lastUser, s); return; }
-    const m = line ?? el('div', 'm sys interrupted');
-    m.dataset.interrupted = reasonOf(interrupted);
+    const reason = reasonOf(interrupted);
+    const previousAuth = line?.dataset.interrupted === 'auth';
+    const m = line && !previousAuth ? line : el('div', 'm sys interrupted');
+    m.dataset.interrupted = reason;
     const at = Number(interrupted.at);
-    if (reasonOf(interrupted) === 'limit') {
+    let label = interruptLineText(interrupted);
+    let limitNote;
+    if (reason === 'limit') {
       // 1 行目は「■ 使用量の上限に達したため中断しました（private · 5 時間枠）· 01:43」。2 行目に解除の時刻
       const scope = [dependencies.capsOf(interrupted.backend).accounts ? dependencies.accountLabel(interrupted.account) : '',
         interrupted.window === 'five_hour' ? t('interrupt.limitWindowFiveHour') : interrupted.window ?? ''].filter(Boolean).join(' · ');
-      // ■・本文・時刻は 1 つの流れの文にする（狭い幅でも ■ は本文の 1 文字目の前に付いたまま、時刻は本文の末尾に続く）
-      const head = el('span', 'limit-interrupt-head');
-      head.append(stopMark(), el('span', null, scope ? t('interrupt.limitHead', { line: interruptLineText(interrupted), scope }) : interruptLineText(interrupted)));
-      if (Number.isFinite(at) && at > 0) head.append(el('span', 'sep', '·'), el('span', 't', hhmm(at)));
-      const sub = el('span', 'limit-interrupt-sub');
-      sub.append(el('span', null, limitLineNote(interrupted)));
-      m.classList.add('limit');
-      m.replaceChildren(head, sub);
-    } else {
-      m.classList.remove('limit');
-      m.replaceChildren(stopMark(), el('span', null, interruptLineText(interrupted)));
-      if (Number.isFinite(at) && at > 0) m.append(el('span', null, '·'), el('span', 't', hhmm(at)));
+      if (scope) label = t('interrupt.limitHead', { line: label, scope });
+      limitNote = limitLineNote(interrupted);
     }
-    if (!line) dependencies.append(m);
+    m.classList.toggle('limit', reason === 'limit');
+    dependencies.historyBodies.interruption(m, {
+      label, at: Number.isFinite(at) && at > 0 ? hhmm(at) : undefined, limitNote,
+    });
+    if (previousAuth) line.replaceWith(m);
+    else if (!line) dependencies.append(m);
   }
 
   /**
@@ -444,7 +430,7 @@ export function createClientInterrupt(dependencies) {
   }
 
   return {
-    interruptHistoryLine, paintInterruptLine, syncResume, resumeSession, syncWorkResume,
+    paintInterruptLine, syncResume, resumeSession, syncWorkResume,
     bindResume, syncResumeStrip, mountResume, isRunningHere, stoppingHere, syncStopAndResume,
     bindStop, bindResumeInput,
   };

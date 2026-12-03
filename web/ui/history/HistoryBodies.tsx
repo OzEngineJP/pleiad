@@ -2,7 +2,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { ComponentProps, ReactNode } from 'react';
 import { AttachmentListControl, MarkdownBody, UserMessageBody } from './MessageBody';
 import { CommandContents, ShellHeading, TerminalContents } from './TerminalOutput';
-import { SystemMessage } from './SystemMessage';
+import { InterruptionContents, SystemMessage } from './SystemMessage';
 import { BranchTips, type BranchTip } from './BranchTips';
 import { CompactionBoundaryContents, RebuildBoundaryContents } from './ContextUsage';
 import { AuthFailureContents } from './AuthFailure';
@@ -36,6 +36,7 @@ interface HistoryRoot {
 export function createHistoryBodies(thread: HTMLElement, makeRoot: () => HistoryRoot, workDialog?: HTMLElement) {
   const batches = new Map<HistoryRoot, Placement[]>();
   const attached = new WeakMap<Element, HistoryRoot>();
+  const interruptions = new WeakMap<HTMLElement, (content: ReactNode) => void>();
   let pending: Placement[] = [];
   let liveTool: Placement[] | undefined;
   let key = 0;
@@ -120,6 +121,14 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
       projector(target)(<BranchTips tips={tips} selected={selected} pick={pick} navigate={navigate} />);
     },
     isActive: () => active,
+    interruption(target: HTMLElement, props: ComponentProps<typeof InterruptionContents>, deferred = false) {
+      let paint = interruptions.get(target);
+      if (!paint) {
+        paint = bind(target, deferred);
+        interruptions.set(target, paint);
+      }
+      paint(<InterruptionContents {...props} />);
+    },
     systemMessage(target: HTMLElement, props: ComponentProps<typeof SystemMessage>, deferred: boolean) {
       bind(target, deferred)(<SystemMessage {...props} />);
     },

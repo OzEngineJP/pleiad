@@ -131,6 +131,7 @@ export function wireConversation() {
     get conversationRequests() { return app.conversationRequests; },
     get conversationSupport() { return app.conversationSupport; },
     get freshSessionId() { return app.freshSessionId; },
+    historyBodies: app.historyBodies,
     mountResumeStrip,
     get outboxes() { return app.outboxes; },
     get promptPlaceholder() { return app.promptPlaceholder; },
@@ -149,7 +150,7 @@ export function wireConversation() {
     get workComposer() { return app.workComposer; },
   });
   ({
-    interruptHistoryLine: app.interruptHistoryLine, paintInterruptLine: app.paintInterruptLine, syncResume: app.syncResume, resumeSession: app.resumeSession, syncWorkResume: app.syncWorkResume,
+    paintInterruptLine: app.paintInterruptLine, syncResume: app.syncResume, resumeSession: app.resumeSession, syncWorkResume: app.syncWorkResume,
     syncResumeStrip: app.syncResumeStrip, isRunningHere: app.isRunningHere, stoppingHere: app.stoppingHere, syncStopAndResume: app.syncStopAndResume,
   } = app.interrupt);
   app.status = createClientWorkStatus({

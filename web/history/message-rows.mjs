@@ -2,6 +2,7 @@ import { el, chevron } from '../dom.mjs';
 import { backendLogo } from '../side.mjs';
 import { modelDisplayName } from '../composer-labels.mjs';
 import { actionButtons } from '../message-actions.mjs';
+import { interruptLineText } from '../interrupt.mjs';
 import { hhmm } from '../client-format.mjs';
 import { t } from '../i18n.mjs';
 import { whenText, timeText } from '../schedule-times.mjs';
@@ -16,7 +17,7 @@ import { plainTextHtml } from '../render.mjs';
 export function createMessageRows(dependencies) {
   const {
     activeBackendId, cachedVocabFor, capsOf, changeShellSkip, historyActions, historyBodies,
-    interruptHistoryLine, labelOf, openConversation, openLightbox, openWork, retiredHere, setUuid, state,
+    labelOf, openConversation, openLightbox, openWork, retiredHere, setUuid, state,
     syncTopbar, wireActions,
   } = dependencies;
   /**
@@ -207,7 +208,12 @@ export function createMessageRows(dependencies) {
   function systemHistoryNode(m, history = false) {
     if (m.kind === 'turnFailure') return dependencies.turnFailedRow(m, { mount: false });
     if (m.kind === 'compactSummary') return null;   // 区切りの「要約を表示」に入っている（サーバーが外す。念のため）
-    if (m.kind === 'interrupt') return interruptHistoryLine(m);
+    if (m.kind === 'interrupt') {
+      const line = el('div', 'm sys interrupted');
+      line.dataset.interrupted = 'user';
+      historyBodies.interruption(line, { label: interruptLineText({ reason: 'user' }), at: hhmm(m.at) }, deferred);
+      return line;
+    }
     if (m.kind === 'teammate') return sysFold(m.from ? t('chat.system.teammateFrom', { from: m.from }) : t('chat.system.teammate'), m.body ?? '', hhmm(m.at), history);
     if (m.kind === 'command' || m.kind === 'shell') return commandMsg(m, history ? 'history' : null);
     // 中断で止めたものを Pleiad がエージェントへ伝えた文。開くと中身が読める
