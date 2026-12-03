@@ -23,7 +23,8 @@ export default async function (t) {
     const repo = `${scratch}/repo`;
     await fs.mkdir(repo, { recursive: true });
     sh(repo, 'init', '-q', '-b', 'main');
-    await fs.writeFile(`${repo}/.gitignore`, 'node_modules/\ndist/\n.vite/\ntemporary/\n');
+    // node_modules は末尾の / を付けない: Linux のシンボリックリンクは git にはファイルなので、`node_modules/` では無視されず未追跡に数えられる
+    await fs.writeFile(`${repo}/.gitignore`, 'node_modules\ndist/\n.vite/\ntemporary/\n');
     await fs.writeFile(`${repo}/a.txt`, 'a\n');
     sh(repo, 'add', '-A'); sh(repo, 'commit', '-q', '-m', 'init');
 
