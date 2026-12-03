@@ -134,11 +134,15 @@ export default async function (t) {
       const item = f.item('bad');
       const a = await f.open([item]); await a.port.close(); await cool();
       const b = await f.open([item]);
+      const tools = async () => (await rpc(b.port, 'tools/list')).result.tools.filter(x => x.name.startsWith('m_'));
+      const advertised = await tools();
+      assert.equal(advertised.length, 1);
       const r1 = await call(b.port, item.id);
       assert(r1.result?.isError);
       await until(() => b.runtime.report.entries[0].status === 'failed');
       // 失敗の後もツールは写しのまま広告し、次の呼び出しで起こし直す
-      assert((await rpc(b.port, 'tools/list')).result.tools.some(x => x.name.startsWith('m_')));
+      t.ok('外部 MCP の起動に失敗しても、一覧に同じツール名と入力形式を残す',
+        JSON.stringify(await tools()) === JSON.stringify(advertised));
       const r2 = await call(b.port, item.id);
       assert(!r2.error && r2.result?.content?.[0]?.text === 'again' && starts === 3, JSON.stringify({ r2, starts }));
       assert(b.runtime.report.entries[0].status === 'connected');

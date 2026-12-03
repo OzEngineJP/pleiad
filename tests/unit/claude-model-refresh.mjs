@@ -57,7 +57,7 @@ export default async function (t) {
     t.ok("取ってから 60 秒以内の取り直しは手元の一覧（probe を増やさない）",
       has(soon, "claude-sonnet-5") && calls === 2, `${calls} 回`);
 
-    rows = [ROW_V2];
+    rows = [{ value: "sonnet", resolvedModel: ROW_V2.value }, ROW_V2];
     nowMs += 61_000;
     const fresh = await claude.models(cwd, { refresh: true });
     t.ok("60 秒を過ぎた取り直しは TTL を無視して引き直し、新しい一覧で答える",
@@ -73,6 +73,16 @@ export default async function (t) {
     t.ok("取り直しが失敗したら前の一覧を残す", has(failed, "claude-sonnet-5-5") && calls === 4, `${calls} 回`);
     const rightAfter = await claude.models(cwd, { refresh: true });
     t.ok("失敗の直後は取り直さず待たない（前の一覧のまま）", has(rightAfter, "claude-sonnet-5-5") && calls === 4, `${calls} 回`);
+
+    fail = null;
+    rows = [ROW_V1];
+    nowMs += 61_000;
+    const short = await claude.models(cwd, { refresh: true });
+    const retained = await claude.models(cwd);
+    t.ok("系統の別名を欠いた短い一覧で、直前の完全なモデル一覧を上書きしない",
+      calls === 5 && [short, retained].every(list =>
+        has(list, ROW_V2.value) && !has(list, ROW_V1.value) && list.sonnet?.hidden !== true),
+      `${calls} 回 ${Object.keys(short).join(",")}`);
   } finally {
     Date.now = realNow;
     restore();
