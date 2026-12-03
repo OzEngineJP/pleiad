@@ -85,6 +85,31 @@ export default async function (t) {
     // 承認の結果を届けるターンが終わるまで待つ
     await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId === sessionId, { from: fromAllow, ms: 20_000 });
 
+    const generated = (await invoke('secrets.list')).items.find((i) => i.label === 'Generated');
+    const replacement = 'fixture-' + 'r'.repeat(31);
+    const askReplacement = async (id, label) => {
+      const turn = await c.runTurn({ sessionId, prompt: control('secrets.create', { id, kind: 'secret', label, value: replacement }) });
+      return turn.events.find((e) => e.type === 'permission' && e.settingChange?.op === 'secrets.create');
+    };
+    const confirmReplacement = async (permission) => {
+      const since = c.mark(), { requestId, receipt } = permission.settingChange;
+      await c.cmd('resolvePermission', { id: permission.id, allow: true, receipt });
+      const result = await c.waitFor((e) => e.type === 'settingApproval' && e.requestId === requestId, { from: since, ms: 10_000 });
+      await c.waitFor((e) => e.type === 'turnEnd' && e.sessionId === sessionId, { from: since, ms: 20_000 });
+      return result;
+    };
+    const replacementCard = await askReplacement(generated.id, 'Updated by AI');
+    t.ok('エージェント自身が登録した秘密の差し替えは、承認まで保存しない',
+      Boolean(replacementCard) && (await invoke('secrets.list')).items.find((i) => i.id === generated.id)?.label === 'Generated');
+    await confirmReplacement(replacementCard);
+    t.ok('エージェントが登録した秘密の差し替えは承認すると保存される',
+      (await invoke('secrets.list')).items.find((i) => i.id === generated.id)?.label === 'Updated by AI');
+    const humanCard = await askReplacement(s.id, 'Human secret must stay');
+    const humanResult = await confirmReplacement(humanCard);
+    t.ok('人が登録した秘密の差し替えは、エージェントに承認を返しても保存されない',
+      humanResult.outcome === 'failed' && (await invoke('secrets.list')).items.find((i) => i.id === s.id)?.label === 'API_TOKEN',
+      humanResult.outcome);
+
     // ---- 入力のカード（secrets.request）
     const fromReq = c.mark();
     r = await c.runTurn({ sessionId, prompt: control('secrets.request', { kind: 'secret', name: 'STRIPE_KEY', reason: '決済の試験に使う', scope: 'folder' }) });
@@ -140,9 +165,15 @@ export default async function (t) {
   const done = await fill('s1', { item: id, field: 'password' }, 'ja');
   t.ok('fill_secret: origin が合えば Input.insertText で入れ、返りは文だけ（値は無い）', done.ok && page.value === PW && !done.text.includes(PW) && /GitHub/.test(done.text));
   t.ok('入力したことを残す', (await store.list()).items.find((i) => i.id === id).lastUse?.site === 'github.com');
-  page.origin = 'https://evil.example'; page.value = ''; sent.length = 0;
-  const refused = await fill('s1', { item: id, field: 'password' }, 'ja');
-  t.ok('origin が合わなければ入れない（値を読まず、insertText を送らない）', !refused.ok && page.value === '' && !sent.some(([m]) => m === 'Input.insertText') && /evil\.example/.test(refused.text));
+  for (const origin of ['http://github.com', 'https://github.com.example', 'https://evil.example']) {
+    page.origin = origin;
+    page.value = '';
+    sent.length = 0;
+    const refused = await fill('s1', { item: id, field: 'password' }, 'ja');
+    t.ok(`ログイン情報は許可した HTTPS サイトにだけ入力する（${origin} は拒否）`,
+      !refused.ok && page.value === '' && !sent.some(([method]) => method === 'Input.insertText')
+      && refused.text.includes(origin) && !refused.text.includes(PW));
+  }
   page.origin = 'https://github.com'; page.editable = false;
   t.ok('入力欄にフォーカスが無ければ入れない', !(await fill('s1', { item: id, field: 'username' }, 'ja')).ok && page.value === '');
   t.ok('知らない項目・ログイン情報でない項目は断る', !(await fill('s1', { item: 'sec-000000000000', field: 'password' }, 'ja')).ok);
