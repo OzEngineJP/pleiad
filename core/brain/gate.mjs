@@ -1,13 +1,13 @@
 // 心拍のふるい（ADR 0126）。**モデルを呼ぶ前に** コードで決める純粋な関数（SDK も DB も import しない）。
 // 通らなければ安いモデルも呼ばず、思考の流れに「静か」の 1 行だけ残す。コスト（0 円で決まるものはモデルに聞かない）と安全（止めた bot）の両方を持つ。
 //
-//   gate({ now, paused, events, loops, reservedAt, drives, sinceMuse, force }) → { pass, reason, loopId?, museEvery }
+//   gate({ now, paused, events, loops, drives, sinceMuse, force }) → { pass, reason, loopId?, museEvery }
 //     paused … 人が止めた bot（眠らせた）
 //     events … 未読の出来事 [{ threadId, channelId, text, authorKind: 'human'|'bot'|'other', toMe, taint }]（自分の投稿・system は呼ぶ側で除く）
 //     loops … 開いている気がかり [{ id, wakeOn: { thread?, word?, at? } | null }]
-//     reservedAt … bot が決めた「次に起きたい時刻」（ms。無ければ null）。drives … computeDrives の結果。sinceMuse … 前のぼんやりから何回目か
+//     drives … computeDrives の結果。sinceMuse … 前のぼんやりから何回目か
 //     force … 人が［今すぐ］を押した（ふるいは通すが、止めた bot は越えない）
-//   reason: 'paused'（止めた。未読はカーソルを進めず残す）／ 'forced' | 'loop' | 'reserved' | 'human'（新しい投稿。人・他の bot） | 'drive' | 'muse'（通した）／ 'nothing'（止めた）
+//   reason: 'paused'（止めた。未読はカーソルを進めず残す）／ 'forced' | 'loop' | 'human'（新しい投稿。人・他の bot） | 'drive' | 'muse'（通した）／ 'nothing'（止めた）
 import { DRIVE_NAMES } from './drives.mjs';
 
 /** 欲求のどれかがこれ以上なら通す */
@@ -28,14 +28,13 @@ export function wakeMatches(wakeOn, event) {
 /** 時刻の条件が来ているか */
 export const wakeDue = (wakeOn, now) => Number.isFinite(wakeOn?.at) && wakeOn.at <= now;
 
-export function gate({ now, paused = false, events = [], loops = [], reservedAt = null, drives = {}, sinceMuse = 0, force = false } = {}) {
+export function gate({ now, paused = false, events = [], loops = [], drives = {}, sinceMuse = 0, force = false } = {}) {
   const every = museEvery(drives.fatigue);
   if (paused) return { pass: false, reason: 'paused', museEvery: every };
   if (force) return { pass: true, reason: 'forced', museEvery: every };
   for (const loop of loops) {
     if (wakeDue(loop.wakeOn, now) || events.some((e) => wakeMatches(loop.wakeOn, e))) return { pass: true, reason: 'loop', loopId: loop.id, museEvery: every };
   }
-  if (Number.isFinite(reservedAt) && reservedAt <= now) return { pass: true, reason: 'reserved', museEvery: every };
   // 新しい投稿（人・他の bot。自分宛てでないもの。自分宛てはふつうの道で賢いモデルが起きる）。書き手が人か bot かでは分けない。
   // reason の名前 'human' は、人の投稿だけを通していた頃のまま（思考の流れの行に残っている）
   if (events.some((e) => (e.authorKind === 'human' || e.authorKind === 'bot') && !e.toMe)) return { pass: true, reason: 'human', museEvery: every };

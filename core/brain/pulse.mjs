@@ -32,7 +32,7 @@ import { gate as runGate, wakeMatches } from './gate.mjs';
 import { beatPrompt, handoffText, WORK_NOTES_VERSION, workNotesContext } from './inner.mjs';
 import { parseBeat } from './answer.mjs';
 
-/** 心拍の間隔の下限・上限（ms）。bot が「次に起きる時刻」を決めても、ここに収める */
+/** 心拍の間隔の下限・上限（ms）。気がかりの条件で早めるときは下限を守り、sleep や失敗の繰り越しは上限に収める */
 export const PULSE_FLOOR_MS = 5 * 60_000;
 export const PULSE_CEIL_MS = 60 * 60_000;
 export const TICK_MS = 15_000;
@@ -61,7 +61,6 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
   const locale = () => host?.currentLocale?.() ?? 'ja';
   /** 既定の間隔（ms）。Bot.pulse.everyMin（5〜60 分）。everyMs は開発中の確かめ用の上書き（AGENT_HOST_PULSE_EVERY_MS） */
   const everyOf = (bot) => everyMs ?? (bot.pulse?.everyMin ?? 10) * 60_000;
-  const clampMs = (ms, base) => Math.min(PULSE_CEIL_MS, Math.max(floorMs, ms - base));
 
   // ------------------------------------------------------------ 材料
 
@@ -212,7 +211,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       now: at, unread: { human: events.filter((e) => e.authorKind === 'human').length, bot: events.filter((e) => e.authorKind === 'bot').length, toMe: events.filter((e) => e.toMe).length },
       loops, recent, lastHumanAt: Math.max(lastHumanAt ?? 0, state.lastHumanAt ?? 0) || null, failures: state.failures ?? 0,
     });
-    const verdict = runGate({ now: at, paused: state.paused, events, loops, reservedAt: state.reservedAt, drives, sinceMuse: state.sinceMuse ?? 0, force });
+    const verdict = runGate({ now: at, paused: state.paused, events, loops, drives, sinceMuse: state.sinceMuse ?? 0, force });
     const meta = { reason: verdict.reason, ...(verdict.detail ? { detail: verdict.detail } : {}), ...(verdict.loopId ? { loop: verdict.loopId } : {}), drives, unread: events.length };
     const common = { ...stamp, drives, lastHumanAt: Math.max(lastHumanAt ?? 0, state.lastHumanAt ?? 0) || null };
 
@@ -230,8 +229,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
     // 投稿は人・他の bot のどちらでもよい（bot が外から来た文を読んで書いた投稿には、その taint が載る）
     const cleanTrigger = events.some((e) => !e.taint && (e.authorKind === 'human' || e.authorKind === 'bot')) || Boolean(verdict.loopId && !loops.find((l) => l.id === verdict.loopId)?.taint);
     const taint = taintedInput ? (events.find((e) => e.taint)?.taint ?? loops.find((l) => l.taint)?.taint ?? 'web') : null;
-    const prompt = beatPrompt({ bot, locale: locale(), now: at, gate: verdict, drives, events: seen, loops,
-      minMin: Math.round(floorMs / 60_000), maxMin: Math.round(PULSE_CEIL_MS / 60_000) });
+    const prompt = beatPrompt({ bot, locale: locale(), now: at, gate: verdict, drives, events: seen, loops });
     let answered;
     if (!current()) return skipped;
     try {
@@ -264,10 +262,8 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
       });
       brain.applyLoops(bot.id, loopOps, { taint, workNotesVersion: WORK_NOTES_VERSION });
     }
-    const reservedAt = parsed.wakeAt ? at + clampMs(parsed.wakeAt, at) : null;
-    const sleepAt = parsed.do === 'sleep' ? at + Math.min(PULSE_CEIL_MS, Math.max(every * 3, 30 * 60_000)) : null;
-    const nextAt = reservedAt ?? sleepAt ?? at + every;
-    brain.setState(bot.id, { ...common, cursorAt: cursorTo, nextAt, reservedAt: reservedAt ?? sleepAt, sinceMuse: 0, failures: 0 });
+    const nextAt = parsed.do === 'sleep' ? at + Math.min(PULSE_CEIL_MS, Math.max(every * 3, 30 * 60_000)) : at + every;
+    brain.setState(bot.id, { ...common, cursorAt: cursorTo, nextAt, sinceMuse: 0, failures: 0 });
 
     // ⑧ 賢いモデルへの引き継ぎ（確かめる・話す）
     if (parsed.do === 'act' && parsed.handoff) await handOff(bot, parsed, { taint, taintOnly: taintedInput && !cleanTrigger, at,
@@ -349,7 +345,7 @@ export function createPulse({ dataDir, brain, channels, bots, host, dispatch, me
         if (!workNotesContext({ loops: brain.loops(bot.id, 'open') }).loops.some((l) => wakeMatches(l.wakeOn, event))) continue;
         // 起こしてほしい条件に当たった: 次の心拍を早める。間隔の下限は守る（前の心拍から floorMs 後より早くはしない）
         const soonest = Math.max(now(), (state.lastBeatAt ?? 0) + floorMs);
-        if (state.nextAt == null || state.nextAt > soonest) brain.setState(bot.id, { nextAt: soonest, reservedAt: soonest });
+        if (state.nextAt == null || state.nextAt > soonest) brain.setState(bot.id, { nextAt: soonest });
         } finally { release?.(); }
       }
     })().catch((e) => log('could not check the wake conditions:', errText(e)));

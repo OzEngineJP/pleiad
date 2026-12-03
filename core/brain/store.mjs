@@ -29,7 +29,7 @@ const clip = (value, max) => [...String(value ?? '').replace(/\s+/g, ' ').trim()
 const taintOf = (v) => (v === 'webhook' || v === 'web' ? v : null);
 
 export const emptyState = () => ({
-  cursorAt: null, nextAt: null, reservedAt: null, lastBeatAt: null, lastHumanAt: null,
+  cursorAt: null, nextAt: null, lastBeatAt: null, lastHumanAt: null,
   sinceMuse: 0, failures: 0, drives: null, paused: false, sleepingSince: null,
 });
 

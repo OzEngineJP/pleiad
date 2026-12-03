@@ -65,7 +65,7 @@ export default async function (t) {
       && gate({ ...quiet, loops: [loops[1]], events: [{ authorKind: 'bot', threadId: 'p_1', text: '今日のリリースの件' }] }).loopId === 'l2'
       && gate({ ...quiet, loops: [loops[2]] }).loopId === 'l3' && gate({ ...quiet, loops: [loops[0]], events: [{ threadId: 'p_1', text: 'x' }] }).pass === false);
     t.ok('ふるい: 条件の一致は全角・半角・大小を区別しない', wakeMatches({ word: 'Release' }, { text: 'ＲＥＬＥＡＳＥ します' }) && !wakeMatches(null, { text: 'x' }));
-    t.ok('ふるい: 予約した時刻が来たら通す', gate({ ...quiet, reservedAt: now - 1 }).reason === 'reserved' && gate({ ...quiet, reservedAt: now + 1 }).pass === false);
+    t.ok('ふるい: 予約した時刻だけでは通さない（安いモデルの自己予約は無い。brain.wakeAdd は心拍の外で起こす）', gate({ ...quiet, reservedAt: now - 1 }).pass === false && gate({ ...quiet, reservedAt: now + 1 }).pass === false);
     t.ok('ふるい: 欲求が強ければ通す（疲れだけでは通さない）',
       gate({ ...quiet, drives: { ...quiet.drives, anxiety: DRIVE_PASS } }).reason === 'drive' && gate({ ...quiet, drives: { ...quiet.drives, fatigue: 1 } }).pass === false);
     t.ok('ふるい: ぼんやりの番（N 回に 1 回。N は疲れで伸びる）',
@@ -81,7 +81,7 @@ export default async function (t) {
     const a = parseBeat(`説明の文\n\`\`\`json\n${raw}\n\`\`\`\n`, { now });
     t.ok('返事: コードフェンス・前後の文があっても JSON を取り出す', a.do === 'act' && a.thought === '朝の件を 確かめたい' && a.refs.join() === '12,l1');
     t.ok('返事: 気がかりの操作は検査済みのものだけ（id の無い resolve・知らない op・空の add は捨てる）', a.loops.length === 2 && a.loops[0].op === 'add' && a.loops[0].wakeOn.thread === 'p_5' && a.loops[0].due === new Date('2026-10-05T09:00').getTime() && a.loops[1].id === 'l1');
-    t.ok('返事: wakeInMin は分から時刻へ（下限・上限は pulse が決める）。引き継ぎは act のときだけ', a.wakeAt === now + 3 * 60_000 && a.handoff.why === '朝の件を確かめる' && a.handoff.where === 'p_5');
+    t.ok('返事: wakeInMin・wakeAt は読まない（安いモデルは次の起床を予約できない）。引き継ぎは act のときだけ', a.wakeAt === undefined && a.handoff.why === '朝の件を確かめる' && a.handoff.where === 'p_5');
     t.ok('返事: act でなければ引き継ぎは付けない・知らない do は none', parseBeat('{"do":"think","handoff":{"why":"x"}}').handoff === null && parseBeat('{"do":"fly"}').do === 'none');
     t.ok('返事: 独り言は 200 字までに切る', [...parseBeat(JSON.stringify({ do: 'note', summary: 'あ'.repeat(500) })).thought].length === 200);
     t.ok('返事: JSON でなければ投げる', (() => { try { parseBeat('ええと…'); return false; } catch (e) { return /no JSON/.test(e.message); } })());

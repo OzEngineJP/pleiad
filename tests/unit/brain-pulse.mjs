@@ -79,22 +79,35 @@ export default async function (t) {
     const loop = brain.loops(bot.id)[0];
     t.ok('気がかりが足され、1 変化 1 行が流れに残る', loop.id === 'doc' && loop.wakeOn.word === '資料' && !rows().some((x) => x.kind === 'loop' && x.text.includes(loop.text)));
     const st = brain.state(bot.id);
-    t.ok('次に起きる時刻: bot が 1 分と決めても、下限の 5 分に収める', st.nextAt === clock + PULSE_FLOOR_MS && st.reservedAt === clock + PULSE_FLOOR_MS && st.cursorAt === clock && st.lastHumanAt === post.at);
+    t.ok('次に起きる時刻: 安いモデルが wakeInMin を返しても予約せず、いつもの間隔のまま', st.nextAt === clock + 10 * MIN && st.reservedAt == null && st.cursorAt === clock && st.lastHumanAt === post.at);
     t.ok('自発の分は、bot 専用の使用量には数えない（数える口が無い）。流れの行に、その回のトークンの数だけ残る', brain.spentTokens === undefined && (await pulse.status(bot.id)).budget === undefined && think.tokens.output === 200);
 
-    // ---- 予約した時刻・気がかりの条件
+    // ---- 安いモデルの自己予約はしない・sleep は次の確認を遅らせるだけ
     clock += 6 * MIN;
     answer = { do: 'none' };
     prompts.length = 0;
-    const reserved = await pulse.beat(bot.id);
-    t.ok('予約した時刻が来たら通す（reserved）。何もしない返事は「静か」（by: model）', reserved.gate.reason === 'reserved' && prompts.length === 1 && last().kind === 'quiet' && last().meta.by === 'model');
+    const notReserved = await pulse.beat(bot.id);
+    t.ok('wakeInMin で指定した時刻が来ても予約としては起きず、変化なしなら安いモデルを呼ばない', notReserved.gate.reason === 'nothing' && notReserved.gate.pass === false && prompts.length === 0);
+    const noneAnswer = await pulse.beat(bot.id, { force: true });
+    t.ok('何もしない返事は「静か」（by: model）', noneAnswer.gate.reason === 'forced' && prompts.length === 1 && last().kind === 'quiet' && last().meta.by === 'model');
+    clock += 1000;
+    answer = { do: 'sleep', summary: '疲れたので休む' };
+    prompts.length = 0;
+    await pulse.beat(bot.id, { force: true });
+    const sleeping = brain.state(bot.id);
+    t.ok('sleep は次の心拍の予定を遅らせるだけ（予約は立てない）', sleeping.nextAt === clock + 30 * MIN && sleeping.reservedAt == null);
+    clock += 30 * MIN;
+    answer = { do: 'none' };
+    prompts.length = 0;
+    const afterSleep = await pulse.beat(bot.id);
+    t.ok('sleep の後の時刻が来ても reserved では起きない（変化なしなら安いモデルを呼ばない）', afterSleep.gate.reason !== 'reserved' && afterSleep.gate.pass === false && prompts.length === 0);
     clock += 1000;
     await channels.post({ channelId: home.id, text: '資料はまだ白紙です' }, { kind: 'bot', botId: 'b_other' }).catch(() => null);
     pulse.start();
     brain.setState(bot.id, { nextAt: clock + 50 * MIN, lastBeatAt: clock - 30 * MIN });
     pulse.onPosted({ id: 'p_x', channelId: home.id, threadId: null, author: human, text: '資料を送りました', at: clock }, await channels.get({ channelId: home.id }));
     await new Promise((resolve) => setTimeout(resolve, 80));
-    t.ok('気がかりの条件（語）に当たる投稿は、次の心拍を早める（今すぐ。ただし前の心拍から下限の後より早くはしない）', brain.state(bot.id).nextAt === clock && brain.state(bot.id).reservedAt === clock);
+    t.ok('気がかりの条件（語）に当たる投稿は、次の心拍を早める（今すぐ。ただし前の心拍から下限の後より早くはしない）。reservedAt は立てない', brain.state(bot.id).nextAt === clock && brain.state(bot.id).reservedAt == null);
     brain.setState(bot.id, { nextAt: clock + 50 * MIN, lastBeatAt: clock - MIN });
     pulse.onPosted({ id: 'p_y', channelId: home.id, threadId: null, author: human, text: '資料を直しました', at: clock }, await channels.get({ channelId: home.id }));
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -106,7 +119,7 @@ export default async function (t) {
 
     // ---- 使った量では止めない（bot 専用の予算・1 日のトークンの上限は無い。ADR 0357）。channels.update の budget は受け付けず、効かない
     clock += 11 * MIN;
-    brain.setState(bot.id, { cursorAt: clock - MIN, reservedAt: null, sinceMuse: 0 });
+    brain.setState(bot.id, { cursorAt: clock - MIN, sinceMuse: 0 });
     await channels.update({ channelId: home.id, budget: { daily: 0 } }, human);
     const unread = await channels.post({ channelId: home.id, text: '枠の値が 0 でも読む投稿です' }, human);
     prompts.length = 0;
