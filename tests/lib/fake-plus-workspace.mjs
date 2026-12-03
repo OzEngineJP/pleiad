@@ -12,10 +12,10 @@ import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { collabDocumentName, encodeAwarenessFrame, encodeFrame, frameReader, readAwareness } from '../../core/plus/collab-feed.mjs';
-import { propertyKinds } from '../../core/workspace-data/database.mjs';
+import { propertyKinds } from '../../core/workspace-data-core/database.mjs';
 import { createPageDocument, resolveRange } from '../../core/workspace-data/document.mjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
-import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data/validation.mjs';
+import { fromBase64, toBase64, WorkspaceError } from '../../core/workspace-data-core/validation.mjs';
 
 const readBody = async req => { const chunks = []; for await (const chunk of req) chunks.push(chunk); return Buffer.concat(chunks).toString('utf8'); };
 const send = (res, status, body, headers = {}) => {

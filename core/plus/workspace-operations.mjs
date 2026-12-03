@@ -9,7 +9,7 @@
 // デスクトップ版の口は Plus のログイン（Bearer）、ブラウザー版の口は同じオリジンの /session/…（セッション + CSRF）。
 import { applyBlockEdit, blocksOf, createPageDocument, ensureBlockIds, isKnownBlock, makeRange, resolveRange } from '../workspace-data/document.mjs';
 import { pageSync } from '../workspace-data/sync.mjs';
-import { isObject, requireValue, WorkspaceError } from '../workspace-data/validation.mjs';
+import { isObject, requireValue, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { creatableKinds, offeredKinds, planDefinition, settingsWithIds } from './workspace-definition.mjs';
 
 const statusOf = new Map([['INVALID', 400], ['UNAUTHORIZED', 401], ['FORBIDDEN', 403], ['NOT_FOUND', 404], ['CONFLICT', 409],

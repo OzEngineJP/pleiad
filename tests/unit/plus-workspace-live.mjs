@@ -14,7 +14,7 @@ import { createPlusWorkspacePages, relayErrorOf } from '../../core/plus/workspac
 import { createWorkspaceSelection } from '../../core/plus/workspace-selection.mjs';
 import { createPageDocument, makeCursor } from '../../core/workspace-data/document.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
-import { fromBase64 } from '../../core/workspace-data/validation.mjs';
+import { fromBase64 } from '../../core/workspace-data-core/validation.mjs';
 import { hostLivePages } from '../../web/ui/data/workspace-live-host.mjs';
 import { startFakePlus } from '../lib/fake-plus.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';

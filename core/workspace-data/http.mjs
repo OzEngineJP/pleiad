@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { openWorkspaceData } from './index.mjs';
-import { isObject, WorkspaceError } from './validation.mjs';
+import { isObject, WorkspaceError } from '../workspace-data-core/validation.mjs';
 import { fetchSiteOk } from '../page-auth.mjs';
 
 export const WORKSPACE_DATA_PATH = '/workspace-data';

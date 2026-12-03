@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Icon } from '../Icon';
 import { safeMediaUrl, type Block } from '../model';
 import type { WorkspaceClient } from '../workspace-client';
-import { fromBase64, toBase64 } from '../../../../core/workspace-data/validation.mjs';
+import { fromBase64, toBase64 } from '../../../../core/workspace-data-core/validation.mjs';
 
 export async function uploadAttachment(client: WorkspaceClient, pageId: string, file: File, id: string) {
   return client.request<{ id: string; name?: string }>('addAttachment', {

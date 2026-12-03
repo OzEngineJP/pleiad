@@ -9,7 +9,7 @@
 // ごみ箱から戻す（POST /storage/restore）は、書く操作として
 // core/plus/workspace-operations.mjs（deleteAttachment・restoreAttachment）にある。
 import { STORAGE_LIMIT, WorkspaceRelayError } from './workspace-operations.mjs';
-import { isObject } from '../workspace-data/validation.mjs';
+import { isObject } from '../workspace-data-core/validation.mjs';
 
 /** Plus が、ワークスペースの保存容量の上限で断るときの名前（413 の code）。定義は workspace-operations.mjs（誤りの組み立てが使う） */
 export { STORAGE_LIMIT };

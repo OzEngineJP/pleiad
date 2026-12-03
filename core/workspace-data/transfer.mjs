@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { blocksOf, createPageDocument, insertBlock, snapshotOf, validateDocument, validateRange } from './document.mjs';
-import { field, cellValue, normalizeProperty, normalizeView, typeEnvironment, validateCells } from './database.mjs';
+import { field, cellValue, normalizeProperty, normalizeView, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
 import { parseMarkdown, writeMarkdown } from './markdown.mjs';
-import { fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique, WorkspaceError } from './validation.mjs';
+import { fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique, WorkspaceError } from '../workspace-data-core/validation.mjs';
 
 const packageFormat = 'pleiad-workspace';
 const writable = new Set(['text', 'number', 'select', 'multi_select', 'date', 'person', 'boolean', 'url']);

@@ -7,7 +7,7 @@
 // core/plus/workspace-operations.mjs を使う。ここに残るのは、ホストのログイン（Bearer）で Plus へ出す口と、
 // ワークスペースの選び（保管・切り替え）だけ。
 // ローカルの SQLite のページはここを通らない（画面から見えない）。ファイルは消さず動かさない。
-import { WorkspaceError, requireValue } from '../workspace-data/validation.mjs';
+import { WorkspaceError, requireValue } from '../workspace-data-core/validation.mjs';
 import { createPlusWorkspaceReader } from '../../web/ui/data/plus-workspace.mjs';
 import { PlusError } from './client.mjs';
 import { createPlusStorageOperations, storagePath } from './storage.mjs';

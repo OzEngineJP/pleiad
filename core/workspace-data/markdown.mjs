@@ -1,6 +1,6 @@
 import { parseStructure } from '../../web/md-structure.mjs';
 import { parseInline, serializeRuns } from '../../web/md-doc.mjs';
-import { isText, requireValue } from './validation.mjs';
+import { isText, requireValue } from '../workspace-data-core/validation.mjs';
 import { safeLink } from './document.mjs';
 
 const text = value => ({ type: 'text', text: value });

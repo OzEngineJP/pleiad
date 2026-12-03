@@ -11,11 +11,11 @@ import * as Y from 'yjs';
 import { openWorkspaceData } from '../../core/workspace-data/index.mjs';
 import { makeWorkspaceDataHttp } from '../../core/workspace-data/http.mjs';
 import { createPageDocument, diffOf, editText, insertBlock, snapshotOf } from '../../core/workspace-data/document.mjs';
-import { rowCalculator } from '../../core/workspace-data/database.mjs';
+import { rowCalculator } from '../../core/workspace-data-core/database.mjs';
 import { pageSync } from '../../core/workspace-data/sync.mjs';
 import { parseCsv } from '../../core/workspace-data/transfer.mjs';
 import { parseMarkdown, writeMarkdown } from '../../core/workspace-data/markdown.mjs';
-import { fromBase64, toBase64 } from '../../core/workspace-data/validation.mjs';
+import { fromBase64, toBase64 } from '../../core/workspace-data-core/validation.mjs';
 import { createDb, dbPath, openRaw } from '../../core/db.mjs';
 import { DATA_SCHEMA, ensureDataSchemaSync } from '../../core/data-schema.mjs';
 

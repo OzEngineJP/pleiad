@@ -1,5 +1,5 @@
 import { mergeUpdates, encodeStateVector, applyUpdate } from 'yjs';
-import { fromBase64, isId, isIndex, isText, requireValue, toBase64 } from './validation.mjs';
+import { fromBase64, isId, isIndex, isText, requireValue, toBase64 } from '../workspace-data-core/validation.mjs';
 
 export const PAGE_SYNC_VERSION = 1;
 const remote = Symbol('workspace-sync-remote');

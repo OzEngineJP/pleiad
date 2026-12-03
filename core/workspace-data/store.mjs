@@ -7,9 +7,9 @@ import {
   applyBlockEdit, applyPageUpdate, blockText, blocksOf, createPageDocument, diffOf, insertBlock,
   makeRange, resolveRange, snapshotOf, stateVectorOf, validateDocument,
 } from './document.mjs';
-import { convertCell, field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from './database.mjs';
-import { FORMULA_LIMITS, parseFormula } from './formula.mjs';
-import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from './validation.mjs';
+import { convertCell, field, normalizeProperty, normalizeView, projectView, rowCalculator, typeEnvironment, validateCells } from '../workspace-data-core/database.mjs';
+import { FORMULA_LIMITS, parseFormula } from '../workspace-data-core/formula.mjs';
+import { decode, encode, fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, unique } from '../workspace-data-core/validation.mjs';
 import { WORKSPACE_PEOPLE_SCHEMA, WORKSPACE_TRASH_SCHEMA } from './schema.mjs';
 
 const digestOf = bytes => createHash('sha256').update(bytes).digest('hex');

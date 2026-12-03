@@ -5,7 +5,7 @@ import path from 'node:path';
 import * as Y from 'yjs';
 import { createPlusBrowserTransport } from '../../web/transport.mjs';
 import { createPlusWorkspaceReader, deletionScheduled } from '../../web/ui/data/plus-workspace.mjs';
-import { WorkspaceError } from '../../core/workspace-data/validation.mjs';
+import { WorkspaceError } from '../../core/workspace-data-core/validation.mjs';
 import { blocksOf, createPageDocument, resolveRange, snapshotOf } from '../../core/workspace-data/document.mjs';
 import { WorkspaceRelayError, attachmentName, capabilitiesFor, derivedRequestId, failureOf, pagesCapabilities, scheduledForDeletion,
   unsupportedOperations, workspaceItem, writeOperations } from '../../core/plus/workspace-operations.mjs';

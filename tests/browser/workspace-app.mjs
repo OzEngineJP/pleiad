@@ -8,7 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
 import { createPageDocument, makeRange } from '../../core/workspace-data/document.mjs';
-import { fromBase64 } from '../../core/workspace-data/validation.mjs';
+import { fromBase64 } from '../../core/workspace-data-core/validation.mjs';
 import { installFakePlusWorkspace } from '../lib/fake-plus-workspace.mjs';
 import { startPlusHost } from '../lib/plus-host.mjs';
 import { open } from '../lib/ws-client.mjs';

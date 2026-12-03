@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, WorkspaceError } from './validation.mjs';
+import { fromBase64, isId, isIndex, isObject, isText, requireValue, toBase64, WorkspaceError } from '../workspace-data-core/validation.mjs';
 
 const textBlocks = new Set(['paragraph', 'heading', 'checklistItem', 'codeBlock', 'mermaid', 'toggleTitle']);
 const containers = new Set(['bulletList', 'orderedList', 'listItem', 'blockquote', 'pageToggle', 'pageCallout']);
