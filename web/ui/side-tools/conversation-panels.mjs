@@ -2,7 +2,7 @@ import { isManagedContext, setupBrowserEntry } from '../../header-entries.mjs';
 import { setChromeHandoverAgentName, setChromeClosedSession } from '../../chrome-control.mjs';
 import { setSettingsTraceLabels } from '../../settings-trace.mjs';
 import { backendLogo } from '../../side.mjs';
-import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry } from '../../generated/react.mjs';
+import { mountConversationSideTools, createRoot, mountContextChanges, mountContextAmount, mountContextPlace, mountContextInstructions, createImageLightbox, mountCompactionControls, mountBrowserEntry, mountLinkStatus } from '../../generated/react.mjs';
 import { notify, download } from '../../file-actions.mjs';
 import { budgetOf } from '../../instruction-amount.mjs';
 import { t } from '../../i18n.mjs';
@@ -41,7 +41,7 @@ export function createConversationPanels(dependencies) {
   let modalEntry = null, browserEntry = null, chromeLink = null;
   const paintBrowserEntries = () => { browserEntry?.paint(); modalEntry?.paint(); };
   const panels = mountConversationSideTools({
-    createRoot, request: requestHost,
+    createRoot, mountLinkStatus, request: requestHost,
     currentSession: () => state.current, workingDirectory: () => state.cwd,
     getContext: anchor => dependencies.channelsUi.contextForPanel(anchor) ?? workContext(anchor ?? (inWorkModal() ? $('workBody') : null))
       ?? { sessionId: state.current, at: anchor?.closest('.m')?.dataset.at },

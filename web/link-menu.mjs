@@ -3,7 +3,6 @@
 //     ブラウザーで開いた Pleiad はブラウザー自身が行き先を出す）
 //   - 右クリック・長押し・Shift+F10 で「既定のブラウザーで開く / リンクをコピー」
 // 押した後は web/link-open.mjs の openExternalLink に集まる
-import { el, icon } from './dom.mjs';
 import { t } from './i18n.mjs';
 import { appLinkOf, openExternalLink, desktopHost } from './link-open.mjs';
 import { notify } from './file-actions.mjs';
@@ -22,7 +21,7 @@ export function linkMenuItems({ act }) {
 export const menuTitle = href => (href.length > 44 ? `…${href.slice(-43)}` : href);
 
 /** 配線する。showMenu は web/client.mjs の右クリックメニュー。statusLine は左下の一行を出すか（既定はデスクトップ版のホストの画面） */
-export function setupLinkMenu({ showMenu, doc = document, statusLine = desktopHost }) {
+export function setupLinkMenu({ showMenu, mountStatus, doc = document, statusLine = desktopHost }) {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let hovered = null;
@@ -35,32 +34,26 @@ export function setupLinkMenu({ showMenu, doc = document, statusLine = desktopHo
     if (link.closest('#workBody')) return { key: 'work', host: () => doc.getElementById('workBodyFrame'), above: () => doc.querySelector('#workDialog .wk-composer:not([hidden])') };
     return null;
   };
-  function ensureStatus(surface) {
-    const host = surface.host();
-    let box = surfaces.get(surface.key);
-    if (box && box.parentElement === host) return box;
-    box?.remove();
-    box = el('div', 'url-status'); box.setAttribute('aria-hidden', 'true');
-    box.append(icon('M14 4h6v6M20 4l-9 9M18 14v5H5V6h5'), el('span', 'dest'), el('span', 'u'));
-    host.append(box);
-    surfaces.set(surface.key, box);
-    return box;
-  }
   function paint(link) {
     // 会話の列と、作業のダイアログの子の会話だけ。ほかの面（右パネル・そのほかのダイアログ）には左下の場所が無い
     const surface = surfaceOf(link);
     if (!surface) return;
     if (!statusLine()) return hide();
+    const host = surface.host();
+    if (!host) return;
+    let view = surfaces.get(surface.key);
+    if (view?.host !== host) {
+      view?.status.dispose();
+      view = { host, status: mountStatus(host) };
+      surfaces.set(surface.key, view);
+    }
     const [label, url] = statusParts({ href: link.href });
-    const box = ensureStatus(surface);
-    box.querySelector('.dest').textContent = label;
-    box.querySelector('.u').textContent = url;
     // 入力欄の上に置く（入力欄の高さは複数行で変わる）
-    const above = surface.above(), host = box.parentElement;
-    if (above && host?.getBoundingClientRect) box.style.bottom = `${Math.max(0, host.getBoundingClientRect().bottom - above.getBoundingClientRect().top) + 8}px`;
-    box.classList.add('on');
+    const above = surface.above();
+    const bottom = above ? Math.max(0, host.getBoundingClientRect().bottom - above.getBoundingClientRect().top) + 8 : undefined;
+    view.status.show({ label, url, bottom });
   }
-  const hide = () => { hovered = null; for (const box of surfaces.values()) box.classList.remove('on'); };
+  const hide = () => { hovered = null; for (const view of surfaces.values()) view.status.hide(); };
   const enter = link => { hovered = link; paint(link); };
   const leave = link => { if (hovered === link) hide(); };
 
@@ -102,7 +95,7 @@ export function setupLinkMenu({ showMenu, doc = document, statusLine = desktopHo
   }, { signal });
   return () => {
     lifetime.abort();
-    for (const box of surfaces.values()) box.remove();
+    for (const view of surfaces.values()) view.status.dispose();
     surfaces.clear();
   };
 }

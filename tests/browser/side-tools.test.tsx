@@ -21,11 +21,39 @@ import { ContextPlace } from '../../web/ui/side-tools/ContextPlace';
 import { instructionAmount } from '../../web/instruction-amount.mjs';
 import { createFileTreePresentation } from '../../web/ui/side-tools/filePresentation';
 import { mountConversationSideTools } from '../../web/ui/side-tools/panel.mjs';
+import { mountLinkStatus } from '../../web/ui/side-tools/LinkStatus';
+import { setupLinkMenu } from '../../web/link-menu.mjs';
 import { createPageRequestHandler, createSideToolOperations } from '../../web/ui/data/side-tools.mjs';
 
 vi.mock('../../web/i18n.mjs', () => ({ t: (key: string) => key }));
 vi.mock('../../web/md-mermaid-browser.mjs', () => ({ installMarkdownMermaid: vi.fn() }));
 afterEach(cleanup);
+
+test('link destinations render above the composer in the active conversation', () => {
+  const { container } = render(<main>
+    <div id="log"><a className="md-link" target="_blank" href="https://main.example/notes">Main link</a></div>
+    <div id="composer" />
+    <div id="workBodyFrame"><div id="workBody"><a className="md-link" target="_blank" href="https://work.example/notes">Work link</a></div></div>
+  </main>);
+  const dispose = setupLinkMenu({ showMenu: vi.fn(), statusLine: () => true,
+    mountStatus: (host: HTMLElement) => mountLinkStatus(createRoot(document.createDocumentFragment()), host) });
+  try {
+    const main = container.querySelector('main')!;
+    const frame = container.querySelector('#workBodyFrame')!;
+    const first = container.querySelector('#log a')!;
+    const second = frame.querySelector('a')!;
+    act(() => first.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    expect(main.querySelector(':scope > .url-status.on .u')?.textContent).toBe('main.example/notes');
+    expect((main.querySelector(':scope > .url-status') as HTMLElement).style.bottom).toBe('8px');
+    act(() => first.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: second })));
+    act(() => second.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    expect(main.querySelector(':scope > .url-status.on')).toBeNull();
+    expect(frame.querySelector(':scope > .url-status.on .u')?.textContent).toBe('work.example/notes');
+  } finally {
+    act(dispose);
+  }
+  expect(container.querySelector('.url-status')).toBeNull();
+});
 
 test('a late page reply cannot write to another conversation', async () => {
   let current = 'first';
@@ -71,7 +99,8 @@ test('the shared panel targets the selected child and releases its mount', async
   try {
     act(() => {
       panel = mountConversationSideTools({
-        createRoot, request, currentSession: () => 'main', workingDirectory: () => '/work',
+        createRoot, mountLinkStatus: host => mountLinkStatus(createRoot(document.createDocumentFragment()), host),
+        request, currentSession: () => 'main', workingDirectory: () => '/work',
         getContext: element => ({ sessionId: element === opener ? 'child' : 'main' }),
         knownSession: () => true, useFile: vi.fn(), useText, jump: vi.fn(),
         showMenu: noop, notify: noop, getCapabilities: () => null, onLayout: noop,

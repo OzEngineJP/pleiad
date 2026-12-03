@@ -15,7 +15,7 @@ import { createBrowserDestinationMemory } from './browser-destination-memory.mjs
  * The work dialog supplies its session and calls the returned dispose on close.
  */
 export function mountConversationSideTools({
-  createRoot, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
+  createRoot, mountLinkStatus, request, currentSession, workingDirectory, getContext, knownSession, useFile, useText,
   jump, showMenu, notify, getCapabilities, onLayout, onMotion, osActions, canUse,
   worktrees, browserOptions = {}, gitOptions, contextOptions, previewConfirmation, onBrowserState = () => {}, onPanelChange = () => {},
 }) {
@@ -51,7 +51,7 @@ export function mountConversationSideTools({
     ensureBrowser: asyncBrowserFor,
     loadContentViews: () => import('./fileContentViews').then(({ createFileContentViews }) => createFileContentViews(createRoot)),
   });
-  const removeLinkMenu = setupLinkMenu({ showMenu });
+  const removeLinkMenu = setupLinkMenu({ showMenu, mountStatus: mountLinkStatus });
   bindGitPanelShortcut(() => {
     if (git?.isOpen()) preview.close(true);
     else void openGit(currentSession()).catch(fail);

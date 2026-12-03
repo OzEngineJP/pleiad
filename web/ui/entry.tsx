@@ -67,6 +67,7 @@ import { GitCommitGraph, type GitCommitGraphProps } from './side-tools/GitCommit
 import { GitChangeBox, type GitChangeBoxProps } from './side-tools/GitChangeBox';
 import { GitBranch, GitTabs, type GitBranchProps, type GitTabsProps } from './side-tools/GitPanelHeader';
 import { GitPullRequests, type GitPullRequestsProps } from './side-tools/GitPullRequests';
+import { mountLinkStatus as presentLinkStatus } from './side-tools/LinkStatus';
 import { ImageLightbox, type ImageLightboxProps } from './side-tools/ImageLightbox';
 import { WorktreeList, type WorktreeListProps } from './side-tools/WorktreeList';
 import { ChromeSurface, type ChromeSurfaceProps } from './side-tools/ChromeSurface';
@@ -457,6 +458,7 @@ export const mountTodoMap = mountAt(todoPresentation.mountTodoMap);
 export const mountTodoEdges = mountAt(todoPresentation.mountTodoEdges);
 export const mountTodoStack = mountAt(todoPresentation.mountTodoStack);
 export const mountRecentSearch = mountDetached(searchSurfaces.mountRecentSearch);
+export const mountLinkStatus = mountDetached(presentLinkStatus);
 export const openTocSheet = mountDetached(searchSurfaces.openTocSheet);
 export const mountRetryEntry = mountAt(routingRetry.mountRetryEntry);
 export const openRoutingRetry = mountDetached(routingRetry.openRoutingRetry);
