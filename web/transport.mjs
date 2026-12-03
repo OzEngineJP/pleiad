@@ -1,6 +1,5 @@
 import { createSlowClient } from './slow-client.mjs';
 import { createPlusHostTransport } from './plus-host-transport.mjs';
-import { requestWorkspaceData } from '../core/plus/workspace-operations.mjs';
 
 /**
  * Workspace data uses the host's authenticated HTTP channel.
@@ -133,7 +132,16 @@ export function createPlusBrowserTransport(startup, location, send = globalThis.
     if (!/^[a-z][a-zA-Z]+$/.test(operation)) throw new TypeError('Invalid workspace operation');
     const { scope, csrf } = await loadScope();
     signal?.throwIfAborted();
-    return requestWorkspaceData((path, body) => request('/session' + path, { csrf, signal, body }), operation, input, scope, legacy);
+    const body = { ...input, version: 1, scope };
+    if (!legacy) {
+      try {
+        return await request('/session/workspace-data-v2/' + operation, { csrf, signal, body });
+      } catch (error) {
+        const missingRoute = error?.status === 404 && (error.reason ?? error.code) === 'not_found';
+        if (!missingRoute || operation === 'saveDefinition') throw error;
+      }
+    }
+    return request('/session/workspace-data/' + operation, { csrf, signal, body: { ...body, propertyKinds: 3 } });
   }
 
   async function syncRequest(operation, body, { signal } = {}) {
