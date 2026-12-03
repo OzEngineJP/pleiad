@@ -82,7 +82,17 @@ export default async function (t) {
 
   const appId = read('mobile/android/app/build.gradle').match(/applicationId "([^"]+)"/)[1];
   const upload = playSteps.find((s) => s.uses?.startsWith('r0adkll/upload-google-play@'));
-  t.ok('上げる先は applicationId と同じパッケージ', upload?.with?.packageName === appId, `${upload?.with?.packageName} / ${appId}`);
+  const apkBuild = step(apkSteps, 'Build signed release APK');
+  const playBuild = step(playSteps, 'Build signed release bundle');
+  t.ok('Google Play の Android App Bundle と直接配布の APK は同じアプリ識別子を使う',
+    upload?.with?.packageName === appId && apkBuild?.['working-directory'] === 'mobile/android'
+    && playBuild?.['working-directory'] === apkBuild['working-directory'] && /\.\/gradlew assembleRelease /.test(apkBuild.run));
+  const namespace = read('mobile/android/app/build.gradle').match(/namespace\s*=\s*"([^"]+)"/)?.[1];
+  const iosId = JSON.parse(read('mobile/capacitor.config.json')).appId;
+  t.ok('Android の公開アプリ識別子はソース名前空間と iOS のアプリ識別子から独立している',
+    appId === 'dev.pleiad.android' && namespace === 'dev.pleiad.app' && iosId === 'dev.pleiad.app');
+  t.ok('Android の APK 署名と Google Play 認証は release 環境に限定する',
+    APK.jobs.release.environment === 'release' && PLAY.jobs.upload.environment === 'release');
   t.ok('上げるのは bundleRelease の AAB', upload?.with?.releaseFiles === 'mobile/android/app/build/outputs/bundle/release/app-release.aab'
     && /\.\/gradlew bundleRelease /.test(step(playSteps, 'Build signed release bundle').run), upload?.with?.releaseFiles);
   t.ok('入力をそのまま渡す（tracks・status・userFraction）', upload?.with?.tracks === '${{ inputs.track }}' && upload?.with?.status === '${{ inputs.status }}'
@@ -108,6 +118,55 @@ export default async function (t) {
   const script = step(playSteps, 'Check inputs and secrets').run;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pleiad-play-check-'));
   try {
+    const version = step(apkSteps, 'Decide version');
+    fs.mkdirSync(path.join(dir, 'mobile'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'mobile/package.json'), JSON.stringify({ version: '1.2.3' }));
+    fs.writeFileSync(path.join(dir, 'version.sh'), `git() {
+      case "$*" in
+        'rev-list --count HEAD') echo 42 ;;
+        'rev-parse -q --verify refs/tags/android-v1.2.3-42') [ "$EXISTING" = tag ] ;;
+        *) return 1 ;;
+      esac
+    }
+    gh() { [ "$*" = 'release view android-v1.2.3-42' ] && [ "$EXISTING" = release ]; }
+    ${version.run}`);
+    for (const [existing, skip] of [['none', false], ['tag', true], ['release', true]]) {
+      const output = `version-${existing}.txt`;
+      const decided = spawnSync(bash, ['-e', 'version.sh'], {
+        cwd: dir, encoding: 'utf8', windowsHide: true,
+        env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '', GITHUB_OUTPUT: output, EXISTING: existing },
+      });
+      t.ok(`Android の配布版は共通の版番号とコミット数から作り、既存のタグやリリースは重複公開しない (${existing})`,
+        decided.status === 0 && fs.readFileSync(path.join(dir, output), 'utf8').trim() === `code=42\nname=1.2.3-42\ntag=android-v1.2.3-42\nskip=${skip}`,
+        decided.stdout + decided.stderr);
+    }
+
+    const verify = step(apkSteps, 'Verify signature');
+    t.ok('GitHub リリースの作成は APK の証明書照合の成功後に限る',
+      apkSteps.indexOf(verify) >= 0 && apkSteps.indexOf(verify) < apkSteps.indexOf(publish)
+      && !verify['continue-on-error'] && !/always\(|failure\(|cancelled\(|success\(/.test(publish.if ?? '')
+      && verify.if === publish.if && verify.env.EXPECTED_SHA256 === '${{ vars.PLY_ANDROID_CERT_SHA256 }}');
+
+    const apkPath = path.join(dir, 'mobile/android/app/build/outputs/apk/release/app-release.apk');
+    const sdk = path.join(dir, 'sdk');
+    const signer = path.join(sdk, 'build-tools/1/apksigner');
+    fs.mkdirSync(path.dirname(apkPath), { recursive: true });
+    fs.mkdirSync(path.dirname(signer), { recursive: true });
+    fs.writeFileSync(apkPath, 'test APK');
+    fs.writeFileSync(signer, "#!/bin/sh\nprintf 'Signer #1 certificate SHA-256 digest: abcd\\n'\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'verify.sh'), verify.run);
+    const verifyCert = (expected) => spawnSync(bash, ['-e', '-o', 'pipefail', 'verify.sh'], {
+      cwd: dir, encoding: 'utf8', windowsHide: true,
+      env: { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT ?? '',
+        ANDROID_HOME: 'sdk', RUNNER_TEMP: '.', EXPECTED_SHA256: expected },
+    });
+    const wrongCert = verifyCert('AB:CE');
+    t.ok('APK の署名証明書が設定値と異なる場合は証明書照合で失敗する',
+      wrongCert.status === 1 && wrongCert.stdout.includes('Signing certificate mismatch'), wrongCert.stdout + wrongCert.stderr);
+    const rightCert = verifyCert('AB:CD');
+    t.ok('APK の署名証明書が設定値と一致すると照合が通る',
+      rightCert.status === 0, rightCert.stdout + rightCert.stderr);
+
     const file = path.join(dir, 'check.sh');
     fs.writeFileSync(file, script);
     let n = 0;
