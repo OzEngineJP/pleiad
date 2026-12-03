@@ -103,6 +103,8 @@ export default async function (t) {
       manage: { kind: 'stripe_portal', url: billingConfig.web.manageUrl } },
     { state: 'past_due', source: 'android', graceEndsAt: '2026-12-29T14:59:00Z',
       manage: { kind: 'google_play', url: 'https://play.google.com/store/account/subscriptions?package=dev.example&sku=fake' } },
+    { state: 'active', source: 'ios',
+      manage: { kind: 'app_store', url: 'https://apps.apple.com/account/subscriptions' } },
   ];
   const paid = { ...free, account: { ...ACCOUNT, billing: { ...contracts[0], contracts } } };
   nodes = render(paid);
@@ -112,6 +114,11 @@ export default async function (t) {
   t.ok('Web の契約管理は許可したアカウントサイトを開く', opened.at(-1) === billingConfig.web.manageUrl);
   byFk(nodes, 'billingManage:android')?.onclick();
   t.ok('Google Play の支払い失敗は問い合わせを保って購読管理を開く', opened.at(-1) === contracts[1].manage.url);
+  byFk(nodes, 'billingManage:ios')?.onclick();
+  t.ok('App Store で購入した契約は App Store の購読管理を開く', opened.at(-1) === contracts[2].manage.url);
+  const mismatchedContract = { ...contracts[2], manage: contracts[1].manage };
+  t.ok('App Store で購入した契約で Google Play の購読管理を出さない',
+    !byFk(render({ ...paid, account: { ...paid.account, billing: mismatchedContract } }), 'billingManage:ios'));
   const badContract = { ...contracts[1], manage: { ...contracts[1].manage, url: 'https://play.google.com/unrelated' } };
   t.ok('ストアの管理先は購読管理のパスだけを開く',
     !byFk(render({ ...paid, account: { ...paid.account, billing: { ...badContract, contracts: [badContract] } } }), 'billingManage:android'));
