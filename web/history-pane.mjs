@@ -392,7 +392,7 @@ export function createHistoryPane(hooks) {
       if (seg.type === "delegate") { out.push(seg.call); continue; }
       // コンピューターの操作は 1 件でも塊（見出しが「コンピューターを操作しました」）
       if (seg.calls.length === 1 && seg.kind !== "computer") { out.push(seg.calls[0]); continue; }
-      const bundle = new Bundle({ kind: seg.kind });
+      const bundle = new Bundle({ kind: seg.kind, projectTool: historyBodies });
       bundle.addAll(seg.calls);
       out.push(bundle.el);
     }

@@ -74,12 +74,12 @@ export default withReactHistory(async function (t) {
       markRunning(c, Date.now() - 125_000);
       bundle.add(c);
     }
-    t.ok('まとまりの見出しの経過は、最初のツールの始まりから（2:05 前なら 2:05 以上）', secondsOf(bundle.elEl.textContent) >= 125, bundle.elEl.textContent);
+    t.ok('まとまりの見出しの経過は、最初のツールの始まりから（2:05 前なら 2:05 以上）', secondsOf(bundle.head.querySelector('.el').textContent) >= 125, bundle.head.querySelector('.el').textContent);
     const longBundle = new Bundle({ live: true, projectTool: historyBodies(), since: Date.now() - (3600 + 125) * 1000 });
-    t.ok('1 時間を越えたまとまりの見出しは h:mm:ss（1:02:05）', longBundle.elEl.textContent === '1:02:05', longBundle.elEl.textContent);
+    t.ok('1 時間を越えたまとまりの見出しは h:mm:ss（1:02:05）', longBundle.head.querySelector('.el').textContent === '1:02:05', longBundle.head.querySelector('.el').textContent);
     t.ok('見出しの形: m:ss、1 時間以上は h:mm:ss', clock(0) === '0:00' && clock(3599) === '59:59' && clock(3600) === '1:00:00' && clock(12 * 3600 + 125) === '12:02:05');
     const plain = new Bundle({ live: true, projectTool: historyBodies() });
-    t.ok('起点を渡さないまとまりは今から（0:00）', plain.elEl.textContent === '0:00', plain.elEl.textContent);
+    t.ok('起点を渡さないまとまりは今から（0:00）', plain.head.querySelector('.el').textContent === '0:00', plain.head.querySelector('.el').textContent);
   }
 
   // ---- 実行中のスナップショットを畳んだ呼び出し（チャンネルのスレッド）も始まりの時刻を持つ

@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { readHistoryPane, readClient } from "../lib/cut-source.mjs";
 import { Bundle, splitToolCalls } from "../../web/tool-bundle.mjs";
-import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { historyBodies, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { applyToolResult } from "../../web/render.mjs";
 import { createCompletionNotifications } from "../../web/notifications.mjs";
 import { createHistoryActions } from "../../web/history-actions.mjs";
@@ -144,40 +144,41 @@ export default withReactHistory(async function (t) {
       row("left_click", { title: "保存" }, { text: "outside", isError: true, computer: { tool: "left_click", state: "failed" } }),
       row("left_click", { title: "保存" }, ok()), row("screenshot", { title: "保存後" }, ok(shot)),
     ];
-    const b = new Bundle({ kind: "computer" });
+    const b = new Bundle({ kind: "computer", projectTool: historyBodies() });
     b.addAll(cards);
     const wraps = b.hist.children;
     const shown = Array.from(wraps).map((w, i) => (w.classList.contains("hid") ? null : i)).filter((i) => i !== null);
     t.ok("終わった塊は閉じていても 3 行（失敗・最後の画面・その前）を見せる", shown.join() === "6,7,8", shown.join());
-    t.ok("見出しは「コンピューターを操作しました」・件数・✕ 失敗 1（止めたものは数えない）", text(b.head.querySelector(".mix")) === "コンピューターを操作しました" && text(b.nEl) === "9" && text(b.xmEl) === "✕ 失敗 1");
-    t.ok("「ほか N 件」で残りを開ける", b.moreEl.hidden === false && text(b.moreEl) === "ほか 6 件");
-    b.moreEl.click();
-    t.ok("開くと全部が見え、「ほか」は消える", Array.from(wraps).every((w) => !w.classList.contains("hid")) && b.moreEl.hidden === true);
+    t.ok("見出しは「コンピューターを操作しました」・件数・✕ 失敗 1（止めたものは数えない）", text(b.head.querySelector(".mix")) === "コンピューターを操作しました" && text(b.nEl) === "9" && text(b.head.querySelector('.xm')) === "✕ 失敗 1");
+    t.ok("「ほか N 件」で残りを開ける", b.el.querySelector('.more').hidden === false && text(b.el.querySelector('.more')) === "ほか 6 件");
+    b.el.querySelector('.more').click();
+    t.ok("開くと全部が見え、「ほか」は消える", Array.from(wraps).every((w) => !w.classList.contains("hid")) && b.el.querySelector('.more').hidden === true);
     b.collapse();
-    t.ok("閉じると見せる行に戻る", Array.from(wraps).filter((w) => !w.classList.contains("hid")).length === 3 && b.moreEl.hidden === false);
-    t.ok("コンピューターの塊は kind と cu の印", b.computer === true && b.el.classList.contains("cu") && new Bundle().computer === false);
+    t.ok("閉じると見せる行に戻る", Array.from(wraps).filter((w) => !w.classList.contains("hid")).length === 3 && b.el.querySelector('.more').hidden === false);
+    t.ok("コンピューターの塊は kind と cu の印", b.computer === true && b.el.classList.contains("cu") && new Bundle({ projectTool: historyBodies() }).computer === false);
   }
   {
     const stopped = [row("screenshot", { title: "画面" }, ok()), row("type", { title: "入力" }, { text: "s", isError: true, computer: { tool: "type", state: "stopped", reason: "locked" } })];
-    const b = new Bundle({ kind: "computer" });
+    const b = new Bundle({ kind: "computer", projectTool: historyBodies() });
     b.addAll(stopped);
-    t.ok("止めたものは見出しの右に理由の短い字（✕ にしない）・2 行なら「ほか」は出ない", text(b.xmEl) === "ロックで止まった" && b.moreEl.hidden === true);
+    t.ok("止めたものは見出しの右に理由の短い字（✕ にしない）・2 行なら「ほか」は出ない", text(b.head.querySelector('.xm')) === "ロックで止まった" && b.el.querySelector('.more').hidden === true);
   }
   {
-    const live = new Bundle({ live: true, kind: "computer", onStop: () => {} });
+    const live = new Bundle({ live: true, kind: "computer", projectTool: historyBodies(), onStop: () => {} });
     t.ok("走っている塊は「止める」を持つ。止めたら外れる", live.stopEl && text(live.stopEl) === "止める" && text(live.head.querySelector(".mix")) === "コンピューターを操作中");
     live.setStopping(true);
     t.ok("押した後は止め終えるまで押せない・失敗したら戻る", live.stopEl.disabled === true && text(live.stopEl) === "止めています…");
     live.setStopping(false);
     t.ok("戻す", live.stopEl.disabled === false && text(live.stopEl) === "止める");
-    const past = new Bundle({ kind: "computer" });
+    const past = new Bundle({ kind: "computer", projectTool: historyBodies() });
     past.addAll([row("screenshot", { title: "画面" }, ok()), row("left_click", { title: "押す" }, ok())]);
     t.ok("開き直した会話で操作中なら、履歴の塊にも「止める」を出す（見出しは操作中）。終われば外す",
       !past.stopEl && (past.setOperating(true, () => {}), past.stopEl && text(past.head.querySelector(".mix")) === "コンピューターを操作中")
       && (past.setOperating(false), !past.stopEl && text(past.head.querySelector(".mix")) === "コンピューターを操作しました"));
     live.setOperating(true, () => {});
     t.ok("走っている塊は setOperating で触らない", live.stopEl && text(live.stopEl) === "止める");
-    t.ok("ふつうの塊は「止める」も「ほか」も持たない", !new Bundle({ live: true }).stopEl && !new Bundle({ live: true }).moreEl);
+    const plain = new Bundle({ live: true, projectTool: historyBodies() });
+    t.ok("ふつうの塊は「止める」も「ほか」も持たない", !plain.el.querySelector('.rstop, .more'));
   }
 
   // ---- 種類で切れる塊

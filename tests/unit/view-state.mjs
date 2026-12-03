@@ -5,7 +5,7 @@
 // DOM シムは tests/run.mjs が入口で入れている。
 import { el } from "../../web/dom.mjs";
 import { Bundle } from "../../web/tool-bundle.mjs";
-import { renderToolCall, withReactHistory } from '../lib/history-react.mjs';
+import { historyBodies, renderToolCall, withReactHistory } from '../lib/history-react.mjs';
 import { mountFold } from "../../web/fold.mjs";
 import { captureViewState, restoreViewState } from "../../web/view-state.mjs";
 
@@ -32,7 +32,7 @@ function thread({ extraCall = false } = {}) {
   mountFold(request, rest);
   row("request", request);
   // m:1 = まとまり（3 件）と、その前に単独の 1 行
-  const bundle = new Bundle();
+  const bundle = new Bundle({ projectTool: historyBodies() });
   bundle.addAll([call("c2"), call("c3", "Read"), call("c4", "Grep")]);
   row("m:1", call("c1"), bundle.el);
   // m:2 = 別の発言の単独の行。同じ番号でも持ち主が違えば別の所

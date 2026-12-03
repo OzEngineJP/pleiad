@@ -9,7 +9,7 @@
 // コンピューターの操作（ply_computer）の連続は kind: "computer" の塊（docs/design-system.md「コンピューターの操作」）。
 // 走っている間は同じ 3 行 + 右に「止める」。終わったら失敗・止めた行・最後に撮った画面・最後の行を最大 3 行見せ、残りは「ほか N 件」。
 // 1 件だけでも見出しを出す（「止める」の置き場）。
-import { el, svgEl, chevron } from "./dom.mjs";
+import { el } from "./dom.mjs";
 import { t } from "./i18n.mjs";
 import { ARC_PATH } from "./run-arc-path.mjs";
 import { pickRows, computerSummary, reasonShort } from "./computer-use.mjs";
@@ -166,19 +166,6 @@ export function markRunning(card, since = null) {
 
 // ---------------------------------------------------------------- まとまり
 
-const stackIcon = () => {
-  const svg = svgEl("svg", { class: "stk", viewBox: "0 0 12 12", "aria-hidden": "true" });
-  svg.append(svgEl("path", { d: "M2.5 9.5h7M3.5 6.5h5M4.5 3.5h3" }));
-  return svg;
-};
-
-/** コンピューターの操作の見出しの絵（モニター） */
-const monitorIcon = () => {
-  const svg = svgEl("svg", { class: "stk", viewBox: "0 0 16 16", "aria-hidden": "true" });
-  svg.append(svgEl("rect", { x: 1.5, y: 2.5, width: 13, height: 9, rx: 2 }), svgEl("path", { d: "M6 14h4M8 11.5V14" }));
-  return svg;
-};
-
 /** 行（.tc）から見出しの数え方に要る情報を読む */
 function itemOf(card) {
   return {
@@ -218,7 +205,7 @@ export class Bundle {
    *   kind: "computer" はコンピューターの操作の塊。onStop はその「止める」（走っている間だけ）。
    *   since: 見出しの経過の起点（最初のツールの始まり。この画面の時計の ms）。無ければ今
    */
-  constructor({ live = false, kind = "tools", onStop = null, since = null, projectTool } = {}) {
+  constructor({ live = false, kind = "tools", onStop = null, since = null, projectTool }) {
     this.kind = kind;
     this.computer = kind === "computer";
     this.onStop = onStop;
@@ -231,34 +218,20 @@ export class Bundle {
 
     this.el = el("div", `bundle${live ? " live" : ""}${this.computer ? " cu" : ""}`);
     this.el.bundle = this;
-    this.head = el("button", "rhead");
-    this.head.type = "button";
-    this.head.setAttribute("aria-expanded", "false");
-    // 「≡ ツール実行 12」。数は見出しの語の後ろに弱い字で置くだけ（丸いバッジにしない）。畳んでいる間は .verb 全体を沈める（tools.css）
-    this.nEl = el("span", "n");
-    const verb = el("span", "verb");
-    this.mixEl = el("span", "mix", this.computer ? t("timeline.computer.bundle.running") : t("timeline.bundle.title"));
-    verb.append(this.computer ? monitorIcon() : stackIcon(), this.mixEl, this.nEl);
-    this.xmEl = el("span", "xm");
-    this.elEl = el("span", "el");
-    const res = el("span", "res");
-    res.append(this.xmEl, this.elEl);
-    this.head.append(verb, res, chevron());
-    this.hist = el("div", "hist");
-    this.hist.setAttribute("role", "list");
-    this.latest = el("div", "latest");
-    this.el.append(this.head, this.hist, this.latest);
-    if (this.computer) {
-      // 終わった塊の「ほか N 件」（押すと全部を開く）。走っている間は出さない
-      this.moreEl = el("button", "more");
-      this.moreEl.type = "button";
-      this.moreEl.hidden = true;
-      this.moreEl.onclick = () => { this.expanded = true; this.relayout(); };
-      this.el.append(this.moreEl);
-      if (live) this.makeStop();
-    }
+    this.drawControls = projectTool.toolBundle(this.el);
+    this.operating = this.computer && live;
+    this.refs = {
+      head: (node) => { this.head = node; },
+      count: (node) => { this.nEl = node; },
+      history: (node) => { this.hist = node; },
+      latest: (node) => { this.latest = node; },
+      stop: (node) => { this.stopEl = node; },
+    };
+    this.toggleHeading = () => this.toggleAll();
+    this.showAll = () => { this.expanded = true; this.relayout(); };
+    this.stopComputer = () => this.onStop?.(this);
+    this.updateControls({ count: 0, errors: 0 }, []);
 
-    this.head.onclick = () => this.toggleAll();
     this.el.addEventListener("keydown", (e) => {
       // ↑↓・Esc で遡るのは、見出しか薄い行にフォーカスがあるときだけ（承認のボタンや開いた行の中では、会話のスクロールを奪わない）
       if (!e.target.closest?.(".rhead, .hi.ghost") || e.target.closest?.(".tc-details-body") || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -277,10 +250,6 @@ export class Bundle {
       if (g && g === e.target && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); this.step(3); }
     });
 
-    if (live) {
-      this.elapsed = projectTool?.toolElapsed(this.elEl);
-      this.elapsed?.(this.t0, secs);
-    }
   }
 
   get items() { return this.cards.map(itemOf); }
@@ -304,33 +273,28 @@ export class Bundle {
     if (this.computer) this.layout(); else this.paint();
   }
 
-  /** 「止める」。見出しの右（ボタンの中にボタンは置けないので、重ねて置く。間は見出しが空けてある） */
-  makeStop() {
-    this.stopEl = el("button", "btn btn-quiet rstop", t("timeline.computer.bundle.stop"));
-    this.stopEl.type = "button";
-    this.stopEl.title = t("timeline.computer.bundle.stopTitle");
-    this.stopEl.onclick = (e) => { e.preventDefault(); e.stopPropagation(); this.onStop?.(this); };
-    this.el.append(this.stopEl);
-  }
-
   /**
    * 開き直した会話で、まだ操作中（ロックを持っている）ときの「止める」。塊は履歴から作ったもので走っている行を持たないが、
    * この会話のターンはまだ操作できる。on で出し、off で外す（走っている塊は自分で持つので触らない）
    */
   setOperating(on, onStop) {
     if (!this.computer || this.live) return;
-    if (on && !this.stopEl) { this.onStop = onStop; this.makeStop(); }
-    else if (!on && this.stopEl) { this.stopEl.remove(); this.stopEl = null; }
+    if (on === this.operating) return;
+    this.operating = on;
+    this.onStop = onStop;
+    this.stopping = false;
+    this.stopTitle = undefined;
     this.paint();
   }
 
   /** 「止める」を押した後: 止め終えるまで押せなくする（止まれば塊が閉じて外れる）。失敗したら押し直せるように戻す */
-  setStopping(on) {
-    if (!this.stopEl) return;
-    this.stopEl.disabled = on;
-    this.stopEl.textContent = on ? t("timeline.computer.bundle.stopping") : t("timeline.computer.bundle.stop");
+  setStopping(on, reason) {
+    if (!this.operating) return;
+    this.stopping = on;
+    if (reason !== undefined) this.stopTitle = reason;
+    this.paint();
     // 字が長くなる（止めています…）ので、見出しが空ける幅を測り直す
-    this.el.style.setProperty("--stop-w", `${this.stopEl.offsetWidth ?? 48}px`);
+    this.el.style.setProperty("--stop-w", `${this.stopEl?.offsetWidth ?? 48}px`);
   }
 
   /** 新しいツールが始まる。今の最新は 1 つ前（薄い行）へ下がり、その前の薄い行は畳まれる */
@@ -360,15 +324,16 @@ export class Bundle {
   close() {
     if (!this.live) return;
     this.live = false;
-    this.elapsed?.(null, secs);
     this.el.classList.remove("live");
-    this.stopEl?.remove();
-    this.stopEl = null;
+    this.operating = false;
+    const items = this.items;
+    this.updateControls(bundleStats(items), items);
     const card = this.cur;
     this.cur = null;
     // 1 件だけなら見出しは要らない。行のまま置く（コンピューターの操作は 1 件でも見出しを残す）
     if (this.cards.length === 1 && card && this.el.isConnected && !this.computer) { this.el.replaceWith(card.toolHome ?? card); return; }
     const settle = () => {
+      if (!this.hist || !this.latest) return;
       if (card) { const w = this.wrap(card); w.classList.add("hid"); w.setAttribute("inert", ""); this.hist.append(w); }
       this.latest.replaceChildren();
       this.k = 0;
@@ -461,12 +426,7 @@ export class Bundle {
         w.setAttribute("aria-label", t("timeline.bundle.ghost", { verb: it.verb, target: it.main }));
       } else { w.removeAttribute("tabindex"); w.removeAttribute("aria-label"); }
     });
-    this.head.setAttribute("aria-expanded", String(this.expanded || (this.k > 0 && this.k >= n)));
-    if (this.moreEl) {
-      const rest = pick ? n - pick.size : 0, open = this.expanded || this.k >= n;
-      this.moreEl.hidden = !(rest > 0 && !open);
-      this.moreEl.textContent = rest > 0 ? t("timeline.computer.bundle.more", { count: rest, n: rest }) : "";
-    }
+    this.hiddenCount = pick ? n - pick.size : 0;
     this.laying = true;
     try { this.paint(countAnimation); } finally { this.laying = false; }
   }
@@ -480,28 +440,25 @@ export class Bundle {
     const items = this.items;
     const st = bundleStats(items);
     this.el.dataset.n = String(st.count);   // 1 件の間は見出しを出さない（tools.css）
-    const nText = st.count > 99 ? "99+" : String(st.count);
-    if (this.nEl.textContent !== nText) {
-      this.nEl.textContent = nText;
-      if (countAnimation) animate(this.nEl, [{ opacity: 0, transform: "translateY(-40%)" }, { opacity: 1, transform: "none" }], { duration: FAST });
-    }
-    this.nEl.title = t("timeline.bundle.count", { count: st.count, n: st.count });   // 100 以上の「99+」の実数
-    if (this.computer) {
-      // 失敗は ✕ の数、止めたもの（Esc・止める・ロック・禁止・拒否）は失敗に数えず、最後の理由を短い字で
-      const sum = computerSummary(items);
-      // Esc・「止める」で止まったら、もう止めるものは無い
-      const halted = items.some((x) => x.stopped && (x.reason === "escape" || x.reason === "stop" || x.reason === "update"));
-      if (this.stopEl) this.stopEl.hidden = halted;
-      this.mixEl.textContent = this.live || (this.stopEl && !halted) ? t("timeline.computer.bundle.running") : t("timeline.computer.bundle.done");
-      this.xmEl.textContent = [st.errors ? t("timeline.bundle.failed", { count: st.errors, n: st.errors }) : "", sum.stopped ? reasonShort(sum.stopped) : "", sum.unverified ? t("timeline.computer.unverified.count", { n: sum.unverified }) : ""].filter(Boolean).join(" · ");
-      this.head.classList.toggle("xm-err", st.errors > 0);
+    this.updateControls(st, items, countAnimation);
+  }
 
-    } else this.xmEl.textContent = st.errors ? t("timeline.bundle.failed", { count: st.errors, n: st.errors }) : "";
-    const open = this.head.getAttribute("aria-expanded") === "true";
-    this.head.setAttribute("aria-label",
-      (this.computer ? t("timeline.computer.bundle.label", { count: st.count, n: st.count }) : t("timeline.bundle.label", { count: st.count, n: st.count }))
-      + (st.errors ? t("timeline.bundle.labelFailed", { count: st.errors, n: st.errors }) : "")
-      + (open ? t("timeline.bundle.labelClose") : t("timeline.bundle.labelOpen")));
+  updateControls({ count, errors }, items, countAnimation = false) {
+    const failure = errors ? t("timeline.bundle.failed", { count: errors, n: errors }) : "";
+    const summary = this.computer ? computerSummary(items) : null;
+    // Esc・「止める」で止まったら、もう止めるものは無い。
+    const halted = this.computer && items.some((x) => x.stopped && (x.reason === "escape" || x.reason === "stop" || x.reason === "update"));
+    const text = [failure, summary?.stopped ? reasonShort(summary.stopped) : "",
+      summary?.unverified ? t("timeline.computer.unverified.count", { n: summary.unverified }) : ""].filter(Boolean).join(" · ");
+    const previous = this.nEl?.textContent;
+    const open = this.expanded || (this.k > 0 && this.k >= this.inner.length);
+    this.drawControls({ computer: this.computer, count, errors, open, more: this.hiddenCount ?? 0, summary: text,
+      since: this.live ? this.t0 : null, elapsed: secs,
+      stop: this.operating ? { title: this.stopTitle, hidden: halted, busy: this.stopping === true } : null,
+      toggle: this.toggleHeading, showAll: this.showAll, stopComputer: this.stopComputer, refs: this.refs });
+    if (countAnimation && previous !== this.nEl?.textContent && this.nEl) {
+      animate(this.nEl, [{ opacity: 0, transform: "translateY(-40%)" }, { opacity: 1, transform: "none" }], { duration: FAST });
+    }
   }
 }
 

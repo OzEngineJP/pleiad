@@ -31,8 +31,7 @@ export function createHistoryApprovalCards({
       const r = await Promise.race([historyActions.stopComputer(currentSession()), silent]);
       if (r?.stopped === false) bundle.setStopping(false);
     } catch (e) {
-      bundle.setStopping(false);
-      if (bundle.stopEl) bundle.stopEl.title = e.message;
+      bundle.setStopping(false, e.message);
     }
   }
 

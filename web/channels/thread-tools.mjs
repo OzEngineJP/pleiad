@@ -103,7 +103,7 @@ export function toolNodes(calls, { running = false, link = null, delegateData, s
   for (const seg of segments) {
     if (seg.type === 'delegate') { nodes.push(seg.call); continue; }
     if (seg.calls.length === 1 && seg.kind !== 'computer') { nodes.push(seg.calls[0]); continue; }
-    const bundle = new Bundle({ kind: seg.kind });
+    const bundle = new Bundle({ kind: seg.kind, projectTool });
     bundle.addAll(seg.calls);
     nodes.push(bundle.el);
     bundles.push(bundle);

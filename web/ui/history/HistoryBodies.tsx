@@ -15,7 +15,8 @@ import { BrowserHandoffContents, ChromeWaitContents } from './BrowserHandoffCard
 import { ToolComputerActions, ToolInput, ToolInputDetails, ToolInputJson, ToolLoadNote, ToolResultContents,
   ToolResultFiles, ToolResultImage, ToolResultReason } from './ToolLog';
 import { PresentContents, presentKind, type PresentEvent } from './PresentCard';
-import { HistoryIcon, ToolElapsed, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
+import { HistoryIcon, ToolHeading, ToolStatus, ToolTiming } from './ToolHeading';
+import { ToolBundle } from './ToolBundle';
 import { DelegateDetails, DelegateOpen, type DelegateCardData } from './DelegateCard';
 import { OlderHistory } from './HistoryWait';
 import { MessageHeader } from './MessageHeader';
@@ -177,10 +178,9 @@ export function createHistoryBodies(thread: HTMLElement, makeRoot: () => History
         if (placements.length) mount(placements);
       }
     },
-    toolElapsed(target: HTMLElement) {
+    toolBundle(target: HTMLElement) {
       const paint = projector(target);
-      return (since: number | null, format: (ms: number) => string) =>
-        paint(since == null ? null : <ToolElapsed since={since} format={format} />);
+      return (props: ComponentProps<typeof ToolBundle>) => paint(<ToolBundle {...props} />);
     },
     fork(container: HTMLElement) {
       return createHistoryBodies(container, makeRoot);
